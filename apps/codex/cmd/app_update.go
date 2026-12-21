@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cyfr/codex/internal/desktop"
 	"github.com/cyfr/codex/internal/release"
 )
 
@@ -151,6 +152,18 @@ func fetchInstaller(ctx context.Context, out io.Writer, target, goos, goarch str
 	return nil, fmt.Errorf("cyfr update could not keep the CYFR app's installer it verified (%v); nothing was changed and CYFR runs as it did", err)
 }
 
+// notFetched is a refusal while the app's installer was fetched and checked,
+// before the app was closed or anything replaced.
+type notFetched struct{ error }
+
+func (n notFetched) Unwrap() error { return n.error }
+
+// unverified is a refusal of what was fetched for not being the release's
+// own (release.ErrUnverified), in a sentence that says so itself.
+type unverified struct{ error }
+
+func (unverified) Is(target error) bool { return target == release.ErrUnverified }
+
 // appIs says which release the installed app is, as its own cyfr answers
 // (machine.appRelease): one that answers none is not taken for any.
 func appIs(answered string) string {
@@ -187,7 +200,7 @@ func updateApp(ctx context.Context, out io.Writer, road appRoad, before, target,
 	}
 	s, err := road.fetch(ctx, out, before, target)
 	if err != nil {
-		return err
+		return notFetched{err}
 	}
 	defer s.remove()
 	if ctx.Err() != nil {
@@ -223,7 +236,7 @@ func updateApp(ctx context.Context, out io.Writer, road appRoad, before, target,
 			return fmt.Errorf("The screen could not be stopped (%v); nothing was replaced and the CYFR app is as it was", err)
 		}
 	} else if !box {
-		fmt.Fprintln(out, "Closing the CYFR app...")
+		fmt.Fprintln(out, desktop.ClosingApp)
 		r, err := quitApp()
 		if err != nil {
 			return fmt.Errorf("The CYFR app could not be closed (%v); nothing was replaced. If CYFR is closed, open it again: it is release %s", err, before)
@@ -379,8 +392,8 @@ func askAppToQuit() (bool, error) {
 var errNoDisplayToReopen = errors.New("this session has no display")
 
 // startInstalledApp opens the installed app, not waiting for it, as
-// cyfr setup opens it, with --updated for an update Update CYFR started,
-// whose window the app opens on its record; in a session with no display
+// cyfr setup opens it, with --updated for an update the app started, so it
+// says how that went; in a session with no display
 // it opens nothing (errNoDisplayToReopen).
 func startInstalledApp(updated bool) error {
 	if !hasDisplay() {

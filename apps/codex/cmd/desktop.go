@@ -29,6 +29,7 @@ import (
 
 func init() {
 	rootCmd.AddCommand(desktopServeCmd)
+	desktopServeCmd.Flags().Bool("updated", false, "An update the app started opened it again")
 }
 
 // desktopServeCmd is the cyfr the CYFR app's main process starts and
@@ -42,7 +43,8 @@ var desktopServeCmd = &cobra.Command{
 	Hidden: true,
 	Args:   cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		return runDesktopServe(cmd.Context(), shell.ListenLoopback, os.Stdin, os.Stdout)
+		updated, _ := cmd.Flags().GetBool("updated")
+		return runDesktopServe(cmd.Context(), shell.ListenLoopback, os.Stdin, os.Stdout, updated)
 	},
 }
 
@@ -55,8 +57,9 @@ var desktopServeCmd = &cobra.Command{
 // until main sends shutdown, its pipe ends, a message to it cannot be
 // written, or it sends a line that is not its message.
 // Every end locks the device first, saying nothing to main
-// (desktop.Service.End): an end signs nobody out.
-func runDesktopServe(ctx context.Context, listen func() (net.Listener, error), in io.Reader, out io.Writer) error {
+// (desktop.Service.End): an end signs nobody out. updated is whether an
+// update the app started opened it again.
+func runDesktopServe(ctx context.Context, listen func() (net.Listener, error), in io.Reader, out io.Writer, updated bool) error {
 	folder, err := cyfrFolder()
 	if err != nil {
 		return err
@@ -107,6 +110,7 @@ func runDesktopServe(ctx context.Context, listen func() (net.Listener, error), i
 		return err
 	}
 	svc.Readied()
+	svc.BeginUpdates(updated)
 	ran := make(chan error, 1)
 	go func() { ran <- svc.Run(from) }()
 	select {
@@ -163,8 +167,11 @@ func newDesktopService(ctx context.Context, device, folder string, tell func(des
 		Ways: func(asking context.Context, folder string, way desktop.WaysAsk) desktop.WaysAnswer {
 			return waysOf(asking, shell.NewWork(ctx), folder, way)
 		},
-		Offer: func(ctx context.Context, project string) desktop.UpdatePlan {
-			return windowOffer(ctx, device, project)
+		Look:        windowLook,
+		LooksItself: os.Getenv("CYFR_NO_UPDATE_CHECK") == "",
+		Behind:      windowBehind,
+		Offer: func(ctx context.Context, step, target, project string) desktop.UpdatePlan {
+			return windowOffer(ctx, step, target, project)
 		},
 		BeginUpdate:  beginWindowUpdate,
 		UpdateRecord: filepath.Join(device, updateRecordName),

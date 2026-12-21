@@ -41,8 +41,9 @@ const RAIL_WIDTH = 72
 // nobody signed in: no token, so it reads nothing.
 const FOOT_HEIGHT = 48
 const SIGNED_OUT_RAIL = "http://127.0.0.1:7340/rail/#read="
-// What the rail's page is told it is drawn as, with each load main gives it.
-const AS_LIST = "&as=list&scheme=system", AS_FOOT = "&as=foot&scheme=system"
+// What the rail's page is told it is drawn as, with each load main gives it,
+// after the token it reads the update's control with.
+const AS_LIST = "&update=cmFpbHRva2Vu&as=list&scheme=system", AS_FOOT = "&update=cmFpbHRva2Vu&as=foot&scheme=system"
 
 // The passkey page's store, and the app's own pages'.
 const ACCOUNT_STORE = "cyfr-account"
@@ -222,6 +223,7 @@ class WebContentsView {
     world.windows.push(this)
   }
   setBounds(bounds) { this.bounds.push(bounds) }
+  setBackgroundColor(color) { this.background = color }
 }
 
 // The app's one window, where the screen has it.
@@ -239,7 +241,11 @@ class BaseWindow extends EventEmitter {
     const views = []
     this.contentView = {
       children: views,
-      addChildView(v) { views.push(v) },
+      // A view the window holds already goes to its top.
+      addChildView(v) {
+        this.removeChildView(v)
+        views.push(v)
+      },
       removeChildView(v) {
         const i = views.indexOf(v)
         if (i >= 0) views.splice(i, 1)
@@ -452,9 +458,20 @@ async function started({account = true, listed = account, keyStore = false, ...l
 }
 
 // The rail's view, which is no window of the content's.
-const isRail = (w) => w.webContents.session.partition === RAIL_SESSION
+const isRail = (w) => w.webContents.session.partition === RAIL_SESSION && !isCard(w)
+// The update's card, a view of its own in the rail's store.
+const isCard = (w) => w.webContents.url.startsWith("http://127.0.0.1:7340/update/")
+const card = () => world.windows.find((w) => isCard(w) && !w.destroyed)
+const sent = (type) => child.heard.filter((m) => m.type === type)
+// cyfr's word that an update has something to say, and its page's own height.
+async function cards({height = 120, at = "control", keys = 0} = {}) {
+  child.say({type: "update-shown"})
+  await settled()
+  navigate(card(), `http://127.0.0.1:7340/update/size?height=${height}&at=${at}&keys=${keys}`)
+  return card()
+}
 const rail = () => world.windows.find((w) => isRail(w) && !w.destroyed)
-const live = () => world.windows.filter((w) => !w.destroyed && !isRail(w))
+const live = () => world.windows.filter((w) => !w.destroyed && !isRail(w) && !isCard(w))
 const isAccount = (w) => w.webContents.session.partition === ACCOUNT_STORE
 const content = () => live().find((w) => !isAccount(w) && w.webContents.url.startsWith("http"))
 // The passkey's page: a live view in the account store.
@@ -776,14 +793,10 @@ test("with nobody signed in the sign-in shows over the rail's foot; signed in, t
   child.say({type: "listed"})
   await settled()
   assert.ok(await opens())
-  press("http://127.0.0.1:7340/rail/update")
-  await settled()
-  const page = content(), update = updateWindow()
-  const confirmation = confirmationOpened(page)
-  assert.ok(update)
+  const page = content(), confirmation = confirmationOpened(page)
   child.say({type: "signed-out"})
   await settled()
-  assert.ok([page, update, confirmation].every((w) => w.destroyed), "the CYFR, its confirmation and Update CYFR closed")
+  assert.ok([page, confirmation].every((w) => w.destroyed), "the CYFR and its confirmation closed")
   assert.equal(rail(), foot, "the rail's view stays, as the foot")
   assert.deepEqual([foot.webContents.url, foot.bounds.at(-1)], [SIGNED_OUT_RAIL + AS_FOOT, footBounds])
   assert.equal(world.frames.length, 1, "in the one window")
@@ -1104,16 +1117,13 @@ test("an opening that came to nothing shows the same sign-in again, loaded anew 
 
 // The engine's word that a page is ready to show does not always come on a
 // Wayland desktop, so no window waits for it (ready-to-show).
-test("Update CYFR's window and main's last word each show as they are made", async () => {
+test("main's last word shows as it is made", async () => {
   const shows = (w, what) => {
     assert.ok(w, what)
     assert.notEqual(w.options.show, false, what)
     assert.equal(w.listenerCount("ready-to-show"), 0, what)
   }
   await signedIn()
-  press("http://127.0.0.1:7340/rail/update")
-  await settled()
-  shows(updateWindow(), "Update CYFR's")
   child.emit("exit", 1, null)
   await settled()
   shows(world.windows.find((w) => !w.destroyed && w.webContents.url.startsWith("data:text/html")), "main's last word")
@@ -1170,44 +1180,6 @@ test("the passkey page's limit begins anew with each page it loads: its own page
   }
 })
 
-// The app's window may have taken the keyboard since the window was made.
-test("Update CYFR's window is given the keyboard once its page is there", async () => {
-  await signedIn()
-  press("http://127.0.0.1:7340/rail/update")
-  await turns()
-  const w = updateWindow()
-  assert.equal(w.focused, 1, "once")
-  press("http://127.0.0.1:7340/rail/update")
-  await turns()
-  assert.equal(w.focused, 2, "and at each press that brings it forward")
-})
-
-// A page given the keyboard behind Update CYFR brings the app's window
-// forward again, over it: the keyboard is Update CYFR's until it closes.
-test("while Update CYFR is open the app's window gives the keyboard to it alone, and once it is closed to the part that held it", async () => {
-  for (const held of ["content", "rail"]) {
-    await signedIn()
-    frame().activate()
-    if (held === "rail") railPressed()
-    await turned()
-    press("http://127.0.0.1:7340/rail/update")
-    await turned()
-    const w = updateWindow()
-    let given = w.focused
-    world.keyboard = []
-    frame().activate()
-    assert.deepEqual([world.keyboard, w.focused], [[], ++given], "the app's window activated")
-    if (held === "content") {
-      rail().webContents.emit("focus")
-      await turned()
-      assert.deepEqual([world.keyboard, w.focused], [[], ++given], "a rail that takes it with no press")
-    }
-    w.destroy()
-    frame().activate()
-    assert.deepEqual(world.keyboard, [(held === "rail" ? rail() : content()).id], `the ${held} again, once it is closed`)
-  }
-})
-
 // What a window of the app's is given the keyboard as, in world.keyboard
 // beside the views' own.
 const named = (w, name) => {
@@ -1215,57 +1187,50 @@ const named = (w, name) => {
   return w
 }
 
-// Every road to the keyboard passes the one order: the sign-in shown again
-// and a passkey's page that loads late stand under Update CYFR too.
-test("a sign-in shown again, and a passkey's page that finishes its load, leave the keyboard to Update CYFR open over them", async () => {
-  await started({account: false})
-  child.say({type: "account", id: 1, url: OPENED})
-  await settled()
-  world.stalled = true
-  passkeyPage().webContents.reload()
-  world.stalled = false
-  press("http://127.0.0.1:7340/rail/update")
-  await turned()
-  const w = named(updateWindow(), "update")
-  world.keyboard = []
-  passkeyPage().webContents.emit("did-finish-load")
-  assert.deepEqual(world.keyboard, ["update"], "the passkey's page loaded")
-  passkeyPage().webContents.emit("render-process-gone", {}, {reason: "killed"})
-  await settled()
-  child.say({type: "not-signed-in"})
-  await settled()
-  assert.ok(!world.keyboard.includes(content().id), "the sign-in shown again")
-  w.destroy()
-  world.keyboard = []
+// The card a person asked for takes the keyboard from the rail their press
+// was on, and gives it back there; one cyfr shows by itself, or that comes
+// once the person is elsewhere, takes it from nobody.
+test("the update's card takes the keyboard only where the person asked for it and is still at the rail, once, and gives it back there", async () => {
+  await signedIn()
   frame().activate()
-  assert.deepEqual(world.keyboard, [content().id], "its own once Update CYFR is closed")
+  world.keyboard = []
+  await cards({keys: 0})
+  assert.deepEqual(world.keyboard, [], "one cyfr shows by itself")
+  child.say({type: "update-hidden"})
+  await settled()
+  assert.deepEqual(world.keyboard, [], "nor as it goes")
+  await cards({keys: 1})
+  assert.deepEqual(world.keyboard, [], "nor one asked for once the person is in the page")
+  child.say({type: "update-hidden"})
+  await settled()
+
+  railPressed()
+  await turned()
+  world.keyboard = []
+  const c = await cards({keys: 1})
+  assert.deepEqual(world.keyboard, [c.id], "asked for on the rail")
+  navigate(c, "http://127.0.0.1:7340/update/size?height=300&at=control&keys=1")
+  assert.deepEqual(world.keyboard, [c.id], "once, not as it grows")
+  frame().activate()
+  assert.deepEqual(world.keyboard, [c.id, c.id], "the app's window gives it back to the card")
+  child.say({type: "update-hidden"})
+  await settled()
+  assert.deepEqual(world.keyboard, [c.id, c.id, rail().id], "the rail has it again")
 })
 
-// A confirmation holds the keyboard before Update CYFR does, whichever of
-// them came first, and Update CYFR before the page.
-test("a confirmation's window keeps the keyboard over Update CYFR, and gives it back to it as it closes", async () => {
+test("a confirmation's window keeps the keyboard over the update's card", async () => {
   await signedIn()
-  const page = content()
-  press("http://127.0.0.1:7340/rail/update")
+  railPressed()
   await turned()
-  const update = named(updateWindow(), "update")
-  const opened = named(confirmationOpened(page), "confirmation")
+  const c = await cards({keys: 1})
+  const opened = named(confirmationOpened(content()), "confirmation")
   world.keyboard = []
-  rail().webContents.emit("focus")
-  await turned()
   frame().activate()
-  update.webContents.emit("did-finish-load")
-  press("http://127.0.0.1:7340/rail/update")
-  await turned()
-  assert.deepEqual([...new Set(world.keyboard)], ["confirmation"], "the rail, the app's window, and a press for Update CYFR")
+  assert.deepEqual(world.keyboard, ["confirmation"])
   opened.destroy()
   world.keyboard = []
   frame().activate()
-  assert.deepEqual(world.keyboard, ["update"])
-  update.destroy()
-  world.keyboard = []
-  frame().activate()
-  assert.deepEqual(world.keyboard, [page.id])
+  assert.deepEqual(world.keyboard, [c.id])
 })
 
 // A one step's window holds nothing while it is hidden, and the keyboard
@@ -1273,40 +1238,18 @@ test("a confirmation's window keeps the keyboard over Update CYFR, and gives it 
 test("a one step shown as the ordinary confirmation keeps the keyboard it was given, a rail's focus told after it too", async () => {
   await signedIn()
   const page = content()
-  press("http://127.0.0.1:7340/rail/update")
-  await turned()
-  named(updateWindow(), "update")
   page.webContents.opens({url: "http://127.0.0.1:7340/confirm?ref=cfm_1&one=1"})
   const opened = named(new BrowserWindow({webPreferences: {session: page.webContents.session}}), "confirmation")
   page.webContents.emit("did-create-window", opened)
   world.keyboard = []
   frame().activate()
-  assert.deepEqual(world.keyboard, ["update"], "hidden, it holds nothing")
+  assert.deepEqual(world.keyboard, [page.id], "hidden, it holds nothing")
   world.keyboard = []
   rail().webContents.emit("focus")
   opened.webContents.getTitle = () => "CYFR"
   opened.webContents.emit("did-finish-load")
   await turned()
   assert.deepEqual([...new Set(world.keyboard)], ["confirmation"])
-})
-
-// As the update it started opens the app again, both windows come up at once.
-test("the app the update opened again gives the keyboard to Update CYFR, and to the sign-in once it is closed", async () => {
-  world.updatedSwitch = ""
-  try {
-    await started({account: false})
-    await settled()
-    const w = updateWindow()
-    const given = w.focused
-    world.keyboard = []
-    frame().activate()
-    assert.deepEqual([world.keyboard, w.focused], [[], given + 1])
-    w.destroy()
-    frame().activate()
-    assert.deepEqual(world.keyboard, [content().id])
-  } finally {
-    world.updatedSwitch = undefined
-  }
 })
 
 test("a load of the passkey's page given up, or a frame's that failed, ends nothing", async () => {
@@ -1321,7 +1264,7 @@ test("a load of the passkey's page given up, or a frame's that failed, ends noth
 // By its user agent the account service's page knows the app: the product is
 // the passkey page's store's alone, so no CYFR's page, which a CYFR writes,
 // and no other page of the app ever loads as the app's.
-test("the passkey's page alone names the app in its user agent, once: no content, rail, Update, confirmation or message page does", async () => {
+test("the passkey's page alone names the app in its user agent, once: no content, rail, update's card, confirmation or message page does", async () => {
   const v = await signingIn()
   child.say({type: "account", id: 2, url: OPENED})
   await settled()
@@ -1329,8 +1272,7 @@ test("the passkey's page alone names the app in its user agent, once: no content
   await settled()
   assert.ok(await opens())
   await give(content())
-  press("http://127.0.0.1:7340/rail/update")
-  await settled()
+  await cards()
   const confirmation = confirmationOpened(content())
   confirmation.webContents.loadURL("http://127.0.0.1:7340/confirm?ref=cfm_1")
   child.emit("exit", 1, null)
@@ -1488,7 +1430,7 @@ test("the rail shows ready's rail address in a memory session of its own, at the
   assert.ok(chooser.webContents.isDestroyed(), "and its page closed")
 })
 
-test("a ready with no Update CYFR, or with another address for it or for the rail, ends cyfr", async () => {
+test("a ready with no update's card, or with another address for it or for the rail, ends cyfr", async () => {
   for (const extra of [{}, {rail: "http://127.0.0.1:7340/bootstrap/#read=cmFpbHRva2Vu", update: UPDATE}, {rail: RAIL},
     {rail: RAIL, update: "http://127.0.0.1:7340/rail/#read=cmFpbHRva2Vu"}, {update: "http://127.0.0.1:7340/rail/#read=cmFpbHRva2Vu"}]) {
     reset()
@@ -1503,88 +1445,78 @@ test("a ready with no Update CYFR, or with another address for it or for the rai
   }
 })
 
-// Update CYFR's window: the app's own store's window at its page.
-const updateWindow = () => world.windows.find((w) => isRail(w) && !w.destroyed && w.webContents.url.startsWith("http://127.0.0.1:7340/update/"))
-const sent = (type) => child.heard.filter((m) => m.type === type)
-
-test("Update CYFR opens from the rail's foot in a window of the app's own store over the CYFR open, which stays; a second press brings it forward", async () => {
+test("the update's card is a view of the app's own beside the rail, over whatever the window shows, as high as its page says, and goes as cyfr says", async () => {
   await signedIn()
-  const page = content()
-  const e = press("http://127.0.0.1:7340/rail/update")
+  const page = content(), f = frame()
+  child.say({type: "update-shown"})
   await settled()
-  assert.ok(e.prevented, "the rail's press loads nothing")
-  const u = updateWindow()
-  assert.ok(u, "Update CYFR's window opened")
-  assert.equal(u.webContents.url, UPDATE)
-  assert.equal(u.webContents.session.partition, RAIL_SESSION, "in the app's own store, never a CYFR's")
-  assert.equal(u.options.parent, frame(), "over the app's window")
-  assert.equal(content(), page, "the CYFR open stays as it is")
-  assert.ok(!page.destroyed)
-  assert.deepEqual(leaves(), [], "nothing is left")
-  const count = world.windows.length
-  press("http://127.0.0.1:7340/rail/update")
+  const c = card()
+  assert.equal(c.webContents.url, UPDATE + "&as=list&scheme=system", "told what the rail is told")
+  assert.equal(c.webContents.session.partition, RAIL_SESSION, "in the app's own store, never a CYFR's")
+  assert.equal(c.background, "#00000000", "what lies under it shows round it")
+  assert.equal(c.bounds.at(-1).height, 0, "nothing covers the page until its height is known")
+  for (const [at, foot] of [["control", 73], ["person", 2]]) {
+    navigate(c, `http://127.0.0.1:7340/update/size?height=120&at=${at}&keys=0`)
+    assert.deepEqual(c.bounds.at(-1), {x: RAIL_WIDTH, y: f.at.height - foot - 120, width: 330, height: 120}, at)
+  }
+  f.resize(360, 480)
+  assert.deepEqual(c.bounds.at(-1), {x: RAIL_WIDTH, y: 480 - 2 - 120, width: 360 - RAIL_WIDTH, height: 120}, "never wider than its room")
+  navigate(c, "http://127.0.0.1:7340/update/size?height=900&at=person&keys=0")
+  assert.deepEqual([c.bounds.at(-1).y, c.bounds.at(-1).height], [0, 478], "nor higher than the window")
+  assert.equal(world.windows.filter((w) => w instanceof BrowserWindow).length, 0, "no window opens")
+  assert.ok(!page.destroyed && content() === page && leaves().length === 0, "the CYFR open stays as it is")
+  assert.ok(await departsAndShows(PORT_B))
+  assert.equal(f.contentView.children.at(-1), c, "over the page that came after it")
+  child.say({type: "update-hidden"})
   await settled()
-  assert.equal(world.windows.length, count, "a second press opens no second window")
-  assert.equal(updateWindow(), u)
+  assert.ok(c.destroyed && !f.contentView.children.includes(c))
+})
+async function departsAndShows(home) {
+  await departsFor(home)
+  return !!content()
+}
+
+test("with the rail as the foot the update's card stands above it, in the middle", async () => {
+  await started({account: false})
+  const c = await cards({at: "control"})
+  assert.equal(c.webContents.url, UPDATE + "&as=foot&scheme=system")
+  assert.deepEqual(c.bounds.at(-1), {x: (1280 - 330) / 2, y: 860 - FOOT_HEIGHT - 120, width: 330, height: 120})
 })
 
-test("Update CYFR's yes is sent as update with the offer its page names, from its own page alone; its Close and its close are told to cyfr", async () => {
+test("a press on the update's control, and the card's yes, Try again and close, are told to cyfr, each from its own page alone", async () => {
   await signedIn()
-  press("http://127.0.0.1:7340/rail/update")
+  assert.ok(press("http://127.0.0.1:7340/rail/update?step=app").prevented, "the rail's press loads nothing")
   await settled()
-  const u = updateWindow()
+  assert.deepEqual(sent("update-pressed"), [{version: VERSION, type: "update-pressed", step: "app"}])
+  assert.equal(card(), undefined, "a press opens nothing by itself")
+  const c = await cards()
   for (const no of [HOME + "/", "http://127.0.0.1:7340/update/start", "http://127.0.0.1:7340/update/start?offer=3&target=9.9.9",
     "http://127.0.0.1:7340/", "http://127.0.0.1:7340/bootstrap/#token=x"]) {
-    assert.ok(navigate(u, no).prevented, no)
+    assert.ok(navigate(c, no).prevented, no)
   }
-  assert.ok(redirected(u, "http://127.0.0.1:7340/update/start?offer=3").prevented)
-  await settled()
-  assert.deepEqual(sent("update"), [], "no load and no redirect of its says yes")
+  assert.ok(redirected(c, "http://127.0.0.1:7340/update/start?offer=3").prevented)
   assert.ok(navigate(content(), "http://127.0.0.1:7340/update/start?offer=3").prevented, "the CYFR's page")
   assert.ok(navigate(rail(), "http://127.0.0.1:7340/update/start?offer=3").prevented, "the rail")
   await settled()
-  assert.deepEqual(sent("update"), [], "no other page says yes")
-  assert.ok(navigate(u, "http://127.0.0.1:7340/update/start?offer=3").prevented, "the yes loads nothing")
+  assert.deepEqual(sent("update"), [], "nothing else says yes")
+  for (const act of ["start?offer=3", "press?step=stack", "close"]) assert.ok(navigate(c, "http://127.0.0.1:7340/update/" + act).prevented, act)
   await settled()
   assert.deepEqual(sent("update"), [{version: VERSION, type: "update", offer: 3}])
-  assert.ok(navigate(u, "http://127.0.0.1:7340/update/close").prevented)
-  await settled()
-  assert.ok(u.destroyed, "Close closes it")
+  assert.deepEqual(sent("update-pressed").at(-1), {version: VERSION, type: "update-pressed", step: "stack"})
   assert.deepEqual(sent("update-closed"), [{version: VERSION, type: "update-closed"}])
-  press("http://127.0.0.1:7340/rail/update")
-  await settled()
-  updateWindow().destroy()
-  await settled()
-  assert.equal(sent("update-closed").length, 2, "the window's own close is told too")
+  assert.ok(!c.destroyed, "it goes once cyfr says so")
 })
 
-test("the app the update opened again (--updated) opens Update CYFR on its record as cyfr is ready, over the chooser, and only then", async () => {
-  reset()
+test("the app an update opened again (--updated) tells its first cyfr so and no later one, and opens nothing by itself", async () => {
   world.updatedSwitch = ""
   try {
-    startApp({cyfr: "/opt/cyfr/resources/cyfr", keyStore: false, say: () => {}})
-    await settled()
-    child.say({type: "ready", url: READY, rail: RAIL, update: UPDATE})
-    await settled()
-    assert.equal(updateWindow()?.webContents.url, UPDATE + "&updated=1", "Update CYFR opened by itself, on the update's record")
-    assert.ok(content().webContents.url.startsWith(CHOOSER_AT), "beside the chooser")
+    await signedIn()
   } finally {
     world.updatedSwitch = undefined
   }
-  reset()
-  startApp({cyfr: "/opt/cyfr/resources/cyfr", keyStore: false, say: () => {}})
-  await settled()
-  child.say({type: "ready", url: READY, rail: RAIL, update: UPDATE})
-  await settled()
-  assert.equal(updateWindow(), undefined, "opened plainly, it opens nothing by itself")
-})
-
-test("Update CYFR closes as the cyfr that served it ends: a press of the rail's foot then opens the next cyfr's", async () => {
-  await signedIn()
-  press("http://127.0.0.1:7340/rail/update")
-  await settled()
-  const prior = updateWindow()
-  assert.ok(prior && !prior.destroyed)
+  assert.deepEqual(world.spawned, [["desktop-serve", "--updated"]])
+  assert.equal(card(), undefined)
+  assert.equal(world.windows.filter((w) => w instanceof BrowserWindow).length, 0)
   const old = child
   mock.timers.enable({apis: ["setTimeout"]})
   try {
@@ -1594,13 +1526,30 @@ test("Update CYFR closes as the cyfr that served it ends: a press of the rail's 
     await turns()
     old.emit("exit", null, "SIGKILL")
     await turns()
-    assert.ok(prior.destroyed, "the old cyfr's window is closed with it")
+  } finally {
+    mock.timers.reset()
+  }
+  assert.deepEqual(world.spawned, [["desktop-serve", "--updated"], ["desktop-serve"]])
+})
+
+test("the update's card goes as the cyfr that served it ends, and the next cyfr's has its own read token", async () => {
+  await signedIn()
+  const prior = await cards()
+  const old = child
+  mock.timers.enable({apis: ["setTimeout"]})
+  try {
+    select(PORT_B)
+    await turns()
+    mock.timers.tick(DEPARTURE_MS)
+    await turns()
+    old.emit("exit", null, "SIGKILL")
+    await turns()
+    assert.ok(prior.destroyed, "the old cyfr's card is closed with it")
     const next = UPDATE.replace(/=.*/, "=bmV3")
     child.say({type: "ready", url: READY, rail: RAIL, update: next})
+    child.say({type: "update-shown"})
     await turns()
-    press("http://127.0.0.1:7340/rail/update")
-    await turns()
-    assert.equal(updateWindow().webContents.url, next, "the next cyfr's page, with its own read token")
+    assert.ok(card().webContents.url.startsWith(next + "&as="), "the next cyfr's page")
   } finally {
     mock.timers.reset()
   }
@@ -1866,7 +1815,7 @@ test("Forget in a row's menu has cyfr forget that CYFR only once the person conf
   assert.deepEqual(world.cleared, [], "main has nothing of it to clear")
 })
 
-// What the rail offers, Update CYFR and Sign out among it, is reached by keys
+// What the rail offers, an update and Sign out among it, is reached by keys
 // as by the pointer: F6 moves the keyboard from the page to the rail, the
 // list or the foot, and back, as a browser's F6 moves it between its parts.
 // F6 with a modifier is the page's.
@@ -1925,17 +1874,17 @@ test("Rename in a row's menu has the rail's own row take the name, in the page a
 })
 
 // The person at the list's foot: a menu main draws under their name, with
-// Update CYFR and Sign out.
-test("the person at the list's foot opens a menu under their name with Update CYFR and Sign out, which cyfr is told only once it is chosen", async () => {
+// Check for updates and Sign out.
+test("the person at the list's foot opens a menu under their name with Check for updates and Sign out, which cyfr is told only once it is chosen", async () => {
   await signedIn()
   const page = content()
   assert.ok(press("http://127.0.0.1:7340/rail/account?name=" + encodeURIComponent("@ada")).prevented)
   let menu = world.popups.at(-1)
   assert.deepEqual([menu.popped, menu.items.map((i) => i.type ?? i.label), menu.items[0].enabled],
-    [[{window: frame()}], ["@ada", "separator", "Update CYFR", "Sign out"], false])
-  choose(menu, "Update CYFR")
+    [[{window: frame()}], ["@ada", "separator", "Check for updates", "Sign out"], false])
+  choose(menu, "Check for updates")
   await settled()
-  assert.ok(updateWindow(), "Update CYFR's window")
+  assert.deepEqual(sent("update-pressed"), [{version: VERSION, type: "update-pressed", step: "check"}])
   assert.ok(press("http://127.0.0.1:7340/rail/account?name=" + encodeURIComponent("@ada")).prevented)
   menu = world.popups.at(-1)
   await settled()
@@ -2871,21 +2820,20 @@ test("the screen's first page is the chooser with its rail, as a desktop's: the 
   assert.ok(child.heard.some((m) => m.type === "shutdown"), "cyfr is shut down")
 })
 
-// On the box's screen Update CYFR opens from the rail's foot over the
-// box's window, as a confirmation window does, with a CYFR open; a lock
-// closes it with the page.
-test("on the box's screen the rail's foot opens Update CYFR over its window, and a lock closes it", ON_LINUX, async () => {
+// On the box's screen, which has no person's initial, the card stands at the
+// control over the rail's end; a lock closes it with the page.
+test("on the box's screen the update's card stands at its control, and a lock closes it", ON_LINUX, async () => {
   await screenStarted()
   assert.ok(await opens())
-  press("http://127.0.0.1:7340/rail/update")
+  press("http://127.0.0.1:7340/rail/update?step=app")
   await settled()
-  const u = updateWindow()
-  assert.ok(u, "Update CYFR's window opened")
-  assert.equal(u.options.parent, frame(), "over the box's window")
+  assert.deepEqual(sent("update-pressed"), [{version: VERSION, type: "update-pressed", step: "app"}])
+  const c = await cards()
+  assert.equal(c.bounds.at(-1).y, frame().at.height - 21 - 120)
   child.say({type: "locked", home: HOME})
   await settled()
-  assert.ok(u.destroyed, "a lock closes it")
-  assert.equal(updateWindow(), undefined)
+  assert.ok(c.destroyed, "a lock closes it")
+  assert.equal(card(), undefined)
 })
 
 test("main's own lock on the screen, of a page lost, closes the content and its confirmation before anything is awaited, and the chooser waits for cyfr's locked", ON_LINUX, async () => {

@@ -48,6 +48,12 @@ const END_WAITS_MS = 5000
 // foot under the page.
 const RAIL = 72
 const FOOT = 48
+// The update's card beside the rail: its width at most, and how far above the
+// window's foot its own stands, so its pointer (update.css) meets the middle
+// of the control, over the person's initial or on a box, which has none, at
+// the rail's end, or of that initial (rail.css).
+const CARD = 330
+const CARD_FOOT = {control: 73, box: 21, person: 2}
 // What the window shows where no page has painted yet: the app's pages'
 // ground, the console's surface-base (internal/desktop/assets/tokens.css,
 // which tokens.test.mjs holds this to).
@@ -170,7 +176,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   }
 
   app.commandLine.appendSwitch("host-resolver-rules", LOCALHOST_IS_IPV4)
-  let state = initial(screen, app.commandLine.hasSwitch("updated"))
+  let state = initial(screen)
   let child = null
   let frame = null // the app's one window, holding the rail and the content
   let keyboardHeld = null // the part of frame that last held the keyboard, "rail" or "content" (keyboardBack)
@@ -184,7 +190,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   const children = new Set() // the content's confirmation windows
   let confirmation = null // the one of them that shows, hidden ones not (showConfirmation)
   let accountView = null // the passkey's page, shown over the content
-  let updateWindow = null // Update CYFR's window, over the content
+  let card = null // the update's card, a view beside the rail: {url, view, height, at}
   let generation = 0
   // Every page closed and not yet gone, and the sessions it used, which a
   // departure waits for (part).
@@ -222,12 +228,13 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     if (effect.rail) openRail(effect.rail.url)
     if (effect.account) openAccount(effect.account.url)
     if (effect.unaccount) closeAccount()
-    if (effect.update) openUpdate(effect.update.url)
-    if (effect.unupdate) closeUpdate()
+    if (effect.update) openCard(effect.update.url)
+    if (effect.sized) sizeCard(effect.sized)
+    if (effect.unupdate) closeCard()
     if (effect.menu) rowMenu(effect.menu)
     if (effect["account-menu"]) {
       railMenu([{label: effect["account-menu"].name, enabled: false}, {type: "separator"},
-        {label: "Update CYFR", click: () => on({type: "update-chosen"})}, {label: "Sign out", click: () => on({type: "sign-out-chosen"})}])
+        {label: "Check for updates", click: () => on({type: "check-chosen"})}, {label: "Sign out", click: () => on({type: "sign-out-chosen"})}])
     }
     if (effect.listed !== undefined) {
       listed = effect.listed
@@ -468,6 +475,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     if (screen) f.maximize()
     f.show()
     if (railURL) openRail(railURL)
+    if (card) openCard(card.url)
     return f
   }
   // The frames main closed itself, whose close is no quit.
@@ -476,7 +484,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     unmenu()
     const f = frame
     frame = null
-    closeUpdate()
+    dropCard()
     if (rail && !rail.webContents.isDestroyed()) rail.webContents.close()
     rail = null
     if (f && !f.isDestroyed()) {
@@ -496,7 +504,8 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   // rail is the part that last held the keyboard only when they pressed or
   // typed in it (openRail).
   function keyboardBack() {
-    if (keyboardHeld === "rail" && rail) give(rail)
+    if (keyboardHeld === "card" && card?.view) give(card.view)
+    else if (keyboardHeld === "rail" && rail) give(rail)
     else keyboardToContent()
   }
   // The page the person sees: the passkey's page while it shows over the
@@ -505,13 +514,13 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
 
   // The one way the app gives the keyboard to anything, `to` what it is
   // asked for, a view of its window or a window. What stands over that holds
-  // it first, in this order: a confirmation's window, then Update CYFR's
-  // while it is open, then `to`. A page given the keyboard behind either
-  // brings the app's window forward again, which takes the keyboard from it,
-  // and where no window manager keeps it on top covers it too.
+  // it first: a confirmation's window, then `to`. A page given the keyboard
+  // behind one brings the app's window forward again, which takes the
+  // keyboard from it, and where no window manager keeps it on top covers it
+  // too.
   function give(to) {
     const stands = (w) => w && !w.isDestroyed() ? w : null
-    const holder = stands(confirmation) ?? stands(updateWindow) ?? to
+    const holder = stands(confirmation) ?? to
     if (holder instanceof WebContentsView) {
       if (alive(holder)) holder.webContents.focus()
     } else stands(holder)?.focus()
@@ -544,6 +553,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     if (scheme === railScheme) return
     railScheme = scheme
     if (rail && railURL && !rail.webContents.isDestroyed()) rail.webContents.loadURL(railAddress(railURL)).catch(() => {})
+    tellCard()
   }
   // Where the content is: the window's content area beside the list, or
   // above the foot.
@@ -563,9 +573,11 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       // the page's first load committed replaces that load, and must give
       // the page what that load would have.
       rail.webContents.loadURL(railAddress(railURL)).catch(() => {})
+      tellCard()
     }
     if (content) content.setBounds(contentRect())
     if (accountView) accountView.setBounds(contentRect())
+    layCard()
   }
   // A window over the content: centred in its rectangle, on the screen.
   function overContent(width, height) {
@@ -669,7 +681,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   }
 
   // The app's own memory session, which holds nothing but its own pages:
-  // the rail and Update CYFR.
+  // the rail and the update's card.
   let appStore = null
   function appSession() {
     if (!appStore) {
@@ -681,7 +693,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
 
   // F6 moves the keyboard from `contents` to the other part of the window,
   // the rail or the page on top (`to`), as a browser's F6 moves it between
-  // its parts: what the rail offers, Update CYFR and Sign out among it, is
+  // its parts: what the rail offers, an update and Sign out among it, is
   // reached by keys as by the pointer.
   function partKey(contents, to) {
     contents.on("before-input-event", (event, input) => {
@@ -725,33 +737,74 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     rail.webContents.loadURL(railAddress(url)).catch(() => {})
   }
 
-  // Update CYFR's window over the content, in the app's own session,
-  // whose every navigation is an act or nothing (states.js, window
-  // "update"): shown, or brought forward where it is. A page that failed
-  // to load closes it, and one lost is loaded again; its close, the
-  // person's or main's, is told to cyfr.
-  const updateOpen = () => !!updateWindow && !updateWindow.isDestroyed()
-  function openUpdate(url) {
-    ensureFrame()
-    if (updateOpen()) return give(updateWindow)
-    const w = window(appSession(), {...overContent(560, 640), parent: frame, title: "Update CYFR"}, (w) => ({
-      failed: closingLoad(() => { if (!w.isDestroyed()) w.destroy() }),
-      lost: () => { if (!w.isDestroyed()) w.webContents.reload() }
-    }))
-    updateWindow = w
-    confine(w.webContents, "update")
-    w.on("closed", () => {
-      if (updateWindow === w) updateWindow = null
-      on({type: "update-closed"})
+  // The update's card at `url`, in the app's own session, whose every
+  // navigation is an act or nothing (states.js, window "update"): a view over
+  // the content, told what the rail is told, and laid out once its page says
+  // how high it is (sizeCard). A page that failed to load or was lost is
+  // loaded again. A window made meanwhile loads it itself (ensureFrame).
+  function openCard(url) {
+    dropCard()
+    card = {url, view: null, height: 0, at: "control"}
+    if (!frame || frame.isDestroyed()) return
+    const v = new WebContentsView({webPreferences: {...SECURE, session: appSession()}})
+    card.view = v
+    // The page draws its own shape, its shadow over what lies under it.
+    v.setBackgroundColor("#00000000")
+    const contents = v.webContents
+    confine(contents, "update")
+    contents.on("focus", () => {
+      if (card?.view === v) keyboardHeld = "card"
     })
-    w.loadURL(url).catch(() => {})
+    partKey(contents, () => {
+      if (rail && !rail.webContents.isDestroyed()) {
+        keyboardHeld = "rail"
+        give(rail)
+      }
+    })
+    const again = () => { if (card?.view === v) openCard(url) }
+    ends(contents, {failed: closingLoad(() => setTimeout(again, 2000)), lost: again})
+    frame.contentView.addChildView(v)
+    layCard()
+    contents.loadURL(railAddress(url)).catch(() => {})
   }
-
-  // Update CYFR's window closed, by main: by its Close, with the app's
-  // window, or as the cyfr that served it ends, whose read token and offer
-  // end with it, so no press of it reaches the next.
-  function closeUpdate() {
-    if (updateOpen()) updateWindow.destroy()
+  // The card stands over whatever the window shows, added or not since.
+  function layCard() {
+    if (!card?.view || !frame || frame.isDestroyed()) return
+    const {width, height} = frame.getContentBounds()
+    const left = asList() ? RAIL : 0
+    const w = Math.min(CARD, width - left)
+    const foot = asList() ? CARD_FOOT[card.at === "control" && screen ? "box" : card.at] : FOOT
+    const h = Math.min(card.height, height - foot)
+    card.view.setBounds({x: asList() ? left : Math.round((width - w) / 2), y: height - foot - h, width: w, height: h})
+    frame.contentView.addChildView(card.view)
+  }
+  // One that was asked for takes the keyboard, once, while the rail its press
+  // was on still holds it.
+  function sizeCard({height, at, keys}) {
+    if (!card?.view) return
+    const first = !card.height
+    Object.assign(card, {height, at})
+    layCard()
+    if (first && keys && keyboardHeld === "rail") give(card.view)
+  }
+  function tellCard() {
+    if (alive(card?.view)) card.view.webContents.loadURL(railAddress(card.url)).catch(() => {})
+  }
+  function closeCard() {
+    const held = keyboardHeld === "card"
+    dropCard()
+    card = null
+    if (!held) return
+    keyboardHeld = "rail"
+    keyboardBack()
+  }
+  // Its view taken from the window and destroyed.
+  function dropCard() {
+    const v = card?.view
+    if (!v) return
+    card.view = null
+    if (frame && !frame.isDestroyed()) frame.contentView.removeChildView(v)
+    if (alive(v)) v.webContents.close()
   }
 
   // The content's view, at `address` in session `ses`: what showed before
@@ -1099,6 +1152,9 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     return (act) => (...args) => run && child === run ? act(...args) : undefined
   }
   let readiness = null
+  // Whether an update the app started opened it again (--updated), which the
+  // first cyfr is told and no later one, so how it went is said once.
+  let updated = app.commandLine.hasSwitch("updated")
   let quitting = false
 
   // A fresh cyfr in place of one that did not answer a departure in time:
@@ -1111,7 +1167,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   function restartCyfr() {
     const old = child
     child = null
-    closeUpdate()
+    closeCard()
     clearTimeout(readiness)
     if (!old || old.exitCode !== null || old.signalCode !== null) return startCyfr()
     let started = false
@@ -1130,8 +1186,9 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   function startCyfr() {
     const mine = screen
       ? spawn(cyfr, ["internal", "screen-shell"], {cwd: screen, stdio: ["pipe", "pipe", "pipe"]})
-      : spawn(cyfr, ["desktop-serve"], {stdio: ["pipe", "pipe", "pipe"], windowsHide: true})
+      : spawn(cyfr, ["desktop-serve", ...(updated ? ["--updated"] : [])], {stdio: ["pipe", "pipe", "pipe"], windowsHide: true})
     child = mine
+    updated = false
     // A cyfr that ended before it read what main wrote it, as one that finds
     // its port taken does, is no error of main's, which the engine would
     // show a person in a dialog of its own that stops the app: its exit says
@@ -1183,7 +1240,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     })
     mine.on("error", (e) => heard({type: "gone", why: `it could not start (${e.message})`}))
     mine.on("exit", (code, signal) => {
-      if (child === mine) closeUpdate()
+      if (child === mine) closeCard()
       if (!quitting) heard({type: "gone", why: last.replace(/^Error: /, "") || `it exited (${signal ?? code})`})
     })
   }

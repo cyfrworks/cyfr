@@ -785,33 +785,25 @@ func TestTheServiceAnswersWhereItsSocketTakesThisAccount(t *testing.T) {
 	}
 }
 
-// Update CYFR's offer asks the road as its run meets it, never by
-// connecting: where the service's socket takes this account the page
-// offers the yes, saying the service makes the update and what happens
-// where it then cannot; where not, why, and the sudo road's check, here
-// a sudo that would ask for a password: no yes, the line to run instead.
-func TestThePageOffersTheServiceWhereItsSocketAnswers(t *testing.T) {
-	for _, c := range []struct {
-		why, says string
-		yes       bool
-	}{
-		{"", "CYFR's update service installs it, with no password; where the service cannot, the update says why and goes through sudo, which needs a terminal to ask for your password.", true},
-		{"is not on this machine", "CYFR's update service is not on this machine, so the update goes through sudo.", false},
-		{"serves the sudo group's accounts alone", "CYFR's update service serves the sudo group's accounts alone, so the update goes through sudo.", false},
-	} {
+// A press on Update app asks the road as its run meets it, never by
+// connecting: where the service's socket takes this account the update
+// starts, with no password; where not, the sudo road's check decides, here a
+// sudo that would ask for one, so the person gets the command to run.
+func TestAPressStartsTheUpdateWhereTheServicesSocketAnswers(t *testing.T) {
+	for why, starts := range map[string]bool{"": true, "is not on this machine": false, "serves the sudo group's accounts alone": false} {
 		newAppScenario(t, "0.9.0", "0.10.0", "0.9.0")
 		machine.passwordless = func() bool { return false }
 		saved, savedAnswers, savedDial := appRoadHere, serviceAnswers, dialAppUpdate
 		appRoadHere = func() appRoad { return &serviceRoad{} }
-		serviceAnswers = func() string { return c.why }
+		serviceAnswers = func() string { return why }
 		dialAppUpdate = func() (net.Conn, error) {
-			t.Error("the offer connected to the service")
+			t.Error("the press's check connected to the service")
 			return nil, errors.New("not here")
 		}
-		p := windowOffer(context.Background(), t.TempDir(), "")
+		p := windowOffer(context.Background(), "app", "0.10.0", "")
 		appRoadHere, serviceAnswers, dialAppUpdate = saved, savedAnswers, savedDial
-		if !slices.Contains(p.Says, c.says) || (p.Step == "app") != c.yes || (p.Terminal == "") != c.yes {
-			t.Errorf("with the socket %q the page offered %+v", c.why, p)
+		if (p.Step == "app") != starts || (p.Terminal == "cyfr update --version 0.10.0") == starts {
+			t.Errorf("with the socket %q the press is answered %+v", why, p)
 		}
 	}
 }

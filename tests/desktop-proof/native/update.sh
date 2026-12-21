@@ -38,38 +38,31 @@
 #   reopened     the app the update closed is gone and the app opens
 #                again: a new process, whose sign-in answers
 #
-# Then A again, and the same update by the app's own window, as a person
-# makes it with nobody signed in: a click on the app's foot, Update CYFR,
-# under the sign-in, opens its window, and
-# Return presses its focused button (xdotool on Linux, System Events and
-# CoreGraphics on macOS, user32 on Windows). The newest
-# release is the folder's file latest. A docker that records each call is
+# Then A again, and the same update from the app, as a person makes it with
+# nobody signed in: presses on the control at the app's foot, under the
+# sign-in (xdotool on Linux, System Events and CoreGraphics on macOS, user32
+# on Windows), and nothing else. The newest release is the folder's file
+# latest, which the app reads as it opens. A docker that records each call is
 # first on the app's PATH:
 #
-#   window_opened      the app's foot under the sign-in opens Update CYFR,
-#                      offering the
-#                      newest release, U
-#   window_unverified  its yes runs the update, which refuses before
-#                      anything closes: Update CYFR says U did not verify,
-#                      the same app runs at A and answers, and Update CYFR
-#                      offers U again
-#   window_update      with B the newest, its yes closes the app, which
-#                      opens again at B, a new process, with Update CYFR
-#                      open by itself saying the app is release B, as its
-#                      page read from the record of the update to B; no
-#                      docker was called, and on Linux, through the update
-#                      service, no sudo either
-#   window_record      Close on that window (Escape) leaves the record,
-#                      the last update's, as it was
-#
-# What Update CYFR says is read from its window's title, which its page
-# sets from what it was served (internal/desktop/assets/update.js): what
-# the page was given, not what a person saw drawn.
-#   window_terminal    (Linux) where the update service's socket does not
+#   press_unverified   with U the newest, the press runs the update, which
+#                      refuses before anything closes: its record ends on the
+#                      sentence that the download did not pass its check, the
+#                      app shows its card, and the same app runs at A and
+#                      answers
+#   press_update       with B the newest, one press closes the app, which
+#                      opens again at B, a new process told an update opened
+#                      it (--updated); no docker was called, and on Linux,
+#                      through the update service, no sudo either
+#   press_terminal     (Linux) where the update service's socket does not
 #                      answer (stopped for the row) and sudo would ask for a
-#                      password, Update CYFR offers no yes but the line to
-#                      run in a terminal, the app running on and no update
-#                      begun
+#                      password, the press begins no update and the app shows
+#                      its card
+#
+# What the control and the card say is the app's own tests'
+# (internal/desktop/update_test.go, desktop/test/rail-page.test.mjs and
+# update-page.test.mjs): here the press, the installer and the restart are
+# the system's own.
 #
 # and on Linux, of the app's update service
 # (apps/codex/cmd/app_service_linux.go):
@@ -173,7 +166,7 @@ release_of() { "$CARRIED" --version 2>/dev/null | sed -n '1s/^cyfr version //p' 
 
 # The installed app's main processes, by the system's own ids: its
 # executable with no engine --type, which its helpers carry, alone or with
-# --updated, as the update Update CYFR started opens it again.
+# --updated, as an update the app started opens it again.
 app_pids() {
   if [ "$OS" = windows ]; then
     pwsh -NoProfile -NonInteractive -Command \
@@ -228,25 +221,14 @@ quit_all() {
   return 1
 }
 
-# The record of an update Update CYFR started (cmd/desktop.go): in the
+# The record of an update the app started (cmd/desktop.go): in the
 # device's folder.
 case "$OS" in
   windows) RECORD="$(cygpath -u "$USERPROFILE")/.cyfr/device/update.log" ;;
   *) RECORD="$HOME/.cyfr/device/update.log" ;;
 esac
 
-# Whether a window of the app's has a title holding TEXT.
-titled() {
-  case "$OS" in
-    linux) xdotool search --name "$(printf '%s' "$1" | sed 's/[][\\.*^$+?(){}|]/\\&/g')" >/dev/null 2>&1 ;;
-    darwin) osascript -e 'tell application "System Events" to get name of every window of (every process whose name is "CYFR")' 2>/dev/null | grep -qF "$1" ;;
-    windows) windows_titles | grep -qF "$1" ;;
-  esac
-}
-untitled() { ! titled "$1"; }
-
-# Every visible window's title and rectangle on Windows, owned ones such as
-# Update CYFR's among them, which UI Automation lists under their owner.
+# Every visible window's title and rectangle on Windows.
 windows_titles() {
   pwsh -NoProfile -NonInteractive -Command '
     Add-Type @"
@@ -356,7 +338,7 @@ windows_said() {
   esac
 }
 
-# A click on the app's foot, Update CYFR, under the sign-in, once the app's
+# A click on the control at the app's foot, under the sign-in, once the app's
 # window is placed at the screen's corner at 1000 by 700, which a runner's
 # screen holds whole: in the middle of the foot, 24 points from its bottom.
 press_update() {
@@ -412,108 +394,15 @@ public static class U {
   esac
 }
 
-# Update CYFR opened from the app's foot, its title holding TEXT: pressed
-# again until it shows, as a person presses again a press the app missed
-# while its page was still loading.
-opens_update() {
-  local tries
-  for tries in 1 2 3 4 5 6; do
-    press_update && within 10 titled "$1" && return 0
+# press_until COMMAND...: the control pressed until COMMAND succeeds, as a
+# person presses again a press the app missed while its page was loading. A
+# press on Check for updates, which the foot offers until the app has read
+# the newest release, only reads it.
+press_until() {
+  for _ in 1 2 3 4 5 6; do
+    press_update && within 10 "$@" && return 0
   done
   return 1
-}
-
-# A key, Return or Escape, pressed in Update CYFR's window.
-key() {
-  case "$OS" in
-    linux)
-      local W
-      W=$(xdotool search --onlyvisible --name '^Update CYFR' | tail -1)
-      [ -n "$W" ] || return 1
-      xdotool windowfocus --sync "$W" && xdotool key --clearmodifiers "$1" ;;
-    darwin)
-      local code=36
-      [ "$1" = Escape ] && code=53
-      osascript -e "tell application \"System Events\" to tell process \"CYFR\"
-        set frontmost to true
-        perform action \"AXRaise\" of (first window whose name starts with \"Update CYFR\")
-        key code $code
-      end tell" ;;
-    windows)
-      # The key goes to the foreground window: every other window is
-      # minimised (aside), Update CYFR is made the foreground window and the
-      # key sent only once it is, within 10 s, every window set aside again
-      # each time another holds the keys for two, or nothing is sent and the
-      # press fails naming the window that holds them. A background process
-      # may not hand the foreground on by itself: it joins the input of the
-      # foreground window's thread to do it.
-      local vk=13 until=$((SECONDS + 10)) holder status
-      [ "$1" = Escape ] && vk=27
-      while :; do
-        aside
-        holder=$(VK=$vk front_key); status=$?
-        [ "$status" = 2 ] || return "$status"
-        if [ "$SECONDS" -ge "$until" ]; then
-          echo "update: Update CYFR did not take the keys in 10 s; the window that holds them is $holder" >&2
-          return 1
-        fi
-      done ;;
-  esac
-}
-
-# Update CYFR made the foreground window within two seconds, and the key
-# VK pressed there: 2, saying the window that holds the keys, where
-# another kept them, and 1 where no Update CYFR shows.
-front_key() {
-  pwsh -NoProfile -NonInteractive -Command '
-        Add-Type @"
-using System; using System.Text; using System.Runtime.InteropServices;
-public static class K {
-  public delegate bool F(IntPtr h, IntPtr p);
-  [DllImport("user32.dll")] public static extern bool EnumWindows(F f, IntPtr p);
-  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
-  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool f);
-  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
-  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint f, UIntPtr e);
-  public static IntPtr Find(string prefix) {
-    IntPtr found = IntPtr.Zero;
-    EnumWindows((h, p) => {
-      var s = new StringBuilder(512);
-      if (IsWindowVisible(h) && GetWindowText(h, s, 512) > 0 && s.ToString().StartsWith(prefix)) { found = h; return false; }
-      return true;
-    }, IntPtr.Zero);
-    return found;
-  }
-  public static string Said(IntPtr h) {
-    var s = new StringBuilder(512); GetWindowText(h, s, 512);
-    uint p; GetWindowThreadProcessId(h, out p); string n = "none";
-    try { n = System.Diagnostics.Process.GetProcessById((int)p).ProcessName; } catch {}
-    return "\"" + s + "\" (" + n + ", " + p + ")";
-  }
-  public static bool Front(IntPtr t) {
-    IntPtr fg = GetForegroundWindow();
-    if (fg == t) return true;
-    uint pid; uint them = GetWindowThreadProcessId(fg, out pid); uint me = GetCurrentThreadId();
-    bool joined = them != 0 && them != me && AttachThreadInput(me, them, true);
-    BringWindowToTop(t); SetForegroundWindow(t);
-    if (joined) AttachThreadInput(me, them, false);
-    return GetForegroundWindow() == t;
-  }
-}
-"@
-        $t = [K]::Find("Update CYFR")
-        if ($t -eq [IntPtr]::Zero) { [Console]::Error.WriteLine("update: no Update CYFR window to press a key in"); exit 1 }
-        $until = (Get-Date).AddSeconds(2)
-        while (-not [K]::Front($t)) {
-          if ((Get-Date) -gt $until) { [Console]::Out.Write([K]::Said([K]::GetForegroundWindow())); exit 2 }
-          Start-Sleep -Milliseconds 200
-        }
-        [K]::keybd_event([byte]$env:VK, 0, 0, [UIntPtr]::Zero); [K]::keybd_event([byte]$env:VK, 0, 2, [UIntPtr]::Zero)'
 }
 
 # msi_run FLAG MSI LOG: Windows Installer's FLAG (/i or /x) of MSI, as a
@@ -673,7 +562,7 @@ run() {
     fail reopened "the app the update closed ($before) $(alive "$before" && echo 'still runs' || echo 'is gone'), and $(running && echo 'one runs' || echo 'none runs') whose sign-in $(answers && echo answers || echo 'does not answer')"
   fi
 
-  window "$dir" "$arch"
+  pressed "$dir" "$arch"
   [ "$OS" != linux ] || service_checks
 
   echo "update: $CHECKS checks, $FAILED failed"
@@ -804,17 +693,29 @@ print(said)
 ' "$2" ${3:+"$3"}
 }
 
-# The update by Update CYFR, the app's own window, from A again.
-window() {
-  local dir=$1 arch=$2 before='' after='' docker
+# open_app: the installed app started as a person starts it, with a docker
+# that records each call first on its PATH, and on Linux the sudo that
+# records each run and runs nothing too, since the app's update goes through
+# the update service.
+open_app() {
+  local path="$LOGS/bin:$PATH"
+  [ "$OS" != linux ] || path="$LOGS/bin:$LOGS/nosudo:$PATH"
+  (CYFR_FOLDER="$LOGS/empty" PATH="$path" "$APP" >"$LOGS/app-press.log" 2>&1 &)
+  within 60 answers && within 10 running
+}
+record_ends() { [ "$(tail -n 1 "$RECORD" 2>/dev/null | tr -d '\r')" = "$1" ]; }
+card_shows() { grep -qF "CYFR: an update's card shows" "$LOGS/app-press.log"; }
+
+# The update by the app's own control, from A again.
+pressed() {
+  local dir=$1 arch=$2 before after docker
   quit_all
   if ! reinstall "$dir/$A/cyfr-desktop_${A}_${OS}_$arch.$EXT" "$dir/$B/cyfr-desktop_${B}_${OS}_$arch.$EXT" >"$LOGS/reinstall.log" 2>&1 ||
     [ "$(release_of)" != "$A" ]; then
-    fail window_opened "A could not be installed again: $(tail -5 "$LOGS/reinstall.log")"
+    fail press_unverified "A could not be installed again: $(tail -5 "$LOGS/reinstall.log")"
     return
   fi
   rm -f "$RECORD"
-  # A docker that records each call, first on the app's PATH.
   mkdir -p "$LOGS/bin"
   docker="$LOGS/docker.log"
   : >"$docker"
@@ -824,53 +725,37 @@ window() {
     printf '#!/bin/sh\necho "$*" >>"%s"\n' "$docker" >"$LOGS/bin/docker"
     chmod 755 "$LOGS/bin/docker"
   fi
+
   echo "$U" >"$dir/latest"
-  # On Linux the sudo that records each run and runs nothing is on the
-  # app's PATH too: the window's update goes through the update service.
-  local path="$LOGS/bin:$PATH"
-  [ "$OS" != linux ] || path="$LOGS/bin:$LOGS/nosudo:$PATH"
-  (CYFR_FOLDER="$LOGS/empty" PATH="$path" "$APP" >"$LOGS/app-window.log" 2>&1 &)
-  if within 60 answers && within 10 running; then
-    before=$(first_pid)
-  fi
-  if [ -n "$before" ] && opens_update "release $U"; then
-    pass window_opened "the app's foot under the sign-in opened Update CYFR offering $U"
+  local refused="Error: The download did not pass its check, so it was not installed." step=opened
+  if open_app && before=$(first_pid) &&
+    step=pressed && press_until test -s "$RECORD" &&
+    step=refused && within 60 record_ends "$refused" &&
+    step=told && within 20 card_shows &&
+    step=running && alive "$before" && answers && [ "$(release_of)" = "$A" ] &&
+    step=sudo && { [ "$OS" != linux ] || [ ! -s "$LOGS/sudo-runs" ]; }; then
+    pass press_unverified "the press refused U before anything closed, and the app at $A ($before) runs on, answering, its card shown"
   else
-    fail window_opened "no Update CYFR offering $U opened; the app's windows: $(windows_said | tr '\n' ';')"
+    fail press_unverified "not $step: the app $(alive "${before:-none}" && echo 'still runs' || echo 'no longer runs'), its cyfr answers '$(release_of)', sudo ran '$(cat "$LOGS/sudo-runs" 2>/dev/null)'; the record: $(tail -5 "$RECORD" 2>/dev/null | tr '\n' ';'); the app said: $(tail -5 "$LOGS/app-press.log" | tr '\n' ';'); its windows: $(windows_said | tr '\n' ';')"
     return
   fi
 
-  key Return
-  if within 120 titled "did not verify" && within 60 titled "release $U" && alive "$before" && answers && [ "$(release_of)" = "$A" ] &&
-    { [ "$OS" != linux ] || [ ! -s "$LOGS/sudo-runs" ]; }; then
-    pass window_unverified "the yes refused U before anything closed: the app at $A ($before) runs on, answering, and offers U again"
-  else
-    fail window_unverified "the app $(alive "$before" && echo still || echo 'no longer') runs, its cyfr answers '$(release_of)', sudo ran '$(cat "$LOGS/sudo-runs" 2>/dev/null)'; the record: $(tail -5 "$RECORD" 2>/dev/null)"
-  fi
-
-  # Close (Escape), then B the newest, Update CYFR again.
-  local step=closed
-  if key Escape && within 20 untitled "Update CYFR" && echo "$B" >"$dir/latest" &&
-    step=opened && opens_update "release $B" &&
-    step=pressed && key Return &&
-    step=closed-by-update && within 60 not_alive "$before" &&
+  # B the newest, which the app reads as it opens.
+  quit_all
+  echo "$B" >"$dir/latest"
+  step=opened
+  if open_app && before=$(first_pid) &&
+    step=closed && press_until not_alive "$before" &&
     step=reopened && within 120 running && within 60 answers && [ "$(release_of)" = "$B" ] &&
-    step=record && within 60 titled "The CYFR app is release $B" &&
+    step=record && within 60 record_ends "The CYFR app is release $B." &&
+    step=told && { [ "$OS" = windows ] || pgrep -x -f "$APP --updated" >/dev/null; } &&
     step=docker && [ ! -s "$docker" ] &&
     step=sudo && { [ "$OS" != linux ] || [ ! -s "$LOGS/sudo-runs" ]; }; then
     after=$(first_pid)
-    pass window_update "the app at $A ($before) closed and opened again at $B ($after), Update CYFR open on the record; no docker call"
+    pass press_update "the app at $A ($before) closed and opened again at $B ($after); no docker call"
   else
-    fail window_update "not $step: the app $(alive "$before" && echo 'still runs' || echo 'is gone'), its cyfr answers '$(release_of)', docker heard '$(cat "$docker")'; the windows: $(windows_said | tr '\n' ';'); the record: $(tail -8 "$RECORD" 2>/dev/null | tr '\n' ';')"
+    fail press_update "not $step: the app $(alive "${before:-none}" && echo 'still runs' || echo 'is gone'), its cyfr answers '$(release_of)', docker heard '$(cat "$docker")'; the windows: $(windows_said | tr '\n' ';'); the record: $(tail -8 "$RECORD" 2>/dev/null | tr '\n' ';')"
     return
-  fi
-
-  local kept
-  kept=$(sum "$RECORD" 2>/dev/null)
-  if [ -n "$kept" ] && key Escape && within 20 untitled "Update CYFR" && [ "$(sum "$RECORD" 2>/dev/null)" = "$kept" ]; then
-    pass window_record "Close left the record of the update to $B as it was"
-  else
-    fail window_record "the record $([ -e "$RECORD" ] && echo 'is there' || echo 'is gone'), Update CYFR $(titled "Update CYFR" && echo 'still shows' || echo closed)"
   fi
 
   [ "$OS" = linux ] || return
@@ -879,15 +764,17 @@ window() {
   # password (sudo -v); the drop-in's command is no other, so sudo -n
   # removes it.
   sudo -n systemctl stop cyfr-update.socket
-  local asks=/etc/sudoers.d/zz-cyfr-update-proof
+  local asks=/etc/sudoers.d/zz-cyfr-update-proof kept
   echo "$(id -un) ALL=(ALL) /usr/bin/false" | sudo -n tee "$asks" >/dev/null && sudo -n chmod 0440 "$asks"
+  kept=$(sum "$RECORD" 2>/dev/null)
+  quit_all
   echo "$U" >"$dir/latest"
   if sudo -n -v 2>/dev/null; then
-    fail window_terminal "sudo -v still asks this account for no password"
-  elif opens_update "needs a terminal" && alive "$after" && [ "$(sum "$RECORD" 2>/dev/null)" = "$kept" ]; then
-    pass window_terminal "Update CYFR offers no yes but the line to run in a terminal; the app ($after) runs on, no update begun"
+    fail press_terminal "sudo -v still asks this account for no password"
+  elif open_app && before=$(first_pid) && press_until card_shows && alive "$before" && [ "$(sum "$RECORD" 2>/dev/null)" = "$kept" ]; then
+    pass press_terminal "the press began no update and the app ($before) shows its card"
   else
-    fail window_terminal "the app $(alive "$after" && echo 'runs' || echo 'is gone'), the record $([ "$(sum "$RECORD" 2>/dev/null)" = "$kept" ] && echo 'as it was' || echo 'changed'): $(tail -5 "$LOGS/app-window.log")"
+    fail press_terminal "the app $(alive "${before:-none}" && echo 'runs' || echo 'is gone'), the record $([ "$(sum "$RECORD" 2>/dev/null)" = "$kept" ] && echo 'as it was' || echo 'changed'): $(tail -5 "$LOGS/app-press.log")"
   fi
   sudo -n rm -f "$asks"
   sudo -n systemctl start cyfr-update.socket

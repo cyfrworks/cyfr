@@ -401,8 +401,9 @@ func (r *serviceRoad) fetch(ctx context.Context, out io.Writer, before, target s
 		served.remove()
 		return r.tookSudo(ctx, out, before, target, said)
 	case err == nil:
+		// The service refused what it fetched itself.
 		served.remove()
-		return nil, errors.New(said)
+		return nil, unverified{errors.New(said)}
 	default:
 		served.remove()
 		return r.tookSudo(ctx, out, before, target, fmt.Sprintf("ended without an answer (%v)", err))
@@ -434,12 +435,10 @@ func relay(conn net.Conn, out io.Writer, s *staged) (what, said string, err erro
 }
 
 // elevate asks nothing of a run the service takes, and is the sudo road's
-// where it took that road. Not asking, before any fetch, as Update CYFR's
-// offer asks it (windowOffer), it is whether the service would take the
-// update, read from its socket alone and never by connecting, which
-// would start a request: where it would, it says so and what happens
-// when the service then cannot be used; where not, why, and then the sudo
-// road's check.
+// where it took that road. Not asking, before any fetch, as the app asks
+// it (appOffer), it is whether the service would take the update, read from
+// its socket alone and never by connecting, which would start a request;
+// where not, it says why, and then the sudo road's check.
 func (r *serviceRoad) elevate(out io.Writer, again string, ask bool) (func(), error) {
 	switch {
 	case ask && !r.sudo:
@@ -449,7 +448,6 @@ func (r *serviceRoad) elevate(out io.Writer, again string, ask bool) (func(), er
 	}
 	why := serviceAnswers()
 	if why == "" {
-		fmt.Fprintln(out, "CYFR's update service installs it, with no password; where the service cannot, the update says why and goes through sudo, which needs a terminal to ask for your password.")
 		return func() {}, nil
 	}
 	fmt.Fprintf(out, "CYFR's update service %s, so the update goes through sudo.\n", why)

@@ -14,19 +14,27 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"reflect"
 	"strings"
 	"time"
 
 	"github.com/cyfr/codex/internal/shell"
+	"github.com/cyfr/codex/internal/version"
 )
 
-// Update CYFR's one page, style and script, each allowed by its hash alone,
-// as the rail's are. Main shows the page in a window of its own over the
-// content, with the read token in its fragment: the page reads the offer
-// (/update/read) and shows it, and its yes is a navigation to an address
-// main alone answers (states.js ACTS), which then sends update with the
-// offer's number. So the page holds no credential that starts anything,
-// and nothing it says chooses the release, the folder or the yes.
+// The app's updates. There are two, each its own press and never both under
+// one: the app's own, offered while a release newer than this app is known,
+// and, once none is, the update of this computer's own CYFR where it is the
+// one open and behind the app. The rail draws the control (UpdateControl)
+// and a card beside it says what the control has no room for (UpdateCard).
+// This file decides both, words and all; the pages draw them. A press is a
+// navigation main alone answers (states.js ACTS), which sends cyfr the step
+// it named (Press) or the question's number (Yes), so neither page holds a
+// credential that starts anything.
+//
+// The card's one page, style and script are each allowed by its hash alone,
+// as the rail's are. Main shows it in a view of its own while there is a
+// card (TypeUpdateShown). Both pages read /update/read.
 var (
 	//go:embed assets/update.css
 	updateStyle string
@@ -44,90 +52,294 @@ var updatePolicy = "default-src 'none'; script-src " + hash(updateScriptText) + 
 
 var updatePage = `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>Update CYFR</title><style>` + updateStyleText + `</style>
+<title>Update</title><style>` + updateStyleText + `</style>
 ` + strings.TrimSuffix(updateMarkup, "\n") + `<script>` + updateScriptText + `</script></html>`
 
-// UpdateURL is Update CYFR's address main loads, the read token in its
-// fragment.
+// UpdateURL is the card's address main loads, the read token in its
+// fragment, which the rail reads the control with too.
 func (s *Service) UpdateURL() string { return shell.Origin + "/update/#read=" + s.ReadToken }
 
-// UpdateOffer is what Update CYFR shows: this app's release, the release
-// a yes goes to and what that yes does (Step: "app", the app's own update
-// as cyfr update makes it; "stack", this computer's own CYFR's, the change
-// shown; none where no yes is offered), in sentences for the person, and
-// the one line to run in a terminal where the app cannot make the update
-// itself. ID numbers it among this run's offers.
-type UpdateOffer struct {
-	ID       uint64   `json:"offer"`
-	App      string   `json:"app"`
-	Target   string   `json:"target,omitempty"`
-	Step     string   `json:"step,omitempty"`
-	Says     []string `json:"says"`
-	Terminal string   `json:"terminal,omitempty"`
-}
+// The steps a press names: the app's own update, this computer's own
+// CYFR's, and the look for a newer release a person asks for.
+const (
+	StepApp   = "app"
+	StepStack = "stack"
+	StepCheck = "check"
+)
 
-// UpdatePlan is an offer and what its yes starts: the app's own cyfr with
-// Args, for the folder Dir, which the run names as CYFR's.
+// ClosingApp is the line an app's update says as it closes the app: the
+// control says Restarting from there.
+const ClosingApp = "Closing the CYFR app..."
+
+// RunningOn begins the last line of an update that left a CYFR running, the
+// release and a full stop after it.
+const RunningOn = "CYFR is running on release "
+
+// UpdatePlan answers a press (Service.Offer) with one of: a run to start at
+// once (StepApp), a question whose yes starts the run (StepStack), a command
+// to run in a terminal instead (Terminal), or a refusal (Refused). With none
+// of them there is nothing to update, and Says says so.
 type UpdatePlan struct {
-	UpdateOffer
+	Step string
+	// Title and Says are the question's; Says alone stands above Terminal.
+	// Details is shown only once the person opens it.
+	Title   string
+	Says    []string
+	Details string
+	// Terminal is one line as this system's shell reads it.
+	Terminal string
+	Refused  string
+	// The run is the app's own cyfr with Args, for the CYFR in the folder
+	// Dir, "" for the app's own update.
 	Dir  string
 	Args []string
 }
 
-// updateRead is the page's read: the offer (none while it is worked out),
-// whether an update runs, what the last update's record holds, when it
-// was last written and the sentence that sums it up, whether that sentence
-// is the update's refusal (Failed), or why a yes started nothing; Seq is
-// the change it shows, as the rail's list's is, whether an update runs
-// among it.
+// UpdateControl is the control as the rail draws it. Busy has a spinner and
+// takes no press; Failed stands while the card says what failed.
+type UpdateControl struct {
+	Step   string `json:"step"`
+	Label  string `json:"label"`
+	Title  string `json:"title,omitempty"`
+	Busy   bool   `json:"busy,omitempty"`
+	Failed bool   `json:"failed,omitempty"`
+}
+
+// The kinds of card: a line that leaves by itself, the question, a command
+// to run in a terminal, and what failed.
+const (
+	cardLine     = "line"
+	cardQuestion = "question"
+	cardTerminal = "terminal"
+	cardFailed   = "failed"
+)
+
+// UpdateCard is the card as its page draws it. Offer numbers a question,
+// whose yes names it. Step is what a failed card's Try again presses, ""
+// for none.
+type UpdateCard struct {
+	Kind    string   `json:"kind"`
+	Title   string   `json:"title,omitempty"`
+	Says    []string `json:"says"`
+	Command string   `json:"command,omitempty"`
+	Details string   `json:"details,omitempty"`
+	Offer   uint64   `json:"offer,omitempty"`
+	Step    string   `json:"step,omitempty"`
+}
+
+// updateRead is both pages' read. Seq is the change it shows, as the rail's
+// list's is.
 type updateRead struct {
-	Offer   *UpdateOffer `json:"offer"`
-	Running bool         `json:"running,omitempty"`
-	Outcome string       `json:"outcome,omitempty"`
-	Failed  bool         `json:"failed,omitempty"`
-	Record  string       `json:"record,omitempty"`
-	At      string       `json:"at,omitempty"`
-	Refused string       `json:"refused,omitempty"`
-	Seq     uint64       `json:"seq"`
+	Control *UpdateControl `json:"control,omitempty"`
+	Card    *UpdateCard    `json:"card,omitempty"`
+	Seq     uint64         `json:"seq"`
 }
 
-// maxRecordShown bounds what of the record the page is given: its end,
-// where the outcome is.
-const maxRecordShown = 256 << 10
+// maxRecordShown bounds what of the record is read: its end, where the
+// outcome is.
+const maxRecordShown = 64 << 10
 
-// runsPoll is how often a read that shows an update running, which this
-// cyfr learns of from its locks alone (UpdateRuns), asks them again; a
-// variable so tests shorten it.
-var runsPoll = time.Second
+// The app looks for a newer release as it opens and once in each lookEvery
+// it stays open. It asks the clock each lookTick, since a timer of a day
+// does not count the hours a computer sleeps, and a look that failed is made
+// again at the next one. runsPoll is how often a run's record and an
+// update's locks are read. Variables so tests shorten them.
+var (
+	lookEvery = 24 * time.Hour
+	lookTick  = time.Hour
+	runsPoll  = time.Second
+	clock     = time.Now
+)
 
-// updating is Update CYFR's state, under s.mu: the offer held, if any, and
-// the work that makes it (generation counts each, so an offer worked out
-// for a CYFR left meanwhile is dropped); the offer whose yes started a
-// run, at most once each; whether that run, this cyfr's child, still
-// runs; why a yes started nothing; whether the window closed, after which
-// no offer is worked out until a page reads from its start: a read of the
-// page closing, woken by its close, works out none for the next window to
-// find; and the changes the page is shown.
+// updating is the updates' state, under s.mu.
 type updating struct {
-	offer      *UpdatePlan
-	offers     uint64
-	working    bool
-	closed     bool
+	// begun is whether main heard ready (BeginUpdates): nothing shows
+	// before. reopened is whether an update this app started opened it
+	// again and how that went is still to be said.
+	begun, reopened bool
+	// newest is the release newer than this app the last look found, and
+	// behind the folder of this computer's own CYFR while it is the one
+	// open and has an update.
+	newest, behind string
+	// working is the step of a press being worked out, and run the step of
+	// the run this cyfr started and waits for, each "" for none. closing is
+	// whether that run said ClosingApp.
+	working, run string
+	closing      bool
+	// card is the card shown, and plan what a question's yes starts;
+	// questions numbers them. generation counts the CYFRs opened and the
+	// locks, either of which drops a question and its working out.
+	card       *UpdateCard
+	plan       *UpdatePlan
+	questions  uint64
 	generation uint64
-	started    uint64
-	running    bool
-	refused    string
-	seq        uint64
+	// shown is what the pages are given, and told whether main was last
+	// told a card shows.
+	shown updateRead
+	told  bool
 }
 
-// voidOffer drops the offer held, under s.mu: the CYFR selected changed,
-// a lock came, by any road, its window closed, or its run ended. The page
-// reads the next.
-func (s *Service) voidOffer() {
-	s.update.offer = nil
-	s.update.generation++
-	s.update.seq++
+// BeginUpdates is main's ready queued: from now on the control and the card
+// show, and the app looks for a newer release. reopened is whether an update
+// this app started opened it again.
+func (s *Service) BeginUpdates(reopened bool) {
+	s.mu.Lock()
+	s.update.begun, s.update.reopened = true, reopened
+	s.showUpdate()
+	s.mu.Unlock()
+	if reopened {
+		go s.sayHowItWent()
+	}
+	if s.LooksItself {
+		go s.looks()
+	}
+}
+
+// looks looks for a newer release until the service ends. It finds and
+// shows, and installs nothing: every install begins with a press.
+func (s *Service) looks() {
+	var next time.Time
+	for {
+		// Round drops the monotonic reading, which stands still while the
+		// computer sleeps.
+		if now := clock().Round(0); !now.Before(next) {
+			next = now.Add(lookEvery)
+			if _, err := s.look(context.Background()); err != nil {
+				next = now.Add(lookTick)
+			}
+		}
+		s.mu.Lock()
+		ended, woken := s.ended, s.waitWoken()
+		s.mu.Unlock()
+		if ended {
+			return
+		}
+		select {
+		case <-woken:
+		case <-time.After(lookTick):
+		}
+	}
+}
+
+// look asks for a release newer than this app and keeps the answer, "" for
+// none.
+func (s *Service) look(ctx context.Context) (string, error) {
+	newest, err := s.Look(ctx)
+	if err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.update.newest = newest
+	s.showUpdate()
+	return newest, nil
+}
+
+// updateControl is the control now, under s.mu: what runs, then what
+// failed, then the app's own update, and only with none of these this
+// computer's own CYFR's.
+func (s *Service) updateControl() *UpdateControl {
+	u := &s.update
+	switch {
+	case u.run == StepStack:
+		return &UpdateControl{Step: StepStack, Label: "Updating", Busy: true}
+	case u.reopened, u.run == StepApp && u.closing:
+		return &UpdateControl{Step: StepApp, Label: "Restarting", Busy: true}
+	case u.run == StepApp, u.working == StepApp:
+		return &UpdateControl{Step: StepApp, Label: "Downloading", Busy: true}
+	case u.working != "":
+		return &UpdateControl{Step: u.working, Label: "Checking", Busy: true}
+	case u.card != nil && u.card.Kind == cardFailed && u.card.Step != "":
+		return &UpdateControl{Step: u.card.Step, Label: "Not updated", Failed: true}
+	case u.newest != "":
+		return &UpdateControl{Step: StepApp, Label: "Update app", Title: "Update the app to " + u.newest}
+	case u.behind != "":
+		return &UpdateControl{Step: StepStack, Label: "Update CYFR", Title: "Update CYFR to " + version.Version}
+	}
+	return nil
+}
+
+// showUpdate gives the pages what stands now where it changed, and tells
+// main where whether a card shows did, under s.mu. Nothing stands before
+// main's ready, nor on a box's screen while it is locked.
+func (s *Service) showUpdate() {
+	if !s.update.begun || s.ended {
+		return
+	}
+	now := updateRead{Seq: s.update.shown.Seq}
+	if !s.boxHeld() {
+		now.Control, now.Card = s.updateControl(), s.update.card
+	}
+	if now.Seq > 0 && reflect.DeepEqual(now, s.update.shown) {
+		return
+	}
+	now.Seq++
+	s.update.shown = now
 	s.wake()
+	if card := now.Card != nil; card != s.update.told {
+		s.update.told = card
+		typ := TypeUpdateHidden
+		if card {
+			typ = TypeUpdateShown
+		}
+		s.Tell(Message{Type: typ})
+	}
+}
+
+// showCard shows card in place of the one shown, with the plan a question's
+// yes starts, under s.mu.
+func (s *Service) showCard(card *UpdateCard, plan *UpdatePlan) {
+	s.update.card, s.update.plan = card, plan
+	s.showUpdate()
+}
+
+func lineCard(text string) *UpdateCard { return &UpdateCard{Kind: cardLine, Says: []string{text}} }
+
+// anotherCYFR says another CYFR opened, or a lock came, under s.mu: what
+// was asked or being worked out about the CYFR open before is dropped. The
+// app's own update is no CYFR's, and goes on, and so does the word of a
+// CYFR's update that failed, which starts that CYFR again.
+func (s *Service) anotherCYFR() {
+	u := &s.update
+	u.generation++
+	if u.working != StepApp {
+		u.working = ""
+	}
+	if u.card != nil && u.card.Kind == cardQuestion {
+		u.card, u.plan = nil, nil
+	}
+	s.readBehind()
+}
+
+// readBehind reads anew whether this computer's own CYFR, where it is the
+// one open, is behind the app, under s.mu.
+func (s *Service) readBehind() {
+	s.update.behind = ""
+	s.showUpdate()
+	home, generation := s.ownOpen(), s.update.generation
+	if home == "" || s.Behind == nil {
+		return
+	}
+	go func() {
+		project := s.project(home)
+		behind := project != "" && s.Behind(project)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if behind && s.update.generation == generation {
+			s.update.behind = project
+			s.showUpdate()
+		}
+	}()
+}
+
+// ownOpen is the address of this computer's own CYFR where it is the one
+// open, its pages serving a CYFR read from its folder (here), else "",
+// under s.mu.
+func (s *Service) ownOpen() string {
+	if s.here != nil && s.pages != nil {
+		return s.committed.Home
+	}
+	return ""
 }
 
 // project is the folder of this computer's own CYFR at home, as the list
@@ -140,9 +352,229 @@ func (s *Service) project(home string) string {
 	return list.Homes[home].Project
 }
 
-// updatePage serves Update CYFR's page and its one read, by the read
-// token alone, as the rail's are: a read whose seen is the change shown
-// now waits for the next, within chooserBound.
+// Press is main's press: the person's, on the control, on Try again or on
+// Check for updates, by the step it named. A step the control does not
+// offer now starts nothing, so a press meant for the app's update never
+// makes the CYFR's, nor the other way.
+func (s *Service) Press(step string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, stands := &s.update, s.update.shown.Control
+	if s.ended || !u.begun || s.boxHeld() || stands != nil && stands.Busy ||
+		step != StepCheck && (stands == nil || stands.Step != step) {
+		return
+	}
+	u.working = step
+	s.showCard(nil, nil)
+	generation, target, home := u.generation, u.newest, s.ownOpen()
+	go func() {
+		card, plan := s.answerPress(step, target, home)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.ended || step != StepApp && u.generation != generation {
+			return
+		}
+		u.working = ""
+		if card == nil && plan != nil && !s.boxHeld() {
+			s.startUpdate(*plan)
+			return
+		}
+		s.showCard(card, plan)
+	}()
+}
+
+// answerPress works out a press: the card it shows, a question's with its
+// plan; or, with no card, the plan to start at once; or neither, where the
+// control says it all.
+func (s *Service) answerPress(step, target, home string) (*UpdateCard, *UpdatePlan) {
+	ctx := context.Background()
+	if step == StepCheck || step == StepApp && target == "" {
+		var err error
+		if target, err = s.look(ctx); err != nil {
+			return &UpdateCard{Kind: cardFailed, Says: []string{"The newest release could not be read. Try again later."}, Details: err.Error()}, nil
+		}
+	}
+	project := ""
+	if home != "" {
+		project = s.project(home)
+	}
+	switch {
+	case step == StepCheck && target != "":
+		return nil, nil
+	case step == StepCheck && project != "" && s.Offer(ctx, StepStack, "", project).Step == StepStack:
+		s.mu.Lock()
+		s.update.behind = project
+		s.mu.Unlock()
+		return nil, nil
+	case step != StepStack && target == "":
+		return lineCard("The app is up to date."), nil
+	case step == StepStack && project == "":
+		return lineCard("Open the CYFR on this computer to update it."), nil
+	}
+	plan := s.Offer(ctx, step, target, project)
+	switch {
+	case plan.Refused != "":
+		return &UpdateCard{Kind: cardFailed, Says: []string{plan.Refused}, Details: plan.Details, Step: step}, nil
+	case plan.Terminal != "":
+		return &UpdateCard{Kind: cardTerminal, Says: plan.Says, Command: plan.Terminal}, nil
+	case plan.Step == StepApp:
+		return nil, &plan
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if plan.Step == StepStack {
+		s.update.questions++
+		return &UpdateCard{Kind: cardQuestion, Title: plan.Title, Says: plan.Says, Details: plan.Details, Offer: s.update.questions}, &plan
+	}
+	s.update.behind = ""
+	return &UpdateCard{Kind: cardLine, Says: plan.Says}, nil
+}
+
+// Yes is main's update: the person's yes to the question numbered n. Only
+// the question shown now starts what it asked, and only once.
+func (s *Service) Yes(n uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u := &s.update
+	if u.card == nil || u.card.Offer != n || u.plan == nil || s.ended || s.boxHeld() {
+		return
+	}
+	plan := *u.plan
+	u.card, u.plan = nil, nil
+	s.startUpdate(plan)
+}
+
+// CloseCard is main's update-closed: the person closed the card, or its line
+// has stood its while.
+func (s *Service) CloseCard() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.showCard(nil, nil)
+}
+
+// startUpdate starts plan's run, under s.mu, its output the record, made anew. One
+// while another update runs, by its locks, is refused before the record is
+// touched. The control says how far the run is until it ends; an app's run
+// that works closes this app before that.
+func (s *Service) startUpdate(plan UpdatePlan) {
+	folder := ""
+	if plan.Step == StepStack {
+		folder = plan.Dir
+	}
+	if s.UpdateRuns(folder) {
+		s.showCard(&UpdateCard{Kind: cardFailed, Says: []string{"Another update is changing CYFR on this computer. Nothing was started."}, Step: plan.Step}, nil)
+		return
+	}
+	wait, err := s.beginRun(plan)
+	if err != nil {
+		s.showCard(&UpdateCard{Kind: cardFailed, Says: []string{"The update could not be started. Nothing was changed."}, Details: err.Error(), Step: plan.Step}, nil)
+		return
+	}
+	s.update.run, s.update.closing = plan.Step, false
+	s.showCard(nil, nil)
+	ended := make(chan struct{})
+	go func() {
+		_ = wait()
+		close(ended)
+	}()
+	go s.follow(plan.Step, ended)
+}
+
+// follow shows how far the run of step is, by its record, until it ended,
+// and then how it went.
+func (s *Service) follow(step string, ended <-chan struct{}) {
+	for {
+		select {
+		case <-time.After(runsPoll):
+			closing := strings.Contains(readRecord(s.UpdateRecord), ClosingApp+"\n")
+			s.mu.Lock()
+			s.update.closing = closing
+			s.showUpdate()
+			s.mu.Unlock()
+			continue
+		case <-ended:
+		}
+		card := howItWent(step, readRecord(s.UpdateRecord))
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.update.run = ""
+		s.showCard(card, nil)
+		if step == StepStack {
+			s.readBehind()
+		}
+		return
+	}
+}
+
+// sayHowItWent says once how the update that opened this app again went, as
+// soon as it holds no lock.
+func (s *Service) sayHowItWent() {
+	for s.UpdateRuns("") {
+		time.Sleep(runsPoll)
+	}
+	record := readRecord(s.UpdateRecord)
+	card := lineCard("The app is now " + version.Version + ".")
+	if refusalOf(record) != "" {
+		card = appFailed(record)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.update.reopened = false
+	s.showCard(card, nil)
+}
+
+// howItWent is the card for a run of step that ended with record while this
+// app stayed open. The app's went wrong, since one that works closes the
+// app. The CYFR's worked where it says the CYFR runs, and a refusal beside
+// that says where it is reached.
+func howItWent(step, record string) *UpdateCard {
+	if step == StepApp {
+		return appFailed(record)
+	}
+	refusal, running := "", ""
+	for _, l := range strings.Split(record, "\n") {
+		if said, ok := strings.CutPrefix(l, refusalMark); ok {
+			refusal = said
+		}
+		if strings.HasPrefix(l, RunningOn) {
+			running = l
+		}
+	}
+	switch {
+	case running == "":
+		return &UpdateCard{Kind: cardFailed, Says: []string{"CYFR was not updated. Details says why, and what to do."}, Details: record, Step: StepStack}
+	case refusal == "":
+		return lineCard(running)
+	}
+	return &UpdateCard{Kind: cardFailed, Says: []string{running, refusal}, Details: record}
+}
+
+// refusalMark begins the line cyfr says a command's refusal on.
+const refusalMark = "Error: "
+
+// refusalOf is the one sentence an app's run was refused in, its record's
+// last line (cmd's windowRefusal), "" for one that was not: a line before
+// that begins so is a tool's own.
+func refusalOf(record string) string {
+	record = strings.TrimSpace(record)
+	said, refused := strings.CutPrefix(record[strings.LastIndex(record, "\n")+1:], refusalMark)
+	if !refused {
+		return ""
+	}
+	return said
+}
+
+func appFailed(record string) *UpdateCard {
+	return &UpdateCard{Kind: cardFailed, Says: []string{cmp.Or(refusalOf(record), "The update did not finish.")}, Details: record, Step: StepApp}
+}
+
+// boxHeld is a box's screen while it is locked, under s.mu: no update shows
+// or starts then.
+func (s *Service) boxHeld() bool { return s.Box != "" && s.boxLocked() }
+
+// updatePage serves the card's page, and the one read it and the rail make,
+// by the read token alone, as the rail's list is: a read whose seen is the
+// change shown now waits for the next, within chooserBound.
 func (s *Service) updatePage(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
@@ -187,202 +619,39 @@ func (s *Service) updatePage(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), chooserBound)
 	defer cancel()
-	if req.Seen == 0 {
-		s.mu.Lock()
-		s.update.closed = false
-		s.mu.Unlock()
-	}
 	for {
 		s.mu.Lock()
-		if s.ended {
-			s.mu.Unlock()
+		now, ended, woken := s.update.shown, s.ended, s.waitWoken()
+		s.mu.Unlock()
+		if ended {
 			http.Error(w, "This CYFR app has ended.", http.StatusServiceUnavailable)
 			return
 		}
-		s.workOffer()
-		woken := s.waitWoken()
-		s.mu.Unlock()
-		now := s.updateNow()
 		if now.Seq != req.Seen {
 			h.Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(now)
 			return
 		}
-		// An update this cyfr did not start ends with no word to it: its
-		// locks are asked again while one runs.
-		var poll <-chan time.Time
-		if now.Running {
-			poll = time.After(runsPoll)
-		}
 		select {
 		case <-woken:
-		case <-poll:
 		case <-ctx.Done():
 			return
 		}
 	}
 }
 
-// workOffer begins working out the offer, under s.mu, where none is held
-// and none is being worked out: Offer asks for the newest release and,
-// for this computer's own CYFR, its change; it is not bounded by the read
-// that began it.
-func (s *Service) workOffer() {
-	if s.update.offer != nil || s.update.working || s.update.closed || s.Offer == nil || s.boxHeld() {
-		return
-	}
-	s.update.working = true
-	// This computer's own CYFR is the one open where its pages serve a
-	// CYFR read from its folder (here).
-	generation, own := s.update.generation, ""
-	if s.here != nil && s.pages != nil {
-		own = s.committed.Home
-	}
-	go func() {
-		project := ""
-		if own != "" {
-			project = s.project(own)
-		}
-		plan := s.Offer(context.Background(), project)
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.update.working = false
-		if s.update.generation != generation || s.ended {
-			s.wake()
-			return
-		}
-		s.update.offers++
-		plan.ID = s.update.offers
-		s.update.offer = &plan
-		s.update.seq++
-		s.wake()
-	}()
-}
-
-// updateNow is the page's read now: whether an update runs is this
-// cyfr's own run or the locks an update holds, never what the record
-// says.
-func (s *Service) updateNow() updateRead {
-	record, at, _ := readRecord(s.UpdateRecord)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := updateRead{Refused: s.update.refused, Record: record}
-	if s.update.offer != nil {
-		offer := s.update.offer.UpdateOffer
-		out.Offer = &offer
-	}
-	out.Running = s.update.running || s.updateRuns()
-	out.Seq = 2 * (s.update.seq + 1)
-	if out.Running {
-		out.Seq++
-	}
-	if record != "" {
-		out.Outcome, out.Failed = outcome(record, out.Running)
-		out.At = at.UTC().Format("2006-01-02 15:04 UTC")
-	}
-	return out
-}
-
-// readRecord is the end of the record at path and when it was last
-// written, "" where there is none.
-func readRecord(path string) (string, time.Time, error) {
-	if path == "" {
-		return "", time.Time{}, nil
-	}
+// readRecord is the end of the record at path, "" where there is none.
+func readRecord(path string) string {
 	f, err := os.Open(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", time.Time{}, nil
-	}
 	if err != nil {
-		return "", time.Time{}, err
+		return ""
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return "", time.Time{}, err
-	}
-	if info.Size() > maxRecordShown {
+	if info, err := f.Stat(); err == nil && info.Size() > maxRecordShown {
 		_, _ = f.Seek(-maxRecordShown, io.SeekEnd)
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxRecordShown))
-	return string(data), info.ModTime(), err
-}
-
-// outcome sums up the record in a sentence, and says whether it is a
-// refusal: still running; its refusal, the last line cyfr ended on with;
-// else the last line it said, which for an update that went through names
-// the release it went to.
-func outcome(record string, running bool) (string, bool) {
-	if running {
-		return "CYFR is being updated.", false
-	}
-	refusal, last := "", ""
-	for _, line := range strings.Split(record, "\n") {
-		line = strings.TrimSpace(line)
-		if said, ok := strings.CutPrefix(line, "Error: "); ok {
-			refusal = said
-		}
-		if line != "" {
-			last = line
-		}
-	}
-	return cmp.Or(refusal, last, "The update ended without saying how."), refusal != ""
-}
-
-// StartUpdate is main's update: the person's yes to the offer numbered
-// id. Only the offer held now, with a yes to give, starts, and only once:
-// a yes to an offer dropped since (a late one) or to one started already
-// starts nothing, and one while an update runs, by its locks, is refused
-// before the record is touched. Its run is the app's own cyfr, started by
-// BeginUpdate with the record, made anew for it and readable by this
-// account alone, as its output; once it ends the offer is dropped, and
-// the page reads the next beside the record.
-func (s *Service) StartUpdate(id uint64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p := s.update.offer
-	if p == nil || p.ID != id || p.Step == "" || s.update.started == id || s.update.running || s.BeginUpdate == nil || s.ended || s.boxHeld() {
-		return
-	}
-	s.update.started = id
-	s.update.refused = ""
-	if s.updateRuns() {
-		s.update.refused = "Another update is changing CYFR on this computer, so nothing was started. Once it has finished, open Update CYFR again."
-		s.voidOffer()
-		return
-	}
-	wait, err := s.beginRun(*p)
-	if err != nil {
-		s.update.refused = err.Error()
-		s.update.seq++
-		s.wake()
-		return
-	}
-	s.update.running = true
-	s.update.seq++
-	s.wake()
-	go func() {
-		_ = wait()
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.update.running = false
-		s.voidOffer()
-	}()
-}
-
-// boxHeld is a box's screen while it is locked, under s.mu: nothing of
-// Update CYFR is offered or started then.
-func (s *Service) boxHeld() bool { return s.Box != "" && s.boxLocked() }
-
-// updateRuns is whether an update runs, under s.mu, by the locks it
-// holds: cyfr update's, and for an offer of this computer's own CYFR the
-// stack's of its folder, so the page and the yes ask the same.
-func (s *Service) updateRuns() bool {
-	project := ""
-	if p := s.update.offer; p != nil && p.Step == "stack" {
-		project = p.Dir
-	}
-	return s.UpdateRuns != nil && s.UpdateRuns(project)
+	data, _ := io.ReadAll(io.LimitReader(f, maxRecordShown))
+	return string(data)
 }
 
 // beginRun makes the record anew and starts plan's run with it as its
@@ -406,15 +675,4 @@ func (s *Service) beginRun(p UpdatePlan) (func() error, error) {
 		}
 	}
 	return wait, err
-}
-
-// UpdateClosed is main's update-closed: the window is gone, and with it
-// the offer held and why a yes started nothing. The record stays, the
-// last update's, until the next update replaces it.
-func (s *Service) UpdateClosed() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.update.refused = ""
-	s.update.closed = true
-	s.voidOffer()
 }

@@ -106,8 +106,9 @@ type Service struct {
 	// Token is the run token: main alone holds it, and adds it to the
 	// chooser's own requests as their RunHeader.
 	Token string
-	// ReadToken is the rail's: it reads the list of CYFRs (rail.go) and
-	// authorizes nothing else.
+	// ReadToken is the rail's and the update card's: it reads the list of
+	// CYFRs (rail.go) and what an update shows (update.go), and authorizes
+	// nothing else.
 	ReadToken string
 	// Homes is a box's list of CYFRs, and Record its device key's record.
 	Homes  shell.Homes
@@ -172,18 +173,24 @@ type Service struct {
 	// tell: the lock's locked, or, at the service's end, ending, the run's
 	// last message. nil (a desktop) tells at once, and nothing at the end.
 	Hide func(tell func())
-	// Offer works out what Update CYFR offers (update.go), with project
-	// this computer's own CYFR's folder where it is the one open, "" for a
-	// CYFR elsewhere or none; BeginUpdate starts an offer's run, the app's
+	// Look asks for the newest release and answers the one newer than this
+	// app, "" for none, and LooksItself is whether the app looks by itself
+	// (update.go looks) and not only as the person asks. Behind says, from
+	// the folder alone, whether the CYFR set up in project runs an earlier
+	// release than this app.
+	Look        func(ctx context.Context) (newest string, err error)
+	LooksItself bool
+	Behind      func(project string) bool
+	// Offer works out a press: StepApp's to release target, or StepStack's
+	// for the CYFR in project. BeginUpdate starts a plan's run, the app's
 	// own cyfr, detached from this one, with record as its output, and
-	// answers what waits for its end. nil offers nothing.
-	Offer       func(ctx context.Context, project string) UpdatePlan
+	// answers what waits for its end.
+	Offer       func(ctx context.Context, step, target, project string) UpdatePlan
 	BeginUpdate func(plan UpdatePlan, record *os.File) (wait func() error, err error)
-	// UpdateRecord is where an update Update CYFR starts writes what it
-	// says, one record, made anew by each and kept until the next;
-	// UpdateRuns says whether an update runs on this computer, by the
-	// locks it holds, and with project, whether the CYFR in that folder is
-	// held by its own lock.
+	// UpdateRecord is where a run writes what it says, one record, made
+	// anew by each. UpdateRuns says whether an update runs on this
+	// computer, by the locks it holds, and with project, whether the CYFR
+	// in that folder is held by its own lock.
 	UpdateRecord string
 	UpdateRuns   func(project string) bool
 
@@ -269,7 +276,7 @@ type Service struct {
 	// closed once that retirement has ended: End waits for it.
 	leaving  *shell.Shell
 	departed chan struct{}
-	// update is Update CYFR's offer and run (update.go).
+	// update is the updates' state (update.go).
 	update updating
 	// waysKept is Ways in's one change shown, and waysShown the number
 	// dropShown last moved it on to.
@@ -1327,7 +1334,7 @@ func (s *Service) publish(run context.Context, epoch uint64, sel *shell.Selectio
 	s.Tell(opened)
 	s.committed = proposal
 	s.changed()
-	s.voidOffer()
+	s.anotherCYFR()
 	return s.opened(home)
 }
 
@@ -1910,8 +1917,7 @@ func (s *Service) past() {
 		go j.close()
 	}
 	s.dropShown()
-	// An offer is the CYFR's selected at a time, which ends here.
-	s.voidOffer()
+	s.anotherCYFR()
 	if s.pages == nil {
 		s.ready, s.selecting, s.current = nil, "", 0
 	}
@@ -1991,9 +1997,11 @@ func (s *Service) Run(in io.Reader) error {
 		case TypeAccountFailed:
 			s.AccountFailed(m.ID)
 		case TypeUpdate:
-			s.StartUpdate(m.Offer)
+			s.Yes(m.Offer)
+		case TypeUpdatePressed:
+			s.Press(m.Step)
 		case TypeUpdateClosed:
-			s.UpdateClosed()
+			s.CloseCard()
 		case TypeName:
 			s.Name(m.Home, m.Name)
 		}

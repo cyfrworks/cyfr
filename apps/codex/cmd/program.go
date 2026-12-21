@@ -183,6 +183,10 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 			return false, err
 		}
 	}
+	// The run the app started updates the app alone.
+	if writesTheRecord(out) {
+		return true, nil
+	}
 	path := self
 	switch {
 	case binary != nil:
@@ -425,7 +429,7 @@ func (c caskRoad) fetch(ctx context.Context, out io.Writer, _, target string) (*
 	case err != nil:
 		return nil, fmt.Errorf("The signed checksums of release %s could not be read for the CYFR app (%v); nothing was changed and CYFR runs as it did", target, err)
 	case sum != want:
-		return nil, fmt.Errorf("Homebrew's cyfr cask names other bytes than release %s's signed installer for this Mac; nothing was changed and CYFR runs as it did", target)
+		return nil, unverified{fmt.Errorf("Homebrew's cyfr cask names other bytes than release %s's signed installer for this Mac; nothing was changed and CYFR runs as it did", target)}
 	}
 	return &staged{target: target, sum: sum}, nil
 }

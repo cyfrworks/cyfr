@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,32 +14,30 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/desktop"
+	"github.com/cyfr/codex/internal/release"
 	"github.com/cyfr/codex/internal/shell"
 	"github.com/cyfr/codex/internal/version"
 )
 
-// The CYFR app's Update CYFR page (internal/desktop/update.go): what it
-// offers, worked out by the app's own cyfr, and the run a yes starts,
-// which is cyfr update itself, the same transaction a person runs in a
-// terminal. The update of the app and the update of this computer's own
-// CYFR are two yeses: the app's first, which ends with the app opened
-// again at the new release; then, in that app, this computer's own CYFR's
-// change, worked out by the new release's own code (cyfr update --offer)
-// and made only as it was shown (--confirmed).
+// The CYFR app's updates (internal/desktop/update.go), worked out and run by
+// the app's own cyfr. Each run is cyfr update itself, the same transaction a
+// person runs in a terminal. The app's own update and that of this
+// computer's own CYFR are two presses: the app's ends with the app opened
+// again at the new release, and only that app offers the CYFR's change,
+// worked out by the new release's own code (cyfr update --offer) and made
+// only as it was asked (--confirmed).
 
 // offerWithin bounds the read of this computer's own CYFR's change: the
 // manifest's fetch and the schema's read, each bounded within it.
 const offerWithin = composeRunTimeout + 2*time.Minute
 
-// updateRecordName is the update's record, the output of each run Update
-// CYFR starts, in the device's folder beside its list of CYFRs; windowRecord
-// is its path.
+// updateRecordName is the record, the output of each run the app starts, in
+// the device's folder beside its list of CYFRs; windowRecord is its path.
 const updateRecordName = "update.log"
 
 func windowRecord() string {
@@ -49,10 +48,9 @@ func windowRecord() string {
 	return filepath.Join(dir, updateRecordName)
 }
 
-// writesTheRecord is whether out is the update's record: the run Update
-// CYFR started, its output that file by its start (beginWindowUpdate),
-// and the program it hands over to, which keeps that output. Its update
-// is the app's alone, and it opens the app again with --updated.
+// writesTheRecord is whether out is the record: the run the app started, its
+// output that file by its start (beginWindowUpdate). That run updates the
+// app alone and opens it again with --updated.
 func writesTheRecord(out io.Writer) bool {
 	f, ok := out.(*os.File)
 	if !ok {
@@ -66,138 +64,109 @@ func writesTheRecord(out io.Writer) bool {
 	return err == nil && os.SameFile(mine, record)
 }
 
-// windowOffer is what Update CYFR offers this app, whose own cyfr this
-// is, with project the folder of this computer's own CYFR when it is the
-// one open. Where a newer release is published, the app's own update to
-// it, once what the transaction would refuse before the app closes is
-// asked as its run, which has no terminal, would meet it (the road's
-// elevation, asking nothing): refused, the sentence and the line to run
-// in a terminal instead. Where none is, this computer's own CYFR's change,
-// if its stack is behind the app. The app's run is the app's alone
-// (writesTheRecord), for device named as CYFR's folder; this computer's
-// own CYFR's for its folder (beginWindowUpdate).
-func windowOffer(ctx context.Context, device, project string) desktop.UpdatePlan {
-	current := version.Version
-	p := desktop.UpdatePlan{UpdateOffer: desktop.UpdateOffer{App: current, Says: []string{}}}
-	say := func(lines ...string) { p.Says = append(p.Says, lines...) }
-	target, latest, none, err := updateTarget(ctx, current, "", func(t string) bool { return t == current })
-	switch {
-	case err != nil:
-		say(fmt.Sprintf("The newest release of CYFR could not be read (%v). Nothing was changed; try again later.", errors.Unwrap(err)))
-		return p
-	case none == devBuild:
-		say(fmt.Sprintf("This CYFR app is a development build (%s), which is not updated.", current))
-		return p
-	case none == noReleaseYet:
-		say(fmt.Sprintf("No newer release of CYFR is published, so this app, release %s, stays as it is.", current))
-	case none == pastNewest:
-		say(fmt.Sprintf("This CYFR app is release %s, newer than the newest release, %s, so it stays.", current, latest))
-	case none == onNewest:
-		say(fmt.Sprintf("This CYFR app is release %s, the newest.", current))
-	}
-	if none != 0 {
-		if project != "" {
-			stackOffer(ctx, &p, project)
-		}
-		return p
-	}
+// windowLook is the release newer than this app, whose own cyfr this is, ""
+// for none: cyfr update's own choice (updateTarget), which asks GitHub for
+// CYFR's published releases and sends nothing of this computer, its account
+// or its CYFRs. A development build asks nothing.
+func windowLook(ctx context.Context) (string, error) {
+	target, _, _, err := updateTarget(ctx, version.Version, "", func(string) bool { return true })
+	return target, err
+}
 
-	again := "cyfr update --version " + target
-	p.Target = target
+// windowBehind is whether the CYFR in project runs an earlier release than
+// this app, by its compose file alone.
+func windowBehind(project string) bool {
+	return release.IsNewer(version.Version, folderRelease(project))
+}
+
+// windowOffer works out a press on the app's control.
+func windowOffer(ctx context.Context, step, target, project string) desktop.UpdatePlan {
+	if step == desktop.StepStack {
+		return stackOffer(ctx, project)
+	}
+	return appOffer(target)
+}
+
+// appOffer is the app's own update to target. What the transaction would
+// refuse before it closes the app is asked first, as its run, which has no
+// terminal, would meet it (the road's elevation, asking nothing): refused,
+// the person is given the command to run in a terminal, or, where their
+// account may not run it either, told so.
+func appOffer(target string) desktop.UpdatePlan {
 	cask := caskInstalled()
 	road := appRoadHere()
 	if cask {
 		road = caskRoad{exact: true}
 	}
 	if road == nil {
-		say("This system has no installer the CYFR app can be updated with; nothing was changed.")
-		return p
+		return desktop.UpdatePlan{Refused: "This system has no installer to update the app with."}
 	}
-	// What the transaction would refuse before the app closes is asked
-	// now, as its run meets it with no terminal (detachedFromApp), so the
-	// page says it before any yes: sudo is never asked for a password,
-	// whatever terminal this cyfr has.
+	command := commandSaid([]string{"update", "--version", target})
 	var said strings.Builder
-	let, err := road.elevate(&said, again, false)
-	if err != nil {
-		for _, line := range strings.Split(strings.TrimSpace(said.String()), "\n") {
-			if line = strings.TrimSpace(line); line != "" {
-				say(line)
-			}
-		}
-		say(err.Error())
-		// On a Mac only an account that may not write the app is
-		// refused, which sudo lets write it (macRoad's elevate).
-		p.Terminal = again
-		if runtime.GOOS == "darwin" && !cask {
-			p.Terminal = "sudo " + again
-		}
-		return p
+	let, err := road.elevate(&said, command, false)
+	if err == nil {
+		let()
+		return desktop.UpdatePlan{Step: desktop.StepApp, Args: []string{"update", "--version", target}}
 	}
-	let()
-	p.Step = "app"
-	say(fmt.Sprintf("Updating closes this app, replaces it with release %s once it is checked against the release's signed checksums, and opens it again.", target))
-	// What the road said of how it makes the update (Linux's service).
-	for _, line := range strings.Split(strings.TrimSpace(said.String()), "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			say(line)
-		}
+	// On a Mac only an account that may not write the app is refused, which
+	// sudo lets write it (macRoad's elevate).
+	if machine.system() == "darwin" {
+		return desktop.UpdatePlan{Says: []string{"This account may not change the app. Run this in a terminal:"}, Terminal: "sudo " + command}
 	}
-	if cask {
-		say("Homebrew replaces it, as it installed it.")
+	if _, administers, asked := administrator(); asked == nil && !administers {
+		return desktop.UpdatePlan{Refused: "Only an administrator of this computer can update the app.", Details: said.String() + err.Error()}
 	}
-	if project != "" {
-		say(fmt.Sprintf("Your CYFR in %s keeps running its release until you update it too: this page offers that once the app has opened again.", project))
-	}
-	p.Dir, p.Args = device, []string{"update", "--version", target}
-	return p
+	return desktop.UpdatePlan{Says: []string{"This computer needs your password to update the app. Run this in a terminal:"}, Terminal: command}
 }
 
-// stackOffer adds this computer's own CYFR's change in project to p, as
-// this release's own cyfr update shows it (--offer): the yes that makes
-// it, where there is one, and otherwise the sentence why there is none.
-func stackOffer(ctx context.Context, p *desktop.UpdatePlan, project string) {
+// stackOffer is the change of this computer's own CYFR in project, as this
+// release's own cyfr update works it out (--offer): the question to ask,
+// with the whole change as its details.
+func stackOffer(ctx context.Context, project string) desktop.UpdatePlan {
+	refused := func(why string) desktop.UpdatePlan {
+		return desktop.UpdatePlan{Refused: "CYFR cannot be updated from here. Details says why.", Details: why}
+	}
 	self, err := selfExecutable()
 	if err != nil {
-		p.Says = append(p.Says, fmt.Sprintf("Your CYFR in %s could not be checked (%v).", project, err))
-		return
+		return refused(err.Error())
 	}
 	c := exec.CommandContext(ctx, self, "update", "--version", version.Version, "--offer")
 	c.Env = append(os.Environ(), folderVar+"="+project)
 	var out, said bytes.Buffer
 	c.Stdout, c.Stderr = &out, &said
 	if err := runWithin(offerWithin, c); err != nil {
-		why := lastError(said.String())
-		if why == "" {
-			why = err.Error()
-		}
-		p.Says = append(p.Says, strings.Split(fmt.Sprintf("Your CYFR in %s could not be checked for its update: %s", project, why), "\n")...)
-		return
+		return refused(cmp.Or(lastError(said.String()), err.Error()))
 	}
 	text := strings.TrimSuffix(out.String(), "\n")
 	var shown shownChange
 	if err := json.Unmarshal([]byte(text[strings.LastIndex(text, "\n")+1:]), &shown); err != nil ||
 		(shown.Change == "" || shown.Confirmation == "") && shown.Current == "" {
-		p.Says = append(p.Says, fmt.Sprintf("Your CYFR in %s could not be checked for its update: its answer could not be read.", project))
-		return
+		return refused("Its answer could not be read.")
 	}
 	if shown.Current != "" {
-		p.Says = append(p.Says, fmt.Sprintf("Your CYFR in %s: %s", project, shown.Current))
-		return
+		return desktop.UpdatePlan{Says: []string{"CYFR is up to date."}}
 	}
-	p.Step, p.Target = "stack", version.Version
-	lines := strings.Split(strings.TrimSpace(shown.Change), "\n")
+	title := "Update CYFR to " + version.Version + "?"
 	if shown.OnRelease {
-		// A CYFR on this release already switches nothing: the change's own
-		// first line says so, and the page starts there.
-		lines[0] = fmt.Sprintf("Your CYFR in %s: %s", project, strings.TrimSpace(lines[0]))
-	} else {
-		p.Says = append(p.Says, fmt.Sprintf("Your CYFR in %s still runs the release it ran before this app was updated, as it does after a cyfr update answered no. Updating it to release %s:", project, version.Version))
+		title = "Give each person's programs a computer of their own?"
 	}
-	for _, line := range lines {
-		p.Says = append(p.Says, strings.TrimSpace(line))
+	return desktop.UpdatePlan{Step: desktop.StepStack, Title: title, Says: shown.Says, Details: strings.TrimSpace(shown.Change), Dir: project,
+		Args: []string{"update", "--version", version.Version, "--confirmed", shown.Confirmation}}
+}
+
+// windowRefusal is why the app's own update, run by the app, was refused, in
+// one sentence for the person; the record holds err whole before it.
+func windowRefusal(err error) error {
+	var unfetched notFetched
+	switch {
+	case errors.Is(err, errUpdateRuns):
+		return errors.New("Another update is changing CYFR on this computer. Nothing was changed.")
+	case errors.Is(err, release.ErrUnverified):
+		return errors.New("The download did not pass its check, so it was not installed.")
+	case errors.As(err, &unfetched):
+		return errors.New("The download did not finish. Nothing was changed.")
 	}
-	p.Dir, p.Args = project, []string{"update", "--version", version.Version, "--confirmed", shown.Confirmation}
+	return fmt.Errorf("The update did not install. The app is still %s.", version.Version)
 }
 
 // lastError is what cyfr ended on: its last "Error: " line and every line
@@ -215,11 +184,11 @@ func lastError(said string) string {
 	return strings.Join(last, "\n")
 }
 
-// beginWindowUpdate starts plan's run, the app's own cyfr for plan's
-// folder, named as CYFR's (folderVar), apart from this cyfr and the app
-// (detachedFromApp): the update
-// closes the app, and with it this cyfr, and goes on to its end. Its
-// output is record, a file, never a pipe of the app's, which would end it
+// beginWindowUpdate starts plan's run, the app's own cyfr, for a CYFR's its
+// folder named as CYFR's (folderVar), apart from this cyfr and the app
+// (detachedFromApp): the app's update closes the app, and with it this cyfr,
+// and goes on to open it again, in the environment this one has. Its output
+// is record, a file, never a pipe of the app's, which would end it
 // once nobody read it. Its input is nothing: no question is asked.
 func beginWindowUpdate(p desktop.UpdatePlan, record *os.File) (func() error, error) {
 	self, err := selfExecutable()
@@ -227,7 +196,10 @@ func beginWindowUpdate(p desktop.UpdatePlan, record *os.File) (func() error, err
 		return nil, fmt.Errorf("The app's cyfr could not be found (%v); nothing was changed", err)
 	}
 	c := exec.Command(self, p.Args...)
-	c.Env, c.Stdout, c.Stderr = append(os.Environ(), folderVar+"="+p.Dir), record, record
+	c.Env, c.Stdout, c.Stderr = os.Environ(), record, record
+	if p.Dir != "" {
+		c.Env = append(c.Env, folderVar+"="+p.Dir)
+	}
 	c.SysProcAttr = detachedFromApp()
 	if err := c.Start(); err != nil {
 		return nil, fmt.Errorf("The update could not be started apart from this app (%v); nothing was changed. Run 'cyfr update' in a terminal instead", err)

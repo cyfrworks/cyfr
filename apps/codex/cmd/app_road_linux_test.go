@@ -119,7 +119,7 @@ func TestTheDebRoadElevatesBeforeAnythingCloses(t *testing.T) {
 	}
 }
 
-// Update CYFR's offer asks the road as its run, which has no terminal,
+// The app asks the road as its run, which has no terminal,
 // meets it: where sudo would ask for a password the road refuses with the
 // line to run at a terminal, asking nothing, even where this cyfr has a
 // terminal.
@@ -148,15 +148,15 @@ func TestTheDebRoadAsksNothingForTheAppsPage(t *testing.T) {
 	}
 }
 
-// Opening Update CYFR leaves a login sudo holds where it is: the yes it
-// offers is not refused for the offer's own check.
-func TestOpeningUpdateCYFRLeavesSudosLoginAlone(t *testing.T) {
+// A press on Update app leaves a login sudo holds where it is: the run it
+// starts is not refused for the press's own check.
+func TestAPressOnUpdateAppLeavesSudosLoginAlone(t *testing.T) {
 	newAppScenario(t, "1.0.0", "1.1.0", "1.0.0")
 	appRoadHere = func() appRoad { return debRoad{} }
 	held := true
 	machine.passwordless = func() bool { return held }
 	machine.forget = func() { held = false }
-	if p := windowOffer(context.Background(), t.TempDir(), ""); p.Step != "app" || !held {
+	if p := windowOffer(context.Background(), "app", "1.1.0", ""); p.Step != "app" || !held {
 		t.Fatalf("offered %+v, sudo's login held %v", p, held)
 	}
 }

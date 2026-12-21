@@ -37,9 +37,9 @@ const MaxLine = 64 << 10
 // The messages cyfr sends the app's main process.
 const (
 	// Ready names the first page: the chooser, its run token in the
-	// fragment; Update CYFR's page, and, with an account signed in and on a
-	// box's screen, the rail's, the read token in each fragment, which reads
-	// the list of CYFRs and the update's offer and changes nothing.
+	// fragment; the update card's page, and, with an account signed in and on
+	// a box's screen, the rail's, the read token in each fragment, which reads
+	// the list of CYFRs and what an update shows and changes nothing.
 	TypeReady = "ready"
 	// SignedIn says the CYFR app's account signed in and its key open: main
 	// shows the rail, at its address, and the chooser.
@@ -87,6 +87,11 @@ const (
 	// CYFR committed, every session of the device's there ended: it is the
 	// one answer that ends a departure, and a locked is none.
 	TypeLeft = "left"
+	// UpdateShown says an update has something to say beside its control,
+	// and UpdateHidden that it has nothing more: main shows the card's page,
+	// or closes it.
+	TypeUpdateShown  = "update-shown"
+	TypeUpdateHidden = "update-hidden"
 )
 
 // The messages the app's main process sends cyfr.
@@ -116,12 +121,16 @@ const (
 	// main did not show its page or lost it, each of the opening id.
 	TypeAccountDone   = "account-done"
 	TypeAccountFailed = "account-failed"
-	// Update is the person's yes on Update CYFR to the offer it showed,
-	// by its number: main sends it from that window's own page alone, and
-	// cyfr starts only the offer it holds under that number, once.
+	// UpdatePressed is the person's press on the update's control, on the
+	// card's Try again or on Check for updates, step the one it named
+	// (StepApp, StepStack, StepCheck).
+	TypeUpdatePressed = "update-pressed"
+	// Update is the person's yes to the question the card shows, by its
+	// number: main sends it from the card's own page alone, and cyfr starts
+	// only what the question it shows under that number asked, once.
 	TypeUpdate = "update"
-	// UpdateClosed says the Update CYFR window closed: the offer it showed
-	// is dropped.
+	// UpdateClosed says the person closed the card, or its line has stood
+	// its while.
 	TypeUpdateClosed = "update-closed"
 )
 
@@ -150,12 +159,15 @@ var fields = map[string]struct{ required, optional []string }{
 	TypeSignOut:       {},
 	TypeAccountDone:   {required: []string{"id", "fragment"}},
 	TypeAccountFailed: {required: []string{"id"}},
+	TypeUpdateShown:   {},
+	TypeUpdateHidden:  {},
+	TypeUpdatePressed: {required: []string{"step"}},
 	TypeUpdate:        {required: []string{"offer"}},
 	TypeUpdateClosed:  {},
 }
 
 var fromMain = []string{TypeStore, TypeHomeReady, TypeLock, TypeLeave, TypeShutdown, TypeForget, TypeName, TypeSignOut,
-	TypeAccountDone, TypeAccountFailed, TypeUpdate, TypeUpdateClosed}
+	TypeAccountDone, TypeAccountFailed, TypeUpdatePressed, TypeUpdate, TypeUpdateClosed}
 
 // Message is one message in either direction. Attempt is a proposal's
 // number, from 1, and ID a departure's (leave and left) or an opening's of
@@ -166,10 +178,11 @@ type Message struct {
 	Home    string
 	Attempt uint64
 	ID      uint64
-	// Rail and Update are the addresses of the rail's page and of Update
-	// CYFR's, and Offer update's number.
+	// Rail and Update are the addresses of the rail's page and of the update
+	// card's, Step update-pressed's step, and Offer update's number.
 	Rail   string
 	Update string
+	Step   string
 	Offer  uint64
 	// Proxy is the engine's route to a CYFR reached by its link,
 	// socks5://127.0.0.1:<port> (link.ServeSOCKS): main gives that CYFR's
@@ -271,6 +284,8 @@ func ReadFromMain(line []byte) (Message, error) {
 			msg.Key, valid = account.UnB64(s, holder.WrapSize, holder.WrapSize)
 		case "fragment":
 			msg.Fragment = s
+		case "step":
+			msg.Step, valid = s, s == StepApp || s == StepStack || s == StepCheck
 		}
 		if !valid {
 			return Message{}, refuse("fields")

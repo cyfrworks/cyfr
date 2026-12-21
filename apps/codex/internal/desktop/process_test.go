@@ -106,7 +106,7 @@ func TestCyfrReadsEachMessageFromMain(t *testing.T) {
 			id, _ := o["id"].(float64)
 			offer, _ := o["offer"].(float64)
 			want := Message{Type: str(o, "type"), Home: str(o, "home"), Attempt: uint64(attempt), ID: uint64(id), Offer: uint64(offer),
-				Name: str(o, "name"), Fragment: str(o, "fragment")}
+				Name: str(o, "name"), Fragment: str(o, "fragment"), Step: str(o, "step")}
 			if key := str(o, "key"); key != "" {
 				if want.Key, err = base64.RawURLEncoding.DecodeString(key); err != nil {
 					t.Fatal(err)

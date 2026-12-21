@@ -42,6 +42,8 @@ function run(events, screen = "") {
 
 const RAIL = "http://127.0.0.1:7340/rail/#read=cmVhZA"
 const UPDATE = "http://127.0.0.1:7340/update/#read=cmVhZA"
+// The token the rail reads the update's control with, at its address's end.
+const READS = "&update=cmVhZA"
 // cyfr ready with the app's account signed in, as the rail's address says;
 // the box's screen's is the same, its rail always there.
 const ready = {type: "ready", url: READY, message: {type: "ready", url: READY, rail: RAIL, update: UPDATE}}
@@ -74,7 +76,7 @@ test("cyfr's ready shows the chooser; a second ready, or another first page, end
 })
 
 // The rail with nobody signed in: its foot, loaded with no token.
-const SIGNED_OUT_RAIL = "http://127.0.0.1:7340/rail/#read="
+const SIGNED_OUT_RAIL = "http://127.0.0.1:7340/rail/#read=" + READS
 
 test("a ready with no rail says nobody is signed in: the sign-in shows, with the rail's foot under it, which reads nothing, and opens no CYFR; on the box's screen it ends cyfr", () => {
   const {s, effects} = run([signInReady])
@@ -90,9 +92,9 @@ test("a ready with no rail says nobody is signed in: the sign-in shows, with the
 test("signed-in shows the rail and the chooser, the passkey's page closed; before ready, with another address, or on the box's screen it ends cyfr", () => {
   const {s, effects} = run([signInReady, signedIn])
   assert.deepEqual([s.name, s.signedIn], ["chooser", true])
-  assert.deepEqual(effects.slice(-5), [{say: "signed in"}, {unaccount: true}, {close: true}, {rail: {url: RAIL}}, {chooser: []}])
+  assert.deepEqual(effects.slice(-5), [{say: "signed in"}, {unaccount: true}, {close: true}, {rail: {url: RAIL + READS}}, {chooser: []}])
   assert.equal(run([signedIn]).s.name, "ended", "before ready")
-  for (const rail of [undefined, "https://evil.example/rail/#read=cmVhZA", "http://127.0.0.1:7340/bootstrap/#read=cmVhZA", SIGNED_OUT_RAIL]) {
+  for (const rail of [undefined, "https://evil.example/rail/#read=cmVhZA", "http://127.0.0.1:7340/bootstrap/#read=cmVhZA", "http://127.0.0.1:7340/rail/#read="]) {
     assert.equal(run([signInReady, {type: "signed-in", message: {type: "signed-in", rail}}]).s.name, "ended", String(rail))
   }
   assert.equal(run([ready, signedIn], BOX).s.name, "ended", "on the box's screen")
@@ -103,7 +105,7 @@ test("signed-out closes everything of the account's, from any state, and the sig
     "a lock": [...open, locked()], "the passkey's page": [signInReady, opening()], "the list shown": [ready, listed]}
   for (const [name, events] of Object.entries(from)) {
     const {s, effects, kinds} = run([...events, signedOut])
-    assert.deepEqual(effects.slice(kinds.lastIndexOf("say")), [{say: "signed out"}, {unaccount: true}, {unupdate: true}, {close: true},
+    assert.deepEqual(effects.slice(kinds.lastIndexOf("say")), [{say: "signed out"}, {unaccount: true}, {close: true},
       ...(name === "the list shown" ? [{listed: false}] : []), {rail: {url: SIGNED_OUT_RAIL}}, {signin: true}], name)
     assert.deepEqual([s.name, s.signedIn, s.listed, s.home, s.opening, s.railURL], ["chooser", false, false, "", null, ""], name)
     for (const late of [leftOf(1), parted(1), {type: "late", id: 1}, forgot, home(BOB, 9), openedAt(HOME), accountFailed,
@@ -279,7 +281,7 @@ const railed = (path, over = {}) => ({type: "navigate", window: "rail", url: "ht
 const selects = (h) => railed("/rail/select?cyfr=" + encodeURIComponent(h))
 const named = (h, name) => railed("/rail/name?cyfr=" + encodeURIComponent(h) + "&name=" + encodeURIComponent(name))
 const UPDATE_DOC = "http://127.0.0.1:7340/update/"
-// A press on Update CYFR: a navigation of its page to `path`, which main
+// A press on the update's card: a navigation of its page to `path`, which main
 // answers.
 const updated = (path, over = {}) => ({type: "navigate", window: "update", url: "http://127.0.0.1:7340" + path, target: "top",
   asker: "top", showing: UPDATE_DOC, by: UPDATE_DOC, ...over})
@@ -349,7 +351,7 @@ test("a departure past its deadline ends cyfr and starts a fresh one, which open
   assert.deepEqual(late.effects.at(-1), {restart: true})
   assert.deepEqual(late.s.notices, ["unleft"])
   const fresh = run([...open, selects(BOB), {type: "late", id: 1}, ready])
-  assert.deepEqual(fresh.effects.slice(-2), [{rail: {url: RAIL}}, {chooser: ["unleft"]}], "the chooser says why, and resumes none")
+  assert.deepEqual(fresh.effects.slice(-2), [{rail: {url: RAIL + READS}}, {chooser: ["unleft"]}], "the chooser says why, and resumes none")
   assert.ok(!fresh.effects.some((e) => e.connect), "the CYFR pressed is not opened")
   // With the list shown before it, the fresh cyfr, which asks for the key
   // again, has no list: the foot is under the sign-in, and no + beside it.
@@ -400,7 +402,7 @@ test("presses on the rail while a departure runs: the last is where it goes, wit
   assert.deepEqual([done.s.name, done.effects.at(-1)], ["chooser", {chooser: [], connect: CAROL}])
   const locking = run([...open, locked()]).s
   assert.deepEqual([step(locking, selects(BOB)).do, step(locking, selects(BOB)).state], [[], locking], "a lock takes none")
-  assert.deepEqual(step(leaving, railed("/rail/update")).do, [], "Update CYFR waits for the departure's end")
+  assert.deepEqual(step(leaving, railed("/rail/update?step=app")).do, [], "an update waits for the departure's end")
 })
 
 // A Connect cyfr never commits, refused, leaves main at its proposal: the
@@ -420,7 +422,7 @@ test("at a proposal cyfr never committed, a Connect refused, the rail takes ever
   assert.ok(!run([...proposed, {type: "forget-confirmed", home: HOME}]).effects.some((e) => e.send?.type === "forget"), "left before forgotten")
   assert.deepEqual(forgot.effects.slice(-2), [{send: {type: "forget", fields: {home: HOME}}}, {chooser: []}])
   assert.deepEqual(step(at, {type: "forget-confirmed", home: BOB}).do, [{send: {type: "forget", fields: {home: BOB}}}], "another, at once")
-  assert.deepEqual(step(at, railed("/rail/update")).do, [{update: {url: UPDATE}}], "Update CYFR over it")
+  assert.deepEqual(step(at, railed("/rail/update?step=app")).do, [pressedStep("app")], "Update app")
 })
 
 test("Rename has the rail's row take a name, and the name given goes to cyfr; nothing of it with nobody signed in", () => {
@@ -438,15 +440,15 @@ test("Rename has the rail's row take a name, and the name given goes to cyfr; no
 })
 
 // The person at the list's foot: a menu main draws, named as the rail names
-// them, whose Update CYFR opens its window and whose Sign out cyfr is told;
+// them, whose Check for updates and Sign out cyfr is told;
 // the foot's Sign out is told at once. With nobody signed in, and on the
 // box's screen, none of it does anything.
-test("the person at the list's foot opens their menu, whose Update CYFR and Sign out act, and the foot's Sign out is told; with nobody signed in, and on the box's screen, none does", () => {
+test("the person at the list's foot opens their menu, whose Check for updates and Sign out act, and the foot's Sign out is told; with nobody signed in, and on the box's screen, none does", () => {
   const account = railed("/rail/account?name=" + encodeURIComponent("@ada"))
   for (const before of [[ready], open]) {
     const s = run(before).s
     assert.deepEqual(step(s, account), {state: s, allow: false, do: [{"account-menu": {name: "@ada"}}]}, "the menu changes nothing")
-    assert.deepEqual(step(s, {type: "update-chosen"}), {state: s, do: [{update: {url: UPDATE}}]}, "its Update CYFR")
+    assert.deepEqual(step(s, {type: "check-chosen"}), {state: s, do: [pressedStep("check")]}, "its Check for updates")
     assert.deepEqual(step(s, {type: "sign-out-chosen"}), {state: s, do: [{send: {type: "sign-out"}}]}, "and Sign out is cyfr's to do")
     assert.deepEqual(step(s, railed("/rail/signout")), {state: s, allow: false, do: [{send: {type: "sign-out"}}]}, "the foot's Sign out")
     for (const bad of [railed("/rail/account"), railed("/rail/account?name="), railed("/rail/account?name=%40ada&x=1"), railed("/rail/signout?x=1")]) {
@@ -459,7 +461,7 @@ test("the person at the list's foot opens their menu, whose Update CYFR and Sign
     }
   }
   const box = run(boxOpen, BOX).s
-  assert.deepEqual(step(box, {type: "update-chosen"}), {state: box, do: []}, "no person's menu on the box's screen")
+  assert.deepEqual(step(box, {type: "check-chosen"}), {state: box, do: []}, "no person's menu on the box's screen")
 })
 
 // The rail is the list at the window's left while the account's list holds a
@@ -502,56 +504,49 @@ test("the rail's page loads nothing, and only its own top frame's presses act", 
   }
 })
 
-test("Update CYFR opens from the rail's foot over the CYFR open, which stays; by itself at the first ready of an app the update opened again; never on the box's screen", () => {
-  const r = step(run(open).s, railed("/rail/update"))
-  assert.deepEqual(r.do, [{update: {url: UPDATE}}])
-  assert.equal(r.allow, false)
-  assert.equal(r.state.name, "open", "the CYFR open is left as it is")
-  assert.equal(r.state.home, HOME)
-  const updated = step(initial("", true), ready)
-  assert.deepEqual(updated.do.slice(-2), [{chooser: []}, {update: {url: UPDATE + "&updated=1"}}], "the update's reopen opens it, over the chooser")
-  assert.equal(updated.state.updated, false, "once")
-  assert.ok(!run([ready]).effects.some((e) => e.update), "opened plainly, nothing opens")
+// What cyfr is told of a press on an update: the step it was drawn for.
+function pressedStep(name) { return {send: {type: "update-pressed", fields: {step: name}}} }
+
+test("a press on the update's control tells cyfr the step it is drawn for, one each, and nothing here opens", () => {
+  for (const before of [open, [ready], [signInReady], [ready, signedOut], [signInReady, opening()]]) {
+    const s = run(before).s
+    for (const name of ["app", "stack", "check"]) {
+      assert.deepEqual(step(s, railed("/rail/update?step=" + name)), {state: s, allow: false, do: [pressedStep(name)]}, name)
+    }
+    for (const no of ["/rail/update", "/rail/update?step=", "/rail/update?step=both", "/rail/update?step=app&step=stack", "/rail/update?step=app&x=1"]) {
+      assert.deepEqual(step(s, railed(no)), {state: s, allow: false, do: []}, no)
+    }
+    const fromPage = navigate({url: "http://127.0.0.1:7340/rail/update?step=app", showing: SIGN_IN_PAGE})
+    assert.deepEqual(step(s, fromPage).do, [], "no page of the content presses it")
+  }
   for (const before of [[], [...open, selects(BOB)]]) {
-    assert.deepEqual(step(run(before).s, railed("/rail/update")).do, [], "not while cyfr starts or a departure waits")
+    assert.deepEqual(step(run(before).s, railed("/rail/update?step=app")).do, [], "not while cyfr starts or a departure waits")
   }
-  const SCREEN_PAGE = "http://127.0.0.1:7340/"
-  const screen = initial(BOX, true)
-  assert.ok(!step(screen, {type: "ready", url: SCREEN_PAGE, message: {type: "ready", url: SCREEN_PAGE}}).do.some((e) => e.update),
-    "the box's screen opens no Update CYFR, --updated or not")
 })
 
-// The box's screen is ready at the chooser with the rail and Update CYFR's
-// address, as a desktop is: it opens none by itself, --updated or not,
-// and a ready that names none ends it there too.
-test("the box's screen, ready with its rail and Update CYFR, opens none by itself, and a ready naming none ends it", () => {
-  const onBox = step(initial(BOX, true), ready)
-  assert.ok(onBox.state.name === "chooser" && !onBox.do.some((e) => e.update), "the box's screen opens no Update CYFR, --updated or not")
+test("the update's card shows and goes as cyfr says, whatever main shows, and a ready shows none by itself", () => {
+  const shown = {type: "update-shown", message: {type: "update-shown"}}, hidden = {type: "update-hidden", message: {type: "update-hidden"}}
+  for (const [events, screen] of [[open], [[ready]], [[signInReady]], [[...open, selects(BOB)]], [boxOpen, BOX]]) {
+    const r = run(events, screen)
+    assert.ok(!r.effects.some((e) => e.update), "none by itself")
+    assert.deepEqual(step(r.s, shown), {state: r.s, do: [{say: "an update's card shows"}, {update: {url: UPDATE}}]})
+    assert.deepEqual(step(r.s, hidden), {state: r.s, do: [{unupdate: true}]})
+  }
   const noUpdate = {type: "ready", url: READY, message: {type: "ready", url: READY, rail: RAIL}}
-  assert.equal(step(initial(BOX), noUpdate).state.name, "ended", "a ready naming no Update CYFR ends it there")
+  for (const screen of ["", BOX]) assert.equal(step(initial(screen), noUpdate).state.name, "ended", "a ready naming no card ends cyfr")
 })
 
-// One foot, the rail's, holds Update CYFR under the sign-in as under the
-// Connect page: with nobody signed in it opens from there, the sign-in
-// staying, and no page of the content opens it.
-test("with nobody signed in Update CYFR opens from the rail's foot, the sign-in staying, and from no page of the content", () => {
-  for (const events of [[signInReady], [ready, signedOut], [signInReady, opening()]]) {
-    const before = run(events).s
-    assert.deepEqual(step(before, railed("/rail/update")), {state: before, allow: false, do: [{update: {url: UPDATE}}]})
-    const fromPage = navigate({url: "http://127.0.0.1:7340/rail/update", showing: SIGN_IN_PAGE})
-    assert.deepEqual(step(before, fromPage).do, [], "the sign-in's page draws no Update of its own")
-  }
-})
-
-test("Update CYFR's page loads nothing; its yes sends the offer it names, from its own top frame alone; its close is told to cyfr", () => {
+test("the update's card loads nothing; its yes names its question, its Try again a step, and its close is told to cyfr, from its own top frame alone", () => {
   const s = run(open).s
   for (const [what, e] of Object.entries({
     "an address that is no press": updated("/update/"),
-    "a yes naming no offer": updated("/update/start"),
-    "a yes naming offer 0": updated("/update/start?offer=0"),
+    "a yes naming no question": updated("/update/start"),
+    "a yes naming question 0": updated("/update/start?offer=0"),
     "a yes with more": updated("/update/start?offer=4&target=9.9.9"),
-    "a yes naming its offer twice": updated("/update/start?offer=4&offer=5"),
+    "a yes naming its question twice": updated("/update/start?offer=4&offer=5"),
     "a yes past a safe number": updated("/update/start?offer=99999999999999999"),
+    "a Try again of no step": updated("/update/press?step=both"),
+    "a height that is none": updated("/update/size?height=0&at=control&keys=1"),
     "the read": updated("/update/read"),
     "a redirect": {...updated("/update/start?offer=4"), redirect: true},
     "a frame": {...updated("/update/start?offer=4"), target: "frame", asker: "frame-inside"},
@@ -562,13 +557,15 @@ test("Update CYFR's page loads nothing; its yes sends the offer it names, from i
   })) {
     const r = step(s, e)
     assert.equal(r.allow, false, what)
-    assert.ok(!r.do.some((x) => x.send || x.update || x.unupdate), `${what}: ${JSON.stringify(r.do)}`)
+    assert.ok(!r.do.some((x) => x.send || x.update || x.unupdate || x.sized), `${what}: ${JSON.stringify(r.do)}`)
   }
-  assert.deepEqual(step(s, updated("/update/start?offer=4")).do, [{send: {type: "update", fields: {offer: 4}}}])
-  assert.deepEqual(step(s, updated("/update/close")).do, [{unupdate: true}])
-  assert.deepEqual(step(s, {type: "update-closed"}).do, [{send: {type: "update-closed"}}])
-  assert.deepEqual(step(run([ready]).s, updated("/update/start?offer=4")).do, [{send: {type: "update", fields: {offer: 4}}}],
-    "from the chooser too: the offer is cyfr's to judge")
+  for (const before of [open, [ready], [signInReady]]) {
+    const at = run(before).s
+    assert.deepEqual(step(at, updated("/update/start?offer=4")).do, [{send: {type: "update", fields: {offer: 4}}}])
+    assert.deepEqual(step(at, updated("/update/press?step=stack")).do, [pressedStep("stack")])
+    assert.deepEqual(step(at, updated("/update/close")).do, [{send: {type: "update-closed"}}])
+    assert.deepEqual(step(at, updated("/update/size?height=140&at=person&keys=1")).do, [{sized: {height: 140, at: "person", keys: true}}])
+  }
   for (const before of [[], [...open, selects(BOB)]]) {
     assert.deepEqual(step(run(before).s, updated("/update/start?offer=4")).do, [], "not while cyfr starts or a departure runs")
   }
@@ -909,14 +906,18 @@ const PRESSES = {
   signout: [
     {name: "Sign out on the rail's foot", event: railed("/rail/signout"), acted: (r) => r.do.some((e) => e.send?.type === "sign-out")}],
   update: [
-    {name: "Update CYFR on the rail", event: railed("/rail/update"), acted: (r) => r.do.some((e) => e.update?.url === UPDATE)},
-    {name: "Update CYFR on the rail's foot, signed out", from: run([signInReady]).s, event: railed("/rail/update"),
-      acted: (r) => r.do.some((e) => e.update?.url === UPDATE)}],
+    {name: "Update app on the rail", event: railed("/rail/update?step=app"), acted: (r) => r.do.some((e) => e.send?.type === "update-pressed")},
+    {name: "Check for updates on the rail's foot, signed out", from: run([signInReady]).s, event: railed("/rail/update?step=check"),
+      acted: (r) => r.do.some((e) => e.send?.type === "update-pressed")}],
+  again: [
+    {name: "the card's Try again", event: updated("/update/press?step=app"), acted: (r) => r.do.some((e) => e.send?.type === "update-pressed")}],
   start: [
-    {name: "Update CYFR's yes", event: updated("/update/start?offer=4"),
+    {name: "the question's yes", event: updated("/update/start?offer=4"),
       acted: (r) => r.do.some((e) => e.send?.type === "update" && e.send.fields.offer === 4)}],
   close: [
-    {name: "Update CYFR's Close", event: updated("/update/close"), acted: (r) => r.do.some((e) => e.unupdate)}],
+    {name: "the card's close", event: updated("/update/close"), acted: (r) => r.do.some((e) => e.send?.type === "update-closed")}],
+  size: [
+    {name: "the card's height", event: updated("/update/size?height=90&at=control&keys=0"), acted: (r) => r.do.some((e) => e.sized)}],
   onward: [
     {name: "Use this device's key", event: navigate({url: "http://127.0.0.1:7340/", showing: atWays}),
       acted: (r) => r.state.notices.length === 0}]
@@ -933,11 +934,11 @@ test("an act is no redirect, and is begun by the top frame's own document that o
     "the CYFR's page": HOME + "/login", "the account's page": OPENED, "another site": "https://evil.example/bootstrap/",
     "the chooser's path at the CYFR": HOME + "/bootstrap/", "the chooser's path on another port": "http://127.0.0.1:7341/bootstrap/",
     "the CYFR's host on another port": HOME + ":9443/login", "the account's path on another port": ACCOUNT + ":9443/account/add",
-    "the rail": RAIL_DOC, "the rail's path on another port": "http://127.0.0.1:7341/rail/", "Update CYFR": UPDATE_DOC,
-    "Update CYFR's path on another port": "http://127.0.0.1:7341/update/", none: ""}
+    "the rail": RAIL_DOC, "the rail's path on another port": "http://127.0.0.1:7341/rail/", "the update's card": UPDATE_DOC,
+    "the card's path on another port": "http://127.0.0.1:7341/update/", none: ""}
   const offers = {external: ["chooser", "the chooser as main loads it"], select: ["the rail"], connect: ["the rail"], menu: ["the rail"],
     name: ["the rail"], account: ["the rail"], signout: ["the rail"], onward: ["chooser", "the chooser as main loads it"], update: ["the rail"],
-    start: ["Update CYFR"], close: ["Update CYFR"]}
+    start: ["the update's card"], again: ["the update's card"], close: ["the update's card"], size: ["the update's card"]}
   for (const [act, rows] of Object.entries(PRESSES)) {
     for (const {name, event, acted, from = s} of rows) {
       for (const redirect of [false, true]) {
@@ -957,11 +958,11 @@ test("an act is no redirect, and is begun by the top frame's own document that o
 })
 
 test("on the box's screen the chooser sets nothing up and the rail has no account to sign out, from any page of it", () => {
-  // Update CYFR and its yes are the box's only with a CYFR open, its
-  // device unlocked: on the chooser, its lock page, neither acts.
+  // An update is the box's only with a CYFR open, its device unlocked: on
+  // the chooser, its lock page, none of its presses acts.
   const states = {"the chooser": run([ready], BOX).s, "a CYFR open": run(boxOpen, BOX).s}
   for (const [where, s] of Object.entries(states)) {
-    for (const act of where === "the chooser" ? ["external", "account", "signout", "update", "start"] : ["external", "account", "signout"]) {
+    for (const act of where === "the chooser" ? ["external", "account", "signout", "update", "again", "start"] : ["external", "account", "signout"]) {
       for (const {name, event, acted} of PRESSES[act]) {
         for (const by of ["http://127.0.0.1:7340/", CHOOSER_DOC, atWays, RAIL_DOC, UPDATE_DOC]) {
           const r = step(s, {...event, by, showing: by})
@@ -976,19 +977,16 @@ test("on the box's screen the chooser sets nothing up and the rail has no accoun
   }
 })
 
-// The box's screen opens Update CYFR from the rail's foot as a desktop
-// does, with a CYFR open, and its yes is sent to cyfr; a lock closes the
-// window in the one lock step, as it closes the content.
-test("on the box's screen Update CYFR opens with a CYFR open, its yes goes to cyfr, and a lock closes it", () => {
+// On the box's screen an update is pressed as on a desktop, with a CYFR open;
+// a lock closes the card in the one lock step, as it closes the content.
+test("on the box's screen an update is pressed with a CYFR open, and a lock closes its card", () => {
   const s = run(boxOpen, BOX).s
-  const opened = step(s, railed("/rail/update"))
-  assert.deepEqual(opened.do, [{update: {url: UPDATE}}], "the rail's foot opens Update CYFR")
-  const yes = step(s, {...PRESSES.start[0].event, by: UPDATE_DOC, showing: UPDATE_DOC})
-  assert.ok(PRESSES.start[0].acted(yes), "its yes is sent to cyfr")
+  assert.deepEqual(step(s, railed("/rail/update?step=app")).do, [pressedStep("app")])
+  assert.ok(PRESSES.start[0].acted(step(s, {...PRESSES.start[0].event, by: UPDATE_DOC, showing: UPDATE_DOC})), "a question's yes is sent to cyfr")
   const locked = step(s, {type: "locked", message: {type: "locked"}})
-  assert.ok(locked.do.some((e) => e.unupdate) && locked.do.some((e) => e.close), `a lock closes Update CYFR with the content: ${JSON.stringify(locked.do)}`)
+  assert.ok(locked.do.some((e) => e.unupdate) && locked.do.some((e) => e.close), `a lock closes the card with the content: ${JSON.stringify(locked.do)}`)
   const desk = run(open).s
-  assert.ok(!step(desk, {type: "locked", message: {type: "locked"}}).do.some((e) => e.unupdate), "on a desktop a lock leaves its window to its page")
+  assert.ok(!step(desk, {type: "locked", message: {type: "locked"}}).do.some((e) => e.unupdate), "on a desktop a lock leaves it to cyfr")
 })
 
 test("This box on the rail is the box's alone: on its screen it leaves the CYFR open and opens the chooser at This box", () => {
@@ -1030,7 +1028,7 @@ test("a web link of the CYFR open's own page opens in the person's browser and n
   assert.deepEqual(asked(s), {state: s, open: "deny", do: [{external: {url}}]})
   assert.deepEqual(asked(s, {url: ACCOUNT + "/account/devices"}), {state: s, open: "deny", do: [{external: {url: ACCOUNT + "/account/devices"}}]},
     "the account service's page, which Settings links to")
-  for (const [why, over] of [["from the chooser's page", {by: READY}], ["from Update CYFR's page", {by: "http://127.0.0.1:7340/update/"}],
+  for (const [why, over] of [["from the chooser's page", {by: READY}], ["from the update's card", {by: "http://127.0.0.1:7340/update/"}],
     ["from another origin's page", {by: "https://example.org/"}], ["from no document", {by: ""}],
     ["a file", {url: "file:///etc/passwd"}], ["a script", {url: "javascript:alert(1)"}],
     ["an address with a credential", {url: "https://ada:secret@example.org/"}], ["the CYFR's own page", {url: HOME + "/threads"}],

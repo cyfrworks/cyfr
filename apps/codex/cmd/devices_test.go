@@ -617,7 +617,7 @@ func TestTheUpdateWritesTheDevicesItShowed(t *testing.T) {
 // devices with it. On a home on its release, the offer that would first
 // give the devices shows that change.
 func TestTheAppsConfirmedUpdateHoldsToTheDevicesItShowed(t *testing.T) {
-	refused := "What updating this CYFR changes is not the change the CYFR app showed, so nothing was changed. Open Update CYFR in the app again to see the change as it is now"
+	refused := "What updating this CYFR changes is not the change the CYFR app showed, so nothing was changed. Press Update CYFR in the app again to see the change as it is now"
 	for release, compose := range map[string]func(*testing.T) []byte{
 		"switch":         shippedCompose,
 		"on its release": func(t *testing.T) []byte { return switched(shippedCompose(t)) },
