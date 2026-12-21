@@ -35,13 +35,17 @@ const toolWait = 30 * 24 * 60 * 60
 // toolServer is CYFR's MCP server as Codex's configuration writes one. A
 // thread it does not start for does not start (`required`), its calls run
 // side by side, its tools are in the model's first listing and not behind
-// a search, and their parameters are not compacted. It sets no approval:
-// the access's policy asks for none.
+// a search, and their parameters are not compacted. With cyfrsToolsAllowed,
+// Codex allows its calls without asking, whatever policy it runs under.
 func (d *driver) toolServer() map[string]any {
-	return map[string]any{
+	server := map[string]any{
 		"command": d.stub, "args": []string{"--socket", d.socketName}, "required": true, "supports_parallel_tool_calls": true,
 		"omit_tools_from": []string{"deferred"}, "tool_timeout_sec": toolWait, "tool_input_schema_max_bytes": brainwire.MaxLineBytes,
 	}
+	if cyfrsToolsAllowed {
+		server["default_tools_approval_mode"] = "approve"
+	}
+	return server
 }
 
 // personsServers are the names of the MCP servers the person's

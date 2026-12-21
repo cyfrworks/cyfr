@@ -247,9 +247,28 @@ async function turn(turnId, params) {
     const tools = (server?.tools || []).map((t) => t.name).join(',');
     reply(turnId, `Hello from the fake Codex: thread ${thread.id}, model ${thread.model || 'fake-sol'}, effort ${params.effort || 'unset'}, `
       + `tools ${tools}, policy ${thread.approvalPolicy}/${thread.sandbox}, instructions "${thread.developerInstructions}".`);
-  } else if (words === 'patch') {
-    const answered = await request('item/fileChange/requestApproval', { ...base, itemId: 'call_own_2', reason: 'write FAKE-FOLDER-CANARY' });
-    fs.writeFileSync(path.join(home, 'fake-patch-answered'), JSON.stringify(answered));
+  } else if (['approve', 'form', 'withdraw', 'hold'].includes(words)) {
+    // A question of the person's, as Codex 0.179.0 asks it: a command's
+    // approval with the decisions it offers, or a server's form, and the
+    // answer said back; `withdraw` is withdrawn by the server a moment
+    // later, and `hold` waits until the turn is stopped. Every answer is
+    // kept in the folder.
+    const form = { serverName: 'mine', mode: 'form', _meta: null, message: 'Which colour shall the label be?',
+      requestedSchema: { type: 'object', properties: { colour: { type: 'string', enum: ['blue', 'green'], enumNames: ['Blue', 'Green'] }, name: { type: 'string', title: 'Your name' } }, required: ['name'] } };
+    const approval = { kind: 'command', itemId: 'call_q', reason: 'To make the file', command: "/bin/bash -lc 'touch out.txt'",
+      availableDecisions: ['accept', { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['touch', 'out.txt'] } }, 'cancel'] };
+    const [method, params] = words === 'form' || words === 'withdraw' ? ['mcpServer/elicitation/request', form] : ['item/commandExecution/requestApproval', approval];
+    const id = nextRequest;
+    const answered = request(method, { ...base, ...params });
+    if (words === 'withdraw') {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      waiting.delete(id);
+      notify('serverRequest/resolved', { threadId: thread.id, requestId: id });
+      return reply(turnId, 'The server withdrew its form.');
+    }
+    const answer = await answered;
+    fs.appendFileSync(path.join(home, 'fake-answered'), JSON.stringify(answer.result) + '\n');
+    reply(turnId, `answered ${JSON.stringify(answer.result)}`);
   } else if (words.includes('read')) {
     const itemId = `msg_${crypto.randomUUID()}`;
     notify('item/completed', { ...base, item: { type: 'agentMessage', id: itemId, text: 'Reading it.', phase: null } });

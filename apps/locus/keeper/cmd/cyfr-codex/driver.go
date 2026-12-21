@@ -6,6 +6,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,14 @@ import (
 )
 
 const driverName = "cyfr-codex"
+
+// cyfrsToolsAllowed has Codex allow every call of CYFR's own tool server by
+// its own documented setting for that server alone
+// (`default_tools_approval_mode = "approve"`, toolServer), so Codex never
+// asks before one: CYFR's gate asks the person for such a call itself. It
+// is the one thing the driver settles for the person; false leaves Codex
+// to ask as it asks for any server's tool.
+const cyfrsToolsAllowed = true
 
 // The stops an idle names.
 const (
@@ -99,11 +108,19 @@ type driver struct {
 	turns  map[string]*turn
 	active string
 	own    map[string]string
+	// changing is what each file change under way changes, by its item, for
+	// its approval's question.
+	changing map[string]string
+	// The questions Codex waits on its person for, by the wire's id, and how
+	// many this boot asked (questions.go).
+	questions      map[string]*question
+	questionsAsked int
 }
 
 func newDriver(command []string, c *brainwire.Conn, home string) brainwire.Driver {
 	return &driver{harnessCommand: command, c: c, home: home, inbox: make(chan func() error), stub: defaultStub, socketName: toolsock.Name,
-		posts: map[string]post{}, turns: map[string]*turn{}, own: map[string]string{}}
+		posts: map[string]post{}, turns: map[string]*turn{}, own: map[string]string{},
+		changing: map[string]string{}, questions: map[string]*question{}}
 }
 
 func (d *driver) Process() *brainwire.Process { return d.h }
@@ -147,6 +164,8 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 		return d.models(str("id"))
 	case "check":
 		return d.check(str("id"), str("model"))
+	case "reply":
+		return d.reply(brainwire.ReadReply(members))
 	case "forget":
 		return d.forget(str("id"), str("session"))
 	}
@@ -434,11 +453,11 @@ func signedOut(standing string) string {
 	return ""
 }
 
-// request is a request of Codex's. One that asks the person something is
-// answered by nobody: the driver ends, and its close stops the native turn.
+// request is a request of Codex's: one that asks the person something is
+// their question (questions.go), and any other is refused.
 func (d *driver) request(m rpc) error {
 	if asksThePerson(m.Method) {
-		return brainwire.Fail(1, brainwire.WhyAsked, "OpenAI Codex asked the person something, which nobody answered: "+m.Method)
+		return d.asked(m)
 	}
 	return d.h.Write(refuseLine(m.ID, m.Method))
 }
@@ -479,8 +498,22 @@ func (d *driver) notification(method string, params json.RawMessage) error {
 	if ok && n.ThreadID != "" && n.ThreadID != d.session {
 		d.others = true
 	}
+	// Codex no longer waits on a request it resolved, its own way or as a
+	// server withdrew it, nor on one of a turn that ended.
+	if method == "serverRequest/resolved" {
+		var r struct {
+			RequestID json.RawMessage `json:"requestId"`
+		}
+		if json.Unmarshal(params, &r) == nil && r.RequestID != nil {
+			return d.settled(func(q *question) bool { return bytes.Equal(q.request, r.RequestID) })
+		}
+		return nil
+	}
 	if ok && method == "turn/completed" {
 		d.called(func(c *call) bool { return c.thread == n.ThreadID && c.turn == n.Turn.ID })
+		if err := d.settled(func(q *question) bool { return q.thread == n.ThreadID && q.turn == n.Turn.ID }); err != nil {
+			return err
+		}
 	}
 	if ok && d.server != "" && n.Item.Type == "mcpToolCall" && n.Item.Server == d.server {
 		switch method {
@@ -512,6 +545,9 @@ func (d *driver) notification(method string, params json.RawMessage) error {
 			d.holds(n.TurnID, n.Item.ClientID)
 		case ownTools[n.Item.Type]:
 			d.own[n.Item.ID] = n.Item.Type
+			if n.Item.Type == "fileChange" {
+				d.changing[n.Item.ID] = n.Item.started()
+			}
 			return d.c.Emit(brainwire.NewEvent("own").Set("gen", d.gen).SetOptional("work", work).Set("call", brainwire.CallID(n.Item.ID)).
 				Set("name", n.Item.Type).Set("kind", ownKind(n.Item.Type)).Set("phase", "start").SetOptional("detail", n.Item.started()))
 		}
@@ -526,6 +562,7 @@ func (d *driver) notification(method string, params json.RawMessage) error {
 		case n.Item.Type == "agentMessage" && n.Item.Text != "":
 			return d.c.EmitText(brainwire.NewEvent("said").Set("gen", d.gen).SetOptional("work", work).Set("message", d.messageID(n.Item.ID)), "text", n.Item.Text)
 		default:
+			delete(d.changing, n.Item.ID)
 			if name, ok := d.own[n.Item.ID]; ok {
 				delete(d.own, n.Item.ID)
 				return d.c.Emit(brainwire.NewEvent("own").Set("gen", d.gen).SetOptional("work", work).Set("call", brainwire.CallID(n.Item.ID)).
@@ -659,6 +696,10 @@ func (d *driver) Close() {
 	d.active = ""
 	d.turns = map[string]*turn{}
 	d.own = map[string]string{}
+	d.changing = map[string]string{}
+	// What Codex waited on ends with it: the interrupt settles each its own
+	// way, and nothing of one is written again.
+	d.questions = map[string]*question{}
 }
 
 // leave interrupts the native turn under way (`turn/interrupt`), waits for
