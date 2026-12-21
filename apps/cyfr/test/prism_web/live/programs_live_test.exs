@@ -2130,7 +2130,7 @@ defmodule PrismWeb.ProgramsLiveTest do
         end)
 
       ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
-      {:ok, records} = Sanctum.CallLog.list(ctx, tool: "programs")
+      {:ok, records} = Sanctum.CallLog.list(ctx, tool: "programs", limit: 200)
       assert Enum.count(records, &(&1.action == "sign_in")) == length(brains)
 
       for canary <- [page, pasted] do
