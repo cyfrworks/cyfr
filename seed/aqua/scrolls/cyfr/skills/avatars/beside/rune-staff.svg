@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#7d5332" data-accent="#d1a34d">
+  <g stroke-linecap="round" stroke-linejoin="round" data-layer="behind">
+    <path d="M68 258 L64 522" fill="none" stroke="var(--main, #331f0f)" stroke-width="30" />
+    <path d="M68 258 L64 522" fill="none" stroke="var(--main, #7d5332)" stroke-width="13" />
+  </g>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M68 264 C32 250 22 206 38 164 C44 150 56 144 62 154 C46 184 52 222 72 232 C92 222 98 184 82 154 C88 144 100 150 106 164 C122 206 112 250 76 264 Z" fill="var(--main, #7d5332)" stroke="var(--main, #331f0f)" stroke-width="10" />
+    <rect x="52" y="256" width="34" height="22" rx="7" fill="var(--accent, #d1a34d)" stroke="var(--main, #331f0f)" stroke-width="8" />
+    <path d="M72 138 L96 180 L72 218 L48 180 Z" stroke="#1d303d" stroke-width="9.5" fill="var(--glow, #55d5ef)" />
+    <path d="M72 150 L84 180 L72 204 L60 180 Z" fill="var(--glow-core, #c4f0f9)" />
+    <g fill="none" data-from="48">
+      <path d="M30 144 L40 154 M114 144 L104 154" stroke-width="7" stroke="var(--glow, #55d5ef)" />
+      <path d="M58 296 L78 308 M58 326 L78 338" stroke-width="7" stroke="var(--glow, #55d5ef)" />
+    </g>
+  </g>
+</svg>

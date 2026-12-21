@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#325963">
+  <g stroke-linecap="round" stroke-linejoin="round" data-layer="behind">
+    <path d="M84 378 C80 334 114 322 146 344 Q256 378 366 344 C398 322 432 334 428 378 L406 426 Q256 446 106 426 Z" fill="var(--main, #1e3840)" stroke="var(--main, #132429)" stroke-width="11" />
+  </g>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M86 340 C104 374 156 398 206 420 L190 524 H28 C36 456 60 398 86 372 Q78 354 86 340 Z" fill="var(--main, #325963)" stroke="var(--main, #132429)" stroke-width="11" />
+    <path d="M86 340 C112 372 162 396 206 420 L184 452 C142 430 102 412 78 392 Z" fill="var(--main, #52838f)" stroke="var(--main, #132429)" stroke-width="9" />
+    <path d="M426 340 C408 374 356 398 306 420 L322 524 H484 C476 456 452 398 426 372 Q434 354 426 340 Z" fill="var(--main, #325963)" stroke="var(--main, #132429)" stroke-width="11" />
+    <path d="M426 340 C400 372 350 396 306 420 L328 452 C370 430 410 412 434 392 Z" fill="var(--main, #52838f)" stroke="var(--main, #132429)" stroke-width="9" />
+    <g fill="none" data-from="48">
+      <path d="M104 384 L144 406 V446 L166 466 M408 384 L368 406 V446 L346 466" stroke-width="8.5" stroke="var(--glow, #55d5ef)" />
+      <path d="M72 446 L108 464 V496 M440 446 L404 464 V496" stroke-width="7.5" stroke="var(--glow, #55d5ef)" />
+      <circle cx="168" cy="468" r="7" fill="var(--glow, #55d5ef)" />
+      <circle cx="344" cy="468" r="7" fill="var(--glow, #55d5ef)" />
+      <circle cx="108" cy="498" r="6" fill="var(--glow-core, #c4f0f9)" />
+      <circle cx="404" cy="498" r="6" fill="var(--glow-core, #c4f0f9)" />
+    </g>
+  </g>
+</svg>

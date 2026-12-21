@@ -184,6 +184,14 @@ defmodule PrismWeb.ToolSeamTest do
     # (`Compendium.canvas_offers/2`, as the shell last read it); the event carries
     # neither, and nothing of it is taken.
     {"apps/cyfr/lib/prism_web/live/shell_live/waiting.ex", "Sanctum.Tenancy.Users.put_prefs"},
+    # An avatar's part from a file on the person's computer, as bringing a
+    # pack in is: an agent adds one with `aqua.skill_file`, in the call after
+    # the one that makes the scroll. The upload is one edit that makes the
+    # scroll with the part, names the part by what the pack holds then and
+    # leaves nothing when it is refused, which no call of the tool says. It
+    # is written under the person's own actor by the packs' owner and meets
+    # the rule every write into a pack meets.
+    {"apps/cyfr/lib/prism_web/live/aqua_live/avatar_component.ex", "Aqua.add_avatar_part"},
     # The step of the first walkthrough the person reached, or that they
     # left it: a preference of the same kind, written to the session's own
     # person, which decides only what the walkthrough shows next. What is

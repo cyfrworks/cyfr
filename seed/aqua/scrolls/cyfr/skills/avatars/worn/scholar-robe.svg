@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#286567">
+  <g transform="translate(-69.5385 -45.9709) scale(3.344121)">
+    <g transform="translate(28 90) scale(0.86)">
+      <g stroke-linecap="round" stroke-linejoin="round">
+        <path d="M35 34Q54 47 73 48L76 63L65 142Q35 138 8 125Q6 111 7.44 95.93C10 65.93 21.63 45.35 26.86 36.16Q29 34 35 34Z M125 34Q106 47 87 48L84 63L95 142Q125 138 152 125Q154 111 153.83 95.93C151.27 65.93 139.64 45.35 134.41 36.16Q131 34 125 34Z" fill="var(--main, #286567)" stroke="var(--main, #24494b)" stroke-width="4.24" />
+        <path d="M36 37L73 52L67 69L30 55Z M124 37L87 52L93 69L130 55Z" fill="var(--main, #53948a)" />
+        <g data-from="48">
+          <path d="M37 62L50 69V82H60M123 62L110 69V82H100" fill="none" stroke="var(--glow, #55d5ef)" stroke-width="5" />
+          <circle cx="60" cy="82" r="3.5" fill="var(--glow, #55d5ef)" />
+          <circle cx="100" cy="82" r="3.5" fill="var(--glow, #55d5ef)" />
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>

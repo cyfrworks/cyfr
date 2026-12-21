@@ -1828,6 +1828,8 @@ type AquaUpdateArgs struct {
 	Program Field[*string] `json:"program,omitzero"`
 	// Model identifier (for create/update actions)
 	Model Field[*string] `json:"model,omitzero"`
+	// update only, a crew member: what it wears where it is shown. A slot and its part, like 'hat' and 'mine:crown'; 'hat.main' and 'hat.accent' for that part's colours as '#rrggbb'; 'palette' for the character's own colours; 'arcane' for the one light of everything lit on it, as '#rrggbb'; 'set' for another set. null wears what its name picks
+	Avatar Field[*map[string]string] `json:"avatar,omitzero"`
 	// What the soul should never hand a crew member (create/update; crew members only)
 	Avoid Field[*string] `json:"avoid,omitzero"`
 	// The options this agent's brain is asked with on every request — names and values its describe declares; for a program brain, 'effort' and 'access', each one of the values its program lists (create/update)
@@ -9262,6 +9264,7 @@ type AquaGetAnswer struct {
 	Program     Field[*string]                    `json:"program,omitzero"`
 	Model       Field[*string]                    `json:"model,omitzero"`
 	Options     Field[map[string]json.RawMessage] `json:"options,omitzero"`
+	Avatar      Field[*map[string]string]         `json:"avatar,omitzero"`
 	Disabled    Field[bool]                       `json:"disabled,omitzero"`
 	// The version of the prompt read, which a change names back
 	ContentDigest Field[string] `json:"content_digest,omitzero"`
@@ -9329,6 +9332,7 @@ type AquaListAnswerGuidesItem struct {
 	BrainRef    Field[*string]                    `json:"brain_ref,omitzero"`
 	Program     Field[*string]                    `json:"program,omitzero"`
 	Options     Field[map[string]json.RawMessage] `json:"options,omitzero"`
+	Avatar      Field[*map[string]string]         `json:"avatar,omitzero"`
 	Avoid       Field[string]                     `json:"avoid,omitzero"`
 	Tools       Field[[]string]                   `json:"tools,omitzero"`
 	Disabled    Field[bool]                       `json:"disabled,omitzero"`

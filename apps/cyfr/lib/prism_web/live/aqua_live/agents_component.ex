@@ -67,6 +67,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   import PrismWeb.AquaLive.Section
 
   alias Phoenix.LiveView.JS
+  alias PrismWeb.AquaLive.AvatarComponent
   alias PrismWeb.AquaLive.Catalog
 
   # `field` names exactly what the forms edit — never an arbitrary map key.
@@ -74,6 +75,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # field, the system prompt included, from an event the templates never
   # send.
   @editable_fields ~w(title description avoid)
+
+  # The sizes in pixels a crew member's face is shown at, on its row and
+  # beside what Aqua runs on.
+  @row 48
+  @seat 36
 
   @not_connected "That program or key is not connected here."
   @not_offered "That program or key does not offer what was chosen — choose again."
@@ -88,6 +94,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
      |> assign(:soul, nil)
      |> assign(:agents_unread, nil)
      |> assign(:crew, [])
+     |> assign(:faces, %{row: %{}, seat: %{}})
      |> assign(:refused, [])
      |> assign(:model_status, %{})
      |> assign(:brain_options, %{})
@@ -151,6 +158,24 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
     {:ok, socket}
   end
+
+  # A pack changed (`Cyfr.Bus.PacksChanged`), which a face may wear a part
+  # of: the faces, and what each open editor's picker offers, read again.
+  def update(%{packs_changed: true}, %{assigns: %{loaded: true, crew: crew}} = socket) do
+    {:noreply, socket} =
+      CyfrWeb.ContextGuard.guard(
+        socket,
+        &{:noreply, assign(&1, :faces, faces(&1.assigns.context, crew))}
+      )
+
+    for %{"name" => name} <- crew,
+        is_map_key(socket.assigns.editing, name),
+        do: send_update(AvatarComponent, id: "aqua-avatar-" <> name, packs_changed: true)
+
+    {:ok, socket}
+  end
+
+  def update(%{packs_changed: true}, socket), do: {:ok, socket}
 
   # The ask card's yes (`PrismWeb.SystemLayer.ask/3`): the act it named.
   def update(%{asked: {event, params}}, socket) do
@@ -854,6 +879,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           "brain_ref" => g[:brain_ref],
           "program" => g[:program],
           "options" => g[:options] || %{},
+          "avatar" => g[:avatar],
           "tools" => g[:tools] || [],
           "tools_mode" => g[:tools_mode],
           "disabled" => g[:disabled] == true,
@@ -896,9 +922,17 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     |> assign(:agents_unread, unread)
     |> assign(:soul, soul)
     |> assign(:crew, crew)
+    |> assign(:faces, faces(ctx, crew))
     |> assign(:refused, refused)
     |> assign(:model_status, status)
     |> load_brain_options(agents, status)
+  end
+
+  # The crew's faces at the sizes they are shown: a row's, and the one beside
+  # what Aqua runs on.
+  defp faces(ctx, crew) do
+    drawn = Aqua.faces(ctx, [@row, @seat], Enum.map(crew, & &1["name"]))
+    %{row: drawn[@row], seat: drawn[@seat]}
   end
 
   defp brains_read(soul, crew, status) do
@@ -1814,7 +1848,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <%!-- Names a member the crew holds, never one it lacks. --%>
           <p :if={@holder} data-test="aqua-runs-on" class="min-w-0 text-read text-text-secondary">
-            Aqua runs on
+            <.face
+              src={@faces.seat[@holder["name"]]}
+              class="-my-2 mr-1 inline-block h-9 w-9 align-middle"
+            /> Aqua runs on
             <b class="font-semibold text-text-primary">{member_title(@crew, @holder["name"])}</b>
             · {runs_on_once(@holder, @known, member_title(@crew, @holder["name"]))}
           </p>
@@ -1915,7 +1952,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           <.crew_row
             :for={member <- @crew}
             myself={@myself}
+            context={@context}
             agent={member}
+            face={@faces.row[member["name"]]}
             soul={@soul}
             models_by_provider={@models_by_provider}
             status={Map.get(@model_status, member["name"])}
@@ -2119,8 +2158,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :heard, :map, default: %{}
   attr :room, :map, required: true
   attr :installs, :list, default: []
+  attr :context, :any, required: true
+  attr :face, :string, default: nil
 
-  # One crew member's row: its name, what it runs on, how it stands, and
+  # One crew member's row: its face and name, what it runs on, how it stands, and
   # Aqua's mark or the button that puts Aqua on it. Edit opens the member
   # under its row: what it is good at and should avoid, and the editor
   # for its program or key, model, options and access.
@@ -2152,12 +2193,15 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       data-made={@made}
       class={["px-4 py-3 space-y-2", made_class(@made)]}
     >
-      <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @md:grid-cols-[7rem_minmax(0,1fr)_minmax(0,8rem)_auto]">
-        <span class={[
-          "truncate text-note font-medium",
-          if(@disabled?, do: "text-text-muted", else: "text-text-primary")
-        ]}>
-          {@agent["title"] || @agent["name"]}
+      <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @md:grid-cols-[11rem_minmax(0,1fr)_minmax(0,8rem)_auto]">
+        <span class="flex min-w-0 items-center gap-2.5">
+          <.face src={@face} class={["h-12 w-12", @disabled? && "grayscale"]} />
+          <span class={[
+            "truncate text-note font-medium",
+            if(@disabled?, do: "text-text-muted", else: "text-text-primary")
+          ]}>
+            {@agent["title"] || @agent["name"]}
+          </span>
         </span>
         <span class="hidden truncate text-label text-text-secondary @md:block" data-test="runs-on">
           {runs_on(@agent, @known)}
@@ -2244,6 +2288,14 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             </button>
           </span>
         </div>
+
+        <.live_component
+          module={AvatarComponent}
+          id={"aqua-avatar-" <> @agent["name"]}
+          context={@context}
+          agent={@agent}
+          face={@face}
+        />
 
         <form
           :for={

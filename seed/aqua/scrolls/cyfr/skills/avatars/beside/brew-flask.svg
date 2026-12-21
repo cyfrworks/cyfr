@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#cfe4f2">
+  <g transform="translate(-6 0) rotate(-14 78 406)" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M62 332 H94 L92 368 C118 378 132 404 126 432 C120 456 98 470 78 470 C58 470 36 456 30 432 C24 404 38 378 64 368 Z" fill="var(--main, #cfe4f2)" stroke="var(--main, #1e3145)" stroke-width="10.5" />
+    <path d="M38 416 Q58 408 78 416 Q98 424 118 414 C122 438 106 460 78 460 C50 460 34 438 38 416 Z" fill="var(--glow, #55d5ef)" />
+    <path d="M54 332 H102" fill="none" stroke="var(--main, #1e3145)" stroke-width="12" />
+    <path d="M48 400 C46 390 54 380 62 376" fill="none" stroke="#ffffff" stroke-width="7" stroke-opacity="0.82" />
+    <g data-from="48">
+      <path d="M46 420 Q62 414 78 420" fill="none" stroke-width="6.5" stroke="var(--glow-core, #c4f0f9)" />
+      <circle cx="72" cy="312" r="7" stroke="var(--main, #1e3145)" stroke-width="4.5" fill="var(--glow, #55d5ef)" />
+      <circle cx="92" cy="296" r="5" stroke="var(--main, #1e3145)" stroke-width="4" fill="var(--glow-core, #c4f0f9)" />
+    </g>
+  </g>
+</svg>

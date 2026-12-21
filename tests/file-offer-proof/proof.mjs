@@ -38,6 +38,7 @@
 //              no offer row names them, the recipient's picker lists the
 //              sender alone, and a picker edited in the sender's browser to
 //              name the outsider is refused, writing nothing
+//   avatar     every control of a crew member's face, pressed (`checkAvatar`)
 //   storage    the storage counts over the whole run, step by step, as the
 //              offer's lifecycle states
 //
@@ -77,7 +78,7 @@ if (!viewport) {
 
 const { sender: SENDER, recipient: RECIPIENT, outsider: OUTSIDER } = setup.people;
 const FOLDER = "data/reports";
-const STEPS = ["picker", "offered", "notice", "edited", "withdrawn", "accepted", "declined", "outsider", "storage", "thread_scroll", "chat_escape", "ask_aqua", "long_words"];
+const STEPS = ["picker", "offered", "notice", "edited", "withdrawn", "accepted", "declined", "outsider", "storage", "thread_scroll", "chat_escape", "ask_aqua", "long_words", "avatar"];
 
 // Each file is one line of ASCII of an exact length, so every count is
 // exact and the editor carries it unchanged.
@@ -684,6 +685,88 @@ async function checkLongWords({ page }) {
     { chat: { ...chat, words: undefined }, title: { ...title, words: undefined }, oauth, send });
 }
 
+// avatar: a crew member's face on Aqua's page, changed by every control its
+// picker has, each pressed as a person presses it, since a browser and not
+// the server decides what a press of a button or a colour field sends: a
+// colour offered and one typed, a part, a colour of that part's, a file
+// added and taken away again, and Start over. After each the row's face is
+// read back out of the image the page shows.
+async function checkAvatar({ page, person }) {
+  await ask({ op: "crew", name: "web" });
+  await page.setViewportSize(viewport);
+  await page.goto(`${base}/a/${encodeURIComponent(person.segment)}/aqua`);
+  const src = "#aqua-card-web img";
+  const picker = "#aqua-avatar-web";
+  await page.waitForSelector(src, { timeout: 30_000 });
+  const face = () => page.locator(src).first().evaluate((img) => atob(img.src.split(",")[1]));
+  const steps = [];
+  let before = await face();
+  // `act` done, the face it leaves, and whether that one is another and `holds`.
+  const change = async (what, act, holds = () => true) => {
+    const was = before;
+    await act();
+    const now = await waitFor(async () => { const now = await face(); return now !== was && holds(now) ? now : null; },
+      { what: `the face after ${what}`, timeoutMs: 10_000 }).catch(() => null);
+    steps.push({ what, changed: now !== null });
+    if (now !== null) before = now;
+    return now;
+  };
+  const press = (selector) => page.locator(selector).first().click();
+  const typed = (selector, colour) => page.locator(`${selector} input[type=color]`).fill(colour);
+  // The first colour offered under `part` that is not the one chosen, pressed.
+  const swatch = async (part) => {
+    const button = page.locator(`${picker}-${part} button[phx-value-colour^="#"][aria-pressed=false], ${picker}-${part} button[title][aria-pressed=false]`).first();
+    const colour = await button.evaluate((el) => { const [r, g, b] = getComputedStyle(el).backgroundColor.match(/\d+/g); return "#" + [r, g, b].map((n) => Number(n).toString(16).padStart(2, "0")).join(""); });
+    return { colour, press: () => button.click() };
+  };
+
+  await press("#aqua-card-web-edit");
+  await press(`${picker}-toggle`);
+  await page.waitForSelector(`${picker}-palette`);
+  const plain = before;
+  const coat = await swatch("palette");
+  await change("a colour offered", coat.press, (now) => now.includes(coat.colour));
+  await change("a colour typed", () => typed(`${picker}-palette-own`, "#123456"), (now) => now.includes("#123456"));
+
+  // The first slot that may be bare: a part of it, that part's colours, bare.
+  const tabs = await page.locator(`${picker} [role=tab]`).evaluateAll((all) => all.map((tab) => tab.id));
+  let slot = null;
+  for (const tab of tabs) {
+    await press(`#${tab}`);
+    await page.waitForSelector(`#${tab}[aria-selected=true]`);
+    if (await page.locator(`${picker}-none`).count()) { slot = tab; break; }
+  }
+  if (await page.locator(`${picker}-none[aria-pressed=false]`).count()) await change("nothing worn", () => press(`${picker}-none`));
+  await change("a part picked", () => press(`${picker} button[phx-value-ref*=":"][aria-pressed=false]`));
+  // The one light of the face, chosen beside the coat, on what is lit.
+  await press(`${picker}-tab-palette`);
+  await page.waitForSelector(`${picker}-arcane`);
+  const light = await swatch("arcane");
+  await change("a light offered", light.press, (now) => now.includes(light.colour));
+  await change("a light typed", () => typed(`${picker}-arcane-own`, "#13579b"), (now) => now.includes("#13579b"));
+  await press(`#${slot}`);
+  await page.waitForSelector(`${picker}-main`);
+  const tone = await swatch("main");
+  await change("the part's colour offered", tone.press, (now) => now.includes(tone.colour));
+  await change("the part's colour typed", () => typed(`${picker}-main-own`, "#ab12cd"), (now) => now.includes("#ab12cd"));
+  await change("the part as drawn", () => press(`${picker}-main button[phx-value-colour=""]`), (now) => !now.includes("#ab12cd"));
+
+  const own = `<?xml version="1.0"?>\n<!DOCTYPE svg>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M0 0H9V9Z" fill="#0fedcb"/></svg>`;
+  const added = await change("a file added",
+    () => page.locator(`${picker}-add input[type=file]`).setInputFiles([{ name: "My own.svg", mimeType: "image/svg+xml", buffer: Buffer.from(own) }]),
+    (now) => now.includes("#0fedcb"));
+  await change("the file's part removed", async () => {
+    await press(`${picker}-remove`);
+    await page.locator('#system-layer [data-test="ask-act"]').click();
+  }, (now) => !now.includes("#0fedcb"));
+  const gone = !(await page.locator(`${picker} button[phx-value-ref="mine:my-own"]`).count());
+  await change("Start over", () => press(`${picker}-start-over`), (now) => now === plain);
+
+  row("avatar", slot !== null && added !== null && gone && steps.length >= 11 && steps.every((s) => s.changed),
+    "on Aqua's page every control of a crew member's picker changes the face its row shows, as pressed in the browser: a colour offered and one typed, a light offered and one typed, a part, that part's colours, a file added and removed, and Start over, which gives back the first face",
+    steps);
+}
+
 async function main() {
   const proxy = await startProxy(readHomes(homesFile));
   const browser = await launchBrowser("chromium", proxy);
@@ -1052,6 +1135,7 @@ async function main() {
     await checkChatEscape(sender);
     await checkAskAqua(sender);
     await checkLongWords(sender);
+    await checkAvatar(sender);
   } catch (error) {
     console.error(error);
     for (const view of [sender, recipient, outsider]) {

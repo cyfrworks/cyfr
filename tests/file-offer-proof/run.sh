@@ -16,7 +16,7 @@
 # The proof asks the server for its part through the output directory
 # (`ask-N.json`), and this script answers each (`answer-N.json`) through
 # the proof's fixture (tests/file-offer-proof/fixture.exs): writing the
-# sender's files, and reading the rows, the storage counts, and the
+# sender's files, making the sender's crew member, and reading the rows, the storage counts, and the
 # digests of the snapshots and the accepted copy the steps left.
 #
 # The harness runs no execution engine and no model, and nothing here
@@ -189,6 +189,7 @@ answer_ask() {
       content="$(python3 -c "import base64, json, sys; print(base64.b64encode(json.load(open(sys.argv[1]))['content'].encode()).decode())" "$ask")"
       ANSWER="$(offer_fixture file "$sender_token" "$(asked "$ask" path)" "$content")"
       ;;
+    crew) ANSWER="$(offer_fixture crew "$sender_token" "$(asked "$ask" name)")" ;;
     facts) ANSWER="$(offer_fixture facts "$sender_id" "$recipient_id" "$outsider_id")" ;;
     *) fail "the proof asked for '$op', which this script does not do" ;;
   esac

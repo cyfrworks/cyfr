@@ -27,6 +27,9 @@ defmodule Aqua.Files.Agent do
       model: google/gemini-2.5-pro
       options:
         effort: high
+      avatar:
+        palette: "#a7a6a3"
+        hat: "mine:crown"
       ---
 
   A crew member's keys: `title`; `description`, what the member is good
@@ -40,7 +43,9 @@ defmodule Aqua.Files.Agent do
   booleans, which the brain's `describe` declares; for a program, its
   `effort`, one of those its model takes, and its `access`, one of the
   access choices the program's driver lists,
-  `Aqua.Models.program_listing/2`); and `disabled: true`,
+  `Aqua.Models.program_listing/2`); `avatar`, what it wears where it is
+  shown (`Aqua.Avatar`), a flat map of text that no turn reads, so one
+  that cannot be read is none and refuses nothing; and `disabled: true`,
   how a shipped member is taken out of the crew (shipped files revert,
   they don't delete).
 
@@ -100,6 +105,7 @@ defmodule Aqua.Files.Agent do
           program: String.t() | nil,
           model: String.t() | nil,
           options: %{String.t() => option_value()},
+          avatar: Aqua.Avatar.avatar() | nil,
           tools: [String.t()],
           tools_mode: :automatic | :manual,
           prompt: String.t() | nil,
@@ -171,6 +177,7 @@ defmodule Aqua.Files.Agent do
            program: blank_to_nil(meta["program"]),
            model: blank_to_nil(meta["model"]),
            options: options,
+           avatar: avatar_of(name, meta["avatar"]),
            tools: tools,
            tools_mode: tools_mode,
            prompt: prompt,
@@ -358,11 +365,8 @@ defmodule Aqua.Files.Agent do
       |> Enum.reject(fn {_k, v} -> is_nil(v) end)
       |> Enum.map(fn {k, v} -> "#{k}: #{scalar(v)}\n" end)
 
-    options =
-      case if(soul?, do: [], else: Enum.sort(Map.get(agent, :options) || %{})) do
-        [] -> []
-        pairs -> ["options:\n" | Enum.map(pairs, fn {k, v} -> "  #{key(k)}: #{option(v)}\n" end)]
-      end
+    options = if soul?, do: [], else: pairs("options", Map.get(agent, :options))
+    avatar = if soul?, do: [], else: pairs("avatar", Map.get(agent, :avatar))
 
     tools =
       case if(AquaPath.soul?(name), do: canonical(Map.get(agent, :tools) || []), else: []) do
@@ -375,7 +379,27 @@ defmodule Aqua.Files.Agent do
         do: ["\n", String.trim_trailing(agent.prompt || ""), "\n"],
         else: []
 
-    IO.iodata_to_binary(["---\n", fields, options, tools, "---\n", body])
+    IO.iodata_to_binary(["---\n", fields, options, avatar, tools, "---\n", body])
+  end
+
+  @doc """
+  A crew member's file with `avatar` in place of the one it holds and every
+  other byte as it was, nil taking it out: an edit of the face alone,
+  which moves nothing a turn reads. The file must parse, and does after.
+  A file whose own `avatar` stands in a form this does not find is written
+  whole instead (`serialize/1`).
+  """
+  @spec with_avatar(t(), binary(), Aqua.Avatar.avatar() | nil) :: binary()
+  def with_avatar(%{name: name} = agent, bytes, avatar) do
+    whole = %{agent | avatar: avatar}
+    "---\n" <> rest = bytes
+    [yaml, body] = String.split(rest, "\n---\n", parts: 2)
+
+    # The key's own line and the lines under it, to the next key's.
+    kept = Regex.replace(~r/^avatar[ \t]*:.*\n(?:[ \t]+.*\n|[ \t]*\n)*/m, yaml <> "\n", "")
+    edited = IO.iodata_to_binary(["---\n", kept, pairs("avatar", avatar), "---\n", body])
+
+    if parse(name, edited) == {:ok, whole}, do: edited, else: serialize(whole)
   end
 
   @doc """
@@ -507,7 +531,8 @@ defmodule Aqua.Files.Agent do
   `seated/2`,
   so they move its capability as the member's own move). The program is the
   name the file declares, never the row found by it now. Nothing else —
-  not the prompt, the title, the description, what to avoid or the name
+  not the prompt, the title, the description, what to avoid, the avatar or
+  the name
   of the member the soul runs on, which change what the agent says or
   whose file it reads,
   and never what it may do. Pure: the same agent projects to the same map, so
@@ -674,6 +699,17 @@ defmodule Aqua.Files.Agent do
 
   defp options_of(_options), do: {:error, :options_invalid}
 
+  # A crew member's avatar, by the rule its writer meets. The soul has
+  # none: Aqua is drawn as herself.
+  defp avatar_of(name, avatar) do
+    with false <- AquaPath.soul?(name),
+         {:ok, avatar} <- Aqua.Avatar.check(avatar) do
+      avatar
+    else
+      _none -> nil
+    end
+  end
+
   defp string_or(value, _fallback) when is_binary(value) and value != "", do: value
   defp string_or(_value, fallback), do: fallback
 
@@ -701,19 +737,27 @@ defmodule Aqua.Files.Agent do
 
   defp valid_tool?(_name), do: false
 
-  # The restricted emission grammar: booleans bare; strings plain when they
-  # cannot be misread by a YAML parser, double-quoted (JSON-escaped, which
-  # YAML accepts) otherwise.
+  # The restricted emission grammar: booleans bare; strings plain when a
+  # YAML parser reads them back as themselves (`123` and `true` are not),
+  # double-quoted (JSON-escaped, which YAML accepts) otherwise.
   defp scalar(true), do: "true"
   defp scalar(false), do: "false"
 
   defp scalar(value) when is_binary(value) do
     if value =~ ~r/\A[A-Za-z0-9][A-Za-z0-9 _.,:\/\-()]*\z/ and
          not String.contains?(value, ": ") and
-         not String.ends_with?(value, " ") do
+         not String.ends_with?(value, " ") and itself?(value) do
       value
     else
       inspect(value)
+    end
+  end
+
+  # A flat map under `name`, in key order; nothing for an empty one.
+  defp pairs(name, map) do
+    case Enum.sort(map || %{}) do
+      [] -> []
+      pairs -> [name, ":\n" | Enum.map(pairs, fn {k, v} -> "  #{key(k)}: #{option(v)}\n" end)]
     end
   end
 
@@ -724,8 +768,8 @@ defmodule Aqua.Files.Agent do
   defp option(value) when is_binary(value), do: Jason.encode!(value)
 
   defp key(k) do
-    if k =~ ~r/\A[A-Za-z0-9_.\-]+(\.\*)?\z/ or k =~ ~r/\A[A-Za-z0-9_\-]+\z/,
-      do: k,
-      else: inspect(k)
+    if k =~ ~r/\A[A-Za-z0-9_.\-]+(\.\*)?\z/ and itself?(k), do: k, else: inspect(k)
   end
+
+  defp itself?(plain), do: YamlElixir.read_from_string(plain) == {:ok, plain}
 end

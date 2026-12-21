@@ -25,7 +25,7 @@ the dock's count, `accept` with the folder the form shows, `decline`, the
 sender's `withdraw`, and the sender's `edit` and `save` of an offered
 original. It asks `run.sh` for the home's part of a step through its output
 directory (`ask-N.json`, answered `answer-N.json`): writing the sender's
-files, and reading back, under each person's own actor, the offer and
+files, making their crew member, and reading back, under each person's own actor, the offer and
 receipt rows, each athanor's storage usage, each snapshot's and custody
 copy's byte count, every file each snapshot stores, as the size and
 SHA-256 of the bytes read there, and the accepted copy's bytes at the path
@@ -92,6 +92,7 @@ no expiry step.
 | `chat_escape` | the sender presses Escape with the focus in the chat's write box in the panel, then on the panel's ×: on the desk each time the panel closes and the focus is back on Aqua's tab on the strip. With the focus on that tab, outside the panel, Escape leaves the panel open. At `720x720`, where a thread takes the screen, Escape in the chat and the way back in its head each show the strip, the focus on the chat's row |
 | `ask_aqua` | at the run's viewport (the desk's, or the hand's at `720x720`), the sender types one draft in the chat, presses "Ask Aqua about this chat", which shows today's thread under "About <the chat>", types one draft there and goes back by "Back to the chat": one write box shows each time, the chat's as wide as Aqua's, and each draft stays where it was typed; sent, the chat's draft lands in the shared thread and not in Aqua's, and Aqua's in Aqua's own thread and not in the shared one |
 | `long_words` | at 390 pixels, an address of 130 characters and a file's name of 94 in the chat, a chat's title of 90 letters, and the refusal an OAuth server names on the page after a sign-in are each drawn whole, and neither the page nor the part that holds them is wider than it shows; the chat's Send is 40 pixels high or more |
+| `avatar` | on Aqua's page, every control of a crew member's avatar picker, pressed in the browser, changes the face the member's row shows, read out of its image: a colour offered and one typed, a light offered and one typed, a part picked, that part's colours offered, typed and as drawn, an SVG added from a file and removed, and Start over, after which the face is the first one |
 
 ## Shown elsewhere
 

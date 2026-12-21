@@ -4,7 +4,8 @@
 defmodule Aqua.Files.SeedPacksTest do
   @moduledoc """
   What the seed ships of scrolls: CYFR's own pack, `cyfr`, alone, its
-  record a `cyfr` one, and scrolls alone, each one `SKILL.md` with nothing
+  record a `cyfr` one, and scrolls alone, each one `SKILL.md` (and the
+  avatar parts beside one of them) with nothing
   that runs, so an operator's update of CYFR never brings a person
   something to agree to; and CYFR's own words name a scroll by its full
   name, never bare.
@@ -65,7 +66,7 @@ defmodule Aqua.Files.SeedPacksTest do
              []
   end
 
-  test "the seed ships the pack cyfr alone, its record cyfr's, holding scrolls alone, each one SKILL.md" do
+  test "the seed ships the pack cyfr alone, its record cyfr's, holding scrolls alone, each one SKILL.md, and beside `avatars` its parts" do
     assert File.ls!(Path.join(@seed, "scrolls")) == ["cyfr"]
 
     cyfr = Path.join(@seed, "scrolls/cyfr")
@@ -85,7 +86,15 @@ defmodule Aqua.Files.SeedPacksTest do
       [".cyfr-pack.json" | for(name <- shipped_scrolls(), do: "skills/#{name}/SKILL.md")]
       |> Enum.sort()
 
-    assert files == expected
+    # A drawing or the set's record, which run nothing (`Aqua.Avatar`).
+    {parts, scrolls} =
+      Enum.split_with(
+        files,
+        &(&1 =~ ~r"\Askills/avatars/(set\.json|[a-z][a-z0-9-]*/[A-Za-z0-9_-]+\.svg)\z")
+      )
+
+    assert parts != []
+    assert scrolls == expected
 
     for name <- shipped_scrolls() do
       bytes = File.read!(Path.join(cyfr, "skills/#{name}/SKILL.md"))
