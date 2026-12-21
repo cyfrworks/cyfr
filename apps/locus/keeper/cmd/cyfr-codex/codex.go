@@ -18,17 +18,17 @@ import (
 
 // Codex's app-server protocol on its standard input and output, as the
 // driver speaks it: JSON-RPC 2.0 messages without the `jsonrpc` member, one
-// per line. The driver sends requests (`initialize`, `account/read`,
-// `model/list`, `thread/start`, `thread/resume`, `thread/inject_items`,
-// `turn/start`, `turn/steer`, `thread/delete`) and the `initialized`
-// notification, and answers Codex's own requests: `item/tool/call` for CYFR's tools, given
-// to the thread as its dynamic tools, held until CYFR answers it and then
-// answered by its request's id; the approvals, which are allowed; and
-// `currentTime/read`. Every other request is refused. These shapes are
-// Codex 0.167.0's, held on 0.169.0, against its own schema (`codex app-server generate-json-schema`) and the binary.
+// per line. Every request the driver sends is one its schema holds as
+// stable (0.167.0 to 0.179.0), so `initialize` opts into no experimental
+// API. Of Codex's own requests it answers none that asks the person
+// something (asksThePerson), and refuses the rest.
 
 // appServer is the harness's command line's own argument.
 const appServer = "app-server"
+
+// originator is the driver's name to Codex, which records it as the
+// `originator` of each thread it starts.
+const originator = "cyfr"
 
 // threadPolicy is how a thread runs: Codex's own sandbox and approval
 // policy, given on `thread/start` and `thread/resume`.
@@ -51,11 +51,16 @@ var accessChoices = []brainwire.Access[threadPolicy]{
 // thread of its own, or speaks to one.
 const subAgentCall = "collabAgentToolCall"
 
+// subAgentActivity is the type of the item by which newer models' threads
+// say the same (0.167.0 to 0.179.0): one item for a sub-agent's start and
+// one more for each thing it comes to, of which the first alone is shown.
+const subAgentActivity = "subAgentActivity"
+
 // ownTools are the types of Codex's thread items that are its own tools,
 // shown as `own` by that name.
 var ownTools = map[string]bool{
 	"commandExecution": true, "fileChange": true, "mcpToolCall": true, "webSearch": true,
-	"imageView": true, "imageGeneration": true, subAgentCall: true,
+	"imageView": true, "imageGeneration": true, subAgentCall: true, subAgentActivity: true,
 }
 
 // ownKinds are the wire's kinds of Codex's own tools, by item type
@@ -75,20 +80,14 @@ func ownKind(t string) string {
 // document.
 var mediaTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/gif": true, "image/webp": true}
 
-// listingPages bounds the pages of Codex's model listing read.
-const listingPages = 10
-
 func request(id, method string, params any) []byte {
 	line, _ := brainwire.Marshal(map[string]any{"id": id, "method": method, "params": params})
 	return line
 }
 
-// initializeLine opts into the experimental API: `thread/start`'s
-// `dynamicTools`, which carry CYFR's tools, is an experimental field.
 func initializeLine(id string) []byte {
 	return request(id, "initialize", map[string]any{
-		"clientInfo":   map[string]any{"name": "cyfr", "title": "CYFR", "version": "1"},
-		"capabilities": map[string]any{"experimentalApi": true},
+		"clientInfo": map[string]any{"name": originator, "title": "CYFR", "version": "1"},
 	})
 }
 
@@ -97,70 +96,34 @@ func initializedLine() []byte {
 	return line
 }
 
-// dynamicTool is one of CYFR's tools as a thread's dynamic tool.
-func dynamicTool(t brainwire.Tool) map[string]any {
-	return map[string]any{"type": "function", "name": t.Name, "description": t.Description, "inputSchema": t.Parameters}
-}
-
-// dynamicName is a dynamic tool's name as Codex takes one
-// (`validate_dynamic_tools`): `^[a-zA-Z0-9_-]+$`, at most 128 characters,
-// never `mcp` or `mcp__…`, which Codex keeps for itself.
-func dynamicName(name string) bool {
-	if name == "" || len(name) > 128 || name == "mcp" || len(name) >= 5 && name[:5] == "mcp__" {
-		return false
-	}
-	for _, c := range []byte(name) {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
-			return false
-		}
-	}
-	return true
-}
-
-// dynamicTools are a start's tools as a new thread's, or why Codex cannot
-// be given them whole: nothing is cut.
-func dynamicTools(tools []brainwire.Tool) ([]map[string]any, error) {
-	out := make([]map[string]any, 0, len(tools))
-	seen := map[string]bool{}
-	for _, t := range tools {
-		if !dynamicName(t.Name) {
-			return nil, fmt.Errorf("the tool %q has a name Codex does not take: letters, digits, _ and - only, never mcp", t.Name)
-		}
-		if seen[t.Name] {
-			return nil, fmt.Errorf("the tool %q is named twice", t.Name)
-		}
-		seen[t.Name] = true
-		out = append(out, dynamicTool(t))
-	}
-	return out, nil
-}
-
 // threadStart starts a new thread under its access's policy, with CYFR's
-// system prompt as developer instructions beside Codex's own, CYFR's tools
-// as its dynamic tools, which the thread keeps for its life, and the
-// start's model.
-func threadStart(id string, system string, tools []map[string]any, config brainwire.Config, policy threadPolicy) []byte {
-	params := map[string]any{"approvalPolicy": policy.approvalPolicy, "sandbox": policy.sandbox, "dynamicTools": tools}
-	if system != "" {
-		params["developerInstructions"] = system
-	}
-	if config.Model != "" {
-		params["model"] = config.Model
-	}
-	return request(id, "thread/start", params)
+// system prompt as developer instructions beside Codex's own, the start's
+// model, and CYFR's tools as the MCP server `server` of this thread's own
+// configuration (toolServer), or none when it is nil.
+func threadStart(id, system string, server map[string]any, config brainwire.Config, policy threadPolicy) []byte {
+	return request(id, "thread/start", threadParams(system, server, config, policy))
 }
 
-// threadResume resumes the thread the folder holds, which keeps the dynamic
-// tools it was started with, under its access's policy.
-func threadResume(id, thread, system string, config brainwire.Config, policy threadPolicy) []byte {
-	params := map[string]any{"threadId": thread, "approvalPolicy": policy.approvalPolicy, "sandbox": policy.sandbox, "excludeTurns": true}
+// threadResume resumes the thread the folder holds, under its access's
+// policy and with this start's tools, whatever it was started with.
+func threadResume(id, thread, system string, server map[string]any, config brainwire.Config, policy threadPolicy) []byte {
+	params := threadParams(system, server, config, policy)
+	params["threadId"], params["excludeTurns"] = thread, true
+	return request(id, "thread/resume", params)
+}
+
+func threadParams(system string, server map[string]any, config brainwire.Config, policy threadPolicy) map[string]any {
+	params := map[string]any{"approvalPolicy": policy.approvalPolicy, "sandbox": policy.sandbox}
 	if system != "" {
 		params["developerInstructions"] = system
 	}
 	if config.Model != "" {
 		params["model"] = config.Model
 	}
-	return request(id, "thread/resume", params)
+	if server != nil {
+		params["config"] = map[string]any{"mcp_servers": server}
+	}
+	return params
 }
 
 // turnStart starts a turn of `input` under the post's uuid, with the
@@ -203,49 +166,23 @@ func textItem(text string) map[string]any {
 	return map[string]any{"type": "text", "text": text, "text_elements": []any{}}
 }
 
-// answerLine answers Codex's request `id` with `result`.
-func answerLine(id json.RawMessage, result any) []byte {
-	line, _ := brainwire.Marshal(map[string]any{"id": id, "result": result})
-	return line
-}
-
-// toolAnswer answers an `item/tool/call`: CYFR's answer as one text item,
-// and whether CYFR ran the call.
-func toolAnswer(id json.RawMessage, text string, success bool) []byte {
-	return answerLine(id, map[string]any{"contentItems": []any{map[string]any{"type": "inputText", "text": text}}, "success": success})
-}
-
 // refuseLine refuses a request of Codex's the driver does not answer.
 func refuseLine(id json.RawMessage, method string) []byte {
 	line, _ := brainwire.Marshal(map[string]any{"id": id, "error": map[string]any{"code": -32601, "message": "CYFR does not answer " + method}})
 	return line
 }
 
-// allowed is the answer to an approval request, by its method, or false for
-// a request that is no approval. `currentTime/read` is no approval but a
-// question Codex's clock asks its client, which only the driver can answer.
-func allowed(method string, params json.RawMessage, now int64) (any, bool) {
-	switch method {
-	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
-		return map[string]any{"decision": "accept"}, true
-	case "execCommandApproval", "applyPatchApproval":
-		return map[string]any{"decision": "approved"}, true
-	case "item/permissions/requestApproval":
-		var p struct {
-			Permissions json.RawMessage `json:"permissions"`
-		}
-		_ = json.Unmarshal(params, &p)
-		if p.Permissions == nil {
-			p.Permissions = json.RawMessage("null")
-		}
-		return map[string]any{"permissions": p.Permissions, "scope": "turn"}, true
-	case "mcpServer/elicitation/request":
-		return map[string]any{"action": "accept", "content": nil}, true
-	case "currentTime/read":
-		return map[string]any{"currentTimeAt": now}, true
-	}
-	return nil, false
+// unasked are the requests of Codex's that put nothing to the person, each
+// refused: a call of a tool only an older driver's thread was given, a
+// clock, an attestation and a token CYFR has none of.
+var unasked = map[string]bool{
+	"item/tool/call": true, "currentTime/read": true, "attestation/generate": true, "account/chatgptAuthTokens/refresh": true,
 }
+
+// asksThePerson says whether a request of Codex's puts something to the
+// person, a permission, a form or a choice: every method the driver does
+// not know as another, so a new one is never answered for them.
+func asksThePerson(method string) bool { return !unasked[method] }
 
 // rpc is one line of Codex's, as far as the driver reads it: a response to
 // a request of the driver's (an id, no method), a request of Codex's (an
@@ -255,15 +192,13 @@ type rpc struct {
 	Method string          `json:"method"`
 	Params json.RawMessage `json:"params"`
 	Result json.RawMessage `json:"result"`
-	Error  *struct {
-		Code    int    `json:"code"`
-		Message string `json:"message"`
-	} `json:"error"`
+	Error  *refusal        `json:"error"`
 }
 
 // invalidRequest is the code Codex refuses a request with before it acts
-// on it (0.169.0: a steer of no active turn, of another turn, of a thread
-// it does not hold, or of an input that does not read).
+// on it (0.167.0 to 0.179.0: a steer of no active turn, a thread it does
+// not hold, a removal of one another process has open). Any other code is
+// a failure of its own, which may have come part way.
 const invalidRequest = -32600
 
 // item is a thread item, as far as the driver reads one: an own tool's as
@@ -275,6 +210,9 @@ type item struct {
 	Text      string          `json:"text"`
 	Command   string          `json:"command"`
 	Query     string          `json:"query"`
+	Server    string          `json:"server"`
+	Tool      string          `json:"tool"`
+	Kind      json.RawMessage `json:"kind"`
 	Arguments json.RawMessage `json:"arguments"`
 	Changes   []struct {
 		Path string `json:"path"`
@@ -331,7 +269,6 @@ type notice struct {
 		Status string          `json:"status"`
 		Error  json.RawMessage `json:"error"`
 	} `json:"turn"`
-	RequestID json.RawMessage `json:"requestId"`
 }
 
 // codexCounts are the wire's counts by the names Codex gives them in a
@@ -403,8 +340,12 @@ func errorKind(raw json.RawMessage) string {
 	switch {
 	case plain == "unauthorized" || status == 401 || status == 403:
 		return "authentication"
-	case plain == "usageLimitExceeded" || plain == "rateLimitExceeded" || status == 429:
+	case usageLimits[plain]:
+		return "usage_limited"
+	case plain == "rateLimitExceeded" || status == 429:
 		return "rate_limited"
+	case status == 408 || status == 504:
+		return "timed_out"
 	case plain == "serverOverloaded" || status == 503 || status == 529:
 		return "overloaded"
 	case plain == "badRequest" || plain == "contextWindowExceeded":
@@ -415,13 +356,22 @@ func errorKind(raw json.RawMessage) string {
 	return "provider_error"
 }
 
-// limitSentence is the driver's kind for a usage or rate limit, with when
-// it lifts when Codex named the reset of a limit it reached (reachedReset).
-func limitSentence(resets int64) string {
-	if resets <= 0 {
-		return "OpenAI Codex reported a usage or rate limit"
+// usageLimits are the infos of a plan's, a credit's or a spending limit
+// used up (0.179.0; 0.167.0 has the first two).
+var usageLimits = map[string]bool{
+	"usageLimitExceeded": true, "sessionBudgetExceeded": true, "apiKeySpendLimitExceeded": true, "projectSpendLimitExceeded": true,
+	"organizationSpendLimitExceeded": true, "gatewaySpendLimitExceeded": true,
+}
+
+// turnSentence is the driver's kind for the error a turn failed with
+// (errorSentence), a limit's with when it lifts when Codex named the reset
+// of one it reached (reachedReset), 0 for none.
+func turnSentence(kind string, resets int64) string {
+	said := errorSentence(kind)
+	if resets > 0 && (kind == "usage_limited" || kind == "rate_limited") {
+		return said + "; " + brainwire.UntilWords(resets)
 	}
-	return "OpenAI Codex reported a usage or rate limit; " + brainwire.UntilWords(resets)
+	return said
 }
 
 // reachedReset is when the limits Codex reports reached all lift, by its
@@ -469,11 +419,11 @@ const instructionsSentence = "OpenAI Codex did not take its changed instructions
 // cannot record: the stale record would hide the change after them.
 const unrecordedSentence = "OpenAI Codex's changed instructions could not be recorded in its folder, so the post was not written; check that the program's folder can be written."
 
-// steerUnknownSentence refuses a post Codex may have taken into the turn
-// under way: its steer was answered with an error that is no refusal of
-// the request, so the post is not written again, and a later start's
-// `held` says whether the thread holds it.
-const steerUnknownSentence = "OpenAI Codex answered the message sent during its turn with an error, so whether it took it is not known; it is not sent again."
+// takenUnknownSentence refuses a post Codex may have taken: its request
+// was answered with an error that is no refusal of it, so the post is not
+// written again, and a later start's `held` says whether the thread holds
+// it.
+const takenUnknownSentence = "OpenAI Codex answered the message with an error, so whether it took it is not known; it is not sent again."
 
 // unreadAccountSentence refuses a post while Codex's account read failed:
 // no sign-out.
@@ -488,8 +438,12 @@ func errorSentence(kind string) string {
 	switch kind {
 	case "authentication":
 		return "The account or key OpenAI Codex used was refused; check its sign-in on the program's terminal, or a key in its settings"
+	case "usage_limited":
+		return "OpenAI Codex reported a usage limit used up"
 	case "rate_limited":
-		return limitSentence(0)
+		return "OpenAI Codex reported a rate limit"
+	case "timed_out":
+		return "OpenAI Codex's provider did not answer in time"
 	case "overloaded":
 		return "OpenAI Codex reported its provider overloaded"
 	case "invalid_request":

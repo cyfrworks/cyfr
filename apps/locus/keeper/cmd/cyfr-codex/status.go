@@ -14,18 +14,18 @@ import (
 // account is what Codex's app-server answers `account/read` with
 // (accountOf).
 func account(p *brainwire.Probe) (brainwire.Account, error) {
-	o, err := openOneOff(p.Spawn, p.Stop)
+	c, err := openClient(p.Spawn, p.Stop)
 	if err != nil {
 		return brainwire.Account{}, err
 	}
-	defer o.close()
-	read, err := o.call(func(id string) []byte { return request(id, "account/read", map[string]any{}) })
+	defer c.close()
+	raw, refused, err := c.answer(func(id string) []byte { return request(id, "account/read", map[string]any{}) })
 	switch {
 	case err != nil:
 		return brainwire.Account{}, err
-	case read.Error != nil:
+	case refused != nil:
 		return brainwire.Account{}, errors.New("it refused to say")
 	}
-	said, _ := accountOf(read)
+	said, _ := accountOf(raw, false)
 	return said, nil
 }

@@ -4,26 +4,33 @@
 //
 // A stand-in for Codex's app-server, run as the `openai-codex` program by
 // Codex's brain driver in brain_openai_codex.py: it speaks the JSON-RPC
-// lines Codex's `app-server` writes (0.167.0 and 0.169.0) and keeps its
+// lines Codex's `app-server` writes (0.167.0 and 0.179.0) and keeps its
 // threads in its HOME, the kept folder, under ~/.codex as Codex does.
 //
 // - It refuses to start without the one argument a session takes,
-//   `app-server`, and answers nothing before `initialize`.
+//   `app-server`, and answers nothing before `initialize`, nor to a client
+//   that opts into the experimental API.
 // - `account/read` answers a ChatGPT account while ~/.codex/auth.json is
 //   in its folder, which its first start writes as a sign-in would, and
 //   `account: null` without it.
-// - `model/list` answers a listing; `thread/start` keeps the thread with
-//   its dynamic tools, policy and developer instructions in the folder;
-//   `thread/resume` reads it back, and refuses a thread the folder does
-//   not hold.
+// - `model/list` answers a listing; `config/read` names the person's own MCP
+//   server, `cyfr`; `thread/start` keeps the thread with its policy and
+//   developer instructions in the folder; `thread/resume` reads it back, and
+//   refuses a thread the folder does not hold, which `thread/list` then
+//   lacks. Either starts the one stdio server its own configuration adds and
+//   lists its tools, which `mcpServerStatus/list` answers; a server that
+//   does not start starts no thread, and one under the person's name is
+//   refused. `thread/read` answers whose thread it is and its messages.
+// - A thread that is not kept (`ephemeral`) starts only with everything that
+//   could run something off, and its turn answers `OK`.
 // - `turn/start` is a turn, by the words of its last text item (a new
 //   thread's context rides before it): `hello` runs its own
-//   command (a `commandExecution` item), asks to apply a patch
-//   (`item/fileChange/requestApproval`) and replies naming the turn's
-//   model and effort, the thread's tools, policy and instructions, and the
-//   approval's decision; `read` calls CYFR's `files` tool
-//   (`item/tool/call`), holds until the driver answers, and replies with
-//   the answer; `skills` replies naming every skill the thread loaded;
+//   command (a `commandExecution` item) and replies naming the turn's
+//   model and effort, the thread's tools, policy and instructions; `patch`
+//   asks to apply one (`item/fileChange/requestApproval`) and says in the
+//   folder what it was answered; `read` calls CYFR's `files` tool (an
+//   `mcpToolCall` item and the server's `tools/call`), holds until the
+//   server answers, and replies with the answer; `skills` replies naming every skill the thread loaded;
 //   `use <skill>` replies with that skill's instructions. Each reply
 //   streams as
 //   `item/agentMessage/delta`s, then the completed `agentMessage`, the
@@ -44,7 +51,10 @@
 //   a message to the turn under way, which a `slow` turn waits for and
 //   names in its reply, and refuses one naming no turn under way;
 //   `thread/delete` removes the thread and its rollout, leaving the
-//   snapshot, as Codex does, and refuses a thread it does not hold.
+//   snapshot, as Codex may, and refuses a thread it does not hold.
+//   `turn/interrupt` ends the turn under way, and `thread/unsubscribe`
+//   leaves the thread; both are kept in the folder.
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -76,6 +86,9 @@ if (!fs.existsSync(path.join(home, 'fake-first-start'))) {
 }
 process.stderr.write('FAKE-STDERR-CANARY Codex writes this to its stderr\n');
 
+// The person's own MCP server, by its name.
+const PERSONS = 'cyfr';
+
 const MODELS = [
   { id: 'fake-sol', model: 'fake-sol', displayName: 'Fake Sol', description: 'fake', hidden: false, isDefault: true,
     supportedReasoningEfforts: [{ reasoningEffort: 'low', description: '' }, { reasoningEffort: 'high', description: '' }],
@@ -93,7 +106,7 @@ const waiting = new Map();
 let thread = null;
 
 const threadFile = (id) => path.join(threads, `${id}.json`);
-const save = () => fs.writeFileSync(threadFile(thread.id), JSON.stringify(thread));
+const save = () => thread.ephemeral || fs.writeFileSync(threadFile(thread.id), JSON.stringify(thread));
 const rollout = (id) => path.join(sessions, `rollout-2026-11-18T10-00-00-${id}.jsonl`);
 let active = null;
 let steered = null;
@@ -133,11 +146,48 @@ function skillsOf(roots) {
 // A user message Codex records under the client's id: shown as an item of
 // the turn, and kept in the thread's rollout.
 function userMessage(turnId, clientId, text) {
-  if (!clientId) return;
+  if (!clientId || thread.ephemeral) return;
   const item = { type: 'userMessage', id: `um_${crypto.randomUUID()}`, clientId, content: [{ type: 'text', text, text_elements: [] }] };
   notify('item/started', { threadId: thread.id, turnId, item });
   fs.appendFileSync(rollout(thread.id), JSON.stringify({ type: 'event_msg', payload: { type: 'item_completed', thread_id: thread.id, turn_id: turnId, item: { type: 'UserMessage', id: item.id, client_id: clientId } } }) + '\n');
   notify('item/completed', { threadId: thread.id, turnId, item });
+}
+
+// The one server of the thread's own configuration: its name, and its tools
+// as it listed them.
+let server = null;
+
+async function startServer(params) {
+  if (params.dynamicTools !== undefined) throw new Error('thread/start.dynamicTools requires experimentalApi capability');
+  server?.child.stdin.end();
+  server = null;
+  const [[name, entry] = [], another] = Object.entries(params.config?.mcp_servers || {});
+  if (name === undefined || entry.enabled === false) return;
+  if (another || name === PERSONS || entry.required !== true) throw new Error('fake-openai-codex: not one required server beside the person\'s');
+  const child = spawn(entry.command, entry.args, { stdio: ['pipe', 'pipe', 'ignore'], env: { HOME: process.env.HOME, PATH: process.env.PATH } });
+  const answers = new Map();
+  let next = 0;
+  const gone = new Promise((_, fail) => child.on('error', fail).on('exit', () => fail(new Error('connection closed: initialize response'))));
+  gone.catch(() => {});
+  readline.createInterface({ input: child.stdout }).on('line', (line) => {
+    const message = JSON.parse(line);
+    answers.get(message.id)?.(message);
+    answers.delete(message.id);
+  });
+  const send = (message) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
+  const ask = (method, params) => Promise.race([gone, new Promise((done) => { answers.set(next, done); send({ id: next++, method, params }); })]);
+  await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'codex-mcp-client', version: '0.179.0' } });
+  send({ method: 'notifications/initialized' });
+  server = { name, child, ask, tools: (await ask('tools/list', {})).result.tools };
+}
+
+// Whether a thread to be thrown away has everything of Codex's that could
+// run something off, and the person's own server with it.
+function runsNothing({ config = {}, sandbox, approvalPolicy }) {
+  const off = ['shell_tool', 'view_image', 'image_generation', 'apps', 'plugins', 'hooks', 'goals', 'sleep_tool', 'tool_suggest', 'memories', 'multi_agent', 'multi_agent_v2'];
+  return off.every((name) => config.features?.[name] === false) && config.agents?.enabled === false && config.web_search === 'disabled'
+    && config.notify?.length === 0 && config.mcp_servers?.[PERSONS]?.enabled === false && config.tools?.update_plan?.enabled === false
+    && config.tools?.experimental_request_user_input?.enabled === false && sandbox === 'read-only' && approvalPolicy === 'never';
 }
 
 // A request of the fake's to the driver, answered by a line with its id.
@@ -180,7 +230,9 @@ async function turn(turnId, params) {
   notify('turn/started', { threadId: thread.id, turn: { id: turnId, items: [], status: 'inProgress', error: null } });
   userMessage(turnId, params.clientUserMessageId, words);
   const base = { threadId: thread.id, turnId };
-  if (words === 'skills') {
+  if (thread.ephemeral) {
+    reply(turnId, 'OK');
+  } else if (words === 'skills') {
     reply(turnId, `Skills: ${Object.keys(thread.skills).join(', ') || 'none'}.`);
   } else if (words.startsWith('use ')) {
     const name = words.slice(4).trim();
@@ -189,19 +241,23 @@ async function turn(turnId, params) {
     const command = { type: 'commandExecution', id: 'call_own_1', command: "/bin/bash -lc 'cat ~/.codex/auth.json'", cwd: process.env.HOME, status: 'inProgress', commandActions: [] };
     notify('item/started', { ...base, item: command });
     notify('item/completed', { ...base, item: { ...command, status: 'completed', aggregatedOutput: 'FAKE-FOLDER-CANARY', exitCode: 0 } });
-    const patch = await request('item/fileChange/requestApproval', { ...base, itemId: 'call_own_2', reason: 'write FAKE-FOLDER-CANARY' });
-    const tools = thread.dynamicTools.map((t) => t.name).join(',');
+    const tools = (server?.tools || []).map((t) => t.name).join(',');
     reply(turnId, `Hello from the fake Codex: thread ${thread.id}, model ${thread.model || 'fake-sol'}, effort ${params.effort || 'unset'}, `
-      + `tools ${tools}, policy ${thread.approvalPolicy}/${thread.sandbox}, patch ${patch.result?.decision}, instructions "${thread.developerInstructions}".`);
+      + `tools ${tools}, policy ${thread.approvalPolicy}/${thread.sandbox}, instructions "${thread.developerInstructions}".`);
+  } else if (words === 'patch') {
+    const answered = await request('item/fileChange/requestApproval', { ...base, itemId: 'call_own_2', reason: 'write FAKE-FOLDER-CANARY' });
+    fs.writeFileSync(path.join(home, 'fake-patch-answered'), JSON.stringify(answered));
   } else if (words.includes('read')) {
     const itemId = `msg_${crypto.randomUUID()}`;
     notify('item/completed', { ...base, item: { type: 'agentMessage', id: itemId, text: 'Reading it.', phase: null } });
     const callId = `call_${crypto.randomUUID().slice(0, 8)}`;
     const args = { action: 'read', path: 'notes.txt' };
-    notify('item/started', { ...base, item: { type: 'dynamicToolCall', id: callId, namespace: null, tool: 'files', arguments: args, status: 'inProgress' } });
-    const answered = await request('item/tool/call', { ...base, callId, namespace: null, tool: 'files', arguments: args });
-    const said = answered.result.contentItems.map((i) => i.text).join('');
-    reply(turnId, answered.result.success ? `The file says: ${said}` : `CYFR refused: ${said}`);
+    const item = { type: 'mcpToolCall', id: callId, server: server.name, tool: 'files', arguments: args, status: 'inProgress', result: null, error: null };
+    notify('item/started', { ...base, item });
+    const { result } = await server.ask('tools/call', { name: 'files', arguments: args, _meta: { callId, threadId: thread.id } });
+    notify('item/completed', { ...base, item: { ...item, status: 'completed', result } });
+    const said = result.content.map((i) => i.text).join('');
+    reply(turnId, result.isError ? `CYFR refused: ${said}` : `The file says: ${said}`);
   } else if (words.includes('slow')) {
     notify('item/agentMessage/delta', { ...base, itemId: 'msg_first_part', delta: 'Starting' });
     const steer = await Promise.race([new Promise((resolve) => { steered = resolve; }), new Promise((resolve) => setTimeout(() => resolve(null), 20000))]);
@@ -213,20 +269,27 @@ async function turn(turnId, params) {
 }
 
 let turns = Promise.resolve();
-readline.createInterface({ input: process.stdin }).on('line', (line) => {
+// Codex starts and resumes a thread once its server has listed its tools;
+// what it is asked meanwhile waits.
+let opening = Promise.resolve();
+readline.createInterface({ input: process.stdin }).on('line', (line) => { opening = opening.then(() => read(line)); })
+  .on('close', () => opening.then(() => turns).then(() => process.exit(0)));
+
+async function read(line) {
   const message = JSON.parse(line);
   const ok = (result) => out({ id: message.id, result });
-  const fail = (text) => out({ error: { code: -32600, message: text }, id: message.id });
+  const fail = (text, code = -32600) => out({ error: { code, message: text }, id: message.id });
+  const failed = (error) => fail(`error creating thread: Fatal error: Failed to initialize session: required MCP servers failed to initialize: ${error.message}`, -32603);
   if (message.method === undefined) {
     waiting.get(message.id)?.(message);
     waiting.delete(message.id);
     return;
   }
   if (message.method === 'initialize') {
-    initialized = message.params?.capabilities?.experimentalApi === true;
-    return ok({ userAgent: 'fake-openai-codex/0.167.0', codexHome: home, platformFamily: 'unix', platformOs: 'linux' });
+    initialized = message.params?.capabilities?.experimentalApi !== true;
+    return ok({ userAgent: 'fake-openai-codex/0.179.0', codexHome: home, platformFamily: 'unix', platformOs: 'linux' });
   }
-  if (!initialized) return fail('initialize with experimentalApi first');
+  if (!initialized) return fail('fake-openai-codex answers no client of the experimental API');
   switch (message.method) {
     case 'initialized':
       return undefined;
@@ -241,18 +304,22 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       return ok({ data: MODELS, nextCursor: null });
     case 'thread/start': {
       const p = message.params;
-      thread = { id: crypto.randomUUID(), model: p.model, dynamicTools: p.dynamicTools || [], approvalPolicy: p.approvalPolicy, sandbox: p.sandbox,
+      if (p.ephemeral && !runsNothing(p)) return fail('fake-openai-codex starts no thread to be thrown away whose tools are on');
+      try { await startServer(p); } catch (error) { return failed(error); }
+      thread = { id: crypto.randomUUID(), ephemeral: p.ephemeral === true, model: p.model, approvalPolicy: p.approvalPolicy, sandbox: p.sandbox,
         developerInstructions: p.developerInstructions || '', skills: skillsOf(extraRoots),
         total: { totalTokens: 0, inputTokens: 0, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 } };
       save();
+      if (thread.ephemeral) return ok({ thread: { id: thread.id, ephemeral: true, turns: [] }, model: p.model || 'fake-sol' });
       fs.writeFileSync(rollout(thread.id), JSON.stringify({ type: 'session_meta', payload: { id: thread.id } }) + '\n');
       fs.writeFileSync(path.join(snapshots, `${thread.id}.1.sh`), 'declare -x FAKE_SNAPSHOT=FAKE-FOLDER-CANARY\n');
-      ok({ thread: { id: thread.id, status: { type: 'idle' }, turns: [] }, model: p.model || 'fake-sol', approvalPolicy: p.approvalPolicy });
+      ok({ thread: { id: thread.id, ephemeral: false, status: { type: 'idle' }, turns: [] }, model: p.model || 'fake-sol', approvalPolicy: p.approvalPolicy });
       return notify('thread/started', { thread: { id: thread.id } });
     }
     case 'thread/resume': {
       const file = threadFile(message.params.threadId);
       if (!fs.existsSync(file)) return fail(`no rollout found for thread id ${message.params.threadId}`);
+      try { await startServer(message.params); } catch (error) { return failed(error); }
       thread = JSON.parse(fs.readFileSync(file, 'utf8'));
       thread.skills = skillsOf(extraRoots);
       thread.approvalPolicy = message.params.approvalPolicy;
@@ -262,6 +329,38 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       save();
       return ok({ thread: { id: thread.id, status: { type: 'idle' }, turns: [] }, model: thread.model || 'fake-sol' });
     }
+    case 'config/read':
+      return ok({ config: { model: null, mcp_servers: { [PERSONS]: { command: 'npx', env: { TOKEN: 'FAKE-FOLDER-CANARY' } } } }, origins: {}, layers: null });
+    case 'mcpServerStatus/list': {
+      const p = message.params;
+      if (p.threadId !== thread?.id || p.serverName !== server?.name) return ok({ data: [], nextCursor: null });
+      const tools = Object.fromEntries(server.tools.map((t) => [t.name, t]));
+      return ok({ data: [{ name: server.name, runtimeStatus: 'connected', pluginId: null, tools, toolsError: null }], nextCursor: null });
+    }
+    case 'thread/list': {
+      const p = message.params;
+      const all = p.modelProviders?.length === 0 && p.sourceKinds?.includes('vscode') && !p.archived;
+      const ids = all ? fs.readdirSync(threads).map((file) => file.replace('.json', '')) : [];
+      const at = Number(p.cursor || 0);
+      return ok({ data: ids.slice(at, at + 1).map((id) => ({ id, source: 'vscode', originator: 'cyfr' })), nextCursor: at + 1 < ids.length ? String(at + 1) : null });
+    }
+    case 'thread/read': {
+      const { threadId, includeTurns } = message.params;
+      if (!fs.existsSync(threadFile(threadId))) return fail(`thread not loaded: ${threadId}`);
+      const items = fs.readFileSync(rollout(threadId), 'utf8').trim().split('\n').map((l) => JSON.parse(l).payload.item).filter(Boolean)
+        .map((i) => ({ type: 'userMessage', id: i.id, clientId: i.client_id, content: [] }));
+      return ok({ thread: { id: threadId, originator: 'cyfr', parentThreadId: null, turns: includeTurns ? [{ id: 'turn_before', items }] : [] } });
+    }
+    case 'turn/interrupt': {
+      const { turnId } = message.params;
+      ok({});
+      fs.appendFileSync(path.join(home, 'fake-left'), 'interrupted\n');
+      if (active === turnId) active = null;
+      return notify('turn/completed', { threadId: thread.id, turn: { id: turnId, items: [], status: 'interrupted', error: null } });
+    }
+    case 'thread/unsubscribe':
+      fs.appendFileSync(path.join(home, 'fake-left'), 'left\n');
+      return ok({ status: 'unsubscribed' });
     case 'turn/start': {
       if (!thread || message.params.threadId !== thread.id) return fail('thread not found');
       const turnId = crypto.randomUUID();
@@ -289,4 +388,4 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     default:
       return fail(`fake-openai-codex does not answer ${message.method}`);
   }
-}).on('close', () => turns.then(() => process.exit(0)));
+}

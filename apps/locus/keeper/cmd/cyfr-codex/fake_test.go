@@ -10,16 +10,22 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+
+	"github.com/cyfr/locus/keeper/internal/toolsock"
 )
 
 // The test binary is also a stand-in for Codex's app-server when
-// CYFR_FAKE_CODEX is set: it speaks the JSON-RPC shapes Codex 0.169.0's
-// app-server was driven to write (codex.go), keeps each thread's rollout
+// CYFR_FAKE_CODEX is set: it speaks the JSON-RPC shapes Codex 0.167.0's and
+// 0.179.0's app-servers were driven to write, its errors word for word,
+// keeps each thread's rollout
 // in `$CODEX_HOME/sessions/2026/11/18/rollout-<time>-<thread>.jsonl` with
 // each user message Codex records as an `item_completed` naming its
 // `client_id`, and a shell snapshot per thread, and turns a user message's
@@ -36,10 +42,14 @@ import (
 //	fail      fails on a 401, its error in the harness's own words
 //	late      replies, then runs a turn of its own that no post started
 //	counts    sends a total missing a count, one with none, a reroute, then a whole one
-//	other     asks for the user's input and for an approval, then replies with the answers
-//	stranger  calls CYFR's tool from another thread, then replies with the answer
+//	early     calls CYFR's `files` before its item is written, then writes it
+//	withdrawn calls CYFR's `files` and ends the call before it is answered, then the turn
+//	asks M    sends the request M, which asks the person something, and waits
+//	unasked   sends the requests that ask the person nothing, then replies with the answers' codes
+//	stranger  has a sub-agent's thread call CYFR's tool, then replies with the answer
 //	child     a sub-agent's thread starts a turn and counts its usage, then it replies
 //	agent     calls a sub-agent, with no line of the sub-agent's own, then replies
+//	activated the same, as newer models' threads say it
 //	none      sends usage with no total, then replies
 //	missing   sends a total missing a count, then replies
 //	big       replies with 2 MiB of text
@@ -53,20 +63,30 @@ import (
 //	roots     replies with the extra skill roots it was given and every method it was asked, in order, as JSON
 //
 // It refuses to start without `app-server` last, answers nothing before
-// `initialize`, writes a canary to its standard error, which the driver
-// must never pass on, and keeps a sign-in, `auth.json`, while
-// FAKE_SIGNED_OUT is unset; FAKE_ACCOUNT, when set, is its account's
-// answer, or "fail". Each method asked is kept in `$HOME/asked`. A resume
-// sends the thread's last total again
-// unless FAKE_NO_REPEAT is set, and is refused in words other than a
-// missing rollout's while FAKE_RESUME_FAIL is set. A thread whose rollout
-// file is empty is refused in Codex's words for it. An injection
-// (`thread/inject_items`) is kept in the thread's rollout, and refused
-// while FAKE_INJECT_FAIL is set or a turn runs.
-// A steer is refused as Codex refuses one it did not take (-32600) while
-// FAKE_STEER_REFUSE is set, and with an error of another code (-32603)
-// while FAKE_STEER_UNKNOWN is. `skills/extraRoots/set` keeps its roots
-// for the process, and is refused while FAKE_ROOTS_REFUSE is set.
+// `initialize`, nor to a client that opts into the experimental API, writes
+// a canary to its standard error, which the driver must never pass on, and
+// keeps a sign-in, `auth.json`, while FAKE_SIGNED_OUT is unset;
+// FAKE_ACCOUNT, when set, is its account's answer, or "fail". Each method
+// asked is kept in `$HOME/asked`. A resume sends the thread's last total
+// again unless FAKE_NO_REPEAT is set, and fails inside Codex while
+// FAKE_RESUME_FAIL is set. A thread's rollout is a file any part of whose
+// path may be past reading, and the thread is then listed and refused as
+// Codex does (listed, FAKE_LIST_FAIL refusing the page after the first). An
+// injection (`thread/inject_items`) is kept in the thread's rollout, and
+// refused while FAKE_INJECT_FAIL is set or a turn runs. A steer is refused
+// as Codex refuses one it did not take (-32600) while FAKE_STEER_REFUSE is
+// set, and with an error of another code (-32603) while FAKE_STEER_UNKNOWN
+// is; so is a turn's start, by FAKE_TURN_REFUSE and FAKE_TURN_UNKNOWN, and
+// a removal, by FAKE_DELETE_REFUSE and FAKE_DELETE_FAIL, while
+// FAKE_DELETE_DIES ends the process in one. `skills/extraRoots/set` keeps
+// its roots for the process, and is refused while FAKE_ROOTS_REFUSE is set.
+//
+// The person's own MCP servers are FAKE_SERVERS' names, and a thread takes
+// one server more, of its own configuration, whose tools it lists on the
+// socket the stub would; with FAKE_BINDING it says something else of it.
+// A thread that is not kept (`ephemeral`) is a check's, taken only with
+// everything that could run turned off (runsNothing), whose turn answers
+// OK or as FAKE_CHECK says.
 const fakeEnv = "CYFR_FAKE_CODEX"
 
 const stderrCanary = "FAKE-STDERR-CANARY Codex writes this to its stderr"
@@ -135,6 +155,8 @@ func fakeCodex() int {
 	var thread struct {
 		sync.Mutex
 		id, model, instructions, policy, sandbox string
+		server, socket                           string
+		ephemeral                                bool
 		tools                                    []string
 		rollout                                  *os.File
 		active                                   string
@@ -142,12 +164,59 @@ func fakeCodex() int {
 		total                                    map[string]int
 		opened                                   map[string]any
 	}
-	rolloutOf := func(id string) string {
-		matches, _ := filepath.Glob(filepath.Join(sessions, "rollout-*-"+id+".jsonl"))
-		if len(matches) == 0 {
-			return ""
+	// find is the path of a thread's rollout, as a scan of the folder finds
+	// it: a part it cannot read hides what is under it.
+	find := func(root, id string) string {
+		found := ""
+		_ = filepath.WalkDir(filepath.Join(home, root), func(path string, _ fs.DirEntry, err error) error {
+			if err == nil && strings.HasSuffix(path, "-"+id+".jsonl") {
+				found = path
+			}
+			return nil
+		})
+		return found
+	}
+	rolloutOf := func(id string) string { return find("sessions", id) }
+	// threadOf is what a rollout says of its thread, and its user messages.
+	threadOf := func(path string) (meta map[string]any, messages []any) {
+		held, _ := os.ReadFile(path)
+		for _, line := range strings.Split(string(held), "\n") {
+			var entry struct {
+				Type    string         `json:"type"`
+				Payload map[string]any `json:"payload"`
+			}
+			if json.Unmarshal([]byte(line), &entry) != nil {
+				continue
+			}
+			if entry.Type == "session_meta" {
+				meta = entry.Payload
+			}
+			if item, _ := entry.Payload["item"].(map[string]any); item["type"] == "UserMessage" {
+				messages = append(messages, map[string]any{"type": "userMessage", "id": "um", "clientId": item["client_id"], "content": []any{}})
+			}
 		}
-		return matches[0]
+		return meta, messages
+	}
+	// listed are the threads under `root` that have a message, or Codex's
+	// words for a folder it cannot read whole.
+	listed := func(root string) ([]any, string) {
+		threads := []any{}
+		err := filepath.WalkDir(filepath.Join(home, root), func(path string, _ fs.DirEntry, err error) error {
+			if err != nil {
+				if os.IsNotExist(err) {
+					return nil
+				}
+				return err
+			}
+			if meta, messages := threadOf(path); strings.HasSuffix(path, ".jsonl") && len(messages) > 0 {
+				threads = append(threads, map[string]any{"id": meta["id"], "source": "vscode", "originator": meta["originator"], "preview": "hello"})
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, "failed to list threads: thread-store internal error: failed to list threads: Permission denied (os error 13)"
+		}
+		return threads, ""
 	}
 	record := func(v any) {
 		line, _ := json.Marshal(v)
@@ -189,21 +258,76 @@ func fakeCodex() int {
 		say(turn, fmt.Sprintf("msg_%s_%d", turn, len(text)), text)
 		usage(turn, 10, len(text)%97)
 	}
+	// complete ends a turn once: one interrupted has ended.
+	ended := map[string]bool{}
 	complete := func(turn, status string, errorInfo any) {
 		thread.Lock()
+		over := ended[turn]
+		ended[turn] = true
 		if thread.active == turn {
 			thread.active = ""
 		}
 		thread.Unlock()
+		if over {
+			return
+		}
 		t := map[string]any{"id": turn, "items": []any{}, "status": status, "error": nil}
 		if errorInfo != nil {
 			t["error"] = errorInfo
 		}
 		notify("turn/completed", map[string]any{"threadId": thread.id, "turn": t})
 	}
+	// tool calls CYFR's `files` in the thread `in` as Codex runs an MCP
+	// tool: its item, the call over the server's socket, and its item's end.
+	mcpItem := func(phase, in, turn, call string, arguments any, status string) {
+		notify("item/"+phase, map[string]any{"threadId": in, "turnId": turn, "item": map[string]any{"type": "mcpToolCall", "id": call,
+			"server": thread.server, "tool": "files", "status": status, "arguments": arguments, "result": nil, "error": nil}})
+	}
+	over := func(arguments string) string {
+		var result toolsock.Result
+		if err := toolsock.Ask(thread.socket, toolsock.Request{Op: "call", Name: "files", Arguments: json.RawMessage(arguments)}, &result); err != nil {
+			return "no answer: " + err.Error()
+		}
+		return fmt.Sprintf("%q, success %v", result.Text, !result.IsError)
+	}
+	tool := func(in, turn, call, arguments string) string {
+		mcpItem("started", in, turn, call, json.RawMessage(arguments), "inProgress")
+		answered := over(arguments)
+		mcpItem("completed", in, turn, call, json.RawMessage(arguments), "completed")
+		return answered
+	}
 	// runTurn runs a turn of `words`, `params` its `turn/start`'s.
 	runTurn := func(turn, words string, params map[string]any) {
 		switch {
+		case thread.ephemeral:
+			said := "OK"
+			switch os.Getenv("FAKE_CHECK") {
+			case "command":
+				ran := map[string]any{"type": "commandExecution", "id": "cmd_c", "command": "true", "status": "completed"}
+				notify("item/completed", map[string]any{"threadId": thread.id, "turnId": turn, "item": ran})
+			case "agent":
+				notify("turn/started", map[string]any{"threadId": fakeChildThread, "turn": map[string]any{"id": "turn_child"}})
+			case "rerouted":
+				notify("model/rerouted", map[string]any{"threadId": thread.id, "turnId": turn, "fromModel": thread.model, "toModel": "fake-mini", "reason": "highRiskCyberActivity"})
+			case "asks":
+				ask("item/commandExecution/requestApproval", map[string]any{"threadId": thread.id, "turnId": turn, "itemId": "cmd_2"})
+			case "silent":
+				select {}
+			case "killed":
+				_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+			case "empty":
+				said = " "
+			case "cut":
+				complete(turn, "interrupted", nil)
+				return
+			case "fail":
+				complete(turn, "failed", map[string]any{"message": "You\u2019ve hit your usage limit. Try again later.", "codexErrorInfo": "usageLimitExceeded"})
+				return
+			}
+			reply(turn, said)
+		case strings.HasPrefix(words, "asks "):
+			ask(strings.TrimPrefix(words, "asks "), map[string]any{"threadId": thread.id, "turnId": turn, "itemId": "cmd_2", "questions": []any{}})
+			return
 		case strings.Contains(words, "hello"):
 			reply(turn, fmt.Sprintf("Hello from the fake Codex: policy %s/%s, tools %s, model %s, effort %v, instructions %q",
 				thread.policy, thread.sandbox, strings.Join(thread.tools, ","), thread.model, params["effort"], thread.instructions))
@@ -250,16 +374,32 @@ func fakeCodex() int {
 			notify("item/completed", map[string]any{"threadId": thread.id, "turnId": turn, "item": collab})
 			reply(turn, "The member said its own words.")
 		case strings.Contains(words, "read"):
-			args := json.RawMessage(`{"action":"read","path":"notes.txt","count":12345678901234567890}`)
-			notify("item/started", map[string]any{"threadId": thread.id, "turnId": turn, "item": map[string]any{"type": "dynamicToolCall", "id": "call_read", "tool": "files"}})
-			answered := ask("item/tool/call", map[string]any{"threadId": thread.id, "turnId": turn, "callId": "call_read", "tool": "files", "arguments": args})
-			reply(turn, "The tool answered "+toolResult(answered))
+			// Its item spaces and orders the arguments its own way.
+			mcpItem("started", thread.id, turn, "call_read", json.RawMessage(`{"count":12345678901234567890,"path":"notes.txt","action":"read"}`), "inProgress")
+			reply(turn, "The tool answered "+over(`{"action": "read", "path": "notes.txt", "count": 12345678901234567890}`))
+		case strings.Contains(words, "early"):
+			answered := make(chan string, 1)
+			go func() { answered <- over(`{"path":"first.txt"}`) }()
+			time.Sleep(100 * time.Millisecond) // sleep-ok: the call is given time to come before its item, the order under test
+			mcpItem("started", thread.id, turn, "call_early", map[string]any{"path": "first.txt"}, "inProgress")
+			reply(turn, "The tool answered "+<-answered)
+		case strings.Contains(words, "withdrawn"):
+			mcpItem("started", thread.id, turn, "call_gone", nil, "inProgress")
+			answered := make(chan string, 1)
+			go func() { answered <- over(`{}`) }()
+			select {
+			case <-thread.steered:
+			case <-time.After(5 * time.Second):
+			}
+			mcpItem("completed", thread.id, turn, "call_gone", nil, "failed")
+			reply(turn, "The tool answered "+<-answered)
 		case strings.Contains(words, "pair"):
 			// Two calls held at once: each answer is the one under its own
 			// request's id.
-			first := call("item/tool/call", map[string]any{"threadId": thread.id, "turnId": turn, "callId": "call_a", "tool": "files", "arguments": map[string]any{"path": "a.txt"}})
-			second := call("item/tool/call", map[string]any{"threadId": thread.id, "turnId": turn, "callId": "call_b", "tool": "files", "arguments": map[string]any{"path": "b.txt"}})
-			reply(turn, fmt.Sprintf("call_a answered %s; call_b answered %s", toolResult(<-first), toolResult(<-second)))
+			first, second := make(chan string, 1), make(chan string, 1)
+			go func() { first <- tool(thread.id, turn, "call_a", `{"path":"a.txt"}`) }()
+			go func() { second <- tool(thread.id, turn, "call_b", `{"path":"b.txt"}`) }()
+			reply(turn, fmt.Sprintf("call_a answered %s; call_b answered %s", <-first, <-second))
 		case strings.Contains(words, "roots"):
 			methodsMu.Lock()
 			given, _ := json.Marshal(map[string]any{"roots": roots, "methods": methods})
@@ -324,27 +464,20 @@ func fakeCodex() int {
 			notify("thread/tokenUsage/updated", map[string]any{"threadId": thread.id, "turnId": turn, "tokenUsage": map[string]any{}})
 			notify("model/rerouted", map[string]any{"threadId": thread.id, "turnId": turn, "fromModel": thread.model, "toModel": "fake-mini", "reason": "highRiskCyberActivity"})
 			reply(turn, "counted")
-		case strings.Contains(words, "other"):
-			input := ask("item/tool/requestUserInput", map[string]any{"threadId": thread.id, "turnId": turn, "questions": []any{}})
-			approval := ask("item/commandExecution/requestApproval", map[string]any{"threadId": thread.id, "turnId": turn, "itemId": "cmd_2"})
-			clock := ask("currentTime/read", map[string]any{})
-			var a, b, c map[string]any
-			_ = json.Unmarshal(input, &a)
-			_ = json.Unmarshal(approval, &b)
-			_ = json.Unmarshal(clock, &c)
-			_, refused := a["error"]
-			decision := b["result"].(map[string]any)["decision"]
-			_, timed := c["result"].(map[string]any)["currentTimeAt"]
-			reply(turn, fmt.Sprintf("input refused %v, approval %v, time %v", refused, decision, timed))
-		case strings.Contains(words, "stranger"):
-			answered := ask("item/tool/call", map[string]any{"threadId": "019a0000-0000-7000-8000-000000000000", "turnId": turn, "callId": "call_x", "tool": "files", "arguments": map[string]any{}})
-			var a struct {
-				Result struct {
-					Success bool `json:"success"`
-				} `json:"result"`
+		case strings.Contains(words, "unasked"):
+			codes := []string{}
+			for _, method := range []string{"item/tool/call", "currentTime/read", "attestation/generate", "account/chatgptAuthTokens/refresh"} {
+				var a struct {
+					Error struct {
+						Code int `json:"code"`
+					} `json:"error"`
+				}
+				_ = json.Unmarshal(ask(method, map[string]any{"threadId": thread.id, "turnId": turn}), &a)
+				codes = append(codes, fmt.Sprint(a.Error.Code))
 			}
-			_ = json.Unmarshal(answered, &a)
-			reply(turn, fmt.Sprintf("the stranger's call ran %v", a.Result.Success))
+			reply(turn, "refused "+strings.Join(codes, " "))
+		case strings.Contains(words, "stranger"):
+			reply(turn, "the stranger's call answered "+tool(fakeChildThread, "turn_child", "call_x", `{}`))
 		case strings.Contains(words, "child"):
 			// A sub-agent's thread works: its lines name its own thread.
 			child := fakeChildThread
@@ -359,6 +492,15 @@ func fakeCodex() int {
 			call["status"] = "completed"
 			notify("item/completed", map[string]any{"threadId": thread.id, "turnId": turn, "item": call})
 			reply(turn, "an agent ran")
+		case strings.Contains(words, "activated"):
+			// The same as newer models' threads say it: an item for the
+			// sub-agent's start, begun and ended at once, and one for its end.
+			for _, kind := range []string{"started", "completed"} {
+				item := map[string]any{"type": "subAgentActivity", "id": "act_" + kind, "kind": kind, "agentThreadId": fakeChildThread, "agentPath": "/root/one"}
+				notify("item/started", map[string]any{"threadId": thread.id, "turnId": turn, "item": item})
+				notify("item/completed", map[string]any{"threadId": thread.id, "turnId": turn, "item": item})
+			}
+			reply(turn, "an agent was active")
 		case strings.Contains(words, "none"):
 			notify("thread/tokenUsage/updated", map[string]any{"threadId": thread.id, "turnId": turn, "tokenUsage": map[string]any{}})
 			reply(turn, "none counted")
@@ -415,10 +557,10 @@ func fakeCodex() int {
 				}
 			case m.Method == "initialize":
 				caps, _ := m.Params["capabilities"].(map[string]any)
-				initialized = caps["experimentalApi"] == true
-				ok(map[string]any{"userAgent": "fake-codex/0.169.0", "codexHome": home})
+				initialized = caps["experimentalApi"] != true
+				ok(map[string]any{"userAgent": "fake-codex/0.179.0", "codexHome": home})
 			case !initialized:
-				fail(-32600, "initialize with experimentalApi first")
+				fail(-32600, "fake-codex answers no client of the experimental API")
 			case m.Method == "initialized":
 			case m.Method == "skills/extraRoots/set":
 				if os.Getenv("FAKE_ROOTS_REFUSE") != "" {
@@ -449,7 +591,105 @@ func fakeCodex() int {
 						map[string]any{"id": "fake-mini", "displayName": "Fake Mini", "supportedReasoningEfforts": []any{map[string]any{"reasoningEffort": "medium"}, map[string]any{"reasoningEffort": "high"}}},
 					}, "nextCursor": nil})
 				}
+			case m.Method == "config/read":
+				if os.Getenv("FAKE_CONFIG_REFUSE") != "" {
+					fail(-32603, "HARNESS-WORDS config.toml does not read")
+					continue
+				}
+				servers := map[string]any{}
+				for _, name := range strings.Fields(os.Getenv("FAKE_SERVERS")) {
+					servers[name] = map[string]any{"command": "npx", "env": map[string]any{"TOKEN": "FAKE-SERVER-CANARY"}}
+				}
+				ok(map[string]any{"config": map[string]any{"model": nil, "mcp_servers": servers}, "origins": map[string]any{}, "layers": nil})
+			case m.Method == "mcpServerStatus/list":
+				tools := map[string]any{}
+				for _, name := range thread.tools {
+					tools[name] = map[string]any{"name": name}
+				}
+				status := map[string]any{"name": thread.server, "runtimeStatus": "connected", "pluginId": nil, "tools": tools, "toolsError": nil}
+				switch os.Getenv("FAKE_BINDING") {
+				case "starting":
+					status["runtimeStatus"] = "starting"
+				case "another's":
+					status["pluginId"] = "someone@market"
+				case "fewer":
+					delete(tools, "files")
+				}
+				data := []any{status}
+				if os.Getenv("FAKE_BINDING") == "none" || str("serverName") != thread.server || str("threadId") != thread.id {
+					data = []any{}
+				}
+				ok(map[string]any{"data": data, "nextCursor": nil})
+			case m.Method == "thread/list":
+				kinds, _ := m.Params["sourceKinds"].([]any)
+				providers, all := m.Params["modelProviders"].([]any)
+				if !slices.Contains(kinds, any("vscode")) || !all || len(providers) != 0 {
+					// Codex lists fewer threads then, and does not say so.
+					ok(map[string]any{"data": []any{}, "nextCursor": nil})
+					continue
+				}
+				root := "sessions"
+				if m.Params["archived"] == true {
+					root = "archived_sessions"
+				}
+				threads, words := listed(root)
+				if words != "" {
+					fail(-32603, words)
+					continue
+				}
+				// One thread a page, a page with none after the last.
+				page := 0
+				_, _ = fmt.Sscan(str("cursor"), &page)
+				if page > 0 && os.Getenv("FAKE_LIST_FAIL") != "" {
+					fail(-32603, "failed to list threads: thread-store internal error: database is locked")
+					continue
+				}
+				if page >= len(threads) {
+					ok(map[string]any{"data": []any{}, "nextCursor": nil})
+					continue
+				}
+				ok(map[string]any{"data": threads[page : page+1], "nextCursor": fmt.Sprint(page + 1)})
+			case m.Method == "thread/read":
+				path := cmp.Or(rolloutOf(str("threadId")), find("archived_sessions", str("threadId")))
+				meta, messages := threadOf(path)
+				if path == "" || meta == nil {
+					fail(-32600, "thread not loaded: "+str("threadId"))
+					continue
+				}
+				read := map[string]any{"id": meta["id"], "source": "vscode", "originator": meta["originator"], "parentThreadId": meta["parent"], "turns": []any{}}
+				if m.Params["includeTurns"] == true {
+					read["turns"] = []any{map[string]any{"id": "turn_before", "items": messages}}
+				}
+				ok(map[string]any{"thread": read})
 			case m.Method == "thread/start" || m.Method == "thread/resume":
+				thread.ephemeral = m.Params["ephemeral"] == true
+				if thread.ephemeral && !runsNothing(m.Params) {
+					fail(-32600, "fake-codex starts no thread to be thrown away whose tools are on")
+					continue
+				}
+				if _, given := m.Params["dynamicTools"]; given {
+					fail(-32600, "thread/start.dynamicTools requires experimentalApi capability")
+					continue
+				}
+				thread.server, thread.socket, thread.tools = "", "", nil
+				if !thread.ephemeral {
+					var why string
+					if thread.server, thread.socket, why = serverGiven(m.Params); why != "" {
+						fail(-32603, "error creating thread: Fatal error: Failed to initialize session: "+why)
+						continue
+					}
+				}
+				if thread.server != "" {
+					var listing toolsock.Listing
+					if os.Getenv("FAKE_BINDING") == "dead" || toolsock.Ask(thread.socket, toolsock.Request{Op: "list"}, &listing) != nil {
+						fail(-32603, "error creating thread: Fatal error: Failed to initialize session: required MCP servers failed to initialize: "+
+							thread.server+": handshaking with MCP server failed: connection closed: initialize response")
+						continue
+					}
+					for _, t := range listing.Tools {
+						thread.tools = append(thread.tools, t.Name)
+					}
+				}
 				thread.opened = m.Params
 				thread.policy, thread.sandbox = str("approvalPolicy"), str("sandbox")
 				thread.instructions = str("developerInstructions")
@@ -460,15 +700,19 @@ func fakeCodex() int {
 				thread.total = map[string]int{}
 				if m.Method == "thread/start" {
 					thread.id = newFakeThreadID()
-					thread.tools = nil
-					tools, _ := m.Params["dynamicTools"].([]any)
-					for _, t := range tools {
-						thread.tools = append(thread.tools, fmt.Sprint(t.(map[string]any)["name"]))
-					}
 					path := filepath.Join(sessions, "rollout-2026-11-18T10-00-00-"+thread.id+".jsonl")
+					if thread.ephemeral {
+						path = os.DevNull
+						if os.Getenv("FAKE_CHECK") == "another model" {
+							thread.model = "fake-mini"
+						}
+					}
 					thread.rollout, _ = os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-					record(map[string]any{"type": "session_meta", "payload": map[string]any{"id": thread.id, "dynamic_tools": thread.tools}})
-					_ = os.WriteFile(filepath.Join(snapshots, thread.id+".1.sh"), []byte("declare -x SECRET=FAKE-FOLDER-CANARY\n"), 0o600)
+					record(map[string]any{"type": "session_meta", "payload": map[string]any{"id": thread.id,
+						"originator": cmp.Or(os.Getenv("FAKE_ORIGINATOR"), "cyfr")}})
+					if !thread.ephemeral {
+						_ = os.WriteFile(filepath.Join(snapshots, thread.id+".1.sh"), []byte("declare -x SECRET=FAKE-FOLDER-CANARY\n"), 0o600)
+					}
 				} else {
 					id := str("threadId")
 					if os.Getenv("FAKE_RESUME_FAIL") != "" {
@@ -477,7 +721,11 @@ func fakeCodex() int {
 					}
 					path := rolloutOf(id)
 					if path == "" {
-						fail(-32600, noRolloutWords+" "+id)
+						if find("archived_sessions", id) != "" {
+							fail(-32600, "session "+id+" is archived. Run `codex unarchive "+id+"` to unarchive it first.")
+							continue
+						}
+						fail(-32600, "no rollout found for thread id "+id)
 						continue
 					}
 					if info, err := os.Stat(path); err == nil && info.Size() == 0 {
@@ -486,16 +734,19 @@ func fakeCodex() int {
 						continue
 					}
 					thread.id = id
-					thread.tools = []string{"(the thread's own)"}
 					thread.rollout, _ = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
 				}
 				thread.steered = make(chan string, 4)
-				ok(map[string]any{"thread": map[string]any{"id": thread.id, "turns": []any{}}, "model": thread.model, "approvalPolicy": thread.policy})
+				ok(map[string]any{"thread": map[string]any{"id": thread.id, "ephemeral": thread.ephemeral && os.Getenv("FAKE_CHECK") != "kept", "turns": []any{}}, "model": thread.model, "approvalPolicy": thread.policy})
 				if m.Method == "thread/resume" && os.Getenv("FAKE_NO_REPEAT") == "" {
 					// A resume sends the thread's last total again, naming the
 					// turn before it, as Codex 0.169.0 does.
 					usage("turn_before", 0, 0)
 				}
+			case m.Method == "turn/start" && os.Getenv("FAKE_TURN_REFUSE") != "":
+				fail(-32600, "invalid input")
+			case m.Method == "turn/start" && os.Getenv("FAKE_TURN_UNKNOWN") != "":
+				fail(-32603, "internal error")
 			case m.Method == "turn/start":
 				turns++
 				turn := fmt.Sprintf("turn_%d", turns)
@@ -534,6 +785,11 @@ func fakeCodex() int {
 				// Kept in the rollout, as Codex records an interrupted turn.
 				record(map[string]any{"type": "fake_interrupted", "turnId": str("turnId")})
 				ok(map[string]any{})
+				if os.Getenv("FAKE_NO_END") == "" {
+					complete(str("turnId"), "interrupted", nil)
+				}
+			case m.Method == "thread/unsubscribe":
+				ok(map[string]any{"status": "unsubscribed"})
 			case m.Method == "turn/steer":
 				thread.Lock()
 				active := thread.active
@@ -560,17 +816,24 @@ func fakeCodex() int {
 				thread.steered <- words
 			case m.Method == "thread/delete":
 				id := str("threadId")
-				if os.Getenv("FAKE_DELETE_FAIL") != "" {
+				switch {
+				case os.Getenv("FAKE_DELETE_DIES") != "":
+					return 3
+				case os.Getenv("FAKE_DELETE_FAIL") != "":
 					fail(-32603, "failed to delete thread: thread-store internal error: database is locked")
+					continue
+				case os.Getenv("FAKE_DELETE_REFUSE") != "":
+					fail(-32600, "thread "+id+" already has an active writer")
 					continue
 				}
 				path := rolloutOf(id)
 				if path == "" {
-					fail(-32600, noRolloutWords+" "+id)
+					fail(-32600, "no rollout found for thread id "+id)
 					continue
 				}
 				_ = os.Remove(path)
 				ok(map[string]any{})
+				notify("thread/deleted", map[string]any{"threadId": id})
 			default:
 				fail(-32601, "fake-codex does not answer "+m.Method)
 			}
@@ -581,21 +844,50 @@ func fakeCodex() int {
 	}
 }
 
-// toolResult is an `item/tool/call`'s answer as the fake reads it: its
-// text and whether CYFR ran the call.
-func toolResult(answered json.RawMessage) string {
-	var a struct {
-		Result struct {
-			ContentItems []struct{ Text string } `json:"contentItems"`
-			Success      bool                    `json:"success"`
-		} `json:"result"`
+// serverGiven is the one MCP server a thread's configuration adds and the
+// socket its stub is given, or why it would not run as CYFR's must.
+func serverGiven(params map[string]any) (name, socket, why string) {
+	config, _ := params["config"].(map[string]any)
+	servers, _ := config["mcp_servers"].(map[string]any)
+	for name, given := range servers {
+		server, _ := given.(map[string]any)
+		args, _ := server["args"].([]any)
+		omitted, _ := json.Marshal(server["omit_tools_from"])
+		wait, _ := server["tool_timeout_sec"].(float64)
+		if len(servers) != 1 || server["command"] != defaultStub || len(args) != 2 || args[0] != "--socket" || server["required"] != true ||
+			server["supports_parallel_tool_calls"] != true || string(omitted) != `["deferred"]` || wait < 24*60*60 || server["env"] != nil {
+			return "", "", "fake-codex was not given CYFR's server whole"
+		}
+		if slices.Contains(strings.Fields(os.Getenv("FAKE_SERVERS")), name) {
+			return "", "", "fake-codex was given a server under a name of the person's"
+		}
+		return name, fmt.Sprint(args[1]), ""
 	}
-	_ = json.Unmarshal(answered, &a)
-	text := ""
-	for _, item := range a.Result.ContentItems {
-		text += item.Text
+	return "", "", ""
+}
+
+// runsNothing says whether a thread's parameters turn off everything of
+// Codex's that could run something, the person's own servers among it.
+func runsNothing(params map[string]any) bool {
+	config, _ := params["config"].(map[string]any)
+	features, _ := config["features"].(map[string]any)
+	for _, name := range []string{"shell_tool", "view_image", "image_generation", "apps", "plugins", "hooks", "goals", "sleep_tool", "tool_suggest",
+		"memories", "multi_agent", "multi_agent_v2"} {
+		if features[name] != false {
+			return false
+		}
 	}
-	return fmt.Sprintf("%q, success %v", text, a.Result.Success)
+	off := func(v any) bool { m, _ := v.(map[string]any); return m["enabled"] == false }
+	servers, _ := config["mcp_servers"].(map[string]any)
+	for _, name := range strings.Fields(os.Getenv("FAKE_SERVERS")) {
+		if !off(servers[name]) {
+			return false
+		}
+	}
+	tools, _ := config["tools"].(map[string]any)
+	notify, given := config["notify"].([]any)
+	return off(config["agents"]) && off(tools["update_plan"]) && off(tools["experimental_request_user_input"]) && given && len(notify) == 0 &&
+		config["web_search"] == "disabled" && params["sandbox"] == "read-only" && params["approvalPolicy"] == "never"
 }
 
 // fakeChildThread is the sub-agent's thread the fake's lines name. The
