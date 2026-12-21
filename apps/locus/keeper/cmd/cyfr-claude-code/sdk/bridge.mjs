@@ -218,12 +218,18 @@ async function forget({ claude, session }) {
   say({ t: (await absent(session)) ? 'forgot' : 'left' });
 }
 
-// The posts of `pending` the session's history holds.
+// The posts of `pending` the session's history holds: none when it cannot be
+// read, which says nothing of a post it leaves out.
 async function heldOf({ claude, session, pending }) {
   if (!pending.length) return [];
-  await locate(claude);
-  const history = await sdk.getSessionMessages(session, { dir });
-  return pending.filter((uuid) => history.some((message) => message.uuid === uuid));
+  try {
+    await locate(claude);
+    const history = await sdk.getSessionMessages(session, { dir });
+    return pending.filter((uuid) => history.some((message) => message.uuid === uuid));
+  } catch (error) {
+    process.stderr.write(`bridge: the history does not read: ${words(error)}\n`);
+    return [];
+  }
 }
 
 async function start(job, commands) {
