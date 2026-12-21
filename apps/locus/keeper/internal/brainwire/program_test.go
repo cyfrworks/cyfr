@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"syscall"
@@ -35,12 +36,13 @@ func TestMain(m *testing.M) {
 }
 
 // standIn is a stand-in program: it names the version its home's
-// `version` file holds, and otherwise writes the words it was run with to
+// `version` file holds, runs its home's `updater` to update, and otherwise writes the words it was run with to
 // `ran` in its home.
 const standIn = `#!/bin/sh
 for word; do last=$word; done
 case "$last" in
 --version) if [ -f "$HOME/version" ]; then printf '%s\n' "$(cat "$HOME/version")"; else echo 'no version here'; fi ;;
+update) sh "$HOME/updater" ;;
 *) printf '%s\n' "$*" > "$HOME/ran" ;;
 esac
 `
@@ -81,22 +83,27 @@ func installerOf(path string) string {
 chmod 755 "$HOME/%[1]s"`, path, standIn)
 }
 
-func TestTheVersionIsTheFirstWordThatBeginsWithThreeNumbers(t *testing.T) {
-	for output, want := range map[string]string{
-		"2.1.337 (Claude Code)\n": "2.1.337",
-		"codex-cli 0.174.0\n":     "0.174.0",
-		"1.5.25\n":                "1.5.25",
-		"opencode v2.4.5\n":       "2.4.5",
-		"2026.12.05-a598c04\n":    "2026.12.05-a598c04",
-		"Tip: start it with `agent`\n2026.12.05-a598c04": "2026.12.05-a598c04",
-		"Usage: claude [options]\n":                      "",
-		"1.5 is not three numbers":                       "",
+// Each program's version is the whole line it writes: the same version among
+// other words is none, whatever they say.
+func TestTheVersionIsTheWholeLineTheProgramWrites(t *testing.T) {
+	for _, c := range []struct{ line, output, version string }{
+		{"%s (Claude Code)", "2.1.353 (Claude Code)\n", "2.1.353"},
+		{"codex-cli %s", "codex-cli 0.179.0\n", "0.179.0"},
+		{"%s", "1.6.1\n", "1.6.1"},
+		{"opencode v%s", "opencode v2.6.6\n", "2.6.6"},
+		{"%s", "2026.12.15-99da7c2\n", "2026.12.15-99da7c2"},
+		{"%s", "Tip: start it with `agent`\n2026.12.15-99da7c2\n", ""},
+		{"codex-cli %s", "Update available! 0.180.0\ncodex-cli 0.179.0\n", ""},
+		{"codex-cli %s", "0.179.0\n", ""},
+		{"%s (Claude Code)", "2.1.353 (Claude Code) is out of date\n", ""},
+		{"%s", "1.5 is not three numbers", ""},
+		{"%s", "", ""},
 		// A word holding a terminal's sequence is no version.
-		"\x1b[1m2.1.337\x1b[0m (Claude Code)\n":          "",
-		"2.1.337\x1b[31m-red\x1b[0m\x07 (Claude Code)\n": "",
+		{"%s (Claude Code)", "\x1b[1m2.1.337\x1b[0m (Claude Code)\n", ""},
+		{"%s (Claude Code)", "2.1.337\x1b[31m-red\x1b[0m\x07 (Claude Code)\n", ""},
 	} {
-		if got := ReadVersion([]byte(output)); got != want {
-			t.Errorf("%q reads %q, not %q", output, got, want)
+		if got := readVersionLine(c.line, []byte(c.output)); got != c.version {
+			t.Errorf("%q reads %q, not %q", c.output, got, c.version)
 		}
 	}
 }
@@ -110,12 +117,12 @@ func TestAVersionIsTheVectorsGrammarOrNothing(t *testing.T) {
 		t.Errorf("the version's grammar is the vector's: %q of %d bytes, not %q of %d", versionWord.String(), maxVersionBytes, v.Pattern, v.MaxBytes)
 	}
 	for _, word := range v.Valid {
-		if got := ReadVersion([]byte(word)); got != word {
+		if got := readVersionLine("%s", []byte(word)); got != word {
 			t.Errorf("%q reads %q, not itself", word, got)
 		}
 	}
 	for _, word := range v.Invalid {
-		if got := ReadVersion([]byte(word)); got != "" {
+		if got := readVersionLine("%s", []byte(word)); got != "" {
 			t.Errorf("%q reads %q, not as no version", word, got)
 		}
 	}
@@ -123,8 +130,8 @@ func TestAVersionIsTheVectorsGrammarOrNothing(t *testing.T) {
 
 // program is the test's stand-in driver's program, its version file in
 // its home.
-func program(word, install, update string, floor [3]int) Program {
-	return Program{Title: "Stand-in", Word: word, Install: install, Update: update, VersionWords: []string{"--version"}, Floor: floor}
+func program(word, install string, update []string, floor [3]int) Program {
+	return Program{Title: "Stand-in", Word: word, Install: install, Update: update, VersionWords: []string{"--version"}, VersionLine: "%s", Floor: floor}
 }
 
 // spawning is a driver whose start runs its program, as every driver's
@@ -219,7 +226,7 @@ func readEvents(t *testing.T, r io.Reader, done chan int, answered chan struct{}
 func TestAStartAtTheFloorNamesTheProgramsVersion(t *testing.T) {
 	home := scratchHome(t)
 	put(t, home, ".local/bin/standin", "1.5.16")
-	status, got, _ := served(t, program("standin", "", "", [3]int{1, 5, 16}), []string{"standin"}, home,
+	status, got, _ := served(t, program("standin", "", nil, [3]int{1, 5, 16}), []string{"standin"}, home,
 		`{"t":"start","gen":1,"config":{}}`+"\n")
 	if status != 0 || len(got) != 1 || got[0]["t"] != "started" || got[0]["version"] != "1.5.16" {
 		t.Fatalf("started names 1.5.16: %d %v", status, got)
@@ -229,7 +236,7 @@ func TestAStartAtTheFloorNamesTheProgramsVersion(t *testing.T) {
 func TestAProgramBelowItsFloorDoesNotStartAndIsNotListed(t *testing.T) {
 	home := scratchHome(t)
 	put(t, home, ".local/bin/standin", "1.5.15")
-	p := program("standin", "", "", [3]int{1, 5, 16})
+	p := program("standin", "", nil, [3]int{1, 5, 16})
 	status, got, d := served(t, p, []string{"standin"}, home, `{"t":"start","gen":1,"config":{}}`+"\n")
 	if status != 1 || len(got) != 1 || got[0]["why"] != "outdated" || len(d.got) != 0 {
 		t.Fatalf("a start ends outdated and the driver never runs it: %d %v %v", status, got, d.got)
@@ -239,7 +246,7 @@ func TestAProgramBelowItsFloorDoesNotStartAndIsNotListed(t *testing.T) {
 	put(t, home, ".local/bin/npx", "")
 	status, got, d = served(t, p, []string{"npx", "-y", "standin@1.5.15"}, home, `{"t":"models","id":"m1"}`+"\n")
 	_ = status
-	if len(got) != 1 || got[0]["t"] != "refused" || got[0]["reason"] != "Stand-in 1.5.15 is older than 1.5.16, the first CYFR drives; update it on the Programs page." || len(d.got) != 0 {
+	if len(got) != 1 || got[0]["t"] != "refused" || got[0]["reason"] != "Stand-in 1.5.15 is older than 1.5.16, the first CYFR drives." || len(d.got) != 0 {
 		t.Fatalf("a listing is refused with the floor's words: %v %v", got, d.got)
 	}
 }
@@ -247,7 +254,7 @@ func TestAProgramBelowItsFloorDoesNotStartAndIsNotListed(t *testing.T) {
 func TestAProgramThatNamesNoVersionIsUnsupported(t *testing.T) {
 	home := scratchHome(t)
 	put(t, home, ".local/bin/standin", "")
-	status, got, _ := served(t, program("standin", "", "", [3]int{1, 0, 0}), []string{"standin"}, home,
+	status, got, _ := served(t, program("standin", "", nil, [3]int{1, 0, 0}), []string{"standin"}, home,
 		`{"t":"start","gen":1,"config":{}}`+"\n")
 	if status != 1 || len(got) != 1 || got[0]["why"] != "unsupported" {
 		t.Fatalf("a start ends unsupported: %d %v", status, got)
@@ -256,7 +263,7 @@ func TestAProgramThatNamesNoVersionIsUnsupported(t *testing.T) {
 
 func TestADrivenStartOfAMissingProgramEndsUnrunnableAndInstallsNothing(t *testing.T) {
 	home := scratchHome(t)
-	status, got, _ := served(t, program("standin", installerOf(".local/bin/standin"), "", [3]int{1, 0, 0}), []string{"standin"}, home,
+	status, got, _ := served(t, program("standin", installerOf(".local/bin/standin"), nil, [3]int{1, 0, 0}), []string{"standin"}, home,
 		`{"t":"start","gen":1,"config":{}}`+"\n")
 	if status != 1 || len(got) != 1 || got[0]["why"] != "unrunnable" {
 		t.Fatalf("a start ends unrunnable: %d %v", status, got)
@@ -269,7 +276,7 @@ func TestADrivenStartOfAMissingProgramEndsUnrunnableAndInstallsNothing(t *testin
 func TestAProgramWordInTheRowsFolderIsFoundThere(t *testing.T) {
 	home := scratchHome(t)
 	put(t, home, ".opencode/bin/opencode", "2.4.5")
-	status, got, d := served(t, program("~/.opencode/bin/opencode", "", "", [3]int{2, 4, 1}), []string{"~/.opencode/bin/opencode"}, home,
+	status, got, d := served(t, program("~/.opencode/bin/opencode", "", nil, [3]int{2, 4, 1}), []string{"~/.opencode/bin/opencode"}, home,
 		`{"t":"start","gen":1,"config":{}}`+"\n")
 	if status != 0 || len(got) != 1 || got[0]["version"] != "2.4.5" {
 		t.Fatalf("the program in the row's folder starts: %d %v", status, got)
@@ -294,48 +301,81 @@ func update(t *testing.T, p Program, command []string, home string, set ...func(
 func TestAnUpdateAnswersTheVersionsBeforeAndAfter(t *testing.T) {
 	home := scratchHome(t)
 	put(t, home, ".local/bin/standin", "2.1.323")
-	got := update(t, program("standin", "", `echo "$NPM_CONFIG_PREFIX" > "$HOME/prefix"; echo 2.1.337 > "$HOME/version"`, [3]int{9, 9, 9}), []string{"standin"}, home)
-	if got["t"] != "updated" || got["before"] != "2.1.323" || got["after"] != "2.1.337" {
+	updater(t, home, `echo "$NPM_CONFIG_PREFIX" > "$HOME/prefix"; echo 2.1.337 > "$HOME/version"`)
+	got := update(t, updatable([3]int{9, 9, 9}), []string{"standin"}, home)
+	if got["t"] != "updated" || got["change"] != "changed" || got["before"] != "2.1.323" || got["after"] != "2.1.337" {
 		t.Fatalf("updated from 2.1.323 to 2.1.337, whatever the floor: %v", got)
 	}
 	prefix, _ := os.ReadFile(filepath.Join(home, "prefix"))
 	if string(prefix) != filepath.Join(home, ".local")+"\n" {
 		t.Fatalf("the updater's npm prefix is the row's own: %q", prefix)
 	}
-	got = update(t, program("standin", "", "echo nothing newer", [3]int{1, 0, 0}), []string{"standin"}, home)
-	if got["t"] != "updated" || got["before"] != "2.1.337" || got["after"] != "2.1.337" {
+	// Its words change nothing: the version it leaves does.
+	updater(t, home, "echo Successfully updated to 9.9.9")
+	got = update(t, updatable([3]int{1, 0, 0}), []string{"standin"}, home)
+	if got["t"] != "updated" || got["change"] != "unchanged" || got["before"] != "2.1.337" || got["after"] != "2.1.337" {
 		t.Fatalf("an update that found nothing newer names one version twice: %v", got)
 	}
 }
 
-func TestAFailingUpdaterIsRefusedWithItsLastWords(t *testing.T) {
-	home := scratchHome(t)
-	put(t, home, ".local/bin/standin", "2.1.323")
-	got := update(t, program("standin", "", `i=0; while [ $i -lt 400 ]; do echo "line $i of the updater"; i=$((i+1)); done; echo 'Error: EACCES' >&2; exit 3`, [3]int{1, 0, 0}), []string{"standin"}, home)
-	reason, _ := got["reason"].(string)
-	if got["t"] != "refused" || !strings.HasPrefix(reason, "Stand-in's updater failed: ") || !strings.HasSuffix(reason, "line 399 of the updater\nError: EACCES") {
-		t.Fatalf("refused with the updater's last words: %v", got)
-	}
-	if len(reason) > MaxDetailBytes || strings.Contains(reason, "line 0 of") {
-		t.Fatalf("cut to the wire's detail bound from its end: %d bytes", len(reason))
+// updater is what the home's stand-in runs to update.
+func updater(t *testing.T, home, script string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(home, "updater"), []byte(script), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 
-// The installer's and the updater's last words reach their refusal as
-// plain text, a terminal's colours taken out on that path too.
-func TestAFailingInstallerOrUpdaterIsRefusedInPlainWords(t *testing.T) {
-	const fail = `printf '\033[31mquota\033[0m exhausted\n' >&2; exit 1`
-	for _, installed := range []bool{false, true} {
-		home := scratchHome(t)
-		want := "Stand-in's installer failed: quota exhausted"
-		if installed {
-			put(t, home, ".local/bin/standin", "2.1.323")
-			want = "Stand-in's updater failed: quota exhausted"
-		}
-		got := update(t, program("standin", fail, fail, [3]int{1, 0, 0}), []string{"standin"}, home)
-		if got["t"] != "refused" || got["reason"] != want {
-			t.Errorf("refused with the plain words, %q: %q", want, got)
-		}
+func updatable(floor [3]int) Program { return program("standin", "", []string{"update"}, floor) }
+
+// What an installer or an updater did is read from the program it left: its
+// refusal is the driver's sentence and how the program stands, with none of
+// its words, and one that ended well leaving no version to read claims
+// neither.
+func TestAnUpdateSaysWhatItLeft(t *testing.T) {
+	const words = `echo 'Successfully updated to 9.9.9'; echo 'Error: EACCES' >&2; `
+	for _, c := range []struct {
+		name, installer, updater string
+		wants                    map[string]any
+	}{
+		{"a failing installer", words + "exit 6", "", map[string]any{"t": "refused", "reason": "Stand-in's installer failed with status 6.", "program": "missing"}},
+		{"an installer that installs nothing", words + "exit 0", "", map[string]any{"t": "refused", "reason": "Stand-in's installer ended and left no program CYFR can run.", "program": "missing"}},
+		{"a failing updater", "", words + "exit 3", map[string]any{"t": "refused", "reason": "Stand-in's updater failed with status 3.", "program": "available"}},
+		{"an updater that broke the program", "", words + `rm "$HOME/.local/bin/standin"; exit 0`, map[string]any{"t": "refused", "reason": "Stand-in's updater ended and left no program CYFR can run.", "program": "missing"}},
+		{"an updater that left no version", "", words + `echo soon > "$HOME/version"`, map[string]any{"t": "updated", "change": "unknown", "before": "2.1.323"}},
+		{"an installer that left no version", installerOf(".local/bin/standin"), "", map[string]any{"t": "updated", "change": "unknown"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			home := scratchHome(t)
+			if c.updater != "" {
+				put(t, home, ".local/bin/standin", "2.1.323")
+				updater(t, home, c.updater)
+			}
+			c.wants["id"] = "u1"
+			got := update(t, program("standin", c.installer, []string{"update"}, [3]int{1, 0, 0}), []string{"standin"}, home)
+			if !reflect.DeepEqual(got, c.wants) {
+				t.Fatalf("%v, not %v", got, c.wants)
+			}
+		})
+	}
+}
+
+// A program that is there and cannot be run, or names no version, is not
+// updated: neither command runs.
+func TestAnUpdateOfAProgramItCannotReadRunsNothing(t *testing.T) {
+	home := scratchHome(t)
+	put(t, home, ".local/bin/standin", "")
+	updater(t, home, `touch "$HOME/updated"`)
+	p := program("standin", `touch "$HOME/updated"`, []string{"update"}, [3]int{1, 0, 0})
+	if got := update(t, p, []string{"standin"}, home); got["program"] != "unknown" || got["reason"] != "Stand-in named no version CYFR reads, so CYFR did not update it." {
+		t.Fatalf("no version: %v", got)
+	}
+	_ = os.Chmod(filepath.Join(home, ".local", "bin", "standin"), 0o644)
+	if got := update(t, p, []string{"standin"}, home); got["program"] != "blocked" || got["reason"] != "Stand-in is in its folder and cannot be run. Empty its folder, then install it again." {
+		t.Fatalf("blocked: %v", got)
+	}
+	if _, err := os.Stat(filepath.Join(home, "updated")); !os.IsNotExist(err) {
+		t.Fatalf("nothing ran: %v", err)
 	}
 }
 
@@ -365,9 +405,10 @@ const lingering = `sleep 1000 & echo $! > "$HOME/child"; echo 'Downloading...'; 
 func TestAnUpdaterPastItsBoundHasItsGroupKilledAndIsRefused(t *testing.T) {
 	home := scratchHome(t)
 	put(t, home, ".local/bin/standin", "2.1.323")
-	got := update(t, program("standin", "", lingering, [3]int{1, 0, 0}), []string{"standin"}, home,
+	updater(t, home, lingering)
+	got := update(t, updatable([3]int{1, 0, 0}), []string{"standin"}, home,
 		func(c *Conn) { c.UpdateWait = 500 * time.Millisecond })
-	if got["t"] != "refused" || got["reason"] != "Stand-in's updater failed: Downloading...\n[CYFR stopped it before it ended.]" {
+	if got["t"] != "refused" || got["reason"] != "Stand-in's updater did not end in time, so CYFR stopped it." || got["program"] != "available" {
 		t.Fatalf("refused at the bound: %v", got)
 	}
 	if alive(t, home) {
@@ -381,7 +422,8 @@ func TestAnUpdaterWhoseDriversInputEndsHasItsGroupKilledAndIsRefused(t *testing.
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	c := NewConn("cyfr-standin", outW, io.Discard)
-	d := &spawning{c: c, command: c.Runs(program("standin", "", lingering, [3]int{1, 0, 0}), []string{"standin"}, home)}
+	updater(t, home, lingering)
+	d := &spawning{c: c, command: c.Runs(updatable([3]int{1, 0, 0}), []string{"standin"}, home)}
 	done := make(chan int, 1)
 	go func() {
 		done <- Serve(c, d, inR, nil)
@@ -411,7 +453,7 @@ func TestAnUpdaterWhoseDriversInputEndsHasItsGroupKilledAndIsRefused(t *testing.
 	_ = inW.Close()
 	e := <-read
 	status, got := e.status, e.got
-	if status != 0 || len(got) != 1 || got[0]["t"] != "refused" || !strings.HasPrefix(got[0]["reason"].(string), "Stand-in's updater failed: ") {
+	if status != 0 || len(got) != 1 || got[0]["t"] != "refused" || got[0]["reason"] != "Stand-in's updater did not end in time, so CYFR stopped it." {
 		t.Fatalf("refused as its driver ends: %d %v", status, got)
 	}
 	if alive(t, home) {
@@ -421,7 +463,7 @@ func TestAnUpdaterWhoseDriversInputEndsHasItsGroupKilledAndIsRefused(t *testing.
 
 func TestAnUpdateOfARowNotManagedIsRefused(t *testing.T) {
 	home := scratchHome(t)
-	p := program("standin", installerOf(".local/bin/standin"), `touch "$HOME/updated"`, [3]int{1, 0, 0})
+	p := program("standin", installerOf(".local/bin/standin"), []string{"update"}, [3]int{1, 0, 0})
 	got := update(t, p, []string{"npx", "-y", "standin@2.1.323"}, home)
 	if got["t"] != "refused" || got["reason"] != "This row's command does not run Stand-in as its installer leaves it, so CYFR does not update it. Edit it to `cyfr-standin standin`." {
 		t.Fatalf("a row that is not managed: %v", got)
@@ -464,49 +506,25 @@ func onTerminal(t *testing.T, home, word, install string, args ...string) int {
 	return status(err)
 }
 
-func TestOnTheTerminalAMissingProgramIsInstalledThenRunWithItsWords(t *testing.T) {
-	home := scratchHome(t)
-	if st := onTerminal(t, home, "standin", installerOf(".local/bin/standin"), "standin", "login", "--device"); st != 0 {
-		t.Fatalf("the program ran: %d", st)
-	}
-	prefix, _ := os.ReadFile(filepath.Join(home, "installed"))
-	ran, _ := os.ReadFile(filepath.Join(home, "ran"))
-	if string(prefix) != filepath.Join(home, ".local")+"\n" || string(ran) != "login --device\n" {
-		t.Fatalf("installed with the row's npm prefix, then run with the words: %q %q", prefix, ran)
-	}
-	// Present now, it runs with no install.
-	_ = os.Remove(filepath.Join(home, "installed"))
-	if st := onTerminal(t, home, "standin", installerOf(".local/bin/standin"), "standin", "again"); st != 0 {
-		t.Fatalf("the program ran: %d", st)
-	}
-	if _, err := os.Stat(filepath.Join(home, "installed")); !os.IsNotExist(err) {
-		t.Fatalf("a program found is never installed again: %v", err)
-	}
-}
-
-func TestOnTheTerminalAFailingInstallEndsWithItsStatusAndRunsNothing(t *testing.T) {
-	home := scratchHome(t)
-	if st := onTerminal(t, home, "standin", `echo 'curl: (6) Could not resolve host'; exit 6`, "standin", "login"); st != 6 {
-		t.Fatalf("the install's status: %d", st)
-	}
-	if _, err := os.Stat(filepath.Join(home, "ran")); !os.IsNotExist(err) {
-		t.Fatalf("nothing ran: %v", err)
-	}
-}
-
-// A program word in the row's folder is managed as written and as the
-// box's shell hands it on, `~/` read as the row's folder.
-func TestOnTheTerminalAProgramWordInTheRowsFolderIsFoundThere(t *testing.T) {
+// The terminal installs nothing: a program that is not there is said, and
+// one that is runs with its words.
+func TestOnTheTerminalAProgramRunsWithItsWordsAndIsNeverInstalled(t *testing.T) {
 	word := "~/.opencode/bin/opencode"
 	for _, written := range []string{word, "$HOME/.opencode/bin/opencode"} {
 		home := scratchHome(t)
 		as := strings.Replace(written, "$HOME", home, 1)
+		if st := onTerminal(t, home, word, installerOf(".opencode/bin/opencode"), as, "auth", "login"); st != 127 {
+			t.Fatalf("%s: not there: %d", written, st)
+		}
+		if _, err := os.Stat(filepath.Join(home, "installed")); !os.IsNotExist(err) {
+			t.Fatalf("the installer never ran: %v", err)
+		}
+		put(t, home, ".opencode/bin/opencode", "2.4.5")
 		if st := onTerminal(t, home, word, installerOf(".opencode/bin/opencode"), as, "auth", "login"); st != 0 {
 			t.Fatalf("%s: the program ran: %d", written, st)
 		}
-		ran, _ := os.ReadFile(filepath.Join(home, "ran"))
-		if string(ran) != "auth login\n" {
-			t.Fatalf("%s: installed into the row's folder and run from it: %q", written, ran)
+		if ran, _ := os.ReadFile(filepath.Join(home, "ran")); string(ran) != "auth login\n" {
+			t.Fatalf("%s: run from the row's folder with its words: %q", written, ran)
 		}
 	}
 }
@@ -514,7 +532,8 @@ func TestOnTheTerminalAProgramWordInTheRowsFolderIsFoundThere(t *testing.T) {
 func TestAProgramWordInTheRowsFolderIsUpdatedAsTheShellHandsItOn(t *testing.T) {
 	home := scratchHome(t)
 	put(t, home, ".opencode/bin/opencode", "2.4.1")
-	got := update(t, program("~/.opencode/bin/opencode", "", `echo 2.4.5 > "$HOME/version"`, [3]int{2, 4, 1}),
+	updater(t, home, `echo 2.4.5 > "$HOME/version"`)
+	got := update(t, program("~/.opencode/bin/opencode", "", []string{"update"}, [3]int{2, 4, 1}),
 		[]string{filepath.Join(home, ".opencode", "bin", "opencode")}, home)
 	if got["t"] != "updated" || got["before"] != "2.4.1" || got["after"] != "2.4.5" {
 		t.Fatalf("a row whose shell read its `~/` is managed: %v", got)
@@ -544,7 +563,7 @@ func putHanging(t *testing.T, home string) {
 func TestAProgramHangingOnItsVersionIsEndedAtTheBoundAndUnsupported(t *testing.T) {
 	home := scratchHome(t)
 	putHanging(t, home)
-	status, got, _ := served(t, program("standin", "", "", [3]int{1, 0, 0}), []string{"standin"}, home,
+	status, got, _ := served(t, program("standin", "", nil, [3]int{1, 0, 0}), []string{"standin"}, home,
 		`{"t":"start","gen":1,"config":{}}`+"\n", func(c *Conn) { c.VersionWait = 300 * time.Millisecond })
 	if status != 1 || len(got) != 1 || got[0]["why"] != "unsupported" {
 		t.Fatalf("the start ends unsupported at the bound: %d %v", status, got)
@@ -562,7 +581,7 @@ func TestADriverWhoseInputEndsWhileItReadsTheVersionEndsAtOnceAndLeavesNoProcess
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	c := NewConn("cyfr-standin", outW, io.Discard)
-	d := &spawning{c: c, command: c.Runs(program("standin", "", "", [3]int{1, 0, 0}), []string{"standin"}, home)}
+	d := &spawning{c: c, command: c.Runs(program("standin", "", nil, [3]int{1, 0, 0}), []string{"standin"}, home)}
 	done := make(chan int, 1)
 	go func() {
 		done <- Serve(c, d, inR, nil)

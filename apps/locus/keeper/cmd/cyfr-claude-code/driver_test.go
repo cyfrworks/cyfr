@@ -1224,39 +1224,25 @@ func TestModelsAreListedWithOrWithoutAStart(t *testing.T) {
 	}
 }
 
-// What a start, and a listing with no harness running, say of the
-// account is what the harness's own answer positively says: signed out
-// only on the one shape it answers with no sign-in, which alone refuses a
-// listing; signed in only where it names a plan, a token source, a key
-// source or another provider; and nothing for any other answer, which
-// lists.
-func TestTheAccountIsSaidOnlyWhereTheHarnessSaysIt(t *testing.T) {
+// A start says of the account only that the harness has no sign-in, on the
+// one shape it answers with none, and a listing says nothing of it and
+// lists whatever it is.
+func TestAStartSaysOnlyThatTheHarnessIsSignedOut(t *testing.T) {
 	for _, c := range []struct {
 		account string
 		says    any
 	}{
-		{`{"subscriptionType":"max","apiProvider":"firstParty"}`, "signed_in"},
-		{`{"apiProvider":"vertex"}`, "signed_in"},
-		{`{"subscriptionType":"max"}`, nil},
-		{`{"apiProvider":"somewhere"}`, nil},
-		{`{"apiProvider":"none"}`, nil},
-		{`{"subscriptionType":"max","tokenSource":7,"apiProvider":"firstParty"}`, nil},
-		{`{"subscriptionType":"max","apiKeySource":null,"apiProvider":"firstParty"}`, nil},
+		{`{"tokenSource":"none","apiProvider":"firstParty"}`, "signed_out"},
+		{`{"subscriptionType":"max","apiProvider":"firstParty"}`, nil},
+		{`{"tokenSource":"claude.ai","apiProvider":"firstParty"}`, nil},
+		{`{"tokenSource":"none","apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty"}`, nil},
+		{`{"tokenSource":"none","apiProvider":"bedrock"}`, nil},
 		{`{"tokenSource":"none","apiKeySource":null,"apiProvider":"firstParty"}`, nil},
 		{`{"tokenSource":"none","subscriptionType":null,"apiProvider":"firstParty"}`, nil},
 		{`{"TokenSource":"none","apiProvider":"firstParty"}`, nil},
-		{`false`, nil},
-		{`{"tokenSource":"claude.ai","apiProvider":"firstParty"}`, "signed_in"},
-		{`{"tokenSource":"none","apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty"}`, "signed_in"},
-		{`{"tokenSource":"none","apiProvider":"bedrock"}`, "signed_in"},
-		{`{"tokenSource":"none","subscriptionType":"pro","apiProvider":"firstParty"}`, "signed_in"},
-		{`{"tokenSource":"none","apiProvider":"firstParty"}`, "signed_out"},
-		{`{"apiKeySource":"none","tokenSource":"none","apiProvider":"firstParty"}`, nil},
-		{`{"subscriptionType":"","apiProvider":"firstParty"}`, nil},
-		{`{"apiProvider":"firstParty"}`, nil},
 		{`{"tokenSource":"none"}`, nil},
-		{`{"tokenSource":7}`, nil},
-		{`{}`, nil},
+		{`{"apiProvider":"firstParty"}`, nil},
+		{`false`, nil},
 		{`null`, nil},
 		{``, nil},
 	} {
@@ -1265,79 +1251,12 @@ func TestTheAccountIsSaidOnlyWhereTheHarnessSaysIt(t *testing.T) {
 			s := startDriver(t)
 			s.expect("hello")
 			s.send(map[string]any{"t": "models", "id": "m1"})
-			if got := s.next(); got["account"] != c.says || (got["t"] == "refused") != (c.says == "signed_out") {
-				t.Fatalf("a listing says %v of the account, refused only signed out: %v", c.says, got)
+			if listed := s.expect("models"); len(listed["models"].([]any)) != 3 {
+				t.Fatalf("the harness's listing: %v", listed)
 			}
 			s.send(map[string]any{"t": "start", "gen": 0, "config": map[string]any{}})
 			if got := s.expect("started"); got["account"] != c.says {
 				t.Fatalf("a start says %v of the account: %v", c.says, got)
-			}
-			// A running harness's listing reads no account, so it says none.
-			s.send(map[string]any{"t": "models", "id": "m2"})
-			if got := s.expect("models"); got["account"] != nil {
-				t.Fatalf("a listing that read no account says none: %v", got)
-			}
-		})
-	}
-}
-
-// A listing names the plan its account answer names beside a sign-in,
-// and only a plan word: none for an answer that reads no sign-in, or for a
-// value that is no such word.
-func TestAListingNamesThePlanTheAccountNames(t *testing.T) {
-	for account, says := range map[string]any{
-		`{"subscriptionType":"max","apiProvider":"firstParty"}`:                      "max",
-		`{"tokenSource":"none","subscriptionType":"pro","apiProvider":"firstParty"}`: "pro",
-		`{"apiProvider":"vertex"}`:                                                   nil,
-		`{"subscriptionType":"person@example.com","apiProvider":"firstParty"}`:       nil,
-		`{"subscriptionType":"max"}`:                                                 nil,
-	} {
-		t.Run(account, func(t *testing.T) {
-			t.Setenv("FAKE_ACCOUNT", account)
-			s := startDriver(t)
-			s.expect("hello")
-			s.send(map[string]any{"t": "models", "id": "m1"})
-			if got := s.expect("models"); got["plan"] != says {
-				t.Fatalf("a listing names the plan %v: %v", says, got)
-			}
-			if strings.Contains(s.output(), "person@example.com") {
-				t.Fatal("no address reaches the wire as a plan")
-			}
-		})
-	}
-}
-
-// A listing with no harness running is refused in the signed-out
-// sentence only on the one shape a harness with no sign-in answers; any
-// other `account`, an unknown or absent one among them, lists.
-func TestAListingOfAHarnessWithNoSignInIsRefused(t *testing.T) {
-	for _, c := range []struct {
-		account string
-		out     bool
-	}{
-		{`{"tokenSource":"none","apiProvider":"firstParty"}`, true},
-		{`{"tokenSource":"none","apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty"}`, false},
-		{`{"tokenSource":"claude.ai","apiProvider":"firstParty"}`, false},
-		{`{"tokenSource":"none","apiProvider":"bedrock"}`, false},
-		{`{"tokenSource":"none"}`, false},
-		{`{"apiProvider":"firstParty"}`, false},
-		{`null`, false},
-		{``, false},
-	} {
-		t.Run(c.account, func(t *testing.T) {
-			s := startDriver(t)
-			t.Setenv("FAKE_ACCOUNT", c.account)
-			s.expect("hello")
-			s.send(map[string]any{"t": "models", "id": "m1"})
-			if !c.out {
-				if listed := s.expect("models"); len(listed["models"].([]any)) != 3 {
-					t.Fatalf("the harness's listing: %v", listed)
-				}
-				return
-			}
-			refused := s.expect("refused")
-			if refused["id"] != "m1" || refused["reason"] != signedOutSentence {
-				t.Fatalf("a harness with no sign-in has its listing refused in the signed-out sentence: %v", refused)
 			}
 		})
 	}

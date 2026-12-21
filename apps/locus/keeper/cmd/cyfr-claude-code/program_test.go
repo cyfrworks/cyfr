@@ -6,7 +6,10 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -84,5 +87,130 @@ func TestEachOfClaudeCodesToolsReadsAsItsKind(t *testing.T) {
 		if got := ownKind(tool); got != kind {
 			t.Errorf("%s reads %q, not %q", tool, got, kind)
 		}
+	}
+}
+
+// claudeStandIn puts at the row's `claude` a stand-in that names its
+// version, answers any other words with `says` and `status`, and keeps
+// each run's words, one a line, in `$HOME/asked`.
+func claudeStandIn(t *testing.T, says string, status int) *wireSession {
+	t.Helper()
+	home := t.TempDir()
+	bin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := fmt.Sprintf("#!/bin/sh\nfor w; do printf '[%%s]' \"$w\"; done >> \"$HOME/asked\"; echo >> \"$HOME/asked\"\n"+
+		"[ \"$1\" = --version ] && echo '2.1.353 (Claude Code)' && exit 0\ncat \"$HOME/says\"\nexit %d\n", status)
+	if err := errors.Join(os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755), os.WriteFile(filepath.Join(home, "says"), []byte(says), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	s := startDriverWith(t, home, []string{"claude"}, func(c *brainwire.Conn) { c.Runs(program, []string{"claude"}, home) })
+	s.expect("hello")
+	return s
+}
+
+func asked(t *testing.T, s *wireSession) string {
+	t.Helper()
+	words, _ := os.ReadFile(filepath.Join(s.home, "asked"))
+	return string(words)
+}
+
+// What a status says of the account is `claude auth status`'s JSON and its
+// exit together, asked with no message; an answer that is neither leaves it
+// out.
+func TestAStatusSaysWhatClaudesAuthStatusSays(t *testing.T) {
+	// Claude Code 2.1.353's own answers, in an empty folder, and there with
+	// a made-up ANTHROPIC_API_KEY.
+	const out = `{
+  "loggedIn": false,
+  "authMethod": "none",
+  "apiProvider": "firstParty",
+  "analyticsDisabled": false,
+  "projectsDirectory": "/h/.claude/projects",
+  "configDirectory": "/h/.claude",
+  "loginExpiresAt": null,
+  "consoleProfileSignInOffered": true,
+  "consoleProfileSignInFirst": true
+}
+`
+	const key = `{
+  "loggedIn": true,
+  "authMethod": "api_key",
+  "apiProvider": "firstParty",
+  "analyticsDisabled": false,
+  "projectsDirectory": "/h/.claude/projects",
+  "configDirectory": "/h/.claude",
+  "loginExpiresAt": null,
+  "consoleProfileSignInOffered": true,
+  "apiKeySource": "ANTHROPIC_API_KEY"
+}
+`
+	for _, c := range []struct {
+		says    string
+		status  int
+		account any
+	}{
+		{out, 1, "signed_out"},
+		{key, 0, "key"},
+		{`{"loggedIn":true,"authMethod":"claude.ai","email":"FAKE-CANARY@example.invalid"}`, 0, "signed_in"},
+		{`{"loggedIn":true,"authMethod":"oauth_token"}`, 0, "signed_in"},
+		{`{"loggedIn":true,"authMethod":"api_key_helper"}`, 0, "key"},
+		{`{"loggedIn":true,"authMethod":"third_party"}`, 0, "key"},
+		{`{"loggedIn":true,"authMethod":"something_new"}`, 0, "unknown"},
+		// Its JSON and its exit disagree.
+		{`{"loggedIn":false,"authMethod":"none"}`, 0, "unknown"},
+		{`{"loggedIn":true,"authMethod":"claude.ai"}`, 1, "unknown"},
+		// No answer: whatever its words say.
+		{"Not logged in", 1, nil},
+		{"You are logged in", 0, nil},
+		{"", 0, nil},
+		{out, 2, nil},
+	} {
+		t.Run(fmt.Sprint(c.account, c.status), func(t *testing.T) {
+			s := claudeStandIn(t, c.says, c.status)
+			s.send(map[string]any{"t": "status", "id": "s1"})
+			if e := s.expect("status"); e["program"] != "available" || e["version"] != "2.1.353" || e["account"] != c.account || e["plan"] != nil {
+				t.Fatalf("%q and %d: %v, not %v", c.says, c.status, e, c.account)
+			}
+			if got := asked(t, s); got != "[--version]\n[auth][status]\n" {
+				t.Fatalf("nothing else is run: %q", got)
+			}
+			if strings.Contains(s.output(), "FAKE-CANARY") {
+				t.Fatal("nothing else of the account reaches the wire")
+			}
+		})
+	}
+}
+
+// A check is one message with no tool, no server and no session kept, ready
+// only on a result that is no error and holds text.
+func TestACheckIsReadyOnlyOnAResultThatHoldsText(t *testing.T) {
+	const kind = "Claude Code did not answer CYFR's check: "
+	for _, c := range []struct {
+		says   string
+		status int
+		reason any
+	}{
+		{`{"type":"result","subtype":"success","is_error":false,"result":"OK"}`, 0, nil},
+		{`{"type":"result","subtype":"success","is_error":false,"result":""}`, 0, kind + "its answer was empty"},
+		{"", 0, kind + "it gave no result, and status 0"},
+		{"OK", 0, kind + "it gave no result, and status 0"},
+		// Claude Code 2.1.353's own, signed out: `subtype` success, in error.
+		{`{"duration_api_ms":0,"stop_reason":"stop_sequence","total_cost_usd":0,"terminal_reason":"api_error","is_error":true,"num_turns":1,"subtype":"success","api_error_status":null,"api_error":"no_credential","result":"Not logged in · Please run /login","type":"result"}`, 1,
+			kind + "Not logged in · Please run /login"},
+		{`{"type":"result","is_error":true,"result":""}`, 1, kind + "it ended with an error, and status 1"},
+	} {
+		s := claudeStandIn(t, c.says, c.status)
+		s.send(map[string]any{"t": "check", "id": "k1"})
+		if e := s.next(); (e["t"] == "ready") != (c.reason == nil) || e["reason"] != c.reason {
+			t.Errorf("%q: %v, not %v", c.says, e, c.reason)
+		}
+		if got := asked(t, s); got != "[--version]\n[-p][--output-format][json][--no-session-persistence][--tools][][--strict-mcp-config]["+brainwire.CheckMessage+"]\n" {
+			t.Errorf("one message, its tools off: %q", got)
+		}
+		s.end()
 	}
 }

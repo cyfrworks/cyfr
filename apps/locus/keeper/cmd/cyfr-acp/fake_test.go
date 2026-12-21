@@ -796,6 +796,11 @@ func fakeACP() int {
 		case strings.Contains(words, "missing"):
 			chunk("one count missing")
 			finish(map[string]any{"stopReason": "end_turn", "usage": map[string]any{"inputTokens": 100, "outputTokens": 20, "cachedReadTokens": 30}})
+		case words == "silent":
+			finish(map[string]any{"stopReason": "end_turn"})
+		case words == "free-limit":
+			// OpenCode 2.6.6's answer at its free cap.
+			write(json.RawMessage(`{"jsonrpc":"2.0","id":` + string(state.active) + `,"error":{"code":-32603,"message":"Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.","data":{"service":"session","errorName":"provider.free-limit","status":429,"retryAfterMs":4472000}}}`))
 		case strings.Contains(words, "nousage"):
 			chunk("none counted")
 			finish(map[string]any{"stopReason": "end_turn"})
@@ -993,6 +998,9 @@ func fakeACP() int {
 					if block, _ := b.(map[string]any); block["type"] == "text" {
 						words = fmt.Sprint(block["text"])
 					}
+				}
+				if words == brainwire.CheckMessage {
+					words = os.Getenv("FAKE_CHECK")
 				}
 				if words == "die" {
 					return 3

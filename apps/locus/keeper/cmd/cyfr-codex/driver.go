@@ -281,31 +281,29 @@ func (d *driver) answer(id, ask, content string, isError bool) error {
 	return d.c.Accept(id)
 }
 
-// models answers Codex's model listing: from the running app-server, which
-// reads no account and so says none, or from one of its own, started and
-// closed for it, when none runs, which says the account it read.
+// models answers Codex's model listing: from the running app-server, or
+// from one of its own, started and closed for it, when none runs. Codex
+// lists them signed in or not, so it says nothing of the account
+// (status.go).
 func (d *driver) models(id string) error {
 	if d.h != nil && !d.running() {
 		return d.c.Refuse(id, "The harness is starting: its models are listed once it has started.")
 	}
 	if d.h == nil {
-		listing, account, plan, err := d.listOnce()
+		listing, err := d.listOnce()
 		if err != nil {
 			return d.c.Refuse(id, brainwire.Reason("OpenAI Codex did not list its models", []byte(err.Error())))
 		}
-		if account == brainwire.SignedOut {
-			return d.c.RefuseSignedOut(id, signedOutSentence)
-		}
-		return d.listed(id, listing, account, plan)
+		return d.listed(id, listing)
 	}
 	d.waiting = &waiting{id: id, kind: "models", request: d.nextID("models")}
 	return d.h.Write(request(d.waiting.request, "model/list", map[string]any{}))
 }
 
 // listed answers a listing: each model as Codex names it, with the efforts
-// that model takes, in the listing's order, the one Codex marks its
-// default, and what was read of the account and its plan for it.
-func (d *driver) listed(id string, listing []json.RawMessage, account, plan string) error {
+// that model takes, in the listing's order, and the one Codex marks its
+// default.
+func (d *driver) listed(id string, listing []json.RawMessage) error {
 	models := []brainwire.Model{}
 	var byDefault string
 	for _, raw := range listing {
@@ -330,7 +328,7 @@ func (d *driver) listed(id string, listing []json.RawMessage, account, plan stri
 		}
 	}
 	return d.c.Emit(brainwire.NewEvent("models").Set("id", id).Set("models", models).Set("access", accessChoices).
-		SetOptional("account", account).SetOptional("plan", plan).SetOptional("default", byDefault))
+		SetOptional("default", byDefault))
 }
 
 // ---------------------------------------------------------------------------
@@ -369,8 +367,8 @@ func (d *driver) response(id string, m rpc) error {
 	}
 	switch w.kind {
 	case "post-account":
-		account := accountOf(m)
-		if account == brainwire.SignedIn {
+		standing := accountOf(m).Standing
+		if runs(standing) {
 			d.signedIn = true
 			return d.deliver(w)
 		}
@@ -378,7 +376,7 @@ func (d *driver) response(id string, m rpc) error {
 		switch {
 		case m.Error != nil:
 			return d.c.Refuse(w.id, unreadAccountSentence)
-		case account == brainwire.SignedOut:
+		case standing == brainwire.SignedOut:
 			return d.c.RefuseSignedOut(w.id, signedOutSentence)
 		}
 		return d.c.Refuse(w.id, unknownAccountSentence)
@@ -437,79 +435,72 @@ func (d *driver) response(id string, m rpc) error {
 			return d.h.Write(request(w.request, "model/list", map[string]any{"cursor": *page.NextCursor}))
 		}
 		d.waiting = nil
-		return d.listed(w.id, w.listing, "", "")
+		return d.listed(w.id, w.listing)
 	}
 	return nil
 }
 
-// accountTypes are the accounts Codex 0.169.0's own schema answers
-// `account/read` with, each with the members it requires beside its type.
-var accountTypes = map[string][]string{
-	"apiKey":        nil,
-	"chatgpt":       {"email", "planType"},
-	"amazonBedrock": nil,
-	"gcp":           nil,
+// accountTypes are the accounts Codex's own schema answers `account/read`
+// with (0.179.0), each with the members it requires beside its type and
+// what it is on the wire.
+var accountTypes = map[string]struct {
+	members  []string
+	standing string
+}{
+	"apiKey":        {nil, brainwire.KeySet},
+	"chatgpt":       {[]string{"email", "planType"}, brainwire.SignedIn},
+	"amazonBedrock": {nil, brainwire.KeySet},
+	"gcp":           {nil, brainwire.KeySet},
 }
 
 // accountOf is what Codex's answer to `account/read` says. The answer has
 // one shape: `requiresOpenaiAuth` a boolean and `account` present, null or
-// one of accountTypes, the members spelled exactly so. Anything else is
-// not known and says nothing, as a read that failed does, so a shape not
-// yet seen never reads signed out, nor clears a sign-out.
+// one of accountTypes, the members spelled exactly so. Anything else, a
+// read that failed among it, is not known, so a shape not yet seen never
+// reads signed out.
 //
-// In that shape signed out is only no account where one is required (an
-// empty folder, and a key only in the environment), and signed in is an
-// account, a dead key's among them, or none required (another provider).
-// Nothing of the account is kept but that word.
-func accountOf(m rpc) string {
-	if m.Error != nil {
-		return ""
-	}
+// In that shape no account is signed out where one is required, and not
+// needed where none is (another provider's configuration). A key is there,
+// a dead one's among them. Nothing of the account is kept but that and a
+// ChatGPT account's `planType`.
+func accountOf(m rpc) brainwire.Account {
+	unknown := brainwire.Account{Standing: brainwire.Unknown}
 	var answer, account map[string]json.RawMessage
 	var requires *bool
-	if json.Unmarshal(m.Result, &answer) != nil ||
+	if m.Error != nil || json.Unmarshal(m.Result, &answer) != nil ||
 		json.Unmarshal(answer["requiresOpenaiAuth"], &requires) != nil || requires == nil ||
 		json.Unmarshal(answer["account"], &account) != nil {
-		return ""
+		return unknown
 	}
 	if account == nil {
 		if *requires {
-			return brainwire.SignedOut
+			return brainwire.Account{Standing: brainwire.SignedOut}
 		}
-		return brainwire.SignedIn
+		return brainwire.Account{Standing: brainwire.NotNeeded}
 	}
-	var kind string
-	if json.Unmarshal(account["type"], &kind) != nil {
-		return ""
-	}
-	members, known := accountTypes[kind]
+	kind, known := accountTypes[brainwire.Str(account, "type")]
 	if !known {
-		return ""
+		return unknown
 	}
-	for _, member := range members {
+	for _, member := range kind.members {
 		if _, present := account[member]; !present {
-			return ""
+			return unknown
 		}
 	}
-	return brainwire.SignedIn
+	return brainwire.Account{Standing: kind.standing, Plan: brainwire.Str(account, "planType")}
 }
 
-// planOf is the plan an `account/read` answer read signed in names, a
-// ChatGPT account's `planType`, when it is a word the wire takes as a
-// plan; "" otherwise. Nothing else of the account is read.
-func planOf(m rpc) string {
-	if accountOf(m) != brainwire.SignedIn {
-		return ""
+// runs says whether a turn may be sent to Codex as its account stands.
+func runs(standing string) bool {
+	return standing == brainwire.SignedIn || standing == brainwire.KeySet || standing == brainwire.NotNeeded
+}
+
+// signedOut is all a start says of the account: SignedOut, or "".
+func signedOut(standing string) string {
+	if standing == brainwire.SignedOut {
+		return standing
 	}
-	var answer struct {
-		Account struct {
-			PlanType string `json:"planType"`
-		} `json:"account"`
-	}
-	if json.Unmarshal(m.Result, &answer) != nil || !brainwire.IsPlan(answer.Account.PlanType) {
-		return ""
-	}
-	return answer.Account.PlanType
+	return ""
 }
 
 // thread starts the start's thread, or resumes it.
@@ -538,8 +529,8 @@ func (d *driver) startStep(s *starting, m rpc) error {
 		s.request = d.nextID("account")
 		return d.h.Write(request(s.request, "account/read", map[string]any{}))
 	case "account":
-		s.account = accountOf(m)
-		d.signedIn = s.account == brainwire.SignedIn
+		s.account = accountOf(m).Standing
+		d.signedIn = runs(s.account)
 		if len(s.roots) > 0 {
 			s.stage = "roots"
 			s.request = d.nextID("roots")
@@ -593,7 +584,7 @@ func (d *driver) startStep(s *starting, m rpc) error {
 			held, _ = heldPosts(d.home, d.session, s.pending)
 		}
 		return d.c.Emit(brainwire.NewEvent("started").Set("session", d.session).Set("fresh", !s.resume).Set("held", held).
-			SetOptional("account", s.account).SetOptional("version", d.c.Version()))
+			SetOptional("account", signedOut(s.account)).SetOptional("version", d.c.Version()))
 	}
 	return nil
 }

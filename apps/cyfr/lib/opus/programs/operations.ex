@@ -4,7 +4,7 @@
 defmodule Opus.Programs.Operations do
   @moduledoc """
   The `programs` tool: the programs CYFR runs on the backends service —
-  create, update, delete, list, get, enable, disable, restart, test,
+  create, update, delete, list, get, status, enable, disable, restart, test,
   refresh, open, reset_home, upgrade, sign_in, sign_in_code and, as a
   platform administrator, remove_disk.
 
@@ -33,14 +33,16 @@ defmodule Opus.Programs.Operations do
   has not finished; `upgrade` runs the program's own updater in a brain's
   row's folder, or its vendor's installer when the program is missing
   there (`Opus.Brain.update/3`), for the row the caller's page showed, by
-  its id and epoch, and answers the versions before and after, `before`
-  nil for an install, or the driver's words, the updater's own among
-  them, to that caller alone. `sign_in` starts the program's own login
+  its id and epoch, and answers what it did and the versions before and
+  after, or the driver's own sentence. `status` asks that row's program how
+  it stands, its version and its account, by its own documented ways
+  (`Opus.Brain.status/3`): it sends the program no message, so it spends
+  nothing, and `list` says what the last one answered. `sign_in` starts the program's own login
   there (`Opus.Brain.sign_in/3`) and answers its page, `auth_link`, and
   its way, for a program whose login names one; `sign_in_code`
-  hands the login the code the page showed, or none, and answers once the
-  program's own account answer, read after the login's end, says it
-  signed in (`Opus.Brain.code/4`). The page and the code pass through to
+  hands the login the code the page showed, or none, and answers with what
+  the program's own status, asked after the login's end, says of its account
+  (`Opus.Brain.code/4`). The page and the code pass through to
   the caller and the login under names every log redacts
   (`Prima.Sanitizer`), and nothing keeps them. Each is a person's act:
   interactive, admin. `test` of a brain's row sends the program one short
@@ -328,6 +330,17 @@ defmodule Opus.Programs.Operations do
         ),
         Operation.new(
           "programs",
+          "status",
+          "See how a program stands",
+          shown_row_args("The program's name; a program a brain drives"),
+          answers: [standing_answer()],
+          kind: :read,
+          planes: [:external],
+          consent: :interactive,
+          permission: :admin
+        ),
+        Operation.new(
+          "programs",
           "sign_in",
           "Start a program's sign-in",
           shown_row_args("The program's name; a program a brain drives"),
@@ -407,7 +420,7 @@ defmodule Opus.Programs.Operations do
         )
       ],
       description:
-        "Manage the programs CYFR runs on the backends service (npx packages, brains, Aqua's browser), each with how CYFR talks to it: terminal, mcp (CYFR offers its tools), brain or browser. Add, change, remove, enable/disable, restart and test them; open a program on a terminal, reset its home, install or update it and sign it in; and, as a platform administrator, remove an archived person's disk. An mcp program's tools appear in tools/list as program_name:tool_name.",
+        "Manage the programs CYFR runs on the backends service (npx packages, brains, Aqua's browser), each with how CYFR talks to it: terminal, mcp (CYFR offers its tools), brain or browser. Add, change, remove, enable/disable, restart and test them; see how one stands; open a program on a terminal, reset its home, install or update it and sign it in; and, as a platform administrator, remove an archived person's disk. An mcp program's tools appear in tools/list as program_name:tool_name.",
       title: "Programs"
     )
   end
@@ -626,12 +639,12 @@ defmodule Opus.Programs.Operations do
            text_list("vault_refs", required: true),
            Arg.new("version", :string,
              nullable: true,
-             description: "A brain's version, as its last start reported it"
+             description: "A brain's version, as last known"
            ),
            Arg.new("account", :string,
              nullable: true,
              enum: Opus.Brain.Wire.accounts(),
-             description: "A brain's account, as its last start reported it"
+             description: "A brain's account, as its last status answered it"
            )
          ]}
       )
@@ -847,14 +860,62 @@ defmodule Opus.Programs.Operations do
       {:record,
        [
          Arg.new("name", :string, required: true),
+         Arg.new("change", :string,
+           required: true,
+           enum: Opus.Brain.Wire.changes(),
+           description: "What it did; unknown when it ended well and left no version CYFR reads",
+           example: :changed
+         ),
          Arg.new("before", :string,
            required: true,
            nullable: true,
            description: "The version before, null when it was not installed"
          ),
-         Arg.new("after", :string, required: true)
+         Arg.new("after", :string,
+           required: true,
+           nullable: true,
+           description: "The version after, null when it named none CYFR reads"
+         )
        ]},
-      description: "The program's versions before and after"
+      description: "What the update did, and the versions before and after"
+    )
+  end
+
+  # `Opus.Brain.status/3`'s answer.
+  defp standing_answer do
+    alias Prima.Arg
+
+    Arg.new(
+      "status",
+      {:record,
+       [
+         Arg.new("name", :string, required: true),
+         Arg.new("program", :string,
+           required: true,
+           enum: Opus.Brain.Wire.programs(),
+           example: :available,
+           description: "How the program stands; unknown when it names no version CYFR reads"
+         ),
+         Arg.new("version", :string, required: true, nullable: true),
+         Arg.new("account", :string,
+           required: true,
+           nullable: true,
+           enum: Opus.Brain.Wire.accounts(),
+           example: :signed_in,
+           description:
+             "What the program says of its account; unknown when it has no way to say, null when it is not available or did not answer"
+         ),
+         Arg.new("plan", :string, required: true, nullable: true),
+         Arg.new("connections", {:array, Arg.new(nil, :string)},
+           required: true,
+           description: "What each configured key is for, where the program says"
+         ),
+         Arg.new("offers", {:array, Arg.new(nil, :string, enum: Opus.Brain.Wire.offers())},
+           required: true,
+           description: "What CYFR does with the program by a documented way"
+         )
+       ]},
+      description: "How the program stands"
     )
   end
 
@@ -881,7 +942,7 @@ defmodule Opus.Programs.Operations do
       {:record,
        [
          Arg.new("name", :string, required: true),
-         # `Opus.Brain.code/4` answers the one account that signed in.
+         # What the program says of its account after its login ended.
          Arg.new("account", :string,
            required: true,
            enum: Opus.Brain.Wire.accounts(),
@@ -889,7 +950,7 @@ defmodule Opus.Programs.Operations do
          ),
          Arg.new("plan", :string, required: true, nullable: true)
        ]},
-      description: "The program signed in"
+      description: "The program's sign-in ended"
     )
   end
 
@@ -937,6 +998,7 @@ defmodule Opus.Programs.Operations do
   defp dispatch("open", ctx, args), do: handle_open(ctx, args)
   defp dispatch("reset_home", ctx, args), do: handle_reset_home(ctx, args)
   defp dispatch("upgrade", ctx, args), do: handle_upgrade(ctx, args)
+  defp dispatch("status", ctx, args), do: handle_status(ctx, args)
   defp dispatch("sign_in", ctx, args), do: handle_sign_in(ctx, args)
   defp dispatch("sign_in_code", ctx, args), do: handle_sign_in_code(ctx, args)
   defp dispatch("remove_disk", ctx, args), do: handle_remove_disk(ctx, args)
@@ -1819,11 +1881,23 @@ defmodule Opus.Programs.Operations do
   defp handle_upgrade(ctx, args) do
     with {:ok, name, row} <- shown_program(ctx, args) do
       case Opus.Brain.update(ctx, row.id, row.epoch) do
-        {:ok, %{before: before, after: later}} ->
-          {:ok, %{name: name, before: before, after: later}}
+        {:ok, %{change: _change, before: _before, after: _after} = did} ->
+          {:ok, Map.put(did, :name, name)}
 
         {:error, reason} ->
           {:error, brain_refusal(reason, name, :update)}
+      end
+    end
+  end
+
+  defp handle_status(ctx, args) do
+    with {:ok, name, row} <- shown_program(ctx, args) do
+      case Opus.Brain.status(ctx, row.id, row.epoch) do
+        {:ok, standing} ->
+          {:ok, standing |> Map.delete(:unanswered) |> Map.put(:name, name)}
+
+        {:error, reason} ->
+          {:error, brain_refusal(reason, name, :status)}
       end
     end
   end
@@ -1907,14 +1981,17 @@ defmodule Opus.Programs.Operations do
   defp brain_refusal(:lost, name, :check),
     do: {:timeout, "#{name} did not answer CYFR's check in time."}
 
+  defp brain_refusal(:lost, name, :status),
+    do: {:timeout, "#{name} did not answer in time."}
+
   defp brain_refusal(:installing, name, _act),
-    do: {:conflict, "#{name} is being installed. Check it once that is over."}
+    do: {:conflict, "#{name} is being installed. Try again once that is over."}
 
   defp brain_refusal(:not_installed, name, _act),
-    do: {:conflict, "#{name} is not installed: its install failed. Install it again."}
+    do: {:conflict, "#{name} is not installed. Install it first."}
 
   defp brain_refusal(:not_signed_in, name, _act),
-    do: {:conflict, "#{name}'s own account answer does not say it signed in; sign in again."}
+    do: {:conflict, "#{name} says it is not signed in. Sign in again."}
 
   # A brain's program is checked only for a person at a screen
   # (`Opus.Brain.check/3`), whatever the row's state: turned off, a brain
@@ -1940,10 +2017,12 @@ defmodule Opus.Programs.Operations do
   defp act_words(:update), do: "update it"
   defp act_words(:sign_in), do: "sign it in"
   defp act_words(:check), do: "check it"
+  defp act_words(:status), do: "ask how it stands"
 
   defp act_doing(:update), do: "Updating"
   defp act_doing(:sign_in), do: "Signing in"
   defp act_doing(:check), do: "Checking"
+  defp act_doing(:status), do: "Asking"
 
   # An administrator's removal of an archived person's disk. Every answer
   # is said here, once: done, still finishing, refused with nothing
@@ -2034,8 +2113,8 @@ defmodule Opus.Programs.Operations do
   # Reads
   # ============================================================================
 
-  # What is known of a brain's program, as its last start or update
-  # reported it, read without asking it (`Opus.Brain.known/3`): its version
+  # What is known of a brain's program, as its last status answered it, read
+  # without asking it (`Opus.Brain.known/3`): its version
   # and its account, each nil while nothing is known. Any other row has
   # neither.
   defp known(ctx, row) do

@@ -78,11 +78,13 @@ var program = brainwire.Program{
 	Title:        "Claude Code",
 	Word:         "claude",
 	Install:      "curl -fsSL https://claude.ai/install.sh | bash",
-	Update:       "claude update",
+	Update:       []string{"update"},
 	VersionWords: []string{"--version"},
+	VersionLine:  "%s (Claude Code)",
 	Floor:        [3]int{2, 1, 318},
 	// Seen in Claude Code 2.1.339 with no terminal: a claude.ai page, and
 	// the code it shows read on its input.
-	SignIn: brainwire.SignIn{Words: []string{"auth", "login"}, Way: brainwire.WayLinkCode, Hosts: []string{"claude.ai"}},
-	Check:  []string{"-p", "--no-session-persistence", brainwire.CheckMessage},
+	SignIn:  brainwire.SignIn{Words: []string{"auth", "login"}, Way: brainwire.WayLinkCode, Hosts: []string{"claude.ai"}},
+	Account: account,
+	Check:   check,
 }

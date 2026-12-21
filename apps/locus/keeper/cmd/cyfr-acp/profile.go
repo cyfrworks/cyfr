@@ -44,11 +44,6 @@ type profile struct {
 	// signedOut is the one error code the program answers a session with
 	// when it has no sign-in.
 	signedOut int
-	// unsigned says the program answers a session whether or not anything
-	// is signed in (OpenCode, on its own free models): a session it
-	// answered says nothing of its account, so a start and a listing name
-	// none (sessionAccount), and only its signed-out answer says one.
-	unsigned bool
 	// lastModel says a new session starts on the model the program last
 	// ran, not on one it takes by default (OpenCode): a listing names no
 	// default.
@@ -200,15 +195,6 @@ const (
 	steerRequest
 )
 
-// sessionAccount is what a session the program answered says of its
-// account: signed in, or nothing for a program that answers unsigned.
-func (p *profile) sessionAccount() string {
-	if p.unsigned {
-		return ""
-	}
-	return brainwire.SignedIn
-}
-
 // profiles are the programs the driver runs as, by the name it runs under.
 var profiles = map[string]*profile{antigravity.name: antigravity, opencode.name: opencode, cursor.name: cursor}
 
@@ -216,6 +202,13 @@ var profiles = map[string]*profile{antigravity.name: antigravity, opencode.name:
 func programOf(p *profile) brainwire.Program {
 	program := p.program
 	program.Title = p.title
+	// Built here, since each is of the whole profile.
+	switch p {
+	case cursor:
+		program.Account = acpAccount(p)
+	case opencode:
+		program.Check = acpCheck(p, "opencode.json", toolsOff)
+	}
 	return program
 }
 
@@ -230,11 +223,13 @@ var antigravity = &profile{
 	title: "Antigravity",
 	args:  []string{"acp"},
 	program: brainwire.Program{Word: "agy", Install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
-		Update: "agy update", VersionWords: []string{"--version"}, Floor: [3]int{1, 5, 16},
+		Update: []string{"update"}, VersionWords: []string{"--version"}, VersionLine: "%s", Floor: [3]int{1, 5, 16},
 		// Seen in Antigravity 1.5.26 with no terminal: a Google page, and
 		// its code, or the address landed on, read on its input.
 		SignIn: brainwire.SignIn{Words: []string{"acp", "--login"}, Way: brainwire.WayLinkCode, Hosts: []string{"accounts.google.com"}},
-		Check:  []string{"-p", brainwire.CheckMessage}},
+		// No check: its one-message command documents no way to turn its
+		// tools off.
+		Account: agyAccount},
 	steer:     steerPrompt,
 	sessionID: brainwire.IsUUID,
 	signedOut: -32000,
@@ -412,11 +407,10 @@ var opencode = &profile{
 	title: "OpenCode",
 	args:  []string{"acp"},
 	program: brainwire.Program{Word: "~/.opencode/bin/opencode", Install: "curl -fsSL https://opencode.ai/v2/install | bash",
-		Update: "~/.opencode/bin/opencode upgrade", VersionWords: []string{"--version"}, Floor: [3]int{2, 4, 1},
-		// No sign-in CYFR runs: its free models need none, a provider's is
-		// made on its own terminal, and no answer it gives a listing names
-		// an account (unsigned), so none could say a sign-in took.
-		Check: []string{"run", "--archived", brainwire.CheckMessage}},
+		Update: []string{"upgrade"}, VersionWords: []string{"--version"}, VersionLine: "opencode v%s", Floor: [3]int{2, 4, 1},
+		// No sign-in CYFR runs: its free models need none, and a provider's
+		// is made on its own terminal.
+		Account: openCodeAccount},
 	steer: steerRequest,
 	// Seen in OpenCode 2.4.1: `_session/steering` answers
 	// {"outcome":"injected"} while a turn runs, and
@@ -435,7 +429,6 @@ var opencode = &profile{
 	// a session itself never answers it, since OpenCode's own free models
 	// need no sign-in.
 	signedOut: -32000,
-	unsigned:  true,
 	// A new session's current model is the one OpenCode last ran, not a
 	// default of its own.
 	lastModel: true,
@@ -568,12 +561,14 @@ var cursor = &profile{
 	title: "Cursor",
 	args:  []string{"acp"},
 	program: brainwire.Program{Word: "cursor-agent", Install: "curl https://cursor.com/install -fsS | bash",
-		Update: "cursor-agent update", VersionWords: []string{"--version"}, Floor: [3]int{2026, 11, 22},
+		// No update: Cursor documents no command for it that CYFR has read.
+		VersionWords: []string{"--version"}, VersionLine: "%s", Floor: [3]int{2026, 11, 22},
 		// Seen in Cursor 2026.12.04-3564be9 with no terminal: a page of
 		// Cursor's, the login waiting for the sign-in there. NO_OPEN_BROWSER
 		// keeps it from running a browser opener of its own first.
-		SignIn: brainwire.SignIn{Words: []string{"login"}, Env: []string{"NO_OPEN_BROWSER=1"}, Way: brainwire.WayLink, Hosts: []string{"cursor.com"}},
-		Check:  []string{"-p", "--mode", "ask", "--trust", brainwire.CheckMessage}},
+		SignIn: brainwire.SignIn{Words: []string{"login"}, Env: []string{"NO_OPEN_BROWSER=1"}, Way: brainwire.WayLink, Hosts: []string{"cursor.com"}}},
+	// No check either: no documented way answers one message with its
+	// tools off.
 	steer: steerLater,
 	// Seen in Cursor 2026.11.22-e9042b2: crypto.randomUUID() names each.
 	sessionID: brainwire.IsUUID,

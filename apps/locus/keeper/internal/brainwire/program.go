@@ -6,9 +6,11 @@
 package brainwire
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,31 +25,41 @@ import (
 // Program is what a driver knows of its program beyond its protocol, held
 // once for each driver: the program's title as a person reads it, its word
 // in a managed command, its vendor's own commands to install and to update
-// it, the words with which it names its version, the floor, the oldest
-// version the driver was proved against, how it signs in without a
-// terminal and the words that send it one short message. Nothing else of
-// a vendor's release is CYFR's: the vendor's installer puts the program in
-// the row's folder and the vendor's updater replaces it there.
+// it, the words with which it names its version and the whole of what it
+// then writes, the floor, the oldest version the driver was proved
+// against, and its documented ways to say its account, to sign in and to
+// answer one short message. Nothing else of a vendor's release is CYFR's:
+// the vendor's installer puts the program in the row's folder and the
+// vendor's updater replaces it there.
 type Program struct {
 	Title string
 	// Word names the program where its vendor's installer leaves it: a name
 	// found on the box's PATH, or a path in the row's folder beginning with
 	// `~/`. A row whose command is its driver then this word is managed:
-	// installed on its terminal and updated by `update`.
+	// installed and updated by `update`, and by nothing else.
 	Word string
-	// Install and Update are shell commands, run through the image's
-	// shell with the row's folder as HOME (installEnv).
-	Install, Update string
+	// Install is a shell command, run through the image's shell with the
+	// row's folder as HOME (installEnv).
+	Install string
+	// Update are the words after the program's own path that run its
+	// vendor's updater, nil for a program whose vendor documents none,
+	// which CYFR does not update.
+	Update []string
 	// VersionWords follow the row's command to make the program name its
-	// version.
+	// version, and VersionLine is the one line it then writes, the version
+	// standing at its %s.
 	VersionWords []string
+	VersionLine  string
 	Floor        [3]int
+	// Account reads what the program says of its account by its documented
+	// way (status.go), nil for one that has none.
+	Account func(*Probe) (Account, error)
 	// SignIn is the vendor's own login run without a terminal (signin.go),
 	// its Way "" for a program that signs in only on its terminal.
 	SignIn SignIn
-	// Check follows the row's command to send the program one short
-	// message, which it answers on its output and ends (signin.go).
-	Check []string
+	// Check sends the program one short message (status.go), nil for a
+	// program that has no documented way to answer one with its tools off.
+	Check func(*Probe) error
 }
 
 const (
@@ -58,8 +70,8 @@ const (
 	// update_wait_ms), the ten minutes a vendor's download of a few
 	// hundred megabytes is given.
 	UpdateWait = 10 * time.Minute
-	// outputKept is how much of an updater's last output is kept for its
-	// refusal, before it is cut to the wire's detail bound.
+	// outputKept bounds what the driver reads of a command's output: past
+	// it the output reads as none.
 	outputKept = 64 << 10
 )
 
@@ -71,19 +83,18 @@ var versionWord = regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.([0-9]+)[A-Za-z0-9.+-
 
 const maxVersionBytes = 64
 
-// ReadVersion reads a program's version from what it printed, since a
-// refusal and `started` carry it to the wire: the first word that is one
-// (versionWord, at most maxVersionBytes bytes), a leading `v` dropped, or
-// "" when no word is. A word holding anything else, a terminal's control
-// sequence included, is no version.
-func ReadVersion(output []byte) string {
-	for _, word := range strings.Fields(string(output)) {
-		word = strings.TrimPrefix(word, "v")
-		if len(word) <= maxVersionBytes && versionWord.MatchString(word) {
-			return word
-		}
+// readVersionLine reads a program's version from what its version command
+// wrote: the whole of it is `line` with the version at its %s (versionWord,
+// at most maxVersionBytes bytes), or it is "". Nothing is looked for in
+// other words.
+func readVersionLine(line string, output []byte) string {
+	before, after, _ := strings.Cut(line, "%s")
+	word, begins := strings.CutPrefix(strings.TrimSuffix(string(output), "\n"), before)
+	word, ends := strings.CutSuffix(word, after)
+	if !begins || !ends || len(word) > maxVersionBytes || !versionWord.MatchString(word) {
+		return ""
 	}
-	return ""
+	return word
 }
 
 // below says whether `version` is older than `floor`, by its first three
@@ -151,74 +162,141 @@ func (c *Conn) Version() string { return c.version }
 
 // checked is the outcome of the one reading of the program's version.
 type checked struct {
-	why   Why
-	words string
+	why     Why
+	words   string
+	program string
 }
 
 // check reads the program's version, once, before the driver first runs
 // it, apart from the loop (aside), and holds it to the floor: its refusal
 // stays nil when the version is at or past the floor, or when the program
-// could not be started, whose start then ends as the driver's own start of
-// it says.
+// is not there or cannot be run, whose start then ends as the driver's own
+// start of it says.
 func (c *Conn) check(cancel <-chan struct{}) {
 	p := c.program
-	version, started := c.readVersion(cancel)
-	switch {
-	case !started:
-	case version == "":
-		c.refusal = &checked{WhyUnsupported, fmt.Sprintf("%s named no version CYFR reads; CYFR drives %s or later.", p.Title, p.floor())}
-	case below(version, p.Floor):
-		c.refusal = &checked{WhyOutdated, fmt.Sprintf("%s %s is older than %s, the first CYFR drives; update it on the Programs page.", p.Title, version, p.floor())}
+	stop, done := within(c.versionWait(), cancel)
+	defer done()
+	version, program := c.readVersion(stop)
+	switch program {
+	case Unknown:
+		c.refusal = &checked{WhyUnsupported, fmt.Sprintf("%s named no version CYFR reads; CYFR drives %s or later.", p.Title, p.floor()), program}
+	case Outdated:
+		words := fmt.Sprintf("%s %s is older than %s, the first CYFR drives", p.Title, version, p.floor())
+		if len(p.Update) > 0 {
+			words += "; update it on the Programs page"
+		}
+		c.refusal = &checked{WhyOutdated, words + ".", program}
 	default:
-		c.version = version
+		c.version, c.stands = version, program
 	}
 }
 
-// readVersion runs the row's command with the program's version words and
-// reads what it prints, answering whether it started at all.
-func (c *Conn) readVersion(cancel <-chan struct{}) (string, bool) {
+// readVersion says how the row's program stands, from the file its command
+// runs and what its version command then writes, and the version it names,
+// "" for a program that is Missing, Blocked or Unknown.
+func (c *Conn) readVersion(stop <-chan struct{}) (version, program string) {
+	path, program := find(c.run[0], c.home)
+	if program != "" {
+		return "", program
+	}
 	argv := append(append([]string{}, c.run...), c.program.VersionWords...)
-	path, err := exec.LookPath(argv[0])
+	ran, err := c.runBounded(exec.Command(path, argv[1:]...), argv, stop)
 	if err != nil {
-		return "", false
+		return "", Blocked
 	}
-	cmd := exec.Command(path, argv[1:]...)
-	cmd.Args = argv
-	out, _, err := runBounded(cmd, c.versionWait(), cancel)
-	if err != nil {
-		return "", false
+	if ran.Status == 0 {
+		version = readVersionLine(c.program.VersionLine, ran.Out)
 	}
-	return ReadVersion(out), true
+	switch {
+	case version == "":
+		return "", Unknown
+	case below(version, c.program.Floor):
+		return version, Outdated
+	}
+	return version, Available
 }
 
-// runBounded runs cmd in a process group of its own, its output and its
-// standard error kept together (their last outputKept bytes), until it
-// ends, `bound` passes or `cancel` closes, either of which kills the group.
-// It answers the output, the status (-1 for a group killed) and an error
-// for a command that did not start.
-func runBounded(cmd *exec.Cmd, bound time.Duration, cancel <-chan struct{}) ([]byte, int, error) {
-	out := &tail{}
-	cmd.Stdout, cmd.Stderr = out, out
+// find is the file the command word `word` runs, or how it stands without
+// one: Missing when no file has its name, a link to nothing among them, and
+// Blocked when a file has and cannot be run. A folder of PATH outside the
+// row's own that cannot be searched holds nothing of the row's.
+func find(word, home string) (path, program string) {
+	if path, err := exec.LookPath(word); err == nil {
+		return path, ""
+	}
+	if strings.Contains(word, "/") {
+		if _, err := os.Stat(word); errors.Is(err, fs.ErrNotExist) {
+			return "", Missing
+		}
+		return "", Blocked
+	}
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		_, err := os.Stat(filepath.Join(dir, word))
+		if err == nil || errors.Is(err, fs.ErrPermission) && strings.HasPrefix(dir, home) {
+			return "", Blocked
+		}
+	}
+	return "", Missing
+}
+
+// Ran is what a command of the program's own wrote on its output, none of
+// it past outputKept, and its exit, -1 for one that was stopped.
+type Ran struct {
+	Out    []byte
+	Status int
+}
+
+// within is a channel closed once `bound` has passed or `cancel` closes,
+// and what frees it.
+func within(bound time.Duration, cancel <-chan struct{}) (<-chan struct{}, func()) {
+	stop, freed := make(chan struct{}), make(chan struct{})
+	timer := time.NewTimer(bound)
+	go func() {
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-cancel:
+		case <-freed:
+			return
+		}
+		close(stop)
+	}()
+	var once sync.Once
+	return stop, func() { once.Do(func() { close(freed) }) }
+}
+
+// runBounded runs cmd, its words `argv`, in a process group of its own
+// until it ends or `stop` closes, which kills the group. Its output is
+// kept, and its standard error is the driver's, which the box keeps for the
+// person and never hands a thread. It answers an error for a command that
+// did not start.
+func (c *Conn) runBounded(cmd *exec.Cmd, argv []string, stop <-chan struct{}) (Ran, error) {
+	out := &kept{}
+	cmd.Args = argv
+	if cmd.Stdout == nil {
+		cmd.Stdout = out
+	}
+	cmd.Stderr = c.ErrOut
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	// A process of the group that holds the output open after the group is
 	// killed (one that left it) holds Wait no longer than this.
 	cmd.WaitDelay = closeWait
 	if err := cmd.Start(); err != nil {
-		return nil, 0, err
+		fmt.Fprintf(c.ErrOut, "%s: %v\n", c.name, err)
+		return Ran{}, err
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	timer := time.NewTimer(bound)
-	defer timer.Stop()
 	select {
 	case err := <-done:
-		return out.bytes(), status(err), nil
-	case <-timer.C:
-	case <-cancel:
+		// What it left in its group ends with it.
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		return Ran{out.bytes(), status(err)}, nil
+	case <-stop:
 	}
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	<-done
-	return out.bytes(), -1, nil
+	return Ran{nil, -1}, nil
 }
 
 // status is a process's exit as Wait answers it. ErrWaitDelay follows only
@@ -235,30 +313,34 @@ func status(err error) int {
 	return 1
 }
 
-// tail keeps the last outputKept bytes written to it.
-type tail struct {
-	mu sync.Mutex
-	b  []byte
+// kept keeps what is written to it, and nothing once that is past
+// outputKept.
+type kept struct {
+	mu   sync.Mutex
+	b    bytes.Buffer
+	over bool
 }
 
-func (t *tail) Write(p []byte) (int, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.b = append(t.b, p...)
-	if len(t.b) > outputKept {
-		t.b = append([]byte{}, t.b[len(t.b)-outputKept:]...)
+func (k *kept) Write(p []byte) (int, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.over = k.over || k.b.Len()+len(p) > outputKept; !k.over {
+		k.b.Write(p)
 	}
 	return len(p), nil
 }
 
-func (t *tail) bytes() []byte {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return append([]byte{}, t.b...)
+func (k *kept) bytes() []byte {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.over {
+		return nil
+	}
+	return append([]byte{}, k.b.Bytes()...)
 }
 
 // aside is what the driver runs of its program apart from the loop, the
-// version read or the updater, while the loop goes on reading the wire:
+// version read, a status, a check or the updater, while the loop goes on reading the wire:
 // `ended` closes once it has ended, the close of `cancel` kills its
 // process group, and `then` is what the loop does after, told whether it
 // was stopped.
@@ -289,7 +371,7 @@ func (c *Conn) asideEnded() error {
 // running beside the loop, and waits for their end: the driver's input
 // ended, a TERM or a hangup came, or the driver ends. An update is still
 // answered, refused, as the driver's last line; a command that waited on
-// the version read, a sign-in or a check is not.
+// the version read, a sign-in, a status or a check is not.
 func (c *Conn) stopAside() {
 	if a := c.aside; a != nil {
 		c.aside = nil
@@ -310,67 +392,73 @@ func (c *Conn) startUpdate(id string) {
 }
 
 func (c *Conn) update(id string, cancel <-chan struct{}) *Event {
-	refuse := func(reason string) *Event {
-		return NewEvent("refused").Set("id", id).Set("reason", reason)
-	}
 	p := c.program
 	if p == nil || !c.managed {
 		title, word := "its program", "PROGRAM"
 		if p != nil {
 			title, word = p.Title, p.Word
 		}
-		return refuse(fmt.Sprintf("This row's command does not run %s as its installer leaves it, so CYFR does not update it. Edit it to `%s %s`.", title, c.name, word))
+		return NewEvent("refused").Set("id", id).Set("reason",
+			fmt.Sprintf("This row's command does not run %s as its installer leaves it, so CYFR does not update it. Edit it to `%s %s`.", title, c.name, word))
 	}
-	if _, err := exec.LookPath(c.run[0]); err != nil {
-		return c.installAside(id, cancel)
+	path, stands := find(c.run[0], c.home)
+	refuse := func(program, reason string) *Event {
+		return NewEvent("refused").Set("id", id).Set("reason", p.Title+reason).Set("program", program)
 	}
-	before, _ := c.readVersion(cancel)
-	if before == "" {
-		return refuse(fmt.Sprintf("%s named no version CYFR reads, so CYFR did not update it.", p.Title))
+	if stands == Missing {
+		return c.upkeep(id, "installer", "", exec.Command("/bin/sh", "-c", p.Install), cancel)
 	}
-	cmd := exec.Command("/bin/sh", "-c", p.Update)
-	cmd.Env = installEnv(c.home)
-	cmd.Dir = c.home
-	out, st, err := runBounded(cmd, c.updateWait(), cancel)
-	if err != nil || st != 0 {
-		if err != nil {
-			return refuse(p.Title + "'s updater failed: it did not start.")
-		}
-		if st < 0 {
-			out = []byte(strings.TrimSpace(string(out)) + "\n[CYFR stopped it before it ended.]")
-		}
-		return refuse(Reason(p.Title+"'s updater failed", out))
+	if stands == Blocked {
+		return refuse(Blocked, " is in its folder and cannot be run. Empty its folder, then install it again.")
 	}
-	after, _ := c.readVersion(cancel)
-	if after == "" {
-		return refuse(fmt.Sprintf("%s's updater ended, and then %s named no version CYFR reads.", p.Title, p.Title))
+	stop, done := within(c.versionWait(), cancel)
+	defer done()
+	before, stands := c.readVersion(stop)
+	switch {
+	case len(p.Update) == 0:
+		return refuse(stands, " has no documented way to be updated, so CYFR does not offer it.")
+	case before == "":
+		return refuse(stands, " named no version CYFR reads, so CYFR did not update it.")
 	}
-	return NewEvent("updated").Set("id", id).Set("before", before).Set("after", after)
+	return c.upkeep(id, "updater", before, exec.Command(path, p.Update...), cancel)
 }
 
-// installAside runs the vendor's installer of a managed program missing
-// from the row's folder, answering `updated` with the version it then
-// names and no `before`, or `refused` with the installer's last words.
-func (c *Conn) installAside(id string, cancel <-chan struct{}) *Event {
-	p := c.program
-	cmd := exec.Command("/bin/sh", "-c", p.Install)
+// upkeep runs the vendor's installer or updater, `what`, and answers what
+// it did from the program it left, never from its exit alone or its words:
+// those go to the driver's standard error, which the box keeps.
+func (c *Conn) upkeep(id, what, before string, cmd *exec.Cmd, cancel <-chan struct{}) *Event {
+	stop, done := within(c.updateWait(), cancel)
+	defer done()
 	cmd.Env = installEnv(c.home)
 	cmd.Dir = c.home
-	out, st, err := runBounded(cmd, c.updateWait(), cancel)
-	if err != nil || st != 0 {
-		if err != nil {
-			return NewEvent("refused").Set("id", id).Set("reason", p.Title+"'s installer failed: it did not start.")
-		}
-		if st < 0 {
-			out = []byte(strings.TrimSpace(string(out)) + "\n[CYFR stopped it before it ended.]")
-		}
-		return NewEvent("refused").Set("id", id).Set("reason", Reason(p.Title+"'s installer failed", out))
+	cmd.Stdout = c.ErrOut
+	ran, err := c.runBounded(cmd, cmd.Args, stop)
+	reading, read := within(c.versionWait(), cancel)
+	defer read()
+	after, program := c.readVersion(reading)
+	refuse := func(how string) *Event {
+		return NewEvent("refused").Set("id", id).Set("reason", fmt.Sprintf("%s's %s %s.", c.program.Title, what, how)).Set("program", program)
 	}
-	after, _ := c.readVersion(cancel)
-	if after == "" {
-		return NewEvent("refused").Set("id", id).Set("reason", fmt.Sprintf("%s's installer ended, and then %s named no version CYFR reads.", p.Title, p.Title))
+	switch {
+	case err != nil:
+		return refuse("did not start")
+	case ran.Status < 0:
+		return refuse("did not end in time, so CYFR stopped it")
+	case ran.Status > 0:
+		return refuse(fmt.Sprintf("failed with status %d", ran.Status))
+	case program == Missing || program == Blocked:
+		return refuse("ended and left no program CYFR can run")
 	}
-	return NewEvent("updated").Set("id", id).Set("after", after)
+	change := Changed
+	switch {
+	case after == "":
+		change = Unknown
+	case before == "":
+		change = Installed
+	case before == after:
+		change = Unchanged
+	}
+	return NewEvent("updated").Set("id", id).Set("change", change).SetOptional("before", before).SetOptional("after", after)
 }
 
 func (c *Conn) updateWait() time.Duration {
@@ -387,40 +475,17 @@ func (c *Conn) versionWait() time.Duration {
 	return VersionWait
 }
 
-// install runs the program's vendor's installer on the terminal, in front
-// of the person, and answers its status.
-func install(name string, p Program, home string, in io.Reader, out, errOut io.Writer) int {
-	fmt.Fprintf(errOut, "%s: %s is not in this folder yet; installing it with its vendor's installer.\n", name, p.Title)
-	cmd := exec.Command("/bin/sh", "-c", p.Install)
-	cmd.Env = installEnv(home)
-	cmd.Dir = home
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, errOut
-	if err := cmd.Run(); err != nil {
-		st := status(err)
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) {
-			fmt.Fprintf(errOut, "%s: the installer did not start: %v\n", name, err)
-		}
-		return st
-	}
-	return 0
-}
-
-// installed is the program's path once it is found: on the terminal, a
-// managed command's program that is missing is installed first, and an
-// installer that fails ends the run with its status.
-func installed(name string, p Program, command []string, home string, in io.Reader, out, errOut io.Writer) (string, int) {
-	run := HomeWord(command[0], home)
-	path, err := exec.LookPath(run)
-	if err != nil && p.manages(command[0], home) {
-		if st := install(name, p, home, in, out, errOut); st != 0 {
-			return "", st
-		}
-		path, err = exec.LookPath(run)
-	}
-	if err != nil {
-		fmt.Fprintf(errOut, "%s: %v\n", name, err)
+// installed is the program's path on the terminal, or the status its run
+// ends with: only `update` installs, so one that is not there is said.
+func installed(name string, p Program, command []string, home string, errOut io.Writer) (string, int) {
+	path, program := find(HomeWord(command[0], home), home)
+	switch program {
+	case Missing:
+		fmt.Fprintf(errOut, "%s: %s is not installed. Install it on the Programs page.\n", name, p.Title)
 		return "", 127
+	case Blocked:
+		fmt.Fprintf(errOut, "%s: %s is in its folder and cannot be run.\n", name, p.Title)
+		return "", 126
 	}
 	return path, 0
 }

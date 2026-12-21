@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package brainwire is the brain wire, version 13, a driver's side, for
+// Package brainwire is the brain wire, version 14, a driver's side, for
 // every brain driver (cmd/cyfr-claude-code, cmd/cyfr-codex, cmd/cyfr-acp):
 // tests/fixtures/brain_wire.json defines it (its "comment") and binds this
 // package and the holder (Opus.Brain.Wire) to the same lines. Commands come
@@ -9,9 +9,9 @@
 // one JSON object per line, each read strictly. Beside the wire it holds
 // what every driver does the same way: a line reader with its bound, the
 // harness's process, the loop that serves the wire (serve.go), the
-// terminal on which a driver installs and runs its harness, the
-// program's version, floor, install and update (program.go), and its
-// sign-in and check (signin.go).
+// terminal on which a driver runs its harness, the program's version,
+// floor, install and update (program.go), how it stands and its check
+// (status.go), and its sign-in (signin.go).
 package brainwire
 
 import (
@@ -31,16 +31,31 @@ import (
 )
 
 const (
-	Version      = 13
+	Version      = 14
 	MaxLineBytes = 1 << 20
 	MaxIDBytes   = 256
 	MaxList      = 1000
 	// MaxDetailBytes bounds an own tool's detail (Detail).
 	MaxDetailBytes = 2048
-	// SignedIn and SignedOut are what an event may say of the account: what
-	// the driver read positively in its harness's own account answer.
+	// What a `status` says of the account, as the program's own account
+	// answer does (the vector's `accounts`): an account signed in, a key or
+	// another provider's credential set up, no sign-in, none asked for, and
+	// no way to say. A `started` and a `refused` may say SignedOut alone.
 	SignedIn  = "signed_in"
+	KeySet    = "key"
 	SignedOut = "signed_out"
+	NotNeeded = "not_needed"
+	Unknown   = "unknown"
+	// How the row's program stands (the vector's `programs`), Unknown among
+	// them: one that runs and names no version the driver reads.
+	Missing   = "missing"
+	Blocked   = "blocked"
+	Outdated  = "outdated"
+	Available = "available"
+	// What an update did (the vector's `changes`), Unknown among them.
+	Installed = "installed"
+	Changed   = "changed"
+	Unchanged = "unchanged"
 	// uuidPrefix starts what a post's uuid is derived from.
 	uuidPrefix = "cyfr-brain-post\x00"
 	// What every harness carries of a tool whole (Carried): Claude Code
@@ -90,8 +105,10 @@ const (
 	tAccounting
 	tStop
 	tAccount
-	tSignedIn
 	tSignedOut
+	tProgram
+	tChange
+	tOffers
 	tWhy
 	tKind
 	tCode
@@ -120,7 +137,10 @@ var CountNames = []string{"input_tokens", "output_tokens", "cache_read_tokens", 
 var accountings = []string{"complete", "partial", "unavailable"}
 var stops = []string{"end_turn", "limit", "error"}
 var phases = []string{"start", "end"}
-var accounts = []string{SignedIn, SignedOut}
+var accounts = []string{SignedIn, KeySet, SignedOut, NotNeeded, Unknown}
+var programs = []string{Missing, Blocked, Outdated, Available, Unknown}
+var changes = []string{Installed, Changed, Unchanged, Unknown}
+var offers = []string{"update", "check"}
 var ways = []string{WayLinkCode, WayLink}
 var errorTypes = []string{"invalid_request", "authentication", "rate_limited", "overloaded", "provider_error", "unknown_model"}
 var mediaTypes = map[string][]string{
@@ -158,6 +178,7 @@ var Commands = map[string]Spec{
 	"sign_in": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 	"code":    {[]string{"t", "id"}, []string{"code"}, map[string]fieldType{"id": tID, "code": tCode}},
 	"check":   {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
+	"status":  {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 }
 
 // Events are the messages a driver writes.
@@ -165,12 +186,12 @@ var Events = map[string]Spec{
 	"hello": {[]string{"t", "v", "driver", "boot"}, nil,
 		map[string]fieldType{"v": tCount, "driver": tID, "boot": tID}},
 	"started": {[]string{"t", "session", "fresh", "held"}, []string{"account", "version"},
-		map[string]fieldType{"session": tID, "fresh": tBoolean, "held": tIDs, "account": tAccount, "version": tID}},
+		map[string]fieldType{"session": tID, "fresh": tBoolean, "held": tIDs, "account": tSignedOut, "version": tID}},
 	"gone":     {[]string{"t"}, nil, map[string]fieldType{}},
 	"accepted": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 	"later":    {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
-	"refused": {[]string{"t", "id", "reason"}, []string{"account"},
-		map[string]fieldType{"id": tID, "reason": tString, "account": tSignedOut}},
+	"refused": {[]string{"t", "id", "reason"}, []string{"account", "program"},
+		map[string]fieldType{"id": tID, "reason": tString, "account": tSignedOut, "program": tProgram}},
 	"text": {[]string{"t", "gen", "message", "delta"}, []string{"work"},
 		map[string]fieldType{"gen": tCount, "work": tID, "message": tID, "delta": tString}},
 	"said": {[]string{"t", "gen", "message", "text"}, []string{"work"},
@@ -185,11 +206,13 @@ var Events = map[string]Spec{
 		map[string]fieldType{"gen": tCount, "work": tID, "answered": tIDs, "stop": tStop}},
 	"error": {[]string{"t", "gen", "type", "message"}, []string{"work"},
 		map[string]fieldType{"gen": tCount, "work": tID, "type": tErrorType, "message": tString}},
-	"models": {[]string{"t", "id", "models", "access"}, []string{"account", "plan", "default"},
-		map[string]fieldType{"id": tID, "models": tModels, "access": tChoices, "account": tSignedIn, "plan": tPlan, "default": tID}},
+	"models": {[]string{"t", "id", "models", "access"}, []string{"default"},
+		map[string]fieldType{"id": tID, "models": tModels, "access": tChoices, "default": tID}},
+	"status": {[]string{"t", "id", "program", "offers"}, []string{"version", "account", "plan", "connections"},
+		map[string]fieldType{"id": tID, "program": tProgram, "offers": tOffers, "version": tID, "account": tAccount, "plan": tPlan, "connections": tIDs}},
 	"forgot": {[]string{"t", "id", "session"}, nil, map[string]fieldType{"id": tID, "session": tID}},
-	"updated": {[]string{"t", "id", "after"}, []string{"before"},
-		map[string]fieldType{"id": tID, "before": tID, "after": tID}},
+	"updated": {[]string{"t", "id", "change"}, []string{"before", "after"},
+		map[string]fieldType{"id": tID, "change": tChange, "before": tID, "after": tID}},
 	"signing_in": {[]string{"t", "id", "way", "link"}, nil,
 		map[string]fieldType{"id": tID, "way": tWay, "link": tLink}},
 	"ready":  {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
@@ -382,12 +405,41 @@ func messageOK(t string, members map[string]json.RawMessage, s Spec) bool {
 		_, models := members["models"]
 		return result != total && models != OneOf(members["accounting"], []string{"unavailable"})
 	}
-	if t == "models" {
-		_, plan := members["plan"]
-		_, account := members["account"]
-		return !plan || account
+	switch t {
+	case "status":
+		return statusOK(members)
+	case "updated":
+		return updatedOK(members)
 	}
 	return true
+}
+
+// statusOK says whether a status's members stand together as the wire
+// says: a version exactly beside a program that named one, an account
+// beside an available one alone, a plan beside an account and connections
+// beside a key.
+func statusOK(members map[string]json.RawMessage) bool {
+	program, account := Str(members, "program"), Str(members, "account")
+	has := func(name string) bool { _, ok := members[name]; return ok }
+	return has("version") == (program == Outdated || program == Available) &&
+		(!has("account") || program == Available) &&
+		(!has("plan") || account == SignedIn) &&
+		(!has("connections") || account == KeySet)
+}
+
+// updatedOK says whether an update's versions are the ones its change
+// says.
+func updatedOK(members map[string]json.RawMessage) bool {
+	before, after := Str(members, "before"), Str(members, "after")
+	switch Str(members, "change") {
+	case Installed:
+		return before == "" && after != ""
+	case Unchanged:
+		return before != "" && before == after
+	case Changed:
+		return before != "" && after != "" && before != after
+	}
+	return after == ""
 }
 
 func ofType(ft fieldType, raw json.RawMessage) bool {
@@ -457,10 +509,19 @@ func ofType(ft fieldType, raw json.RawMessage) bool {
 		return OneOf(raw, stops)
 	case tAccount:
 		return OneOf(raw, accounts)
-	case tSignedIn:
-		return OneOf(raw, []string{SignedIn})
 	case tSignedOut:
 		return OneOf(raw, []string{SignedOut})
+	case tProgram:
+		return OneOf(raw, programs)
+	case tChange:
+		return OneOf(raw, changes)
+	case tOffers:
+		seen := map[string]bool{}
+		return listOf(raw, func(r json.RawMessage) bool {
+			again := seen[string(r)]
+			seen[string(r)] = true
+			return !again && OneOf(r, offers)
+		})
 	case tWhy:
 		return OneOf(raw, whyCodes())
 	case tKind:

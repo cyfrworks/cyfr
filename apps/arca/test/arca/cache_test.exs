@@ -187,7 +187,7 @@ defmodule Arca.CacheTest do
         Keys.scope_usage_bytes(actor, "public"),
         Keys.scope_usage_files(actor, "public"),
         Keys.tincture_scan_running(actor),
-        Keys.brain_known(actor, "row_same", 1, :account)
+        Keys.brain_known(actor, "row_same", 1, :standing)
       ]
     end
 

@@ -74,9 +74,8 @@ func run(command []string) int {
 	return brainwire.Main(driverName, program, command, newDriver)
 }
 
-// codexInstaller is OpenAI's installer, run again to update, since Codex
-// has no update command of its own: CODEX_NON_INTERACTIVE keeps it from
-// asking on a terminal whether to start Codex, which the driver starts.
+// codexInstaller is OpenAI's installer: CODEX_NON_INTERACTIVE keeps it
+// from asking whether to start Codex.
 const codexInstaller = `sc=$(curl -fsSL https://chatgpt.com/codex/install.sh) && CODEX_NON_INTERACTIVE=1 sh -c "$sc"`
 
 // program is Codex as OpenAI's installer installs and updates it, and the
@@ -85,12 +84,14 @@ var program = brainwire.Program{
 	Title:        "OpenAI Codex",
 	Word:         "codex",
 	Install:      codexInstaller,
-	Update:       codexInstaller,
+	Update:       []string{"update"},
 	VersionWords: []string{"--version"},
+	VersionLine:  "codex-cli %s",
 	Floor:        [3]int{0, 167, 0},
 	// Its device login names a page to open on any machine and a code to
 	// enter there; Codex's plain login waits on this machine's localhost,
 	// which no other machine's browser reaches (0.167.0 to 0.179.0).
-	SignIn: brainwire.SignIn{Words: []string{"login", "--device-auth"}, Way: brainwire.WayTerminal},
-	Check:  []string{"exec", "--ephemeral", "--skip-git-repo-check", brainwire.CheckMessage},
+	SignIn:  brainwire.SignIn{Words: []string{"login", "--device-auth"}, Way: brainwire.WayTerminal},
+	Account: account,
+	Check:   check,
 }

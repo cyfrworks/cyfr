@@ -108,6 +108,10 @@ type agentCapabilities struct {
 	Session struct {
 		Resume json.RawMessage `json:"resume"`
 	} `json:"sessionCapabilities"`
+	// Auth.Status is there for a program that answers `auth/status`.
+	Auth struct {
+		Status json.RawMessage `json:"status"`
+	} `json:"auth"`
 }
 
 // qualify is why the program's initialize answer does not qualify it under

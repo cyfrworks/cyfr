@@ -109,9 +109,11 @@ type Conn struct {
 	Boot string
 	// UpdateWait bounds the program's updater, UpdateWait when zero, and
 	// VersionWait its naming of its version, VersionWait when zero; so do
-	// LinkWait, SignInWait, CodeWait and CheckWait theirs (signin.go).
-	UpdateWait, VersionWait                   time.Duration
-	LinkWait, SignInWait, CodeWait, CheckWait time.Duration
+	// LinkWait, SignInWait and CodeWait (signin.go) and StatusWait and
+	// CheckWait (status.go) theirs.
+	UpdateWait, VersionWait        time.Duration
+	LinkWait, SignInWait, CodeWait time.Duration
+	StatusWait, CheckWait          time.Duration
 
 	// The program the row's command runs (Runs), and what the driver read
 	// of it: none for a driver bound to no program, which reads nothing.
@@ -121,6 +123,7 @@ type Conn struct {
 	home        string
 	checkedOnce bool
 	version     string
+	stands      string
 	refusal     *checked
 	aside       *aside
 	login       *login
@@ -170,6 +173,12 @@ func (c *Conn) EmitText(e *Event, name, text string) error {
 // Refuse answers the command `id`: it was not written, for `reason`.
 func (c *Conn) Refuse(id, reason string) error {
 	return c.Emit(NewEvent("refused").Set("id", id).Set("reason", reason))
+}
+
+// refuseStanding refuses the command `id` for `reason`, saying how the
+// program stands.
+func (c *Conn) refuseStanding(id, reason, program string) error {
+	return c.Emit(NewEvent("refused").Set("id", id).Set("reason", reason).Set("program", program))
 }
 
 // RefuseSignedOut refuses the command `id` for `reason`, saying that the
@@ -294,11 +303,10 @@ func Unserved(c *Conn, end Fatal) int {
 }
 
 // command reads one command and hands it to the driver, but for what
-// brainwire answers for every driver: `update`, `sign_in`, `code` and
-// `check`, and, before the driver
-// first runs its program, the program's version held to its floor, which
-// ends a start (`outdated` or `unsupported`) and refuses a listing or a
-// forget.
+// brainwire answers for every driver: `update`, `sign_in`, `code`,
+// `status` and `check`, and, before the driver first runs its program for
+// anything but the first four, the program's version held to its floor,
+// which ends a start (`outdated` or `unsupported`) and refuses any other.
 func (c *Conn) command(d Driver, line []byte) error {
 	if line == nil {
 		return Fail(2, WhyBroken, "a command past the wire's bound")
@@ -319,8 +327,8 @@ func (c *Conn) command(d Driver, line []byte) error {
 	case "code":
 		_, given := members["code"]
 		return c.startCode(Str(members, "id"), Str(members, "code"), given)
-	case "check":
-		return c.startCheck(Str(members, "id"))
+	case "status":
+		return c.startStatus(Str(members, "id"))
 	}
 	if c.program != nil && !c.checkedOnce {
 		c.checkedOnce = true
@@ -343,7 +351,19 @@ func (c *Conn) checked(d Driver, t string, members map[string]json.RawMessage) e
 		if t == "start" {
 			return Fail(1, refusal.why, refusal.words)
 		}
-		return c.Refuse(Str(members, "id"), refusal.words)
+		return c.refuseStanding(Str(members, "id"), refusal.words, refusal.program)
+	}
+	// Its forget may need no program (cmd/cyfr-acp removes files).
+	if t == "models" || t == "check" {
+		switch p := c.program; c.stands {
+		case Missing:
+			return c.refuseStanding(Str(members, "id"), p.Title+" is not installed.", Missing)
+		case Blocked:
+			return c.refuseStanding(Str(members, "id"), p.Title+" is in its folder and cannot be run.", Blocked)
+		}
+	}
+	if t == "check" {
+		return c.startCheck(Str(members, "id"))
 	}
 	return d.Command(t, members)
 }
@@ -351,10 +371,9 @@ func (c *Conn) checked(d Driver, t string, members map[string]json.RawMessage) e
 // Main runs a driver as its command: `args` is the harness's own command,
 // its first word read in the row's folder when it begins with `~/`
 // (HomeWord). On a terminal it runs that command in its place, so the
-// person signs in to the harness on the same row, once the vendor's
-// installer has installed a managed command's program that is missing;
-// otherwise it serves the wire on standard input and output until either
-// ends, a hangup or a TERM, and installs nothing.
+// person signs in to the harness on the same row, or says that the program
+// is not there; otherwise it serves the wire on standard input and output
+// until either ends, a hangup or a TERM. Only `update` installs.
 func Main(name string, program Program, args []string, newDriver func(command []string, c *Conn, home string) Driver) int {
 	if len(args) == 0 {
 		return Usage(name, fmt.Sprintf("usage: %s HARNESS [ARG]...", name))
@@ -389,7 +408,7 @@ func runOnTerminal(name string, program Program, command []string, home string) 
 	if last := len(command) - 1; last > 0 && command[last] == SignInWord && program.SignIn.Way == WayTerminal {
 		command = append(append([]string{}, command[:last]...), program.SignIn.Words...)
 	}
-	path, st := installed(name, program, command, home, os.Stdin, os.Stdout, os.Stderr)
+	path, st := installed(name, program, command, home, os.Stderr)
 	if st != 0 {
 		return st
 	}

@@ -672,94 +672,59 @@ func TestAPostWhileSignedOutIsRefusedUntilASignIn(t *testing.T) {
 	}
 }
 
-// What a start, and a listing with no app-server running, say of the
-// account is what Codex's own answer positively says; an answer it does
-// not know and a read that failed say nothing, and list.
-func TestTheAccountIsSaidOnlyWhereCodexSaysIt(t *testing.T) {
-	for _, c := range []struct {
-		account string
-		says    any
-	}{
-		// Codex 0.179.0's own answer in a folder with no sign-in.
-		{`{"account":null,"userId":null,"requiresOpenaiAuth":true,"workspaceRouting":null}`, "signed_out"},
-		{`{"account":{"type":"chatgpt","email":null,"planType":"plus"},"requiresOpenaiAuth":true}`, "signed_in"},
-		{`{"account":{"type":"apiKey"},"requiresOpenaiAuth":true}`, "signed_in"},
-		{`{"account":{"type":"amazonBedrock"},"requiresOpenaiAuth":false}`, "signed_in"},
-		{`{"account":{"type":"gcp"},"requiresOpenaiAuth":false}`, "signed_in"},
-		{`{"account":false,"requiresOpenaiAuth":true}`, nil},
-		{`{"account":"","requiresOpenaiAuth":true}`, nil},
-		{`{"account":[],"requiresOpenaiAuth":true}`, nil},
-		{`{"account":{},"requiresOpenaiAuth":true}`, nil},
-		{`{"account":{"type":"chatgpt"},"requiresOpenaiAuth":true}`, nil},
-		{`{"account":{"type":"another"},"requiresOpenaiAuth":true}`, nil},
-		{`{"account":{"type":"apiKey"}}`, nil},
-		{`{"account":{"type":"apiKey"},"requiresOpenaiAuth":"yes"}`, nil},
-		{`{"account":{"Type":"apiKey"},"requiresOpenaiAuth":true}`, nil},
-		{`{"Account":null,"requiresOpenaiAuth":true}`, nil},
-		{`{"requiresOpenaiAuth":false}`, nil},
-		{`{"account":null,"requiresOpenaiAuth":false}`, "signed_in"},
-		{`{"account":null,"requiresOpenaiAuth":true}`, "signed_out"},
-		{`{"account":null}`, nil},
-		{`{"requiresOpenaiAuth":true}`, nil},
-	} {
-		t.Run(c.account, func(t *testing.T) {
-			t.Setenv("FAKE_ACCOUNT", c.account)
+// accountAnswers are Codex's `account/read` answers, each with what a status
+// says of it and whether a start says signed out.
+var accountAnswers = []struct {
+	answer string
+	says   any
+	plan   any
+}{
+	// Codex 0.179.0's own answer in a folder with no sign-in.
+	{`{"account":null,"userId":null,"requiresOpenaiAuth":true,"workspaceRouting":null}`, "signed_out", nil},
+	{`{"account":null,"requiresOpenaiAuth":true}`, "signed_out", nil},
+	{`{"account":null,"requiresOpenaiAuth":false}`, "not_needed", nil},
+	{`{"account":{"type":"chatgpt","email":"FAKE-ACCOUNT-CANARY@example.invalid","planType":"plus"},"requiresOpenaiAuth":true}`, "signed_in", "plus"},
+	{`{"account":{"type":"chatgpt","email":null,"planType":"FAKE-ACCOUNT-CANARY@example.invalid"},"requiresOpenaiAuth":true}`, "signed_in", nil},
+	{`{"account":{"type":"apiKey"},"requiresOpenaiAuth":true}`, "key", nil},
+	{`{"account":{"type":"amazonBedrock"},"requiresOpenaiAuth":false}`, "key", nil},
+	{`{"account":{"type":"gcp"},"requiresOpenaiAuth":false}`, "key", nil},
+	{`{"account":false,"requiresOpenaiAuth":true}`, "unknown", nil},
+	{`{"account":"","requiresOpenaiAuth":true}`, "unknown", nil},
+	{`{"account":[],"requiresOpenaiAuth":true}`, "unknown", nil},
+	{`{"account":{},"requiresOpenaiAuth":true}`, "unknown", nil},
+	{`{"account":{"type":"chatgpt"},"requiresOpenaiAuth":true}`, "unknown", nil},
+	{`{"account":{"type":"another"},"requiresOpenaiAuth":true}`, "unknown", nil},
+	{`{"account":{"type":"apiKey"}}`, "unknown", nil},
+	{`{"account":{"type":"apiKey"},"requiresOpenaiAuth":"yes"}`, "unknown", nil},
+	{`{"account":{"Type":"apiKey"},"requiresOpenaiAuth":true}`, "unknown", nil},
+	{`{"Account":null,"requiresOpenaiAuth":true}`, "unknown", nil},
+	{`{"account":null}`, "unknown", nil},
+	{`{"requiresOpenaiAuth":true}`, "unknown", nil},
+	// It did not say.
+	{`fail`, nil, nil},
+}
+
+// A start says of the account only that Codex answered it signed out, and a
+// listing, which Codex gives signed in or not, says nothing of it.
+func TestAStartSaysOnlyThatCodexIsSignedOut(t *testing.T) {
+	for _, c := range accountAnswers {
+		t.Run(c.answer, func(t *testing.T) {
+			t.Setenv("FAKE_ACCOUNT", c.answer)
 			s := startDriver(t)
 			s.expect("hello")
 			s.send(map[string]any{"t": "models", "id": "m1"})
-			if got := s.next(); got["account"] != c.says || (got["t"] == "refused") != (c.says == "signed_out") {
-				t.Fatalf("a listing says %v of the account, refused only signed out: %v", c.says, got)
+			if listed := s.expect("models"); len(listed["models"].([]any)) != 2 {
+				t.Fatalf("Codex's listing: %v", listed)
 			}
 			s.send(map[string]any{"t": "start", "gen": 0, "config": map[string]any{}})
-			if got := s.expect("started"); got["account"] != c.says {
-				t.Fatalf("a start says %v of the account: %v", c.says, got)
+			says := c.says
+			if says != "signed_out" {
+				says = nil
 			}
-			s.send(map[string]any{"t": "models", "id": "m2"})
-			if got := s.expect("models"); got["account"] != nil {
-				t.Fatalf("a listing that read no account says none: %v", got)
-			}
-		})
-	}
-}
-
-// A listing names the plan Codex's account read names beside a sign-in,
-// and only a plan word, never the account's email.
-func TestAListingNamesThePlanCodexsAccountNames(t *testing.T) {
-	for account, says := range map[string]any{
-		`{"account":{"type":"chatgpt","email":"FAKE-ACCOUNT-CANARY@example.invalid","planType":"plus"},"requiresOpenaiAuth":true}`: "plus",
-		`{"account":{"type":"chatgpt","email":null,"planType":"FAKE-ACCOUNT-CANARY@example.invalid"},"requiresOpenaiAuth":true}`:   nil,
-		`{"account":{"type":"apiKey"},"requiresOpenaiAuth":true}`:                                                                  nil,
-		`{"account":null,"requiresOpenaiAuth":false}`:                                                                              nil,
-	} {
-		t.Run(account, func(t *testing.T) {
-			t.Setenv("FAKE_ACCOUNT", account)
-			s := startDriver(t)
-			s.expect("hello")
-			s.send(map[string]any{"t": "models", "id": "m1"})
-			if got := s.expect("models"); got["plan"] != says {
-				t.Fatalf("a listing names the plan %v: %v", says, got)
-			}
-			if strings.Contains(s.output(), "FAKE-ACCOUNT-CANARY") {
-				t.Fatal("nothing of the account's email reaches the wire")
+			if got := s.expect("started"); got["account"] != says {
+				t.Fatalf("a start says %v of the account: %v", says, got)
 			}
 		})
-	}
-}
-
-// A listing whose account read failed is refused as that, so the editor
-// says it: no list, no sign-out, and nothing said of the account.
-func TestAListingWhoseAccountCouldNotBeReadSaysSo(t *testing.T) {
-	t.Setenv("FAKE_ACCOUNT", "fail")
-	s := startDriver(t)
-	s.expect("hello")
-	s.send(map[string]any{"t": "models", "id": "m1"})
-	const unread = "OpenAI Codex did not list its models: its account could not be read"
-	if e := s.expect("refused"); e["id"] != "m1" || e["reason"] != unread || e["account"] != nil {
-		t.Fatalf("a failed account read is said as that: %v", e)
-	}
-	s.send(map[string]any{"t": "start", "gen": 0, "config": map[string]any{}})
-	if e := s.expect("started"); e["account"] != nil {
-		t.Fatalf("a start whose account read failed says none: %v", e)
 	}
 }
 
@@ -1371,33 +1336,6 @@ func TestModelsAreListedWithOrWithoutAStart(t *testing.T) {
 	s.send(map[string]any{"t": "models", "id": "m2"})
 	if again := s.expect("models"); fmt.Sprint(again["models"]) != fmt.Sprint(listed["models"]) || !reflect.DeepEqual(again["access"], access) {
 		t.Fatalf("a running app-server lists the same: %v", again)
-	}
-}
-
-// A listing with no app-server running reads Codex's account first: the
-// one shape Codex answers with no sign-in refuses it in the signed-out
-// sentence, and any other answer lists.
-func TestAListingOfCodexWithNoSignInIsRefused(t *testing.T) {
-	t.Setenv("FAKE_SIGNED_OUT", "1")
-	s := startDriver(t)
-	s.expect("hello")
-	s.send(map[string]any{"t": "models", "id": "m1"})
-	if refused := s.expect("refused"); refused["id"] != "m1" || refused["reason"] != signedOutSentence {
-		t.Fatalf("Codex with no sign-in has its listing refused in the signed-out sentence: %v", refused)
-	}
-
-	for result, out := range map[string]bool{
-		`{"account":null,"requiresOpenaiAuth":true}`:               true,
-		`{"account":null,"requiresOpenaiAuth":false}`:              false,
-		`{"account":{"type":"chatgpt"},"requiresOpenaiAuth":true}`: false,
-		`{"account":{"type":"apiKey"},"requiresOpenaiAuth":true}`:  false,
-		`{"requiresOpenaiAuth":true}`:                              false,
-		`{"account":null}`:                                         false,
-		`{"account":null,"requiresOpenaiAuth":"yes"}`:              false,
-	} {
-		if (accountOf(rpc{Result: json.RawMessage(result)}) == brainwire.SignedOut) != out {
-			t.Errorf("accountOf(%s) signed out is %v", result, !out)
-		}
 	}
 }
 

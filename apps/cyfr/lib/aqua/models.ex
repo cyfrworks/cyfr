@@ -85,15 +85,6 @@ defmodule Aqua.Models do
   @listing_concurrency 5
   @listing_timeout_ms 30_000
   @capabilities_ttl_ms :timer.hours(24)
-  @nothing_known %{
-    account: nil,
-    listing: nil,
-    version: nil,
-    checked: nil,
-    checking: false,
-    installing: false,
-    install: nil
-  }
 
   @doc """
   The capabilities of `model` on `resolved_ref`: the brain's
@@ -263,27 +254,27 @@ defmodule Aqua.Models do
   What the program a program brain names lists, read as the person at the
   Aqua page from the harness of the row of that name (`program/2`,
   `Opus.Brain.models/2`): `{:ok, %{models: [%{id, name, efforts}], access:
-  [%{id, name}], default: default, account: account}}`, the models its
-  `model` may name, with the efforts the `effort` option may take on each,
-  the access choices its `access` option may take, each named in the
-  driver's words, the model the program takes when a start names none
-  (nil when its driver named none), and `:signed_in` when this answer said
-  so (else nil). A name with no row, or a row that does not
-  stand as a brain's, is `program/2`'s refusal, and one whose harness did
-  not list them is the holder's (`{:signed_out, sentence}` only where the
-  driver read it signed out, `{:refused, sentence}` among the others); a
-  turn's context is refused, since only a person at a screen lists.
+  [%{id, name}], default: default}}`, the models its `model` may name, with
+  the efforts the `effort` option may take on each, the access choices its
+  `access` option may take, each named in the driver's words, and the model
+  the program takes when a start names none (nil when its driver named
+  none). It says nothing of the account. A name with no row, or a row that
+  does not stand as a brain's, is `program/2`'s refusal, and one whose
+  harness did not list them is the holder's (`{:signed_out, sentence}` only
+  where the program itself said it needs a sign-in, `{:refused, sentence}`
+  among the others); a turn's context is refused, since only a person at a
+  screen lists.
   """
-  @spec program_listing(Context.t(), map()) :: {:ok, Opus.Brain.listed()} | {:error, term()}
+  @spec program_listing(Context.t(), map()) :: {:ok, Opus.Brain.listing()} | {:error, term()}
   def program_listing(%Context{} = ctx, %{"program" => name}) when is_binary(name) do
     with {:ok, %{row: row_id}} <- program(ctx, name), do: Opus.Brain.models(ctx, row_id)
   end
 
   @doc """
   What is known of the program `agent` names, at its row's epoch
-  (`Opus.Brain.known/3`): whether it is signed in or out, only as its own
-  driver said it, what it last listed, the version its last start
-  named and its last check. It never asks the program.
+  (`Opus.Brain.known/3`): how it stands, its version and its account, as its
+  last status answered them, what it last listed and its last check. It
+  never asks the program.
   Nothing is known of a name whose row does not stand (`program/2`), or of
   an agent that names no program.
   """
@@ -291,19 +282,19 @@ defmodule Aqua.Models do
   def known_program(%Context{} = ctx, %{"program" => name}) when is_binary(name) do
     case program(ctx, name) do
       {:ok, %{row: row_id, epoch: epoch}} -> Opus.Brain.known(ctx, row_id, epoch)
-      {:error, _not_standing} -> @nothing_known
+      {:error, _not_standing} -> Opus.Brain.nothing_known()
     end
   end
 
-  def known_program(%Context{}, _agent), do: @nothing_known
+  def known_program(%Context{}, _agent), do: Opus.Brain.nothing_known()
 
   @doc """
-  Watch the check and the install or update of the program `agent` names
-  that are out, whoever asked (`Opus.Brain.watch/3`): one a page left, say,
+  Watch the status, the check and the install or update of the program
+  `agent` names that are out, whoever asked (`Opus.Brain.watch/3`): one a page left, say,
   or another screen began, which this page waits for and never sends again.
   """
   @spec watch_program(Context.t(), map()) :: %{
-          optional(:check | :update) => {pid(), reference()}
+          optional(:status | :check | :update) => {pid(), reference()}
         }
   def watch_program(%Context{} = ctx, %{"program" => name}) when is_binary(name) do
     case program(ctx, name) do

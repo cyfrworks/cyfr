@@ -228,7 +228,7 @@ func startFresh(s *wireSession, config map[string]any) string {
 	s.expect("hello")
 	s.send(startCommand("", config, filesTool))
 	started := s.expect("started")
-	if started["fresh"] != true || len(started["held"].([]any)) != 0 || started["account"] != "signed_in" || !brainwire.IsUUID(started["session"].(string)) {
+	if started["fresh"] != true || len(started["held"].([]any)) != 0 || started["account"] != nil || !brainwire.IsUUID(started["session"].(string)) {
 		s.t.Fatalf("a fresh start answers a new session holding nothing, signed in: %v", started)
 	}
 	return started["session"].(string)
@@ -340,7 +340,7 @@ func TestASessionNamesTheSocketsServerAndAResumeListsTheNewSet(t *testing.T) {
 
 	r := startDriverWith(t, antigravity, s.home)
 	if e := resumed(r, session, filesTool, notesTool); e["t"] != "started" || e["fresh"] != false || e["session"] != session ||
-		len(e["held"].([]any)) != 0 || e["account"] != "signed_in" {
+		len(e["held"].([]any)) != 0 || e["account"] != nil {
 		t.Fatalf("a resume goes on with the session, holding none: %v", e)
 	}
 	again := sessionGiven(r, "stp_params_2")["session"].(map[string]any)
@@ -1199,7 +1199,7 @@ func TestModelsAreListedWithOrWithoutASessionAndTheListingForgotten(t *testing.T
 	listing := s.expect("models")
 	want := []any{map[string]any{"id": "fake-neon", "name": "Fake-neon", "efforts": []any{"low", "high", "xhigh"}},
 		map[string]any{"id": "fake-flash", "name": "Fake-flash", "efforts": []any{}}}
-	if !reflect.DeepEqual(listing["models"], want) || listing["account"] != "signed_in" ||
+	if !reflect.DeepEqual(listing["models"], want) ||
 		!reflect.DeepEqual(listing["access"], []any{map[string]any{"id": "full-access", "name": "Full access, no approvals"}}) {
 		t.Fatalf("the listing names each model, its efforts and the access: %v", listing)
 	}

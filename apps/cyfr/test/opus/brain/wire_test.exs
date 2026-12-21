@@ -33,6 +33,7 @@ defmodule Opus.Brain.WireTest do
     assert v["sign_in_wait_ms"] == Wire.sign_in_wait_ms()
     assert v["code_wait_ms"] == Wire.code_wait_ms()
     assert v["check_wait_ms"] == Wire.check_wait_ms()
+    assert v["status_wait_ms"] == Wire.status_wait_ms()
     assert v["ways"] == Wire.ways()
     assert v["sign_in_word"] == Opus.Programs.Definition.sign_in_word()
 
@@ -45,6 +46,9 @@ defmodule Opus.Brain.WireTest do
     assert v["phases"] == Wire.phases()
     assert v["kinds"] == Wire.kinds()
     assert v["accounts"] == Wire.accounts()
+    assert v["programs"] == Wire.programs()
+    assert v["offers"] == Wire.offers()
+    assert v["changes"] == Wire.changes()
     assert v["error_types"] == Wire.error_types()
     assert v["media_types"] == Wire.media_types()
     assert v["native"] == Wire.native()
