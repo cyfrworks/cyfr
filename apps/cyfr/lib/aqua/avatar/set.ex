@@ -14,8 +14,7 @@ defmodule Aqua.Avatar.Set do
                     "choices": [{"name": "grey", "title": "Grey",
                                  "colours": {"fur": "#a7a6a3"}}]},
         "swatches": ["#82384c"],
-        "arcane": {"title": "Arcane", "swatches": ["#38d9c0"],
-                   "by": {"default": "#38d9c0"}}
+        "arcane": {"title": "Arcane", "swatches": ["#38d9c0", "#55d5ef"]}
       }
 
     * `canvas` is the side of the square the parts are drawn on;
@@ -32,9 +31,8 @@ defmodule Aqua.Avatar.Set do
       stand around it as they do around its `main`;
     * `swatches` are the colours offered for a part;
     * `arcane` is the one light of a whole face, the colour every drawing
-      names `glow`: the colours offered for it, and the one it has until a
-      person chooses, `by` the program or key a crew member runs on,
-      `default` for any other.
+      names `glow`: the colours offered for it, at least one, the first the
+      one every face has until a person chooses.
 
   A record is read into text, numbers and colours alone, each within a
   bound, and refused in one sentence that says what to write in it.
@@ -71,11 +69,7 @@ defmodule Aqua.Avatar.Set do
           slots: [slot()],
           palette: %{title: String.t(), main: String.t(), choices: [choice()]},
           swatches: [Colour.t()],
-          arcane: %{
-            title: String.t(),
-            swatches: [Colour.t()],
-            by: %{String.t() => Colour.t()}
-          }
+          arcane: %{title: String.t(), swatches: [Colour.t(), ...]}
         }
 
   @doc "The most bytes a record holds."
@@ -188,22 +182,16 @@ defmodule Aqua.Avatar.Set do
 
   defp swatches(_other), do: {:error, "Give set.json at most #{@max_choices} swatches."}
 
-  defp arcane(%{"title" => title, "by" => %{"default" => _} = by} = map)
-       when map_size(by) <= @max_choices do
-    with true <- title?(title),
-         {:ok, swatches} <- swatches(map["swatches"] || []),
-         {:ok, by} <- named(by) do
-      {:ok, %{title: title, swatches: swatches, by: Map.new(by)}}
-    else
-      {:error, _sentence} = refused -> refused
-      _other -> {:error, "Write arcane in set.json with a title, and each colour as #rrggbb."}
+  defp arcane(%{"title" => title, "swatches" => [_ | _] = swatches}) do
+    with {:ok, swatches} <- swatches(swatches) do
+      if title?(title),
+        do: {:ok, %{title: title, swatches: swatches}},
+        else: arcane(nil)
     end
   end
 
   defp arcane(_other),
-    do:
-      {:error,
-       "Give set.json an arcane with a title, and by, a default and at most #{@max_choices} colours."}
+    do: {:error, "Add an arcane row to set.json: a title and at least one colour."}
 
   defp named(map) do
     each(Enum.sort(map), fn {name, value} ->

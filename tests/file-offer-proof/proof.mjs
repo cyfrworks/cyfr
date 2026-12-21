@@ -690,7 +690,9 @@ async function checkLongWords({ page }) {
 // the server decides what a press of a button or a colour field sends: a
 // colour offered and one typed, a part, a colour of that part's, a file
 // added and taken away again, and Start over. After each the row's face is
-// read back out of the image the page shows.
+// read back out of the image the page shows. The light's row, with none
+// chosen, shows its first colour as chosen, which is the one the face is lit
+// in, and does again after another was chosen and Start over.
 async function checkAvatar({ page, person }) {
   await ask({ op: "crew", name: "web" });
   await page.setViewportSize(viewport);
@@ -724,6 +726,16 @@ async function checkAvatar({ page, person }) {
   await press(`${picker}-toggle`);
   await page.waitForSelector(`${picker}-palette`);
   const plain = before;
+  // The lights offered and the one shown as chosen, once that is `want`.
+  const lights = () => page.locator(`${picker}-arcane button[phx-value-of=arcane]`).evaluateAll((all) =>
+    all.map((b) => ({ colour: b.getAttribute("phx-value-colour"), chosen: b.getAttribute("aria-pressed") === "true" })));
+  const chosenLight = async (want) => {
+    const chosen = async () => (await lights()).filter((l) => l.chosen).map((l) => l.colour).join();
+    await waitFor(async () => (await chosen()) === want, { what: `${want} chosen in the light's row`, timeoutMs: 10_000 }).catch(() => null);
+    return chosen();
+  };
+  const first = (await lights())[0].colour;
+  const light = { first, opened: await chosenLight(first), lit: plain.includes(first) };
   const coat = await swatch("palette");
   await change("a colour offered", coat.press, (now) => now.includes(coat.colour));
   await change("a colour typed", () => typed(`${picker}-palette-own`, "#123456"), (now) => now.includes("#123456"));
@@ -741,8 +753,10 @@ async function checkAvatar({ page, person }) {
   // The one light of the face, chosen beside the coat, on what is lit.
   await press(`${picker}-tab-palette`);
   await page.waitForSelector(`${picker}-arcane`);
-  const light = await swatch("arcane");
-  await change("a light offered", light.press, (now) => now.includes(light.colour));
+  const other = await swatch("arcane");
+  await change("a light offered", other.press, (now) => now.includes(other.colour) && !now.includes(first));
+  light.other = other.colour;
+  light.picked = await chosenLight(other.colour);
   await change("a light typed", () => typed(`${picker}-arcane-own`, "#13579b"), (now) => now.includes("#13579b"));
   await press(`#${slot}`);
   await page.waitForSelector(`${picker}-main`);
@@ -761,10 +775,14 @@ async function checkAvatar({ page, person }) {
   }, (now) => !now.includes("#0fedcb"));
   const gone = !(await page.locator(`${picker} button[phx-value-ref="mine:my-own"]`).count());
   await change("Start over", () => press(`${picker}-start-over`), (now) => now === plain);
+  await press(`${picker}-tab-palette`);
+  await page.waitForSelector(`${picker}-arcane`);
+  light.after = await chosenLight(first);
+  const lit = light.lit && light.opened === first && light.picked === other.colour && light.after === first;
 
-  row("avatar", slot !== null && added !== null && gone && steps.length >= 11 && steps.every((s) => s.changed),
-    "on Aqua's page every control of a crew member's picker changes the face its row shows, as pressed in the browser: a colour offered and one typed, a light offered and one typed, a part, that part's colours, a file added and removed, and Start over, which gives back the first face",
-    steps);
+  row("avatar", slot !== null && added !== null && gone && lit && steps.length >= 11 && steps.every((s) => s.changed),
+    "on Aqua's page every control of a crew member's picker changes the face its row shows, as pressed in the browser: a colour offered and one typed, a light offered and one typed, a part, that part's colours, a file added and removed, and Start over, which gives back the first face; with no light chosen the light's row shows its first colour as chosen and the face is lit in it, before another is chosen and after Start over",
+    { steps, light });
 }
 
 async function main() {

@@ -17,7 +17,7 @@ defmodule Aqua.Avatar.SetTest do
     "canvas" => 100,
     "slots" => [@slot],
     "palette" => %{"title" => "Coat", "main" => "coat", "choices" => [@choice]},
-    "arcane" => %{"title" => "Arcane", "by" => %{"default" => "#00FF00"}}
+    "arcane" => %{"title" => "Arcane", "swatches" => ["#00FF00"]}
   }
 
   defp read(record), do: Set.read(Jason.encode!(record))
@@ -43,7 +43,7 @@ defmodule Aqua.Avatar.SetTest do
            ]
 
     assert record.swatches == []
-    assert record.arcane == %{title: "Arcane", swatches: [], by: %{"default" => "#00ff00"}}
+    assert record.arcane == %{title: "Arcane", swatches: ["#00ff00"]}
 
     assert record.palette.choices == [
              %{name: "grey", title: "Grey", colours: %{"coat" => "#888888"}}
@@ -54,8 +54,7 @@ defmodule Aqua.Avatar.SetTest do
     slots = "Give each slot in set.json a slot, a title and a box on its canvas."
     palette = "Give each palette choice in set.json a name, a title and colours, main among them."
     choices = "Give set.json a palette with a title, a main and 1 to 48 choices."
-    arcane = "Write arcane in set.json with a title, and each colour as #rrggbb."
-    by = "Give set.json an arcane with a title, and by, a default and at most 48 colours."
+    arcane = "Add an arcane row to set.json: a title and at least one colour."
     many = &Map.new(1..&1, fn n -> {"c#{n}", "#888888"} end)
     # One letter to the eye, with an accent for each byte pair.
     accents = "e" <> String.duplicate("\u0301", 40)
@@ -109,12 +108,12 @@ defmodule Aqua.Avatar.SetTest do
            "Give set.json at most 48 swatches."},
           {Map.put(@record, "swatches", "#123456"), "Give set.json at most 48 swatches."},
           {with_arcane(%{"title" => accents}), arcane},
-          {with_arcane(%{"by" => %{"default" => "teal"}}), arcane},
-          {with_arcane(%{"by" => %{"default" => "#00ff00", "a b" => "#00ff00"}}), arcane},
           {with_arcane(%{"swatches" => ["teal"]}), "Write each swatch in set.json as #rrggbb."},
-          {Map.delete(@record, "arcane"), by},
-          {with_arcane(%{"by" => %{"other" => "#00ff00"}}), by},
-          {with_arcane(%{"by" => Map.put(many.(48), "default", "#00ff00")}), by}
+          {with_arcane(%{"swatches" => List.duplicate("#00ff00", 49)}),
+           "Give set.json at most 48 swatches."},
+          {with_arcane(%{"swatches" => []}), arcane},
+          {%{@record | "arcane" => %{"title" => "Arcane"}}, arcane},
+          {Map.delete(@record, "arcane"), arcane}
         ] do
       assert {record, read(record)} == {record, {:error, says}}
     end
