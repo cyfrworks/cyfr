@@ -491,10 +491,11 @@ func TestOpenCodesInstructionsAreTheAssistantsOwnBlock(t *testing.T) {
 
 // OpenCode's check: one question in a disposable session in a folder of its
 // own, on the model asked, in a mode with no tool (the stand-in answers no
-// other, and none on another model than the one asked), the session shown gone before the answer. A turn that ran a tool,
-// moved to another model, said nothing, failed, ended at a limit, asked the
-// person or never ended did not pass; nor does a model it does not have, or
-// a session whose removal is not shown.
+// other, and none on another model than the one asked), the session shown
+// gone before the answer. A turn that ran a tool, moved to another model,
+// said nothing, failed, ended at a limit, asked the person or never ended
+// did not pass; nor does a model it does not have, or a session whose
+// removal is not shown.
 func TestOpenCodesCheckIsOneAnswerWithNoToolAndNothingKept(t *testing.T) {
 	for _, c := range []struct {
 		name, env, value, model string

@@ -226,7 +226,7 @@ def main():
         expect(listing_store["sessions"] == {} and listing_store["signin"]["provider"] == "probe",
                "the program deleted the listing's session from its store, and its sign-in stays", listing_store)
         d.send({"t": "check", "id": "chk_1", "model": "probe/plain"})
-        expect(d.expect("ready", "a check of the model asked is answered") == {"t": "ready", "id": "chk_1"}, "by its id")
+        expect(d.expect("ready", "a check is answered, by the stand-in on the model asked and no other") == {"t": "ready", "id": "chk_1"}, "by its id")
         eventually(lambda: not harnesses(stack), "the check's program to end")
         expect(store(c)["sessions"] == {}, "the check's session is deleted")
         d.send({"t": "check", "id": "chk_2", "model": "probe/none"})

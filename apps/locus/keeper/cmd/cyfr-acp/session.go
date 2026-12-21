@@ -668,9 +668,10 @@ func agyForget(d *driver, stop <-chan struct{}, session string) left {
 	return left{}
 }
 
-// has says whether a new process of the program has the session: one its
-// whole listing names, or one it does not and will not load either, its
-// code for a resource it lacks of the one asked for. An answer that names
+// has says whether a new process of the program has the session: one it
+// lists or loads, since it lists none before its first prompt; and it has
+// not one its whole listing lacks and that it will not load either, by its
+// code for a resource it lacks, of the one asked for. An answer that names
 // another session, or one that is neither, settles nothing.
 func (d *driver) has(stop <-chan struct{}, session string) (bool, left) {
 	o, err := d.open(stop)
@@ -688,9 +689,11 @@ func (d *driver) has(stop <-chan struct{}, session string) (bool, left) {
 	switch {
 	case err != nil:
 		return false, plainly(fmt.Sprintf("%s did not say whether it has the session: %v.", d.p.title, err))
-	case m.Error != nil && m.Error.Code == codeSignIn:
+	case m.Error == nil:
+		return true, left{}
+	case m.Error.Code == codeSignIn:
 		return false, left{signedOut: true}
-	case m.Error != nil && unlisted:
+	case unlisted:
 		if missing, named := m.Error.notFound(); missing && (named == "" || named == session) {
 			return false, left{}
 		}

@@ -15,10 +15,11 @@ server. Every line the driver writes is read against the wire's vectors
 exactly its members.
 
 - A run session's first line is the driver's `hello`, naming the wire's
-  version and a boot of its own; `models` is the program's own command for
-  them, each model by the id it prints, which makes no session and leaves no
-  process, and the one access the driver honours, named as the program names
-  its mode.
+  version and a boot of its own; `models` makes a session of the driver's own,
+  reads each model's levels by choosing it, and removes that session by the
+  program's own command, leaving no process: each model and level is one a
+  start can ask for, beside the one access the driver honours, named as the
+  program names its mode.
 - `status` is answered from the program's own documented commands, run one
   at a time and gone after: that it is there, its version, its login by
   the exit of `agy login --status` and never its words, and that its driver
@@ -69,6 +70,7 @@ Prerequisites: harness.py's. Usage: tests/locus-backends-image/brain_antigravity
 
 import json
 import os
+import re
 import sys
 import uuid
 
@@ -103,7 +105,10 @@ CLI = ".gemini/antigravity-cli"
 SHARED = (f"{CLI}/*_summaries.db", f"{CLI}/*_summaries_proto.pb")
 SIGNIN = ".gemini/oauth_creds.json"
 PREAMBLE = "Your current instructions, in place of any given earlier in this session:\n"
-LISTED = ["gemini-4-neon-high", "gemini-4-neon-low", "gemini-3.8-flash-high", "gemini-3.8-flash-medium", "gpt-oss-120b-medium"]
+LEVELS = ["low", "medium", "high", "xhigh"]
+LISTED = [("gemini-4-neon", LEVELS), ("gemini-3.8-flash", LEVELS), ("gpt-oss-120b-medium", LEVELS)]
+# The name CYFR's server takes, made up for each process.
+TOOLS = r"tools cyfr-tools-[0-9a-f]{16}/files, "
 TIMEOUT_S = 60
 
 
@@ -224,19 +229,19 @@ def main():
                "it is there, at the version it names, signed in by its login's own status, and offered nothing", stands)
         eventually(lambda: not harnesses(stack), "the status's program to end")
         d.send({"t": "models", "id": "mdl_1"})
-        listed = d.expect("models", "models are listed by the program's own command")
-        expect([m["id"] for m in listed["models"]] == LISTED and not any(m["efforts"] for m in listed["models"])
-               and listed["models"][0]["name"] == "Gemini 4 Neon (High)"
+        listed = d.expect("models", "models are listed from a session of the driver's own")
+        expect([(m["id"], m["efforts"]) for m in listed["models"]] == LISTED
+               and listed["models"][0]["name"] == "Gemini 4 Neon"
                and listed["access"] == [{"id": "full-access", "name": "Default"}],
-               "the listing is the command's models, and the driver's one access by its mode's name", listed)
+               "the listing is the session's models with their levels, and the driver's one access by its mode's name", listed)
         eventually(lambda: not harnesses(stack), "the listing's program to end")
-        expect(not home_has(c, f"{CLI}/*/????????-*.db"), "a listing makes no session")
-        d.send({"t": "check", "id": "chk_1", "model": LISTED[0]})
+        expect(not home_has(c, f"{CLI}/*/????????-*.db"), "the listing's session is removed")
+        d.send({"t": "check", "id": "chk_1", "model": LISTED[0][0]})
         expect(d.expect("refused", "a check is refused").get("why") == "unsupported",
                "a check has no documented way to run with no tool")
 
         # ————— a start, a work and a post —————
-        d.send({"t": "start", "gen": 4, "config": {"model": "gemini-3.8-flash-medium", "access": "full-access"},
+        d.send({"t": "start", "gen": 4, "config": {"model": "gemini-3.8-flash", "effort": "medium", "access": "full-access"},
                 "system": SYSTEM, "tools": [FILES]})
         started = d.expect("started", "a fresh start answers started")
         expect(started.get("version") == "1.5.28", "the start names the version the program names", json.dumps(started))
@@ -248,8 +253,8 @@ def main():
         streamed = "".join(e["delta"] for e in turn if e["t"] == "text")
         said = [e["text"] for e in turn if e["t"] == "said"]
         expect(said and streamed == said[0]
-               and f"session {first}, opened by new, model gemini-3.8-flash, effort medium, mode default, tools cyfr-tools/files, "
-                   f'blocks 1, earlier 0, instructions {json.dumps(PREAMBLE + SYSTEM)}' in said[0],
+               and f"session {first}, opened by new, model gemini-3.8-flash, effort medium, mode default, tools " in said[0]
+               and re.search(TOOLS + "blocks 1, earlier 0, instructions " + re.escape(json.dumps(PREAMBLE + SYSTEM)), said[0]),
                "the reply streams and is said whole; the session runs the start's model at its level, the default "
                "mode, CYFR's tools through its server, and the prompt embeds the instructions beside the job",
                said)
@@ -344,8 +349,8 @@ def main():
         expect(resumed == {"t": "started", "session": first, "fresh": False, "held": [], "version": "1.5.28"},
                "the resumed session is the same, and held names none, since agy returns no prompt's id", resumed)
         said = [e["text"] for e in fresh_turn(d, "trn_brain_2", "stp_post_7", "say hello") if e["t"] == "said"]
-        expect(said and f"session {first}, opened by resume, model gemini-4-neon, effort high, mode default, tools cyfr-tools/files, "
-                        f'blocks 1, earlier 6, instructions {json.dumps(PREAMBLE + SYSTEM)}' in said[0],
+        expect(said and f"session {first}, opened by resume, model gemini-4-neon, effort high, mode default, tools " in said[0]
+               and re.search(TOOLS + "blocks 1, earlier 6, instructions " + re.escape(json.dumps(PREAMBLE + SYSTEM)), said[0]),
                "the new process holds the session's history, with the new model, the start's tools and instructions",
                said)
         seen += d.lines
@@ -371,6 +376,8 @@ def main():
         d.expect("hello", "a process to be asked something says hello")
         d.send({"t": "start", "gen": 6, "config": {}, "tools": [FILES]})
         d.expect("started", "it starts")
+        d.send({"t": "work", "id": "stp_work_ask", "work": WORK})
+        d.expect("accepted", "its work is accepted")
         d.send({"t": "post", "id": "stp_post_ask", "work": WORK, "content": [{"type": "text", "text": "ask first"}]})
         expect(d.until("ending")[-1] == ending_event("asked"), "the driver ends asked, answering nothing")
         seen += d.lines

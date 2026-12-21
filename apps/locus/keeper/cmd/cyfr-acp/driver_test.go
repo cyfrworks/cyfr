@@ -418,7 +418,8 @@ func TestASessionNamesTheSocketsServerAndAResumeListsTheNewSet(t *testing.T) {
 }
 
 // A resume the program refuses is loaded, and one it will not load either is
-// gone once its whole listing lacks it. A load that succeeds goes on with the session, its replay dropped.
+// gone once its whole listing lacks it. A load that succeeds goes on with
+// the session, its replay dropped.
 func TestALoadGoesOnOrSaysTheSessionIsGone(t *testing.T) {
 	t.Run("gone", func(t *testing.T) {
 		s := startDriver(t)
@@ -748,9 +749,9 @@ func TestAStubThatNeverListsFailsTheStart(t *testing.T) {
 // The program's own tools are `own`, by the tool's name, or its kind where
 // it has none, or an MCP call by its server and tool in a fixed form, never
 // by a title, which may carry a folder's path. A call is CYFR's by the
-// server it names and nothing else, so a person's server named cyfr, or
-// by the name CYFR's begins with, is shown as theirs. What a call runs is its detail, from its input and the
-// place it names, never from its title.
+// server it names and nothing else, so a person's server named cyfr, or by
+// the name CYFR's begins with, is shown as theirs. What a call runs is its
+// detail, from its input and the place it names, never from its title.
 func TestOwnToolsAreOwnAndCYFRsCallsAreNot(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
@@ -1070,6 +1071,19 @@ func TestAntigravitysForgetIsItsOwnCommandProvedByItsServer(t *testing.T) {
 			t.Fatalf("it alone is gone: %v", kept)
 		}
 	}
+	o.end()
+	// One neither listed nor plainly absent is not said to be forgotten.
+	for env, value := range map[string]string{"FAKE_LOAD_DATA": `{"sessionId":"another"}`, "FAKE_LISTING": "error", "FAKE_LOAD_OTHER": "1"} {
+		t.Setenv(env, value)
+		c := startDriverWith(t, antigravity, s.home)
+		c.expect("hello")
+		c.send(map[string]any{"t": "forget", "id": "obx_4", "session": first})
+		if e := c.next(); e["t"] != "refused" || e["why"] != nil {
+			t.Fatalf("%s: its absence is not shown: %v", env, e)
+		}
+		c.end()
+		t.Setenv(env, "")
+	}
 }
 
 // A removal that did not happen is a plain refusal once the program shows
@@ -1369,6 +1383,14 @@ func TestAStartIsStartedOnlyAsTheProgramConfirmsIt(t *testing.T) {
 	startFresh(s, map[string]any{"effort": "low"})
 	if set := fmt.Sprint(sessionGiven(s, "stp_1")["set"]); set != "[map[configId:thought_level value:low] map[configId:mode value:default]]" {
 		t.Fatalf("the mode a setting undid is asked for again: %s", set)
+	}
+	s.end()
+	t.Setenv("FAKE_UNDOES", "")
+	t.Setenv("FAKE_DRIFTS", "1")
+	d := startDriver(t)
+	startFresh(d, map[string]any{})
+	if set := fmt.Sprint(sessionGiven(d, "stp_1")["set"]); set != "[map[configId:mode value:default]]" {
+		t.Fatalf("a mode the program says it left before the start was answered is asked for again: %s", set)
 	}
 }
 

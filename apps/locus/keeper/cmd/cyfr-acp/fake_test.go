@@ -92,6 +92,7 @@ import (
 // FAKE_LOAD_OTHER a load; FAKE_LOAD_DATA is the data of a load's
 // not-found; FAKE_STUCK names an option it answers a choice of with its
 // settings as they were, and FAKE_UNDOES one that choosing an effort undoes;
+// FAKE_DRIFTS says its mode changed once a session is made;
 // FAKE_NO_RESUME and FAKE_NO_LOAD change
 // initialize's answer, and FAKE_SYSTEM_PROMPT advertises ACP's own place for
 // instructions; FAKE_VERSION is the version it names to `--version`;
@@ -891,6 +892,11 @@ func fakeACP() int {
 				cwd, _ := m.Params["cwd"].(string)
 				fakeKeep(home, append(fakeSessions(home), [2]string{state.session, cwd}))
 				logLine("new " + state.session)
+				if !oc && !cur {
+					// Antigravity lists no session before its first prompt,
+					// though it loads and removes one.
+					_ = os.WriteFile(filepath.Join(home, "fake-empty-"+state.session), nil, 0o600)
+				}
 				if os.Getenv("FAKE_BAD_SESSION") != "" {
 					result := sessionResult()
 					result["sessionId"] = ""
@@ -898,6 +904,10 @@ func fakeACP() int {
 					continue
 				}
 				answer(m.ID, sessionResult())
+				if os.Getenv("FAKE_DRIFTS") != "" {
+					state.current["mode"] = "auto"
+					update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": options()})
+				}
 				listSoon(m.Params)
 			case m.Method == "session/resume":
 				id := str("sessionId")
@@ -1029,6 +1039,7 @@ func fakeACP() int {
 					state.steered <- words
 					continue
 				}
+				_ = os.Remove(filepath.Join(home, "fake-empty-"+state.session))
 				state.active = m.ID
 				state.steered = make(chan string, 1)
 				state.Unlock()
@@ -1090,7 +1101,10 @@ func fakeIn(home, id, cwd string) bool {
 // its with an empty page, Antigravity and Cursor with the last session's.
 func fakeList(home string, params map[string]any, oc bool, answer func(any), refuse func()) {
 	cwd, _ := params["cwd"].(string)
-	sessions := slices.DeleteFunc(fakeSessions(home), func(s [2]string) bool { return cwd != "" && s[1] != cwd })
+	sessions := slices.DeleteFunc(fakeSessions(home), func(s [2]string) bool {
+		_, err := os.Stat(filepath.Join(home, "fake-empty-"+s[0]))
+		return err == nil || cwd != "" && s[1] != cwd
+	})
 	at := 0
 	if cursor, ok := params["cursor"].(string); ok {
 		_, _ = fmt.Sscanf(cursor, "after-%d", &at)
