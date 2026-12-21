@@ -12,7 +12,7 @@ defmodule Emissary.MCP.DefinitionsInteractiveTest do
   on a terminal (`open`, a process made with the row's folder and
   environment), resetting a kept folder (`reset_home`, the person's files
   gone), and installing, updating and signing in a program (`upgrade`,
-  `sign_in`, `sign_in_code`) are a person's acts too. The actions that
+  `sign_in`) are a person's acts too. The actions that
   operate a saved program or connection keep their admin posture.
   """
   use ExUnit.Case, async: false
@@ -25,7 +25,7 @@ defmodule Emissary.MCP.DefinitionsInteractiveTest do
     {"connections", Opus.ToolServers.Provider, ~w(create update),
      ~w(delete list get test refresh enable disable)},
     {"programs", Opus.Programs.Operations,
-     ~w(create update open reset_home upgrade sign_in sign_in_code status),
+     ~w(create update open reset_home upgrade sign_in status),
      ~w(delete list get test refresh enable disable restart)}
   ]
 

@@ -936,7 +936,8 @@ defmodule Opus.Programs.TerminalTest do
       {id, _session} = start!(ctx, row, sign_in)
       Scripted.stands!(ctx, row, account: :signed_out)
       left = Process.read_timer(:sys.get_state(terminal(id)).sign_in_over)
-      assert left in 890_000..Opus.Brain.Wire.sign_in_wait_ms()
+      # Fifteen minutes from its start, less what this test took so far.
+      assert left in 890_000..900_000
       send(terminal(id), :sign_in_over)
       assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^id, reason: :exited}, 2_000
       assert %{account: nil} = Opus.Brain.known(ctx, row.id, row.epoch)

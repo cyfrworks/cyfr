@@ -2060,66 +2060,81 @@ defmodule PrismWeb.ProgramsLiveTest do
       refute has_element?(view, "form#add-config")
     end
 
-    # A row's Sign in opens the window on its sign-in, started. The
-    # sign-in's page and its code reach the person and the login, and
-    # nothing else: the page only as an escaped link the person opens,
-    # neither in the page's or the window's assigns, a log, a request
-    # record or the cache once the sign-in ended; the row then reads Ready.
-    test "a row's Sign in opens Set up on its sign-in, whose page and code are kept in no " <>
-           "assigns, log, request record or cache once it ends",
+    # A row's Sign in opens the window on its program's own login, on a
+    # terminal in that program's folder: no link, no field for a code. Its
+    # Close ends it and the program says how it stands. What it printed and
+    # what the person typed are in no assigns, log, record or cache.
+    test "every program's Sign in opens its own login on a terminal, whose words and typing " <>
+           "nothing keeps, and its Close ends it and asks the program",
          %{conn: conn, athanor: athanor, user: user} do
       fake = controller!()
-      row = brain_row!(athanor)
-      stands!(ctx(athanor), row, account: :signed_out)
-      page = "https://claude.ai/oauth/authorize?state=page-canary-91c4"
+      page = "https://vendor.example/authorize?state=page-canary-91c4"
       pasted = "code-canary-2b7e#state-canary-6d10"
       Prima.Test.Env.configure_logger(level: :debug)
+      window = ~s(#set-up-window [data-test="set-up-own-terminal"])
+      brains = Opus.Programs.Definition.brains()
 
-      {{waiting, held_waiting, ended, assigns, line}, log} =
+      for %{name: name} <- brains,
+          do: stands!(ctx(athanor), brain_row!(athanor, name), account: :signed_out)
+
+      {{shown, typed, drawn, assigns}, log} =
         ExUnit.CaptureLog.with_log([level: :debug], fn ->
           {view, _html} = mount_athanor(conn, "/programs", athanor)
-          view |> element(~s(tr[data-name="claude-code"] [data-test="sign-in"])) |> render_click()
+          all = fn -> held({:sys.get_state(view.pid).socket.assigns, set_up_assigns(view)}) end
 
-          drives!(fake, row, fn -> has_element?(view, "#set-up-code") end, %{
-            "sign_in" =>
-              &%{"t" => "signing_in", "id" => &1["id"], "way" => "link_code", "link" => page}
-          })
+          kept =
+            for %{name: name, title: title} <- brains do
+              {:ok, row} = Arca.ProgramStorage.get(Sanctum.Context.actor(ctx(athanor)), name)
+              home = Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), row.id)
+              view |> element(~s(tr[data-name="#{name}"] [data-test="sign-in"])) |> render_click()
 
-          assert has_element?(view, ~s(#set-up-code a[data-test="set-up-open"][href="#{page}"]))
-          waiting = render(view)
-          held_waiting = held(set_up_assigns(view))
-          view |> typed_form("#set-up-code", %{"code" => pasted}) |> render_submit()
-          {session, line} = sent!("code")
+              assert_receive {:session, "open",
+                              %{
+                                "mode" => "terminal",
+                                "argv" => ["cyfr-sign-in"],
+                                "home_id" => ^home
+                              }, _fields},
+                             5_000
 
-          Scripted.write_session(
-            fake,
-            session,
-            Jason.encode!(%{"t" => "accepted", "id" => line["id"]})
-          )
+              assert eventually(fn -> logins(user, athanor) != [] end)
+              [session] = logins(user, athanor)
+              assert eventually(fn -> has_element?(view, "#terminal-#{session}-screen") end)
+              assert has_element?(view, window <> " h3", "Sign in to " <> title)
+              refute has_element?(view, window <> " a"), name
+              refute has_element?(view, window <> " input"), name
 
-          drives!(
-            fake,
-            row,
-            fn ->
-              has_element?(view, "#set-up-sign-in", "Signed in · Max") and
-                has_element?(view, ~s(tr[data-name="claude-code"] [data-test="state"]), "Ready")
-            end,
-            %{"status" => &signed_in(&1["id"])}
-          )
+              screen = element(view, "#terminal-#{session}-screen")
+              at = %{"session" => session, "rows" => 30, "cols" => 40}
+              render_hook(screen, "terminal_ready", at)
+              Scripted.write(fake, row.id, "Open: " <> page)
+              assert_push_event(view, "terminal_output", %{session: ^session, data: data}, 5_000)
+              sends = %{"session" => session, "terminal_input" => pasted <> "\r"}
+              render_hook(screen, "terminal_input", sends)
+              assert_receive {:session, "input", %{"bytes" => typed}, _fields}, 5_000
+              during = {render(view), all.()}
 
-          ended = render(view)
-          assigns = held({:sys.get_state(view.pid).socket.assigns, set_up_assigns(view)})
+              view |> element(~s([data-test="set-up-sign-in-close"]), "Close") |> render_click()
+              assert has_element?(view, "#set-up-sign-in", "Checking…")
+              done? = fn -> has_element?(view, "#set-up-sign-in", "Signed in · Max") end
+              drives!(fake, row, done?, %{"status" => &signed_in(&1["id"])})
+              assert logins(user, athanor) == [], name
+              view |> element(~s(#set-up-window [data-test="set-up-close"])) |> render_click()
+              {Base.decode64!(data), Base.decode64!(typed), during, {render(view), all.()}}
+            end
+
           Cyfr.Test.Sandbox.end_views()
-          {waiting, held_waiting, ended, assigns, line}
+          {shown, typed, during, after_it} = Enum.reduce(kept, {[], [], [], []}, &joined/2)
+          {drawn, assigns} = Enum.unzip(during ++ after_it)
+          {shown, typed, drawn, assigns}
         end)
 
-      assert line["code"] == pasted
       ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
       {:ok, records} = Sanctum.CallLog.list(ctx, tool: "programs")
+      assert Enum.count(records, &(&1.action == "sign_in")) == length(brains)
 
       for canary <- [page, pasted] do
         assert Cyfr.Test.ChatFixture.leaks(canary,
-                 page: ended,
+                 page: drawn,
                  assigns: assigns,
                  log: log,
                  records: records,
@@ -2128,31 +2143,25 @@ defmodule PrismWeb.ProgramsLiveTest do
                canary
       end
 
-      # The scan finds what is there: the page was drawn and held while
-      # the person used it, and the code reached the login.
-      assert Cyfr.Test.ChatFixture.leaks(page, page: waiting) == [{:term, :page}]
-      assert Cyfr.Test.ChatFixture.leaks(page, assigns: held_waiting) == [{:term, :assigns}]
-      assert Cyfr.Test.ChatFixture.leaks(pasted, driver: line) == [{:term, :driver}]
+      # The scan finds what is there: each reached the one it was for.
+      assert Cyfr.Test.ChatFixture.leaks(page, shown: shown) == [{:term, :shown}]
+      assert Cyfr.Test.ChatFixture.leaks(pasted, typed: typed) == [{:term, :typed}]
     end
 
-    # Set up's own terminal, pressed in the window once its sign-in was
-    # refused, opens the program in its kept folder and stands in the
+    defp joined({shown, typed, during, after_it}, {shows, types, durings, afters}),
+      do: {[shown | shows], [typed | types], [during | durings], [after_it | afters]}
+
+    # Set up's own terminal, pressed in the window, opens the program in its kept folder and stands in the
     # window, never in the page's own frame.
     test "Set up's own terminal opens the program in its folder and stands in the window",
-         %{conn: conn, athanor: athanor} do
+         %{conn: conn, athanor: athanor, user: user} do
       fake = controller!()
       row = brain_row!(athanor)
       stands!(ctx(athanor), row, account: :signed_out)
       home = Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), row.id)
       {view, _html} = mount_athanor(conn, "/programs", athanor)
-      view |> element(~s(tr[data-name="claude-code"] [data-test="sign-in"])) |> render_click()
-      terminal = ~s{#set-up-window [data-test="set-up-terminal"]:not([disabled])}
-
-      drives!(fake, row, fn -> has_element?(view, terminal) end, %{
-        "sign_in" => &%{"t" => "refused", "id" => &1["id"], "reason" => "Not now."}
-      })
-
-      view |> element(terminal) |> render_click()
+      render_click(view, "set_up", %{"program" => "claude-code"})
+      view |> element(~s(#set-up-window [data-test="set-up-terminal"])) |> render_click()
 
       assert_receive {:session, "open", %{"mode" => "terminal", "home_id" => ^home, "argv" => []},
                       _fields},
@@ -2168,6 +2177,81 @@ defmodule PrismWeb.ProgramsLiveTest do
              |> LazyHTML.query(~s([id$="-screen"][data-session]))
              |> Enum.count() == 1
 
+      # The person may have signed in inside the program: back at the steps
+      # the program is asked, though its terminal still runs.
+      view |> element(~s(#set-up-window button[phx-click="steps"])) |> render_click()
+      assert has_element?(view, "#set-up-sign-in", "Checking…")
+      done? = fn -> has_element?(view, ~s(#set-up-sign-in[data-done="true"]), "Signed in") end
+      drives!(fake, row, done?, %{"status" => &signed_in(&1["id"])})
+      assert {:ok, [%{sign_in: false}]} = Opus.Programs.running(person(user, athanor))
+
+      # Shown again and ended, its Close puts it away: the steps stand, never
+      # a terminal still opening.
+      view |> element(~s(#set-up-window [data-test="set-up-terminal"])) |> render_click()
+      ended = ~s(#set-up-window [data-test="terminal-dismiss"])
+      assert eventually(fn -> has_element?(view, ~s(#set-up-window [id$="-screen"])) end)
+      Scripted.end_terminals(fake, row.id)
+      drives!(fake, row, fn -> has_element?(view, ended) end, %{"status" => &signed_in(&1["id"])})
+      view |> element(ended) |> render_click()
+      refute has_element?(view, ~s([data-test="set-up-opening"]))
+      assert has_element?(view, "#set-up-sign-in", "Signed in")
+      looked? = fn -> :sys.get_state(view.pid).socket.assigns.asks == [] end
+      drives!(fake, row, looked?, %{"status" => &signed_in(&1["id"])})
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Given up while it opens, a program's own terminal is ended as it
+    # comes; asked for again meanwhile, it is the one shown; and one that ran
+    # before is left running.
+    test "the program's own terminal given up as it opens is ended, shown if asked for again, " <>
+           "and one that ran is left",
+         %{conn: conn, athanor: athanor, user: user} do
+      fake = controller!()
+      row = brain_row!(athanor)
+      stands!(ctx(athanor), row, account: :signed_out)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      own = ~s(#set-up-window [data-test="set-up-terminal"])
+      steps = ~s(#set-up-window button[phx-click="steps"])
+
+      running = fn ->
+        {:ok, running} = Opus.Programs.running(person(user, athanor))
+        for %{session: session} <- running, do: session
+      end
+
+      idle? = fn -> :sys.get_state(view.pid).socket.assigns.opening == nil end
+
+      for give_up <- [
+            fn -> view |> element(steps) |> render_click() end,
+            fn -> send(view.pid, {:set_up, :close}) end
+          ] do
+        Scripted.hold(fake, "open")
+        render_click(view, "set_up", %{"program" => "claude-code"})
+        view |> element(own) |> render_click()
+        assert_receive {:held, "open", service}, 5_000
+        give_up.()
+        render(view)
+        send(service, :go)
+        assert eventually(fn -> idle?.() and running.() == [] end)
+        assert :sys.get_state(view.pid).socket.assigns.terminal == nil
+      end
+
+      Scripted.hold(fake, "open")
+      render_click(view, "set_up", %{"program" => "claude-code"})
+      view |> element(own) |> render_click()
+      assert_receive {:held, "open", service}, 5_000
+      view |> element(steps) |> render_click()
+      view |> element(own) |> render_click()
+      send(service, :go)
+      assert eventually(fn -> has_element?(view, ~s(#set-up-window [id$="-screen"])) end)
+      assert %{session: shown} = :sys.get_state(view.pid).socket.assigns.terminal
+      assert running.() == [shown]
+
+      send(view.pid, {:set_up, :close})
+      render_click(view, "set_up", %{"program" => "claude-code"})
+      view |> element(own) |> render_click()
+      send(view.pid, {:set_up, :close})
+      assert eventually(idle?)
+      assert running.() == [shown]
       Cyfr.Test.Sandbox.end_views()
     end
 

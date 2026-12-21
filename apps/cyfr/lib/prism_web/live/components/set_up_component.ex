@@ -619,7 +619,8 @@ defmodule PrismWeb.SetUpComponent do
   (`start/1`). Check alone sends the program a message, one, and stands where
   nothing else is left to do. Refresh, of one that did not say how it stands,
   asks it (`ask_program`) and spends nothing. Sign in stands too where the
-  program has no way to say. A program that cannot be run has none: its row
+  program has no way to say, and beside that button for one whose free
+  models need none (`:optional`), whose own provider the person may sign in. A program that cannot be run has none: its row
   says what to do.
   `disabled` while the page works; while it is asked or checked, the row
   keeps the button it stood with, disabled.
@@ -640,6 +641,7 @@ defmodule PrismWeb.SetUpComponent do
       |> assign(:next, next_step(program, shown))
       |> assign(:state, state(program, shown))
       |> assign(:disabled, assigns.disabled or checking?)
+      |> assign(:sign_in?, program.sign_in == :optional and may_sign_in?(program, shown))
 
     ~H"""
     <button
@@ -654,7 +656,25 @@ defmodule PrismWeb.SetUpComponent do
     >
       {next_words(@next, @state)}
     </button>
+    <button
+      :if={@sign_in?}
+      type="button"
+      phx-click="set_up"
+      phx-value-program={@program.name}
+      phx-value-start="sign_in"
+      disabled={@disabled}
+      data-test="sign-in"
+      class={button_class("ghost", "sm")}
+    >
+      {next_words(:sign_in, @state)}
+    </button>
     """
+  end
+
+  # A program that is there and said how it stands.
+  defp may_sign_in?(program, known) do
+    state(program, known) in ~w(signed_in key signed_out not_needed unknown) and
+      not match?({:ask, _reason}, failure(known[program.name]))
   end
 
   # The one decision of what a program's next step is, which its row on each

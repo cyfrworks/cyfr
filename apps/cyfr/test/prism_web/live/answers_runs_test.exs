@@ -500,41 +500,5 @@ defmodule PrismWeb.AnswersRunsTest do
       assert_received {:set_up, :moved, "claude-code"}
       assert_received {:set_up, :did, "claude-code", ^did}
     end
-
-    # A sign-in whose least answer names a page that is no https address
-    # opens none, and says so.
-    test "Set up's sign-in answered its least answer says its page is not one CYFR opens",
-         %{conn: conn, athanor: athanor} do
-      html =
-        set_up_answered(
-          aqua(conn, athanor),
-          "claude-code",
-          %{row: :ready, installed: true},
-          :sign_in,
-          least("sign_in", "sign_in")
-        )
-
-      assert text(html, ~s(#set-up-sign-in [data-test="set-up-said"])) ==
-               ["The sign-in named a page CYFR does not open."]
-    end
-
-    # A code answered the least `signed_in` answer, the account
-    # `Opus.Brain.code/4` answers, signs the program in.
-    test "Set up's code answered its least answer is signed in",
-         %{conn: conn, athanor: athanor} do
-      html =
-        set_up_answered(
-          aqua(conn, athanor),
-          "claude-code",
-          %{row: :ready, installed: true},
-          :code,
-          least("sign_in_code", "signed_in")
-        )
-
-      assert text(html, ~s(#set-up-sign-in[data-done="true"] [data-test="set-up-state"])) ==
-               ["Signed in"]
-
-      assert_received {:set_up, :learnt, "claude-code"}
-    end
   end
 end

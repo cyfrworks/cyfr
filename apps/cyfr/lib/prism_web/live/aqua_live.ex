@@ -1808,7 +1808,7 @@ defmodule PrismWeb.AquaLive do
             </span>
             <%!-- A button's height whether or not the row has one now: a
                   row whose check passed offers none, and keeps its height. --%>
-            <span class="min-h-10 justify-self-end">
+            <span class="flex min-h-10 flex-wrap justify-end gap-2 justify-self-end">
               <.program_button program={program} known={@known} athanor={@athanor} />
             </span>
           </div>

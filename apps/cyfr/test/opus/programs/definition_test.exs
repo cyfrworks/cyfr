@@ -363,11 +363,13 @@ defmodule Opus.Programs.DefinitionTest do
     assert Definition.brain("nope") == nil
 
     # OpenCode alone answers unsigned, on its own free models.
-    assert for(%{name: name, sign_in: :optional} <- Definition.brains(), do: name) == ["opencode"]
-
-    # Codex alone is signed in on its terminal.
-    assert for(%{name: name, sign_in: :terminal} <- Definition.brains(), do: name) ==
-             ["openai-codex"]
+    assert Map.new(Definition.brains(), &{&1.name, &1.sign_in}) == %{
+             "claude-code" => :required,
+             "openai-codex" => :required,
+             "antigravity" => :required,
+             "opencode" => :optional,
+             "cursor" => :required
+           }
   end
 
   test "each program brain's command is its driver, then its program where its vendor's " <>

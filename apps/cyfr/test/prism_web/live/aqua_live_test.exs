@@ -355,20 +355,18 @@ defmodule PrismWeb.AquaLiveTest do
   defp words(view, selector),
     do: Enum.map(texts(view, selector), &String.replace(&1, ~r/\s+/, " "))
 
-  # The window's own sign-in, which a row's Sign in starts in the row's
-  # folder, refused by its driver, so its holder is gone before the test
-  # goes on: the person turns to the program's own terminal.
-  defp sign_in_refused!(view, fake, %{id: server} = row) do
-    kept = Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), server)
-    assert_receive {:session, "open", %{"mode" => "run", "home_id" => ^kept}, _fields}, 5_000
-    hello!(fake, row)
-    id = sign_in_line!(server)
-    say(fake, row, %{"t" => "refused", "id" => id, "reason" => "Not now."})
+  # The window's sign-in, which a row's Sign in opens, closed by the person
+  # and the program asked after it: they turn to the program's own terminal.
+  defp sign_in_closed!(view, fake, row) do
+    sign_in_terminal!(view)
+    view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
 
-    settled(
-      fn -> has_element?(view, ~s(#set-up-window [data-test="set-up-said"]), "Not now.") end,
-      "the window's sign-in refused"
-    )
+    settled? = fn ->
+      has_element?(view, "#set-up-sign-in", "Not signed in yet") and idle?(view)
+    end
+
+    lists!(fake, row, settled?, {:signed_out, @signed_out})
+    flush_sessions()
   end
 
   # The driver's hello, once a running session of `row` reads its first
@@ -386,15 +384,6 @@ defmodule PrismWeb.AquaLiveTest do
           "boot" => "b#{System.unique_integer([:positive])}"
         }),
       else: hello!(fake, row)
-  end
-
-  defp sign_in_line!(server) do
-    assert_receive {:session, "send", %{"lines" => [line]}, %{server: ^server}}, 5_000
-
-    case Jason.decode!(line) do
-      %{"t" => "sign_in", "id" => id} -> id
-      _another -> sign_in_line!(server)
-    end
   end
 
   # The id of each row `selector` finds, in its order.
@@ -767,7 +756,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       view |> element(sign_in) |> render_click()
       assert has_element?(view, window <> ~s( [data-test="set-up"]), "Set up Claude Code")
-      sign_in_refused!(view, fake, row)
+      sign_in_closed!(view, fake, row)
       own_terminal!(view)
 
       assert_receive {:session, "open",
@@ -2799,7 +2788,7 @@ defmodule PrismWeb.AquaLiveTest do
     # it has no way to say whether that is so: the member's row and the
     # program's row say it needs no sign-in, never that it is signed in.
     test "OpenCode's member and program rows say it needs no sign-in once it answered, and " <>
-           "its row offers no Sign in",
+           "its row offers its Sign in beside its Check, as the window does",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
       row = brain_row!(ctx, "opencode")
@@ -2811,10 +2800,10 @@ defmodule PrismWeb.AquaLiveTest do
       lists!(fake, row, fn -> has_element?(view, state, "No sign-in needed") and idle?(view) end)
       assert has_element?(view, brain <> ~s([data-state="unknown"]), "No sign-in needed")
       refute has_element?(view, brain, "Ready")
-      refute has_element?(view, brain <> ~s( [data-test="sign-in"]))
 
-      # Nothing is left to do with it but to check it.
-      assert words(view, brain <> " button") == ["Check"]
+      # Nothing is left to do with it but to check it, or to sign a provider
+      # of the person's own in.
+      assert words(view, brain <> " button") == ["Check", "Sign in"]
       render_click(view, "set_up", %{"program" => "opencode"})
       assert has_element?(view, "#set-up-sign-in", "No sign-in needed")
 
@@ -2930,7 +2919,7 @@ defmodule PrismWeb.AquaLiveTest do
                      5_000
 
       view |> element(sign_in) |> render_click()
-      sign_in_refused!(view, fake, claude)
+      view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
       own_terminal!(view)
       refute_receive {:session, "open", _open, _fields}, 300
 
@@ -2970,7 +2959,7 @@ defmodule PrismWeb.AquaLiveTest do
       {view, _html} = mount_athanor(conn, "/aqua")
       loaded!(view, fake, [{row, {:signed_out, @signed_out}}])
       view |> element(brain <> ~s( [data-test="sign-in"])) |> render_click()
-      sign_in_refused!(view, fake, row)
+      sign_in_closed!(view, fake, row)
       own_terminal!(view)
       settled(fn -> has_element?(view, frame) end, "the window's terminal")
 
@@ -3006,7 +2995,7 @@ defmodule PrismWeb.AquaLiveTest do
       {view, _html} = mount_athanor(conn, "/aqua")
       loaded!(view, fake, [{row, {:signed_out, @signed_out}}])
       view |> element(brain <> ~s( [data-test="sign-in"])) |> render_click()
-      sign_in_refused!(view, fake, row)
+      sign_in_closed!(view, fake, row)
       flush_load()
 
       on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
@@ -3049,7 +3038,7 @@ defmodule PrismWeb.AquaLiveTest do
       {view, _html} = mount_athanor(conn, "/aqua")
       loaded!(view, fake, [{row, {:signed_out, @signed_out}}])
       view |> element(brain <> ~s( [data-test="sign-in"])) |> render_click()
-      sign_in_refused!(view, fake, row)
+      sign_in_closed!(view, fake, row)
       base = Cyfr.Instances.Gate.tickets(instance)
 
       ScriptedBackends.hold(fake, "open")
@@ -3119,6 +3108,175 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, ~s(#set-up-check [data-test="set-up-check"]), "Check")
       refute "check" in asked_of(fake, row)
       refute has_element?(view, pane)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Sign in opens each program's own login, the driver told so by the one
+    # word, in that program's folder and in the window alone: no link, no
+    # field for a code, nothing read of it. Its Close ends it, and the program
+    # then says how it stands.
+    test "every program's Sign in opens its own login on a terminal, and its Close ends it and asks",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      pane = ~s(#set-up-window [data-test="set-up-own-terminal"])
+
+      for %{name: name, title: title} <- Opus.Programs.Definition.brains() do
+        row = brain_row!(ctx, name)
+        program = "#aqua-program-" <> name
+        kept = Prima.Instance.Wire.encode_home(ctx.instance, row.id)
+        {view, _html} = mount_athanor(conn, "/aqua")
+        loaded!(view, fake, [{row, {:signed_out, @signed_out}}])
+        flush_sessions()
+        view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+
+        assert_receive {:session, "open",
+                        %{"mode" => "terminal", "argv" => ["cyfr-sign-in"], "home_id" => ^kept},
+                        _fields},
+                       5_000
+
+        session = sign_in_terminal!(view)
+        assert logins(ctx) == [session]
+        assert words(view, pane <> " h3") == ["Sign in to " <> title]
+        assert has_element?(view, pane, "Sign in here. Close this when you are finished.")
+        refute has_element?(view, pane <> " a"), name
+        refute has_element?(view, pane <> " input"), name
+
+        view |> element(~s([data-test="set-up-sign-in-close"]), "Close") |> render_click()
+
+        answers = %{
+          "status" => &status(&1["id"], %{"plan" => "Max"}),
+          "models" => &listed(&1["id"], listing(), row)
+        }
+
+        signed_in? = fn ->
+          has_element?(view, "#set-up-sign-in", "Signed in · Max") and idle?(view)
+        end
+
+        drives!(fake, row, signed_in?, answers)
+        assert logins(ctx) == [], name
+        Cyfr.Test.Sandbox.end_views()
+      end
+    end
+
+    # OpenCode signed in to one provider signs in to another: what it said
+    # before the login says nothing of it, so its terminal stays until it ends.
+    test "a program that already has a key keeps its sign-in's terminal until the login ends",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      program = "#aqua-program-opencode"
+      key = %{"account" => "key", "connections" => ["OpenAI"]}
+      models = &listed(&1["id"], listing(), row)
+      {view, _html} = mount_athanor(conn, "/aqua")
+      ready? = fn -> has_element?(view, program, "Key configured · OpenAI") and idle?(view) end
+      drives!(fake, row, ready?, %{"status" => &status(&1["id"], key), "models" => models})
+
+      view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+      session = sign_in_terminal!(view)
+      reread_setup(view)
+      _ = render(view)
+      assert sign_in_terminal!(view) == session
+      assert logins(ctx) == [session]
+
+      ScriptedBackends.end_terminals(fake, row.id)
+      both = %{key | "connections" => ["OpenAI", "Anthropic"]}
+      back? = fn -> has_element?(view, "#set-up-sign-in", "OpenAI, Anthropic") and idle?(view) end
+      drives!(fake, row, back?, %{"status" => &status(&1["id"], both), "models" => models})
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A program's own terminal that ended is put away by its Close, and the
+    # window stands on its steps, never on one still opening.
+    test "the program's own terminal that ended goes back to the steps when it is closed",
+         %{conn: conn, ctx: ctx} do
+      {fake, row, view, _program} = codex!(conn, ctx)
+      own!(view, "openai-codex")
+      ScriptedBackends.end_terminals(fake, row.id)
+      ended = ~s(#set-up-window [data-test="terminal-dismiss"])
+
+      lists!(
+        fake,
+        row,
+        fn -> has_element?(view, ended) and idle?(view) end,
+        {:signed_out, @signed_out}
+      )
+
+      view |> element(ended) |> render_click()
+      refute has_element?(view, ~s([data-test="set-up-opening"]))
+      assert has_element?(view, "#set-up-sign-in", "Not signed in yet")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Given up while it opens, a program's own terminal is ended as it comes
+    # and holds no ask back; one that ran before is left running.
+    test "the program's own terminal given up as it opens is ended, and one that ran is left",
+         %{conn: conn, ctx: ctx} do
+      {fake, row, view, program} = codex!(conn, ctx)
+      steps = ~s(#set-up-window button[phx-click="steps"])
+      running = fn -> ctx |> Opus.Programs.running() |> elem(1) |> Enum.map(& &1.session) end
+
+      for give_up <- [
+            fn -> view |> element(steps) |> render_click() end,
+            fn -> send(view.pid, {:set_up, :close}) end
+          ] do
+        ScriptedBackends.hold(fake, "open")
+        render_click(view, "set_up", %{"program" => "openai-codex"})
+        own_terminal!(view)
+        assert_receive {:held, "open", service}, 5_000
+        give_up.()
+        render(view)
+        send(service, :go)
+        settled(fn -> running.() == [] and idle?(view) end, "no terminal left")
+        assert :sys.get_state(view.pid).socket.assigns.terminal == nil
+        view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+        sign_in_closed!(view, fake, row)
+        send(view.pid, {:set_up, :close})
+        render(view)
+      end
+
+      {:ok, own} = Opus.Programs.start(ctx, row.id, %{rows: 24, cols: 80, args: []})
+      render_click(view, "set_up", %{"program" => "openai-codex"})
+      own_terminal!(view)
+      send(view.pid, {:set_up, :close})
+      settled(fn -> idle?(view) end, "its open answered")
+      assert running.() == [own]
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Asked for again while the one given up still opens, that one is shown.
+    test "the program's own terminal asked for again as it opens is the one shown",
+         %{conn: conn, ctx: ctx} do
+      {fake, row, view, _program} = codex!(conn, ctx)
+      flush_sessions()
+      ScriptedBackends.hold(fake, "open")
+      render_click(view, "set_up", %{"program" => "openai-codex"})
+      own_terminal!(view)
+      assert_receive {:held, "open", service}, 5_000
+      view |> element(~s(#set-up-window button[phx-click="steps"])) |> render_click()
+      own_terminal!(view)
+      send(service, :go)
+      session = sign_in_terminal!(view)
+      assert {:ok, [%{session: ^session}]} = Opus.Programs.running(ctx)
+      assert [_one] = opened(row.id)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The person may have signed in inside the program itself: back at the
+    # steps the program is asked, though its terminal still runs.
+    test "going back to the steps from the program's own terminal asks the program",
+         %{conn: conn, ctx: ctx} do
+      {fake, row, view, _program} = codex!(conn, ctx)
+      session = own!(view, "openai-codex")
+      view |> element(~s(#set-up-window button[phx-click="steps"])) |> render_click()
+      assert has_element?(view, "#set-up-sign-in", "Checking…")
+      done? = fn -> has_element?(view, ~s(#set-up-sign-in[data-done="true"])) and idle?(view) end
+
+      drives!(fake, row, done?, %{
+        "status" => &answered("status", &1["id"], listing(), row),
+        "models" => &listed(&1["id"], listing(), row)
+      })
+
+      assert {:ok, [%{session: ^session}]} = Opus.Programs.running(ctx)
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -3393,6 +3551,13 @@ defmodule PrismWeb.AquaLiveTest do
       assert logins(ctx) == []
     end
 
+    # The program's own terminal, opened in its window and shown.
+    defp own!(view, name) do
+      render_click(view, "set_up", %{"program" => name})
+      own_terminal!(view)
+      sign_in_terminal!(view)
+    end
+
     # How often the program was asked: each ask is a session of its own.
     defp asks(fake, row),
       do: Enum.count(ScriptedBackends.sessions(fake, row.id), fn {_id, s} -> s.mode == :run end)
@@ -3439,7 +3604,7 @@ defmodule PrismWeb.AquaLiveTest do
       # comes, and nothing is asked beside it.
       own = fn view ->
         view |> element(sign_in) |> render_click()
-        sign_in_refused!(view, fake, row)
+        sign_in_closed!(view, fake, row)
         own_terminal!(view)
         session = sign_in_terminal!(view)
         refute_received {:session, "open", %{"mode" => "run"}, _fields}
@@ -7467,7 +7632,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       view |> element(new <> sign_in) |> render_click()
       assert has_element?(view, ~s(#set-up-window [data-test="set-up"]), "Set up Claude Code")
-      sign_in_refused!(view, fake, row)
+      sign_in_closed!(view, fake, row)
       own_terminal!(view)
       assert sign_in_terminal!(view)
       assert has_element?(view, new <> ~s( input[name="name"][value="Maker"]))
@@ -7654,7 +7819,7 @@ defmodule PrismWeb.AquaLiveTest do
                      5_000
 
       view |> element(card <> " [data-test=sign-in]") |> render_click()
-      sign_in_refused!(view, fake, claude)
+      view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
       own_terminal!(view)
       refute_receive {:session, "open", %{"mode" => "terminal"}, _fields}, 500
 
@@ -7879,11 +8044,11 @@ defmodule PrismWeb.AquaLiveTest do
     end
 
     # The page's outcome: a program with no row is added once, installed,
-    # signed in on the page its driver names with the code the person
-    # pastes, and checked, all in the Set up window; its row then says
+    # signed in on its own login's terminal, and checked, all in the Set up
+    # window; its row then says
     # Ready with the plan its account answer named.
-    test "Set up on a program with no row adds it once, installs it, shows the sign-in's page " <>
-           "and takes its code, checks it, and the row says Ready with the plan",
+    test "Set up on a program with no row adds it once, installs it, opens its sign-in on a " <>
+           "terminal, checks it, and the row says Ready with the plan",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
       program = "#aqua-program-claude-code"
@@ -7915,38 +8080,9 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert has_element?(view, "#set-up-install", "2.1.339")
 
-      page = "https://claude.ai/oauth/authorize?state=page-canary-41b7"
       view |> element(~s(#set-up-window [data-test="set-up-sign-in"])) |> render_click()
-
-      drives!(fake, row, fn -> has_element?(view, "#set-up-code") end, %{
-        "sign_in" =>
-          &%{"t" => "signing_in", "id" => &1["id"], "way" => "link_code", "link" => page},
-        "status" => &answered("status", &1["id"], {:signed_out, @signed_out}, row),
-        "models" => &listed(&1["id"], {:signed_out, @signed_out}, row)
-      })
-
-      assert has_element?(view, ~s(#set-up-code a[href="#{page}"][rel="noopener noreferrer"]))
-      assert has_element?(view, ~s(#set-up-code [data-test="set-up-open"]), "Open claude.ai")
-      assert has_element?(view, ~s(#set-up-code input[name="typed_secret[code]"]))
-      assert has_element?(view, "#set-up-sign-in", "Waiting for the code")
-
-      # While the code's call runs, the step says so, and the field is the
-      # browser's, so what was pasted stays in it.
-      view |> typed_form("#set-up-code", %{"code" => "code-canary-9e2c"}) |> render_submit()
-      assert has_element?(view, ~s(#set-up-code [data-test="set-up-finish"][disabled]))
-
-      assert has_element?(
-               view,
-               ~s(#set-up-sign-in [data-test="set-up-state"]),
-               "Checking the code…"
-             )
-
-      refute has_element?(view, "#set-up-sign-in", "Waiting for the code")
-
-      assert has_element?(
-               view,
-               ~s(#set-up-code input#set-up-code-field[name="typed_secret[code]"][phx-update="ignore"])
-             )
+      sign_in_terminal!(view)
+      ScriptedBackends.end_sessions(fake, row.id)
 
       signed_in = &status(&1["id"], %{"plan" => "Max"})
 
@@ -7955,7 +8091,6 @@ defmodule PrismWeb.AquaLiveTest do
         row,
         fn -> has_element?(view, program, "Ready · Max") and idle?(view) end,
         %{
-          "code" => &%{"t" => "accepted", "id" => &1["id"]},
           "status" => signed_in,
           "models" => &listed(&1["id"], listing(), row)
         }
@@ -7997,19 +8132,9 @@ defmodule PrismWeb.AquaLiveTest do
       )
 
       view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+      sign_in_closed!(view, fake, row)
       assert has_element?(view, ~s(#set-up-install[data-done="true"]))
-
-      drives!(fake, row, fn -> has_element?(view, "#set-up-code") end, %{
-        "sign_in" =>
-          &%{
-            "t" => "signing_in",
-            "id" => &1["id"],
-            "way" => "link_code",
-            "link" => "https://claude.ai/oauth/authorize?state=s"
-          }
-      })
-
-      view |> element(~s(#set-up-window button[phx-click="close"]), "Close") |> render_click()
+      view |> element(~s(#set-up-window [data-test="set-up-close"]), "Close") |> render_click()
       refute has_element?(view, "#set-up-window")
       assert has_element?(view, program <> ~s( [data-test="sign-in"]), "Sign in")
       Cyfr.Test.Sandbox.end_views()
@@ -8035,28 +8160,17 @@ defmodule PrismWeb.AquaLiveTest do
 
       view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
 
-      drives!(fake, row, fn -> has_element?(view, "#set-up-code") end, %{
-        "sign_in" =>
-          &%{
-            "t" => "signing_in",
-            "id" => &1["id"],
-            "way" => "link_code",
-            "link" => "https://claude.ai/oauth/authorize?state=held"
-          }
-      })
+      sign_in_terminal!(view)
+      view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
+      assert has_element?(view, "#set-up-sign-in", "Checking…")
+      assert has_element?(view, ~s(#set-up-install[data-done="true"]))
 
-      view |> typed_form("#set-up-code", %{"code" => "a-code"}) |> render_submit()
-
-      # The login's own ask of how it stands answers, and the page's list is
-      # held.
+      # The ask of how it stands answers, and the page's list is held.
       drives!(
         fake,
         row,
         fn -> has_element?(view, "#set-up-sign-in", "Signed in") and not idle?(view) end,
-        %{
-          "code" => &%{"t" => "accepted", "id" => &1["id"]},
-          "status" => &answered("status", &1["id"], listing(), row)
-        }
+        %{"status" => &answered("status", &1["id"], listing(), row)}
       )
 
       assert has_element?(view, ~s(#set-up-install[data-done="true"]))
@@ -8069,42 +8183,6 @@ defmodule PrismWeb.AquaLiveTest do
         "models" => &listed(&1["id"], listing(), row)
       })
 
-      Cyfr.Test.Sandbox.end_views()
-    end
-
-    # A sign-in's page whose host is not plain ASCII (a look-alike of the
-    # vendor's) is not drawn: the window says so in its own sentence.
-    test "a sign-in page of a look-alike host is said, never drawn",
-         %{conn: conn, ctx: ctx} do
-      fake = backends!()
-      row = brain_row!(ctx, "claude-code")
-      program = "#aqua-program-claude-code"
-      {view, _html} = mount_athanor(conn, "/aqua")
-
-      lists!(
-        fake,
-        row,
-        fn -> has_element?(view, program <> ~s([data-state="signed_out"])) end,
-        {:signed_out, @signed_out}
-      )
-
-      view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
-
-      drives!(fake, row, fn -> has_element?(view, ~s([data-test="set-up-said"])) end, %{
-        "sign_in" =>
-          &%{
-            "t" => "signing_in",
-            "id" => &1["id"],
-            "way" => "link_code",
-            "link" => "https://cl\u0430ude.ai/oauth/authorize?state=look-alike"
-          }
-      })
-
-      assert has_element?(view, "#set-up-sign-in", "The sign-in named a page CYFR does not open.")
-      refute has_element?(view, "#set-up-window a[href^='https://']")
-      refute has_element?(view, "#set-up-code")
-
-      ScriptedBackends.end_sessions(fake, row.id)
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -8155,13 +8233,11 @@ defmodule PrismWeb.AquaLiveTest do
       assert unread |> LazyHTML.query(~s([data-test="no-keys"])) |> Enum.count() == 0
     end
 
-    # The sign-in's page and its code reach the person and the login, and
-    # nothing else: the link only as an escaped href with its host apart,
-    # neither in the page's assigns, a log, a record
-    # or a row once the sign-ins ended, one refused and one signed in; a
-    # reload offers a new sign-in.
-    test "a sign-in's link and code are drawn only where the person uses them and are kept in " <>
-           "no assigns, log, request record, activity row or table once it ends",
+    # What a login prints and what the person types to it pass between the
+    # person and the program, and nothing else holds either: not the page or
+    # its assigns, a log, a request record, a decision or the cache.
+    test "a sign-in's words and what the person types to it are kept in no page, assigns, log, " <>
+           "record or table",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
       row = brain_row!(ctx, "claude-code")
@@ -8170,84 +8246,53 @@ defmodule PrismWeb.AquaLiveTest do
       pasted = "code-canary-5f3d#state-canary-08e2"
       Prima.Test.Env.configure_logger(level: :debug)
 
-      {{waiting, held_waiting, ended, assigns, line}, log} =
+      {{shown, typed, drawn, assigns}, log} =
         with_log([level: :debug], fn ->
           {view, _html} = mount_athanor(conn, "/aqua")
+          loaded!(view, fake, [{row, {:signed_out, @signed_out}}])
+          view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+          session = sign_in_terminal!(view)
+          screen = element(view, "#terminal-#{session}-screen")
+
+          render_hook(screen, "terminal_ready", %{
+            "session" => session,
+            "rows" => 30,
+            "cols" => 90
+          })
+
+          ScriptedBackends.write(fake, row.id, "If the browser didn't open, visit: " <> page)
+          assert_push_event(view, "terminal_output", %{session: ^session, data: data}, 5_000)
+
+          render_hook(screen, "terminal_input", %{
+            "session" => session,
+            "terminal_input" => pasted <> "\r"
+          })
+
+          assert_receive {:session, "input", %{"bytes" => typed}, _fields}, 5_000
+          drawn = render(view)
+          during = held({:sys.get_state(view.pid).socket.assigns, set_up_assigns(view)})
+          view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
 
           lists!(
             fake,
             row,
-            fn -> has_element?(view, program <> ~s([data-state="signed_out"])) end,
+            fn -> has_element?(view, "#set-up-sign-in", "Not signed in yet") and idle?(view) end,
             {:signed_out, @signed_out}
           )
 
-          view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
-
-          drives!(fake, row, fn -> has_element?(view, "#set-up-code") end, %{
-            "sign_in" =>
-              &%{"t" => "signing_in", "id" => &1["id"], "way" => "link_code", "link" => page}
-          })
-
-          waiting = render(view)
-          view |> typed_form("#set-up-code", %{"code" => pasted}) |> render_submit()
-
-          # The program refuses the pasted code: the sign-in ends, said,
-          # and the window offers it again.
-          {session, line} = sent!("code")
-
-          ScriptedBackends.write_session(
-            fake,
-            session,
-            Jason.encode!(%{"t" => "refused", "id" => line["id"], "reason" => "Wrong code."})
-          )
-
-          settled(fn -> has_element?(view, "#set-up-sign-in", "Wrong code.") end, "refused")
-
-          # Signed in again, the page is held while the person uses it.
-          view |> element(~s(#set-up-window [data-test="set-up-sign-in"])) |> render_click()
-
-          drives!(
-            fake,
-            row,
-            fn -> has_element?(view, ~s([data-test="set-up-waiting"])) end,
-            %{
-              "sign_in" =>
-                &%{"t" => "signing_in", "id" => &1["id"], "way" => "link", "link" => page}
-            }
-          )
-
-          held_waiting = held(set_up_assigns(view))
-
-          # Driven until the program said how it stands after the sign-in,
-          # and the page holds no ask.
-          drives!(
-            fake,
-            row,
-            fn ->
-              has_element?(view, "#set-up-sign-in", "Signed in") and
-                has_element?(view, program <> ~s([data-state="signed_in"])) and idle?(view)
-            end,
-            %{
-              "code" => &%{"t" => "accepted", "id" => &1["id"]},
-              "status" => &answered("status", &1["id"], listing(), row),
-              "models" => &listed(&1["id"], listing(), row)
-            }
-          )
-
-          ended = render(view)
-          assigns = held({:sys.get_state(view.pid).socket.assigns, set_up_assigns(view)})
+          after_it = held({:sys.get_state(view.pid).socket.assigns, set_up_assigns(view)})
+          drawn = drawn <> render(view)
           Cyfr.Test.Sandbox.end_views()
-          {waiting, held_waiting, ended, assigns, line}
+          {Base.decode64!(data), Base.decode64!(typed), drawn, during <> after_it}
         end)
 
-      assert line["code"] == pasted
-
       {:ok, records} = Sanctum.CallLog.list(ctx, tool: "programs")
+      assert Enum.any?(records, &(&1.action == "sign_in" and &1.status == "success"))
       {:ok, decisions} = Sanctum.Decisions.list(ctx, [])
 
       for canary <- [page, pasted] do
         assert ChatFixture.leaks(canary,
-                 page: ended,
+                 page: drawn,
                  assigns: assigns,
                  log: log,
                  records: records,
@@ -8257,27 +8302,9 @@ defmodule PrismWeb.AquaLiveTest do
                canary
       end
 
-      # The scan finds what is there: the page was drawn while the person
-      # used it, the window held it while it was shown, and the code
-      # reached the login.
-      assert ChatFixture.leaks(page, page: waiting) == [{:term, :page}]
-      assert ChatFixture.leaks(page, assigns: held_waiting) == [{:term, :assigns}]
-      assert ChatFixture.leaks(pasted, driver: line) == [{:term, :driver}]
-
-      # A reload offers a sign-in again, never the old code field.
-      {view, _html} = mount_athanor(conn, "/aqua")
-
-      lists!(
-        fake,
-        row,
-        fn -> has_element?(view, program <> ~s( [data-test="sign-in"])) end,
-        {:signed_out, @signed_out}
-      )
-
-      view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
-      assert has_element?(view, "#set-up-sign-in", "Opening the sign-in…")
-      refute has_element?(view, "#set-up-code")
-      Cyfr.Test.Sandbox.end_views()
+      # The scan finds what is there: each reached the one it was for.
+      assert ChatFixture.leaks(page, shown: shown) == [{:term, :shown}]
+      assert ChatFixture.leaks(pasted, typed: typed) == [{:term, :typed}]
     end
 
     # A program chosen in the member form while the page's load asks how it
