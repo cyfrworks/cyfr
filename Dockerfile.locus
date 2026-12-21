@@ -399,17 +399,10 @@ COPY --from=keeper /out/cyfr-browser /opt/cyfr/bin/cyfr-browser
 # its holder, and on a terminal runs the harness unchanged. The image
 # carries no Claude Code: the row's command fetches it.
 COPY --from=keeper /out/cyfr-claude-code /opt/cyfr/bin/cyfr-claude-code
-# Anthropic's TypeScript SDK, which Claude Code's driver speaks to Claude
-# Code through, in the image's own Node, pinned by its lock and never
-# fetched as a row runs. Without its optional packages, which are the Claude
-# Code binaries it would start by itself: the one it can start is the
-# person's own, by the path the driver gives it. Its peers are its types'.
+# What Claude Code's driver runs beside itself in the image's own Node, and
+# the pin of Anthropic's SDK it speaks to Claude Code through. The SDK
+# itself is not in the image.
 COPY apps/locus/keeper/cmd/cyfr-claude-code/sdk/ /opt/cyfr/lib/claude-code/
-RUN cd /opt/cyfr/lib/claude-code \
-    && npm ci --omit=optional --omit=peer --ignore-scripts --no-audit --no-fund \
-    && [ "$(ls node_modules/@anthropic-ai)" = claude-agent-sdk ] \
-    && node --input-type=module -e 'import { query } from "@anthropic-ai/claude-agent-sdk"; if (!query) process.exit(1)' \
-    && rm -rf /root/.npm
 # OpenAI Codex's driver, as a brain of CYFR's, the same way: it starts the
 # harness's app-server in the row's kept home and speaks its protocol.
 COPY --from=keeper /out/cyfr-codex /opt/cyfr/bin/cyfr-codex
