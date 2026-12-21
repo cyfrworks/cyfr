@@ -72,6 +72,11 @@ defmodule Arca.Schemas.Message do
   @primary_key {:id, :string, autogenerate: false}
 
   @type t :: %__MODULE__{}
+  # A `question` is a program's own question to the thread's person during
+  # a turn (`Arca.TurnStorage.commit_events/3`): its payload the program's
+  # words, options or fields, never a value given, and its status
+  # `pending` until it ends once, `answered`, `submitted`, `declined`,
+  # `withdrawn`, `ended` or `expired` (`Arca.TurnStorage.question_states/0`).
   # `tool_call`, `tool_result`, `compaction` and `turn_aborted` are the
   # turn's own rows: the loop writes them through `Aqua.Tape`. A
   # `page_call` is a call a page in Aqua's browser made, which the host
@@ -80,8 +85,8 @@ defmodule Arca.Schemas.Message do
   # `page_call`'s `resolved_at` is when its request ended unanswered
   # (`Arca.TurnStorage.end_call/4`).
   @kinds ~w(text error system tool_call tool_result compaction turn_aborted
-             opening pointer report page_call page_result nudge card)
-  @statuses ~w(pending error expired answered proposed)
+             opening pointer report page_call page_result nudge card question)
+  @statuses ~w(pending error expired answered proposed submitted declined withdrawn ended)
 
   @doc """
   The statuses of a request to a crew member, from `pending` to

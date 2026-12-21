@@ -1621,6 +1621,19 @@ defmodule Aqua.Loop do
   defp ask_words(:left, key), do: turn_words({:tool_unanswered, key})
   defp ask_words({:refused, reason}, _key), do: turn_words(reason)
 
+  @doc """
+  How long a call that waits on its person may wait for the answer, in
+  milliseconds: a watched turn's step question (`asked/4`), and a program's
+  own question to its person in any turn (`Aqua.Harness.Program`). They
+  part on an unwatched turn: its step question is left on its person's
+  screens and the turn stops at once, since the question outlives the turn
+  and is answered there; a program's question dies with the session that
+  asked it, so it cannot be left, and waits instead, the thread reading
+  Needs you.
+  """
+  @spec ask_wait_ms() :: pos_integer()
+  def ask_wait_ms, do: @ask_deadline_s * 1_000
+
   # The step's question, asked by the soul with the person's Aqua as its
   # caller of the turn's person, watched as the turn's origin says
   # (`Sanctum.Questions.ask_step/3`). One that opens is read again every

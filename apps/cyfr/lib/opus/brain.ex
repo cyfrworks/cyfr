@@ -1912,6 +1912,7 @@ defmodule Opus.Brain do
        outstanding: nil,
        harness: :none,
        asks: %{},
+       questions: %{},
        generation: nil,
        model: nil,
        hold_asked: false,
@@ -2563,6 +2564,22 @@ defmodule Opus.Brain do
   defp answered(state, %{"t" => "ask", "ask" => ask} = event),
     do: {:ok, %{state | asks: Map.put(state.asks, ask, Map.get(event, "work"))}}
 
+  # A question the program asked its person waits here, with what a reply
+  # to it may say, until one is written, the program withdraws it, or its
+  # work's native turn ends.
+  defp answered(state, %{"t" => "question", "question" => question} = event),
+    do: {:ok, %{state | questions: Map.put(state.questions, question, asked(event))}}
+
+  defp answered(state, %{"t" => "unasked", "question" => question}),
+    do: {:ok, %{state | questions: Map.delete(state.questions, question)}}
+
+  defp answered(state, %{"t" => "idle"} = idle) do
+    work = Map.get(idle, "work")
+
+    {:ok,
+     %{state | questions: Map.reject(state.questions, fn {_q, asked} -> asked.work == work end)}}
+  end
+
   defp answered(state, _event), do: {:ok, state}
 
   # ---------------------------------------------------------------------------
@@ -2628,7 +2645,65 @@ defmodule Opus.Brain do
     end
   end
 
+  defp in_turn(state, binding, %{"t" => "reply", "question" => question} = reply) do
+    case state.questions do
+      %{^question => %{work: work} = asked} when work == binding.turn_id ->
+        if replies?(asked, reply), do: :ok, else: {:error, :not_offered}
+
+      _not_shown_replied_or_another_work ->
+        {:error, :not_this_work}
+    end
+  end
+
   defp in_turn(_state, _binding, _not_a_delivery), do: {:error, :unreadable}
+
+  # What a question allows a reply to say: one of its options, a form that
+  # fits its fields, or a decline where its program documents one.
+  defp asked(event) do
+    %{
+      work: Map.get(event, "work"),
+      options: Enum.map(Map.get(event, "options", []), & &1["id"]),
+      fields: Map.new(get_in(event, ["form", "fields"]) || [], &{&1["name"], &1}),
+      decline: event["decline"] == true
+    }
+  end
+
+  defp replies?(asked, %{"outcome" => "chosen", "choice" => choice}), do: choice in asked.options
+  defp replies?(asked, %{"outcome" => "declined"}), do: asked.decline
+
+  defp replies?(%{fields: fields}, %{"outcome" => "submitted", "form" => form})
+       when fields != %{},
+       do:
+         Enum.all?(form, fn {name, value} -> value?(fields[name], value) end) and
+           Enum.all?(fields, fn {name, field} ->
+             field["required"] != true or is_map_key(form, name)
+           end)
+
+  defp replies?(_asked, _reply), do: false
+
+  # A form's value as its field takes it: a string, a number, an integer,
+  # a boolean, one of its options (or the person's words where it takes
+  # them), or a list of its options for an `enums`.
+  defp value?(nil, _value), do: false
+  defp value?(%{"type" => "string"}, value), do: is_binary(value)
+  defp value?(%{"type" => "number"}, value), do: is_number(value)
+  defp value?(%{"type" => "integer"}, value), do: is_integer(value)
+  defp value?(%{"type" => "boolean"}, value), do: is_boolean(value)
+
+  defp value?(%{"type" => "enum"} = field, value),
+    do: is_binary(value) and (field["other"] == true or value in option_values(field))
+
+  defp value?(%{"type" => "enums"} = field, values),
+    do:
+      is_list(values) and values != [] and
+        Enum.all?(
+          values,
+          &(is_binary(&1) and (field["other"] == true or &1 in option_values(field)))
+        )
+
+  defp value?(_field, _value), do: false
+
+  defp option_values(field), do: Enum.map(field["options"] || [], & &1["value"])
 
   defp send_line(state, command, line) do
     case Session.send(state.grant, state.session, [line], @write_ms) do
@@ -2676,6 +2751,11 @@ defmodule Opus.Brain do
 
   defp written(state, %{"t" => "answer", "id" => id, "ask" => ask}),
     do: %{state | outstanding: {"answer", id}, asks: Map.delete(state.asks, ask)}
+
+  # A reply is written once: its question leaves at the write, so no
+  # second is ever written for it, whatever came of the first.
+  defp written(state, %{"t" => "reply", "id" => id, "question" => question}),
+    do: %{state | outstanding: {"reply", id}, questions: Map.delete(state.questions, question)}
 
   defp written(state, %{"t" => t, "id" => id}), do: %{state | outstanding: {t, id}}
 

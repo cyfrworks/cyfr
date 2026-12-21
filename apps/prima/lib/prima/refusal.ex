@@ -2353,6 +2353,9 @@ defmodule Prima.Refusal do
   defp harness(_member, {:asked, program}) when is_binary(program),
     do: {:unavailable, "#{program} asked a question and stopped before you could answer."}
 
+  defp harness(_member, {:not_answered, program}) when is_binary(program),
+    do: {:timeout, "#{program}'s question went unanswered, so the work stopped."}
+
   defp harness(member, :ended), do: {:unavailable, "#{member} stopped before it finished."}
 
   defp harness(member, {:ended, stop}) when is_binary(stop),

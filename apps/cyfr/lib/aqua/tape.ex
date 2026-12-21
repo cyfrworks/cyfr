@@ -734,6 +734,51 @@ defmodule Aqua.Tape do
     end
   end
 
+  @doc """
+  The open turn's pending questions ended under its fence
+  (`Arca.TurnStorage.end_questions/3`), each row it moved told to the
+  thread's viewers.
+  """
+  @spec end_questions(Context.t(), turn(), map()) :: {:ok, [row()]} | {:error, term()}
+  def end_questions(%Context{} = ctx, turn, attrs) do
+    with {:ok, rows} <- TurnStorage.end_questions(Sanctum.Context.actor(ctx), turn.id, attrs) do
+      Enum.each(rows, &broadcast(ctx, turn.thread_id, :message, &1))
+      {:ok, rows}
+    end
+  end
+
+  @doc """
+  The person's reply to the program's question row `row_id` of the thread
+  `thread_id`, handed to the program that asked it: `:ok` once written to
+  its session, or why not, in one of `:answered` (it ended already),
+  `:ended` (its work or its session ended first), `:gone` (it was asked by
+  a session that no longer runs, or the program withdrew it),
+  `:not_offered` (a reply it does not allow) and `:not_found`. Its row
+  ends once its program took the reply (`Aqua.Harness.Program`).
+  """
+  @spec reply(Context.t(), String.t(), String.t(), map()) :: :ok | {:error, term()}
+  def reply(%Context{} = ctx, thread_id, row_id, reply) do
+    case TurnStorage.question(Sanctum.Context.actor(ctx), thread_id, row_id) do
+      {:ok, %{row: %{status: "pending"}, turn: %{status: "running"} = turn}} ->
+        Aqua.Harness.Program.reply(ctx.instance, turn.id, row_id, reply)
+
+      {:ok, %{row: %{status: "pending"}}} ->
+        {:error, :ended}
+
+      {:ok, %{row: %{status: status}}} when status in ~w(answered submitted declined) ->
+        {:error, :answered}
+
+      {:ok, %{row: %{status: "withdrawn"}}} ->
+        {:error, :gone}
+
+      {:ok, %{row: %{status: _ended_or_expired}}} ->
+        {:error, :ended}
+
+      {:error, _reason} = refused ->
+        refused
+    end
+  end
+
   @doc "Reconcile a program turn's deliveries with a resumed transcript (`Arca.TurnStorage.reconcile_brain/3`)."
   @spec reconcile_brain(Context.t(), turn(), map()) :: {:ok, map()} | {:error, term()}
   def reconcile_brain(%Context{} = ctx, turn, attrs),

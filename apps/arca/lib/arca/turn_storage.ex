@@ -1346,9 +1346,10 @@ defmodule Arca.TurnStorage do
          %Thread{kind: "workspace"} = workspace,
          except \\ nil
        ) do
-    if waiting_card?(athanor_id, workspace.id),
-      do: "needs_you",
-      else: reported(room_state(room!(athanor_id, workspace, except)), actor, workspace)
+    if waiting_card?(athanor_id, workspace.id) or
+         waiting_question?(athanor_id, room_threads(athanor_id, workspace.id)),
+       do: "needs_you",
+       else: reported(room_state(room!(athanor_id, workspace, except)), actor, workspace)
   end
 
   # A thread reported done with a task card still open, as its canvas
@@ -1528,6 +1529,17 @@ defmodule Arca.TurnStorage do
     from(m in Message,
       where: m.athanor_id == ^athanor_id and m.thread_id == ^thread_id,
       where: m.kind == "card" and is_nil(m.card_id) and m.status == "pending"
+    )
+    |> Arca.Repo.exists?()
+  end
+
+  # A program's question waits on its person in one of the room's
+  # threads, its own or a crew member's.
+  # arca:db-raise-ok inside the caller's transaction
+  defp waiting_question?(athanor_id, threads) do
+    from(m in Message,
+      where: m.athanor_id == ^athanor_id and m.thread_id in subquery(threads),
+      where: m.kind == "question" and m.status == "pending"
     )
     |> Arca.Repo.exists?()
   end
@@ -2919,6 +2931,7 @@ defmodule Arca.TurnStorage do
     in_athanor = Prima.Actor.in_athanor(actor.instance, athanor_id)
     settled = Arca.Execution.end_turn_runs!(in_athanor, turn.id)
     closed = Arca.Questions.close_turn!(in_athanor, turn.id)
+    :ok = questions_ended!(athanor_id, turn)
     line = end_line!(actor, turn, Map.get(attrs, :line))
 
     {1, _} =
@@ -3158,6 +3171,9 @@ defmodule Arca.TurnStorage do
           if turn.status not in @held, do: Arca.Repo.rollback(:not_open)
           work_lock!(actor, turn)
           spend_recovery!(turn)
+          # The runner that held it, and its program's session, are gone with
+          # every question that session asked.
+          :ok = questions_ended!(athanor_id, turn)
           _grant = standing!(actor, turn, attrs, :required)
 
           thread = thread!(athanor_id, turn.thread_id)
@@ -3262,6 +3278,7 @@ defmodule Arca.TurnStorage do
           cancel_dispatched!(athanor_id, turn, step.id, now)
           _skipped = skip_proposed!(actor, athanor_id, turn, content)
           aborted = aborted_row!(actor, athanor_id, turn, content)
+          :ok = questions_ended!(athanor_id, turn)
 
           {1, _} =
             from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^turn_id)
@@ -3330,6 +3347,8 @@ defmodule Arca.TurnStorage do
               if uncovered_uncertain(athanor_id, turn) != [],
                 do: aborted_row!(actor, athanor_id, turn, content).seq,
                 else: turn.window_upto_seq
+
+            :ok = questions_ended!(athanor_id, turn)
 
             {1, _} =
               from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^turn_id)
@@ -5353,7 +5372,18 @@ defmodule Arca.TurnStorage do
       result's identity (`"result"`) or against its native thread's last
       usable total (`"total"`); a session's usage of no such work is kept
       as the session's, unattributed, never charged to later work;
-    * `{:stop, reason}`, why a model's response ended.
+    * `{:stop, reason}`, why a model's response ended;
+    * `{:question, question}`, a program's question of the open turn to
+      its person: a `question` row of the thread, `pending`, its payload
+      the program's words and options or fields as `question` carries
+      them (string keys: `question`, `kind`, `text`, `decline`,
+      `options`, `form`, `about`, `gen`, `boot`, `work`, `program`) and
+      `deadline_at`, `wait_ms` past the database's clock now;
+    * `{:unasked, question}` and `{:replied, %{question:, status:, said:}}`,
+      a pending question of the turn ended, by its program (`withdrawn`)
+      or by its person's reply the program took (`answered`, `submitted`
+      or `declined`, `said` the option's label or nil). A question row
+      never holds a value its person gave.
 
   `position` is where the harness stands after them:
 
@@ -5543,24 +5573,185 @@ defmodule Arca.TurnStorage do
   # the events were given, which is the order of their seq.
   # arca:db-raise-ok inside the caller's transaction
   defp written!(actor, athanor_id, thread, turn, step, events) do
-    Enum.flat_map(events, fn
-      {:text, text} ->
-        [{:text, said!(actor, thread, turn, text, step && step.id)}]
+    written =
+      Enum.flat_map(events, fn
+        {:text, text} ->
+          [{:text, said!(actor, thread, turn, text, step && step.id)}]
 
-      {:ask, ask} ->
-        for asked <- ask!(actor, athanor_id, turn, step, ask), do: {:ask, asked}
+        {:ask, ask} ->
+          for asked <- ask!(actor, athanor_id, turn, step, ask), do: {:ask, asked}
 
-      _other ->
-        []
-    end)
+        {:question, question} ->
+          [{:question, question!(actor, thread, turn, question)}]
+
+        {:unasked, question} ->
+          for row <- question_ended!(athanor_id, turn, question, "withdrawn", nil),
+              do: {:question, row}
+
+        {:replied, %{question: question, status: status} = replied}
+        when status in ~w(answered submitted declined) ->
+          for row <- question_ended!(athanor_id, turn, question, status, Map.get(replied, :said)),
+              do: {:question, row}
+
+        _other ->
+          []
+      end)
+
+    # A question's row is what its thread's room reads for its person.
+    if Enum.any?(written, &match?({:question, _row}, &1)), do: settled!(actor, thread.id)
+    written
   end
 
   defp rows(written) do
     Enum.map(written, fn
       {:text, row} -> row
       {:ask, %{message: row}} -> row
+      {:question, row} -> row
     end)
   end
+
+  @question_states ~w(pending answered submitted declined withdrawn ended expired)
+
+  @doc """
+  The open turn's pending questions ended, held to its fence
+  (`attrs.fence`): every one as `ended` when its program's session ended
+  while the turn goes on, since a question dies with the session that asked
+  it; or, with `:question`, that one as `expired`, its wait past. Answers
+  the rows it moved; `{:error, :superseded}` for a fence another process
+  moved.
+  """
+  @spec end_questions(Prima.Actor.t(), String.t(), map()) :: {:ok, [map()]} | {:error, term()}
+  def end_questions(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) and is_map(attrs) do
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.end_questions", fn ->
+      Arca.Repo.locking_transaction(fn ->
+        turn = open!(own!(athanor_id, turn_id, attrs))
+        _thread = locked_thread!(athanor_id, turn.thread_id)
+
+        moved =
+          case Map.get(attrs, :question) do
+            nil -> question_ended!(athanor_id, turn, nil, "ended", nil)
+            question -> question_ended!(athanor_id, turn, question, "expired", nil)
+          end
+
+        if moved != [], do: settled!(actor, turn.thread_id)
+        moved
+      end)
+    end)
+    |> Arca.Data.project()
+  end
+
+  def end_questions(%Prima.Actor{}, _turn_id, _attrs), do: {:error, :no_athanor}
+
+  @doc """
+  The thread `thread_id`'s question row `row_id` and its turn, read for a
+  reply: `{:ok, %{row: row, turn: turn}}`, or `{:error, :not_found}` for
+  a row that is no question of that thread.
+  """
+  @spec question(Prima.Actor.t(), String.t(), String.t()) :: {:ok, map()} | {:error, term()}
+  def question(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, row_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) and
+             is_binary(row_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.question", fn ->
+      with %Message{turn_id: turn_id} = row when is_binary(turn_id) <-
+             Arca.Repo.one(
+               from(m in Message,
+                 where: m.athanor_id == ^athanor_id and m.thread_id == ^thread_id,
+                 where: m.id == ^row_id and m.kind == "question"
+               )
+             ),
+           %Turn{} = turn <-
+             Arca.Repo.one(
+               from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^turn_id)
+             ) do
+        {:ok, %{row: row, turn: turn}}
+      else
+        _none -> {:error, :not_found}
+      end
+    end)
+    |> Arca.Data.project()
+  end
+
+  def question(%Prima.Actor{}, _thread_id, _row_id), do: {:error, :no_athanor}
+
+  @doc """
+  A program's question's states, as its row's `status` holds them:
+  `pending` until it ends once, by its person's reply the program took
+  (`answered`, `submitted`, `declined`), by its program (`withdrawn`), by
+  the end of its work or of its program's session (`ended`), or past its
+  wait (`expired`).
+  """
+  @spec question_states() :: [String.t()]
+  def question_states, do: @question_states
+
+  # A program's question of the open turn, as a row of its thread that
+  # waits on its person.
+  # arca:db-raise-ok inside the caller's transaction
+  defp question!(actor, thread, %Turn{} = turn, %{wait_ms: wait_ms} = question) do
+    deadline = DateTime.add(Arca.ServerMetaStorage.now!(), wait_ms, :millisecond)
+
+    payload =
+      question
+      |> Map.delete(:wait_ms)
+      |> Map.new(fn {key, value} -> {to_string(key), value} end)
+      |> Map.reject(fn {_key, value} -> is_nil(value) end)
+      |> Map.put("deadline_at", DateTime.to_iso8601(deadline))
+
+    Arca.ThreadStorage.insert_message!(actor, thread, %{
+      author: Message.agent_author(),
+      sent_by: turn.agent,
+      kind: "question",
+      content: Map.fetch!(question, :text),
+      payload: payload,
+      status: "pending",
+      turn_id: turn.id
+    })
+  end
+
+  # The turn's pending question `question` (nil for every one) ended as
+  # `status`, with the label its person chose (`said`), once: the rows it
+  # moved.
+  # arca:db-raise-ok inside the caller's transaction
+  defp question_ended!(athanor_id, %Turn{} = turn, question, status, said) do
+    now = DateTime.utc_now()
+
+    for row <- pending_questions(athanor_id, turn.id),
+        question in [nil, payload_of(row)["question"]] do
+      payload = if said, do: Map.put(payload_of(row), "said", said), else: payload_of(row)
+
+      {1, [moved]} =
+        from(m in Message,
+          where: m.athanor_id == ^athanor_id and m.id == ^row.id and m.status == "pending",
+          select: m
+        )
+        |> Arca.Repo.update_all(
+          set: [status: status, payload: Jason.encode!(payload), resolved_at: now]
+        )
+
+      moved
+    end
+  end
+
+  # arca:db-raise-ok inside the caller's transaction
+  defp pending_questions(athanor_id, turn_id) do
+    from(m in Message,
+      where: m.athanor_id == ^athanor_id and m.turn_id == ^turn_id,
+      where: m.kind == "question" and m.status == "pending",
+      order_by: [asc: m.seq]
+    )
+    |> Arca.Repo.all()
+  end
+
+  # Every question of the turn still pending ended, its work's end or its
+  # session's: none can be answered any more.
+  # arca:db-raise-ok inside the caller's transaction
+  defp questions_ended!(athanor_id, %Turn{} = turn) do
+    _moved = question_ended!(athanor_id, turn, nil, "ended", nil)
+    :ok
+  end
+
+  defp payload_of(%Message{payload: nil}), do: %{}
+  defp payload_of(%Message{payload: json}), do: Jason.decode!(json)
 
   # What the harness said in the open turn: a post of its agent, naming
   # the model step it is of or the native message.
@@ -5871,7 +6062,13 @@ defmodule Arca.TurnStorage do
         where: s.result_message_id not in subquery(delivering)
       )
 
-    Enum.any?([asks_open, undelivered], &Arca.Repo.exists?/1) or
+    questions =
+      from(m in Message,
+        where: m.athanor_id == ^athanor_id and m.turn_id == ^turn.id,
+        where: m.kind == "question" and m.status == "pending"
+      )
+
+    Enum.any?([asks_open, undelivered, questions], &Arca.Repo.exists?/1) or
       waiting_posts(athanor_id, turn) != []
   end
 

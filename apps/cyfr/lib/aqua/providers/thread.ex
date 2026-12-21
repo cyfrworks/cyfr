@@ -468,6 +468,46 @@ defmodule Aqua.Providers.Thread do
         ),
         Operation.new(
           "thread",
+          "reply",
+          "Answer a program's question",
+          [
+            Arg.new("thread", :string,
+              required: true,
+              description: "The thread whose program asked its person something in its work"
+            ),
+            Arg.new("question", :string,
+              required: true,
+              description: "The question's row in the thread, as the thread shows it"
+            ),
+            Arg.new("choice", :string,
+              description:
+                "The id of one of the question's options, exactly as the program gave it"
+            ),
+            Arg.new("form", :string,
+              bulk: true,
+              description:
+                "A form's values as one JSON object, by field name: what the person typed, which no record of the call keeps"
+            ),
+            Arg.new("decline", :boolean,
+              description: "Decline the question, where its program documents a way to"
+            )
+          ],
+          answers: [
+            record("replied", [flag("replied")],
+              description: "The answer was handed to the program, once"
+            )
+          ],
+          kind: :write,
+          planes: [:external],
+          consent: :interactive,
+          words: %{
+            title: "Answer the program's question",
+            sentence: "The program gets this answer once. It goes on from there.",
+            labels: [{"thread", "Thread"}, {"question", "Question"}, {"choice", "Choice"}]
+          }
+        ),
+        Operation.new(
+          "thread",
           "start_afresh",
           "Start a thread afresh",
           [
@@ -1628,6 +1668,19 @@ defmodule Aqua.Providers.Thread do
     end
   end
 
+  # A program's question answered by its person alone: this operation is
+  # the person's own plane's (`planes: [:external]`, `consent:
+  # :interactive`), so no turn, crew member, schedule or key can call it.
+  # The form's values go to the program and nowhere else.
+  defp act("reply", ctx, id, %{"question" => question} = args) do
+    with {:ok, reply} <- replied(args),
+         :ok <- Tape.reply(ctx, id, question, reply) do
+      {:ok, %{replied: true}}
+    else
+      {:error, reason} -> {:error, refusal(reason, id)}
+    end
+  end
+
   defp act("start_afresh", ctx, id, %{"generation" => generation}) do
     case Tape.start_afresh(ctx, id, generation) do
       :ok -> {:ok, %{afresh: true}}
@@ -2093,6 +2146,25 @@ defmodule Aqua.Providers.Thread do
 
   defp refusal(reason, id), do: translate(reason, id)
 
+  # One answer: a choice, a form's values as a JSON object, or a decline.
+  defp replied(%{"choice" => choice} = args) when is_binary(choice) and choice != "",
+    do: alone(args, "choice", %{outcome: "chosen", choice: choice})
+
+  defp replied(%{"form" => form} = args) when is_binary(form) do
+    case Jason.decode(form) do
+      {:ok, %{} = values} -> alone(args, "form", %{outcome: "submitted", form: values})
+      _not_an_object -> {:error, :reply_unread}
+    end
+  end
+
+  defp replied(%{"decline" => true} = args), do: alone(args, "decline", %{outcome: "declined"})
+  defp replied(_args), do: {:error, :reply_unread}
+
+  defp alone(args, given, reply) do
+    others = Map.take(args, ~w(choice form decline) -- [given])
+    if map_size(others) == 0, do: {:ok, reply}, else: {:error, :reply_unread}
+  end
+
   defp translate(:not_found, id), do: {:not_found, "thread", id}
 
   defp translate(:working, _id),
@@ -2105,6 +2177,20 @@ defmodule Aqua.Providers.Thread do
 
   defp translate(:turn_open, _id),
     do: {:conflict, "Work is running in this thread. Stop it first, then start afresh."}
+
+  defp translate(:answered, _id), do: {:conflict, "This question was already answered."}
+
+  defp translate(:ended, _id),
+    do: {:conflict, "This question has ended, so your answer was not sent."}
+
+  defp translate(:gone, _id),
+    do: {:conflict, "The program no longer needs an answer, so yours was not sent."}
+
+  defp translate(:not_offered, _id),
+    do: {:invalid_argument, "That is not an answer this question takes."}
+
+  defp translate(:reply_unread, _id),
+    do: {:invalid_argument, "An answer is one choice, a form's values, or a decline."}
 
   defp translate(:session_moved, _id),
     do: {:conflict, "This thread has gone on since, so there is nothing to start afresh."}
