@@ -618,8 +618,15 @@ func TestABoxUpdatesOnlyWhileUnlocked(t *testing.T) {
 	if got := b.shown(t, func(updateRead) bool { return true }); got.Control != nil {
 		t.Fatalf("a locked box shows %+v", got.Control)
 	}
-	b.Press(StepApp)
-	b.Press(StepCheck)
+	for _, step := range []string{StepApp, StepStack, StepCheck} {
+		b.Press(step)
+		b.Service.mu.Lock()
+		working := b.update.working
+		b.Service.mu.Unlock()
+		if working != "" {
+			t.Fatalf("a locked box took the press %q", step)
+		}
+	}
 	turn := func(unlocked bool) {
 		open.Store(unlocked)
 		b.Service.mu.Lock()
