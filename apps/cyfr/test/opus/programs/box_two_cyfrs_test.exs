@@ -146,6 +146,35 @@ defmodule Opus.Programs.BoxTwoCyfrsTest do
              ])
   end
 
+  # A person's one sign-in of a program is one in its CYFR: the same row's
+  # in another CYFR neither ends it nor is found in its place.
+  test "a program's sign-in in B leaves A's of the same athanor and row running", %{a: a, b: b} do
+    {:ok, a_row} = program_row(a, "signs-in")
+    {:ok, b_row} = program_row(b, "signs-in")
+    b_row = renumbered!(b, b_row, a_row.id)
+    start = %{rows: 24, cols: 80, args: [Programs.Definition.sign_in_word()]}
+
+    assert {:ok, a_login} = Programs.start(a, a_row.id, start)
+    assert {:ok, b_login} = Programs.start(b, b_row.id, start)
+    assert {:ok, [%{session: ^a_login, sign_in: true}]} = Programs.running(a)
+    assert {:ok, [%{session: ^b_login, sign_in: true}]} = Programs.running(b)
+
+    :ok = Programs.end_sign_in(b, "signs-in")
+    monitor = Process.monitor(login(b, b_row))
+    assert_receive {:DOWN, ^monitor, :process, _pid, _reason}, 5_000
+    assert {:ok, [%{session: ^a_login}]} = Programs.running(a)
+    assert {:ok, []} = Programs.running(b)
+  end
+
+  defp login(ctx, row) do
+    key = Programs.Terminal.sign_in_key(ctx.instance, row.id)
+
+    case Registry.lookup(Programs.Registry, key) do
+      [{pid, _instance}] -> pid
+      [] -> spawn(fn -> :ok end)
+    end
+  end
+
   # A program's holder holds a ticket of its owner's opening while it holds
   # the owner, so a close's count includes it: an idle close is busy.
   test "a program held in B is a ticket of B's opening a close counts, given back at its release",

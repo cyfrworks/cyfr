@@ -28,6 +28,7 @@ type wireVectors struct {
 	CodeWait     int64               `json:"code_wait_ms"`
 	CheckWait    int64               `json:"check_wait_ms"`
 	Ways         []string            `json:"ways"`
+	SignInWord   string              `json:"sign_in_word"`
 	Config       map[string]string   `json:"config"`
 	Counts       []string            `json:"counts"`
 	Accountings  []string            `json:"accountings"`
@@ -153,7 +154,7 @@ func TestTheWiresBoundsAndVocabulariesAreTheVectors(t *testing.T) {
 		t.Fatalf("the vectors' version and bounds are %d, %d, %d, %d, %d, %d, %d", v.Version, v.MaxLineBytes, v.MaxIDBytes, v.MaxList, v.MaxDetail, v.VersionWait, v.UpdateWait)
 	}
 	if v.LinkWait != LinkWait.Milliseconds() || v.SignInWait != SignInWait.Milliseconds() ||
-		v.CodeWait != CodeWait.Milliseconds() || v.CheckWait != CheckWait.Milliseconds() || !reflect.DeepEqual(ways, v.Ways) {
+		v.CodeWait != CodeWait.Milliseconds() || v.CheckWait != CheckWait.Milliseconds() || !reflect.DeepEqual(ways, v.Ways) || v.SignInWord != SignInWord {
 		t.Fatalf("a sign-in's and a check's bounds and ways are the vectors': %d, %d, %d, %d, %v", v.LinkWait, v.SignInWait, v.CodeWait, v.CheckWait, v.Ways)
 	}
 	config := map[string]string{}

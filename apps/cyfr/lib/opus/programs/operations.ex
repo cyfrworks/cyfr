@@ -36,8 +36,8 @@ defmodule Opus.Programs.Operations do
   its id and epoch, and answers the versions before and after, `before`
   nil for an install, or the driver's words, the updater's own among
   them, to that caller alone. `sign_in` starts the program's own login
-  there (`Opus.Brain.sign_in/3`) and answers its page, `auth_link`, its
-  way and, for a device code, the `code` to enter on it; `sign_in_code`
+  there (`Opus.Brain.sign_in/3`) and answers its page, `auth_link`, and
+  its way, for a program whose login names one; `sign_in_code`
   hands the login the code the page showed, or none, and answers once the
   program's own account answer, read after the login's end, says it
   signed in (`Opus.Brain.code/4`). The page and the code pass through to
@@ -865,12 +865,7 @@ defmodule Opus.Programs.Operations do
        [
          Arg.new("name", :string, required: true),
          Arg.new("way", :string, required: true, enum: Opus.Brain.Wire.ways()),
-         Arg.new("auth_link", :string, required: true, description: "The sign-in's page"),
-         Arg.new("code", :string,
-           required: true,
-           nullable: true,
-           description: "The code the page asks for, for a sign-in that shows one"
-         )
+         Arg.new("auth_link", :string, required: true, description: "The sign-in's page")
        ]},
       description: "The sign-in started"
     )
@@ -1691,7 +1686,11 @@ defmodule Opus.Programs.Operations do
   defp own_running(ctx, %{id: row_id}, true) do
     case Opus.Programs.running(ctx) do
       {:ok, sessions} ->
-        case Enum.filter(sessions, &match?(%{by: :person, row_id: ^row_id}, &1)) do
+        # A sign-in of the program is no terminal of its own to attach to.
+        case Enum.filter(
+               sessions,
+               &match?(%{by: :person, row_id: ^row_id, sign_in: false}, &1)
+             ) do
           [] ->
             {:ok, nil}
 
@@ -1830,14 +1829,14 @@ defmodule Opus.Programs.Operations do
     end
   end
 
-  # A sign-in's page and code go to the caller alone, under keys every log
-  # and the request's record redact (`auth_link` and `code`,
-  # `Prima.Sanitizer`), so neither is kept.
+  # A sign-in's page goes to the caller alone, under a key every log and
+  # the request's record redact (`auth_link`, `Prima.Sanitizer`), so it is
+  # not kept.
   defp handle_sign_in(ctx, args) do
     with {:ok, name, row} <- shown_program(ctx, args) do
       case Opus.Brain.sign_in(ctx, row.id, row.epoch) do
-        {:ok, %{way: way, link: link, code: code}} ->
-          {:ok, %{name: name, way: way, auth_link: link, code: code}}
+        {:ok, %{way: way, link: link}} ->
+          {:ok, %{name: name, way: way, auth_link: link}}
 
         {:error, reason} ->
           {:error, brain_refusal(reason, name, :sign_in)}

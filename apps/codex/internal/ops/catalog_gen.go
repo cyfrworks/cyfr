@@ -15307,8 +15307,6 @@ type ProgramsSignInAnswer struct {
 	Way  ProgramsSignInAnswerWay `json:"way"`
 	// The sign-in's page
 	AuthLink string `json:"auth_link"`
-	// The code the page asks for, for a sign-in that shows one
-	Code *string `json:"code"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -15322,12 +15320,12 @@ func (answer *ProgramsSignInAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ProgramsSignInAnswerWay is one of "link_code", "device_code", "link".
+// ProgramsSignInAnswerWay is one of "link_code", "link".
 type ProgramsSignInAnswerWay string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *ProgramsSignInAnswerWay) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "link_code", "device_code", "link")
+	return decodeEnum(data, (*string)(value), "link_code", "link")
 }
 
 // ProgramsSignInCodeAnswer is what programs.sign_in_code answers.

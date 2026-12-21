@@ -229,7 +229,8 @@ defmodule Opus.Programs.Definition do
   # The program brains CYFR ships a driver for: the row's name, the title a
   # person reads, and the command its install form is prefilled with, the
   # driver first and then the program where its vendor's installer leaves
-  # it, which the driver installs on the row's terminal.
+  # it, which the driver installs on the row's terminal, and how the
+  # program is signed in (`brains/0`).
   # `Arca.ProgramStorage.driver/1` is the one list of driver words; a
   # test holds each command to it.
   @brains [
@@ -242,7 +243,7 @@ defmodule Opus.Programs.Definition do
     %{
       name: "openai-codex",
       title: "OpenAI Codex",
-      sign_in: :required,
+      sign_in: :terminal,
       command: "cyfr-codex codex"
     },
     %{
@@ -286,7 +287,7 @@ defmodule Opus.Programs.Definition do
   @type brain :: %{
           name: String.t(),
           title: String.t(),
-          sign_in: :required | :optional,
+          sign_in: :required | :terminal | :optional,
           command: String.t()
         }
 
@@ -294,13 +295,25 @@ defmodule Opus.Programs.Definition do
   The program brains a person can connect, in the order Aqua's setup
   lists them: each a row whose talk is brain, with a kept folder, named `name`, whose
   command is `command`. `sign_in` says whether the program answers only
-  once signed in to the person's own plan (`:required`), or also unsigned,
-  on models of its own that cost nothing (`:optional`). The one source of a brain's install: Set up
+  once signed in to the person's own plan, by a login that names its page
+  (`:required`, `Opus.Brain.sign_in/3`) or by one the person follows on
+  a terminal of the program (`:terminal`, `sign_in_word/0`), or also
+  unsigned, on models of its own that
+  cost nothing (`:optional`). The one source of a brain's install: Set up
   (`PrismWeb.SetUpComponent`, on the Aqua and Programs pages) makes its
   row from it once the person confirms it, and it runs nothing itself.
   """
   @spec brains() :: [brain()]
   def brains, do: @brains
+
+  @doc """
+  The one word that follows a brain's command on a terminal to open the
+  program's sign-in there: its driver runs its program's own login for it,
+  with the words that login takes (the brain wire's vector,
+  `sign_in_word`).
+  """
+  @spec sign_in_word() :: String.t()
+  def sign_in_word, do: "cyfr-sign-in"
 
   @doc "The program brain named `name` (`brains/0`), or nil."
   @spec brain(String.t()) :: brain() | nil
