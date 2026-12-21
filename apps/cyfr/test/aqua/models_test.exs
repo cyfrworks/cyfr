@@ -208,7 +208,7 @@ defmodule Aqua.ModelsTest do
         env: %{}
       })
 
-    assert Aqua.known_program(ctx, agent) == nothing
+    assert Aqua.known_program(ctx, agent) == %{nothing | shown: {row.id, row.epoch}}
 
     listing = %{models: [%{id: "opus", name: "Opus", efforts: []}], access: [], default: nil}
     checked = %{at: ~U[2026-12-09 10:00:00Z], ready: false, reason: nil}
@@ -220,6 +220,7 @@ defmodule Aqua.ModelsTest do
 
     assert Aqua.known_program(ctx, agent) ==
              Map.merge(nothing, %{
+               shown: {row.id, row.epoch},
                program: :available,
                version: "2.1.337",
                account: :signed_out,
@@ -232,7 +233,7 @@ defmodule Aqua.ModelsTest do
     assert Aqua.known_program(ctx, %{"brain_ref" => "r:local.openai"}) == nothing
 
     {:ok, _raised} = Arca.ProgramStorage.bump_epoch(actor, row.id)
-    assert Aqua.known_program(ctx, agent) == nothing
+    assert Aqua.known_program(ctx, agent) == %{nothing | shown: {row.id, row.epoch + 1}}
   end
 
   test "a model status needs a context" do
