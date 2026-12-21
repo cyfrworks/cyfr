@@ -21,9 +21,22 @@ import (
 func startProgram(t *testing.T) *wireSession {
 	t.Helper()
 	home := t.TempDir()
+	putSDK(t, home)
 	t.Setenv("HOME", home)
 	t.Setenv(fakeEnv, "1")
 	return startDriverWith(t, home, []string{os.Args[0]}, func(c *brainwire.Conn) { c.Runs(program, []string{os.Args[0]}, home) })
+}
+
+// putSDK puts the SDK in the row's folder `home` as an update leaves it.
+func putSDK(t *testing.T, home string) {
+	t.Helper()
+	at := sdk.Path(home, "package.json")
+	if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(at, []byte(`{"name":"@anthropic-ai/claude-agent-sdk","version":"0.3.353"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // The program is held to the driver's floor, read from its own words
@@ -94,6 +107,7 @@ func TestEachOfClaudeCodesToolsReadsAsItsKind(t *testing.T) {
 func claudeStandIn(t *testing.T, says string, status int) *wireSession {
 	t.Helper()
 	home := t.TempDir()
+	putSDK(t, home)
 	bin := filepath.Join(home, ".local", "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)

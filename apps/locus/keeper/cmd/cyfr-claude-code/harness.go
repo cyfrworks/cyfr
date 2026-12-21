@@ -21,18 +21,21 @@ import (
 // jobs written to it and the lines it answers, which carry the SDK's own
 // types (sdk.d.ts of the version sdk/package.json pins).
 
-// nodePath, bridgePath and sdkPath are the image's (Dockerfile.locus), each
-// absolute, so neither a `node` nor a package of the person's is found in
+// nodePath and bridgePath are the image's (Dockerfile.locus), each
+// absolute, so no `node` of the person's is found in
 // their place, and stubBinary is CYFR's MCP stdio server. Vars, so a test can
 // put a stand-in there.
 var (
 	nodePath   = "/usr/local/bin/node"
 	bridgePath = "/opt/cyfr/lib/claude-code/bridge.mjs"
-	sdkPath    = "/opt/cyfr/lib/claude-code/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs"
 	stubBinary = "/opt/cyfr/bin/cyfr-stub"
 )
 
-func bridgeArgv() []string { return []string{nodePath, bridgePath, sdkPath} }
+// bridgeArgv starts the bridge on the SDK in the row's folder `home`, where
+// the program's install and its update put it.
+func bridgeArgv(home string) []string {
+	return []string{nodePath, bridgePath, sdk.Path(home, "sdk.mjs")}
+}
 
 // job is one line to the bridge.
 func job(members map[string]any) []byte {

@@ -215,6 +215,9 @@ def main():
         for owner in (OWNER, OTHER):
             status, synced, _ = c.sync(owner, [PROGRAM, probe(home="kept"), *wrong])
             expect(status == 200, "an owner of the brain row, kept, is synced", synced)
+        # The SDK as Claude Code's update leaves it in each folder.
+        for owner, home in ((OWNER, HOME), (OTHER, OTHER_HOME)):
+            folder(c, "mkdir -p .local/share/cyfr/claude-code && cp -r /opt/cyfr/lib/claude-code/node_modules .local/share/cyfr/claude-code/", owner=owner, home=home)
         plant(c, ".claude.json", json.dumps(THEIRS))
         plant(c, SIGN_IN, '{"FAKE-SIGNIN-CANARY":"the sign-in a person made"}')
 

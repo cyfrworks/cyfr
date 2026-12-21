@@ -53,6 +53,8 @@ type starting struct {
 }
 
 type driver struct {
+	// home is the row's folder.
+	home       string
 	command    []string
 	c          *brainwire.Conn
 	socketName string
@@ -100,8 +102,9 @@ type driver struct {
 	spent    ledger
 }
 
-func newDriver(command []string, c *brainwire.Conn, _ string) brainwire.Driver {
+func newDriver(command []string, c *brainwire.Conn, home string) brainwire.Driver {
 	return &driver{
+		home:       home,
 		command:    command,
 		c:          c,
 		socketName: toolsock.Name,
@@ -216,7 +219,7 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 	if packs == nil {
 		packs = []string{}
 	}
-	h, err := d.c.Spawn(bridgeArgv())
+	h, err := d.c.Spawn(bridgeArgv(d.home))
 	if err != nil {
 		return brainwire.Fail(1, brainwire.WhyUnrunnable, "")
 	}
@@ -352,7 +355,7 @@ func (d *driver) ask(work map[string]any, bound time.Duration, done func(*reply,
 		return done(nil, brainwire.ErrNotStarted)
 	}
 	work["claude"] = claude
-	h, err := d.c.Spawn(bridgeArgv())
+	h, err := d.c.Spawn(bridgeArgv(d.home))
 	if err != nil {
 		return done(nil, err)
 	}

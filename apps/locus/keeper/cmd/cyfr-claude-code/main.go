@@ -58,6 +58,16 @@ func run(command []string) int {
 	return brainwire.Main(driverName, program, command, newDriver)
 }
 
+// sdk is Anthropic's TypeScript SDK, which the bridge speaks to Claude Code
+// through, at the version cmd/cyfr-claude-code/sdk pins.
+var sdk = brainwire.Beside{
+	Title: "Anthropic's Agent SDK",
+	Name:  "@anthropic-ai/claude-agent-sdk",
+	Pin:   "/opt/cyfr/lib/claude-code",
+	Dir:   ".local/share/cyfr/claude-code",
+	Floor: [3]int{0, 3, 353},
+}
+
 // program is Claude Code as Anthropic's installer installs it and its own
 // updater updates it, and the oldest version this driver was proved against.
 var program = brainwire.Program{
@@ -68,6 +78,7 @@ var program = brainwire.Program{
 	VersionWords: []string{"--version"},
 	VersionLine:  "%s (Claude Code)",
 	Floor:        [3]int{2, 1, 318},
+	Beside:       &sdk,
 	// Seen in Claude Code 2.1.353: a claude.ai page, opened on any machine,
 	// and the code it shows pasted into the terminal.
 	SignIn:  brainwire.SignIn{Words: []string{"auth", "login"}},

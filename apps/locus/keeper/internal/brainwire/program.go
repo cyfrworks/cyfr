@@ -52,6 +52,9 @@ type Program struct {
 	VersionWords []string
 	VersionLine  string
 	Floor        [3]int
+	// Beside is what the driver needs of the program's vendor beside the
+	// program, nil for nothing (beside.go).
+	Beside *Beside
 	// Account reads what the program says of its account by its documented
 	// way (status.go), nil for one that has none.
 	Account func(*Probe) (Account, error)
@@ -188,7 +191,12 @@ func (c *Conn) check(cancel <-chan struct{}) {
 		c.refusal = &checked{WhyUnsupported, fmt.Sprintf("%s named no version CYFR reads; CYFR drives %s or later.", p.Title, p.floor()), program, version}
 	case Outdated:
 		words := fmt.Sprintf("%s %s is older than %s, the first CYFR drives", p.Title, version, p.floor())
-		if len(p.Update) > 0 {
+		if !below(version, p.Floor) {
+			words = fmt.Sprintf("%s needs %s, which its update fetches", p.Title, p.Beside.Title)
+		}
+		if !c.managed && !below(version, p.Floor) {
+			words += fmt.Sprintf("; edit this row's command to `%s %s`, then update it", c.name, p.Word)
+		} else if len(p.Update) > 0 {
 			words += "; update it on the Programs page"
 		}
 		c.refusal = &checked{WhyOutdated, words + ".", program, version}
@@ -216,7 +224,7 @@ func (c *Conn) readVersion(stop <-chan struct{}) (version, program string) {
 	switch {
 	case version == "":
 		return "", Unknown
-	case below(version, c.program.Floor):
+	case below(version, c.program.Floor), !c.program.Beside.stands(c.home):
 		return version, Outdated
 	}
 	return version, Available
@@ -451,6 +459,11 @@ func (c *Conn) upkeep(id, what, before string, cmd *exec.Cmd, cancel <-chan stru
 	cmd.Dir = c.home
 	cmd.Stdout = c.ErrOut
 	ran, err := c.runBounded(cmd, cmd.Args, stop)
+	if beside := c.program.Beside; beside != nil && err == nil && ran.Status == 0 {
+		what = "update of " + beside.Title
+		fetch := beside.fetch(c.home, c.ErrOut)
+		ran, err = c.runBounded(fetch, fetch.Args, stop)
+	}
 	reading, read := within(c.versionWait(), cancel)
 	defer read()
 	after, program := c.readVersion(reading)
