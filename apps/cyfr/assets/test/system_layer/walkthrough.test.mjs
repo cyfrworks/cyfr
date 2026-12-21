@@ -64,7 +64,7 @@ beforeEach(() => {
   const doc = new EventTarget()
   const win = new EventTarget()
   const root = new Map()
-  page = {doc, on: new Map(), now: 0, frames: [], focused: [], pushed: []}
+  page = {doc, on: new Map(), kept: new Map(), now: 0, frames: [], focused: [], pushed: []}
   const body = {}
   Object.assign(doc, {
     body, activeElement: body,
@@ -117,8 +117,13 @@ function step(dataset) {
       page.pushed.push([to, event, params])
       page.answered = answered
     },
-    js: () => ({navigate: (to) => page.pushed.push(["navigate", to])})
+    js: () => ({
+      navigate: (to) => page.pushed.push(["navigate", to]),
+      ignoreAttributes: (of, names) => page.kept.set(of, names)
+    })
   })
+  page.on.set("#walkthrough", el)
+  for (const [selector, part] of Object.entries(all)) page.on.set(selector, part)
   hook.mounted()
   const ring = all["#walkthrough-ring"]
   return {hook, el, words, card, ring, tip: all["#walkthrough-tip"], turn: (data) => { Object.assign(el.dataset, data); hook.updated() }}
@@ -152,6 +157,42 @@ test("a target gone a moment is waited for; one that stays gone offers the way t
   page.on.set("#it", it)
   frame()
   assert.equal(el.dataset.away, undefined)
+})
+
+// The server's answer drawn over the card, as LiveView draws it: every
+// attribute its markup does not hold goes, but those it was told to leave.
+function redrawn({hook, el, ring, card, tip}, given = ["moves", "place", "turns", "keep"]) {
+  for (const part of [el, ring, card, tip]) {
+    const left = page.kept.get(part) || []
+    for (const name of Object.keys(part.dataset)) {
+      if (!given.includes(name) && !left.includes(`data-${name}`)) delete part.dataset[name]
+    }
+    if (!left.includes("style")) part.style = {}
+  }
+  hook.updated()
+}
+
+test("the server's answer leaves the card where it stands, with its way there, before any frame", () => {
+  const it = element(box(400, 300, 200, 40))
+  page.on.set("#it", it)
+  const at = step({turns: '[{"when":null,"target":"#none"},{"when":"#it","target":"#it"}]'})
+  const {el, ring, card, tip} = at
+  const drawn = () => structuredClone([el.dataset, ring.style, card.style, tip.style, tip.dataset])
+  frame()
+  assert.equal(el.dataset.met, "true")
+  assert.equal(ring.style.visibility, "visible")
+  assert.equal(tip.dataset.side, "right")
+  let before = drawn()
+  redrawn(at)
+  assert.deepEqual(drawn(), before)
+
+  page.on.delete("#it")
+  frame(LOST_MS + 100)
+  assert.equal(el.dataset.away, "true")
+  assert.equal(card.style.visibility, "visible")
+  before = drawn()
+  redrawn(at)
+  assert.deepEqual(drawn(), before)
 })
 
 test("a target gone away is said to the server once, and again only after it was back", () => {

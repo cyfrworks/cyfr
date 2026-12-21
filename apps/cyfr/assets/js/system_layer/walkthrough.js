@@ -61,6 +61,15 @@ export const GOING_MS = 8000
 // How long a target newly pointed at is kept in sight while the page it is
 // on still draws itself, unless the person moves the page first.
 export const REVEAL_MS = 3000
+// What the hook alone writes: the server's drawing of the card again, at any
+// of its answers, leaves these as they are, so the card and its way there
+// never go until the next frame.
+const OWN = {
+  "#walkthrough": ["data-away", "data-met"],
+  "#walkthrough-ring": ["style"],
+  "#walkthrough-card": ["style"],
+  "#walkthrough-tip": ["style", "data-side"]
+}
 const MOVES = ["wheel", "touchstart", "pointerdown", "keydown"]
 
 const box = (left, top, right, bottom) => ({left, top, right, bottom, width: right - left, height: bottom - top})
@@ -161,6 +170,7 @@ const Walkthrough = {
     if (on && !this.frame) {
       this.until = performance.now() + GOING_MS
       this.focusing = "card"
+      for (const [part, names] of Object.entries(OWN)) this.js().ignoreAttributes(find(part), names)
       const each = () => {
         this.frame = requestAnimationFrame(each)
         this.follow()
