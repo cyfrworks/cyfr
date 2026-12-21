@@ -26,7 +26,7 @@ defmodule PrismWeb.ProgramsLiveTest do
   import Cyfr.Test.ChatFixture, only: [held: 1]
 
   import Cyfr.Test.ScriptedBackends,
-    only: [drives!: 4, sent!: 1, stands!: 3, status: 1, status: 2]
+    only: [drives!: 4, sent!: 1, stands!: 3, status: 2]
 
   setup %{conn: conn} do
     user = test_user()
