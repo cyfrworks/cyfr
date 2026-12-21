@@ -1565,10 +1565,8 @@ defmodule Opus.Schedules.ProviderTest do
       assert {:ok, %{details: %{"schedule" => "nightly"}, takes: %{"schedule_id" => ^id}}} =
                Sanctum.Catalog.describe(ctx, "schedule.delete", %{"schedule_id" => "nightly"})
 
-      assert %{title: "Delete the schedule", sentence: sentence} =
+      assert %{title: "Delete the schedule", sentence: nil} =
                Sanctum.Catalog.words("schedule.delete")
-
-      assert is_binary(sentence)
 
       assert {:ok, %{deleted: true, schedule_id: ^id, name: "nightly"}} =
                Provider.handle("schedule", ctx, %{"action" => "delete", "schedule_id" => id})

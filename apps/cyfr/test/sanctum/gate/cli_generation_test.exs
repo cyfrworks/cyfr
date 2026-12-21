@@ -223,6 +223,11 @@ defmodule Sanctum.Gate.CliGenerationTest do
 
     assert Cli.render([by_person]) =~
              ~s("example.revoke": {Arg: "name", Person: true, Sentence: "The example stops working.", )
+
+    # Words with no sentence carry an empty one, which the command prints
+    # nothing for.
+    assert Cli.render([%{by_person | words: %{title: "Revoke the example", sentence: nil}}]) =~
+             ~s("example.revoke": {Arg: "name", Person: true, Sentence: "", )
   end
 
   test "drift comparison preserves literals, tokens and comment boundaries" do
