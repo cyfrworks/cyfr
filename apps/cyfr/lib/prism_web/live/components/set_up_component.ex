@@ -122,16 +122,10 @@ defmodule PrismWeb.SetUpComponent do
     socket = socket |> assign(Map.delete(assigns, :start)) |> held()
     socket = returned(socket, before)
 
-    step =
-      case {opened?, assigns[:start]} do
-        {true, {:sign_in, row}} -> &terminal(&1, :sign_in, row)
-        {true, {:check, _row}} -> &check/1
-        {true, {start, row}} when start in [:install, :update] -> &install(&1, row)
-        _none -> nil
-      end
+    if program != nil and opened? and assigns[:start] != nil do
+      {:noreply, socket} =
+        CyfrWeb.ContextGuard.guard(socket, &{:noreply, started(&1, assigns.start)})
 
-    if program != nil and step do
-      {:noreply, socket} = CyfrWeb.ContextGuard.guard(socket, &{:noreply, step.(&1)})
       {:ok, remember(socket)}
     else
       {:ok, remember(socket)}
@@ -250,6 +244,11 @@ defmodule PrismWeb.SetUpComponent do
        end}
     end)
   end
+
+  # The step the pressed row started the window on (`start/1`).
+  defp started(socket, {:sign_in, row}), do: terminal(socket, :sign_in, row)
+  defp started(socket, {:check, _row}), do: check(socket)
+  defp started(socket, {step, row}) when step in [:install, :update], do: install(socket, row)
 
   defp terminal(socket, what, row \\ nil) do
     %{program: %{name: name}, facts: facts} = socket.assigns
