@@ -358,6 +358,10 @@ defmodule Opus do
   def run_services,
     do: for(%{service: :runtime, name: name} <- Opus.Memory.endpoints([]), do: name)
 
+  @doc "The most a check of a program takes. See `Opus.Brain.check_bound_ms/0`."
+  @spec check_bound_ms() :: pos_integer()
+  defdelegate check_bound_ms(), to: Opus.Brain
+
   @typedoc """
   A child admitted for the runner that runs its parent: what
   `Opus.Dispatch.claim/4` answers, with `:input`, the call document the
