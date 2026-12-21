@@ -2469,7 +2469,7 @@ defmodule Opus.BrainTest do
          %{fake: fake, ctx: ctx, row: row} do
       task = Task.async(fn -> Brain.check(ctx, row.id, row.epoch) end)
       %{"t" => "check", "id" => id} = once_driver!(fake, row)
-      words = "Claude Code is not installed."
+      words = "Claude Code is not installed in this row's folder yet; install it first."
       gone = %{"t" => "refused", "id" => id, "reason" => words, "program" => "missing"}
       say(fake, row, gone)
       assert Task.await(task, 10_000) == {:error, {:refused, words}}

@@ -68,6 +68,9 @@ func TestAStatusSaysHowTheProgramStands(t *testing.T) {
 			map[string]any{"program": "available", "version": "2.1.318", "account": "signed_in"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			if c.name == "a folder that may not be searched" && os.Geteuid() == 0 {
+				t.Skip("root reads a folder of mode 000; \"a link to itself\" holds a look that failed for every user")
+			}
 			home := scratchHome(t)
 			c.make(home)
 			t.Cleanup(func() { _ = os.Chmod(filepath.Join(home, ".local", "bin"), 0o755) })

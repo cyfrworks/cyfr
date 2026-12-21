@@ -2834,7 +2834,8 @@ defmodule PrismWeb.AquaLiveTest do
     # Cursor offers no way to say its account, so its row says that and
     # offers its Sign in, whatever its list then answered: that one request
     # needs a sign-in, which is no word of the account. Until it listed a
-    # model nothing calls it connected.
+    # model nothing calls it connected; signed in on this page it is asked
+    # for them again, that refusal being of before its sign-in.
     test "a program that cannot tell its account reads so though its list needs a sign-in",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
@@ -2857,12 +2858,39 @@ defmodule PrismWeb.AquaLiveTest do
       refute has_element?(view, program, "Needs sign-in")
       refute has_element?(view, connected, "Cursor connected")
       refute has_element?(view, "#aqua-run-on")
-      Cyfr.Test.Sandbox.end_views()
 
-      {view, _html} = mount_athanor(conn, "/aqua")
+      view |> element(program <> ~s( [data-test="sign-in"]), "Sign in") |> render_click()
+      sign_in_terminal!(view)
+      ScriptedBackends.end_terminals(fake, row.id)
       listed? = fn -> has_element?(view, connected, "Cursor connected") and idle?(view) end
       drives!(fake, row, listed?, asks.(listing()))
       assert has_element?(view, program, "Cannot tell")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a check that finds its program gone leaves the row Install, and no Check",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "claude-code")
+      program = "#aqua-program-claude-code"
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+      check!(view)
+      words = "Claude Code is not installed in this row's folder yet; install it first."
+
+      drives!(
+        fake,
+        row,
+        fn -> has_element?(view, program, "Not installed") and idle?(view) end,
+        %{
+          "check" =>
+            &%{"t" => "refused", "id" => &1["id"], "reason" => words, "program" => "missing"},
+          "status" => &gone(&1["id"])
+        }
+      )
+
+      assert has_element?(view, program <> " button", "Install")
+      refute has_element?(view, program <> " button", "Check")
       Cyfr.Test.Sandbox.end_views()
     end
 

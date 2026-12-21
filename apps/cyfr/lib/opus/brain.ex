@@ -405,7 +405,7 @@ defmodule Opus.Brain do
           account: :signed_in | :key | :signed_out | :not_needed | :unknown | nil,
           plan: String.t() | nil,
           connections: [String.t()],
-          offers: [:update | :check] | nil,
+          offers: [:install | :update | :check] | nil,
           unanswered: %{at: DateTime.t(), reason: String.t() | nil} | nil
         }
 
@@ -416,7 +416,7 @@ defmodule Opus.Brain do
           account: :signed_in | :key | :signed_out | :not_needed | :unknown | nil,
           plan: String.t() | nil,
           connections: [String.t()],
-          offers: [:update | :check] | nil,
+          offers: [:install | :update | :check] | nil,
           unanswered: %{at: DateTime.t(), reason: String.t() | nil} | nil,
           asking: boolean(),
           unsaid: boolean(),
@@ -776,6 +776,7 @@ defmodule Opus.Brain do
           optional(atom()) => term()
         }) :: :ok
   def forget_account(owner) do
+    # A status that read the account before is not kept (`keep_status/3`).
     stands(owner, %{
       account: nil,
       plan: nil,

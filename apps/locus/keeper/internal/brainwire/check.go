@@ -28,9 +28,12 @@ func (c *Conn) startCheck(id string) error {
 	if p == nil || len(p.Check) == 0 {
 		return c.Refuse(id, "This row's command runs no program CYFR checks.")
 	}
-	path, err := exec.LookPath(c.run[0])
-	if err != nil {
-		return c.Refuse(id, fmt.Sprintf("%s is not installed in this row's folder yet; install it first.", p.Title))
+	path, stands := find(c.run[0], c.home)
+	switch stands {
+	case Missing:
+		return c.refuseStanding(id, p.Title+" is not installed in this row's folder yet; install it first.", Missing, "")
+	case Blocked:
+		return c.refuseStanding(id, p.Title+" is in its folder and cannot be run.", Blocked, "")
 	}
 	argv := append(append([]string{}, c.run...), p.Check...)
 	var answer *Event
@@ -119,7 +122,10 @@ func (t *tail) bytes() []byte {
 
 // span says a bound as a person reads it.
 func span(d time.Duration) string {
-	if d >= time.Minute && d%time.Minute == 0 {
+	switch {
+	case d == time.Minute:
+		return "a minute"
+	case d >= time.Minute && d%time.Minute == 0:
 		return fmt.Sprintf("%d minutes", d/time.Minute)
 	}
 	return d.String()
