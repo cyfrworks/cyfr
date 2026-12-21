@@ -130,14 +130,14 @@ async function connectPhase() {
 
   // signed_out: with nobody signed in the app is its sign-in, the whole
   // width of the window, asking whether the person has an @name, over the
-  // app's foot, which offers Update CYFR alone.
+  // app's foot, which offers Check for updates alone.
   const first = await signInPage()
   const ways = await js(first.webContents, `[...document.querySelectorAll("main button, main a.button")].map((b) => b.textContent.trim())`)
   const bounds = first.getBounds()
   const outFoot = await footShown()
   row("signed_out", await signedOut() && ways.join() === "Yes, sign in,No, get your @name" && bounds.x === 0 && bounds.width >= 1000 &&
-    outFoot.join() === "Update CYFR",
-  "the app opens at its sign-in, the whole width of the window, which asks whether the person has an @name, over the foot, which offers Update CYFR alone",
+    outFoot.join() === "Check for updates",
+  "the app opens at its sign-in, the whole width of the window, which asks whether the person has an @name, over the foot, which offers Check for updates alone",
   {ways, bounds, foot: outFoot})
 
   // enrolment_page: the passphrase drawn and given, the ways in, and the
@@ -191,13 +191,13 @@ async function connectPhase() {
 
   // foot: with no CYFR in its list the app is Connect to CYFR Server, one
   // column, the whole width of the window, over its foot, which holds the
-  // account's @name, Sign out and Update CYFR: no list at its left.
+  // account's @name, Sign out and Check for updates: no list at its left.
   const [footAt, pageAt] = [rail().getBounds(), w.getBounds()]
   const footWords = await footShown()
   const title = await js(w.webContents, `document.querySelector("#choose h1").textContent.trim()`)
-  row("foot", title === "Connect to CYFR Server" && footWords.join() === `@${NAME},Sign out,Update CYFR` && pageAt.x === 0 && footAt.x === 0 &&
+  row("foot", title === "Connect to CYFR Server" && footWords.join() === `@${NAME},Sign out,Check for updates` && pageAt.x === 0 && footAt.x === 0 &&
     footAt.width === pageAt.width && footAt.y >= pageAt.y + pageAt.height && footAt.height < 100,
-  "with no CYFR the app is Connect to CYFR Server over its foot, which holds the account's @name, Sign out and Update CYFR, and no list",
+  "with no CYFR the app is Connect to CYFR Server over its foot, which holds the account's @name, Sign out and Check for updates, and no list",
   {title, foot: footWords, footAt, pageAt})
 
   // code_reader: a picture of a CYFR's code, a setup link as long as a

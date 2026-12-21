@@ -82,13 +82,14 @@ type updateOptions struct {
 	again string
 }
 
-// handedOver is the status of the new program the program step ran to
-// finish `cyfr update` as a child, where a running program cannot be
-// replaced by exec (Windows); the child printed its own outcome.
+// handedOver is the status of an update whose outcome is written already: by
+// the new program the program step ran to finish `cyfr update` as a child,
+// where a running program cannot be replaced by exec (Windows), or in the
+// record of the app's own update (updateAppAlone).
 type handedOver struct{ status int }
 
 func (h handedOver) Error() string {
-	return fmt.Sprintf("the updated cyfr exited with status %d", h.status)
+	return fmt.Sprintf("the update ended with status %d, its outcome written", h.status)
 }
 
 // updateProgram is `cyfr update`'s program step: it brings the installed
@@ -425,7 +426,7 @@ func (c caskRoad) fetch(ctx context.Context, out io.Writer, _, target string) (*
 	case err != nil:
 		return nil, fmt.Errorf("The signed checksums of release %s could not be read for the CYFR app (%v); nothing was changed and CYFR runs as it did", target, err)
 	case sum != want:
-		return nil, fmt.Errorf("Homebrew's cyfr cask names other bytes than release %s's signed installer for this Mac; nothing was changed and CYFR runs as it did", target)
+		return nil, unverified{fmt.Errorf("Homebrew's cyfr cask names other bytes than release %s's signed installer for this Mac; nothing was changed and CYFR runs as it did", target)}
 	}
 	return &staged{target: target, sum: sum}, nil
 }

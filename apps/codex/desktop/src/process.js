@@ -5,10 +5,11 @@
 // (tests/fixtures/desktop-process.json): one JSON object a line, each with
 // version 2, its type and exactly its type's fields: text, but for attempt,
 // the proposal's number, id, a departure's or the passkey page's opening's,
-// and offer, an update's, whole ones from 1; forget's and name's home an
+// and offer, an update's question's, whole ones from 1; update-pressed's
+// step one of an update's (policy.js UPDATE_STEPS); forget's and name's home an
 // origin in its one spelling, and name's name a person's name for a CYFR.
 
-import {isName} from "./policy.js"
+import {UPDATE_STEPS, isName} from "./policy.js"
 
 export const VERSION = 2
 
@@ -42,13 +43,17 @@ const FIELDS = {
   "sign-out": {required: []},
   "account-done": {required: ["id", "fragment"]},
   "account-failed": {required: ["id"]},
+  "update-shown": {required: []},
+  "update-hidden": {required: []},
+  "update-pressed": {required: ["step"]},
   update: {required: ["offer"]},
   "update-closed": {required: []}
 }
 
-const FROM_CYFR = ["ready", "signed-in", "signed-out", "not-signed-in", "listed", "unlisted", "account", "home", "opened", "locked", "ending", "left"]
+const FROM_CYFR = ["ready", "signed-in", "signed-out", "not-signed-in", "listed", "unlisted", "account", "home", "opened", "locked", "ending", "left",
+  "update-shown", "update-hidden"]
 const FROM_MAIN = ["store", "home-ready", "lock", "leave", "shutdown", "forget", "name", "sign-out", "account-done",
-  "account-failed", "update", "update-closed"]
+  "account-failed", "update-pressed", "update", "update-closed"]
 
 export class Refused extends Error {
   constructor(reason) {
@@ -117,6 +122,7 @@ export function toCyfr(type, fields = {}) {
     if (whole(key) && !(Number.isSafeInteger(fields[key]) && fields[key] > 0)) throw new Error(`${type} needs ${key} as a whole number from 1`)
     if (["forget", "name"].includes(type) && key === "home" && !isOrigin(fields.home)) throw new Error(`${type} needs home as an origin`)
     if (key === "name" && !isName(fields.name)) throw new Error("name needs a name for a CYFR")
+    if (key === "step" && !UPDATE_STEPS.includes(fields.step)) throw new Error(`${type} needs one of an update's steps`)
     m[key] = fields[key]
   }
   return JSON.stringify(m) + "\n"

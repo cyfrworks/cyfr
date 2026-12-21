@@ -60,7 +60,7 @@ for phase in "$@"; do
   : >"$STATUS"
   timeout 900 dbus-run-session -- xvfb-run -a -s "-screen 0 1400x1000x24" bash -c \
     'env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C.UTF-8 DISPLAY="$DISPLAY" XAUTHORITY="${XAUTHORITY:-}" \
-      DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" CYFR_DIRECTORY_URL="$DIRECTORY" CYFR_DESKTOP_PROOF_FIXTURE="$FIXTURE" \
+      DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" CYFR_DIRECTORY_URL="$DIRECTORY" CYFR_DESKTOP_PROOF_FIXTURE="$FIXTURE" CYFR_NO_UPDATE_CHECK=1 \
       CYFR_DESKTOP_PROOF_PHASE="$PHASE" PROOF_SHOTS="${PROOF_SHOTS:-}" "$APP"; echo $? >"$STATUS"' >&9 2>&1
   around=$?
   # The launch is judged by the app's own status, recorded as the app ends,

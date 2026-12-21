@@ -1,73 +1,84 @@
 "use strict"
-// The page's one read token, from the address main loaded, kept for this
-// window alone: the address keeps no copy of it. updated is main's word
-// that the update this page started opened the app again: the page says
-// how that update ended, as it does for one its own yes started and it
-// saw run; any other record, one a terminal's update left among them, is
-// there on request.
-const fragment = new URLSearchParams(location.hash.slice(1))
-if (fragment.get("read")) {
-  sessionStorage.setItem("read", fragment.get("read"))
-  sessionStorage.setItem("updated", fragment.get("updated") === "1" ? "1" : "")
+// The card beside the update's control, as cyfr says it (internal/desktop/
+// update.go): a line, the question, a command to run in a terminal, a restart
+// still wanted, or what failed. Every press is a navigation to an address main
+// alone answers (states.js ACTS): the page starts nothing itself.
+//
+// The page's one read token, from the address main loaded, kept for this view
+// alone; main says in the fragment what the rail is drawn as and whether the
+// page beside it shows light or dark, as it tells the rail.
+const heard = (hash) => {
+  const asked = new URLSearchParams(hash.slice(1))
+  if (asked.get("read")) sessionStorage.setItem("read", asked.get("read"))
+  if (asked.has("as")) document.documentElement.dataset.as = asked.get("as")
+  if (asked.has("scheme")) document.documentElement.dataset.scheme = asked.get("scheme")
+  history.replaceState(null, "", "/update/")
 }
-history.replaceState(null, "", "/update/")
-const token = sessionStorage.getItem("read") || ""
-let watched = sessionStorage.getItem("updated") === "1"
+heard(location.hash)
 const $ = (id) => document.getElementById(id)
-// The yes is a navigation to an address main alone answers, naming the
-// offer shown by its number: the page starts nothing itself.
+// How long a line stands before it leaves by itself.
+const LINE_MS = 6000
+let leaving = 0
+const press = (address) => location.assign(address)
+// Main lays the view out at the card's own height, beside the control where
+// the rail draws one and beside the person's initial where not. A question
+// and a command were asked for, so they take the keyboard.
+let laid = ""
+function size() {
+  if (!shown) return
+  const {control, card} = shown
+  const asked = card.kind === "question" || card.kind === "terminal"
+  const at = "/update/size?height=" + Math.ceil($("card").getBoundingClientRect().height + 20) + "&at=" + (control ? "control" : "person") + "&keys=" + (asked ? 1 : 0)
+  if (at !== laid) press(laid = at)
+}
+let shown = null
 function show(r) {
-  const o = r.offer
-  if (r.running && pressed) watched = true
-  const ended = watched && !r.running ? r.outcome ?? "" : ""
-  $("status").textContent = r.running ? "CYFR is being updated." : ended || (o ? "" : "Reading the newest release…")
-  $("status").hidden = $("status").textContent === ""
-  $("status").className = ended && r.failed ? "failed" : ""
-  $("releases").textContent = o ? (o.target && o.step === "app"
-    ? `This CYFR app is release ${o.app}; release ${o.target} is the newest.` : `This CYFR app is release ${o.app}.`) : ""
-  $("says").replaceChildren(...(o?.says ?? []).map((line) => {
+  const c = r.card
+  shown = c ? r : null
+  $("card").hidden = !c
+  clearTimeout(leaving)
+  if (!c) return
+  const question = c.kind === "question"
+  $("card").className = c.kind + (c.kind === "line" || question ? "" : " closes")
+  $("title").hidden = !c.title
+  $("title").textContent = c.title || ""
+  $("says").replaceChildren(...c.says.map((said) => {
     const p = document.createElement("p")
-    p.textContent = line
+    p.textContent = said
     return p
   }))
-  $("terminal").hidden = !o?.terminal
-  $("line").textContent = o?.terminal ?? ""
-  $("refused").hidden = !r.refused
-  $("refused").textContent = r.refused ?? ""
-  const yes = $("yes")
-  const offered = !!o?.step && !r.running
-  yes.hidden = !offered
-  if (offered) {
-    yes.href = "/update/start?offer=" + o.offer
-    yes.textContent = o.step === "app" ? `Update the CYFR app to ${o.target}` : `Update your CYFR to ${o.target}`
-  }
-  $("said").hidden = !r.record
-  $("when").textContent = r.at ? `What the last update said, last written ${r.at}` : ""
-  $("record").textContent = r.record ?? ""
-  // What the window's title says, which the system shows: the state, in
-  // its fewest words.
-  document.title = ["Update CYFR", ...(r.running ? ["updating"]
-    : [ended, offered ? `release ${o.target}` : o?.terminal ? "needs a terminal" : ""].filter(Boolean))].join(" — ")
-  // Focus moves only when what it was on changes, the yes appearing or
-  // going, so a read landing never moves it under a key being pressed.
-  const focus = offered ? yes : $("close")
-  if (focus !== focused) {
-    focused = focus
-    focus.focus()
-  }
+  $("command").hidden = $("copy").hidden = !c.command
+  $("command").textContent = c.command || ""
+  $("copy").textContent = "Copy"
+  $("yes").hidden = !(question || c.step)
+  $("yes").textContent = question ? "Update" : c.kind === "restart" ? "Restart" : "Try again"
+  $("yes").href = question ? "/update/start?offer=" + c.offer : "/update/press?step=" + c.step
+  $("no").hidden = !question
+  $("close").hidden = c.kind === "line" || question
+  $("more").hidden = !c.details
+  $("details").textContent = c.details || ""
+  open(false)
+  if (question) $("no").focus()
+  else if (c.command) $("copy").focus()
+  if (c.kind === "line") leaving = setTimeout(() => press("/update/close"), LINE_MS)
+  size()
 }
-let focused = null
-let pressed = false
-$("yes").addEventListener("click", () => { pressed = true })
-// Escape is Close, wherever the focus is.
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") location.assign("/update/close")
+function open(whole) {
+  $("details").hidden = !whole
+  $("more").setAttribute("aria-expanded", String(whole))
+}
+$("more").addEventListener("click", () => {
+  open($("details").hidden)
+  size()
 })
+$("copy").addEventListener("click", () => navigator.clipboard.writeText($("command").textContent).then(
+  () => { $("copy").textContent = "Copied" }, () => { $("copy").textContent = "Select it to copy" }))
+addEventListener("resize", size)
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") press("/update/close") })
 async function watch() {
-  let seen = 0
-  for (;;) {
+  for (let seen = 0;;) {
     try {
-      const r = await fetch("/update/read", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({token, seen})})
+      const r = await fetch("/update/read", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({token: sessionStorage.getItem("read"), seen})})
       if (r.status === 503) return
       if (!r.ok) throw new Error(String(r.status))
       const text = await r.text()
@@ -77,10 +88,9 @@ async function watch() {
         show(answer)
       }
     } catch {
-      $("status").hidden = false
-      $("status").textContent = "What the update offers could not be read."
       await new Promise((r) => setTimeout(r, 2000))
     }
   }
 }
+addEventListener("hashchange", (e) => { heard(new URL(e.newURL).hash) })
 watch()

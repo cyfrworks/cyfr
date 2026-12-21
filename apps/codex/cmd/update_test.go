@@ -905,7 +905,7 @@ func TestUpdateEndsOnTheWayBackAndTheRunningRelease(t *testing.T) {
 	_, end, done := strings.Cut(out, "\nUpdated to release 0.9.0.\n")
 	want := "To go back to release 0.8.0, restore the copy taken before this update:\n" +
 		"  CYFR_FOLDER=" + s.project + " cyfr restore " + s.snapshotDir() + "\n" +
-		"If you use the CYFR app on another computer, update it there: choose Update CYFR in the app.\n" +
+		"If you use the CYFR app on another computer, update it there too, from the menu at its lower left.\n" +
 		"CYFR is running on release 0.9.0.\n"
 	if !done || end != want {
 		t.Errorf("after \"Updated to release 0.9.0.\" the update ended on %q, want %q", end, want)
@@ -3297,7 +3297,51 @@ func TestUpdateShowsTheChangeAndAsks(t *testing.T) {
 	}
 }
 
-// The CYFR app's Update CYFR page shows the change --offer answers, which
+// The question the CYFR app asks says what a person must know before a yes,
+// each sentence only where it applies, and nothing of how the update is made.
+func TestTheAppsQuestionSaysOnlyWhatAppliesHere(t *testing.T) {
+	stays := " Your threads, files, keys and settings stay."
+	copied := " A copy is made first, in case you want to go back."
+	calls := "The stored detail of earlier calls is deleted: what each was given and answered."
+	mine := "Your own changes to docker-compose.yml are not carried over. The copy keeps them."
+	mounts := "Folders you mounted there yourself are no longer mounted."
+	on := "The folder each program keeps is removed, so each person signs their programs in again."
+	off := "Programs set up in a person's own computer stop working, since this computer can no longer run them that way."
+	alone := "Nobody can use it until it has started again." + stays
+	have, none := map[string]string{"CYFR_LOCUS_KVM": "/dev/kvm", "CYFR_LOCUS_TUN": "/dev/net/tun"}, map[string]string{"CYFR_LOCUS_KVM": "", "CYFR_LOCUS_TUN": ""}
+	behind := &composePlan{managed: []imageLine{{value: "a", replacement: "b"}}}
+	for name, c := range map[string]struct {
+		env    map[string]string
+		u      updater
+		edited bool
+		want   []string
+	}{
+		"a plain change":          {none, updater{leaving: callsDetailDeleted, compose: behind, devices: none}, false, []string{alone + copied}},
+		"from before the detail":  {none, updater{leaving: "0.6.0-alpha.22", compose: behind, devices: none}, false, []string{alone + copied, calls}},
+		"a changed compose file":  {none, updater{leaving: callsDetailDeleted, compose: behind, devices: none, unmounted: []string{"cyfr"}}, true, []string{alone + copied, mine, mounts}},
+		"the devices first given": {none, updater{leaving: callsDetailDeleted, compose: behind, devices: have}, false, []string{alone + copied, on}},
+		"the devices gone":        {have, updater{leaving: callsDetailDeleted, compose: behind, devices: none}, false, []string{alone + copied, off}},
+		"a hosting machine": {none, updater{leaving: callsDetailDeleted, compose: behind, devices: none, hosting: true}, false,
+			[]string{"Nobody can use any CYFR on this machine until it has started again." + stays + copied}},
+		"on its release": {none, updater{leaving: callsDetailDeleted, compose: &composePlan{managed: []imageLine{{value: "a", replacement: "a"}}}, devices: have}, false, []string{alone, on}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			var env strings.Builder
+			for k, v := range c.env {
+				fmt.Fprintf(&env, "%s=%s\n", k, v)
+			}
+			if err := os.WriteFile(".env", []byte(env.String()), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got := c.u.mustKnow(c.edited); !slices.Equal(got, c.want) {
+				t.Errorf("the question says\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(c.want, "\n"))
+			}
+		})
+	}
+}
+
+// The CYFR app asks the change --offer answers, which
 // makes none, with its confirmation: the folder, the exact release and
 // the compose file's bytes as the offer read them. A run confirmed with
 // it makes the change with no terminal and no --yes where it reads the
@@ -3329,7 +3373,7 @@ func TestTheAppsConfirmedChangeIsMadeOnlyAsItWasRead(t *testing.T) {
 		t.Helper()
 		out.Reset()
 		err := runHomeUpdate(context.Background(), &out, &out, updateOptions{confirmed: confirmation})
-		if err == nil || err.Error() != "What updating this CYFR changes is not the change the CYFR app showed, so nothing was changed. Open Update CYFR in the app again to see the change as it is now" {
+		if err == nil || err.Error() != "What updating this CYFR changes is not the change the CYFR app showed, so nothing was changed. Press Update CYFR in the app again to see the change as it is now" {
 			t.Fatalf("a change other than the one read answered %v:\n%s", err, out.String())
 		}
 	}

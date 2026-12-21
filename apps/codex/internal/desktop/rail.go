@@ -25,8 +25,8 @@ import (
 // What it does is read the list (/rail/list) and show it; every press is
 // a navigation to an address main alone answers (states.js ACTS), never
 // loaded, so the rail holds no credential that changes anything. With
-// nobody signed in main loads it with no token: it reads nothing, and its
-// foot offers Update CYFR alone.
+// nobody signed in main says so, and it reads no list. The update's control
+// it draws as /update/read says, signed in or not (update.go).
 var (
 	//go:embed assets/rail.css
 	railStyle string
@@ -265,11 +265,14 @@ func (s *Service) boxLocked() bool { return s.sh == nil || !unlocked(s.sh) }
 var unlocked = (*shell.Shell).Unlocked
 
 // changed says the list changed to every rail reading it, and to main
-// where whether it holds any did (tellList), under s.mu.
+// where whether it holds any did (tellList), under s.mu. A box's lock and
+// unlock come here too, and what an update shows goes with them
+// (showUpdate).
 func (s *Service) changed() {
 	s.listed++
 	s.wake()
 	s.tellList()
+	s.showUpdate()
 }
 
 // Forget forgets the CYFR at home on this computer, main's forget, which

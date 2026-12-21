@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cyfr/codex/internal/desktop"
 	"github.com/cyfr/codex/internal/release"
 )
 
@@ -151,6 +152,24 @@ func fetchInstaller(ctx context.Context, out io.Writer, target, goos, goarch str
 	return nil, fmt.Errorf("cyfr update could not keep the CYFR app's installer it verified (%v); nothing was changed and CYFR runs as it did", err)
 }
 
+// notFetched is a refusal while the app's installer was fetched and checked,
+// before the app was closed or anything replaced.
+type notFetched struct{ error }
+
+func (n notFetched) Unwrap() error { return n.error }
+
+// notElevated is a refusal of what the installer needs to run as someone
+// else (appRoad.elevate), before the app was closed.
+type notElevated struct{ error }
+
+func (n notElevated) Unwrap() error { return n.error }
+
+// unverified is a refusal of what was fetched for not being the release's
+// own (release.ErrUnverified), in a sentence that says so itself.
+type unverified struct{ error }
+
+func (unverified) Is(target error) bool { return target == release.ErrUnverified }
+
 // appIs says which release the installed app is, as its own cyfr answers
 // (machine.appRelease): one that answers none is not taken for any.
 func appIs(answered string) string {
@@ -187,7 +206,7 @@ func updateApp(ctx context.Context, out io.Writer, road appRoad, before, target,
 	}
 	s, err := road.fetch(ctx, out, before, target)
 	if err != nil {
-		return err
+		return notFetched{err}
 	}
 	defer s.remove()
 	if ctx.Err() != nil {
@@ -195,7 +214,7 @@ func updateApp(ctx context.Context, out io.Writer, road appRoad, before, target,
 	}
 	let, err := road.elevate(out, again, true)
 	if err != nil {
-		return err
+		return notElevated{err}
 	}
 	defer let()
 	if ctx.Err() != nil {
@@ -223,7 +242,7 @@ func updateApp(ctx context.Context, out io.Writer, road appRoad, before, target,
 			return fmt.Errorf("The screen could not be stopped (%v); nothing was replaced and the CYFR app is as it was", err)
 		}
 	} else if !box {
-		fmt.Fprintln(out, "Closing the CYFR app...")
+		fmt.Fprintln(out, desktop.ClosingApp)
 		r, err := quitApp()
 		if err != nil {
 			return fmt.Errorf("The CYFR app could not be closed (%v); nothing was replaced. If CYFR is closed, open it again: it is release %s", err, before)
@@ -254,7 +273,7 @@ func updateApp(ctx context.Context, out io.Writer, road appRoad, before, target,
 			reopen = fmt.Sprintf("the screen could not be started again (%v): start it with 'sudo systemctl start cyfr-screen'", err)
 		}
 	} else if ran {
-		switch err := reopenApp(writesTheRecord(out)); {
+		switch err := reopenApp(); {
 		case errors.Is(err, errNoDisplayToReopen):
 			reopen = "the CYFR app was closed and cannot be opened from a session with no display: open CYFR on this computer's desktop"
 		case err != nil:
@@ -274,7 +293,7 @@ func updateApp(ctx context.Context, out io.Writer, road appRoad, before, target,
 	if reopen != "" {
 		return fmt.Errorf("The CYFR app is release %s, but %s, then run '%s' again to update CYFR here; your CYFR was not touched", target, reopen, again)
 	}
-	fmt.Fprintf(out, "The CYFR app is release %s.\n", target)
+	fmt.Fprintln(out, desktop.AppIs(target))
 	return nil
 }
 
@@ -379,10 +398,9 @@ func askAppToQuit() (bool, error) {
 var errNoDisplayToReopen = errors.New("this session has no display")
 
 // startInstalledApp opens the installed app, not waiting for it, as
-// cyfr setup opens it, with --updated for an update Update CYFR started,
-// whose window the app opens on its record; in a session with no display
-// it opens nothing (errNoDisplayToReopen).
-func startInstalledApp(updated bool) error {
+// cyfr setup opens it; in a session with no display it opens nothing
+// (errNoDisplayToReopen).
+func startInstalledApp() error {
 	if !hasDisplay() {
 		return errNoDisplayToReopen
 	}
@@ -391,9 +409,6 @@ func startInstalledApp(updated bool) error {
 		return err
 	}
 	c := exec.Command(app)
-	if updated {
-		c.Args = append(c.Args, "--updated")
-	}
 	if err := c.Start(); err != nil {
 		return err
 	}
