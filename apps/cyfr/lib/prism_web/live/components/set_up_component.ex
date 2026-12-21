@@ -516,6 +516,7 @@ defmodule PrismWeb.SetUpComponent do
   defp installed?(%{installing?: true}), do: false
   defp installed?(%{install: {:done, _version}}), do: true
   defp installed?(%{sign_in: {:done, _plan}}), do: true
+  defp installed?(%{signing: true}), do: true
   defp installed?(%{facts: facts}), do: facts[:installed] == true
 
   defp version(%{install: {:done, version}}), do: version

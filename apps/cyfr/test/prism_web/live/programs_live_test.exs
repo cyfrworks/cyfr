@@ -1978,7 +1978,6 @@ defmodule PrismWeb.ProgramsLiveTest do
          %{conn: conn, athanor: athanor} do
       fake = controller!()
       row = brain_row!(athanor, "openai-codex")
-      known!(athanor, row, :version, "0.179.0")
       known!(athanor, row, :account, :signed_out)
       {view, _html} = mount_athanor(conn, "/programs", athanor)
       view |> element(~s(tr[data-name="openai-codex"] [data-test="sign-in"])) |> render_click()
@@ -1993,6 +1992,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       view |> element(~s([data-test="set-up-sign-in-close"]), "Close") |> render_click()
       assert has_element?(view, "#set-up-sign-in", "Checking…")
+      assert has_element?(view, ~s(#set-up-install[data-done="true"]))
 
       drives!(
         fake,
