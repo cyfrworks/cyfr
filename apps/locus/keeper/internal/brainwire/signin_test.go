@@ -164,7 +164,7 @@ func programLogins(t *testing.T) map[string]string {
 		t.Fatal(err)
 	}
 	var v struct {
-		Logins []struct{ Program, Writes string }
+		Logins []struct{ Program, Writes string } `json:"logins"`
 	}
 	if err := json.Unmarshal(raw, &v); err != nil || len(v.Logins) != 5 {
 		t.Fatalf("the five programs' logins: %d, %v", len(v.Logins), err)
