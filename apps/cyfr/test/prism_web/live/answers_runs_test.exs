@@ -50,25 +50,33 @@ defmodule PrismWeb.AnswersRunsTest do
     end
   end
 
+  defp actor(user, athanor) do
+    Sanctum.Context.actor(
+      Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
+        user_id: user.user_id,
+        athanor_id: athanor.id,
+        permissions: [:*],
+        scope: :athanor,
+        auth_method: :session,
+        authenticated: true,
+        via: :screen
+      )
+    )
+  end
+
+  # Claude Code's own row, which a press in Set up's window names.
+  defp claude_code!(user, athanor) do
+    row = %{cap: 0, name: "claude-code", talk: "brain", home: "kept", env: %{}}
+    row = Map.put(row, :command, "cyfr-claude-code claude")
+    {:ok, _row} = Arca.ProgramStorage.insert(actor(user, athanor), row)
+  end
+
   # A row of `storage` stored for `user` in `athanor`, listed (under the
   # page's `listed` assign) and read by the page at `path`, its form open
   # on it.
   defp editing(conn, {path, listed}, athanor, user, storage, row) do
-    actor =
-      Sanctum.Context.actor(
-        Sanctum.Context.build(
-          instance: Arca.Test.SuiteBoot.instance(),
-          user_id: user.user_id,
-          athanor_id: athanor.id,
-          permissions: [:*],
-          scope: :athanor,
-          auth_method: :session,
-          authenticated: true,
-          via: :screen
-        )
-      )
-
-    {:ok, _} = storage.insert(actor, Map.put(row, :cap, 0))
+    {:ok, _} = storage.insert(actor(user, athanor), Map.put(row, :cap, 0))
     {view, _html} = mount_athanor(conn, path, athanor)
 
     Prima.Test.Wait.wait_until(
@@ -157,7 +165,9 @@ defmodule PrismWeb.AnswersRunsTest do
     # The terminal Set up opens on this page stands in its window under
     # the session the least answer named.
     test "a Set up terminal's open answered its least answer shows that session's terminal",
-         %{view: view} do
+         %{conn: conn, user: user, athanor: athanor} do
+      claude_code!(user, athanor)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
       render_click(view, "set_up", %{"program" => "claude-code"})
 
       LeastAnswers.serve(Opus.Programs.Operations, fn ->
@@ -400,7 +410,8 @@ defmodule PrismWeb.AnswersRunsTest do
     # it: its button is offered once the program answered, and none runs
     # here.
     test "a terminal's open answered its least answer shows that session's terminal",
-         %{conn: conn, athanor: athanor} do
+         %{conn: conn, user: user, athanor: athanor} do
+      claude_code!(user, athanor)
       view = aqua(conn, athanor)
       render_click(view, "set_up", %{"program" => "claude-code"})
 
@@ -419,11 +430,9 @@ defmodule PrismWeb.AnswersRunsTest do
     end
 
     # Set up's window, its steps' readers each handed its call's least
-    # answer as the window's task delivers it: install, sign-in and code
-    # read the row's id and epoch from `programs.list` before their call,
-    # which the least list leaves empty. How a check ended is read from what
-    # is known of the program, so its answer moves the program and ends the
-    # press, and nothing in the window is said from it.
+    # answer as the window's task delivers it. How a check ended is read from
+    # what is known of the program, so its answer moves the program and ends
+    # the press, and nothing in the window is said from it.
     test "Set up's check answered its least answer says the program answered",
          %{conn: conn, athanor: athanor} do
       html =

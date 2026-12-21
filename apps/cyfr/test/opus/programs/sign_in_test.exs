@@ -145,7 +145,8 @@ defmodule Opus.Programs.SignInTest do
          "opens nothing",
        %{ctx: ctx, row: row} do
     changed =
-      {:error, {:conflict, "claude-code changed since the page showed it; open Programs again."}}
+      {:error,
+       {:conflict, "This program changed since this page showed it, so open the page again."}}
 
     assert act(ctx, "sign_in", %{row | epoch: row.epoch + 1}) == changed
     assert act(ctx, "sign_in", %{row | id: "prg_another"}) == changed
@@ -165,6 +166,56 @@ defmodule Opus.Programs.SignInTest do
     assert {:error, {:invalid_argument, _turned_off}} = act(ctx, "sign_in", off)
     assert {:ok, %{enabled: false}} = Arca.ProgramStorage.get(actor, "cursor")
     refute_received {:session, "open", _open, _fields}
+  end
+
+  # The row is read once to compare it with the one shown, and again as its
+  # terminal starts: one changed between the two is refused the same.
+  test "a sign-in of a row changed as it starts opens nothing", %{ctx: ctx, row: row} do
+    reads = reads_by_name!(fn _read -> :ok end)
+    assert {:ok, %{session: session}} = act(ctx, "sign_in", row)
+    last = Agent.get(reads, & &1)
+    assert last > 0
+    {:ok, :closed} = Opus.Programs.close(ctx, session)
+    assert_receive {:session, "open", %{"mode" => "terminal"}, _fields}, 5_000
+
+    actor = Sanctum.Context.actor(ctx)
+    hosts = %{hosts: ~s(["api.anthropic.com"])}
+
+    reads_by_name!(fn read ->
+      if read == last, do: {:ok, _row} = Arca.ProgramStorage.update(actor, row.name, hosts)
+    end)
+
+    assert act(ctx, "sign_in", row) ==
+             {:error,
+              {:conflict,
+               "This program changed since this page showed it, so open the page again."}}
+
+    assert {:ok, %{epoch: epoch}} = Arca.ProgramStorage.get(actor, row.name)
+    assert epoch > row.epoch
+    refute_received {:session, "open", _open, _fields}
+    assert Opus.Programs.running(ctx) == {:ok, []}
+  end
+
+  # Calls `each` with the number of every read of a program by its name this
+  # process makes, once it has answered, and counts them.
+  defp reads_by_name!(each) do
+    counted = start_supervised!({Agent, fn -> 0 end}, id: make_ref())
+    handler = {__MODULE__, make_ref()}
+    caller = self()
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:arca, :repo, :query],
+        fn _event, _measured, %{query: query, source: source}, _config ->
+          if self() == caller and source == "programs" and query =~ ~r/^SELECT.*"name" = /s,
+            do: each.(Agent.get_and_update(counted, &{&1 + 1, &1 + 1}))
+        end,
+        nil
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+    counted
   end
 
   test "one person's sign-in is neither seen nor ended by another's", %{ctx: ctx, row: row} do

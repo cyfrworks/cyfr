@@ -168,7 +168,7 @@ def folder(c):
 
 def fresh_turn(d, work, post, words):
     """A work and a post of `words` in the session `d` runs: the post's turn, to its idle."""
-    d.send({"t": "work", "id": f"stp_work_{post}", "work": work, "tools": [FILES]})
+    d.send({"t": "work", "id": f"stp_work_{post}", "work": work})
     d.expect("accepted", f"the work before {post} is accepted, writing nothing")
     d.send({"t": "post", "id": post, "work": work, "content": [{"type": "text", "text": words}]})
     return d.until("idle")

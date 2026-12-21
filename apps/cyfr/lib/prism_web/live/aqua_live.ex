@@ -78,15 +78,15 @@ defmodule PrismWeb.AquaLive do
 
   Two more it reads have no notice, and the page asks them itself: how a
   program stands, as the program answers a status, at this page's load, at a
-  press, once an install of it ended and at the end of its sign-in on a
-  terminal, and the models a key lists, as the catalogue answers this page's
+  press, once an install of it ended and once the person leaves a terminal
+  of it or that one ends, and the models a key lists, as the catalogue answers this page's
   ask.
 
   Programs and keys: a row for each program brain CYFR ships
   (`Opus.Programs.Definition.brains/0`), then each installed model
   reagent of Aqua's fixed brain list (`Aqua.providers/1`), a key someone
-  shared with the person first, each with its state and one button for
-  its next step. A program's button opens Set up
+  shared with the person first, each with its state and the buttons of
+  `SetUpComponent.row_button/1`. A program's button opens Set up
   (`PrismWeb.SetUpComponent`), the window that installs it, signs it in
   and checks that it answers, the program's row made first where none
   stands, which the person confirms in the page's system layer
@@ -270,6 +270,8 @@ defmodule PrismWeb.AquaLive do
       |> assign(:set_up, nil)
       |> assign(:set_up_start, nil)
       |> assign(:terminal_refused, nil)
+      # The row the last press of a terminal in Set up was drawn for.
+      |> assign(:terminal_row, nil)
       |> assign(:said, %{})
       # The programs being checked, each with what its check's end is seen
       # by, a process and its monitor: this page's own run, with when it
@@ -669,16 +671,14 @@ defmodule PrismWeb.AquaLive do
 
   # How a check ended is known of its program (`Aqua.known_program/2`), and
   # every place that says it reads that, one that got no answer among them.
-  # A refusal known otherwise, or not at all, is said on the program's row.
-  defp checked(socket, _name, {:ok, _ready}), do: socket
-  defp checked(socket, _name, {:error, {:timeout, _no_answer}}), do: socket
+  # A press refused before any check of it began is said on the program's row.
+  defp checked(socket, _name, _check, {:ok, _ready}), do: socket
+  defp checked(socket, _name, _check, {:error, {:timeout, _no_answer}}), do: socket
 
-  defp checked(socket, name, {:error, reason}) do
-    sentence = error_message(reason)
-
-    if match?(%{reason: ^sentence}, known(socket, name).checked),
+  defp checked(socket, name, check, {:error, reason}) do
+    if check && check_known?(check, known(socket, name).checked),
       do: socket,
-      else: said(socket, name, :error, sentence)
+      else: said(socket, name, :error, error_message(reason))
   end
 
   # ============================================================================
@@ -763,14 +763,13 @@ defmodule PrismWeb.AquaLive do
   def handle_info({:set_up, :install_refused, name, sentence}, socket),
     do: {:noreply, said(socket, name, :error, sentence)}
 
-  def handle_info({:set_up, :terminal, name, what}, socket),
-    do: {:noreply, socket |> assign(:terminal_refused, nil) |> ask([{:terminal, name, what}])}
-
-  def handle_info({:set_up, :detach}, socket) do
-    own = SetUpComponent.own_running(socket.assigns.terminal)
-    asked = if own, do: [{:ask, own, :press}], else: []
-    {:noreply, socket |> terminal_unwanted() |> set_up_detached() |> ask(asked)}
+  def handle_info({:set_up, :terminal, name, what, shown}, socket) do
+    socket = assign(socket, terminal_refused: nil, terminal_row: shown)
+    {:noreply, ask(socket, [{:terminal, name, what}])}
   end
+
+  def handle_info({:set_up, :detach}, socket),
+    do: {:noreply, socket |> terminal_unwanted() |> set_up_detached() |> next()}
 
   def handle_info({:set_up, :close}, socket) do
     {:noreply,
@@ -800,12 +799,12 @@ defmodule PrismWeb.AquaLive do
 
   # What one check of this page's run answered, taken only under the focus
   # it was asked under; it is no longer out either way.
-  def handle_info({:checked, tag, name, answer}, socket),
+  def handle_info({:checked, tag, name, answer}, %{assigns: %{checking: checking}} = socket),
     do:
       CyfrWeb.ContextGuard.deliver(
         check_over(socket, name),
         tag,
-        &{:noreply, &1 |> checked(name, answer) |> list_unlisted(name)}
+        &{:noreply, &1 |> checked(name, checking[name], answer) |> list_unlisted(name)}
       )
 
   # An ask ended and its word never came here (`{:look, watch}`): how the
@@ -875,9 +874,10 @@ defmodule PrismWeb.AquaLive do
     {:noreply, socket}
   end
 
-  # A program's sign-in ended, wherever it was shown: the program is asked
-  # whether it signed in, once a page.
-  def handle_info(%Cyfr.Bus.Program{kind: :ended, sign_in: true, name: name}, socket),
+  # The person may have changed a program's account on a terminal of it they
+  # left, or that ended, wherever it was shown: the program is asked how it
+  # stands, once a page.
+  def handle_info(%Cyfr.Bus.Program{account: true, name: name}, socket),
     do: {:noreply, ask(socket, [{:ask, name, :press}])}
 
   def handle_info(%Cyfr.Bus.Program{}, socket), do: {:noreply, socket}
@@ -1237,7 +1237,7 @@ defmodule PrismWeb.AquaLive do
       other? =
         state == :ready and Aqua.known_program(ctx, %{"program" => brain.name}).shipped != brain
 
-      Map.put(brain, :state, if(other?, do: :program_unfit, else: state))
+      Map.put(brain, :state, if(other?, do: :another_program, else: state))
     end
   end
 
@@ -1366,11 +1366,13 @@ defmodule PrismWeb.AquaLive do
   # sessions that cannot be read refuse the open. Through the gate like
   # the Programs page's Open, at a default size the frame corrects when it
   # attaches. Its sign-in's is always one of its own
-  # (`SetUpComponent.open_terminal/3`). That call runs to its end.
+  # (`SetUpComponent.open_terminal/4`). That call runs to its end.
   defp open_terminal(socket, {:terminal, program, what} = item) do
+    shown = socket.assigns.terminal_row
+
     start(socket, item, fn ctx, _page, tag ->
-      {:set_up_terminal, tag,
-       run_to_end(ctx.instance, fn -> SetUpComponent.open_terminal(ctx, program, what) end)}
+      open = fn -> SetUpComponent.open_terminal(ctx, program, what, shown) end
+      {:set_up_terminal, tag, run_to_end(ctx.instance, open)}
     end)
   end
 
@@ -1444,29 +1446,44 @@ defmodule PrismWeb.AquaLive do
   defp answered(socket), do: socket
 
   # A status ended: what is known of the program is read again, and it serves
-  # an ask of the same program that waited for it, unless none is known to
-  # have answered: a sign-in ended as this one did, and that ask is of after
-  # it.
+  # an ask of the same program that waited for it, answered or not, unless the
+  # account may have changed since it was asked. The list this page holds is
+  # of the account it was read under, so one answered after that is asked for
+  # again, once.
   defp told(socket, name) do
-    served? = known(socket, name).unanswered == nil
+    known = known(socket, name)
+    served? = :account not in known.old
 
     socket
     |> update(
       :waiting,
       &Enum.reject(&1, fn item -> served? and match?({:ask, ^name, _by}, item) end)
     )
-    |> update(:listings, &if(served?, do: unrefused(&1, name), else: &1))
     |> assign(:moved, make_ref())
+    |> then(&if(known.unanswered == nil, do: relisted(&1, name, known), else: &1))
     |> list_unlisted(name)
     |> next()
   end
 
-  # A list refused for want of a sign-in is of before the status that
-  # answered since: the program is asked for it again.
-  defp unrefused(listings, name) do
-    if match?(%{^name => {:signed_out, _sentence}}, listings),
-      do: Map.delete(listings, name),
-      else: listings
+  # A list refused for want of a sign-in is dropped, one another page read
+  # since is taken, and one of before is asked for again, but of a program
+  # signed out, which would refuse it.
+  defp relisted(socket, name, %{old: old, listing: listing, account: account}) do
+    held = socket.assigns.listings[name]
+
+    cond do
+      match?({:signed_out, _sentence}, held) ->
+        update(socket, :listings, &Map.delete(&1, name))
+
+      :listing in old and account != :signed_out ->
+        ask(socket, [{:list, name}])
+
+      match?({:ok, _of_before}, held) and :listing not in old and listing != nil ->
+        update(socket, :listings, &Map.put(&1, name, {:ok, listing}))
+
+      true ->
+        socket
+    end
   end
 
   # Each program that stands, asked where something changed it.
@@ -1654,15 +1671,11 @@ defmodule PrismWeb.AquaLive do
     Prima.Refusal.message(Opus.Programs.full(actor, title, held))
   end
 
-  # The person may have signed in on the program's own terminal in Set up:
-  # its program is asked once it ends, and what waited on it then. A
-  # sign-in's end asks by its own notice (`Cyfr.Bus.Program`).
+  # What waited on the terminal in Set up is asked once it ends; its program
+  # is asked by its own notice (`Cyfr.Bus.Program`).
   @impl PrismWeb.TerminalComponent
-  def terminal_ended(socket, %{panel: "set-up", sign_in: true} = terminal),
+  def terminal_ended(socket, %{panel: "set-up"} = terminal),
     do: socket |> SetUpComponent.terminal_left(terminal) |> next()
-
-  def terminal_ended(socket, %{panel: "set-up", name: name}),
-    do: ask(socket, [{:ask, name, :press}])
 
   def terminal_ended(socket, %{}), do: next(socket)
   def terminal_ended(socket, nil), do: socket
@@ -1739,10 +1752,10 @@ defmodule PrismWeb.AquaLive do
   Programs and keys: what Aqua and its crew think with. A row for each
   program brain CYFR ships (`Opus.Programs.Definition.brains/0`), its
   state as this page's own ask of it answered (`AgentsComponent.known/4`)
-  and one button for its next step: Not installed, with Set up; Needs
-  sign-in, with Sign in, which opens Set up on its sign-in; Ready, with
-  the plan its account answer named, only once that answer said signed
-  in; Checking while it is asked. Then a row for each key: no key, with
+  and its buttons (`SetUpComponent.row_button/1`): Not installed, with
+  Set up; Needs sign-in, with Sign in, which opens Set up on its sign-in;
+  Ready, with the plan its account answer named, only once that answer said
+  signed in; Checking while it is asked. Then a row for each key: no key, with
   Add key, which opens the key's one field (`key_field/1`) for a key CYFR
   ships the definition of and leads to the Vault page for any other; a saved key as its provider answered its `models` call
   (`brain_state/1`), with Change key for the person's own, each leading
@@ -1931,7 +1944,7 @@ defmodule PrismWeb.AquaLive do
   attr :known, :map, required: true
   attr :athanor, :any, required: true
 
-  # A program row's one button: its next step (`SetUpComponent.row_button/1`),
+  # A program row's buttons (`SetUpComponent.row_button/1`),
   # or the way to the Programs page for a row turned off or unfit there.
   defp program_button(assigns) do
     ~H"""
@@ -2061,8 +2074,8 @@ defmodule PrismWeb.AquaLive do
   # unread (`SetUpComponent.room_of/2`), so the row never grows shorter
   # while a person is on the page.
   defp row_said(assigns) do
-    assigns =
-      assign(assigns, :rooms, SetUpComponent.room_of(assigns.shown, said_sentence(assigns.said)))
+    line = words_of(assigns.said)
+    assigns = assign(assigns, line: line, rooms: SetUpComponent.room_of(assigns.shown, line))
 
     ~H"""
     <div :if={@said || @rooms != []} class="mt-1 grid">
@@ -2072,10 +2085,10 @@ defmodule PrismWeb.AquaLive do
         data-test="row-said"
         class={[
           "[grid-area:1/1] text-note wrap-anywhere",
-          if(elem(@said, 0) == :error, do: "text-status-warning", else: "text-text-secondary")
+          if(elem(@said, 0) == :ok, do: "text-text-secondary", else: "text-status-warning")
         ]}
       >
-        {elem(@said, 1)}
+        <SetUpComponent.said_words line={@line} />
       </p>
       <p
         :for={room <- @rooms}
@@ -2083,14 +2096,15 @@ defmodule PrismWeb.AquaLive do
         data-test="row-held"
         class="invisible [grid-area:1/1] text-note wrap-anywhere"
       >
-        {room}
+        <SetUpComponent.said_words line={room} />
       </p>
     </div>
     """
   end
 
-  defp said_sentence({_kind, sentence}) when is_binary(sentence), do: sentence
-  defp said_sentence(_none), do: nil
+  # What a row says, as `SetUpComponent.said_words/1` takes it.
+  defp words_of({_kind, line}), do: line
+  defp words_of(nil), do: nil
 
   # What each program's row shows, remembered after each render for as long
   # as the page stands (`SetUpComponent.room_of/2`), read as the row drew it.
@@ -2099,9 +2113,9 @@ defmodule PrismWeb.AquaLive do
 
     room =
       Enum.reduce(programs, assigns.row_room, fn %{name: name}, room ->
-        case said_sentence(row_said(name, assigns.said, known)) do
+        case words_of(row_said(name, assigns.said, known)) do
           nil -> room
-          sentence -> Map.update(room, name, [sentence], &Enum.uniq(&1 ++ [sentence]))
+          line -> Map.update(room, name, [line], &[line | SetUpComponent.room_of(&1, line)])
         end
       end)
 
@@ -2137,11 +2151,11 @@ defmodule PrismWeb.AquaLive do
   end
 
   # A program row's state in the words every page gives it
-  # (`SetUpComponent.state_words/2`), and a row turned off, unfit or
-  # unread by why.
+  # (`SetUpComponent.state_words/2`), and a row turned off, unfit,
+  # another program's or unread by why.
   defp state_words(program, known) do
     case SetUpComponent.state(program, known) do
-      state when state in ["program_disabled", "program_unfit"] ->
+      state when state in ["program_disabled", "program_unfit", "another_program"] ->
         plan_line(String.to_existing_atom(state))
 
       _standing ->
@@ -2174,6 +2188,8 @@ defmodule PrismWeb.AquaLive do
   end
 
   defp plan_line(:program_disabled), do: "Turned off on the Programs page"
+
+  defp plan_line(:another_program), do: "Its row on the Programs page runs another program"
 
   defp plan_line(:program_unfit),
     do:

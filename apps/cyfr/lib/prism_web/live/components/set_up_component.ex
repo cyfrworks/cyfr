@@ -81,9 +81,9 @@ defmodule PrismWeb.SetUpComponent do
   end
 
   @impl true
-  # The page made the row the window asked for: the install goes on.
-  def update(%{created: name}, %{assigns: %{program: %{name: name}}} = socket) do
-    {:noreply, socket} = CyfrWeb.ContextGuard.guard(socket, &{:noreply, install(&1)})
+  # The page made the row the window asked for: the install goes on, of it.
+  def update(%{created: name, shown: shown}, %{assigns: %{program: %{name: name}}} = socket) do
+    {:noreply, socket} = CyfrWeb.ContextGuard.guard(socket, &{:noreply, install(&1, shown)})
     {:ok, socket}
   end
 
@@ -151,7 +151,7 @@ defmodule PrismWeb.SetUpComponent do
     over? = match?(%{panel: "set-up", sign_in: true, ended: ended} when ended != nil, terminal)
 
     cond do
-      sign_in? and over? and facts[:asking] != true and signed_in?(facts) ->
+      sign_in? and over? and facts[:asking] != true and said_signed_in?(facts) ->
         send(self(), {:set_up, :detach})
         assign(socket, :shown, :steps)
 
@@ -231,15 +231,18 @@ defmodule PrismWeb.SetUpComponent do
 
   # ————— the steps —————
 
-  defp install(socket) do
-    %{context: ctx, program: %{name: name}} = socket.assigns
+  # The press is of the row the window was drawn for (`facts/3`), or of the
+  # one just made: another by then is refused.
+  defp install(socket, shown \\ nil) do
+    %{context: ctx, program: %{name: name}, facts: facts} = socket.assigns
+    args = shown_args(name, shown || facts[:shown])
     tag = CyfrWeb.ContextGuard.capture(ctx)
 
     socket
     |> pressed(:install)
     |> start_async({:install, {name, tag}}, fn ->
       {tag,
-       with {:ok, args} <- shown(ctx, name) do
+       with {:ok, args} <- args do
          PrismWeb.Ops.run_to_end(ctx.instance, fn ->
            PrismWeb.Ops.call_tool(ctx, "programs.upgrade", args)
          end)
@@ -248,7 +251,8 @@ defmodule PrismWeb.SetUpComponent do
   end
 
   defp terminal(socket, shown) do
-    send(self(), {:set_up, :terminal, socket.assigns.program.name, shown})
+    %{program: %{name: name}, facts: facts} = socket.assigns
+    send(self(), {:set_up, :terminal, name, shown, facts[:shown]})
     assign(socket, :shown, shown)
   end
 
@@ -286,24 +290,18 @@ defmodule PrismWeb.SetUpComponent do
   """
   @spec status(Sanctum.Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
   def status(ctx, name) do
-    with {:ok, args} <- shown(ctx, name),
+    with {:ok, %{programs: programs}} <- PrismWeb.Ops.call_tool(ctx, "programs.list", %{}),
+         row = Enum.find(programs, &(&1[:name] == name)),
+         {:ok, args} <- shown_args(name, row && {row.id, row.epoch}),
          do: PrismWeb.Ops.call_tool(ctx, "programs.status", args)
   end
 
-  # The program's row as it stands now, by the id and epoch every step
-  # names it with; a row that does not stand is said as a step's refusal.
-  defp shown(ctx, name) do
-    case PrismWeb.Ops.call_tool(ctx, "programs.list", %{}) do
-      {:ok, %{programs: programs}} ->
-        case Enum.find(programs, &(&1[:name] == name)) do
-          %{id: id, epoch: epoch} -> {:ok, %{"name" => name, "id" => id, "epoch" => epoch}}
-          nil -> {:error, {:not_found, "#{name} is not on this CYFR yet: install it first."}}
-        end
+  # The program's row by the id and epoch a step names it with; one that does
+  # not stand is said as a step's refusal.
+  defp shown_args(name, {id, epoch}), do: {:ok, %{"name" => name, "id" => id, "epoch" => epoch}}
 
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
+  defp shown_args(name, nil),
+    do: {:error, {:not_found, "#{name} is not on this CYFR yet: install it first."}}
 
   # Each answer is taken in the focus its step was started in, or dropped.
   # A call's end ends its press whichever way, the answer dropped or not:
@@ -405,27 +403,29 @@ defmodule PrismWeb.SetUpComponent do
   # The accounts a turn may be sent on, as far as the program says.
   @runs [:signed_in, :key, :not_needed]
 
-  defp signed_in?(facts), do: facts[:account] in @runs
+  defp said_signed_in?(facts),
+    do: facts[:account] in @runs and not match?({:ask, _reason}, failure(facts))
 
+  # A press's refusal is said as such until a later check, but for the
+  # check's own words, which are known and said as the row says them.
   defp checked(%{check: {:refused, sentence, at}, facts: facts} = assigns) do
-    if get_in(facts, [:checked, :at]) == at,
-      do: {:refused, sentence},
-      else: checked(%{assigns | check: nil})
+    case facts[:checked] || %{at: nil, reason: nil} do
+      %{at: ^at, reason: reason} when reason != sentence -> {:refused, sentence}
+      _known_so_or_later -> checked(%{assigns | check: nil})
+    end
   end
 
   defp checked(%{facts: %{checked: %{at: at, ready: true}}}), do: {:ready, at}
 
-  defp checked(%{facts: %{checked: %{reason: reason}}}),
-    do: {:answered_not, why({:check, reason})}
+  defp checked(%{facts: %{checked: %{reason: reason, at: at}}}),
+    do: {:answered_not, why({:check, reason}), at}
 
   defp checked(_unchecked), do: nil
 
   # How the window's last check ended, said under its button; nothing while
   # a check is out.
-  defp said_now(%{checking?: false, checked: {failed, sentence}})
-       when failed in [:refused, :answered_not],
-       do: sentence
-
+  defp said_now(%{checking?: false, checked: {:refused, sentence}}), do: sentence
+  defp said_now(%{checking?: false, checked: {:answered_not, sentence, at}}), do: {sentence, at}
   defp said_now(_out_or_answered), do: nil
 
   # When the window's last check was answered; nothing while a check is out.
@@ -483,6 +483,9 @@ defmodule PrismWeb.SetUpComponent do
 
   def state(%{state: state}, _known), do: to_string(state)
 
+  # A status that did not answer, which Refresh asks again for nothing.
+  @no_answer "No answer"
+
   # The states a failure is said in place of (`failure/1`).
   @failing ~w(not_checked signed_in key signed_out not_needed unknown)
 
@@ -490,26 +493,26 @@ defmodule PrismWeb.SetUpComponent do
   A program row's state in the words every page gives it, nil for a row
   that stands as none of these (turned off, unfit, unread): Ready only
   once the program said signed in, its plan a label; Cannot tell where it has
-  no way to say; and one that did not answer says so instead, beside the
-  reason the window draws: No answer of a status, Check failed of a check
-  (`failure/1`).
+  no way to say; and one whose last status did not answer says No answer
+  instead. A check that failed is no word of the account: it is said under
+  the row, with its time (`trouble/1`).
   """
   @spec state_words(map(), map()) :: String.t() | nil
   def state_words(program, known) do
     known_of = known[program.name]
 
     case {state(program, known), failure(known_of)} do
-      {state, {what, _reason}} when state in @failing -> failure_words(what)
-      {"signed_in", _none} -> labelled("Ready", known_of.plan)
-      {"key", _none} -> labelled("Key configured", Enum.join(known_of.connections, ", "))
+      {state, {:ask, _reason}} when state in @failing -> @no_answer
+      {"signed_in", _any} -> labelled("Ready", known_of.plan)
+      {"key", _any} -> labelled("Key configured", Enum.join(known_of.connections, ", "))
       {"signed_out", _any} -> "Needs sign-in"
-      {"not_needed", _none} -> "No sign-in needed"
-      {"unknown", _none} when program.sign_in == :optional -> "No sign-in needed"
-      {"unknown", _none} -> "Cannot tell"
+      {"not_needed", _any} -> "No sign-in needed"
+      {"unknown", _any} when program.sign_in == :optional -> "No sign-in needed"
+      {"unknown", _any} -> "Cannot tell"
       {"checking", _any} -> "Checking…"
       {"installing", _any} -> "Installing…"
       {"install_failed", _any} -> "Install failed"
-      {"not_checked", _none} -> "Not checked"
+      {"not_checked", _any} -> "Not checked"
       {"blocked", _any} -> "Cannot run"
       {"outdated", _any} -> "Needs an update"
       {"unread_version", _any} -> "Cannot tell its version"
@@ -518,13 +521,6 @@ defmodule PrismWeb.SetUpComponent do
     end
   end
 
-  # Two words that are never one: a status that did not answer, which
-  # Refresh asks again for nothing, and a check that failed, a message.
-  @doc "What a failure of `what` reads (`failure/1`), on each page and in the window."
-  @spec failure_words(:ask | :check) :: String.t()
-  def failure_words(:ask), do: "No answer"
-  def failure_words(:check), do: "Check failed"
-
   defp labelled(word, label) when label in [nil, ""], do: word
   defp labelled(word, label), do: word <> " · " <> label
 
@@ -532,7 +528,7 @@ defmodule PrismWeb.SetUpComponent do
   @spec state_class(map(), map()) :: String.t()
   def state_class(program, known) do
     case {state(program, known), failure(known[program.name])} do
-      {state, {_what, _reason}} when state in @failing ->
+      {state, {:ask, _reason}} when state in @failing ->
         "text-status-warning"
 
       {state, _any} when state in ["signed_in", "key"] ->
@@ -553,7 +549,8 @@ defmodule PrismWeb.SetUpComponent do
   reason}` its status, which a press asks again and spends nothing, else
   `{:check, reason}` its last check, a message; `reason` nil where no
   answer came. Nil while it is asked again, checked or installed, of one not
-  there, and of one known signed out, which its account says.
+  there, of one known signed out, which its account says, and of a check made
+  before the account may last have changed (`t:Opus.Brain.known/0`, `old`).
   """
   @spec failure(map() | nil) :: {:ask | :check, String.t() | nil} | nil
   def failure(nil), do: nil
@@ -568,8 +565,23 @@ defmodule PrismWeb.SetUpComponent do
       when program in [:missing, :blocked, :outdated, :unknown] or account == :signed_out,
       do: nil
 
-  def failure(%{checked: %{ready: false, reason: reason}}), do: {:check, reason}
+  def failure(%{checked: %{ready: false, reason: reason}} = known),
+    do: if(:checked not in (known[:old] || []), do: {:check, reason})
+
   def failure(_answered), do: nil
+
+  # When a program's last check failed, for its row to say with the check's
+  # words under it (`trouble/1`), whatever its account is since; nil where the
+  # row says anything else there.
+  defp check_failed_at(%{checked: %{ready: false, at: at}} = known) do
+    said? =
+      known.asking or known.checking or known.installing or known.install != nil or
+        known.unanswered != nil or known.program in [:missing, :blocked, :outdated, :unknown]
+
+    if not said?, do: at
+  end
+
+  defp check_failed_at(_none_or_ready), do: nil
 
   @doc """
   Why a program last did not answer (`failure/1`), in the words every page
@@ -589,14 +601,16 @@ defmodule PrismWeb.SetUpComponent do
 
   @doc """
   What a program's row says under it, on each page: why its last install
-  failed, why it last did not answer (`failure/1`), or what one that is there
-  and cannot be run needs; nil for any other.
+  failed, why it last did not answer (`failure/1`), what its last check failed
+  with, and when, or what one that is there and cannot be run needs; nil for
+  any other. `said_words/1` draws it.
   """
-  @spec trouble(map() | nil) :: String.t() | nil
+  @spec trouble(map() | nil) :: line() | nil
   def trouble(known) do
     cond do
       failed = install_failed(known) -> failed
-      failure = failure(known) -> why(failure)
+      match?({:ask, _reason}, failure(known)) -> why(failure(known))
+      at = check_failed_at(known) -> {why({:check, known.checked.reason}), at}
       match?(%{program: :blocked, installing: false, asking: false}, known) -> @blocked
       true -> nil
     end
@@ -606,11 +620,16 @@ defmodule PrismWeb.SetUpComponent do
   What a program's row showed since the page opened that it does not show
   `now`, kept for its room alone, so the row never grows shorter while a
   person is on the page: unseen, never read aloud, and decided on by
-  nothing. `shown` is every sentence the row showed, in the order it first
-  showed them (`PrismWeb.AquaLive` remembers them).
+  nothing. `shown` is everything the row showed, which the page remembers.
   """
-  @spec room_of([String.t()], String.t() | nil) :: [String.t()]
-  def room_of(shown, now), do: Enum.reject(shown, &(&1 == now))
+  @spec room_of([line()], line() | nil) :: [line()]
+  def room_of(shown, now), do: Enum.reject(shown, &(words(&1) == words(now)))
+
+  defp words({sentence, _failed_at}), do: sentence
+  defp words(sentence), do: sentence
+
+  @typedoc "What is said of a program: a sentence, or one a failed check gave and when it failed."
+  @type line :: String.t() | {String.t(), DateTime.t()}
 
   @doc "What a program asks of a person before it answers, on its row."
   @spec need(map()) :: String.t()
@@ -627,15 +646,15 @@ defmodule PrismWeb.SetUpComponent do
   attr :disabled, :boolean, default: false
 
   @doc """
-  A program row's one button, its next step as its last status offers it
-  (`next_step/2`). Set up, Install, Update, Sign in and Check open the window
+  A program row's buttons: its next step as its last status offers it
+  (`next_step/2`), and beside it the free way in, Sign in, of any program
+  that is there and not known to be signed in or to need none, whatever a
+  check of it said. Set up, Install, Update, Sign in and Check open the window
   through the page's `set_up` event, each but the first on that step started
   (`start/1`). Check alone sends the program a message, one, and stands where
   nothing else is left to do. Refresh, of one that did not say how it stands,
-  asks it (`ask_program`) and spends nothing. Sign in stands too where the
-  program has no way to say, and beside that button for one whose free
-  models need none (`:optional`), whose own provider the person may sign in.
-  A program that cannot be run has none: its row says what to do.
+  asks it (`ask_program`) and spends nothing. A program that cannot be run has
+  none: its row says what to do.
   `disabled` while the page works; while it is asked or checked, the row
   keeps the button it stood with, disabled.
   """
@@ -655,13 +674,7 @@ defmodule PrismWeb.SetUpComponent do
       |> assign(:next, next_step(program, shown))
       |> assign(:state, state(program, shown))
       |> assign(:disabled, assigns.disabled or checking?)
-      |> then(
-        &assign(
-          &1,
-          :sign_in?,
-          program.sign_in == :optional and &1.next != :sign_in and may_sign_in?(program, shown)
-        )
-      )
+      |> then(&assign(&1, :sign_in?, &1.next != :sign_in and may_sign_in?(program, shown)))
 
     ~H"""
     <button
@@ -691,10 +704,10 @@ defmodule PrismWeb.SetUpComponent do
     """
   end
 
-  # A program that is there and said how it stands.
+  # A program that is there and whose account is not known to do.
   defp may_sign_in?(program, known) do
-    state(program, known) in ~w(signed_in key signed_out not_needed unknown) and
-      not match?({:ask, _reason}, failure(known[program.name]))
+    state(program, known) in ~w(key signed_out unknown not_checked) and
+      match?(%{program: :available}, known[program.name])
   end
 
   # The one decision of what a program's next step is, which its row on each
@@ -760,21 +773,30 @@ defmodule PrismWeb.SetUpComponent do
   A terminal of the program `name`, opened as the page's person (off the
   page's process), at a size the frame corrects when it attaches: its `:own`
   (`programs.open`), the person's running one of the row when one runs, or
-  its `:sign_in` (`programs.sign_in`), always one of its own.
+  its `:sign_in` (`programs.sign_in`), always one of its own. `shown` is the
+  row's id and epoch as the pressed window was drawn (`facts/3`): another row
+  of the name is refused.
   """
-  @spec open_terminal(Sanctum.Context.t(), String.t(), :own | :sign_in) ::
-          {:ok, map()} | {:error, term()}
-  def open_terminal(ctx, name, :own) do
-    PrismWeb.Ops.call_tool(ctx, "programs.open", %{"name" => name, "reuse" => true})
-  end
+  @spec open_terminal(
+          Sanctum.Context.t(),
+          String.t(),
+          :own | :sign_in,
+          {String.t(), pos_integer()} | nil
+        ) :: {:ok, map()} | {:error, term()}
+  def open_terminal(ctx, name, what, shown) do
+    with {:ok, args} <- shown_args(name, shown) do
+      case what do
+        :own ->
+          PrismWeb.Ops.call_tool(ctx, "programs.open", Map.put(args, "reuse", true))
 
-  def open_terminal(ctx, name, :sign_in) do
-    with {:ok, args} <- shown(ctx, name),
-         do: PrismWeb.Ops.call_tool(ctx, "programs.sign_in", args)
+        :sign_in ->
+          PrismWeb.Ops.call_tool(ctx, "programs.sign_in", args)
+      end
+    end
   end
 
   @doc """
-  The page as `open_terminal/3` answered a terminal the person gave up as it
+  The page as `open_terminal/4` answered a terminal the person gave up as it
   opened: one it started is ended, and one that ran before runs on.
   """
   @spec unshown(Phoenix.LiveView.Socket.t(), {:ok, map()} | {:error, term()}) ::
@@ -783,15 +805,6 @@ defmodule PrismWeb.SetUpComponent do
     do: TerminalComponent.close(socket, session)
 
   def unshown(socket, _attached_or_refused), do: socket
-
-  @doc """
-  The program whose own terminal runs in the window (`terminal`, the page's),
-  where the person may have signed it in, or nil: the page asks it as they go
-  back to the steps.
-  """
-  @spec own_running(map() | nil) :: String.t() | nil
-  def own_running(%{panel: "set-up", sign_in: false, ended: nil, name: name}), do: name
-  def own_running(_none), do: nil
 
   @doc "That terminal's `session` as the page shows it (`TerminalComponent.show/2`)."
   @spec shown_terminal(String.t(), :own | :sign_in, String.t()) :: map()
@@ -830,8 +843,8 @@ defmodule PrismWeb.SetUpComponent do
           {:made | :not_made, Phoenix.LiveView.Socket.t()}
   def create(socket, {:set_up_create, name} = tag, tool, args) do
     case PrismWeb.SystemLayer.call(socket, tag, tool, args) do
-      {:ok, _row, socket} ->
-        send_update(__MODULE__, id: "set-up", created: name)
+      {:ok, %{id: id, epoch: epoch}, socket} ->
+        send_update(__MODULE__, id: "set-up", created: name, shown: {id, epoch})
         {:made, socket}
 
       {:error, reason, socket} ->
@@ -869,8 +882,10 @@ defmodule PrismWeb.SetUpComponent do
       |> assign(:installed?, installed?(assigns))
       |> assign(:version, assigns.facts[:version])
       |> assign(:did, with({:done, did} <- assigns.install, do: did_words(did), else: (_ -> nil)))
-      |> assign(:signed_in?, signed_in?(assigns.facts))
-      |> assign(:account_done, account_done(assigns))
+      # The free way on from a program that did not say how it stands.
+      |> assign(:asks_again?, match?({:ask, _}, failure(assigns.facts)))
+      |> assign(:signed_in?, said_signed_in?(assigns.facts))
+      |> then(&assign(&1, :account_done, account_done(&1)))
       |> assign(:checked, checked(assigns))
       |> then(&assign(&1, :said_now, said_now(&1)))
       |> then(&assign(&1, :answered, answered(&1)))
@@ -891,14 +906,13 @@ defmodule PrismWeb.SetUpComponent do
           not closing?(assigns.terminal)
       )
       |> assign(:terminal_running?, terminal_running?(assigns.terminal, program_name))
+      |> then(&assign(&1, :opening?, not &1.own_terminal and &1.facts[:terminal_refused] == nil))
       |> then(&assign(&1, :account_words, account_words(&1)))
       |> assign(:outdated?, assigns.facts[:program] == :outdated)
       # Step 1's button, as the row's (`next_step/2`): a program with no row,
       # or whose install failed, is installed, and any other as its status
       # offers. While an ask is out, the one that stood stands, disabled.
       |> then(&assign(&1, :first, first_step(&1)))
-      # The free way on from a program that did not say how it stands.
-      |> assign(:asks_again?, match?({:ask, _}, failure(assigns.facts)))
 
     assigns
     |> assign(:install_shows, install_shows(assigns))
@@ -1030,7 +1044,7 @@ defmodule PrismWeb.SetUpComponent do
                 >
                   <button type="button" disabled class={button_class("primary", "sm")}>Install</button>
                   <span :if={Enum.any?(@stood, &match?({:said, _}, &1))} class="grid">
-                    <.said :for={{:said, sentence} <- @stood} sentence={sentence} held />
+                    <.said :for={{:said, sentence} <- @stood} line={sentence} held />
                   </span>
                 </div>
                 <p
@@ -1043,7 +1057,7 @@ defmodule PrismWeb.SetUpComponent do
               </div>
               <.said
                 :if={@installed? and match?({:refused, _}, @install)}
-                sentence={elem(@install, 1)}
+                line={elem(@install, 1)}
               />
               <p
                 :if={@first == :blocked}
@@ -1054,7 +1068,7 @@ defmodule PrismWeb.SetUpComponent do
               </p>
               <div :if={@first == :ask} class="mt-2 flex flex-wrap items-center gap-3">
                 <.refresh myself={@myself} off={@asked?} />
-                <.said :if={@asks_again? and @optional?} sentence={why(failure(@facts))} />
+                <.said :if={@asks_again? and @optional?} line={why(failure(@facts))} />
               </div>
               <div
                 :if={@first in [:install, :update]}
@@ -1093,13 +1107,13 @@ defmodule PrismWeb.SetUpComponent do
                 >
                   <.said
                     :if={install_said(assigns)}
-                    sentence={install_said(assigns)}
+                    line={install_said(assigns)}
                     held={@asked?}
                   />
                   <.said
                     :for={{:said, sentence} <- @stood}
                     :if={sentence != install_said(assigns)}
-                    sentence={sentence}
+                    line={sentence}
                     held
                   />
                 </span>
@@ -1124,7 +1138,7 @@ defmodule PrismWeb.SetUpComponent do
                 class="mt-2 flex flex-wrap items-center gap-3"
               >
                 <.refresh :if={@asks_again?} myself={@myself} />
-                <.said :if={@asks_again?} sentence={why(failure(@facts))} />
+                <.said :if={@asks_again?} line={why(failure(@facts))} />
                 <.sign_in_button :if={not @asks_again?} myself={@myself} variant="primary" />
               </div>
             </.step>
@@ -1133,7 +1147,7 @@ defmodule PrismWeb.SetUpComponent do
               :if={@optional?}
               n={2}
               title="Sign in"
-              done={@installed?}
+              done={@installed? and not @asks_again?}
               ready={@installed?}
               id="set-up-sign-in"
             >
@@ -1145,7 +1159,7 @@ defmodule PrismWeb.SetUpComponent do
               </p>
               <div :if={@installed?} class="mt-2 flex flex-wrap items-center gap-3">
                 <.refresh :if={@asks_again?} myself={@myself} />
-                <.said :if={@asks_again?} sentence={why(failure(@facts))} />
+                <.said :if={@asks_again?} line={why(failure(@facts))} />
                 <.sign_in_button :if={not @asks_again?} myself={@myself} variant="secondary" />
               </div>
             </.step>
@@ -1185,8 +1199,8 @@ defmodule PrismWeb.SetUpComponent do
                   >
                     Answered <.ago at={@answered} />
                   </span>
-                  <.said :if={@said_now} sentence={@said_now} />
-                  <.said :for={room <- @rooms} sentence={room} held />
+                  <.said :if={@said_now} line={@said_now} />
+                  <.said :for={room <- @rooms} line={room} held />
                 </span>
               </div>
             </.step>
@@ -1254,7 +1268,10 @@ defmodule PrismWeb.SetUpComponent do
                 true -> "Sign in to #{@program.title}, in its own terminal"
               end}
             </h3>
-            <p :if={@shown == :sign_in} class="mt-1 text-label text-text-secondary">
+            <p
+              :if={@shown == :sign_in and (@terminal_running? or @opening?)}
+              class="mt-1 text-label text-text-secondary"
+            >
               Sign in here. Close this when you are finished.
             </p>
             <p
@@ -1275,17 +1292,20 @@ defmodule PrismWeb.SetUpComponent do
             </p>
           </div>
           <div class="flex flex-wrap items-center justify-between gap-3 border-t border-border-default px-5 py-3 text-label">
+            <%!-- As step 2 and the row say it. --%>
             <span
-              class={if @signed_in?, do: "text-status-success", else: "text-status-warning"}
+              class={
+                cond do
+                  @signed_in? -> "text-status-success"
+                  @account_words -> "text-status-warning"
+                  true -> "text-text-secondary"
+                end
+              }
               data-test="set-up-terminal-state"
             >
-              {cond do
-                @signed_in? -> @account_done
-                @program.sign_in == :optional -> "No sign-in needed"
-                true -> @account_words
-              end}
+              {@account_words || @account_done || if(@optional?, do: "No sign-in needed")}
             </span>
-            <div class="flex items-center gap-3">
+            <div class="flex flex-wrap items-center gap-3">
               <button
                 :if={@shown == :sign_in}
                 type="button"
@@ -1327,7 +1347,7 @@ defmodule PrismWeb.SetUpComponent do
 
   # The check is offered to a program that is there and signed in, or that
   # needs no sign-in or cannot tell, where its driver has one, and while what
-  # the last one answered is shown.
+  # the last one answered is shown; never beside Refresh, the free next step.
   defp checkable(%{facts: facts} = assigns) do
     signed? = assigns.signed_in? or assigns.optional? or facts[:account] == :unknown
     shown? = assigns.check != nil or facts[:checked] != nil
@@ -1335,7 +1355,7 @@ defmodule PrismWeb.SetUpComponent do
     assign(
       assigns,
       :checkable?,
-      assigns.installed? and not assigns.installing? and
+      assigns.installed? and not assigns.installing? and not assigns.asks_again? and
         (offers?(facts, :check) or assigns.checking?) and (signed? or shown?)
     )
   end
@@ -1350,8 +1370,7 @@ defmodule PrismWeb.SetUpComponent do
   defp terminal_running?(_terminal, _name), do: false
 
   # What the window says of a program that is signed in, in one label.
-  defp account_done(%{facts: %{account: account} = facts}) when account in @runs,
-    do: done_words(facts)
+  defp account_done(%{signed_in?: true, facts: facts}), do: done_words(facts)
 
   defp account_done(_unsaid), do: nil
 
@@ -1366,12 +1385,12 @@ defmodule PrismWeb.SetUpComponent do
   # its terminal is ended first once
   # it is closed, and the program is asked after it. Not signed in is the
   # program's own answer alone, and one with no way to say cannot tell; one
-  # that did not answer reads as its row does (`state_words/2`), its Check
-  # again beside its Sign in, and of one not asked nothing is said.
+  # that did not answer reads as its row does (`state_words/2`), and of one
+  # not asked nothing is said.
   defp account_words(%{signed_in?: false, facts: facts} = assigns) do
     cond do
       closing?(assigns.terminal) or facts[:asking] == true -> "Checking…"
-      match?({:ask, _}, failure(facts)) -> failure_words(:ask)
+      match?({:ask, _}, failure(facts)) -> @no_answer
       facts[:account] == :signed_out -> "Not signed in yet"
       facts[:account] == :unknown and not assigns.optional? -> "Cannot tell"
       true -> nil
@@ -1456,7 +1475,7 @@ defmodule PrismWeb.SetUpComponent do
     """
   end
 
-  attr :sentence, :string, required: true
+  attr :line, :any, required: true
   attr :held, :boolean, default: false
 
   defp said(%{held: true} = assigns) do
@@ -1466,7 +1485,7 @@ defmodule PrismWeb.SetUpComponent do
       class="invisible [grid-area:1/1] text-label"
       data-test="set-up-held"
     >
-      {@sentence}
+      <.said_words line={@line} />
     </span>
     """
   end
@@ -1478,8 +1497,18 @@ defmodule PrismWeb.SetUpComponent do
       class="[grid-area:1/1] text-label text-status-warning"
       data-test="set-up-said"
     >
-      {@sentence}
+      <.said_words line={@line} />
     </span>
     """
   end
+
+  attr :line, :any, required: true
+
+  @doc "What each page's row and the window say of a program (`t:line/0`), with when the check failed."
+  def said_words(%{line: {sentence, at}} = assigns) do
+    assigns = assign(assigns, sentence: sentence, at: at)
+    ~H|<span>Check failed <.ago at={@at} />: </span>{@sentence}|
+  end
+
+  def said_words(assigns), do: ~H"{@line}"
 end

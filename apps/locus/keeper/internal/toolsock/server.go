@@ -125,7 +125,7 @@ func (s *Server) request(h Handler, conn net.Conn, r Request) error {
 func Shown(gen uint64, work, ask, name string, arguments json.RawMessage) (*brainwire.Event, string) {
 	e := brainwire.NewEvent("ask").Set("gen", gen).SetOptional("work", work).
 		Set("ask", ask).Set("name", name).Set("arguments", arguments)
-	if line, err := brainwire.EncodeEvent(e); err != nil || len(line) >= brainwire.MaxLineBytes {
+	if _, err := brainwire.EncodeEvent(e); err != nil {
 		return nil, "This call's arguments are past what CYFR takes in one call; make it smaller."
 	}
 	return e, ""

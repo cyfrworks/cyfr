@@ -5168,8 +5168,7 @@ defmodule Aqua.ProgramTest do
       assert {:failed, ^line} = Task.await(loop, 30_000)
       refute_received {:session, "send", _wire, _fields}
       # It is no refusal, which would say the post was not written.
-      assert [%{outcome: outcome}] = inputs(ctx, turn)
-      refute outcome == "refused"
+      assert [%{dispatch_state: "uncertain", outcome: "uncertain"}] = inputs(ctx, turn)
     end
 
     test "a post whose write is uncertain is never written again: the resume names it, the " <>

@@ -2269,7 +2269,7 @@ defmodule Opus.BrainTest do
       assert Task.await(task, 10_000) == {:ok, @listing}
       assert running_sessions(fake, row) == []
       # What it listed is known, and says nothing of how the program stands.
-      listed = %{Brain.nothing_known() | listing: @listing}
+      listed = %{nothing_known(row.id, row.epoch) | listing: @listing}
       assert Brain.known(ctx, row.id, row.epoch) == listed
 
       task = Task.async(fn -> Brain.models(ctx, row.id) end)
@@ -2301,6 +2301,9 @@ defmodule Opus.BrainTest do
       assert Task.await(task, 10_000) == {:ok, listing}
       assert Brain.known(ctx, row.id, row.epoch).listing == listing
     end
+
+    # Nothing known of the row `id` at `epoch`, which it names.
+    defp nothing_known(id, epoch), do: %{Brain.nothing_known() | shown: {id, epoch}}
 
     # Asks how `row`'s program stands, its driver answering `says`.
     defp status!(fake, ctx, row, says) do
@@ -2343,7 +2346,8 @@ defmodule Opus.BrainTest do
           ] do
         assert {:ok, standing} = status!(fake, ctx, row, says)
         known = Brain.known(ctx, row.id, row.epoch)
-        wants = %{Brain.nothing_known() | offers: both, unsaid: false} |> Map.merge(stands)
+        nothing = nothing_known(row.id, row.epoch)
+        wants = %{nothing | offers: both, unsaid: false} |> Map.merge(stands)
         assert known == wants, inspect(says)
         assert standing == Map.take(wants, Map.keys(standing)), inspect(says)
       end
@@ -2353,10 +2357,11 @@ defmodule Opus.BrainTest do
 
       # It is the athanor's, the row's and that epoch's, and nobody else's.
       {other, _user} = person!("brain-knows-nothing")
-      nothing = Brain.nothing_known()
-      assert Brain.known(other, row.id, row.epoch) == nothing
-      assert Brain.known(ctx, row.id, row.epoch + 1) == nothing
-      assert Brain.known(ctx, "mcp_another", row.epoch) == nothing
+      assert Brain.known(other, row.id, row.epoch) == nothing_known(row.id, row.epoch)
+      assert Brain.known(ctx, row.id, row.epoch + 1) == nothing_known(row.id, row.epoch + 1)
+
+      assert Brain.known(ctx, "mcp_another", row.epoch) ==
+               nothing_known("mcp_another", row.epoch)
 
       # Kept a day, as a restart of CYFR forgets it with the cache.
       actor = Sanctum.Context.actor(ctx)
@@ -2365,7 +2370,7 @@ defmodule Opus.BrainTest do
       day = :timer.hours(24)
       assert (until - System.monotonic_time(:millisecond)) in (day - 60_000)..day
       :ok = Arca.Cache.invalidate(key)
-      assert Brain.known(ctx, row.id, row.epoch) == nothing
+      assert Brain.known(ctx, row.id, row.epoch) == nothing_known(row.id, row.epoch)
     end
 
     # The third answer: the program could not be asked, or did not say its
@@ -3604,6 +3609,37 @@ defmodule Opus.BrainTest do
       assert {:ok, %{account: :signed_in}} = Task.await(late, 10_000)
       assert %{account: :signed_in, unanswered: nil} = Brain.known(ctx, row.id, row.epoch)
       given_back!(fake, ctx, row)
+    end
+
+    # A list is of the account it was asked under, as a status is: one out as
+    # a sign-in ends is dropped and asked once more, and one kept from before
+    # says so until a list asked since answers.
+    test "a list out when the sign-in on the terminal ends answers from after it",
+         %{fake: fake, ctx: ctx, row: row} do
+      models = fn id, names ->
+        listed = for name <- names, do: %{"id" => name, "name" => name, "efforts" => []}
+        %{"t" => "models", "id" => id, "models" => listed, "access" => []}
+      end
+
+      ids = fn %{models: listed} -> Enum.map(listed, & &1.id) end
+      Scripted.stands!(ctx, row, account: :unknown)
+      asked = Task.async(fn -> Brain.models(ctx, row.id) end)
+      %{"t" => "models", "id" => id} = once_driver!(fake, row)
+      signs_in!(ctx, row)
+      say(fake, row, models.(id, ["free"]))
+      assert %{"t" => "models", "id" => again} = once_driver!(fake, row)
+      assert again != id
+      assert Brain.known(ctx, row.id, row.epoch).listing == nil
+      say(fake, row, models.(again, ["free", "of-the-login"]))
+      assert {:ok, listing} = Task.await(asked, 10_000)
+      assert ids.(listing) == ["free", "of-the-login"]
+      known = Brain.known(ctx, row.id, row.epoch)
+      assert ids.(known.listing) == ["free", "of-the-login"]
+      refute :listing in known.old
+      given_back!(fake, ctx, row)
+
+      signs_in!(ctx, row)
+      assert :listing in Brain.known(ctx, row.id, row.epoch).old
     end
 
     # One asked as the row's status goes, its answer given already, is asked

@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -134,13 +135,18 @@ func HomeWord(word, home string) string {
 // that removes an npm install of its program (Claude Code's) removes none
 // the person made in /work.
 func installEnv(home string) []string {
-	env := []string{}
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "NPM_CONFIG_PREFIX=") {
-			env = append(env, kv)
-		}
-	}
-	return append(env, "NPM_CONFIG_PREFIX="+filepath.Join(home, ".local"))
+	return environ([]string{"NPM_CONFIG_PREFIX=" + filepath.Join(home, ".local")})
+}
+
+// environ is the driver's environment with `set` in it, each variable `set`
+// names there once: a second of its name, the row's own, would be the one
+// some programs read.
+func environ(set []string) []string {
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.ContainsFunc(set, func(own string) bool { return strings.HasPrefix(own, name+"=") })
+	})
+	return append(env, set...)
 }
 
 // Runs binds c to the program its row's command runs, `command` the words

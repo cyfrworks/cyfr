@@ -615,6 +615,10 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/test/cyfr_web/ingress_test.exs", ~w(names)},
       {"apps/cyfr/test/cyfr_web/plugs/api_origin_test.exs", ~w(names)}
     ],
+    "program_logins.json" => [
+      {"apps/cyfr/test/support/scripted_backends.ex", ~w(logins)},
+      {"apps/locus/keeper/internal/brainwire/signin_test.go", ~w(logins)}
+    ],
     "link_code.json" => [
       {"apps/codex/desktop/test/chooser.test.mjs", ~w(link codes)},
       {"apps/codex/internal/setup/qr_test.go", ~w(link codes)},

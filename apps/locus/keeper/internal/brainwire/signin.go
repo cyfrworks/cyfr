@@ -12,8 +12,9 @@ const SignInWord = "cyfr-sign-in"
 
 // SignIn is a program's own login as its vendor documents it, run on the
 // terminal the person follows it on (runOnTerminal): Words follow the
-// row's command in SignInWord's place, and Env joins the terminal's
-// environment for the login alone. The driver is gone by then, so nothing
+// row's command in SignInWord's place, and Env is set in the terminal's
+// environment for the login alone, over a row's own of the same names
+// (environ). The driver is gone by then, so nothing
 // of CYFR's reads what the login says or is told.
 type SignIn struct {
 	Words []string

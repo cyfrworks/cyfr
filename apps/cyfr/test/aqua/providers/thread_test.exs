@@ -1432,6 +1432,31 @@ defmodule Aqua.Providers.ThreadTest do
                  "until its folder is emptied on the Programs page."
     end
 
+    test "the card names a program that only read the thread too", %{ctx: ctx, thread: reader} do
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, target} = Threads.daily(actor, Date.add(reader.day, -1))
+
+      {:ok, %{turn: turn}} =
+        Aqua.Tape.accept(ctx, reader.id, %{
+          message: %{author: ctx.user_id, sent_by: "person", content: "working"},
+          turn: %{agent: "aqua", requested_by: ctx.user_id, model: "scripted-small"}
+        })
+
+      {:ok, turn} =
+        Aqua.Tape.start_turn(ctx, turn, %{
+          grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
+          recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+        })
+
+      {:ok, _} = Aqua.Tape.join_read(ctx, turn, [target.id], [])
+      worked_on!(reader, program_row!(ctx, "mine", Opus.Programs.Definition.brain("claude-code")))
+
+      assert sentence(ctx, target) ==
+               "Work running in #{reader.title} stops, and it cannot be brought back, though " <>
+                 "Claude Code may keep some of its own files until its folder is emptied on the " <>
+                 "Programs page."
+    end
+
     defp program_row!(ctx, name, %{command: command}) do
       {:ok, row} =
         Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{

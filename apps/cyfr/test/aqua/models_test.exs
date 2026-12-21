@@ -210,7 +210,9 @@ defmodule Aqua.ModelsTest do
 
     # The row's driver says what it is, whatever the row is called.
     shipped = Prima.Drivers.named("cyfr-claude-code")
-    assert Aqua.known_program(ctx, agent) == %{nothing | shipped: shipped}
+
+    assert Aqua.known_program(ctx, agent) ==
+             %{nothing | shipped: shipped, shown: {row.id, row.epoch}}
 
     listing = %{models: [%{id: "opus", name: "Opus", efforts: []}], access: [], default: nil}
     checked = %{at: ~U[2026-12-09 10:00:00Z], ready: false, reason: nil}
@@ -222,6 +224,7 @@ defmodule Aqua.ModelsTest do
 
     assert Aqua.known_program(ctx, agent) ==
              Map.merge(nothing, %{
+               shown: {row.id, row.epoch},
                program: :available,
                version: "2.1.337",
                account: :signed_out,
@@ -235,7 +238,12 @@ defmodule Aqua.ModelsTest do
     assert Aqua.known_program(ctx, %{"brain_ref" => "r:local.openai"}) == nothing
 
     {:ok, _raised} = Arca.ProgramStorage.bump_epoch(actor, row.id)
-    assert Aqua.known_program(ctx, agent) == %{nothing | shipped: shipped}
+
+    assert Aqua.known_program(ctx, agent) == %{
+             nothing
+             | shipped: shipped,
+               shown: {row.id, row.epoch + 1}
+           }
   end
 
   # A program CYFR drives in Programs alone is no brain of Aqua's or a crew

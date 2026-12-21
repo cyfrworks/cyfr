@@ -201,13 +201,20 @@ defmodule Opus.Brain do
   (`unanswered`): it changes nothing else known, and stands until a status
   answers. A program is so from when a sign-in of it ends
   (`Opus.Programs.Terminal`), which may have changed the account, until it
-  is asked (`forget_account/1`). A status out then may have read the account
+  is asked (`forget_account/1`). So does the person's leaving of the
+  program's own terminal, and its end. A status out then may have read the account
   before that end: its holder drops that answer and asks once more, within
   its deadline, so whoever waits on it is given one from after it.
 
   A listing that answered is known for the names a person reads, with the
   model the program takes when a start names none (`default`, nil where its
   driver named none).
+
+  A status, a listing and a check are each of the account they were asked
+  under. `old` names those of before it may last have changed: `:account`
+  until a status asked since has ended, answered or not, `:listing` until a
+  list asked since answers, and `:checked` until a check asked since ends. A
+  list out at that moment is dropped and asked once more, as a status is.
 
   How the last check ended is known apart, with its time (`checked`):
   whether the program answered and, where it did not, the driver's words, or
@@ -346,9 +353,11 @@ defmodule Opus.Brain do
     connections: [],
     offers: nil,
     unanswered: nil,
-    # The holder's own: the last sign-in's end, which a status compares, and
-    # whether something changed how it stands since a status last answered.
+    # The holder's own: when its account may last have changed (`login`), when
+    # that was as the last status that ended was asked (`asked`), and whether
+    # something changed how it stands since a status last answered.
     login: nil,
+    asked: nil,
     moved: false
   }
   # What a send's failure says of its line: these may follow its writing.
@@ -420,6 +429,8 @@ defmodule Opus.Brain do
           unanswered: %{at: DateTime.t(), reason: String.t() | nil} | nil,
           asking: boolean(),
           unsaid: boolean(),
+          shown: {String.t(), pos_integer()} | nil,
+          old: [:account | :listing | :checked],
           listing: listing() | nil,
           checked:
             %{
@@ -720,18 +731,29 @@ defmodule Opus.Brain do
   def known(%Sanctum.Context{} = ctx, row_id, epoch) do
     actor = Sanctum.Context.actor(ctx)
     out? = &is_pid(whereis(ctx.instance, ctx.athanor_id, &1))
-    standing = recalled(actor, row_id, epoch, :standing) || @no_standing
+    standing = Map.merge(@no_standing, recalled(actor, row_id, epoch, :standing) || %{})
+    listing = recalled(actor, row_id, epoch, :listing)
+    checked = recalled(actor, row_id, epoch, :checked)
+    old? = &(&1 != nil and &1[:login] != standing.login)
     {asking, updating} = {out?.(asking(row_id, epoch)), out?.(updating(row_id, epoch))}
     install = recalled(actor, row_id, epoch, :install)
-    unsaid = standing.offers == nil or standing[:moved] == true or standing.unanswered != nil
+    unsaid = standing.offers == nil or standing.moved or standing.unanswered != nil
+
+    old = [
+      account: standing.asked != standing.login,
+      listing: old?.(listing),
+      checked: old?.(checked)
+    ]
 
     standing
-    |> Map.drop([:login, :moved])
+    |> Map.drop([:login, :asked, :moved])
     |> Map.merge(%{
       asking: asking,
       unsaid: unsaid and install == nil and not asking and not updating,
-      listing: recalled(actor, row_id, epoch, :listing),
-      checked: recalled(actor, row_id, epoch, :checked),
+      shown: {row_id, epoch},
+      old: for({what, true} <- old, do: what),
+      listing: listing && Map.delete(listing, :login),
+      checked: checked && Map.delete(checked, :login),
       checking: out?.(checking(row_id, epoch)),
       installing: standing.version == nil and updating,
       install: install
@@ -743,10 +765,12 @@ defmodule Opus.Brain do
   def nothing_known,
     do:
       @no_standing
-      |> Map.drop([:login, :moved])
+      |> Map.drop([:login, :asked, :moved])
       |> Map.merge(%{
         asking: false,
         unsaid: true,
+        shown: nil,
+        old: [],
         listing: nil,
         checked: nil,
         checking: false,
@@ -770,8 +794,9 @@ defmodule Opus.Brain do
 
   @doc """
   Forget whether the program of the row `owner` holds is signed in, at the
-  owner's epoch: a sign-in of it ended (`Opus.Programs.Terminal`) and may
-  have changed it. Its status is known as not answered from then until one asked since
+  owner's epoch: the person left a terminal of it, its sign-in's or its own,
+  or that one ended (`Opus.Programs.Terminal`), and may have changed it
+  there. Its status is known as not answered from then until one asked since
   answers (moduledoc, "What is known of a program"): a program that cannot
   be asked after it is never read as it stood before.
   """
@@ -1377,9 +1402,9 @@ defmodule Opus.Brain do
     {:noreply, %{state | after: seq}}
   end
 
-  # A status is kept as it answers, unless a sign-in of the row ended since
-  # it was asked: that answer may be of before it, so it is dropped and the
-  # program asked once more (moduledoc).
+  # A status is kept as it answers, unless the account may have changed since
+  # it was asked (`forget_account/1`): that answer may be of before it, so it
+  # is dropped and the program asked once more (moduledoc). So is a list.
   defp exchanged(
          %{once: %{command: %{"t" => "status", "id" => id}, login: login} = once} = state,
          _seq,
@@ -1390,7 +1415,15 @@ defmodule Opus.Brain do
       else: asked_again(state)
   end
 
-  defp exchanged(%{once: %{command: command}} = state, _seq, event) do
+  defp exchanged(%{once: %{command: %{"t" => "models"} = command} = once} = state, seq, event) do
+    if login(state.owner) == once.login or match?({:error, _}, answer(event, command)),
+      do: learnt(state, seq, event),
+      else: asked_again(state)
+  end
+
+  defp exchanged(state, seq, event), do: learnt(state, seq, event)
+
+  defp learnt(%{once: %{command: command}} = state, _seq, event) do
     result = answer(event, command)
     with {:ok, answered} <- result, do: learn(state.owner, answered)
     {:stop, :normal, answering(state, result)}
@@ -1400,7 +1433,7 @@ defmodule Opus.Brain do
   defp asked_again(%{once: once} = state) do
     Process.exit(state.reader, :kill)
     _ = Programs.box_close(state.lifetime)
-    command = Map.put(once.command, "id", command_id("sts_"))
+    command = Map.update!(once.command, "id", &command_id(binary_part(&1, 0, 4)))
     once = %{once | command: command, login: login(state.owner)}
     state = %{state | reader: nil, session: nil, boot: nil, after: 0, applied: 0, once: once}
 
@@ -1487,7 +1520,7 @@ defmodule Opus.Brain do
   # How a refused command found the program, and its version. A program that
   # is not there has no account either.
   defp found("missing", _version),
-    do: %{Map.delete(@no_standing, :login) | program: :missing, moved: true}
+    do: %{Map.drop(@no_standing, [:login, :asked]) | program: :missing, moved: true}
 
   defp found(program, version),
     do: %{
@@ -1506,19 +1539,31 @@ defmodule Opus.Brain do
        when refused in [:installing, :not_installed],
        do: :ok
 
+  # A status that ended, answered or not, is the one ask a change of the
+  # account calls for, unless it was asked before that change.
+  defp ended_once(%{owner: owner, once: %{command: %{"t" => "status"}} = once}) do
+    unanswered = %{at: DateTime.utc_now(), reason: failed_words(once.answer)}
+
+    stands(owner, fn %{login: login} ->
+      if login == once.login,
+        do: %{unanswered: unanswered, asked: login},
+        else: %{unanswered: unanswered}
+    end)
+  end
+
+  # A list and a check are of the account they were made under.
+  defp ended_once(%{
+         owner: owner,
+         once: %{command: %{"t" => "models"}, answer: {:ok, %{"t" => "models"} = answer}} = once
+       }),
+       do: remember(owner, :listing, Map.put(listed(answer), :login, once.login))
+
+  defp ended_once(%{owner: owner, once: %{command: %{"t" => "check"} = command} = once}) do
+    ready? = match?({:ok, %{"t" => "ready"}}, once.answer)
+    checked(owner, command, once.login, ready?, if(not ready?, do: failed_words(once.answer)))
+  end
+
   defp ended_once(%{owner: owner, once: once}), do: keep(owner, once.command, once.answer)
-
-  defp keep(owner, %{"t" => "status"}, answer),
-    do: stands(owner, %{unanswered: %{at: DateTime.utc_now(), reason: failed_words(answer)}})
-
-  defp keep(owner, %{"t" => "models"}, {:ok, %{"t" => "models"} = answer}),
-    do: remember(owner, :listing, listed(answer))
-
-  defp keep(owner, %{"t" => "check"} = command, {:ok, %{"t" => "ready"}}),
-    do: checked(owner, command, true, nil)
-
-  defp keep(owner, %{"t" => "check"} = command, answer),
-    do: checked(owner, command, false, failed_words(answer))
 
   # The program is there, whatever version it then named; what its last check
   # failed with was another version's, or none's. How it stands is its next
@@ -1561,23 +1606,25 @@ defmodule Opus.Brain do
 
   defp keep(_owner, _command, _answer), do: :ok
 
-  # How a check ended, on the model it asked (nil for the program's default).
-  defp checked(owner, command, ready?, reason),
+  # How a check ended, on the model it asked (nil for the program's default),
+  # of the account it was made under (`login`).
+  defp checked(owner, command, login, ready?, reason),
     do:
       remember(owner, :checked, %{
         at: DateTime.utc_now(),
         ready: ready?,
         reason: reason,
-        model: command["model"]
+        model: command["model"],
+        login: login
       })
 
-  # Whether the status `answer`, asked when the row's last sign-in's end was
-  # `login`, is kept: not once another ended since.
+  # Whether the status `answer`, asked as the account last changed at `login`,
+  # is kept: not once it may have changed again.
   defp keep_status(owner, answer, login) do
     standing = standing(answer)
 
     stands(owner, fn
-      %{login: ^login} -> Map.put(standing, :moved, false)
+      %{login: ^login} -> Map.merge(standing, %{moved: false, asked: login})
       _signed_in_since -> %{}
     end)
 
@@ -2003,7 +2050,7 @@ defmodule Opus.Brain do
       command: command,
       answer: {:error, :lost},
       kept: false,
-      login: command["t"] == "status" && login(owner)
+      login: login(owner)
     }
 
     state = %{claimed(state) | owner: owner, until: until, once: once}
@@ -2038,7 +2085,7 @@ defmodule Opus.Brain do
     with :ok <- not_installing(state.instance, state.athanor_id, row_of(owner)),
          :ok <- installed(state.instance, state.athanor_id, row_of(owner)) do
       if t == "check" do
-        checked(owner, command, false, nil)
+        checked(owner, command, state.once.login, false, nil)
         changed(owner)
       end
 

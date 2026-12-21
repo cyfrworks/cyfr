@@ -75,11 +75,14 @@ defmodule Opus.Programs.Terminal do
       give up first;
     * `:closed`: another sign-in of the row began.
 
-  As it ends, opening or open, killed included, what was known of its
-  program's account is forgotten (`Opus.Brain.forget_account/1`): the
-  login may have changed it, and only the program's next answer says so.
-  Its end is announced to its person's topic whether it ever opened or
-  not (`Cyfr.Bus.Program`, `sign_in`), on which a page asks the program.
+  Its end is announced to its person's topic whether it ever opened or not.
+
+  A person may sign in, or out, in any terminal of a brain's program
+  (`account`), its sign-in's or its own. So as one ends, killed included,
+  and as a screen leaves its own that runs on, what was known of that program's
+  account is forgotten (`Opus.Brain.forget_account/1`) and announced so
+  (`Cyfr.Bus.Program`, `account`), on which each page asks the program once:
+  only its next answer says how it stands.
 
   An operator's close of its opening also stops it (`quiesce/1`), with no
   ending said: what attaches to it is that opening's, ended by the same
@@ -224,6 +227,7 @@ defmodule Opus.Programs.Terminal do
        instance: instance,
        id: Keyword.fetch!(args, :id),
        sign_in: sign_in,
+       account: Keyword.get(args, :account, false),
        sign_in_over:
          if(sign_in,
            do: Process.send_after(self(), :sign_in_over, @sign_in_ms)
@@ -272,7 +276,12 @@ defmodule Opus.Programs.Terminal do
           rows: state.rows,
           cols: state.cols,
           # What the box announces should this process die before it can.
-          ended: Map.merge(summary(state), %{user_id: state.user_id, owner: state.owner})
+          ended:
+            Map.merge(summary(state), %{
+              user_id: state.user_id,
+              owner: state.owner,
+              account: state.account
+            })
         }
 
         spawn_link(fn ->
@@ -864,7 +873,10 @@ defmodule Opus.Programs.Terminal do
   defp unsubscribe(state, pid) do
     {subscriber, subscribers} = Map.pop(state.subscribers, pid)
     if subscriber, do: Process.demonitor(subscriber.monitor, [:flush])
-    %{state | subscribers: subscribers} |> idle() |> changed()
+    # A sign-in goes on behind its page, and its end alone says anything.
+    left? = state.account and not state.sign_in
+    if left?, do: Opus.Brain.forget_account(state.owner)
+    %{state | subscribers: subscribers} |> idle() |> changed(account: left?)
   end
 
   # The day's clock runs while nothing is attached and the session is not
@@ -938,10 +950,11 @@ defmodule Opus.Programs.Terminal do
     }
   end
 
-  defp changed(%{session: nil} = state), do: state
+  defp changed(state, extra \\ [])
+  defp changed(%{session: nil} = state, _extra), do: state
 
-  defp changed(state) do
-    announce(state, :changed)
+  defp changed(state, extra) do
+    announce(state, :changed, extra)
     state
   end
 
@@ -949,9 +962,9 @@ defmodule Opus.Programs.Terminal do
   # owes, and then the end: the last thing a program printed is shown.
   defp ended(state, reason) do
     # Before anyone hears of the end, and so asks the program.
-    if state.sign_in, do: Opus.Brain.forget_account(state.owner)
-
-    if state.session != nil or state.sign_in, do: announce(state, :ended, reason: reason)
+    heard? = state.session != nil or state.sign_in
+    if heard? and state.account, do: Opus.Brain.forget_account(state.owner)
+    if heard?, do: announce(state, :ended, reason: reason, account: state.account)
 
     for {pid, subscriber} <- state.subscribers do
       if subscriber.pending, do: hand(state, pid, subscriber)
