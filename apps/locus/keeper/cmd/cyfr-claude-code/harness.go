@@ -68,6 +68,9 @@ type reply struct {
 	Held    []string        `json:"held"`
 	Bound   []sessionServer `json:"bound"`
 	Message json.RawMessage `json:"message"`
+	// A question's, an answer's.
+	ID   string `json:"id"`
+	Gone bool   `json:"gone"`
 	// A check's outcome: the model asked for as the listing resolves it, what
 	// Claude Code said it ran with, the tools it called and its result.
 	Expected string      `json:"expected"`

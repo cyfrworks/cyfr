@@ -663,15 +663,234 @@ func TestTheHarnessesOwnToolRunsInItsBoxShownByNameOnly(t *testing.T) {
 	}
 }
 
-// What Claude Code asks the person is answered nothing: once its turn has
-// ended, or has not within askedWait, the driver ends `asked`. Nothing it
-// said after the question is the reply, what it spent is still counted, and
-// the bridge was written nothing for it.
-func TestWhatClaudeCodeAsksThePersonEndsTheTurnUnanswered(t *testing.T) {
-	was := askedWait
-	askedWait = 300 * time.Millisecond
-	t.Cleanup(func() { askedWait = was })
-	for words, want := range map[string][]string{"asking": {"own", "usage", "ending"}, "asking for good": {"ending"}} {
+// questionOf posts `words` and answers the question the turn asks.
+func questionOf(t *testing.T, s *wireSession, words string) map[string]any {
+	t.Helper()
+	postText(s, "stp_"+strings.ReplaceAll(words, " ", "_"), words)
+	for e := s.next(); ; e = s.next() {
+		switch e["t"] {
+		case "question":
+			return e
+		case "idle", "ending":
+			t.Fatalf("no question came: %v", e)
+		}
+	}
+}
+
+func answerJobs(s *wireSession) []map[string]any {
+	var got []map[string]any
+	for _, job := range s.jobs() {
+		if job["op"] == "answer" {
+			got = append(got, job)
+		}
+	}
+	return got
+}
+
+// replied sends the reply and answers what the turn then said it was given.
+func replied(t *testing.T, s *wireSession, q map[string]any, reply map[string]any) string {
+	t.Helper()
+	reply["t"], reply["id"], reply["question"] = "reply", "stp_reply", q["question"]
+	s.send(reply)
+	if e := s.next(); e["t"] != "accepted" || e["id"] != "stp_reply" {
+		t.Fatalf("the reply is taken: %v", e)
+	}
+	said := ""
+	for _, e := range s.until("idle") {
+		if e["t"] == "said" {
+			said = e["text"].(string)
+		}
+	}
+	return strings.TrimPrefix(said, "given ")
+}
+
+// A permission is the SDK's own options for its callback, each named as its
+// documentation names it, its words the program's, and nothing is answered
+// until the person replies: then once, as chosen, and the turn goes on.
+// Approve and remember keeps the suggestions that are the person's rule in
+// their settings, and none that changes the session's mode or folders; it is
+// offered only where there is one and Claude Code does not say to leave it
+// out.
+func TestAPermissionIsTheSDKsOwnOptionsAndWaitsForItsPerson(t *testing.T) {
+	approve := map[string]any{"id": "approve", "label": "Approve", "is": "allow_once"}
+	remember := map[string]any{"id": "remember", "label": "Approve and remember", "is": "allow_always"}
+	reject := map[string]any{"id": "reject", "label": "Reject", "is": "reject_once"}
+	rule := `[{"behavior":"allow","destination":"localSettings","rules":[{"ruleContent":"touch new.txt","toolName":"Bash"}],"type":"addRules"}]`
+	for _, c := range []struct {
+		words, text, choice, given string
+		options                    []any
+		about                      map[string]any
+	}{
+		{"ask permission", "Bash\nMake a file", "approve", `{"behavior":"allow"}`, []any{approve, remember, reject},
+			map[string]any{"name": "Bash", "kind": "run", "detail": "touch new.txt"}},
+		{"ask permission", "Bash\nMake a file", "remember", `{"behavior":"allow","updatedPermissions":` + rule + `}`, []any{approve, remember, reject}, nil},
+		{"ask permission", "Bash\nMake a file", "reject", `{"behavior":"deny","message":"User declined"}`, []any{approve, remember, reject}, nil},
+		{"ask outside", "Write\n/tmp/x/y.txt\nPath is outside allowed working directories", "approve", `{"behavior":"allow"}`, []any{approve, reject},
+			map[string]any{"name": "Write", "kind": "edit", "detail": "/tmp/x/y.txt"}},
+		{"ask suppressed", "Bash", "reject", `{"behavior":"deny","message":"User declined"}`, []any{approve, reject}, nil},
+	} {
+		t.Run(c.words+" "+c.choice, func(t *testing.T) {
+			s := startDriver(t)
+			startFresh(s, map[string]any{})
+			q := questionOf(t, s, c.words)
+			text := strings.ReplaceAll(c.text, `\n`, "\n")
+			if q["kind"] != "permission" || q["text"] != text || q["decline"] != false || q["work"] != "trn_1" || !reflect.DeepEqual(q["options"], c.options) {
+				t.Fatalf("the permission is the SDK's own options and words: %v", q)
+			}
+			if c.about != nil && !reflect.DeepEqual(q["about"], c.about) {
+				t.Fatalf("it is about the program's own tool, as own names one: %v", q["about"])
+			}
+			if got := answerJobs(s); len(got) != 0 {
+				t.Fatalf("nothing is answered before the person replies: %v", got)
+			}
+			if given := replied(t, s, q, map[string]any{"outcome": "chosen", "choice": c.choice}); given != c.given {
+				t.Fatalf("the person's choice reaches Claude Code as the SDK documents it:\n%s\nnot\n%s", given, c.given)
+			}
+			if got := answerJobs(s); len(got) != 1 {
+				t.Fatalf("it is answered once: %v", got)
+			}
+		})
+	}
+}
+
+// AskUserQuestion is one form, a field per question in its words, a single
+// pick and a multi-select each with the person's own words beside the
+// options; the answers go back keyed by the question, as the SDK documents,
+// and declining denies the call.
+func TestClaudesQuestionsAreOneFormAndTheirAnswersGoBackKeyedByTheQuestion(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	q := questionOf(t, s, "ask questions")
+	options := func(labels ...string) []any {
+		out := []any{}
+		for _, l := range labels {
+			out = append(out, map[string]any{"value": l, "label": l})
+		}
+		return out
+	}
+	want := map[string]any{"fields": []any{
+		map[string]any{"name": "q1", "title": "Which colour?", "type": "enum", "description": "Colour", "required": true, "options": options("Red", "Blue"), "other": true},
+		map[string]any{"name": "q2", "title": "Which sizes?", "type": "enums", "description": "Sizes", "required": true, "options": options("S", "L"), "other": true},
+	}}
+	if q["kind"] != "form" || q["text"] != "Which colour?\nWhich sizes?" || q["decline"] != true || !reflect.DeepEqual(q["form"], want) {
+		t.Fatalf("the questions are one form: %v", q)
+	}
+	given := replied(t, s, q, map[string]any{"outcome": "submitted", "form": map[string]any{"q1": "Teal, my own", "q2": []any{"S", "L"}}})
+	var got struct {
+		Behavior     string `json:"behavior"`
+		UpdatedInput struct {
+			Questions []any             `json:"questions"`
+			Answers   map[string]string `json:"answers"`
+		} `json:"updatedInput"`
+	}
+	if json.Unmarshal([]byte(given), &got) != nil || got.Behavior != "allow" || len(got.UpdatedInput.Questions) != 2 ||
+		!reflect.DeepEqual(got.UpdatedInput.Answers, map[string]string{"Which colour?": "Teal, my own", "Which sizes?": "S, L"}) {
+		t.Fatalf("the answers go back keyed by the question, the questions with them: %s", given)
+	}
+	q = questionOf(t, s, "ask questions")
+	if given := replied(t, s, q, map[string]any{"outcome": "declined"}); given != `{"behavior":"deny","message":"User declined"}` {
+		t.Fatalf("declining denies the call: %s", given)
+	}
+}
+
+// An MCP server's form is a form, a field per property in its order, and is
+// accepted with the person's values or declined, as MCP documents.
+func TestAServersFormIsAFormAcceptedOrDeclined(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	q := questionOf(t, s, "ask form")
+	want := map[string]any{"fields": []any{
+		map[string]any{"name": "name", "title": "Name", "type": "string", "required": true},
+		map[string]any{"name": "key", "title": "key", "type": "string", "description": "Yours", "secret": true},
+		map[string]any{"name": "count", "title": "count", "type": "integer"},
+		map[string]any{"name": "ok", "title": "ok", "type": "boolean"},
+		map[string]any{"name": "pick", "title": "pick", "type": "enum", "options": []any{map[string]any{"value": "a", "label": "A"}, map[string]any{"value": "b", "label": "B"}}},
+		map[string]any{"name": "one", "title": "one", "type": "enum", "options": []any{map[string]any{"value": "c", "label": "C"}}},
+		map[string]any{"name": "many", "title": "many", "type": "enums", "options": []any{map[string]any{"value": "x", "label": "x"}, map[string]any{"value": "y", "label": "y"}}},
+	}}
+	if q["kind"] != "form" || q["text"] != "Tell me about you" || q["decline"] != true || !reflect.DeepEqual(q["form"], want) {
+		t.Fatalf("the server's form is a form: %v", q)
+	}
+	given := replied(t, s, q, map[string]any{"outcome": "submitted", "form": map[string]any{"name": "Ada", "key": "SECRET-VALUE", "count": 3, "many": []any{"x"}}})
+	if given != `{"action":"accept","content":{"count":3,"key":"SECRET-VALUE","many":["x"],"name":"Ada"}}` {
+		t.Fatalf("the values go back as its content: %s", given)
+	}
+	q = questionOf(t, s, "ask form")
+	if given := replied(t, s, q, map[string]any{"outcome": "declined"}); given != `{"action":"decline"}` {
+		t.Fatalf("declining declines it: %s", given)
+	}
+	if strings.Contains(s.stderr.String(), "SECRET-VALUE") {
+		t.Fatal("no value of a form is logged")
+	}
+}
+
+// A reply that does not fit its question is refused and nothing reaches
+// Claude Code: a choice not offered, a decline where there is none, a form
+// that lacks a needed answer or whose answer is not of its question, a
+// question not waited on.
+func TestAReplyThatDoesNotFitIsRefusedAndWrittenNowhere(t *testing.T) {
+	for _, c := range []struct {
+		words string
+		reply map[string]any
+	}{
+		{"ask permission", map[string]any{"outcome": "chosen", "choice": "always"}},
+		{"ask permission", map[string]any{"outcome": "declined"}},
+		{"ask permission", map[string]any{"outcome": "submitted", "form": map[string]any{}}},
+		{"ask questions", map[string]any{"outcome": "submitted", "form": map[string]any{"q1": "Red"}}},
+		{"ask questions", map[string]any{"outcome": "submitted", "form": map[string]any{"q1": "Red", "q2": "S"}}},
+		{"ask questions", map[string]any{"outcome": "chosen", "choice": "declined"}},
+		{"ask form", map[string]any{"outcome": "submitted", "form": map[string]any{"count": 3}}},
+		{"ask form", map[string]any{"outcome": "submitted", "form": map[string]any{"name": "Ada"}, "question": "question-9"}},
+	} {
+		t.Run(fmt.Sprint(c.reply), func(t *testing.T) {
+			s := startDriver(t)
+			startFresh(s, map[string]any{})
+			q := questionOf(t, s, c.words)
+			reply := map[string]any{"t": "reply", "id": "stp_reply", "question": q["question"]}
+			for k, v := range c.reply {
+				reply[k] = v
+			}
+			s.send(reply)
+			if e := s.next(); e["t"] != "refused" || e["why"] != nil {
+				t.Fatalf("the reply is refused: %v", e)
+			}
+			if got := answerJobs(s); len(got) != 0 {
+				t.Fatalf("nothing reaches Claude Code: %v", got)
+			}
+		})
+	}
+}
+
+// A question Claude Code stops waiting on by itself is unasked, and a reply
+// to it, or one the program no longer waited on as it came, is refused.
+func TestAQuestionTheProgramSettlesItselfIsUnasked(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	postText(s, "stp_settle", "ask and settle")
+	q := s.expect("question")
+	if e := s.expect("unasked"); e["question"] != q["question"] || e["work"] != "trn_1" || e["gen"] != q["gen"] {
+		t.Fatalf("the question is unasked: %v", e)
+	}
+	s.until("idle")
+	s.send(map[string]any{"t": "reply", "id": "stp_late", "question": q["question"], "outcome": "chosen", "choice": "approve"})
+	if e := s.next(); e["t"] != "refused" {
+		t.Fatalf("a reply to it is refused: %v", e)
+	}
+	t.Setenv("FAKE_ANSWERED", "gone")
+	gone := startDriver(t)
+	startFresh(gone, map[string]any{})
+	q = questionOf(t, gone, "ask permission")
+	gone.send(map[string]any{"t": "reply", "id": "stp_reply", "question": q["question"], "outcome": "chosen", "choice": "approve"})
+	if e := gone.next(); e["t"] != "refused" || e["id"] != "stp_reply" {
+		t.Fatalf("a reply the program no longer waited on is refused: %v", e)
+	}
+}
+
+// What the wire cannot carry, a form by address, a schema of another type, a
+// question past the wire's bound, is answered nothing: the turn is
+// interrupted and the driver ends `asked`, once what it spent is said.
+func TestAQuestionTheWireCannotCarryEndsTheTurnAsked(t *testing.T) {
+	for _, words := range []string{"ask by address", "ask nested", "ask at length"} {
 		t.Run(words, func(t *testing.T) {
 			s := startDriver(t)
 			startFresh(s, map[string]any{})
@@ -686,13 +905,24 @@ func TestWhatClaudeCodeAsksThePersonEndsTheTurnUnanswered(t *testing.T) {
 					t.Fatalf("the holder is told asked: %v", e)
 				}
 			}
-			if !reflect.DeepEqual(got, want) {
-				t.Fatalf("the turn is stopped and only what it spent is said: %v", got)
+			if !reflect.DeepEqual(got, []string{"usage", "ending"}) {
+				t.Fatalf("no question is shown, and what the turn spent is said: %v", got)
 			}
-			if last := s.jobs()[len(s.jobs())-1]; last["op"] != "post" {
-				t.Fatalf("nothing is answered: %v", last)
+			jobs := s.jobs()
+			if last := jobs[len(jobs)-1]; last["op"] != "interrupt" || len(answerJobs(s)) != 0 {
+				t.Fatalf("the turn is interrupted and nothing answered: %v", jobs)
 			}
 		})
+	}
+}
+
+// Claude Code's asking before a call of CYFR's own server is settled by its
+// documented allow for that server alone, where allowCYFRsServer says so.
+func TestCYFRsServerIsAllowedByItsNameAloneAsTheSwitchSays(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	if bind := s.jobs()[1]; bind["op"] != "bind" || bind["allow"] != allowCYFRsServer {
+		t.Fatalf("the bind carries the switch: %v", bind)
 	}
 }
 
@@ -1005,6 +1235,8 @@ func TestAPostOfAnotherWorkIsRefused(t *testing.T) {
 func TestDeliveriesBeforeAStartAreRefused(t *testing.T) {
 	s := startDriver(t)
 	s.expect("hello")
+	s.send(map[string]any{"t": "reply", "id": "r0", "question": "question-1", "outcome": "declined"})
+	s.expect("refused")
 	s.send(map[string]any{"t": "work", "id": "w0", "work": "trn_1"})
 	s.expect("refused")
 	s.send(map[string]any{"t": "post", "id": "p0", "work": "trn_1", "content": []any{}})
