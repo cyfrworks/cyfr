@@ -34,6 +34,7 @@ defmodule Opus.Brain.WireTest do
     assert v["code_wait_ms"] == Wire.code_wait_ms()
     assert v["check_wait_ms"] == Wire.check_wait_ms()
     assert v["ways"] == Wire.ways()
+    assert v["sign_in_word"] == Opus.Programs.Definition.sign_in_word()
 
     assert v["config"] ==
              Map.new(Wire.config(), fn {key, type} -> {key, Atom.to_string(type)} end)

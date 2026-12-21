@@ -253,6 +253,13 @@ defmodule PrismWeb.ProgramsLive do
       |> assign(:set_up, nil)
       |> assign(:set_up_start, nil)
       |> assign(:terminal_refused, nil)
+      # The program asked whether the person signed it in on Set up's
+      # terminal, while it is (`looked/3`).
+      |> assign(:looking, nil)
+      # The terminal Set up opens, while it is opened: its program, whether
+      # it is its own (`:own`) or its sign-in's (`:sign_in`, `:unwanted`
+      # once the person closed it as it opened), and what is opened after it.
+      |> assign(:opening, nil)
       # The checks, installs and updates of programs that are out, each by its
       # process and its monitor (`Aqua.watch_program/2`).
       |> assign(:watching, [])
@@ -586,7 +593,7 @@ defmodule PrismWeb.ProgramsLive do
 
   @impl true
   def handle_info(:load, socket) do
-    {:noreply, socket |> refresh_servers() |> assign(:loading, false)}
+    {:noreply, socket |> refresh_servers() |> assign(:loading, false) |> unheard()}
   end
 
   def handle_info({:focus, name}, socket) do
@@ -599,6 +606,11 @@ defmodule PrismWeb.ProgramsLive do
     do: {:noreply, prefill_browser(socket, chrome)}
 
   # The person's running sessions moved, here or on another surface.
+  # A program's sign-in ended, wherever it was shown: the program is asked
+  # whether it signed in, once a page.
+  def handle_info(%Cyfr.Bus.Program{kind: :ended, sign_in: true, name: name}, socket),
+    do: {:noreply, looked(socket, name)}
+
   def handle_info(%Cyfr.Bus.Program{}, socket), do: {:noreply, load_running(socket)}
 
   # What holds memory is read again as often as CYFR asks for it.
@@ -638,8 +650,13 @@ defmodule PrismWeb.ProgramsLive do
   def handle_info({:set_up, :create, name}, socket),
     do: {:noreply, socket |> SetUpComponent.create(name) |> created()}
 
-  def handle_info({:set_up, moved, _name}, socket) when moved in [:moved, :signed_in, :checked],
+  def handle_info({:set_up, moved, _name}, socket) when moved in [:moved, :signed_in],
     do: {:noreply, refresh_servers(socket)}
+
+  # A check that ended says nothing of the account, so a program of whose
+  # account nothing is known is asked.
+  def handle_info({:set_up, :checked, _name}, socket),
+    do: {:noreply, socket |> refresh_servers() |> unheard()}
 
   def handle_info({:set_up, :install_refused, name, sentence}, socket),
     do: {:noreply, row_refused(socket, name, sentence)}
@@ -651,15 +668,17 @@ defmodule PrismWeb.ProgramsLive do
       else: unexpected(down, socket)
   end
 
-  def handle_info({:set_up, :terminal, name}, socket),
-    do: {:noreply, socket |> assign(:terminal_refused, nil) |> set_up_terminal(name)}
+  def handle_info({:set_up, :terminal, name, what}, socket),
+    do: {:noreply, socket |> assign(:terminal_refused, nil) |> set_up_terminal(name, what)}
 
-  def handle_info({:set_up, :detach}, socket), do: {:noreply, set_up_detached(socket)}
+  def handle_info({:set_up, :detach}, socket),
+    do: {:noreply, socket |> sign_in_unwanted() |> set_up_detached()}
 
   def handle_info({:set_up, :close}, socket) do
     {:noreply,
      socket
      |> assign(set_up: nil, set_up_start: nil, terminal_refused: nil)
+     |> sign_in_unwanted()
      |> set_up_detached()}
   end
 
@@ -683,6 +702,19 @@ defmodule PrismWeb.ProgramsLive do
   # is taken only through the guard, with the focus it was started under:
   # a stopped call carries none, so nothing is changed for it.
   def handle_async({:call, _working}, {:exit, _reason}, socket), do: {:noreply, socket}
+
+  # The program answered, or did not: what is known of it now is its
+  # owner's (`Aqua.known_program/2`).
+  def handle_async({:look, {name, tag}}, _answer, socket),
+    do:
+      CyfrWeb.ContextGuard.deliver(
+        unlooked(socket, name),
+        tag,
+        &{:noreply, refresh_servers(&1)}
+      )
+
+  defp unlooked(%{assigns: %{looking: name}} = socket, name), do: assign(socket, :looking, nil)
+  defp unlooked(socket, _another), do: socket
 
   # ————— a row's call —————
 
@@ -966,7 +998,8 @@ defmodule PrismWeb.ProgramsLive do
   defp answered(socket, {:open, _name}, {:ok, %{session: session}}),
     do: push_patch(socket, to: terminal_path(socket, session))
 
-  defp answered(socket, {:set_up_terminal, name}, result), do: set_up_opened(socket, name, result)
+  defp answered(socket, {:set_up_terminal, name}, result),
+    do: set_up_answered(socket, name, result)
 
   defp answered(socket, {:open, name}, {:error, :words_unread}),
     do: row_refused(socket, name, "The words after the command do not read.")
@@ -1415,31 +1448,148 @@ defmodule PrismWeb.ProgramsLive do
 
   # An ending, the shown session's or another's, moves what runs; the
   # person may have signed in on Set up's terminal, so the list is read
-  # again once it ends.
+  # again once it ends. A sign-in's end asks its program by its own notice
+  # (`Cyfr.Bus.Program`).
   @impl PrismWeb.TerminalComponent
+  def terminal_ended(socket, %{panel: "set-up", sign_in: true} = terminal),
+    do: socket |> SetUpComponent.terminal_left(terminal) |> load_running()
+
   def terminal_ended(socket, %{panel: "set-up"}),
     do: socket |> load_running() |> refresh_servers()
 
   def terminal_ended(socket, _ended), do: load_running(socket)
 
+  # The program asked whether it is signed in, by its own account answer
+  # (`Aqua.program_listing/2`), off the page's process: its row and its
+  # window read Checking… until it answered.
+  defp looked(socket, name) do
+    ctx = socket.assigns.context
+    tag = CyfrWeb.ContextGuard.capture(ctx)
+
+    socket
+    |> assign(:looking, name)
+    |> update(:servers, &being_asked(&1, name))
+    |> start_async(
+      {:look, {name, tag}},
+      fn ->
+        run_to_end(ctx.instance, fn -> Aqua.program_listing(ctx, %{"program" => name}) end)
+      end,
+      supervisor: Prism.TaskSupervisor
+    )
+  end
+
+  # A program signed in on its terminal that is known to have been asked,
+  # but nothing of its account, as after a sign-in this page did not see
+  # end, is asked as the page opens and once a check of it ended.
+  defp unheard(socket) do
+    unheard =
+      Enum.find(socket.assigns.servers, fn server ->
+        match?(%{sign_in: :terminal}, Opus.Programs.Definition.brain(server[:name])) and
+          server[:enabled] != false and
+          match?(
+            %{brain: %{known: %{account: nil, checked: %{}, install: nil, installing: false}}},
+            server
+          )
+      end)
+
+    if unheard, do: looked(socket, unheard.name), else: socket
+  end
+
+  # The list with the program `name`, asked now, so marked; nil marks none.
+  defp being_asked(servers, name) do
+    Enum.map(servers, fn
+      %{name: ^name, brain: %{known: known} = brain} = server ->
+        %{server | brain: %{brain | known: %{known | account: :checking}}}
+
+      server ->
+        server
+    end)
+  end
+
   # Set up's own terminal of the program: the owner attaches the person's
   # running one or starts one (`programs.open`'s `reuse`), so one kept
-  # folder never runs two of it from Set up, whichever screen asked.
-  defp set_up_terminal(socket, name) do
-    args = %{"name" => name, "rows" => 24, "cols" => 80, "reuse" => true}
-    call(socket, working({:open, name}), {:set_up_terminal, name}, "programs.open", args)
+  # folder never runs two of it from Set up, whichever screen asked; its
+  # sign-in's is always one of its own (`SetUpComponent.terminal_args/2`).
+  # One is opened at a time: what is asked while one opens is opened after it.
+  defp set_up_terminal(socket, name, what) do
+    if opening?(socket) do
+      {opened, how, _next} = socket.assigns.opening
+      how = if how == :sign_in, do: :unwanted, else: how
+      assign(socket, :opening, {opened, how, {name, what}})
+    else
+      args = SetUpComponent.terminal_args(name, what)
+
+      socket
+      |> assign(:opening, {name, what, nil})
+      |> call(working({:open, name}), {:set_up_terminal, name}, "programs.open", args)
+    end
   end
+
+  # Whether that open is still out: an answer of a focus the person left
+  # never comes.
+  defp opening?(%{assigns: %{opening: {name, _how, _next}, calls: calls}}),
+    do: working({:open, name}) in calls
+
+  defp opening?(_socket), do: false
+
+  # The person closed a sign-in still to open: it is its owner's to end,
+  # whether this page stays or goes (`Opus.Programs.end_sign_in/2`).
+  defp sign_in_unwanted(%{assigns: %{opening: {name, how, _next}}} = socket) do
+    if how == :sign_in, do: :ok = Opus.Programs.end_sign_in(socket.assigns.context, name)
+    assign(socket, :opening, {name, if(how == :sign_in, do: :unwanted, else: how), nil})
+  end
+
+  defp sign_in_unwanted(socket), do: socket
+
+  # The open Set up asked for answered. A sign-in the person closed as it
+  # opened never becomes the page's terminal. One that opened all the same,
+  # its owner asked before it had it, is ended now, unless the next one the
+  # person asked for meanwhile ends it as it opens (`Opus.Programs.start/3`).
+  defp set_up_answered(%{assigns: %{opening: {name, how, next}}} = socket, name, result) do
+    socket = assign(socket, :opening, nil)
+
+    socket =
+      case {how, next, result} do
+        {:unwanted, nil, {:ok, _opened}} ->
+          :ok = Opus.Programs.end_sign_in(socket.assigns.context, name)
+          socket
+
+        {:unwanted, _next, _any} ->
+          socket
+
+        _wanted ->
+          set_up_opened(socket, name, how, result)
+      end
+
+    case next do
+      {after_it, what} -> set_up_terminal(socket, after_it, what)
+      nil -> socket
+    end
+  end
+
+  defp set_up_answered(socket, _name, _result), do: socket
 
   # Shown in the window while it is open on that program; one that did not
   # open says why there.
-  defp set_up_opened(%{assigns: %{set_up: name}} = socket, name, {:ok, %{session: session}}),
-    do:
-      TerminalComponent.show(socket, %{session: session, name: name, panel: "set-up", back: nil})
+  defp set_up_opened(
+         %{assigns: %{set_up: name}} = socket,
+         name,
+         what,
+         {:ok, %{session: session}}
+       ),
+       do: TerminalComponent.show(socket, SetUpComponent.shown_terminal(name, what, session))
 
-  defp set_up_opened(%{assigns: %{set_up: name}} = socket, name, {:error, reason}),
+  defp set_up_opened(%{assigns: %{set_up: name}} = socket, name, _what, {:error, reason}),
     do: assign(socket, :terminal_refused, error_message(reason))
 
-  defp set_up_opened(socket, _name, _result), do: socket
+  defp set_up_opened(socket, _name, _what, _result), do: socket
+
+  # Set up's terminal given up. Its sign-in's is ended. From its own the page detaches,
+  # which ends nothing.
+  defp set_up_detached(
+         %{assigns: %{terminal: %{panel: "set-up", sign_in: true, ended: nil}}} = socket
+       ),
+       do: TerminalComponent.close(socket)
 
   defp set_up_detached(%{assigns: %{terminal: %{panel: "set-up"}}} = socket),
     do: TerminalComponent.detach(socket)
@@ -1501,7 +1651,10 @@ defmodule PrismWeb.ProgramsLive do
   # A refused list is not an empty one: the page says it could not be
   # read, with the owner's reason, and lists nothing.
   defp put_servers(socket, {servers, unread}),
-    do: socket |> assign(servers: servers, servers_unread: unread) |> watch_programs()
+    do:
+      socket
+      |> assign(servers: being_asked(servers, socket.assigns.looking), servers_unread: unread)
+      |> watch_programs()
 
   # Each check, install and update out of a listed brain's program, whoever began
   # it, watched to its end.
@@ -1988,11 +2141,12 @@ defmodule PrismWeb.ProgramsLive do
         true -> :ready
       end
 
-    SetUpComponent.facts(
-      row,
-      server && server[:brain] && server[:brain].known,
-      assigns.terminal_refused
-    )
+    known = server && server[:brain] && server[:brain].known
+
+    # Asked once the sign-in the person closed as it opened has ended.
+    ending? = match?({^name, :unwanted, _next}, assigns.opening)
+    known = if known && ending?, do: %{known | account: :checking}, else: known
+    SetUpComponent.facts(row, known, assigns.terminal_refused)
   end
 
   # The program brains CYFR ships that no row has the name of yet.

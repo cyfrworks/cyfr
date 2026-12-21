@@ -7,7 +7,9 @@ defmodule Cyfr.Bus.Program do
   on that person's own `Cyfr.Bus.programs/2` topic: `started` once the
   service runs it, `changed` when what `Opus.Programs.running/1` reports
   of it moved (something attached or detached, it was kept or not), and
-  `ended` once, with its `reason`. It carries what `running/1` answers
+  `ended` once, with its `reason`. One that is a program's `sign_in` says
+  so: at its end the program is asked whether it is signed in, by each
+  page that shows it, and by nothing else. It carries what `running/1` answers
   and nothing a program printed or was typed.
 
   `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
@@ -17,7 +19,7 @@ defmodule Cyfr.Bus.Program do
   alias Cyfr.Bus.Payload
 
   @kinds [:started, :changed, :ended]
-  @fields [:session, :row_id, :name, :started_at, :kept, :attached, :by, :reason]
+  @fields [:session, :row_id, :name, :started_at, :kept, :attached, :by, :sign_in, :reason]
 
   @enforce_keys [:athanor_id, :kind]
   defstruct [:instance, :athanor_id, :kind, :revision, :at | @fields]
@@ -37,6 +39,7 @@ defmodule Cyfr.Bus.Program do
           kept: boolean() | nil,
           attached: boolean() | nil,
           by: :person | :aqua | :browser | nil,
+          sign_in: boolean() | nil,
           reason:
             :exited
             | {:ended_by, :cap | :machine | :either}

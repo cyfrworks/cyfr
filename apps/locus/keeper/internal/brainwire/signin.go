@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -25,16 +24,24 @@ const (
 	// WayLinkCode: the person opens the link and pastes back the code the
 	// vendor's page then shows, which the login reads on its input.
 	WayLinkCode = "link_code"
-	// WayDeviceCode: the login also names a code, which the person enters
-	// on the vendor's page; the login learns of the sign-in itself.
-	WayDeviceCode = "device_code"
+	// WayTerminal: the person follows the login on the program's own
+	// terminal, which the driver runs when it is started there with
+	// SignInWord after the row's command. It names no page to CYFR, so
+	// `sign_in` refuses it and it is none of the wire's `ways`.
+	WayTerminal = "terminal"
 	// WayLink: the person opens the link and signs in there; the login
 	// learns of it itself.
 	WayLink = "link"
 )
 
-// SignIn is a program's own login as its driver runs it with no terminal:
-// Words follow the row's command to start it, Env joins the driver's
+// SignInWord, alone after a row's command on a terminal, runs the
+// program's login there in place of the program, with its own words
+// (SignIn): the vector's `sign_in_word`, which CYFR opens a
+// program's sign-in with.
+const SignInWord = "cyfr-sign-in"
+
+// SignIn is a program's own login as its driver runs it, with no terminal
+// or on one (WayTerminal): Words follow the row's command to start it, Env joins the driver's
 // environment for the login alone, Way says how it goes on once it has
 // named its sign-in page, and Hosts are the hosts that page may be on,
 // each exact. A login that names a page anywhere else is ended and its
@@ -54,8 +61,7 @@ const (
 	// link_wait_ms).
 	LinkWait = time.Minute
 	// SignInWait bounds a login's whole life, from its start (the vector's
-	// sign_in_wait_ms): the fifteen minutes the longest-lived vendor code
-	// lasts (OpenAI Codex's).
+	// sign_in_wait_ms).
 	SignInWait = 15 * time.Minute
 	// CodeWait bounds a login's end after a pasted code (the vector's
 	// code_wait_ms).
@@ -67,18 +73,9 @@ const (
 	maxLoginLine = 64 << 10
 )
 
-// deviceCode is a code a login names for the person to enter on its page:
-// groups of capitals and digits joined by hyphens (OpenAI's `XXXX-XXXXX`),
-// of at most maxDeviceCode bytes, so a code never reads as a sentence.
-var deviceCode = regexp.MustCompile(`^[A-Z0-9]{3,}(?:-[A-Z0-9]{3,})+$`)
-
-// maxDeviceCode is the longest code CYFR shows: the longest a vendor's
-// login was seen to name (OpenAI Codex's, ten bytes), with room.
-const maxDeviceCode = 16
-
 // login is a program's login running beside the loop, between the `sign_in`
 // that started it and the `code` that ends it, for at most its life. Its
-// page and, for a device code, its code are read as it names them; nothing
+// page is read as it names it; nothing
 // else it says is kept, so a refusal is the driver's own sentence, never
 // the login's words. Nothing of it outlives the driver.
 type login struct {
@@ -93,7 +90,6 @@ type login struct {
 
 	mu      sync.Mutex
 	link    string
-	code    string
 	refusal string
 	isNamed bool
 	expired bool
@@ -181,8 +177,8 @@ func (o *loginOutput) end() {
 }
 
 // take reads one line until the page is named: its first address, which
-// must be an https address on one of the hosts, and for a device code the
-// code. Every other word, and every line after, is passed over.
+// must be an https address on one of the hosts. Every other word, and
+// every line after, is passed over.
 func (l *login) take(line string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -191,22 +187,11 @@ func (l *login) take(line string) {
 	}
 	for _, word := range strings.Fields(line) {
 		if strings.HasPrefix(word, "http://") || strings.HasPrefix(word, "https://") {
-			if l.link == "" {
-				l.judge(strings.TrimRight(word, ".,;:)>\"'"))
-			}
-			continue
+			l.judge(strings.TrimRight(word, ".,;:)>\"'"))
+			l.isNamed = true
+			close(l.named)
+			return
 		}
-		if l.way == WayDeviceCode && l.code == "" && deviceCode.MatchString(word) {
-			if len(word) > maxDeviceCode {
-				l.refusal = "named a device code longer than CYFR shows"
-			} else {
-				l.code = word
-			}
-		}
-	}
-	if l.refusal != "" || l.link != "" && (l.way != WayDeviceCode || l.code != "") {
-		l.isNamed = true
-		close(l.named)
 	}
 }
 
@@ -256,7 +241,7 @@ func (c *Conn) signInFor() string {
 	switch {
 	case p == nil:
 		return "This row's command runs no program CYFR signs in."
-	case p.SignIn.Way == "":
+	case p.SignIn.Way == "" || p.SignIn.Way == WayTerminal:
 		return fmt.Sprintf("%s signs in only on its own terminal; open it on the Programs page.", p.Title)
 	}
 	if _, err := exec.LookPath(c.run[0]); err != nil {
@@ -267,8 +252,7 @@ func (c *Conn) signInFor() string {
 
 // startSignIn answers `sign_in` (the wire's comment): the program's login
 // started, ending any earlier one, and answered `signing_in` once it has
-// named its page, and its code for a device code, or `refused`. The login
-// goes on beside the loop for a `code`.
+// named its page, or `refused`. The login goes on beside the loop for a `code`.
 func (c *Conn) startSignIn(id string) error {
 	c.endLogin()
 	if why := c.signInFor(); why != "" {
@@ -309,7 +293,7 @@ func (c *Conn) named(id string, l *login, cancel <-chan struct{}) (*Event, bool)
 		return nil, false
 	}
 	l.mu.Lock()
-	isNamed, link, code, refusal := l.isNamed, l.link, l.code, l.refusal
+	isNamed, link, refusal := l.isNamed, l.link, l.refusal
 	l.mu.Unlock()
 	refuse := func(reason string) (*Event, bool) {
 		return NewEvent("refused").Set("id", id).Set("reason", reason), false
@@ -318,7 +302,7 @@ func (c *Conn) named(id string, l *login, cancel <-chan struct{}) (*Event, bool)
 	case refusal != "":
 		return refuse(fmt.Sprintf("%s %s, so CYFR ended its sign-in.", p.Title, refusal))
 	case isNamed:
-		return NewEvent("signing_in").Set("id", id).Set("way", l.way).Set("link", link).SetOptional("code", code), true
+		return NewEvent("signing_in").Set("id", id).Set("way", l.way).Set("link", link), true
 	}
 	select {
 	case <-l.done:

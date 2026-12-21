@@ -383,8 +383,12 @@ func isTerminal(fd int) bool {
 }
 
 // runOnTerminal replaces the driver with the harness's command, its words
-// as given, so the terminal is the harness's.
+// as given, so the terminal is the harness's; with SignInWord last, for a
+// program signed in there (WayTerminal), its login's words in its place.
 func runOnTerminal(name string, program Program, command []string, home string) int {
+	if last := len(command) - 1; last > 0 && command[last] == SignInWord && program.SignIn.Way == WayTerminal {
+		command = append(append([]string{}, command[:last]...), program.SignIn.Words...)
+	}
 	path, st := installed(name, program, command, home, os.Stdin, os.Stdout, os.Stderr)
 	if st != 0 {
 		return st

@@ -103,9 +103,39 @@ defmodule PrismWeb.TerminalComponent do
     |> assign(:terminal, Map.merge(shown, state))
   end
 
+  @doc """
+  End the session shown, as its frame's Close does: its ending comes to
+  the page as any other (`c:terminal_ended/2`), `:closed` once confirmed.
+  One already closing or ended is left as it is.
+  """
+  @spec close(Socket.t()) :: Socket.t()
+  def close(%{assigns: %{terminal: %{session: session, ended: nil, closing: nil}}} = socket),
+    do: closing(socket, session, close_task(socket, session))
+
+  def close(socket), do: socket
+
+  # The session's close, off the page's process, answered to it.
+  defp close_task(socket, session) do
+    ctx = socket.assigns.context
+    tag = CyfrWeb.ContextGuard.capture(ctx)
+    page = self()
+
+    {:ok, task} =
+      Task.Supervisor.start_child(Prism.TaskSupervisor, fn ->
+        result =
+          PrismWeb.Ops.run_to_end(ctx.instance, fn -> Opus.Programs.close(ctx, session) end)
+
+        send(page, {:terminal_closed, tag, session, result})
+      end)
+
+    task
+  end
+
   @doc "Show no frame: the page detaches, which ends nothing."
   @spec detach(Socket.t()) :: Socket.t()
-  def detach(%{assigns: %{terminal: %{session: session}}} = socket) do
+  def detach(%{assigns: %{terminal: %{session: session, closing: task}}} = socket) do
+    # A close still out is the session's: its task answers nobody here.
+    if is_reference(task), do: Process.demonitor(task, [:flush])
     if connected?(socket), do: Opus.Programs.detach(socket.assigns.context, session)
     assign(socket, :terminal, nil)
   end
@@ -184,21 +214,8 @@ defmodule PrismWeb.TerminalComponent do
   defp on_event("terminal_dismiss", _params, socket),
     do: {:halt, socket.view.terminal_dismissed(socket)}
 
-  defp on_event("terminal_close", %{"session" => session}, socket) do
-    ctx = socket.assigns.context
-    tag = CyfrWeb.ContextGuard.capture(ctx)
-    page = self()
-
-    {:ok, task} =
-      Task.Supervisor.start_child(Prism.TaskSupervisor, fn ->
-        result =
-          PrismWeb.Ops.run_to_end(ctx.instance, fn -> Opus.Programs.close(ctx, session) end)
-
-        send(page, {:terminal_closed, tag, session, result})
-      end)
-
-    {:halt, closing(socket, session, task)}
-  end
+  defp on_event("terminal_close", %{"session" => session}, socket),
+    do: {:halt, closing(socket, session, close_task(socket, session))}
 
   defp on_event(_event, _params, socket), do: {:cont, socket}
 
@@ -224,8 +241,13 @@ defmodule PrismWeb.TerminalComponent do
 
   # The person's running sessions moved, here or on another surface; the
   # one shown ended, though its end never reached this page (it died).
-  defp on_info(%Cyfr.Bus.Program{kind: :ended, session: session, reason: reason}, socket),
-    do: {:halt, ended(socket, session, reason)}
+  # That a program's sign-in ended goes on to the page, which asks its
+  # program.
+  defp on_info(
+         %Cyfr.Bus.Program{kind: :ended, session: session, reason: reason} = end_of,
+         socket
+       ),
+       do: {if(end_of.sign_in, do: :cont, else: :halt), ended(socket, session, reason)}
 
   defp on_info({:terminal_closed, _tag, _session, _result} = answer, socket),
     do: {:halt, elem(handle_info(answer, socket), 1)}
@@ -358,9 +380,13 @@ defmodule PrismWeb.TerminalComponent do
     required: true,
     doc:
       "%{session, name, kept, ended, attached, closing, back}, as `show/2` left it, " <>
-        "with `opened_at` where the page knows when the session started"
+        "with `opened_at` where the page knows when the session started, and " <>
+        "`sign_in` true for a program's sign-in"
 
-  @doc "The frame of the terminal `terminal` names."
+  @doc """
+  The frame of the terminal `terminal` names. A program's sign-in shows its
+  screen alone: the window it stands in names it and holds its one Close.
+  """
   def frame(assigns) do
     ~H"""
     <div
@@ -368,7 +394,10 @@ defmodule PrismWeb.TerminalComponent do
       class="rounded-lg border border-border-control bg-surface-base"
       data-test="terminal"
     >
-      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border-default px-4 py-2">
+      <div
+        :if={!@terminal[:sign_in]}
+        class="flex flex-wrap items-center justify-between gap-2 border-b border-border-default px-4 py-2"
+      >
         <span class="text-note text-text-secondary" data-test="terminal-name">
           <span class="font-mono text-text-primary">{@terminal.name}</span>
           — a terminal CYFR runs in the program's own folder<span

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package brainwire is the brain wire, version 12, a driver's side, for
+// Package brainwire is the brain wire, version 13, a driver's side, for
 // every brain driver (cmd/cyfr-claude-code, cmd/cyfr-codex, cmd/cyfr-acp):
 // tests/fixtures/brain_wire.json defines it (its "comment") and binds this
 // package and the holder (Opus.Brain.Wire) to the same lines. Commands come
@@ -31,7 +31,7 @@ import (
 )
 
 const (
-	Version      = 12
+	Version      = 13
 	MaxLineBytes = 1 << 20
 	MaxIDBytes   = 256
 	MaxList      = 1000
@@ -121,7 +121,7 @@ var accountings = []string{"complete", "partial", "unavailable"}
 var stops = []string{"end_turn", "limit", "error"}
 var phases = []string{"start", "end"}
 var accounts = []string{SignedIn, SignedOut}
-var ways = []string{WayLinkCode, WayDeviceCode, WayLink}
+var ways = []string{WayLinkCode, WayLink}
 var errorTypes = []string{"invalid_request", "authentication", "rate_limited", "overloaded", "provider_error", "unknown_model"}
 var mediaTypes = map[string][]string{
 	"image":    {"image/jpeg", "image/png", "image/gif", "image/webp"},
@@ -190,8 +190,8 @@ var Events = map[string]Spec{
 	"forgot": {[]string{"t", "id", "session"}, nil, map[string]fieldType{"id": tID, "session": tID}},
 	"updated": {[]string{"t", "id", "after"}, []string{"before"},
 		map[string]fieldType{"id": tID, "before": tID, "after": tID}},
-	"signing_in": {[]string{"t", "id", "way", "link"}, []string{"code"},
-		map[string]fieldType{"id": tID, "way": tWay, "link": tLink, "code": tID}},
+	"signing_in": {[]string{"t", "id", "way", "link"}, nil,
+		map[string]fieldType{"id": tID, "way": tWay, "link": tLink}},
 	"ready":  {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 	"ending": {[]string{"t", "why"}, nil, map[string]fieldType{"why": tWhy}},
 }

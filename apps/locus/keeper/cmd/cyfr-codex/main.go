@@ -13,7 +13,7 @@
 // version commands and its floor (program). On a terminal it runs the
 // harness's command in its place, once that installer has installed a
 // missing `codex`, so the person signs in to Codex on the same row
-// (`login --device-auth`).
+// (brainwire's SignInWord).
 // Otherwise its one host, Opus.Brain, speaks the brain wire to it over the
 // `run` session's standard input and output (tests/fixtures/brain_wire.json,
 // its "comment"; internal/brainwire serves it, as it does for every brain
@@ -21,8 +21,7 @@
 // starts, the command followed by `app-server` (codex.go). It writes
 // nothing to its output but the wire's lines, and nothing of the harness's
 // standard error or its folder reaches them, nor of its account but the
-// plan word, nor of its sign-in but the page and code its own login names
-// when CYFR signs it in (brainwire's signin.go): the harness's errors are
+// plan word: the harness's errors are
 // said in the driver's own words, but for the last words a refused update
 // or install carries (brainwire's program.go).
 //
@@ -89,8 +88,9 @@ var program = brainwire.Program{
 	Update:       codexInstaller,
 	VersionWords: []string{"--version"},
 	Floor:        [3]int{0, 167, 0},
-	// Seen in Codex 0.174.0 with no terminal: OpenAI's device page and a
-	// code to enter there, the login waiting for the sign-in.
-	SignIn: brainwire.SignIn{Words: []string{"login", "--device-auth"}, Way: brainwire.WayDeviceCode, Hosts: []string{"auth.openai.com"}},
+	// Its device login names a page to open on any machine and a code to
+	// enter there; Codex's plain login waits on this machine's localhost,
+	// which no other machine's browser reaches (0.167.0 to 0.179.0).
+	SignIn: brainwire.SignIn{Words: []string{"login", "--device-auth"}, Way: brainwire.WayTerminal},
 	Check:  []string{"exec", "--ephemeral", "--skip-git-repo-check", brainwire.CheckMessage},
 }

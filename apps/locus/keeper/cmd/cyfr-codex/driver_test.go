@@ -680,6 +680,8 @@ func TestTheAccountIsSaidOnlyWhereCodexSaysIt(t *testing.T) {
 		account string
 		says    any
 	}{
+		// Codex 0.179.0's own answer in a folder with no sign-in.
+		{`{"account":null,"userId":null,"requiresOpenaiAuth":true,"workspaceRouting":null}`, "signed_out"},
 		{`{"account":{"type":"chatgpt","email":null,"planType":"plus"},"requiresOpenaiAuth":true}`, "signed_in"},
 		{`{"account":{"type":"apiKey"},"requiresOpenaiAuth":true}`, "signed_in"},
 		{`{"account":{"type":"amazonBedrock"},"requiresOpenaiAuth":false}`, "signed_in"},

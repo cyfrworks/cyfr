@@ -142,7 +142,7 @@ defmodule Opus.Programs.SignInTest do
 
     held("sign_in", "sign_in", signed)
     held("sign_in_code", "signed_in", finished)
-    assert signed == {:ok, %{name: "claude-code", way: "link_code", auth_link: page, code: nil}}
+    assert signed == {:ok, %{name: "claude-code", way: "link_code", auth_link: page}}
     assert finished == {:ok, %{name: "claude-code", account: :signed_in, plan: "Max"}}
 
     # The call log holds both acts, each a success.

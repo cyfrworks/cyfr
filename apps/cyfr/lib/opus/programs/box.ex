@@ -2828,9 +2828,10 @@ defmodule Opus.Programs.Box do
 
   defp announce_ended(_instance, _athanor, nil), do: :ok
 
-  defp announce_ended(instance, athanor, %{user_id: user_id} = fields) do
+  defp announce_ended(instance, athanor, %{user_id: user_id, owner: owner} = fields) do
     actor = Prima.Actor.in_athanor(instance, local_athanor(athanor))
-    fields = fields |> Map.delete(:user_id) |> Map.put(:reason, :exited)
+    if fields.sign_in, do: Opus.Brain.forget_account(owner)
+    fields = fields |> Map.drop([:user_id, :owner]) |> Map.put(:reason, :exited)
     payload = Cyfr.Bus.Program.new(actor, :ended, fields)
     _ = Cyfr.Bus.broadcast(actor, Cyfr.Bus.programs(actor, user_id), payload)
     :ok

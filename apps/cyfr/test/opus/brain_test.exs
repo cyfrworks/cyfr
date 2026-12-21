@@ -3686,7 +3686,7 @@ defmodule Opus.BrainTest do
          %{fake: fake, ctx: ctx, row: row} do
       {answer, holder} = signing_in!(fake, ctx, row)
       link = "https://claude.ai/oauth/authorize?state=the-page"
-      assert answer == {:ok, %{way: "link_code", link: link, code: nil}}
+      assert answer == {:ok, %{way: "link_code", link: link}}
       written_and_reading!()
       assert [_login] = running_sessions(fake, row)
 
@@ -3755,29 +3755,17 @@ defmodule Opus.BrainTest do
       assert Brain.known(ctx, row.id, row.epoch).account == nil
     end
 
-    test "a device code's sign-in answers the code to enter on the page, its code names " <>
-           "none, and the login's refusal is answered in the driver's words",
+    test "a link's sign-in answers its page, its code names none, and the login's refusal " <>
+           "is answered in the driver's words",
          %{fake: fake, ctx: ctx, row: row} do
-      named = %{
-        "way" => "device_code",
-        "link" => "https://auth.openai.com/codex/device",
-        "code" => "ABCD-12345"
-      }
-
-      {answer, holder} = signing_in!(fake, ctx, row, named)
-
-      assert answer ==
-               {:ok,
-                %{
-                  way: "device_code",
-                  link: "https://auth.openai.com/codex/device",
-                  code: "ABCD-12345"
-                }}
+      link = "https://cursor.com/loginDeepControl?uuid=u"
+      {answer, holder} = signing_in!(fake, ctx, row, %{"way" => "link", "link" => link})
+      assert answer == {:ok, %{way: "link", link: link}}
 
       task = Task.async(fn -> Brain.code(ctx, row.id, row.epoch, nil) end)
       assert %{"t" => "code", "id" => id} = command = sent()
       assert Map.keys(command) == ["id", "t"]
-      words = "OpenAI Codex's sign-in ended before it signed in; sign in again."
+      words = "Cursor's sign-in ended before it signed in; sign in again."
       monitor = Process.monitor(holder)
       say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
       assert Task.await(task, 10_000) == {:error, {:refused, words}}
