@@ -125,6 +125,8 @@ defmodule Arca.WorkspaceSettleRosterTest do
       "a thread's brain session: no column the rule reads",
     {"Arca.ThreadStorage", "forget_sessions/2"} =>
       "a thread's brain session: no column the rule reads",
+    {"Arca.ThreadStorage", "start_afresh/3"} =>
+      "a thread's brain session: no column the rule reads",
     {"Arca.ThreadStorage", "crew_thread/3"} =>
       "a crew member's thread made, with no turn: nothing of it is read until a turn is",
     {"Arca.ThreadStorage", "daily/2"} => "a daily thread made: a daily thread has no state",
