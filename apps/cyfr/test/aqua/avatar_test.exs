@@ -1,16 +1,27 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-# Tells the test each file read from the store, and how much of it.
+# Tells the test each file read from the store and how much of it, each file
+# measured, and each folder listed.
 defmodule Aqua.AvatarTest.ReadsSeen do
   @moduledoc false
   use Arca.Storage.TestDouble
 
   def get(actor, path) do
     with {:ok, bytes} <- Arca.Adapters.Local.get(actor, path) do
-      send(self(), {:read, List.last(path), byte_size(bytes)})
+      send(self(), {:seen, :read, path, byte_size(bytes)})
       {:ok, bytes}
     end
+  end
+
+  def usage(actor, path) do
+    send(self(), {:seen, :measured, path, 0})
+    Arca.Adapters.Local.usage(actor, path)
+  end
+
+  def list_recursive(actor, path) do
+    send(self(), {:seen, :listed, path, 0})
+    Arca.Adapters.Local.list_recursive(actor, path)
   end
 end
 
@@ -144,25 +155,38 @@ defmodule Aqua.AvatarTest do
   defp counting!,
     do: Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, __MODULE__.ReadsSeen)
 
+  # What the store was asked since the last look: `{asked, path, bytes}`.
   defp drain(seen \\ []) do
     receive do
-      {:read, file, size} -> drain([{file, size} | seen])
+      {:seen, asked, path, bytes} -> drain([{asked, path, bytes} | seen])
     after
       0 -> seen
     end
   end
 
-  # Runs `fun` as often as it takes, five times at most, to be done within
-  # `ms`: another test's work on this machine is not this one's cost.
-  defp within!(ms, fun) do
-    times =
-      Enum.reduce_while(1..5, [], fn _n, times ->
-        {micros, _} = :timer.tc(fun)
-        if micros <= ms * 1000, do: {:halt, :ok}, else: {:cont, [div(micros, 1000) | times]}
-      end)
+  defp read(seen), do: for({:read, path, _bytes} <- seen, do: List.last(path))
+  defp bytes(seen), do: seen |> Enum.map(&elem(&1, 2)) |> Enum.sum()
 
-    assert times == :ok, "took #{inspect(times)} ms, past #{ms}"
+  # What a call costs, in what no machine changes: every part asked of the
+  # store once and read once, and each file read parsed once. Answers what
+  # `fun` does and the parts read.
+  defp once!(fun) do
+    counting!()
+    parser = {Drawing, :read, 2}
+    :erlang.trace_pattern(parser, true, [:call_count])
+    answer = fun.()
+    {:call_count, parses} = :erlang.trace_info(parser, :call_count)
+    :erlang.trace_pattern(parser, false, [:call_count])
+
+    seen = for {_asked, path, _bytes} = one <- drain(), part?(path), do: one
+    parts = read(seen)
+    assert Enum.uniq(seen) == seen
+    assert Enum.sort(for({:measured, path, _} <- seen, do: List.last(path))) == Enum.sort(parts)
+    assert parses == length(parts)
+    {answer, parts, bytes(seen)}
   end
+
+  defp part?(path), do: String.ends_with?(List.last(path), ".svg")
 
   # The largest drawing a person may add: `n` tells it from another.
   defp largest(n, bytes \\ Drawing.max_bytes()) do
@@ -637,6 +661,13 @@ defmodule Aqua.AvatarTest do
     refute face(ctx, "web") =~ crab
   end
 
+  test "the shipped scroll tells Aqua the limits a part is held to" do
+    said = File.read!(Path.join(@shipped, "SKILL.md")) |> String.replace(~r/\s+/, " ")
+
+    assert said =~
+             "At most #{div(Drawing.max_bytes(), 1024)} KB and #{Drawing.max_shapes()} shapes."
+  end
+
   test "one person's parts and choices are nothing to another", %{ctx: ctx, other: other} do
     own!(ctx, "hat", "crown")
     member!(ctx, "web", %{"hat" => "mine:crown", "palette" => "#111111"})
@@ -664,7 +695,7 @@ defmodule Aqua.AvatarTest do
 
       assert %{48 => row, 36 => seat} = Avatar.faces(ctx, [48, 36], for(n <- 1..8, do: "m#{n}"))
       assert map_size(row) == 8 and map_size(seat) == 8
-      reads = Enum.map(drain(), &elem(&1, 0))
+      reads = read(drain())
 
       for file <- ["cap.svg", "cub.svg", "open.svg"],
           do: assert(Enum.count(reads, &(&1 == file)) == 1)
@@ -672,7 +703,7 @@ defmodule Aqua.AvatarTest do
       refute "hood.svg" in reads
     end
 
-    test "forty members in the largest parts a person may add are within a page's megabyte and 300 ms",
+    test "forty members in the largest parts a person may add are within a page's megabyte, each file read and parsed once",
          %{ctx: ctx} do
       # Two parts and the character are just within a face, and every member
       # wears two that no other does.
@@ -688,13 +719,18 @@ defmodule Aqua.AvatarTest do
       for {name, n} <- Enum.with_index(names, 1),
           do: member!(ctx, name, %{"side" => ref.(2 * n - 1), "hat" => ref.(2 * n)})
 
-      faces = Avatar.faces(ctx, 28, names)
+      {faces, read, bytes} = once!(fn -> Avatar.faces(ctx, 28, names) end)
+      # Eighty parts, and of the set's own the character and the eyes a name picks.
+      {added, shipped} = Enum.split_with(read, &String.starts_with?(&1, "p"))
+      assert length(added) == 80 and "cub.svg" in shipped and length(shipped) <= 3
+      assert bytes <= 83 * Drawing.max_bytes()
       assert map_size(faces) == 40
       # Drawn as chosen, not as the default.
       assert svg(faces["m1"]) =~ "L9 9"
       page = PrismWeb.Drawings.faces(%{__changed__: nil, id: "f", faces: faces})
       assert page |> Phoenix.HTML.Safe.to_iodata() |> IO.iodata_length() <= 1_000_000
-      within!(300, fn -> Avatar.faces(ctx, 28, names) end)
+      # A face's text is at most 18 KB, beside the svg around it.
+      for {_name, face} <- faces, do: assert(byte_size(svg(face)) <= 18 * 1024 + 256)
     end
 
     test "a face past its bound is drawn as its name's own, never cut short, and the picker says so",
@@ -706,7 +742,7 @@ defmodule Aqua.AvatarTest do
       member!(ctx, "web", worn)
       counting!()
       assert face(ctx, "web") == plain
-      refute "big.svg" in Enum.map(drain(), &elem(&1, 0))
+      refute "big.svg" in read(drain())
       assert wardrobe(ctx, worn).picture == nil
       assert wardrobe(ctx, Map.delete(worn, "hat")).picture != nil
 
@@ -720,13 +756,51 @@ defmodule Aqua.AvatarTest do
       assert face(ctx, "web") == plain
     end
 
-    test "the picker over a full pack opens within a second", %{ctx: ctx} do
+    test "the picker over a full pack reads and parses each part once", %{ctx: ctx} do
       parts =
         for n <- 1..60, do: {Enum.at(["head", "eyes", "hat"], rem(n, 3)), "p#{n}", largest(n)}
 
       assert :ok = parts!(ctx, "mine", parts)
-      assert length(offers(ctx, "hat")) == 22
-      within!(1_000, fn -> wardrobe(ctx) end)
+      {wardrobe, read, bytes} = once!(fn -> wardrobe(ctx) end)
+      assert Enum.count(read, &String.starts_with?(&1, "p")) == 60
+      assert bytes <= length(read) * Drawing.max_bytes()
+
+      pictures = for slot <- wardrobe.slots, offer <- slot.offers, do: offer.picture
+      assert length(pictures) == length(read)
+      # A picture is its part, on the character at most.
+      for picture <- pictures, do: assert(byte_size(svg(picture)) <= 3 * Drawing.max_bytes())
+    end
+
+    test "a face looks into no pack but CYFR's and those avatars name, and what is not a part is listed and no more",
+         %{ctx: ctx} do
+      stray =
+        for n <- 1..60,
+            folder <- ["hat/", "notes/", ""],
+            do: {"#{folder}stray#{n}.txt", "stray"}
+
+      for pack <- ["lots", "more"], do: bring!(ctx, pack, [{"hat/cap.svg", @square} | stray])
+      member!(ctx, "web", %{"hat" => "cyfr:cap"})
+      member!(ctx, "tom", %{"hat" => "lots:cap"})
+      looked = fn pack, seen -> for {asked, path, _} <- seen, pack in path, do: {asked, path} end
+      counting!()
+
+      face(ctx, "web")
+      seen = drain()
+      assert looked.("lots", seen) == [] and looked.("more", seen) == []
+
+      assert face(ctx, "tom") =~ "<rect"
+      seen = drain()
+      assert looked.("more", seen) == []
+      assert [_once] = for({:listed, _} = one <- looked.("lots", seen), do: one)
+      refute Enum.any?(looked.("lots", seen), fn {_, path} -> List.last(path) =~ "stray" end)
+      assert "cap.svg" in read(seen)
+
+      # The picker, which offers what every pack adds, reads none of it either.
+      assert ["lots:cap", "more:cap"] = refs(ctx, "hat") -- ["cyfr:cap", "cyfr:hood"]
+
+      refute Enum.any?(drain(), fn {asked, path, _} ->
+               asked != :listed and List.last(path) =~ "stray"
+             end)
     end
 
     test "a file past its bound in a pack brought in is refused by its size, before a byte of it is read",
@@ -739,7 +813,7 @@ defmodule Aqua.AvatarTest do
 
       refute face(ctx, "web") =~ "aaaa"
       assert "bigs:fine" in refs(ctx, "hat") and "bigs:big" not in refs(ctx, "hat")
-      assert drain() |> Enum.map(&elem(&1, 1)) |> Enum.max() < 100_000
+      assert drain() |> Enum.map(&elem(&1, 2)) |> Enum.max() < 100_000
     end
   end
 end

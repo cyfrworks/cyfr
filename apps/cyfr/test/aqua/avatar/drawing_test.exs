@@ -85,6 +85,25 @@ defmodule Aqua.Avatar.DrawingTest do
     end
   end
 
+  test "what is clipped, masked, filtered or marked by something else in the file is told as that" do
+    for {name, says} <- [
+          {"clip-path", "Remove the clipping from cap.svg."},
+          {"mask", "Remove the mask from cap.svg."},
+          {"filter", "Remove the filter from cap.svg."},
+          {"marker", "Remove the line markers from cap.svg."},
+          {"marker-start", "Remove the line markers from cap.svg."},
+          {"marker-mid", "Remove the line markers from cap.svg."},
+          {"marker-end", "Remove the line markers from cap.svg."},
+          {"fill", "Use plain colours only in cap.svg."}
+        ],
+        given <- [~s(#{name}="url\(#a\)"), ~s(style="stroke:red; #{name}: url\(#a\)")],
+        shape <- [~s(<g #{given}>#{@part}</g>), "<defs><g #{given}/></defs>" <> @part] do
+      assert refusal(svg(shape)) == says
+    end
+
+    assert {:ok, _} = Drawing.read(svg(~s(<g clip-path="none" marker="none">#{@part}</g>)))
+  end
+
   test "a plain document type is passed over, and one that declares anything of its own is refused" do
     declaration = ~s(<?xml version="1.0" encoding="UTF-8"?>\n)
 
@@ -176,30 +195,47 @@ defmodule Aqua.Avatar.DrawingTest do
     assert Enum.count(read, &match?({:ok, _}, &1)) >= 5
   end
 
-  test "a file costs no more than its 8 KB, whatever is in it" do
-    fill = fn text -> String.duplicate(text, div(7_900, byte_size(text))) end
+  # The work of reading `bytes`, counted by the runtime and not by a clock.
+  defp work(bytes) do
+    {_, before} = :erlang.process_info(self(), :reductions)
+    _read = Drawing.read(bytes)
+    {_, done} = :erlang.process_info(self(), :reductions)
+    done - before
+  end
 
-    for {name, bytes} <- [
-          nested: fill.("<g>"),
-          open_comments: "<svg>" <> fill.("<!-- "),
-          open_names: "<" <> fill.("a"),
-          attributes: "<svg " <> fill.("a='1' "),
-          letters: svg(~s(<g transform="#{fill.("a")}"/>)),
-          style: svg(~s(<g style="#{fill.("fill:red;")}"/>)),
-          references: svg(~s(<g data-x="#{fill.("url ")}"/>)),
-          spaces: svg(~s(<g data-x="url#{fill.(" ")}"/>)),
-          digits: svg(~s(<path d="M#{fill.("9")}"/>)),
-          decimals: svg(~s(<path d="M.#{fill.("9")}"/>)),
-          path: svg(~s(<path d="M0 0#{fill.("l1 1")}"/>)),
-          tenths: svg(~s(<path d="M0 0l#{fill.(".1")}"/>)),
-          points: svg(~s(<polygon points="#{fill.("1 1 ")}"/>)),
-          blank: fill.(" "),
-          shapes: svg(fill.("<g/>"))
-        ] do
-      {micros, _read} = :timer.tc(fn -> Drawing.read(bytes) end)
-      assert micros < 500_000, "#{name} took #{micros} µs"
+  test "a file four times as long is at most some four times the work, whatever is in it" do
+    long = fn length ->
+      fill = fn text -> String.duplicate(text, div(length, byte_size(text))) end
+
+      [
+        nested: fill.("<g>"),
+        open_comments: "<svg>" <> fill.("<!-- "),
+        open_names: "<" <> fill.("a"),
+        attributes: "<svg " <> fill.("a='1' "),
+        letters: svg(~s(<g transform="#{fill.("a")}"/>)),
+        style: svg(~s(<g style="#{fill.("fill:red;")}"/>)),
+        references: svg(~s(<g data-x="#{fill.("url ")}"/>)),
+        spaces: svg(~s(<g data-x="url#{fill.(" ")}"/>)),
+        digits: svg(~s(<path d="M#{fill.("9")}"/>)),
+        decimals: svg(~s(<path d="M.#{fill.("9")}"/>)),
+        path: svg(~s(<path d="M0 0#{fill.("l1 1")}"/>)),
+        tenths: svg(~s(<path d="M0 0l#{fill.(".1")}"/>)),
+        points: svg(~s(<polygon points="#{fill.("1 1 ")}"/>)),
+        blank: fill.(" "),
+        shapes: svg(fill.("<g/>"))
+      ]
     end
 
+    # Loaded, so that the first is not charged for it.
+    for {_name, bytes} <- long.(100), do: Drawing.read(bytes)
+
+    for {{name, short}, {name, whole}} <- Enum.zip(long.(1_975), long.(7_900)) do
+      {less, more} = {work(short), work(whole)}
+      assert more <= 6 * less + 2_000, "#{name} took #{more} steps, and a quarter of it #{less}"
+    end
+  end
+
+  test "a file is held to its bytes, shapes, depth and attributes" do
     big = svg(String.duplicate(@part, 300))
     assert byte_size(big) > Drawing.max_bytes()
     assert refusal(big) == "Make cap.svg smaller than 8 KB."
@@ -250,10 +286,7 @@ defmodule Aqua.Avatar.DrawingTest do
           ~s(<path d="M0 0L-10001 0"/>),
           ~s(<path d="M0 0L1e99 0"/>),
           ~s(<rect x="0" y="0" width="99999" height="1"/>),
-          ~s(<circle cx="0" cy="0" r="-1"/>),
           ~s(<path d="M0 0" stroke-width="2001"/>),
-          ~s(<path d="M0 0" stroke-width="-1"/>),
-          ~s(<path d="M0 0" stroke-miterlimit="101"/>),
           ~s(<g transform="scale\(101\)">#{@part}</g>),
           # Each within the bound, and together past it.
           ~s(<g transform="scale\(50\)"><g transform="scale\(50\)">#{@part}</g></g>),
@@ -269,6 +302,9 @@ defmodule Aqua.Avatar.DrawingTest do
     assert refusal(svg(@part, ~s(transform="scale\(101\)"))) == smaller
 
     for {shape, says} <- [
+          {~s(<path d="M0 0" stroke-miterlimit="101"/>), "Write each stroke-miterlimit"},
+          {~s(<path d="M0 0" stroke-width="-1"/>), "Write each size in cap.svg as 0 or more."},
+          {~s(<rect width="-1" height="2"/>), "Write each size in cap.svg as 0 or more."},
           {~s(<path d="M0 0" opacity="2"/>), "Write each opacity"},
           {~s(<path d="M0 0" opacity="-0.1"/>), "Write each opacity"},
           {~s(<path d="M0 0 NaN Infinity"/>), "plain SVG"},
@@ -358,7 +394,8 @@ defmodule Aqua.Avatar.DrawingTest do
           ~s(<svg>#{@part}</svg>),
           ~s(<svg viewBox="0 0 0 0">#{@part}</svg>),
           ~s(<svg viewBox="0 0 9">#{@part}</svg>),
-          ~s(<svg width="0" height="9">#{@part}</svg>)
+          ~s(<svg width="0" height="9">#{@part}</svg>),
+          ~s(<svg width="9mm" height="9mm">#{@part}</svg>)
         ],
         do: assert(refusal(svg) == "Set the page size in cap.svg.")
   end

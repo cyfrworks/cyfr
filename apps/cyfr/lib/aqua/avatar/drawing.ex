@@ -95,7 +95,7 @@ defmodule Aqua.Avatar.Drawing do
                         shape-rendering color-rendering image-rendering text-rendering
                         color-interpolation color-interpolation-filters stroke-dashoffset
                         mix-blend-mode isolation solid-color solid-opacity text-anchor
-                        letter-spacing word-spacing writing-mode marker)
+                        letter-spacing word-spacing writing-mode)
   @passed_prefixes ~w(xmlns: xml: inkscape: sodipodi: sketch: serif: data- aria- font- text-)
   @passed_elements ~w(title desc metadata defs sodipodi:namedview)
 
@@ -120,6 +120,7 @@ defmodule Aqua.Avatar.Drawing do
     "filter" => "Remove the filter from {file}.",
     "mask" => "Remove the mask from {file}.",
     "clip-path" => @clipping,
+    "marker" => @markers,
     "marker-start" => @markers,
     "marker-mid" => @markers,
     "marker-end" => @markers,
@@ -202,6 +203,10 @@ defmodule Aqua.Avatar.Drawing do
   @doc "The most bytes a part's file holds."
   @spec max_bytes() :: pos_integer()
   def max_bytes, do: @max_bytes
+
+  @doc "The most shapes a part holds, its groups among them."
+  @spec max_shapes() :: pos_integer()
+  def max_shapes, do: @max_elements
 
   # ---------------------------------------------------------------------------
   # Reading
@@ -470,11 +475,23 @@ defmodule Aqua.Avatar.Drawing do
     cond do
       String.starts_with?(local, "on") -> refuse(@script)
       local in ~w(href src) -> refuse(@link)
-      value =~ ~r/url\s*\(|@import|javascript:/i -> refuse(@flat)
+      reaches?(value) -> refuse(reached(name, value))
       name == "style" and value =~ "\\" -> refuse(@plain)
       true -> :ok
     end
   end
+
+  defp reaches?(value), do: value =~ ~r/url\s*\(|@import|javascript:/i
+
+  # What names something else in the file: the clipping, the effect or the
+  # marker it puts on a shape, and a colour otherwise.
+  defp reached("style", style) do
+    Enum.find_value(declarations(style), @flat, fn {name, value} ->
+      reaches?(value) && @unless_none[name]
+    end)
+  end
+
+  defp reached(name, _value), do: @unless_none[name] || @flat
 
   # What the `svg` says: where the shapes stand, the colours its tones stand
   # around, and the paint and the transform over every shape, as a `g` of
@@ -520,6 +537,8 @@ defmodule Aqua.Avatar.Drawing do
       {width, height} when width >= 1 and height >= 1 -> {0.0, 0.0, width, height}
       _other -> refuse(@sized)
     end
+  catch
+    {:refused, _of_a_shape} -> refuse(@sized)
   end
 
   defp place(_unsaid), do: refuse(@sized)
@@ -583,14 +602,17 @@ defmodule Aqua.Avatar.Drawing do
         given
 
       {style, given} ->
-        for declaration <- String.split(style, ";"),
-            [name, value] <- [String.split(declaration, ":", parts: 2)],
-            name = String.trim(name),
-            value = String.trim(value),
+        for {name, value} <- declarations(style),
             {name, value} <- declared(name, value),
             into: given,
             do: {name, value}
     end
+  end
+
+  defp declarations(style) do
+    for declaration <- String.split(style, ";"),
+        [name, value] <- [String.split(declaration, ":", parts: 2)],
+        do: {String.trim(name), String.trim(value)}
   end
 
   defp declared("transform", _value), do: refuse(@plain)
@@ -643,7 +665,11 @@ defmodule Aqua.Avatar.Drawing do
   defp value("stroke-width", value),
     do: {:text, number_text(held(value, @max_stroke))}
 
-  defp value("stroke-miterlimit", value), do: {:text, number_text(held(value, 100))}
+  defp value("stroke-miterlimit", value) do
+    limit = length_of(value)
+    if limit < 0 or limit > 100, do: refuse("Write each stroke-miterlimit in {file} as 0 to 100.")
+    {:text, number_text(limit)}
+  end
 
   defp value(name, value) when is_map_key(@words, name) do
     word = String.trim(value)
@@ -657,7 +683,8 @@ defmodule Aqua.Avatar.Drawing do
 
   defp held(value, most) do
     number = length_of(value)
-    if number < 0 or number > most, do: refuse(@smaller)
+    if number < 0, do: refuse("Write each size in {file} as 0 or more.")
+    if number > most, do: refuse(@smaller)
     number
   end
 

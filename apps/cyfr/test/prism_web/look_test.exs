@@ -200,6 +200,24 @@ defmodule PrismWeb.LookTest do
       assert names -- PrismWeb.Drawings.icons() == []
     end
 
+    test "the style that holds the crew's faces takes a name and an address that cannot end it, and no other" do
+      face = "data:image/svg+xml;base64,PHN2Zy8+"
+      out = "</style><script>alert(1)</script>"
+      style = fn faces -> render_component(&PrismWeb.Drawings.faces/1, id: "f", faces: faces) end
+
+      assert style.(%{"web" => face}) =~ ~s|[data-face="web"]{background-image:url("#{face}")}|
+
+      for {name, src} <- [
+            {~s(web"]{}) <> out, face},
+            {"web\n", face},
+            {"web", face <> ~s|")}| <> out},
+            {"web", "https://x.test/a.svg"}
+          ] do
+        said = style.(%{name => src})
+        refute said =~ "data-face" or said =~ "script" or said =~ "x.test"
+      end
+    end
+
     test "give a tincture without an icon the same flask each time" do
       flask = fn name -> render_component(&PrismWeb.Drawings.flask/1, name: name) end
       assert flask.("release-checklist") == flask.("release-checklist")

@@ -567,19 +567,21 @@ defmodule Aqua.Files.Packs do
   @doc """
   The packs the athanor holds, switched on or off, that have a scroll in
   `skills/<folder>/`, in name order, `mine` first: each with its origin and
-  the paths, inside that folder, of the files beside its manifest. No file
+  the paths, inside that folder, of the files beside its manifest. Given
+  `packs`, those of them alone, and no other pack is looked into. No file
   but each pack's record is read.
   """
-  @spec beside_scrolls(Context.t(), String.t()) ::
+  @spec beside_scrolls(Context.t(), String.t(), :all | [String.t()]) ::
           {:ok, [%{pack: String.t(), origin: String.t(), files: [Arca.Storage.path()]}]}
           | {:error, term()}
-  def beside_scrolls(%Context{} = ctx, folder) do
+  def beside_scrolls(%Context{} = ctx, folder, packs \\ :all) do
     actor = Context.actor(ctx)
 
     with {:ok, names} <- pack_names(actor) do
       {:ok,
        for(
          pack <- Enum.sort_by(names, &{&1 != @mine, &1}),
+         packs == :all or pack in packs,
          dir = AquaPath.scroll_dir(pack, folder),
          {:ok, [_ | _] = leaves} <- [Arca.list_recursive(actor, dir)],
          rels = Enum.map(leaves, &Enum.drop(&1, length(dir))),

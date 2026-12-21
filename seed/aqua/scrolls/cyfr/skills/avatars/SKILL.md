@@ -74,8 +74,8 @@ the colour it has until then:
 
 `g`, `path`, `circle`, `ellipse`, `rect`, `line`, `polyline` and `polygon`,
 with fills, strokes, opacity and transforms. No gradient, picture, text, link,
-script, `use`, `style` element, dashed line, mask or filter. At most 32 KB and
-500 shapes.
+script, `use`, `style` element, dashed line, mask or filter. At most 8 KB and
+200 shapes.
 
 ## A set of its own
 
