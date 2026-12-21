@@ -10,9 +10,8 @@ defmodule PrismWeb.SetUpComponent do
   program, or updates one already there (`Opus.Brain.update/3`);
   `sign_in` opens the program's own login on a terminal, a session of its
   own that Close ends, and the step goes on once the page's ask of the
-  program, after that end, reads it signed in; `test`
-  sends the program one short message (`Opus.Brain.check/3`), at a press of
-  Check and nothing else. Each call reads the row as it stands first and
+  program, after that end, reads it signed in; `test` sends the program one
+  short message (`Opus.Brain.check/3`), at a press of Check and nothing else. Each call reads the row as it stands first and
   names it by its id and epoch, and runs off the page's process
   (`start_async/3`).
 
@@ -25,7 +24,7 @@ defmodule PrismWeb.SetUpComponent do
   program's own terminal, or one on its sign-in (`{:set_up, :terminal,
   name, :own | :sign_in}`), drawn here from the page's `terminal`, and
   giving it up (`{:set_up, :detach}`), after which the page asks the
-  program how it stands, a sign-in's once it ended; asking the program how it stands
+  program how it stands, a sign-in's once it ended; asking it so
   (`status/2`), at a press of the window's Refresh (`{:set_up, :ask,
   name}`) and once an install moved it (`{:set_up, :moved, name}`); reading
   again what a step that answered left known (`{:set_up, :learnt, name}`);
@@ -620,8 +619,8 @@ defmodule PrismWeb.SetUpComponent do
   nothing else is left to do. Refresh, of one that did not say how it stands,
   asks it (`ask_program`) and spends nothing. Sign in stands too where the
   program has no way to say, and beside that button for one whose free
-  models need none (`:optional`), whose own provider the person may sign in. A program that cannot be run has none: its row
-  says what to do.
+  models need none (`:optional`), whose own provider the person may sign in.
+  A program that cannot be run has none: its row says what to do.
   `disabled` while the page works; while it is asked or checked, the row
   keeps the button it stood with, disabled.
   """

@@ -103,8 +103,8 @@ defmodule Opus.Brain do
   ## Paths no turn admits
 
   A `models`, a `status`, a `forget`, an `update` or a `check` is never a
-  delivery: `write/3` refuses each with nothing
-  written, so no turn and no binding reaches one. Each
+  delivery: `write/3` refuses each with nothing written, so no turn and no
+  binding reaches one. Each
   runs in a process of its own under the holders' supervisor, which holds
   the row's owner, opens a new process of the driver, writes the one
   command after its `hello`, reads the one answer and ends; it starts no

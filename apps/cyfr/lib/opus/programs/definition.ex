@@ -296,8 +296,8 @@ defmodule Opus.Programs.Definition do
   command is `command`. `sign_in` says whether the program answers only
   once signed in to the person's own plan (`:required`), or also unsigned,
   on models of its own that cost nothing (`:optional`); either way the
-  person signs in on a terminal of the program (`sign_in_word/0`). The one source of a brain's install: Set up
-  (`PrismWeb.SetUpComponent`, on the Aqua and Programs pages) makes its
+  person signs in on a terminal of the program (`sign_in_word/0`). The one
+  source of a brain's install: Set up (`PrismWeb.SetUpComponent`, on the Aqua and Programs pages) makes its
   row from it once the person confirms it, and it runs nothing itself.
   """
   @spec brains() :: [brain()]

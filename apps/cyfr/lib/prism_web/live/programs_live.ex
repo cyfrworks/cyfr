@@ -23,9 +23,8 @@ defmodule PrismWeb.ProgramsLive do
   it ends, or `kept`: the row's own folder, which survives its sessions
   and is removed with the row. A row may set a kept home's disk bound;
   no row sets a memory bound. A program's hosts are its network list: the
-  only hosts it reaches, exact names
-  resolved each time it starts, which the program forms set and an
-  expanded program row changes (`programs.update` with the row's config and the
+  only hosts it reaches, exact names resolved each time it starts, which the
+  program forms set and an expanded program row changes (`programs.update` with the row's config and the
   new list); none named, every public host.
 
   A row says the program, who uses it, its state and its memory, with

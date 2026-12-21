@@ -5,8 +5,8 @@ defmodule Opus.Programs.Operations do
   @moduledoc """
   The `programs` tool: the programs CYFR runs on the backends service —
   create, update, delete, list, get, status, enable, disable, restart, test,
-  refresh, open, reset_home, upgrade, sign_in and, as a
-  platform administrator, remove_disk.
+  refresh, open, reset_home, upgrade, sign_in
+  and, as a platform administrator, remove_disk.
 
   A program is one command and an env map whose credentials are vault
   templates (`Opus.Programs.Definition`), a row of `programs`, with how
@@ -37,14 +37,14 @@ defmodule Opus.Programs.Operations do
   after, or the driver's own sentence. `status` asks that row's program how
   it stands, its version and its account, by its own documented ways
   (`Opus.Brain.status/3`): it sends the program no message, so it spends
-  nothing, and `list` says what the last one answered. `sign_in` opens the program's own
-  login on a terminal, for the row the caller's page showed: a session as
-  `open`'s, started with the one word that makes the row's driver run it
-  (`Opus.Programs.Definition.sign_in_word/0`), which no caller names here,
-  and never one that runs already. The person follows it there, nothing of
-  it is read or kept, and its end is the session's
-  (`Opus.Programs.Terminal`). Each is a person's act:
-  interactive, admin. `test` of a brain's row sends the program one short
+  nothing, and `list` says what the last one answered. `sign_in` opens the
+  program's own login on a terminal, for the row the caller's page showed: a
+  session as `open`'s, started with the one word that makes the row's driver
+  run it (`Opus.Programs.Definition.sign_in_word/0`), which no caller names
+  here, and never one that runs already. The person follows it there, nothing
+  of it is read or kept, and its end is the session's
+  (`Opus.Programs.Terminal`). Each is a person's act: interactive, admin.
+  `test` of a brain's row sends the program one short
   message (`Opus.Brain.check/3`) and answers `ready`, for a person at a
   screen alone: any other caller's is refused, saying so, and `list` and
   `get` say an enabled brain's program as its last check answered
