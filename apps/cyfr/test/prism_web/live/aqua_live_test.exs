@@ -3608,6 +3608,18 @@ defmodule PrismWeb.AquaLiveTest do
     # before the press, its notice not yet here, is refused as well.
     test "Sign in on a row replaced since the page drew it is refused", %{conn: conn, ctx: ctx} do
       {_fake, row, view, program} = codex!(conn, ctx)
+      # The button as it was drawn: any redraw after the change is of the new row.
+      drawn = view |> element(program <> ~s( [data-test="sign-in"])) |> render()
+      [button] = drawn |> LazyHTML.from_fragment() |> LazyHTML.attributes()
+      press = for {"phx-value-" <> name, value} <- button, into: %{}, do: {name, value}
+
+      assert press == %{
+               "program" => row.name,
+               "start" => "sign_in",
+               "id" => row.id,
+               "epoch" => to_string(row.epoch)
+             }
+
       actor = Sanctum.Context.actor(ctx)
       {:ok, _row} = Arca.ProgramStorage.delete(actor, row.name, %{id: row.id, epoch: row.epoch})
       made = %{cap: 0, talk: "brain", home: "kept", command: "cyfr-cursor cursor-agent"}
@@ -3615,7 +3627,7 @@ defmodule PrismWeb.AquaLiveTest do
       {:ok, _new} =
         Arca.ProgramStorage.insert(actor, Map.merge(made, %{name: row.name, env: %{}}))
 
-      view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+      render_click(view, "set_up", press)
       refused = "OpenAI Codex changed since this page showed it, so open the page again."
       window = ~s([data-test="set-up-own-terminal"])
       settled(fn -> has_element?(view, window, refused) end, "the refusal")
