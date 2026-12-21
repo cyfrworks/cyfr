@@ -309,6 +309,8 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:afloat_works, %{})
       |> assign(:afloat_titles, %{})
       |> assign(:writing, {nil, Aqua.stream_new()})
+      # The crew's faces, read as a crew member's line floats.
+      |> assign(:faces, %{})
       # The chat on screen whose new lines float, `%{id, seq}`: the newest
       # seq floated, nil until a line is heard after a close or a turn of
       # the screen to it.
@@ -861,6 +863,11 @@ defmodule PrismWeb.AquaPanelLive do
             :afloat_works,
             &ThreadPaneLive.read_work(&1, socket.assigns.context, row.workspace_id)
           ),
+        else: socket
+
+    socket =
+      if name = ThreadPaneLive.member(row),
+        do: assign(socket, :faces, Aqua.faces(socket.assigns.context, 28, [name])),
         else: socket
 
     socket
@@ -2843,6 +2850,7 @@ defmodule PrismWeb.AquaPanelLive do
         inert
         class="aqua-afloat"
       >
+        <.faces faces={@faces} within="aqua-panel-afloat" />
         <div id="aqua-panel-afloat-lines" phx-update="stream">
           <div
             :for={{dom_id, row} <- @streams.afloat}

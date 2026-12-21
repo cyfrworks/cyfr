@@ -27,6 +27,9 @@ defmodule Aqua.Files.Agent do
       model: google/gemini-2.5-pro
       options:
         effort: high
+      avatar:
+        palette: "plum"
+        hat: "cyfr:ranger-hood"
       ---
 
   A crew member's keys: `title`; `description`, what the member is good
@@ -40,7 +43,9 @@ defmodule Aqua.Files.Agent do
   booleans, which the brain's `describe` declares; for a program, its
   `effort`, one of those its model takes, and its `access`, one of the
   access choices the program's driver lists,
-  `Aqua.Models.program_listing/2`); and `disabled: true`,
+  `Aqua.Models.program_listing/2`); `avatar`, what it wears where it is
+  shown (`Aqua.Avatar`), a flat map of text that no turn reads, so one
+  that cannot be read is none and refuses nothing; and `disabled: true`,
   how a shipped member is taken out of the crew (shipped files revert,
   they don't delete).
 
@@ -100,6 +105,7 @@ defmodule Aqua.Files.Agent do
           program: String.t() | nil,
           model: String.t() | nil,
           options: %{String.t() => option_value()},
+          avatar: Aqua.Avatar.avatar() | nil,
           tools: [String.t()],
           tools_mode: :automatic | :manual,
           prompt: String.t() | nil,
@@ -171,6 +177,7 @@ defmodule Aqua.Files.Agent do
            program: blank_to_nil(meta["program"]),
            model: blank_to_nil(meta["model"]),
            options: options,
+           avatar: avatar_of(name, meta["avatar"]),
            tools: tools,
            tools_mode: tools_mode,
            prompt: prompt,
@@ -358,11 +365,8 @@ defmodule Aqua.Files.Agent do
       |> Enum.reject(fn {_k, v} -> is_nil(v) end)
       |> Enum.map(fn {k, v} -> "#{k}: #{scalar(v)}\n" end)
 
-    options =
-      case if(soul?, do: [], else: Enum.sort(Map.get(agent, :options) || %{})) do
-        [] -> []
-        pairs -> ["options:\n" | Enum.map(pairs, fn {k, v} -> "  #{key(k)}: #{option(v)}\n" end)]
-      end
+    options = if soul?, do: [], else: pairs("options", Map.get(agent, :options))
+    avatar = if soul?, do: [], else: pairs("avatar", Map.get(agent, :avatar))
 
     tools =
       case if(AquaPath.soul?(name), do: canonical(Map.get(agent, :tools) || []), else: []) do
@@ -375,7 +379,7 @@ defmodule Aqua.Files.Agent do
         do: ["\n", String.trim_trailing(agent.prompt || ""), "\n"],
         else: []
 
-    IO.iodata_to_binary(["---\n", fields, options, tools, "---\n", body])
+    IO.iodata_to_binary(["---\n", fields, options, avatar, tools, "---\n", body])
   end
 
   @doc """
@@ -507,7 +511,8 @@ defmodule Aqua.Files.Agent do
   `seated/2`,
   so they move its capability as the member's own move). The program is the
   name the file declares, never the row found by it now. Nothing else —
-  not the prompt, the title, the description, what to avoid or the name
+  not the prompt, the title, the description, what to avoid, the avatar or
+  the name
   of the member the soul runs on, which change what the agent says or
   whose file it reads,
   and never what it may do. Pure: the same agent projects to the same map, so
@@ -674,6 +679,17 @@ defmodule Aqua.Files.Agent do
 
   defp options_of(_options), do: {:error, :options_invalid}
 
+  # A crew member's avatar, by the rule its writer meets. The soul has
+  # none: Aqua is drawn as herself.
+  defp avatar_of(name, avatar) do
+    with false <- AquaPath.soul?(name),
+         {:ok, avatar} <- Aqua.Avatar.check(avatar) do
+      avatar
+    else
+      _none -> nil
+    end
+  end
+
   defp string_or(value, _fallback) when is_binary(value) and value != "", do: value
   defp string_or(_value, fallback), do: fallback
 
@@ -714,6 +730,14 @@ defmodule Aqua.Files.Agent do
       value
     else
       inspect(value)
+    end
+  end
+
+  # A flat map under `name`, in key order; nothing for an empty one.
+  defp pairs(name, map) do
+    case Enum.sort(map || %{}) do
+      [] -> []
+      pairs -> [name, ":\n" | Enum.map(pairs, fn {k, v} -> "  #{key(k)}: #{option(v)}\n" end)]
     end
   end
 

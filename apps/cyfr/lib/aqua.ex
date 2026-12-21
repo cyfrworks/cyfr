@@ -30,6 +30,8 @@ defmodule Aqua do
     the `aqua` tool that reads and writes them (`Aqua.Providers.Aqua`).
     `Aqua.Files.Seed` makes an athanor's copy of what ships at its first
     read; a program session mounts the packs through `Opus.Packs`.
+  - `Aqua.Avatar` — the crew's avatars, put together from the parts of a
+    set, which are files of a pack.
   - `Aqua.Models` — what a model can do, the model listing, an agent's
     brain options, whether each agent's brain is ready and what is known
     of its program.
@@ -460,6 +462,27 @@ defmodule Aqua do
   @spec bring_in_pack(Context.t(), binary(), String.t(), map()) ::
           {:ok, String.t()} | {:error, term()}
   defdelegate bring_in_pack(ctx, archive, filename, params), to: Aqua.Files.Packs, as: :bring_in
+
+  @doc "The crew's avatars at a size, by name, each an image's address (`Aqua.Avatar.faces/3`)."
+  @spec faces(Context.t(), pos_integer(), [String.t()]) :: %{String.t() => String.t()}
+  defdelegate faces(ctx, size, names \\ []), to: Aqua.Avatar
+
+  @doc "What a crew member's avatar is chosen from (`Aqua.Avatar.wardrobe/4`)."
+  @spec wardrobe(Context.t(), String.t(), map() | nil, String.t() | nil) ::
+          {:ok, map()} | {:error, term()}
+  defdelegate wardrobe(ctx, name, avatar, runs_on), to: Aqua.Avatar
+
+  @doc "The scroll of a pack that holds its avatar parts (`Aqua.Avatar.scroll/1`)."
+  @spec avatar_scroll(String.t()) :: String.t()
+  defdelegate avatar_scroll(pack), to: Aqua.Avatar, as: :scroll
+
+  @doc "A new part's name and path in its pack (`Aqua.Avatar.part/4`)."
+  @spec avatar_part(String.t(), String.t(), String.t(), [String.t()]) :: {String.t(), String.t()}
+  defdelegate avatar_part(pack, slot, filename, taken), to: Aqua.Avatar, as: :part
+
+  @doc "The most bytes an avatar part holds (`Aqua.Avatar.Drawing.max_bytes/0`)."
+  @spec avatar_part_bound() :: pos_integer()
+  defdelegate avatar_part_bound(), to: Aqua.Avatar.Drawing, as: :max_bytes
 
   @doc "Every pack the athanor holds, switched on or off (`Aqua.Files.Packs.list/1`)."
   @spec packs(Context.t()) :: {:ok, [map()]} | {:error, term()}

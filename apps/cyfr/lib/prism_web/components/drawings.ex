@@ -181,6 +181,61 @@ defmodule PrismWeb.Drawings do
     """
   end
 
+  attr :src, :string, default: nil
+  attr :class, :any, default: "h-7 w-7"
+
+  @doc """
+  A crew member's avatar, or a part of one, from the address the domain
+  made of it (`Aqua.faces/3`): an image, in which nothing of a drawing
+  runs or fetches. Nothing for none.
+  """
+  def face(assigns) do
+    ~H"""
+    <img :if={@src} src={@src} alt="" draggable="false" class={[@class, "shrink-0"]} />
+    """
+  end
+
+  attr :name, :string, required: true
+  attr :class, :any, default: "h-7 w-7"
+
+  @doc """
+  A crew member's avatar where many lines name it: the picture `faces/1`
+  gives its name inside the same element, so a page holds it once.
+  """
+  def worn_face(assigns) do
+    ~H"""
+    <span
+      aria-hidden="true"
+      data-face={@name}
+      class={[@class, "shrink-0 bg-contain bg-center bg-no-repeat"]}
+    />
+    """
+  end
+
+  attr :faces, :map, required: true, doc: "each member's image address by its name"
+  attr :within, :string, required: true, doc: "the DOM id of the element they are for"
+
+  @doc """
+  The avatars the lines inside an element wear (`worn_face/1`), as one
+  style of its own: a rule for each member, whose name is a crew file's
+  and whose image is `Aqua.faces/3`'s, and nothing of any other shape.
+  """
+  def faces(assigns) do
+    rules =
+      for {name, "data:image/svg+xml;base64," <> encoded = src} <- assigns.faces,
+          name =~ ~r/\A[A-Za-z0-9_-]+\z/ and encoded =~ ~r/\A[A-Za-z0-9+\/=]+\z/,
+          into: "",
+          do: ~s|##{assigns.within} [data-face="#{name}"]{background-image:url("#{src}")}|
+
+    assigns = assign(assigns, :rules, Phoenix.HTML.raw(rules))
+
+    ~H"""
+    <style :if={@faces != %{}} id={@within <> "-faces"}>
+      <%= @rules %>
+    </style>
+    """
+  end
+
   # Each flask: its liquid, its glass, and two bubbles in it.
   @flasks [
     {"M8 23.5C11 21.7 14 25 17.5 23.5C21 22 25 25.2 32 23.4C33.4 30.5 28 34.5 20 34.5C12 34.5 6.6 30.5 8 23.5Z",

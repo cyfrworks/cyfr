@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#3e506e">
+  <g stroke-linecap="round" stroke-linejoin="round" data-layer="behind">
+    <path d="M96 376 L108 328 Q256 364 404 328 L416 376 L390 422 Q256 436 122 422 Z" fill="var(--main, #253147)" stroke="var(--main, #151c2b)" stroke-width="11" />
+  </g>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M104 338 L158 386 L208 422 L196 524 H30 C36 454 54 398 84 376 Z" fill="var(--main, #3e506e)" stroke="var(--main, #151c2b)" stroke-width="11" />
+    <path d="M408 338 L354 386 L304 422 L316 524 H482 C476 454 458 398 428 376 Z" fill="var(--main, #3e506e)" stroke="var(--main, #151c2b)" stroke-width="11" />
+    <path d="M104 338 L158 386 L146 410 L84 376 Z M408 338 L354 386 L366 410 L428 376 Z" fill="var(--main, #637ba3)" stroke="var(--main, #151c2b)" stroke-width="9" />
+    <path d="M56 426 L132 408 L146 446 L44 466 Z M456 426 L380 408 L366 446 L468 466 Z" fill="var(--main, #637ba3)" stroke="var(--main, #151c2b)" stroke-width="9" />
+    <path d="M198 426 L190 522 M314 426 L322 522" fill="none" stroke="var(--main, #151c2b)" stroke-width="9" />
+    <g fill="none" data-from="48">
+      <path d="M106 356 L154 396 L194 422 M406 356 L358 396 L318 422" stroke-width="8.5" stroke="var(--glow, #55d5ef)" />
+      <path d="M68 442 L126 428 M444 442 L386 428" stroke-width="8" stroke="var(--glow, #55d5ef)" />
+    </g>
+  </g>
+</svg>

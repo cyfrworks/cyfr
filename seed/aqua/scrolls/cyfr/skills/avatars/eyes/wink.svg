@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas">
+  <g transform="translate(-69.5385 -45.9709) scale(3.344121)" data-from="33">
+    <circle cx="70" cy="90" r="1.5" fill="var(--line, #775927)" />
+    <path d="M121.6 89.5Q124.6 92.3 127.6 89.5" fill="none" stroke="var(--line, #775927)" stroke-width="2.35" stroke-linecap="round" />
+  </g>
+  <g transform="translate(-69.5385 -45.9709) scale(3.344121)" data-below="33">
+    <circle cx="70" cy="90" r="5" fill="var(--line, #775927)" />
+    <path d="M116.6 88.5Q124.6 95.5 132.6 88.5" fill="none" stroke="var(--line, #775927)" stroke-width="5.2" stroke-linecap="round" />
+  </g>
+</svg>

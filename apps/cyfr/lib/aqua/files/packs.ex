@@ -1523,8 +1523,9 @@ defmodule Aqua.Files.Packs do
   objects the write would leave. A write under a new folder makes a pack
   of the person's own, its record minted, except under `cyfr`; a write
   into a brought pack or `cyfr`, which the record seals, is refused; and
-  the pack's bounds and the bound of the packs switched on hold. Every
-  refusal is a sentence (`{:invalid_argument, _}`).
+  the pack's bounds and the bound of the packs switched on hold, and what
+  the write puts in `skills/avatars/` is an avatar part
+  (`Aqua.Avatar.admit/2`). Every refusal is a sentence (`{:invalid_argument, _}`).
   """
   @spec admit_edit(
           Prima.Actor.t(),
@@ -1538,6 +1539,7 @@ defmodule Aqua.Files.Packs do
     with {:ok, record, next} <- admitted(pack, current, next),
          :ok <- bounded(pack, next),
          :ok <- set_bounded(actor, pack, record, next),
+         :ok <- Aqua.Avatar.admit(current || [], next),
          do: {:ok, next}
   end
 

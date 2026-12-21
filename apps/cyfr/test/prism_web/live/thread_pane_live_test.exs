@@ -3730,6 +3730,46 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     {:ok, _} = Aqua.Files.Index.sync(here)
   end
 
+  test "a crew member's lines wear its face, held once for the pane, and drawn anew when it changes",
+       %{conn: conn, athanor: athanor, here: here, thread: room} do
+    member!(here, "explorer")
+    actor = Sanctum.Context.actor(here)
+    {:ok, explorer} = Threads.crew_thread(actor, room.id, "explorer")
+    # A member whose file is gone, whose lines stay.
+    {:ok, gone} = Threads.crew_thread(actor, room.id, "gone")
+    request = request!(here, room, "explorer", "look around")
+    reply!(here, room, request, explorer, "Looked.")
+    reply!(here, room, request!(here, room, "gone", "try"), gone, "Tried.")
+
+    pane = open_pane(conn, athanor, room)
+    faces = Aqua.faces(here, 28, ["gone"])
+    held = pane |> element(~s(section[id$="-pane"] > style)) |> render()
+
+    for name <- ["explorer", "gone"] do
+      assert "data:image/svg+xml;base64," <> _ = faces[name]
+      assert held =~ ~s|[data-face="#{name}"]{background-image:url("#{faces[name]}")}|
+      assert length(String.split(render(pane), faces[name])) == 2
+      assert has_element?(pane, ~s([id*="-reply-"] [data-face="#{name}"]))
+    end
+
+    # Its thread's button too, and never a face for Aqua's or the person's own.
+    assert has_element?(pane, ~s([id$="-crew-#{explorer.id}"] [data-face="explorer"]))
+
+    refute has_element?(pane, ~s([data-face="aqua"])) or
+             has_element?(pane, ~s([data-face="person"]))
+
+    {:ok, _} =
+      Cyfr.Test.AquaTool.call(here, %{
+        "action" => "update",
+        "name" => "explorer",
+        "avatar" => %{"palette" => "#123456"}
+      })
+
+    changed = Aqua.faces(here, 28)["explorer"]
+    assert changed != faces["explorer"]
+    Prima.Test.Wait.wait_until(fn -> render(pane) =~ changed end, 5_000, "the new face")
+  end
+
   describe "the archive" do
     test "a daily thread's menu archives it through thread.archive and then reads Archived; " <>
            "new work there, announced on the person's list, brings the Archive row back",

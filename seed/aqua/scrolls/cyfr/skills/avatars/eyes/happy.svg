@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas">
+  <g transform="translate(-69.5385 -45.9709) scale(3.344121)" fill="none" stroke="var(--line, #775927)" stroke-width="2.35" stroke-linecap="round" data-from="33">
+    <path d="M67.4 90.7Q70 86.3 72.6 90.7M122 90.7Q124.6 86.3 127.2 90.7" />
+  </g>
+  <g transform="translate(-69.5385 -45.9709) scale(3.344121)" fill="none" stroke="var(--line, #775927)" stroke-width="5.2" stroke-linecap="round" data-below="33">
+    <path d="M62.5 92.2Q70 80.7 77.5 92.2M117.1 92.2Q124.6 80.7 132.1 92.2" />
+  </g>
+</svg>

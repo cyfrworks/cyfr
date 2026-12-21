@@ -2592,6 +2592,28 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # A row's line in the floating layer.
     defp afloat(row), do: "#aqua-panel-afloat-line-" <> row.id
 
+    test "a crew member's line floats under its face", %{conn: conn, me: me} do
+      today = today!(me)
+      view = desktop!(conn)
+      panel = child!(view, "aqua-panel")
+
+      {:ok, %{message: request}} =
+        Aqua.Tape.accept(me, today.id, %{
+          message: %{
+            author: "aqua",
+            sent_by: "aqua",
+            addressee: "scout",
+            status: "pending",
+            content: "look around"
+          }
+        })
+
+      wait_until(fn -> has_element?(panel, afloat(request)) end, 5_000, "the request floating")
+      assert has_element?(panel, afloat(request) <> ~s( [data-face="scout"]))
+      face = Aqua.faces(me, 28, ["scout"])["scout"]
+      assert panel |> element("#aqua-panel-afloat > style") |> render() =~ face
+    end
+
     test "a line arriving while the panel is closed floats, drawn by the pane's own rule in a layer that takes no press; it stays unread, and opening the thread reads it",
          %{conn: conn, me: me} do
       actor = Sanctum.Context.actor(me)

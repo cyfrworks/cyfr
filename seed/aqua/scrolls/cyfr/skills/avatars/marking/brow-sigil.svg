@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#775927">
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M256 204 L280 230 L256 256 L232 230 Z" fill="var(--main, #775927)" stroke="var(--main, #5c4119)" stroke-width="7" />
+    <g data-from="48">
+      <path d="M256 214 L270 230 L256 246 L242 230 Z" fill="var(--glow, #55d5ef)" />
+      <path d="M206 230 H222 M290 230 H306" fill="none" stroke-width="7.5" stroke="var(--glow, #55d5ef)" />
+    </g>
+  </g>
+</svg>

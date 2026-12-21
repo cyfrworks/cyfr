@@ -28,6 +28,7 @@ defmodule Aqua.Files.AgentTest do
         program: nil,
         model: "claude-sonnet-5-5",
         options: %{"effort" => "high", "budget" => 8, "thinking" => true, "label" => "true"},
+        avatar: nil,
         tools: [],
         tools_mode: :automatic,
         prompt: nil,
@@ -48,6 +49,7 @@ defmodule Aqua.Files.AgentTest do
           brain_ref: nil,
           model: nil,
           options: %{},
+          avatar: nil,
           tools: ["files.read", "github:search", "native_search", "web.fetch"],
           prompt: "You are Aqua.\n\n## Style\n\n- terse",
           member: "scribe"
@@ -77,6 +79,21 @@ defmodule Aqua.Files.AgentTest do
 
     assert {:error, {:tools_mode_invalid, "sometimes"}} =
              AquaAgent.parse("aqua", "---\ntools_mode: sometimes\n---\n")
+  end
+
+  test "a crew member's avatar round-trips; one no writer would keep is none, and refuses nothing" do
+    worn =
+      member(%{avatar: %{"palette" => "plum", "hat" => "cyfr:beret", "hat.main" => "#00aa11"}})
+
+    assert {:ok, ^worn} = AquaAgent.parse("scribe", AquaAgent.serialize(worn))
+
+    for bad <- ["avatar: plum", "avatar:\n  hat: 7", ~s(avatar:\n  palette: "red;x")] do
+      assert {:ok, %{title: "S", avatar: nil}} =
+               AquaAgent.parse("scribe", "---\ntitle: S\n#{bad}\n---\n")
+    end
+
+    assert {:ok, %{avatar: nil}} =
+             AquaAgent.parse("aqua", "---\navatar:\n  palette: plum\n---\n\nYou.\n")
   end
 
   test "serialization is stable — a second round-trip is byte-identical" do
@@ -377,6 +394,7 @@ defmodule Aqua.Files.AgentTest do
       brain_ref: "r:moonmoon69.claude",
       model: "claude-sonnet-5-5",
       options: %{},
+      avatar: nil,
       tools: ["files.read"],
       prompt: "You look around."
     }
@@ -397,6 +415,7 @@ defmodule Aqua.Files.AgentTest do
       AquaAgent.capability_digest(%{
         scout
         | prompt: "Something else.",
+          avatar: %{"palette" => "plum"},
           title: "Renamed",
           avoid: "Anything"
       })
