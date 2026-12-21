@@ -20,7 +20,7 @@ exactly its members.
   whatever registry the person's npm is set to, and leaves nothing beside it.
 - `status` is answered from the program's own documented commands, `models`
   from a query that sends nothing and keeps nothing, and `check` from one
-  prompt of the model asked for, run with no tool, server or hook, which
+  prompt of the model asked for and no other, run with no tool, server or hook, which
   leaves no session. No process of any is left.
 - A start carries its model, effort, instructions and packs, a post is
   streamed and said whole, its usage each model's, and `idle` names it.
@@ -148,8 +148,12 @@ class Driver:
         return self.event()
 
     def start(self, **members):
+        """The answer to a start, and a session that started given the work its posts are of."""
         self.send({"t": "start", "gen": 4, "config": {}, **members})
-        return self.event()
+        answer = self.event()
+        if answer["t"] == "started":
+            expect(self.ask("work", work=WORK) == {"t": "accepted", "id": "work_1"}, "the work is bound")
+        return answer
 
     def post(self, ident, words):
         self.send({"t": "post", "id": ident, "work": WORK, "content": [{"type": "text", "text": words}]})
@@ -272,6 +276,7 @@ def main():
                and listed.get("access") == [{"id": "default", "name": "Default mode"}],
                "the listing is Claude Code's, each model with the efforts it takes, and the driver's one access", listed)
         for model in ({"model": "fake-haiku"}, {}):
+            plant(c, "check-model", model.get("model", ""))
             checked = d.ask("check", **model)
             expect(checked == {"t": "ready", "id": "check_1"}, f"a check of {model or 'the default'} is ready", checked)
         expect(folder(c, "ls -A .claude") == ".credentials.json", "none of them left a session or anything else")
@@ -282,7 +287,8 @@ def main():
         session = started.get("session", "")
         expect(started == {"t": "started", "session": session, "fresh": True, "held": [], "version": "2.1.353"}
                and len(session) == 36, "a fresh start answers a new session holding nothing", started)
-        expect(d.ask("work", work=WORK) == {"t": "accepted", "id": "work_1"}, "the work is bound")
+        refused = d.ask("post", work="trn_brain_other", content=[{"type": "text", "text": "say hello"}])
+        expect(refused["t"] == "refused" and "why" not in refused, "a post of another work is refused", refused)
         turn, said = d.turn("stp_post_1", "say hello")
         streamed = "".join(e["delta"] for e in turn if e["t"] == "text")
         expect(said == [f'Hello from the stand-in: session {session}, model claude-fake-haiku-1, effort high, prompt "{SYSTEM}".']

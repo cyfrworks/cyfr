@@ -240,7 +240,8 @@ func startFresh(s *wireSession, config map[string]any) string {
 	return started(s, config)
 }
 
-// started starts a new session in a driver whose hello was read.
+// started starts a new session in a driver whose hello was read, and gives it
+// the work its posts are of.
 func started(s *wireSession, config map[string]any) string {
 	s.t.Helper()
 	s.send(map[string]any{"t": "start", "gen": 3, "config": config, "system": "be brief", "tools": []any{filesTool}})
@@ -248,6 +249,7 @@ func started(s *wireSession, config map[string]any) string {
 	if started["fresh"] != true || len(started["held"].([]any)) != 0 || !brainwire.IsUUID(started["session"].(string)) {
 		s.t.Fatalf("a fresh start answers a new session holding nothing: %v", started)
 	}
+	work(s, "stp_given")
 	return started["session"].(string)
 }
 
@@ -322,6 +324,7 @@ func TestAResumedSessionsFirstUsageIsItsTurnsAlone(t *testing.T) {
 	again.expect("hello")
 	again.send(map[string]any{"t": "start", "gen": 3, "session": session, "config": map[string]any{}})
 	again.expect("started")
+	work(again, "stp_work")
 	haiku, opus := modelCounts("fake-haiku", 1173, 40, 0, 0), modelCounts("fake-opus", 12, 3, 5, 2)
 	if got := spentOn(again, "stp_1", "hello"); got["accounting"] != "partial" || !reflect.DeepEqual(got["models"], []any{opus}) {
 		t.Fatalf("the first result counts its own turn's main requests, in part: %v", got)
@@ -586,6 +589,8 @@ func TestACallThatComesBeforeItsTurnsFirstMessageNamesItsWork(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
 	for _, work := range []string{"trn_1", "trn_2"} {
+		s.send(map[string]any{"t": "work", "id": "stp_work", "work": work})
+		s.expect("accepted")
 		s.send(map[string]any{"t": "post", "id": "stp_" + work, "work": work, "content": []any{map[string]any{"type": "text", "text": "called first"}}})
 		s.expect("accepted")
 		ask := s.expect("ask")
@@ -773,6 +778,27 @@ func TestATurnsErrorIsTypedByWhatItsResultSays(t *testing.T) {
 	}
 }
 
+// A limit is the turn's that reported it, its kind and its reset with it: a
+// 429 of the next turn, which reported none, is a rate limit with no reset,
+// whether the limit was said in the turn before or after its end.
+func TestALimitIsItsOwnTurnsAlone(t *testing.T) {
+	for _, before := range []string{"limited", "limited after"} {
+		t.Run(before, func(t *testing.T) {
+			s := startDriver(t)
+			startFresh(s, map[string]any{})
+			work(s, "stp_work")
+			postText(s, "stp_before", before)
+			s.until("idle")
+			postText(s, "stp_after", "rate")
+			for _, e := range s.until("idle") {
+				if e["t"] == "error" && (e["type"] != "rate_limited" || e["message"] != "Claude Code reported a rate limit: API Error: HARNESS-WORDS") {
+					t.Fatalf("the next turn's limit is its own: %v", e)
+				}
+			}
+		})
+	}
+}
+
 func TestALateResultNamesNoWork(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
@@ -931,6 +957,48 @@ func TestAPostsContextComesBeforeItsContentInOneLine(t *testing.T) {
 		map[string]any{"type": "text", "text": "hello"}}}
 	if jobs := s.jobs(); !reflect.DeepEqual(jobs[len(jobs)-1], want) {
 		t.Fatalf("the context and then the content, in the post's one line: %v", jobs)
+	}
+}
+
+// A post is taken for the work the session was given last and no other:
+// one before any work, of another, or of a work since passed is refused and
+// written nowhere, and the driver goes on.
+func TestAPostOfAnotherWorkIsRefused(t *testing.T) {
+	s := startDriver(t)
+	s.expect("hello")
+	s.send(map[string]any{"t": "start", "gen": 3, "config": map[string]any{}})
+	s.expect("started")
+	post := func(work, answer string) {
+		t.Helper()
+		s.send(map[string]any{"t": "post", "id": "stp_" + work, "work": work, "content": []any{map[string]any{"type": "text", "text": "hello"}}})
+		if e := s.next(); e["t"] != answer || e["id"] != "stp_"+work || e["why"] != nil {
+			t.Fatalf("a post of %s is %s: %v", work, answer, e)
+		}
+	}
+	bind := func(work string) {
+		t.Helper()
+		s.send(map[string]any{"t": "work", "id": "stp_work", "work": work})
+		s.expect("accepted")
+	}
+	post("trn_first", "refused")
+	bind("trn_first")
+	post("trn_second", "refused")
+	post("trn_first", "accepted")
+	if got := s.until("idle"); got[len(got)-1]["work"] != "trn_first" {
+		t.Fatalf("the turn is of the work given: %v", got)
+	}
+	bind("trn_second")
+	post("trn_first", "refused")
+	post("trn_second", "accepted")
+	s.until("idle")
+	posts := 0
+	for _, job := range s.jobs() {
+		if job["op"] == "post" {
+			posts++
+		}
+	}
+	if posts != 2 {
+		t.Fatalf("a refused post is written nowhere: %v", s.jobs())
 	}
 }
 
@@ -1112,6 +1180,24 @@ func TestACheckIsReadyOnlyOnItsModelsOwnAnswerWithNoTool(t *testing.T) {
 			if job := s.jobs()[0]; job["op"] != "check" || job["model"] != "fake-opus" || job["prompt"] != checkPrompt {
 				t.Fatalf("the model asked for is the one the check names: %v", job)
 			}
+		})
+	}
+}
+
+// A check is of the model it names, and of the program's default when it
+// names none: the bridge answers for no other.
+func TestACheckIsOfTheModelItNames(t *testing.T) {
+	for _, model := range []string{"fake-opus", "fake-haiku", ""} {
+		t.Run(model, func(t *testing.T) {
+			t.Setenv("FAKE_CHECK_MODEL", model)
+			s := startDriver(t)
+			s.expect("hello")
+			command := map[string]any{"t": "check", "id": "c1"}
+			if model != "" {
+				command["model"] = model
+			}
+			s.send(command)
+			s.expect("ready")
 		})
 	}
 }
