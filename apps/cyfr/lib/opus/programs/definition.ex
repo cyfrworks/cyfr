@@ -309,8 +309,8 @@ defmodule Opus.Programs.Definition do
   @doc """
   The one word that follows a brain's command on a terminal to open the
   program's sign-in there: its driver runs its program's own login for it,
-  with the words and environment that login takes (the brain wire's
-  vector, `sign_in_word`).
+  with the words that login takes (the brain wire's vector,
+  `sign_in_word`).
   """
   @spec sign_in_word() :: String.t()
   def sign_in_word, do: "cyfr-sign-in"

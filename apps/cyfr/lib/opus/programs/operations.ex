@@ -1688,7 +1688,11 @@ defmodule Opus.Programs.Operations do
   defp own_running(ctx, %{id: row_id}, true) do
     case Opus.Programs.running(ctx) do
       {:ok, sessions} ->
-        case Enum.filter(sessions, &match?(%{by: :person, row_id: ^row_id}, &1)) do
+        # A sign-in of the program is no terminal of its own to attach to.
+        case Enum.filter(
+               sessions,
+               &match?(%{by: :person, row_id: ^row_id, sign_in: false}, &1)
+             ) do
           [] ->
             {:ok, nil}
 

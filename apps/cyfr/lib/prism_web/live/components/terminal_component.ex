@@ -133,7 +133,9 @@ defmodule PrismWeb.TerminalComponent do
 
   @doc "Show no frame: the page detaches, which ends nothing."
   @spec detach(Socket.t()) :: Socket.t()
-  def detach(%{assigns: %{terminal: %{session: session}}} = socket) do
+  def detach(%{assigns: %{terminal: %{session: session, closing: task}}} = socket) do
+    # A close still out is the session's: its task answers nobody here.
+    if is_reference(task), do: Process.demonitor(task, [:flush])
     if connected?(socket), do: Opus.Programs.detach(socket.assigns.context, session)
     assign(socket, :terminal, nil)
   end

@@ -3114,6 +3114,128 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # Close ends the login whenever it is pressed: one still opening is
+    # ended as it comes, whether the window went back to its steps or was
+    # closed, and never becomes the page's terminal, so the page asks on.
+    test "Codex's sign-in closed while its terminal opens leaves no login, and the program is asked",
+         %{conn: conn, ctx: ctx} do
+      {fake, row, view, program} = codex!(conn, ctx)
+
+      for close <- [
+            fn -> view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click() end,
+            fn -> send(view.pid, {:set_up, :close}) end
+          ] do
+        ScriptedBackends.hold(fake, "open")
+        view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+        assert_receive {:held, "open", service}, 5_000
+        assert has_element?(view, "#set-up-window", "Opening its terminal…")
+        close.()
+        render(view)
+
+        if has_element?(view, "#set-up-window"),
+          do: assert(has_element?(view, "#set-up-sign-in", "Checking…"))
+
+        send(service, :go)
+        assert_receive {:session, "close", _message, _fields}, 5_000
+
+        lists!(
+          fake,
+          row,
+          fn -> idle?(view) and has_element?(view, program <> ~s([data-state="signed_out"])) end,
+          {:signed_out, @signed_out}
+        )
+
+        assert logins(ctx) == []
+        assert :sys.get_state(view.pid).socket.assigns.terminal == nil
+        send(view.pid, {:set_up, :close})
+        render(view)
+      end
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Pressed again while the closed one still opens, Sign in shows a login
+    # of its own, and it is the only one.
+    test "Codex's Sign in pressed again while the closed one opens leaves one login, the one shown",
+         %{conn: conn, ctx: ctx} do
+      {fake, _row, view, program} = codex!(conn, ctx)
+      ScriptedBackends.hold(fake, "open")
+      view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+      assert_receive {:held, "open", service}, 5_000
+      view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
+      view |> element(~s(#set-up-window [data-test="set-up-sign-in"])) |> render_click()
+      send(service, :go)
+      shown = sign_in_terminal!(view)
+      settled(fn -> logins(ctx) == [shown] end, "one login, the one shown")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A page that goes leaves the login running, since the person may be on
+    # the vendor's page; Sign in on the page opened again ends it.
+    test "Codex's Sign in on a page opened again ends the login the last page left",
+         %{conn: conn, ctx: ctx} do
+      {fake, row, view, program} = codex!(conn, ctx)
+      view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+      left = sign_in_terminal!(view)
+      Cyfr.Test.Sandbox.end_views()
+      assert logins(ctx) == [left]
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, {:signed_out, @signed_out}}])
+      view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+      shown = sign_in_terminal!(view)
+      refute shown == left
+      assert logins(ctx) == [shown]
+
+      # Its own terminal is one of its own, never the login.
+      {:ok, %{session: own, attached: false}} =
+        PrismWeb.Ops.call_tool(ctx, "programs.open", %{"name" => row.name, "reuse" => true})
+
+      refute own == shown
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Codex that could not be asked after its login is not said signed out:
+    # the step and the row say how it did not answer, as after any check,
+    # with its Check again, and its answer after that one ends it.
+    test "Codex that gives no answer after its sign-in is said so, on the step as on its row",
+         %{conn: conn, ctx: ctx} do
+      {fake, row, view, program} = codex!(conn, ctx)
+      state = program <> ~s( [data-test="program-state"])
+      view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+      sign_in_terminal!(view)
+      view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
+
+      lists!(
+        fake,
+        row,
+        fn -> idle?(view) and has_element?(view, "#set-up-sign-in", "Check failed") end,
+        {:refused, "OpenAI Codex did not list its models: its account could not be read"}
+      )
+
+      assert has_element?(view, state, "Check failed")
+      refute has_element?(view, "#set-up-window", "Not signed in yet")
+      assert has_element?(view, "#set-up-check", "its account could not be read")
+      view |> element(~s(#set-up-check button), "Check again") |> render_click()
+
+      drives!(
+        fake,
+        row,
+        fn -> idle?(view) and has_element?(view, ~s(#set-up-sign-in[data-done="true"])) end,
+        %{
+          "check" => &%{"t" => "ready", "id" => &1["id"]},
+          "models" => &listed(&1["id"], listing(), row)
+        }
+      )
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    defp logins(ctx) do
+      {:ok, running} = Opus.Programs.running(ctx)
+      for %{session: session, sign_in: true} <- running, do: session
+    end
+
     defp codex!(conn, ctx) do
       fake = backends!()
       row = brain_row!(ctx, "openai-codex")

@@ -167,16 +167,21 @@ defmodule PrismWeb.SetUpComponent do
 
   def update(assigns, socket), do: {:ok, socket |> assign(assigns) |> held() |> remember()}
 
-  # The window goes back to its steps once the page shows its program's
-  # terminal no more, the person having closed it, and once the program it
-  # was opened to sign in reads `signed?`.
+  # The window goes back to its steps once the program it was opened to sign
+  # in reads `signed?`, and once the sign-in it shows was ended elsewhere,
+  # by another one of the program's say; one the person closed here left
+  # its terminal then.
   defp returned(%{assigns: %{shown: shown}} = socket, _before, true) do
     if shown != :steps, do: send(self(), {:set_up, :detach})
     assign(socket, shown: :steps, signing: false)
   end
 
-  defp returned(%{assigns: %{terminal: nil}} = socket, %{panel: "set-up"}, false),
-    do: assign(socket, :shown, :steps)
+  defp returned(
+         %{assigns: %{shown: :sign_in, terminal: nil}} = socket,
+         %{sign_in: true, closing: nil},
+         false
+       ),
+       do: assign(socket, :shown, :steps)
 
   defp returned(socket, _before, false), do: socket
 
@@ -344,6 +349,7 @@ defmodule PrismWeb.SetUpComponent do
     tag = CyfrWeb.ContextGuard.capture(ctx)
 
     socket
+    |> assign(:signing, false)
     |> pressed(:check)
     |> start_async(:check, fn ->
       {tag, PrismWeb.Ops.call_tool(ctx, "programs.test", %{"name" => name})}
@@ -639,8 +645,7 @@ defmodule PrismWeb.SetUpComponent do
   @spec state_words(map(), map()) :: String.t() | nil
   def state_words(program, known) do
     case {state(program, known), unanswered(known[program.name])} do
-      {state, :check_failed} when state in @answers -> "Check failed"
-      {state, :no_answer} when state in @answers -> "No answer"
+      {state, failed} when failed != nil and state in @answers -> unanswered_words(failed)
       {"signed_in", _check} -> ready(get_in(known, [program.name, :listing, :plan]))
       {"signed_out", _check} -> "Needs sign-in"
       {"installed", _check} when program.sign_in == :optional -> "No sign-in needed"
@@ -653,6 +658,10 @@ defmodule PrismWeb.SetUpComponent do
       _other -> nil
     end
   end
+
+  defp unanswered_words(:check_failed), do: "Check failed"
+  defp unanswered_words(:no_answer), do: "No answer"
+  defp unanswered_words(nil), do: nil
 
   defp ready(plan) when is_binary(plan) and plan != "", do: "Ready · " <> plan
   defp ready(_none), do: "Ready"
@@ -821,9 +830,9 @@ defmodule PrismWeb.SetUpComponent do
     do: %{session: session, name: name, panel: "set-up", back: nil, sign_in: what == :sign_in}
 
   @doc """
-  The page as Set up's `terminal` ended: a sign-in's the person closed is
-  shown no more, so the window is on its steps, and one that ended of
-  itself stays to be read.
+  The page as Set up's `terminal` ended: a sign-in's that was closed, here
+  or elsewhere, is shown no more, and one that ended of itself stays to be
+  read.
   """
   @spec terminal_left(Phoenix.LiveView.Socket.t(), map()) :: Phoenix.LiveView.Socket.t()
   def terminal_left(socket, %{sign_in: true, ended: ended}) when ended in [:closed, :unanswered],
@@ -908,7 +917,8 @@ defmodule PrismWeb.SetUpComponent do
       |> checkable()
       |> assign(
         :own_terminal,
-        match?(%{panel: "set-up", name: ^program_name}, assigns.terminal)
+        match?(%{panel: "set-up", name: ^program_name}, assigns.terminal) and
+          not closing?(assigns.terminal)
       )
       |> assign(:terminal_running?, terminal_running?(assigns.terminal, program_name))
       |> then(&assign(&1, :account_words, account_words(&1)))
@@ -1255,7 +1265,8 @@ defmodule PrismWeb.SetUpComponent do
               {cond do
                 @signed_in? -> "Signed in"
                 @program.sign_in == :optional -> "No sign-in needed"
-                true -> @account_words || "Not signed in yet"
+                @program.sign_in == :terminal -> @account_words
+                true -> "Not signed in yet"
               end}
             </span>
             <div class="flex items-center gap-3">
@@ -1315,6 +1326,10 @@ defmodule PrismWeb.SetUpComponent do
 
   defp checkable(assigns), do: assign(assigns, :checkable?, assigns.facts[:row] == :ready)
 
+  # A sign-in's terminal the person closed, until its login has ended.
+  defp closing?(%{sign_in: true, closing: task}), do: is_reference(task)
+  defp closing?(_terminal), do: false
+
   # Whether Set up's own terminal of the program runs now: shown in the
   # window and not ended, refused or closed.
   defp terminal_running?(%{panel: "set-up", name: name, ended: nil}, name), do: true
@@ -1322,10 +1337,17 @@ defmodule PrismWeb.SetUpComponent do
 
   # What the window says of the sign-in of a program signed in on a
   # terminal: that terminal is ended first once it is closed, and the
-  # program is asked after it.
+  # program is asked after it. Not signed in is the program's own answer
+  # alone; one that gave none reads as its row does (`state_words/2`), its
+  # Check again under it, and of one not asked nothing is said.
   defp account_words(%{program: %{sign_in: :terminal}, signed_in?: false} = assigns) do
-    ending? = match?(%{sign_in: true, closing: task} when is_reference(task), assigns.terminal)
-    if ending? or assigns.facts[:account] == :checking, do: "Checking…", else: "Not signed in yet"
+    %{facts: facts} = assigns
+
+    cond do
+      closing?(assigns.terminal) or facts[:account] == :checking -> "Checking…"
+      facts[:account] == :signed_out -> "Not signed in yet"
+      true -> unanswered_words(unanswered(facts))
+    end
   end
 
   defp account_words(_assigns), do: nil

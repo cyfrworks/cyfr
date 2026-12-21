@@ -66,6 +66,21 @@ defmodule Opus.Programs.Terminal do
       cannot answer ends nothing, and a sign-out of a browser leaves the
       person standing.
 
+  A person's session of its program's sign-in (`sign_in`,
+  `Opus.Programs.start/3`) names its row in the registry, so a person has
+  one of a program at a time. It lives on when its page goes, since the
+  person may be on the vendor's page, and it also ends:
+
+    * `:exited`: as long after its start as any program's login is given
+      (`Opus.Brain.Wire.sign_in_wait_ms/0`), when its program did not give
+      up first;
+    * `:closed`: a session of its person's was retired, a sign-out of a
+      browser among them, or another sign-in of the row began.
+
+  As it ends, what was known of its program's account is forgotten
+  (`Opus.Brain.forget_account/1`): the login may have changed it, and only
+  the program's next answer says so.
+
   An operator's close of its opening also stops it (`quiesce/1`), with no
   ending said: what attaches to it is that opening's, ended by the same
   close.
@@ -156,19 +171,22 @@ defmodule Opus.Programs.Terminal do
   # A browser's row holds one session at a time, which names it in the
   # registry, beside its CYFR, as it starts: only one Chrome ever opens its
   # profile. Another start of that row is ignored, and its caller refused
-  # `:already_running`.
+  # `:already_running`. So is a second sign-in of a row, whose caller ends
+  # the first (`Opus.Programs.start/3`).
   defp one_of_its_row(args) do
-    if Keyword.fetch!(args, :by) == :browser do
-      case Registry.register(
-             Opus.Programs.Registry,
-             {:browser_row, Keyword.fetch!(args, :row_id)},
-             Keyword.fetch!(args, :instance)
-           ) do
-        {:ok, _owner} -> :ok
-        {:error, {:already_registered, _pid}} -> :taken
-      end
-    else
-      :ok
+    row_id = Keyword.fetch!(args, :row_id)
+
+    cond do
+      Keyword.fetch!(args, :by) == :browser -> only({:browser_row, row_id}, args)
+      Keyword.get(args, :sign_in, false) -> only({:sign_in, row_id}, args)
+      true -> :ok
+    end
+  end
+
+  defp only(key, args) do
+    case Registry.register(Opus.Programs.Registry, key, Keyword.fetch!(args, :instance)) do
+      {:ok, _owner} -> :ok
+      {:error, {:already_registered, _pid}} -> :taken
     end
   end
 
@@ -188,10 +206,17 @@ defmodule Opus.Programs.Terminal do
         instance
       )
 
+    sign_in = Keyword.get(args, :sign_in, false)
+
     {:ok,
      %{
        instance: instance,
        id: Keyword.fetch!(args, :id),
+       sign_in: sign_in,
+       sign_in_over:
+         if(sign_in,
+           do: Process.send_after(self(), :sign_in_over, Opus.Brain.Wire.sign_in_wait_ms())
+         ),
        lifetime: Keyword.fetch!(args, :lifetime),
        athanor_id: Keyword.fetch!(args, :athanor_id),
        user_id: Keyword.fetch!(args, :user_id),
@@ -341,7 +366,11 @@ defmodule Opus.Programs.Terminal do
   # once its open answered.
   def handle_call({:summary, principal}, _from, state) do
     if listed?(state, principal) and state.ended == nil,
-      do: {:reply, {:ok, Map.put(summary(state), :opening, state.session == nil)}, state},
+      do:
+        {:reply,
+         {:ok,
+          Map.merge(summary(state), %{opening: state.session == nil, sign_in: state.sign_in})},
+         state},
       else: {:reply, {:error, :not_found}, state}
   end
 
@@ -409,6 +438,13 @@ defmodule Opus.Programs.Terminal do
       end
 
     {answer, %{ended(state, reason) | session: nil, opening: nil}}
+  end
+
+  # A close nobody asked: a start still waiting is refused.
+  defp close_itself(state) do
+    if state.opening, do: GenServer.reply(state.opening, {:error, :closed})
+    {_answer, state} = carry_out_close(state)
+    {:stop, :normal, answer_waiters(state)}
   end
 
   # A close that answered for a program that runs no more has freed its
@@ -489,11 +525,8 @@ defmodule Opus.Programs.Terminal do
   # which keeps its idle stop: from its start on, opening or open, it ends
   # once that process is gone, killed included, and a start still waiting
   # is refused.
-  def handle_info({:DOWN, ref, :process, _pid, _reason}, %{held_by: {_pid_held, ref}} = state) do
-    if state.opening, do: GenServer.reply(state.opening, {:error, :closed})
-    {_answer, state} = carry_out_close(state)
-    {:stop, :normal, answer_waiters(state)}
-  end
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, %{held_by: {_pid_held, ref}} = state),
+    do: close_itself(state)
 
   def handle_info({:DOWN, ref, :process, pid, _reason}, state) do
     cond do
@@ -534,10 +567,21 @@ defmodule Opus.Programs.Terminal do
 
   def handle_info({:idle, _stale}, state), do: {:noreply, state}
 
+  # A sign-in nobody finished in the time a program's login is given.
+  def handle_info(:sign_in_over, %{sign_in: true} = state), do: finish(state, :exited)
+
   def handle_info(:standing, state) do
     state = %{state | standing: Process.send_after(self(), :standing, @standing_ms)}
     recheck(state)
   end
+
+  # A sign-in ends with any sign-out of its person's, which leaves every
+  # other session of theirs running.
+  def handle_info(
+        %Cyfr.Bus.Session{kind: :revoked, user_id: user_id},
+        %{user_id: user_id, sign_in: true} = state
+      ),
+      do: close_itself(state)
 
   def handle_info(
         %Cyfr.Bus.Session{kind: :revoked, user_id: user_id},
@@ -895,6 +939,9 @@ defmodule Opus.Programs.Terminal do
   # Each attached process is handed what is held for it, whatever it
   # owes, and then the end: the last thing a program printed is shown.
   defp ended(state, reason) do
+    # Before anyone hears of the end, and so asks the program.
+    if state.sign_in, do: Opus.Brain.forget_account(state.owner)
+
     for {pid, subscriber} <- state.subscribers do
       if subscriber.pending, do: hand(state, pid, subscriber)
       send(pid, {Opus.Programs, state.id, {:ended, reason}})

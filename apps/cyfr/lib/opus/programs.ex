@@ -879,7 +879,8 @@ defmodule Opus.Programs do
           required(:kept) => boolean(),
           required(:attached) => boolean(),
           required(:by) => :person | :aqua | :browser,
-          optional(:opening) => boolean()
+          optional(:opening) => boolean(),
+          optional(:sign_in) => boolean()
         }
 
   @typedoc """
@@ -1028,7 +1029,10 @@ defmodule Opus.Programs do
   (`Opus.Programs.Words.readable?/1`) of at most 4096 bytes, as an `Opus.Programs.Words` (a plain list is
   wrapped here), which the session holds wrapped: a person's words are
   what that person typed; a turn's are its own, decided as any of its
-  calls. Neither is ever resolved from a vault. With `epoch`, the row must
+  calls. Neither is ever resolved from a vault. A person's start of the
+  program's sign-in (`Opus.Programs.Definition.sign_in_word/0`, alone)
+  first ends the one that person has of that row, opening or open, so
+  there is never a second. With `epoch`, the row must
   still be at that epoch (the one the call names), else `:row_changed`.
   A turn holds at most #{@turn_sessions} sessions at once, ended ones it has not
   stopped among them: the next is refused `:too_many_sessions`. Answers
@@ -1087,8 +1091,13 @@ defmodule Opus.Programs do
         by: by(principal),
         held_by: held_by,
         rows: rows,
-        cols: cols
+        cols: cols,
+        sign_in:
+          by(principal) == :person and
+            Opus.Programs.Words.list(args) == [Opus.Programs.Definition.sign_in_word()]
       ]
+
+      if spec[:sign_in], do: end_sign_in(row.id, principal)
 
       principal
       |> started(spec, deadline, _again? = true)
@@ -1125,14 +1134,50 @@ defmodule Opus.Programs do
               answer
           end
 
-        # A browser's row whose session already runs (`Terminal`).
+        # Another sign-in of the row began meanwhile: the later is this one,
+        # which ends it, inside the start's own deadline.
         :ignore ->
-          {:error, :already_running}
+          cond do
+            not spec[:sign_in] ->
+              {:error, :already_running}
+
+            System.system_time(:millisecond) > deadline ->
+              {:error, :deadline}
+
+            true ->
+              end_sign_in(spec[:row_id], principal)
+              started(principal, spec, deadline, again?)
+          end
 
         {:error, reason} ->
           {:error, reason}
       end
     end
+  end
+
+  # The person's sign-in of the row, opening or open, is ended, and gone,
+  # before another starts. One whose close the box did not confirm is gone
+  # here all the same, and the box still owes its close.
+  defp end_sign_in(row_id, principal) do
+    with true <- Process.whereis(@registry) != nil,
+         [{pid, _instance}] <- Registry.lookup(@registry, {:sign_in, row_id}) do
+      monitor = Process.monitor(pid)
+      wait = Box.close_timeout_ms() + @answer_margin_ms
+
+      try do
+        GenServer.call(pid, {:close, principal}, wait)
+      catch
+        :exit, _timeout_or_gone -> :ok
+      end
+
+      receive do
+        {:DOWN, ^monitor, :process, ^pid, _reason} -> :ok
+      after
+        wait -> Process.demonitor(monitor, [:flush])
+      end
+    end
+
+    :ok
   end
 
   # A start refused for room is said by its sentence, the person's own
@@ -1404,7 +1449,8 @@ defmodule Opus.Programs do
   The caller's running sessions in the caller's athanor, oldest first: a
   person's own, those the person's turns started (`by: :aqua`) and their
   browser's (`by: :browser`); a turn's or the browser's own. Each says
-  whether it is still `opening`. A session that does not answer in time
+  whether it is still `opening` and whether it is a program's `sign_in`,
+  which is none of its own terminals. A session that does not answer in time
   makes the list `{:error, :unanswered}`, never a shorter one.
   """
   @spec running(caller()) :: {:ok, [running()]} | {:error, term()}

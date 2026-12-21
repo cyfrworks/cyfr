@@ -227,7 +227,9 @@ defmodule Opus.Brain do
   This module is the one writer of all five, in `Arca.Cache` by the
   athanor, the row and its epoch, for a day, the last report winning. A
   restart of CYFR forgets them, and then nothing is known; so does a reset
-  of the row's folder, at every epoch (`forget_known/3`). All five are
+  of the row's folder, at every epoch (`forget_known/3`). The end of a
+  sign-in on the program's terminal forgets the account alone
+  (`forget_account/1`). All five are
   the program's word and grant nothing. `known/3` reads them and asks no
   program.
 
@@ -717,6 +719,23 @@ defmodule Opus.Brain do
     |> Prima.Actor.in_athanor(athanor_id)
     |> Arca.Cache.Keys.match_brain_known(row_id)
     |> Arca.Cache.delete_match()
+  end
+
+  @doc """
+  Forget whether the program of the row `owner` holds is signed in, at the
+  owner's epoch: a sign-in of it on its terminal ended
+  (`Opus.Programs.Terminal`), and may have changed it.
+  """
+  @spec forget_account(%{
+          required(:instance) => Prima.Instance.t(),
+          required(:athanor_id) => String.t(),
+          required(:server_id) => String.t(),
+          required(:epoch) => pos_integer(),
+          optional(atom()) => term()
+        }) :: :ok
+  def forget_account(owner) do
+    _ = owner |> known_key(:account) |> Arca.Cache.invalidate()
+    :ok
   end
 
   @doc """

@@ -12,7 +12,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -384,19 +383,11 @@ func isTerminal(fd int) bool {
 }
 
 // runOnTerminal replaces the driver with the harness's command, its words
-// as given, so the terminal is the harness's; with SignInWord last, with
-// its login (SignIn).
+// as given, so the terminal is the harness's; with SignInWord last, for a
+// program signed in there (WayTerminal), its login's words in its place.
 func runOnTerminal(name string, program Program, command []string, home string) int {
-	if last := len(command) - 1; last > 0 && command[last] == SignInWord {
-		if len(program.SignIn.Words) == 0 {
-			fmt.Fprintf(os.Stderr, "%s: %s has no sign-in CYFR opens.\n", name, program.Title)
-			return 2
-		}
+	if last := len(command) - 1; last > 0 && command[last] == SignInWord && program.SignIn.Way == WayTerminal {
 		command = append(append([]string{}, command[:last]...), program.SignIn.Words...)
-		for _, kv := range program.SignIn.Env {
-			key, value, _ := strings.Cut(kv, "=")
-			os.Setenv(key, value)
-		}
 	}
 	path, st := installed(name, program, command, home, os.Stdin, os.Stdout, os.Stderr)
 	if st != 0 {

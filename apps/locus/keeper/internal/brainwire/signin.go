@@ -35,8 +35,8 @@ const (
 )
 
 // SignInWord, alone after a row's command on a terminal, runs the
-// program's login there in place of the program, with its own words and
-// environment (SignIn): the vector's `sign_in_word`, which CYFR opens a
+// program's login there in place of the program, with its own words
+// (SignIn): the vector's `sign_in_word`, which CYFR opens a
 // program's sign-in with.
 const SignInWord = "cyfr-sign-in"
 

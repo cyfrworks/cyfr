@@ -2013,6 +2013,98 @@ defmodule PrismWeb.ProgramsLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # Close ends the login whenever it is pressed: one still opening is
+    # ended as it comes, and Sign in pressed again meanwhile shows the only
+    # one.
+    test "Codex's sign-in closed while its terminal opens leaves no login, or the one asked after it",
+         %{conn: conn, athanor: athanor, user: user} do
+      fake = controller!()
+      row = brain_row!(athanor, "openai-codex")
+      known!(athanor, row, :account, :signed_out)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      sign_in = ~s(tr[data-name="openai-codex"] [data-test="sign-in"])
+      close = ~s([data-test="set-up-sign-in-close"])
+
+      Scripted.hold(fake, "open")
+      view |> element(sign_in) |> render_click()
+      assert_receive {:held, "open", service}, 5_000
+      view |> element(close) |> render_click()
+      assert has_element?(view, "#set-up-sign-in", "Checking…")
+      send(view.pid, {:set_up, :close})
+      send(service, :go)
+      assert_receive {:session, "close", _message, _fields}, 5_000
+
+      asked? = fn -> :sys.get_state(view.pid).socket.assigns.looking == nil end
+      drives!(fake, row, asked?, %{"models" => &signed_out(&1["id"])})
+      assert cell(view, "openai-codex", "state") == "Needs sign-in"
+
+      assert logins(user, athanor) == []
+      assert :sys.get_state(view.pid).socket.assigns.terminal == nil
+
+      Scripted.hold(fake, "open")
+      view |> element(sign_in) |> render_click()
+      assert_receive {:held, "open", service}, 5_000
+      view |> element(close) |> render_click()
+      view |> element(~s(#set-up-window [data-test="set-up-sign-in"])) |> render_click()
+      send(service, :go)
+
+      assert eventually(fn ->
+               case :sys.get_state(view.pid).socket.assigns.terminal do
+                 %{session: shown} -> logins(user, athanor) == [shown]
+                 nil -> false
+               end
+             end)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Codex that could not be asked is said so here as on Aqua's page, and
+    # asked again once a check of it ended.
+    test "Codex that gives no answer after its sign-in is said so, on the step as on its row",
+         %{conn: conn, athanor: athanor} do
+      fake = controller!()
+      row = brain_row!(athanor, "openai-codex")
+      known!(athanor, row, :account, :signed_out)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      view |> element(~s(tr[data-name="openai-codex"] [data-test="sign-in"])) |> render_click()
+
+      assert eventually(fn ->
+               has_element?(view, ~s(#set-up-window [id$="-screen"][data-session]))
+             end)
+
+      view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
+      words = "OpenAI Codex did not list its models: its account could not be read"
+
+      drives!(fake, row, fn -> has_element?(view, "#set-up-sign-in", "Check failed") end, %{
+        "models" => &%{"t" => "refused", "id" => &1["id"], "reason" => words}
+      })
+
+      assert cell(view, "openai-codex", "state") == "Check failed"
+      refute has_element?(view, "#set-up-window", "Not signed in yet")
+      assert has_element?(view, "#set-up-check", words)
+      view |> element(~s(#set-up-check button), "Check again") |> render_click()
+
+      drives!(fake, row, fn -> has_element?(view, ~s(#set-up-sign-in[data-done="true"])) end, %{
+        "check" => &%{"t" => "ready", "id" => &1["id"]},
+        "models" => &signed_in(&1["id"])
+      })
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    defp logins(user, athanor) do
+      {:ok, running} = Opus.Programs.running(person(user, athanor))
+      for %{session: session, sign_in: true} <- running, do: session
+    end
+
+    defp signed_out(id),
+      do: %{
+        "t" => "refused",
+        "id" => id,
+        "reason" => "OpenAI Codex has no sign-in it can use.",
+        "account" => "signed_out"
+      }
+
     # A driver's listing, signed in on the plan Max.
     defp signed_in(id),
       do: %{
