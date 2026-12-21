@@ -81,10 +81,12 @@ type driver struct {
 	// waits for its turn's end.
 	asked bool
 
-	// What the native turns under way name: each post by its uuid, the work
-	// of the turn under way, its message, and Claude Code's own tools
-	// running.
+	// What the native turns under way name: each post by its uuid, whether a
+	// turn is under way, its work and its message, and Claude Code's own tools
+	// running. A post written while none is starts one, so a call of its that
+	// comes through the socket before the turn's first message is of its work.
 	posts    map[string]post
+	turning  bool
 	turnWork string
 	message  string
 	own      map[string]string
@@ -246,6 +248,9 @@ func (d *driver) post(id, work string, members map[string]json.RawMessage) error
 	_ = json.Unmarshal(members["context"], &context)
 	uuid := brainwire.PostUUID(id)
 	d.posts[uuid] = post{id: id, work: work}
+	if !d.turning {
+		d.turning, d.turnWork = true, work
+	}
 	if err := d.h.Write(job(map[string]any{"op": "post", "uuid": uuid, "content": append(apiBlocks(context), apiBlocks(content)...)})); err != nil {
 		return err
 	}
@@ -502,7 +507,7 @@ func (d *driver) sdkMessage(raw json.RawMessage) error {
 	switch m.Type {
 	case "system":
 		if m.Subtype == "init" {
-			d.turnWork = d.workOf(m.UserMessageIDs)
+			d.turning, d.turnWork = true, d.workOf(m.UserMessageIDs)
 			d.spent.model = m.Model
 			return d.stillAlone(m.Servers)
 		}
@@ -704,7 +709,7 @@ func (d *driver) result(m sdkMessage) error {
 	work := d.workOf(m.UserMessageIDs)
 	// The native turn ended: none of its own tools runs any more, those it
 	// gave no result for among them, which Aqua settles at the idle.
-	d.own = map[string]string{}
+	d.own, d.turning, d.turnWork = map[string]string{}, false, ""
 	if err := d.usage(m, work); err != nil {
 		return err
 	}
@@ -808,7 +813,7 @@ func (d *driver) stop() {
 	}
 	d.h, d.starting, d.due = nil, nil, time.Time{}
 	d.server, d.listed, d.listing, d.session = "", false, nil, ""
-	d.own, d.posts = map[string]string{}, map[string]post{}
+	d.own, d.posts, d.turning, d.turnWork = map[string]string{}, map[string]post{}, false, ""
 }
 
 // Ended is the bridge's own end, which leaves nothing of what it started.

@@ -305,6 +305,9 @@ func (f *fake) turn(uuid, words string) {
 		f.assistant(nil, "msg_late", object{"type": "text", "text": "said after the server came"})
 		return
 	}
+	if words == "called first" {
+		_ = toolsock.Ask(f.socket, toolsock.Request{Op: "call", Name: "files"}, &toolsock.Result{})
+	}
 	f.init(uuids)
 	failed := func(kind string, status any, stop string) {
 		said := "API Error: HARNESS-WORDS"

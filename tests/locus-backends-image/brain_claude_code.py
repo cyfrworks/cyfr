@@ -227,8 +227,8 @@ def main():
                           "account": "signed_in", "offers": ["check"]},
                "it is there, at the version it names, signed in by its own auth status", stands)
         listed = d.ask("models")
-        expect([(m["id"], m["efforts"]) for m in listed["models"]] == LISTED
-               and listed["access"] == [{"id": "default", "name": "Default mode"}],
+        expect([(m["id"], m["efforts"]) for m in listed.get("models", [])] == LISTED
+               and listed.get("access") == [{"id": "default", "name": "Default mode"}],
                "the listing is Claude Code's, each model with the efforts it takes, and the driver's one access", listed)
         for model in ({"model": "fake-haiku"}, {}):
             checked = d.ask("check", **model)

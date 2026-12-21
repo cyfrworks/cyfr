@@ -385,11 +385,11 @@ func TestATurnStreamsSaysCountsAndGoesIdleNamingThePost(t *testing.T) {
 	if strings.Contains(s.output(), stderrCanary) {
 		t.Fatal("nothing of the harness's standard error reaches the wire")
 	}
-	if !strings.Contains(s.stderr.String(), stderrCanary) {
-		t.Fatal("the harness's standard error is the driver's (a positive control for the check above)")
-	}
 	if status := s.end(); status != 0 {
 		t.Fatalf("closing the input ends driver and harness: %d", status)
+	}
+	if !strings.Contains(s.stderr.String(), stderrCanary) {
+		t.Fatal("the harness's standard error is the driver's (a positive control for the check above)")
 	}
 }
 
@@ -423,6 +423,9 @@ func TestAnAskIsHeldAndAnsweredThroughTheSocket(t *testing.T) {
 	}
 	if said != "The tool said (error false): three lines" {
 		t.Fatalf("the harness reads CYFR's answer as the tool's result: %q", said)
+	}
+	if strings.Contains(s.output(), `"t":"own"`) {
+		t.Fatalf("a call of CYFR's tool is never shown as the program's own: %s", s.output())
 	}
 	s.send(map[string]any{"t": "answer", "id": "stp_twice", "ask": ask["ask"], "content": "again", "is_error": false})
 	if e := s.expect("refused"); e["id"] != "stp_twice" {
@@ -573,6 +576,40 @@ func TestAStartClaudeCodeDoesNotAnswerInTimeEnds(t *testing.T) {
 	s.send(map[string]any{"t": "start", "gen": 3, "config": map[string]any{}, "system": "be brief"})
 	if status := s.exit(); status != 1 || s.why() != "unanswered" || !strings.Contains(s.stderr.String(), "Claude Code did not answer its start in time") {
 		t.Fatalf("the start ends unanswered, saying why on the standard error: %d %s %q", status, s.output(), s.stderr.String())
+	}
+}
+
+// A call comes through the socket and its turn's first message through the
+// bridge, so the call may come first: it is of the work whose post started
+// the turn, the next turn's as the first's.
+func TestACallThatComesBeforeItsTurnsFirstMessageNamesItsWork(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	for _, work := range []string{"trn_1", "trn_2"} {
+		s.send(map[string]any{"t": "post", "id": "stp_" + work, "work": work, "content": []any{map[string]any{"type": "text", "text": "called first"}}})
+		s.expect("accepted")
+		ask := s.expect("ask")
+		if ask["work"] != work {
+			t.Fatalf("the call names its turn's work, %s: %v", work, ask)
+		}
+		s.send(map[string]any{"t": "answer", "id": "stp_answer", "ask": ask["ask"], "content": "three lines", "is_error": false})
+		s.until("idle")
+	}
+}
+
+// An answer past what Claude Code takes from one call reaches it cut, so the
+// program never puts it in a file its model would then ask to read.
+func TestAnAnswerPastOneCallReachesTheModelCut(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	postText(s, "stp_post", "read")
+	asked := s.until("ask")
+	content := strings.Repeat("x", maxResultChars+1)
+	s.send(map[string]any{"t": "answer", "id": "stp_answer", "ask": asked[len(asked)-1]["ask"], "content": content, "is_error": false})
+	for _, e := range s.until("idle") {
+		if e["t"] == "said" && e["text"] != "The tool said (error false): "+bounded(content) {
+			t.Fatalf("the answer is cut with its note: %d", len(e["text"].(string)))
+		}
 	}
 }
 
@@ -1135,11 +1172,11 @@ func TestASessionIsForgottenBesideTheOneThatRuns(t *testing.T) {
 	t.Setenv("FAKE_REPLY", "silence")
 	closed := startDriver(t)
 	closed.expect("hello")
-	closed.send(map[string]any{"t": "forget", "id": "f3", "session": other})
+	closed.send(map[string]any{"t": "forget", "id": "stp_unanswered", "session": other})
 	for len(closed.jobs()) == 0 {
 		time.Sleep(5 * time.Millisecond) // sleep-ok: the condition is the stand-in's own record of the job
 	}
-	if status := closed.end(); status != 0 || strings.Contains(closed.output(), "f3") {
+	if status := closed.end(); status != 0 || strings.Contains(closed.output(), "stp_unanswered") {
 		t.Fatalf("a closed driver answers nothing: %d %s", status, closed.output())
 	}
 }
