@@ -3013,7 +3013,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
              on_page.("tables")},
             {"tool notes.pin", "aqua", [],
              "Always: Aqua and its crew may use notes.pin, whatever the details, without asking.",
-             "Take it back under What Aqua may use, in Settings."}
+             "Take it back under Tool Permissions on Aqua's page, in Settings."}
           ],
           state <- ["open", "left"] do
         assert choices_line(lined(line, name, state: state, entries: entries)) ==

@@ -7,7 +7,7 @@ defmodule PrismWeb.AquaLive.Catalog do
   kind classification, the groups of what Aqua may use, and the
   model-picker value codec. No `socket`, no markup.
 
-  ## What Aqua may use
+  ## Tool Permissions
 
   One list, the soul's `tools`, shown in groups by what each reaches
   (`groups/5`): each of CYFR's tool families under its declared title, the

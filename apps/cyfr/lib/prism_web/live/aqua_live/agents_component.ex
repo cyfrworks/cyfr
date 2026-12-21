@@ -7,8 +7,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   crew's rows. The soul has a prompt, whose
   editor this section holds and the page's Advanced opens
   (`editor_edit_prompt`, sent here from the page), and the
-  tools every crew member is offered too, kept on the page of what Aqua
-  may use (`PrismWeb.AquaLive.ToolsComponent`), and runs on the crew member its row names, chosen
+  tools every crew member is offered too, kept under Tool Permissions
+  (`PrismWeb.AquaLive.ToolsComponent`), and runs on the crew member its row names, chosen
   with that row's Change or by the page's second step (`run_aqua_on`), whose brain, model and options it
   takes; while that member does not stand, the row says why in the
   sentence Aqua's turn is refused with. Choosing Aqua's member, making a

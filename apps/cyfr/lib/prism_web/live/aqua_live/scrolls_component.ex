@@ -3,7 +3,7 @@
 
 defmodule PrismWeb.AquaLive.ScrollsComponent do
   @moduledoc """
-  The packs of scrolls, shown as the Scrolls group of what Aqua may use
+  The packs of scrolls, shown as the Scrolls group of Tool Permissions
   (`PrismWeb.AquaLive.ToolsComponent.group/1`), whose switch and entries,
   the `aqua.skill_*` keys, are that section's to write.
 

@@ -55,16 +55,13 @@ defmodule PrismWeb.Nav do
       words: ~w(assistant model provider brain crew),
       settings: [
         %{label: "Keys for Aqua", at: "#aqua-keys", words: ~w(key api provider)},
-        %{label: "Programs for Aqua", at: "#aqua-programs", words: ~w(program harness install)}
+        %{label: "Programs for Aqua", at: "#aqua-programs", words: ~w(program harness install)},
+        %{
+          label: "Tool Permissions",
+          at: "#aqua-permissions",
+          words: ~w(tools permissions allow approval mcp scrolls browser)
+        }
       ]
-    },
-    %{
-      key: "aqua_tools",
-      label: "What Aqua may use",
-      path: "/aqua/tools",
-      icon: "sliders",
-      section: :you,
-      words: ~w(tools permissions allow approval mcp scrolls browser)
     },
     %{
       key: "settings",

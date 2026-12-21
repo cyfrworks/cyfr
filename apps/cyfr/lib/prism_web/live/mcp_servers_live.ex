@@ -945,10 +945,11 @@ defmodule PrismWeb.McpServersLive do
         data-test="mcp-off-for-aqua"
         class="-mt-4 max-w-prose-line text-read text-text-secondary"
       >
-        A server you add is off for Aqua until you switch it on, under <.link
-          navigate={PrismWeb.Focus.path(@athanor_route, "/aqua/tools")}
+        A server you add is off for Aqua until you switch it on, under
+        <.link
+          navigate={PrismWeb.Focus.path(@athanor_route, "/aqua#aqua-permissions")}
           class="text-text-primary underline hover:text-text-secondary"
-        >What Aqua may use</.link>, in Settings.
+        >Tool Permissions</.link> on Aqua's page, in Settings.
       </p>
 
       <p :if={@working} role="status" data-test="mcp-working" class="text-read text-text-secondary">

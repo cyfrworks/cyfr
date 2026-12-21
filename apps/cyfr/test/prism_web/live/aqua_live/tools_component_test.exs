@@ -3,7 +3,7 @@
 
 # A store that cannot give the Aqua crew listing; every other read is the
 # local adapter's.
-defmodule PrismWeb.AquaToolsLiveTest.UnreadableCrew do
+defmodule PrismWeb.AquaLive.ToolsComponentTest.UnreadableCrew do
   @moduledoc false
   use Arca.Storage.TestDouble
 
@@ -13,7 +13,7 @@ defmodule PrismWeb.AquaToolsLiveTest.UnreadableCrew do
   def list_typed(actor, path), do: Arca.Adapters.Local.list_typed(actor, path)
 end
 
-defmodule PrismWeb.AquaToolsLiveTest do
+defmodule PrismWeb.AquaLive.ToolsComponentTest do
   # The page of what Aqua may use shows the soul's tools, the person's MCP
   # servers and the scrolls of the person's own athanor, and every write
   # lands there through the `aqua` tool. These drive the LiveView itself.
@@ -32,7 +32,7 @@ defmodule PrismWeb.AquaToolsLiveTest do
     conn = log_in_user(conn, user)
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: mine.id}
 
-    {view, _html} = mount_athanor(conn, "/aqua/tools", mine)
+    {view, _html} = mount_permissions(conn, mine)
     switch = ~s([data-test="aqua-browser-switch"])
 
     # Not added, the header offers the one thing to do, Add it, and no
@@ -90,7 +90,7 @@ defmodule PrismWeb.AquaToolsLiveTest do
         env: %{}
       })
 
-    {view, _html} = mount_athanor(conn, "/aqua/tools", mine)
+    {view, _html} = mount_permissions(conn, mine)
     assert has_element?(view, switch <> ~s([aria-checked="true"]), "On")
     refute has_element?(view, browser <> " summary", "not added yet")
 
@@ -110,7 +110,7 @@ defmodule PrismWeb.AquaToolsLiveTest do
     settled(fn -> Enum.all?(entries(view, browser), &elem(&1, 1)) end, "all of them on")
   end
 
-  describe "what Aqua may use" do
+  describe "Tool Permissions" do
     setup %{conn: conn} do
       user = test_user()
       conn = log_in_user(conn, user)
@@ -119,7 +119,7 @@ defmodule PrismWeb.AquaToolsLiveTest do
       {:ok, conn: conn, ctx: ctx, athanor: athanor}
     end
 
-    # The page reads the soul alone: a crew whose listing the store cannot
+    # The part reads the soul alone: a crew whose listing the store cannot
     # give leaves what Aqua may use as it is.
     test "the panel stands on the soul's own read, whatever the crew's listing answers",
          %{conn: conn, ctx: ctx} do
@@ -128,30 +128,75 @@ defmodule PrismWeb.AquaToolsLiveTest do
       Prima.Test.Env.put_app_env(
         :arca,
         :test_storage_adapter,
-        PrismWeb.AquaToolsLiveTest.UnreadableCrew
+        PrismWeb.AquaLive.ToolsComponentTest.UnreadableCrew
       )
 
-      {view, _html} = mount_athanor(conn, "/aqua/tools")
+      {view, _html} = mount_permissions(conn)
       assert has_element?(view, "#aqua-may-use #aqua-tools-mode")
-      refute render(view) =~ "cannot be read right now"
+      refute view |> element("#aqua-may-use") |> render() =~ "cannot be read right now"
     end
 
-    test "the page stands in Settings' list right after Aqua, and its entry opens it",
+    # One part of Aqua's page and no page of its own: Settings' list has no
+    # row for it, its search finds it by name and leads to it, opened (the
+    # `AquaPage` hook's test), and the address it had is no page.
+    test "it is a part of Aqua's page: no row of Settings' list, found by the search, its old address no page",
          %{conn: conn} do
       {view, _html} = mount_athanor(conn, "/settings")
-      assert ["aqua", "aqua_tools" | _rest] = Enum.map(PrismWeb.Nav.items(), & &1.key)
+      refute has_element?(view, "#settings-list a", "Tool Permissions")
 
-      {:ok, page, html} =
-        view
-        |> element("#settings-icon-aqua-tools", "What Aqua may use")
-        |> render_click()
-        |> follow_redirect(conn, athanor_path("/aqua/tools"))
+      %{settings: parts} = PrismWeb.Nav.item("aqua")
 
-      assert html =~ "What Aqua may use"
-      assert has_element?(page, ~s(#settings-list #settings-icon-aqua-tools[aria-current="page"]))
-      assert has_element?(page, "[data-explain]", "Offered to Aqua and every crew member.")
-      settled(fn -> has_element?(page, "#aqua-may-use #aqua-tools-mode") end, "the panel")
-      settled(fn -> has_element?(page, "#aqua-may-use #aqua-scrolls") end, "the scrolls")
+      assert %{at: "#aqua-permissions", words: words} =
+               Enum.find(parts, &(&1.label == "Tool Permissions"))
+
+      assert "tools" in words and "scrolls" in words
+
+      assert conn |> get(athanor_path("/aqua/tools")) |> response(404)
+      refute PrismWeb.Nav.page?(athanor_path("/aqua/tools"))
+      assert conn |> get(athanor_path("/settings/nothing-here")) |> response(404)
+    end
+
+    # Folded, the part says how it stands and nothing of it is read or
+    # asked; the event an address that names it sends opens it, and never
+    # folds it.
+    test "it is folded with one line that says how it stands, and an address that names it opens it",
+         %{conn: conn} do
+      {view, _html} = mount_athanor(conn, "/aqua")
+      stands = ~s(#aqua-permissions [data-test="permissions-stand"])
+      press = ~s(#aqua-permissions [data-test="permissions-press"])
+
+      settled(
+        fn ->
+          texts(view, stands) == ["Automatic: Aqua uses what is switched on here without asking."]
+        end,
+        "how it stands"
+      )
+
+      assert has_element?(view, press <> ~s([aria-expanded="false"]), "Open")
+      refute has_element?(view, "#aqua-may-use")
+
+      for _twice <- 1..2 do
+        render_hook(view, "permissions_open", %{})
+        assert has_element?(view, press <> ~s([aria-expanded="true"]), "Close")
+        assert has_element?(view, "#aqua-may-use #aqua-tools-mode")
+        assert has_element?(view, "#aqua-may-use #aqua-scrolls")
+        refute has_element?(view, "#aqua-permissions [hidden] #aqua-may-use")
+      end
+
+      assert texts(view, stands) == ["Offered to Aqua and every crew member."]
+      view |> element("#aqua-tools-mode-switch") |> render_click()
+
+      # Folded, it stays drawn, so nothing typed or opened in it is lost,
+      # and its line follows what was chosen in it.
+      view |> element(press) |> render_click()
+
+      settled(
+        fn -> texts(view, stands) == ["Manual: Aqua asks you before each tool call."] end,
+        "the line follows the mode"
+      )
+
+      assert has_element?(view, press <> ~s([aria-expanded="false"]), "Open")
+      assert has_element?(view, "#aqua-permissions [hidden] #aqua-may-use")
     end
 
     test "S32 with just the second browser added the person can turn it off",
@@ -168,7 +213,7 @@ defmodule PrismWeb.AquaToolsLiveTest do
 
       assert {:ok, true} = Aqua.BrowserSetting.allowed?(ctx)
       assert {:ok, _} = Opus.Browser.row(ctx.instance, ctx.athanor_id, :apart)
-      {view, _} = mount_athanor(conn, "/aqua/tools")
+      {view, _} = mount_permissions(conn)
 
       assert has_element?(
                view,
@@ -187,7 +232,7 @@ defmodule PrismWeb.AquaToolsLiveTest do
     test "a checkbox offers the soul a tool and takes it off again; a crew member holds none",
          %{conn: conn, ctx: ctx} do
       :ok = member!(ctx, "explorer")
-      {view, _html} = mount_athanor(conn, "/aqua/tools")
+      {view, _html} = mount_permissions(conn)
       {:ok, before} = get_agent(ctx, "aqua")
       refute "storage.write" in before["tools"]
       assert "native_search" in before["tools"]
@@ -236,7 +281,7 @@ defmodule PrismWeb.AquaToolsLiveTest do
 
     # A person reads what an action does, never the operation's id.
     test "a permission shows its action's declared title", %{conn: conn} do
-      {view, _html} = mount_athanor(conn, "/aqua/tools")
+      {view, _html} = mount_permissions(conn)
 
       row =
         "#aqua-may-use label:has([phx-value-key='aqua.skill_create']) [data-test=aqua-entry-name]"
@@ -255,7 +300,7 @@ defmodule PrismWeb.AquaToolsLiveTest do
 
     test "a tools edit lands on the list as it is now, not on the copy the page loaded",
          %{conn: conn, ctx: ctx} do
-      {view, _html} = mount_athanor(conn, "/aqua/tools")
+      {view, _html} = mount_permissions(conn)
       {:ok, %{"tools" => shipped}} = get_agent(ctx, "aqua")
 
       # Another member's edit, after this page read the soul.
@@ -308,7 +353,7 @@ defmodule PrismWeb.AquaToolsLiveTest do
       {:ok, %{"tools" => shipped} = before} = get_agent(ctx, "aqua")
       assert "execution.run" in shipped
 
-      {view, _html} = mount_athanor(conn, "/aqua/tools")
+      {view, _html} = mount_permissions(conn)
       group = "#aqua-group-family-execution"
       run = group <> ~s( [data-key="execution.run"])
 
@@ -334,7 +379,7 @@ defmodule PrismWeb.AquaToolsLiveTest do
       # Aqua as setup leaves it: shipped, with the list it ships with,
       # which every switch here moves past.
       aqua_shipped!(ctx)
-      {view, _html} = mount_athanor(conn, "/aqua/tools")
+      {view, _html} = mount_permissions(conn)
 
       assert has_element?(
                view,
@@ -359,7 +404,7 @@ defmodule PrismWeb.AquaToolsLiveTest do
       quiet = "#aqua-group-server-quiet"
 
       # Each server's name stands before it answers.
-      {view, _html} = mount_athanor(conn, "/aqua/tools")
+      {view, _html} = mount_permissions(conn)
       assert has_element?(view, docs, "docs")
       assert has_element?(view, quiet, "quiet")
       render_async(view, 5_000)
@@ -429,10 +474,10 @@ defmodule PrismWeb.AquaToolsLiveTest do
     # The soul's tools mode heads what Aqua may use: automatic while the
     # soul's file sets none, and a press writes manual into it, which a
     # page opened afterwards reads. No crew member's card carries one.
-    test "the tools mode heads what Aqua may use, reads automatic when none is set, " <>
+    test "the tools mode heads it, reads automatic when none is set, " <>
            "and a press writes manual",
          %{conn: conn} do
-      {view, html} = mount_athanor(conn, "/aqua/tools")
+      {view, html} = mount_permissions(conn)
       mode = "#aqua-may-use #aqua-tools-mode"
 
       assert has_element?(view, mode <> ~s([data-mode="automatic"]))
@@ -448,7 +493,7 @@ defmodule PrismWeb.AquaToolsLiveTest do
       assert has_element?(view, mode <> ~s([data-mode="manual"]))
 
       # Written into the soul's file: a page opened now reads it.
-      {fresh, _html} = mount_athanor(conn, "/aqua/tools")
+      {fresh, _html} = mount_permissions(conn)
       assert has_element?(fresh, mode <> ~s([data-mode="manual"]))
       assert has_element?(fresh, mode <> ~s( [role="switch"][aria-checked="true"]), "Manual")
     end
@@ -459,10 +504,10 @@ defmodule PrismWeb.AquaToolsLiveTest do
     # `Aqua.Loop.Policy` does: an offered call asks first unless a standing
     # answer covers it, and a `ui` call, which only shows something, never
     # asks.
-    test "what Aqua may use says its switches bind CYFR's tools and servers, " <>
+    test "it says its switches bind CYFR's tools and servers, " <>
            "and Manual says which calls it asks before",
          %{conn: conn} do
-      {view, _html} = mount_athanor(conn, "/aqua/tools")
+      {view, _html} = mount_permissions(conn)
 
       assert has_element?(
                view,
@@ -471,15 +516,15 @@ defmodule PrismWeb.AquaToolsLiveTest do
                  "tools or setup."
              )
 
-      # The page says its title and its first sentence once, in its header.
+      # The part says its title and whom it is for once.
       text =
         view
         |> render()
         |> LazyHTML.from_fragment()
-        |> LazyHTML.query("#aqua-tools-page")
+        |> LazyHTML.query("#aqua-permissions")
         |> LazyHTML.text()
 
-      assert length(String.split(text, "What Aqua may use")) == 2
+      assert length(String.split(text, "Tool Permissions")) == 2
       assert length(String.split(text, "Offered to Aqua and every crew member.")) == 2
 
       view |> element("#aqua-tools-mode-switch") |> render_click()
@@ -494,10 +539,10 @@ defmodule PrismWeb.AquaToolsLiveTest do
 
     # A no on a card binds the reagent that asked, never the program a
     # member runs on: said once, with the place that does limit it.
-    test "what Aqua may use says a program can still reach a host a card refused, and " <>
+    test "it says a program can still reach a host a card refused, and " <>
            "where its hosts are set",
          %{conn: conn} do
-      {view, _html} = mount_athanor(conn, "/aqua/tools")
+      {view, _html} = mount_permissions(conn)
 
       assert has_element?(
                view,
@@ -513,7 +558,7 @@ defmodule PrismWeb.AquaToolsLiveTest do
     test "an answer that stands for one of Aqua's tools is listed under the tools mode and " <>
            "removed there",
          %{conn: conn} do
-      {view, _html} = mount_athanor(conn, "/aqua/tools")
+      {view, _html} = mount_permissions(conn)
       refute has_element?(view, ~s([data-test="aqua-answers"]))
 
       ctx = :sys.get_state(view.pid).socket.assigns.context
@@ -543,7 +588,7 @@ defmodule PrismWeb.AquaToolsLiveTest do
 
       {:ok, _} = Sanctum.Questions.answer(ctx, ref, always)
 
-      {fresh, _html} = mount_athanor(conn, "/aqua/tools")
+      {fresh, _html} = mount_permissions(conn)
       row = ~s(#aqua-tools-mode [data-test="aqua-answer"][data-line="tool notes.pin"])
       assert has_element?(fresh, row, "notes.pin")
       assert has_element?(fresh, row, "Always allowed")
@@ -559,8 +604,8 @@ defmodule PrismWeb.AquaToolsLiveTest do
     test "a switch writes only what the page lists, set to what the person chose",
          %{conn: conn, ctx: ctx} do
       {:ok, %{"tools" => before}} = get_agent(ctx, "aqua")
-      {view, _html} = mount_athanor(conn, "/aqua/tools")
-      {other, _html} = mount_athanor(conn, "/aqua/tools")
+      {view, _html} = mount_permissions(conn)
+      {other, _html} = mount_permissions(conn)
 
       view
       |> with_target("#aqua-tools")
@@ -592,7 +637,7 @@ defmodule PrismWeb.AquaToolsLiveTest do
       docs = "#aqua-group-server-docs"
       held = "#aqua-group-server-held"
 
-      {view, _html} = mount_athanor(conn, "/aqua/tools")
+      {view, _html} = mount_permissions(conn)
       assert_receive {:holding, "held", stub}, 5_000
 
       settled(
@@ -643,7 +688,7 @@ defmodule PrismWeb.AquaToolsLiveTest do
       docs = ~s(#aqua-group-server-docs [data-key="docs:two__parts"]) <> reason
       held = ~s(#aqua-group-server-held [data-key="held:two__parts"]) <> reason
 
-      {view, _html} = mount_athanor(conn, "/aqua/tools")
+      {view, _html} = mount_permissions(conn)
       assert_receive {:holding, "held", stub}, 5_000
       settled(fn -> has_element?(view, docs) end, "docs judged")
 
@@ -677,7 +722,7 @@ defmodule PrismWeb.AquaToolsLiveTest do
          %{conn: conn, ctx: ctx} do
       offering_server!(ctx, "docs", ["search", "fetch"])
       switch = "#aqua-group-server-docs-switch"
-      {view, _html} = mount_athanor(conn, "/aqua/tools")
+      {view, _html} = mount_permissions(conn)
 
       settled(
         fn -> has_element?(view, "#aqua-group-server-docs[data-state=answered]") end,
@@ -719,7 +764,7 @@ defmodule PrismWeb.AquaToolsLiveTest do
         })
 
       docs = "#aqua-group-server-docs"
-      {view, _html} = mount_athanor(conn, "/aqua/tools")
+      {view, _html} = mount_permissions(conn)
       settled(fn -> has_element?(view, docs <> ~s([data-state="answered"])) end, "answered")
 
       {:ok, _} =
@@ -748,7 +793,7 @@ defmodule PrismWeb.AquaToolsLiveTest do
     end
 
     test "a single refresh on each kind of server notice", %{conn: conn, ctx: ctx} do
-      {view, _html} = mount_athanor(conn, "/aqua/tools")
+      {view, _html} = mount_permissions(conn)
       assert has_element?(view, "#aqua-may-use")
       pid = view.pid
 
@@ -780,7 +825,9 @@ defmodule PrismWeb.AquaToolsLiveTest do
             if {mod, fun} == {Aqua, :model_status}, do: :model_status, else: op
           end
 
-        assert calls == expected
+        # A program's row moves how Aqua stands too, which the page reads
+        # for itself: the servers' rows are read once either way.
+        assert Enum.filter(calls, &(&1 in expected)) == expected
 
         for _ <- calls do
           assert_receive {:trace, ^pid, :call, _}, 1_000
@@ -808,7 +855,7 @@ defmodule PrismWeb.AquaToolsLiveTest do
 
       docs = "#aqua-group-server-docs"
       more = "#aqua-group-server-more"
-      {view, _html} = mount_athanor(conn, "/aqua/tools")
+      {view, _html} = mount_permissions(conn)
       settled(fn -> has_element?(view, docs <> ~s([data-state="answered"])) end, "answered")
       settled(fn -> has_element?(view, more <> ~s([data-state="answered"])) end, "answered")
 
@@ -856,7 +903,7 @@ defmodule PrismWeb.AquaToolsLiveTest do
 
       {:ok, %{"tools" => before}} = get_agent(ctx, "aqua")
       group = "#aqua-group-server-ns"
-      {view, _html} = mount_athanor(conn, "/aqua/tools")
+      {view, _html} = mount_permissions(conn)
 
       settled(
         fn ->

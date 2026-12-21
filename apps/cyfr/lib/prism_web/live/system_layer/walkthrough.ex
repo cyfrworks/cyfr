@@ -19,14 +19,16 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
   pane's own rule.
 
   `@walks` holds every walkthrough whole, each word a person reads among
-  them. A step is:
+  them. The `first` shows the main screen and leaves it once, for Aqua's
+  page, whose steps end it; those steps alone are that page's own (`aqua`),
+  so the first goes on into them under one count. A step is:
 
     * `place`: where what it points at stands: `:strip`, `:messages`,
-      `:canvas`, or the path of a page of Settings. The hook goes there by
-      the presses the pages already have.
+      `:canvas`, or the path of a page of Settings, with the fragment of
+      a part of it that opens. The hook goes there by the presses the
+      pages already have.
     * `target`: what it points at, a selector.
-    * `title` and `words`, and `labels` where its buttons are not Back
-      and Next.
+    * `title` and `words`.
     * `keep`, where something beside the target is to be read or pressed
       with it: selectors the card stays off too.
     * `turns`, for a step the person moves on by what they do on the page:
@@ -35,16 +37,20 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
       is the step done; until then its Next is quiet, since the page's own
       button is the one to press.
     * `unset`, for a step that promises Aqua's work: the title and words it
-      has instead while Aqua has no crew member to run on
-      (`aqua.list`'s `member_refusal`), read as the step is come to.
+      has instead until Aqua is known to have a crew member to run on
+      (`aqua.list`), read as the step is come to.
 
   The `first` one offers itself: its first step is the offer, shown to
   whom `first_step/1` says, where its target is before them and nowhere
   else. Its step reached is kept as it moves, so a
   reload or another screen goes on from there, and `"done"` once it was
-  left or finished. A page's own (`aqua`) is started by a press on that
-  page, keeps nothing and never shows by itself. Either is started by
+  left or finished. The page's own is started by a press on that page,
+  keeps nothing and never shows by itself. Either is started by
   `starts/1`, its button.
+
+  Each card has Back, Skip and Next: the first has no Back, and the last
+  has Done, which leaves as Skip does, in place of both others. Skip, and
+  Escape in the card, leave the walkthrough for good.
 
   The browser half (`assets/js/system_layer/walkthrough.js`) measures the
   target on each frame and places the ring and the card. It shows the words
@@ -62,129 +68,134 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
   @id "walkthrough"
   @starts "Show me around"
 
-  @walks %{
-    "first" => [
-      %{
-        place: :strip,
-        target: "#aqua-panel-button",
+  # The main screen, card by card. None of these leaves it.
+  @main [
+    %{
+      place: :strip,
+      target: "#aqua-panel-button",
+      title: "This is Aqua",
+      words:
+        "Aqua is your assistant. Ask it for anything: it answers, remembers and makes things for you.",
+      unset: %{
         title: "This is Aqua",
         words:
-          "Aqua is your assistant here. Ask it in your own words, and it answers, keeps notes and makes things for you.",
-        labels: %{back: "Not now", next: @starts}
-      },
-      %{
-        place: "/aqua",
-        target: "#aqua-step-connect",
-        title: "Give Aqua something to think with",
-        words:
-          "Press Set up or Add key on one of these, then choose its model in step 2 below. With no plan or key of your own, OpenCode has free models.",
-        turns: [
-          %{
-            when: ~s(#aqua-step-runs-on[data-step="open"]),
-            target: "#aqua-step-runs-on",
-            title: "Choose what Aqua runs on",
-            words:
-              "Pick the model for what you just connected. You can change it later on this page."
-          },
-          %{
-            when: ~s(#aqua-pill[data-state="waits"]),
-            target: "#aqua-runs-on",
-            title: "Aqua can't answer right now",
-            words:
-              "It is set up, and the reason stands here. If the page says “Check failed” or “No answer”, press Check again. If it says “Needs sign-in”, press Sign in."
-          },
-          %{
-            when: ~s(#aqua-pill[data-state="checking"]),
-            target: "#aqua-runs-on",
-            title: "Aqua is being checked",
-            words:
-              "The page is waiting for an answer from what Aqua runs on. It says here how that ends."
-          },
-          %{
-            when: ~s(#aqua-pill[data-state="ready"]),
-            target: "#aqua-runs-on",
-            title: "Aqua is ready",
-            words: "What it runs on, its crew and what it may use are all on this page."
-          }
-        ]
-      },
-      %{
-        place: :messages,
-        # Today's pane, and no other thread's in the same panel.
-        target: "#aqua-panel-sheet[data-today] #aqua-panel-pane-composer",
-        keep: ["#aqua-panel-pane-links", "#aqua-panel-pane-reads-notice"],
-        title: "Ask Aqua something",
-        words:
-          "Write here as you would to a person. Try: “Make a card with three things I should do today.”",
-        unset: %{
-          title: "Aqua needs a program first",
-          words:
-            "This is where you write to Aqua. To answer, it needs a program or a key: press Back to set one up on Aqua's page, or find Aqua in Settings later."
-        }
-      },
-      %{
-        place: :strip,
-        target: "#aqua-strip-doors",
-        title: "Two lists",
-        words:
-          "Under Aqua are today's thread and one for each longer job. Under Chats are the people you write to on this CYFR."
-      },
-      %{
-        place: :canvas,
-        target: "#canvas",
-        title: "Aqua's work shows here",
-        words:
-          "Tasks, notes and its questions to you appear as cards. When something needs your answer, a button at the foot of the screen says so.",
-        unset: %{
-          title: "Aqua's work will show here",
-          words:
-            "Once Aqua has a program or a key, its tasks, notes and questions to you appear here as cards. Until then, Aqua puts nothing here."
-        }
-      },
-      %{
-        place: :strip,
-        target: "#shell-door-button",
-        title: "Tinctures are your apps",
-        words:
-          "A tincture is a small page that does one thing. Ask Aqua to make one and it appears here, ready to open."
-      },
-      %{
-        place: :strip,
-        target: "#open-settings",
-        title: "Everything else is in Settings",
-        words:
-          "Your keys, your devices and how CYFR looks, each page saying what it is for. To take this again, open Tips there."
+          "Aqua is your assistant: it answers, remembers and makes things for you. First it needs a program or a key to run on. You set that up at the end of this tour."
       }
-    ],
-    "aqua" => [
-      %{
-        place: "/aqua",
-        target: "#aqua-runs-on",
-        title: "What Aqua runs on",
-        words:
-          "The crew member whose program or key answers you. With more than one, you can change it here."
-      },
-      %{
-        place: "/aqua",
-        target: "#aqua-crew",
-        title: "The crew",
-        words: "Helpers Aqua hands jobs to, each with its own model and what it is good at."
-      },
-      %{
-        place: "/aqua",
-        target: "#aqua-remembers",
-        title: "What Aqua remembers",
-        words:
-          "What you tell it about yourself, which you can edit, and the notes it keeps, which you can read or forget."
-      },
-      %{
-        place: "/aqua",
-        target: "#aqua-permissions",
-        title: "What Aqua may use",
-        words: "Open this to choose what Aqua does freely and what it asks you about first."
+    },
+    %{
+      place: :messages,
+      # Today's pane, and no other thread's in the same panel.
+      target: "#aqua-panel-sheet[data-today] #aqua-panel-pane-composer",
+      keep: ["#aqua-panel-pane-links", "#aqua-panel-pane-reads-notice"],
+      title: "Ask Aqua something",
+      words: "Type what you want here. Try: “Make a card with three things I should do today.”",
+      unset: %{
+        title: "Where you write to Aqua",
+        words: "You write to Aqua here. It answers once it is set up, at the end of this tour."
       }
-    ]
-  }
+    },
+    %{
+      place: :strip,
+      target: "#aqua-strip-threads",
+      keep: ["#aqua-strip-start"],
+      title: "Today and workspaces",
+      words:
+        "Today is your thread with Aqua, a new one each day. A workspace is a thread for one bigger job: Aqua opens one when a job needs it, or press New (+). Chats, above, is for writing to the people on this CYFR."
+    },
+    %{
+      place: :canvas,
+      target: "#canvas",
+      title: "Every thread has a canvas",
+      words:
+        "The canvas is the thread's own page. It fills in as work happens: tasks, notes and Aqua's questions arrive as cards. Choose another canvas in Preferences, get more from the Compendium, or have Aqua change it or make you one. When something needs your answer, the dock at the foot says so.",
+      unset: %{
+        title: "Every thread has a canvas",
+        words:
+          "The canvas is the thread's own page. Once Aqua is set up it fills in as work happens: tasks, notes and Aqua's questions arrive as cards. Choose another canvas in Preferences, get more from the Compendium, or have Aqua change it or make you one."
+      }
+    },
+    %{
+      place: :strip,
+      target: "#shell-door-button",
+      title: "Tinctures: make, use, share",
+      words: "Small apps of your own. Ask Aqua to make one, open it here, then share it.",
+      unset: %{
+        title: "Tinctures: make, use, share",
+        words:
+          "Small apps of your own. Once Aqua is set up it can make one for you. Open it here, then share it."
+      }
+    },
+    %{
+      place: :strip,
+      target: "#open-settings",
+      title: "Settings",
+      words: "Set up and change your CYFR here. Tips, in Settings, starts this tour again."
+    }
+  ]
+
+  # Aqua's page: what is left of the first tour, and that page's own.
+  @aqua [
+    %{
+      place: "/aqua",
+      target: "#aqua-step-connect",
+      title: "Let's set up Aqua",
+      words:
+        "Press Set up or Add key on one of these, then choose its model in step 2 below. With no plan or key of your own, set up OpenCode: it has free models.",
+      turns: [
+        %{
+          when: ~s(#aqua-step-runs-on[data-step="open"]),
+          target: "#aqua-step-runs-on",
+          title: "Choose what Aqua runs on",
+          words:
+            "Pick the model for what you just connected. You can change it later on this page."
+        },
+        %{
+          when: ~s(#aqua-pill[data-state="waits"]),
+          target: "#aqua-runs-on",
+          title: "Aqua can't answer right now",
+          words:
+            "It is set up, and the reason stands here. If the page says “Check failed” or “No answer”, press Check again. If it says “Needs sign-in”, press Sign in."
+        },
+        %{
+          when: ~s(#aqua-pill[data-state="checking"]),
+          target: "#aqua-runs-on",
+          title: "Aqua is being checked",
+          words:
+            "The page is waiting for an answer from what Aqua runs on. It says here how that ends."
+        },
+        %{
+          when: ~s(#aqua-pill[data-state="ready"]),
+          target: "#aqua-runs-on",
+          title: "Aqua is ready",
+          words:
+            "It runs on the crew member named here, whose program or key answers you. With more than one, you can change it here."
+        }
+      ]
+    },
+    %{
+      place: "/aqua",
+      target: "#aqua-crew",
+      title: "The crew",
+      words: "Helpers Aqua hands jobs to, each with its own model and what it is good at."
+    },
+    %{
+      place: "/aqua",
+      target: "#aqua-remembers",
+      title: "What Aqua remembers",
+      words:
+        "What you tell it about yourself, which you can edit, and the notes it keeps, which you can read or forget."
+    },
+    %{
+      # The part's own address, which opens it.
+      place: "/aqua#aqua-permissions",
+      target: "#aqua-permissions",
+      title: "Tool Permissions",
+      words:
+        "Choose what Aqua and its crew may use, and whether Aqua asks you before each tool call."
+    }
+  ]
+
+  @walks %{"first" => @main ++ @aqua, "aqua" => @aqua}
 
   @doc "The walkthrough `walk`, step by step (`t:map/0` as the module says)."
   @spec steps(String.t()) :: [map()]
@@ -265,8 +276,7 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
   defp pressed("back", _params, %{assigns: %{step: step}} = socket) when step > 0,
     do: move(socket, step - 1)
 
-  # Back at the first step is its "Not now".
-  defp pressed(event, _params, socket) when event in ["back", "leave"], do: leave(socket)
+  defp pressed("leave", _params, socket), do: leave(socket)
   defp pressed(_event, _params, socket), do: socket
 
   # `moves` counts the moves a press made: the hook goes to the step's
@@ -275,16 +285,21 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
     do: socket |> at(step) |> update(:moves, &(&1 + 1)) |> keep(step)
 
   # At `step`, with whether Aqua has nothing to run on where its words ask.
-  # A list that cannot be read changes no words.
   defp at(%{assigns: %{walk: walk}} = socket, step) do
     unset? = walk |> steps() |> Enum.at(step) |> is_map_key(:unset)
     assign(socket, step: step, unset: unset? and aqua_unset?(socket))
   end
 
+  # Set up is read, never supposed: the soul names its member and no
+  # refusal of it. A list not yet filled or not read has no such soul, so
+  # nobody is told to ask an Aqua that cannot answer.
   defp aqua_unset?(socket) do
     case PrismWeb.Ops.call_tool(socket, "aqua.list", %{"detail" => true}) do
-      {:ok, %{guides: guides}} -> Enum.any?(guides, &is_map_key(&1, :member_refusal))
-      _unread -> false
+      {:ok, %{guides: guides}} ->
+        not Enum.any?(guides, &(&1[:member] != nil and &1[:member_refusal] == nil))
+
+      _unread ->
+        true
     end
   end
 
@@ -310,21 +325,13 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
     steps = steps(assigns.walk)
     now = Enum.at(steps, assigns.step)
     now = if assigns.unset, do: Map.merge(now, now.unset), else: now
-    last? = assigns.step == length(steps) - 1
 
     assigns =
       assign(assigns,
         now: now,
         turns: [Map.take(now, [:target, :title, :words]) | now[:turns] || []],
-        labels:
-          Map.merge(
-            %{
-              back: if(assigns.step > 0, do: "Back"),
-              next: if(last?, do: "Done", else: "Next")
-            },
-            now[:labels] || %{}
-          ),
-        count: length(steps)
+        count: length(steps),
+        last?: assigns.step == length(steps) - 1
       )
 
     ~H"""
@@ -349,7 +356,7 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
         class="walkthrough-card rounded-2xl bg-surface-raised text-text-primary"
       >
         <i id="walkthrough-tip" class="walkthrough-tip" aria-hidden="true"></i>
-        <div class="flex items-center gap-2.5 pr-9">
+        <div class="flex items-center gap-2.5">
           <.aqua class="-ml-1 h-10 w-10" />
           <h2 id="walkthrough-title" class="min-w-0 flex-1 text-heading font-bold">
             <span :for={{turn, n} <- Enum.with_index(@turns)} data-turn={n} hidden={n > 0}>{turn.title}</span>
@@ -363,14 +370,24 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
             {@step + 1} of {@count}
           </span>
           <.button
-            :if={@labels.back}
+            :if={@step > 0}
             variant="ghost"
             size="sm"
             phx-click="back"
             phx-target={@myself}
             data-test="walkthrough-back"
           >
-            {@labels.back}
+            Back
+          </.button>
+          <.button
+            :if={not @last?}
+            variant="ghost"
+            size="sm"
+            phx-click="leave"
+            phx-target={@myself}
+            data-test="walkthrough-skip"
+          >
+            Skip
           </.button>
           <.button
             variant={if @now[:turns], do: "secondary", else: "primary"}
@@ -379,21 +396,10 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
             phx-target={@myself}
             data-test="walkthrough-next"
           >
-            {@labels.next}
+            {if @last?, do: "Done", else: "Next"}
           </.button>
           <.button size="sm" class="walkthrough-go" data-test="walkthrough-go">Take me there</.button>
         </footer>
-        <button
-          type="button"
-          phx-click="leave"
-          phx-target={@myself}
-          aria-label="Leave the walkthrough"
-          title="Leave the walkthrough (Esc)"
-          data-test="walkthrough-leave"
-          class="icon-button absolute top-3 right-3"
-        >
-          <.icon name="close" />
-        </button>
       </section>
     </div>
     """

@@ -11,6 +11,8 @@ defmodule PrismWeb.AnswersAquaTest do
 
   use PrismWeb.ConnCase, async: false
 
+  import Cyfr.Test.AquaPage, only: [mount_permissions: 1]
+
   setup %{conn: conn} do
     test_path = Path.join(System.tmp_dir!(), "answers_aqua_#{System.unique_integer([:positive])}")
     Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
@@ -25,7 +27,7 @@ defmodule PrismWeb.AnswersAquaTest do
 
     conn = log_in_user(conn, user)
     {view, _html} = mount_athanor(conn, "/aqua")
-    {tools, _html} = mount_athanor(conn, "/aqua/tools")
+    {tools, _html} = mount_permissions(conn)
     {:ok, view: view, tools: tools}
   end
 

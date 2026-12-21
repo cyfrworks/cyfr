@@ -1,11 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
+# A store that cannot give Aqua's tree; every other read is the local
+# adapter's.
+defmodule PrismWeb.WalkthroughTest.NoAqua do
+  @moduledoc false
+  use Arca.Storage.TestDouble
+
+  def list_typed(_actor, ["aqua" | _]), do: {:error, :eacces}
+  def list_typed(actor, path), do: Arca.Adapters.Local.list_typed(actor, path)
+  def get(_actor, ["aqua" | _]), do: {:error, :eacces}
+  def get(actor, path), do: Arca.Adapters.Local.get(actor, path)
+end
+
 defmodule PrismWeb.WalkthroughTest do
   @moduledoc """
   The walkthroughs (`PrismWeb.SystemLayer.Walkthrough`) as the desktop
   draws them: who the first one offers itself to, where it goes on from,
-  that it keeps the step reached and nothing else, that a page's own keeps
+  the order it takes the screen in, that it keeps the step reached and nothing else, that a page's own keeps
   nothing, and that every step points at something the page it names draws.
   """
 
@@ -37,6 +49,22 @@ defmodule PrismWeb.WalkthroughTest do
 
   defp start(view, walk),
     do: view |> with_target("#walkthrough") |> render_click("start", %{"walk" => walk})
+
+  defp shows?(view, %{title: title, words: words}) do
+    has_element?(view, "#walkthrough-title", title) and
+      has_element?(view, "#walkthrough-words", words)
+  end
+
+  defp buttons(view) do
+    view
+    |> element(@card)
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("button")
+    |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+    # "Take me there" stands in every card and shows where its target is not.
+    |> List.delete("Take me there")
+  end
 
   # The step by its target and its title, the one it has with no assistant
   # set up too, as these people have none.
@@ -76,11 +104,81 @@ defmodule PrismWeb.WalkthroughTest do
     refute conn |> desktop!() |> has_element?(@card)
   end
 
-  test "Not now and the × end it for good, at any step", %{conn: conn, user: user} do
-    for {name, step} <- [{"back", nil}, {"leave", 4}] do
+  # The main screen whole, then Aqua's page and nothing after it.
+  test "the first shows the main screen, leaves it once for Aqua's page and ends there" do
+    steps = Walkthrough.steps("first")
+    {main, page} = Enum.split(steps, 6)
+
+    assert Enum.map(main, &{&1.place, &1.target}) == [
+             {:strip, "#aqua-panel-button"},
+             {:messages, "#aqua-panel-sheet[data-today] #aqua-panel-pane-composer"},
+             {:strip, "#aqua-strip-threads"},
+             {:canvas, "#canvas"},
+             {:strip, "#shell-door-button"},
+             {:strip, "#open-settings"}
+           ]
+
+    assert hd(page).title == "Let's set up Aqua"
+
+    assert Enum.map(page, & &1.place) ==
+             ["/aqua", "/aqua", "/aqua", "/aqua#aqua-permissions"]
+
+    # Aqua's page's own are those same steps, so the first goes on there
+    # under its one count.
+    assert Walkthrough.steps("aqua") == page
+  end
+
+  test "the seventh card goes to Aqua's page and Next goes on there, with no second start", %{
+    conn: conn,
+    user: user
+  } do
+    keep!(user, %{"walkthrough" => 5})
+    view = desktop!(conn)
+
+    root = fn attribute ->
+      view
+      |> element("#walkthrough")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.attribute(attribute)
+    end
+
+    assert root.("data-place") == ["strip"]
+    press(view, "next")
+    assert has_element?(view, "#walkthrough-title", "Let's set up Aqua")
+    assert has_element?(view, ".walkthrough-count", "7 of 10")
+    assert root.("data-page") == [athanor_path("/aqua")]
+
+    for {title, n} <- [{"The crew", 8}, {"What Aqua remembers", 9}, {"Tool Permissions", 10}] do
+      press(view, "next")
+      assert has_element?(view, "#walkthrough-title", title)
+      assert has_element?(view, ".walkthrough-count", "#{n} of 10")
+    end
+
+    # The last leads to the part's own address, which opens it.
+    assert root.("data-page") == [athanor_path("/aqua#aqua-permissions")]
+  end
+
+  test "each card has Back, Skip and Next, the first no Back, and the last Back and Done", %{
+    conn: conn
+  } do
+    view = desktop!(conn)
+    assert buttons(view) == ["Skip", "Next"]
+
+    for _step <- 2..9 do
+      press(view, "next")
+      assert buttons(view) == ["Back", "Skip", "Next"]
+    end
+
+    press(view, "next")
+    assert buttons(view) == ["Back", "Done"]
+  end
+
+  test "Skip ends it for good, at any step", %{conn: conn, user: user} do
+    for step <- [nil, 4, 7] do
       keep!(user, %{"walkthrough" => step})
       view = desktop!(conn)
-      press(view, name)
+      press(view, "skip")
       refute has_element?(view, @card)
       assert kept(user) == "done"
       refute conn |> desktop!() |> has_element?(@card)
@@ -104,40 +202,47 @@ defmodule PrismWeb.WalkthroughTest do
   end
 
   # What each step that promises Aqua's work says while Aqua has nothing to
-  # run on: no message invited that only answers that it is not set up, and
-  # no empty canvas shown as what came of one.
-  test "with no assistant set up the message box and the canvas say Aqua needs a program first, and once it is set up what they said",
+  # run on: nobody is told to ask before the step that sets it up.
+  test "until Aqua is set up the cards say so and invite no message, and once it is they do",
        %{conn: conn, user: user} do
-    [ask, shows] =
+    promising =
       for {%{unset: unset} = step, n} <- Enum.with_index(Walkthrough.steps("first")),
           do: {n, step, unset}
 
-    says? = fn view, %{title: title, words: words} ->
-      has_element?(view, "#walkthrough-title", title) and
-        has_element?(view, "#walkthrough-words", words)
-    end
+    assert for({n, _step, _unset} <- promising, do: n) == [0, 1, 3, 4]
 
-    assert {_n, %{place: :messages}, %{title: "Aqua needs a program first", words: words}} = ask
-    assert words =~ "press Back to set one up on Aqua's page"
-    assert {_n, %{place: :canvas}, %{title: "Aqua's work will show here"}} = shows
-
-    for {n, step, unset} <- [ask, shows] do
+    for {n, step, unset} <- promising do
+      refute unset.title <> unset.words =~ ~r/\bask\b/i, "#{step.title}: invites a message"
       keep!(user, %{"walkthrough" => n})
       view = desktop!(conn)
-      assert says?.(view, unset)
-      refute says?.(view, step)
+      assert shows?(view, unset)
+      refute shows?(view, step)
     end
 
-    keep!(user, %{"walkthrough" => elem(ask, 0)})
+    keep!(user, %{"walkthrough" => 1})
     view = desktop!(conn)
     set_up!(user)
 
-    # Back to Aqua's page and on again: the step reads how Aqua stands now.
+    # Back and on again: each step reads how Aqua stands now.
+    [{0, first, _}, {1, ask, _} | _rest] = promising
     press(view, "back")
+    assert shows?(view, first)
     press(view, "next")
-    assert says?.(view, elem(ask, 1))
-    keep!(user, %{"walkthrough" => elem(shows, 0)})
-    assert conn |> desktop!() |> says?.(elem(shows, 1))
+    assert shows?(view, ask)
+
+    for {n, step, _unset} <- promising do
+      keep!(user, %{"walkthrough" => n})
+      assert conn |> desktop!() |> shows?(step)
+    end
+  end
+
+  # An athanor still being filled lists no Aqua yet: that is not one set up.
+  test "an Aqua that cannot be read is not said to be set up", %{conn: conn, user: user} do
+    set_up!(user)
+    [first | _rest] = Walkthrough.steps("first")
+    assert conn |> desktop!() |> shows?(first)
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, PrismWeb.WalkthroughTest.NoAqua)
+    assert conn |> desktop!() |> shows?(first.unset)
   end
 
   # Aqua on a crew member, as the person's press on its page leaves it.
@@ -228,7 +333,7 @@ defmodule PrismWeb.WalkthroughTest do
 
     drawn = fn place ->
       case place do
-        "/aqua" -> page
+        "/aqua" <> _part -> page
         :canvas -> desktop
         :strip -> panel
         :messages -> panel
@@ -243,7 +348,7 @@ defmodule PrismWeb.WalkthroughTest do
              "#{title}: not one #{target} at #{inspect(place)}"
     end
 
-    # Neither of step 2's later turns is taken by a page still loading.
+    # None of the set-up step's later turns is taken by a page still loading.
     [set_up] = for %{turns: _} = step <- Walkthrough.steps("first"), do: step
     for %{when: at} <- set_up.turns, do: assert(Enum.empty?(LazyHTML.query(unread, at)))
     assert Enum.empty?(LazyHTML.query(unread, set_up.target))
@@ -260,9 +365,15 @@ defmodule PrismWeb.WalkthroughTest do
   end
 
   test "its words are a person's" do
+    # What the first person to take it called weird.
+    weird = ~r/as you would to a person|in your own words|to think with/i
+
     for walk <- ["first", "aqua"],
         step <- Walkthrough.steps(walk),
         turn <- [step | step[:turns] || []] ++ List.wrap(step[:unset]),
-        do: PrismWeb.Vocabulary.refute_vocabulary(turn.title <> " " <> turn.words)
+        words = turn.title <> " " <> turn.words do
+      PrismWeb.Vocabulary.refute_vocabulary(words)
+      refute words =~ weird
+    end
   end
 end

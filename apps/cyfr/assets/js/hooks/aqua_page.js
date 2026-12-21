@@ -4,19 +4,28 @@
 // Aqua's page (`PrismWeb.AquaLive`, on `#aqua-page`), for the two things
 // only the browser knows.
 //
-// An address that names the list of programs and keys (`#aqua-programs`,
-// `#aqua-keys`) opens it: the list is folded once something is connected,
-// and the server never sees an address's fragment. The page is told
-// (`connect_open`), and what was named is brought into view once drawn.
+// An address that names a folded part opens it: the list of programs and
+// keys (`#aqua-programs`, `#aqua-keys`), folded once something is
+// connected, and Tool Permissions (`#aqua-permissions`). The server never
+// sees an address's fragment, so the page is told, by the part's own event,
+// and what was named is kept at the top while the page still draws itself
+// and what stands above it, unless the person moves the page first.
 //
 // A key's field that changed says so (`key_touched`, with the key's
 // provider and nothing typed), so the refusal under it goes when the
 // field changes and at no other time: the browser keeps the value, and
 // the page never hears it.
-export const NAMED = ["#aqua-programs", "#aqua-keys"]
+const OPENS = new Map([
+  ["#aqua-programs", "connect_open"],
+  ["#aqua-keys", "connect_open"],
+  ["#aqua-permissions", "permissions_open"]
+])
 
-export function names(hash) {
-  return NAMED.includes(hash)
+export const KEPT_MS = 3000
+const MOVES = ["wheel", "touchstart", "pointerdown", "keydown"]
+
+export function opens(hash) {
+  return OPENS.get(hash)
 }
 
 const AquaPage = {
@@ -26,12 +35,16 @@ const AquaPage = {
       const provider = event.target?.dataset?.keyProvider
       if (provider) this.pushEvent("key_touched", {provider})
     }
+    this.onMove = () => { this.until = 0 }
     this.window().addEventListener("hashchange", this.onHash)
+    for (const type of MOVES) this.window().addEventListener(type, this.onMove, {capture: true, passive: true})
     this.el.addEventListener("input", this.onInput)
     this.open()
   },
   destroyed() {
+    this.until = 0
     this.window().removeEventListener("hashchange", this.onHash)
+    for (const type of MOVES) this.window().removeEventListener(type, this.onMove, {capture: true})
     this.el.removeEventListener("input", this.onInput)
   },
   // The page's own window; a test hands the hook its own (`win`).
@@ -40,9 +53,18 @@ const AquaPage = {
   },
   open() {
     const hash = this.window().location.hash
-    if (!names(hash)) return
-    this.pushEvent("connect_open", {}, () => {
-      this.el.querySelector(hash)?.scrollIntoView({block: "start"})
+    const event = opens(hash)
+    if (!event) return
+    this.pushEvent(event, {}, () => {
+      const kept = {}
+      this.kept = kept
+      this.until = performance.now() + KEPT_MS
+      const keep = () => {
+        if (this.kept !== kept || performance.now() > this.until) return
+        this.el.querySelector(hash)?.scrollIntoView({block: "start"})
+        requestAnimationFrame(keep)
+      }
+      keep()
     })
   }
 }

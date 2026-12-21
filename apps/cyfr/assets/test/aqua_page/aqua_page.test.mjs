@@ -1,12 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Aqua's page: an address that names the folded list of programs and keys
-// opens it, and a key's field that changed says so without its value.
+// Aqua's page: an address that names a folded part of it, the list of
+// programs and keys or Tool Permissions, opens it, and a key's field that changed says so without its value.
 
-import {test} from "node:test"
+import {afterEach, beforeEach, test} from "node:test"
 import assert from "node:assert/strict"
-import AquaPage, {names} from "../../js/hooks/aqua_page.js"
+import AquaPage, {KEPT_MS, opens} from "../../js/hooks/aqua_page.js"
+
+let frames
+let now
+const clock = performance.now
+beforeEach(() => {
+  frames = []
+  now = 0
+  performance.now = () => now
+  globalThis.requestAnimationFrame = (act) => frames.push(act)
+})
+afterEach(() => {
+  performance.now = clock
+  delete globalThis.requestAnimationFrame
+})
+function frame(ms = 16) {
+  now += ms
+  for (const act of frames.splice(0)) act()
+}
 
 function page(hash) {
   const pushed = []
@@ -34,11 +52,32 @@ function page(hash) {
   return {hook, win, pushed, scrolled, listeners}
 }
 
-test("only the list's own names open it", () => {
-  assert.equal(names("#aqua-keys"), true)
-  assert.equal(names("#aqua-programs"), true)
-  assert.equal(names("#aqua-crew"), false)
-  assert.equal(names(""), false)
+test("only a folded part's own name opens it", () => {
+  assert.equal(opens("#aqua-keys"), "connect_open")
+  assert.equal(opens("#aqua-programs"), "connect_open")
+  assert.equal(opens("#aqua-permissions"), "permissions_open")
+  assert.equal(opens("#aqua-crew"), undefined)
+  assert.equal(opens(""), undefined)
+})
+
+test("an address that names Tool Permissions opens it and keeps it in view while the page draws itself, until the person moves it", () => {
+  const {pushed, scrolled, listeners} = page("#aqua-permissions")
+  assert.deepEqual(pushed, [["permissions_open", {}]])
+  assert.deepEqual(scrolled, ["#aqua-permissions"])
+  frame()
+  frame()
+  assert.equal(scrolled.length, 3)
+  listeners["win:wheel"]()
+  frame()
+  assert.equal(scrolled.length, 3)
+  assert.equal(frames.length, 0)
+})
+
+test("what an address named is the person's to leave once the page has had its time", () => {
+  const {scrolled} = page("#aqua-permissions")
+  frame(KEPT_MS + 1)
+  assert.equal(scrolled.length, 1)
+  assert.equal(frames.length, 0)
 })
 
 test("an address that names the keys opens the list and brings them into view", () => {
