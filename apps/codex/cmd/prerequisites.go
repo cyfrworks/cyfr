@@ -1009,12 +1009,18 @@ const groupLogin = "the docker group applies from your next login"
 func commandSaid(argv []string) string {
 	words := []string{"cyfr"}
 	for _, w := range argv {
-		if w == "" || !plainWord.MatchString(w) {
-			w = shellQuote([]string{w})
-		}
-		words = append(words, w)
+		words = append(words, shellWord(w))
 	}
 	return strings.Join(words, " ")
+}
+
+// shellWord is w as one word of a command a person pastes into sh, quoted
+// where it needs it.
+func shellWord(w string) string {
+	if plainWord.MatchString(w) {
+		return w
+	}
+	return shellQuote([]string{w})
 }
 
 // plainWord is a word a shell reads as it is.

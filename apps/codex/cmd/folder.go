@@ -31,6 +31,12 @@ func cyfrFolder() (string, error) {
 		}
 		return filepath.Clean(dir), nil
 	}
+	return ownCYFRFolder()
+}
+
+// ownCYFRFolder is CYFR's folder where CYFR_FOLDER names none: cyfr under
+// the account's own folder.
+func ownCYFRFolder() (string, error) {
 	own, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("cyfr cannot tell your account's own folder (%v), so nothing was changed. Set %s to CYFR's folder", err, folderVar)

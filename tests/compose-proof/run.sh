@@ -2908,15 +2908,18 @@ only_snapshot() {
   snapshot_complete
 }
 
-# The restore command the log `$1` printed, the one a person runs: its
-# snapshot in SNAPSHOT and the command's words in RESTORE_ARGS.
+# The restore command the log `$1` printed, the one a person runs, for the
+# folder CYFR_FOLDER names, which is not the account's own: its snapshot in
+# SNAPSHOT, and in RESTORE_ARGS that setting and the command's words, as
+# cyfr_cli takes them.
 printed_restore() {
   local line
-  line="$(sed -n 's/^  cyfr \(restore .*\)$/\1/p' "$WORK/$1.log")"
+  line="$(sed -n 's/^  \(CYFR_FOLDER=.* \)cyfr \(restore .*\)$/\1\2/p' "$WORK/$1.log")"
   [ "$(printf '%s\n' "$line" | grep -c .)" = 1 ] || fail "the failed update printed not one cyfr restore command: $(tail -n 20 "$WORK/$1.log")"
   read -r -a RESTORE_ARGS <<<"$line"
-  [ "${#RESTORE_ARGS[@]}" = 2 ] || fail "the printed restore is not 'cyfr restore SNAPSHOT': cyfr $line"
-  SNAPSHOT="${RESTORE_ARGS[1]}"
+  [ "${#RESTORE_ARGS[@]}" = 3 ] && [ "${RESTORE_ARGS[0]}" = "CYFR_FOLDER=$WORK" ] ||
+    fail "the printed restore is not 'CYFR_FOLDER=$WORK cyfr restore SNAPSHOT': $line"
+  SNAPSHOT="${RESTORE_ARGS[2]}"
   snapshot_complete
 }
 
@@ -2997,9 +3000,9 @@ update_fail_case() {
   pulled_before_stop
   printed_restore fail
   [ -z "$(running)" ] || fail "the failed update left running: $(running)"
-  ok "exit $status: left stopped, the FATAL line shown, cyfr ${RESTORE_ARGS[*]} printed, its snapshot complete"
-  step "update-fail: cyfr ${RESTORE_ARGS[*]}, as the failure prints it, as the person"
-  cli_run restore-fail "${RESTORE_ARGS[@]}" || fail "cyfr ${RESTORE_ARGS[*]} exited non-zero: $(tail -n 20 "$WORK/restore-fail.log")"
+  ok "exit $status: left stopped, the FATAL line shown, ${RESTORE_ARGS[0]} cyfr ${RESTORE_ARGS[*]:1} printed, its snapshot complete"
+  step "update-fail: ${RESTORE_ARGS[0]} cyfr ${RESTORE_ARGS[*]:1}, as the failure prints it, as the person"
+  cli_run restore-fail "${RESTORE_ARGS[@]}" || fail "${RESTORE_ARGS[0]} cyfr ${RESTORE_ARGS[*]:1} exited non-zero: $(tail -n 20 "$WORK/restore-fail.log")"
   data_served "$OLD_VERSION" "$OLD_DIGEST"
 }
 

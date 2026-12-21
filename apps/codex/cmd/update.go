@@ -301,7 +301,7 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) erro
 // programOnly is what cyfr update says where CYFR's folder dir holds no
 // CYFR set up: what it looked at, the folder, and no more (noCYFR).
 func programOnly(dir string) string {
-	return "No CYFR is set up in the folder " + dir + ", so the update ends with the program: cyfr up sets CYFR up."
+	return "No CYFR is set up in the folder " + dir + ", so there is nothing more to update; run 'cyfr up' to set one up."
 }
 
 // runHomeUpdate is `cyfr update`'s home step in the working directory: the
@@ -436,7 +436,7 @@ func (u *updater) upOnRelease(offered bool) error {
 	if err := u.up(); err != nil {
 		return fmt.Errorf("Release %s did not come up (%v); the stack is left as it started. 'cyfr restore %s' puts back a snapshot an earlier update took", u.version, err, aSnapshot())
 	}
-	fmt.Fprintf(u.out, "Release %s is up.\n", u.version)
+	fmt.Fprintf(u.out, runningOn, u.version)
 	return u.servedLocally
 }
 
@@ -481,8 +481,6 @@ type updater struct {
 	compose  *composePlan
 	config   *stackConfig
 	running  []string
-	// stopTimes are the stop step's durations, in the order stopped.
-	stopTimes []serviceStop
 	// oldRelease is the old stack's version, as its image answers it.
 	oldRelease string
 	// leaving is the release the schema read's cyfr answers before the
@@ -540,11 +538,6 @@ type updater struct {
 	// servedLocally is the new release's start that left the home on this
 	// machine alone (startedLocally), reported once the update is.
 	servedLocally error
-}
-
-type serviceStop struct {
-	service string
-	took    time.Duration
 }
 
 // signalled is whether a signal has ended the update (ctx is Main's signal
@@ -677,10 +670,10 @@ func (u *updater) run() error {
 		return u.stopAfterSwitch(err)
 	}
 	retireAppArmor(u.out, u.oldAppArmor)
-	u.report()
 	if u.signalled() {
 		fmt.Fprintln(u.out, "An interrupt arrived during the switch; the switch and the start ran to their end, so the stack is not left half-switched.")
 	}
+	u.report()
 	return u.servedLocally
 }
 
@@ -2629,11 +2622,11 @@ func (u *updater) revertScaffold(reason error) error {
 			err = writeFileAtomic(".env", data, 0600)
 		}
 		if err != nil {
-			return fmt.Errorf("%v.\n.env could not be put back from the snapshot (%v), so the stack is left stopped; restore the snapshot with:\n  cyfr restore %s", u.redactor().Text(reason.Error()), err, u.snapshot)
+			return fmt.Errorf("%v.\n.env could not be put back from the snapshot (%v), so the stack is left stopped; restore the snapshot with:\n  %s", u.redactor().Text(reason.Error()), err, restoreCommand(u.snapshot))
 		}
 	}
 	if err := putScaffoldBack(u.snapshot, u.scaffold.Managed()); err != nil {
-		return fmt.Errorf("%v.\nThe scaffold files could not be put back from the snapshot (%v), so the stack is left stopped; restore the snapshot with:\n  cyfr restore %s", u.redactor().Text(reason.Error()), err, u.snapshot)
+		return fmt.Errorf("%v.\nThe scaffold files could not be put back from the snapshot (%v), so the stack is left stopped; restore the snapshot with:\n  %s", u.redactor().Text(reason.Error()), err, restoreCommand(u.snapshot))
 	}
 	return u.restartOld(fmt.Errorf("%v; the scaffold files were put back from the snapshot %s", reason, u.snapshot))
 }
@@ -3065,7 +3058,6 @@ func (u *updater) stop() error {
 		if err != nil {
 			return fmt.Errorf("docker compose stop %s failed (%v)", svc, err)
 		}
-		u.stopTimes = append(u.stopTimes, serviceStop{svc, took})
 		fmt.Fprintf(u.out, "stopped %s in %.1fs\n", svc, took.Seconds())
 	}
 	var rest []string
@@ -3079,9 +3071,7 @@ func (u *updater) stop() error {
 		return fmt.Errorf("docker compose stop failed (%v)", err)
 	}
 	if len(rest) > 0 {
-		name := strings.Join(rest, ", ")
-		u.stopTimes = append(u.stopTimes, serviceStop{name, took})
-		fmt.Fprintf(u.out, "stopped %s in %.1fs\n", name, took.Seconds())
+		fmt.Fprintf(u.out, "stopped %s in %.1fs\n", strings.Join(rest, ", "), took.Seconds())
 	}
 	return nil
 }
@@ -3461,7 +3451,7 @@ func (u *updater) stopAfterSwitch(reason error) error {
 		// A stop keeps the container, so its log is still there to read.
 		message += "\n" + fatal
 	}
-	return fmt.Errorf("%s\nThe snapshot of release %s is %s; restore it with:\n  cyfr restore %s", message, u.oldRelease, u.snapshot, u.snapshot)
+	return fmt.Errorf("%s\nThe snapshot of release %s is %s; restore it with:\n  %s", message, u.oldRelease, u.snapshot, restoreCommand(u.snapshot))
 }
 
 // stopFailedStart stops every service of the stack after a start that
@@ -3479,13 +3469,42 @@ func (u *updater) stopFailedStart(ctx context.Context) error {
 	return nil
 }
 
-// report prints the update's outcome.
+// runningOn ends an update that left CYFR running, once every service of
+// the stack was seen up (waitStack). It is an ending's last line, since the
+// CYFR app's Update CYFR shows a run's last line as how it ended
+// (internal/desktop's outcome).
+const runningOn = "CYFR is running on release %s.\n"
+
+// restoreCommand is the line a person pastes, now or in a later terminal,
+// to put snapshot back into the CYFR this command acts on. cyfr restore
+// takes one path and restores into the folder cyfrFolder answers there, so
+// each path is one word of this system's shell, and the line names the
+// folder where it is not the one an unset CYFR_FOLDER gives.
+func restoreCommand(snapshot string) string {
+	dir, err := cyfrFolder()
+	own, ownErr := ownCYFRFolder()
+	elsewhere := err == nil && (ownErr != nil || dir != own)
+	if machine.system() == "windows" {
+		command := "cyfr restore " + powerShellWord(snapshot)
+		if elsewhere {
+			command = "$env:" + folderVar + " = " + powerShellQuote(dir) + "; " + command
+		}
+		return command
+	}
+	command := commandSaid([]string{"restore", snapshot})
+	if elsewhere {
+		command = folderVar + "=" + shellWord(dir) + " " + command
+	}
+	return command
+}
+
+// report prints the update's outcome: how to go back, what this computer's
+// update leaves to do on others, and that CYFR runs.
 func (u *updater) report() {
 	fmt.Fprintf(u.out, "\nUpdated to release %s.\n", u.version)
-	for _, s := range u.stopTimes {
-		fmt.Fprintf(u.out, "  stopped %s in %.1fs\n", s.service, s.took.Seconds())
-	}
-	fmt.Fprintf(u.out, "Snapshot of release %s: %s\n", u.oldRelease, u.snapshot)
+	fmt.Fprintf(u.out, "To go back to release %s, restore the copy taken before this update:\n  %s\n", u.oldRelease, restoreCommand(u.snapshot))
+	fmt.Fprintln(u.out, "If you use the CYFR app on another computer, update it there: choose Update CYFR in the app.")
+	fmt.Fprintf(u.out, runningOn, u.version)
 }
 
 // mapValue returns the value node for the given key in a mapping node, or
