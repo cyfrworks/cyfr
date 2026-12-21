@@ -534,6 +534,80 @@ defmodule Arca.WorkspaceStateTest do
     end
   end
 
+  describe "a program's question waits on its person" do
+    # A program asks its person something in `turn`'s work, as its
+    # attendant's batch commits it.
+    defp question!(a, turn, question \\ "q1") do
+      scope = %{
+        thread: turn.thread_id,
+        agent: turn.agent,
+        turn: %{id: turn.id, fence: turn.fence}
+      }
+
+      asked = %{
+        question: question,
+        kind: "choice",
+        text: "Which one?",
+        decline: false,
+        options: [%{"id" => "a", "label" => "A", "is" => "other"}],
+        gen: 0,
+        boot: "boot-1",
+        work: turn.id,
+        program: "Claude Code",
+        wait_ms: 60_000
+      }
+
+      position =
+        {:session,
+         %{
+           generation: 0,
+           row_id: "prg_q",
+           epoch: 1,
+           boot: "boot-1",
+           seq: 1,
+           hello: true,
+           silence_ms: 60_000
+         }}
+
+      {:ok, %{rows: [row]}} =
+        TurnStorage.commit_events(a, scope, %{events: [{:question, asked}], position: position})
+
+      row
+    end
+
+    test "in the room's own thread or a crew member's, the room reads Needs you until it ends " <>
+           "with its work",
+         %{actor: a, w: w, t: t} do
+      assert state(a, w) == "open"
+      asked = question!(a, t)
+      assert asked.status == "pending"
+      assert {state(a, w), rule(a, w)} == {"needs_you", "needs_you"}
+      finish!(a, t)
+      assert {state(a, w), rule(a, w)} != {"needs_you", "needs_you"}
+
+      assert {:ok, %{row: %{status: "ended"}}} =
+               TurnStorage.question(a, w.id, asked.id)
+
+      {_, c} = ask!(a, w)
+      c = start!(a, c)
+      asked = question!(a, c, "q2")
+      assert {state(a, w), rule(a, w)} == {"needs_you", "needs_you"}
+
+      # The program withdraws it: the room goes back to its work.
+      scope = %{thread: c.thread_id, agent: c.agent, turn: %{id: c.id, fence: c.fence}}
+
+      position =
+        {:session,
+         %{generation: 0, row_id: "prg_q", epoch: 1, boot: "boot-1", seq: 2, silence_ms: 60_000}}
+
+      {:ok, %{rows: [withdrawn]}} =
+        TurnStorage.commit_events(a, scope, %{events: [{:unasked, "q2"}], position: position})
+
+      assert {withdrawn.id, withdrawn.status} == {asked.id, "withdrawn"}
+      assert {state(a, w), rule(a, w)} == {"open", "open"}
+    end
+  end
+
   # A declared restore of the server, marked by the platform first.
   defp restore!(a) do
     {:ok, _} = Arca.SecurityTransitions.mark_restore(Arca.Test.Actor.platform(), :none)

@@ -1677,6 +1677,7 @@ defmodule Aqua.Providers.Thread do
          :ok <- Tape.reply(ctx, id, question, reply) do
       {:ok, %{replied: true}}
     else
+      {:error, :not_found} -> {:error, {:not_found, "question", question}}
       {:error, reason} -> {:error, refusal(reason, id)}
     end
   end
