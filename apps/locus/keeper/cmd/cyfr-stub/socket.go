@@ -19,11 +19,11 @@ func (s socket) list() (any, *rpcError) {
 	if err := toolsock.Ask(string(s), toolsock.Request{Op: "list"}, &listing); err != nil {
 		return nil, &rpcError{Code: -32603, Message: unreachable}
 	}
-	tools := make(given, 0, len(listing.Tools))
+	tools := make([]tool, 0, len(listing.Tools))
 	for _, t := range listing.Tools {
 		tools = append(tools, listed(t))
 	}
-	return tools.list()
+	return map[string]any{"tools": tools}, nil
 }
 
 func (s socket) call(params json.RawMessage) (callResult, *rpcError) {
@@ -40,5 +40,3 @@ func (s socket) call(params json.RawMessage) (callResult, *rpcError) {
 	}
 	return callResult{Content: []content{{Type: "text", Text: result.Text}}, IsError: result.IsError}, nil
 }
-
-func (socket) holds() bool { return true }

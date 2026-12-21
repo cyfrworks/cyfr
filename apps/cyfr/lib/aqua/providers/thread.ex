@@ -1912,12 +1912,12 @@ defmodule Aqua.Providers.Thread do
 
   defp may_keep([title]),
     do:
-      ", though #{title} may keep some of its own files until its folder is emptied on the " <>
+      ", though #{title} may keep some of it in its own files until its folder is emptied on the " <>
         "Programs page"
 
   defp may_keep(titles),
     do:
-      ", though #{and_list(titles)} may keep some of their own files until their folders are " <>
+      ", though #{and_list(titles)} may keep some of it in their own files until their folders are " <>
         "emptied on the Programs page"
 
   defp and_list(names),

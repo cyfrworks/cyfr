@@ -115,17 +115,14 @@ while [ ! -s "$HOME/` + name + `" ]; do sleep 0.01; done
 `
 }
 
-// A check's command that ends well while a detached child still holds its
-// output reads as ended well.
-func TestACheckThatEndsWellBesideADetachedChildEndsWell(t *testing.T) {
+// A command that ends well while a detached child still holds its output
+// reads as ended well.
+func TestACommandThatEndsWellBesideADetachedChildEndsWell(t *testing.T) {
 	home := scratchHome(t)
-	putScript(t, home, `case "$1" in --version) echo 2.1.337; exit 0 ;; esac
-`+detached(t, home, "d1")+"echo OK")
-	p := program("standin", "", nil, [3]int{1, 0, 0})
-	p.Check = []string{"-p"}
-	d := serveLive(t, p, []string{"standin"}, home)
-	if got := d.ask(`{"t":"check","id":"k1"}`); got["t"] != "ready" {
-		t.Fatalf("a check that ended well is ready: %v", got)
+	putScript(t, home, detached(t, home, "d1")+"echo 2.1.337")
+	d := serveLive(t, program("standin", "", nil, [3]int{1, 0, 0}), []string{"standin"}, home)
+	if got := d.ask(`{"t":"status","id":"k1"}`); got["program"] != "available" || got["version"] != "2.1.337" {
+		t.Fatalf("a version named well is read: %v", got)
 	}
 }
 

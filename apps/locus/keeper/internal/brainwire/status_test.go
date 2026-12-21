@@ -123,7 +123,7 @@ func TestAStatusSaysWhatTheProgramSaysOfItsAccount(t *testing.T) {
 // it does not offer it refuses, running nothing.
 func TestAStatusOffersWhatTheDriverDoes(t *testing.T) {
 	p := program("standin", "exit 1", []string{"update"}, [3]int{2, 1, 318})
-	p.Check = []string{"-p"}
+	p.Checks = func(*Probe) bool { return true }
 	for version, offers := range map[string][]any{
 		"2.1.337": {"update", "check"}, "2.1.0": {"update"}, "none": {}, "blocked": {}, "": {"install"},
 	} {
@@ -140,7 +140,7 @@ func TestAStatusOffersWhatTheDriverDoes(t *testing.T) {
 	}
 	// A driver whose check needs a later version than its floor offers it
 	// from there, an account that did not answer beside it or not.
-	p.Check, p.Checks = nil, func(probe *Probe) bool { return probe.AtLeast([3]int{2, 1, 340}) }
+	p.Checks = func(probe *Probe) bool { return probe.AtLeast([3]int{2, 1, 340}) }
 	p.Account = saying(Account{}, ErrUnanswered)
 	for version, offers := range map[string][]any{"2.1.337": {"update"}, "2.1.340": {"update", "check"}} {
 		home := scratchHome(t)
@@ -157,9 +157,6 @@ func TestAStatusOffersWhatTheDriverDoes(t *testing.T) {
 	}
 	if got := asked(t, p, home, "update"); got["reason"] != "Stand-in has no documented way to be updated, so CYFR does not offer it." || got["program"] != "available" {
 		t.Fatalf("an update not offered: %v", got)
-	}
-	if got := asked(t, p, home, "check"); got["reason"] != "This row's command runs no program CYFR checks." {
-		t.Fatalf("a check not offered: %v", got)
 	}
 	if _, err := os.Stat(filepath.Join(home, "ran")); !os.IsNotExist(err) {
 		t.Fatalf("nothing ran: %v", err)

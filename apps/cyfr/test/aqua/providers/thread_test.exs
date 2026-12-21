@@ -1428,7 +1428,7 @@ defmodule Aqua.Providers.ThreadTest do
       worked_on!(thread, leaves)
 
       assert sentence(ctx, thread) ==
-               "It cannot be brought back, though Claude Code may keep some of its own files " <>
+               "It cannot be brought back, though Claude Code may keep some of it in its own files " <>
                  "until its folder is emptied on the Programs page."
     end
 
@@ -1453,7 +1453,7 @@ defmodule Aqua.Providers.ThreadTest do
 
       assert sentence(ctx, target) ==
                "Work running in #{reader.title} stops, and it cannot be brought back, though " <>
-                 "Claude Code may keep some of its own files until its folder is emptied on the " <>
+                 "Claude Code may keep some of it in its own files until its folder is emptied on the " <>
                  "Programs page."
     end
 

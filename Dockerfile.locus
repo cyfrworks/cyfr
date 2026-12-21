@@ -383,10 +383,9 @@ COPY --from=guest /out/ /usr/lib/cyfr/guest/
 # CYFR's drivers and the stub, in /opt/cyfr/bin alone, which is first on a
 # kept program's PATH (apps/locus/keeper/internal/stage/spec.go), so a
 # command of the same name a person installs is never found in their place.
-# The MCP stdio server a harness the backends role runs reaches CYFR's
-# tools through (Claude Code, which its brain driver cyfr-claude-code sets
-# it up for): it answers each call from the answer CYFR puts in the call's
-# input, and holds nothing.
+# The MCP stdio server through which each harness a brain driver runs
+# reaches CYFR's tools: it asks the driver's socket for the list and for
+# each call's answer, and holds nothing.
 COPY --from=keeper /out/cyfr-stub /opt/cyfr/bin/cyfr-stub
 # Aqua's browser: the command of a person's browser row, which the backends
 # role runs on a terminal in the row's kept home. It starts the image's

@@ -17,7 +17,17 @@ const (
 	// StatusWait bounds a whole status, the version read and the account
 	// (the vector's status_wait_ms).
 	StatusWait = 50 * time.Second
+	// CheckWait bounds a driver's whole answer to a `check`, what it leaves
+	// removed (the vector's check_wait_ms).
+	CheckWait = 50 * time.Second
 )
+
+func orDefault(d, otherwise time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return otherwise
+}
 
 // Account is what a program's own account answer says: Standing one of the
 // wire's `accounts`, Plan the plan it names beside SignedIn, and
@@ -125,11 +135,7 @@ func (c *Conn) status(id string, cancel <-chan struct{}) *Event {
 	if c.program.Account != nil {
 		account, err = c.program.Account(probe)
 	}
-	checks := len(c.program.Check) > 0
-	if c.program.Checks != nil {
-		checks = c.program.Checks(probe)
-	}
-	e.Set("offers", c.offered(program, checks))
+	e.Set("offers", c.offered(program, c.program.Checks != nil && c.program.Checks(probe)))
 	if err != nil {
 		// No `account` member says it did not answer.
 		fmt.Fprintf(c.ErrOut, "%s: the account: %v\n", c.name, err)
