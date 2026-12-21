@@ -176,9 +176,9 @@ func (c *Conn) Refuse(id, reason string) error {
 }
 
 // refuseStanding refuses the command `id` for `reason`, saying how the
-// program stands.
-func (c *Conn) refuseStanding(id, reason, program string) error {
-	return c.Emit(NewEvent("refused").Set("id", id).Set("reason", reason).Set("program", program))
+// program stands and the version it named, "" for none.
+func (c *Conn) refuseStanding(id, reason, program, version string) error {
+	return c.Emit(NewEvent("refused").Set("id", id).Set("reason", reason).Set("program", program).SetOptional("version", version))
 }
 
 // RefuseSignedOut refuses the command `id` for `reason`, saying that the
@@ -305,7 +305,7 @@ func Unserved(c *Conn, end Fatal) int {
 // command reads one command and hands it to the driver, but for what
 // brainwire answers for every driver: `update`, `sign_in`, `code`,
 // `status` and `check`, and, before the driver first runs its program for
-// anything but the first four, the program's version held to its floor,
+// anything else, the program's version held to its floor,
 // which ends a start (`outdated` or `unsupported`) and refuses any other.
 func (c *Conn) command(d Driver, line []byte) error {
 	if line == nil {
@@ -329,6 +329,8 @@ func (c *Conn) command(d Driver, line []byte) error {
 		return c.startCode(Str(members, "id"), Str(members, "code"), given)
 	case "status":
 		return c.startStatus(Str(members, "id"))
+	case "check":
+		return c.startCheck(Str(members, "id"))
 	}
 	if c.program != nil && !c.checkedOnce {
 		c.checkedOnce = true
@@ -351,19 +353,16 @@ func (c *Conn) checked(d Driver, t string, members map[string]json.RawMessage) e
 		if t == "start" {
 			return Fail(1, refusal.why, refusal.words)
 		}
-		return c.refuseStanding(Str(members, "id"), refusal.words, refusal.program)
+		return c.refuseStanding(Str(members, "id"), refusal.words, refusal.program, refusal.version)
 	}
 	// Its forget may need no program (cmd/cyfr-acp removes files).
-	if t == "models" || t == "check" {
+	if t == "models" {
 		switch p := c.program; c.stands {
 		case Missing:
-			return c.refuseStanding(Str(members, "id"), p.Title+" is not installed.", Missing)
+			return c.refuseStanding(Str(members, "id"), p.Title+" is not installed.", Missing, "")
 		case Blocked:
-			return c.refuseStanding(Str(members, "id"), p.Title+" is in its folder and cannot be run.", Blocked)
+			return c.refuseStanding(Str(members, "id"), p.Title+" is in its folder and cannot be run.", Blocked, "")
 		}
-	}
-	if t == "check" {
-		return c.startCheck(Str(members, "id"))
 	}
 	return d.Command(t, members)
 }

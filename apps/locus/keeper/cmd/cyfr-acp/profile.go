@@ -206,8 +206,8 @@ func programOf(p *profile) brainwire.Program {
 	switch p {
 	case cursor:
 		program.Account = acpAccount(p)
-	case opencode:
-		program.Check = acpCheck(p, "opencode.json", toolsOff)
+	case antigravity:
+		program.Account = agyAccount
 	}
 	return program
 }
@@ -227,9 +227,7 @@ var antigravity = &profile{
 		// Seen in Antigravity 1.5.26 with no terminal: a Google page, and
 		// its code, or the address landed on, read on its input.
 		SignIn: brainwire.SignIn{Words: []string{"acp", "--login"}, Way: brainwire.WayLinkCode, Hosts: []string{"accounts.google.com"}},
-		// No check: its one-message command documents no way to turn its
-		// tools off.
-		Account: agyAccount},
+		Check:  []string{"-p", brainwire.CheckMessage}},
 	steer:     steerPrompt,
 	sessionID: brainwire.IsUUID,
 	signedOut: -32000,
@@ -410,7 +408,8 @@ var opencode = &profile{
 		Update: []string{"upgrade"}, VersionWords: []string{"--version"}, VersionLine: "opencode v%s", Floor: [3]int{2, 4, 1},
 		// No sign-in CYFR runs: its free models need none, and a provider's
 		// is made on its own terminal.
-		Account: openCodeAccount},
+		Account: openCodeAccount,
+		Check:   []string{"run", "--archived", brainwire.CheckMessage}},
 	steer: steerRequest,
 	// Seen in OpenCode 2.4.1: `_session/steering` answers
 	// {"outcome":"injected"} while a turn runs, and
@@ -561,14 +560,15 @@ var cursor = &profile{
 	title: "Cursor",
 	args:  []string{"acp"},
 	program: brainwire.Program{Word: "cursor-agent", Install: "curl https://cursor.com/install -fsS | bash",
-		// No update: Cursor documents no command for it that CYFR has read.
-		VersionWords: []string{"--version"}, VersionLine: "%s", Floor: [3]int{2026, 11, 22},
+		// Its own help (2026.12.15-99da7c2) names it: "agent update [options]:
+		// Update Cursor Agent to the latest version", `agent` and
+		// `cursor-agent` being one file as its installer leaves them.
+		Update: []string{"update"}, VersionWords: []string{"--version"}, VersionLine: "%s", Floor: [3]int{2026, 11, 22},
 		// Seen in Cursor 2026.12.04-3564be9 with no terminal: a page of
 		// Cursor's, the login waiting for the sign-in there. NO_OPEN_BROWSER
 		// keeps it from running a browser opener of its own first.
-		SignIn: brainwire.SignIn{Words: []string{"login"}, Env: []string{"NO_OPEN_BROWSER=1"}, Way: brainwire.WayLink, Hosts: []string{"cursor.com"}}},
-	// No check either: no documented way answers one message with its
-	// tools off.
+		SignIn: brainwire.SignIn{Words: []string{"login"}, Env: []string{"NO_OPEN_BROWSER=1"}, Way: brainwire.WayLink, Hosts: []string{"cursor.com"}},
+		Check:  []string{"-p", "--mode", "ask", "--trust", brainwire.CheckMessage}},
 	steer: steerLater,
 	// Seen in Cursor 2026.11.22-e9042b2: crypto.randomUUID() names each.
 	sessionID: brainwire.IsUUID,

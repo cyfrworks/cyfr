@@ -78,7 +78,7 @@ defmodule Opus.Brain.Wire do
   # the driver does with it by a documented way; and what an `updated` did.
   @programs ~w(missing blocked outdated available unknown)
   @accounts ~w(signed_in key signed_out not_needed unknown)
-  @offers ~w(update check)
+  @offers ~w(install update check)
   @changes ~w(installed changed unchanged unknown)
   # How a program's login goes on once it has named its page.
   @ways ~w(link_code link)
@@ -135,8 +135,14 @@ defmodule Opus.Brain.Wire do
     "accepted" => {~w(t id), [], %{"id" => :id}},
     "later" => {~w(t id), [], %{"id" => :id}},
     "refused" =>
-      {~w(t id reason), ~w(account program),
-       %{"id" => :id, "reason" => :string, "account" => :signed_out, "program" => :program}},
+      {~w(t id reason), ~w(account program version),
+       %{
+         "id" => :id,
+         "reason" => :string,
+         "account" => :signed_out,
+         "program" => :program,
+         "version" => :id
+       }},
     "text" =>
       {~w(t gen message delta), ~w(work),
        %{"gen" => :count, "work" => :id, "message" => :id, "delta" => :string}},
@@ -577,15 +583,17 @@ defmodule Opus.Brain.Wire do
       Map.has_key?(usage, "result") != Map.has_key?(usage, "total") and
         Map.has_key?(usage, "models") != (usage["accounting"] == "unavailable")
 
-  # A status names a version exactly beside a program that named one, an
-  # account beside an available one alone, a plan beside an account and
+  # A status and a refusal name a version exactly beside a program that named
+  # one. A status names an account beside an available one alone, a plan beside an account and
   # connections beside a key.
   defp one_measure?(%{"t" => "status", "program" => program} = status),
     do:
-      Map.has_key?(status, "version") == program in ~w(outdated available) and
+      named?(status) and
         (not Map.has_key?(status, "account") or program == "available") and
         (not Map.has_key?(status, "plan") or status["account"] == "signed_in") and
         (not Map.has_key?(status, "connections") or status["account"] == "key")
+
+  defp one_measure?(%{"t" => "refused"} = refused), do: named?(refused)
 
   # An update's versions are the ones its change says.
   defp one_measure?(%{"t" => "updated", "change" => change} = updated) do
@@ -599,6 +607,9 @@ defmodule Opus.Brain.Wire do
   end
 
   defp one_measure?(_message), do: true
+
+  defp named?(event),
+    do: Map.has_key?(event, "version") == event["program"] in ~w(outdated available)
 
   defp of_type?(:id, value), do: id?(value)
   defp of_type?(:string, value), do: is_binary(value)

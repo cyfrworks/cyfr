@@ -201,29 +201,3 @@ func TestAStatusSaysWhatCodexsAccountReadSays(t *testing.T) {
 		})
 	}
 }
-
-// A check is one turn of a thread Codex keeps nothing of, ready only once
-// it completed having said something; a failed turn is refused in the words
-// of its error, and a question ends it unanswered.
-func TestACheckIsReadyOnlyOnACompletedTurnThatSaidSomething(t *testing.T) {
-	for words, reason := range map[string]string{
-		"":        "",
-		"silent":  "OpenAI Codex did not answer CYFR's check: its answer was empty",
-		"fail":    "OpenAI Codex did not answer CYFR's check: HARNESS-WORDS unexpected status 401 Unauthorized, sign in at https://example.invalid",
-		"approve": "OpenAI Codex did not answer CYFR's check: it asked a question, which a check does not answer",
-	} {
-		t.Run(words, func(t *testing.T) {
-			t.Setenv("FAKE_CHECK", words)
-			s := startProgram(t)
-			s.expect("hello")
-			s.send(map[string]any{"t": "check", "id": "k1"})
-			e := s.next()
-			if reason == "" && e["t"] != "ready" || reason != "" && e["reason"] != reason {
-				t.Fatalf("%v, not %q", e, reason)
-			}
-			if asked, _ := os.ReadFile(filepath.Join(s.home, "asked")); strings.Count(string(asked), "turn/start") != 1 {
-				t.Fatalf("one message: %q", asked)
-			}
-		})
-	}
-}

@@ -796,11 +796,6 @@ func fakeACP() int {
 		case strings.Contains(words, "missing"):
 			chunk("one count missing")
 			finish(map[string]any{"stopReason": "end_turn", "usage": map[string]any{"inputTokens": 100, "outputTokens": 20, "cachedReadTokens": 30}})
-		case words == "silent":
-			finish(map[string]any{"stopReason": "end_turn"})
-		case words == "free-limit":
-			// OpenCode 2.6.6's answer at its free cap.
-			write(json.RawMessage(`{"jsonrpc":"2.0","id":` + string(state.active) + `,"error":{"code":-32603,"message":"Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.","data":{"service":"session","errorName":"provider.free-limit","status":429,"retryAfterMs":4472000}}}`))
 		case strings.Contains(words, "nousage"):
 			chunk("none counted")
 			finish(map[string]any{"stopReason": "end_turn"})
@@ -853,16 +848,22 @@ func fakeACP() int {
 					"agentInfo":   map[string]any{"name": "OpenCode", "version": version}})
 			case m.Method == "initialize":
 				version := "1.5.16"
+				auth := map[string]any{"logout": map[string]any{}}
+				if os.Getenv("FAKE_AUTH_STATUS") != "" {
+					auth["status"] = map[string]any{}
+				}
 				sessionCaps := map[string]any{"close": map[string]any{}, "load": map[string]any{}, "list": map[string]any{}}
 				if os.Getenv("FAKE_NO_RESUME") == "" {
 					sessionCaps["resume"] = map[string]any{}
 				}
 				caps := map[string]any{"loadSession": os.Getenv("FAKE_NO_LOAD") == "", "promptCapabilities": map[string]any{"image": true, "audio": false, "embeddedContext": true},
-					"sessionCapabilities": sessionCaps, "auth": map[string]any{"logout": map[string]any{}},
+					"sessionCapabilities": sessionCaps, "auth": auth,
 					"_meta": map[string]any{"antigravity": map[string]any{"tier": true, "systemPrompt": map[string]any{"append": os.Getenv("FAKE_NO_APPEND") == ""}}}}
 				answer(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": caps,
 					"agentInfo":   map[string]any{"name": "Antigravity ACP Server", "version": version},
 					"authMethods": []any{map[string]any{"id": "oauth-personal", "name": "Log in with Google"}}})
+			case m.Method == "auth/status" && os.Getenv("FAKE_AUTH_STATUS") != "":
+				answer(m.ID, json.RawMessage(os.Getenv("FAKE_AUTH_STATUS")))
 			case signedOut && strings.HasPrefix(m.Method, "session/") && m.Method != "session/cancel":
 				failWith(m.ID, -32000, "Authentication required")
 			case m.Method == "session/new":
@@ -998,9 +999,6 @@ func fakeACP() int {
 					if block, _ := b.(map[string]any); block["type"] == "text" {
 						words = fmt.Sprint(block["text"])
 					}
-				}
-				if words == brainwire.CheckMessage {
-					words = os.Getenv("FAKE_CHECK")
 				}
 				if words == "die" {
 					return 3

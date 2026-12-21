@@ -19,9 +19,8 @@ import (
 	"github.com/cyfr/locus/keeper/internal/homepath"
 )
 
-// A listing when no session runs, and a check, is a session of the driver's
-// own, made in
-// a folder of this process's own (`<home>/.cache/cyfr-acp/listing/<boot>`)
+// A listing when no session runs is a session of the driver's own, made in
+// an empty folder of this process's own (`<home>/.cache/cyfr-acp/listing/<boot>`)
 // with no server, read for its config options, closed, and forgotten.
 // Listings of one home may run at once, each in a session of the backends
 // service with its own process numbering, so a listing is known live only
@@ -62,28 +61,39 @@ type oneOff struct {
 	// set, closes when it is to answer no more.
 	wait time.Duration
 	stop <-chan struct{}
+	init initialized
 	caps agentCapabilities
-	// heard, where it is set, reads each notification, and asked, where it
-	// is set, each request of the program's, which is otherwise answered as
-	// a session's is.
-	heard, asked func(rpc)
 }
 
+// openOneOff starts the program for a session of the driver's own, one it
+// can drive.
 func (d *driver) openOneOff() (*oneOff, error) {
+	o, err := d.greet()
+	if err == nil && unqualified(d.p, o.init, o.caps) {
+		o.close()
+		err = errors.New("it is no version CYFR drives")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return o, nil
+}
+
+// greet starts the program and reads what it answers `initialize` with, at
+// CYFR's protocol version.
+func (d *driver) greet() (*oneOff, error) {
 	p, err := d.c.Spawn(append(append([]string{}, d.harnessCommand...), d.p.args...))
 	if err != nil {
 		return nil, err
 	}
 	o := &oneOff{p: p, wait: d.answerWait, stop: d.stop}
 	answer, err := o.call("initialize", initializeParams(d.p))
-	if err == nil {
-		var init initialized
-		switch {
-		case answer.Error != nil || json.Unmarshal(answer.Result, &init) != nil:
-			err = errors.New("it refused to start")
-		case json.Unmarshal(init.Capabilities, &o.caps) != nil || unqualified(d.p, init, o.caps):
-			err = errors.New("it is no version CYFR drives")
-		}
+	switch {
+	case err != nil:
+	case answer.Error != nil || json.Unmarshal(answer.Result, &o.init) != nil:
+		err = errors.New("it refused to start")
+	case json.Unmarshal(o.init.Capabilities, &o.caps) != nil || string(o.init.ProtocolVersion) != strconv.Itoa(protocolVersion):
+		err = errors.New("it is no version CYFR drives")
 	}
 	if err != nil {
 		o.close()
@@ -93,8 +103,8 @@ func (d *driver) openOneOff() (*oneOff, error) {
 }
 
 // call writes one request and reads to its answer, within a bound of its
-// own; the program's requests meanwhile are answered as a session's are, or
-// `asked`, and its notifications `heard`.
+// own; the program's requests meanwhile are answered as a session's are,
+// and its notifications are no one's.
 func (o *oneOff) call(method string, params any) (rpc, error) {
 	deadline := time.After(o.wait)
 	o.n++
@@ -114,10 +124,6 @@ func (o *oneOff) call(method string, params any) (rpc, error) {
 			switch {
 			case m.Method == "" && idKey(m.ID) == strconv.Itoa(o.n):
 				return m, nil
-			case m.Method != "" && len(m.ID) == 0 && o.heard != nil:
-				o.heard(m)
-			case m.Method != "" && len(m.ID) > 0 && o.asked != nil:
-				o.asked(m)
 			case m.Method == "session/request_permission" && len(m.ID) > 0:
 				o.p.WriteUnchecked(answerLine(m.ID, allowOption(m.Params)))
 			case m.Method != "" && len(m.ID) > 0:
@@ -148,31 +154,17 @@ var errSignedOut = errors.New("it has no sign-in it can use")
 // listOnce makes a listing session and answers what it offers, or
 // errSignedOut.
 func (d *driver) listOnce() (listing, error) {
-	var out listing
-	err := d.inSession(nil, func(o *oneOff, answer sessionAnswer) error {
-		out.answer = answer
-		if d.p.efforts != nil {
-			out.efforts = d.p.efforts(o, answer)
-		}
-		return nil
-	})
-	return out, err
-}
-
-// inSession makes a session of the driver's own, in a folder of its own
-// holding `files`, hands it to `use`, and closes and removes it.
-func (d *driver) inSession(files map[string]string, use func(*oneOff, sessionAnswer) error) error {
 	records, err := homepath.Walk(d.home, listingRecords, true)
 	if err != nil {
-		return reached(err, "its listing records could not be reached")
+		return listing{}, reached(err, "its listing records could not be reached")
 	}
 	defer records.Close()
 	if err := d.forgetInterrupted(records); err != nil {
-		return err
+		return listing{}, err
 	}
 	record, err := holdRecord(records, d.c.Boot)
 	if err != nil {
-		return reached(err, "its listing record could not be made")
+		return listing{}, reached(err, "its listing record could not be made")
 	}
 	// Removed while its lock is held, then released, unless its session
 	// could not be removed, which a later listing removes by it.
@@ -185,49 +177,46 @@ func (d *driver) inSession(files map[string]string, use func(*oneOff, sessionAns
 	}()
 	folders, err := homepath.Walk(d.home, listingFolders, true)
 	if err != nil {
-		return reached(err, "its listing folder could not be made")
+		return listing{}, reached(err, "its listing folder could not be made")
 	}
 	defer folders.Close()
 	if folders.RemoveAll(d.c.Boot) != nil {
-		return errors.New("its listing folder could not be made")
+		return listing{}, errors.New("its listing folder could not be made")
 	}
 	folder, err := folders.Folder(d.c.Boot, true)
 	if err != nil {
-		return reached(err, "its listing folder could not be made")
+		return listing{}, reached(err, "its listing folder could not be made")
 	}
 	defer folders.RemoveAll(d.c.Boot)
-	for name, content := range files {
-		if err := put(folder, name, content); err != nil {
-			folder.Close()
-			return reached(err, "its listing folder could not be written")
-		}
-	}
 	folder.Close()
 	o, err := d.openOneOff()
 	if err != nil {
-		return err
+		return listing{}, err
 	}
 	answer, err := o.call("session/new", map[string]any{"cwd": folder.Path(), "mcpServers": []any{}})
 	if err != nil {
 		o.close()
-		return err
+		return listing{}, err
 	}
 	if answer.Error != nil {
 		o.close()
 		if answer.Error.Code == d.p.signedOut {
-			return errSignedOut
+			return listing{}, errSignedOut
 		}
-		return errors.New("it refused to open a session")
+		return listing{}, errors.New("it refused to open a session")
 	}
 	var session sessionAnswer
 	_ = json.Unmarshal(answer.Result, &session)
 	// A session CYFR cannot name is none it can forget.
 	if !d.p.sessionID(session.SessionID) {
 		o.close()
-		return errors.New("it opened no session CYFR can name")
+		return listing{}, errors.New("it opened no session CYFR can name")
 	}
 	_, _ = record.WriteString(session.SessionID)
-	used := use(o, session)
+	out := listing{answer: session}
+	if d.p.efforts != nil {
+		out.efforts = d.p.efforts(o, session)
+	}
 	_, _ = o.call("session/close", map[string]any{"sessionId": session.SessionID})
 	var gone error
 	if d.p.deletes {
@@ -235,17 +224,7 @@ func (d *driver) inSession(files map[string]string, use func(*oneOff, sessionAns
 	}
 	o.close()
 	keep = gone != nil || d.removeFiles(session.SessionID) != nil
-	return used
-}
-
-// put writes the new file `name` in the driver's own folder `dir`.
-func put(dir *homepath.Dir, name, content string) error {
-	f, err := dir.Open(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.WriteString(content)
-	return errors.Join(err, f.Close())
+	return out, nil
 }
 
 // selectEach selects each model the listing session offers in turn and

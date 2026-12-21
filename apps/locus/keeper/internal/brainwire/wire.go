@@ -140,7 +140,7 @@ var phases = []string{"start", "end"}
 var accounts = []string{SignedIn, KeySet, SignedOut, NotNeeded, Unknown}
 var programs = []string{Missing, Blocked, Outdated, Available, Unknown}
 var changes = []string{Installed, Changed, Unchanged, Unknown}
-var offers = []string{"update", "check"}
+var offers = []string{"install", "update", "check"}
 var ways = []string{WayLinkCode, WayLink}
 var errorTypes = []string{"invalid_request", "authentication", "rate_limited", "overloaded", "provider_error", "unknown_model"}
 var mediaTypes = map[string][]string{
@@ -190,8 +190,8 @@ var Events = map[string]Spec{
 	"gone":     {[]string{"t"}, nil, map[string]fieldType{}},
 	"accepted": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 	"later":    {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
-	"refused": {[]string{"t", "id", "reason"}, []string{"account", "program"},
-		map[string]fieldType{"id": tID, "reason": tString, "account": tSignedOut, "program": tProgram}},
+	"refused": {[]string{"t", "id", "reason"}, []string{"account", "program", "version"},
+		map[string]fieldType{"id": tID, "reason": tString, "account": tSignedOut, "program": tProgram, "version": tID}},
 	"text": {[]string{"t", "gen", "message", "delta"}, []string{"work"},
 		map[string]fieldType{"gen": tCount, "work": tID, "message": tID, "delta": tString}},
 	"said": {[]string{"t", "gen", "message", "text"}, []string{"work"},
@@ -408,6 +408,8 @@ func messageOK(t string, members map[string]json.RawMessage, s Spec) bool {
 	switch t {
 	case "status":
 		return statusOK(members)
+	case "refused":
+		return namedOK(members)
 	case "updated":
 		return updatedOK(members)
 	}
@@ -421,10 +423,18 @@ func messageOK(t string, members map[string]json.RawMessage, s Spec) bool {
 func statusOK(members map[string]json.RawMessage) bool {
 	program, account := Str(members, "program"), Str(members, "account")
 	has := func(name string) bool { _, ok := members[name]; return ok }
-	return has("version") == (program == Outdated || program == Available) &&
+	return namedOK(members) &&
 		(!has("account") || program == Available) &&
 		(!has("plan") || account == SignedIn) &&
 		(!has("connections") || account == KeySet)
+}
+
+// namedOK says whether an event names a version exactly beside a program
+// that named one.
+func namedOK(members map[string]json.RawMessage) bool {
+	program := Str(members, "program")
+	_, named := members["version"]
+	return named == (program == Outdated || program == Available)
 }
 
 // updatedOK says whether an update's versions are the ones its change

@@ -223,7 +223,7 @@ func readRollout(path string, each func(rolloutEntry)) error {
 }
 
 // oneOff is an app-server of a command's own, started for a few requests
-// and closed after: a removal, a listing, a status or a check. Its errors
+// and closed after: a removal, a listing or a status. Its errors
 // are the driver's own sentences, never Codex's or the system's words,
 // since a refusal carries them to the wire.
 type oneOff struct {
@@ -231,11 +231,6 @@ type oneOff struct {
 	n int
 	// stop closes when it is to answer no more.
 	stop <-chan struct{}
-	// heard, where it is set, reads each notification.
-	heard func(rpc)
-	// asked, where it is set, ends the wait at a request of Codex's, which
-	// is otherwise refused.
-	asked error
 }
 
 // openOneOff starts an app-server by `spawn` and says hello to it, for at
@@ -270,66 +265,41 @@ func (d *driver) openOneOff() (*oneOff, error) {
 	}, stop)
 }
 
-// call writes the request `build` makes and reads to its answer.
+// call writes the request `build` makes and reads to its answer; the
+// requests of Codex's meanwhile are answered as a session's are, and its
+// notifications are no one's.
 func (o *oneOff) call(build func(id string) []byte) (rpc, error) {
 	o.n++
 	id := fmt.Sprintf("cyfr-once-%d", o.n)
 	if err := o.p.Write(build(id)); err != nil {
 		return rpc{}, errors.New("it ended before it was asked")
 	}
-	var answer *rpc
-	err := o.read(func(m rpc) bool {
-		var got string
-		if _ = json.Unmarshal(m.ID, &got); m.Method == "" && got == id {
-			answer = &m
-		}
-		return answer != nil
-	})
-	if err != nil {
-		return rpc{}, err
-	}
-	return *answer, nil
-}
-
-// until reads on until `over` holds after a line.
-func (o *oneOff) until(over func() bool) error {
-	if over() {
-		return nil
-	}
-	return o.read(func(rpc) bool { return over() })
-}
-
-// read reads Codex's lines until `last` takes one as the last: its
-// requests are answered as a session's are, and its notifications heard.
-func (o *oneOff) read(last func(rpc) bool) error {
 	for {
 		select {
 		case line := <-o.p.Lines:
 			if line == nil {
-				return errors.New("it wrote a line past its bound")
+				return rpc{}, errors.New("it wrote a line past its bound")
 			}
 			var m rpc
 			if json.Unmarshal(line, &m) != nil {
 				continue
 			}
+			var got string
+			_ = json.Unmarshal(m.ID, &got)
 			switch {
+			case m.Method == "" && got == id:
+				return m, nil
 			case m.Method == "currentTime/read" && len(m.ID) > 0:
 				answer, _ := allowed(m.Method, m.Params, time.Now().Unix())
 				o.p.WriteUnchecked(answerLine(m.ID, answer))
-			case m.Method != "" && len(m.ID) > 0 && o.asked != nil:
-				return o.asked
 			case m.Method != "" && len(m.ID) > 0:
+				// No session runs in it, so it asks for nothing CYFR answers.
 				o.p.WriteUnchecked(refuseLine(m.ID, m.Method))
-			case m.Method != "" && o.heard != nil:
-				o.heard(m)
-			}
-			if last(m) {
-				return nil
 			}
 		case <-o.p.Done:
-			return errors.New("it ended before it answered")
+			return rpc{}, errors.New("it ended before it answered")
 		case <-o.stop:
-			return brainwire.ErrUnanswered
+			return rpc{}, brainwire.ErrUnanswered
 		}
 	}
 }

@@ -1224,30 +1224,17 @@ func TestModelsAreListedWithOrWithoutAStart(t *testing.T) {
 	}
 }
 
-// A start says of the account only that the harness has no sign-in, on the
-// one shape it answers with none, and a listing says nothing of it and
-// lists whatever it is.
-func TestAStartSaysOnlyThatTheHarnessIsSignedOut(t *testing.T) {
-	for _, c := range []struct {
-		account string
-		says    any
-	}{
-		{`{"tokenSource":"none","apiProvider":"firstParty"}`, "signed_out"},
-		{`{"subscriptionType":"max","apiProvider":"firstParty"}`, nil},
-		{`{"tokenSource":"claude.ai","apiProvider":"firstParty"}`, nil},
-		{`{"tokenSource":"none","apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty"}`, nil},
-		{`{"tokenSource":"none","apiProvider":"bedrock"}`, nil},
-		{`{"tokenSource":"none","apiKeySource":null,"apiProvider":"firstParty"}`, nil},
-		{`{"tokenSource":"none","subscriptionType":null,"apiProvider":"firstParty"}`, nil},
-		{`{"TokenSource":"none","apiProvider":"firstParty"}`, nil},
-		{`{"tokenSource":"none"}`, nil},
-		{`{"apiProvider":"firstParty"}`, nil},
-		{`false`, nil},
-		{`null`, nil},
-		{``, nil},
+// A start says nothing of the account, whatever members the harness's answer
+// to `initialize` has or lacks: none of them is documented to say it.
+func TestAStartSaysNothingOfTheAccount(t *testing.T) {
+	for _, account := range []string{
+		`{"tokenSource":"none","apiProvider":"firstParty"}`,
+		`{"subscriptionType":"max","apiProvider":"firstParty"}`,
+		`{"tokenSource":"none","apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty"}`,
+		`false`, ``,
 	} {
-		t.Run(c.account, func(t *testing.T) {
-			t.Setenv("FAKE_ACCOUNT", c.account)
+		t.Run(account, func(t *testing.T) {
+			t.Setenv("FAKE_ACCOUNT", account)
 			s := startDriver(t)
 			s.expect("hello")
 			s.send(map[string]any{"t": "models", "id": "m1"})
@@ -1255,8 +1242,8 @@ func TestAStartSaysOnlyThatTheHarnessIsSignedOut(t *testing.T) {
 				t.Fatalf("the harness's listing: %v", listed)
 			}
 			s.send(map[string]any{"t": "start", "gen": 0, "config": map[string]any{}})
-			if got := s.expect("started"); got["account"] != c.says {
-				t.Fatalf("a start says %v of the account: %v", c.says, got)
+			if got := s.expect("started"); got["account"] != nil {
+				t.Fatalf("a start says nothing of the account: %v", got)
 			}
 		})
 	}

@@ -301,25 +301,6 @@ func (d *driver) models(id string) error {
 // list.
 const unlistedAccess = "The crew member's access is not one CYFR runs Claude Code with, so nothing ran."
 
-// signedOut is SignedOut when an `initialize` answer's `account` says that
-// Claude Code has no sign-in and no key, and "" for any other: a start that
-// answered says no more of the account (status.go does). Signed out is
-// only what 2.1.323 answered on an empty folder: `tokenSource` "none" of
-// `apiProvider` "firstParty", with no `subscriptionType` and no
-// `apiKeySource`.
-func signedOut(response json.RawMessage) string {
-	var answer, members map[string]json.RawMessage
-	if json.Unmarshal(response, &answer) != nil || json.Unmarshal(answer["account"], &members) != nil {
-		return ""
-	}
-	_, plan := members["subscriptionType"]
-	_, key := members["apiKeySource"]
-	if !plan && !key && brainwire.Str(members, "apiProvider") == "firstParty" && brainwire.Str(members, "tokenSource") == "none" {
-		return brainwire.SignedOut
-	}
-	return ""
-}
-
 // listOnce starts a harness only to ask its `initialize` answer, and
 // closes it: the models it lists. Its errors are the driver's own
 // sentences, never the harness's or the system's words, since a refusal
@@ -451,7 +432,7 @@ func (d *driver) controlResponse(l harnessLine) error {
 			held = heldPosts(d.home, s.session, s.pending)
 		}
 		return d.c.Emit(brainwire.NewEvent("started").Set("session", s.session).Set("fresh", !s.resume).Set("held", held).
-			SetOptional("account", signedOut(s.answer)).SetOptional("version", d.c.Version()))
+			SetOptional("version", d.c.Version()))
 	}
 	if a, ok := d.awaiting[answer.RequestID]; ok {
 		id := a.id

@@ -62,12 +62,9 @@ func TestEachProgramIsHeldToItsDriversFloor(t *testing.T) {
 			s = startProgram(t, c.p, c.env)
 			s.expect("hello")
 			s.send(map[string]any{"t": "models", "id": "mdl_1"})
-			words, next := c.p.title+" "+c.below+" is older than ", "; update it on the Programs page."
-			if c.p == cursor {
-				next = "."
-			}
+			words := c.p.title + " " + c.below + " is older than "
 			if e := s.expect("refused"); !strings.HasPrefix(e["reason"].(string), words) ||
-				!strings.HasSuffix(e["reason"].(string), ", the first CYFR drives"+next) {
+				!strings.HasSuffix(e["reason"].(string), ", the first CYFR drives; update it on the Programs page.") {
 				t.Fatalf("the listing is refused with the floor's words: %v", e)
 			}
 			s.end()
@@ -168,7 +165,7 @@ func askedOf(s *wireSession) string {
 }
 
 // Antigravity's account is `agy login --status`'s exit, whatever it prints,
-// from the version that has it; an earlier one cannot tell, unasked.
+// from the version that has it.
 func TestAntigravitysAccountIsItsLoginStatusesExit(t *testing.T) {
 	for _, c := range []struct {
 		version, says string
@@ -180,10 +177,9 @@ func TestAntigravitysAccountIsItsLoginStatusesExit(t *testing.T) {
 		{"1.6.1", "Error: not signed in; run 'agy login' to sign in\n", 0, "signed_in", "--version\nlogin --status\n"},
 		{"1.5.28", "Signed in\n", 1, "signed_out", "--version\nlogin --status\n"},
 		{"1.6.1", "", 2, nil, "--version\nlogin --status\n"},
-		{"1.5.27", "", 0, "unknown", "--version\n"},
 	} {
 		s := commandStandIn(t, antigravity, c.version, c.says, c.status)
-		if e := status(s); e["account"] != c.account || e["version"] != c.version || fmt.Sprint(e["offers"]) != "[update]" {
+		if e := status(s); e["account"] != c.account || e["version"] != c.version || fmt.Sprint(e["offers"]) != "[update check]" {
 			t.Errorf("%s ending %d: %v, not %v", c.version, c.status, e, c.account)
 		}
 		if got := askedOf(s); got != c.asked {
@@ -193,8 +189,76 @@ func TestAntigravitysAccountIsItsLoginStatusesExit(t *testing.T) {
 	}
 }
 
-// OpenCode's account is the connections it lists: any is a key set up, by
-// its provider, and none says nothing, since its free models need none.
+// A program a signal ended while it was asked, as when its box ran out of
+// memory, did not answer: that is no exit, so it is never read as one.
+func TestAProgramASignalEndedDidNotSayItsAccount(t *testing.T) {
+	for _, signal := range []string{"KILL", "SEGV", "TERM"} {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		word := filepath.Join(home, ".local", "bin", "agy")
+		t.Setenv("PATH", filepath.Dir(word)+":/usr/bin:/bin")
+		script := "#!/bin/sh\n[ \"$1\" = --version ] && echo 1.6.1 && exit 0\nkill -" + signal + " $$\n"
+		if err := errors.Join(os.MkdirAll(filepath.Dir(word), 0o755), os.WriteFile(word, []byte(script), 0o755)); err != nil {
+			t.Fatal(err)
+		}
+		s := startDriverWith(t, antigravity, home, func(d *driver) { d.c.Runs(programOf(antigravity), []string{"agy"}, home) })
+		s.expect("hello")
+		if e := status(s); e["program"] != "available" || e["account"] != nil {
+			t.Errorf("ended by %s: %v, not an account it did not say", signal, e)
+		}
+		s.end()
+	}
+}
+
+// An earlier Antigravity is asked in ACP's way where it says it has one, and
+// otherwise cannot tell. Neither that nor Cursor's needs a session's own
+// abilities, a load among them.
+func TestAStatusByACPNeedsNoLoadAndAnEarlierAntigravityIsAskedSo(t *testing.T) {
+	t.Setenv("FAKE_NO_LOAD", "1")
+	for state, account := range map[string]any{"": "unknown", `{"state":"authenticated"}`: "signed_in"} {
+		t.Setenv("FAKE_AUTH_STATUS", state)
+		s := startProgram(t, cursor, "FAKE_CURSOR")
+		s.expect("hello")
+		if e := status(s); e["account"] != account {
+			t.Errorf("Cursor, %s: %v, not %v", state, e, account)
+		}
+		s.end()
+	}
+	t.Setenv("FAKE_CURSOR", "")
+	t.Setenv("FAKE_VERSION", "1.5.27")
+	for state, account := range map[string]any{"": "unknown", `{"state":"unauthenticated"}`: "signed_out"} {
+		t.Setenv("FAKE_AUTH_STATUS", state)
+		s := startProgram(t, antigravity, "")
+		s.expect("hello")
+		if e := status(s); e["version"] != "1.5.27" || e["account"] != account {
+			t.Errorf("Antigravity 1.5.27, %s: %v, not %v", state, e, account)
+		}
+		s.end()
+	}
+}
+
+// Each program is updated by its vendor's own command, run once between two
+// reads of its version.
+func TestEachProgramIsUpdatedByItsVendorsOwnCommand(t *testing.T) {
+	for _, c := range []struct {
+		p              *profile
+		version, words string
+	}{{antigravity, "1.6.1", "update"}, {opencode, "opencode v2.6.6", "upgrade"}, {cursor, "2026.12.15-99da7c2", "update"}} {
+		s := commandStandIn(t, c.p, c.version, "", 0)
+		s.send(map[string]any{"t": "update", "id": "u1"})
+		if e := s.expect("updated"); e["change"] != "unchanged" {
+			t.Errorf("%s: %v", c.p.title, e)
+		}
+		if got := askedOf(s); got != "--version\n"+c.words+"\n--version\n" {
+			t.Errorf("%s was asked %q", c.p.title, got)
+		}
+		s.end()
+	}
+}
+
+// OpenCode's account is the keys it lists, each by its provider. A stored
+// credential may be a key or a sign-in, which its list does not say, and so
+// says nothing, as no connection does.
 func TestOpenCodesAccountIsTheConnectionsItLists(t *testing.T) {
 	// OpenCode 2.6.6's own answers, with nothing set up and with a made-up
 	// OPENAI_API_KEY.
@@ -220,6 +284,9 @@ func TestOpenCodesAccountIsTheConnectionsItLists(t *testing.T) {
 		{"[]\n", 0, "unknown", "<nil>"},
 		{key, 0, "key", "[OpenAI]"},
 		{`[{"id":"a","name":"A","connections":[]}]`, 0, "unknown", "<nil>"},
+		{`[{"id":"a","name":"A","connections":[null]}]`, 0, "unknown", "<nil>"},
+		{`[{"id":"a","name":"A","connections":[{"type":"credential","id":"cred_1","label":"default"}]}]`, 0, "unknown", "<nil>"},
+		{`[{"id":"a","name":"A","connections":[{"type":"credential","id":"cred_1","label":"default"},{"type":"env","name":"A_KEY"}]},{"id":"b","name":"B","connections":[{"type":"credential","id":"cred_2","label":"b"}]}]`, 0, "key", "[A]"},
 		{"No authenticated integrations\n", 0, nil, "<nil>"},
 		{key, 1, nil, "<nil>"},
 		{"", 0, nil, "<nil>"},
@@ -236,8 +303,7 @@ func TestOpenCodesAccountIsTheConnectionsItLists(t *testing.T) {
 }
 
 // Cursor's account is ACP's `auth/status` where it says it has one, and
-// otherwise it cannot tell; no session is made for it, and neither an
-// update nor a check is offered.
+// otherwise it cannot tell; no session is made for it.
 func TestCursorsAccountIsItsAuthStatusWhereItHasOne(t *testing.T) {
 	for state, account := range map[string]any{
 		"": "unknown", `{"state":"authenticated"}`: "signed_in", `{"state":"unauthenticated"}`: "signed_out",
@@ -246,39 +312,11 @@ func TestCursorsAccountIsItsAuthStatusWhereItHasOne(t *testing.T) {
 		t.Setenv("FAKE_AUTH_STATUS", state)
 		s := startProgram(t, cursor, "FAKE_CURSOR")
 		s.expect("hello")
-		if e := status(s); e["account"] != account || fmt.Sprint(e["offers"]) != "[]" {
+		if e := status(s); e["account"] != account {
 			t.Errorf("%s: %v, not %v", state, e, account)
 		}
 		if made, _ := os.ReadDir(filepath.Join(s.home, ".cursor", "acp-sessions")); len(made) != 0 {
 			t.Errorf("%s: a status made a session: %v", state, made)
-		}
-		s.end()
-	}
-}
-
-// OpenCode's check is one prompt in a session of its own, its tools denied,
-// ready only on a turn that ended having said something, and the session is
-// gone after whichever way.
-func TestOpenCodesCheckIsOnePromptInASessionItDeletes(t *testing.T) {
-	const kind = "OpenCode did not answer CYFR's check: "
-	for words, reason := range map[string]any{
-		"":             nil,
-		"silent":       kind + "its answer was empty",
-		"stop:refusal": kind + "its turn did not end",
-		"free-limit":   kind + "Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.",
-	} {
-		t.Setenv("FAKE_CHECK", words)
-		s := startProgram(t, opencode, "FAKE_OPENCODE")
-		s.expect("hello")
-		s.send(map[string]any{"t": "check", "id": "k1"})
-		if e := s.next(); (e["t"] == "ready") != (reason == nil) || e["reason"] != reason {
-			t.Errorf("%q: %v, not %v", words, e, reason)
-		}
-		if store := strings.TrimSpace(openCodeStore(s.home)); store != "" {
-			t.Errorf("%q: the check's session is left: %q", words, store)
-		}
-		if left, _ := os.ReadDir(filepath.Join(s.home, listingRecords)); len(left) != 0 {
-			t.Errorf("%q: its record is left: %v", words, left)
 		}
 		s.end()
 	}

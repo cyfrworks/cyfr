@@ -367,8 +367,8 @@ func (d *driver) response(id string, m rpc) error {
 	}
 	switch w.kind {
 	case "post-account":
-		standing := accountOf(m).Standing
-		if runs(standing) {
+		said, runs := accountOf(m)
+		if runs {
 			d.signedIn = true
 			return d.deliver(w)
 		}
@@ -376,7 +376,7 @@ func (d *driver) response(id string, m rpc) error {
 		switch {
 		case m.Error != nil:
 			return d.c.Refuse(w.id, unreadAccountSentence)
-		case standing == brainwire.SignedOut:
+		case said.Standing == brainwire.SignedOut:
 			return d.c.RefuseSignedOut(w.id, signedOutSentence)
 		}
 		return d.c.Refuse(w.id, unknownAccountSentence)
@@ -442,15 +442,16 @@ func (d *driver) response(id string, m rpc) error {
 
 // accountTypes are the accounts Codex's own schema answers `account/read`
 // with (0.179.0), each with the members it requires beside its type and
-// what it is on the wire.
+// what it is on the wire. A cloud's own credential may be a key or a
+// sign-in, which Codex does not say.
 var accountTypes = map[string]struct {
 	members  []string
 	standing string
 }{
 	"apiKey":        {nil, brainwire.KeySet},
 	"chatgpt":       {[]string{"email", "planType"}, brainwire.SignedIn},
-	"amazonBedrock": {nil, brainwire.KeySet},
-	"gcp":           {nil, brainwire.KeySet},
+	"amazonBedrock": {nil, brainwire.Unknown},
+	"gcp":           {nil, brainwire.Unknown},
 }
 
 // accountOf is what Codex's answer to `account/read` says. The answer has
@@ -462,37 +463,33 @@ var accountTypes = map[string]struct {
 // In that shape no account is signed out where one is required, and not
 // needed where none is (another provider's configuration). A key is there,
 // a dead one's among them. Nothing of the account is kept but that and a
-// ChatGPT account's `planType`.
-func accountOf(m rpc) brainwire.Account {
+// ChatGPT account's `planType`. `runs` says that a turn may be sent: the
+// answer names an account, or that none is needed.
+func accountOf(m rpc) (said brainwire.Account, runs bool) {
 	unknown := brainwire.Account{Standing: brainwire.Unknown}
 	var answer, account map[string]json.RawMessage
 	var requires *bool
 	if m.Error != nil || json.Unmarshal(m.Result, &answer) != nil ||
 		json.Unmarshal(answer["requiresOpenaiAuth"], &requires) != nil || requires == nil ||
 		json.Unmarshal(answer["account"], &account) != nil {
-		return unknown
+		return unknown, false
 	}
 	if account == nil {
 		if *requires {
-			return brainwire.Account{Standing: brainwire.SignedOut}
+			return brainwire.Account{Standing: brainwire.SignedOut}, false
 		}
-		return brainwire.Account{Standing: brainwire.NotNeeded}
+		return brainwire.Account{Standing: brainwire.NotNeeded}, true
 	}
 	kind, known := accountTypes[brainwire.Str(account, "type")]
 	if !known {
-		return unknown
+		return unknown, false
 	}
 	for _, member := range kind.members {
 		if _, present := account[member]; !present {
-			return unknown
+			return unknown, false
 		}
 	}
-	return brainwire.Account{Standing: kind.standing, Plan: brainwire.Str(account, "planType")}
-}
-
-// runs says whether a turn may be sent to Codex as its account stands.
-func runs(standing string) bool {
-	return standing == brainwire.SignedIn || standing == brainwire.KeySet || standing == brainwire.NotNeeded
+	return brainwire.Account{Standing: kind.standing, Plan: brainwire.Str(account, "planType")}, true
 }
 
 // signedOut is all a start says of the account: SignedOut, or "".
@@ -529,8 +526,9 @@ func (d *driver) startStep(s *starting, m rpc) error {
 		s.request = d.nextID("account")
 		return d.h.Write(request(s.request, "account/read", map[string]any{}))
 	case "account":
-		s.account = accountOf(m).Standing
-		d.signedIn = runs(s.account)
+		var said brainwire.Account
+		said, d.signedIn = accountOf(m)
+		s.account = said.Standing
 		if len(s.roots) > 0 {
 			s.stage = "roots"
 			s.request = d.nextID("roots")

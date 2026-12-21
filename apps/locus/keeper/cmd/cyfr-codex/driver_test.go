@@ -686,8 +686,8 @@ var accountAnswers = []struct {
 	{`{"account":{"type":"chatgpt","email":"FAKE-ACCOUNT-CANARY@example.invalid","planType":"plus"},"requiresOpenaiAuth":true}`, "signed_in", "plus"},
 	{`{"account":{"type":"chatgpt","email":null,"planType":"FAKE-ACCOUNT-CANARY@example.invalid"},"requiresOpenaiAuth":true}`, "signed_in", nil},
 	{`{"account":{"type":"apiKey"},"requiresOpenaiAuth":true}`, "key", nil},
-	{`{"account":{"type":"amazonBedrock"},"requiresOpenaiAuth":false}`, "key", nil},
-	{`{"account":{"type":"gcp"},"requiresOpenaiAuth":false}`, "key", nil},
+	{`{"account":{"type":"amazonBedrock"},"requiresOpenaiAuth":false}`, "unknown", nil},
+	{`{"account":{"type":"gcp"},"requiresOpenaiAuth":false}`, "unknown", nil},
 	{`{"account":false,"requiresOpenaiAuth":true}`, "unknown", nil},
 	{`{"account":"","requiresOpenaiAuth":true}`, "unknown", nil},
 	{`{"account":[],"requiresOpenaiAuth":true}`, "unknown", nil},
@@ -700,6 +700,7 @@ var accountAnswers = []struct {
 	{`{"Account":null,"requiresOpenaiAuth":true}`, "unknown", nil},
 	{`{"account":null}`, "unknown", nil},
 	{`{"requiresOpenaiAuth":true}`, "unknown", nil},
+	{`{"requiresOpenaiAuth":false}`, "unknown", nil},
 	// It did not say.
 	{`fail`, nil, nil},
 }

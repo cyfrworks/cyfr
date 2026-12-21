@@ -158,7 +158,9 @@ func TestAStatusSaysWhatClaudesAuthStatusSays(t *testing.T) {
 		{`{"loggedIn":true,"authMethod":"claude.ai","email":"FAKE-CANARY@example.invalid"}`, 0, "signed_in"},
 		{`{"loggedIn":true,"authMethod":"oauth_token"}`, 0, "signed_in"},
 		{`{"loggedIn":true,"authMethod":"api_key_helper"}`, 0, "key"},
-		{`{"loggedIn":true,"authMethod":"third_party"}`, 0, "key"},
+		// Claude Code 2.1.353's own answer with CLAUDE_CODE_USE_BEDROCK and
+		// nothing set up for it.
+		{`{"loggedIn":true,"authMethod":"third_party","apiProvider":"bedrock","loginExpiresAt":null}`, 0, "unknown"},
 		{`{"loggedIn":true,"authMethod":"something_new"}`, 0, "unknown"},
 		// Its JSON and its exit disagree.
 		{`{"loggedIn":false,"authMethod":"none"}`, 0, "unknown"},
@@ -184,35 +186,5 @@ func TestAStatusSaysWhatClaudesAuthStatusSays(t *testing.T) {
 				t.Fatal("nothing else of the account reaches the wire")
 			}
 		})
-	}
-}
-
-// A check is one message with no tool, no server and no session kept, ready
-// only on a result that is no error and holds text.
-func TestACheckIsReadyOnlyOnAResultThatHoldsText(t *testing.T) {
-	const kind = "Claude Code did not answer CYFR's check: "
-	for _, c := range []struct {
-		says   string
-		status int
-		reason any
-	}{
-		{`{"type":"result","subtype":"success","is_error":false,"result":"OK"}`, 0, nil},
-		{`{"type":"result","subtype":"success","is_error":false,"result":""}`, 0, kind + "its answer was empty"},
-		{"", 0, kind + "it gave no result, and status 0"},
-		{"OK", 0, kind + "it gave no result, and status 0"},
-		// Claude Code 2.1.353's own, signed out: `subtype` success, in error.
-		{`{"duration_api_ms":0,"stop_reason":"stop_sequence","total_cost_usd":0,"terminal_reason":"api_error","is_error":true,"num_turns":1,"subtype":"success","api_error_status":null,"api_error":"no_credential","result":"Not logged in · Please run /login","type":"result"}`, 1,
-			kind + "Not logged in · Please run /login"},
-		{`{"type":"result","is_error":true,"result":""}`, 1, kind + "it ended with an error, and status 1"},
-	} {
-		s := claudeStandIn(t, c.says, c.status)
-		s.send(map[string]any{"t": "check", "id": "k1"})
-		if e := s.next(); (e["t"] == "ready") != (c.reason == nil) || e["reason"] != c.reason {
-			t.Errorf("%q: %v, not %v", c.says, e, c.reason)
-		}
-		if got := asked(t, s); got != "[--version]\n[-p][--output-format][json][--no-session-persistence][--tools][][--strict-mcp-config]["+brainwire.CheckMessage+"]\n" {
-			t.Errorf("one message, its tools off: %q", got)
-		}
-		s.end()
 	}
 }

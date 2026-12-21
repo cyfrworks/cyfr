@@ -13,15 +13,10 @@ import (
 	"time"
 )
 
-// CheckMessage is the one short message a check sends its program.
-const CheckMessage = "Reply with the single word OK."
-
 const (
 	// StatusWait bounds a whole status, the version read and the account
 	// (the vector's status_wait_ms).
 	StatusWait = 50 * time.Second
-	// CheckWait bounds a check's one message (the vector's check_wait_ms).
-	CheckWait = 50 * time.Second
 )
 
 // Account is what a program's own account answer says: Standing one of the
@@ -33,8 +28,7 @@ type Account struct {
 	Connections []string
 }
 
-// Probe is what a driver's hook runs its program with for a status or a
-// check: the row's command, the version just read, and Stop, closed once
+// Probe is what a driver's hook runs its program with for a status: the row's command, the version just read, and Stop, closed once
 // the bound has passed or the driver ends, by when the hook answers.
 type Probe struct {
 	c       *Conn
@@ -43,8 +37,12 @@ type Probe struct {
 	Stop    <-chan struct{}
 }
 
-// ErrUnanswered is a program that did not answer a hook by Stop.
-var ErrUnanswered = errors.New("it did not answer in time")
+// ErrUnanswered is a program that did not answer a hook by Stop, and
+// ErrKilled one a signal ended before it answered.
+var (
+	ErrUnanswered = errors.New("it did not answer in time")
+	ErrKilled     = errors.New("it was ended before it answered")
+)
 
 // Command is the row's command as run, and Conn the wire it is asked on, for
 // a hook that speaks to its program as its driver does.
@@ -65,8 +63,10 @@ func (p *Probe) Run(words ...string) (Ran, error) {
 	switch {
 	case err != nil:
 		return Ran{}, ErrNotStarted
-	case ran.Status < 0:
+	case ran.Status == stopped:
 		return Ran{}, ErrUnanswered
+	case ran.Status == killed:
+		return Ran{}, ErrKilled
 	}
 	return ran, nil
 }
@@ -80,17 +80,18 @@ func (p *Probe) Spawn(words ...string) (*Process, error) {
 // AtLeast says whether the version read is `floor` or later.
 func (p *Probe) AtLeast(floor [3]int) bool { return !below(p.Version, floor) }
 
-// offered are what the driver does with the row's program by a documented
-// way.
-func (c *Conn) offered() []string {
-	return slices.DeleteFunc(slices.Clone(offers), func(offer string) bool {
-		switch offer {
-		case "update":
-			return !c.managed || len(c.program.Update) == 0
-		default:
-			return c.program.Check == nil
-		}
-	})
+// offered are what the driver does with the row's program as it stands: it
+// installs one that is not there, updates one that names its version, and
+// checks one at its floor. A row whose command CYFR did not install is
+// neither installed nor updated.
+func (c *Conn) offered(program string) []string {
+	p := c.program
+	does := map[string]bool{
+		"install": c.managed && program == Missing,
+		"update":  c.managed && len(p.Update) > 0 && (program == Available || program == Outdated),
+		"check":   len(p.Check) > 0 && program == Available,
+	}
+	return slices.DeleteFunc(slices.Clone(offers), func(offer string) bool { return !does[offer] })
 }
 
 // startStatus answers `status` (the wire's comment): how the program
@@ -115,7 +116,7 @@ func (c *Conn) status(id string, cancel <-chan struct{}) *Event {
 	stop, done := within(orDefault(c.StatusWait, StatusWait), cancel)
 	defer done()
 	version, program := c.readVersion(stop)
-	e := NewEvent("status").Set("id", id).Set("program", program).Set("offers", c.offered()).SetOptional("version", version)
+	e := NewEvent("status").Set("id", id).Set("program", program).Set("offers", c.offered(program)).SetOptional("version", version)
 	if program != Available {
 		return e
 	}
@@ -136,34 +137,4 @@ func (c *Conn) status(id string, cancel <-chan struct{}) *Event {
 		e.Set("connections", named[:min(len(named), MaxList)])
 	}
 	return e
-}
-
-// startCheck answers `check` (the wire's comment) of a program at its
-// floor: the hook's one message, `ready` once it says the program answered,
-// or `refused` with the driver's kind and the words the program gave with
-// its error.
-func (c *Conn) startCheck(id string) error {
-	p := c.program
-	if p == nil || p.Check == nil {
-		title := "This row's program"
-		if p != nil {
-			title = p.Title
-		}
-		return c.Refuse(id, title+" has no documented way to be checked, so CYFR does not offer it.")
-	}
-	var err error
-	c.runAside(func(cancel <-chan struct{}) {
-		stop, done := within(orDefault(c.CheckWait, CheckWait), cancel)
-		defer done()
-		err = p.Check(&Probe{c, c.version, c.home, stop})
-	}, func(stopped bool) error {
-		switch {
-		case stopped:
-			return nil
-		case err == nil:
-			return c.Emit(NewEvent("ready").Set("id", id))
-		}
-		return c.Refuse(id, Reason(p.Title+" did not answer CYFR's check", []byte(err.Error())))
-	})
-	return nil
 }

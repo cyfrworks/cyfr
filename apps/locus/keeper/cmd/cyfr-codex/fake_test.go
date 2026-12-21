@@ -15,8 +15,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
 
 // The test binary is also a stand-in for Codex's app-server when
@@ -58,8 +56,8 @@ import (
 // `initialize`, writes a canary to its standard error, which the driver
 // must never pass on, and keeps a sign-in, `auth.json`, while
 // FAKE_SIGNED_OUT is unset; FAKE_ACCOUNT, when set, is its account's
-// answer, or "fail", and FAKE_CHECK the words a check's message is read as,
-// each method asked kept in `$HOME/asked`. A resume sends the thread's last total again
+// answer, or "fail". Each method asked is kept in `$HOME/asked`. A resume
+// sends the thread's last total again
 // unless FAKE_NO_REPEAT is set, and is refused in words other than a
 // missing rollout's while FAKE_RESUME_FAIL is set. A thread whose rollout
 // file is empty is refused in Codex's words for it. An injection
@@ -373,10 +371,6 @@ func fakeCodex() int {
 			// The whole input the turn was given, as Codex read it.
 			given, _ := json.Marshal(params["input"])
 			reply(turn, string(given))
-		case words == "silent":
-		case words == "approve":
-			ask("item/commandExecution/requestApproval", map[string]any{"threadId": thread.id, "turnId": turn, "itemId": "cmd_1"})
-			reply(turn, "ran it")
 		default:
 			reply(turn, "ok")
 		}
@@ -514,9 +508,6 @@ func fakeCodex() int {
 					if item, _ := i.(map[string]any); item["type"] == "text" {
 						words = fmt.Sprint(item["text"])
 					}
-				}
-				if words == brainwire.CheckMessage {
-					words = os.Getenv("FAKE_CHECK")
 				}
 				if os.Getenv("FAKE_EXIT_ON") != "" && strings.Contains(words, os.Getenv("FAKE_EXIT_ON")) {
 					return 3

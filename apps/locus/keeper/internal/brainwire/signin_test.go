@@ -8,7 +8,6 @@ package brainwire
 import (
 	"bufio"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -366,12 +365,7 @@ exit 0
 	putScript(t, home, `case "$1" in --version) echo 2.1.337; exit 0 ;; esac
 `+detached(t, home, "d2")+"echo OK")
 	p := program("standin", "", nil, [3]int{1, 0, 0})
-	p.Check = func(p *Probe) error {
-		if ran, err := p.Run("-p"); err != nil || ran.Status != 0 || string(ran.Out) != "OK\n" {
-			return fmt.Errorf("%q %d %v", ran.Out, ran.Status, err)
-		}
-		return nil
-	}
+	p.Check = []string{"-p"}
 	d = serveLive(t, p, []string{"standin"}, home)
 	if got := d.ask(`{"t":"check","id":"k1"}`); got["t"] != "ready" {
 		t.Fatalf("a check that ended well is ready: %v", got)

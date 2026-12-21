@@ -85,5 +85,5 @@ var program = brainwire.Program{
 	// the code it shows read on its input.
 	SignIn:  brainwire.SignIn{Words: []string{"auth", "login"}, Way: brainwire.WayLinkCode, Hosts: []string{"claude.ai"}},
 	Account: account,
-	Check:   check,
+	Check:   []string{"-p", "--no-session-persistence", brainwire.CheckMessage},
 }

@@ -44,6 +44,14 @@ func TestAStatusSaysHowTheProgramStands(t *testing.T) {
 			_ = os.MkdirAll(filepath.Join(home, ".local", "bin"), 0o755)
 			_ = os.Symlink(filepath.Join(home, "gone"), filepath.Join(home, ".local", "bin", "standin"))
 		}, map[string]any{"program": "missing"}},
+		{"a link to itself", func(home string) {
+			_ = os.MkdirAll(filepath.Join(home, ".local", "bin"), 0o755)
+			_ = os.Symlink("standin", filepath.Join(home, ".local", "bin", "standin"))
+		}, map[string]any{"program": "blocked"}},
+		{"a folder that may not be searched", func(home string) {
+			put(t, home, ".local/bin/standin", "2.1.337")
+			_ = os.Chmod(filepath.Join(home, ".local", "bin"), 0)
+		}, map[string]any{"program": "blocked"}},
 		{"a file that may not be run", func(home string) {
 			put(t, home, ".local/bin/standin", "2.1.337")
 			_ = os.Chmod(filepath.Join(home, ".local", "bin", "standin"), 0o644)
@@ -62,9 +70,13 @@ func TestAStatusSaysHowTheProgramStands(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			home := scratchHome(t)
 			c.make(home)
+			t.Cleanup(func() { _ = os.Chmod(filepath.Join(home, ".local", "bin"), 0o755) })
 			p := program("standin", "exit 1", nil, [3]int{2, 1, 318})
 			p.Account = account
 			c.wants["t"], c.wants["id"], c.wants["offers"] = "status", "q1", []any{}
+			if c.wants["program"] == "missing" {
+				c.wants["offers"] = []any{"install"}
+			}
 			if got := asked(t, p, home, "status"); !reflect.DeepEqual(got, c.wants) {
 				t.Fatalf("%v, not %v", got, c.wants)
 			}
@@ -102,16 +114,29 @@ func TestAStatusSaysWhatTheProgramSaysOfItsAccount(t *testing.T) {
 	}
 }
 
-// What the driver does with the program is offered, and what it does not
-// it refuses, running nothing.
+// What the driver does with the program is offered by how it stands: one
+// that is missing is installed and never updated, one that cannot be run or
+// names no version is neither, and only one at its floor is checked. What
+// it does not offer it refuses, running nothing.
 func TestAStatusOffersWhatTheDriverDoes(t *testing.T) {
+	p := program("standin", "exit 1", []string{"update"}, [3]int{2, 1, 318})
+	p.Check = []string{"-p"}
+	for version, offers := range map[string][]any{
+		"2.1.337": {"update", "check"}, "2.1.0": {"update"}, "none": {}, "blocked": {}, "": {"install"},
+	} {
+		home := scratchHome(t)
+		if version != "" {
+			put(t, home, ".local/bin/standin", version)
+		}
+		if version == "blocked" {
+			_ = os.Chmod(filepath.Join(home, ".local", "bin", "standin"), 0o644)
+		}
+		if got := asked(t, p, home, "status"); !reflect.DeepEqual(got["offers"], offers) {
+			t.Errorf("%q offers %v, not %v", version, got["offers"], offers)
+		}
+	}
 	home := scratchHome(t)
 	put(t, home, ".local/bin/standin", "2.1.337")
-	p := program("standin", "", []string{"update"}, [3]int{1, 0, 0})
-	p.Check = func(*Probe) error { return nil }
-	if got := asked(t, p, home, "status"); !reflect.DeepEqual(got["offers"], []any{"update", "check"}) {
-		t.Fatalf("both are offered: %v", got)
-	}
 	p = program("standin", "", nil, [3]int{1, 0, 0})
 	if got := asked(t, p, home, "status"); !reflect.DeepEqual(got["offers"], []any{}) {
 		t.Fatalf("neither is offered: %v", got)
@@ -119,7 +144,7 @@ func TestAStatusOffersWhatTheDriverDoes(t *testing.T) {
 	if got := asked(t, p, home, "update"); got["reason"] != "Stand-in has no documented way to be updated, so CYFR does not offer it." || got["program"] != "available" {
 		t.Fatalf("an update not offered: %v", got)
 	}
-	if got := asked(t, p, home, "check"); got["reason"] != "Stand-in has no documented way to be checked, so CYFR does not offer it." {
+	if got := asked(t, p, home, "check"); got["reason"] != "This row's command runs no program CYFR checks." {
 		t.Fatalf("a check not offered: %v", got)
 	}
 	if _, err := os.Stat(filepath.Join(home, "ran")); !os.IsNotExist(err) {
@@ -130,6 +155,21 @@ func TestAStatusOffersWhatTheDriverDoes(t *testing.T) {
 	_, got, _ := served(t, program("standin", "", []string{"update"}, [3]int{1, 0, 0}), []string{"npx", "standin"}, home, `{"t":"status","id":"q1"}`+"\n")
 	if len(got) != 1 || !reflect.DeepEqual(got[0]["offers"], []any{}) {
 		t.Fatalf("no update of a row CYFR did not install: %v", got)
+	}
+}
+
+// A look that failed is no word that the program is not there: nothing is
+// installed over it.
+func TestAProgramThatCannotBeLookedUpIsNeverInstalledOver(t *testing.T) {
+	home := scratchHome(t)
+	_ = os.MkdirAll(filepath.Join(home, ".local", "bin"), 0o755)
+	_ = os.Symlink("standin", filepath.Join(home, ".local", "bin", "standin"))
+	p := program("standin", `touch "$HOME/installed"`, []string{"update"}, [3]int{1, 0, 0})
+	if got := asked(t, p, home, "update"); got["t"] != "refused" || got["program"] != "blocked" || got["reason"] != "Stand-in is in its folder and cannot be run. Reset its folder, then install it again." {
+		t.Fatalf("refused: %v", got)
+	}
+	if _, err := os.Stat(filepath.Join(home, "installed")); !os.IsNotExist(err) {
+		t.Fatalf("no installer ran: %v", err)
 	}
 }
 
@@ -179,39 +219,5 @@ func TestAStatusEndsAtItsBoundAndLeavesNoProcess(t *testing.T) {
 	}
 	if alive(t, home) {
 		t.Fatal("the account read's group ended with the driver")
-	}
-}
-
-// A check is the hook's word: ready, or refused with the words the program
-// gave with its error, and only of a program at its floor.
-func TestACheckIsReadyOrRefusedAsItsHookSays(t *testing.T) {
-	home := scratchHome(t)
-	put(t, home, ".local/bin/standin", "2.1.337")
-	p := program("standin", "", nil, [3]int{2, 1, 318})
-	var said error
-	ran := 0
-	p.Check = func(*Probe) error { ran++; return said }
-	if got := asked(t, p, home, "check"); got["t"] != "ready" {
-		t.Fatalf("ready: %v", got)
-	}
-	said = errors.New("quota \x1b[1mexhausted\x1b[0m")
-	if got := asked(t, p, home, "check"); got["reason"] != "Stand-in did not answer CYFR's check: quota exhausted" || got["program"] != nil {
-		t.Fatalf("refused in its error's words: %v", got)
-	}
-	ran = 0
-	for version, program := range map[string]string{"2.1.0": "outdated", "none": "unknown"} {
-		put(t, home, ".local/bin/standin", version)
-		if got := asked(t, p, home, "check"); got["t"] != "refused" || got["program"] != program {
-			t.Fatalf("no check of a program that is %s: %v", program, got)
-		}
-	}
-	_ = os.Remove(filepath.Join(home, ".local", "bin", "standin"))
-	for _, command := range []string{"check", "models"} {
-		if got := asked(t, p, home, command); got["reason"] != "Stand-in is not installed." || got["program"] != "missing" {
-			t.Fatalf("a %s of a program not there says so: %v", command, got)
-		}
-	}
-	if ran != 0 {
-		t.Fatalf("no message was sent: %d", ran)
 	}
 }

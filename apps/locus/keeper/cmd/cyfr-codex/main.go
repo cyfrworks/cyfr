@@ -92,5 +92,5 @@ var program = brainwire.Program{
 	// which no other machine's browser reaches (0.167.0 to 0.179.0).
 	SignIn:  brainwire.SignIn{Words: []string{"login", "--device-auth"}, Way: brainwire.WayTerminal},
 	Account: account,
-	Check:   check,
+	Check:   []string{"exec", "--ephemeral", "--skip-git-repo-check", brainwire.CheckMessage},
 }
