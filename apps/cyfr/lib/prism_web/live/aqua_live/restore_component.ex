@@ -72,7 +72,8 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
 
     case call_aqua(socket.assigns.context, "reset", args) do
       {:ok, %{reverted: reverted, kept: kept}} ->
-        send(self(), {:refresh, :agents})
+        # Aqua's file and the shipped scrolls may both have gone back.
+        for section <- [:agents, :tools, :skills], do: send(self(), {:refresh, section})
 
         {:noreply, assign(socket, :reset_result, %{reverted: reverted, kept: kept, all?: all?})}
 

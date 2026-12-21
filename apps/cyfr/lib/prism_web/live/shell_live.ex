@@ -2603,16 +2603,15 @@ defmodule PrismWeb.ShellLive do
     )
   end
 
-  # One of Prism's own pages, by its key in Settings' list: it opens as the overlay over the desktop, the page's
+  # One of Prism's own pages, or a part of one, by its key
+  # (`PrismWeb.Nav.address/2`): it opens as the overlay over the desktop, the page's
   # LiveView moved there by this view's hook, so the canvas keeps running.
   # A page opens at its top: no other Dashboard page takes a record to
   # open at.
   defp settings(socket, page, _ref) do
-    items = PrismWeb.Nav.items(socket.assigns.context.platform_admin)
-
-    case Enum.find(items, &(&1.key == page)) do
-      %{} = item ->
-        move_page(socket, PrismWeb.Nav.href(item, socket.assigns.athanor_route))
+    case PrismWeb.Nav.address(page, socket.assigns.context.platform_admin) do
+      path when is_binary(path) ->
+        move_page(socket, PrismWeb.Nav.href(path, socket.assigns.athanor_route))
 
       nil ->
         drop_message(socket)

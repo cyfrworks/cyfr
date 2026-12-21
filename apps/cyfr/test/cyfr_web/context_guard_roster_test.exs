@@ -21,7 +21,7 @@ defmodule CyfrWeb.ContextGuardRosterTest do
 
   # Routed through the `:athanor` live_session, whose on_mount is the guard.
   @routed ~w(
-    DesktopLive ChatRedirectLive AquaLive AquaToolsLive FilesLive ActivitiesLive
+    DesktopLive ChatRedirectLive AquaLive FilesLive ActivitiesLive
     EnforcementsLive ExecutionsLive CompendiumLive EntryLive RegistryLive
     MyReportsLive BuildsLive VaultLive ApiKeysLive WebhooksLive
     SchedulesLive SettingsLive
@@ -119,7 +119,7 @@ defmodule CyfrWeb.ContextGuardRosterTest do
        ]},
     # The person's MCP servers asked, each answer sent to the section as
     # it lands and the batch's end; and the judgement of what a turn
-    # would hand, answered to the section of what Aqua may use itself.
+    # would hand, answered to Tool Permissions itself.
     "live/aqua_live/tools_component.ex" =>
       {2,
        [

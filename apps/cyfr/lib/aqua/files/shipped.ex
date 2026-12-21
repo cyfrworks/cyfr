@@ -56,13 +56,16 @@ defmodule Aqua.Files.Shipped do
   @rules AquaPath.rules_file()
 
   # The soul's prompt, by its digest, with the tools digest of the soul it
-  # shipped in: 0.6.0-alpha.20 to .22, and the text 0.6.0-alpha.23 ships.
+  # shipped in: 0.6.0-alpha.20 to .22, 0.6.0-alpha.23, and the text the
+  # release after it ships.
   # The souls of .16 to .19 offered other tools and are not listed; those
   # of .1 to .15 do not parse as a soul today. A copy of either is kept.
   @prompts %{
     "d21bde4fe4e7d476ad5df9a065ec2e680cbafc28efe32a26cd6bc38678cf7aba" =>
       "1d39b0d893dfa91b383eecb4722b1027b44de79952229104c201f65b3cd8df2d",
     "ccc615eaad902c3ff1bdb56307fb575ea1bea848640bdb5714d68d32a78d9759" =>
+      "1d39b0d893dfa91b383eecb4722b1027b44de79952229104c201f65b3cd8df2d",
+    "eb228cc529a4ffeb98c1d23e9b54b7951cacc5046fa834ed22c0a91244da2df7" =>
       "1d39b0d893dfa91b383eecb4722b1027b44de79952229104c201f65b3cd8df2d"
   }
 

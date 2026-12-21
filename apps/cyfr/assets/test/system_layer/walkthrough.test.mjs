@@ -64,7 +64,7 @@ beforeEach(() => {
   const doc = new EventTarget()
   const win = new EventTarget()
   const root = new Map()
-  page = {doc, on: new Map(), now: 0, frames: [], focused: [], pushed: [], left: 0}
+  page = {doc, on: new Map(), now: 0, frames: [], focused: [], pushed: []}
   const body = {}
   Object.assign(doc, {
     body, activeElement: body,
@@ -101,8 +101,7 @@ function step(dataset) {
   const named = (name, drawn = true) => Object.assign(element(drawn ? box(0, 0, 80, 40) : null), {name})
   const parts = {
     '[data-test="walkthrough-next"]': named("next"),
-    '[data-test="walkthrough-go"]': named("go", false),
-    '[data-test="walkthrough-leave"]': {click: () => (page.left += 1)}
+    '[data-test="walkthrough-go"]': named("go", false)
   }
   const card = Object.assign(element(box(0, 0, CARD.width, CARD.height)), {name: "card", querySelector: (s) => parts[s] || null})
   const all = {"#walkthrough-card": card, "#walkthrough-ring": element(null), "#walkthrough-tip": element(null)}
@@ -153,6 +152,22 @@ test("a target gone a moment is waited for; one that stays gone offers the way t
   page.on.set("#it", it)
   frame()
   assert.equal(el.dataset.away, undefined)
+})
+
+test("a target gone away is said to the server once, and again only after it was back", () => {
+  const it = element(box(400, 300, 200, 40))
+  page.on.set("#it", it)
+  const {el} = step()
+  frame()
+  page.on.delete("#it")
+  frame(LOST_MS + 100)
+  frame()
+  assert.deepEqual(page.pushed.splice(0), [[el, "away", {}]])
+  page.on.set("#it", it)
+  frame()
+  page.on.delete("#it")
+  frame(LOST_MS + 100)
+  assert.deepEqual(page.pushed, [[el, "away", {}]])
 })
 
 test("under Settings only a part of Settings is before the person", () => {
@@ -302,6 +317,29 @@ test("a press goes to the step's place, one thing after another, and a page open
   assert.deepEqual(page.pushed, [])
 })
 
+test("a part of a page its address names is opened by the address, on the page already and on the way to it", () => {
+  const heard = []
+  globalThis.window.addEventListener("hashchange", () => heard.push(globalThis.window.location.hash))
+  globalThis.window.history = {state: 1, replaceState: (_state, _title, hash) => { globalThis.window.location.hash = hash }}
+  const {turn} = step()
+
+  turn({moves: "1", place: "page", page: "/a/x/aqua#aqua-permissions"})
+  frame()
+  assert.deepEqual(page.pushed, [["navigate", "/a/x/aqua#aqua-permissions"]])
+  // The page opened by that address reads it itself.
+  globalThis.window.location.pathname = "/a/x/aqua"
+  frame()
+  assert.deepEqual(heard, [])
+
+  turn({moves: "2", place: "page", page: "/a/x/aqua"})
+  frame()
+  turn({moves: "3", place: "page", page: "/a/x/aqua#aqua-permissions"})
+  frame()
+  frame()
+  assert.deepEqual(heard, ["#aqua-permissions"])
+  assert.equal(page.pushed.length, 1)
+})
+
 test("in the hand a press turns the screen to the strip, the messages or the canvas; the desk shows all three", () => {
   const {turn} = step()
   turn({moves: "1", place: "canvas"})
@@ -353,7 +391,7 @@ test("Escape in the card leaves the walkthrough, once, and takes the key with it
   Object.defineProperty(escape, "key", {value: "Escape"})
   el.dispatchEvent(escape)
   assert.equal(escape.defaultPrevented, true)
-  assert.equal(page.left, 1)
+  assert.deepEqual(page.pushed, [[el, "leave", {}]])
 })
 
 test("a step takes the turn its page is at: what it points at, its words, and at the last that it is done", () => {

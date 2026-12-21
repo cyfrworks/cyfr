@@ -7,8 +7,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   crew's rows. The soul has a prompt, whose
   editor this section holds and the page's Advanced opens
   (`editor_edit_prompt`, sent here from the page), and the
-  tools every crew member is offered too, kept on the page of what Aqua
-  may use (`PrismWeb.AquaLive.ToolsComponent`), and runs on the crew member its row names, chosen
+  tools every crew member is offered too, kept under Tool Permissions
+  (`PrismWeb.AquaLive.ToolsComponent`), and runs on the crew member its row names, chosen
   with that row's Change or by the page's second step (`run_aqua_on`), whose brain, model and options it
   takes; while that member does not stand, the row says why in the
   sentence Aqua's turn is refused with. Choosing Aqua's member, making a
@@ -797,9 +797,25 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # The roster
   # ============================================================================
 
-  defp load_agents(socket) do
-    ctx = socket.assigns.context
-    provenance = socket.assigns.provenance
+  @doc """
+  The crew as the page reads it to say how Aqua stands (`aqua_state/4`),
+  for a surface beside the page, or nil when it cannot be read.
+  """
+  @spec read(Sanctum.Context.t()) :: map() | nil
+  def read(ctx) do
+    case roster(ctx, %{}) do
+      {agents, _refused, nil} ->
+        {soul, crew} = soul_and_crew(agents)
+        brains_read(soul, crew, Aqua.model_status(ctx, agents))
+
+      _unread ->
+        nil
+    end
+  end
+
+  # Aqua and its crew as they are listed, each in the roster's string-keyed
+  # projection, the members the list refused, and why it could not be read.
+  defp roster(ctx, provenance) do
     types = [Aqua.agent_soul_type(), Aqua.agent_crew_type()]
 
     # One call: list with detail carries every field the cards show, and
@@ -847,9 +863,19 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         }
       end
 
+    {agents, refused, unread}
+  end
+
+  defp soul_and_crew(agents) do
     soul_type = Aqua.agent_soul_type()
-    soul = Enum.find(agents, &(&1["type"] == soul_type))
-    crew = agents |> Enum.reject(&(&1["type"] == soul_type)) |> Enum.sort_by(& &1["name"])
+    {soul, crew} = Enum.split_with(agents, &(&1["type"] == soul_type))
+    {List.first(soul), Enum.sort_by(crew, & &1["name"])}
+  end
+
+  defp load_agents(socket) do
+    ctx = socket.assigns.context
+    {agents, refused, unread} = roster(ctx, socket.assigns.provenance)
+    {soul, crew} = soul_and_crew(agents)
     status = Aqua.model_status(ctx, agents)
 
     # The page asks the programs Aqua and its crew stand on and says which

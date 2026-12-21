@@ -28,7 +28,6 @@ defmodule PrismWeb do
       ActivitiesLive,
       ApiKeysLive,
       AquaLive,
-      AquaToolsLive,
       AttachmentController,
       AuthController,
       BuildsLive,

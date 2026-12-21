@@ -25,9 +25,14 @@ defmodule PrismWeb.AquaLive do
   share — the provenance of every file in the tree and the model
   catalogue — and loads one section per message, so a child
   LiveView's mount (the shell, the panel) is answered between them
-  rather than after them all. What Aqua and its crew may use, the
-  scrolls among it, is a page of its own (`PrismWeb.AquaToolsLive`), led
-  to from the row under the crew.
+  rather than after them all.
+
+  What Aqua and its crew may use, the scrolls among it, is Tool
+  Permissions (`#aqua-permissions`: `ToolsComponent`, with
+  `ScrollsComponent` as one of its groups). It is folded, with one line
+  that says how it stands, and is drawn and read once it is first opened:
+  by its button, by an address that names it, or by an Aqua's offer of a
+  pack (`?pack_offer=<row>`), whose sheet its Scrolls group opens on.
 
   The page is one column. Its header says what Aqua is in one sentence
   and how it stands in one pill, read once for the whole page
@@ -50,12 +55,12 @@ defmodule PrismWeb.AquaLive do
   panel by the panel's own open and leaves Settings by its own close. Under
   them stand what Aqua runs on
   (`#aqua-runs-on`), the crew (`#aqua-crew`), the programs and keys
-  folded, what Aqua remembers (`#aqua-remembers`), the row to what Aqua
-  may use (`#aqua-permissions`) and Advanced (`#aqua-advanced`), each in
+  folded, what Aqua remembers (`#aqua-remembers`), Tool Permissions
+  (`#aqua-permissions`) and Advanced (`#aqua-advanced`), each in
   every state: what a person could reach before any set-up they still
   can. The list of programs and keys always has its opener, and an
-  address that names it (`#aqua-programs`, `#aqua-keys`) opens it (the
-  `AquaPage` hook).
+  address that names it (`#aqua-programs`, `#aqua-keys`) opens it, as one
+  that names Tool Permissions opens that (the `AquaPage` hook).
 
   ## What the page's state is read from, and what it hears of each
 
@@ -181,7 +186,9 @@ defmodule PrismWeb.AquaLive do
   alias PrismWeb.AquaLive.{
     AgentsComponent,
     NotesComponent,
-    RestoreComponent
+    RestoreComponent,
+    ScrollsComponent,
+    ToolsComponent
   }
 
   alias PrismWeb.{SetUpComponent, SystemLayer, TerminalComponent}
@@ -189,7 +196,7 @@ defmodule PrismWeb.AquaLive do
   # Each section reloads on its own message, so a write refreshes what it
   # changed and nothing else: a note kept here does not re-read the
   # roster.
-  @sections [:agents, :about, :notes, :setup]
+  @sections [:agents, :about, :notes, :setup, :tools, :skills]
 
   # What a listing or a check that gave no answer reads: the catalogue's,
   # a press's, or Check again's.
@@ -210,6 +217,11 @@ defmodule PrismWeb.AquaLive do
       |> assign(:active_nav, "aqua")
       |> assign(:loading, true)
       |> assign(:provenance, %{})
+      # Tool Permissions: nil until first opened, when it is drawn and
+      # reads itself, then whether it is open. And the pack offer the
+      # address named, until its group has it.
+      |> assign(:permissions, nil)
+      |> assign(:pack_offer, nil)
       |> assign(:models_by_provider, %{})
       |> assign(:brain_refs, %{})
       # What a provider that listed no models said instead, by provider:
@@ -288,6 +300,10 @@ defmodule PrismWeb.AquaLive do
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.program_rows(actor))
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.agents(actor))
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.entries(actor))
+      # What Tool Permissions shows besides: the packs of scrolls and the
+      # MCP servers.
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.packs(actor))
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.connections(actor))
       Cyfr.Bus.subscribe_global(actor.instance, Cyfr.Bus.shares())
       user_id = socket.assigns.context.user_id
 
@@ -301,6 +317,24 @@ defmodule PrismWeb.AquaLive do
     end
 
     {:ok, socket}
+  end
+
+  # `?pack_offer=<row>`, an Aqua's offer's Read its sheet, opens Tool
+  # Permissions, whose Scrolls group takes the offer once the page has
+  # loaded, or now when it already has.
+  @impl true
+  def handle_params(params, _uri, socket) do
+    case params["pack_offer"] do
+      id when is_binary(id) and id != "" ->
+        socket = assign(socket, :pack_offer, id)
+
+        if socket.assigns.loading,
+          do: {:noreply, assign(socket, :permissions, true)},
+          else: {:noreply, socket |> open_permissions() |> offer_pack()}
+
+      _none ->
+        {:noreply, socket}
+    end
   end
 
   # A program's row button: Set up opens the window on its steps, Sign in
@@ -331,7 +365,17 @@ defmodule PrismWeb.AquaLive do
   # An address that names the list (`#aqua-programs`, `#aqua-keys`), which
   # only the browser reads (the `AquaPage` hook), opens it.
   def handle_event("connect_open", _params, socket),
-    do: {:noreply, assign(socket, :connect_open, true)}
+    do: {:noreply, socket |> assign(:connect_open, true) |> say_drawn()}
+
+  # Tool Permissions opened and folded by its button, and opened by an
+  # address that names it (`#aqua-permissions`, the `AquaPage` hook).
+  def handle_event("permissions", _params, %{assigns: %{permissions: true}} = socket),
+    do: {:noreply, assign(socket, :permissions, false)}
+
+  def handle_event("permissions", _params, socket), do: {:noreply, open_permissions(socket)}
+
+  def handle_event("permissions_open", _params, socket),
+    do: {:noreply, socket |> open_permissions() |> say_drawn()}
 
   # Step 2's form changed: what it holds is kept, another program or key
   # taking its own first model, and what its last press was refused with
@@ -682,12 +726,21 @@ defmodule PrismWeb.AquaLive do
     socket = load_provenance(socket)
     load_agents(socket)
     load_notes(socket)
+    if socket.assigns.permissions != nil, do: load_permissions(socket)
+    socket = offer_pack(socket)
     send(self(), {:refresh, :setup})
     send(self(), :loaded)
     {:noreply, load_models(socket)}
   end
 
   def handle_info(:loaded, socket), do: {:noreply, assign(socket, :loading, false)}
+
+  def handle_info(:reads_out, socket) do
+    send(self(), :drawn)
+    {:noreply, socket}
+  end
+
+  def handle_info(:drawn, socket), do: {:noreply, push_event(socket, "part_drawn", %{})}
 
   # The roster read how its brains stand: the setup is open while the
   # soul's is not connected, and names the crew members whose is not.
@@ -865,10 +918,28 @@ defmodule PrismWeb.AquaLive do
   # (`Entries`) move the keys too, so the catalogue of their models is
   # asked again.
   def handle_info(%Cyfr.Bus.AgentsChanged{}, socket), do: readiness_moved(socket, :rows)
-  def handle_info(%Cyfr.Bus.ProgramRows{}, socket), do: readiness_moved(socket, :rows)
+
+  def handle_info(%Cyfr.Bus.ProgramRows{}, socket),
+    do: socket |> servers_moved() |> readiness_moved(:rows)
+
   def handle_info(%Cyfr.Bus.VaultEntryChanged{}, socket), do: readiness_moved(socket, :keys)
   def handle_info(%Cyfr.Bus.ShareChanged{}, socket), do: readiness_moved(socket, :keys)
   def handle_info(%Cyfr.Bus.Entries{}, socket), do: readiness_moved(socket, :keys)
+
+  # A connection changed, one added or removed among them: the servers'
+  # groups of Tool Permissions read the rows again, one read per notice,
+  # so a removed server's group says it is no longer here.
+  def handle_info(%Cyfr.Bus.Connections{}, socket), do: {:noreply, servers_moved(socket)}
+
+  # A pack of scrolls changed, a scroll Aqua wrote among them: the Scrolls
+  # group hears it (`ScrollsComponent`). Packs are no part of `aqua.status`,
+  # so nothing else is read again.
+  def handle_info(%Cyfr.Bus.PacksChanged{}, socket) do
+    if permissions_read?(socket),
+      do: send_update(ScrollsComponent, id: "aqua-scrolls-section", heard: true)
+
+    {:noreply, socket}
+  end
 
   def handle_info({:refresh, section}, socket) when section in @sections do
     {:noreply, load_section(socket, section)}
@@ -886,6 +957,47 @@ defmodule PrismWeb.AquaLive do
   end
 
   def handle_info(msg, socket), do: unexpected(msg, socket)
+
+  # Tells the browser the part its address named stands, for it to scroll
+  # there once, both the part and the page being drawn by then. `:reads_out`
+  # is behind every read the page and the part have queued, and `:drawn`
+  # behind what those reads told the page (`{:agents_read, read}`, which
+  # draws the steps): the address may be heard before the first read ran.
+  defp say_drawn(socket) do
+    send(self(), :reads_out)
+    socket
+  end
+
+  defp servers_moved(socket) do
+    if permissions_read?(socket),
+      do: send_update(ToolsComponent, id: "aqua-tools", servers_moved: true)
+
+    socket
+  end
+
+  # Whether Tool Permissions has read itself: opened, and the page's load,
+  # which reads it too, over.
+  defp permissions_read?(%{assigns: %{permissions: permissions, loading: loading}}),
+    do: permissions != nil and not loading
+
+  # Opened first, the part is drawn and reads itself, which asks each MCP
+  # server what it offers: a visit that never opens it asks none. Folded,
+  # it stays drawn, so what was opened or typed in it stays.
+  defp open_permissions(%{assigns: %{permissions: nil}} = socket),
+    do: socket |> assign(:permissions, true) |> load_provenance() |> load_permissions()
+
+  defp open_permissions(socket), do: assign(socket, :permissions, true)
+
+  # The offer the address named, handed to the Scrolls group once: a
+  # later read of the group opens no sheet again.
+  defp offer_pack(%{assigns: %{pack_offer: id}} = socket) when is_binary(id) do
+    if connected?(socket),
+      do: send_update(ScrollsComponent, id: "aqua-scrolls-section", pack_offer: id)
+
+    assign(socket, :pack_offer, nil)
+  end
+
+  defp offer_pack(socket), do: socket
 
   # While the page is still loading its load reads everything anyway.
   defp readiness_moved(%{assigns: %{loading: true}} = socket, _what), do: {:noreply, socket}
@@ -1095,6 +1207,15 @@ defmodule PrismWeb.AquaLive do
   # offer.
   defp load_section(socket, :agents), do: socket |> load_provenance() |> load_agents()
   defp load_section(socket, section) when section in [:about, :notes], do: load_notes(socket)
+
+  # Tool Permissions' two, read once it was opened: the scrolls' provenance
+  # is re-read first, since a revert changes what a scroll may offer.
+  defp load_section(%{assigns: %{permissions: nil}} = socket, section)
+       when section in [:tools, :skills],
+       do: socket
+
+  defp load_section(socket, :tools), do: socket |> load_provenance() |> load_tools()
+  defp load_section(socket, :skills), do: socket |> load_provenance() |> load_skills()
 
   defp load_section(socket, :setup) do
     ctx = socket.assigns.context
@@ -1500,6 +1621,28 @@ defmodule PrismWeb.AquaLive do
 
   defp load_notes(socket) do
     send_update(NotesComponent, id: "aqua-notes-section", load: true)
+    socket
+  end
+
+  defp load_permissions(socket), do: socket |> load_tools() |> load_skills()
+
+  defp load_tools(socket) do
+    send_update(ToolsComponent,
+      id: "aqua-tools",
+      provenance: socket.assigns.provenance,
+      load: true
+    )
+
+    socket
+  end
+
+  defp load_skills(socket) do
+    send_update(ScrollsComponent,
+      id: "aqua-scrolls-section",
+      provenance: socket.assigns.provenance,
+      load: true
+    )
+
     socket
   end
 
@@ -2113,6 +2256,45 @@ defmodule PrismWeb.AquaLive do
     down: "Not ready"
   }
 
+  @doc """
+  How Aqua of `ctx`'s athanor stands, as the pill of its page would read it
+  now: `:answers` (Ready), `:waits`, set up and not answering, or `:unset`.
+  It is read from what is known of the crew, the keys and the programs: no
+  program is asked and no brain is run. A crew that cannot be read is
+  `:waits`, since nothing says it is not set up.
+  """
+  @spec stands(Sanctum.Context.t()) :: :answers | :waits | :unset
+  def stands(ctx) do
+    case AgentsComponent.read(ctx) do
+      nil ->
+        :waits
+
+      read ->
+        providers = Aqua.providers(ctx)
+        known = AgentsComponent.known(ctx, read.listable, %{}, [])
+        down = crew_down(read, providers, listing(PrismWeb.ModelCatalog.kept(ctx)))
+        state = AgentsComponent.aqua_state(read, known, providers, down)
+
+        cond do
+          state in @ready -> :answers
+          set_up?(state) -> :waits
+          true -> :unset
+        end
+    end
+  end
+
+  # What the page's `answer/2` reads of a listing, of one kept.
+  defp listing(parsed) do
+    %{
+      models_by_provider: parsed.models,
+      model_refused: parsed.refused,
+      model_errors: parsed.errors,
+      models_unread: false,
+      models_loaded: true,
+      key_asks: %{}
+    }
+  end
+
   defp pill(state) when state in @ready, do: "Ready"
   defp pill(state), do: Map.get(@waits, state, "Not set up")
 
@@ -2242,7 +2424,7 @@ defmodule PrismWeb.AquaLive do
         explain={
           if @set?,
             do: "Aqua is this CYFR's assistant.",
-            else: "Aqua is this CYFR's assistant. It needs one program or key to think with."
+            else: "Aqua is this CYFR's assistant. It needs one program or key to run on."
         }
       >
         <:actions>
@@ -2430,7 +2612,7 @@ defmodule PrismWeb.AquaLive do
 
       <%!-- What stands in every state: what Aqua runs on, the crew, the
             programs and keys once Aqua is set up, what Aqua remembers and
-            the row to what it may use. --%>
+            Tool Permissions. --%>
       <div id="aqua-rest" class="space-y-6">
         <.live_component
           module={AgentsComponent}
@@ -2490,20 +2672,43 @@ defmodule PrismWeb.AquaLive do
           <.live_component module={NotesComponent} id="aqua-notes-section" context={@context} />
         </div>
 
-        <%!-- What Aqua may use is a page of its own. --%>
         <section
           id="aqua-permissions"
-          aria-label="What Aqua may use"
-          class="flex items-center justify-between gap-3 rounded-lg border border-border-default bg-surface-raised p-5"
+          aria-label="Tool Permissions"
+          class="scroll-mt-6 @3xl:scroll-mt-16 rounded-lg border border-border-default bg-surface-raised p-5"
         >
-          <h3 class="text-heading font-semibold text-text-primary">What Aqua may use</h3>
-          <.link
-            navigate={PrismWeb.Focus.path(@athanor, "/aqua/tools")}
-            data-test="aqua-tools-link"
-            class={button_class("secondary", "sm")}
-          >
-            Open
-          </.link>
+          <div class="flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <h3 class="text-heading font-semibold text-text-primary">Tool Permissions</h3>
+              <p data-test="permissions-stand" class="mt-1 text-note text-text-secondary">
+                {if @permissions,
+                  do: "Offered to Aqua and every crew member.",
+                  else: permissions_stand(@agents_read)}
+              </p>
+            </div>
+            <.button
+              variant="secondary"
+              size="sm"
+              class="shrink-0"
+              phx-click="permissions"
+              aria-expanded={to_string(@permissions == true)}
+              aria-label={
+                if @permissions, do: "Close Tool Permissions", else: "Open Tool Permissions"
+              }
+              data-test="permissions-press"
+            >
+              {if @permissions, do: "Close", else: "Open"}
+            </.button>
+          </div>
+          <div :if={@permissions != nil} hidden={not @permissions} class="mt-4">
+            <.live_component
+              module={ToolsComponent}
+              id="aqua-tools"
+              context={@context}
+              athanor={@athanor}
+              provenance={@provenance}
+            />
+          </div>
         </section>
       </div>
 
@@ -2560,6 +2765,16 @@ defmodule PrismWeb.AquaLive do
     </div>
     """
   end
+
+  # How Tool Permissions stands while it is folded, in one line: the tools
+  # mode of Aqua's file as the roster read it.
+  defp permissions_stand(%{aqua: %{"tools_mode" => "manual"}}),
+    do: "Manual: Aqua asks first."
+
+  defp permissions_stand(%{aqua: %{}}),
+    do: "Automatic: Aqua uses what is switched on without asking."
+
+  defp permissions_stand(_unread), do: "What Aqua and its crew may use."
 
   attr :id, :string, required: true
   attr :n, :integer, required: true

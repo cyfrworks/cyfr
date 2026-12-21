@@ -3,12 +3,31 @@
 
 defmodule Cyfr.Test.AquaPage do
   @moduledoc """
-  What the tests of Aqua's pages share: the Aqua page, the page of what
-  Aqua may use, and the canvas settings on Preferences, whose shipped
+  What the tests of Aqua's page share: the page, its Tool Permissions, and
+  the canvas settings on Preferences, whose shipped
   canvases the dock's tests ship too.
   """
 
-  import Phoenix.LiveViewTest, only: [render: 1]
+  import Phoenix.ConnTest, only: [get: 2]
+  import Phoenix.LiveViewTest
+
+  import PrismWeb.ConnCase, only: [mount_athanor: 3]
+
+  @endpoint CyfrWeb.Endpoint
+
+  @doc """
+  Aqua's page with Tool Permissions opened by its button, answered as
+  `PrismWeb.ConnCase.mount_athanor/3` answers a page.
+  """
+  def mount_permissions(conn, athanor \\ nil) do
+    {view, _html} = mount_athanor(conn, "/aqua", athanor)
+
+    view
+    |> element(~s(#aqua-permissions [data-test="permissions-press"]), "Open")
+    |> render_click()
+
+    {view, render(view)}
+  end
 
   @doc """
   A store of the test's own for the rest of the test, put back and
