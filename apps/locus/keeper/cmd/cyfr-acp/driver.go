@@ -63,10 +63,10 @@ type starting struct {
 	stage   string
 	request string
 	due     time.Time
-	// steps are the config options still to set, in order, and what the one
-	// being set.
-	steps []configStep
-	what  string
+	// wanted are the config options the session is to have, in order, and
+	// asked those the program was asked to set.
+	wanted []configStep
+	asked  map[string]bool
 	// cursors are the pages of the program's sessions read.
 	cursors map[string]bool
 }
@@ -138,8 +138,10 @@ type driver struct {
 	// question is the program's request that ended the session, answered as
 	// cancelled on the way out.
 	question *rpc
-	message  string
-	text     strings.Builder
+	// work is the work bound last, the one whose posts are taken.
+	work    string
+	message string
+	text    strings.Builder
 	// broken says a tool call started since the message under way last
 	// said anything, in a message the driver named (the program named
 	// none): its next text begins a paragraph (chunk).
@@ -219,6 +221,7 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 		if !d.running() {
 			return d.c.Refuse(str("id"), "No harness runs: a work follows a start.")
 		}
+		d.work = str("work")
 		return d.c.Accept(str("id"))
 	case "post":
 		return d.post(str("id"), str("work"), members)
@@ -301,12 +304,12 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 				return d.begin(s, serverFor(servers))
 			}
 		})
-	case binds.name == "":
+	case binds.prefix == "":
 		return brainwire.Fail(1, brainwire.WhyUnsupported, d.p.title+" has no documented way to keep CYFR's tools apart from the person's own servers")
 	case d.before(binds.from):
 		return brainwire.Fail(1, brainwire.WhyOutdated, fmt.Sprintf("%s %s may hide one MCP server behind another of its name; CYFR's tools need %d.%d.%d or later", d.p.title, d.c.Version(), binds.from[0], binds.from[1], binds.from[2]))
 	}
-	return d.begin(s, binds.name)
+	return d.begin(s, binds.prefix+brainwire.RandomHex(8))
 }
 
 // begin starts the program, with the tool socket bound under the server
@@ -376,13 +379,17 @@ func (d *driver) instruct(s *starting) bool {
 }
 
 // post writes the post as a prompt, or, while a turn runs, as the second
-// prompt that steers it where the program takes one.
+// prompt that steers it where the program takes one. It is taken of the work
+// bound alone, and never steers another work's turn.
 func (d *driver) post(id, work string, members map[string]json.RawMessage) error {
 	if !d.running() {
 		return d.c.Refuse(id, "No harness runs: a post follows a start.")
 	}
 	if d.signedOut {
 		return d.c.RefuseSignedOut(id, d.p.signedOutSentence)
+	}
+	if work != d.work {
+		return d.c.Refuse(id, "That post is of another work than the one the harness was given.")
 	}
 	var content, context []brainwire.Block
 	_ = json.Unmarshal(members["content"], &content)
@@ -392,7 +399,7 @@ func (d *driver) post(id, work string, members map[string]json.RawMessage) error
 	blocks := append(context, content...)
 	if d.turn != nil {
 		// A held ask's answer comes after the post's (main.go).
-		if !d.p.steers || (d.sock != nil && d.sock.Holding()) {
+		if !d.p.steers || d.turn.work != work || (d.sock != nil && d.sock.Holding()) {
 			return d.c.Later(id)
 		}
 		p, err := d.writePrompt(id, blocks)
@@ -526,9 +533,10 @@ func (d *driver) startStep(s *starting, m rpc) error {
 			d.session = answer.SessionID
 		}
 		d.taken(answer)
+		s.asked = map[string]bool{}
 		for _, step := range []configStep{{"model", d.config.Model, "model"}, {"thought_level", d.config.Effort, "effort"}, {"mode", d.access.mode, "access"}} {
 			if step.value != "" {
-				s.steps = append(s.steps, step)
+				s.wanted = append(s.wanted, step)
 			}
 		}
 		return d.configure(s)
@@ -536,12 +544,13 @@ func (d *driver) startStep(s *starting, m rpc) error {
 		return d.lookedFor(s, m)
 	case stageConfig:
 		if m.Error != nil {
-			return brainwire.Fail(1, brainwire.WhyUnfit, fmt.Sprintf("%s refused the crew member's %s", d.p.title, s.what))
+			return brainwire.Fail(1, brainwire.WhyUnfit, d.p.title+" refused a setting it offers")
 		}
+		// Its answer is every option as it now stands; one without them
+		// shows nothing was set.
 		var answer sessionAnswer
 		if json.Unmarshal(m.Result, &answer) == nil && answer.Options != nil {
-			d.answer.Options = answer.Options
-			d.taken(d.answer)
+			d.taken(answer)
 		}
 		return d.configure(s)
 	}
@@ -549,17 +558,21 @@ func (d *driver) startStep(s *starting, m rpc) error {
 }
 
 // notGiven is a session the program did not give. Of one to go on with, its
-// own word that it has none of that name is `gone`; a resume it refused in
-// any other way is tried as a load, and after that its whole listing is
-// read. Nothing else says the session is not there.
+// typed word that this very session is not there is `gone`, and that another
+// is not, which contradicts what was asked, is uncertain; a resume it
+// refused in any other way is tried as a load, and after that its whole
+// listing is read. Nothing else says the session is not there.
 func (d *driver) notGiven(s *starting, e *rpcError) error {
+	missing, named := e.notFound()
 	switch {
 	case e.Code == codeSignIn:
 		return d.startedSignedOut(s)
 	case !s.resume:
 		return brainwire.Fail(1, brainwire.WhyRefused, d.p.title+" refused to start the session")
-	case e.notFound(s.session):
+	case missing && named == s.session:
 		return d.gone()
+	case missing && named != "":
+		return d.uncertain()
 	case s.stage == stageResume && d.caps.LoadSession:
 		return d.askSession(s, stageLoad)
 	case offered(d.caps.Session.List):
@@ -603,22 +616,24 @@ func (d *driver) taken(answer sessionAnswer) {
 	d.model = current(answer.Options, "model")
 }
 
-// configure sets the start's next config option. The program judges the
-// value: one it refuses ends the start, as does an option it does not
-// offer, but for a mode, which a program that offers none has no use of.
-// With none left the start waits for the tools' listing.
+// configure asks for the first of the wanted options the session does not
+// have as it stands, so that one a later setting undid is seen, and goes on
+// only once the program's own settings show every one. Each is asked for
+// once, and only where its option lists it: an option the program does not
+// offer, a value it does not list and a setting it did not make each end the
+// start, which then waits for the tools' listing.
 func (d *driver) configure(s *starting) error {
-	for len(s.steps) > 0 {
-		step := s.steps[0]
-		s.steps = s.steps[1:]
+	for _, step := range s.wanted {
 		o := option(d.answer.Options, step.category)
-		if o == nil && step.category != "mode" {
-			return brainwire.Fail(2, brainwire.WhyUnfit, fmt.Sprintf("%s offers no %s to choose, so nothing ran.", d.p.title, step.words))
-		}
-		if o == nil || o.Current == step.value {
+		switch {
+		case o != nil && o.Current == step.value:
 			continue
+		case o == nil || !o.offers(step.value):
+			return brainwire.Fail(2, brainwire.WhyUnfit, fmt.Sprintf("%s does not offer the crew member's %s, so nothing ran.", d.p.title, step.words))
+		case s.asked[step.category]:
+			return brainwire.Fail(2, brainwire.WhyUnfit, fmt.Sprintf("%s did not take the crew member's %s, so nothing ran.", d.p.title, step.words))
 		}
-		s.what = step.words
+		s.asked[step.category] = true
 		return d.ask(s, stageConfig, "session/set_config_option", optionParams(d.session, o.ID, step.value))
 	}
 	s.stage, s.request, s.due = stageTools, "", time.Now().Add(d.listWait)
@@ -653,13 +668,24 @@ func (d *driver) startedSignedOut(s *starting) error {
 
 // update is one session/update of the running session's, read while a
 // prompt runs: every update before it, a load's replay among them, is
-// dropped, as is each kind the driver does not use.
+// dropped, as is each kind the driver does not use, but for the session's
+// options, which are read whenever they change.
 func (d *driver) update(params json.RawMessage) error {
 	var n struct {
 		SessionID string          `json:"sessionId"`
 		Update    json.RawMessage `json:"update"`
 	}
-	if !d.running() || d.turn == nil || json.Unmarshal(params, &n) != nil || n.SessionID != d.session {
+	if json.Unmarshal(params, &n) != nil || d.session == "" || n.SessionID != d.session {
+		return nil
+	}
+	var changed struct {
+		Update  string         `json:"sessionUpdate"`
+		Options []configOption `json:"configOptions"`
+	}
+	if json.Unmarshal(n.Update, &changed) == nil && changed.Update == "config_option_update" && changed.Options != nil {
+		d.taken(sessionAnswer{Options: changed.Options})
+	}
+	if !d.running() || d.turn == nil {
 		return nil
 	}
 	var u struct {
@@ -968,6 +994,7 @@ func (d *driver) Close() {
 	d.server = ""
 	d.starting = nil
 	d.session = ""
+	d.work = ""
 	d.signedOut = false
 	d.listed = false
 	d.handing = nil

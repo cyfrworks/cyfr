@@ -8,6 +8,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -165,17 +166,16 @@ func qualify(p *profile, answer initialized, caps agentCapabilities) (brainwire.
 	return brainwire.Why{}, ""
 }
 
-// notFound says the error is that the program has no session `session`:
-// ACP's resource-not-found code, naming the session in its
-// `data.sessionId`, as ACP has it, or in the whole message Google's manual
-// documents for `agy acp`. The code alone may be of a file, and no other
-// error says so, whatever its words.
-func (e *rpcError) notFound(session string) bool {
+// notFound says the error is ACP's resource-not-found, and what it names in
+// its `data.sessionId`, the one place ACP has for the session missing: ""
+// for none, since what is missing may be a file. Its message is words for a
+// person, and is not read.
+func (e *rpcError) notFound() (is bool, session string) {
 	var data struct {
 		Session string `json:"sessionId"`
 	}
 	_ = json.Unmarshal(e.Data, &data)
-	return e.Code == codeNotFound && (data.Session == session || e.Message == "Session not found: "+session)
+	return e.Code == codeNotFound, data.Session
 }
 
 // configOption is one of a session's config options, its choices flat.
@@ -224,6 +224,12 @@ func option(options []configOption, category string) *configOption {
 		}
 	}
 	return nil
+}
+
+// offers says the value is one the option lists, the only ones a client may
+// ask for.
+func (o *configOption) offers(value string) bool {
+	return slices.ContainsFunc(o.choices(), func(c choice) bool { return c.value == value })
 }
 
 // current is the value the session's option of `category` has, or "".

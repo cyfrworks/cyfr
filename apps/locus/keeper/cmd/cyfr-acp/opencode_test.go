@@ -140,6 +140,12 @@ func TestOpenCodesForgetIsItsDeleteProvedByItsListing(t *testing.T) {
 		}
 		t.Setenv(c.env, "")
 	}
+	// A listing that lacks the session does not make a failed delete one.
+	t.Setenv("FAKE_DELETE", "refuse")
+	if e := forget("ses_" + strings.Repeat("a", 26)); e["t"] != "refused" || e["why"] != "uncertain" {
+		t.Fatalf("a delete that failed removed nothing, whatever is listed: %v", e)
+	}
+	t.Setenv("FAKE_DELETE", "")
 	for range 2 {
 		if e := forget(first); e["t"] != "forgot" || e["id"] != "obx_1" || e["session"] != first {
 			t.Fatalf("the session is forgotten, and again once absent: %v", e)
@@ -485,7 +491,7 @@ func TestOpenCodesInstructionsAreTheAssistantsOwnBlock(t *testing.T) {
 
 // OpenCode's check: one question in a disposable session in a folder of its
 // own, on the model asked, in a mode with no tool (the stand-in answers no
-// other), the session shown gone before the answer. A turn that ran a tool,
+// other, and none on another model than the one asked), the session shown gone before the answer. A turn that ran a tool,
 // moved to another model, said nothing, failed, ended at a limit, asked the
 // person or never ended did not pass; nor does a model it does not have, or
 // a session whose removal is not shown.
@@ -520,15 +526,28 @@ func TestOpenCodesCheckIsOneAnswerWithNoToolAndNothingKept(t *testing.T) {
 			}
 			s.expect("hello")
 			command := map[string]any{"t": "check", "id": "chk_1"}
+			t.Setenv("FAKE_CHECK_MODEL", "opencode/big-pickle")
 			if c.model != "" {
 				command["model"] = c.model
+				t.Setenv("FAKE_CHECK_MODEL", c.model)
 			}
+			began := time.Now()
 			s.send(command)
 			if e := s.next(); e["t"] != c.answer || e["id"] != "chk_1" || e["why"] != c.why || e["account"] != nil {
 				t.Fatalf("%s: %v, not %s %v", c.name, e, c.answer, c.why)
 			}
 			if kept := fakeSessions(s.home); c.why == nil && len(kept) != 0 {
 				t.Fatalf("no session is left: %v", kept)
+			}
+			log, _ := os.ReadFile(filepath.Join(s.home, "fake-acp.log"))
+			if stopped := c.value == "question" || c.value == "slow"; stopped != strings.Contains(string(log), "\ncancel\ndelete ") {
+				t.Fatalf("a prompt that did not end is cancelled before its session is removed: %q", log)
+			}
+			if c.value == "question" && time.Since(began) > 15*time.Second {
+				t.Fatalf("a question ends the check at once: %s", time.Since(began))
+			}
+			if strings.Contains(string(log), "set model=probe/none") {
+				t.Fatalf("a model it lacks is never asked for: %q", log)
 			}
 			if left, _ := os.ReadDir(os.Getenv("TMPDIR")); len(left) != 0 {
 				t.Fatalf("no folder is left: %v", left)
@@ -553,6 +572,7 @@ func TestTheStandInsCheckNeedsEachOption(t *testing.T) {
 			s := startOpenCode(t, "")
 			s.end()
 			c := startDriverWith(t, &p, s.home)
+			t.Setenv("FAKE_CHECK_MODEL", "opencode/big-pickle")
 			c.expect("hello")
 			c.send(map[string]any{"t": "check", "id": "chk_1"})
 			c.expect("refused")

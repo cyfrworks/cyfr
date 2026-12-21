@@ -27,7 +27,7 @@ func acpAccount(p *profile) func(*brainwire.Probe) (brainwire.Account, error) {
 		if err != nil {
 			return brainwire.Account{}, err
 		}
-		defer o.p.Stop()
+		defer o.close()
 		account := brainwire.Account{Standing: brainwire.Unknown}
 		if !offered(o.caps.Auth.Status) {
 			return account, nil
