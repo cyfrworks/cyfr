@@ -422,7 +422,7 @@ defmodule Aqua.Harness.Program do
     }
 
     {:ok, _owner} =
-      Registry.register(Aqua.RunnerRegistry, attending(work.ctx.instance, work.turn.id), nil)
+      Registry.register(Aqua.Harness.Attending, attending(work.ctx.instance, work.turn.id), nil)
 
     {:ok, state}
   end
@@ -1974,10 +1974,20 @@ defmodule Aqua.Harness.Program do
   """
   @spec reply(Prima.Instance.t(), String.t(), String.t(), map()) :: :ok | {:error, term()}
   def reply(%Prima.Instance{} = instance, turn_id, row_id, reply) do
-    case Registry.lookup(Aqua.RunnerRegistry, attending(instance, turn_id)) do
-      [{pid, _value}] -> GenServer.call(pid, {:reply, row_id, reply}, 30_000)
-      [] -> {:error, :gone}
-    end
+    Aqua.Harness.Attending
+    |> Registry.lookup(attending(instance, turn_id))
+    |> Enum.reduce_while({:error, :gone}, fn {pid, _value}, gone ->
+      case reply_to(pid, row_id, reply) do
+        {:error, :gone} -> {:cont, gone}
+        answered -> {:halt, answered}
+      end
+    end)
+  end
+
+  # The one attendant of the turn that holds the question answers; any
+  # other, or one that ends as it is asked, holds none.
+  defp reply_to(pid, row_id, reply) do
+    GenServer.call(pid, {:reply, row_id, reply}, 30_000)
   catch
     :exit, _gone -> {:error, :gone}
   end
