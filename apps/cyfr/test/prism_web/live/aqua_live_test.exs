@@ -3497,11 +3497,11 @@ defmodule PrismWeb.AquaLiveTest do
     # A program with no way to say that it is signed in offers its Sign in,
     # which spends nothing, whatever a check of it said, on this page and on
     # one opened after it.
-    test "Cursor's row offers its Sign in beside its Check after a check failed",
+    test "Antigravity's row offers its Sign in beside its Check after a check failed",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
-      row = brain_row!(ctx, "cursor")
-      program = "#aqua-program-cursor"
+      row = brain_row!(ctx, "antigravity")
+      program = "#aqua-program-antigravity"
       state = program <> ~s( [data-test="program-state"])
 
       says = %{
@@ -3513,7 +3513,7 @@ defmodule PrismWeb.AquaLiveTest do
       {view, _html} = mount_athanor(conn, "/aqua")
       drives!(fake, row, fn -> has_element?(view, state, "Cannot tell") and idle?(view) end, says)
       assert words(view, program <> " button") == ["Sign in"]
-      render_click(view, "set_up", %{"program" => "cursor", "start" => "check"})
+      render_click(view, "set_up", %{"program" => "antigravity", "start" => "check"})
       failed? = fn view -> has_element?(view, program, "Please sign in again") end
       drives!(fake, row, fn -> failed?.(view) and not checking?(view) end, says)
       assert words(view, state) == ["Cannot tell"]
