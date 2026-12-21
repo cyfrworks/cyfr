@@ -2315,46 +2315,77 @@ defmodule PrismWeb.ProgramsLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # The press opens the row the page drew: another made under its name
-    # since is refused in a sentence, and nothing of it runs.
-    test "every way to a terminal, pressed of a row replaced since the page drew it, is refused",
+    # A press crosses the change: the person pressed what their screen still
+    # showed, and by its arrival the page has heard of the new row and drawn
+    # it. Each button and form names the row it was drawn for, so another made
+    # under its name is refused in a sentence, and nothing of it runs.
+    test "every way to a terminal, pressed as its row is replaced, is refused",
          %{conn: conn, athanor: athanor, user: user} do
       controller!()
       row = brain_row!(athanor, "openai-codex")
       stands!(ctx(athanor), row, account: :signed_out)
-      {sign_in, _html} = mount_athanor(conn, "/programs", athanor)
-      {own, _html} = mount_athanor(conn, "/programs", athanor)
-      render_click(own, "set_up", %{"program" => "openai-codex"})
-      {row_button, _html} = mount_athanor(conn, "/programs", athanor)
+      in_row = ~s(tr[data-name="openai-codex"] )
+      in_window = "#set-up-window "
+      window = fn view -> render_click(view, "set_up", %{"program" => "openai-codex"}) end
+      answered = ~s(tr[data-answer="openai-codex"])
+
+      presses =
+        for {button, opens?, said_at} <- [
+              {in_row <> ~s([data-test="sign-in"]), false, in_window},
+              {in_window <> ~s([data-test="set-up-sign-in"]), true, in_window},
+              {in_window <> ~s([data-test="set-up-terminal"]), true, in_window},
+              {in_row <> ~s([data-test="row-terminal"]), false, answered}
+            ] do
+          {view, _html} = mount_athanor(conn, "/programs", athanor)
+          if opens?, do: window.(view)
+          {view, drawn_press(view, button), said_at}
+        end
+
+      # The form sends the row it was drawn for beside the words typed.
       {form, _html} = mount_athanor(conn, "/programs", athanor)
       settings!(form, "openai-codex")
-      drawn = %{id: row.id, epoch: row.epoch}
-      {:ok, _gone} = Arca.ProgramStorage.delete(ctx(athanor), row.name, drawn)
-      made = %{name: row.name, cap: 0, talk: "brain", home: "kept", env: %{}}
-      made = Map.put(made, :command, "cyfr-cursor cursor-agent")
-      {:ok, _new} = Arca.ProgramStorage.insert(ctx(athanor), made)
+      open = "form#open-openai-codex"
+
+      for {field, value} <- [id: row.id, epoch: row.epoch],
+          do: assert(has_element?(form, ~s(#{open} [name="drawn[#{field}]"][value="#{value}"])))
+
+      drawn = %{"id" => row.id, "epoch" => to_string(row.epoch)}
+      typed = typed_form(form, open, %{"terminal_args" => ""})
+      submit = fn -> render_submit(typed, %{"drawn" => drawn}) end
+      presses = [{form, submit, answered} | presses]
+
+      new = Scripted.replaced!(ctx(athanor), row)
+      assert new.id != row.id
       refused = "OpenAI Codex changed since this page showed it, so open the page again."
 
-      sign_in |> element(~s(tr[data-name="openai-codex"] [data-test="sign-in"])) |> render_click()
-      own |> element(~s(#set-up-window [data-test="set-up-terminal"])) |> render_click()
-
-      for view <- [sign_in, own],
-          do: assert(eventually(fn -> has_element?(view, "#set-up-window", refused) end))
-
-      row_button
-      |> element(~s(tr[data-name="openai-codex"] [data-test="row-terminal"]))
-      |> render_click()
-
-      form
-      |> typed_form("form#open-openai-codex", %{"terminal_args" => ""})
-      |> render_submit()
-
-      answer = ~s(tr[data-answer="openai-codex"])
-
-      for view <- [row_button, form],
-          do: assert(eventually(fn -> has_element?(view, answer, refused) end))
+      for {view, press, said_at} <- presses do
+        assert eventually(fn -> cell(view, "openai-codex", "state") == "Not checked" end)
+        press.()
+        assert eventually(fn -> has_element?(view, said_at, refused) end), said_at
+      end
 
       assert Opus.Programs.running(person(user, athanor)) == {:ok, []}
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "the window's Install, pressed as its row is replaced, installs nothing",
+         %{conn: conn, athanor: athanor} do
+      controller!()
+      row = brain_row!(athanor, "openai-codex")
+      stands!(ctx(athanor), row, program: :missing, version: nil)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      render_click(view, "set_up", %{"program" => "openai-codex"})
+      press = drawn_press(view, ~s(#set-up-window [data-test="set-up-install"]))
+      new = Scripted.replaced!(ctx(athanor), row)
+      # The new one too is known not to be there, so its Install stands.
+      stands!(ctx(athanor), new, program: :missing, version: nil)
+      send(view.pid, {:set_up, :learnt, row.name})
+      _ = :sys.get_state(view.pid)
+      press.()
+      refused = "OpenAI Codex changed since this page showed it, so open the page again."
+      assert eventually(fn -> has_element?(view, "#set-up-install", refused) end)
+      refute_received {:session, "open", _open, _fields}
+      Cyfr.Test.Sandbox.end_views()
     end
 
     # A press that crosses the row's removal, its list read again without it,

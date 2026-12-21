@@ -83,6 +83,7 @@ defmodule PrismWeb.AquaLiveTest do
       drives!: 4,
       hello: 1,
       login_screen: 1,
+      replaced!: 2,
       sent!: 1,
       signed_in_as: 1,
       stands!: 3,
@@ -3568,7 +3569,6 @@ defmodule PrismWeb.AquaLiveTest do
            %{conn: conn, ctx: ctx} do
         {fake, row, view, _program} = codex!(conn, ctx)
         other = brain_row!(ctx, "claude-code")
-        actor = Sanctum.Context.actor(ctx)
         # Another program's ask is out, so the open waits behind it.
         send(view.pid, {:ask_program, other.name})
         assert_receive {:session, "open", %{"mode" => "run"}, _fields}, 5_000
@@ -3582,10 +3582,7 @@ defmodule PrismWeb.AquaLiveTest do
             own_terminal!(view)
         end
 
-        {:ok, _row} = Arca.ProgramStorage.delete(actor, row.name, %{id: row.id, epoch: row.epoch})
-        made = %{cap: 0, talk: "brain", home: "kept", command: "cyfr-cursor cursor-agent"}
-        made = Map.merge(made, %{name: row.name, env: %{}})
-        {:ok, _new} = Arca.ProgramStorage.insert(actor, made)
+        replaced!(Sanctum.Context.actor(ctx), row)
 
         refused =
           "OpenAI Codex changed since this page showed it, so open the page again."
@@ -3604,35 +3601,28 @@ defmodule PrismWeb.AquaLiveTest do
       end
     end
 
-    # The row's own button names the row it was drawn for, so one replaced
-    # before the press, its notice not yet here, is refused as well.
-    test "Sign in on a row replaced since the page drew it is refused", %{conn: conn, ctx: ctx} do
-      {_fake, row, view, program} = codex!(conn, ctx)
-      # The button as it was drawn: any redraw after the change is of the new row.
-      drawn = view |> element(program <> ~s( [data-test="sign-in"])) |> render()
-      [button] = drawn |> LazyHTML.from_fragment() |> LazyHTML.attributes()
-      press = for {"phx-value-" <> name, value} <- button, into: %{}, do: {name, value}
-
-      assert press == %{
-               "program" => row.name,
-               "start" => "sign_in",
-               "id" => row.id,
-               "epoch" => to_string(row.epoch)
-             }
-
-      actor = Sanctum.Context.actor(ctx)
-      {:ok, _row} = Arca.ProgramStorage.delete(actor, row.name, %{id: row.id, epoch: row.epoch})
-      made = %{cap: 0, talk: "brain", home: "kept", command: "cyfr-cursor cursor-agent"}
-
-      {:ok, _new} =
-        Arca.ProgramStorage.insert(actor, Map.merge(made, %{name: row.name, env: %{}}))
-
-      render_click(view, "set_up", press)
-      refused = "OpenAI Codex changed since this page showed it, so open the page again."
-      window = ~s([data-test="set-up-own-terminal"])
-      settled(fn -> has_element?(view, window, refused) end, "the refusal")
-      assert Opus.Programs.running(ctx) == {:ok, []}
-      Cyfr.Test.Sandbox.end_views()
+    # A press crosses the change: the person pressed what their screen still
+    # showed, and by its arrival the page has heard of the new row and drawn
+    # it. Each button names the row it was drawn for, so nothing opens.
+    for {what, opens?, button} <- [
+          {"the row's Sign in", false, ~s(#aqua-program-openai-codex [data-test="sign-in"])},
+          {"the window's Sign in", true, ~s(#set-up-window [data-test="set-up-sign-in"])},
+          {"the window's own terminal", true, ~s(#set-up-window [data-test="set-up-terminal"])}
+        ] do
+      test "#{what}, pressed as its row is replaced, is refused", %{conn: conn, ctx: ctx} do
+        {_fake, row, view, program} = codex!(conn, ctx)
+        if unquote(opens?), do: render_click(view, "set_up", %{"program" => row.name})
+        press = drawn_press(view, unquote(button))
+        new = replaced!(Sanctum.Context.actor(ctx), row)
+        assert new.id != row.id
+        settled(fn -> has_element?(view, program, "Not checked") end, "the new row, drawn")
+        press.()
+        refused = "OpenAI Codex changed since this page showed it, so open the page again."
+        window = ~s([data-test="set-up-own-terminal"])
+        settled(fn -> has_element?(view, window, refused) end, "the refusal")
+        assert Opus.Programs.running(ctx) == {:ok, []}
+        Cyfr.Test.Sandbox.end_views()
+      end
     end
 
     # One login of a program runs at a time, the last pressed: the page whose

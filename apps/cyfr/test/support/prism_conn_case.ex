@@ -322,6 +322,34 @@ defmodule PrismWeb.ConnCase do
     do: Map.merge(session, CyfrWeb.ContextGuard.view_session(instance))
 
   @doc """
+  The press of the button `selector` finds as the page draws it now, for a
+  test to send later: the event, its values and its component as a browser
+  holds them, though the server has drawn the page again since.
+  """
+  def drawn_press(view, selector) do
+    [button] =
+      view
+      |> Phoenix.LiveViewTest.element(selector)
+      |> Phoenix.LiveViewTest.render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.attributes()
+
+    button = Map.new(button)
+    values = for {"phx-value-" <> name, value} <- button, into: %{}, do: {name, value}
+
+    at =
+      case button do
+        %{"phx-target" => cid} ->
+          Phoenix.LiveViewTest.with_target(view, ~s([data-phx-component="#{cid}"]))
+
+        _page ->
+          view
+      end
+
+    fn -> Phoenix.LiveViewTest.render_click(at, button["phx-click"], values) end
+  end
+
+  @doc """
   `Phoenix.LiveViewTest.form/3` for a form that asks for a secret: each of
   `params` the form takes in a marked control is sent as the console's
   socket sends it, a token for a value held for this page

@@ -178,7 +178,9 @@ defmodule PrismWeb.SetUpComponent do
   defp name(_none), do: nil
 
   @impl true
-  def handle_event("install", _params, socket) do
+  # Install, Sign in and its own terminal act on the row their button was drawn
+  # for, though the window has been drawn again since (`drawn_row/1`).
+  def handle_event("install", params, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       cond do
         view(socket.assigns).install_off? ->
@@ -189,13 +191,17 @@ defmodule PrismWeb.SetUpComponent do
           {:noreply, pressed(socket, :install)}
 
         true ->
-          {:noreply, install(socket)}
+          {:noreply, install(socket, drawn_row(params))}
       end
     end)
   end
 
-  def handle_event("sign_in", _params, socket),
-    do: CyfrWeb.ContextGuard.guard(socket, &{:noreply, terminal(&1, :sign_in)})
+  def handle_event("sign_in", params, socket) do
+    CyfrWeb.ContextGuard.guard(
+      socket,
+      &{:noreply, terminal(&1, :sign_in, drawn_row(params))}
+    )
+  end
 
   def handle_event("check", _params, socket) do
     CyfrWeb.ContextGuard.guard(
@@ -210,8 +216,8 @@ defmodule PrismWeb.SetUpComponent do
     {:noreply, socket}
   end
 
-  def handle_event("own_terminal", _params, socket),
-    do: {:noreply, terminal(socket, :own)}
+  def handle_event("own_terminal", params, socket),
+    do: {:noreply, terminal(socket, :own, drawn_row(params))}
 
   def handle_event("steps", _params, socket) do
     send(self(), {:set_up, :detach})
@@ -228,7 +234,7 @@ defmodule PrismWeb.SetUpComponent do
   # The press is of the row the window was drawn for (`facts/3`), of the one
   # the pressed row was (`start/1`), or of the one just made: another by then
   # is refused.
-  defp install(socket, shown \\ nil) do
+  defp install(socket, shown) do
     %{context: ctx, program: %{name: name}, facts: facts} = socket.assigns
     args = shown_args(name, shown || facts[:shown])
     tag = CyfrWeb.ContextGuard.capture(ctx)
@@ -250,7 +256,7 @@ defmodule PrismWeb.SetUpComponent do
   defp started(socket, {:check, _row}), do: check(socket)
   defp started(socket, {step, row}) when step in [:install, :update], do: install(socket, row)
 
-  defp terminal(socket, what, row \\ nil) do
+  defp terminal(socket, what, row) do
     %{program: %{name: name}, facts: facts} = socket.assigns
     send(self(), {:set_up, :terminal, name, what, row || facts[:shown]})
     assign(socket, :shown, what)
@@ -882,6 +888,7 @@ defmodule PrismWeb.SetUpComponent do
 
     assigns =
       assigns
+      |> assign(:row, assigns.facts[:shown])
       |> assign(:installed?, installed?(assigns))
       |> assign(:version, assigns.facts[:version])
       |> assign(:did, with({:done, did} <- assigns.install, do: did_words(did), else: (_ -> nil)))
@@ -1081,6 +1088,8 @@ defmodule PrismWeb.SetUpComponent do
                   type="button"
                   phx-click="install"
                   phx-target={@myself}
+                  phx-value-id={@row && elem(@row, 0)}
+                  phx-value-epoch={@row && elem(@row, 1)}
                   disabled={@install_off?}
                   data-test="set-up-install"
                   class={button_class("primary", "sm")}
@@ -1142,7 +1151,7 @@ defmodule PrismWeb.SetUpComponent do
               >
                 <.refresh :if={@asks_again?} myself={@myself} />
                 <.said :if={@asks_again?} line={why(failure(@facts))} />
-                <.sign_in_button :if={not @asks_again?} myself={@myself} variant="primary" />
+                <.sign_in_button :if={not @asks_again?} myself={@myself} row={@row} variant="primary" />
               </div>
             </.step>
 
@@ -1163,7 +1172,12 @@ defmodule PrismWeb.SetUpComponent do
               <div :if={@installed?} class="mt-2 flex flex-wrap items-center gap-3">
                 <.refresh :if={@asks_again?} myself={@myself} />
                 <.said :if={@asks_again?} line={why(failure(@facts))} />
-                <.sign_in_button :if={not @asks_again?} myself={@myself} variant="secondary" />
+                <.sign_in_button
+                  :if={not @asks_again?}
+                  myself={@myself}
+                  row={@row}
+                  variant="secondary"
+                />
               </div>
             </.step>
 
@@ -1216,6 +1230,8 @@ defmodule PrismWeb.SetUpComponent do
                 type="button"
                 phx-click="own_terminal"
                 phx-target={@myself}
+                phx-value-id={@row && elem(@row, 0)}
+                phx-value-epoch={@row && elem(@row, 1)}
                 disabled={not @installed?}
                 data-test="set-up-terminal"
                 class="min-h-8 text-text-primary underline hover:text-text-secondary disabled:text-text-muted disabled:no-underline"
@@ -1442,6 +1458,7 @@ defmodule PrismWeb.SetUpComponent do
   end
 
   attr :myself, :any, required: true
+  attr :row, :any, required: true
   attr :variant, :string, required: true
 
   # The program's own login, opened on a terminal in this window.
@@ -1451,6 +1468,8 @@ defmodule PrismWeb.SetUpComponent do
       type="button"
       phx-click="sign_in"
       phx-target={@myself}
+      phx-value-id={@row && elem(@row, 0)}
+      phx-value-epoch={@row && elem(@row, 1)}
       data-test="set-up-sign-in"
       class={button_class(@variant, "sm")}
     >
