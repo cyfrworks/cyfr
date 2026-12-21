@@ -3366,6 +3366,8 @@ defmodule PrismWeb.AquaLiveTest do
         row = brain_row!(ctx, name)
         program = "#aqua-program-" <> name
         failed = "Check failed just now: Please sign in again"
+        :ok = member!(ctx, name)
+        member = ~s(#aqua-card-#{name} [data-test="member-state"])
         refused = &%{"t" => "refused", "id" => &1["id"], "reason" => "Please sign in again"}
         {view, _html} = mount_athanor(conn, "/aqua")
         loaded!(view, fake, [{row, listing()}])
@@ -3378,6 +3380,8 @@ defmodule PrismWeb.AquaLiveTest do
           %{"check" => refused}
         )
 
+        # The shipped Claude Code member names a model, which no check asks.
+        assert has_element?(view, member, "Check failed") == (name == "opencode")
         send(view.pid, {:set_up, :close})
         # Signed out since, as the program says when it is asked.
         Opus.Brain.forget_account(%{
@@ -3403,6 +3407,8 @@ defmodule PrismWeb.AquaLiveTest do
         )
 
         assert words(view, program <> ~s( [data-test="row-said"])) == [failed]
+        # Who runs on it is not held to a check of the account before.
+        refute has_element?(view, member, "Check failed")
         send(view.pid, {:set_up, :close})
         render_click(view, "set_up", %{"program" => name})
         assert words(view, ~s(#set-up-check [data-test="set-up-said"])) == [failed]

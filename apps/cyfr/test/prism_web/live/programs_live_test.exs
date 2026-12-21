@@ -2290,6 +2290,31 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert has_element?(view, offered <> ~s([data-test="sign-in"]), "Sign in")
     end
 
+    # OpenCode with a key signs in to another provider: the key the page read
+    # before the login says nothing of it, so its ended screen stays while the
+    # program is asked, and the steps come with what it then answers.
+    test "a program that already has a key keeps its ended sign-in until it is asked",
+         %{conn: conn, athanor: athanor} do
+      fake = controller!()
+      row = brain_row!(athanor, "opencode")
+      stands!(ctx(athanor), row, account: :key, connections: ["OpenAI"])
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      assert cell(view, "opencode", "state") == "Key configured · OpenAI"
+      view |> element(~s(tr[data-name="opencode"] [data-test="sign-in"])) |> render_click()
+      screen = ~s(#set-up-window [id$="-screen"][data-session])
+      assert eventually(fn -> has_element?(view, screen) end)
+      Scripted.end_terminals(fake, row.id)
+      assert %{"t" => "status", "id" => id} = commanded!(fake, row)
+      ended = ~s(#set-up-window [data-test="terminal-ended"])
+      assert has_element?(view, ended, "The sign-in ended.")
+      both = %{"account" => "key", "connections" => ["OpenAI", "Anthropic"]}
+      say(fake, row, status(id, both))
+      done = "Key configured · OpenAI, Anthropic"
+      assert eventually(fn -> has_element?(view, "#set-up-sign-in", done) end)
+      refute has_element?(view, ended)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # The press opens the row the page drew: another made under its name
     # since is refused in a sentence, and nothing of it runs.
     test "Sign in or its own terminal, pressed of a row replaced since the page drew it, is refused",
