@@ -38,6 +38,9 @@ func TestMain(m *testing.M) {
 	if name := os.Getenv(driverMainEnv); name != "" {
 		os.Exit(run(name, os.Args[1:]))
 	}
+	// Under the race detector a process sleeps a second as it exits, which
+	// every stand-in started here would.
+	_ = os.Setenv("GORACE", "atexit_sleep_ms=0")
 	os.Exit(m.Run())
 }
 

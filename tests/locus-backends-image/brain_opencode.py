@@ -7,8 +7,7 @@ Driven only by requests signed as CYFR signs them (harness.py), as the
 holder (`Opus.Brain`) drives it: an owner whose brain row is
 `cyfr-opencode` (the image's cyfr-acp, under OpenCode's name) followed by
 the program's command, kept. The program is fake-opencode.mjs, a stand-in
-for `opencode acp` speaking the lines OpenCode 2.4.1 was probed writing,
-which keeps its sessions and its sign-in in one store of its own in the
+for `opencode acp` speaking the lines OpenCode 2.4.1 writes, which keeps its sessions and its sign-in in one store of its own in the
 folder, as OpenCode keeps them in its database, and starts the image's
 `cyfr-stub --socket` for CYFR's tools as OpenCode starts a stdio server.
 Every line the driver writes is read against the wire's vectors
@@ -19,8 +18,11 @@ exactly its members.
   program running makes a listing session of the driver's own, selects
   each model in it to read the efforts OpenCode offers for it, leaves no
   process and has the program delete that session, and lists each model
-  with those efforts and the one access the driver honours, and no
-  default, since a new session starts on the model it last ran.
+  with those efforts and the one access the driver honours, named as the
+  program names its mode, and no default, since a new session starts on the
+  model it last ran.
+- `check` is one question on the model asked, in a session that has no tool,
+  answered `ready` once the program deleted it; the store then holds none.
 - `status` is answered from the program's own documented commands, run one
   at a time and gone after: that it is there, its version, the
   providers it lists a key of, and that its driver offers a check.
@@ -28,15 +30,16 @@ exactly its members.
   named `cyfr-2` since the program lists a server of the person's own
   named `cyfr`, its model and effort set as the session's config options,
   and `started` names it once the stub has listed the start's tools; the
-  session keeps the start's instructions whole and then the job, in that
-  order, in its first prompt; a post is a prompt,
+  session keeps the start's instructions whole, a block for the assistant
+  alone, and then the job, in that order, in its first prompt; a post is a
+  prompt,
   streamed as `text` and said whole, the program's own tool shown by its
   name, its usage the prompt's under the session's model with its output
   and thoughts together, `partial`, and its `idle` naming the post; the
   program's notices that it retries its provider write nothing.
-- A post while the prompt runs is OpenCode's steer request: `accepted`
-  once the program says it took it, the turn reads it, and its `idle`
-  names both posts.
+- A post while the prompt runs is `later`, since a session runs one prompt
+  at a time, and written once the holder writes it again after the turn's
+  `idle`.
 - CYFR's tool, called from inside OpenCode's own `execute`, reaches the
   driver through the stub and the session's socket: `execute` is shown
   running, the call is an ask with its arguments, held, and its `answer`
@@ -46,11 +49,10 @@ exactly its members.
 - A second run session of the same home at once binds a socket of its
   own: each session's ask is answered in its own session.
 - A new process, started resuming the session, holds it: the session's
-  history, the start's tools, and `held` naming none.
-- A resume of a session the store lacks, or of an id of another form, is
-  `gone`, and a fresh start runs in the same driver.
+  history, the start's tools and instructions, and `held` naming none.
+- A resume of a session no page of the store's listing has is `gone`, and a fresh start runs in the same driver.
 - `forget` has the program delete that session from its store, proved by
-  its load's not-found answer, and leaves another session and the sign-in
+  its listing, and leaves another session and the sign-in
   the store holds; the running session is not forgotten.
 - A start naming an access the driver does not list ends the driver, its one
   line its `ending`, `unfit`.
@@ -178,7 +180,7 @@ def store(c):
 
 def fresh_turn(d, work, post, words):
     """A work and a post of `words` in the session `d` runs: the post's turn, to its idle."""
-    d.send({"t": "work", "id": f"stp_work_{post}", "work": work, "tools": [FILES]})
+    d.send({"t": "work", "id": f"stp_work_{post}", "work": work})
     d.expect("accepted", f"the work before {post} is accepted, writing nothing")
     d.send({"t": "post", "id": post, "work": work, "content": [{"type": "text", "text": words}]})
     return d.until("idle")
@@ -216,13 +218,19 @@ def main():
         expect([(m["id"], m["efforts"]) for m in listed["models"]] == LISTED
                and listed["models"][1]["name"] == "probe/Think"
                and "default" not in listed
-               and listed["access"] == [{"id": "full-access", "name": "Full access, no approvals"}],
+               and listed["access"] == [{"id": "full-access", "name": "Build"}],
                "each model with the efforts its selection offers and the driver's one access, naming no default (it "
                "starts on the model it last ran)", listed)
         eventually(lambda: not harnesses(stack), "the listing's programs to end")
         listing_store = store(c)
         expect(listing_store["sessions"] == {} and listing_store["signin"]["provider"] == "probe",
                "the program deleted the listing's session from its store, and its sign-in stays", listing_store)
+        d.send({"t": "check", "id": "chk_1", "model": "probe/plain"})
+        expect(d.expect("ready", "a check of the model asked is answered") == {"t": "ready", "id": "chk_1"}, "by its id")
+        eventually(lambda: not harnesses(stack), "the check's program to end")
+        expect(store(c)["sessions"] == {}, "the check's session is deleted")
+        d.send({"t": "check", "id": "chk_2", "model": "probe/none"})
+        expect(d.expect("refused", "a check of a model the program lacks is refused")["id"] == "chk_2", "by its id")
 
         # ————— a start, a work and a post —————
         d.send({"t": "start", "gen": 4, "config": {"model": "probe/think", "effort": "medium", "access": "full-access"},
@@ -238,10 +246,10 @@ def main():
         said = [e["text"] for e in turn if e["t"] == "said"]
         expect(said and streamed == said[0]
                and f"session {first}, opened by new, model probe/think, effort medium, mode build, tools tools.{RELAY}.files, "
-                   f"earlier 0, texts {json.dumps([PREAMBLE + SYSTEM, 'say hello'], separators=(',', ':'))}." in said[0],
+                   f"earlier 0, texts {json.dumps(['[assistant] ' + PREAMBLE + SYSTEM, 'say hello'], separators=(',', ':'))}." in said[0],
                "the reply streams and is said whole; the session runs the start's model and effort, the build mode, "
                "CYFR's tools through its server under a name the person's own server does not have, and the session "
-               "keeps the instructions whole and then the job, in that order", said)
+               "keeps the instructions whole, for the assistant alone, and then the job, in that order", said)
         expect([(e["name"], e["phase"]) for e in turn if e["t"] == "own"] == [("read", "start"), ("read", "end")],
                "the program's own tool is shown by its name", turn)
         usage = [e for e in turn if e["t"] == "usage"]
@@ -255,17 +263,17 @@ def main():
         expect({e["t"] for e in turn} == {"accepted", "own", "text", "said", "usage", "idle"},
                "the program's retry notices write nothing", turn)
 
-        # ————— a post while the prompt runs is OpenCode's steer —————
+        # ————— a post while the prompt runs is later —————
         d.send({"t": "post", "id": "stp_post_2", "work": WORK, "content": [{"type": "text", "text": "slow one"}]})
         expect(d.expect("accepted", "the slow post is accepted")["id"] == "stp_post_2", "by its id")
         expect(d.expect("text", "its turn streams a first part")["delta"] == "Starting", "the first part")
-        d.send({"t": "post", "id": "stp_post_3", "work": WORK, "content": [{"type": "text", "text": "the steer"}]})
-        steered = d.until("idle")
-        expect(steered[0] == {"t": "accepted", "id": "stp_post_3"}
-               and [e["text"] for e in steered if e["t"] == "said"] == ["Starting Read the steer: the steer"]
-               and steered[-1]["answered"] == ["stp_post_2", "stp_post_3"],
-               "the steer is accepted once the program took it, the turn reads it, and its idle names both posts",
-               steered)
+        d.send({"t": "post", "id": "stp_post_3", "work": WORK, "content": [{"type": "text", "text": "say hello"}]})
+        expect(d.event() == {"t": "later", "id": "stp_post_3"}, "a post mid-turn is later")
+        slow = d.until("idle")
+        expect([e["text"] for e in slow if e["t"] == "said"] == ["Starting and done."] and slow[-1]["answered"] == ["stp_post_2"],
+               "the running turn goes on to its end, and nothing of the later post was written", slow)
+        d.send({"t": "post", "id": "stp_post_3", "work": WORK, "content": [{"type": "text", "text": "say hello"}]})
+        expect(d.until("idle")[-1]["answered"] == ["stp_post_3"], "written again after the idle, it is the next prompt")
 
         # ————— CYFR's call from inside execute, and a post while it is held —————
         d.send({"t": "post", "id": "stp_post_4", "work": WORK, "content": [{"type": "text", "text": "read notes"}]})
@@ -328,9 +336,9 @@ def main():
                "the resumed session is the same, and held names none", resumed)
         said = [e["text"] for e in fresh_turn(d, "trn_brain_2", "stp_post_7", "say hello") if e["t"] == "said"]
         expect(said and f"session {first}, opened by resume, model probe/plain, effort default, mode build, tools tools.{RELAY}.files, "
-                        'earlier 6, texts ["say hello"].' in said[0],
-               "the new process holds the session's history, with the new model and the start's tools, its "
-               "instructions not handed again", said)
+                        f"earlier 6, texts {json.dumps(['[assistant] ' + PREAMBLE + SYSTEM, 'say hello'], separators=(',', ':'))}." in said[0],
+               "the new process holds the session's history, with the new model, the start's tools and its "
+               "instructions as they are now", said)
 
         # ————— sessions the store does not hold —————
         seen += d.lines
