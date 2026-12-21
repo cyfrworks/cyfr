@@ -150,7 +150,12 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-locus . \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-claude-code ./cmd/cyfr-claude-code \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-codex ./cmd/cyfr-codex \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-acp ./cmd/cyfr-acp \
-    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-guest ./cmd/cyfr-guest
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-guest ./cmd/cyfr-guest \
+    && mkdir /out/links && go run ./internal/drivers/links > /tmp/drivers \
+    && while read -r driver binary; do \
+         test -x "/out/${binary:-$driver}" || exit 1; \
+         [ -z "$binary" ] || ln -s "$binary" "/out/links/$driver" || exit 1; \
+       done < /tmp/drivers
 
 # ---- A person's machine (apps/locus/keeper/internal/vm): the guest kernel,
 # its system-call table, by which the guest's first process compiles the
@@ -394,17 +399,28 @@ COPY --from=keeper /out/cyfr-browser /opt/cyfr/bin/cyfr-browser
 # its holder, and on a terminal runs the harness unchanged. The image
 # carries no Claude Code: the row's command fetches it.
 COPY --from=keeper /out/cyfr-claude-code /opt/cyfr/bin/cyfr-claude-code
+# Anthropic's TypeScript SDK, which Claude Code's driver speaks to Claude
+# Code through, in the image's own Node, pinned by its lock and never
+# fetched as a row runs. Without its optional packages, which are the Claude
+# Code binaries it would start by itself: the one it can start is the
+# person's own, by the path the driver gives it. Its peers are its types'.
+COPY apps/locus/keeper/cmd/cyfr-claude-code/sdk/ /opt/cyfr/lib/claude-code/
+RUN cd /opt/cyfr/lib/claude-code \
+    && npm ci --omit=optional --omit=peer --ignore-scripts --no-audit --no-fund \
+    && [ "$(ls node_modules/@anthropic-ai)" = claude-agent-sdk ] \
+    && node --input-type=module -e 'import { query } from "@anthropic-ai/claude-agent-sdk"; if (!query) process.exit(1)' \
+    && rm -rf /root/.npm
 # OpenAI Codex's driver, as a brain of CYFR's, the same way: it starts the
 # harness's app-server in the row's kept home and speaks its protocol.
 COPY --from=keeper /out/cyfr-codex /opt/cyfr/bin/cyfr-codex
 # The one driver of programs that speak the Agent Client Protocol, linked
 # under one name a program, the name it runs under picking its program
-# (cyfr-antigravity, cyfr-opencode, cyfr-cursor). Its harness reaches
-# CYFR's tools through the stub in socket mode, on a socket inside the
-# session's own space.
+# (cyfr-antigravity, cyfr-opencode, cyfr-cursor), the links the drivers'
+# one declaration names (apps/locus/keeper/internal/drivers). Its harness
+# reaches CYFR's tools through the stub in socket mode, on a socket inside
+# the session's own space.
 COPY --from=keeper /out/cyfr-acp /opt/cyfr/bin/cyfr-acp
-RUN ln -s cyfr-acp /opt/cyfr/bin/cyfr-antigravity && ln -s cyfr-acp /opt/cyfr/bin/cyfr-opencode \
-    && ln -s cyfr-acp /opt/cyfr/bin/cyfr-cursor
+COPY --from=keeper /out/links/ /opt/cyfr/bin/
 COPY apps/locus/keeper/seccomp/keeper.json /etc/cyfr/keeper.json
 # The name of the AppArmor profile this release runs under, which the
 # keeper proves at its boot (its stage.ProfileNameFile).
