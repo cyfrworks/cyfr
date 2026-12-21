@@ -2893,7 +2893,8 @@ defmodule Arca.TurnStorage do
             settled: settled,
             closed_questions: closed,
             line: told.line,
-            report: told.report
+            report: told.report,
+            ended_questions: told.asked
           })
         end)
       end)
@@ -2931,7 +2932,7 @@ defmodule Arca.TurnStorage do
     in_athanor = Prima.Actor.in_athanor(actor.instance, athanor_id)
     settled = Arca.Execution.end_turn_runs!(in_athanor, turn.id)
     closed = Arca.Questions.close_turn!(in_athanor, turn.id)
-    :ok = questions_ended!(athanor_id, turn)
+    asked = questions_ended!(athanor_id, turn)
     line = end_line!(actor, turn, Map.get(attrs, :line))
 
     {1, _} =
@@ -2965,7 +2966,7 @@ defmodule Arca.TurnStorage do
       turn.id
     )
 
-    {turn!(athanor_id, turn.id), settled, closed, %{line: line, report: reported}}
+    {turn!(athanor_id, turn.id), settled, closed, %{line: line, report: reported, asked: asked}}
   end
 
   # The line its ender hands a turn's end (`finish/4`'s `:line`), written
@@ -3085,7 +3086,7 @@ defmodule Arca.TurnStorage do
       turn = turn!(athanor_id, turn_id)
       _grant = standing!(actor, turn, attrs, required_for("cancelled"))
 
-      {_ended, settled, closed, _told} =
+      {_ended, settled, closed, told} =
         ended!(actor, turn, "cancelled", attrs, reply_to(reply, turn))
 
       %{
@@ -3095,7 +3096,8 @@ defmodule Arca.TurnStorage do
         steps:
           Enum.map(dispatched, &Map.take(&1, [:id, :generation, :kind, :child_execution_id])),
         settled: settled,
-        closed_questions: closed
+        closed_questions: closed,
+        ended_questions: told.asked
       }
     end)
   end
@@ -3173,7 +3175,7 @@ defmodule Arca.TurnStorage do
           spend_recovery!(turn)
           # The runner that held it, and its program's session, are gone with
           # every question that session asked.
-          :ok = questions_ended!(athanor_id, turn)
+          _ended = questions_ended!(athanor_id, turn)
           _grant = standing!(actor, turn, attrs, :required)
 
           thread = thread!(athanor_id, turn.thread_id)
@@ -3278,7 +3280,7 @@ defmodule Arca.TurnStorage do
           cancel_dispatched!(athanor_id, turn, step.id, now)
           _skipped = skip_proposed!(actor, athanor_id, turn, content)
           aborted = aborted_row!(actor, athanor_id, turn, content)
-          :ok = questions_ended!(athanor_id, turn)
+          _ended = questions_ended!(athanor_id, turn)
 
           {1, _} =
             from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^turn_id)
@@ -3348,7 +3350,7 @@ defmodule Arca.TurnStorage do
                 do: aborted_row!(actor, athanor_id, turn, content).seq,
                 else: turn.window_upto_seq
 
-            :ok = questions_ended!(athanor_id, turn)
+            _ended = questions_ended!(athanor_id, turn)
 
             {1, _} =
               from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^turn_id)
@@ -5743,12 +5745,11 @@ defmodule Arca.TurnStorage do
   end
 
   # Every question of the turn still pending ended, its work's end or its
-  # session's: none can be answered any more.
+  # session's: none can be answered any more. Answers the rows it moved,
+  # which the caller tells the thread's viewers after the commit.
   # arca:db-raise-ok inside the caller's transaction
-  defp questions_ended!(athanor_id, %Turn{} = turn) do
-    _moved = question_ended!(athanor_id, turn, nil, "ended", nil)
-    :ok
-  end
+  defp questions_ended!(athanor_id, %Turn{} = turn),
+    do: question_ended!(athanor_id, turn, nil, "ended", nil)
 
   defp payload_of(%Message{payload: nil}), do: %{}
   defp payload_of(%Message{payload: json}), do: Jason.decode!(json)

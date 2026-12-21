@@ -473,6 +473,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:day_ids, [])
       |> assign(:nothing_earlier, false)
       |> assign(:afresh, nil)
+      |> assign(:answering, MapSet.new())
       |> assign(:day_drawn, false)
       |> assign(:earlier_days, false)
       |> follow_day_before(nil)
@@ -1043,6 +1044,32 @@ defmodule PrismWeb.ThreadPaneLive do
 
   def handle_event("start_afresh", _params, socket), do: {:noreply, socket}
 
+  # The person's answer to a program's question, sent once: what they
+  # chose, the form they filled, or Decline. The form's values pass from
+  # this event to the operation and are kept nowhere here.
+  def handle_event("answer_question", %{"question" => row_id} = params, socket)
+      when is_binary(row_id) do
+    case question_args(params) do
+      {:ok, answer} ->
+        args = Map.merge(%{"thread" => socket.assigns.thread.id, "question" => row_id}, answer)
+        socket = assign(socket, :answering, MapSet.put(socket.assigns.answering, row_id))
+
+        case PrismWeb.Ops.call_tool(socket.assigns.context, "thread.reply", args) do
+          {:ok, _replied} ->
+            {:noreply, socket}
+
+          {:error, reason} ->
+            {:noreply,
+             socket
+             |> assign(:answering, MapSet.delete(socket.assigns.answering, row_id))
+             |> put_flash(:error, error_message(reason))}
+        end
+
+      :error ->
+        {:noreply, put_flash(socket, :error, "Choose or fill in an answer first.")}
+    end
+  end
+
   # A member's thread takes no line, so it offers no model for the next
   # one: a pick sent from it is dropped.
   def handle_event("select_model", _params, %{assigns: %{thread: %{kind: "crew"}}} = socket),
@@ -1489,6 +1516,7 @@ defmodule PrismWeb.ThreadPaneLive do
   # as its steps, never as a post.
   defp handle_thread_event(socket, :message, row) do
     socket
+    |> answered_question(row)
     |> hold_card(row)
     |> wear_faces([row])
     |> then(&if(drawn?(row), do: upsert_message(&1, row), else: &1))
@@ -2755,6 +2783,7 @@ defmodule PrismWeb.ThreadPaneLive do
               titles={@titles}
               paste_to={@paste_to}
               own?={@own?}
+              answering={@answering}
             />
           </div>
         </div>
@@ -3007,6 +3036,199 @@ defmodule PrismWeb.ThreadPaneLive do
     """
   end
 
+  attr :id, :string, required: true
+  attr :msg, :map, required: true
+  attr :answerable, :boolean, default: false
+  attr :sending, :boolean, default: false
+
+  @doc """
+  A program's own question to the thread's person (a `question` row): the
+  program's words, and while it waits, its options exactly as the program
+  gave them, in its order and words, or its form's fields, with Decline
+  where the program documents one and none of its options is a reject.
+  Pressed only where the pane draws it (`answerable`). Once it ended, one
+  line says how. A value typed in a form is never drawn back.
+  """
+  def program_question(assigns) do
+    payload = Threads.payload(assigns.msg)
+
+    assigns =
+      assigns
+      |> assign(:q, payload)
+      |> assign(:program, payload["program"] || "The program")
+      |> assign(:waits?, assigns.msg.status == "pending")
+      |> assign(:declines?, declines?(payload))
+
+    ~H"""
+    <div
+      id={@id}
+      class="flex flex-col gap-2 rounded-lg border border-border-default bg-surface-raised px-3 py-2.5"
+      data-question={@msg.status}
+    >
+      <p class="text-label font-medium text-text-primary">{@program} asks</p>
+      <p class="whitespace-pre-wrap break-words text-read text-text-primary">{@q["text"]}</p>
+      <p
+        :if={@q["about"]["detail"]}
+        class="break-words font-mono text-label text-text-secondary"
+      >
+        {@q["about"]["detail"]}
+      </p>
+      <%= cond do %>
+        <% not @waits? -> %>
+          <p class="text-label text-text-secondary" data-test="question-ended">
+            {question_ended(@msg.status, @program, @q["said"])}
+          </p>
+        <% @q["kind"] == "form" -> %>
+          <form
+            id={@id <> "-form"}
+            phx-submit="answer_question"
+            autocomplete="off"
+            class="flex flex-col gap-2"
+          >
+            <input type="hidden" name="question" value={@msg.id} />
+            <div :for={field <- @q["form"]["fields"]} class="flex flex-col gap-1">
+              <.question_field field={field} id={@id} disabled={not @answerable or @sending} />
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button
+                type="submit"
+                disabled={not @answerable or @sending}
+                class={button_class("primary", "sm")}
+              >
+                Send
+              </button>
+              <button
+                :if={@declines?}
+                type="button"
+                phx-click="answer_question"
+                phx-value-question={@msg.id}
+                phx-value-decline="true"
+                disabled={not @answerable or @sending}
+                class={button_class("secondary", "sm")}
+              >
+                Decline
+              </button>
+            </div>
+          </form>
+        <% true -> %>
+          <div class="flex flex-wrap gap-2">
+            <button
+              :for={option <- @q["options"] || []}
+              type="button"
+              phx-click="answer_question"
+              phx-value-question={@msg.id}
+              phx-value-choice={option["id"]}
+              disabled={not @answerable or @sending}
+              class={
+                button_class(
+                  if(option["is"] in ~w(allow_once allow_always), do: "primary", else: "secondary"),
+                  "sm"
+                )
+              }
+              data-option={option["is"]}
+            >
+              {option["label"]}
+            </button>
+            <button
+              :if={@declines?}
+              type="button"
+              phx-click="answer_question"
+              phx-value-question={@msg.id}
+              phx-value-decline="true"
+              disabled={not @answerable or @sending}
+              class={button_class("secondary", "sm")}
+            >
+              Decline
+            </button>
+          </div>
+      <% end %>
+    </div>
+    """
+  end
+
+  attr :field, :map, required: true
+  attr :id, :string, required: true
+  attr :disabled, :boolean, default: false
+
+  # One field of a program's form, by its type; a secret's is a password
+  # field, and no field takes a value back from the server.
+  defp question_field(%{field: %{"type" => type}} = assigns) when type in ~w(enum enums) do
+    ~H"""
+    <fieldset class="flex flex-col gap-1">
+      <legend class="text-label text-text-primary">{@field["title"]}</legend>
+      <p :if={@field["description"]} class="text-note text-text-secondary">{@field["description"]}</p>
+      <label :for={option <- @field["options"]} class="flex items-center gap-2 text-read">
+        <input
+          type={if @field["type"] == "enum", do: "radio", else: "checkbox"}
+          name={"f[#{@field["name"]}]" <> if(@field["type"] == "enums", do: "[]", else: "")}
+          value={option["value"]}
+          disabled={@disabled}
+        />
+        {option["label"]}
+      </label>
+      <input
+        :if={@field["other"]}
+        type="text"
+        name={"other[#{@field["name"]}]"}
+        placeholder="Or your own answer"
+        aria-label={"Your own answer to #{@field["title"]}"}
+        disabled={@disabled}
+        class={field_class()}
+      />
+      <input type="hidden" name={"t[#{@field["name"]}]"} value={@field["type"]} />
+    </fieldset>
+    """
+  end
+
+  defp question_field(%{field: %{"type" => "boolean"}} = assigns) do
+    ~H"""
+    <label class="flex items-center gap-2 text-read">
+      <input type="checkbox" name={"f[#{@field["name"]}]"} value="true" disabled={@disabled} />
+      {@field["title"]}
+      <input type="hidden" name={"t[#{@field["name"]}]"} value="boolean" />
+    </label>
+    """
+  end
+
+  defp question_field(assigns) do
+    ~H"""
+    <label class="flex flex-col gap-1 text-label text-text-primary">
+      {@field["title"]}
+      <span :if={@field["description"]} class="text-note text-text-secondary">
+        {@field["description"]}
+      </span>
+      <input
+        type={question_input(@field)}
+        name={"f[#{@field["name"]}]"}
+        required={@field["required"] == true}
+        autocomplete="off"
+        disabled={@disabled}
+        class={field_class()}
+      />
+      <input type="hidden" name={"t[#{@field["name"]}]"} value={@field["type"]} />
+    </label>
+    """
+  end
+
+  defp question_input(%{"secret" => true}), do: "password"
+  defp question_input(%{"type" => type}) when type in ~w(number integer), do: "number"
+  defp question_input(_field), do: "text"
+
+  # Decline is drawn only where the program documents one and none of its
+  # own options already rejects.
+  defp declines?(%{"decline" => true} = question),
+    do: not Enum.any?(question["options"] || [], &(&1["is"] in ~w(reject_once reject_always)))
+
+  defp declines?(_question), do: false
+
+  # How a question that no longer waits ended, in one line.
+  defp question_ended("answered", _program, said) when is_binary(said), do: "You chose #{said}."
+  defp question_ended("submitted", _program, _said), do: "Sent."
+  defp question_ended("declined", _program, _said), do: "You declined."
+  defp question_ended("withdrawn", program, _said), do: "#{program} no longer needs an answer."
+  defp question_ended("expired", _program, _said), do: "Not answered in time."
+  defp question_ended(_ended, _program, _said), do: "The work ended before this was answered."
+
   attr :dom, :string, required: true
   attr :msg, :map, required: true
   attr :members, :map, required: true
@@ -3017,6 +3239,7 @@ defmodule PrismWeb.ThreadPaneLive do
   attr :paste_to, :list, default: []
   attr :own?, :boolean, default: false
   attr :titles, :map, default: %{}
+  attr :answering, :any, default: nil
 
   @doc """
   A row as the pane draws it, the one rule for every row it draws
@@ -3099,6 +3322,13 @@ defmodule PrismWeb.ThreadPaneLive do
             &attachment_path(@athanor_route, closing_post(@msg, &1), &1["stored_name"])
           }
           athanor_route={@athanor_route}
+        />
+      <% @msg.kind == "question" -> %>
+        <.program_question
+          id={@dom <> "-msg-" <> @msg.id}
+          msg={@msg}
+          answerable={@answering != nil}
+          sending={@answering != nil and MapSet.member?(@answering, @msg.id)}
         />
       <% card?(@msg) -> %>
         <.work_card
@@ -4103,7 +4333,68 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp proposal(_row), do: nil
 
-  defp drawn_kinds, do: Threads.post_kinds() ++ ["nudge", "turn_aborted"]
+  # A question whose row moved is no longer being answered from here.
+  defp answered_question(socket, %{kind: "question", id: id}),
+    do: assign(socket, :answering, MapSet.delete(socket.assigns.answering, id))
+
+  defp answered_question(socket, _row), do: socket
+
+  # An answer as the operation takes it, from what the question's buttons
+  # and form sent: a choice, a decline, or the form's values by field,
+  # each read as its field's type says.
+  defp question_args(%{"choice" => choice}) when is_binary(choice) and choice != "",
+    do: {:ok, %{"choice" => choice}}
+
+  defp question_args(%{"decline" => "true"}), do: {:ok, %{"decline" => true}}
+
+  defp question_args(%{"t" => types} = params) when is_map(types) do
+    values = Map.get(params, "f", %{})
+    other = Map.get(params, "other", %{})
+
+    form =
+      for {name, type} <- types,
+          value = question_value(type, values[name], other[name]),
+          value != nil,
+          into: %{},
+          do: {name, value}
+
+    if form == %{}, do: :error, else: {:ok, %{"form" => Jason.encode!(form)}}
+  end
+
+  defp question_args(_params), do: :error
+
+  defp question_value("boolean", value, _other), do: value == "true"
+  defp question_value("enums", values, other), do: with_other(List.wrap(values), other)
+
+  defp question_value("enum", value, other) when other in [nil, ""], do: blank(value)
+  defp question_value("enum", _value, other), do: other
+
+  defp question_value("number", value, _other) when is_binary(value) and value != "" do
+    case Float.parse(value) do
+      {number, ""} -> number
+      _not_a_number -> nil
+    end
+  end
+
+  defp question_value("integer", value, _other) when is_binary(value) and value != "" do
+    case Integer.parse(value) do
+      {number, ""} -> number
+      _not_a_number -> nil
+    end
+  end
+
+  defp question_value("string", value, _other), do: blank(value)
+  defp question_value(_type, _value, _other), do: nil
+
+  defp with_other(values, other) when other in [nil, ""],
+    do: if(values == [], do: nil, else: values)
+
+  defp with_other(values, other), do: values ++ [other]
+
+  defp blank(value) when value in [nil, ""], do: nil
+  defp blank(value), do: value
+
+  defp drawn_kinds, do: Threads.post_kinds() ++ ["nudge", "turn_aborted", "question"]
 
   # The calls of the running turn that still run: one that ended is gone
   # from the strip at once, not at the turn's end.

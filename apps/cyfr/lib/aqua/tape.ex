@@ -384,6 +384,7 @@ defmodule Aqua.Tape do
       announce_lists(ctx, turn.thread_id, {:ended, finished})
       if finished.line, do: broadcast(ctx, turn.thread_id, :message, finished.line)
       if finished.report, do: broadcast(ctx, turn.thread_id, :message, finished.report)
+      Enum.each(finished.ended_questions, &broadcast(ctx, turn.thread_id, :message, &1))
       broadcast(ctx, turn.thread_id, :turn_finished, %{status: status})
       if finished.asking_thread_id, do: wake_crew(ctx)
       end_fire(ctx, finished)
@@ -745,6 +746,20 @@ defmodule Aqua.Tape do
       Enum.each(rows, &broadcast(ctx, turn.thread_id, :message, &1))
       {:ok, rows}
     end
+  end
+
+  @doc """
+  Tell the thread `thread_id`'s viewers that the program's questions
+  `rows` ended with their work, after the end committed.
+  """
+  @spec questions_ended(Prima.Instance.t(), String.t(), String.t(), [row()]) :: :ok
+  def questions_ended(%Prima.Instance{} = instance, athanor_id, thread_id, rows) do
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
+
+    Enum.each(rows, fn row ->
+      event = Cyfr.Bus.ThreadEvent.new(actor, thread_id, :message, row)
+      _ = Cyfr.Bus.broadcast(actor, Cyfr.Bus.thread(actor, thread_id), event)
+    end)
   end
 
   @doc """
