@@ -976,7 +976,8 @@ defmodule Aqua.Tape do
              deleted: [String.t()],
              readers: [String.t()],
              cancelled: [map()],
-             forgotten: [map()]
+             forgotten: [map()],
+             programs: [String.t()]
            }}
           | {:error, term()}
   def delete_thread(%Context{} = ctx, thread_id, shown) do
