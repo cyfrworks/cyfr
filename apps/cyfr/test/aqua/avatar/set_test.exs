@@ -54,10 +54,7 @@ defmodule Aqua.Avatar.SetTest do
     slots = "Give each slot in set.json a slot, a title and a box on its canvas."
     palette = "Give each palette choice in set.json a name, a title and colours, main among them."
     choices = "Give set.json a palette with a title, a main and 1 to 48 choices."
-
-    arcane =
-      "Give set.json an arcane with a title and swatches, the first the light until one is chosen."
-
+    arcane = "Add an arcane row to set.json: a title and at least one colour."
     many = &Map.new(1..&1, fn n -> {"c#{n}", "#888888"} end)
     # One letter to the eye, with an accent for each byte pair.
     accents = "e" <> String.duplicate("\u0301", 40)

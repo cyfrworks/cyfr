@@ -14,7 +14,7 @@ defmodule Aqua.Avatar.Set do
                     "choices": [{"name": "grey", "title": "Grey",
                                  "colours": {"fur": "#a7a6a3"}}]},
         "swatches": ["#82384c"],
-        "arcane": {"title": "Arcane", "swatches": ["#b57bff", "#38d9c0"]}
+        "arcane": {"title": "Arcane", "swatches": ["#38d9c0", "#55d5ef"]}
       }
 
     * `canvas` is the side of the square the parts are drawn on;
@@ -191,9 +191,7 @@ defmodule Aqua.Avatar.Set do
   end
 
   defp arcane(_other),
-    do:
-      {:error,
-       "Give set.json an arcane with a title and swatches, the first the light until one is chosen."}
+    do: {:error, "Add an arcane row to set.json: a title and at least one colour."}
 
   defp named(map) do
     each(Enum.sort(map), fn {name, value} ->
