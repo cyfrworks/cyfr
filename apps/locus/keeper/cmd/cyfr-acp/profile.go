@@ -127,14 +127,14 @@ func programOf(p *profile) brainwire.Program {
 
 // antigravity is Antigravity's standalone CLI, `agy acp`, which Google's
 // installer puts in `~/.local/bin` as one file, driven by its ACP page and
-// its conversation, headless and changelog pages. Its instructions are
+// the headless, changelog and saved-session pages of its CLI. Its instructions are
 // embedded context, since its system prompt has a private place alone. In
 // its `default` mode it asks the person before a call of any MCP tool,
 // CYFR's among them, unless their own settings allow it. It is offered no
 // check: a main agent with `excludeDefaultComponents: true` and `tools: []`
 // was still given `manage_task` at 1.5.16 and 1.6.1, and the reading of MCP
-// resources beside a server of the person's. A removed conversation leaves
-// its logs and artifacts.
+// resources beside a server of the person's. A removed session leaves its
+// logs and artifacts.
 var antigravity = &profile{
 	name:  "cyfr-antigravity",
 	title: drivers.Named("cyfr-antigravity").Title,

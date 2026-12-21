@@ -35,8 +35,8 @@ import (
 // its session's server names (`--socket NAME`), listing once a session
 // answered, and keeps its sessions in one store of its own, a line each, its
 // id and its folder. It also answers its own commands: `--output-format json
-// models`, and `conversations clean --yes ID`, whose flags must come before
-// the id, as the program's do. A prompt's last text picks what the turn
+// models`, and its removal of a session (agyRemoval), whose flags must come
+// before the id, as the program's do. A prompt's last text picks what the turn
 // does:
 //
 //	slow      streams a first part, waits for a second prompt, then replies naming it
@@ -100,7 +100,7 @@ import (
 // FAKE_HOLD keeps running after its input ends, until a TERM, and
 // FAKE_DEAF_CANCEL answers no cancel. FAKE_LISTING changes its listing of
 // its sessions: `error` refuses it, `endless` never ends, `torn` answers no
-// list. FAKE_CLEAN changes its removal: `skip` leaves the conversation and
+// list. FAKE_CLEAN changes its removal: `skip` leaves the session and
 // ends well, `fail` leaves it and ends with 1, `hang` never ends. Each
 // session's request, cancel and TERM is logged in `$HOME/fake-acp.log`.
 //
@@ -171,7 +171,7 @@ func fakeACP() int {
 		return fakeServers()
 	case strings.HasSuffix(words, "--output-format json models"):
 		return fakeModels()
-	case strings.HasPrefix(words, "conversations clean"):
+	case strings.HasPrefix(words, strings.Join(agyRemoval[:2], " ")):
 		return fakeClean(home, args[2:])
 	}
 	if len(args) == 0 || args[len(args)-1] != "acp" {
@@ -1096,12 +1096,12 @@ func fakeModels() int {
 		fmt.Fprintln(os.Stderr, "Error: Please sign in to view available models.")
 		return 1
 	}
-	fmt.Println(`{"conversation_id":"","status":"SUCCESS","response":"fake-neon-high\tFake Neon (High)\n","num_turns":0,"command":{"name":"models","data":{"models":[` +
+	fmt.Println(`{"status":"SUCCESS","response":"fake-neon-high\tFake Neon (High)\n","num_turns":0,"command":{"name":"models","data":{"models":[` +
 		`{"id":"fake-neon-high","label":"Fake Neon (High)"},{"id":"fake-neon-low","label":"Fake Neon (Low)"},{"id":"fake-flash","label":"Fake Flash"}]}}}`)
 	return 0
 }
 
-// fakeClean is `agy conversations clean`: its flags come before the ids, and
+// fakeClean is Antigravity's removal: its flags come before the ids, and
 // one after them is read as an id it does not have.
 func fakeClean(home string, args []string) int {
 	yes := len(args) > 0 && args[0] == "--yes"
@@ -1111,18 +1111,18 @@ func fakeClean(home string, args []string) int {
 	kept := fakeSessions(home)
 	for _, id := range args {
 		if !slices.ContainsFunc(kept, func(s [2]string) bool { return s[0] == id }) {
-			fmt.Fprintf(os.Stderr, "Error: conversation %q not found\n", id)
+			fmt.Fprintf(os.Stderr, "Error: %q not found\n", id)
 			return 1
 		}
 	}
 	switch os.Getenv("FAKE_CLEAN") {
 	case "skip":
-		fmt.Println("Skipped 1 conversation(s) open in another process.")
+		fmt.Println("Skipped 1 open in another process.")
 		return 0
 	case "fail":
 		return 1
 	case "hang":
-		_ = os.WriteFile(filepath.Join(home, "cleaning"), nil, 0o600)
+		_ = os.WriteFile(filepath.Join(home, "cleaning"), []byte(strconv.Itoa(os.Getpid())), 0o600)
 		time.Sleep(time.Hour) // sleep-ok: a removal that does not end, until its process is killed
 	}
 	if !yes {
@@ -1130,7 +1130,7 @@ func fakeClean(home string, args []string) int {
 		return 1
 	}
 	fakeKeep(home, slices.DeleteFunc(kept, func(s [2]string) bool { return slices.Contains(args, s[0]) }))
-	fmt.Println("Deleted 1 conversation(s), reclaimed 1.2 MB.")
+	fmt.Println("Deleted 1, reclaimed 1.2 MB.")
 	return 0
 }
 

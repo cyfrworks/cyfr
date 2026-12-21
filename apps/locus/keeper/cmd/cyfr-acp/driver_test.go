@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -16,9 +17,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -999,7 +1002,7 @@ func TestOnlyTheSignedOutCodeReadsSignedOut(t *testing.T) {
 	})
 }
 
-// Antigravity's removal is its own `conversations clean` of the session's
+// Antigravity's removal is its own command (agyRemoval), given the session's
 // full id, proved by a new server's word that there is no such session:
 // the session goes and another stays, one already absent is forgotten, and
 // the one that runs is not asked for. Nothing that could be a flag or the
@@ -1064,8 +1067,10 @@ func TestAnEndEndsACommandUnderWay(t *testing.T) {
 	t.Setenv("FAKE_CLEAN", "hang")
 	s.expect("hello")
 	s.send(map[string]any{"t": "forget", "id": "obx_1", "session": "8f0e6c0a-0d7e-4b8e-9c1e-6b8b6f0a1d2e"})
-	for deadline := time.Now().Add(20 * time.Second); ; {
-		if _, err := os.Stat(filepath.Join(s.home, "cleaning")); err == nil {
+	var pid int
+	for deadline := time.Now().Add(20 * time.Second); pid == 0; {
+		raw, _ := os.ReadFile(filepath.Join(s.home, "cleaning"))
+		if pid, _ = strconv.Atoi(string(raw)); pid != 0 {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -1076,6 +1081,9 @@ func TestAnEndEndsACommandUnderWay(t *testing.T) {
 	began := time.Now()
 	if status := s.end(); status != 0 || time.Since(began) > 15*time.Second || strings.Contains(s.output(), "obx_1") {
 		t.Fatalf("the driver ends at once and answers nothing: %d after %s, %s", status, time.Since(began), s.output())
+	}
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("the command's process is gone with the driver: %v", err)
 	}
 }
 

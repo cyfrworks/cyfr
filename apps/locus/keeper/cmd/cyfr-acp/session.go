@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -611,15 +612,16 @@ func deleted(d *driver, stop <-chan struct{}, session string) left {
 	return unproven(d.p.title + " did not show the session as removed, so it may still be there.")
 }
 
-// agyRemovalFloor is the first Antigravity with `agy conversations clean`.
+// agyRemovalFloor is the first Antigravity with a command that removes a
+// session (agyRemoval).
 var agyRemovalFloor = [3]int{1, 5, 19}
 
-// agyForget removes a conversation with its sub-agents by `agy conversations
-// clean`, named by its full id, and proves it by a new server's `session/load`
+// agyForget removes a session with its sub-agents by the program's own
+// command (agyRemoval), and proves it by a new server's `session/load`
 // answering that there is no such session: one that had it open goes on
-// answering for it. The conversation is first found among those `agy acp`
-// lists, none of them another app's or a sub-agent's, so that what is
-// removed is the session's own tree. Its flags come before the id.
+// answering for it. The session is first found among those `agy acp` lists,
+// none of them another app's or a sub-agent's, so that what is removed is
+// the session's own tree.
 func agyForget(d *driver, stop <-chan struct{}, session string) left {
 	if d.before(agyRemovalFloor) {
 		return d.unremovable()
@@ -634,7 +636,7 @@ func agyForget(d *driver, stop <-chan struct{}, session string) left {
 	if ended != (left{}) || !here {
 		return ended
 	}
-	_, status, err := d.printed(stop, d.answerWait, "conversations", "clean", "--yes", session)
+	_, status, err := d.printed(stop, d.answerWait, slices.Concat(agyRemoval, []string{session})...)
 	switch {
 	case errors.Is(err, brainwire.ErrNotStarted):
 		return plainly(d.p.title + " did not start to remove the session.")

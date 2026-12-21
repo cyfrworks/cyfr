@@ -51,8 +51,8 @@ exactly its members.
 - A resume of a session the folder does not hold is `gone`, and a fresh
   start runs in the same driver.
 - `forget` is the program's own removal, proved by a new server's word that
-  it has no such session: the conversation is gone, another's, the index
-  every session shares and the sign-in stay, and so do its logs, which agy
+  it has no such session: that one is gone, another, the index every
+  session shares and the sign-in stay, and so do its logs, which agy
   keeps and CYFR never touches; the running session is not forgotten.
 - Every command line the vectors refuse (their `refuse` lines from the
   holder) ends the driver, its one line its `ending`, `broken`; a start
@@ -175,8 +175,9 @@ def home_has(c, path):
     return word == "present"
 
 
-def conversation(session):
-    return f"{CLI}/conversations/{session}.db"
+def database(session):
+    """The session's database, by a pattern that leaves out the program's own word for its folder."""
+    return f"{CLI}/*/{session}.db"
 
 
 def logs(session):
@@ -229,7 +230,7 @@ def main():
                and listed["access"] == [{"id": "full-access", "name": "Default"}],
                "the listing is the command's models, and the driver's one access by its mode's name", listed)
         eventually(lambda: not harnesses(stack), "the listing's program to end")
-        expect(not home_has(c, f"{CLI}/conversations/*.db"), "a listing makes no session")
+        expect(not home_has(c, f"{CLI}/*/????????-*.db"), "a listing makes no session")
         d.send({"t": "check", "id": "chk_1", "model": LISTED[0]})
         expect(d.expect("refused", "a check is refused").get("why") == "unsupported",
                "a check has no documented way to run with no tool")
@@ -388,19 +389,19 @@ def main():
         fresh_turn(d, "trn_brain_4", "stp_post_9", "say hello")
 
         # ————— forget —————
-        kept = (conversation(second), logs(first), logs(second)) + SHARED + (SIGNIN,)
-        expect(all(home_has(c, f) for f in (conversation(first),) + kept),
-               "both conversations, their logs, the shared index and the sign-in are in the folder (a positive control)")
+        kept = (database(second), logs(first), logs(second)) + SHARED + (SIGNIN,)
+        expect(all(home_has(c, f) for f in (database(first),) + kept),
+               "both sessions, their logs, the shared index and the sign-in are in the folder (a positive control)")
         for obx in ("obx_1", "obx_again"):
             d.send({"t": "forget", "id": obx, "session": first})
             expect(d.expect("forgot", "forget is answered, and again of one already absent") == {"t": "forgot", "id": obx, "session": first},
                    "by its id and the session")
-        expect(not home_has(c, conversation(first)), "the forgotten conversation is gone")
+        expect(not home_has(c, database(first)), "the forgotten session is gone")
         expect(all(home_has(c, f) for f in kept),
-               "another conversation, the index every session shares and the sign-in stay, and the logs agy keeps")
+               "another session, the index every session shares and the sign-in stay, and the logs agy keeps")
         d.send({"t": "forget", "id": "obx_2", "session": third})
         expect(d.expect("refused", "the running session is not forgotten")["id"] == "obx_2", "by its id")
-        expect(home_has(c, conversation(third)), "the running session's conversation stays")
+        expect(home_has(c, database(third)), "the running session stays")
         seen += d.lines
         d.close()
 
