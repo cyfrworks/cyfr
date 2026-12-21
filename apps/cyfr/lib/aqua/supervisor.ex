@@ -54,7 +54,9 @@ defmodule Aqua.Supervisor do
         # harness's end ends the session it attends (`Opus.Brain`). Each is
         # found by its turn for its program's questions to its person
         # (`Aqua.Harness.Program.reply/4`); a turn may have two for a moment,
-        # one taking over from one that ends, so a key holds every one.
+        # one taking over from one that ends, so a key holds every one. A
+        # reply goes to the one that holds the question, and the other
+        # refuses it as gone.
         {Registry, keys: :duplicate, name: Aqua.Harness.Attending},
         {DynamicSupervisor, name: Aqua.Harness.Sessions, strategy: :one_for_one},
         # The turns' slots, held in no row: 5 s, its terminate reporting

@@ -310,6 +310,7 @@ defmodule Cyfr.ApplicationTest do
                Aqua.ScheduleTurns,
                Aqua.Crew,
                Aqua.Nudge,
+               Aqua.Harness.Attending,
                Aqua.Harness.Sessions,
                Aqua.Slots,
                Aqua.WorkerTree,

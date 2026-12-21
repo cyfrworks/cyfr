@@ -170,6 +170,7 @@ defmodule Sanctum.Gate.BulkArgumentLogTest do
                "state.put value",
                "thread.attach files[].data",
                "thread.post files[].data",
+               "thread.reply form",
                "threads.put value"
              ]
     end
