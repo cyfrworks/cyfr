@@ -1308,7 +1308,8 @@ defmodule PrismWeb.ProgramsLiveTest do
     # Nothing known of the program at all, as after its hosts changed or a
     # restore: the page asks it once how it stands, sending it no message,
     # and says each answer in the words Aqua's page gives it, its next step
-    # the one button.
+    # the one button, but for the Sign in beside it of one whose free models
+    # need none.
     test "a brain's row with nothing known is asked once how it stands, and says so with its " <>
            "one next step",
          %{conn: conn, athanor: athanor} do
@@ -1323,7 +1324,7 @@ defmodule PrismWeb.ProgramsLiveTest do
              {"update", "Update"}, "1.0.0"},
             {"cursor", %{"account" => "unknown"}, "Cannot tell", {"sign-in", "Sign in"}, "1.0.0"},
             {"opencode", %{"account" => "key", "connections" => ["OpenAI"]},
-             "Key configured · OpenAI", {"check", "Check"}, "1.0.0"}
+             "Key configured · OpenAI", {"check", "Check", "sign-in"}, "1.0.0"}
           ] do
         row = brain_row!(athanor, name)
         {view, _html} = mount_athanor(conn, "/programs", athanor)
@@ -1335,7 +1336,7 @@ defmodule PrismWeb.ProgramsLiveTest do
         })
 
         for kind <- ~w(set-up install update sign-in check ask) do
-          offered? = step != nil and kind == elem(step, 0)
+          offered? = step != nil and kind in Tuple.to_list(step)
           assert has_element?(view, at <> ~s( [data-test="#{kind}"])) == offered?, name <> kind
         end
 
@@ -2084,7 +2085,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
           kept =
             for %{name: name, title: title} <- brains do
-              {:ok, row} = Arca.ProgramStorage.get(Sanctum.Context.actor(ctx(athanor)), name)
+              {:ok, row} = Arca.ProgramStorage.get(ctx(athanor), name)
               home = Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), row.id)
               view |> element(~s(tr[data-name="#{name}"] [data-test="sign-in"])) |> render_click()
 

@@ -755,7 +755,7 @@ defmodule PrismWeb.AquaLiveTest do
       refute_received {:session, "open", %{"mode" => "terminal"}, _fields}
 
       view |> element(sign_in) |> render_click()
-      assert has_element?(view, window <> ~s( [data-test="set-up"]), "Set up Claude Code")
+      assert has_element?(view, window <> " h3", "Sign in to Claude Code")
       sign_in_closed!(view, fake, row)
       own_terminal!(view)
 
@@ -3120,12 +3120,15 @@ defmodule PrismWeb.AquaLiveTest do
       fake = backends!()
       pane = ~s(#set-up-window [data-test="set-up-own-terminal"])
 
-      for %{name: name, title: title} <- Opus.Programs.Definition.brains() do
-        row = brain_row!(ctx, name)
+      rows =
+        for brain <- Opus.Programs.Definition.brains(), do: {brain, brain_row!(ctx, brain.name)}
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, for({_brain, row} <- rows, do: {row, {:signed_out, @signed_out}}))
+
+      for {%{name: name, title: title}, row} <- rows do
         program = "#aqua-program-" <> name
         kept = Prima.Instance.Wire.encode_home(ctx.instance, row.id)
-        {view, _html} = mount_athanor(conn, "/aqua")
-        loaded!(view, fake, [{row, {:signed_out, @signed_out}}])
         flush_sessions()
         view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
 
@@ -3154,8 +3157,10 @@ defmodule PrismWeb.AquaLiveTest do
 
         drives!(fake, row, signed_in?, answers)
         assert logins(ctx) == [], name
-        Cyfr.Test.Sandbox.end_views()
+        view |> element(~s(#set-up-window [data-test="set-up-close"])) |> render_click()
       end
+
+      Cyfr.Test.Sandbox.end_views()
     end
 
     # OpenCode signed in to one provider signs in to another: what it said
@@ -3211,7 +3216,7 @@ defmodule PrismWeb.AquaLiveTest do
     # and holds no ask back; one that ran before is left running.
     test "the program's own terminal given up as it opens is ended, and one that ran is left",
          %{conn: conn, ctx: ctx} do
-      {fake, row, view, program} = codex!(conn, ctx)
+      {fake, row, view, _program} = codex!(conn, ctx)
       steps = ~s(#set-up-window button[phx-click="steps"])
       running = fn -> ctx |> Opus.Programs.running() |> elem(1) |> Enum.map(& &1.session) end
 
@@ -3228,8 +3233,6 @@ defmodule PrismWeb.AquaLiveTest do
         send(service, :go)
         settled(fn -> running.() == [] and idle?(view) end, "no terminal left")
         assert :sys.get_state(view.pid).socket.assigns.terminal == nil
-        view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
-        sign_in_closed!(view, fake, row)
         send(view.pid, {:set_up, :close})
         render(view)
       end
@@ -6589,11 +6592,11 @@ defmodule PrismWeb.AquaLiveTest do
         )
 
         assert has_element?(view, brain <> ~s([data-state="#{answered}"]), state)
-        refute has_element?(view, brain <> ~s( [data-test="sign-in"]))
 
         # Nothing is left to do with one that needs no sign-in, or has it,
-        # but to check it.
-        assert words(view, brain <> " button") == ["Check"]
+        # but to check it, or to sign a provider of the person's own in.
+        left = if name == "opencode", do: ["Check", "Sign in"], else: ["Check"]
+        assert words(view, brain <> " button") == left
         assert choices(view, offered) == [{"program:#{name}", title}]
         assert get_agent(ctx, "mine") == {:ok, before}
 
@@ -7631,7 +7634,7 @@ defmodule PrismWeb.AquaLiveTest do
       )
 
       view |> element(new <> sign_in) |> render_click()
-      assert has_element?(view, ~s(#set-up-window [data-test="set-up"]), "Set up Claude Code")
+      assert has_element?(view, "#set-up-window h3", "Sign in to Claude Code")
       sign_in_closed!(view, fake, row)
       own_terminal!(view)
       assert sign_in_terminal!(view)

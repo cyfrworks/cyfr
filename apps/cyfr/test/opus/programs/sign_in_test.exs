@@ -130,7 +130,11 @@ defmodule Opus.Programs.SignInTest do
                      5_000
 
       # The general terminal's reuse is never the sign-in.
-      assert {:ok, %{session: ^own, attached: true}} = act(ctx, "open", row, %{"reuse" => true})
+      open = %{"action" => "open", "name" => name, "reuse" => true}
+
+      assert {:ok, %{session: ^own, attached: true}} =
+               Sanctum.Gate.call_external("programs", ctx, open)
+
       {:ok, running} = Opus.Programs.running(ctx)
       assert for(%{session: id, sign_in: true} <- running, do: id) == [session], name
       for id <- [own, session], do: {:ok, :closed} = Opus.Programs.close(ctx, id)
@@ -140,7 +144,9 @@ defmodule Opus.Programs.SignInTest do
   test "a sign-in of a row changed or replaced since it was shown, turned off, or no brain's " <>
          "opens nothing",
        %{ctx: ctx, row: row} do
-    changed = {:error, {:conflict, "claude-code changed since the page showed it; open Programs again."}}
+    changed =
+      {:error, {:conflict, "claude-code changed since the page showed it; open Programs again."}}
+
     assert act(ctx, "sign_in", %{row | epoch: row.epoch + 1}) == changed
     assert act(ctx, "sign_in", %{row | id: "prg_another"}) == changed
 

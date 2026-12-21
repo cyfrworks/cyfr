@@ -641,7 +641,13 @@ defmodule PrismWeb.SetUpComponent do
       |> assign(:next, next_step(program, shown))
       |> assign(:state, state(program, shown))
       |> assign(:disabled, assigns.disabled or checking?)
-      |> assign(:sign_in?, program.sign_in == :optional and may_sign_in?(program, shown))
+      |> then(
+        &assign(
+          &1,
+          :sign_in?,
+          program.sign_in == :optional and &1.next != :sign_in and may_sign_in?(program, shown)
+        )
+      )
 
     ~H"""
     <button
@@ -1227,8 +1233,12 @@ defmodule PrismWeb.SetUpComponent do
 
         <div :if={@shown != :steps} class="flex flex-col min-h-0" data-test="set-up-own-terminal">
           <div class="border-b border-border-default px-5 py-4">
-            <h3 :if={@program.sign_in != :optional} class="text-read font-medium text-text-primary">
-              Sign in to {@program.title}{if @shown == :own, do: ", in its own terminal"}
+            <h3 class="text-read font-medium text-text-primary">
+              {cond do
+                @shown == :sign_in -> "Sign in to #{@program.title}"
+                @program.sign_in == :optional -> "Its own terminal"
+                true -> "Sign in to #{@program.title}, in its own terminal"
+              end}
             </h3>
             <p :if={@shown == :sign_in} class="mt-1 text-label text-text-secondary">
               Sign in here. Close this when you are finished.
@@ -1239,9 +1249,6 @@ defmodule PrismWeb.SetUpComponent do
             >
               The other way: {@program.title}'s own sign-in, running on your CYFR. Follow its steps with your plan.
             </p>
-            <h3 :if={@program.sign_in == :optional} class="text-read font-medium text-text-primary">
-              Its own terminal
-            </h3>
           </div>
           <div class="min-h-0 overflow-y-auto px-5 py-4">
             <TerminalComponent.frame :if={@own_terminal} terminal={@terminal} />
