@@ -2734,6 +2734,17 @@ defmodule Aqua.Providers.ThreadTest do
           turn: %{agent: "aqua", requested_by: person.user_id, model: "scripted-small"}
         })
 
+      # The work stands paused, so it is open until the stop and no loop
+      # runs it: a loop the stop kills mid-query would take this test's one
+      # shared connection with it.
+      {:ok, turn} =
+        Aqua.Tape.start_turn(person, turn, %{
+          grant: Cyfr.Test.AttemptFixtures.grant(person.athanor_id),
+          recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+        })
+
+      {:ok, %{status: "paused"}} = Aqua.Tape.pause_recovered(person, turn, "Paused.")
+
       assert call(person, args) ==
                {:error,
                 {:conflict, "Work is running in this thread. Stop it first, then start afresh."}}
