@@ -1484,8 +1484,8 @@ defmodule PrismWeb.ProgramsLiveTest do
       view |> element(again, "Refresh") |> render_click()
       assert cell(view, "claude-code", "state") == "Checking…"
 
-      drives!(fake, row, fn -> cell(view, "claude-code", "state") == "Ready · Max" end, %{
-        "status" => &status(&1["id"], %{"plan" => "Max"})
+      drives!(fake, row, fn -> cell(view, "claude-code", "state") == "Ready" end, %{
+        "status" => &status(&1["id"], %{"account" => "signed_in"})
       })
 
       refute has_element?(view, again)

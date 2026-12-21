@@ -79,7 +79,16 @@ defmodule PrismWeb.AquaLiveTest do
   import Cyfr.Test.ChatFixture, only: [held: 1]
 
   import Cyfr.Test.ScriptedBackends,
-    only: [drives!: 4, hello: 1, sent!: 1, signed_in_as: 1, stands!: 3, status: 1, status: 2]
+    only: [
+      drives!: 4,
+      hello: 1,
+      login_screen: 1,
+      sent!: 1,
+      signed_in_as: 1,
+      stands!: 3,
+      status: 1,
+      status: 2
+    ]
 
   import Cyfr.Test.AquaPage
 
@@ -3171,8 +3180,8 @@ defmodule PrismWeb.AquaLiveTest do
 
     # Sign in opens each program's own login, the driver told so by the one
     # word, in that program's folder and in the window alone: no link, no
-    # field for a code, nothing read of it. Its Close ends it, and the program
-    # then says how it stands.
+    # field for a code, nothing read of what it writes. Its Close ends it, and
+    # the program then says how it stands, as far as its driver can.
     test "every program's Sign in opens its own login on a terminal, and its Close ends it and asks",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
@@ -3202,18 +3211,24 @@ defmodule PrismWeb.AquaLiveTest do
         refute has_element?(view, pane <> " a"), name
         refute has_element?(view, pane <> " input"), name
 
+        at = %{"session" => session, "rows" => 24, "cols" => 80}
+        view |> element("#terminal-#{session}-screen") |> render_hook("terminal_ready", at)
+        writes = login_screen(name)
+        ScriptedBackends.write(fake, row.id, writes)
+        assert_push_event(view, "terminal_output", %{session: ^session, data: data}, 5_000)
+        assert Base.decode64!(data) == writes <> "\r\n", name
+        assert sign_in_terminal!(view) == session, name
+
         view |> element(~s([data-test="set-up-sign-in-close"]), "Close") |> render_click()
+        {account, says} = signed_in_as(name)
 
         answers = %{
-          "status" => &status(&1["id"], %{"plan" => "Max"}),
+          "status" => &status(&1["id"], account),
           "models" => &listed(&1["id"], listing(), row)
         }
 
-        signed_in? = fn ->
-          has_element?(view, "#set-up-sign-in", "Signed in · Max") and idle?(view)
-        end
-
-        drives!(fake, row, signed_in?, answers)
+        said? = fn -> has_element?(view, "#set-up-sign-in", says) and idle?(view) end
+        drives!(fake, row, said?, answers)
         assert logins(ctx) == [], name
         view |> element(~s(#set-up-window [data-test="set-up-close"])) |> render_click()
       end
@@ -8478,10 +8493,9 @@ defmodule PrismWeb.AquaLiveTest do
 
     # The page's outcome: a program with no row is added once, installed,
     # signed in on its own login's terminal, and checked, all in the Set up
-    # window; its row then says
-    # Ready with the plan its account answer named.
+    # window; its row then says Ready, Claude Code naming no plan.
     test "Set up on a program with no row adds it once, installs it, opens its sign-in on a " <>
-           "terminal, checks it, and the row says Ready with the plan",
+           "terminal, checks it, and the row says Ready",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
       program = "#aqua-program-claude-code"
@@ -8517,19 +8531,20 @@ defmodule PrismWeb.AquaLiveTest do
       sign_in_terminal!(view)
       ScriptedBackends.end_sessions(fake, row.id)
 
-      signed_in = &status(&1["id"], %{"plan" => "Max"})
+      signed_in = &status(&1["id"], %{"account" => "signed_in"})
 
       drives!(
         fake,
         row,
-        fn -> has_element?(view, program, "Ready · Max") and idle?(view) end,
+        fn -> has_element?(view, program, "Ready") and idle?(view) end,
         %{
           "status" => signed_in,
           "models" => &listed(&1["id"], listing(), row)
         }
       )
 
-      assert has_element?(view, "#set-up-sign-in", "Signed in · Max")
+      assert words(view, program <> ~s( [data-test="program-state"])) == ["Ready"]
+      assert has_element?(view, "#set-up-sign-in", "Signed in")
 
       # A check is a message of the person's: sent at their press alone.
       refute "check" in asked_of(fake, row)
