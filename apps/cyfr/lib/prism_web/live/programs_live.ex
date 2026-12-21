@@ -719,15 +719,13 @@ defmodule PrismWeb.ProgramsLive do
 
   # The program answered, or did not: what is known of it now is its
   # owner's (`Aqua.known_program/2`), and the next that waits is asked.
-  def handle_async({:look, {name, tag}}, _answer, socket) do
-    socket = update(socket, :asks, &List.keydelete(&1, name, 0))
-
-    CyfrWeb.ContextGuard.deliver(
-      next_look(socket),
-      tag,
-      &{:noreply, refresh_servers(&1)}
-    )
-  end
+  def handle_async({:look, {name, tag}}, _answer, socket),
+    do:
+      CyfrWeb.ContextGuard.deliver(
+        socket |> update(:asks, &List.keydelete(&1, name, 0)) |> next_look(),
+        tag,
+        &{:noreply, refresh_servers(&1)}
+      )
 
   # ————— a row's call —————
 

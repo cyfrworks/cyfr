@@ -10,20 +10,19 @@
 //
 // `codex` is Codex where OpenAI's installer leaves it, in the row's
 // `~/.local/bin`; the driver holds the program's install, update and
-// version commands and its floor (program). On a terminal it runs the
-// harness's command in its place, once that installer has installed a
-// missing `codex`, so the person signs in to Codex on the same row
-// (brainwire's SignInWord).
+// version commands, how it says its account, and its floor (program). On a
+// terminal it runs the harness's command in its place, so the person signs
+// in to Codex on the same row (brainwire's SignInWord), and installs
+// nothing there.
 // Otherwise its one host, Opus.Brain, speaks the brain wire to it over the
 // `run` session's standard input and output (tests/fixtures/brain_wire.json,
 // its "comment"; internal/brainwire serves it, as it does for every brain
 // driver), and it speaks Codex's own app-server protocol to the harness it
 // starts, the command followed by `app-server` (codex.go). It writes
 // nothing to its output but the wire's lines, and nothing of the harness's
-// standard error or its folder reaches them, nor of its account but the
-// plan word: the harness's errors are
-// said in the driver's own words, but for the last words a refused update
-// or install carries (brainwire's program.go).
+// standard error or its folder reaches them, nor of its account but how it
+// stands and the plan word: the harness's errors are said in the driver's
+// own words.
 //
 // It says `hello` first, naming the wire's version and its boot, fresh for
 // each process. A `start` starts the app-server and in it a new thread,

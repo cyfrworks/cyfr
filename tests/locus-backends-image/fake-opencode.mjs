@@ -68,6 +68,13 @@ if (process.argv.slice(2).join(' ') === 'debug config --standalone') {
   ], null, 2) + '\n');
   process.exit(0);
 }
+if (process.argv.slice(2).join(' ') === 'auth list --format json --standalone') {
+  process.stdout.write(JSON.stringify([
+    { id: 'probe', name: 'Probe', connections: [{ id: 'con_probe', type: 'api', label: 'FAKE-SIGNIN-CANARY' }] },
+    { id: 'none', name: 'None', connections: [] },
+  ]) + '\n');
+  process.exit(0);
+}
 if (process.argv.slice(2).join(' ') !== 'acp') {
   process.stderr.write(`fake-opencode: started with ${process.argv.slice(2).join(' ')}, not acp\n`);
   process.exit(2);

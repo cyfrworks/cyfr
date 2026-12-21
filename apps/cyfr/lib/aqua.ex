@@ -116,6 +116,10 @@ defmodule Aqua do
   @spec known_program(Context.t(), map()) :: Opus.Brain.known()
   defdelegate known_program(ctx, agent), to: Models
 
+  @doc "What is known of a program nobody has asked."
+  @spec nothing_known() :: Opus.Brain.known()
+  defdelegate nothing_known(), to: Opus.Brain
+
   @doc "Watch the status, the check and the install of an agent's program that are out. See `Aqua.Models.watch_program/2`."
   @spec watch_program(Context.t(), map()) :: %{
           optional(:status | :check | :update) => {pid(), reference()}

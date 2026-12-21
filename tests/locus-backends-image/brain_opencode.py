@@ -19,10 +19,11 @@ exactly its members.
   program running makes a listing session of the driver's own, selects
   each model in it to read the efforts OpenCode offers for it, leaves no
   process and has the program delete that session, and lists each model
-  with those efforts and the one access the driver honours, naming no
-  account, since OpenCode answers a session with nothing signed in, and no
-  default, since a new session starts on the model it last ran; a start
-  and a resume name no account either.
+  with those efforts and the one access the driver honours, and no
+  default, since a new session starts on the model it last ran.
+- `status` is answered from the program's own documented commands, run one
+  at a time and gone after: that it is there, its version, the
+  providers it lists a connection of, and that its driver offers a check.
 - A start makes a session of OpenCode's own id form with CYFR's server,
   named `cyfr-2` since the program lists a server of the person's own
   named `cyfr`, its model and effort set as the session's config options,
@@ -204,14 +205,20 @@ def main():
         hello = d.expect("hello", "the driver's first line is its hello")
         expect(hello["v"] == VECTORS["version"] and hello["driver"] == "cyfr-opencode" and len(hello["boot"]) == 32,
                "hello names the wire's version, the driver and a boot of its own", hello)
+        d.send({"t": "status", "id": "sts_1"})
+        stands = d.expect("status", "status is answered by the program's own documented commands")
+        expect(stands == {"t": "status", "id": "sts_1", "program": "available", "version": "2.4.1", "account": "key",
+                          "connections": ["Probe"], "offers": ["check"]},
+               "it is there, at the version it names, with the provider its folder holds a key of", stands)
+        eventually(lambda: not harnesses(stack), "the status's program to end")
         d.send({"t": "models", "id": "mdl_1"})
         listed = d.expect("models", "models with no program running is listed from a session of the driver's own")
         expect([(m["id"], m["efforts"]) for m in listed["models"]] == LISTED
                and listed["models"][1]["name"] == "probe/Think"
-               and "account" not in listed and "default" not in listed
+               and "default" not in listed
                and listed["access"] == [{"id": "full-access", "name": "Full access, no approvals"}],
-               "each model with the efforts its selection offers and the driver's one access, naming no account "
-               "(OpenCode answers unsigned) and no default (it starts on the model it last ran)", listed)
+               "each model with the efforts its selection offers and the driver's one access, naming no default (it "
+               "starts on the model it last ran)", listed)
         eventually(lambda: not harnesses(stack), "the listing's programs to end")
         listing_store = store(c)
         expect(listing_store["sessions"] == {} and listing_store["signin"]["provider"] == "probe",

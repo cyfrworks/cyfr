@@ -58,10 +58,16 @@ import readline from 'node:readline';
 // Its version, named as agy names it, which the driver reads before it
 // runs the program.
 if (process.argv.at(-1) === '--version') {
-  process.stdout.write('1.5.16\n');
+  process.stdout.write('1.5.28\n');
   process.exit(0);
 }
 
+// Its login says how it stands by its exit alone, 0 while signed in; its
+// words say otherwise, which the driver must not read.
+if (process.argv.slice(2).join(' ') === 'login --status') {
+  process.stdout.write('Not signed in.\n');
+  process.exit(0);
+}
 if (process.argv.slice(2).join(' ') === 'mcp list') {
   process.stdout.write('No MCP servers configured.\n');
   process.exit(0);

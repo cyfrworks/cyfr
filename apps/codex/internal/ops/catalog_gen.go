@@ -200,6 +200,7 @@ const (
 	ProgramsRestart         = "restart"
 	ProgramsSignIn          = "sign_in"
 	ProgramsSignInCode      = "sign_in_code"
+	ProgramsStatus          = "status"
 	ProgramsTest            = "test"
 	ProgramsUpdate          = "update"
 	ProgramsUpgrade         = "upgrade"
@@ -338,7 +339,7 @@ var Actions = map[string][]string{
 	"oauth":         {"delete_client", "list", "set_client"},
 	"pairing":       {"allow_again", "approve", "installs", "list", "remove", "renew", "resolve", "settle", "waiting"},
 	"policy_log":    {"correlate", "get", "list"},
-	"programs":      {"create", "delete", "disable", "enable", "get", "list", "open", "refresh", "remove_disk", "reset_home", "restart", "sign_in", "sign_in_code", "test", "update", "upgrade"},
+	"programs":      {"create", "delete", "disable", "enable", "get", "list", "open", "refresh", "remove_disk", "reset_home", "restart", "sign_in", "sign_in_code", "status", "test", "update", "upgrade"},
 	"question":      {"answer", "answers", "forget", "pending", "set"},
 	"record":        {"get", "list", "payload"},
 	"registry":      {"appeal", "claim_publisher", "get_namespace", "legal_page", "legal_version", "list_my_reports", "members_add", "members_list", "members_remove", "members_update", "report", "sync", "tokens_issue", "tokens_list", "tokens_revoke", "verify_publisher", "whoami"},
@@ -719,6 +720,8 @@ func ArgsFor(tool, action string) any {
 		return &ProgramsSignInArgs{}
 	case "programs.sign_in_code":
 		return &ProgramsSignInCodeArgs{}
+	case "programs.status":
+		return &ProgramsStatusArgs{}
 	case "programs.test":
 		return &ProgramsTestArgs{}
 	case "programs.update":
@@ -1237,6 +1240,8 @@ func AnswerFor(tool, action string) any {
 		return &ProgramsSignInAnswer{}
 	case "programs.sign_in_code":
 		return &ProgramsSignInCodeAnswer{}
+	case "programs.status":
+		return &ProgramsStatusAnswer{}
 	case "programs.test":
 		return &ProgramsTestAnswer{}
 	case "programs.update":
@@ -5681,6 +5686,36 @@ func (args *ProgramsSignInCodeArgs) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*args = ProgramsSignInCodeArgs(value)
+	return nil
+}
+
+// ProgramsStatusArgs carries arguments for programs.status.
+type ProgramsStatusArgs struct {
+	// The program's name; a program a brain drives
+	Name string `json:"name"`
+	// The row's id as the caller read it; another row of the name is refused
+	Id string `json:"id"`
+	// The row's epoch as the caller read it; a row changed since is refused
+	Epoch int `json:"epoch"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ProgramsStatusArgs) MarshalJSON() ([]byte, error) {
+	type fields ProgramsStatusArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ProgramsStatus, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ProgramsStatusArgs) UnmarshalJSON(data []byte) error {
+	type fields ProgramsStatusArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ProgramsStatusArgs(value)
 	return nil
 }
 
@@ -15139,9 +15174,9 @@ type ProgramsListAnswerProgramsItem struct {
 	Status    string                             `json:"status"`
 	ToolCount Int                                `json:"tool_count"`
 	VaultRefs []string                           `json:"vault_refs"`
-	// A brain's version, as its last start reported it
+	// A brain's version, as last known
 	Version Field[*string] `json:"version,omitzero"`
-	// A brain's account, as its last start reported it
+	// A brain's account, as its program last said it
 	Account Field[*ProgramsListAnswerProgramsItemAccount] `json:"account,omitzero"`
 }
 
@@ -15164,12 +15199,12 @@ func (value *ProgramsListAnswerProgramsItemTalk) UnmarshalJSON(data []byte) erro
 	return decodeEnum(data, (*string)(value), "terminal", "mcp", "brain", "browser")
 }
 
-// ProgramsListAnswerProgramsItemAccount is one of "signed_in", "signed_out".
+// ProgramsListAnswerProgramsItemAccount is one of "signed_in", "key", "signed_out", "not_needed", "unknown".
 type ProgramsListAnswerProgramsItemAccount string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *ProgramsListAnswerProgramsItemAccount) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "signed_in", "signed_out")
+	return decodeEnum(data, (*string)(value), "signed_in", "key", "signed_out", "not_needed", "unknown")
 }
 
 // ProgramsOpenAnswer is what programs.open answers.
@@ -15342,12 +15377,62 @@ func (answer *ProgramsSignInCodeAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ProgramsSignInCodeAnswerAccount is one of "signed_in", "signed_out".
+// ProgramsSignInCodeAnswerAccount is one of "signed_in", "key", "signed_out", "not_needed", "unknown".
 type ProgramsSignInCodeAnswerAccount string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *ProgramsSignInCodeAnswerAccount) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "signed_in", "signed_out")
+	return decodeEnum(data, (*string)(value), "signed_in", "key", "signed_out", "not_needed", "unknown")
+}
+
+// ProgramsStatusAnswer is what programs.status answers.
+type ProgramsStatusAnswer struct {
+	Name string `json:"name"`
+	// How the program stands; unknown when it names no version CYFR reads
+	Program ProgramsStatusAnswerProgram `json:"program"`
+	Version *string                     `json:"version"`
+	// What the program says of its account; unknown when it has no way to say, null when it is not available or did not answer
+	Account *ProgramsStatusAnswerAccount `json:"account"`
+	Plan    *string                      `json:"plan"`
+	// What each configured key is for, where the program says
+	Connections []string `json:"connections"`
+	// What CYFR does with the program by a documented way
+	Offers []ProgramsStatusAnswerOffersItem `json:"offers"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ProgramsStatusAnswer) UnmarshalJSON(data []byte) error {
+	type fields ProgramsStatusAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ProgramsStatusAnswer(value)
+	return nil
+}
+
+// ProgramsStatusAnswerProgram is one of "missing", "blocked", "outdated", "available", "unknown".
+type ProgramsStatusAnswerProgram string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ProgramsStatusAnswerProgram) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "missing", "blocked", "outdated", "available", "unknown")
+}
+
+// ProgramsStatusAnswerAccount is one of "signed_in", "key", "signed_out", "not_needed", "unknown".
+type ProgramsStatusAnswerAccount string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ProgramsStatusAnswerAccount) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "signed_in", "key", "signed_out", "not_needed", "unknown")
+}
+
+// ProgramsStatusAnswerOffersItem is one of "update", "check".
+type ProgramsStatusAnswerOffersItem string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ProgramsStatusAnswerOffersItem) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "update", "check")
 }
 
 // ProgramsTestAnswer is what programs.test answers.
@@ -15409,10 +15494,11 @@ func (value *ProgramsUpdateAnswerTalk) UnmarshalJSON(data []byte) error {
 
 // ProgramsUpgradeAnswer is what programs.upgrade answers.
 type ProgramsUpgradeAnswer struct {
-	Name string `json:"name"`
+	Name   string                      `json:"name"`
+	Change ProgramsUpgradeAnswerChange `json:"change"`
 	// The version before, null when it was not installed
-	Before *string `json:"before"`
-	After  string  `json:"after"`
+	Before *string       `json:"before"`
+	After  Field[string] `json:"after,omitzero"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -15424,6 +15510,14 @@ func (answer *ProgramsUpgradeAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = ProgramsUpgradeAnswer(value)
 	return nil
+}
+
+// ProgramsUpgradeAnswerChange is one of "installed", "changed", "unchanged", "unknown".
+type ProgramsUpgradeAnswerChange string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ProgramsUpgradeAnswerChange) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "installed", "changed", "unchanged", "unknown")
 }
 
 // QuestionAnswerAnswer is what question.answer answers.

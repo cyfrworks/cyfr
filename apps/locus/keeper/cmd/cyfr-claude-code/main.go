@@ -10,20 +10,19 @@
 //
 // `claude` is Claude Code where Anthropic's installer leaves it, in the
 // row's `~/.local/bin`; the driver holds the program's install, update and
-// version commands and its floor (program). On a terminal it runs the
-// harness's command in its place, once that installer has installed a
-// missing `claude`, so the person signs in to Claude Code on the same row. Otherwise its one
-// host, Opus.Brain, speaks the brain wire to it over the `run` session's
+// version commands, how it says its account, and its floor (program). On a
+// terminal it runs the harness's command in its place, so the person signs
+// in to Claude Code on the same row, and installs nothing there. Otherwise
+// its one host, Opus.Brain, speaks the brain wire to it over the `run` session's
 // standard input and output (tests/fixtures/brain_wire.json, its
 // "comment"; internal/brainwire serves it, as it does for every brain
 // driver), and it speaks Claude Code's own stream-json protocol, with
 // control requests, to the harness it starts (harness.go). It writes
 // nothing to its output but the wire's lines, and nothing of the
 // harness's standard error or its folder reaches them, nor of its account
-// but the plan word, nor of its sign-in but the page its own login names
+// but how it stands, nor of its sign-in but the page its own login names
 // when CYFR signs it in (brainwire's signin.go): the harness's errors are
-// said in the driver's own words, but for the last words a refused update
-// or install carries (brainwire's program.go).
+// said in the driver's own words.
 //
 // It says `hello` first, naming the wire's version and its boot, fresh
 // for each process. A `start` starts the harness for a new session under

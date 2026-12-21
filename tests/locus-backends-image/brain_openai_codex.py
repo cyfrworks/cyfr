@@ -15,9 +15,12 @@ with exactly its members.
 - A run session's first line is the driver's `hello`, naming the wire's
   version and a boot of its own; `models` with no harness running starts an
   app-server for the listing alone and leaves no process of it, and lists the
-  one access the driver honours, full access with no approvals, each
-  model with its own efforts, and that the program is signed in, as its
-  start does.
+  one access the driver honours, full access with no approvals, and each
+  model with its own efforts.
+- `status` is answered from the program's own documented commands, run one
+  at a time and gone after: that it is there, its version, its account
+  and plan by an app-server's `account/read`, and that its driver offers
+  a check.
 - A start runs the app-server and starts a thread with the start's tools as
   its dynamic tools, its system prompt as developer instructions, its model,
   and, in the full access it names, Codex's own sandbox and asking off, and
@@ -214,14 +217,19 @@ def main():
         hello = d.expect("hello", "the driver's first line is its hello")
         expect(hello["v"] == VECTORS["version"] and hello["driver"] == "cyfr-codex" and len(hello["boot"]) == 32,
                "hello names the wire's version, the driver and a boot of its own", hello)
+        d.send({"t": "status", "id": "sts_1"})
+        stands = d.expect("status", "status is answered by the program's own documented commands")
+        expect(stands == {"t": "status", "id": "sts_1", "program": "available", "version": "0.169.0", "account": "signed_in",
+                          "plan": "plus", "offers": ["check"]},
+               "it is there, at the version it names, signed in and on its plan by account/read", stands)
+        eventually(lambda: not harnesses(stack), "the status's program to end")
         d.send({"t": "models", "id": "mdl_1"})
         listed = d.expect("models", "models with no harness running is listed from an app-server of its own")
         expect([m["id"] for m in listed["models"]] == ["fake-sol", "fake-mini"]
                and [m["efforts"] for m in listed["models"]] == [["low", "high"], ["medium", "xhigh"]]
-               and listed["account"] == "signed_in" and listed.get("plan") == "plus"
                and listed["access"] == [{"id": "full-access", "name": "Full access, no approvals"}],
-               "the listing is Codex's, each model with the efforts it takes, the driver's one access, the sign-in "
-               "and its plan",
+               "the listing is Codex's, each model with the efforts it takes, and the driver's one "
+               "access",
                listed)
         eventually(lambda: not harnesses(stack), "the listing's app-server to end")
 
@@ -312,8 +320,7 @@ def main():
         d.send({"t": "start", "gen": 4, "session": thread, "config": {"model": "fake-sol"}, "system": SYSTEM,
                 "pending": ["stp_post_1", "stp_never"]})
         resumed = d.expect("started", "a resume answers started")
-        expect(resumed == {"t": "started", "session": thread, "fresh": False, "held": ["stp_post_1"], "version": "0.169.0",
-                           "account": "signed_in"},
+        expect(resumed == {"t": "started", "session": thread, "fresh": False, "held": ["stp_post_1"], "version": "0.169.0"},
                "the resumed thread is the same, and held names the post its rollout holds", resumed)
         d.send({"t": "work", "id": "stp_work_2", "work": "trn_brain_2", "tools": []})
         d.expect("accepted", "the resumed thread's work is accepted")

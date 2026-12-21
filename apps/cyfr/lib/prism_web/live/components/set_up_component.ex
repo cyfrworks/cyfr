@@ -595,7 +595,7 @@ defmodule PrismWeb.SetUpComponent do
   """
   @spec facts(atom() | nil, map() | nil, String.t() | nil) :: map()
   def facts(row, known, terminal_refused) do
-    known = known || Opus.Brain.nothing_known()
+    known = known || Aqua.nothing_known()
 
     Map.merge(known, %{
       row: row,
@@ -618,7 +618,7 @@ defmodule PrismWeb.SetUpComponent do
   """
   @spec state(map(), map()) :: String.t()
   def state(%{state: :ready, name: name}, known) do
-    case known[name] || Opus.Brain.nothing_known() do
+    case known[name] || Aqua.nothing_known() do
       %{installing: true} -> "installing"
       %{checking: true} -> "checking"
       %{asking: true} -> "checking"

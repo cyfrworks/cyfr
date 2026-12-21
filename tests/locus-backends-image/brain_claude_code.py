@@ -17,6 +17,9 @@ its message is one of the events, with exactly its members.
   for the listing alone and leaves no process of it, and lists the one
   access the driver honours, Default mode, and each model with its own
   efforts.
+- `status` is answered from the program's own documented commands, run one
+  at a time and gone after: that it is there, its version, its account
+  by `claude auth status`, and that its driver offers a check.
 - A start naming Default mode, or no access, runs the harness in its default
   permission mode, its own tools allowed, seen as the harness's whole command
   line and the driver's whole answers. A start naming an access the driver
@@ -199,13 +202,18 @@ def main():
         hello = d.expect("hello", "the driver's first line is its hello")
         expect(hello["v"] == VECTORS["version"] and hello["driver"] == "cyfr-claude-code" and len(hello["boot"]) == 32,
                "hello names the wire's version, the driver and a boot of its own", hello)
+        d.send({"t": "status", "id": "sts_1"})
+        stands = d.expect("status", "status is answered by the program's own documented commands")
+        expect(stands == {"t": "status", "id": "sts_1", "program": "available", "version": "2.1.323", "account": "signed_in",
+                          "offers": ["check"]},
+               "it is there, at the version it names, signed in by its own auth status", stands)
+        eventually(lambda: not harnesses(stack), "the status's program to end")
         d.send({"t": "models", "id": "mdl_1"})
         listed = d.expect("models", "models with no harness running is listed from a harness of its own")
         expect([(m["id"], m["efforts"]) for m in listed["models"]] == LISTED
-               and "account" not in listed
                and listed["access"] == [{"id": "default", "name": "Default mode"}],
-               "the listing is the harness's, each model with the efforts it takes, the driver's one access, and "
-               "nothing of an account the harness does not name", listed)
+               "the listing is the harness's, each model with the efforts it takes, and the driver's one "
+               "access", listed)
         eventually(lambda: not harnesses(stack), "the listing's harness to end")
 
         # ————— a start, a work and a post —————

@@ -140,6 +140,7 @@ defmodule CyfrWeb.ContextGuardRosterTest do
       {2,
        [
          {"live/aqua_live.ex", :program_listing},
+         {"live/aqua_live.ex", :program_status},
          {"live/aqua_live.ex", :set_up_terminal},
          {"live/aqua_live.ex", :check_all},
          {"live/aqua_live.ex", :list_models}

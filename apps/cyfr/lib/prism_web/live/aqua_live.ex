@@ -3011,7 +3011,7 @@ defmodule PrismWeb.AquaLive do
 
     known =
       if match?(%{doing: {:terminal, ^name, :unwanted}}, assigns.out),
-        do: %{(known[name] || Opus.Brain.nothing_known()) | asking: true},
+        do: %{(known[name] || Aqua.nothing_known()) | asking: true},
         else: known[name]
 
     SetUpComponent.facts(row, known, assigns.terminal_refused)
