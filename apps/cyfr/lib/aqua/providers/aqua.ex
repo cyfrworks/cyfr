@@ -205,11 +205,6 @@ defmodule Aqua.Providers.Aqua do
             Arg.new("model", :string,
               description: "Model identifier (for create/update actions)"
             ),
-            Arg.new("avatar", {:map, Arg.new(nil, :string)},
-              nullable: true,
-              description:
-                "What a crew member wears where it is shown: a slot and its part, like 'hat' and 'cyfr:ranger-hood', 'hat.main' and 'hat.accent' for that part's colours as '#rrggbb', 'palette' for its own colours, and 'set'; null wears what its name picks (create/update; crew members only)"
-            ),
             Arg.new("avoid", :string,
               description:
                 "What the soul should never hand a crew member (create/update; crew members only)"
@@ -270,7 +265,7 @@ defmodule Aqua.Providers.Aqua do
             Arg.new("avatar", {:map, Arg.new(nil, :string)},
               nullable: true,
               description:
-                "What a crew member wears where it is shown: a slot and its part, like 'hat' and 'cyfr:ranger-hood', 'hat.main' and 'hat.accent' for that part's colours as '#rrggbb', 'palette' for its own colours, and 'set'; null wears what its name picks (create/update; crew members only)"
+                "update only, a crew member: what it wears where it is shown. A slot and its part, like 'hat' and 'mine:crown'; 'hat.main' and 'hat.accent' for that part's colours as '#rrggbb'; 'palette' for the character's own colours; 'arcane' for the one light of everything lit on it, as '#rrggbb'; 'set' for another set. null wears what its name picks"
             ),
             Arg.new("avoid", :string,
               nullable: true,
@@ -1078,9 +1073,8 @@ defmodule Aqua.Providers.Aqua do
          :ok <- no_crew_tools(name, args),
          :ok <- no_crew_prompt(name, args),
          :ok <- validate_options(args["options"]),
-         {:ok, %{avatar: avatar}} <- checked_avatar(%{name: name, avatar: args["avatar"]}),
          :ok <- one_brain(%{brain_ref: args["brain_ref"], program: args["program"]}) do
-      create_member(ctx, name, Map.put(args, "avatar", avatar))
+      create_member(ctx, name, args)
     end
   end
 
@@ -1105,7 +1099,11 @@ defmodule Aqua.Providers.Aqua do
            :ok <- one_brain(agent) do
         tools = patched_tools(agent.tools, args["tools_add"], args["tools_remove"])
         options = patched_options(agent.options, args["options_patch"])
-        {:ok, AquaAgent.serialize(%{agent | tools: tools, options: options})}
+
+        # The face alone is changed in place: nothing else of the file moves.
+        if Map.keys(args) -- ~w(action name avatar) == [] and not AquaPath.soul?(name),
+          do: {:ok, AquaAgent.with_avatar(agent, bytes, agent.avatar)},
+          else: {:ok, AquaAgent.serialize(%{agent | tools: tools, options: options})}
       end
     end
 
@@ -1914,7 +1912,7 @@ defmodule Aqua.Providers.Aqua do
       program: args["program"],
       model: args["model"],
       options: args["options"] || %{},
-      avatar: args["avatar"],
+      avatar: nil,
       tools: [],
       tools_mode: :automatic,
       prompt: nil,

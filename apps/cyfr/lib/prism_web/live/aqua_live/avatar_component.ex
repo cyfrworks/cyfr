@@ -9,12 +9,12 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
 
   Each press writes the whole avatar as it then stands through
   `aqua.update`, so the first choice keeps the rest of what the member's
-  name had picked; Start over takes it off the file again. Add your own
-  writes the file through `aqua.skill_file`, as Aqua adds a part, into the
-  person's scroll of parts, made first where there is none, and puts the
-  part on; the refusal of a file is the writer's own sentence. Remove
-  deletes the part's file as Files does. Nothing here reads a drawing:
-  every picture is an image's address the domain made.
+  name had picked; a part put on starts as it was drawn; Start over takes
+  the avatar off the file again. Add your own hands the file to the packs'
+  owner (`Aqua.add_avatar_part/5`), which adds it in one edit or refuses it
+  in one sentence, and puts the part on. Remove deletes the part's file as
+  Files does. Nothing here reads a drawing: every picture is an image's
+  address the domain made.
   """
 
   use PrismWeb, :live_component
@@ -39,6 +39,13 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
   # The ask card's yes (`PrismWeb.SystemLayer.ask/3`): the act it named.
   def update(%{asked: {event, params}}, socket) do
     {:noreply, socket} = handle_event(event, params, socket)
+    {:ok, socket}
+  end
+
+  # A pack changed, a part Aqua added among what it may be: what is offered
+  # is read again.
+  def update(%{packs_changed: true}, socket) do
+    {:noreply, socket} = CyfrWeb.ContextGuard.guard(socket, &{:noreply, read(&1, true)})
     {:ok, socket}
   end
 
@@ -82,7 +89,7 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
         {:error, _reason} ->
           socket
           |> assign(wardrobe: nil, seen: nil)
-          |> say(:error, "The avatar parts cannot be read right now. Try again.")
+          |> say(:error, "Close this and open it again: the parts could not be read.")
       end
     else
       socket
@@ -108,25 +115,25 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
 
   def handle_event("wear", %{"slot" => slot, "ref" => ref}, %{assigns: %{wardrobe: %{}}} = socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      worn = Map.drop(socket.assigns.wardrobe.worn, [slot, slot <> ".main", slot <> ".accent"])
-
       if Enum.any?(socket.assigns.wardrobe.slots, &(&1.slot == slot)),
-        do: {:noreply, written(socket, if(ref == "", do: worn, else: Map.put(worn, slot, ref)))},
+        do: {:noreply, written(socket, wearing(socket.assigns.wardrobe.worn, slot, ref))},
         else: {:noreply, socket}
     end)
   end
 
   # A colour of the character's or of a part's; an empty one is the
-  # drawing's own again. The writer checks that it is a colour.
+  # drawing's own again. The writer checks that it is a colour. A button
+  # says it as `colour`, never `value`, which a browser fills with the
+  # button's own.
   def handle_event(
         "colour",
-        %{"of" => of, "value" => value},
+        %{"of" => of, "colour" => colour},
         %{assigns: %{wardrobe: %{}}} = socket
       )
-      when is_binary(of) and is_binary(value) do
+      when is_binary(of) and is_binary(colour) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       worn = socket.assigns.wardrobe.worn
-      worn = if value == "", do: Map.delete(worn, of), else: Map.put(worn, of, value)
+      worn = if colour == "", do: Map.delete(worn, of), else: Map.put(worn, of, colour)
       {:noreply, written(socket, worn)}
     end)
   end
@@ -164,10 +171,19 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
         send(self(), {:refresh, :agents})
         {:noreply, socket |> assign(:said, nil) |> read(true)}
       else
-        false -> {:noreply, socket}
-        {:error, reason} -> {:noreply, say(socket, :error, error_message(reason))}
+        false ->
+          {:noreply, socket}
+
+        {:error, _reason} ->
+          {:noreply, say(socket, :error, "Press Remove again: it is still there.")}
       end
     end)
+  end
+
+  # A part put on a slot, as it was drawn; an empty one leaves the slot bare.
+  defp wearing(worn, slot, ref) do
+    bare = Map.drop(worn, [slot, slot <> ".main", slot <> ".accent"])
+    if ref == "", do: bare, else: Map.put(bare, slot, ref)
   end
 
   defp written(socket, avatar) do
@@ -187,8 +203,8 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
         |> assign(:said, nil)
         |> read(true)
 
-      {:error, reason} ->
-        say(socket, :error, error_message(reason))
+      {:error, _reason} ->
+        say(socket, :error, "Choose again: that was not saved.")
     end
   end
 
@@ -206,48 +222,15 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
     end)
   end
 
-  defp add(socket, %{add_to: pack} = wardrobe, filename, bytes) when is_binary(pack) do
-    slot = Enum.find(wardrobe.slots, &(&1.slot == socket.assigns.tab))
-    ctx = socket.assigns.context
-
-    with %{slot: slot, offers: offers} <- slot,
-         {ref, path} = Aqua.avatar_part(pack, slot, filename, Enum.map(offers, & &1.ref)),
-         # A call's text is UTF-8: other bytes are no SVG, and are refused as
-         # the empty file is.
-         text = if(String.valid?(bytes), do: bytes, else: ""),
-         :ok <- scroll(ctx, pack),
-         {:ok, _written} <-
-           call_aqua(ctx, "skill_file", %{
-             "name" => Aqua.avatar_scroll(pack),
-             "path" => path,
-             "content" => text
-           }) do
-      written(socket, Map.put(wardrobe.worn, slot, ref))
-    else
-      nil -> socket
-      {:error, reason} -> say(socket, :error, error_message(reason))
+  defp add(%{assigns: %{tab: slot}} = socket, %{set: set, worn: worn}, filename, bytes) do
+    case Aqua.add_avatar_part(socket.assigns.context, set, slot, filename, bytes) do
+      {:ok, ref} -> written(socket, wearing(worn, slot, ref))
+      {:error, {:invalid_argument, sentence}} -> say(socket, :error, sentence)
+      {:error, _reason} -> say(socket, :error, "Choose the file again: it was not added.")
     end
   end
 
   defp add(socket, _closed, _filename, _bytes), do: socket
-
-  # The person's scroll of parts, made where the pack has none.
-  defp scroll(ctx, pack) do
-    name = Aqua.avatar_scroll(pack)
-
-    with {:error, _none} <- Aqua.skill(ctx, name),
-         {:ok, _created} <-
-           call_aqua(ctx, "skill_create", %{
-             "name" => name,
-             "description" => "My avatar parts",
-             "content" => "The avatar parts I added."
-           }) do
-      :ok
-    else
-      {:ok, _here} -> :ok
-      {:error, _reason} = error -> error
-    end
-  end
 
   defp say(socket, kind, text), do: assign(socket, :said, {kind, text})
 
@@ -269,7 +252,7 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
     <section id={@dom} aria-label="Avatar" class="space-y-3">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
         <.face
-          src={if @open && @wardrobe, do: @wardrobe.picture, else: @face}
+          src={(@open && @wardrobe && @wardrobe.picture) || @face}
           class={if @open, do: "h-20 w-20 md:h-24 md:w-24", else: "h-12 w-12"}
         />
         <p class="text-note font-medium text-text-primary">Avatar</p>
@@ -298,6 +281,9 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
       </div>
 
       <div :if={@open and @wardrobe != nil} class="space-y-3">
+        <p :if={@wardrobe.picture == nil} role="status" class="text-label text-status-warning">
+          Take one part off: together they are too large to draw.
+        </p>
         <form
           :if={length(@wardrobe.sets) > 1}
           id={@dom <> "-set"}
@@ -350,6 +336,18 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
               &{&1.name, &1.title, &1.colours[@wardrobe.palette.main]}
             )
           }
+          drawn={hd(@wardrobe.palette.choices).colours[@wardrobe.palette.main]}
+          myself={@myself}
+        />
+
+        <.colours
+          :if={@slot == nil}
+          id={@dom <> "-arcane"}
+          of="arcane"
+          label={@wardrobe.arcane.title}
+          chosen={@wardrobe.arcane.shown}
+          choices={Enum.map(@wardrobe.arcane.swatches, &{&1, &1, &1})}
+          drawn={@wardrobe.arcane.shown}
           myself={@myself}
         />
 
@@ -370,7 +368,7 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
             </button>
             <button
               :for={offer <- @slot.offers}
-              id={@dom <> "-part-" <> String.replace(offer.ref, ":", "-")}
+              id={@dom <> "-part-" <> String.replace(offer.ref, ":", ".")}
               type="button"
               phx-click="wear"
               phx-value-slot={@slot.slot}
@@ -399,7 +397,13 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
             </form>
           </div>
           <p :if={@wardrobe.add_to} class="text-label text-text-muted">
-            Your own is an SVG of plain shapes.
+            Choose an SVG with simple shapes.
+          </p>
+          <p
+            :if={is_nil(@wardrobe.add_to) and Aqua.first_pack() in @wardrobe.sets}
+            class="text-label text-text-muted"
+          >
+            Choose the set {Aqua.first_pack()} to add your own.
           </p>
           <p
             :for={words <- upload_words(@uploads.part)}
@@ -413,12 +417,13 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
 
           <%= if worn = Enum.find(@slot.offers, &(&1.ref == @wardrobe.worn[@slot.slot])) do %>
             <.colours
-              :for={tone <- worn.tones}
+              :for={{tone, drawn} <- worn.tones}
               id={@dom <> "-" <> tone}
               of={@slot.slot <> "." <> tone}
               label={if tone == "main", do: "Colour", else: "Trim"}
               chosen={@wardrobe.worn[@slot.slot <> "." <> tone]}
               choices={Enum.map(@wardrobe.swatches, &{&1, &1, &1})}
+              drawn={drawn}
               as_drawn
               myself={@myself}
             />
@@ -447,17 +452,20 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
   attr :label, :string, required: true
   attr :chosen, :any, required: true
   attr :choices, :list, required: true
+  attr :drawn, :string, required: true
   attr :as_drawn, :boolean, default: false
   attr :myself, :any, required: true
 
   # The colours offered, each `{value, title, colour}`, and one of the
-  # person's own.
+  # person's own, which starts at the colour shown: the one chosen, or the
+  # one `drawn`.
   defp colours(assigns) do
-    own =
-      if assigns.chosen && not Enum.any?(assigns.choices, &(elem(&1, 0) == assigns.chosen)),
-        do: assigns.chosen
+    offered = List.keyfind(assigns.choices, assigns.chosen, 0)
 
-    assigns = assign(assigns, :own, own)
+    assigns =
+      assigns
+      |> assign(:own, assigns.chosen != nil and offered == nil)
+      |> assign(:shown, if(offered, do: elem(offered, 2), else: assigns.chosen || assigns.drawn))
 
     ~H"""
     <div id={@id} class="space-y-1.5">
@@ -468,7 +476,7 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
           type="button"
           phx-click="colour"
           phx-value-of={@of}
-          phx-value-value=""
+          phx-value-colour=""
           phx-target={@myself}
           aria-pressed={to_string(@chosen == nil)}
           class={[
@@ -486,7 +494,7 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
           type="button"
           phx-click="colour"
           phx-value-of={@of}
-          phx-value-value={value}
+          phx-value-colour={value}
           phx-target={@myself}
           title={title}
           aria-label={title}
@@ -502,8 +510,8 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
           <label class="flex items-center gap-1.5 text-label text-text-secondary">
             Your own<input
               type="color"
-              name="value"
-              value={@own || elem(hd(@choices), 2)}
+              name="colour"
+              value={@shown}
               phx-debounce="300"
               aria-label={"Your own colour: " <> @label}
               class={[
@@ -534,9 +542,9 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
 
     for error <- Enum.uniq(errors) do
       case error do
-        :too_large -> "That file is larger than #{div(Aqua.avatar_part_bound(), 1024)} KB."
-        :not_accepted -> "That file is no SVG."
-        _other -> "That file did not arrive. Try again."
+        :too_large -> "Choose an SVG smaller than #{div(Aqua.avatar_part_bound(), 1024)} KB."
+        :not_accepted -> "Choose an SVG."
+        _other -> "Choose the file again: it did not arrive."
       end
     end
   end

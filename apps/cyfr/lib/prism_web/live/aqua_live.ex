@@ -931,10 +931,13 @@ defmodule PrismWeb.AquaLive do
   # so a removed server's group says it is no longer here.
   def handle_info(%Cyfr.Bus.Connections{}, socket), do: {:noreply, servers_moved(socket)}
 
-  # A pack of scrolls changed, a scroll Aqua wrote among them: the Scrolls
-  # group hears it (`ScrollsComponent`). Packs are no part of `aqua.status`,
-  # so nothing else is read again.
+  # A pack of scrolls changed, a scroll or an avatar's part Aqua wrote
+  # among them: the Scrolls group hears it (`ScrollsComponent`), and the
+  # crew, whose faces wear parts of packs. Packs are no part of
+  # `aqua.status`, so nothing else is read again.
   def handle_info(%Cyfr.Bus.PacksChanged{}, socket) do
+    send_update(AgentsComponent, id: "aqua-agents", packs_changed: true)
+
     if permissions_read?(socket),
       do: send_update(ScrollsComponent, id: "aqua-scrolls-section", heard: true)
 

@@ -36,6 +36,10 @@
 #       focused on, as the Files page uploads a file (`file.write` through
 #       the gate).
 #
+#   crew SESSION_TOKEN NAME
+#       A crew member NAME made by the session's person, as their page makes
+#       one (`aqua.create` through the gate).
+#
 #   settle USER_ID...
 #       Each person's own athanor once its first fill has completed and
 #       Aqua's seed is in it: the fill, announced at sign-in, writes into
@@ -220,6 +224,10 @@ fn args ->
         })
 
         answer.(%{path: path, size: byte_size(Base.decode64!(base64))})
+
+      ["crew", token, name] ->
+        console.(token, "aqua.create", %{"name" => name})
+        answer.(%{name: name})
 
       ["settle" | user_ids] ->
         deadline = System.monotonic_time(:millisecond) + 120_000

@@ -6,7 +6,7 @@
         <path d="M48 91Q57 78 80 91Q103 78 112 91Q110 123 80 127Q50 123 48 91Z" fill="var(--main, #ac6881)" />
         <circle cx="63" cy="92" r="6" fill="var(--main, #503041)" />
         <circle cx="98" cy="92" r="6" fill="var(--main, #503041)" />
-        <g data-from="48">
+        <g>
           <circle cx="63" cy="92" r="3.4" fill="var(--glow, #55d5ef)" />
           <circle cx="98" cy="92" r="3.4" fill="var(--glow, #55d5ef)" />
         </g>

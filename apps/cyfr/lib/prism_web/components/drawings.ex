@@ -200,7 +200,7 @@ defmodule PrismWeb.Drawings do
 
   @doc """
   A crew member's avatar where many lines name it: the picture `faces/1`
-  gives its name inside the same element, so a page holds it once.
+  gives its name, so a page holds it once.
   """
   def worn_face(assigns) do
     ~H"""
@@ -212,25 +212,25 @@ defmodule PrismWeb.Drawings do
     """
   end
 
+  attr :id, :string, required: true
   attr :faces, :map, required: true, doc: "each member's image address by its name"
-  attr :within, :string, required: true, doc: "the DOM id of the element they are for"
 
   @doc """
-  The avatars the lines inside an element wear (`worn_face/1`), as one
-  style of its own: a rule for each member, whose name is a crew file's
-  and whose image is `Aqua.faces/3`'s, and nothing of any other shape.
+  The avatars the lines of a page wear (`worn_face/1`), as one style: a
+  rule for each member, whose name is a crew file's and whose image is
+  `Aqua.faces/3`'s, and nothing of any other shape.
   """
   def faces(assigns) do
     rules =
       for {name, "data:image/svg+xml;base64," <> encoded = src} <- assigns.faces,
           name =~ ~r/\A[A-Za-z0-9_-]+\z/ and encoded =~ ~r/\A[A-Za-z0-9+\/=]+\z/,
           into: "",
-          do: ~s|##{assigns.within} [data-face="#{name}"]{background-image:url("#{src}")}|
+          do: ~s|[data-face="#{name}"]{background-image:url("#{src}")}|
 
     assigns = assign(assigns, :rules, Phoenix.HTML.raw(rules))
 
     ~H"""
-    <style :if={@faces != %{}} id={@within <> "-faces"}>
+    <style :if={@faces != %{}} id={@id}>
       <%= @rules %>
     </style>
     """

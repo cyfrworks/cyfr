@@ -88,7 +88,10 @@ defmodule Aqua.Files.SeedPacksTest do
 
     # A drawing or the set's record, which run nothing (`Aqua.Avatar`).
     {parts, scrolls} =
-      Enum.split_with(files, &(&1 =~ ~r"\Askills/avatars/(set\.json|[a-z]+/[a-z-]+\.svg)\z"))
+      Enum.split_with(
+        files,
+        &(&1 =~ ~r"\Askills/avatars/(set\.json|[a-z][a-z0-9-]*/[A-Za-z0-9_-]+\.svg)\z")
+      )
 
     assert parts != []
     assert scrolls == expected

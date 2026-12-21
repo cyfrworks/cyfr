@@ -3,7 +3,7 @@
     <g transform="translate(43 85) scale(0.23)">
       <g stroke-linecap="round" stroke-linejoin="round">
         <path d="M80 25L95 63L135 67L104 92L113 133L80 109L47 133L56 92L25 67L65 63Z" fill="var(--main, #653f39)" />
-        <g data-from="48">
+        <g>
           <path d="M80 45L90 70L116 73L96 89L102 114L80 99L58 114L64 89L44 73L70 70Z" fill="var(--glow, #55d5ef)" />
         </g>
       </g>

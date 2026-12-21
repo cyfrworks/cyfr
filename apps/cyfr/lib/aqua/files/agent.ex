@@ -28,8 +28,8 @@ defmodule Aqua.Files.Agent do
       options:
         effort: high
       avatar:
-        palette: "plum"
-        hat: "cyfr:ranger-hood"
+        palette: "#a7a6a3"
+        hat: "mine:crown"
       ---
 
   A crew member's keys: `title`; `description`, what the member is good
@@ -383,6 +383,26 @@ defmodule Aqua.Files.Agent do
   end
 
   @doc """
+  A crew member's file with `avatar` in place of the one it holds and every
+  other byte as it was, nil taking it out: an edit of the face alone,
+  which moves nothing a turn reads. The file must parse, and does after.
+  A file whose own `avatar` stands in a form this does not find is written
+  whole instead (`serialize/1`).
+  """
+  @spec with_avatar(t(), binary(), Aqua.Avatar.avatar() | nil) :: binary()
+  def with_avatar(%{name: name} = agent, bytes, avatar) do
+    whole = %{agent | avatar: avatar}
+    "---\n" <> rest = bytes
+    [yaml, body] = String.split(rest, "\n---\n", parts: 2)
+
+    # The key's own line and the lines under it, to the next key's.
+    kept = Regex.replace(~r/^avatar[ \t]*:.*\n(?:[ \t]+.*\n|[ \t]*\n)*/m, yaml <> "\n", "")
+    edited = IO.iodata_to_binary(["---\n", kept, pairs("avatar", avatar), "---\n", body])
+
+    if parse(name, edited) == {:ok, whole}, do: edited, else: serialize(whole)
+  end
+
+  @doc """
   The sentence a person reads where a crew member's file is refused for
   holding instructions below its frontmatter (`:crew_has_no_prompt`): on
   the Aqua page in place of the member's card, and where the `aqua` tool
@@ -717,16 +737,16 @@ defmodule Aqua.Files.Agent do
 
   defp valid_tool?(_name), do: false
 
-  # The restricted emission grammar: booleans bare; strings plain when they
-  # cannot be misread by a YAML parser, double-quoted (JSON-escaped, which
-  # YAML accepts) otherwise.
+  # The restricted emission grammar: booleans bare; strings plain when a
+  # YAML parser reads them back as themselves (`123` and `true` are not),
+  # double-quoted (JSON-escaped, which YAML accepts) otherwise.
   defp scalar(true), do: "true"
   defp scalar(false), do: "false"
 
   defp scalar(value) when is_binary(value) do
     if value =~ ~r/\A[A-Za-z0-9][A-Za-z0-9 _.,:\/\-()]*\z/ and
          not String.contains?(value, ": ") and
-         not String.ends_with?(value, " ") do
+         not String.ends_with?(value, " ") and itself?(value) do
       value
     else
       inspect(value)
@@ -748,8 +768,8 @@ defmodule Aqua.Files.Agent do
   defp option(value) when is_binary(value), do: Jason.encode!(value)
 
   defp key(k) do
-    if k =~ ~r/\A[A-Za-z0-9_.\-]+(\.\*)?\z/ or k =~ ~r/\A[A-Za-z0-9_\-]+\z/,
-      do: k,
-      else: inspect(k)
+    if k =~ ~r/\A[A-Za-z0-9_.\-]+(\.\*)?\z/ and itself?(k), do: k, else: inspect(k)
   end
+
+  defp itself?(plain), do: YamlElixir.read_from_string(plain) == {:ok, plain}
 end

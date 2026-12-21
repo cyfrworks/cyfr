@@ -18,10 +18,12 @@ defmodule Aqua.Avatar.Drawing do
   `polyline` and `polygon` under one `svg`, with their geometry, their
   colours and strokes, their opacity and a transform. A script, a handler,
   a link, a reference (`url()`, `use`), a stylesheet, a picture, text, an
-  effect, a gradient, an animation, a document type and an entity are each
-  refused by name, and so is any element or attribute not known here. What
-  drawing programs leave beside the shapes (titles, metadata, ids, their
-  own attributes) is passed over and never written.
+  effect, a gradient, an animation and an entity are each refused, and so
+  is any element or attribute not known here. What drawing programs leave
+  beside the shapes (an XML declaration, a plain document type line,
+  comments, titles, metadata, ids, their own attributes) is passed over
+  and never written. A refusal is one sentence that says what to do about
+  the file.
 
   ## The reader's own bounds
 
@@ -30,11 +32,13 @@ defmodule Aqua.Avatar.Drawing do
   of the file's own text, compared with the lists below. **No atom is ever
   made from what a file says**, since atoms are never freed and the table
   is the whole server's. It goes over the bytes once and ends at the first
-  thing it refuses. A file holds at most `max_bytes/0` bytes, 500 elements
+  thing it refuses. A file holds at most `max_bytes/0` bytes, 200 shapes
   and 16 levels; a number is at most 10,000 either way, a stroke 2,000
-  wide, and the transforms over a shape together scale it at most
-  100 times and move it at most 100,000, so no shape asks a browser for a
-  surface beyond the picture's.
+  wide, and the transforms over a shape together, the `svg`'s among them,
+  scale it at most 100 times and move it at most 100,000, so no shape asks
+  a browser for a surface beyond the picture's. The `svg`'s own paint is
+  written once for each layer, so what is written stays near what was
+  read.
 
   ## What a drawing says of itself
 
@@ -54,8 +58,8 @@ defmodule Aqua.Avatar.Drawing do
 
   alias Aqua.Avatar.Colour
 
-  @max_bytes 32 * 1024
-  @max_elements 500
+  @max_bytes 8 * 1024
+  @max_elements 200
   @max_depth 16
   @max_attributes 48
   @max_number 10_000
@@ -95,53 +99,69 @@ defmodule Aqua.Avatar.Drawing do
   @passed_prefixes ~w(xmlns: xml: inkscape: sodipodi: sketch: serif: data- aria- font- text-)
   @passed_elements ~w(title desc metadata defs sodipodi:namedview)
 
+  # What to do about a file, `{file}` its name. One a drawing program makes
+  # by itself is mended by the plain export.
+  @plain "Save {file} again as a plain SVG."
+  @smaller "Draw {file} at a smaller size."
+  @flat "Use plain colours only in {file}."
+  @script "Remove the script from {file}."
+  @link "Remove the link from {file}."
+  @clones "Turn the cloned shapes in {file} into shapes of their own."
+  @page "Remove the web page from {file}."
+  @words_as_shapes "Turn the text in {file} into shapes."
+  @still "Remove the animation from {file}."
+  @markers "Remove the line markers from {file}."
+  @clipping "Remove the clipping from {file}."
+  @sized "Set the page size in {file}."
+  @hidden "Remove the hidden shapes from {file}."
+
   # What must be the drawing's own say, or nothing.
   @unless_none %{
-    "filter" => "an effect (filter)",
-    "mask" => "an effect (mask)",
-    "clip-path" => "an effect (clip-path)",
-    "marker-start" => "a reference (marker)",
-    "marker-mid" => "a reference (marker)",
-    "marker-end" => "a reference (marker)",
-    "stroke-dasharray" => "a dashed line"
+    "filter" => "Remove the filter from {file}.",
+    "mask" => "Remove the mask from {file}.",
+    "clip-path" => @clipping,
+    "marker-start" => @markers,
+    "marker-mid" => @markers,
+    "marker-end" => @markers,
+    "stroke-dasharray" => "Use solid lines in {file}, not dashed ones."
   }
 
   @refused %{
-    "script" => "a script",
-    "handler" => "a script",
-    "listener" => "a script",
-    "a" => "a link",
-    "use" => "a reference (use)",
-    "style" => "a stylesheet",
-    "link" => "a stylesheet",
-    "image" => "a picture inside it",
-    "feimage" => "a picture inside it",
-    "foreignobject" => "a page inside it",
-    "iframe" => "a page inside it",
-    "object" => "a page inside it",
-    "embed" => "a page inside it",
-    "video" => "a video",
-    "audio" => "a sound",
-    "text" => "text",
-    "tspan" => "text",
-    "textpath" => "text",
-    "animate" => "an animation",
-    "animatemotion" => "an animation",
-    "animatetransform" => "an animation",
-    "animatecolor" => "an animation",
-    "set" => "an animation"
+    "script" => @script,
+    "handler" => @script,
+    "listener" => @script,
+    "a" => @link,
+    "use" => @clones,
+    "style" => "Remove the stylesheet from {file}.",
+    "link" => "Remove the stylesheet from {file}.",
+    "image" => "Remove the picture from {file}.",
+    "feimage" => "Remove the picture from {file}.",
+    "foreignobject" => @page,
+    "iframe" => @page,
+    "object" => @page,
+    "embed" => @page,
+    "video" => "Remove the video from {file}.",
+    "audio" => "Remove the sound from {file}.",
+    "text" => @words_as_shapes,
+    "tspan" => @words_as_shapes,
+    "textpath" => @words_as_shapes,
+    "animate" => @still,
+    "animatemotion" => @still,
+    "animatetransform" => @still,
+    "animatecolor" => @still,
+    "set" => @still
   }
   # Refused where they would be drawn; passed over inside `defs`, where
   # nothing can reach them.
   @effects %{
-    "lineargradient" => "a gradient",
-    "radialgradient" => "a gradient",
-    "pattern" => "a pattern",
-    "filter" => "an effect (filter)",
-    "mask" => "an effect (mask)",
-    "clippath" => "an effect (clipPath)",
-    "marker" => "a reference (marker)",
-    "symbol" => "a reference (symbol)"
+    "lineargradient" => "Use plain colours in {file}, not a gradient.",
+    "radialgradient" => "Use plain colours in {file}, not a gradient.",
+    "pattern" => "Use plain colours in {file}, not a pattern.",
+    "filter" => "Remove the filter from {file}.",
+    "mask" => "Remove the mask from {file}.",
+    "clippath" => @clipping,
+    "marker" => @markers,
+    "symbol" => @clones
   }
 
   @named_colours %{
@@ -171,10 +191,11 @@ defmodule Aqua.Avatar.Drawing do
             children: [shape()]
           }
   @type t :: %{
-          place: :canvas | {float(), float(), float(), float()},
+          place: :canvas | {number(), number(), number(), number()},
           main: Colour.t() | nil,
           accent: Colour.t() | nil,
-          names: [String.t()],
+          tones: [{String.t(), Colour.t()}],
+          paint: shape(),
           shapes: [shape()]
         }
 
@@ -187,32 +208,38 @@ defmodule Aqua.Avatar.Drawing do
   # ---------------------------------------------------------------------------
 
   @doc """
-  A drawing from its file, or what the file is or holds that no part may,
-  as the words that follow its name in a sentence ("holds a script").
+  A drawing from its file, or one sentence that says what to do about the
+  file, by the name a person knows it by.
   """
-  @spec read(binary()) :: {:ok, t()} | {:error, String.t()}
-  def read(bytes) when is_binary(bytes) do
+  @spec read(binary(), String.t()) :: {:ok, t()} | {:error, String.t()}
+  def read(bytes, file \\ "the file") when is_binary(bytes) and is_binary(file) do
     if byte_size(bytes) > @max_bytes,
-      do: {:error, "is larger than #{div(@max_bytes, 1024)} KB"},
-      else: drawing(bytes)
+      do: {:error, too_large(file)},
+      else: {:ok, drawing(bytes)}
   catch
-    {:refused, words} -> {:error, words}
+    {:refused, sentence} -> {:error, String.replace(sentence, "{file}", file)}
   end
+
+  @doc "The sentence a file past `max_bytes/0` is refused with, unread."
+  @spec too_large(String.t()) :: String.t()
+  def too_large(file), do: "Make #{file} smaller than #{div(@max_bytes, 1024)} KB."
 
   defp drawing(bytes) do
     if not String.valid?(bytes) or bytes =~ ~r/[\x00-\x08\x0B\x0C\x0E-\x1F]/, do: no_svg()
 
-    rest = bytes |> without_mark() |> prolog()
-
-    case open(rest) do
+    case bytes |> without_mark() |> prolog() |> open() do
       {"svg", attrs, ended, rest} ->
-        {children, rest} = if ended, do: {[], rest}, else: body(rest, "svg", start(), [])
+        {head, over} = root(attrs)
+        at = %{depth: 1, over: over}
+        {children, rest} = if ended, do: {[], rest}, else: body(rest, "svg", at, [])
         if children(rest, :outside) != "", do: no_svg()
 
         if count(children) > @max_elements,
-          do: refuse("holds more than #{@max_elements} shapes")
+          do: refuse("Use at most #{@max_elements} shapes in {file}.")
 
-        root(attrs, children)
+        # Each name with the first colour the drawing gives it.
+        tones = Enum.uniq_by(named([%{head.paint | children: children}]), &elem(&1, 0))
+        Map.merge(head, %{tones: tones, shapes: children})
 
       _other ->
         no_svg()
@@ -224,15 +251,28 @@ defmodule Aqua.Avatar.Drawing do
   defp without_mark(<<0xEF, 0xBB, 0xBF, rest::binary>>), do: rest
   defp without_mark(bytes), do: bytes
 
-  # The one line an XML file may open with; nothing it says is read.
+  # What an XML file may open with, one declaration and one plain document
+  # type line, nothing either says being read. One that declares anything
+  # of its own is refused.
   defp prolog(bytes) do
-    case String.trim_leading(bytes) do
-      "<?xml" <> rest ->
-        {_declaration, rest} = upto(rest, "?>")
+    rest =
+      case String.trim_leading(bytes) do
+        "<?xml" <> <<c, _::binary>> = declared when c in [?\s, ?\t, ?\r, ?\n] ->
+          {_declaration, rest} = upto(declared, "?>")
+          rest
+
+        rest ->
+          rest
+      end
+
+    case children(rest, :outside) do
+      "<!DOCTYPE" <> rest ->
+        {type, rest} = upto(rest, ">")
+        if String.contains?(type, ["[", "<"]), do: refuse(@plain)
         children(rest, :outside)
 
       rest ->
-        children(rest, :outside)
+        rest
     end
   end
 
@@ -244,11 +284,14 @@ defmodule Aqua.Avatar.Drawing do
         {_comment, rest} = upto(rest, "-->")
         children(rest, where)
 
+      "<!DOCTYPE" <> _ when where == :outside ->
+        bytes
+
       "<!" <> _ ->
-        refuse("holds a document type or an entity")
+        refuse(@plain)
 
       "<?" <> _ ->
-        refuse("holds a processing instruction")
+        refuse(@plain)
 
       "<" <> _ ->
         bytes
@@ -260,7 +303,7 @@ defmodule Aqua.Avatar.Drawing do
         {text, rest} = text(bytes)
 
         if where != :passed and String.trim(text) != "",
-          do: if(where == :shapes, do: refuse("holds text"), else: no_svg())
+          do: if(where == :shapes, do: refuse(@words_as_shapes), else: no_svg())
 
         children(rest, where)
     end
@@ -273,10 +316,8 @@ defmodule Aqua.Avatar.Drawing do
     end
   end
 
-  # Where a reading stands: the depth, and the transforms over it together.
-  defp start, do: %{depth: 1, over: {1.0, 0.0, 0.0, 1.0, 0.0, 0.0}}
-
-  # An element's children up to its close, which must be its own.
+  # An element's children up to its close, which must be its own. `at` is
+  # where the reading stands: its depth, and the transforms over it together.
   defp body(bytes, name, at, shapes) do
     case children(bytes, :shapes) do
       "</" <> rest ->
@@ -295,9 +336,9 @@ defmodule Aqua.Avatar.Drawing do
           Map.has_key?(@numbers, child) ->
             {shape, over} = shape(child, attrs, at)
             inner = %{depth: at.depth + 1, over: over}
-            if inner.depth > @max_depth, do: refuse("is nested past #{@max_depth} levels")
+            if inner.depth > @max_depth, do: refuse("Ungroup the shapes in {file}.")
             {inside, rest} = if ended, do: {[], rest}, else: body(rest, child, inner, [])
-            if child != "g" and inside != [], do: refuse("holds a shape inside a shape")
+            if child != "g" and inside != [], do: refuse(@plain)
             body(rest, name, at, [%{shape | children: inside} | shapes])
 
           true ->
@@ -320,9 +361,9 @@ defmodule Aqua.Avatar.Drawing do
 
       rest ->
         {child, attrs, ended, rest} = open(rest)
-        if words = @refused[local(child)], do: refuse("holds " <> words)
+        if sentence = @refused[local(child)], do: refuse(sentence)
         Enum.each(attrs, fn {attr, value} -> harmful(attr, value) end)
-        if length(stack) > @max_depth, do: refuse("is nested past #{@max_depth} levels")
+        if length(stack) > @max_depth, do: refuse("Ungroup the shapes in {file}.")
         pass(rest, if(ended, do: stack, else: [child | stack]))
     end
   end
@@ -355,7 +396,7 @@ defmodule Aqua.Avatar.Drawing do
   end
 
   defp attributes(_bytes, _attrs, count) when count > @max_attributes,
-    do: refuse("holds an element with more than #{@max_attributes} attributes")
+    do: refuse(@plain)
 
   defp attributes(bytes, attrs, count) do
     case String.trim_leading(bytes) do
@@ -412,12 +453,10 @@ defmodule Aqua.Avatar.Drawing do
   # An element's or attribute's name without its prefix, in lower case.
   defp local(name), do: name |> String.split(":") |> List.last() |> String.downcase()
 
+  @spec refused_element(String.t()) :: no_return()
   defp refused_element(name) do
     word = local(name)
-
-    refuse(
-      "holds " <> (@refused[word] || @effects[word] || "<#{name}>, which CYFR does not draw")
-    )
+    refuse(@refused[word] || @effects[word] || "Remove <#{name}> from {file}.")
   end
 
   # ---------------------------------------------------------------------------
@@ -429,52 +468,41 @@ defmodule Aqua.Avatar.Drawing do
     local = local(name)
 
     cond do
-      String.starts_with?(local, "on") -> refuse("holds a script (#{name})")
-      local in ~w(href src) -> refuse("holds a link")
-      value =~ ~r/url\s*\(|@import|javascript:/i -> refuse("holds a reference (url)")
-      name == "style" and value =~ "\\" -> refuse("holds a style CYFR cannot read")
+      String.starts_with?(local, "on") -> refuse(@script)
+      local in ~w(href src) -> refuse(@link)
+      value =~ ~r/url\s*\(|@import|javascript:/i -> refuse(@flat)
+      name == "style" and value =~ "\\" -> refuse(@plain)
       true -> :ok
     end
   end
 
-  defp root(attrs, children) do
+  # What the `svg` says: where the shapes stand, the colours its tones stand
+  # around, and the paint and the transform over every shape, as a `g` of
+  # its own; and that transform, which the shapes' own count with.
+  defp root(attrs) do
     attrs = checked(attrs, ~w(viewBox width height x y style) ++ @painted)
-
     given = Map.new(attrs)
-    main = marked(given["data-main"])
-    accent = marked(given["data-accent"])
 
-    # Paint said on the `svg` holds for every shape in it.
-    {painted, _over} =
-      shape("g", Enum.filter(attrs, &(elem(&1, 0) in ["style" | @painted])), start())
+    {paint, over} =
+      shape("g", Enum.filter(attrs, &(elem(&1, 0) in ["style" | @painted])), %{
+        depth: 0,
+        over: {1.0, 0.0, 0.0, 1.0, 0.0, 0.0}
+      })
 
-    shapes = if painted.attrs == [], do: children, else: under(painted, children)
-
-    {:ok,
-     %{
+    {%{
        place: place(given),
-       main: main,
-       accent: accent,
-       names: shapes |> names() |> Enum.uniq(),
-       shapes: shapes
-     }}
+       main: marked(given["data-main"]),
+       accent: marked(given["data-accent"]),
+       paint: paint
+     }, over}
   end
-
-  # Each child of the `svg` under its paint, so that one behind the
-  # character stays a child of its own.
-  defp under(painted, children),
-    do:
-      for(
-        child <- children,
-        do: %{painted | behind: child.behind, children: [%{child | behind: false}]}
-      )
 
   defp marked(nil), do: nil
 
   defp marked(value) do
     case Colour.parse(value) do
       {:ok, colour} -> colour
-      :error -> refuse("names a main or accent colour that is no #rrggbb")
+      :error -> refuse("Write data-main and data-accent in {file} as #rrggbb.")
     end
   end
 
@@ -483,18 +511,18 @@ defmodule Aqua.Avatar.Drawing do
   defp place(%{"viewBox" => box}) do
     case numbers(box) do
       [x, y, width, height] when width >= 1 and height >= 1 -> {x, y, width, height}
-      _other -> refuse("has a viewBox CYFR cannot read")
+      _other -> refuse(@sized)
     end
   end
 
   defp place(%{"width" => width, "height" => height}) do
     case {length_of(width), length_of(height)} do
       {width, height} when width >= 1 and height >= 1 -> {0.0, 0.0, width, height}
-      _other -> refuse("has a size CYFR cannot read")
+      _other -> refuse(@sized)
     end
   end
 
-  defp place(_unsaid), do: refuse("says no viewBox, so its size is not known")
+  defp place(_unsaid), do: refuse(@sized)
 
   # Every attribute known, or passed over, or refused by its name.
   defp checked(attrs, known) do
@@ -504,12 +532,12 @@ defmodule Aqua.Avatar.Drawing do
       cond do
         name in known -> true
         name in ~w(data-from data-below data-layer data-place data-main data-accent) -> true
-        hidden?(name, value) -> refuse("holds a hidden shape")
+        hidden?(name, value) -> refuse(@hidden)
         name in ~w(display visibility) -> false
-        words = @unless_none[name] -> String.trim(value) != "none" and refuse("holds " <> words)
+        sentence = @unless_none[name] -> String.trim(value) != "none" and refuse(sentence)
         name in @passed_attributes -> false
         String.starts_with?(name, @passed_prefixes) -> false
-        true -> refuse("holds #{name}, which CYFR does not draw")
+        true -> refuse("Remove #{name} from {file}.")
       end
     end)
   end
@@ -565,13 +593,13 @@ defmodule Aqua.Avatar.Drawing do
     end
   end
 
-  defp declared("transform", _value), do: refuse("holds a transform in its style")
+  defp declared("transform", _value), do: refuse(@plain)
 
   defp declared(name, value) do
     cond do
       name in @painted -> [{name, value}]
-      hidden?(name, value) -> refuse("holds a hidden shape")
-      words = @unless_none[name] -> if value == "none", do: [], else: refuse("holds " <> words)
+      hidden?(name, value) -> refuse(@hidden)
+      sentence = @unless_none[name] -> if value == "none", do: [], else: refuse(sentence)
       true -> []
     end
   end
@@ -581,14 +609,17 @@ defmodule Aqua.Avatar.Drawing do
   defp pixels(value) do
     case Integer.parse(value) do
       {size, ""} when size in 1..512 -> size
-      _other -> refuse("holds a size mark that is no whole number of pixels")
+      _other -> refuse("Write data-from and data-below in {file} as 1 to 512.")
     end
   end
 
   defp layer(nil, _depth), do: false
   defp layer("behind", 1), do: true
-  defp layer("behind", _deeper), do: refuse("marks a layer inside a layer")
-  defp layer(_other, _depth), do: refuse("names a layer other than behind")
+
+  defp layer("behind", _deeper),
+    do: refuse("Put data-layer in {file} on a group right under the svg.")
+
+  defp layer(_other, _depth), do: refuse("Write data-layer in {file} as behind.")
 
   # ---------------------------------------------------------------------------
   # Values
@@ -599,34 +630,34 @@ defmodule Aqua.Avatar.Drawing do
 
   defp value("points", value) do
     points = numbers(value)
-    if rem(length(points), 2) != 0, do: refuse("holds points CYFR cannot read")
+    if rem(length(points), 2) != 0, do: refuse(@plain)
     {:text, points |> Enum.map(&number_text/1) |> Enum.intersperse(" ")}
   end
 
   defp value(name, value) when name in @shares do
     share = length_of(value)
-    if share < 0 or share > 1, do: refuse("holds an opacity past 0 to 1")
+    if share < 0 or share > 1, do: refuse("Write each opacity in {file} as 0 to 1.")
     {:text, number_text(share)}
   end
 
   defp value("stroke-width", value),
-    do: {:text, number_text(held(value, @max_stroke, "a stroke"))}
+    do: {:text, number_text(held(value, @max_stroke))}
 
-  defp value("stroke-miterlimit", value), do: {:text, number_text(held(value, 100, "a stroke"))}
+  defp value("stroke-miterlimit", value), do: {:text, number_text(held(value, 100))}
 
   defp value(name, value) when is_map_key(@words, name) do
     word = String.trim(value)
-    if word in @words[name], do: {:text, word}, else: unread(name)
+    if word in @words[name], do: {:text, word}, else: refuse(@plain)
   end
 
   defp value(name, value) when name in @lengths,
-    do: {:text, number_text(held(value, @max_number, "a shape"))}
+    do: {:text, number_text(held(value, @max_number))}
 
   defp value(_coordinate, value), do: {:text, number_text(length_of(value))}
 
-  defp held(value, most, what) do
+  defp held(value, most) do
     number = length_of(value)
-    if number < 0 or number > most, do: refuse("holds #{what} of a size CYFR does not draw")
+    if number < 0 or number > most, do: refuse(@smaller)
     number
   end
 
@@ -660,14 +691,14 @@ defmodule Aqua.Avatar.Drawing do
   defp colour(word) do
     case Colour.parse(word) do
       {:ok, colour} -> colour
-      :error -> refuse("holds a colour CYFR cannot read: write it #rrggbb")
+      :error -> refuse("Write every colour in {file} as #rrggbb.")
     end
   end
 
   defp length_of(value) do
     case numbers(String.replace_suffix(String.trim(value), "px", "")) do
       [number] -> number
-      _other -> refuse("holds a size CYFR cannot read")
+      _other -> refuse(@plain)
     end
   end
 
@@ -683,40 +714,69 @@ defmodule Aqua.Avatar.Drawing do
   defp blank(<<c, rest::binary>>) when c in [?\s, ?\t, ?\r, ?\n, ?,], do: blank(rest)
   defp blank(rest), do: rest
 
-  # One number at the front of `text`: at most 24 characters of it, so no
-  # digits are read that would not be kept, and within `@max_number`.
-  defp number(text) do
-    head = binary_part(text, 0, min(byte_size(text), 24))
+  # One number at the front of `text`, at most 23 characters long and within
+  # `@max_number`, read digit by digit: a part may be nothing but numbers.
+  defp number(<<sign, rest::binary>> = text) when sign in [?+, ?-],
+    do: signed(text, rest, if(sign == ?-, do: -1, else: 1))
 
-    case Regex.run(~r/\A[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d{1,2})?/, head) do
-      [digits] when byte_size(digits) < 24 ->
-        {_digits, rest} = split(text, byte_size(digits))
-        number = decimal(digits)
-        if abs(number) > @max_number, do: refuse("holds a number past #{@max_number}")
-        {number, rest}
+  defp number(text), do: signed(text, text, 1)
 
-      _none_or_long ->
-        refuse("holds a number CYFR cannot read")
-    end
-  end
+  defp signed(text, rest, sign) do
+    {whole, digits, rest} = digits(rest, 0, 0)
 
-  # Elixir reads a float only with digits on both sides of its point.
-  defp decimal(digits) do
-    {sign, digits} =
-      case digits do
-        "-" <> digits -> {-1, digits}
-        "+" <> digits -> {1, digits}
-        digits -> {1, digits}
+    {value, digits, rest} =
+      case rest do
+        "." <> after_point ->
+          {both, more, rest} = digits(after_point, whole, 0)
+          if more > 23, do: refuse(@plain)
+          {both / power(more), digits + more, rest}
+
+        _rest ->
+          {whole, digits, rest}
       end
 
-    digits = if String.starts_with?(digits, "."), do: "0" <> digits, else: digits
-    {number, _rest} = digits |> String.replace(~r/\.(?=\z|[eE])/, "") |> Float.parse()
-    sign * number
+    {value, rest} = exponent(rest, value)
+    length = byte_size(text) - byte_size(rest)
+    if digits == 0 or length > 23, do: refuse(@plain)
+    if value > @max_number, do: refuse(@smaller)
+    {sign * value, rest}
   end
 
+  # Digits as a whole number, and how many: past 23 no more are added up.
+  defp digits(<<c, rest::binary>>, sum, count) when c in ?0..?9,
+    do: digits(rest, if(count < 24, do: sum * 10 + c - ?0, else: sum), count + 1)
+
+  defp digits(rest, sum, count), do: {sum, count, rest}
+
+  # An `e` after a number is its power of ten, of one digit or two.
+  defp exponent(<<e, sign, a, rest::binary>>, value)
+       when e in [?e, ?E] and sign in [?+, ?-] and a in ?0..?9,
+       do: raised(rest, a - ?0, sign, value)
+
+  defp exponent(<<e, a, rest::binary>>, value) when e in [?e, ?E] and a in ?0..?9,
+    do: raised(rest, a - ?0, ?+, value)
+
+  defp exponent(rest, value), do: {value, rest}
+
+  defp raised(<<b, rest::binary>>, a, sign, value) when b in ?0..?9,
+    do: {scaled(value, a * 10 + b - ?0, sign), rest}
+
+  defp raised(rest, a, sign, value), do: {scaled(value, a, sign), rest}
+
+  defp scaled(value, power, ?-), do: value / power(power)
+  defp scaled(value, power, ?+), do: value * power(power)
+
+  for n <- 0..99, do: defp(power(unquote(n)), do: unquote(Integer.pow(10, n)))
+
+  # At most six decimals, and a whole number as one.
+  defp number_text(number) when is_integer(number), do: Integer.to_string(number)
+
   defp number_text(number) do
-    text = :erlang.float_to_binary(number / 1, [:compact, decimals: 6])
-    String.replace_suffix(text, ".0", "")
+    whole = trunc(number)
+
+    if whole == number,
+      do: Integer.to_string(whole),
+      else: :erlang.float_to_binary(number, [:compact, decimals: 6])
   end
 
   # ---------------------------------------------------------------------------
@@ -740,7 +800,7 @@ defmodule Aqua.Avatar.Drawing do
     case blank(text) do
       "" -> ""
       <<c, _::binary>> = rest when c in [?M, ?m] -> commands(rest, [])
-      _other -> unread("path")
+      _other -> refuse(@plain)
     end
   end
 
@@ -748,7 +808,7 @@ defmodule Aqua.Avatar.Drawing do
 
   defp commands(<<c, rest::binary>>, written) do
     case @arity[lower(c)] do
-      nil -> unread("path")
+      nil -> refuse(@plain)
       0 -> commands(blank(rest), [c | written])
       arity -> groups(blank(rest), arity, lower(c), [c | written], 0)
     end
@@ -760,7 +820,7 @@ defmodule Aqua.Avatar.Drawing do
        do: commands(rest, written)
 
   defp groups("", _arity, _command, written, read) when read > 0, do: commands("", written)
-  defp groups("", _arity, _command, _written, 0), do: unread("path")
+  defp groups("", _arity, _command, _written, 0), do: refuse(@plain)
 
   defp groups(rest, arity, command, written, read) do
     {numbers, rest} =
@@ -777,7 +837,7 @@ defmodule Aqua.Avatar.Drawing do
 
   # An arc's flags are one digit, often with nothing after them.
   defp flag(<<c, rest::binary>>) when c in [?0, ?1], do: {c - ?0, rest}
-  defp flag(_other), do: unread("path")
+  defp flag(_other), do: refuse(@plain)
 
   defp lower(c) when c in ?A..?Z, do: c + 32
   defp lower(c), do: c
@@ -788,14 +848,14 @@ defmodule Aqua.Avatar.Drawing do
 
   # At most as long as a drawing program writes one, since the search for
   # its steps begins again at every letter.
-  defp transform(text) when byte_size(text) > 512, do: unread("transform")
+  defp transform(text) when byte_size(text) > 512, do: refuse(@plain)
 
   defp transform(text) do
     parts = Regex.scan(~r/([a-zA-Z]+)\s*\(([^()]*)\)/, text, capture: :all_but_first)
 
     if parts == [] or length(parts) > @max_depth or
          String.replace(text, ~r/[a-zA-Z]+\s*\([^()]*\)|[\s,]+/, "") != "",
-       do: unread("transform")
+       do: refuse(@plain)
 
     Enum.reduce(parts, {1.0, 0.0, 0.0, 1.0, 0.0, 0.0}, fn [name, inside], matrix ->
       times(matrix, step(name, numbers(inside)))
@@ -819,7 +879,7 @@ defmodule Aqua.Avatar.Drawing do
   end
 
   defp step("matrix", [a, b, c, d, e, f]), do: {a, b, c, d, e, f}
-  defp step(_other, _numbers), do: unread("transform")
+  defp step(_other, _numbers), do: refuse(@plain)
 
   defp times({a, b, c, d, e, f}, {g, h, i, j, k, l}) do
     {a * g + c * h, b * g + d * h, a * i + c * j, b * i + d * j, a * k + c * l + e,
@@ -830,7 +890,7 @@ defmodule Aqua.Avatar.Drawing do
   defp within({a, b, c, d, e, f} = matrix) do
     if Enum.any?([a, b, c, d], &(abs(&1) > @max_scale)) or
          Enum.any?([e, f], &(abs(&1) > @max_move)),
-       do: refuse("holds a shape of a size CYFR does not draw")
+       do: refuse(@smaller)
 
     matrix
   end
@@ -846,31 +906,37 @@ defmodule Aqua.Avatar.Drawing do
   # Refusals
   # ---------------------------------------------------------------------------
 
-  defp no_svg, do: refuse("is not an SVG drawing CYFR can read")
-  defp unread(what), do: refuse("holds a #{what} CYFR cannot read")
+  @spec no_svg() :: no_return()
+  defp no_svg, do: refuse("Choose an SVG in place of {file}.")
 
   @spec refuse(String.t()) :: no_return()
-  defp refuse(words), do: throw({:refused, words})
+  defp refuse(sentence), do: throw({:refused, sentence})
 
   # ---------------------------------------------------------------------------
   # Writing
   # ---------------------------------------------------------------------------
 
-  defp names(shapes) do
+  defp named(shapes) do
     Enum.flat_map(shapes, fn shape ->
-      for({_attr, {:named, name, _colour}} <- shape.attrs, do: name) ++ names(shape.children)
+      for({_attr, {:named, name, colour}} <- shape.attrs, do: {name, colour}) ++
+        named(shape.children)
     end)
   end
 
   @doc """
   A drawing's shapes as the text of an SVG, those `behind` the character
-  or those before it, as they stand at `size` pixels. `colour` answers a
-  named colour from its name and the one the drawing gives it.
+  or those before it, as they stand at `size` pixels, under the paint its
+  `svg` gives them all. `colour` answers a named colour from its name and
+  the one the drawing gives it.
   """
   @spec write(t(), %{size: pos_integer(), behind: boolean()}, (String.t(), Colour.t() ->
-                                                                 Colour.t())) :: iodata()
-  def write(%{shapes: shapes}, %{size: size, behind: behind}, colour) do
-    for shape <- shapes, shape.behind == behind, do: written(shape, size, colour)
+                                                                 Colour.t())) :: iolist()
+  def write(%{paint: paint, shapes: shapes}, %{size: size, behind: behind}, colour) do
+    case Enum.filter(shapes, &(&1.behind == behind)) do
+      [] -> []
+      layer when paint.attrs == [] -> Enum.map(layer, &written(&1, size, colour))
+      layer -> [written(%{paint | children: layer}, size, colour)]
+    end
   end
 
   defp written(%{from: from, below: below}, size, _colour)
@@ -879,13 +945,13 @@ defmodule Aqua.Avatar.Drawing do
 
   defp written(%{tag: tag, attrs: attrs, children: children}, size, colour) do
     written = for {name, value} <- attrs, do: [" ", name, "=\"", value_text(value, colour), "\""]
+    inside = for child <- children, [_ | _] = drawn <- [written(child, size, colour)], do: drawn
 
-    case children do
-      [] when tag != "g" ->
-        ["<", tag, written, "/>"]
-
-      children ->
-        ["<", tag, written, ">", Enum.map(children, &written(&1, size, colour)), "</", tag, ">"]
+    # A group with nothing in it, at this size, is nothing.
+    case {tag, inside} do
+      {"g", []} -> []
+      {"g", inside} -> ["<g", written, ">", inside, "</g>"]
+      {tag, []} -> ["<", tag, written, "/>"]
     end
   end
 

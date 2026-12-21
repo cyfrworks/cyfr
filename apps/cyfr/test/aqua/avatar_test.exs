@@ -1,102 +1,189 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-# Tells the test each file read from the store.
+# Tells the test each file read from the store, and how much of it.
 defmodule Aqua.AvatarTest.ReadsSeen do
   @moduledoc false
   use Arca.Storage.TestDouble
 
   def get(actor, path) do
-    send(self(), {:read, List.last(path)})
-    Arca.Adapters.Local.get(actor, path)
+    with {:ok, bytes} <- Arca.Adapters.Local.get(actor, path) do
+      send(self(), {:read, List.last(path), byte_size(bytes)})
+      {:ok, bytes}
+    end
   end
 end
 
 defmodule Aqua.AvatarTest do
   @moduledoc """
   The crew's avatars at the domain's boundary: a set as files of a pack,
-  the one door a part comes in by, what a member wears, and whose parts
-  are offered to whom (`Aqua.Avatar`).
+  the one door a part comes in by, what a member wears, what it costs, and
+  whose parts are offered to whom (`Aqua.Avatar`). The examples wear the
+  tests' own set (`Cyfr.Test.AvatarSet`); the shipped one is held to its
+  own record alone.
   """
 
   use ExUnit.Case, async: false
 
   alias Aqua.Avatar
   alias Aqua.Avatar.Drawing
+  alias Aqua.Files.Agent, as: AquaAgent
   alias Aqua.Files.PackArchive
   alias Aqua.Files.Packs
+  alias Cyfr.Test.AvatarSet
 
-  @seed Path.expand("../../../../seed", __DIR__)
-  @shipped Path.join(@seed, "aqua/scrolls/cyfr/skills/avatars")
+  @shipped Path.expand("../../../../seed/aqua/scrolls/cyfr/skills/avatars", __DIR__)
 
   @square ~s(<svg viewBox="0 0 10 10"><rect x="0" y="0" width="10" height="10" fill="var\(--main, #336699\)"/></svg>)
-  @crown "aqua/scrolls/mine/skills/avatars/hat/crown.svg"
   @scroll "---\nname: avatars\ndescription: My avatar parts\n---\n\nMine.\n"
+  @script ~s(<svg viewBox="0 0 9 9"><script>alert\(1\)</script></svg>)
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
     base = Path.join(System.tmp_dir!(), "avatar_test_#{System.unique_integer([:positive])}")
     Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(base, "data")})
-    Prima.Test.Env.put_app_env(:arca, :seed_path, @seed)
+    AvatarSet.lay!()
     on_exit(fn -> File.rm_rf!(base) end)
 
     {ctx, other} = Sanctum.TestContext.two_contexts()
     # Each athanor's Aqua as its first read seeds it.
     for held <- [ctx, other], do: assert({:ok, [_ | _]} = Packs.list(held))
+
     {:ok, ctx: ctx, other: other, actor: Sanctum.Context.actor(ctx)}
   end
 
   defp aqua(ctx, action, args),
     do: Cyfr.Test.AquaTool.call(ctx, Map.put(args, "action", action))
 
+  # A member as a person makes one, its face then set as the picker does.
   defp member!(ctx, name, avatar, brain \\ %{}) do
-    args = Map.merge(%{"name" => name, "avatar" => avatar}, brain)
-    assert {:ok, _made} = aqua(ctx, "create", args)
+    assert {:ok, _made} = aqua(ctx, "create", Map.merge(%{"name" => name}, brain))
+    if avatar, do: wear!(ctx, name, avatar)
   end
 
-  # A part of the person's own, by the calls Aqua and the page make.
-  defp own!(ctx, slot, name, svg \\ @square) do
-    if match?({:error, _}, Packs.skill(ctx, "mine:avatars")),
-      do:
-        assert(
-          {:ok, _} =
-            aqua(ctx, "skill_create", %{
-              "name" => "mine:avatars",
-              "description" => "Parts",
-              "content" => "Mine."
-            })
-        )
+  defp wear!(ctx, name, avatar),
+    do: assert({:ok, _} = aqua(ctx, "update", %{"name" => name, "avatar" => avatar}))
 
-    assert {:ok, _} = file(ctx, "skills/avatars/#{slot}/#{name}.svg", svg)
+  # A part of the person's own, by the calls Aqua makes.
+  defp own!(ctx, slot, name, svg \\ @square, pack \\ "mine") do
+    if match?({:error, _}, Packs.skill(ctx, pack <> ":avatars")), do: scroll!(ctx, pack)
+    assert {:ok, _} = file(ctx, "#{slot}/#{name}.svg", svg, pack)
   end
 
-  defp file(ctx, path, content),
-    do: aqua(ctx, "skill_file", %{"name" => "mine:avatars", "path" => path, "content" => content})
+  defp scroll!(ctx, pack) do
+    args = %{"name" => pack <> ":avatars", "description" => "Parts", "content" => "Parts."}
+    assert {:ok, _} = aqua(ctx, "skill_create", args)
+  end
+
+  defp file(ctx, path, content, pack \\ "mine") do
+    aqua(ctx, "skill_file", %{
+      "name" => pack <> ":avatars",
+      "path" => "skills/avatars/" <> path,
+      "content" => content
+    })
+  end
+
+  # Parts put into a pack at once, by the rule a write of them meets.
+  defp parts!(ctx, pack, parts) do
+    if match?({:error, _}, Packs.skill(ctx, pack <> ":avatars")), do: scroll!(ctx, pack)
+    actor = Sanctum.Context.actor(ctx)
+    unit = Aqua.Files.Path.pack_dir(pack)
+
+    Arca.Overlay.edit_unit(actor, unit, fn current ->
+      added =
+        for {slot, name, svg} <- parts, do: {["skills", "avatars", slot, name <> ".svg"], svg}
+
+      Packs.admit_edit(actor, unit, current, current ++ added)
+    end)
+  end
+
+  defp bring!(ctx, name, files) do
+    files = [{"SKILL.md", @scroll} | files]
+
+    archive =
+      PackArchive.tar_gz([
+        {"#{name}/.claude-plugin/plugin.json", ~s({"name": "#{name}"}), false}
+        | for({path, bytes} <- files, do: {"#{name}/skills/avatars/#{path}", bytes, false})
+      ])
+
+    {:ok, sheet} = Packs.sheet(ctx, archive, name <> ".tar.gz")
+    agreed = %{"name" => sheet.name, "folder" => sheet.folder, "agreed" => sheet.agreed}
+    assert {:ok, _} = Packs.bring_in(ctx, archive, name <> ".tar.gz", agreed)
+  end
 
   defp svg("data:image/svg+xml;base64," <> encoded), do: Base.decode64!(encoded)
 
   defp face(ctx, name, size \\ 128),
     do: ctx |> Avatar.faces(size, [name]) |> Map.fetch!(name) |> svg()
 
-  defp offers(ctx, slot, avatar \\ nil) do
-    {:ok, %{slots: slots}} = Avatar.wardrobe(ctx, "web", avatar)
-    Enum.find(slots, &(&1.slot == slot)).offers
+  defp wardrobe(ctx, avatar \\ nil, brain \\ %{}) do
+    assert {:ok, wardrobe} = Avatar.wardrobe(ctx, "web", avatar, brain)
+    wardrobe
   end
 
-  test "the set that ships is one every part of which is drawn, in the slots its record names" do
+  defp offers(ctx, slot, avatar \\ nil),
+    do: Enum.find(wardrobe(ctx, avatar).slots, &(&1.slot == slot)).offers
+
+  defp refs(ctx, slot), do: Enum.map(offers(ctx, slot), & &1.ref)
+
+  defp counting!,
+    do: Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, __MODULE__.ReadsSeen)
+
+  defp drain(seen \\ []) do
+    receive do
+      {:read, file, size} -> drain([{file, size} | seen])
+    after
+      0 -> seen
+    end
+  end
+
+  # Runs `fun` as often as it takes, five times at most, to be done within
+  # `ms`: another test's work on this machine is not this one's cost.
+  defp within!(ms, fun) do
+    times =
+      Enum.reduce_while(1..5, [], fn _n, times ->
+        {micros, _} = :timer.tc(fun)
+        if micros <= ms * 1000, do: {:halt, :ok}, else: {:cont, [div(micros, 1000) | times]}
+      end)
+
+    assert times == :ok, "took #{inspect(times)} ms, past #{ms}"
+  end
+
+  # The largest drawing a person may add: `n` tells it from another.
+  defp largest(n, bytes \\ Drawing.max_bytes()) do
+    open = ~s(<svg viewBox="0 0 10 10"><title>#{n}</title><path d="M0 0L)
+    close = ~s("/></svg>)
+    open <> String.duplicate("9 9 ", div(bytes - byte_size(open <> close), 4)) <> close
+  end
+
+  test "the set that ships is whole by its own record: every slot's folder, every part drawn, every colour its own, every face within its bound",
+       %{} do
     assert {:ok, record} = Avatar.Set.read(File.read!(Path.join(@shipped, "set.json")))
     slots = Enum.map(record.slots, & &1.slot)
-
     folders = for f <- File.ls!(@shipped), File.dir?(Path.join(@shipped, f)), do: f
     assert Enum.sort(folders) == Enum.sort(slots)
 
-    for path <- Path.wildcard(Path.join(@shipped, "*/*.svg")) do
-      assert {:ok, %{place: :canvas}} = Drawing.read(File.read!(path)), path
-    end
+    known = Map.keys(hd(record.palette.choices).colours) ++ ~w(main accent glow glow-core)
+    for choice <- record.palette.choices, do: assert(Map.keys(choice.colours) -- known == [])
 
-    for %{slot: slot, always: true} <- record.slots,
-        do: assert(File.ls!(Path.join(@shipped, slot)) != [])
+    largest =
+      for %{slot: slot, always: always} <- record.slots do
+        files = Path.wildcard(Path.join([@shipped, slot, "*"]))
+        if always, do: assert(files != [])
+
+        for path <- files do
+          assert Path.extname(path) == ".svg"
+          assert Aqua.Files.Path.valid_name?(Path.basename(path, ".svg"))
+          assert {:ok, drawing} = Drawing.read(File.read!(path)), path
+          for {name, _} <- drawing.tones, do: assert(name in known, "#{path} names #{name}")
+          File.stat!(path).size
+        end
+        |> Enum.max(fn -> 0 end)
+      end
+
+    # Whatever a name picks fits, with room left for a part of a person's own.
+    assert Enum.sum(largest) + Drawing.max_bytes() <= 20 * 1024
   end
 
   test "a member with no avatar wears what its name picks, the same each time and unlike another's",
@@ -104,7 +191,7 @@ defmodule Aqua.AvatarTest do
     names = for n <- 1..12, do: "member#{n}"
     faces = Avatar.faces(ctx, 128, names)
     assert Avatar.faces(ctx, 128, Enum.reverse(names)) == faces
-    assert faces |> Map.values() |> Enum.uniq() |> length() > 8
+    assert faces |> Map.values() |> Enum.uniq() |> length() > 6
 
     # A part the person adds changes no face it was not chosen for.
     own!(ctx, "hat", "crown")
@@ -114,9 +201,9 @@ defmodule Aqua.AvatarTest do
 
   test "a member's avatar is kept with it, wears what it says and nothing else", %{ctx: ctx} do
     member!(ctx, "web", %{
-      "palette" => "plum",
-      "eyes" => "cyfr:wink",
-      "hat" => "cyfr:scholar-beret",
+      "palette" => "red",
+      "eyes" => "cyfr:shut",
+      "hat" => "cyfr:cap",
       "hat.main" => "#00AA11"
     })
 
@@ -124,66 +211,115 @@ defmodule Aqua.AvatarTest do
     assert bytes =~ ~s(  hat.main: "#00aa11"\n)
 
     face = face(ctx, "web")
-    # Plum's fur, the beret in its new colour and its trim as drawn.
-    assert face =~ ~s(fill="#a18ab7") and face =~ ~s(fill="#00aa11") and
-             face =~ ~s(fill="#d4a650")
+    # The red coat, the cap in its new colour, and its trim as drawn.
+    assert face =~ ~s(fill="#cc4444") and face =~ ~s(fill="#00aa11") and
+             face =~ ~s(fill="#d0a040")
 
-    refute face =~ "#82384c"
-    {:ok, %{worn: worn}} = Avatar.wardrobe(ctx, "web", %{"palette" => "plum"})
+    refute face =~ "#804020" or face =~ "#402010"
+
     # The slots a character is never without are filled, and no other.
-    assert worn |> Map.keys() |> Enum.sort() == ~w(eyes head palette set)
+    assert wardrobe(ctx, %{"palette" => "red"}).worn |> Map.keys() |> Enum.sort() ==
+             ~w(eyes head palette set)
   end
 
   test "the light is the colour of what the member runs on", %{ctx: ctx} do
-    worn = %{"beside" => "cyfr:brew-flask"}
+    worn = %{"side" => "cyfr:lamp"}
     member!(ctx, "keyed", worn, %{"brain_ref" => "r:local.openrouter"})
     member!(ctx, "coder", worn, %{"program" => "claude-code"})
     member!(ctx, "bare", worn)
 
-    assert face(ctx, "keyed") =~ "#bb99f5"
-    assert face(ctx, "coder") =~ "#f48d6e"
-    assert face(ctx, "bare") =~ "#38d9c0"
+    assert face(ctx, "keyed") =~ "#aa88ff"
+    assert face(ctx, "coder") =~ "#ff8866"
+    assert face(ctx, "bare") =~ "#00cc99"
   end
 
-  test "the light's thin lines are left out below 48 pixels, and the eyes thicken at 32", %{
-    ctx: ctx
-  } do
-    member!(ctx, "web", %{"hat" => "cyfr:nomad-brim", "eyes" => "cyfr:dots"})
-    assert face(ctx, "web", 48) =~ ~s(stroke="#38d9c0")
-    refute face(ctx, "web", 47) =~ ~s(stroke="#38d9c0")
-    assert face(ctx, "web", 32) != String.replace(face(ctx, "web", 47), ~s("47"), ~s("32"))
+  test "one arcane colour lights the whole face, a marking and every lit part, and no part's own colour moves it",
+       %{ctx: ctx} do
+    lit = %{
+      "mark" => "cyfr:wires",
+      "hat" => "cyfr:cap",
+      "side" => "cyfr:lamp",
+      "eyes" => "mine:lens"
+    }
+
+    own!(
+      ctx,
+      "eyes",
+      "lens",
+      ~s|<svg viewBox="0 0 9 9"><path d="M1 1H8" fill="var(--glow, #ffffff)"/></svg>|
+    )
+
+    member!(ctx, "web", lit, %{"program" => "claude-code"})
+    lights = fn colour -> length(String.split(face(ctx, "web"), colour)) - 1 end
+    # None chosen: what the member runs on, in all four.
+    assert lights.("#ff8866") == 4
+    assert wardrobe = wardrobe(ctx, lit, %{program: "claude-code"})
+    assert wardrobe.arcane.shown == "#ff8866"
+    refute Map.has_key?(wardrobe.worn, "arcane")
+
+    wear!(ctx, "web", Map.put(lit, "arcane", "#FFEE00"))
+    assert lights.("#ffee00") == 4 and lights.("#ff8866") == 0
+
+    # A part's Colour and Trim are its own, and leave the light where it was.
+    tinted =
+      Map.merge(lit, %{"arcane" => "#ffee00", "hat.main" => "#010203", "hat.accent" => "#040506"})
+
+    wear!(ctx, "web", tinted)
+    assert face(ctx, "web") =~ "#010203" and face(ctx, "web") =~ "#040506"
+    assert lights.("#ffee00") == 4
+    assert wardrobe(ctx, tinted).worn["arcane"] == "#ffee00"
+
+    assert {:error, _} =
+             aqua(ctx, "update", %{"name" => "web", "avatar" => %{"arcane" => "cyfr:wires"}})
+  end
+
+  test "each size is drawn as its shapes are marked, several from one reading, and a layer behind stands behind",
+       %{ctx: ctx} do
+    member!(ctx, "web", %{"hat" => "cyfr:cap", "eyes" => "cyfr:open"})
+    member!(ctx, "hooded", %{"hat" => "cyfr:hood"})
+    sizes = Avatar.faces(ctx, [48, 47, 32], ["web"])
+    glow = ~s(stroke="#00cc99")
+    assert svg(sizes[48]["web"]) =~ glow
+    refute svg(sizes[47]["web"]) =~ glow
+    assert svg(sizes[47]["web"]) =~ ~s(r="2") and svg(sizes[32]["web"]) =~ ~s(r="6")
+    assert sizes[47] == Avatar.faces(ctx, 47, ["web"])
+
+    assert [behind, _coat] = String.split(face(ctx, "hooded"), "<circle cx=\"50\"", parts: 2)
+    assert behind =~ ~s(<rect x="10")
   end
 
   test "a colour of the person's own takes the palette's place, its tones around it", %{ctx: ctx} do
     member!(ctx, "web", %{"palette" => "#3366CC"})
     face = face(ctx, "web")
     assert face =~ ~s(fill="#3366cc")
-    refute face =~ "#cca466" or face =~ "#775927"
+    refute face =~ "#888888" or face =~ "#222222"
   end
 
   test "what is no name and no colour is never stored, and never drawn from a file that holds it",
        %{ctx: ctx, actor: actor} do
-    member!(ctx, "web", %{"palette" => "plum"})
+    member!(ctx, "web", %{"palette" => "red"})
 
     for bad <- [
           %{"palette" => ~s("><script>)},
           %{"palette" => "url(#x)"},
+          %{"palette" => String.duplicate("a", 300)},
           %{"hat.main" => "red"},
           %{"hat.main" => "#12345"},
           %{"hat.main" => "#123456;x"},
           %{"hat.glow" => "#123456"},
           %{"hat" => "../../x"},
           %{"hat" => "crown"},
-          %{"Hat" => "cyfr:crown"},
-          %{"set" => "a b"}
+          %{"hat" => "mine:" <> String.duplicate("a", 251)},
+          %{"Hat" => "mine:crown"},
+          %{"set" => "a b"},
+          %{"set" => String.duplicate("a", 256)},
+          Map.new(1..49, &{"slot#{&1}", "mine:crown"})
         ] do
-      assert {:error, {:invalid_argument, sentence}} =
+      assert {:error, {:invalid_argument, "An avatar names each part" <> _}} =
                aqua(ctx, "update", %{"name" => "web", "avatar" => bad})
-
-      assert sentence =~ "An avatar names each part"
     end
 
-    assert {:ok, %{avatar: %{"palette" => "plum"}}} = Aqua.Files.Agent.get(ctx, "web")
+    assert {:ok, %{avatar: %{"palette" => "red"}}} = AquaAgent.get(ctx, "web")
     plain = face(ctx, "tom")
 
     # Written past the tool, it is no avatar, and the member still stands.
@@ -196,196 +332,386 @@ defmodule Aqua.AvatarTest do
       ---
       """)
 
-    assert {:ok, %{title: "Tom", avatar: nil}} = Aqua.Files.Agent.get(ctx, "tom")
+    assert {:ok, %{title: "Tom", avatar: nil}} = AquaAgent.get(ctx, "tom")
     assert face(ctx, "tom") == plain
   end
 
-  test "Aqua is drawn as herself: her file takes no avatar", %{ctx: ctx} do
-    assert {:error, {:invalid_argument, "An avatar is a crew member's" <> _}} =
-             aqua(ctx, "update", %{"name" => "aqua", "avatar" => %{"palette" => "plum"}})
+  test "a face alone is changed in place: every other byte of the file stays, and nothing a turn checks moves",
+       %{ctx: ctx, actor: actor} do
+    written = """
+    ---
+    title: 'Web'   # as the person wrote it
+    program: claude-code
+    model: "123"
+    avatar: {palette: red}
+    options:
+        effort: "8"
+    ---
+    """
 
-    refute Map.has_key?(Avatar.faces(ctx, 28, ["aqua"]), "aqua")
+    assert {:ok, _} = Arca.Files.write(actor, "aqua/crew/web.md", written)
+    {:ok, before} = AquaAgent.get(ctx, "web")
+    wear!(ctx, "web", %{"palette" => "#123456", "true" => "mine:crown"})
+
+    kept = String.replace(written, "avatar: {palette: red}\n", "")
+    {:ok, bytes} = Arca.get(actor, ~w(aqua crew web.md))
+
+    assert bytes ==
+             String.replace(
+               kept,
+               ~r/---\n\z/,
+               ~s(avatar:\n  palette: "#123456"\n  "true": "mine:crown"\n---\n)
+             )
+
+    assert {:ok, %{model: "123", options: %{"effort" => "8"}} = now} = AquaAgent.get(ctx, "web")
+    assert now.avatar == %{"palette" => "#123456", "true" => "mine:crown"}
+    assert AquaAgent.capability_digest(now) == AquaAgent.capability_digest(before)
+
+    # Taken off, the file is what it was without one.
+    assert {:ok, _} = aqua(ctx, "update", %{"name" => "web", "avatar" => nil})
+    assert {:ok, ^kept} = Arca.get(actor, ~w(aqua crew web.md))
+  end
+
+  test "a face is set by an update alone, and Aqua, drawn as herself, has none", %{ctx: ctx} do
+    assert {:error, _unknown} =
+             aqua(ctx, "create", %{"name" => "web", "avatar" => %{"palette" => "red"}})
+
+    assert {:error, {:invalid_argument, "An avatar is a crew member's" <> _}} =
+             aqua(ctx, "update", %{"name" => "aqua", "avatar" => %{"palette" => "red"}})
+
+    assert Avatar.faces(ctx, 28, ["aqua"]) == %{}
   end
 
   test "a part of the person's own is offered beside the shipped ones, fitted to its slot, and gone with its file",
        %{ctx: ctx, actor: actor} do
     refute Enum.any?(offers(ctx, "hat"), & &1.file)
-    own!(ctx, "hat", "crown")
+    own!(ctx, "hat", "red-crown")
+    crown = "aqua/scrolls/mine/skills/avatars/hat/red-crown.svg"
 
-    assert %{title: "Crown", tones: ["main"], file: @crown} =
-             Enum.find(offers(ctx, "hat"), &(&1.ref == "mine:crown"))
+    assert %{title: "Red crown", tones: [{"main", "#336699"}], file: ^crown} =
+             Enum.find(offers(ctx, "hat"), &(&1.ref == "mine:red-crown"))
 
-    member!(ctx, "web", %{"hat" => "mine:crown", "hat.main" => "#ff00ff"})
+    assert %{tones: tones} = Enum.find(offers(ctx, "hat"), &(&1.ref == "cyfr:cap"))
+    assert tones == [{"main", "#804020"}, {"accent", "#d0a040"}]
+
+    member!(ctx, "web", %{"hat" => "mine:red-crown", "hat.main" => "#ff00ff"})
     face = face(ctx, "web")
-    # Ten units wide into the hat's box of 260 by 180, centred.
-    assert face =~ ~s|<g transform="matrix(18.0000 0 0 18.0000 166.0000 6.0000)">|
+    # Ten units wide into the hat's box of 40 by 20, centred.
+    assert face =~ ~s|<g transform="matrix(2.0000 0 0 2.0000 40.0000 0.0000)">|
     assert face =~ ~s(<rect x="0" y="0" width="10" height="10" fill="#ff00ff"/>)
 
-    assert {:ok, _} = Arca.Files.delete(actor, @crown)
-    refute Enum.any?(offers(ctx, "hat"), &(&1.ref == "mine:crown"))
+    assert {:ok, _} = Arca.Files.delete(actor, crown)
+    refute "mine:red-crown" in refs(ctx, "hat")
     refute face(ctx, "web") =~ "<rect"
   end
 
   test "every door into a pack refuses a part that is more than drawing, and keeps nothing of it",
        %{ctx: ctx, actor: actor} do
     own!(ctx, "hat", "crown")
-    script = ~s(<svg viewBox="0 0 9 9"><script>alert\(1\)</script></svg>)
-    says = "bad.svg holds a script: an avatar part is shapes in plain colours"
-    bad = "aqua/scrolls/mine/skills/avatars/hat/bad.svg"
+    folder = "aqua/scrolls/mine/skills/avatars"
+    crown = folder <> "/hat/crown.svg"
+    bad = folder <> "/hat/bad.svg"
+    says = "Remove the script from bad.svg."
 
-    assert {:error, {:invalid_argument, ^says}} = file(ctx, "skills/avatars/hat/bad.svg", script)
-    assert {:error, {:invalid_argument, ^says}} = Arca.Files.write(actor, bad, script)
+    assert {:error, {:invalid_argument, ^says}} = file(ctx, "hat/bad.svg", @script)
+    assert {:error, {:invalid_argument, ^says}} = Arca.Files.write(actor, bad, @script)
 
     # Over a part that stands, which is kept as it was.
-    assert {:error, {:invalid_argument, "crown.svg holds" <> _}} =
-             Arca.Files.write(actor, @crown, script)
+    assert {:error, {:invalid_argument, _}} = Arca.Files.write(actor, crown, @script)
 
     assert {:error, {:invalid_argument, _}} =
-             Arca.Files.update(actor, @crown, fn _svg -> {:ok, script} end)
+             Arca.Files.update(actor, crown, fn _svg -> {:ok, @script} end)
 
-    assert {:ok, %{content: @square}} = Arca.Files.read(actor, @crown)
+    assert {:ok, %{content: @square}} = Arca.Files.read(actor, crown)
     assert {:error, _} = Arca.Files.read(actor, bad)
 
-    for {path, bytes, words} <- [
-          {"hat/note.txt", "x", "is no avatar part"},
-          {"hat/deep/crown.svg", @square, "is no avatar part"},
-          {"crown.svg", @square, "is no avatar part"},
-          {"HAT/crown.svg", @square, "is no avatar part"},
-          {"set.json", "{}", "set.json names no canvas"}
+    for {path, bytes, says} <- [
+          {"hat/note.txt", "x", "Put note.txt in a slot's folder"},
+          {"hat/deep/crown.svg", @square, "Put crown.svg in a slot's folder"},
+          {"crown.svg", @square, "Put crown.svg in a slot's folder"},
+          {"HAT/crown.svg", @square, "Put crown.svg in a slot's folder"},
+          {"hat/#{String.duplicate("a", 65)}.svg", @square, "in a slot's folder"},
+          {"set.json", "{}", "Give set.json a canvas"}
         ] do
-      assert {:error, {:invalid_argument, sentence}} =
-               file(ctx, "skills/avatars/" <> path, bytes)
-
-      assert sentence =~ words
+      assert {:error, {:invalid_argument, sentence}} = file(ctx, path, bytes)
+      assert sentence =~ says
     end
 
     # Beside another scroll a file is that scroll's own.
     body = "---\nname: ivy\ndescription: climb\n---\n\nClimb.\n"
     assert :ok = Packs.put_scroll(ctx, "mine:ivy", body, :create)
-    assert :ok = Packs.put_file(ctx, "mine:ivy", "skills/ivy/page.svg", script)
+    assert :ok = Packs.put_file(ctx, "mine:ivy", "skills/ivy/page.svg", @script)
   end
 
-  test "a pack holds a hundred parts and no more", %{ctx: ctx, actor: actor} do
-    own!(ctx, "hat", "p1")
-    unit = ~w(aqua scrolls mine)
+  test "a file where the parts' folder belongs is answered with a refusal", %{actor: actor} do
+    assert {:error, {:invalid_argument, "Name the file something else" <> _}} =
+             Arca.Files.write(actor, "aqua/scrolls/mine/skills/avatars", "not a folder")
+  end
 
-    fill = fn from, to ->
-      Arca.Overlay.edit_unit(actor, unit, fn current ->
-        next =
-          current ++ for(n <- from..to, do: {["skills", "avatars", "hat", "p#{n}.svg"], @square})
+  test "a pack holds sixty parts and no more", %{ctx: ctx} do
+    assert :ok = parts!(ctx, "mine", for(n <- 1..60, do: {"hat", "p#{n}", @square}))
 
-        Packs.admit_edit(actor, unit, current, next)
-      end)
-    end
-
-    assert :ok = fill.(2, 100)
-
-    assert {:error, {:invalid_argument, "A pack holds at most 100 avatar parts" <> _}} =
-             file(ctx, "skills/avatars/hat/p101.svg", @square)
+    assert {:error, {:invalid_argument, "Remove one of your avatar parts first" <> _}} =
+             file(ctx, "hat/p61.svg", @square)
 
     # A part already there is still changed.
-    assert {:ok, _} =
-             file(ctx, "skills/avatars/hat/p1.svg", String.replace(@square, "336699", "112233"))
+    assert {:ok, _} = file(ctx, "hat/p1.svg", String.replace(@square, "336699", "112233"))
   end
 
-  test "a pack brought in with a set is a set of its own, whose bad parts are offered to nobody and drawn nowhere",
-       %{ctx: ctx} do
-    record =
-      Jason.encode!(%{
-        canvas: 100,
-        slots: [
-          %{slot: "head", title: "Character", always: true, box: [0, 0, 100, 100]},
-          %{slot: "bow", title: "Bow", box: [0, 0, 50, 50]}
-        ],
-        palette: %{
-          title: "Shell",
-          main: "shell",
-          choices: [%{name: "red", title: "Red", colours: %{shell: "#aa0000"}}]
-        },
-        glow: %{default: "#00ff00"}
-      })
+  test "CYFR's set takes a hundred parts of other packs, the person's own pack's first", %{
+    ctx: ctx
+  } do
+    for pack <- ["ant", "bee"],
+        do: assert(:ok = parts!(ctx, pack, for(n <- 1..60, do: {"hat", "p#{n}", @square})))
+
+    assert :ok = parts!(ctx, "mine", for(n <- 1..30, do: {"hat", "p#{n}", @square}))
+
+    counts = Enum.frequencies_by(refs(ctx, "hat"), &hd(String.split(&1, ":")))
+    assert counts == %{"cyfr" => 2, "mine" => 30, "ant" => 60, "bee" => 10}
+
+    # One brought in with more than a pack may hold is taken so far too.
+    many = for n <- 1..61, do: {"hat/p#{n}.svg", @square}
+    bring!(ctx, "crabs", [{"set.json", AvatarSet.record()} | many])
+    assert length(offers(ctx, "hat", %{"set" => "crabs"})) == 60
+  end
+
+  describe "a part added from a person's file" do
+    test "makes the scroll with the first, is named by its file and never written over another",
+         %{ctx: ctx, actor: actor} do
+      assert {:error, :not_found} = Packs.skill(ctx, "mine:avatars")
+
+      assert {:ok, "mine:my-crown-final"} =
+               Avatar.add(ctx, "cyfr", "hat", "My Crown (final).svg", @square)
+
+      assert {:ok, %{name: "mine:avatars"}} = Packs.skill(ctx, "mine:avatars")
+
+      # Another writer took the next name meanwhile: decided as it lands.
+      own!(ctx, "hat", "crown")
+      other = String.replace(@square, "336699", "112233")
+      assert {:ok, "mine:crown-2"} = Avatar.add(ctx, "cyfr", "hat", "crown.svg", other)
+      assert {:ok, "mine:crown-3"} = Avatar.add(ctx, "cyfr", "hat", "crown.svg", other)
+      assert {:ok, "mine:part"} = Avatar.add(ctx, "cyfr", "hat", "../../é.svg", other)
+
+      assert {:ok, %{content: @square}} =
+               Arca.Files.read(actor, "aqua/scrolls/mine/skills/avatars/hat/crown.svg")
+
+      # Another slot has names of its own.
+      assert {:ok, "mine:crown"} = Avatar.add(ctx, "cyfr", "eyes", "crown.svg", other)
+    end
+
+    test "that is refused leaves no scroll, no folder and no pack behind", %{
+      ctx: ctx,
+      actor: actor
+    } do
+      assert {:ok, _} = Arca.Files.delete(actor, "aqua/scrolls/mine")
+
+      for {bytes, says} <- [
+            {@script, "Remove the script from My hat.svg."},
+            {<<0xFF, 0xD8, 0xFF>>, "Choose an SVG in place of My hat.svg."},
+            {String.duplicate(" ", 9_000), "Make My hat.svg smaller than 8 KB."}
+          ] do
+        assert {:error, {:invalid_argument, ^says}} =
+                 Avatar.add(ctx, "cyfr", "hat", "My hat.svg", bytes)
+      end
+
+      assert {:error, :not_found} = Avatar.add(ctx, "cyfr", "tail", "a.svg", @square)
+      assert {:error, :not_found} = Avatar.add(ctx, "gone", "hat", "a.svg", @square)
+      assert {:error, :not_found} = Packs.pack(ctx, "mine")
+
+      # And one that is not makes the pack again.
+      assert {:ok, "mine:a"} = Avatar.add(ctx, "cyfr", "hat", "a.svg", @square)
+      assert {:ok, %{origin: "own"}} = Packs.pack(ctx, "mine")
+    end
+
+    test "goes to the person's pack whether it is switched on or off, where its parts still show",
+         %{ctx: ctx} do
+      assert {:ok, "mine:one"} = Avatar.add(ctx, "cyfr", "hat", "one.svg", @square)
+      member!(ctx, "web", %{"hat" => "mine:one"})
+      assert :ok = Packs.switch(ctx, "mine", false)
+      assert {:error, _off} = Packs.skill(ctx, "mine:avatars")
+
+      assert {:ok, "mine:two"} = Avatar.add(ctx, "cyfr", "hat", "two.svg", @square)
+      assert ["cyfr:cap", "cyfr:hood", "mine:one", "mine:two"] = refs(ctx, "hat")
+      assert face(ctx, "web") =~ "<rect"
+      assert {:ok, %{on: false}} = Packs.pack(ctx, "mine")
+    end
+
+    test "goes to the set it is for or nowhere, never into another set's folder or a pack guessed at",
+         %{ctx: ctx} do
+      for pack <- ["mine", "avatars"] do
+        scroll!(ctx, pack)
+        assert {:ok, _} = file(ctx, "set.json", AvatarSet.record(), pack)
+      end
+
+      # CYFR's set has no pack to take one: `mine` is a set itself.
+      assert wardrobe(ctx).add_to == nil
+      assert {:error, :not_found} = Avatar.add(ctx, "cyfr", "hat", "crown.svg", @square)
+
+      assert wardrobe(ctx, %{"set" => "mine"}).add_to == "mine"
+      assert {:ok, "mine:crown"} = Avatar.add(ctx, "mine", "hat", "crown.svg", @square)
+      assert ["mine:crown"] = Enum.map(offers(ctx, "hat", %{"set" => "mine"}), & &1.ref)
+      refute "mine:crown" in refs(ctx, "hat")
+    end
+  end
+
+  test "only what the packs' owner counts as a scroll is a set or adds to one", %{
+    ctx: ctx,
+    actor: actor
+  } do
+    crown = "aqua/scrolls/mine/skills/avatars/hat/crown.svg"
+    assert {:ok, _} = Arca.Files.write(actor, crown, @square)
+    assert {:error, :not_found} = Packs.skill(ctx, "mine:avatars")
+    refute "mine:crown" in refs(ctx, "hat")
+
+    # The first part added makes the folder a scroll, and both are offered.
+    assert {:ok, "mine:hat"} = Avatar.add(ctx, "cyfr", "hat", "hat.svg", @square)
+    assert "mine:crown" in refs(ctx, "hat") and "mine:hat" in refs(ctx, "hat")
+  end
+
+  test "a pack brought in with a set is a set of its own, for its person alone, whose bad parts are offered to nobody and drawn nowhere",
+       %{ctx: ctx, other: other, actor: actor} do
+    shell = [
+      %{slot: "head", title: "Character", always: true, box: [0, 0, 100, 100]},
+      %{slot: "bow", title: "Bow", box: [0, 0, 50, 50]}
+    ]
 
     head =
-      ~s(<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="50" fill="var\(--shell, #aa0000\)"/></svg>)
+      ~s(<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="50" fill="var\(--coat, #aa0000\)"/></svg>)
 
-    archive =
-      PackArchive.tar_gz([
-        {"crabs/.claude-plugin/plugin.json", ~s({"name": "crabs"}), false},
-        {"crabs/skills/avatars/SKILL.md", @scroll, false},
-        {"crabs/skills/avatars/set.json", record, false},
-        {"crabs/skills/avatars/head/crab.svg", head, false},
-        {"crabs/skills/avatars/bow/bad.svg", ~s(<svg viewBox="0 0 9 9"><script>x</script></svg>),
-         false},
-        {"crabs/skills/avatars/bow/tie.svg", @square, false}
-      ])
-
-    {:ok, sheet} = Packs.sheet(ctx, archive, "crabs.tar.gz")
-
-    assert {:ok, _} =
-             Packs.bring_in(ctx, archive, "crabs.tar.gz", %{
-               "name" => sheet.name,
-               "folder" => sheet.folder,
-               "agreed" => sheet.agreed
-             })
+    bring!(ctx, "crabs", [
+      {"set.json", AvatarSet.record(%{slots: shell, swatches: []})},
+      {"head/crab.svg", head},
+      {"bow/bad.svg", @script},
+      {"bow/tie.svg", @square}
+    ])
 
     # CYFR's own set is what it was, and its parts are not offered in the other.
-    refute Enum.any?(offers(ctx, "hat"), &String.starts_with?(&1.ref, "crabs:"))
-    assert {:ok, wardrobe} = Avatar.wardrobe(ctx, "web", %{"set" => "crabs"})
+    refute Enum.any?(refs(ctx, "hat"), &String.starts_with?(&1, "crabs:"))
+    wardrobe = wardrobe(ctx, %{"set" => "crabs"})
     assert wardrobe.sets == ["crabs", "cyfr"]
-    assert wardrobe.add_to == nil
+    assert wardrobe.add_to == nil and wardrobe.swatches == []
 
     assert [%{slot: "head"}, %{slot: "bow", offers: [%{ref: "crabs:tie", file: nil}]}] =
              wardrobe.slots
 
-    member!(ctx, "web", %{"set" => "crabs", "bow" => "crabs:bad"})
-    face = face(ctx, "web")
-    assert face =~ ~s(viewBox="0.0000 0.0000 100.0000 100.0000") and face =~ ~s(fill="#aa0000")
-    refute face =~ "script"
+    assert {:error, :not_found} = Avatar.add(ctx, "crabs", "bow", "a.svg", @square)
+
+    # The other person has no such set, while it stands here.
+    for held <- [ctx, other], do: member!(held, "web", %{"set" => "crabs", "bow" => "crabs:bad"})
+    crab = ~s(<circle cx="50" cy="50" r="50")
+    assert face(ctx, "web") =~ crab
+    refute face(ctx, "web") =~ "script"
+    assert wardrobe(other, %{"set" => "crabs"}).sets == ["cyfr"]
+    refute face(other, "web") =~ crab
 
     # The pack goes, and the member is drawn from what ships.
-    assert {:ok, _} = Arca.Files.delete(Sanctum.Context.actor(ctx), "aqua/scrolls/crabs")
-    assert face(ctx, "web") =~ "512.0000"
+    assert {:ok, _} = Arca.Files.delete(actor, "aqua/scrolls/crabs")
+    refute face(ctx, "web") =~ crab
   end
 
   test "one person's parts and choices are nothing to another", %{ctx: ctx, other: other} do
     own!(ctx, "hat", "crown")
-    member!(ctx, "web", %{"hat" => "mine:crown"})
+    member!(ctx, "web", %{"hat" => "mine:crown", "palette" => "#111111"})
+    member!(other, "web", %{"hat" => "mine:crown", "palette" => "#eeeeee"})
+    member!(ctx, "tom", %{"palette" => "#010203"})
 
-    refute Enum.any?(offers(other, "hat"), &(&1.ref == "mine:crown"))
-    member!(other, "web", %{"hat" => "mine:crown"})
-    assert face(ctx, "web") =~ "<rect"
+    refute "mine:crown" in refs(other, "hat")
+    assert face(ctx, "web") =~ "<rect" and face(ctx, "web") =~ ~s(fill="#111111")
     refute face(other, "web") =~ "<rect"
-    refute Map.has_key?(Avatar.faces(other, 28), "tom")
+    assert face(other, "web") =~ ~s(fill="#eeeeee")
+
+    # A change of the one leaves the other's, and a member only one has is
+    # no one the other knows.
+    wear!(ctx, "web", %{"palette" => "#222222"})
+    assert face(ctx, "web") =~ ~s(fill="#222222") and face(other, "web") =~ ~s(fill="#eeeeee")
+    refute face(other, "tom") =~ "#010203"
   end
 
-  test "however many wear a part, one call reads its file once", %{ctx: ctx} do
-    for n <- 1..8,
-        do: member!(ctx, "m#{n}", %{"hat" => "cyfr:ranger-hood", "eyes" => "cyfr:dots"})
+  describe "what faces cost" do
+    test "however many wear a part, at however many sizes, one call reads its file once", %{
+      ctx: ctx
+    } do
+      for n <- 1..8, do: member!(ctx, "m#{n}", %{"hat" => "cyfr:cap", "eyes" => "cyfr:open"})
+      counting!()
 
-    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, __MODULE__.ReadsSeen)
+      assert %{48 => row, 36 => seat} = Avatar.faces(ctx, [48, 36], for(n <- 1..8, do: "m#{n}"))
+      assert map_size(row) == 8 and map_size(seat) == 8
+      reads = Enum.map(drain(), &elem(&1, 0))
 
-    assert map_size(Avatar.faces(ctx, 28)) == 8
-    reads = drain([])
-    assert Enum.count(reads, &(&1 == "ranger-hood.svg")) == 1
-    assert Enum.count(reads, &(&1 == "capybara.svg")) == 1
-    refute "travel-cloak.svg" in reads
-  end
+      for file <- ["cap.svg", "cub.svg", "open.svg"],
+          do: assert(Enum.count(reads, &(&1 == file)) == 1)
 
-  defp drain(seen) do
-    receive do
-      {:read, file} -> drain([file | seen])
-    after
-      0 -> seen
+      refute "hood.svg" in reads
     end
-  end
 
-  test "a part a person adds is named by its file and never written over another" do
-    assert Avatar.part("mine", "hat", "My Crown (final).svg", []) ==
-             {"mine:my-crown-final", "skills/avatars/hat/my-crown-final.svg"}
+    test "forty members in the largest parts a person may add are within a page's megabyte and 300 ms",
+         %{ctx: ctx} do
+      # Two parts and the character are just within a face, and every member
+      # wears two that no other does.
+      parts =
+        for n <- 1..80, do: {Enum.at(["hat", "side"], rem(n, 2)), "p#{n}", largest(n, 8_190)}
 
-    assert {"mine:crown-3", _} =
-             Avatar.part("mine", "hat", "crown.svg", ["mine:crown", "mine:crown-2"])
+      for {pack, some} <- Enum.zip(["mine", "more"], Enum.chunk_every(parts, 60)),
+          do: assert(:ok = parts!(ctx, pack, some))
 
-    assert {"mine:part", _} = Avatar.part("mine", "hat", "../../é.svg", [])
+      ref = fn n -> if(n <= 60, do: "mine", else: "more") <> ":p#{n}" end
+      names = for n <- 1..40, do: "m#{n}"
+
+      for {name, n} <- Enum.with_index(names, 1),
+          do: member!(ctx, name, %{"side" => ref.(2 * n - 1), "hat" => ref.(2 * n)})
+
+      faces = Avatar.faces(ctx, 28, names)
+      assert map_size(faces) == 40
+      # Drawn as chosen, not as the default.
+      assert svg(faces["m1"]) =~ "L9 9"
+      page = PrismWeb.Drawings.faces(%{__changed__: nil, id: "f", faces: faces})
+      assert page |> Phoenix.HTML.Safe.to_iodata() |> IO.iodata_length() <= 1_000_000
+      within!(300, fn -> Avatar.faces(ctx, 28, names) end)
+    end
+
+    test "a face past its bound is drawn as its name's own, never cut short, and the picker says so",
+         %{ctx: ctx} do
+      for slot <- ["hat", "eyes", "side"], do: own!(ctx, slot, "big", largest(slot))
+      plain = face(ctx, "web")
+      # Together past it by their files, of which none is read.
+      worn = %{"hat" => "mine:big", "eyes" => "mine:big", "side" => "mine:big"}
+      member!(ctx, "web", worn)
+      counting!()
+      assert face(ctx, "web") == plain
+      refute "big.svg" in Enum.map(drain(), &elem(&1, 0))
+      assert wardrobe(ctx, worn).picture == nil
+      assert wardrobe(ctx, Map.delete(worn, "hat")).picture != nil
+
+      # And past it only as it is written out.
+      turned = String.duplicate(~s|<g transform="rotate(1)"><path d="M0 0" fill="red"/></g>|, 100)
+      grows = ~s(<svg viewBox="0 0 10 10">#{turned}</svg>)
+      for slot <- ["hat", "eyes", "side"], do: own!(ctx, slot, "grows", grows)
+      worn = Map.new(worn, fn {slot, _} -> {slot, "mine:grows"} end)
+      assert 3 * byte_size(grows) < 18 * 1024
+      wear!(ctx, "web", worn)
+      assert face(ctx, "web") == plain
+    end
+
+    test "the picker over a full pack opens within a second", %{ctx: ctx} do
+      parts =
+        for n <- 1..60, do: {Enum.at(["head", "eyes", "hat"], rem(n, 3)), "p#{n}", largest(n)}
+
+      assert :ok = parts!(ctx, "mine", parts)
+      assert length(offers(ctx, "hat")) == 22
+      within!(1_000, fn -> wardrobe(ctx) end)
+    end
+
+    test "a file past its bound in a pack brought in is refused by its size, before a byte of it is read",
+         %{ctx: ctx} do
+      big = String.duplicate("a", 1_000_000)
+      for n <- 1..3, do: bring!(ctx, "sets#{n}", [{"set.json", big}])
+      bring!(ctx, "bigs", [{"hat/big.svg", big}, {"hat/fine.svg", @square}])
+      member!(ctx, "web", %{"hat" => "bigs:big"})
+      counting!()
+
+      refute face(ctx, "web") =~ "aaaa"
+      assert "bigs:fine" in refs(ctx, "hat") and "bigs:big" not in refs(ctx, "hat")
+      assert drain() |> Enum.map(&elem(&1, 1)) |> Enum.max() < 100_000
+    end
   end
 end

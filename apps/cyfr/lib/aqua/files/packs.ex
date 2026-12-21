@@ -532,15 +532,8 @@ defmodule Aqua.Files.Packs do
   # two of one name, the first by path is the scroll and the other is
   # shadowed.
   defp scrolls_of(actor, pack, files, past) do
-    folders =
-      for path <- Enum.sort(files),
-          [skills, folder, manifest] <- [String.split(path, "/")],
-          skills == AquaPath.skills_dirname() and manifest == AquaPath.skill_manifest_name() and
-            AquaPath.valid_name?(folder),
-          do: folder
-
     {entries, _seen} =
-      Enum.reduce(folders, {[], MapSet.new()}, fn folder, {acc, seen} ->
+      Enum.reduce(scroll_folders(files), {[], MapSet.new()}, fn folder, {acc, seen} ->
         case read_scroll(actor, pack, folder, files) do
           {:ok, scroll} ->
             shadowed = MapSet.member?(seen, scroll.scroll)
@@ -560,6 +553,49 @@ defmodule Aqua.Files.Packs do
 
     Enum.sort_by(Enum.reverse(entries), &{&1.scroll, &1.folder})
   end
+
+  # The one rule of which folders of a pack's `skills/` are scrolls: those
+  # that hold a `SKILL.md`, by path.
+  defp scroll_folders(files) do
+    for path <- Enum.sort(files),
+        [skills, folder, manifest] <- [String.split(path, "/")],
+        skills == AquaPath.skills_dirname() and manifest == AquaPath.skill_manifest_name() and
+          AquaPath.valid_name?(folder),
+        do: folder
+  end
+
+  @doc """
+  The packs the athanor holds, switched on or off, that have a scroll in
+  `skills/<folder>/`, in name order, `mine` first: each with its origin and
+  the paths, inside that folder, of the files beside its manifest. No file
+  but each pack's record is read.
+  """
+  @spec beside_scrolls(Context.t(), String.t()) ::
+          {:ok, [%{pack: String.t(), origin: String.t(), files: [Arca.Storage.path()]}]}
+          | {:error, term()}
+  def beside_scrolls(%Context{} = ctx, folder) do
+    actor = Context.actor(ctx)
+
+    with {:ok, names} <- pack_names(actor) do
+      {:ok,
+       for(
+         pack <- Enum.sort_by(names, &{&1 != @mine, &1}),
+         dir = AquaPath.scroll_dir(pack, folder),
+         {:ok, [_ | _] = leaves} <- [Arca.list_recursive(actor, dir)],
+         rels = Enum.map(leaves, &Enum.drop(&1, length(dir))),
+         folder in scroll_folders(for(rel <- rels, do: in_folder(folder, rel))),
+         {:ok, raw} <- [Arca.get(actor, AquaPath.pack_dir(pack) ++ [AquaPath.record_name()])],
+         {:ok, %{origin: origin}} <- [decode_record(raw)],
+         do: %{
+           pack: pack,
+           origin: origin,
+           files: Enum.sort(rels -- [[AquaPath.skill_manifest_name()]])
+         }
+       )}
+    end
+  end
+
+  defp in_folder(folder, rel), do: Enum.join([AquaPath.skills_dirname(), folder | rel], "/")
 
   defp read_scroll(actor, pack, folder, files) do
     with {:ok, binary} <- Arca.get(actor, AquaPath.scroll_manifest(pack, folder)),
@@ -2022,6 +2058,64 @@ defmodule Aqua.Files.Packs do
                do: admit_edit(actor, unit, current, next)
       end)
     end
+  end
+
+  @doc """
+  Adds a file beside the scroll in `skills/<folder>/` of a pack of the
+  person's own, switched on or off, in one revision of the pack: with it,
+  the scroll's `manifest` where that folder has none, and the pack itself
+  where the athanor holds none of the name, so a file that is refused
+  leaves nothing. `place` is given the paths the folder holds then and
+  answers the new file's, inside the folder, or a refusal; a path that is
+  held is refused, so nothing is ever written over. Answers the path placed.
+  """
+  @spec add_beside(
+          Context.t(),
+          String.t(),
+          String.t(),
+          binary(),
+          binary(),
+          ([Arca.Storage.path()] -> {:ok, Arca.Storage.path()} | {:error, term()})
+        ) :: {:ok, Arca.Storage.path()} | {:error, term()}
+  def add_beside(%Context{} = ctx, pack, folder, manifest, bytes, place) do
+    unit = AquaPath.pack_dir(pack)
+    placed = make_ref()
+
+    edited =
+      edit_pack(Context.actor(ctx), unit, fn current ->
+        base = current || [{[AquaPath.record_name()], encode_record(own_record())}]
+        dir = [AquaPath.skills_dirname(), folder]
+        held = for {rel, _} <- base, List.starts_with?(rel, dir), do: Enum.drop(rel, 2)
+
+        with {:ok, _record} <- own_record_of(pack, base),
+             {:ok, rel} <- place.(held),
+             path = in_folder(folder, rel),
+             :ok <- undeclared(pack, base, path),
+             false <- rel in held && refuse("`#{path}` is already there: choose another name"),
+             {:ok, next} <-
+               Arca.Overlay.put_object(manifested(base, dir, manifest), dir ++ rel, bytes),
+             {:ok, next} <- admit_edit(Context.actor(ctx), unit, base, next) do
+          # The edit may be asked again on newer files: the last answer stands.
+          send(self(), {placed, rel})
+          {:ok, next}
+        end
+      end)
+
+    rel = last_placed(placed, nil)
+    with :ok <- edited, do: {:ok, rel}
+  end
+
+  defp last_placed(placed, last) do
+    receive do
+      {^placed, rel} -> last_placed(placed, rel)
+    after
+      0 -> last
+    end
+  end
+
+  defp manifested(pairs, dir, manifest) do
+    path = dir ++ [AquaPath.skill_manifest_name()]
+    if List.keymember?(pairs, path, 0), do: pairs, else: pairs ++ [{path, manifest}]
   end
 
   defp scroll_named(actor, name) do

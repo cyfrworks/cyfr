@@ -14,6 +14,9 @@ defmodule Aqua.FacadeTest do
 
   @roster [
     action_title: 2,
+    # The crew's avatars: a part added, its bound, faces, and what one is
+    # chosen from.
+    add_avatar_part: 5,
     agent_crew_type: 0,
     agent_file_path: 1,
     agent_soul_type: 0,
@@ -23,10 +26,7 @@ defmodule Aqua.FacadeTest do
     attachment_limits: 0,
     attachment_refs: 1,
     attachments_as_kept: 2,
-    # The crew's avatars: what one is chosen from, and a part's own name.
-    avatar_part: 4,
     avatar_part_bound: 0,
-    avatar_scroll: 1,
     brain_options: 2,
     bring_in_pack: 4,
     browser_turned_off: 0,
@@ -35,7 +35,6 @@ defmodule Aqua.FacadeTest do
     copy_scroll: 3,
     describe_note_result: 1,
     download_pack: 2,
-    faces: 2,
     faces: 3,
     first_pack: 0,
     known_program: 2,

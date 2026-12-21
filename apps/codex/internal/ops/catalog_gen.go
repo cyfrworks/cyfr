@@ -1479,8 +1479,6 @@ type AquaCreateArgs struct {
 	Program Field[string] `json:"program,omitzero"`
 	// Model identifier (for create/update actions)
 	Model Field[string] `json:"model,omitzero"`
-	// What a crew member wears where it is shown: a slot and its part, like 'hat' and 'cyfr:ranger-hood', 'hat.main' and 'hat.accent' for that part's colours as '#rrggbb', 'palette' for its own colours, and 'set'; null wears what its name picks (create/update; crew members only)
-	Avatar Field[*map[string]string] `json:"avatar,omitzero"`
 	// What the soul should never hand a crew member (create/update; crew members only)
 	Avoid Field[string] `json:"avoid,omitzero"`
 	// The options this agent's brain is asked with on every request — names and values its describe declares (create/update)
@@ -1827,7 +1825,7 @@ type AquaUpdateArgs struct {
 	Program Field[*string] `json:"program,omitzero"`
 	// Model identifier (for create/update actions)
 	Model Field[*string] `json:"model,omitzero"`
-	// What a crew member wears where it is shown: a slot and its part, like 'hat' and 'cyfr:ranger-hood', 'hat.main' and 'hat.accent' for that part's colours as '#rrggbb', 'palette' for its own colours, and 'set'; null wears what its name picks (create/update; crew members only)
+	// update only, a crew member: what it wears where it is shown. A slot and its part, like 'hat' and 'mine:crown'; 'hat.main' and 'hat.accent' for that part's colours as '#rrggbb'; 'palette' for the character's own colours; 'arcane' for the one light of everything lit on it, as '#rrggbb'; 'set' for another set. null wears what its name picks
 	Avatar Field[*map[string]string] `json:"avatar,omitzero"`
 	// What the soul should never hand a crew member (create/update; crew members only)
 	Avoid Field[*string] `json:"avoid,omitzero"`

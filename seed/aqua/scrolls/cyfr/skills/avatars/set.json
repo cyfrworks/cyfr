@@ -34,12 +34,16 @@
     ]
   },
   "swatches": ["#82384c", "#965037", "#d1a34d", "#4d7a4f", "#325963", "#43557a", "#543d80", "#8a4b78", "#1f2a38", "#a7a6a3", "#f2eee7"],
-  "glow": {
-    "default": "#38d9c0",
-    "antigravity": "#55d5ef",
-    "openai-codex": "#69e6a0",
-    "claude-code": "#f48d6e",
-    "opencode": "#f4ce62",
-    "openrouter": "#bb99f5"
+  "arcane": {
+    "title": "Arcane",
+    "swatches": ["#38d9c0", "#55d5ef", "#69e6a0", "#f4ce62", "#f48d6e", "#ff5f6d", "#ff7fb8", "#bb99f5", "#e8f4ff"],
+    "by": {
+      "default": "#38d9c0",
+      "antigravity": "#55d5ef",
+      "openai-codex": "#69e6a0",
+      "claude-code": "#f48d6e",
+      "opencode": "#f4ce62",
+      "openrouter": "#bb99f5"
+    }
   }
 }

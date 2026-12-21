@@ -6,7 +6,7 @@
         <path d="M39 34Q57 30 79 53Q101 30 121 34L129 54Q106 58 81 76Q56 56 31 54Z" fill="var(--main, #ac6881)" />
         <path d="M81 74V135" fill="none" stroke="var(--main, #503041)" stroke-width="5" />
         <circle cx="81" cy="68" r="9" fill="var(--main, #ac6881)" stroke="var(--main, #503041)" stroke-width="4.15" />
-        <g data-from="48">
+        <g>
           <circle cx="81" cy="68" r="5.5" fill="var(--glow, #55d5ef)" />
         </g>
       </g>

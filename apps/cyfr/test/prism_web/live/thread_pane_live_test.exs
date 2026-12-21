@@ -13,6 +13,19 @@ defmodule PrismWeb.ThreadPaneLiveTest.UnreadableCrew do
   def list_typed(actor, path), do: Arca.Adapters.Local.list_typed(actor, path)
 end
 
+# Tells the test that asks of each avatar part read from the store.
+defmodule PrismWeb.ThreadPaneLiveTest.Drawings do
+  @moduledoc false
+  use Arca.Storage.TestDouble
+
+  def get(actor, path) do
+    file = List.last(path)
+    to = Application.get_env(:cyfr, :faces_seen_by)
+    if to && String.ends_with?(file, ".svg"), do: send(to, {:drawing, self(), file})
+    Arca.Adapters.Local.get(actor, path)
+  end
+end
+
 defmodule PrismWeb.ThreadPaneLiveTest do
   # The pane on its own: what it says when the session is gone, that what
   # it pushes names the pane it is for and a page it points at is a link,
@@ -3730,44 +3743,137 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     {:ok, _} = Aqua.Files.Index.sync(here)
   end
 
-  test "a crew member's lines wear its face, held once for the pane, and drawn anew when it changes",
-       %{conn: conn, athanor: athanor, here: here, thread: room} do
-    member!(here, "explorer")
-    actor = Sanctum.Context.actor(here)
-    {:ok, explorer} = Threads.crew_thread(actor, room.id, "explorer")
-    # A member whose file is gone, whose lines stay.
-    {:ok, gone} = Threads.crew_thread(actor, room.id, "gone")
-    request = request!(here, room, "explorer", "look around")
-    reply!(here, room, request, explorer, "Looked.")
-    reply!(here, room, request!(here, room, "gone", "try"), gone, "Tried.")
+  describe "the crew's faces" do
+    # The rule that draws `name`'s face, in the style the pane holds.
+    defp drawn?(pane, name, face),
+      do:
+        pane |> element(~s([id$="-pane"] > style)) |> render() =~
+          ~s|[data-face="#{name}"]{background-image:url("#{face}")}|
 
-    pane = open_pane(conn, athanor, room)
-    faces = Aqua.faces(here, 28, ["gone"])
-    held = pane |> element(~s(section[id$="-pane"] > style)) |> render()
+    defp face(here, name), do: Aqua.faces(here, 28, [name])[name]
 
-    for name <- ["explorer", "gone"] do
-      assert "data:image/svg+xml;base64," <> _ = faces[name]
-      assert held =~ ~s|[data-face="#{name}"]{background-image:url("#{faces[name]}")}|
-      assert length(String.split(render(pane), faces[name])) == 2
-      assert has_element?(pane, ~s([id*="-reply-"] [data-face="#{name}"]))
-    end
+    test "a crew member's lines wear its face, held once for the pane, and drawn anew when it changes",
+         %{conn: conn, athanor: athanor, here: here, thread: room} do
+      member!(here, "explorer")
+      actor = Sanctum.Context.actor(here)
+      {:ok, explorer} = Threads.crew_thread(actor, room.id, "explorer")
+      # A member whose file is gone, whose lines stay.
+      {:ok, gone} = Threads.crew_thread(actor, room.id, "gone")
+      request = request!(here, room, "explorer", "look around")
+      reply!(here, room, request, explorer, "Looked.")
+      reply!(here, room, request!(here, room, "gone", "try"), gone, "Tried.")
 
-    # Its thread's button too, and never a face for Aqua's or the person's own.
-    assert has_element?(pane, ~s([id$="-crew-#{explorer.id}"] [data-face="explorer"]))
+      pane = open_pane(conn, athanor, room)
 
-    refute has_element?(pane, ~s([data-face="aqua"])) or
-             has_element?(pane, ~s([data-face="person"]))
+      for name <- ["explorer", "gone"] do
+        assert "data:image/svg+xml;base64," <> _ = face = face(here, name)
+        assert drawn?(pane, name, face)
+        assert length(String.split(render(pane), face)) == 2
+        assert has_element?(pane, ~s([id*="-reply-"] [data-face="#{name}"]))
+      end
 
-    {:ok, _} =
-      Cyfr.Test.AquaTool.call(here, %{
+      # Its thread's button too, and never a face for Aqua's or the person's own.
+      assert has_element?(pane, ~s([id$="-crew-#{explorer.id}"] [data-face="explorer"]))
+
+      refute has_element?(pane, ~s([data-face="aqua"])) or
+               has_element?(pane, ~s([data-face="person"]))
+
+      before = face(here, "explorer")
+
+      avatar = %{
         "action" => "update",
         "name" => "explorer",
         "avatar" => %{"palette" => "#123456"}
-      })
+      }
 
-    changed = Aqua.faces(here, 28)["explorer"]
-    assert changed != faces["explorer"]
-    Prima.Test.Wait.wait_until(fn -> render(pane) =~ changed end, 5_000, "the new face")
+      assert {:ok, _} = Cyfr.Test.AquaTool.call(here, avatar)
+      changed = face(here, "explorer")
+      assert changed != before
+
+      Prima.Test.Wait.wait_until(
+        fn -> drawn?(pane, "explorer", changed) end,
+        5_000,
+        "the new face"
+      )
+
+      # One heard of for the first time as the room is open.
+      member!(here, "late")
+      request!(here, room, "late", "join in")
+
+      Prima.Test.Wait.wait_until(
+        fn -> drawn?(pane, "late", face(here, "late")) end,
+        5_000,
+        "its face"
+      )
+    end
+
+    test "a former member's own thread, opened by itself, has the face its name gives",
+         %{conn: conn, athanor: athanor, here: here, thread: room} do
+      member!(here, "explorer")
+      {:ok, gone} = Threads.crew_thread(Sanctum.Context.actor(here), room.id, "gone")
+      pane = open_pane(conn, athanor, gone)
+      assert has_element?(pane, ~s([id$="-crew-thread"] [data-face="gone"]))
+      assert drawn?(pane, "gone", face(here, "gone"))
+    end
+
+    test "the panel's heading over a crew thread wears its member's face", %{
+      conn: conn,
+      here: here,
+      thread: room
+    } do
+      member!(here, "explorer")
+      {:ok, explorer} = Threads.crew_thread(Sanctum.Context.actor(here), room.id, "explorer")
+      {panel, pane} = panel_pane(conn, room)
+      refute has_element?(panel, ".aqua-panel-head [data-face]")
+      pane |> element(~s([id$="-crew-#{explorer.id}"])) |> render_click()
+      on_thread!(pane, explorer.id)
+      assert has_element?(panel, "#aqua-panel-day-name", "explorer's thread")
+      assert has_element?(panel, ~s(.aqua-panel-head [data-face="explorer"]))
+      # The pane inside the panel draws it, for the page they share.
+      assert drawn?(pane, "explorer", face(here, "explorer"))
+    end
+
+    test "a page reads each drawing once, a former member's history included, and none where nobody is named",
+         %{conn: conn, athanor: athanor, here: here, thread: room} do
+      member!(here, "explorer")
+      actor = Sanctum.Context.actor(here)
+      quiet = open_reading(conn, athanor, room)
+      assert has_element?(quiet, "[id$=-pane]")
+      assert drawings_read(quiet) == []
+
+      for name <- ["explorer", "gone"], do: {:ok, _} = Threads.crew_thread(actor, room.id, name)
+      request!(here, room, "former", "look")
+      pane = open_reading(conn, athanor, room)
+      for name <- ["explorer", "gone", "former"], do: assert(drawn?(pane, name, face(here, name)))
+      reads = drawings_read(pane)
+      assert {Enum.uniq(reads), length(reads) > 2} == {reads, true}
+    end
+
+    # The pane opened with every drawing it reads told to this test, `face/2`'s
+    # own reads among none of them.
+    defp open_reading(conn, athanor, room) do
+      Prima.Test.Env.put_app_env(:cyfr, :faces_seen_by, self())
+
+      Prima.Test.Env.put_app_env(
+        :arca,
+        :test_storage_adapter,
+        PrismWeb.ThreadPaneLiveTest.Drawings
+      )
+
+      pane = open_pane(conn, athanor, room)
+      _ = render(pane)
+      Application.delete_env(:cyfr, :faces_seen_by)
+      pane
+    end
+
+    # Those the pane read, whatever another open pane did meanwhile.
+    defp drawings_read(%{pid: pid} = pane, seen \\ []) do
+      receive do
+        {:drawing, ^pid, file} -> drawings_read(pane, [file | seen])
+      after
+        0 -> seen
+      end
+    end
   end
 
   describe "the archive" do

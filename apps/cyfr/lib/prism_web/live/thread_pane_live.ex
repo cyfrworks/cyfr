@@ -315,7 +315,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:thread, nil)
       |> assign(:members, member_labels(ctx))
       |> assign(:roster, roster)
-      |> assign(:faces, if(roster == [], do: %{}, else: Aqua.faces(ctx, @face)))
+      |> assign(:faces, %{})
       |> assign(:preparing?, preparing?)
       # Before the socket connects the model's status is not read, and is
       # pending: no status is made up from agents never asked for.
@@ -481,13 +481,12 @@ defmodule PrismWeb.ThreadPaneLive do
       {true, %{} = thread} ->
         follow_thread(socket.assigns.context.instance, thread)
         live = Aqua.thread_state(socket.assigns.context.instance, thread.id, thread.athanor_id)
-        {socket, rows} = draw_rows(socket, thread)
+        {socket, rows} = socket |> relatives(thread) |> draw_rows(thread)
 
         socket
         |> apply_live(live)
         |> to_newest()
         |> assign(:stop_ends, stop_ends(socket.assigns.context, thread))
-        |> relatives(thread)
         |> seen(rows |> Enum.map(& &1.seq) |> Enum.max(fn -> nil end))
 
       _ ->
@@ -542,6 +541,7 @@ defmodule PrismWeb.ThreadPaneLive do
     socket =
       socket
       |> hold_cards(every)
+      |> wear_faces(every)
       |> assign(:titles, Enum.reduce(every, socket.assigns.titles, &card_titles(&2, ctx, &1)))
       |> stream(:messages, drawn, reset: true)
       |> assign(:requests, requests)
@@ -809,22 +809,31 @@ defmodule PrismWeb.ThreadPaneLive do
   defp read_children(%{assigns: %{thread: %{kind: kind, id: id}}} = socket)
        when kind in @rooms do
     case Threads.children(Sanctum.Context.actor(socket.assigns.context), id) do
-      children when is_list(children) -> socket |> assign(:children, children) |> known_faces()
+      children when is_list(children) -> assign(socket, :children, children)
       {:error, _} -> socket
     end
   end
 
   defp read_children(socket), do: socket
 
-  # A member taken out of the crew keeps its lines, so its face is drawn
-  # too: read again only when a thread names one there is no face of.
-  defp known_faces(%{assigns: %{children: children, faces: faces}} = socket) do
-    names = Enum.map(children, & &1.agent)
-    if Enum.all?(names, &is_map_key(faces, &1)), do: socket, else: read_faces(socket)
+  # The faces of every crew member the pane names: the thread's own, those
+  # of a room's crew threads, and those of the lines in `rows`, read together
+  # once for the names there is no face of yet. A member taken out of the
+  # crew keeps its lines, so it has a face too.
+  defp wear_faces(%{assigns: %{faces: faces, context: ctx} = assigns} = socket, rows) do
+    named =
+      List.wrap(crew?(assigns.thread) && assigns.thread.agent) ++
+        Enum.map(assigns.children, & &1.agent) ++ for(row <- rows, name = member(row), do: name)
+
+    case Enum.uniq(for name <- named, is_binary(name), not is_map_key(faces, name), do: name) do
+      [] -> socket
+      missing -> assign(socket, :faces, Map.merge(faces, Aqua.faces(ctx, @face, missing)))
+    end
   end
 
-  defp read_faces(%{assigns: %{children: children, context: ctx}} = socket),
-    do: assign(socket, :faces, Aqua.faces(ctx, @face, Enum.map(children, & &1.agent)))
+  # The faces shown, drawn anew once a crew member's file changed.
+  defp redraw_faces(%{assigns: %{faces: faces, context: ctx}} = socket),
+    do: assign(socket, :faces, Aqua.faces(ctx, @face, Map.keys(faces)))
 
   # The crew threads of the members the roster holds; a member taken out
   # of the crew keeps its thread, unlisted.
@@ -1381,7 +1390,7 @@ defmodule PrismWeb.ThreadPaneLive do
   # as it is. While the athanor is still being prepared there is nothing
   # to read yet; the fill's own notice reads it.
   def handle_info(%Cyfr.Bus.AgentsChanged{}, socket),
-    do: socket |> read_faces() |> readiness_moved()
+    do: socket |> redraw_faces() |> readiness_moved()
 
   def handle_info(%Cyfr.Bus.VaultEntryChanged{}, socket), do: readiness_moved(socket)
   def handle_info(%Cyfr.Bus.Entries{}, socket), do: readiness_moved(socket)
@@ -1403,7 +1412,6 @@ defmodule PrismWeb.ThreadPaneLive do
             socket
             |> assign(:preparing?, false)
             |> assign(:roster, roster)
-            |> read_faces()
             |> assign(:model_ready, model_ready(ctx, agents(ctx)))
             |> load_models()
 
@@ -1455,6 +1463,7 @@ defmodule PrismWeb.ThreadPaneLive do
   defp handle_thread_event(socket, :message, row) do
     socket
     |> hold_card(row)
+    |> wear_faces([row])
     |> then(&if(drawn?(row), do: upsert_message(&1, row), else: &1))
     |> assign(:turn_replied, socket.assigns.turn_replied or replied?(row, socket))
   end
@@ -1468,7 +1477,7 @@ defmodule PrismWeb.ThreadPaneLive do
     request =
       row |> Map.merge(%{replies: replies, outcome: nil}) |> as_stored(socket.assigns.context)
 
-    socket |> read_children() |> put_request(request)
+    socket |> read_children() |> wear_faces([row]) |> put_request(request)
   end
 
   # A reply answers every request its payload names, as its write did, and
@@ -1485,7 +1494,7 @@ defmodule PrismWeb.ThreadPaneLive do
     socket =
       if Map.has_key?(requests, row.reply_to), do: socket, else: upsert_message(socket, row)
 
-    read_children(socket)
+    socket |> read_children() |> wear_faces([row])
   end
 
   # A turn may start for a message queued earlier — the sender's draft of
@@ -2388,7 +2397,7 @@ defmodule PrismWeb.ThreadPaneLive do
       tabindex="-1"
       class="flex min-h-0 flex-1 min-w-0 flex-col focus:outline-none"
     >
-      <.faces faces={@faces} within={@dom <> "-pane"} />
+      <.faces id={@dom <> "-faces"} faces={@faces} />
       <header
         :if={status?(assigns)}
         class="flex items-center justify-between gap-2 border-b border-border-default px-3 py-1"

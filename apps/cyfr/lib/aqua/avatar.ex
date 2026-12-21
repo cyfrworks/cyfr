@@ -8,21 +8,23 @@ defmodule Aqua.Avatar do
 
   ## A set is a scroll's folder
 
-  The parts stand beside a scroll named `avatars`, in a pack's
-  `skills/avatars/` (`Aqua.Files.Packs`): the scroll says how a part is
-  drawn, `set.json` how the parts fit (`Aqua.Avatar.Set`), and each part
-  is one drawing at `<slot>/<name>.svg` (`Aqua.Avatar.Drawing`). The
-  character is a part too, so nothing here knows which animal it is. CYFR's
-  own set ships in the pack `cyfr` and follows the release with it. A pack
-  whose folder has a `set.json` holds a set of its own, named by the pack,
-  a pack brought in among them; one without adds its parts to `cyfr`'s. A
-  part is named `<pack>:<name>`.
+  The parts stand beside a scroll in a pack's `skills/avatars/`
+  (`Aqua.Files.Packs`, which says what a pack and a scroll are): the scroll
+  says how a part is drawn, `set.json` how the parts fit
+  (`Aqua.Avatar.Set`), and each part is one drawing at
+  `<slot>/<name>.svg` (`Aqua.Avatar.Drawing`). The character is a part
+  too, so nothing here knows which animal it is. CYFR's own set ships in
+  the pack `cyfr` and follows the release with it. A pack whose folder has
+  a `set.json` holds a set of its own, named by the pack, a pack brought
+  in among them; one without adds its parts to `cyfr`'s, at most
+  100 of them in all, the person's own pack's first. A part is named
+  `<pack>:<name>`.
 
   Being files of a pack, they cost what a scroll's files do: a program
   that loads packs carries the drawings in its copy, a part added is a
   new copy at its next session, and the scroll is one line of Aqua's list
-  of scrolls. The pack's switch, which is about what programs carry, hides
-  no avatar.
+  of scrolls. The pack's switch, which is about what programs and Aqua
+  read as scrolls, hides no part and refuses none.
 
   ## A crew member's avatar
 
@@ -30,21 +32,24 @@ defmodule Aqua.Avatar do
 
       avatar:
         set: "cyfr"                 # the set, `cyfr` when absent
-        palette: "plum"             # one of the set's, or a colour
-        head: "cyfr:capybara"       # a slot's part
+        palette: "#a7a6a3"          # one of the set's, or a colour
+        arcane: "#55d5ef"           # the light of everything lit
+        head: "mine:otter"          # a slot's part
         hat: "mine:crown"
         hat.main: "#a83232"         # that part's own colours
         hat.accent: "#f2eee7"
 
-  A slot it does not name is empty. A part that is gone is not drawn, and
+  The light is one for the whole face, whatever part is lit, and until it is
+  chosen it is the colour of the program or key the member runs on; a part's
+  own colours never change it. A slot it does not name is empty. A part that is gone is not drawn, and
   a slot that is never empty falls back to the one below. A member with no
-  avatar wears what its name picks from the shipped parts, the same each
+  avatar wears what its name picks from the set's own parts, the same each
   time: each part is scored with the name and the highest wins, so a part
   added to a release changes the few faces it wins and no other.
 
-  ## What a part may do
+  ## What a part may do, and cost
 
-  Nothing. `admit/3` refuses, as any write into the pack is made, a part
+  Nothing. `admit/2` refuses, as any write into the pack is made, a part
   that holds more than shapes in plain colours. A drawing is read by that
   same rule each time it is drawn, since a pack brought in is kept as its
   author made it, and what is drawn is text written anew from what was
@@ -52,7 +57,10 @@ defmodule Aqua.Avatar do
   (`data:image/svg+xml`), in which a browser runs no script and fetches
   nothing.
 
-  One call reads each file it needs once, however many members wear it.
+  A file past its bound is known by its size and never read. One call reads
+  each file it needs once, however many members wear it and at however many
+  sizes. A face is at most 18 KB, of files read and of text written: one
+  whose parts come to more is drawn as its name's own, never cut short.
   """
 
   alias Aqua.Avatar.Colour
@@ -66,38 +74,82 @@ defmodule Aqua.Avatar do
   @scroll "avatars"
   @record "set.json"
   @part ".svg"
-  @max_parts 100
+  @max_parts 60
+  @max_added 100
   @max_choices 48
+  # A name a crew file may hold, its pack's and its part's together.
+  @max_ref 255
+  @max_face 18 * 1024
+  # A person's own scroll of parts, as the first part they add makes it.
+  @manifest """
+  ---
+  name: "avatars"
+  description: "My avatar parts"
+  ---
+
+  The avatar parts I added.
+  """
 
   @tones ~w(main accent)
 
   @type avatar :: %{String.t() => String.t()}
 
-  @typedoc "One part offered: its name, title and picture, and its file when the person may remove it."
+  @typedoc """
+  One part offered: its name, title and picture, the tones a person may
+  change each with the colour it is drawn in, and its file when the person
+  may remove it.
+  """
   @type offer :: %{
           ref: String.t(),
           title: String.t(),
           picture: String.t(),
-          tones: [String.t()],
+          tones: [{String.t(), Colour.t()}],
           file: String.t() | nil
         }
 
   # ---------------------------------------------------------------------------
-  # Names
+  # A part of the person's own
   # ---------------------------------------------------------------------------
 
-  @doc "The scroll of a pack that holds its avatar parts, by its full name."
-  @spec scroll(String.t()) :: String.t()
-  def scroll(pack), do: Packs.full_name(pack, @scroll)
-
   @doc """
-  A new part's name and its path inside `pack`, from its slot and the name
-  of the file a person chose: that name's letters and digits in lower
-  case, `part` when it has none, and numbered while `taken` holds it, so a
-  file added never writes over one that is there.
+  Adds the drawing a person chose, `bytes` of the file named `filename`, to
+  `slot` of the set shown, `set`: into that set's own pack where it is the
+  person's, and for CYFR's into the person's pack `mine`. One edit of the
+  pack, which makes the scroll with it where there is none, so a refusal
+  leaves nothing. The part is named by the file's letters and digits, and
+  numbered while that name is taken in the pack as it is then. Answers the
+  part's name, or a refusal in one sentence.
   """
-  @spec part(String.t(), String.t(), String.t(), [String.t()]) :: {String.t(), String.t()}
-  def part(pack, slot, filename, taken) do
+  @spec add(Context.t(), String.t(), String.t(), String.t(), binary()) ::
+          {:ok, String.t()} | {:error, term()}
+  def add(%Context{} = ctx, set, slot, filename, bytes) do
+    with {:ok, sets} <- sets(ctx),
+         %{record: record} = shown <- sets[set] || {:error, :not_found},
+         true <- Enum.any?(record.slots, &(&1.slot == slot)) || {:error, :not_found},
+         pack when is_binary(pack) <- add_to(sets, shown) || {:error, :not_found},
+         {:ok, _drawing} <- drawn(bytes, filename),
+         {:ok, [_slot, file]} <-
+           Packs.add_beside(ctx, pack, @scroll, @manifest, bytes, fn held ->
+             # The set the part is for, as the pack stands under the edit.
+             if [@record] in held == (pack == set),
+               do: {:ok, [slot, free_name(filename, slot, held) <> @part]},
+               else: refuse("Open the avatar again: its parts changed.")
+           end) do
+      {:ok, Packs.full_name(pack, part_name(file))}
+    end
+  end
+
+  defp drawn(bytes, filename) do
+    with {:error, sentence} <- Drawing.read(bytes, shown_name(filename)), do: refuse(sentence)
+  end
+
+  # A file by the name the person knows it by, short enough for a sentence.
+  defp shown_name(filename) do
+    name = Path.basename(filename)
+    if String.length(name) > 40, do: String.slice(name, 0, 39) <> "…", else: name
+  end
+
+  defp free_name(filename, slot, held) do
     name =
       filename
       |> Path.basename()
@@ -110,13 +162,20 @@ defmodule Aqua.Avatar do
 
     name = if name == "", do: "part", else: name
 
-    name =
-      [name]
-      |> Stream.concat(Stream.map(Stream.iterate(2, &(&1 + 1)), &"#{name}-#{&1}"))
-      |> Enum.find(&(Packs.full_name(pack, &1) not in taken))
+    [name]
+    |> Stream.concat(Stream.map(Stream.iterate(2, &(&1 + 1)), &"#{name}-#{&1}"))
+    |> Enum.find(&([slot, &1 <> @part] not in held))
+  end
 
-    {Packs.full_name(pack, name),
-     Enum.join([AquaPath.skills_dirname(), @scroll, slot, name <> @part], "/")}
+  # The one pack a person's own part goes to for a set: the set's, where it
+  # is theirs, and `mine` for CYFR's, unless `mine` holds a set itself. None
+  # for a set that was brought in, which is kept as it came.
+  defp add_to(sets, %{name: name, own: own}) do
+    cond do
+      name in own -> name
+      name == Packs.cyfr() and not is_map_key(sets, Packs.mine()) -> Packs.mine()
+      true -> nil
+    end
   end
 
   # ---------------------------------------------------------------------------
@@ -142,7 +201,7 @@ defmodule Aqua.Avatar do
 
     with :ok <- Enum.find_value(changed, :ok, &refusal/1) do
       if changed != [] and Enum.count(next, &part?/1) > @max_parts,
-        do: refuse("A pack holds at most #{@max_parts} avatar parts: remove one first"),
+        do: refuse("Remove one of your avatar parts first: a pack holds #{@max_parts}."),
         else: :ok
     end
   end
@@ -152,18 +211,21 @@ defmodule Aqua.Avatar do
 
   defp part?(_other), do: false
 
+  defp refusal({[], _bytes}),
+    do: refuse("Name the file something else: skills/avatars is a folder.")
+
   defp refusal({[@record], bytes}) do
     case Set.read(bytes) do
       {:ok, _record} -> nil
-      {:error, words} -> refuse("#{@record} #{words}")
+      {:error, sentence} -> refuse(sentence)
     end
   end
 
   defp refusal({[slot, file], bytes}) do
     if Set.slot_name?(slot) and part_name(file) != nil do
-      case Drawing.read(bytes) do
+      case Drawing.read(bytes, file) do
         {:ok, _drawing} -> nil
-        {:error, words} -> refuse("#{file} #{words}: an avatar part is shapes in plain colours")
+        {:error, sentence} -> refuse(sentence)
       end
     else
       misplaced([slot, file])
@@ -176,13 +238,13 @@ defmodule Aqua.Avatar do
     if not String.ends_with?(List.last(rel), ".md"),
       do:
         refuse(
-          "#{Enum.join(rel, "/")} is no avatar part: a part is skills/avatars/<slot>/<name>.svg"
+          "Put #{List.last(rel)} in a slot's folder as an SVG: skills/avatars/<slot>/<name>.svg."
         )
   end
 
   defp part_name(file) do
     name = Path.rootname(file, @part)
-    if name != file and AquaPath.valid_name?(name), do: name
+    if name != file and AquaPath.valid_name?(name) and byte_size(name) <= 64, do: name
   end
 
   defp refuse(sentence), do: {:error, {:invalid_argument, sentence}}
@@ -201,7 +263,8 @@ defmodule Aqua.Avatar do
 
   def check(%{} = avatar) when map_size(avatar) <= @max_choices do
     Enum.reduce_while(avatar, {:ok, %{}}, fn {key, value}, {:ok, kept} ->
-      case is_binary(key) and is_binary(value) and choice(String.split(key, "."), value) do
+      case is_binary(key) and is_binary(value) and byte_size(value) <= @max_ref and
+             choice(String.split(key, "."), value) do
         {:ok, value} -> {:cont, {:ok, Map.put(kept, key, value)}}
         _other -> {:halt, {:error, :avatar_invalid}}
       end
@@ -215,6 +278,8 @@ defmodule Aqua.Avatar do
   defp choice(["palette"], value) do
     with :error <- Colour.parse(value), do: valid(AquaPath.valid_name?(value), value)
   end
+
+  defp choice(["arcane"], value), do: Colour.parse(value)
 
   defp choice([slot], value),
     do: valid(Set.slot_name?(slot) and match?({:ok, _, _}, Packs.split_name(value)), value)
@@ -232,31 +297,63 @@ defmodule Aqua.Avatar do
   # ---------------------------------------------------------------------------
 
   @doc """
-  The avatars of the athanor's crew at `size` pixels, by name, each the
-  address of an image. `names` are drawn too: a member taken out of the
-  crew, whose lines stay, wears what its name picks once its file is gone.
-  None when the store cannot be read.
+  The avatars of the crew members `names` at `size` pixels, by name, each
+  the address of an image; at a list of sizes, such a map by size, from
+  the same reading. A member whose file is gone wears what its name picks.
+  The soul is no crew member and has none. None when the store cannot be
+  read.
   """
   @spec faces(Context.t(), pos_integer(), [String.t()]) :: %{String.t() => String.t()}
-  def faces(%Context{} = ctx, size, names \\ []) when is_integer(size) do
-    with {:ok, sets} <- sets(ctx),
-         {:ok, agents, _errors} <- AquaAgent.list(ctx) do
-      crew = Map.new(for a <- agents, not AquaPath.soul?(a.name), do: {a.name, a})
+  @spec faces(Context.t(), [pos_integer()], [String.t()]) ::
+          %{pos_integer() => %{String.t() => String.t()}}
+  def faces(ctx, size, names) when is_integer(size), do: faces(ctx, [size], names)[size]
 
+  def faces(%Context{} = ctx, sizes, names) when is_list(sizes) do
+    names = names |> Enum.uniq() |> Enum.reject(&AquaPath.soul?/1)
+
+    with [_ | _] <- names,
+         {:ok, sets} <- sets(ctx) do
       worn =
-        for name <- Enum.uniq(Map.keys(crew) ++ names), not AquaPath.soul?(name) do
-          member = Map.get(crew, name, %{})
+        for name <- names do
+          member = member(ctx, name)
           {name, look(sets, member[:avatar], name), runs_on(member)}
         end
 
-      drawings = read(ctx, sets, Enum.flat_map(worn, fn {_name, look, _on} -> refs(look) end))
-      Map.new(worn, fn {name, look, on} -> {name, draw(look, drawings, on, size)} end)
+      held = read(ctx, sets, for({_name, look, _on} <- worn, do: look))
+      drawn = for {name, look, on} <- worn, do: {name, on, drawn_at(sizes, look, held, on)}
+
+      # A face past the bound is its name's own, whose parts are read then.
+      over = for {name, on, nil} <- drawn, do: {name, look(sets, nil, name), on}
+      held = read(ctx, sets, for({_name, look, _on} <- over, do: look))
+
+      plain =
+        for {name, look, on} <- over, do: {name, on, drawn_at(sizes, look, held, on)}
+
+      for size <- sizes, into: %{} do
+        {size, for({name, _on, %{^size => face}} <- drawn ++ plain, into: %{}, do: {name, face})}
+      end
     else
-      _unread -> %{}
+      _none -> Map.new(sizes, &{&1, %{}})
     end
   end
 
-  # What a member runs on, as a set's `glow` names it.
+  # A look at each size, or nil when one is past what a face may be.
+  defp drawn_at(sizes, look, held, on) do
+    faces = for size <- sizes, face = draw(look, held, on, size), into: %{}, do: {size, face}
+    if map_size(faces) == length(sizes), do: faces
+  end
+
+  defp member(ctx, name) do
+    with true <- AquaPath.valid_name?(name),
+         {:ok, bytes} <- Arca.get(Context.actor(ctx), AquaPath.agent_file(name)),
+         {:ok, member} <- AquaAgent.parse(name, bytes) do
+      member
+    else
+      _gone -> %{}
+    end
+  end
+
+  # What a member runs on, as a set's `arcane` names it.
   defp runs_on(%{program: program}) when is_binary(program), do: program
 
   defp runs_on(%{brain_ref: ref}) when is_binary(ref) do
@@ -271,29 +368,35 @@ defmodule Aqua.Avatar do
   @doc """
   What a crew member's avatar is chosen from: the sets, and the parts of
   the one it wears with a picture of each, its colours, and the avatar as
-  it stands, every choice said (`worn`), the one its name picks when it has
+  it stands, every choice said (`worn`; the light only when it is chosen, and
+  as it shows in `arcane`), the one its name picks when it has
   none, and the pack a part of the person's own is added to, nil for a set
-  that was brought in, which is kept as it came. `brain` is the member's
-  `program` or `brain_ref`, whose light it wears.
+  that takes none (`add/5`). `picture` is nil while what is worn comes to
+  more than a face may be. `brain` is the member's `program` or
+  `brain_ref`, whose light it wears.
   """
   @spec wardrobe(Context.t(), String.t(), avatar() | nil, map()) ::
           {:ok, map()} | {:error, term()}
-  def wardrobe(%Context{} = ctx, name, avatar, brain \\ %{}) do
+  def wardrobe(%Context{} = ctx, name, avatar, brain) do
     with {:ok, sets} <- sets(ctx) do
       look = look(sets, avatar, name)
       set = look.set
-      all = for {slot, parts} <- set.parts, {ref, _path} <- parts, do: {slot, ref}
-      drawings = read(ctx, sets, for({slot, ref} <- all, do: {set.name, slot, ref}))
+      on = runs_on(brain)
+      # Every part of the set, each as a look of its own.
+      parts =
+        for {slot, ref, _path} <- set.parts, do: %{look | parts: %{slot => part(ref, nil, nil)}}
+
+      held = read(ctx, sets, parts)
 
       [%{slot: first} = character | _] = set.record.slots
-      body = {character, drawings[{set.name, first, picked(first, set, name, true)}]}
+      body = {character, held.drawings[{set.name, first, picked(first, set, name, true)}]}
 
       slots =
         for slot <- set.record.slots do
           offers =
-            for {ref, path} <- Enum.sort(Map.get(set.parts, slot.slot, %{})),
-                %{} = drawing <- [drawings[{set.name, slot.slot, ref}]],
-                do: offer(set, slot, ref, path, drawing, body)
+            for {ref, path} <- Enum.sort(held(set, slot.slot)),
+                %{} = drawing <- [held.drawings[{set.name, slot.slot, ref}]],
+                do: offer(set, slot, ref, path, drawing, body, arcane(look, on))
 
           Map.merge(slot, %{offers: offers})
         end
@@ -305,32 +408,25 @@ defmodule Aqua.Avatar do
          slots: slots,
          palette: set.record.palette,
          swatches: set.record.swatches,
+         arcane: Map.put(set.record.arcane, :shown, arcane(look, on)),
          worn: said(look),
-         picture: draw(look, drawings, runs_on(brain), 128),
+         picture: draw(look, held, on, 128),
          add_to: add_to(sets, set)
        }}
     end
   end
 
-  # CYFR's set takes parts from any pack that is no set itself, `mine`
-  # first.
-  defp add_to(sets, %{name: name, own: own}) do
-    cond do
-      name in own -> name
-      name != Packs.cyfr() -> nil
-      not is_map_key(sets, Packs.mine()) -> Packs.mine()
-      true -> @scroll
-    end
-  end
-
-  defp offer(set, slot, ref, path, drawing, body) do
+  defp offer(set, slot, ref, path, drawing, body, arcane) do
     {:ok, pack, name} = Packs.split_name(ref)
 
     %{
       ref: ref,
       title: title(name),
-      picture: picture(set, slot, drawing, body),
-      tones: Enum.filter(@tones, &(&1 in drawing.names)),
+      picture: picture(set, slot, drawing, body, arcane),
+      tones:
+        for {tone, drawn} <- drawing.tones, tone in @tones do
+          {tone, if(tone == "main", do: drawing.main, else: drawing.accent) || drawn}
+        end,
       file: if(pack in set.own, do: Enum.join(path, "/"))
     }
   end
@@ -353,6 +449,7 @@ defmodule Aqua.Avatar do
           into: %{},
           do: {key, value}
 
+    parts = if look.arcane, do: Map.put(parts, "arcane", look.arcane), else: parts
     Map.merge(parts, %{"set" => look.set.name, "palette" => look.palette})
   end
 
@@ -364,102 +461,112 @@ defmodule Aqua.Avatar do
   # and its parts' paths. A record that cannot be read makes no set, and
   # its parts are offered nowhere.
   defp sets(ctx) do
-    actor = Context.actor(ctx)
     _seeded = Aqua.Files.Seed.ensure(ctx)
 
-    with {:ok, packs} <- packs(actor) do
-      held = for pack <- packs, %{} = folder <- [folder(actor, pack)], do: folder
+    with {:ok, folders} <- Packs.beside_scrolls(ctx, @scroll) do
+      held = for folder <- folders, %{} = parts <- [folder(ctx, folder)], do: parts
       {sets, added} = Enum.split_with(held, &(&1.record != nil))
       sets = Map.new(sets, &{&1.name, &1})
 
       case sets[Packs.cyfr()] do
-        nil ->
-          if sets == %{}, do: {:error, :not_found}, else: {:ok, sets}
-
-        shipped ->
-          {:ok, Map.put(sets, Packs.cyfr(), Enum.reduce(added, shipped, &added/2))}
+        nil -> if sets == %{}, do: {:error, :not_found}, else: {:ok, sets}
+        shipped -> {:ok, Map.put(sets, Packs.cyfr(), with_added(shipped, added))}
       end
     end
   end
 
-  defp added(folder, set) do
-    parts =
-      Map.merge(set.parts, folder.parts, fn _slot, ours, theirs -> Map.merge(ours, theirs) end)
-
-    %{set | parts: parts, own: folder.own ++ set.own}
+  # CYFR's set with the parts of the packs that hold none of their own, in
+  # the packs' order, up to the bound.
+  defp with_added(shipped, folders) do
+    parts = folders |> Enum.flat_map(& &1.parts) |> Enum.take(@max_added)
+    %{shipped | parts: shipped.parts ++ parts, own: Enum.flat_map([shipped | folders], & &1.own)}
   end
 
-  defp packs(actor) do
-    case Arca.list_typed(actor, AquaPath.scrolls_root()) do
-      {:ok, entries} ->
-        {:ok, Enum.sort(for {name, :dir} <- entries, AquaPath.valid_name?(name), do: name)}
-
-      {:error, _} = error ->
-        error
-    end
-  end
-
-  defp folder(actor, pack) do
+  # A pack's folder as a set or an addition to one: its record, nil when it
+  # has none, and its parts, `{slot, name, path}`.
+  defp folder(ctx, %{pack: pack, origin: origin, files: files}) do
     dir = AquaPath.scroll_dir(pack, @scroll)
 
-    with {:ok, [_ | _] = leaves} <- Arca.list_recursive(actor, dir),
-         {:ok, record} <- record(actor, dir, leaves) do
+    with {:ok, record} <- record(ctx, dir, files) do
       parts =
-        for(
-          leaf <- leaves,
-          [slot, file] <- [Enum.drop(leaf, length(dir))],
-          Set.slot_name?(slot),
-          name = part_name(file),
-          do: {slot, Packs.full_name(pack, name), leaf}
-        )
-        |> Enum.sort()
-        |> Enum.take(@max_parts)
-        |> Enum.group_by(&elem(&1, 0), fn {_slot, ref, leaf} -> {ref, leaf} end)
-        |> Map.new(fn {slot, named} -> {slot, Map.new(named)} end)
+        for [slot, file] <- files,
+            Set.slot_name?(slot),
+            name = part_name(file),
+            ref = Packs.full_name(pack, name),
+            byte_size(ref) <= @max_ref,
+            do: {slot, ref, dir ++ [slot, file]}
 
       %{
         name: pack,
         record: record,
-        parts: parts,
-        own: if(own?(actor, pack), do: [pack], else: [])
+        parts: Enum.take(parts, @max_parts),
+        own: if(origin == "own", do: [pack], else: [])
       }
     else
-      _none -> nil
+      _unread -> nil
     end
   end
 
-  defp record(actor, dir, leaves) do
-    if (dir ++ [@record]) in leaves do
-      with {:ok, bytes} <- Arca.get(actor, dir ++ [@record]), do: Set.read(bytes)
+  defp record(ctx, dir, files) do
+    if [@record] in files do
+      path = dir ++ [@record]
+
+      with size when is_integer(size) <- size(ctx, path, Set.max_bytes()),
+           {:ok, bytes} <- Arca.get(Context.actor(ctx), path),
+           do: Set.read(bytes)
     else
       {:ok, nil}
     end
   end
 
-  defp own?(actor, pack) do
-    with {:ok, raw} <- Arca.get(actor, AquaPath.pack_dir(pack) ++ [AquaPath.record_name()]),
-         {:ok, %{origin: origin}} <- Packs.decode_record(raw) do
-      origin == "own"
-    else
-      _unread -> false
+  # A file's bytes when they are at most `most`, asked of the store before a
+  # byte of it is read; nil for a longer one, and for none.
+  defp size(ctx, path, most) do
+    case Arca.usage(Context.actor(ctx), path) do
+      {:ok, %{files: 1, bytes: bytes}} when bytes <= most -> bytes
+      _past_or_gone -> nil
     end
   end
 
-  # The drawings of `refs`, each file read once. One that is gone, or that
-  # no part may be, is nil and drawn nowhere.
-  defp read(ctx, sets, refs) do
-    actor = Context.actor(ctx)
+  defp held(set, slot), do: for({^slot, ref, path} <- set.parts, into: %{}, do: {ref, path})
 
-    Map.new(Enum.uniq(refs), fn {set, slot, ref} = key ->
-      with path when is_list(path) <- sets[set].parts[slot][ref],
-           {:ok, bytes} <- Arca.get(actor, path),
-           {:ok, drawing} <- Drawing.read(bytes) do
-        {key, drawing}
-      else
-        _none -> {key, nil}
+  # The drawings `looks` wear, by part, and the size of each file; each file
+  # is read once, its size asked first. A drawing is nil when its file is
+  # gone or past its bound, or is one no part may be, and drawn nowhere;
+  # nothing is read for a look that does not fit.
+  defp read(ctx, sets, looks) do
+    sizes =
+      for {set, slot, ref} = key <- looks |> Enum.flat_map(&refs/1) |> Enum.uniq(), into: %{} do
+        path = held(sets[set], slot)[ref]
+        {key, path && {path, size(ctx, path, Drawing.max_bytes())}}
       end
-    end)
+
+    keys = for look <- looks, fits?(look, sizes), key <- refs(look), uniq: true, do: key
+    %{sizes: sizes, drawings: Map.new(keys, &{&1, drawing(ctx, sizes[&1])})}
   end
+
+  # Whether the files a look wears together are within what a face may be.
+  defp fits?(look, sizes) do
+    look
+    |> refs()
+    |> Enum.sum_by(fn key ->
+      case sizes[key] do
+        {_path, size} when is_integer(size) -> size
+        _none -> 0
+      end
+    end) <= @max_face
+  end
+
+  defp drawing(ctx, {path, size}) when is_integer(size) do
+    with {:ok, bytes} <- Arca.get(Context.actor(ctx), path),
+         {:ok, drawing} <- Drawing.read(bytes) do
+      drawing
+    else
+      _none -> nil
+    end
+  end
+
+  defp drawing(_ctx, _none), do: nil
 
   # ---------------------------------------------------------------------------
   # Choosing
@@ -474,7 +581,7 @@ defmodule Aqua.Avatar do
 
     parts =
       for %{slot: slot, always: always} <- set.record.slots, into: %{} do
-        held = Map.get(set.parts, slot, %{})
+        held = held(set, slot)
 
         cond do
           chosen? and is_map_key(held, avatar[slot]) ->
@@ -491,7 +598,8 @@ defmodule Aqua.Avatar do
     %{
       set: set,
       parts: Map.reject(parts, &(elem(&1, 1) == nil)),
-      palette: palette(set, avatar, name)
+      palette: palette(set, avatar, name),
+      arcane: avatar["arcane"]
     }
   end
 
@@ -501,9 +609,7 @@ defmodule Aqua.Avatar do
   # change no face it was not chosen for.
   defp picked(slot, set, name, always) do
     own =
-      for {ref, _path} <- Map.get(set.parts, slot, %{}),
-          String.starts_with?(ref, set.name <> ":"),
-          do: ref
+      for {^slot, ref, _path} <- set.parts, String.starts_with?(ref, set.name <> ":"), do: ref
 
     highest(if(always, do: own, else: [nil | own]), {name, slot})
   end
@@ -530,10 +636,10 @@ defmodule Aqua.Avatar do
   # ---------------------------------------------------------------------------
 
   # The one place a character is put together: what stands behind it, then
-  # each slot in the set's order.
-  defp draw(look, drawings, on, size) do
+  # each slot in the set's order. Nil for one past what a face may be.
+  defp draw(look, %{sizes: sizes, drawings: drawings}, on, size) do
     %{set: %{name: name, record: record}} = look
-    named = named(record, look.palette, on)
+    named = named(record, look.palette, arcane(look, on))
 
     layers =
       for slot <- record.slots,
@@ -548,13 +654,14 @@ defmodule Aqua.Avatar do
         |> placed(drawing.place, slot.box)
       end
 
-    image({0, 0, record.canvas, record.canvas}, size, drawn)
+    if fits?(look, sizes) and IO.iodata_length(drawn) <= @max_face,
+      do: image({0, 0, record.canvas, record.canvas}, size, drawn)
   end
 
   # One part in its own colours, for the picture it is chosen by: alone, or
   # on the character where the part says little without it.
-  defp picture(%{record: record}, slot, drawing, {_character, body} = under) do
-    named = named(record, hd(record.palette.choices).name, nil)
+  defp picture(%{record: record}, slot, drawing, {_character, body} = under, arcane) do
+    named = named(record, hd(record.palette.choices).name, arcane)
     slot_at = slot.at
     layers = if slot.dressed and body, do: [under, {slot, drawing}], else: [{slot, drawing}]
 
@@ -571,14 +678,19 @@ defmodule Aqua.Avatar do
     image(slot.view, 64, drawn)
   end
 
+  # The one light of a face: the colour chosen, or that of what the member
+  # runs on.
+  defp arcane(%{arcane: nil, set: %{record: %{arcane: %{by: by}}}}, on),
+    do: by[on] || by["default"]
+
+  defp arcane(%{arcane: chosen}, _on), do: chosen
+
   # The colours every part of an avatar shares: the character's and the
   # light's.
-  defp named(record, palette, on) do
-    glow = record.glow[on] || record.glow["default"]
-
+  defp named(record, palette, arcane) do
     record.palette
     |> palette_colours(palette)
-    |> Map.merge(%{"glow" => glow, "glow-core" => Colour.lighter(glow, 0.35)})
+    |> Map.merge(%{"glow" => arcane, "glow-core" => Colour.lighter(arcane, 0.35)})
   end
 
   defp palette_colours(%{choices: [first | _] = choices, main: main}, chosen) do

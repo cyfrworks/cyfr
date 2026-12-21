@@ -63,8 +63,10 @@ the colour it has until then:
 - `var(--main, #82384c)` and `var(--accent, #d4a650)`: the part's own two.
   Write the light and dark tones of one with the same name, and name the
   middle tone on the `svg` as `data-main` or `data-accent`.
-- `var(--glow, #55d5ef)`: the light, which takes the colour of what the crew
-  member runs on. `var(--glow-core, #c4f0f9)` is its pale middle.
+- `var(--glow, #55d5ef)`: everything lit, whatever it is on: a wire, a lens, a
+  liquid, a flame, a crystal. It is one colour for the whole face, the person's
+  Arcane colour, so never draw a lit thing in the part's own two or in a colour
+  of its own. `var(--glow-core, #c4f0f9)` is its pale middle.
 - On a character: `var(--fur, #cca466)`, `var(--line, #775927)`,
   `var(--snout, #9d7535)`, `var(--ear, #775927)`, `var(--shade, #775927)`.
 
