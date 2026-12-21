@@ -3271,7 +3271,7 @@ func (args *EntryCreateArgs) UnmarshalJSON(data []byte) error {
 type EntryDeleteArgs struct {
 	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
 	Reference string `json:"reference"`
-	// What the person was shown goes with the entry (read it with action=removal first): only those registrations are taken, and the standing answers are forgotten only when it said so and no version of the name remains.
+	// What the person was shown goes with the entry (read it with action=removal first): only those registrations are taken, and the standing answers are forgotten only when `answers` is true and no version of the name remains.
 	Shown EntryDeleteArgsShown `json:"shown"`
 }
 
@@ -3298,7 +3298,7 @@ func (args *EntryDeleteArgs) UnmarshalJSON(data []byte) error {
 type EntryDeleteArgsShown struct {
 	// The ids of the schedules, feeds and webhooks it showed.
 	Registrations []string `json:"registrations"`
-	// Whether it said the standing answers are forgotten.
+	// Whether it showed the last version of the name, whose standing answers are forgotten with it.
 	Answers bool `json:"answers"`
 	// The shares digest it answered, when it named a tincture's shares (absent: it showed none). The removal is refused as changed unless the shares stand exactly as shown.
 	Shares Field[string] `json:"shares,omitzero"`
@@ -12514,7 +12514,7 @@ type EntryRemovalAnswer struct {
 	Last bool `json:"last"`
 	// What would go with it
 	Related []EntryRemovalAnswerRelatedItem `json:"related"`
-	// What a person is shown, in order
+	// What a person is told goes beside the release and its files, none when nothing does
 	Sentences []string `json:"sentences"`
 	// The digest of a tincture's shares, null when none are bound
 	Shares *string `json:"shares"`

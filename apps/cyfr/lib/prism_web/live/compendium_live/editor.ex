@@ -15,8 +15,4 @@ defmodule PrismWeb.CompendiumLive.Editor do
     do: "Push failed: #{msg}"
 
   def format_push_error(reason), do: "Push failed: " <> PrismWeb.Ops.error_message(reason)
-
-  # Reagents are listed before tinctures.
-  def kind_sort_order("r"), do: 0
-  def kind_sort_order("t"), do: 1
 end

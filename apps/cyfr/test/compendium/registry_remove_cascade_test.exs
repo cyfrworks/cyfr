@@ -437,7 +437,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     {:ok, preview} = Compendium.removal_preview(owner, ref)
     assert %{id: share_id, kind: "share", name: "with everyone"} in preview.related
 
-    assert "Its share with everyone is revoked, so no one visits it through it." in preview.sentences
+    assert preview.sentences == ["The people you shared it with can no longer open it."]
 
     assert {:ok, %{removed_with: removed}} = delete(owner, ref, shown(owner, ref))
     assert %{kind: "share", name: "with everyone"} in removed
@@ -932,9 +932,9 @@ defmodule Compendium.RegistryRemoveCascadeTest do
   end
 
   # What the page and `cyfr remove` show is the removal read's own
-  # sentences, worded as the store does it: a webhook is revoked and its
-  # name retired, never "turned off".
-  test "the removal read says what goes, a webhook revoked and its name not used again",
+  # one sentence: one registration of a kind by its name, several by their
+  # count, and none at all when only the release and its files go.
+  test "the removal read says what else goes, in one sentence or none",
        %{ctx: ctx} do
     publish!(ctx, "first", "1.0.0")
     row = schedule!(ctx, "nightly", "r:local.first")
@@ -950,31 +950,24 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     assert Enum.sort(Enum.map(related, & &1.id)) ==
              Enum.sort([row.id, hook_id(ctx, "on-push"), hook_id(ctx, "on-pull")])
 
-    [deleted, files, revoked, answers] = sentences
-    assert deleted == "It is deleted from this athanor with its schedule nightly."
-    assert files == "Its files leave the disk with it, and CYFR keeps no other copy."
+    assert sentences == ["Its schedule nightly and 2 webhooks go with it."]
 
-    assert revoked =~
-             ~r/^Its webhook on-p[a-z]+ and webhook on-p[a-z]+ are revoked, and their names are not used again\.$/
+    said = fn reference ->
+      {:ok, %{sentences: sentences}} =
+        Sanctum.Gate.call_external("entry", ctx, %{
+          "action" => "removal",
+          "reference" => reference
+        })
 
-    assert answers == "The standing answers given for it in this athanor are forgotten."
+      sentences
+    end
 
     publish!(ctx, "second", "1.0.0")
+    assert said.("r:local.second:1.0.0") == []
     hook!(ctx, "lone", "r:local.second")
-
-    assert {:ok,
-            %{
-              sentences: [
-                _deleted,
-                _files,
-                "Its webhook lone is revoked, and its name is not used again.",
-                _
-              ]
-            }} =
-             Sanctum.Gate.call_external("entry", ctx, %{
-               "action" => "removal",
-               "reference" => "r:local.second:1.0.0"
-             })
+    assert said.("r:local.second:1.0.0") == ["Its webhook lone goes with it."]
+    publish!(ctx, "second", "2.0.0")
+    assert said.("r:local.second:1.0.0") == []
   end
 
   # The preview asks the delete's own question first: a release that is

@@ -407,7 +407,7 @@ defmodule PrismWeb.SystemLayer do
 
   @doc """
   Ask the person a page's own yes or no on the layer `id` of this view
-  (`Prompt.ask/2`): `ask`'s `title`, `sentence` and `label`, the act's
+  (`Prompt.ask/2`): `ask`'s `title`, `sentence` (nil for none) and `label`, the act's
   name on its right button, and the `event` (with `params`, none when
   absent) its act sends back to the view or component whose `socket`
   asked.
@@ -3203,7 +3203,9 @@ defmodule PrismWeb.SystemLayer do
         role="dialog"
         aria-modal="true"
         aria-labelledby={"#{@id}-title"}
-        aria-describedby={@shown && @shown.kind != :question && "#{@id}-description"}
+        aria-describedby={
+          @shown && @shown.kind != :question && sentence(@shown) && "#{@id}-description"
+        }
         class="system-card m-auto w-full bg-transparent text-text-primary backdrop:bg-scrim/35"
       >
         <%!-- Aqua looks on while somebody's work asks for leave, and never
@@ -3268,9 +3270,10 @@ defmodule PrismWeb.SystemLayer do
           >
             <.icon name="close" />
           </button>
-          <%!-- A question's card says what it asks in its heading alone. --%>
+          <%!-- A question's card says what it asks in its heading alone, as
+              does an ask whose title says it all. --%>
           <p
-            :if={@shown.kind != :question}
+            :if={@shown.kind != :question and sentence(@shown) != nil}
             id={"#{@id}-description"}
             class="-mt-2 text-read text-text-secondary"
           >

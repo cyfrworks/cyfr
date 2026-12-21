@@ -34,7 +34,6 @@ defmodule PrismWeb.CompendiumLive do
       |> assign(:active_nav, "compendium")
       # HEEx reads assigns, so expose the publisher as an assign.
       |> assign(:local_publisher, @local_publisher)
-      |> assign(:entries, [])
       |> assign(:grouped, %{})
       |> assign(:kind_filter, nil)
       |> assign(:loading, true)
@@ -301,11 +300,10 @@ defmodule PrismWeb.CompendiumLive do
      })}
   end
 
-  # Before the person confirms, the confirmation says what goes with the
-  # component in the preview's own sentences: the `entry.removal` read
-  # `cyfr remove` shows too (`Compendium.removal_preview/2`). The card
-  # carries what it showed in its own params, and its confirm takes only
-  # that.
+  # The card says what else goes with the entry in the preview's own
+  # sentences (`Compendium.removal_preview/2`), none when nothing does. It
+  # carries what the preview named in its own params, and its confirm takes
+  # only that.
   def handle_event("ask_remove", %{"ref" => ref}, socket),
     do: {:noreply, ask_removal(socket, ref)}
 
@@ -617,7 +615,13 @@ defmodule PrismWeb.CompendiumLive do
     ctx = socket.assigns.context
     tag = CyfrWeb.ContextGuard.capture(ctx)
     args = %{"limit" => 1000}
-    args = if kind = socket.assigns.kind_filter, do: Map.put(args, "kind", kind), else: args
+
+    args =
+      case socket.assigns.kind_filter do
+        nil -> args
+        "canvas" -> Map.put(args, "kind", "t")
+        kind -> Map.put(args, "kind", kind)
+      end
 
     start_async(socket, :entries, fn -> {tag, call_tool(ctx, "entry.list", args)} end,
       supervisor: Prism.TaskSupervisor
@@ -819,17 +823,28 @@ defmodule PrismWeb.CompendiumLive do
   end
 
   defp apply_filter(socket) do
-    groups = socket.assigns[:entry_groups] || []
+    grouped = Enum.group_by(socket.assigns[:entry_groups] || [], &section/1)
 
     grouped =
-      groups
-      |> Enum.group_by(fn g -> g.kind end)
-      |> Enum.into(%{})
+      case socket.assigns.kind_filter do
+        nil -> grouped
+        shown -> Map.take(grouped, [shown])
+      end
 
-    socket
-    |> assign(:entries, groups)
-    |> assign(:grouped, grouped)
+    assign(socket, :grouped, grouped)
   end
+
+  # The page's sections, in order: an entry's kind, with the tinctures
+  # that are canvases, as the newest version's manifest declares it, apart
+  # from those a person opens as apps.
+  @sections ~w(r t canvas)
+
+  defp sections, do: @sections
+
+  defp section(%{kind: "t", latest: latest}),
+    do: if(Prism.Frames.canvas?(latest), do: "canvas", else: "t")
+
+  defp section(%{kind: kind}), do: kind
 
   defp group_by_entry(entries),
     do: Compendium.group_by_entry(entries)
@@ -882,18 +897,22 @@ defmodule PrismWeb.CompendiumLive do
 
   # --- Display helpers ---
 
-  # Each kind's plural, the word its group is headed by, and its sentence.
+  # Each section's heading, its word and that word's sentence.
   defp kind_label("r"), do: "Reagents"
   defp kind_label("t"), do: "Tinctures"
+  defp kind_label("canvas"), do: "Canvases"
 
   defp kind_sentence("r"), do: Prima.Glossary.sentence(:reagent)
   defp kind_sentence("t"), do: Prima.Glossary.sentence(:tincture)
+  defp kind_sentence("canvas"), do: Prima.Glossary.sentence(:canvas)
 
   defp kind_word("r"), do: "reagent"
   defp kind_word("t"), do: "tincture"
+  defp kind_word("canvas"), do: "canvas"
 
   defp kind_badge_color("r"), do: "bg-surface-overlay text-text-primary underline"
   defp kind_badge_color("t"), do: "bg-warning-surface text-status-warning"
+  defp kind_badge_color("canvas"), do: "bg-work-surface text-status-success"
 
   defp entries_count(1), do: "1 entry"
   defp entries_count(count), do: "#{count} entries"
@@ -924,8 +943,10 @@ defmodule PrismWeb.CompendiumLive do
   # An entry as a sentence names it for a person: its name, with its
   # version when the reference names one, never its kind or publisher.
   # The reference stays the listing's and the controls' value.
-  # The card says the answers are forgotten only for a last version, and
-  # its confirm forgets them only then.
+  # The confirm forgets the standing answers only for a last version. A
+  # version beside others is named by its number; a name's only one is not.
+  # What a tincture saved stays (`Arca.FrameState`), so the title says
+  # files and never data.
   defp ask_remove(socket, ref, preview) do
     shown =
       Map.reject(
@@ -937,10 +958,12 @@ defmodule PrismWeb.CompendiumLive do
         fn {_key, value} -> is_nil(value) end
       )
 
+    name = if preview.last, do: extract_name(ref), else: named(ref)
+
     SystemLayer.ask(socket, %{
-      title: "Remove #{named(ref)}?",
-      sentence: Enum.join(preview.sentences, " "),
-      label: "Remove entry",
+      title: "Remove #{name} and its files?",
+      sentence: if(preview.sentences != [], do: Enum.join(preview.sentences, " ")),
+      label: "Remove",
       event: "remove",
       params: %{"ref" => ref, "shown" => shown}
     })
@@ -1051,8 +1074,11 @@ defmodule PrismWeb.CompendiumLive do
   end
 
   # The version-row badge for a provenance label. "Yours" (user) is the
-  # default state and carries no badge noise.
-  defp provenance_badge("bundled"), do: {"bundled", "bg-surface-overlay text-text-secondary"}
+  # default state and carries no badge noise. A version that comes with
+  # CYFR is the one that is reset and never removed.
+  defp provenance_badge("bundled"),
+    do: {"Comes with CYFR", "bg-surface-overlay text-text-secondary"}
+
   defp provenance_badge("remote"), do: {"remote", "bg-surface-overlay text-status-info"}
   defp provenance_badge(_user_or_nil), do: nil
 
@@ -1061,8 +1087,7 @@ defmodule PrismWeb.CompendiumLive do
   @impl true
   def render(assigns) do
     sorted_groups =
-      assigns.grouped
-      |> Enum.sort_by(fn {kind, _} -> Editor.kind_sort_order(kind) end)
+      for kind <- @sections, groups = assigns.grouped[kind], do: {kind, groups}
 
     assigns = assign(assigns, :sorted_groups, sorted_groups)
 
@@ -1322,7 +1347,7 @@ defmodule PrismWeb.CompendiumLive do
             All
           </button>
           <button
-            :for={kind <- Prima.EntryRef.kinds()}
+            :for={kind <- sections()}
             phx-click="filter_kind"
             phx-value-kind={kind}
             class={"inline-flex items-center px-3 py-1.5 rounded-full text-note font-semibold transition-colors #{if @kind_filter == kind, do: kind_badge_color(kind), else: "bg-surface-overlay text-text-secondary hover:text-text-secondary"}"}
@@ -1343,12 +1368,12 @@ defmodule PrismWeb.CompendiumLive do
         Your entries could not be read: {@entries_refusal}
       </p>
 
-      <div :if={!@loading && !@entries_refusal && @entries == []} class="py-8">
+      <div :if={!@loading && !@entries_refusal && @sorted_groups == []} class="py-8">
         <.empty_state message="No entries found" />
       </div>
 
-      <!-- Grouped entry tables, one for each kind -->
-      <div :if={!@loading && @entries != []} class="space-y-6">
+      <!-- Grouped entry tables, one for each section -->
+      <div :if={!@loading && @sorted_groups != []} class="space-y-6">
         <section :for={{kind, groups} <- @sorted_groups} data-kind={kind}>
           <div class="flex items-center gap-2 mb-1">
             <h3 class="text-note font-semibold text-text-primary">{kind_label(kind)}</h3>
@@ -1358,6 +1383,11 @@ defmodule PrismWeb.CompendiumLive do
           </div>
           <p class="mb-3 text-note text-text-secondary" data-glossary={kind_word(kind)}>
             {kind_sentence(kind)}
+            <.link
+              :if={kind == "canvas"}
+              navigate={PrismWeb.Nav.href("/settings/preferences#canvases", @athanor_route)}
+              class="underline hover:text-text-primary"
+            >Choose yours in Preferences.</.link>
           </p>
           <.card>
             <%!-- A table while the page (its main, a size container) holds its
@@ -1565,6 +1595,7 @@ defmodule PrismWeb.CompendiumLive do
                                             class="text-label px-2 py-0.5 text-status-warning"
                                             phx-click="ask_reset"
                                             phx-value-ref={ver_ref}
+                                            title="Put it back as it came with CYFR"
                                           >
                                             Reset
                                           </.button>

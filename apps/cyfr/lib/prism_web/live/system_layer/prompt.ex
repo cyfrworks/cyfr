@@ -82,7 +82,8 @@ defmodule PrismWeb.SystemLayer.Prompt do
       as `said` why its answer was refused or its choice cleared, and
       `unread` while its last read failed;
     * `:ask` — a page's own yes or no, with no record and no passkey
-      (`ask/2`): the `title`, `sentence` and `label` the card says, the
+      (`ask/2`): the `title`, `sentence` (nil when the title says it all)
+      and `label` the card says, the
       last on its one act, and what that act sends back, held here and
       never drawn: the page's `event` with its `params`, to `to`, the
       view (its pid) or the component (`{pid, cid}`) that asked.
@@ -227,8 +228,8 @@ defmodule PrismWeb.SystemLayer.Prompt do
   def question(_entry), do: {:error, :invalid_prompt}
 
   @doc """
-  The `:ask` prompt for a page's yes or no: `ask`'s `title`, `sentence`,
-  `label` and `event`, and its `params` (none when absent), sent back to
+  The `:ask` prompt for a page's yes or no: `ask`'s `title`, `sentence`
+  (nil for none), `label` and `event`, and its `params` (none when absent), sent back to
   `to` on the card's act. A `made_at` instant names, in the title, when
   the thing asked about was made, for one that is otherwise like another;
   `safe: true` marks an act that takes nothing away, whose button is not
@@ -405,7 +406,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
            subject
        )
        when map_size(subject) == 6 and is_map(params) and not is_struct(params) do
-    if Enum.all?([title, sentence, label, event], &ref?/1) and
+    if Enum.all?([title, label, event], &ref?/1) and (is_nil(sentence) or ref?(sentence)) and
          Enum.all?(Map.keys(params), &is_binary/1) and reply_to?(to),
        do: {:ok, subject},
        else: {:error, :invalid_prompt}
