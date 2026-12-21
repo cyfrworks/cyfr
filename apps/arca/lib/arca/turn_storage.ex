@@ -5677,6 +5677,46 @@ defmodule Arca.TurnStorage do
   def question(%Prima.Actor{}, _thread_id, _row_id), do: {:error, :no_athanor}
 
   @doc """
+  Whether a program's question waits on its person in the room `room_id`
+  (a daily or a workspace thread) or in a crew member's thread under it:
+  what a room shows as needing its person beside a waiting card.
+  """
+  @spec question_waits?(Prima.Actor.t(), String.t()) :: {:ok, boolean()} | {:error, term()}
+  def question_waits?(%Prima.Actor{athanor_id: athanor_id} = actor, room_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(room_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.question_waits?", fn ->
+      {:ok, waiting_question?(athanor_id, room_threads(athanor_id, room_id))}
+    end)
+  end
+
+  def question_waits?(%Prima.Actor{}, _room_id), do: {:error, :no_athanor}
+
+  @doc """
+  The crew members of the room `room_id` whose own thread holds a program's
+  question waiting on its person, by name: what the room's open requests
+  say of each, never the question.
+  """
+  @spec members_asking(Prima.Actor.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
+  def members_asking(%Prima.Actor{athanor_id: athanor_id} = actor, room_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(room_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.members_asking", fn ->
+      {:ok,
+       Arca.Repo.all(
+         from(m in Message,
+           join: c in Thread,
+           on: c.id == m.thread_id and c.athanor_id == m.athanor_id,
+           where: m.athanor_id == ^athanor_id and m.kind == "question" and m.status == "pending",
+           where: c.kind == "crew" and c.parent_id == ^room_id,
+           distinct: true,
+           select: c.agent
+         )
+       )}
+    end)
+  end
+
+  def members_asking(%Prima.Actor{}, _room_id), do: {:error, :no_athanor}
+
+  @doc """
   A program's question's states, as its row's `status` holds them:
   `pending` until it ends once, by its person's reply the program took
   (`answered`, `submitted`, `declined`), by its program (`withdrawn`), by

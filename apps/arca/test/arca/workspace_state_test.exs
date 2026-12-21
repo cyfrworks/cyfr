@@ -592,6 +592,8 @@ defmodule Arca.WorkspaceStateTest do
       c = start!(a, c)
       asked = question!(a, c, "q2")
       assert {state(a, w), rule(a, w)} == {"needs_you", "needs_you"}
+      # The room's open request names its member as waiting on its person.
+      assert TurnStorage.members_asking(a, w.id) == {:ok, [c.agent]}
 
       # The program withdraws it: the room goes back to its work.
       scope = %{thread: c.thread_id, agent: c.agent, turn: %{id: c.id, fence: c.fence}}
@@ -605,6 +607,7 @@ defmodule Arca.WorkspaceStateTest do
 
       assert {withdrawn.id, withdrawn.status} == {asked.id, "withdrawn"}
       assert {state(a, w), rule(a, w)} == {"open", "open"}
+      assert TurnStorage.members_asking(a, w.id) == {:ok, []}
     end
   end
 

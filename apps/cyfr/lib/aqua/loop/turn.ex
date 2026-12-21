@@ -269,12 +269,23 @@ defmodule Aqua.Loop.Turn do
   # none.
   defp requests(ctx, %{kind: kind, id: thread_id}) when kind in @rooms do
     case Tape.pending_requests(ctx, thread_id) do
-      rows when is_list(rows) -> rows
+      rows when is_list(rows) -> asking(ctx, thread_id, rows)
       {:error, _} -> []
     end
   end
 
   defp requests(_ctx, _thread), do: []
+
+  # A request whose member waits on its person for a question its program
+  # asked says so: Aqua is told whom it waits for, never the question.
+  defp asking(_ctx, _thread_id, []), do: []
+
+  defp asking(ctx, thread_id, rows) do
+    case Arca.TurnStorage.members_asking(Sanctum.Context.actor(ctx), thread_id) do
+      {:ok, asking} -> Enum.map(rows, &Map.put(&1, :asks_person?, &1.addressee in asking))
+      {:error, _unread} -> rows
+    end
+  end
 
   # How many of the room's cards are open and wait, for the soul's turn
   # when it is offered `card.put`; counts that cannot be read are said in
