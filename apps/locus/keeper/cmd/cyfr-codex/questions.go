@@ -138,14 +138,14 @@ func commandApproval(params json.RawMessage) (brainwire.Question, *question, err
 	if json.Unmarshal(params, &p) != nil || json.Unmarshal(params, &raw) != nil || raw.Available == nil {
 		return brainwire.Question{}, nil, brainwire.ErrNotCarried
 	}
-	title := "Would you like to run the following command?"
+	title := titleCommand
 	switch {
 	case p.Kind == "writeStdin":
-		title = "Would you like to send input to the existing terminal?"
+		title = titleStdin
 	case p.Kind != "" && p.Kind != "command":
 		return brainwire.Question{}, nil, brainwire.ErrNotCarried
 	case p.Network != nil:
-		title = fmt.Sprintf("Do you want to approve network access to %q?", p.Network.Host)
+		title = fmt.Sprintf(titleNetwork, p.Network.Host)
 	}
 	var options []option
 	for _, decision := range *raw.Available {
@@ -169,18 +169,18 @@ func commandOption(decision json.RawMessage, network bool) (option, bool) {
 		switch plain {
 		case "accept":
 			if network {
-				return option{"Yes, just this once", brainwire.AllowOnce, answer}, true
+				return option{labelOnce, brainwire.AllowOnce, answer}, true
 			}
-			return option{"Yes, proceed", brainwire.AllowOnce, answer}, true
+			return option{labelProceed, brainwire.AllowOnce, answer}, true
 		case "acceptForSession":
 			if network {
-				return option{"Yes, and allow this host for this conversation", brainwire.AllowAlways, answer}, true
+				return option{labelHostForNow, brainwire.AllowAlways, answer}, true
 			}
-			return option{"Yes, and don't ask again for this command in this session", brainwire.AllowAlways, answer}, true
+			return option{labelCommandForNow, brainwire.AllowAlways, answer}, true
 		case "decline":
-			return option{"No, continue without running it", brainwire.RejectOnce, answer}, true
+			return option{labelDeclineCommand, brainwire.RejectOnce, answer}, true
 		case "cancel":
-			return option{"No, and tell Codex what to do differently", brainwire.RejectOnce, answer}, true
+			return option{labelCancel, brainwire.RejectOnce, answer}, true
 		}
 		return option{}, false
 	}
@@ -200,11 +200,11 @@ func commandOption(decision json.RawMessage, network bool) (option, bool) {
 	switch {
 	case amended.Execpolicy != nil && len(amended.Execpolicy.Amendment) > 0:
 		prefix := strings.Join(amended.Execpolicy.Amendment, " ")
-		return option{"Yes, and don't ask again for commands that start with `" + prefix + "`", brainwire.AllowAlways, answer}, true
+		return option{fmt.Sprintf(labelPrefix, prefix), brainwire.AllowAlways, answer}, true
 	case amended.Network != nil && amended.Network.Amendment.Action == "allow":
-		return option{"Yes, and allow this host in the future", brainwire.AllowAlways, answer}, true
+		return option{labelHostAllow, brainwire.AllowAlways, answer}, true
 	case amended.Network != nil && amended.Network.Amendment.Action == "deny":
-		return option{"No, and block this host in the future", brainwire.RejectAlways, answer}, true
+		return option{labelHostBlock, brainwire.RejectAlways, answer}, true
 	}
 	return option{}, false
 }
@@ -221,10 +221,10 @@ func (d *driver) fileApproval(params json.RawMessage) (brainwire.Question, *ques
 	}
 	decide := func(d string) any { return map[string]any{"decision": d} }
 	about := &brainwire.About{Name: "fileChange", Kind: brainwire.KindEdit, Detail: d.changing[p.ItemID]}
-	return permission(words("Would you like to make the following edits?", p.Reason), about, []option{
-		{"Yes, proceed", brainwire.AllowOnce, decide("accept")},
-		{"Yes, and don't ask again for these files", brainwire.AllowAlways, decide("acceptForSession")},
-		{"No, and tell Codex what to do differently", brainwire.RejectOnce, decide("cancel")},
+	return permission(words(titleEdits, p.Reason), about, []option{
+		{labelProceed, brainwire.AllowOnce, decide("accept")},
+		{labelFiles, brainwire.AllowAlways, decide("acceptForSession")},
+		{labelCancel, brainwire.RejectOnce, decide("cancel")},
 	})
 }
 
@@ -253,15 +253,15 @@ func permissionsApproval(params json.RawMessage) (brainwire.Question, *question,
 		}
 		return answer
 	}
-	text := words("Would you like to grant these permissions?", p.Reason)
+	text := words(titlePermissions, p.Reason)
 	if len(asked) > 0 {
 		text += "\n" + strings.Join(asked, "\n")
 	}
 	return permission(text, nil, []option{
-		{"Yes, grant these permissions for this turn", brainwire.AllowOnce, grant("turn", false)},
-		{"Yes, grant for this turn with strict auto review", brainwire.AllowOnce, grant("turn", true)},
-		{"Yes, grant these permissions for this session", brainwire.AllowAlways, grant("session", false)},
-		{"No, continue without permissions", brainwire.RejectOnce, map[string]any{"permissions": map[string]any{}, "scope": "turn"}},
+		{labelGrantTurn, brainwire.AllowOnce, grant("turn", false)},
+		{labelGrantStrict, brainwire.AllowOnce, grant("turn", true)},
+		{labelGrantSession, brainwire.AllowAlways, grant("session", false)},
+		{labelNoGrant, brainwire.RejectOnce, map[string]any{"permissions": map[string]any{}, "scope": "turn"}},
 	})
 }
 
@@ -305,14 +305,14 @@ func elicitation(params json.RawMessage) (brainwire.Question, *question, error) 
 // as Codex words them: once, remembered for the session or for good where
 // Codex offers that (`persist`), and Cancel.
 func toolApproval(message, server string, persist []string, params json.RawMessage) (brainwire.Question, *question, error) {
-	options := []option{{"Allow", brainwire.AllowOnce, elicit("accept", map[string]any{}, nil)}}
+	options := []option{{labelAllow, brainwire.AllowOnce, elicit("accept", map[string]any{}, nil)}}
 	if slices.Contains(persist, "session") {
-		options = append(options, option{"Allow for this session", brainwire.AllowAlways, elicit("accept", map[string]any{}, map[string]any{"persist": "session"})})
+		options = append(options, option{labelAllowSession, brainwire.AllowAlways, elicit("accept", map[string]any{}, map[string]any{"persist": "session"})})
 	}
 	if slices.Contains(persist, "always") {
-		options = append(options, option{"Allow and don't ask me again", brainwire.AllowAlways, elicit("accept", map[string]any{}, map[string]any{"persist": "always"})})
+		options = append(options, option{labelAllowAlways, brainwire.AllowAlways, elicit("accept", map[string]any{}, map[string]any{"persist": "always"})})
 	}
-	options = append(options, option{"Cancel", brainwire.RejectOnce, elicit("cancel", nil, nil)})
+	options = append(options, option{labelToolCancel, brainwire.RejectOnce, elicit("cancel", nil, nil)})
 	about := &brainwire.About{Name: "mcpToolCall", Kind: brainwire.KindOther, Detail: brainwire.InputDetail(params, "", "")}
 	q, held, err := permission(message, about, options)
 	q.Decline, held.decline, held.declineAllowed = true, elicit("decline", nil, nil), true

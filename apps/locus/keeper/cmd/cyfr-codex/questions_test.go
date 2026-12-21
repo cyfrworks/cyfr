@@ -74,7 +74,7 @@ func TestEachOfCodexsQuestionsIsCarriedWithItsOwnChoices(t *testing.T) {
 			"1", `{"decision":{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["touch","out.txt"]}}}`},
 		{"network", "Do you want to approve network access to \"example.com\"?\nTo make the file",
 			map[string]any{"name": "commandExecution", "kind": "run", "detail": "/bin/bash -lc 'touch out.txt'"}, false,
-			[][3]any{{"0", "Yes, just this once", "allow_once"}, {"1", "Yes, and allow this host for this conversation", "allow_always"},
+			[][3]any{{"0", "Yes, just this once", "allow_once"}, {"1", labelHostForNow, "allow_always"},
 				{"2", "Yes, and allow this host in the future", "allow_always"}, {"3", "No, and block this host in the future", "reject_always"},
 				{"4", "No, continue without running it", "reject_once"}, {"5", "No, and tell Codex what to do differently", "reject_once"}},
 			"3", `{"decision":{"applyNetworkPolicyAmendment":{"network_policy_amendment":{"action":"deny","host":"example.com"}}}}`},
