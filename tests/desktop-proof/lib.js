@@ -191,7 +191,8 @@ export const signedOut = async () => !rail() || await js(rail().webContents, `do
 // The content: the view of the app's window showing a page of the device
 // or the CYFR.
 export function content() {
-  return views().find((w) => /^https?:/.test(w.webContents.getURL()) && !w.webContents.getURL().startsWith(LOOPBACK + "/rail/"))
+  return views().find((w) => /^https?:/.test(w.webContents.getURL()) &&
+    !["/rail/", "/update/"].some((own) => w.webContents.getURL().startsWith(LOOPBACK + own)))
 }
 
 export async function contentAt(test, what) {

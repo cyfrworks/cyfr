@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Update CYFR's page cyfr serves (internal/desktop/assets/update.js), run
-// over the elements its own page has: it says how an update ended, in its
-// status and its window's title, only for a run its own yes started and it
-// saw run, or when the update reopened the app on it (updated); any other
-// record, a terminal's update's last one among them, stays under What the
-// last update said, with its time.
+// The card's page cyfr serves (internal/desktop/assets/update.js), run over
+// the elements its own page has: what each kind of card draws, what its
+// presses name, when it takes the keyboard, and that a line leaves by itself.
 
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
@@ -17,51 +14,93 @@ const asset = (name) => readFileSync(new URL(`../../internal/desktop/assets/${na
 const script = asset("update.js")
 const page = asset("update.html")
 
-// The page opened at hash, its elements as its markup starts them; its
-// reads never answer, and show is called as they would.
-function opened(hash = "#read=r") {
-  const elements = new Map()
+// The page as main loads it, its elements as its markup starts them; its
+// reads never answer, and show is called as they would. `went` is where it
+// navigated, its height given out of it (sizes), and `later` its timers.
+function opened() {
+  const elements = new Map(), went = [], later = [], onDocument = {}
   for (const [tag, id] of page.matchAll(/<[a-z0-9]+\b[^>]*\bid="([a-z]+)"[^>]*>/g)) {
-    const listeners = {}
-    elements.set(id, {hidden: /\shidden[\s>]/.test(tag), textContent: "", href: "", replaceChildren() {}, focus() {},
-      addEventListener: (type, f) => { listeners[type] = f }, fire: (type) => listeners[type]?.({})})
+    const listeners = {}, e = {hidden: /\shidden[\s>]/.test(tag), textContent: "", href: /href="([^"]*)"/.exec(tag)?.[1] ?? "", className: "", children: [], attributes: {},
+      replaceChildren(...c) { e.children = c }, focus() { e.focused = true }, setAttribute(k, v) { e.attributes[k] = v },
+      getBoundingClientRect: () => ({height: 100.2}),
+      addEventListener: (type, f) => { listeners[type] = f }, fire: (type) => listeners[type]?.({})}
+    elements.set(id, e)
   }
-  const stored = new Map()
-  const document = {title: "Update CYFR", getElementById: (id) => elements.get(id), createElement: () => ({}), addEventListener() {}}
-  const context = vm.createContext({URLSearchParams, document, location: {hash}, history: {replaceState() {}},
+  const stored = new Map(), root = {dataset: {}}
+  const document = {getElementById: (id) => elements.get(id), createElement: () => ({}), documentElement: root,
+    addEventListener: (type, f) => { onDocument[type] = f }}
+  const context = vm.createContext({URL, URLSearchParams, Math, JSON, document, location: {hash: "#read=r&as=foot&scheme=dark", assign: (to) => went.push(to)},
+    history: {replaceState() {}}, addEventListener() {}, navigator: {clipboard: {writeText: async (text) => { context.copied = text }}},
+    setTimeout: (f, ms) => later.push({f, ms}), clearTimeout: () => later.splice(0),
     sessionStorage: {getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v)}, fetch: () => new Promise(() => {})})
   vm.runInContext(script, context)
-  return {show: (r) => context.show(r), $: (id) => elements.get(id), document}
+  const $ = (id) => elements.get(id)
+  return {show: (r) => context.show(r), $, went, later, root, context, escape: () => onDocument.keydown({key: "Escape"}),
+    presses: () => went.filter((to) => !to.startsWith("/update/size")), sizes: () => went.filter((to) => to.startsWith("/update/size")),
+    says: () => $("says").children.map((p) => p.textContent),
+    drawn: () => ["title", "command", "yes", "copy", "no", "more", "details", "close"].filter((id) => !$(id).hidden)}
 }
 
-const EARLIER = "The CYFR app is release 1.0.0."
-const read = {offer: {offer: 1, app: "1.0.0", target: "1.1.0", step: "app", says: []}, record: EARLIER, outcome: EARLIER, at: "2026-11-24 12:00 UTC", seq: 2}
+const control = {step: "app", label: "Update app"}
 
-test("a record this page's yes did not start stays under its time, an update run at a terminal meanwhile or not", () => {
+test("a line says one sentence, takes no keyboard, and leaves by itself", () => {
   const p = opened()
-  p.show(read)
-  p.show({...read, running: true, seq: 3})
-  p.show({...read, seq: 4})
-  assert.equal(p.document.title, "Update CYFR — release 1.1.0")
-  assert.equal(p.$("status").hidden, true)
-  assert.equal(p.$("when").textContent, "What the last update said, last written 2026-11-24 12:00 UTC")
+  assert.deepEqual({...p.root.dataset}, {as: "foot", scheme: "dark"}, "drawn as main says the rail is")
+  p.show({card: {kind: "line", says: ["The app is now 0.0.2."]}, seq: 1})
+  assert.deepEqual([p.$("card").hidden, p.says(), p.drawn()], [false, ["The app is now 0.0.2."], []])
+  assert.deepEqual(p.sizes(), ["/update/size?height=121&at=person&keys=0"], "beside the person, no control standing")
+  assert.deepEqual(p.presses(), [])
+  assert.equal(p.later.length, 1)
+  assert.ok(p.later[0].ms >= 5000, "long enough to read")
+  p.later[0].f()
+  assert.deepEqual(p.presses(), ["/update/close"])
 })
 
-test("the run this page's yes started, and saw run, is said once it ends", () => {
+test("the question says what a person must know, its yes names it by its number, and the keyboard is on Not now", () => {
   const p = opened()
-  p.show(read)
-  p.$("yes").fire("click")
-  p.show({...read, running: true, seq: 3})
-  const ended = "The CYFR app of release 1.1.0 did not verify (x); nothing was changed and CYFR runs as it did"
-  p.show({...read, record: ended, outcome: ended, failed: true, seq: 4})
-  assert.equal(p.document.title, `Update CYFR — ${ended} — release 1.1.0`)
-  assert.equal(p.$("status").textContent, ended)
-  assert.equal(p.$("status").className, "failed", "a refusal draws apart from a success")
+  p.show({control, card: {kind: "question", title: "Update CYFR to 0.0.2?", says: ["a", "b"], details: "the whole", offer: 7}, seq: 1})
+  assert.deepEqual([p.$("title").textContent, p.says(), p.drawn()], ["Update CYFR to 0.0.2?", ["a", "b"], ["title", "yes", "no", "more"]])
+  assert.deepEqual([p.$("yes").textContent, p.$("yes").href, p.$("no").href, p.$("no").focused], ["Update", "/update/start?offer=7", "/update/close", true])
+  assert.deepEqual(p.sizes(), ["/update/size?height=121&at=control&keys=1"])
+  assert.equal(p.later.length, 0, "it waits for an answer")
+  p.escape()
+  assert.deepEqual(p.presses(), ["/update/close"], "Escape is Not now")
 })
 
-test("the app the update reopened on this page says how that update ended", () => {
-  const p = opened("#read=r&updated=1")
-  p.show({...read, offer: {offer: 1, app: "1.1.0", says: []}, outcome: "The CYFR app is release 1.1.0."})
-  assert.equal(p.document.title, "Update CYFR — The CYFR app is release 1.1.0.")
-  assert.equal(p.$("status").className, "", "a success draws as one")
+test("what failed is one sentence with Try again for its own step, and what the update printed is behind Details", () => {
+  const p = opened()
+  p.show({control, card: {kind: "failed", says: ["The download did not finish. Nothing was changed."], details: "printed", step: "app"}, seq: 1})
+  assert.deepEqual([p.drawn(), p.$("yes").textContent, p.$("yes").href], [["yes", "more", "close"], "Try again", "/update/press?step=app"])
+  assert.deepEqual(p.sizes(), ["/update/size?height=121&at=control&keys=0"], "it comes by itself, so it takes no keyboard")
+  assert.equal(p.$("more").attributes["aria-expanded"], "false")
+  p.$("more").fire("click")
+  assert.deepEqual([p.$("details").hidden, p.$("details").textContent, p.$("more").attributes["aria-expanded"]], [false, "printed", "true"])
+  p.$("more").fire("click")
+  assert.equal(p.$("details").hidden, true)
+  p.show({control, card: {kind: "failed", says: ["The newest release could not be read. Try again later."]}, seq: 2})
+  assert.deepEqual(p.drawn(), ["close"], "no Try again and no Details where cyfr gives none")
+})
+
+test("a restart still wanted is one sentence with Restart, the app's own step", () => {
+  const p = opened()
+  p.show({control, card: {kind: "restart", says: ["Restart the app to finish the update to 0.0.2."], step: "app"}, seq: 1})
+  assert.deepEqual([p.drawn(), p.$("yes").textContent, p.$("yes").href], [["yes", "close"], "Restart", "/update/press?step=app"])
+  assert.deepEqual(p.sizes(), ["/update/size?height=121&at=control&keys=0"], "it comes by itself, so it takes no keyboard")
+})
+
+test("a command to run in a terminal is shown whole and copied", async () => {
+  const p = opened()
+  p.show({control, card: {kind: "terminal", says: ["Run this in a terminal:"], command: "cyfr update --version 0.0.2"}, seq: 1})
+  assert.deepEqual([p.drawn(), p.$("command").textContent, p.$("copy").focused], [["command", "copy", "close"], "cyfr update --version 0.0.2", true])
+  assert.deepEqual(p.sizes(), ["/update/size?height=121&at=control&keys=1"])
+  p.$("copy").fire("click")
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual([p.context.copied, p.$("copy").textContent], ["cyfr update --version 0.0.2", "Copied"])
+})
+
+test("with no card nothing shows, and a line's leaving goes with it", () => {
+  const p = opened()
+  p.show({card: {kind: "line", says: ["The app is up to date."]}, seq: 1})
+  p.show({seq: 2})
+  assert.deepEqual([p.$("card").hidden, p.later.length], [true, 0])
 })

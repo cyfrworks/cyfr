@@ -25,6 +25,7 @@ import (
 	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/presence"
 	"github.com/cyfr/codex/internal/shell"
+	"github.com/cyfr/codex/internal/version"
 )
 
 func init() {
@@ -107,6 +108,7 @@ func runDesktopServe(ctx context.Context, listen func() (net.Listener, error), i
 		return err
 	}
 	svc.Readied()
+	svc.BeginUpdates()
 	ran := make(chan error, 1)
 	go func() { ran <- svc.Run(from) }()
 	select {
@@ -146,7 +148,9 @@ func accountService() (string, error) {
 // this user's device folder.
 func newDesktopService(ctx context.Context, device, folder string, tell func(desktop.Message)) *desktop.Service {
 	host, _ := os.Hostname()
+	ours := version.Version
 	return &desktop.Service{
+		Release:     ours,
 		Token:       desktop.NewToken(),
 		ReadToken:   desktop.NewToken(),
 		Client:      &http.Client{},
@@ -163,8 +167,11 @@ func newDesktopService(ctx context.Context, device, folder string, tell func(des
 		Ways: func(asking context.Context, folder string, way desktop.WaysAsk) desktop.WaysAnswer {
 			return waysOf(asking, shell.NewWork(ctx), folder, way)
 		},
-		Offer: func(ctx context.Context, project string) desktop.UpdatePlan {
-			return windowOffer(ctx, device, project)
+		Look:        func(ctx context.Context) (string, error) { return windowLook(ctx, ours) },
+		LooksItself: os.Getenv("CYFR_NO_UPDATE_CHECK") == "",
+		Behind:      func(project string) bool { return windowBehind(ours, project) },
+		Offer: func(ctx context.Context, step, target, project string) desktop.UpdatePlan {
+			return windowOffer(ctx, step, target, project)
 		},
 		BeginUpdate:  beginWindowUpdate,
 		UpdateRecord: filepath.Join(device, updateRecordName),

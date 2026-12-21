@@ -2,14 +2,15 @@
 // The rail is the list of CYFRs at the window's left, or the foot under the
 // page, as main lays its view out and says in the address's fragment (as):
 // the page never guesses it from its shape. The foot is the person's name,
-// Sign out and Update CYFR, or, with nobody signed in, Update CYFR alone.
+// Sign out and the update's control, or, with nobody signed in, the control
+// alone.
 // Main says there too whether the page beside it shows light or dark
 // (scheme), which the rail then shows with it; told `system`, it is as the
 // system is (tokens.css).
 //
 // The rail's one read token, from the address main loaded, kept for this
-// view alone: the address keeps no copy of it. With nobody signed in main
-// loads it with none, and it reads nothing.
+// view alone: the address keeps no copy of it. It reads the update's control
+// with it, and the list only while somebody is signed in (signed).
 const drawnAs = (asked) => {
   if (asked.has("as")) document.documentElement.dataset.as = asked.get("as")
   if (asked.has("scheme")) document.documentElement.dataset.scheme = asked.get("scheme")
@@ -19,6 +20,7 @@ drawnAs(fragment)
 if (fragment.has("read")) sessionStorage.setItem("read", fragment.get("read"))
 history.replaceState(null, "", "/rail/")
 let token = sessionStorage.getItem("read") || ""
+let lists = fragment.get("signed") !== "out"
 const list = document.getElementById("cyfrs")
 const said = document.getElementById("said")
 // A press is a navigation to an address main alone answers: the rail
@@ -130,22 +132,24 @@ function rename(address) {
 }
 // main's change of the address's fragment alone, each read from its own
 // navigation's address, which a later one does not change: what the rail is
-// drawn as, a row to rename, or the read token, which main gives the rail
-// already shown as somebody signs in, and takes away as they sign out: the
-// rail is drawn anew, takes no answer asked for before (signedIn), and reads
-// as it says. The token it holds already, which main gives with each change
-// of what the rail is drawn as, changes nothing.
+// drawn as, a row to rename, or whether somebody is signed in, with the read
+// token, as they sign in or out: the rail is drawn anew, takes no answer
+// asked for before (signedIn), and reads the list or none. What it holds
+// already, which main gives with each change of what the rail is drawn as,
+// changes nothing.
 let signedIn = 0
 addEventListener("hashchange", (e) => {
   const asked = new URLSearchParams(new URL(e.newURL).hash.slice(1))
   history.replaceState(null, "", "/rail/")
   drawnAs(asked)
-  if (asked.has("read") && asked.get("read") !== token) {
+  if (asked.has("read") && (asked.get("read") !== token || (asked.get("signed") !== "out") !== lists)) {
     token = asked.get("read")
+    lists = asked.get("signed") !== "out"
     sessionStorage.setItem("read", token)
     signedIn++
     show({cyfrs: []})
     begin()
+    watchUpdate()
     return
   }
   if (asked.get("rename")) rename(asked.get("rename"))
@@ -167,9 +171,6 @@ function show(answer) {
   account.querySelector(".initial").textContent = who ? [...who.replace(/^@/, "")][0].toUpperCase() : ""
   document.getElementById("who").textContent = who
   document.getElementById("who").hidden = document.getElementById("signout").hidden = !who
-  // Update is a row of the list on a box's screen alone, while it is
-  // unlocked: in the app it is the person's menu's, and the foot's.
-  document.getElementById("update").parentElement.hidden = box.length === 0 || !!answer.locked
   said.textContent = answer.error || ""
 }
 // The list's reads, one at a time, while the rail holds a token: an answer
@@ -178,7 +179,7 @@ function show(answer) {
 let watching = false
 async function watch() {
   let seen = 0, under = -1
-  while (token) {
+  while (lists) {
     if (under !== signedIn) [seen, under] = [0, signedIn]
     try {
       const r = await fetch("/rail/list", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({token, seen})})
@@ -198,10 +199,63 @@ async function watch() {
   watching = false
 }
 function begin() {
-  if (token && !watching) {
+  if (lists && token && !watching) {
     watching = true
     watch()
   }
 }
+// The update's control, above the person's initial and on the foot, as cyfr
+// says it stands (internal/desktop/update.go): a press names the step it is
+// drawn for, one busy takes none, and the foot, which has no menu, offers the
+// look for a newer release where there is nothing to update.
+const ARROW = '<svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 19V6M6.5 11.5 12 6l5.5 5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+const BANG = '<svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 6v7.5M12 17.6v.1" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>'
+const SPIN = '<span class="spin" aria-hidden="true"></span>'
+function control(c, tiled) {
+  const a = document.createElement(c.busy ? "span" : "a")
+  a.className = "control" + (c.busy ? " busy" : c.failed ? " failed" : "")
+  if (!c.busy) a.href = "/rail/update?step=" + c.step
+  if (c.title) a.title = c.title
+  const label = document.createElement("span")
+  label.className = "name"
+  label.textContent = c.label
+  const mark = document.createElement("span")
+  if (tiled) {
+    mark.className = "tile"
+    mark.setAttribute("aria-hidden", "true")
+    mark.innerHTML = c.busy ? SPIN : c.failed ? BANG : ARROW
+  } else if (c.busy) mark.className = "spin"
+  a.append(...(tiled || c.busy ? [mark] : []), label)
+  return a
+}
+function showUpdate(c) {
+  const above = document.getElementById("update")
+  above.hidden = !c
+  above.replaceChildren(...(c ? [control(c, true)] : []))
+  document.getElementById("updates").replaceChildren(control(c || {step: "check", label: "Check for updates"}, false))
+}
+let reading = false
+async function watchUpdate() {
+  if (reading) return
+  reading = true
+  for (let seen = 0; token;) {
+    try {
+      const r = await fetch("/update/read", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({token, seen})})
+      if (r.status === 503) break
+      if (!r.ok) throw new Error(String(r.status))
+      const text = await r.text()
+      if (text) {
+        const answer = JSON.parse(text)
+        seen = answer.seq
+        showUpdate(answer.control)
+      }
+    } catch {
+      await new Promise((r) => setTimeout(r, 2000))
+    }
+  }
+  reading = false
+}
 show({cyfrs: []})
+showUpdate(null)
 begin()
+watchUpdate()

@@ -566,7 +566,7 @@ jobs:
           scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends xvfb xauth dbus-x11
 
       # The installed app updated from release A to B by its own cyfr, as a
-      # person runs cyfr update, then by Update CYFR in its window, which
+      # person runs cyfr update, then by the control at the app's foot, which
       # xdotool presses on Linux (tests/desktop-proof/native/update.sh);
       # last, as it leaves B installed (on Linux, removed after the update
       # service's checks). On Linux the releases lie where the service's

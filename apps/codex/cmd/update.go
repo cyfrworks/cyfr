@@ -32,6 +32,7 @@ import (
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/apparmor"
+	"github.com/cyfr/codex/internal/desktop"
 	"github.com/cyfr/codex/internal/release"
 	"github.com/cyfr/codex/internal/scaffold"
 	"github.com/cyfr/codex/internal/version"
@@ -46,7 +47,7 @@ func init() {
 	// hands over to checks it is (updateProgram).
 	updateCmd.Flags().String("continue-as", "", "")
 	_ = updateCmd.Flags().MarkHidden("continue-as")
-	// The CYFR app's Update CYFR page (cmd/app_window.go): --offer prints
+	// The CYFR app's updates (cmd/app_window.go): --offer prints
 	// the change to the CYFR in the directory as JSON and makes none;
 	// --confirmed makes the change only where what it reads is still what
 	// the offer read (confirmation), in place of --yes. Each touches this
@@ -244,13 +245,13 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) erro
 	}
 	switch {
 	case o.offer || o.confirmed != "":
-		// The CYFR app's second yes, and its offer, are the stack's alone,
+		// The CYFR app's question, and its yes, are the stack's alone,
 		// at this program's release: the program and the app are never
 		// touched. The confirmed change holds cyfr update's lock to its
 		// end, so the app reads that an update runs from that lock alone
 		// (windowUpdateRuns).
 		if o.version != version.Version {
-			return fmt.Errorf("This cyfr is release %s, not release %s, which the CYFR app's Update CYFR named; nothing was changed. Open Update CYFR in the app again", version.Version, o.version)
+			return fmt.Errorf("This cyfr is release %s, not release %s, which the CYFR app named; nothing was changed. Press Update CYFR in the app again", version.Version, o.version)
 		}
 		if o.confirmed != "" {
 			unlock, err := lockUpdate()
@@ -260,6 +261,9 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) erro
 			defer unlock()
 		}
 	case o.continueAs == "":
+		if writesTheRecord(out) {
+			return updateAppAlone(ctx, out, o)
+		}
 		finished, err := updateProgram(ctx, out, o)
 		if err != nil && ctx.Err() == nil && folderHoldsCYFR() {
 			// A refusal of the program step leaves no device setting the
@@ -280,13 +284,6 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) erro
 	// whatever release wrote them; an offer reads and writes nothing.
 	if !o.offer && folderHoldsCYFR() {
 		updateScreenFiles(out)
-	}
-	// The CYFR app's first yes updates the app alone, wherever it runs:
-	// its run is the one whose output is the update's record
-	// (beginWindowUpdate), and its second yes, the stack's, is confirmed.
-	if o.confirmed == "" && !o.offer && writesTheRecord(out) {
-		fmt.Fprintf(out, "The CYFR app is release %s; Update CYFR offers your CYFR's own update, where this computer has one, now that the app has opened again.\n", version.Version)
-		return nil
 	}
 	// Where the folder holds no CYFR, the root's step did not enter it
 	// (folderMay), and nothing of the working directory is read.
@@ -487,9 +484,12 @@ type updater struct {
 	// offer, and left its verified scaffold, whose docker-compose.yml tells
 	// a person's changes apart (composeEdits) and whose .env.example planEnv
 	// reads when the stopped image answers the same release.
-	leaving  string
-	left     scaffoldRelease
-	snapshot string
+	leaving string
+	left    scaffoldRelease
+	// unmounted are the managed services whose volumes the person's compose
+	// file changes, which the release's file does not mount (composeEdits).
+	unmounted []string
+	snapshot  string
 	// toolLog is the file a failed run through the stack writes its
 	// programs' own lines to (keepToolLines): beside the snapshot once
 	// there is one, beside the snapshot a restore puts back, else under
@@ -770,7 +770,7 @@ func (u *updater) change() (text, edits, none string, err error) {
 	case off:
 		fmt.Fprintln(&b, devicesGone("update"))
 	}
-	if release.IsNewer(callsDetailDeleted, u.leaving) {
+	if u.deletesCallDetail() {
 		fmt.Fprintf(&b, "The first time release %s opens the database it deletes, once, the stored detail of every call made until then: what each was given and what it answered, where a password or a key somebody typed could stand. Activities still lists those calls. It then rebuilds the database, so that nothing of that detail stays in its file: that can take up to a minute for each gigabyte of it, and CYFR answers nothing meanwhile. Where the rebuild cannot finish, for want of free room say, CYFR starts all the same, the file may still hold some of that detail, and every later start tries again: 'docker compose logs cyfr', run in CYFR's folder, then says \"the database was not rebuilt\" and why.\n", u.version)
 		fmt.Fprintln(&b, "A copy in backups/ holds the detail of the calls made before that copy, the snapshot this update takes among them. Once the database is rebuilt and you are sure you will not go back, make a new copy with 'cyfr backup' and delete the older ones.")
 	}
@@ -807,9 +807,12 @@ func (u *updater) confirmation() (string, error) {
 // change and its confirmation, or the sentence for a home with nothing to
 // update.
 type shownChange struct {
-	Change       string `json:"change,omitempty"`
-	Confirmation string `json:"confirmation,omitempty"`
-	Current      string `json:"current,omitempty"`
+	Change string `json:"change,omitempty"`
+	// Says is the change in the few sentences the app's question says, of
+	// what a person must know before a yes (mustKnow); Change is the whole.
+	Says         []string `json:"says,omitempty"`
+	Confirmation string   `json:"confirmation,omitempty"`
+	Current      string   `json:"current,omitempty"`
 	// OnRelease says the change is to a CYFR on this release already,
 	// which switches nothing: its devices alone (change).
 	OnRelease bool `json:"on_release,omitempty"`
@@ -828,13 +831,48 @@ func (u *updater) showChange() error {
 		if shown.Confirmation, err = u.confirmation(); err != nil {
 			return err
 		}
+		shown.Says = u.mustKnow(edits != "")
 	}
 	return json.NewEncoder(u.out).Encode(shown)
 }
 
+// mustKnow is the change shown (change) in the sentences a person must know
+// before the CYFR app's yes, each only where it applies; edited says the
+// compose file is not the one its release shipped.
+func (u *updater) mustKnow(edited bool) []string {
+	who := "Nobody can use it until it has started again."
+	if u.hosting {
+		who = "Nobody can use any CYFR on this machine until it has started again."
+	}
+	says := []string{who + " Your threads, files, keys and settings stay."}
+	if !u.compose.onRelease() {
+		says[0] += " A copy is made first, in case you want to go back."
+	}
+	if u.deletesCallDetail() {
+		says = append(says, "The stored detail of earlier calls is deleted: what each was given and answered.")
+	}
+	if edited || len(u.compose.overrides) > 0 {
+		says = append(says, "Your own changes to docker-compose.yml are not carried over. The copy keeps them.")
+	}
+	if len(u.unmounted) > 0 {
+		says = append(says, "Folders you mounted there yourself are no longer mounted.")
+	}
+	switch on, off := u.devicesTurn(); {
+	case on:
+		says = append(says, "The folder each program keeps is removed, so each person signs their programs in again.")
+	case off:
+		says = append(says, "Programs set up in a person's own computer stop working, since this computer can no longer run them that way.")
+	}
+	return says
+}
+
+// deletesCallDetail is whether the new release's first opening of the
+// database deletes the stored detail of earlier calls (callsDetailDeleted).
+func (u *updater) deletesCallDetail() bool { return release.IsNewer(callsDetailDeleted, u.leaving) }
+
 // changedSinceOffer refuses a change the CYFR app confirmed that is not the
 // one its offer read.
-const changedSinceOffer = "What updating this CYFR changes is not the change the CYFR app showed, so nothing was changed. Open Update CYFR in the app again to see the change as it is now"
+const changedSinceOffer = "What updating this CYFR changes is not the change the CYFR app showed, so nothing was changed. Press Update CYFR in the app again to see the change as it is now"
 
 // offer shows what the update changes and asks to make it, answering done
 // when the update ends here (change): a change not confirmed is not made.
@@ -946,8 +984,8 @@ func (u *updater) composeEdits() (string, error) {
 		fmt.Fprintf(&b, "  %s\n", line)
 	}
 	b.WriteString(going)
-	if services := volumesDiffer(shipped, u.compose.original); len(services) > 0 {
-		fmt.Fprintf(&b, "The differences change the volumes of %s: release %s's file mounts only its own, so the stack would start without the data the folders you mount there hold.\n", strings.Join(services, ", "), u.version)
+	if u.unmounted = volumesDiffer(shipped, u.compose.original); len(u.unmounted) > 0 {
+		fmt.Fprintf(&b, "The differences change the volumes of %s: release %s's file mounts only its own, so the stack would start without the data the folders you mount there hold.\n", strings.Join(u.unmounted, ", "), u.version)
 	}
 	return b.String(), nil
 }
@@ -3470,10 +3508,9 @@ func (u *updater) stopFailedStart(ctx context.Context) error {
 }
 
 // runningOn ends an update that left CYFR running, once every service of
-// the stack was seen up (waitStack). It is an ending's last line, since the
-// CYFR app's Update CYFR shows a run's last line as how it ended
-// (internal/desktop's outcome).
-const runningOn = "CYFR is running on release %s.\n"
+// the stack was seen up (waitStack). It is an ending's last line, and by it
+// the CYFR app knows a run left CYFR running (internal/desktop's cyfrWent).
+const runningOn = desktop.RunningOn + "%s.\n"
 
 // restoreCommand is the line a person pastes, now or in a later terminal,
 // to put snapshot back into the CYFR this command acts on. cyfr restore
@@ -3503,7 +3540,7 @@ func restoreCommand(snapshot string) string {
 func (u *updater) report() {
 	fmt.Fprintf(u.out, "\nUpdated to release %s.\n", u.version)
 	fmt.Fprintf(u.out, "To go back to release %s, restore the copy taken before this update:\n  %s\n", u.oldRelease, restoreCommand(u.snapshot))
-	fmt.Fprintln(u.out, "If you use the CYFR app on another computer, update it there: choose Update CYFR in the app.")
+	fmt.Fprintln(u.out, "If you use the CYFR app on another computer, update it there too, from the menu at its lower left.")
 	fmt.Fprintf(u.out, runningOn, u.version)
 }
 

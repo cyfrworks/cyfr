@@ -669,8 +669,8 @@ func TestScreenShell_AWatchThatCannotStartShowsWhy(t *testing.T) {
 }
 
 // A watch that starts working again gives the screen back its page.
-// The box's screen is ready with the rail's address and Update CYFR's, as
-// the app on a desktop is: its rail's foot opens Update CYFR there too.
+// The box's screen is ready with the rail's address and the update card's,
+// as the app on a desktop is.
 func TestScreenShell_IsReadyWithTheRailAndUpdateCYFR(t *testing.T) {
 	screenProject(t)
 	screenCompositor(t, idletest.Options{})

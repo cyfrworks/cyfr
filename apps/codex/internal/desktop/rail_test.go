@@ -80,16 +80,14 @@ func TestTheRailsReadTokenChangesNothing(t *testing.T) {
 	}
 }
 
-// The rail's page as it is served, before any script of it runs, one for
-// the app and for a box's screen, offers no Set up, and Update as a row of
-// the list only once a box's list says it is unlocked (rail.js): in the app
-// Update is the foot's and the person's menu's, the foot holding it from the
-// first paint, with nobody signed in too.
-func TestTheRailsPageOffersNoSetUpAndUpdateAtItsFoot(t *testing.T) {
+// The rail's page as it is served, before any script of it runs, one for the
+// app and for a box's screen, offers no Set up and no update: the control
+// shows only as cyfr says there is one (rail.js).
+func TestTheRailsPageOffersNoSetUpAndNoUpdateByItself(t *testing.T) {
 	for name, page := range map[string]string{"the app": newApp(t, t.TempDir(), offline()).get("/rail/").Body.String(),
 		"a box": newOnBox(t).get("/rail/").Body.String()} {
-		if strings.Contains(page, `id="setup"`) || !strings.Contains(page, `<li hidden><a class="way" id="update"`) ||
-			!strings.Contains(page, `<a href="/rail/update" id="updates">Update CYFR</a>`) {
+		if strings.Contains(page, `id="setup"`) || !strings.Contains(page, `<p id="update" aria-live="polite" hidden></p>`) ||
+			!strings.Contains(page, `<span id="updates" aria-live="polite"></span>`) {
 			t.Errorf("%s's rail as served:\n%s", name, page)
 		}
 	}

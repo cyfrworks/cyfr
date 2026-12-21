@@ -5,7 +5,7 @@
 // addresses and headers alone, so each is tested without a window.
 //
 // Three kinds of session hold pages. The app's own, in memory, holds the
-// rail and Update CYFR. A content session, in memory and new for each content
+// rail and the update's card. A content session, in memory and new for each content
 // opened, holds the sign-in or the chooser, and once cyfr opened it the CYFR
 // selected, so no account's pages ever meet what another's left. The account
 // session, in memory, holds the account service's page that takes a passkey,
@@ -35,7 +35,8 @@ export const APP_AGENT = "CYFR-App/1"
  * navigates to, which main answers and never loads: select or menu (the
  * row's menu, with what the row calls it) of a CYFR, named by its origin,
  * name, the name a person gave it, or connect (+), box (This box, the box's
- * own CYFR, whatever its folder names now), update (Update CYFR), account
+ * own CYFR, whatever its folder names now), update (the update's control or
+ * the foot's Check for updates, by the step it is drawn for), account
  * (the person signed in, with the name the rail calls them, whose menu main
  * draws) or signout (Sign out, on the foot under the page). Any other address
  * is none (null).
@@ -47,7 +48,8 @@ export function railPress(address) {
     "/rail/box": "box", "/rail/update": "update", "/rail/account": "account", "/rail/signout": "signout"}[u.pathname]
   if (!act) return null
   const keys = [...u.searchParams.keys()]
-  if (["connect", "box", "update", "signout"].includes(act)) return u.search === "" ? {act} : null
+  if (["connect", "box", "signout"].includes(act)) return u.search === "" ? {act} : null
+  if (act === "update") return stepNamed(u, act)
   const name = u.searchParams.get("name")
   if (act === "account") return keys.join() === "name" && isName(name) ? {act, name} : null
   const home = u.searchParams.get("cyfr")
@@ -60,15 +62,34 @@ export function railPress(address) {
 
 
 /**
- * What a press on Update CYFR asks of main, from the address its page
- * navigates to, which main answers and never loads: start, the person's
- * yes to the offer the page shows, by its number, or close. Any other
- * address is none (null).
+ * An update's steps, each a press of its own (internal/desktop/update.go):
+ * the app's, this computer's own CYFR's, and the look for a newer release.
+ */
+export const UPDATE_STEPS = ["app", "stack", "check"]
+
+// The act of an address whose whole query is one of those steps, or null.
+function stepNamed(u, act) {
+  const step = UPDATE_STEPS.find((s) => u.search === `?step=${s}`)
+  return step ? {act, step} : null
+}
+
+/**
+ * What the update's card asks of main, from the address its page navigates
+ * to, which main answers and never loads: start, the person's yes to the
+ * question it shows, by its number, press, its Try again, by its step, close,
+ * or size, how high the card is, what it stands beside (`at`: the control or
+ * the person's initial) and whether it takes the keyboard. Any other address
+ * is none (null).
  */
 export function updatePress(address) {
   const u = parse(address)
   if (!u || u.origin !== LOOPBACK || u.hash || u.username || u.password) return null
   if (u.pathname === "/update/close") return u.search === "" ? {act: "close"} : null
+  if (u.pathname === "/update/press") return stepNamed(u, "press")
+  if (u.pathname === "/update/size") {
+    const m = /^\?height=([1-9][0-9]{0,3})&at=(control|person)&keys=([01])$/.exec(u.search)
+    return m ? {act: "size", height: Number(m[1]), at: m[2], keys: m[3] === "1"} : null
+  }
   if (u.pathname !== "/update/start") return null
   const keys = [...u.searchParams.keys()]
   const offer = u.searchParams.get("offer") ?? ""
@@ -122,10 +143,10 @@ function frameLoad(u, state) {
   return u.origin === state.home ? "allow" : "block"
 }
 
-// Whether u is one of the chooser's addresses, the rail's or Update
-// CYFR's, as cyfr reads them, which is unescaped: main alone loads those
-// pages (its loads ask no policy), the rail in a view of its own and
-// Update CYFR in a window of its own, so what one says on main's behalf
+// Whether u is one of the chooser's addresses, the rail's or the update's
+// card's, as cyfr reads them, which is unescaped: main alone loads those
+// pages (its loads ask no policy), the rail and the card each in a view of
+// its own, so what one says on main's behalf
 // comes with main's load and no other.
 const chooserPath = (u) => cyfrsOwn(u, "/bootstrap")
 const railPath = (u) => cyfrsOwn(u, "/rail")
@@ -196,7 +217,7 @@ export function ordinaryConfirmation(address) {
 }
 
 // Whether the document at `by` is one of the device's pages cyfr serves
-// beside the chooser's, the rail's and Update CYFR's.
+// beside the chooser's, the rail's and the update's card's.
 const devicePage = (by) => {
   const u = parse(by)
   return !!u && u.origin === LOOPBACK && !chooserPath(u) && !railPath(u) && !updatePath(u)
@@ -348,8 +369,9 @@ export function documentHeaders(kind, resourceType, headers, {pageGone = false} 
 /**
  * The switches the app takes on its command line: the box's screen's
  * project (screenProject), --quit, which asks the app this account runs
- * to end (app.js), and --updated, with which the update Update CYFR
- * started opens the app again (states.js initial). The engine takes every other
+ * to end (app.js), and --updated, which says nothing here: an app of
+ * 0.6.0-alpha.23 or before opens the release it updated itself to with it,
+ * and a switch refused is an app that does not open. The engine takes every other
  * switch, from opening a debugging port to trusting any certificate, so
  * the app refuses them all. A CYFR's route is no switch: main sets it on
  * that CYFR's own stores.

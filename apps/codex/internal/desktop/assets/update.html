@@ -1,10 +1,8 @@
-<main id="update" aria-labelledby="heading">
-<h1 id="heading">Update CYFR</h1>
-<p id="status" role="status">Reading the newest release…</p>
-<p id="releases"></p>
-<div id="says"></div>
-<p id="terminal" hidden>Run this in a terminal on this computer: <code id="line"></code></p>
-<p id="refused" role="alert" hidden></p>
-<p class="actions"><a id="yes" class="button" hidden></a><a id="close" class="button quiet" href="/update/close">Close</a></p>
-<details id="said" hidden><summary id="when">What the last update said</summary><pre id="record"></pre></details>
+<main id="card" hidden>
+<h1 id="title" hidden></h1>
+<div id="says" role="status"></div>
+<code id="command" hidden></code>
+<p class="actions" id="actions"><a id="yes" class="button" hidden></a><button id="copy" type="button" hidden>Copy</button><a id="no" class="button quiet" href="/update/close" hidden>Not now</a><button id="more" type="button" class="link" aria-expanded="false" aria-controls="details" hidden>Details</button></p>
+<pre id="details" tabindex="0" hidden></pre>
+<a id="close" href="/update/close" aria-label="Close" title="Close" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></a>
 </main>

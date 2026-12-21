@@ -38,8 +38,8 @@ test("a content window loads the device's pages, then the selected CYFR, and not
   }
 })
 
-test("no content window and no frame loads the rail's or Update CYFR's pages or presses, however spelled", () => {
-  for (const own of ["/rail/", "/rail/update", "/update/", "/update/#read=t", "/update/start?offer=1", "/update/close", "/update/read",
+test("no content window and no frame loads the rail's or the update's card's pages or presses, however spelled", () => {
+  for (const own of ["/rail/", "/rail/update?step=app", "/update/", "/update/press?step=app", "/update/#read=t", "/update/start?offer=1", "/update/close", "/update/read",
     "/%75pdate/start?offer=1", "/update%2Fstart?offer=1"]) {
     for (const state of [before, ready]) {
       assert.equal(top(LOOPBACK + own, state, LOOPBACK + "/"), "block", own)
@@ -48,8 +48,20 @@ test("no content window and no frame loads the rail's or Update CYFR's pages or 
   }
 })
 
-test("a press on the rail opens Update CYFR, signs out, or opens the person's menu under their name; Update CYFR's presses name an offer by its number, or close it", () => {
-  for (const act of ["update", "signout", "connect"]) {
+test("a press on the rail names an update's step, signs out, or opens the person's menu under their name; the update's card names its question by its number, a step, or its own height, or closes", () => {
+  for (const step of ["app", "stack", "check"]) {
+    assert.deepEqual(railPress(`${LOOPBACK}/rail/update?step=${step}`), {act: "update", step})
+    assert.deepEqual(updatePress(`${LOOPBACK}/update/press?step=${step}`), {act: "press", step})
+  }
+  for (const no of ["", "?step=", "?step=both", "?step=app&x=1", "?step=app&step=stack", "?step=app#x"]) {
+    assert.equal(railPress(LOOPBACK + "/rail/update" + no), null, no)
+    assert.equal(updatePress(LOOPBACK + "/update/press" + no), null, no)
+  }
+  assert.deepEqual(updatePress(LOOPBACK + "/update/size?height=140&at=person&keys=1"), {act: "size", height: 140, at: "person", keys: true})
+  for (const no of ["?height=0&at=control&keys=0", "?height=99999&at=control&keys=0", "?height=9&at=there&keys=0", "?height=9&at=control&keys=2", "?height=9&at=control"]) {
+    assert.equal(updatePress(LOOPBACK + "/update/size" + no), null, no)
+  }
+  for (const act of ["signout", "connect"]) {
     assert.deepEqual(railPress(LOOPBACK + "/rail/" + act), {act})
     for (const no of [`/rail/${act}?x=1`, `/rail/${act}#x`, `/rail/${act}s`]) assert.equal(railPress(LOOPBACK + no), null, no)
   }

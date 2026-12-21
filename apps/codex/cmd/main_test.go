@@ -248,6 +248,8 @@ func TestMain(m *testing.M) {
 	// Nor does a test reach a CYFR of the machine's: CYFR's folder is the
 	// one in that account's folder unless a test names one of its own.
 	os.Unsetenv(folderVar)
+	// Nor does an app a test serves ask GitHub for a release by itself.
+	os.Setenv("CYFR_NO_UPDATE_CHECK", "1")
 	code := m.Run()
 	os.RemoveAll(home)
 	os.Exit(code)

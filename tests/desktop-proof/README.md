@@ -139,12 +139,12 @@ that fails. The app is launched twice (`run.sh`): `connect`, then
 | `docker_absent` | the client has no Docker program or socket | the client's own environment |
 | `account`, `setup` | the person's account made at `dir.test` with the passkey, and `x.test` set up with it, on the second client | the account pages and the CYFR answering |
 | `media_control` | this run's camera and microphone are there to grant | the second client, which grants them, gets both |
-| `signed_out` | with nobody signed in the app is its sign-in, the whole width of the window, over the app's foot, which offers Update CYFR alone | the page's ways, its bounds, the foot's words, and nobody signed in |
+| `signed_out` | with nobody signed in the app is its sign-in, the whole width of the window, over the app's foot, which offers Check for updates alone | the page's ways, its bounds, the foot's words, and nobody signed in |
 | `enrolment_page` | with a passphrase given, the enrolment page shows the key's code beside the account service's address | the enrolment page alone; that the key is made under the passphrase is the Go holder's tests' to show, not this row's |
 | `admission_refused` | "I approved it" before any approval is refused, and says so | the sign-in's page |
 | `approved` | the second client shows the same code and adds the key with the passkey | the account pages |
 | `signed_in` | approved, the app is signed in at once, its six words asked no more: the account at the rail's foot, no CYFR, and Connect with nothing to tell; nothing has reached `x.test` | the rail; the chooser, whose first request goes before main heard of its page; `x.test`'s front |
-| `foot` | with no CYFR in its list the app is Connect to CYFR Server, one column, over its foot, which holds the account's @name, Sign out and Update CYFR, and no list | the page's title, the foot's words, the bounds of the page and of the foot |
+| `foot` | with no CYFR in its list the app is Connect to CYFR Server, one column, over its foot, which holds the account's @name, Sign out and Check for updates, and no list | the page's title, the foot's words, the bounds of the page and of the foot |
 | `code_reader` | a picture of a CYFR's code (`tests/fixtures/link_code.json`), or of an invitation at a CYFR's browser address as its page draws it (`tests/fixtures/invitation_qr.json`), dropped on Connect puts its link in the field and connects nothing; a picture with no code is refused beside the reader | the chooser's field, its reader's sentence and its requests |
 | `camera` | Use the camera gets this run's camera, video alone, at Connect, and the microphone is refused to it; closed there, the camera's tracks end | the chooser's preview and its tracks |
 | `other_service` | a CYFR whose people's accounts are at another account service is refused by name and is not listed | the chooser's sentence, with the front standing in for such a CYFR (fault `directory`); the rail |
