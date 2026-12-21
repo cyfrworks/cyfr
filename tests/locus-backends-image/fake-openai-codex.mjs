@@ -20,7 +20,8 @@
 //   lacks. Either starts the one stdio server its own configuration adds and
 //   lists its tools, which `mcpServerStatus/list` answers; a server that
 //   does not start starts no thread, and one under the person's name is
-//   refused. `thread/read` answers whose thread it is and its messages.
+//   refused. `thread/read` answers whose thread it is, and
+//   `thread/turns/list` its turns, one a page.
 // - A thread that is not kept (`ephemeral`) starts only with everything that
 //   could run something off, and its turn answers `OK`.
 // - `turn/start` is a turn, by the words of its last text item (a new
@@ -345,11 +346,18 @@ async function read(line) {
       return ok({ data: ids.slice(at, at + 1).map((id) => ({ id, source: 'vscode', originator: 'cyfr' })), nextCursor: at + 1 < ids.length ? String(at + 1) : null });
     }
     case 'thread/read': {
-      const { threadId, includeTurns } = message.params;
+      const { threadId } = message.params;
       if (!fs.existsSync(threadFile(threadId))) return fail(`thread not loaded: ${threadId}`);
-      const items = fs.readFileSync(rollout(threadId), 'utf8').trim().split('\n').map((l) => JSON.parse(l).payload.item).filter(Boolean)
-        .map((i) => ({ type: 'userMessage', id: i.id, clientId: i.client_id, content: [] }));
-      return ok({ thread: { id: threadId, originator: 'cyfr', parentThreadId: null, turns: includeTurns ? [{ id: 'turn_before', items }] : [] } });
+      return ok({ thread: { id: threadId, originator: 'cyfr', parentThreadId: null, turns: [] } });
+    }
+    case 'thread/turns/list': {
+      const p = message.params;
+      const held = fs.readFileSync(rollout(p.threadId), 'utf8').trim().split('\n').map((l) => JSON.parse(l).payload).filter((l) => l.item);
+      const ids = [...new Set(held.map((l) => l.turn_id))].reverse();
+      const at = Number(p.cursor || 0);
+      const items = held.filter((l) => l.turn_id === ids[at]).map((l) => ({ type: 'userMessage', id: l.item.id, clientId: l.item.client_id, content: [] }));
+      const data = ids.length ? [{ id: ids[at], items: p.itemsView === 'full' ? items : items.slice(0, 1) }] : [];
+      return ok({ data, nextCursor: at + 1 < ids.length ? String(at + 1) : null });
     }
     case 'turn/interrupt': {
       const { turnId } = message.params;

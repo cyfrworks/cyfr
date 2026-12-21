@@ -202,24 +202,15 @@ func notResumed(c *client, session string, refused refusal) error {
 	return brainwire.Fail(1, brainwire.WhyUncertain, "OpenAI Codex refused to resume the session, and did not say that it is gone")
 }
 
-// heldPosts are the posts of `pending` the thread holds, as Codex reads it
-// back (`thread/read`): a user message under the uuid derived from the
+// heldPosts are the posts of `pending` the thread holds, as Codex reads its
+// turns back (`thread/turns/list`, each whole: a turn's summary leaves out
+// a post steered into it): a user message under the uuid derived from the
 // post's id (its `clientUserMessageId`). A post it leaves out is not
 // established, never proved absent: Codex records one once its turn takes
 // it in, which `accepted` does not wait for.
 func heldPosts(c *client, thread string, pending []string) ([]string, error) {
-	var answer struct {
-		Thread struct {
-			Turns []struct {
-				Items []struct {
-					Type     string `json:"type"`
-					ClientID string `json:"clientId"`
-				} `json:"items"`
-			} `json:"turns"`
-		} `json:"thread"`
-	}
 	held := []string{}
-	refused, err := c.ask("thread/read", map[string]any{"threadId": thread, "includeTurns": true}, &answer)
+	turns, refused, err := c.pages("thread/turns/list", map[string]any{"threadId": thread, "itemsView": "full"})
 	if errors.Is(err, errUnreadable) || refused != nil {
 		return held, nil
 	}
@@ -227,7 +218,14 @@ func heldPosts(c *client, thread string, pending []string) ([]string, error) {
 		return held, err
 	}
 	found := map[string]bool{}
-	for _, turn := range answer.Thread.Turns {
+	for _, raw := range turns {
+		var turn struct {
+			Items []struct {
+				Type     string `json:"type"`
+				ClientID string `json:"clientId"`
+			} `json:"items"`
+		}
+		_ = json.Unmarshal(raw, &turn)
 		for _, i := range turn.Items {
 			found[i.ClientID] = found[i.ClientID] || i.Type == "userMessage"
 		}
