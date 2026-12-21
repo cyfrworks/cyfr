@@ -262,6 +262,11 @@ defmodule Aqua.Providers.Aqua do
               nullable: true,
               description: "Model identifier (for create/update actions)"
             ),
+            Arg.new("avatar", {:map, Arg.new(nil, :string)},
+              nullable: true,
+              description:
+                "update only, a crew member: what it wears where it is shown. A slot and its part, like 'hat' and 'mine:crown'; 'hat.main' and 'hat.accent' for that part's colours as '#rrggbb'; 'palette' for the character's own colours; 'arcane' for the one light of everything lit on it, as '#rrggbb'; 'set' for another set. null wears what its name picks"
+            ),
             Arg.new("avoid", :string,
               nullable: true,
               description:
@@ -861,6 +866,7 @@ defmodule Aqua.Providers.Aqua do
       field("program", :string, nullable: true),
       field("model", :string, nullable: true),
       field("options", {:map, Prima.Arg.new(nil, :json)}),
+      field("avatar", {:map, Prima.Arg.new(nil, :string)}, nullable: true),
       field("disabled", :boolean)
     ]
   end
@@ -879,6 +885,7 @@ defmodule Aqua.Providers.Aqua do
       optional.("brain_ref", :string, nullable: true),
       optional.("program", :string, nullable: true),
       optional.("options", {:map, Prima.Arg.new(nil, :json)}, []),
+      optional.("avatar", {:map, Prima.Arg.new(nil, :string)}, nullable: true),
       optional.("avoid", :string, []),
       optional.("tools", {:array, Prima.Arg.new(nil, :string)}, []),
       optional.("disabled", :boolean, []),
@@ -971,6 +978,7 @@ defmodule Aqua.Providers.Aqua do
               brain_ref: agent.brain_ref,
               program: agent.program,
               options: agent.options,
+              avatar: agent.avatar,
               avoid: agent.avoid,
               tools: agent.tools,
               disabled: agent.disabled
@@ -1032,6 +1040,7 @@ defmodule Aqua.Providers.Aqua do
          program: agent.program,
          model: agent.model,
          options: agent.options,
+         avatar: agent.avatar,
          disabled: agent.disabled
        })
        |> Map.merge(seat_fields(agent))
@@ -1083,11 +1092,15 @@ defmodule Aqua.Providers.Aqua do
     rewrite = fn bytes ->
       with {:ok, agent} <- AquaAgent.parse(name, bytes),
            :ok <- check_expected_digest(agent, args["expected_digest"]),
-           agent = apply_updates(agent, args),
+           {:ok, agent} <- checked_avatar(apply_updates(agent, args)),
            :ok <- one_brain(agent) do
         tools = patched_tools(agent.tools, args["tools_add"], args["tools_remove"])
         options = patched_options(agent.options, args["options_patch"])
-        {:ok, AquaAgent.serialize(%{agent | tools: tools, options: options})}
+
+        # The face alone is changed in place: nothing else of the file moves.
+        if Map.keys(args) -- ~w(action name avatar) == [] and not AquaPath.soul?(name),
+          do: {:ok, AquaAgent.with_avatar(agent, bytes, agent.avatar)},
+          else: {:ok, AquaAgent.serialize(%{agent | tools: tools, options: options})}
       end
     end
 
@@ -1904,6 +1917,23 @@ defmodule Aqua.Providers.Aqua do
     end
   end
 
+  # An agent with its avatar as it is kept, each colour checked before
+  # anything is written. Aqua is drawn as herself and wears none.
+  defp checked_avatar(%{name: name, avatar: avatar} = agent) do
+    case {AquaPath.soul?(name) and avatar != nil, Aqua.Avatar.check(avatar)} do
+      {true, _any} ->
+        {:error, {:invalid_argument, "An avatar is a crew member's: Aqua is drawn as herself"}}
+
+      {false, {:ok, avatar}} ->
+        {:ok, %{agent | avatar: avatar}}
+
+      {false, {:error, :avatar_invalid}} ->
+        {:error,
+         {:invalid_argument,
+          "An avatar names each part as 'pack:name' and each colour as '#rrggbb'"}}
+    end
+  end
+
   defp create_member(ctx, name, args) do
     member = %{
       name: name,
@@ -1915,6 +1945,7 @@ defmodule Aqua.Providers.Aqua do
       program: args["program"],
       model: args["model"],
       options: args["options"] || %{},
+      avatar: nil,
       tools: [],
       tools_mode: :automatic,
       prompt: nil,
@@ -2022,6 +2053,7 @@ defmodule Aqua.Providers.Aqua do
     |> maybe_update(args, "program", :program, nil)
     |> maybe_update(args, "model", :model, nil)
     |> maybe_update(args, "options", :options, %{})
+    |> maybe_update(args, "avatar", :avatar, nil)
     |> maybe_update(args, "disabled", :disabled, false)
     |> maybe_update(args, "member", :member, nil)
     |> then(fn a ->

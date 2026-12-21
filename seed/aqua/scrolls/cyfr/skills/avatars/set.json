@@ -1,0 +1,49 @@
+{
+  "canvas": 512,
+  "slots": [
+    { "slot": "head", "title": "Character", "always": true,
+      "box": [0, 0, 512, 512], "view": [0, 0, 512, 512] },
+    { "slot": "marking", "title": "Marking", "always": false,
+      "box": [206, 140, 100, 100], "view": [106, 120, 300, 300], "dressed": true },
+    { "slot": "eyes", "title": "Eyes", "always": true,
+      "box": [136, 210, 240, 90], "view": [136, 160, 240, 240], "dressed": true, "at": 32 },
+    { "slot": "worn", "title": "Worn", "always": false,
+      "box": [60, 340, 392, 172], "view": [18, 300, 476, 212] },
+    { "slot": "hat", "title": "Hat", "always": false,
+      "box": [126, 6, 260, 180], "view": [18, -20, 476, 400] },
+    { "slot": "eyewear", "title": "Eye gear", "always": false,
+      "box": [116, 180, 280, 130], "view": [62, 150, 404, 300] },
+    { "slot": "beside", "title": "Beside", "always": false,
+      "box": [6, 260, 140, 220], "view": [-30, 150, 220, 340] }
+  ],
+  "palette": {
+    "title": "Fur",
+    "main": "fur",
+    "choices": [
+      { "name": "logo-tan", "title": "Logo tan", "colours": { "fur": "#cca466", "line": "#775927", "snout": "#9d7535", "ear": "#775927", "shade": "#775927" } },
+      { "name": "chestnut", "title": "Chestnut", "colours": { "fur": "#b47755", "line": "#5c362d", "snout": "#8e583d", "ear": "#814e43", "shade": "#61372c" } },
+      { "name": "sand", "title": "Sand", "colours": { "fur": "#dec397", "line": "#877052", "snout": "#b29871", "ear": "#9d7c68", "shade": "#755c43" } },
+      { "name": "cream", "title": "Cream", "colours": { "fur": "#e9d7b4", "line": "#8a705a", "snout": "#c8b294", "ear": "#a17b70", "shade": "#705647" } },
+      { "name": "grey", "title": "Grey", "colours": { "fur": "#a7a6a3", "line": "#55545d", "snout": "#7e7c81", "ear": "#666576", "shade": "#434151" } },
+      { "name": "charcoal", "title": "Charcoal", "colours": { "fur": "#717080", "line": "#302839", "snout": "#927d92", "ear": "#4b3e58", "shade": "#3b2b42" } },
+      { "name": "white", "title": "White", "colours": { "fur": "#f2eee7", "line": "#796963", "snout": "#cbbab3", "ear": "#a18783", "shade": "#6b514c" } },
+      { "name": "teal", "title": "Teal", "colours": { "fur": "#78b1a4", "line": "#345d58", "snout": "#588b81", "ear": "#42776e", "shade": "#254c49" } },
+      { "name": "plum", "title": "Plum", "colours": { "fur": "#a18ab7", "line": "#554068", "snout": "#7b6197", "ear": "#694e81", "shade": "#4c365f" } },
+      { "name": "rose", "title": "Rose", "colours": { "fur": "#d9a1a8", "line": "#85525f", "snout": "#b77a88", "ear": "#9c5c72", "shade": "#764655" } },
+      { "name": "moss", "title": "Moss", "colours": { "fur": "#a6b77d", "line": "#565f3b", "snout": "#7d905e", "ear": "#657449", "shade": "#484f35" } }
+    ]
+  },
+  "swatches": ["#82384c", "#965037", "#d1a34d", "#4d7a4f", "#325963", "#43557a", "#543d80", "#8a4b78", "#1f2a38", "#a7a6a3", "#f2eee7"],
+  "arcane": {
+    "title": "Arcane",
+    "swatches": ["#38d9c0", "#55d5ef", "#69e6a0", "#f4ce62", "#f48d6e", "#ff5f6d", "#ff7fb8", "#bb99f5", "#e8f4ff"],
+    "by": {
+      "default": "#38d9c0",
+      "antigravity": "#55d5ef",
+      "openai-codex": "#69e6a0",
+      "claude-code": "#f48d6e",
+      "opencode": "#f4ce62",
+      "openrouter": "#bb99f5"
+    }
+  }
+}

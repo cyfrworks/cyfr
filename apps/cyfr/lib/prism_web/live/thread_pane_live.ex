@@ -198,6 +198,8 @@ defmodule PrismWeb.ThreadPaneLive do
   alias Sanctum.Tenancy.Users
 
   @agent_author Prima.Author.agent()
+  # The size in pixels a crew member's face is drawn at beside its lines.
+  @face 28
   @system_author Prima.Author.system()
   # The `sent_by` of a person's line; any other names an agent.
   @person "person"
@@ -313,6 +315,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:thread, nil)
       |> assign(:members, member_labels(ctx))
       |> assign(:roster, roster)
+      |> assign(:faces, %{})
       |> assign(:preparing?, preparing?)
       # Before the socket connects the model's status is not read, and is
       # pending: no status is made up from agents never asked for.
@@ -478,13 +481,12 @@ defmodule PrismWeb.ThreadPaneLive do
       {true, %{} = thread} ->
         follow_thread(socket.assigns.context.instance, thread)
         live = Aqua.thread_state(socket.assigns.context.instance, thread.id, thread.athanor_id)
-        {socket, rows} = draw_rows(socket, thread)
+        {socket, rows} = socket |> relatives(thread) |> draw_rows(thread)
 
         socket
         |> apply_live(live)
         |> to_newest()
         |> assign(:stop_ends, stop_ends(socket.assigns.context, thread))
-        |> relatives(thread)
         |> seen(rows |> Enum.map(& &1.seq) |> Enum.max(fn -> nil end))
 
       _ ->
@@ -539,6 +541,7 @@ defmodule PrismWeb.ThreadPaneLive do
     socket =
       socket
       |> hold_cards(every)
+      |> wear_faces(every)
       |> assign(:titles, Enum.reduce(every, socket.assigns.titles, &card_titles(&2, ctx, &1)))
       |> stream(:messages, drawn, reset: true)
       |> assign(:requests, requests)
@@ -812,6 +815,25 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   defp read_children(socket), do: socket
+
+  # The faces of every crew member the pane names: the thread's own, those
+  # of a room's crew threads, and those of the lines in `rows`, read together
+  # once for the names there is no face of yet. A member taken out of the
+  # crew keeps its lines, so it has a face too.
+  defp wear_faces(%{assigns: %{faces: faces, context: ctx} = assigns} = socket, rows) do
+    named =
+      List.wrap(crew?(assigns.thread) && assigns.thread.agent) ++
+        Enum.map(assigns.children, & &1.agent) ++ for(row <- rows, name = member(row), do: name)
+
+    case Enum.uniq(for name <- named, is_binary(name), not is_map_key(faces, name), do: name) do
+      [] -> socket
+      missing -> assign(socket, :faces, Map.merge(faces, Aqua.faces(ctx, @face, missing)))
+    end
+  end
+
+  # The faces shown, drawn anew once a crew member's file changed.
+  defp redraw_faces(%{assigns: %{faces: faces, context: ctx}} = socket),
+    do: assign(socket, :faces, Aqua.faces(ctx, @face, Map.keys(faces)))
 
   # The crew threads of the members the roster holds; a member taken out
   # of the crew keeps its thread, unlisted.
@@ -1369,7 +1391,9 @@ defmodule PrismWeb.ThreadPaneLive do
   # read per notice, so the empty thread's "isn't set up yet" goes as soon
   # as it is. While the athanor is still being prepared there is nothing
   # to read yet; the fill's own notice reads it.
-  def handle_info(%Cyfr.Bus.AgentsChanged{}, socket), do: readiness_moved(socket)
+  def handle_info(%Cyfr.Bus.AgentsChanged{}, socket),
+    do: socket |> redraw_faces() |> readiness_moved()
+
   def handle_info(%Cyfr.Bus.VaultEntryChanged{}, socket), do: readiness_moved(socket)
   def handle_info(%Cyfr.Bus.Entries{}, socket), do: readiness_moved(socket)
   def handle_info(%Cyfr.Bus.ProgramRows{}, socket), do: readiness_moved(socket)
@@ -1441,6 +1465,7 @@ defmodule PrismWeb.ThreadPaneLive do
   defp handle_thread_event(socket, :message, row) do
     socket
     |> hold_card(row)
+    |> wear_faces([row])
     |> then(&if(drawn?(row), do: upsert_message(&1, row), else: &1))
     |> assign(:turn_replied, socket.assigns.turn_replied or replied?(row, socket))
   end
@@ -1454,7 +1479,7 @@ defmodule PrismWeb.ThreadPaneLive do
     request =
       row |> Map.merge(%{replies: replies, outcome: nil}) |> as_stored(socket.assigns.context)
 
-    socket |> read_children() |> put_request(request)
+    socket |> read_children() |> wear_faces([row]) |> put_request(request)
   end
 
   # A reply answers every request its payload names, as its write did, and
@@ -1471,7 +1496,7 @@ defmodule PrismWeb.ThreadPaneLive do
     socket =
       if Map.has_key?(requests, row.reply_to), do: socket, else: upsert_message(socket, row)
 
-    read_children(socket)
+    socket |> read_children() |> wear_faces([row])
   end
 
   # A turn may start for a message queued earlier — the sender's draft of
@@ -2374,6 +2399,7 @@ defmodule PrismWeb.ThreadPaneLive do
       tabindex="-1"
       class="flex min-h-0 flex-1 min-w-0 flex-col focus:outline-none"
     >
+      <.faces id={@dom <> "-faces"} faces={@faces} />
       <header
         :if={status?(assigns)}
         class="flex items-center justify-between gap-2 border-b border-border-default px-3 py-1"
@@ -2523,7 +2549,10 @@ defmodule PrismWeb.ThreadPaneLive do
           phx-value-id={child.id}
           class={button_class("secondary", "sm")}
         >
-          {child.agent}<span :if={child.retired_at} class="text-text-muted"> · archived</span>
+          <.worn_face name={child.agent} class="-ml-1 h-6 w-6" />{child.agent}<span
+            :if={child.retired_at}
+            class="text-text-muted"
+          > · archived</span>
         </button>
       </nav>
 
@@ -2532,6 +2561,7 @@ defmodule PrismWeb.ThreadPaneLive do
         id={@dom <> "-crew-thread"}
         class="flex items-center gap-2 border-b border-border-default px-4 py-1.5 text-label text-text-muted"
       >
+        <.worn_face name={@thread.agent} class="-my-1 h-7 w-7" />
         <span class="shrink-0">{@thread.agent}'s thread</span>
         <button
           type="button"
@@ -2942,6 +2972,7 @@ defmodule PrismWeb.ThreadPaneLive do
           role={role_of(@msg)}
           content={@msg.content}
           author={"#{speaker(@msg, @members, @context)} asked #{@msg.addressee} · #{request_state(@msg)}"}
+          member={member(@msg)}
           attachments={attachments(@msg)}
           attachment_href={&attachment_path(@athanor_route, @msg.id, &1["stored_name"])}
           athanor_route={@athanor_route}
@@ -2991,6 +3022,7 @@ defmodule PrismWeb.ThreadPaneLive do
           author={closing_label(@msg)}
           at={@msg.inserted_at}
           aqua={aqua?(@msg)}
+          member={member(@msg)}
           attachments={closing_files(@msg)}
           attachment_href={
             &attachment_path(@athanor_route, closing_post(@msg, &1), &1["stored_name"])
@@ -3014,6 +3046,7 @@ defmodule PrismWeb.ThreadPaneLive do
             author={author_label(@msg, @members, @context)}
             at={@msg.inserted_at}
             aqua={aqua?(@msg)}
+            member={member(@msg)}
             attachments={attachments(@msg)}
             attachment_href={&attachment_path(@athanor_route, @msg.id, &1["stored_name"])}
             athanor_route={@athanor_route}
@@ -3098,6 +3131,7 @@ defmodule PrismWeb.ThreadPaneLive do
       content={partial.text}
       author={agent_name(partial.role || Prima.AgentRef.soul_name())}
       aqua={is_nil(partial.role) or Prima.AgentRef.soul?(partial.role)}
+      member={if partial.role && not Prima.AgentRef.soul?(partial.role), do: partial.role}
     />
     """
   end
@@ -3286,6 +3320,7 @@ defmodule PrismWeb.ThreadPaneLive do
   attr :author, :any, default: nil
   attr :at, :any, default: nil, doc: "when it was written; none for a line still being written"
   attr :aqua, :boolean, default: false, doc: "whether it is Aqua's own, which its face heads"
+  attr :member, :string, default: nil, doc: "the crew member whose own it is, whose face heads it"
   attr :attachments, :list, default: []
   attr :attachment_href, :any, default: nil
   attr :athanor_route, :any, default: nil, doc: "whose Aqua page a sentence of CYFR's links to"
@@ -3335,6 +3370,7 @@ defmodule PrismWeb.ThreadPaneLive do
     <div class={["flex flex-col gap-1.5", role_align(@role)]}>
       <p :if={@author} class="flex items-center gap-2 text-note font-semibold text-text-primary">
         <.aqua :if={@aqua} class="-my-1 h-7 w-7" />
+        <.worn_face :if={@member} name={@member} class="-my-1 h-7 w-7" />
         <span>{@author}</span>
         <span :if={@at} class="text-label font-normal text-text-muted">
           <.local_time at={@at} clock />
@@ -3517,6 +3553,7 @@ defmodule PrismWeb.ThreadPaneLive do
         role={@role}
         content={@reply.content}
         author={"#{agent_name(@reply.sent_by)} · #{outcome_words(@reply.outcome)}"}
+        member={@reply.sent_by}
         attachments={attachments(@reply)}
         attachment_href={&attachment_path(@athanor_route, @reply.id, &1["stored_name"])}
         athanor_route={@athanor_route}
@@ -3900,6 +3937,20 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp aqua?(%{kind: "opening"} = msg), do: not asked_through?(msg) and souls?(msg)
   defp aqua?(msg), do: souls?(msg)
+
+  @doc """
+  The crew member a line is of, whose face heads it: the one that wrote
+  it, or the one a request asks. Nil for anyone else's.
+  """
+  @spec member(map()) :: String.t() | nil
+  def member(row) do
+    cond do
+      crew(row) == :request -> row.addressee
+      row.author != @agent_author or row.sent_by == @person -> nil
+      Prima.AgentRef.soul?(row.sent_by) -> nil
+      true -> row.sent_by
+    end
+  end
 
   defp souls?(%{author: @agent_author, sent_by: name}), do: Prima.AgentRef.soul?(name)
   defp souls?(_msg), do: false

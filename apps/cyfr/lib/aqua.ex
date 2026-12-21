@@ -30,6 +30,8 @@ defmodule Aqua do
     the `aqua` tool that reads and writes them (`Aqua.Providers.Aqua`).
     `Aqua.Files.Seed` makes an athanor's copy of what ships at its first
     read; a program session mounts the packs through `Opus.Packs`.
+  - `Aqua.Avatar` — the crew's avatars, put together from the parts of a
+    set, which are files of a pack.
   - `Aqua.Models` — what a model can do, the model listing, an agent's
     brain options, whether each agent's brain is ready and what is known
     of its program.
@@ -464,6 +466,26 @@ defmodule Aqua do
   @spec bring_in_pack(Context.t(), binary(), String.t(), map()) ::
           {:ok, String.t()} | {:error, term()}
   defdelegate bring_in_pack(ctx, archive, filename, params), to: Aqua.Files.Packs, as: :bring_in
+
+  @doc """
+  Crew members' avatars at a size, by name, each an image's address, or at
+  several sizes from one reading (`Aqua.Avatar.faces/3`).
+  """
+  @spec faces(Context.t(), pos_integer() | [pos_integer()], [String.t()]) :: map()
+  defdelegate faces(ctx, sizes, names), to: Aqua.Avatar
+
+  @doc "What a crew member's avatar is chosen from (`Aqua.Avatar.wardrobe/4`)."
+  @spec wardrobe(Context.t(), String.t(), map() | nil, map()) :: {:ok, map()} | {:error, term()}
+  defdelegate wardrobe(ctx, name, avatar, brain), to: Aqua.Avatar
+
+  @doc "Add an avatar part of the person's own from a file (`Aqua.Avatar.add/5`)."
+  @spec add_avatar_part(Context.t(), String.t(), String.t(), String.t(), binary()) ::
+          {:ok, String.t()} | {:error, term()}
+  defdelegate add_avatar_part(ctx, set, slot, filename, bytes), to: Aqua.Avatar, as: :add
+
+  @doc "The most bytes an avatar part holds (`Aqua.Avatar.Drawing.max_bytes/0`)."
+  @spec avatar_part_bound() :: pos_integer()
+  defdelegate avatar_part_bound(), to: Aqua.Avatar.Drawing, as: :max_bytes
 
   @doc "Every pack the athanor holds, switched on or off (`Aqua.Files.Packs.list/1`)."
   @spec packs(Context.t()) :: {:ok, [map()]} | {:error, term()}

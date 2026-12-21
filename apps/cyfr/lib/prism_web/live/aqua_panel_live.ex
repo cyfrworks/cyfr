@@ -309,6 +309,8 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:afloat_works, %{})
       |> assign(:afloat_titles, %{})
       |> assign(:writing, {nil, Aqua.stream_new()})
+      # The crew's faces, read as a crew member's line floats.
+      |> assign(:faces, %{})
       # The chat on screen whose new lines float, `%{id, seq}`: the newest
       # seq floated, nil until a line is heard after a close or a turn of
       # the screen to it.
@@ -828,8 +830,11 @@ defmodule PrismWeb.AquaPanelLive do
       socket = follow(socket)
 
       case Threads.messages(actor(socket), id, after_seq: today.read_seq) do
-        rows when is_list(rows) -> Enum.reduce(rows, socket, &afloat(&2, :message, &1))
-        {:error, _unread} -> socket
+        rows when is_list(rows) ->
+          Enum.reduce(rows, float_faces(socket, rows), &afloat(&2, :message, &1))
+
+        {:error, _unread} ->
+          socket
       end
     else
       socket
@@ -864,13 +869,26 @@ defmodule PrismWeb.AquaPanelLive do
         else: socket
 
     socket
+    |> float_faces([row])
     |> update(:afloat_titles, &ThreadPaneLive.card_titles(&1, socket.assigns.context, row))
     |> stream_insert(:afloat, row)
+  end
+
+  # The faces of the crew members `rows` name, read together once for those
+  # nothing floating has named yet.
+  defp float_faces(%{assigns: %{faces: faces, context: ctx}} = socket, rows) do
+    named = for row <- rows, name = ThreadPaneLive.member(row), do: name
+
+    case Enum.uniq(named) -- Map.keys(faces) do
+      [] -> socket
+      missing -> assign(socket, :faces, Map.merge(faces, Aqua.faces(ctx, 28, missing)))
+    end
   end
 
   # Closed, the panel floats only what arrives from then on.
   defp sink(socket) do
     socket
+    |> assign(:faces, %{})
     |> stream(:afloat, [], reset: true)
     |> assign(:afloat_works, %{})
     |> assign(:afloat_titles, %{})
@@ -2590,6 +2608,12 @@ defmodule PrismWeb.AquaPanelLive do
                 DM
               </span>
             <% true -> %>
+              <%!-- The face the pane below draws for the member it names. --%>
+              <.worn_face
+                :if={is_nil(@external) and not @drafting and match?(%{kind: "crew"}, @thread)}
+                name={@thread.agent}
+                class="h-7 w-7"
+              />
               <span
                 id="aqua-panel-day-name"
                 class="aqua-head-name min-w-0 flex-1 truncate text-heading font-bold"
@@ -2843,6 +2867,7 @@ defmodule PrismWeb.AquaPanelLive do
         inert
         class="aqua-afloat"
       >
+        <.faces id="aqua-panel-afloat-faces" faces={@faces} />
         <div id="aqua-panel-afloat-lines" phx-update="stream">
           <div
             :for={{dom_id, row} <- @streams.afloat}

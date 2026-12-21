@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas">
+  <g transform="translate(-69.5385 -45.9709) scale(3.344121)" fill="var(--line, #775927)" data-from="33">
+    <circle cx="70" cy="90" r="1.5" />
+    <circle cx="124.6" cy="90" r="1.5" />
+  </g>
+  <g transform="translate(-69.5385 -45.9709) scale(3.344121)" fill="var(--line, #775927)" data-below="33">
+    <circle cx="70" cy="90" r="5" />
+    <circle cx="124.6" cy="90" r="5" />
+  </g>
+</svg>

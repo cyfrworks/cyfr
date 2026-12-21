@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#824964">
+  <g transform="translate(-69.5385 -45.9709) scale(3.344121)">
+    <g transform="translate(21.09 96) scale(0.36)">
+      <g stroke-linecap="round" stroke-linejoin="round">
+        <path d="M37 75L32 43L57 54Q80 42 104 54L128 43L123 74Q135 94 123 117Q110 140 80 140Q50 140 36 117Q25 94 37 75Z" fill="var(--main, #824964)" stroke="var(--main, #503041)" stroke-width="10.14" />
+        <path d="M48 91Q57 78 80 91Q103 78 112 91Q110 123 80 127Q50 123 48 91Z" fill="var(--main, #ac6881)" />
+        <circle cx="63" cy="92" r="6" fill="var(--main, #503041)" />
+        <circle cx="98" cy="92" r="6" fill="var(--main, #503041)" />
+        <g>
+          <circle cx="63" cy="92" r="3.4" fill="var(--glow, #55d5ef)" />
+          <circle cx="98" cy="92" r="3.4" fill="var(--glow, #55d5ef)" />
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>
