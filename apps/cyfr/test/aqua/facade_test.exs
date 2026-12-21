@@ -88,7 +88,7 @@ defmodule Aqua.FacadeTest do
     tool_title: 1,
     turn_reachable?: 2,
     virtual_tool_catalog: 0,
-    wardrobe: 4,
+    wardrobe: 3,
     watch_program: 2,
     workspace: 2,
     workspace_thread: 2,

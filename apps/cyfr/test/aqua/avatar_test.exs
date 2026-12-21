@@ -142,8 +142,8 @@ defmodule Aqua.AvatarTest do
   defp face(ctx, name, size \\ 128),
     do: ctx |> Avatar.faces(size, [name]) |> Map.fetch!(name) |> svg()
 
-  defp wardrobe(ctx, avatar \\ nil, brain \\ %{}) do
-    assert {:ok, wardrobe} = Avatar.wardrobe(ctx, "web", avatar, brain)
+  defp wardrobe(ctx, avatar \\ nil) do
+    assert {:ok, wardrobe} = Avatar.wardrobe(ctx, "web", avatar)
     wardrobe
   end
 
@@ -260,15 +260,17 @@ defmodule Aqua.AvatarTest do
              ~w(eyes head palette set)
   end
 
-  test "the light is the colour of what the member runs on", %{ctx: ctx} do
-    worn = %{"side" => "cyfr:lamp"}
+  test "a face with no light chosen has the set's first, whatever its member runs on", %{
+    ctx: ctx
+  } do
+    worn = %{"side" => "cyfr:lamp", "eyes" => "cyfr:shut"}
     member!(ctx, "keyed", worn, %{"brain_ref" => "r:local.openrouter"})
     member!(ctx, "coder", worn, %{"program" => "claude-code"})
     member!(ctx, "bare", worn)
 
-    assert face(ctx, "keyed") =~ "#aa88ff"
-    assert face(ctx, "coder") =~ "#ff8866"
-    assert face(ctx, "bare") =~ "#00cc99"
+    assert face(ctx, "bare") =~ ~s(fill="#00cc99")
+    assert face(ctx, "keyed") == face(ctx, "bare")
+    assert face(ctx, "coder") == face(ctx, "bare")
   end
 
   test "one arcane colour lights the whole face, a marking and every lit part, and no part's own colour moves it",
@@ -287,16 +289,16 @@ defmodule Aqua.AvatarTest do
       ~s|<svg viewBox="0 0 9 9"><path d="M1 1H8" fill="var(--glow, #ffffff)"/></svg>|
     )
 
-    member!(ctx, "web", lit, %{"program" => "claude-code"})
+    member!(ctx, "web", lit)
     lights = fn colour -> length(String.split(face(ctx, "web"), colour)) - 1 end
-    # None chosen: what the member runs on, in all four.
-    assert lights.("#ff8866") == 4
-    assert wardrobe = wardrobe(ctx, lit, %{program: "claude-code"})
-    assert wardrobe.arcane.shown == "#ff8866"
+    # None chosen: the set's own, in all four.
+    assert lights.("#00cc99") == 4
+    assert wardrobe = wardrobe(ctx, lit)
+    assert wardrobe.arcane.shown == "#00cc99"
     refute Map.has_key?(wardrobe.worn, "arcane")
 
     wear!(ctx, "web", Map.put(lit, "arcane", "#FFEE00"))
-    assert lights.("#ffee00") == 4 and lights.("#ff8866") == 0
+    assert lights.("#ffee00") == 4 and lights.("#00cc99") == 0
 
     # A part's Colour and Trim are its own, and leave the light where it was.
     tinted =

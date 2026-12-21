@@ -27,11 +27,7 @@ defmodule Cyfr.Test.AvatarSet do
       ]
     },
     swatches: ["#225588", "#eeeeee"],
-    arcane: %{
-      title: "Light",
-      swatches: ["#00cc99", "#ffee00"],
-      by: %{:default => "#00cc99", "openrouter" => "#aa88ff", "claude-code" => "#ff8866"}
-    }
+    arcane: %{title: "Light", swatches: ["#00cc99", "#ffee00"]}
   }
 
   @canvas ~s(<svg viewBox="0 0 100 100" data-place="canvas")

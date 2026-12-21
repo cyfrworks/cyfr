@@ -40,12 +40,13 @@ defmodule Aqua.Avatar do
         hat.accent: "#f2eee7"
 
   The light is one for the whole face, whatever part is lit, and until it is
-  chosen it is the colour of the program or key the member runs on; a part's
-  own colours never change it. A slot it does not name is empty. A part that is gone is not drawn, and
-  a slot that is never empty falls back to the one below. A member with no
-  avatar wears what its name picks from the set's own parts, the same each
-  time: each part is scored with the name and the highest wins, so a part
-  added to a release changes the few faces it wins and no other.
+  chosen it is the set's own, the same for every member; a part's own
+  colours never change it. A slot it does not name is empty. A part that is
+  gone is not drawn, and a slot that is never empty falls back to the one
+  below. A member with no avatar wears what its name picks from the set's
+  own parts, the same each time: each part is scored with the name and the
+  highest wins, so a part added to a release changes the few faces it wins
+  and no other.
 
   ## What a part may do, and cost
 
@@ -322,20 +323,18 @@ defmodule Aqua.Avatar do
          {:ok, sets} <- sets(ctx, named_packs(members)) do
       worn =
         for {name, member} <- members,
-            do: {name, look(sets, member[:avatar], name), runs_on(member)}
+            do: {name, look(sets, member[:avatar], name)}
 
-      held = read(ctx, sets, for({_name, look, _on} <- worn, do: look))
-      drawn = for {name, look, on} <- worn, do: {name, on, drawn_at(sizes, look, held, on)}
+      held = read(ctx, sets, for({_name, look} <- worn, do: look))
+      drawn = for {name, look} <- worn, do: {name, drawn_at(sizes, look, held)}
 
       # A face past the bound is its name's own, whose parts are read then.
-      over = for {name, on, nil} <- drawn, do: {name, look(sets, nil, name), on}
-      held = read(ctx, sets, for({_name, look, _on} <- over, do: look))
-
-      plain =
-        for {name, look, on} <- over, do: {name, on, drawn_at(sizes, look, held, on)}
+      over = for {name, nil} <- drawn, do: {name, look(sets, nil, name)}
+      held = read(ctx, sets, for({_name, look} <- over, do: look))
+      plain = for {name, look} <- over, do: {name, drawn_at(sizes, look, held)}
 
       for size <- sizes, into: %{} do
-        {size, for({name, _on, %{^size => face}} <- drawn ++ plain, into: %{}, do: {name, face})}
+        {size, for({name, %{^size => face}} <- drawn ++ plain, into: %{}, do: {name, face})}
       end
     else
       _none -> Map.new(sizes, &{&1, %{}})
@@ -362,8 +361,8 @@ defmodule Aqua.Avatar do
   end
 
   # A look at each size, or nil when one is past what a face may be.
-  defp drawn_at(sizes, look, held, on) do
-    faces = for size <- sizes, face = draw(look, held, on, size), into: %{}, do: {size, face}
+  defp drawn_at(sizes, look, held) do
+    faces = for size <- sizes, face = draw(look, held, size), into: %{}, do: {size, face}
     if map_size(faces) == length(sizes), do: faces
   end
 
@@ -377,18 +376,6 @@ defmodule Aqua.Avatar do
     end
   end
 
-  # What a member runs on, as a set's `arcane` names it.
-  defp runs_on(%{program: program}) when is_binary(program), do: program
-
-  defp runs_on(%{brain_ref: ref}) when is_binary(ref) do
-    case Prima.EntryRef.parse(ref) do
-      {:ok, %{name: name}} -> name
-      _other -> nil
-    end
-  end
-
-  defp runs_on(_member), do: nil
-
   @doc """
   What a crew member's avatar is chosen from: the sets, and the parts of
   the one it wears with a picture of each, its colours, and the avatar as
@@ -396,16 +383,13 @@ defmodule Aqua.Avatar do
   as it shows in `arcane`), the one its name picks when it has
   none, and the pack a part of the person's own is added to, nil for a set
   that takes none (`add/5`). `picture` is nil while what is worn comes to
-  more than a face may be. `brain` is the member's `program` or
-  `brain_ref`, whose light it wears.
+  more than a face may be.
   """
-  @spec wardrobe(Context.t(), String.t(), avatar() | nil, map()) ::
-          {:ok, map()} | {:error, term()}
-  def wardrobe(%Context{} = ctx, name, avatar, brain) do
+  @spec wardrobe(Context.t(), String.t(), avatar() | nil) :: {:ok, map()} | {:error, term()}
+  def wardrobe(%Context{} = ctx, name, avatar) do
     with {:ok, sets} <- sets(ctx) do
       look = look(sets, avatar, name)
       set = look.set
-      on = runs_on(brain)
       # Every part of the set, each as a look of its own.
       parts =
         for {slot, ref, _path} <- set.parts, do: %{look | parts: %{slot => part(ref, nil, nil)}}
@@ -420,7 +404,7 @@ defmodule Aqua.Avatar do
           offers =
             for {ref, path} <- Enum.sort(held(set, slot.slot)),
                 %{} = drawing <- [held.drawings[{set.name, slot.slot, ref}]],
-                do: offer(set, slot, ref, path, drawing, body, arcane(look, on))
+                do: offer(set, slot, ref, path, drawing, body, arcane(look))
 
           Map.merge(slot, %{offers: offers})
         end
@@ -432,9 +416,9 @@ defmodule Aqua.Avatar do
          slots: slots,
          palette: set.record.palette,
          swatches: set.record.swatches,
-         arcane: Map.put(set.record.arcane, :shown, arcane(look, on)),
+         arcane: Map.put(set.record.arcane, :shown, arcane(look)),
          worn: said(look),
-         picture: draw(look, held, on, 128),
+         picture: draw(look, held, 128),
          add_to: add_to(sets, set)
        }}
     end
@@ -664,9 +648,9 @@ defmodule Aqua.Avatar do
 
   # The one place a character is put together: what stands behind it, then
   # each slot in the set's order. Nil for one past what a face may be.
-  defp draw(look, %{sizes: sizes, drawings: drawings}, on, size) do
+  defp draw(look, %{sizes: sizes, drawings: drawings}, size) do
     %{set: %{name: name, record: record}} = look
-    named = named(record, look.palette, arcane(look, on))
+    named = named(record, look.palette, arcane(look))
 
     layers =
       for slot <- record.slots,
@@ -705,12 +689,9 @@ defmodule Aqua.Avatar do
     image(slot.view, 64, drawn)
   end
 
-  # The one light of a face: the colour chosen, or that of what the member
-  # runs on.
-  defp arcane(%{arcane: nil, set: %{record: %{arcane: %{by: by}}}}, on),
-    do: by[on] || by["default"]
-
-  defp arcane(%{arcane: chosen}, _on), do: chosen
+  # The one light of a face: the colour chosen, or the set's first.
+  defp arcane(%{arcane: chosen, set: %{record: record}}),
+    do: chosen || hd(record.arcane.swatches)
 
   # The colours every part of an avatar shares: the character's and the
   # light's.

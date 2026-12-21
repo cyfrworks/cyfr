@@ -99,7 +99,7 @@ defmodule PrismWeb.AquaLive.AvatarComponentTest do
   test "each choice is written as it is pressed and keeps the rest, a colour of the person's own among them, and Start over takes it off",
        %{view: view, ctx: ctx} do
     picker!(view)
-    {:ok, %{worn: worn}} = Aqua.wardrobe(ctx, "web", nil, %{})
+    {:ok, %{worn: worn}} = Aqua.wardrobe(ctx, "web", nil)
 
     swatch!(view, "Red", "palette")
     assert avatar(ctx) == Map.put(worn, "palette", "red")
