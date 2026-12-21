@@ -36,8 +36,8 @@ defmodule Opus.Programs.Operations do
   its id and epoch, and answers the versions before and after, `before`
   nil for an install, or the driver's words, the updater's own among
   them, to that caller alone. `sign_in` starts the program's own login
-  there (`Opus.Brain.sign_in/3`) and answers its page, `auth_link`, its
-  way and, for a device code, the `code` to enter on it; `sign_in_code`
+  there (`Opus.Brain.sign_in/3`) and answers its page, `auth_link`, and
+  its way, for a program whose login names one; `sign_in_code`
   hands the login the code the page showed, or none, and answers once the
   program's own account answer, read after the login's end, says it
   signed in (`Opus.Brain.code/4`). The page and the code pass through to
