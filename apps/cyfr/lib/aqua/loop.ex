@@ -928,11 +928,17 @@ defmodule Aqua.Loop do
   end
 
   # The session a program neither gave nor said is gone stays the thread's:
-  # going on without it is its person's to choose, at the generation it has.
+  # going on without it is its person's to choose, at the generation it has,
+  # told where a post of theirs would be handed over again. One not known
+  # not to have been taken is said as taken.
   defp afresh(state, {:harness, _member, {:start_failed, :uncertain, _again}}) do
     case Tape.brain(ctx(state), state.turn.thread_id) do
-      {:ok, %{session: session, generation: generation}} when is_binary(session) -> generation
-      _none_or_unread -> nil
+      {:ok, %{session: session, generation: generation}} when is_binary(session) ->
+        taken = Tape.brain_unanswered(ctx(state), state.turn.thread_id) != {:ok, false}
+        %{"afresh" => generation, "taken" => taken}
+
+      _none_or_unread ->
+        nil
     end
   end
 

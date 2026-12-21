@@ -234,16 +234,18 @@ defmodule Aqua.Tape do
   A line in the server's voice, as a turn's end takes it (`finish/4`'s
   `:line`): written in the end's own transaction, it says the end, and a
   workspace thread's own turn ended in error gets no report beside it.
-  `afresh` is the session generation its person may let go of there
-  (`start_afresh/3`), nil where the end offers that not.
+  `offer` is what its person may do about it there: `"afresh"`, the session
+  generation they may let go of (`start_afresh/3`), and `"taken"`, whether
+  the program may have worked on a post that a new session is given again
+  (`Arca.TurnStorage.brain_unanswered/2`); nil where the end offers nothing.
   """
-  @spec end_line(String.t(), non_neg_integer() | nil) :: map()
-  def end_line(text, afresh \\ nil)
+  @spec end_line(String.t(), map() | nil) :: map()
+  def end_line(text, offer \\ nil)
 
   def end_line(text, nil) when is_binary(text), do: %{kind: "system", content: text}
 
-  def end_line(text, afresh) when is_binary(text),
-    do: %{kind: "system", content: text, payload: %{"afresh" => afresh}}
+  def end_line(text, %{"afresh" => _, "taken" => _} = offer) when is_binary(text),
+    do: %{kind: "system", content: text, payload: offer}
 
   @doc """
   The `turn_aborted` mark as a turn's end takes it (`finish/4`'s
@@ -759,6 +761,11 @@ defmodule Aqua.Tape do
   @spec brain(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
   def brain(%Context{} = ctx, thread_id),
     do: TurnStorage.brain(Sanctum.Context.actor(ctx), thread_id)
+
+  @doc "Whether a post its program may have taken is unanswered (`Arca.TurnStorage.brain_unanswered/2`)."
+  @spec brain_unanswered(Context.t(), String.t()) :: {:ok, boolean()} | {:error, term()}
+  def brain_unanswered(%Context{} = ctx, thread_id),
+    do: TurnStorage.brain_unanswered(Sanctum.Context.actor(ctx), thread_id)
 
   @doc "What a program's native session was given (`Arca.TurnStorage.brain_given/2`)."
   @spec brain_given(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}

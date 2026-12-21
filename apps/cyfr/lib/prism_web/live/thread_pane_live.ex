@@ -1022,8 +1022,11 @@ defmodule PrismWeb.ThreadPaneLive do
 
   # The person's word to go on without the session its program did not
   # answer for: nothing is sent, and the thread's next turn starts anew.
-  def handle_event("start_afresh", _params, %{assigns: %{afresh: generation}} = socket)
-      when is_integer(generation) do
+  def handle_event(
+        "start_afresh",
+        _params,
+        %{assigns: %{afresh: %{"afresh" => generation}}} = socket
+      ) do
     args = %{"thread" => socket.assigns.thread.id, "generation" => generation}
 
     case PrismWeb.Ops.call_tool(socket.assigns.context, "thread.start_afresh", args) do
@@ -1627,14 +1630,14 @@ defmodule PrismWeb.ThreadPaneLive do
   defp replied?(%{kind: "text", author: @agent_author}, %{assigns: %{running: true}}), do: true
   defp replied?(_row, _socket), do: false
 
-  # The session generation the thread's last line offers its person to let go
-  # of (`Aqua.Tape.end_line/2`), or nil: any later line takes the offer with
+  # What the thread's last line offers its person of a session its program
+  # did not answer for (`Aqua.Tape.end_line/2`), or nil: any later line takes the offer with
   # it, and so does a thread read since at another generation.
   defp afresh_of(%{kind: "system"} = row, thread) do
     case Threads.payload(row) do
-      %{"afresh" => generation}
+      %{"afresh" => generation} = offer
       when thread == nil or thread.brain_generation == generation ->
-        generation
+        offer
 
       _no_offer ->
         nil
@@ -2821,9 +2824,13 @@ defmodule PrismWeb.ThreadPaneLive do
           class="flex items-center gap-3 border-t border-border-default px-3 py-2 text-label text-text-secondary"
         >
           <span class="min-w-0">
-            {if crew?(@thread),
-              do: "Ask #{@thread.agent} again to retry,",
-              else: "Send a message to retry,"} or start a new session with this thread's posts.
+            {if @afresh["taken"], do: "The earlier message may already have been worked on. "}{if crew?(
+                                                                                                    @thread
+                                                                                                  ),
+                                                                                                  do:
+                                                                                                    "Ask #{@thread.agent} again to retry,",
+                                                                                                  else:
+                                                                                                    "Send a message to retry,"} or start a new session with this thread's posts.
           </span>
           <button
             type="button"

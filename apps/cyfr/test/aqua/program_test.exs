@@ -4833,21 +4833,18 @@ defmodule Aqua.ProgramTest do
       say(fake, row, %{"t" => "ending", "why" => "uncertain"})
       Scripted.end_sessions(fake, row.id)
 
-      line =
-        "#{@title} could not go on: its program did not say whether it still has this " <>
-          "thread's session, so nothing was sent to it. Start afresh, or send a " <>
-          "message to try again."
-
+      line = "#{@title} couldn't reopen this conversation."
       assert {:failed, ^line} = Task.await(loop, 30_000)
       refute_received {:session, "send", _wire, _fields}
       assert {:ok, %{session: @session, generation: generation}} = Tape.brain(ctx, thread.id)
       assert generation == before.generation
       assert owed(ctx) == []
 
-      # The turn's line offers it, at the session it was said of.
+      # The turn's line offers it, at the session it was said of, and says of
+      # no post that the program may have worked on it: it had none unanswered.
       rows = Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread.id)
       assert %{kind: "system", content: ^line} = offer = List.last(rows)
-      assert Arca.ThreadStorage.payload(offer)["afresh"] == generation
+      assert Arca.ThreadStorage.payload(offer) == %{"afresh" => generation, "taken" => false}
 
       # The person's word lets the session go, its removal owed, and sends
       # nothing.
@@ -4873,6 +4870,80 @@ defmodule Aqua.ProgramTest do
       assert :completed = Task.await(loop, 30_000)
     end
 
+    test "a program that ends at work and is uncertain as it is resumed is said to have " <>
+           "taken the post, until a turn completes",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      ctx = %{ctx | origin: :interactive}
+      line = "#{@title} couldn't reopen this conversation."
+
+      offered = fn ->
+        rows = Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread.id)
+        assert %{kind: "system", content: ^line} = List.last(rows)
+        Arca.ThreadStorage.payload(List.last(rows))
+      end
+
+      unsure! = fn loop, boot, at ->
+        opened!(fake, row, boot)
+        assert %{"t" => "start", "session" => @session} = start = sent()
+        say(fake, row, text(at, "msg_#{boot}", "starting", :none))
+        committed!(ctx, thread, 2, boot)
+        say(fake, row, %{"t" => "ending", "why" => "uncertain"})
+        Scripted.end_sessions(fake, row.id)
+        assert {:failed, ^line} = Task.await(loop, 30_000)
+        start
+      end
+
+      turn = accept!(ctx, thread, row, "work on it")
+      loop = run(ctx, turn)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, turn)
+      say(fake, row, accepted(input))
+      committed!(ctx, thread, 4)
+      Scripted.end_sessions(fake, row.id)
+      assert %{"pending" => [held]} = unsure!.(loop, "boot-two", turn)
+      assert held == input.id
+      assert %{"afresh" => generation, "taken" => true} = offered.()
+
+      # The next message's own post is never sent, and the earlier one is
+      # still unanswered.
+      next = accept!(ctx, thread, row, "go on")
+      unsure!.(run(ctx, next), "boot-three", next)
+      assert inputs(ctx, next) == []
+      assert offered.() == %{"afresh" => generation, "taken" => true}
+      refute_received {:session, "send", _wire, _fields}
+    end
+
+    test "a resume that ends any other way offers no new session",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      ctx = %{ctx | origin: :interactive}
+      earlier = accept!(ctx, thread, row, "first")
+      loop = run(ctx, earlier)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, earlier)
+      say(fake, row, accepted(input))
+      say(fake, row, idle(earlier, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+
+      for why <- ["unanswered", "refused"] do
+        turn = accept!(ctx, thread, row, "go on")
+        loop = run(ctx, turn)
+        opened!(fake, row, "boot-#{why}")
+        assert %{"t" => "start", "session" => @session} = sent()
+        say(fake, row, text(turn, "msg_#{why}", "starting", :none))
+        committed!(ctx, thread, 2, "boot-#{why}")
+        say(fake, row, %{"t" => "ending", "why" => why})
+        Scripted.end_sessions(fake, row.id)
+        assert {:failed, line} = Task.await(loop, 30_000)
+        rows = Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread.id)
+        assert %{kind: "system", content: ^line} = offer = List.last(rows)
+        assert {why, Arca.ThreadStorage.payload(offer)} == {why, %{}}
+      end
+
+      assert {:ok, %{session: @session}} = Tape.brain(ctx, thread.id)
+    end
+
     # No driver answers a question of its program's for the person, and going
     # on with the session would meet the same one.
     test "a program that asks the person something ends the work saying so, and is not opened again",
@@ -4887,9 +4958,7 @@ defmodule Aqua.ProgramTest do
       say(fake, row, %{"t" => "ending", "why" => "asked"})
       Scripted.end_sessions(fake, row.id)
 
-      line =
-        "#{@title} stopped: its program asked a question CYFR cannot show here. Nothing was " <>
-          "answered for you."
+      line = "Claude Code asked a question and stopped before you could answer."
 
       assert {:failed, ^line} = Task.await(loop, 30_000)
       refute_receive {:session, "open", _open, _fields}, 300
