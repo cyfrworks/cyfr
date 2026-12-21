@@ -116,7 +116,8 @@ defmodule Sanctum.CatalogDescribeTest do
                {:ok,
                 %{
                   details: %{"owner" => "Ada", "files" => ["a.txt"]},
-                  takes: %{"folder" => "data/in"}
+                  takes: %{"folder" => "data/in"},
+                  sentence: "It is taken."
                 }}
 
       assert Sanctum.Catalog.describe(ctx, "describe_probe.take", %{"name" => "refused"}) ==
@@ -129,7 +130,7 @@ defmodule Sanctum.CatalogDescribeTest do
 
       # An action that declares none takes what it was given.
       assert Sanctum.Catalog.describe(ctx, "describe_probe.plain", %{"name" => "x"}) ==
-               {:ok, %{details: %{}, takes: %{}}}
+               {:ok, %{details: %{}, takes: %{}, sentence: nil}}
 
       assert Sanctum.Catalog.receipt(ctx, "describe_probe.take", %{}, %{took: "two files"}) ==
                {:ok, %{details: %{"took" => "two files"}, kept: %{took: "two files"}}}

@@ -8,8 +8,8 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
   and keeps what the athanor made (`aqua.reset` with `all` false); the
   second also deletes every crew member the athanor made (`all` true).
   Neither touches the packs of scrolls, which are kept on the Scrolls
-  group. Each is asked in the owner's words with what the owner reads it
-  would take (`ask_reset/3`), and shows what the owner answers it took.
+  group. Each is asked in the owner's sentence of what it would lose
+  (`ask_reset/3`), and shows what the owner answers it took.
   Either changes what the roster shows, so the page is asked to read it
   again (`{:refresh, :agents}`).
   """
@@ -86,10 +86,9 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
 
   @doc """
   Ask the person a reset of `args` (`aqua.reset`'s one selector) on the
-  page's card, in the owner's words: its title, with `opts[:title]` after
-  it when given, and its sentence followed by what the owner reads the
-  reset would take (`Sanctum.Catalog.describe/3`), each detail under its
-  label, so the scope stands on the card before the press. The press
+  page's card: `opts[:title]`, the whole question, and the owner's
+  sentence of this reset (`Sanctum.Catalog.describe/3`), what it loses by
+  its count, or none when nothing is lost. The press
   sends `opts[:event]` with `opts[:params]` and what the owner bound
   (its `shown`), so the reset takes no more than the card showed. A reset the owner refuses
   to describe asks nothing: `opts[:failed]` is handed the socket and the

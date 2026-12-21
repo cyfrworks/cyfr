@@ -600,6 +600,7 @@ defmodule Aqua.Providers.Thread do
           kind: :write,
           planes: [:external],
           consent: :interactive,
+          describe: {__MODULE__, :described_archive},
           words: %{
             title: "Archive the thread",
             sentence: nil,
@@ -1758,12 +1759,39 @@ defmodule Aqua.Providers.Thread do
   end
 
   @doc """
+  What an archive says before it (`Prima.Operation`'s `describe`): of a
+  crew member's thread, which is never picked up again
+  (`Aqua.Tape.retire/2`), that the member's next job starts a new one, and
+  nothing of a daily or a workspace thread. After it, the thread by name.
+  """
+  @spec described_archive(Context.t(), map()) :: {:ok, map()} | {:error, term()}
+  def described_archive(%Context{} = ctx, %{"thread" => id}) when is_binary(id) do
+    case Tape.thread(ctx, id) do
+      {:ok, %{kind: "crew", agent: agent}} when is_binary(agent) ->
+        {:ok, %{details: %{}, takes: %{}, sentence: "#{agent}'s next job starts a new one."}}
+
+      {:ok, _room} ->
+        {:ok, %{details: %{}, takes: %{}}}
+
+      {:error, reason} ->
+        {:error, refusal(reason, id)}
+    end
+  end
+
+  @spec described_archive(Context.t(), map(), map()) :: {:ok, map()}
+  def described_archive(_ctx, _args, %{id: _} = archived) do
+    kept = Map.take(archived, [:id, :kind, :agent, :title])
+    {:ok, %{details: %{"thread" => thread_name(kept)}, kept: kept}}
+  end
+
+  @doc """
   What a delete takes, read before the person approves it
   (`Prima.Operation`'s `describe`): the threads that go, the threads that
   forget them and the threads whose work it ends, by name
   (`Aqua.Tape.deletion/2`); what it read is bound into the call
   (`shown_threads`, `shown_readers`, `shown_working`), so the delete
-  takes what the person was shown or is refused. What it took, after: how many threads went,
+  takes what the person was shown or is refused, and its sentence says
+  whose work stops when any runs. What it took, after: how many threads went,
   forgot it and how many turns it stopped, and how many it could not
   confirm stopped when any.
   """
@@ -1783,7 +1811,8 @@ defmodule Aqua.Providers.Thread do
              "shown_threads" => Enum.map(threads, & &1.id),
              "shown_readers" => Enum.map(readers, & &1.id),
              "shown_working" => Enum.map(working, & &1.id)
-           }
+           },
+           sentence: delete_sentence(id, running(threads, readers, working))
          }}
 
       {:error, reason} ->
@@ -1814,20 +1843,43 @@ defmodule Aqua.Providers.Thread do
     {:ok, %{details: details, kept: kept}}
   end
 
-  # The work a delete ends, by the threads it runs in, each named once.
-  defp work_line(_threads, _readers, []), do: "None running"
+  # The one sentence of a delete: that it is for good, after the work it
+  # stops, which may run in another thread that read the one deleted: that
+  # one is named, and so is every one where several have work.
+  defp delete_sentence(_id, []), do: "It cannot be brought back."
+
+  defp delete_sentence(id, running) do
+    where =
+      case running do
+        [{^id, _name}] -> "it"
+        [{_id, name}] -> name
+        several -> several |> Enum.map(&elem(&1, 1)) |> and_list()
+      end
+
+    "Work running in #{where} stops, and it cannot be brought back."
+  end
+
+  defp and_list(names),
+    do: Enum.join(Enum.drop(names, -1), ", ") <> " and " <> List.last(names)
 
   defp work_line(threads, readers, working) do
+    case running(threads, readers, working) do
+      [] -> "None running"
+      running -> "Running in #{Enum.map_join(running, ", ", &elem(&1, 1))}, and it stops"
+    end
+  end
+
+  # The threads whose work a delete ends, each once, by its id and name.
+  defp running(threads, readers, working) do
     names =
       Map.merge(
         Map.new(threads, &{&1.id, thread_name(&1)}),
         Map.new(readers, &{&1.id, reader_name(&1)})
       )
 
-    running =
-      working |> Enum.map(&Map.get(names, &1.thread_id, &1.thread_id)) |> Enum.uniq()
-
-    "Running in #{Enum.join(running, ", ")}, and it stops"
+    working
+    |> Enum.map(&{&1.thread_id, Map.get(names, &1.thread_id, &1.thread_id)})
+    |> Enum.uniq()
   end
 
   defp put_lines(details, _key, []), do: details

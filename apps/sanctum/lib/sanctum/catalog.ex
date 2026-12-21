@@ -736,14 +736,17 @@ defmodule Sanctum.Catalog do
   @doc """
   What a call of the action `name` (`tool.action`) with `args` takes,
   as its owner describes it (`Prima.Operation`'s `describe`) before a
-  person approves it: `{:ok, %{details: details, takes: takes}}`, facts
-  shown beside the call's own arguments (`t:detail/0`) and values that
-  replace the caller's for the action's own arguments. The owner's
+  person approves it: `{:ok, %{details: details, takes: takes, sentence:
+  sentence}}`, facts
+  shown beside the call's own arguments (`t:detail/0`), values that
+  replace the caller's for the action's own arguments, and the call's one
+  sentence, nil for none: the owner's own where it answers one, else the
+  declared (`Prima.Operation.sentence/2`), so every surface that asks
+  says the same. The owner's
   function is called with what its handler is handed (the provider's
   `context_kind`), and its refusal is answered as it gave it. An action
   that declares no `describe` takes what it was given:
-  `{:ok, %{details: %{}, takes: %{}}}`. An owner whose sentence turns on
-  the call answers it as `sentence`, nil for none. An answer outside that shape, a
+  no details and no values. An answer outside that shape, a
   detail named as an argument or a value for an argument the action
   lacks, and an owner that raises, exits or does not answer within
   three seconds, is `{:error, {:unavailable, what}}`: nothing is shown on it.
@@ -753,7 +756,7 @@ defmodule Sanctum.Catalog do
            %{
              required(:details) => %{optional(String.t()) => detail()},
              required(:takes) => map(),
-             optional(:sentence) => String.t() | nil
+             required(:sentence) => String.t() | nil
            }}
           | {:error, term()}
   def describe(%Context{} = ctx, name, args) when is_binary(name) and is_map(args) do
@@ -767,9 +770,14 @@ defmodule Sanctum.Catalog do
                  sentence?(answered),
                do:
                  {:ok,
-                  answered
-                  |> Map.take([:sentence])
-                  |> Map.merge(%{details: named(ctx, details), takes: takes})},
+                  %{
+                    details: named(ctx, details),
+                    takes: takes,
+                    sentence:
+                      Map.get_lazy(answered, :sentence, fn ->
+                        Operation.sentence(operation.words, details)
+                      end)
+                  }},
                else: undescribed(name)
 
           {:error, _refusal} = refused ->
@@ -780,7 +788,7 @@ defmodule Sanctum.Catalog do
         end
 
       _undeclared ->
-        {:ok, %{details: %{}, takes: %{}}}
+        {:ok, %{details: %{}, takes: %{}, sentence: Operation.sentence(words(name), %{})}}
     end
   end
 

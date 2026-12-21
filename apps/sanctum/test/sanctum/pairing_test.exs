@@ -358,8 +358,9 @@ defmodule Sanctum.PairingTest do
              ) == []
     end
 
-    # The record names the client as its person sees it, never by its id.
-    test "asks a confirmation whose preview names the client by its name", %{
+    # The record names the client as its person sees it, never by its id,
+    # and the kind it is, which its one sentence turns on.
+    test "asks a confirmation whose preview names the client by its name and kind", %{
       device: device,
       session_ctx: session_ctx
     } do
@@ -378,7 +379,9 @@ defmodule Sanctum.PairingTest do
                "home" => home,
                "athanor" => athanor.name,
                "operation" => "pairing.remove",
-               "resource" => "Test device"
+               "resource" => "Test device",
+               "details" => %{"kind" => "device"},
+               "labels" => [["kind", "Kind"]]
              }
     end
 
@@ -408,7 +411,9 @@ defmodule Sanctum.PairingTest do
       assert Jason.decode!(record.preview) == %{
                "home" => home,
                "athanor" => athanor.name,
-               "operation" => "pairing.remove"
+               "operation" => "pairing.remove",
+               "details" => %{"kind" => "device"},
+               "labels" => [["kind", "Kind"]]
              }
     end
 

@@ -117,8 +117,15 @@ defmodule Sanctum.Providers.Pairing do
           ],
           words: %{
             title: "End its access here",
+            # `Sanctum.Pairing.remove/2` says which it is.
             sentence:
-              "A device stays out until you allow it again; a passkey can sign in again at once."
+              {"kind",
+               %{
+                 "device" => "It stays out until you allow it again.",
+                 "CYFR app" => "It stays out until you allow it again.",
+                 "passkey" => "It can sign in again at once."
+               }},
+            labels: [{"kind", "Kind"}]
           }
         ),
         Operation.new(

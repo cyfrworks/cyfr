@@ -4056,6 +4056,53 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "a delete that stops work in a thread that read it names that thread, and both when " <>
+           "both have work",
+         %{conn: conn, here: here, thread: room} do
+      actor = Sanctum.Context.actor(here)
+      {:ok, reader} = Threads.daily(actor, Date.add(room.day, -1))
+
+      {:ok, %{turn: turn}} =
+        Aqua.Tape.accept(here, reader.id, %{
+          message: %{author: here.user_id, sent_by: "person", content: "working"},
+          turn: %{agent: "aqua", requested_by: here.user_id, model: "scripted-small"}
+        })
+
+      {:ok, turn} =
+        Aqua.Tape.start_turn(here, turn, %{
+          grant: Cyfr.Test.AttemptFixtures.grant(here.athanor_id),
+          recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+        })
+
+      {:ok, _} = Aqua.Tape.join_read(here, turn, [room.id], [])
+      {panel, pane} = panel_pane(conn, room)
+
+      asked = fn ->
+        pane |> element(@delete) |> render_click()
+        render(panel)
+        card = ask_card(panel, "system-layer-panel")
+        panel |> element("#system-layer-panel [data-test=prompt-dismiss]") |> render_click()
+        card
+      end
+
+      assert asked.() == %{
+               title: "Delete this thread?",
+               sentence: "Work running in #{reader.title} stops, and it cannot be brought back.",
+               label: "Delete"
+             }
+
+      {:ok, _} =
+        Arca.TurnStorage.accept_message(actor, room.id, %{
+          message: %{author: here.user_id, sent_by: "person", content: "go"},
+          turn: %{agent: "aqua", requested_by: here.user_id, origin: :interactive}
+        })
+
+      assert %{sentence: "Work running in " <> both} = asked.()
+      assert both =~ room.title and both =~ reader.title and both =~ " and "
+      assert String.ends_with?(both, " stops, and it cannot be brought back.")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a program member's thread owes the removal of its session from the program's " <>
            "folder; the member's other thread and the program's row are untouched",
          %{conn: conn, athanor: athanor, here: here, thread: room} do

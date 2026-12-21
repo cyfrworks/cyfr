@@ -78,7 +78,7 @@ defmodule Prima.Operation do
   act as a question's start ("Add the program"), which a surface follows
   with the preview's resource when it has one and a question mark; a
   `sentence` of what the person would not expect of it, or nil when the
-  title and the details say it all; and `labels`, the one place
+  title and the details say it all (`sentence/2`); and `labels`, the one place
   that says what a person reads for each detail the preview carries
   (`Prima.Confirmation.Preview`) and in what order: a list of
   `{name, label}`, absent when it carries none, read through `label/2`
@@ -110,7 +110,8 @@ defmodule Prima.Operation do
   of the action's own arguments that replace the caller's, so the change
   takes what the person was shown. Beside them the owner may answer
   `sentence`, this call's own in place of the declared one, or nil for
-  none: what goes, by its count. A refusal stops the request before
+  none: what goes, by its count. The page that asks and the card of a
+  tincture's request both say it. A refusal stops the request before
   the person is asked. `function/3`, with the arguments and the call's
   success, answers `{:ok, %{details: details, kept: kept}}`, what the
   card shows the person of what was done and what the card keeps to
@@ -134,8 +135,8 @@ defmodule Prima.Operation do
 
   `destroys` names the argument whose value names what a call of the
   action destroys, one of its own required string arguments. The command
-  line reads it from the generated catalog and, at a terminal, shows the
-  action's `words` sentence and asks for that argument's value typed
+  line reads it from the generated catalog and, at a terminal, asks the
+  action's `words`, title and sentence, and that argument's value typed
   before it calls; with no terminal it calls unasked and prints what the
   owner answers. It is metadata for the command line, absent from the
   annotation view and from discovery.
@@ -194,10 +195,17 @@ defmodule Prima.Operation do
           answers: [Arg.t(), ...]
         }
 
+  @typedoc """
+  A change's one sentence, or nil for none. Where it turns on a public
+  fact the change's preview carries, the detail's name and the sentence
+  for each of its values.
+  """
+  @type sentence :: String.t() | nil | {String.t(), %{String.t() => String.t()}}
+
   @typedoc "What a person reads of a change waiting for their confirmation."
   @type words :: %{
           required(:title) => String.t(),
-          required(:sentence) => String.t() | nil,
+          required(:sentence) => sentence(),
           optional(:labels) => [{String.t(), String.t()}]
         }
 
@@ -468,7 +476,7 @@ defmodule Prima.Operation do
 
   defp validate_words!(%__MODULE__{words: %{title: title, sentence: sentence} = words}) do
     unless Map.keys(words) -- [:title, :sentence, :labels] == [] and text?(title) and
-             (is_nil(sentence) or text?(sentence)) and labels?(Map.get(words, :labels, [])),
+             sentence?(sentence) and labels?(Map.get(words, :labels, [])),
            do: raise(ArgumentError, @words_shape)
 
     :ok
@@ -476,6 +484,13 @@ defmodule Prima.Operation do
 
   defp validate_words!(%__MODULE__{}),
     do: raise(ArgumentError, @words_shape)
+
+  defp sentence?(nil), do: true
+
+  defp sentence?({detail, %{} = by_value}) when map_size(by_value) > 0,
+    do: text?(detail) and Enum.all?(by_value, &labelled?/1)
+
+  defp sentence?(sentence), do: text?(sentence)
 
   # One label a detail, each a name and what a person reads for it.
   defp labels?(labels) when is_list(labels) do
@@ -488,6 +503,31 @@ defmodule Prima.Operation do
   defp labelled?(_label), do: false
 
   defp text?(text), do: is_binary(text) and text != ""
+
+  @doc """
+  The question's start `words` give an act on what `named` names: the
+  name where the title holds `{name}` ("Remove {name} from this chat"),
+  else after it; with no name, the title without it.
+  """
+  @spec title(words(), String.t() | nil) :: String.t()
+  def title(%{title: title}, nil), do: Regex.replace(~r/\{name\}('s)? /, title, "")
+
+  def title(%{title: title}, named) when is_binary(named) do
+    case String.split(title, "{name}", parts: 2) do
+      [before, rest] -> before <> named <> rest
+      [title] -> title <> " " <> named
+    end
+  end
+
+  @doc """
+  The one sentence `words` give a change whose preview carries `details`,
+  or nil for none: a sentence that turns on a detail is the one for its
+  value, and none where the details do not carry it.
+  """
+  @spec sentence(words() | nil, map()) :: String.t() | nil
+  def sentence(%{sentence: {detail, by_value}}, details), do: by_value[details[detail]]
+  def sentence(%{sentence: sentence}, _details), do: sentence
+  def sentence(nil, _details), do: nil
 
   @doc """
   What a person reads for the detail `name` of a change whose operation

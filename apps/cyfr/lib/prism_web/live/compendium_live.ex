@@ -288,16 +288,15 @@ defmodule PrismWeb.CompendiumLive do
   # The ask and what follows are the owner's words (`entry.reset`'s
   # declaration and answer): the page writes none of its own.
   def handle_event("ask_reset", %{"ref" => ref}, socket) do
-    %{title: title, sentence: sentence} = Sanctum.Catalog.words("entry.reset")
-
     {:noreply,
-     SystemLayer.ask(socket, %{
-       title: "#{title} #{named(ref)}?",
-       sentence: sentence,
-       label: title,
-       event: "reset",
-       params: %{"ref" => ref}
-     })}
+     SystemLayer.ask(
+       socket,
+       Map.merge(PrismWeb.Ops.asked("entry.reset", named(ref)), %{
+         label: "Reset",
+         event: "reset",
+         params: %{"ref" => ref}
+       })
+     )}
   end
 
   # The card says what else goes with the entry in the preview's own

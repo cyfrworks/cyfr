@@ -373,7 +373,7 @@ defmodule Opus.Programs.Operations do
           destroys: "name",
           describe: {__MODULE__, :described_reset_home},
           words: %{
-            title: "Empty the folder of",
+            title: "Empty {name}'s folder",
             sentence: "Its sign-in and everything it kept there are lost.",
             labels: [{"consequences", "What goes"}, {"emptied", "Emptied"}]
           }

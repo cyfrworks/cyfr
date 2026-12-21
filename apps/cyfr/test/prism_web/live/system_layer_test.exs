@@ -1444,7 +1444,8 @@ defmodule PrismWeb.SystemLayerTest do
           frame_thread: :unbound,
           frame_ref: %{publisher: "local", name: "planner", version: "1.0.0"},
           bound: [],
-          described: %{}
+          described: %{},
+          sentence: nil
         }
       })
 
@@ -3546,7 +3547,8 @@ defmodule PrismWeb.SystemLayerTest do
           frame_thread: :unbound,
           frame_ref: %{publisher: "local", name: "planner", version: "1.0.0"},
           bound: [],
-          described: %{}
+          described: %{},
+          sentence: nil
         }
       }
     end

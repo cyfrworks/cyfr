@@ -101,11 +101,12 @@ var removeCmd = &cobra.Command{
 // removalShown reads entry.removal's answer: the registrations it named,
 // by id, whether the release is its name's last, whose standing answers
 // are then forgotten, the digest of the shares it named, and its
-// sentences, none when nothing else goes. A preview it cannot read
-// stops the remove before the delete is sent.
+// sentences, none when nothing else goes. A preview it cannot read, or one
+// that names what goes and says nothing of it, stops the remove before the
+// delete is sent.
 func removalShown(result map[string]any) (ops.EntryDeleteArgsShown, []string, error) {
 	var preview ops.EntryRemovalAnswer
-	if err := ops.ReadAnswer(result, &preview); err != nil {
+	if err := ops.ReadAnswer(result, &preview); err != nil || len(preview.Related) > 0 && len(preview.Sentences) == 0 {
 		return ops.EntryDeleteArgsShown{}, nil, errors.New("CYFR's answer to entry.removal is not the shape this command line reads; nothing was removed.")
 	}
 	shown := ops.EntryDeleteArgsShown{Registrations: make([]string, 0, len(preview.Related)), Answers: preview.Last}

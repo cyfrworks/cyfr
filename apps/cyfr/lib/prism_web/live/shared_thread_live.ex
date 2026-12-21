@@ -233,16 +233,15 @@ defmodule PrismWeb.SharedThreadLive do
   def handle_event("ask_remove", %{"user-id" => user_id}, socket) do
     case Enum.find(socket.assigns.people, &(&1[:user_id] == user_id)) do
       %{name: name} ->
-        %{sentence: sentence} = Sanctum.Catalog.words("shared_thread.remove")
-
         {:noreply,
-         ask(socket, %{
-           title: "Remove #{name} from this chat?",
-           sentence: sentence,
-           label: "Remove",
-           event: "remove",
-           params: %{"user-id" => user_id}
-         })}
+         ask(
+           socket,
+           Map.merge(PrismWeb.Ops.asked("shared_thread.remove", name), %{
+             label: "Remove",
+             event: "remove",
+             params: %{"user-id" => user_id}
+           })
+         )}
 
       nil ->
         {:noreply, socket}

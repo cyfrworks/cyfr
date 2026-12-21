@@ -306,8 +306,8 @@ defmodule PrismWeb.SettingsLiveTest do
     # the owner's words, naming the row by when it was made (UTC until the
     # page's script runs).
     defp revoke_ask(name) do
-      %{title: title} =
-        asked = owner_ask("invitation.revoke", "for @" <> name, "Cancel the invitation")
+      title = "Cancel the invitation for @#{name}?"
+      asked = %{title: title, sentence: nil, label: "Cancel the invitation"}
 
       %{
         asked

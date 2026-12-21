@@ -436,16 +436,17 @@ defmodule PrismWeb.SettingsDevicesTest do
 
       asked = removed!(view, user, authenticator, last)
 
-      # The confirmation is its one sentence, true of every kind; what
+      # The confirmation is its one sentence, true of an installation; what
       # the removal ends stands beside the act just pressed.
       assert asked =~
-               "A device stays out until you allow it again; a passkey can sign in again at once."
+               "It stays out until you allow it again."
 
       assert beside(view, last) == @installation_removed
 
       view |> element(control(last), "Allow again") |> render_click()
       assert [%{ref: _again}] = pending(user.user_id, "pairing.allow_again")
       assert standing(last) == "removed"
+      refute asked =~ "sign in again"
     end
 
     test "a device: its act says its passkey still signs in, before the press",
@@ -459,7 +460,7 @@ defmodule PrismWeb.SettingsDevicesTest do
       assert [%{ref: _ref}] = pending(user.user_id, "pairing.remove")
 
       assert asked(view) =~
-               "A device stays out until you allow it again; a passkey can sign in again at once."
+               "It stays out until you allow it again."
 
       assert standing(device) == "active"
     end

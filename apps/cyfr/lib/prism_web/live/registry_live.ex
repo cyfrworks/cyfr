@@ -482,13 +482,17 @@ defmodule PrismWeb.RegistryLive do
         "The namespace being managed changed since you were asked, so nothing was done."
       )
 
-  # A version as its window names it, or nothing while the window is shut.
+  # A version as its window names it, by its namespace too, since two
+  # publishers' may share a name; nothing while the window is shut.
   defp named(nil), do: nil
 
   defp named(reference) do
     case Prima.EntryRef.parse(reference) do
-      {:ok, %{name: name, version: version}} when is_binary(version) -> "#{name} #{version}"
-      _other -> reference
+      {:ok, %{namespace: namespace, name: name, version: version}} when is_binary(version) ->
+        "#{namespace}.#{name} #{version}"
+
+      _other ->
+        reference
     end
   end
 

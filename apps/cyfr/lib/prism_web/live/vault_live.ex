@@ -365,14 +365,13 @@ defmodule PrismWeb.VaultLive do
   # refuses to describe asks nothing.
   def handle_event("ask_delete_client", %{"provider" => provider, "id" => id}, socket) do
     operation = "oauth.delete_client"
-    %{sentence: sentence} = Sanctum.Catalog.words(operation)
     args = %{"provider" => provider, "id" => id}
 
     case Sanctum.Catalog.describe(socket.assigns.context, operation, args) do
-      {:ok, _described} ->
+      {:ok, %{sentence: sentence}} ->
         {:noreply,
          SystemLayer.ask(socket, %{
-           title: "Remove the #{provider} sign-in app?",
+           title: PrismWeb.Ops.asked(operation, provider).title,
            sentence: sentence,
            label: "Remove",
            event: "delete_client",
@@ -570,9 +569,9 @@ defmodule PrismWeb.VaultLive do
     end
   end
 
-  # Revoke and delete are asked with what the vault reads they take now
-  # (`Sanctum.Vault.impact/3`, through the operation's describe), in the
-  # operation's own words, and say what the vault answers they took.
+  # Revoke and delete are asked in the vault's own sentence of what still
+  # uses the entry now (`Sanctum.Vault.impact/3`, through the operation's
+  # describe), and say what the vault answers they took.
   def handle_event("ask_revoke", %{"id" => id}, socket),
     do: {:noreply, ask_effect(socket, "vault.revoke", id, "revoke")}
 
@@ -1350,7 +1349,7 @@ defmodule PrismWeb.VaultLive do
 
       share ->
         %{shares: shares, entries: entries, threads: threads} = socket.assigns
-        named = share |> share_name(shares, entries, threads) |> offered()
+        named = share_name(share, shares, entries, threads, &"#{&1} #{&2}")
 
         SystemLayer.ask(
           socket,
@@ -1376,21 +1375,18 @@ defmodule PrismWeb.VaultLive do
   defp share_done(socket, _tag, operation, args, answer),
     do: done(socket, operation, args, answer)
 
-  # The yes or no of a revoke or a delete, saying what still uses the
-  # entry: the reagents and shares its owner reads it would take now, and
-  # the programs and connections that read it by its name, read from their
-  # lists as it is asked. A read the owner refuses asks nothing and says
-  # why.
+  # The yes or no of a revoke or a delete, in the sentence its owner says
+  # of it now: what still uses the entry. A read the owner refuses asks
+  # nothing and says why.
   defp ask_effect(socket, operation, id, event) do
-    socket = fetch_used_by(socket)
     entry = Enum.find(socket.assigns.entries, &(&1.id == id))
     act = if event == "revoke", do: "Revoke", else: "Delete"
 
     case Sanctum.Catalog.describe(socket.assigns.context, operation, %{"id" => id}) do
-      {:ok, %{details: details}} ->
+      {:ok, %{sentence: sentence}} ->
         SystemLayer.ask(socket, %{
           title: "#{act} #{entry_name(entry)}?",
-          sentence: still_used(entry, details, socket.assigns.used_by),
+          sentence: sentence,
           label: act,
           event: event,
           params: %{"id" => id}
@@ -1443,10 +1439,6 @@ defmodule PrismWeb.VaultLive do
     end
   end
 
-  # A share's name where a question says who it stops being shared with:
-  # "X with everyone", for "X, shared with everyone".
-  defp offered(named), do: String.replace(named, ~r/, shared (?=with )/, " ")
-
   # A share's name, the one place "Shared by you" and the revoke dialog
   # take it from: its source, a key by its entry's name or a tincture by its
   # own, and who it is shared with. Two of the person's shares that would
@@ -1454,23 +1446,24 @@ defmodule PrismWeb.VaultLive do
   # made, never by a fresh read: a tincture by its publisher, a thread the
   # person no longer sits in (whose name they may not read) by the day the
   # share was made, and two still alike by the order they were made in
-  # (`Prima.ShareOrder`).
-  defp share_name(share, shares, entries, threads) do
+  # (`Prima.ShareOrder`). `say` puts the source and whom it is shared with
+  # together: a row's "X, shared with everyone", or a question's.
+  defp share_name(share, shares, entries, threads, say \\ &"#{&1}, shared #{&2}") do
     alike =
       Enum.filter(
         shares,
-        &(plain_name(&1, entries, threads) == plain_name(share, entries, threads))
+        &(plain_name(&1, entries, threads, say) == plain_name(share, entries, threads, say))
       )
 
     case alike do
       [_one] ->
-        plain_name(share, entries, threads)
+        plain_name(share, entries, threads, say)
 
       _several ->
-        told = told_name(share, entries, threads)
+        told = told_name(share, entries, threads, say)
 
         case shares
-             |> Enum.filter(&(&1 in alike and told_name(&1, entries, threads) == told))
+             |> Enum.filter(&(&1 in alike and told_name(&1, entries, threads, say) == told))
              |> Enum.sort_by(& &1.created_at, DateTime) do
           [_one] ->
             told
@@ -1481,18 +1474,19 @@ defmodule PrismWeb.VaultLive do
     end
   end
 
-  defp plain_name(share, entries, threads),
-    do: "#{source_words(share, entries)}, #{audience_words(share, threads)}"
+  defp plain_name(share, entries, threads, say),
+    do: say.(source_words(share, entries), audience_words(share, threads))
 
-  defp told_name(%{tincture: reference} = share, _entries, threads) when is_binary(reference),
-    do: "the tincture #{published_name(reference)}, #{audience_words(share, threads)}"
+  defp told_name(%{tincture: reference} = share, _entries, threads, say)
+       when is_binary(reference),
+       do: say.("the tincture #{published_name(reference)}", audience_words(share, threads))
 
-  defp told_name(share, entries, threads) do
+  defp told_name(share, entries, threads, say) do
     if share.audience == "thread" and left?(share, threads) do
       "#{source_words(share, entries)}, shared on #{Calendar.strftime(share.created_at, "%-d %B")} " <>
         "with a thread you are no longer in"
     else
-      plain_name(share, entries, threads)
+      plain_name(share, entries, threads, say)
     end
   end
 
@@ -1517,14 +1511,14 @@ defmodule PrismWeb.VaultLive do
     end
   end
 
-  defp audience_words(%{audience: "everyone"}, _threads), do: "shared with everyone"
+  defp audience_words(%{audience: "everyone"}, _threads), do: "with everyone"
 
-  defp audience_words(_share, :unread), do: "shared with a chat whose name could not be read"
+  defp audience_words(_share, :unread), do: "with a chat whose name could not be read"
 
   defp audience_words(%{thread_id: id}, threads) do
     case Enum.find(threads, &(&1.id == id)) do
-      %{name: name} -> "shared with #{name}"
-      nil -> "shared with a thread you are no longer in"
+      %{name: name} -> "with #{name}"
+      nil -> "with a thread you are no longer in"
     end
   end
 
@@ -3124,51 +3118,9 @@ defmodule PrismWeb.VaultLive do
         " read this entry by its name; renamed, they no longer find it."
 
   defp capitalize("the " <> rest), do: "The " <> rest
-  defp capitalize(counted), do: counted
 
   # An entry as its ask names it: by its name, or as "this entry" once it
   # left the list.
   defp entry_name(%{name: name}) when is_binary(name), do: name
   defp entry_name(_gone), do: "this entry"
-
-  # What still uses an entry, one of a kind by its name and several by
-  # their count, or nil when nothing does. A revoked entry serves nothing.
-  # Where any of it could not be read, that is said rather than a list
-  # that might be short.
-  defp still_used(%{status: "revoked"}, _details, _used_by), do: nil
-
-  defp still_used(entry, details, used_by) do
-    case {readers_named(used_by, entry_name(entry)), details["affected"], details["shares"]} do
-      {readers, affected, shares}
-      when is_list(readers) and (is_list(affected) or affected == "none") ->
-        named = Enum.group_by(readers, & &1.kind)
-
-        [
-          used(named[:program], "program"),
-          used(named[:connection], "connection"),
-          counted(affected, "reagent"),
-          counted(shares, "share")
-        ]
-        |> Enum.reject(&is_nil/1)
-        |> still_use()
-
-      _some_unread ->
-        "What uses it could not be read."
-    end
-  end
-
-  defp used(nil, _kind), do: nil
-  defp used([%{name: name}], kind), do: "the #{kind} #{name}"
-  defp used(readers, kind), do: counted(readers, kind)
-
-  defp counted("none", _what), do: nil
-  defp counted([_one], what), do: "1 #{what}"
-  defp counted(many, what), do: "#{length(many)} #{what}s"
-
-  defp still_use([]), do: nil
-
-  defp still_use(users) do
-    one? = match?(["the " <> _name], users) or match?(["1 " <> _what], users)
-    capitalize(join_words(users)) <> if(one?, do: " still uses it.", else: " still use it.")
-  end
 end

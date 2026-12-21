@@ -132,8 +132,8 @@ func TestScheduleDelete_AsksForTheNameTypedAndSendsTheIdItRead(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Nothing was destroyed") || srv.count() != 1 {
 		t.Fatalf("a wrong name: err = %v, %d calls, want the read alone", err, srv.count())
 	}
-	if mark.Sentence != "" || !strings.HasPrefix(out, "  Type nightly to go on: ") {
-		t.Errorf("the ask is not its one line: %q", out)
+	if mark.Sentence != "" || !strings.HasPrefix(out, "Delete the schedule nightly?\n  Type nightly to go on: ") {
+		t.Errorf("the ask is not the page's question: %q", out)
 	}
 	// The ask names the value asked for as what it is: the name given,
 	// never under the id's label (the walk's S70).

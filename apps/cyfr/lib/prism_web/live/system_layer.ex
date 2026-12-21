@@ -4052,9 +4052,9 @@ defmodule PrismWeb.SystemLayer do
   # its name.
   defp title(%{kind: :request, subject: %{asker: %{name: name}} = subject} = prompt) do
     case words_of(prompt) do
-      %{title: <<first::utf8, rest::binary>>} ->
-        "#{isolated(name)} asks to #{String.downcase(<<first::utf8>>)}#{rest}" <>
-          resource(subject.preview)
+      %{} = words ->
+        <<first::utf8, rest::binary>> = titled(words, subject.preview)
+        "#{isolated(name)} asks to #{String.downcase(<<first::utf8>>)}#{rest}"
 
       _none ->
         "#{isolated(name)} asks you to approve #{subject.operation}"
@@ -4068,13 +4068,19 @@ defmodule PrismWeb.SystemLayer do
   defp words_of(%{subject: %{words: %{sentence: ""} = words}}), do: %{words | sentence: nil}
   defp words_of(%{subject: %{words: %{} = words}}), do: words
 
-  defp words_of(%{subject: %{operation: operation}}) when is_binary(operation),
-    do: Sanctum.Catalog.words(operation)
+  defp words_of(%{subject: %{operation: operation} = subject}) when is_binary(operation) do
+    with %{} = words <- Sanctum.Catalog.words(operation) do
+      details = (is_map(subject[:preview]) && subject.preview["details"]) || %{}
+      %{words | sentence: Prima.Operation.sentence(words, details)}
+    end
+  end
 
   defp words_of(_prompt), do: nil
 
-  defp resource(%{"resource" => resource}) when is_binary(resource), do: " " <> isolated(resource)
-  defp resource(_preview), do: ""
+  defp titled(words, %{"resource" => resource}) when is_binary(resource),
+    do: Prima.Operation.title(words, isolated(resource))
+
+  defp titled(words, _preview), do: Prima.Operation.title(words, nil)
 
   # A value drawn inside CYFR's own words, isolated in direction (U+2068
   # first strong isolate, U+2069 pop), so a name that carries direction
@@ -4129,9 +4135,15 @@ defmodule PrismWeb.SystemLayer do
   defp description(%{kind: :confirmation}), do: "Nothing changes until you confirm it."
   defp description(%{kind: :ask, subject: %{sentence: sentence}}), do: sentence
 
-  # The card's one sentence: what a change does, as its operation's words
-  # say it, or what the card's kind says.
-  defp sentence(%{kind: kind} = prompt) when kind in [:confirmation, :request] do
+  # The card's one sentence: a frame's request's, as the operation's owner
+  # says it of this very call (`Sanctum.Catalog.describe/3`), none among
+  # its answers; a change's, as its operation's words say it; or what the
+  # card's kind says.
+  defp sentence(%{kind: :request, subject: %{sentence: sentence}} = prompt) do
+    if words_of(prompt), do: sentence, else: description(prompt)
+  end
+
+  defp sentence(%{kind: :confirmation} = prompt) do
     case words_of(prompt) do
       %{sentence: sentence} -> sentence
       _none -> description(prompt)

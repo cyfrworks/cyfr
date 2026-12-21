@@ -4568,6 +4568,22 @@ defmodule PrismWeb.VaultLiveTest do
       assert flash =~ "bridge"
     end
 
+    # A name is the person's own text: the question puts the audience
+    # after it and changes nothing within it.
+    test "two keys whose names differ only by a word the question uses read differently" do
+      %{terry: owner} = traders!()
+
+      shares =
+        for name <- ["travel, shared with family", "travel with family"],
+            do: {name, share!(owner, key!(owner, name, @market), %{"audience" => "everyone"})}
+
+      for {name, share} <- shares do
+        assert revoke_title(owner, share) == "Stop sharing #{name} with everyone?"
+      end
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # What still uses a key: one of a kind by its name, several by their
     # count, and nothing said when nothing does or once it is revoked.
     test "a delete says what still uses the entry, by name or count, and nothing when nothing does" do

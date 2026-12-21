@@ -461,13 +461,10 @@ defmodule PrismWeb.ProgramsLive do
     socket = pressed(socket)
 
     case Sanctum.Catalog.describe(socket.assigns.context, "programs.reset_home", %{"name" => name}) do
-      {:ok, described} ->
-        %{sentence: sentence} =
-          Map.merge(Sanctum.Catalog.words("programs.reset_home"), described)
-
+      {:ok, %{sentence: sentence}} ->
         {:noreply,
          SystemLayer.ask(socket, %{
-           title: "Empty #{name}'s folder?",
+           title: PrismWeb.Ops.asked("programs.reset_home", name).title,
            sentence: sentence,
            label: "Empty",
            event: "reset_home",

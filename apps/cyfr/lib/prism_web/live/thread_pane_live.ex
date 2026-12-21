@@ -1019,38 +1019,40 @@ defmodule PrismWeb.ThreadPaneLive do
 
   # The pane's yes or no on its host's layer: its act comes back as
   # `{:system_layer_ask, event, params}`, naming the thread it was asked of.
-  # A crew member's thread archived is never picked up again; one with
-  # work running is refused, never stopped.
+  # A crew member's thread archived is never picked up again, which its
+  # owner says of it (`thread.archive`); one with work running is refused,
+  # never stopped.
   def handle_event("ask_archive", _params, %{assigns: %{thread: %{id: id} = thread}} = socket) do
-    {:noreply,
-     ask(socket, %{
-       title: "Archive #{thread.agent}'s thread?",
-       sentence: "#{thread.agent}'s next job starts a new one.",
-       label: "Archive",
-       event: "archive",
-       params: %{"thread" => id}
-     })}
-  end
-
-  # What a delete takes is the owner's read (`thread.deletion`): the
-  # crew threads that go with it and whether work runs there are said, and
-  # the delete takes back
-  # exactly the ids it read, refused when they moved.
-  def handle_event("ask_delete", %{"thread" => id}, %{assigns: %{thread: %{id: id}}} = socket) do
-    case PrismWeb.Ops.call_tool(socket, "thread.deletion", %{"thread" => id}) do
-      {:ok, deletion} ->
+    case Sanctum.Catalog.describe(socket.assigns.context, "thread.archive", %{"thread" => id}) do
+      {:ok, %{sentence: sentence}} ->
         {:noreply,
          ask(socket, %{
-           title: "Delete this thread#{crew_threads(deletion, id)}?",
-           sentence: delete_sentence(deletion),
+           title: "Archive #{thread.agent}'s thread?",
+           sentence: sentence,
+           label: "Archive",
+           event: "archive",
+           params: %{"thread" => id}
+         })}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, "Could not archive it: #{error_message(reason)}")}
+    end
+  end
+
+  # What a delete takes, and its sentence, are its owner's read of it now
+  # (`Sanctum.Catalog.describe/3`): the question names the crew threads that
+  # go with it, and the delete takes back exactly the ids the owner bound,
+  # refused when they moved.
+  def handle_event("ask_delete", %{"thread" => id}, %{assigns: %{thread: %{id: id}}} = socket) do
+    case Sanctum.Catalog.describe(socket.assigns.context, "thread.delete", %{"thread" => id}) do
+      {:ok, %{sentence: sentence, takes: %{"shown_threads" => threads} = takes}} ->
+        {:noreply,
+         ask(socket, %{
+           title: "Delete this thread#{crew_threads(threads)}?",
+           sentence: sentence,
            label: "Delete",
            event: "delete",
-           params: %{
-             "thread" => id,
-             "shown_threads" => Enum.map(field(deletion, :threads), &field(&1, :id)),
-             "shown_readers" => Enum.map(field(deletion, :readers), &field(&1, :id)),
-             "shown_working" => Enum.map(field(deletion, :working), &field(&1, :id))
-           }
+           params: Map.put(takes, "thread", id)
          })}
 
       {:error, reason} ->
@@ -3847,26 +3849,11 @@ defmodule PrismWeb.ThreadPaneLive do
   defp outcome_words("uncertain"), do: "outcome unknown"
   defp outcome_words(outcome), do: outcome
 
-  # The crew threads a delete of `id` takes with it, as the menu's Delete
+  # The crew threads a delete takes with the thread, as the menu's Delete
   # names them in its question.
-  defp crew_threads(deletion, id) do
-    case Enum.count(field(deletion, :threads), &(field(&1, :id) != id)) do
-      0 -> ""
-      1 -> " and its crew thread"
-      n -> " and its #{n} crew threads"
-    end
-  end
-
-  # The owner's sentence of a delete (`thread.delete`'s words), after the
-  # work it stops when work runs there.
-  defp delete_sentence(deletion) do
-    %{sentence: <<first::utf8, rest::binary>> = sentence} = Sanctum.Catalog.words("thread.delete")
-
-    case field(deletion, :working) do
-      [] -> sentence
-      _working -> "Work running in it stops, and #{String.downcase(<<first::utf8>>)}#{rest}"
-    end
-  end
+  defp crew_threads([_thread]), do: ""
+  defp crew_threads([_thread, _crew]), do: " and its crew thread"
+  defp crew_threads(threads), do: " and its #{length(threads) - 1} crew threads"
 
   # What a delete could not confirm stopped, under the owner's labels.
   defp unconfirmed_sentence(turns) do

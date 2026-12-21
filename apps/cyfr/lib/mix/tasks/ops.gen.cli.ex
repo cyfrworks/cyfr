@@ -215,6 +215,7 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
         person = Prima.Operation.annotations(operation)[:consent] == :interactive
 
         ~s(\t#{name}: {Arg: #{Jason.encode!(arg)}, Person: #{person}, ) <>
+          ~s(Title: #{Jason.encode!(words.title)}, ) <>
           ~s(Sentence: #{Jason.encode!(sentence || "")}, ) <>
           ~s(Labels: map[string]string{#{labels}}},)
       end
@@ -270,12 +271,15 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
     // Destroy is what an operation declares it destroys (Prima.Operation's
     // destroys): the argument whose value names it; Person, true when the
     // gate admits only a signed-in person to it (its consent: :interactive),
-    // which an API key never is; the operation's words sentence, what a
-    // person reads before they type that value, empty for none; and its words labels, the
+    // which an API key never is; the operation's words, what a person is
+    // asked before they type that value: the title, a question's start that
+    // holds {name} where the name stands inside it, and the sentence, empty
+    // for none; and its words labels, the
     // fields of its answer said after it ran, by label.
     type Destroy struct {
       Arg      string
       Person   bool
+      Title    string
       Sentence string
       Labels   map[string]string
     }

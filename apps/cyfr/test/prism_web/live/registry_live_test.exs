@@ -672,7 +672,7 @@ defmodule PrismWeb.RegistryLiveTest do
       {view, _html} = mount_athanor(conn, "/registry")
       render_async(view, 5_000)
       render_click(view, "open-yank", %{"reference" => "r:#{user.namespace}.held:1.0.0"})
-      assert String.trim(text_of(view, "#yank-modal h3")) == "Yank held 1.0.0?"
+      assert String.trim(text_of(view, "#yank-modal h3")) == "Yank #{user.namespace}.held 1.0.0?"
 
       assert String.trim(text_of(view, "#yank-modal h3 + p")) ==
                "Search no longer finds it, but whoever names this version can still install it."
@@ -689,7 +689,10 @@ defmodule PrismWeb.RegistryLiveTest do
 
       # What deprecating does, in the sheet and under the page's heading.
       said = view |> render() |> String.split() |> Enum.join(" ")
-      assert String.trim(text_of(view, "#deprecate-modal h3")) == "Deprecate held 1.0.0?"
+
+      assert String.trim(text_of(view, "#deprecate-modal h3")) ==
+               "Deprecate #{user.namespace}.held 1.0.0?"
+
       assert said =~ "People can still install it, and nobody is warned."
       assert said =~ "Deprecate marks a version as deprecated at the registry, with your reason;"
 

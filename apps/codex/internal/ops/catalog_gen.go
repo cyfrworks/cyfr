@@ -390,12 +390,15 @@ var Glossary = map[string]string{
 // Destroy is what an operation declares it destroys (Prima.Operation's
 // destroys): the argument whose value names it; Person, true when the
 // gate admits only a signed-in person to it (its consent: :interactive),
-// which an API key never is; the operation's words sentence, what a
-// person reads before they type that value, empty for none; and its words labels, the
+// which an API key never is; the operation's words, what a person is
+// asked before they type that value: the title, a question's start that
+// holds {name} where the name stands inside it, and the sentence, empty
+// for none; and its words labels, the
 // fields of its answer said after it ran, by label.
 type Destroy struct {
 	Arg      string
 	Person   bool
+	Title    string
 	Sentence string
 	Labels   map[string]string
 }
@@ -403,24 +406,24 @@ type Destroy struct {
 // Destroys holds each operation that declares what it destroys, by
 // tool.action.
 var Destroys = map[string]Destroy{
-	"aqua.delete":             {Arg: "name", Person: true, Sentence: "It cannot be brought back.", Labels: map[string]string{"deleted": "Deleted"}},
-	"aqua.skill_delete":       {Arg: "name", Person: true, Sentence: "It cannot be brought back.", Labels: map[string]string{"deleted": "Deleted"}},
-	"connections.delete":      {Arg: "name", Person: false, Sentence: "", Labels: map[string]string{"deleted": "Removed"}},
-	"door.clear_admin":        {Arg: "person", Person: false, Sentence: "They no longer change this CYFR's settings for everyone on it, and keep their account here.", Labels: map[string]string{}},
-	"entry.reset":             {Arg: "reference", Person: false, Sentence: "Your changes to it are lost.", Labels: map[string]string{"replaced": "Replaced"}},
-	"feed.remove":             {Arg: "binding", Person: false, Sentence: "", Labels: map[string]string{"binding": "Binding", "feed": "Feed"}},
-	"invitation.revoke":       {Arg: "invitation_id", Person: false, Sentence: "", Labels: map[string]string{}},
-	"key.revoke":              {Arg: "name", Person: false, Sentence: "Whatever uses it stops working, for good.", Labels: map[string]string{}},
-	"notes.forget":            {Arg: "name", Person: true, Sentence: "", Labels: map[string]string{"forgot": "Forgot"}},
-	"oauth.delete_client":     {Arg: "provider", Person: true, Sentence: "Accounts connected through it soon stop working, until you set another.", Labels: map[string]string{"client_id": "Its client id", "provider": "Provider", "stored": "Its stored details"}},
-	"programs.reset_home":     {Arg: "name", Person: true, Sentence: "Its sign-in and everything it kept there are lost.", Labels: map[string]string{"consequences": "What goes", "emptied": "Emptied"}},
-	"registry.members_remove": {Arg: "target_personal_slug", Person: true, Sentence: "The push tokens they made stop working.", Labels: map[string]string{"namespace": "Namespace", "removed": "Removed member"}},
-	"registry.tokens_revoke":  {Arg: "token_id", Person: true, Sentence: "Whatever publishes with it stops working.", Labels: map[string]string{"namespace": "Namespace", "revoked": "Revoked token"}},
-	"schedule.delete":         {Arg: "schedule_id", Person: false, Sentence: "", Labels: map[string]string{"name": "Schedule", "schedule": "Schedule", "schedule_id": "Id"}},
-	"share.revoke":            {Arg: "share_id", Person: true, Sentence: "", Labels: map[string]string{"offered_to": "Offered to", "shared": "Shared", "visits": "Visits ended"}},
-	"shared_thread.remove":    {Arg: "user_id", Person: false, Sentence: "", Labels: map[string]string{"person": "Removed", "user_id": "Person id"}},
-	"thread.delete":           {Arg: "thread", Person: true, Sentence: "It cannot be brought back.", Labels: map[string]string{"deleted": "Deleted", "forgets": "Forgets it", "goes": "Goes", "not_stopped": "Not confirmed stopped", "readers": "Forgot it", "shown_readers": "Reader ids", "shown_threads": "Thread ids", "shown_working": "Ends work", "stopped": "Stopped", "thread": "Thread", "work": "Work"}},
-	"webhook.revoke":          {Arg: "name", Person: false, Sentence: "Its address stops working, for good.", Labels: map[string]string{}},
+	"aqua.delete":             {Arg: "name", Person: true, Title: "Delete the crew member", Sentence: "It cannot be brought back.", Labels: map[string]string{"deleted": "Deleted"}},
+	"aqua.skill_delete":       {Arg: "name", Person: true, Title: "Delete the scroll", Sentence: "It cannot be brought back.", Labels: map[string]string{"deleted": "Deleted"}},
+	"connections.delete":      {Arg: "name", Person: false, Title: "Remove the connection", Sentence: "", Labels: map[string]string{"deleted": "Removed"}},
+	"door.clear_admin":        {Arg: "person", Person: false, Title: "Take administrator rights from", Sentence: "They no longer change this CYFR's settings for everyone on it, and keep their account here.", Labels: map[string]string{}},
+	"entry.reset":             {Arg: "reference", Person: false, Title: "Reset", Sentence: "Your changes to it are lost.", Labels: map[string]string{"replaced": "Replaced"}},
+	"feed.remove":             {Arg: "binding", Person: false, Title: "Remove the feed", Sentence: "", Labels: map[string]string{"binding": "Binding", "feed": "Feed"}},
+	"invitation.revoke":       {Arg: "invitation_id", Person: false, Title: "Cancel the invitation", Sentence: "", Labels: map[string]string{}},
+	"key.revoke":              {Arg: "name", Person: false, Title: "Revoke the API key", Sentence: "Whatever uses it stops working, for good.", Labels: map[string]string{}},
+	"notes.forget":            {Arg: "name", Person: true, Title: "Forget the note", Sentence: "", Labels: map[string]string{"forgot": "Forgot"}},
+	"oauth.delete_client":     {Arg: "provider", Person: true, Title: "Remove the {name} sign-in app", Sentence: "Accounts connected through it soon stop working, until you set another.", Labels: map[string]string{"client_id": "Its client id", "provider": "Provider", "stored": "Its stored details"}},
+	"programs.reset_home":     {Arg: "name", Person: true, Title: "Empty {name}'s folder", Sentence: "Its sign-in and everything it kept there are lost.", Labels: map[string]string{"consequences": "What goes", "emptied": "Emptied"}},
+	"registry.members_remove": {Arg: "target_personal_slug", Person: true, Title: "Remove the member", Sentence: "The push tokens they made stop working.", Labels: map[string]string{"namespace": "Namespace", "removed": "Removed member"}},
+	"registry.tokens_revoke":  {Arg: "token_id", Person: true, Title: "Revoke the push token", Sentence: "Whatever publishes with it stops working.", Labels: map[string]string{"namespace": "Namespace", "revoked": "Revoked token"}},
+	"schedule.delete":         {Arg: "schedule_id", Person: false, Title: "Delete the schedule", Sentence: "", Labels: map[string]string{"name": "Schedule", "schedule": "Schedule", "schedule_id": "Id"}},
+	"share.revoke":            {Arg: "share_id", Person: true, Title: "Stop sharing", Sentence: "", Labels: map[string]string{"offered_to": "Offered to", "shared": "Shared", "visits": "Visits ended"}},
+	"shared_thread.remove":    {Arg: "user_id", Person: false, Title: "Remove {name} from this chat", Sentence: "", Labels: map[string]string{"person": "Removed", "user_id": "Person id"}},
+	"thread.delete":           {Arg: "thread", Person: true, Title: "Delete the thread", Sentence: "It cannot be brought back.", Labels: map[string]string{"deleted": "Deleted", "forgets": "Forgets it", "goes": "Goes", "not_stopped": "Not confirmed stopped", "readers": "Forgot it", "shown_readers": "Reader ids", "shown_threads": "Thread ids", "shown_working": "Ends work", "stopped": "Stopped", "thread": "Thread", "work": "Work"}},
+	"webhook.revoke":          {Arg: "name", Person: false, Title: "Revoke the webhook", Sentence: "Its address stops working, for good.", Labels: map[string]string{}},
 }
 
 // Name is the name of tool's action, tool.action (Prima.OperationName):

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 
 	"github.com/cyfr/codex/internal/ops"
 	"github.com/cyfr/codex/internal/prompt"
@@ -16,8 +17,8 @@ import (
 
 // destroyAsk is how every command meets a call of an operation that
 // declares what it destroys (ops.Destroys, generated from the catalog): no
-// command keeps a list of its own. On a terminal it prints the operation's
-// sentence and asks for the value of the argument that names what goes,
+// command keeps a list of its own. On a terminal it asks the operation's
+// question (asked), its sentence beside it, and then for the value of the argument that names what goes,
 // or for the value shown in its place (the name a person gave, where the
 // call sends the id read for it: mcp.Client.CallToolShowing), typed;
 // anything else typed, or the end of input, runs nothing. With no
@@ -63,10 +64,11 @@ func (a *destroyAsk) around(ctx context.Context, name string, args json.RawMessa
 		return result, err
 	}
 
+	question := asked(mark, value)
 	if mark.Sentence != "" {
-		fmt.Fprintln(a.out, mark.Sentence)
+		question += " " + mark.Sentence
 	}
-	fmt.Fprintf(a.out, "  Type %s to go on: ", called)
+	fmt.Fprintf(a.out, "%s\n  Type %s to go on: ", question, called)
 	select {
 	case <-ctx.Done():
 		fmt.Fprintln(a.out)
@@ -78,6 +80,16 @@ func (a *destroyAsk) around(ctx context.Context, name string, args json.RawMessa
 		}
 	}
 	return call()
+}
+
+// asked is the question a page asks of the act on name, from the title its
+// operation declares (Prima.Operation.title): the name where the title
+// holds {name}, else after it.
+func asked(mark ops.Destroy, name string) string {
+	if before, after, inside := strings.Cut(mark.Title, "{name}"); inside {
+		return before + name + after + "?"
+	}
+	return mark.Title + " " + name + "?"
 }
 
 // destroyed is the line a call run unasked prints: the operation's own
