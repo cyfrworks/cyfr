@@ -746,6 +746,10 @@ func TestAPermissionIsTheSDKsOwnOptionsAndWaitsForItsPerson(t *testing.T) {
 			if given := replied(t, s, q, map[string]any{"outcome": "chosen", "choice": c.choice}); given != c.given {
 				t.Fatalf("the person's choice reaches Claude Code as the SDK documents it:\n%s\nnot\n%s", given, c.given)
 			}
+			s.send(map[string]any{"t": "reply", "id": "stp_again", "question": q["question"], "outcome": "chosen", "choice": c.choice})
+			if e := s.next(); e["t"] != "refused" || e["id"] != "stp_again" {
+				t.Fatalf("a second reply is refused: %v", e)
+			}
 			if got := answerJobs(s); len(got) != 1 {
 				t.Fatalf("it is answered once: %v", got)
 			}
@@ -816,6 +820,9 @@ func TestAServersFormIsAFormAcceptedOrDeclined(t *testing.T) {
 		t.Fatalf("the values go back as its content: %s", given)
 	}
 	q = questionOf(t, s, "ask form")
+	if !reflect.DeepEqual(q["form"], want) {
+		t.Fatalf("its fields keep the schema's order each time: %v", q["form"])
+	}
 	if given := replied(t, s, q, map[string]any{"outcome": "declined"}); given != `{"action":"decline"}` {
 		t.Fatalf("declining declines it: %s", given)
 	}
