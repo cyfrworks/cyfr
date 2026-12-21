@@ -206,15 +206,17 @@ func TestAReplyIsTakenOnceAndOnlyAsTheQuestionTakesIt(t *testing.T) {
 	s.until("idle")
 }
 
-// A question Codex withdraws, or settles itself, is unasked, and a reply
-// to it reaches nothing.
+// A question Codex withdraws, or settles itself, is unasked as it does,
+// with its turn going on, and a reply to it reaches nothing.
 func TestAQuestionCodexWithdrawsIsUnasked(t *testing.T) {
 	s, q := asking(t, "withdrawn")
 	postText(s, "stp_steer", "trn_1", "now")
-	got := s.until("idle")
-	unasked := ofType(got, "unasked")
-	if len(unasked) != 1 || unasked[0]["question"] != q["question"] || unasked[0]["work"] != "trn_1" {
-		t.Fatalf("the question is unasked: %v", got)
+	if e := s.expect("unasked"); e["question"] != q["question"] || e["work"] != "trn_1" {
+		t.Fatalf("the question is unasked as Codex withdraws it: %v", e)
+	}
+	postText(s, "stp_on", "trn_1", "go on")
+	if got := s.until("idle"); len(ofType(got, "unasked")) != 0 {
+		t.Fatalf("once: %v", got)
 	}
 	if e := replied(s, q, "submitted", map[string]any{"form": map[string]any{"name": "x"}}); e["t"] != "refused" || len(answered(s.home)) != 0 {
 		t.Fatalf("and a reply to it reaches nothing: %v", e)

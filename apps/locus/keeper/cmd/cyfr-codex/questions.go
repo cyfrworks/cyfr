@@ -43,10 +43,6 @@ type question struct {
 	declineAllowed     bool
 }
 
-// errExperimental is a request of Codex's own marking as experimental: the
-// driver relies on none, and ends `asked`.
-var errExperimental = errors.New("a request Codex marks experimental")
-
 // asked carries Codex's request `m`, which asks the person something, as a
 // question of the work whose turn it came in, or ends the driver `asked`
 // for one the wire cannot carry.
@@ -68,7 +64,7 @@ func (d *driver) asked(m rpc) error {
 		}
 		err = d.c.Ask(q)
 	}
-	if errors.Is(err, brainwire.ErrNotCarried) || errors.Is(err, errExperimental) {
+	if errors.Is(err, brainwire.ErrNotCarried) {
 		return brainwire.Fail(1, brainwire.WhyAsked, "OpenAI Codex asked the person something CYFR cannot carry: "+m.Method)
 	}
 	if err != nil {
@@ -91,9 +87,9 @@ func (d *driver) questionOf(method string, params json.RawMessage) (brainwire.Qu
 		return permissionsApproval(params)
 	case "mcpServer/elicitation/request":
 		return elicitation(params)
-	case "item/tool/requestUserInput":
-		return brainwire.Question{}, nil, errExperimental
 	}
+	// Any other, `item/tool/requestUserInput` among them, which Codex
+	// marks experimental, is not carried.
 	return brainwire.Question{}, nil, brainwire.ErrNotCarried
 }
 

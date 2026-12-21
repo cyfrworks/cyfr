@@ -351,11 +351,14 @@ func fakeCodex() int {
 			answersMu.Unlock()
 			waiting := call(method, params)
 			if kind == "withdrawn" {
+				// Withdrawn at the first steer, the turn going on to the
+				// second.
 				<-thread.steered
 				answersMu.Lock()
 				delete(answers, fmt.Sprint(id))
 				answersMu.Unlock()
 				notify("serverRequest/resolved", map[string]any{"requestId": id})
+				<-thread.steered
 				reply(turn, "withdrawn")
 				break
 			}

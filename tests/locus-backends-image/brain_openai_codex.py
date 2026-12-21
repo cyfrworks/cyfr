@@ -393,14 +393,16 @@ def main():
                "a command's approval is the person's, with Codex's own choices in its order", asked)
         d.send({"t": "reply", "id": "rpl_1", "question": asked["question"], "outcome": "chosen", "choice": "0"})
         turn = d.until("idle")
-        expect(turn[0] == {"t": "accepted", "id": "rpl_1"} and 'answered {"decision":"accept"}' in [e.get("text") for e in turn],
+        said = [json.loads(e["text"][len("answered "):]) for e in turn if e["t"] == "said" and e["text"].startswith("answered ")]
+        expect(turn[0] == {"t": "accepted", "id": "rpl_1"} and said == [{"decision": "accept"}],
                "the choice reaches Codex as its answer", turn)
         asked = question("stp_post_8", "form")
         expect(asked["kind"] == "form" and asked["decline"] is True and [f["name"] for f in asked["form"]["fields"]] == ["colour", "name"],
                "a server's form is the person's form", asked)
         d.send({"t": "reply", "id": "rpl_2", "question": asked["question"], "outcome": "declined"})
         turn = d.until("idle")
-        expect(turn[0] == {"t": "accepted", "id": "rpl_2"} and 'answered {"action":"decline","content":null,"_meta":null}' in [e.get("text") for e in turn],
+        said = [json.loads(e["text"][len("answered "):]) for e in turn if e["t"] == "said" and e["text"].startswith("answered ")]
+        expect(turn[0] == {"t": "accepted", "id": "rpl_2"} and said == [{"action": "decline", "content": None, "_meta": None}],
                "a decline reaches Codex as its own", turn)
         asked = question("stp_post_9", "withdraw")
         turn = d.until("idle")
