@@ -2321,7 +2321,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     # The press opens the row the page drew: another made under its name
     # since is refused in a sentence, and nothing of it runs.
-    test "Sign in or its own terminal, pressed of a row replaced since the page drew it, is refused",
+    test "every way to a terminal, pressed of a row replaced since the page drew it, is refused",
          %{conn: conn, athanor: athanor, user: user} do
       controller!()
       row = brain_row!(athanor, "openai-codex")
@@ -2329,6 +2329,9 @@ defmodule PrismWeb.ProgramsLiveTest do
       {sign_in, _html} = mount_athanor(conn, "/programs", athanor)
       {own, _html} = mount_athanor(conn, "/programs", athanor)
       render_click(own, "set_up", %{"program" => "openai-codex"})
+      {row_button, _html} = mount_athanor(conn, "/programs", athanor)
+      {form, _html} = mount_athanor(conn, "/programs", athanor)
+      settings!(form, "openai-codex")
       drawn = %{id: row.id, epoch: row.epoch}
       {:ok, _gone} = Arca.ProgramStorage.delete(ctx(athanor), row.name, drawn)
       made = %{name: row.name, cap: 0, talk: "brain", home: "kept", env: %{}}
@@ -2341,6 +2344,19 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       for view <- [sign_in, own],
           do: assert(eventually(fn -> has_element?(view, "#set-up-window", refused) end))
+
+      row_button
+      |> element(~s(tr[data-name="openai-codex"] [data-test="row-terminal"]))
+      |> render_click()
+
+      form
+      |> typed_form("form#open-openai-codex", %{"terminal_args" => ""})
+      |> render_submit()
+
+      answer = ~s(tr[data-answer="openai-codex"])
+
+      for view <- [row_button, form],
+          do: assert(eventually(fn -> has_element?(view, answer, refused) end))
 
       assert Opus.Programs.running(person(user, athanor)) == {:ok, []}
     end

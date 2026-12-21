@@ -213,8 +213,9 @@ defmodule Opus.Brain do
   A status, a listing and a check are each of the account they were asked
   under. `old` names those of before it may last have changed: `:account`
   until a status asked since has ended, answered or not, `:listing` until a
-  list asked since answers, and `:checked` until a check asked since ends. A
-  list out at that moment is dropped and asked once more, as a status is.
+  list asked since has, and `:checked` until a check asked since ends. A
+  list out at that moment is dropped and asked once more, as a status is, and
+  one asked since that gave no list forgets the one of before.
 
   How the last check ended is known apart, with its time (`checked`):
   whether the program answered and, where it did not, the driver's words, or
@@ -354,10 +355,12 @@ defmodule Opus.Brain do
     offers: nil,
     unanswered: nil,
     # The holder's own: when its account may last have changed (`login`), when
-    # that was as the last status that ended was asked (`asked`), and whether
-    # something changed how it stands since a status last answered.
+    # that was as the last status that ended was asked (`asked`) and as the
+    # last list was (`listed`), and whether something changed how it stands
+    # since a status last answered.
     login: nil,
     asked: nil,
+    listed: nil,
     moved: false
   }
   # What a send's failure says of its line: these may follow its writing.
@@ -734,19 +737,18 @@ defmodule Opus.Brain do
     standing = Map.merge(@no_standing, recalled(actor, row_id, epoch, :standing) || %{})
     listing = recalled(actor, row_id, epoch, :listing)
     checked = recalled(actor, row_id, epoch, :checked)
-    old? = &(&1 != nil and &1[:login] != standing.login)
     {asking, updating} = {out?.(asking(row_id, epoch)), out?.(updating(row_id, epoch))}
     install = recalled(actor, row_id, epoch, :install)
     unsaid = standing.offers == nil or standing.moved or standing.unanswered != nil
 
     old = [
       account: standing.asked != standing.login,
-      listing: old?.(listing),
-      checked: old?.(checked)
+      listing: standing.listed != standing.login,
+      checked: checked != nil and checked[:login] != standing.login
     ]
 
     standing
-    |> Map.drop([:login, :asked, :moved])
+    |> Map.drop([:login, :asked, :listed, :moved])
     |> Map.merge(%{
       asking: asking,
       unsaid: unsaid and install == nil and not asking and not updating,
@@ -765,7 +767,7 @@ defmodule Opus.Brain do
   def nothing_known,
     do:
       @no_standing
-      |> Map.drop([:login, :asked, :moved])
+      |> Map.drop([:login, :asked, :listed, :moved])
       |> Map.merge(%{
         asking: false,
         unsaid: true,
@@ -1520,7 +1522,7 @@ defmodule Opus.Brain do
   # How a refused command found the program, and its version. A program that
   # is not there has no account either.
   defp found("missing", _version),
-    do: %{Map.drop(@no_standing, [:login, :asked]) | program: :missing, moved: true}
+    do: %{Map.drop(@no_standing, [:login, :asked, :listed]) | program: :missing, moved: true}
 
   defp found(program, version),
     do: %{
@@ -1551,12 +1553,22 @@ defmodule Opus.Brain do
     end)
   end
 
-  # A list and a check are of the account they were made under.
-  defp ended_once(%{
-         owner: owner,
-         once: %{command: %{"t" => "models"}, answer: {:ok, %{"t" => "models"} = answer}} = once
-       }),
-       do: remember(owner, :listing, Map.put(listed(answer), :login, once.login))
+  # A list and a check are of the account they were made under. One that gave
+  # no list leaves the last one of that same account, and none of before.
+  defp ended_once(%{owner: owner, once: %{command: %{"t" => "models"}, login: login} = once}) do
+    case {once.answer, known_of(owner, :listing)} do
+      {{:ok, %{"t" => "models"} = answer}, _last} ->
+        remember(owner, :listing, Map.put(listed(answer), :login, login))
+
+      {_unlisted, %{} = last} when last.login != login ->
+        owner |> known_key(:listing) |> Arca.Cache.invalidate()
+
+      _none_or_its_own ->
+        :ok
+    end
+
+    stands(owner, %{listed: login})
+  end
 
   defp ended_once(%{owner: owner, once: %{command: %{"t" => "check"} = command} = once}) do
     ready? = match?({:ok, %{"t" => "ready"}}, once.answer)

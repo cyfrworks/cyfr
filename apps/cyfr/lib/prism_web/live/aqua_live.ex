@@ -342,7 +342,7 @@ defmodule PrismWeb.AquaLive do
         {:noreply, socket}
 
       _brain ->
-        start = SetUpComponent.start(params["start"])
+        start = SetUpComponent.start(params)
         {:noreply, assign(socket, set_up: name, set_up_start: start, terminal_refused: nil)}
     end
   end
@@ -468,6 +468,10 @@ defmodule PrismWeb.AquaLive do
   # Refresh: the program asked how it stands.
   def handle_event("ask_program", %{"program" => name}, socket) when is_binary(name),
     do: {:noreply, ask(socket, [{:ask, name, :press}])}
+
+  # Refresh in step 2: the list its program did not give, asked again.
+  def handle_event("list_program", %{"program" => name}, socket) when is_binary(name),
+    do: {:noreply, ask(socket, [{:list, name}])}
 
   # The person asks for the model list again after it could not be read.
   def handle_event("read_models", _params, socket) do
@@ -1477,20 +1481,25 @@ defmodule PrismWeb.AquaLive do
     |> next()
   end
 
-  # A list refused for want of a sign-in is dropped, one another page read
-  # since is taken, and one of before is asked for again, but of a program
-  # signed out, which would refuse it.
+  # What this page's last ask for the list answered, a list or none, is of
+  # the account it was asked under. One of before is asked again, but of a
+  # program signed out, which would refuse it; one refused for want of a
+  # sign-in the program now says it has is dropped; and a list another page
+  # read since is taken.
   defp relisted(socket, name, %{old: old, listing: listing, account: account}) do
     held = socket.assigns.listings[name]
 
     cond do
-      match?({:signed_out, _sentence}, held) ->
-        update(socket, :listings, &Map.delete(&1, name))
+      held == nil or (:listing in old and account == :signed_out) ->
+        socket
 
-      :listing in old and account != :signed_out ->
+      :listing in old ->
         ask(socket, [{:list, name}])
 
-      match?({:ok, _of_before}, held) and :listing not in old and listing != nil ->
+      match?({:signed_out, _sentence}, held) and account in [:signed_in, :key, :not_needed] ->
+        update(socket, :listings, &Map.delete(&1, name))
+
+      match?({:ok, _last}, held) and listing != nil ->
         update(socket, :listings, &Map.put(&1, name, {:ok, listing}))
 
       true ->
@@ -2436,24 +2445,39 @@ defmodule PrismWeb.AquaLive do
     do: known[name].listing != nil and not match?({:signed_out, _sentence}, listings[name])
 
   # The models step 2 offers for what is chosen: a key's, as its provider
-  # listed them; a program's own default first, then what its list of this
-  # view names, or the one it gave last while it is asked again. Where the default did not answer the person chooses: which of
-  # the others it is, its driver may not say (OpenCode's names none).
-  defp run_on_models(%{kind: :key, models: models}, _listings, _known), do: models
+  # listed them; a program's own default first, then what its list names
+  # (`run_on_listing/4`). Where the default did not answer the person chooses:
+  # which of the others it is, its driver may not say (OpenCode's names none).
+  defp run_on_models(%{kind: :key, models: models}, _listing, _known), do: models
 
-  defp run_on_models(%{value: "program:" <> name}, listings, known) do
+  defp run_on_models(%{value: "program:" <> name}, listing, known) do
     first = if SetUpComponent.failure(known[name]), do: @choose, else: "Its default model"
-
-    listed =
-      case {listings[name], known[name].listing} do
-        {{:ok, %{models: models}}, _last} -> models
-        # While it is asked, or before a press asked it, the list it gave last.
-        {_asking_or_unasked, %{models: models}} -> models
-        _unlisted -> []
-      end
-
+    listed = if listing, do: listing.models, else: []
     [{"", first} | Enum.map(listed, &{&1.id, Map.get(&1, :name) || &1.id})]
   end
+
+  # The list of the program chosen in step 2: this view's, or the one it gave
+  # last; one of before its account may last have changed only while the
+  # program is `asked`, step 2 closed.
+  defp run_on_listing(%{value: "program:" <> name}, listings, known, asked) do
+    %{old: old, listing: last} = known[name]
+
+    cond do
+      asked == nil and :listing in old -> nil
+      match?({:ok, _listing}, listings[name]) -> elem(listings[name], 1)
+      true -> last
+    end
+  end
+
+  defp run_on_listing(_key_or_none, _listings, _known, _asked), do: nil
+
+  # The program chosen in step 2 whose list was asked for and did not come,
+  # and which offers no other (`run_on_listing/4`).
+  defp run_on_unread(%{value: "program:" <> name}, nil, nil, listings) do
+    if match?({kind, _it} when kind in [:ok, :error], listings[name]), do: name
+  end
+
+  defp run_on_unread(_chosen, _listing, _asked, _listings), do: nil
 
   # Why the default model of the program chosen in step 2 is not offered.
   defp default_down(%{value: "program:" <> name}, known) do
@@ -2511,7 +2535,17 @@ defmodule PrismWeb.AquaLive do
         chosen &&
           program_asked(chosen, asked ++ Map.keys(asks) ++ listing_asked(assigns.listings))
       )
-      |> assign(:models, chosen && run_on_models(chosen, assigns.listings, known))
+      |> then(
+        &assign(&1, :listing, run_on_listing(chosen, assigns.listings, known, &1.chosen_asked))
+      )
+      |> then(&assign(&1, :models, chosen && run_on_models(chosen, &1.listing, known)))
+      |> then(
+        &assign(
+          &1,
+          :models_missed,
+          run_on_unread(chosen, &1.listing, &1.chosen_asked, assigns.listings)
+        )
+      )
       |> assign(:default_down, default_down(chosen, known))
 
     ~H"""
@@ -2697,6 +2731,23 @@ defmodule PrismWeb.AquaLive do
                   <span class="text-text-secondary">
                     That was its default model. Choose another, which may still answer.
                   </span>
+                </p>
+              </:said>
+              <:said :if={@models_missed}>
+                <p
+                  data-test="models-missed"
+                  class="flex min-w-0 flex-wrap items-center gap-x-2 text-label"
+                >
+                  <span class="text-status-warning">Its models could not be read.</span>
+                  <button
+                    type="button"
+                    phx-click="list_program"
+                    phx-value-program={@models_missed}
+                    data-test="list-program"
+                    class="text-text-primary underline hover:text-text-secondary"
+                  >
+                    Refresh
+                  </button>
                 </p>
               </:said>
             </AgentsComponent.form_foot>
