@@ -23,7 +23,7 @@ exactly its members.
 - `status` is answered from the program's own documented commands, run one
   at a time and gone after: that it is there, its version, its login by
   the exit of `agy login --status` and never its words, and that its driver
-  offers no check.
+  offers a check.
 - A start makes a session with CYFR's server and the start's instructions
   in agy's own place for them, its model and effort set as the session's
   config options, and `started` names the new session once the stub has
@@ -209,8 +209,8 @@ def main():
         d.send({"t": "status", "id": "sts_1"})
         stands = d.expect("status", "status is answered by the program's own documented commands")
         expect(stands == {"t": "status", "id": "sts_1", "program": "available", "version": "1.5.28", "account": "signed_in",
-                          "offers": []},
-               "it is there, at the version it names, signed in by its login's own status, and has no documented check", stands)
+                          "offers": ["check"]},
+               "it is there, at the version it names, signed in by its login's own status, and is offered a check", stands)
         eventually(lambda: not harnesses(stack), "the status's program to end")
         d.send({"t": "models", "id": "mdl_1"})
         listed = d.expect("models", "models with no program running is listed from a session of the driver's own")

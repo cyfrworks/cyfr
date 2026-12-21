@@ -351,13 +351,13 @@ defmodule PrismWeb.AnswersRunsTest do
       |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
     end
 
-    # A brain's Check again answered its least answer, ready, ends with
+    # A brain's Check answered its least answer, ready, ends with
     # nothing said against the program's row.
-    test "Check again answered its least answer ends with the row ready",
+    test "Check answered its least answer ends with the row ready",
          %{conn: conn, athanor: athanor, user: user} do
       ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
 
-      {:ok, _row} =
+      {:ok, row} =
         Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
           cap: 0,
           name: "claude-code",
@@ -367,19 +367,29 @@ defmodule PrismWeb.AnswersRunsTest do
           env: %{}
         })
 
+      Cyfr.Test.ScriptedBackends.stands!(ctx, row, account: :signed_in)
       view = aqua(conn, athanor)
+      checking? = fn -> assigns(view).checking != %{} end
+
+      # No backends service runs here, so the page's own ask of how it stands
+      # ends unanswered, and its Check is offered again then.
+      Prima.Test.Wait.wait_until(
+        fn -> match?(%{out: nil, waiting: []}, assigns(view)) end,
+        @answered_ms,
+        "the page's own ask over"
+      )
 
       LeastAnswers.serve(Opus.Programs.Operations, %{"programs.test" => "checked"}, fn ->
-        view |> element(~s([data-test="check-all"]), "Check") |> render_click()
+        render_click(view, "check_program", %{"program" => "claude-code"})
 
         Prima.Test.Wait.wait_until(
-          fn ->
-            has_element?(view, ~s|[data-test="check-all"]:not([disabled])|, "Check")
-          end,
+          fn -> not checking?.() end,
           @answered_ms,
           "the check's run ends"
         )
       end)
+
+      refute has_element?(view, ~s(#aqua-program-claude-code [data-test="row-said"]), "Check")
 
       assert Process.alive?(view.pid)
       Cyfr.Test.Sandbox.end_views()
@@ -463,7 +473,8 @@ defmodule PrismWeb.AnswersRunsTest do
 
       # The last: a listing under way at Install answers while it runs.
       nothing = PrismWeb.SetUpComponent.facts(:ready, nil, nil)
-      there = %{Opus.Brain.nothing_known() | program: :available, account: :unknown}
+      there = %{program: :available, account: :unknown, offers: [:update, :check], unsaid: false}
+      there = Map.merge(Opus.Brain.nothing_known(), there)
       known = PrismWeb.SetUpComponent.facts(:ready, there, nil)
       assert check.({:pressed, make_ref()}, nothing) == 0
       assert check.({:refused, "No room."}, nothing) == 0
@@ -472,7 +483,7 @@ defmodule PrismWeb.AnswersRunsTest do
       assert check.(nil, Map.put(known, :installing, true)) == 0
     end
 
-    test "Set up's install answered its least answer is done, at the version it named",
+    test "Set up's install answered its least answer says what it did",
          %{conn: conn, athanor: athanor} do
       html =
         set_up_answered(
@@ -483,10 +494,11 @@ defmodule PrismWeb.AnswersRunsTest do
           least("upgrade", "versions")
         )
 
-      assert text(html, ~s(#set-up-install[data-done="true"] [data-test="set-up-state"])) ==
-               ["x"]
-
+      # Whether it is done is the program's status to say, which follows.
+      assert [did] = text(html, ~s([data-test="set-up-did"]))
+      assert did =~ "x"
       assert_received {:set_up, :moved, "claude-code"}
+      assert_received {:set_up, :did, "claude-code", ^did}
     end
 
     # A sign-in whose least answer names a page that is no https address

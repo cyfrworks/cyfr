@@ -70,8 +70,8 @@ if (process.argv.slice(2).join(' ') === 'debug config --standalone') {
 }
 if (process.argv.slice(2).join(' ') === 'auth list --format json --standalone') {
   process.stdout.write(JSON.stringify([
-    { id: 'probe', name: 'Probe', connections: [{ id: 'con_probe', type: 'api', label: 'FAKE-SIGNIN-CANARY' }] },
-    { id: 'none', name: 'None', connections: [] },
+    { id: 'probe', name: 'Probe', connections: [{ type: 'env', name: 'PROBE_API_KEY' }] },
+    { id: 'stored', name: 'Stored', connections: [{ id: 'cred_probe', type: 'credential', label: 'FAKE-SIGNIN-CANARY' }] },
   ]) + '\n');
   process.exit(0);
 }

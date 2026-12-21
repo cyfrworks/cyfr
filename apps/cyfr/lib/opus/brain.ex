@@ -198,8 +198,8 @@ defmodule Opus.Brain do
   `connections` it names, and what its driver does with it by a documented
   way (`offers`). Only a status says what its account is. Any other answer
   that is news of a part of it, each by a typed member and never a word of a
-  reason, changes that part and leaves `offers` nil, by which each page
-  knows that no status has answered since, and asks one (`unsaid`): how a
+  reason, changes that part, and each page then knows that no status has
+  answered since, and asks one (`unsaid`): how a
   `refused` command found the program, with its version, the end of an
   update, whatever it did, and a start or a turn that ran of a program said
   signed out, whose account is then not known. A request that itself needs a
@@ -361,8 +361,10 @@ defmodule Opus.Brain do
     connections: [],
     offers: nil,
     unanswered: nil,
-    # The last sign-in's end, which a status compares, and nothing answers.
-    login: nil
+    # The holder's own: the last sign-in's end, which a status compares, and
+    # whether something changed how it stands since a status last answered.
+    login: nil,
+    moved: false
   }
   # What a send's failure says of its line: these may follow its writing.
   @uncertain [:backends_unavailable]
@@ -729,10 +731,10 @@ defmodule Opus.Brain do
     standing = recalled(actor, row_id, epoch, :standing) || @no_standing
     {asking, updating} = {out?.(asking(row_id, epoch)), out?.(updating(row_id, epoch))}
     install = recalled(actor, row_id, epoch, :install)
-    unsaid = standing.offers == nil or standing.unanswered != nil
+    unsaid = standing.offers == nil or standing[:moved] == true or standing.unanswered != nil
 
     standing
-    |> Map.delete(:login)
+    |> Map.drop([:login, :moved])
     |> Map.merge(%{
       asking: asking,
       unsaid: unsaid and install == nil and not asking and not updating,
@@ -749,7 +751,7 @@ defmodule Opus.Brain do
   def nothing_known,
     do:
       @no_standing
-      |> Map.delete(:login)
+      |> Map.drop([:login, :moved])
       |> Map.merge(%{
         asking: false,
         unsaid: true,
@@ -1642,7 +1644,7 @@ defmodule Opus.Brain do
   defp signed_out_no_more(owner) do
     if match?(%{account: :signed_out}, known_of(owner, :standing)) do
       stands(owner, fn
-        %{account: :signed_out} -> %{account: nil, offers: nil}
+        %{account: :signed_out} -> %{account: nil, moved: true}
         _said_since -> %{}
       end)
 
@@ -1654,13 +1656,14 @@ defmodule Opus.Brain do
 
   # How a refused command found the program, and its version. A program that
   # is not there has no account either.
-  defp found("missing", _version), do: Map.delete(%{@no_standing | program: :missing}, :login)
+  defp found("missing", _version),
+    do: %{Map.delete(@no_standing, :login) | program: :missing, moved: true}
 
   defp found(program, version),
     do: %{
       program: Map.fetch!(@programs, program),
       version: Wire.program_version(version),
-      offers: nil
+      moved: true
     }
 
   # What the holder's one command learnt, kept at its end (`terminate/2`), so
@@ -1701,16 +1704,22 @@ defmodule Opus.Brain do
   defp keep(owner, %{"t" => "update"}, {:ok, %{"t" => "updated"} = updated}) do
     version = Wire.program_version(updated["after"])
 
-    # With no `offers` each page knows that no status has answered since.
     stands(owner, %{
       program: if(version, do: :available, else: :unknown),
       version: version,
-      offers: nil,
+      moved: true,
       unanswered: nil
     })
 
     install_over(owner)
-    failure_over(owner, :any)
+
+    # What a check said of another version, or of none, says nothing of this.
+    if updated["change"] != "unchanged" and known_of(owner, :checked) do
+      owner |> known_key(:checked) |> Arca.Cache.invalidate()
+      changed(owner)
+    end
+
+    :ok
   end
 
   # An installer that failed left no program (`learn/3`): every page that
@@ -1726,7 +1735,7 @@ defmodule Opus.Brain do
     do: install_over(owner)
 
   # An update whose answer did not come may have changed the program.
-  defp keep(owner, %{"t" => "update"}, _unanswered), do: stands(owner, %{offers: nil})
+  defp keep(owner, %{"t" => "update"}, _unanswered), do: stands(owner, %{moved: true})
 
   defp keep(_owner, _command, _answer), do: :ok
 
@@ -1736,7 +1745,7 @@ defmodule Opus.Brain do
     standing = standing(answer)
 
     stands(owner, fn
-      %{login: ^login} -> standing
+      %{login: ^login} -> Map.put(standing, :moved, false)
       _signed_in_since -> %{}
     end)
 
@@ -1747,8 +1756,8 @@ defmodule Opus.Brain do
 
   defp login(owner), do: (known_of(owner, :standing) || @no_standing)[:login]
 
-  # The program answered since its last check failed, on `model` (`:any` for
-  # an update, nil for its default): that failure ends, where the default
+  # The program answered since its last check failed, on `model` (nil for
+  # its default): that failure ends, where the default
   # model answered, which a check asks.
   defp failure_over(owner, model) do
     with %{ready: false} <- known_of(owner, :checked), true <- default_model?(owner, model) do
@@ -1759,7 +1768,7 @@ defmodule Opus.Brain do
     :ok
   end
 
-  defp default_model?(_owner, model) when model in [:any, nil, ""], do: true
+  defp default_model?(_owner, model) when model in [nil, ""], do: true
 
   defp default_model?(owner, model) do
     match?(%{default: ^model}, known_of(owner, :listing))

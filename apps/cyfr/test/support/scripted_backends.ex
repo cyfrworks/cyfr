@@ -329,6 +329,22 @@ defmodule Cyfr.Test.ScriptedBackends do
   end
 
   @doc """
+  End every terminal of `server`'s owner, as its program ending of itself,
+  and leave what its driver is asked running.
+  """
+  def end_terminals(%{agent: agent}, server) do
+    Agent.update(agent, fn st ->
+      sessions =
+        Map.new(st.sessions, fn {id, s} ->
+          ends? = elem(s.owner, 1) == server and s.mode != :run
+          {id, if(ends?, do: %{s | running: false}, else: s)}
+        end)
+
+      %{st | sessions: sessions}
+    end)
+  end
+
+  @doc """
   End every session of `server`'s owner as memory would, by `cause`
   (`:cap`, `:machine` or `:either`): every later answer of each says it
   ended and carries `ended_by`, as the service's does.
@@ -466,13 +482,16 @@ defmodule Cyfr.Test.ScriptedBackends do
       account: nil,
       plan: nil,
       connections: [],
-      offers: [:update, :check],
       unanswered: nil,
-      login: nil
+      login: nil,
+      moved: false
     }
 
+    known = Map.new(known)
+    offers = for step <- offers(known[:program] || :available), do: String.to_existing_atom(step)
+    known = there |> Map.put(:offers, offers) |> Map.merge(known)
     key = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :standing)
-    :ok = Arca.Cache.put(key, Map.merge(there, Map.new(known)), :timer.hours(1))
+    :ok = Arca.Cache.put(key, known, :timer.hours(1))
   end
 
   @doc """
@@ -487,10 +506,20 @@ defmodule Cyfr.Test.ScriptedBackends do
       "program" => "available",
       "version" => "1.0.0",
       "account" => "signed_in",
-      "offers" => ["update", "check"]
+      "offers" => offers(says["program"] || "available")
     }
     |> Map.merge(says)
     |> Map.reject(fn {_member, value} -> value == nil end)
+  end
+
+  # What a driver does with a program that stands so.
+  defp offers(program) do
+    case to_string(program) do
+      "available" -> ["update", "check"]
+      "outdated" -> ["update"]
+      "missing" -> ["install"]
+      _blocked_or_unknown -> []
+    end
   end
 
   @doc """

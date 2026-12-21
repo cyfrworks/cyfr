@@ -142,7 +142,7 @@ defmodule CyfrWeb.ContextGuardRosterTest do
          {"live/aqua_live.ex", :program_listing},
          {"live/aqua_live.ex", :program_status},
          {"live/aqua_live.ex", :set_up_terminal},
-         {"live/aqua_live.ex", :check_all},
+         {"live/aqua_live.ex", :checked},
          {"live/aqua_live.ex", :list_models}
        ]},
     # An Aqua's offer's sheet, its archive fetched off the page's process,

@@ -15431,12 +15431,12 @@ func (value *ProgramsStatusAnswerAccount) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "signed_in", "key", "signed_out", "not_needed", "unknown")
 }
 
-// ProgramsStatusAnswerOffersItem is one of "update", "check".
+// ProgramsStatusAnswerOffersItem is one of "install", "update", "check".
 type ProgramsStatusAnswerOffersItem string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *ProgramsStatusAnswerOffersItem) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "update", "check")
+	return decodeEnum(data, (*string)(value), "install", "update", "check")
 }
 
 // ProgramsTestAnswer is what programs.test answers.

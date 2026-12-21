@@ -21,8 +21,8 @@ its message is one of the events, with exactly its members.
   values whole, with no efforts, and the one access the driver honours.
 - `status` is answered from the program's own documented commands, run one
   at a time and gone after: that it is there, its version, that it
-  offers no way to say its account, and that its driver offers neither an
-  update nor a check.
+  offers no way to say its account, and that its driver offers a
+  check.
 - A start makes a UUID session with CYFR's server, named `cyfr-2` since
   the program lists a server of the person's own named `cyfr`, its model
   set as the session's config option, and answers `started` before any
@@ -198,7 +198,7 @@ def main():
         d.send({"t": "status", "id": "sts_1"})
         stands = d.expect("status", "status is answered by the program's own documented commands")
         expect(stands == {"t": "status", "id": "sts_1", "program": "available", "version": "2026.11.22-e9042b2", "account": "unknown",
-                          "offers": []},
+                          "offers": ["check"]},
                "it is there, at the version it names, and a program that offers no way to say its account reads unknown", stands)
         eventually(lambda: not harnesses(stack), "the status's program to end")
         d.send({"t": "models", "id": "mdl_1"})

@@ -2445,7 +2445,7 @@ defmodule Opus.BrainTest do
       say(fake, row, done)
       assert_receive {:installed, {:ok, _versions}}, 5_000
       # What it left there is said by its next status, which each page asks.
-      assert %{program: :available, version: "2.1.339", offers: nil, asking: false} = known.()
+      assert %{program: :available, version: "2.1.339", unsaid: true, asking: false} = known.()
     end
 
     test "a status runs for no turn, no other athanor, no row at another epoch and no row " <>
@@ -3301,7 +3301,7 @@ defmodule Opus.BrainTest do
             "Claude Code is not installed in this row's folder yet; install it first.",
             "Claude Code's updater failed."
           ] do
-        before = %{known.() | offers: nil, unsaid: true}
+        before = %{known.() | unsaid: true}
         assert {:error, {:refused, ^words}} = update.(%{"reason" => words})
         assert known.() == before
         task = Task.async(fn -> Brain.check(ctx, row.id, row.epoch) end)

@@ -123,7 +123,7 @@ defmodule PrismWeb.ProgramsLive do
   whose `"program"` is the row's name (the `aqua` tool's list) and the one
   Aqua runs on. A brain's program that is on, of which no status has said how
   it stands or whose last one did not answer, is asked as the page opens, one
-  after another; so do its Check again, an install's end and a terminal's in
+  after another; so do its Refresh, an install's end and a terminal's in
   Set up ask it (`SetUpComponent.status/2`). No message is sent by any.
   Its Settings show
   its Version, `—` while nothing is known, and **Update**, or Not offered
@@ -305,14 +305,7 @@ defmodule PrismWeb.ProgramsLive do
         {:noreply, socket}
 
       _brain ->
-        start =
-          case params["start"] do
-            "sign_in" -> :sign_in
-            "check" -> :check
-            "install" -> :install
-            _none -> nil
-          end
-
+        start = SetUpComponent.start(params["start"])
         {:noreply, assign(socket, set_up: name, set_up_start: start, terminal_refused: nil)}
     end
   end
@@ -501,7 +494,7 @@ defmodule PrismWeb.ProgramsLive do
   # The program's own updater, for the row as the page read it: its id and
   # epoch go with the press, and a row replaced or changed since runs
   # nothing.
-  # Check again: the program asked how it stands.
+  # Refresh: the program asked how it stands.
   def handle_event("ask_program", %{"program" => name}, socket) when is_binary(name),
     do: {:noreply, looked(socket, name, :press)}
 
@@ -660,13 +653,17 @@ defmodule PrismWeb.ProgramsLive do
   def handle_info({:set_up, :moved, name}, socket),
     do: {:noreply, socket |> refresh_servers() |> look_moved(name)}
 
+  # What the window's install or update did, which the row keeps.
+  def handle_info({:set_up, :did, name, words}, socket),
+    do: {:noreply, row_said(socket, name, [words])}
+
   def handle_info({:set_up, :install_refused, name, sentence}, socket),
     do: {:noreply, row_refused(socket, name, sentence)}
 
   # A check, an install or an update is over, here or on another screen.
   def handle_info({:DOWN, monitor, :process, pid, _reason} = down, socket) do
     if {pid, monitor} in socket.assigns.watching do
-      {:noreply, socket |> refresh_servers() |> looks_moved()}
+      {:noreply, socket |> refresh_servers() |> looks_moved(true)}
     else
       unexpected(down, socket)
     end
@@ -927,17 +924,8 @@ defmodule PrismWeb.ProgramsLive do
     do: row_refused(socket, name, "Reset failed: #{error_message(reason)}")
 
   # An Update's one line, on its own row.
-  defp answered(socket, {:upgrade, id}, {:ok, %{change: change} = did}) do
-    update_line(
-      socket,
-      id,
-      case to_string(change) do
-        "installed" -> "Installed #{did.after}"
-        "unchanged" -> "Unchanged: still #{did.after}"
-        "changed" -> "Updated from #{did.before} to #{did.after}"
-        "unknown" -> "It ended well, and names no version CYFR reads."
-      end
-    )
+  defp answered(socket, {:upgrade, id}, {:ok, %{change: _change} = did}) do
+    update_line(socket, id, SetUpComponent.did_words(did))
   end
 
   defp answered(socket, {:upgrade, id}, {:error, reason}),
@@ -1524,17 +1512,18 @@ defmodule PrismWeb.ProgramsLive do
   # Each program that something changed since a status last said how it
   # stands, an update or a turn's news of its account: asked once, whichever
   # word of it came first. One that did not answer is asked at a press, and
-  # one of which nothing was ever said, a row still to be installed, not here.
-  defp looks_moved(socket) do
+  # one of which nothing was ever said, a row still to be installed, only
+  # once an install of it is `over?`, however it ended.
+  defp looks_moved(socket, over? \\ false) do
     names = for %{brain: %{}, name: name} <- socket.assigns.servers, do: name
-    Enum.reduce(names, socket, &look_moved(&2, &1))
+    Enum.reduce(names, socket, &look_moved(&2, &1, over?))
   end
 
-  defp look_moved(socket, name) do
+  defp look_moved(socket, name, over? \\ false) do
     server = Enum.find(socket.assigns.servers, &(&1[:name] == name))
 
     if server && unsaid?(server) &&
-         match?(%{unanswered: nil, program: p} when p != nil, server.brain.known) &&
+         match?(%{unanswered: nil, program: p} when over? or p != nil, server.brain.known) &&
          not List.keymember?(socket.assigns.asks, name, 0),
        do: looked(socket, name, :press),
        else: socket
@@ -2998,7 +2987,7 @@ defmodule PrismWeb.ProgramsLive do
         Updating…
       </span>
       <.button
-        :if={!acting?(@acting, %{name: @name}) and SetUpComponent.updates?(@brain.known)}
+        :if={!acting?(@acting, %{name: @name}) and SetUpComponent.offers?(@brain.known, :update)}
         variant="ghost"
         size="sm"
         phx-click="upgrade"
@@ -3011,7 +3000,10 @@ defmodule PrismWeb.ProgramsLive do
         Update
       </.button>
       <span
-        :if={not SetUpComponent.updates?(@brain.known)}
+        :if={
+          @brain.known.program == :available and not @brain.known.unsaid and
+            not SetUpComponent.offers?(@brain.known, :update)
+        }
         class="text-text-muted"
         data-test="update-not-offered"
       >

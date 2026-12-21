@@ -269,7 +269,7 @@ defmodule Opus.Programs.UpgradeTest do
 
     for {says, stands} <- [
           {%{"program" => "missing", "version" => nil, "account" => nil},
-           %{program: :missing, version: nil, account: nil}},
+           %{program: :missing, version: nil, account: nil, offers: [:install]}},
           {%{"plan" => "max"}, %{plan: "max"}},
           {%{"account" => "key", "connections" => ["OpenAI"], "offers" => []},
            %{account: :key, connections: ["OpenAI"], offers: []}},

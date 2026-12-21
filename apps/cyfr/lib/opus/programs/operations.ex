@@ -1990,10 +1990,7 @@ defmodule Opus.Programs.Operations do
     do: {:invalid_argument, "'#{name}' is turned off: turn it on to #{act_words(act)}."}
 
   defp brain_refusal(:lost, _name, :update),
-    do:
-      {:timeout,
-       "The update's answer did not come, so whether it finished is not known. " <>
-         "The version shows again after the program's next start."}
+    do: {:timeout, "The update's answer did not come; the version shown is what is there now."}
 
   defp brain_refusal(:lost, name, :sign_in),
     do: {:timeout, "#{name}'s sign-in did not answer in time; sign in again."}

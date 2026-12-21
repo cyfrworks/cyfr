@@ -23,7 +23,7 @@ exactly its members.
   default, since a new session starts on the model it last ran.
 - `status` is answered from the program's own documented commands, run one
   at a time and gone after: that it is there, its version, the
-  providers it lists a connection of, and that its driver offers a check.
+  providers it lists a key of, and that its driver offers a check.
 - A start makes a session of OpenCode's own id form with CYFR's server,
   named `cyfr-2` since the program lists a server of the person's own
   named `cyfr`, its model and effort set as the session's config options,
@@ -209,7 +209,7 @@ def main():
         stands = d.expect("status", "status is answered by the program's own documented commands")
         expect(stands == {"t": "status", "id": "sts_1", "program": "available", "version": "2.4.1", "account": "key",
                           "connections": ["Probe"], "offers": ["check"]},
-               "it is there, at the version it names, with the provider its folder holds a key of", stands)
+               "it is there, at the version it names, with the provider its environment holds a key of", stands)
         eventually(lambda: not harnesses(stack), "the status's program to end")
         d.send({"t": "models", "id": "mdl_1"})
         listed = d.expect("models", "models with no program running is listed from a session of the driver's own")

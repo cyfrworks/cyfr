@@ -78,7 +78,7 @@ OWNER = owner_of("brain-claude-code")
 HOME = "mcp_brain-claude-code"
 FAKE = "fake-claude.mjs"
 PROGRAM = {"name": "brain", "command": f"cyfr-claude-code node /probe/{FAKE}", "env": {}, "home": "kept", "packs": True}
-CANARIES = ("FAKE-STDERR-CANARY", "FAKE-FOLDER-CANARY", "FAKE-SIGNIN-CANARY")
+CANARIES = ("FAKE-STDERR-CANARY", "FAKE-FOLDER-CANARY", "FAKE-SIGNIN-CANARY", "FAKE-ACCOUNT-CANARY")
 FILES = {
     "name": "files",
     "description": "Read the athanor's files",

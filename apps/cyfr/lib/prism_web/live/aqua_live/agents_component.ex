@@ -171,7 +171,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # under Aqua's own name, remembered for as long as the page stands, so a
   # check's start or end makes no line shorter; and the button it offered
   # last before a check, or none (`offered`), which stands through it, and
-  # the time beside its Check again (`checked_at`).
+  # the time beside its Check (`checked_at`).
   defp remember_lines(%{assigns: %{loaded: true, context: %{}} = assigns} = socket) do
     known = known(assigns.context, assigns.standing, assigns.program_asks, assigns.checking)
     soul = assigns[:soul]
@@ -266,7 +266,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     end)
   end
 
-  # Check again on a member's line asks its program how it stands, but while
+  # Refresh on a member's line asks its program how it stands, but while
   # the button cannot be pressed.
   def handle_event("ask_again", %{"program" => program}, socket) when is_binary(program) do
     CyfrWeb.ContextGuard.guard(socket, fn %{assigns: assigns} = socket ->
@@ -1088,16 +1088,15 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   @doc """
   Whether Check of the program named `program` cannot be pressed, for its
-  button and for its event: it is being checked, being installed or updated
-  (`installs`, as the page waits on them), it is not there, or its driver
-  has no check.
+  button and for its event: it is being checked or asked, being installed or
+  updated (`installs`, as the page waits on them), or its last status does
+  not offer it.
   """
   @spec check_off?(map(), [String.t()], String.t() | nil) :: boolean()
   def check_off?(known, installs, program) do
     checking?(known, program) or program in installs or
       match?(%{installing: true}, known[program]) or match?(%{install: %{}}, known[program]) or
-      match?(%{program: :missing}, known[program]) or
-      not SetUp.checks?(known[program])
+      not SetUp.offers?(known[program], :check)
   end
 
   @doc """
@@ -1154,24 +1153,19 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     failed = SetUp.failure(known[program])
 
     case {SetUp.state(shipped, known), failed} do
-      {_state, {:ask, reason}} ->
-        failed_standing(reason)
+      {_state, {:ask, _reason}} ->
+        :no_answer
 
-      {_state, {:check, reason}} when model in [nil, ""] ->
-        failed_standing(reason)
+      {_state, {:check, _reason}} when model in [nil, ""] ->
+        :check_failed
 
-      {state, {:check, reason}} ->
-        if other_model?(known[program], model),
-          do: stands(state, program),
-          else: failed_standing(reason)
+      {state, {:check, _reason}} ->
+        if other_model?(known[program], model), do: stands(state, program), else: :check_failed
 
       {state, nil} ->
         stands(state, program)
     end
   end
-
-  defp failed_standing(nil), do: :no_answer
-  defp failed_standing(_reason), do: :check_failed
 
   # A program that has no way to say, one CYFR ships knowing its own models
   # need no sign-in apart.
@@ -2514,7 +2508,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             as while one is out, so it stands, and a check's start or end
             adds or takes no line. --%>
       <span
-        :if={(@is_soul and @program) && SetUp.checks?(@known[@program])}
+        :if={(@is_soul and @program) && SetUp.offers?(@known[@program], :check)}
         data-test="check-takes"
         class="text-text-secondary"
       >
@@ -2552,7 +2546,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         <button
           :if={:check in @buttons}
           type="button"
-          phx-click={@next == :check && "check_all"}
+          phx-click={@next == :check && "check_program"}
           phx-value-program={@program}
           disabled={@next != :check or check_off?(@known, @installs, @program)}
           aria-hidden={@seen != :check && "true"}
@@ -2573,14 +2567,14 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           phx-target={@myself}
           disabled={@next != :ask or checking?(@known, @program)}
           aria-hidden={@seen != :ask && "true"}
-          data-test={if @next == :ask, do: "check-again", else: "check-again-held"}
+          data-test={if @next == :ask, do: "refresh", else: "refresh-held"}
           class={[
             "[grid-area:1/1] text-text-primary underline hover:text-text-secondary",
             "disabled:text-text-muted disabled:no-underline",
             @seen != :ask && "invisible"
           ]}
         >
-          Check again
+          Refresh
         </button>
       </span>
       <span :if={match?({:needs_key, _}, @status)} class="text-status-warning">

@@ -113,10 +113,10 @@ defmodule PrismWeb.AquaLive do
   person's no in the host's words), with the press again, never the
   catalogue's refused row. A row the catalogue read refused or
   unanswered says what its provider said beside its own words.
-  Check, at the list's foot, sends every program that can be checked one
-  message (`programs.test`), off the page and watched as a key's press is,
-  and beside Aqua's state one program alone is. Check again, on a row or a
-  member's line, asks a program how it stands and sends it none. A program
+  Check, on a program's row or beside a member's state, sends that one
+  program one message (`programs.test`), off the page and watched as a key's
+  press is, and no press sends more. Refresh, there too, asks a program how
+  it stands and sends it none. A program
   being checked or asked says Checking… wherever its state stands,
   and no other does. A check that failed, or gave no answer, is said
   there too, with its reason and its time, and a check lost before its
@@ -133,12 +133,12 @@ defmodule PrismWeb.AquaLive do
   (`PrismWeb.SetUpComponent.state_words/2`): this page keeps no answer of its
   own. It says Checking… only while the program is asked by a press, or
   where nothing is known of it; an answer stands while a further ask waits
-  (`AgentsComponent.known/4`). A status that did not answer reads Check
-  failed or No answer, with its reason and Check again, and what was known
-  stands. A program known nothing of and not asked reads Not checked.
+  (`AgentsComponent.known/4`). A status that did not answer reads No
+  answer, with its reason and Refresh, and what was known stands; a check
+  that failed reads Check failed, with Check. A program known nothing of and not asked reads Not checked.
 
   Each program whose row stands is asked how it stands once when the page
-  loads, and by a press: Check again, a step of Set up that moved it, and
+  loads, and by a press: Refresh, a step of Set up that moved it, and
   its own terminal's end; and it is asked for its list by an editor's
   opening, another program chosen in one and its Try again, and by nothing
   else. One thing is out at a time, one program to
@@ -197,7 +197,7 @@ defmodule PrismWeb.AquaLive do
   @sections [:agents, :about, :notes, :setup, :tools, :skills]
 
   # What a listing or a check that gave no answer reads: the catalogue's,
-  # a press's, or Check again's.
+  # a press's, or Check's.
   @no_answer "No answer"
 
   # What step 2's model reads where the person has to choose one.
@@ -340,14 +340,7 @@ defmodule PrismWeb.AquaLive do
         {:noreply, socket}
 
       _brain ->
-        start =
-          case params["start"] do
-            "sign_in" -> :sign_in
-            "check" -> :check
-            "install" -> :install
-            _none -> nil
-          end
-
+        start = SetUpComponent.start(params["start"])
         {:noreply, assign(socket, set_up: name, set_up_start: start, terminal_refused: nil)}
     end
   end
@@ -446,25 +439,17 @@ defmodule PrismWeb.AquaLive do
     end)
   end
 
-  # Check: every program, or the one named beside Aqua's state, checked once,
-  # one after another, off the page's process and watched, as a key's press
-  # is (`watched/2`). One whose Check could
-  # not be pressed (`AgentsComponent.check_off?/3`) is not checked. How each
-  # ended is known with its time (`Opus.Brain.check/3`).
-  def handle_event("check_all", params, %{assigns: assigns} = socket) do
+  # Check of the one program named, off the page's process and watched, as a
+  # key's press is (`watched/2`): one message to it, and to no other. One
+  # whose Check could not be pressed (`AgentsComponent.check_off?/3`) is not
+  # checked. How it ended is known with its time (`Opus.Brain.check/3`).
+  def handle_event("check_program", %{"program" => name}, %{assigns: assigns} = socket) do
     {standing, _asks, known} = rows_known(assigns)
-    installs = Map.keys(assigns.installs)
-
-    names =
-      for name <- standing,
-          params["program"] in [nil, name],
-          not AgentsComponent.check_off?(known, installs, name),
-          do: name
-
-    {:noreply, check_programs(socket, names)}
+    off? = AgentsComponent.check_off?(known, Map.keys(assigns.installs), name)
+    {:noreply, if(name in standing and not off?, do: check_program(socket, name), else: socket)}
   end
 
-  # Check again: the program asked how it stands.
+  # Refresh: the program asked how it stands.
   def handle_event("ask_program", %{"program" => name}, socket) when is_binary(name),
     do: {:noreply, ask(socket, [{:ask, name, :press}])}
 
@@ -488,34 +473,21 @@ defmodule PrismWeb.AquaLive do
     end
   end
 
-  defp check_programs(socket, []), do: socket
-
-  defp check_programs(socket, names) do
-    page = self()
-    socket = update(socket, :said, &Map.drop(&1, names))
-
-    # Each answer is the page's as it comes, the last one the run's own.
-    checks = fn ctx, tag ->
-      check = fn name ->
-        answer = PrismWeb.Ops.call_tool(ctx, "programs.test", %{"name" => name})
-        {:check_all, tag, name, answer}
-      end
-
-      {first, [last]} = Enum.split(names, -1)
-      Enum.each(first, &send(page, check.(&1)))
-      check.(last)
+  defp check_program(socket, name) do
+    check = fn ctx, tag ->
+      {:checked, tag, name, PrismWeb.Ops.call_tool(ctx, "programs.test", %{"name" => name})}
     end
 
     since = DateTime.utc_now()
+    socket = update(socket, :said, &Map.delete(&1, name))
 
-    case watched(socket, checks) do
+    case watched(socket, check) do
       {:ok, run} ->
         look_at(run)
-        out = Map.new(names, fn name -> {name, {:run, run, since}} end)
-        update(socket, :checking, &Map.merge(&1, out))
+        update(socket, :checking, &Map.put(&1, name, {:run, run, since}))
 
       {:error, _refused} ->
-        Enum.reduce(names, socket, &said(&2, &1, :error, @no_answer))
+        said(socket, name, :error, @no_answer)
     end
   end
 
@@ -564,7 +536,8 @@ defmodule PrismWeb.AquaLive do
     socket
   end
 
-  # An install is over: its program is asked how it stands, and how one that
+  # An install is over, however it ended: its program is asked how it
+  # stands, and how one that
   # did not end well ended is the owner's (`Opus.Brain`).
   defp install_over(socket, name) do
     socket
@@ -572,29 +545,27 @@ defmodule PrismWeb.AquaLive do
     |> update(:said, &Map.delete(&1, name))
     |> update(:asked_on_load, &MapSet.put(&1, name))
     |> load_section(:setup)
-    |> ask_moved(name)
+    |> ask_unsaid(name)
   end
 
   # A program that something changed since a status last said how it stands,
   # an update or a turn's news of its account: asked once, whichever word of
   # it came first. One that did not answer is asked at a press, and one of
   # which nothing was ever said, a row still to be installed, not here.
-  defp ask_moved(socket, name) do
-    if match?(%{unsaid: true, unanswered: nil, program: p} when p != nil, known(socket, name)) and
+  defp ask_moved(socket, name),
+    do: if(known(socket, name).program, do: ask_unsaid(socket, name), else: socket)
+
+  defp ask_unsaid(socket, name) do
+    if match?(%{unsaid: true, unanswered: nil}, known(socket, name)) and
          not is_map_key(asks(socket.assigns), name),
        do: ask(socket, [{:ask, name, :press}]),
        else: socket
   end
 
-  # The check of `name` answered: it is out no more, nor is the run it was
-  # the last of.
+  # The check of `name` answered: it is out no more.
   defp check_over(socket, name) do
     {run, checking} = Map.pop(socket.assigns.checking, name)
-
-    with {:run, {_pid, monitor}, _since} <- run,
-         false <- run in Map.values(checking),
-         do: Process.demonitor(monitor, [:flush])
-
+    with {:run, {_pid, monitor}, _since} <- run, do: Process.demonitor(monitor, [:flush])
     assign(socket, :checking, checking)
   end
 
@@ -783,6 +754,10 @@ defmodule PrismWeb.AquaLive do
 
   def handle_info({:set_up, :learnt, name}, socket), do: {:noreply, learnt(socket, name)}
 
+  # What the window's install or update did, which the row keeps.
+  def handle_info({:set_up, :did, name, words}, socket),
+    do: {:noreply, said(socket, name, :ok, words)}
+
   def handle_info({:set_up, :install_refused, name, sentence}, socket),
     do: {:noreply, said(socket, name, :error, sentence)}
 
@@ -824,7 +799,7 @@ defmodule PrismWeb.AquaLive do
 
   # What one check of this page's run answered, taken only under the focus
   # it was asked under; it is no longer out either way.
-  def handle_info({:check_all, tag, name, answer}, socket),
+  def handle_info({:checked, tag, name, answer}, socket),
     do:
       CyfrWeb.ContextGuard.deliver(
         check_over(socket, name),
@@ -1760,8 +1735,7 @@ defmodule PrismWeb.AquaLive do
   to the Vault page, or, never asked or its last press answering no list, with List
   its models, its row reading that answer's own sentence. A row its
   provider refused or left unanswered says what it said under its words.
-  What a row's button caused is said under that row. Check again
-  stands at the list's foot while a program is installed.
+  What a row's button caused is said under that row.
   """
   attr :programs, :any, required: true
   attr :providers, :any, required: true
@@ -1788,22 +1762,11 @@ defmodule PrismWeb.AquaLive do
         _unread -> []
       end
 
-    programs = assigns.programs || []
-
     assigns =
       assigns
       |> assign(:keys, keys)
       |> assign(:pressing, asking(assigns) != [])
-      |> assign(:rows, programs)
-      |> assign(
-        :installed,
-        for(
-          %{state: :ready, name: name} <- programs,
-          not match?(%{installing: true}, assigns.known[name]),
-          SetUpComponent.checks?(assigns.known[name]),
-          do: name
-        )
-      )
+      |> assign(:rows, assigns.programs || [])
 
     ~H"""
     <div id="aqua-programs" class="@container">
@@ -1946,21 +1909,6 @@ defmodule PrismWeb.AquaLive do
           </div>
         </div>
       </div>
-
-      <%!-- One message to every program that can be checked, a quiet act at
-            the list's foot. --%>
-      <p :if={@installed != []} class="pt-3">
-        <.button
-          variant="ghost"
-          size="sm"
-          phx-click="check_all"
-          data-test="check-all"
-          busy={Enum.all?(@installed, &AgentsComponent.checking?(@known, &1))}
-          busy_label="Checking…"
-        >
-          Check
-        </.button>
-      </p>
     </div>
     """
   end
