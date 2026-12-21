@@ -1,59 +1,45 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-"""Claude Code's brain driver runs beside its harness in a kept folder of the backends image.
+"""Claude Code's brain driver runs its sessions by Anthropic's Agent SDK in a kept folder of the backends image.
 
 Driven only by requests signed as CYFR signs them (harness.py), as the
 holder (`Opus.Brain`) drives it: an owner whose one program is a brain row,
-`cyfr-claude-code` followed by the harness's command, kept. The harness is
-fake-claude.mjs, a stand-in for Claude Code speaking the event shapes the
-harness was proved to speak, which starts the image's `cyfr-stub` for
-CYFR's tools as the harness starts an MCP server. Every line the driver
-writes is read against the wire's vectors (tests/fixtures/brain_wire.json):
-its message is one of the events, with exactly its members.
+`cyfr-claude-code` followed by the person's own Claude Code, kept. The
+driver, its bridge, the SDK and `cyfr-stub` are the image's; Claude Code is
+fake-claude.mjs, a stand-in that speaks to the SDK as Claude Code 2.1.353 was
+seen to, and refuses to start without the options each kind of run needs.
+Every line the driver writes is read against the wire's vectors
+(tests/fixtures/brain_wire.json): its message is one of the events, with
+exactly its members.
 
-- A run session's first line is the driver's `hello`, naming the wire's
-  version and a boot of its own; `models` with no harness running starts one
-  for the listing alone and leaves no process of it, and lists the one
-  access the driver honours, Default mode, and each model with its own
-  efforts.
-- `status` is answered from the program's own documented commands, run one
-  at a time and gone after: that it is there, its version, its account
-  by `claude auth status`, and that its driver offers a check.
-- A start naming Default mode, or no access, runs the harness in its default
-  permission mode, its own tools allowed, seen as the harness's whole command
-  line and the driver's whole answers. A start naming an access the driver
-  does not list ends the driver before anything runs, its one line its
-  `ending`, `unfit`.
-- A start runs the harness with the start's configuration as its flags and
-  its tools on the stub, and `started` names the new session; a post is a turn, streamed as `text` and said whole, its usage each
-  model's, a side request's included and the main requests' counted once,
-  and its `idle` naming the post, every event naming the post's work.
-- An ask of CYFR's tool is passed up with its arguments, held, and answered
-  by an `answer`, which reaches the harness through `cyfr-stub` as the
-  tool's result.
-- The MCP servers the person set up in the program itself (its folder's
-  `.claude.json`) stay beside CYFR's: their tools are listed beside CYFR's,
-  a call of one runs in their server with the model's own input and is
-  shown as the program's own tool, never asked of CYFR; one named `cyfr`
-  keeps its name, and CYFR's server takes another.
-- A start of a session the person's packs are bound into
-  (/run/cyfr/scrolls, held and named as Opus holds them) runs the harness
-  with a `--plugin-dir` for each pack, and a turn's post lists the skills
-  of each and reaches one by the name the harness gives it.
-- A new process, started resuming the session, holds it: its reply names
-  the same session and the new flags; and `held` names the post its
-  transcript holds and not one it never had.
-- A resume of a session the folder does not hold is `gone`, and a fresh
-  start runs in the same driver.
-- `forget` removes that session's transcript, and leaves another session's
-  and the sign-in.
-- Every command line the vectors refuse (their `refuse` lines from the
-  holder) ends the driver, its one line its `ending`, `broken`.
-- Nothing of the harness's standard error, its folder or its sign-in reaches
-  a line of the driver's.
-- On a terminal, the driver runs the harness's command unchanged: the
-  harness's own words, not the wire, are what the terminal shows.
+- `status` is answered from the program's own documented commands, `models`
+  from a query that sends nothing and keeps nothing, and `check` from one
+  prompt of the model asked for, run with no tool, server or hook, which
+  leaves no session. No process of any is left.
+- A start carries its model, effort, instructions and packs, a post is
+  streamed and said whole, its usage each model's, and `idle` names it.
+- CYFR's tools are one server beside the person's own, named as none of
+  theirs is and holding the start's tools alone; its call is passed up as an
+  ask, whose answer reaches Claude Code through `cyfr-stub`.
+- What Claude Code asks the person, for a tool of its own or of the
+  person's, is answered nothing: its turn is interrupted and the driver ends
+  `asked`, with no process left.
+- A resume holds the session under its own instructions, and `held` names the
+  post its history holds. One the folder does not hold is `gone`; one whose
+  folder cannot be listed is `uncertain`, and never gone.
+- `forget` removes that session and its subagents' folder, and leaves
+  another's, the plans and the sign-in; one it cannot confirm is refused
+  `uncertain`.
+- Another athanor, another person or the same one in another CYFR, runs in a
+  folder and under a sign-in of its own: the first's session is not there,
+  and without a sign-in of its own its turn is refused.
+- A row whose program is not there, or is not Claude Code, runs nothing in
+  its place.
+- Every command line the vectors refuse ends the driver, `broken`.
+- Nothing of Claude Code's standard error, its folder, its account or its
+  sign-in reaches a line of the driver's.
+- On a terminal, the driver runs the program's command unchanged.
 
 Prerequisites: harness.py's. Usage: tests/locus-backends-image/brain_claude_code.py IMAGE
 """
@@ -73,10 +59,12 @@ with open(os.path.join(ROOT, "tests", "fixtures", "brain_wire.json"), encoding="
     VECTORS = json.load(_vectors)
 EVENTS = VECTORS["events"]
 
-OWNER = owner_of("brain-claude-code")
-HOME = "mcp_brain-claude-code"
-FAKE = "fake-claude.mjs"
-PROGRAM = {"name": "brain", "command": f"cyfr-claude-code node /probe/{FAKE}", "env": {}, "home": "kept", "packs": True}
+OWNER, OTHER = owner_of("brain-claude-code"), owner_of("brain-claude-other")
+HOME, OTHER_HOME = "mcp_brain-claude-code", "mcp_brain-claude-other"
+FAKE = "/probe/fake-claude.mjs"
+PROGRAM = {"name": "brain", "command": f"cyfr-claude-code {FAKE}", "env": {}, "home": "kept", "packs": True}
+# Rows whose program is not Claude Code, or is not there.
+WRONG = {"nowhere": "/probe/no-such-claude", "another": "/bin/true"}
 CANARIES = ("FAKE-STDERR-CANARY", "FAKE-FOLDER-CANARY", "FAKE-SIGNIN-CANARY", "FAKE-ACCOUNT-CANARY")
 FILES = {
     "name": "files",
@@ -103,25 +91,26 @@ PACKS = {
 class Driver:
     """One run session of the driver, spoken to as the holder speaks to it."""
 
-    def __init__(self, c, key, packs=None):
-        """Opens a run session of `key`; given `packs`, with those packs held and named, as Opus opens one."""
-        self.c = c
-        lifetime, digest = held(c, OWNER, PROGRAM["name"], key, HOME, packs) if packs else (None, None)
-        status, opened = c.open(OWNER, PROGRAM["name"], key=key, argv=[], home_id=HOME, lifetime=lifetime,
-                                packs=digest)
+    def __init__(self, c, key, packs=None, owner=OWNER, home=HOME, program=PROGRAM["name"]):
+        """Opens a run session of `key`, read past its hello; given `packs`, with those packs held and named, as
+        Opus opens one."""
+        self.c, self.owner = c, owner
+        lifetime, digest = held(c, owner, program, key, home, packs) if packs else (None, None)
+        status, opened = c.open(owner, program, key=key, argv=[], home_id=home, lifetime=lifetime, packs=digest)
         expect(status == 200 and opened["resumed"] is False, "a run session of the brain row opens fresh", opened)
         self.session = opened["session"]
         self.after = 0
         self.pending = []
         self.lines = []
+        self.hello = self.expect("hello", f"{key}: the driver's first line is its hello")
 
     def send(self, command):
-        status, answer = self.c.send(OWNER, self.session, [json.dumps(command)])
+        status, answer = self.c.send(self.owner, self.session, [json.dumps(command)])
         expect(status == 200 and answer["status"] == "running", f"the driver takes {command['t']}", answer)
 
     def event(self):
         while not self.pending:
-            lines, self.after, running = self.c.lines_until(OWNER, self.session, lambda got: got, self.after,
+            lines, self.after, running = self.c.lines_until(self.owner, self.session, lambda got: got, self.after,
                                                             timeout_s=TIMEOUT_S)
             expect(running or lines, "the driver still runs", self.session)
             for line in lines:
@@ -146,24 +135,62 @@ class Driver:
             if got[-1]["t"] == t:
                 return got
 
+    def ask(self, t, **members):
+        """The one answer to a command that is not a delivery's."""
+        self.send({"t": t, "id": f"{t}_1", **members})
+        return self.event()
+
+    def start(self, **members):
+        self.send({"t": "start", "gen": 4, "config": {}, **members})
+        return self.event()
+
+    def post(self, ident, words):
+        self.send({"t": "post", "id": ident, "work": WORK, "content": [{"type": "text", "text": words}]})
+        expect(self.event() == {"t": "accepted", "id": ident}, f"the post {words!r} is accepted", ident)
+
+    def turn(self, ident, words):
+        """A post's whole turn: its events after the post was accepted, and what it said."""
+        self.post(ident, words)
+        events = self.until("idle")
+        return events, [e["text"] for e in events if e["t"] == "said"]
+
+    def ended(self, why, what):
+        """The driver's last event, once its process ended."""
+        lines, self.after, running = self.c.lines_until(self.owner, self.session, lambda got: False, self.after,
+                                                        timeout_s=TIMEOUT_S)
+        self.lines += lines
+        expect(not running and lines and lines[-1] == ending(why), what, lines)
+        return [json.loads(line) for line in lines]
+
     def close(self):
-        self.c.close(OWNER, self.session)
+        self.c.close(self.owner, self.session)
 
 
-def harnesses(stack):
-    return [p for p in stack.processes() if p["cmd"].startswith(f"node /probe/{FAKE}")]
+def programs(stack):
+    """Every process of a bridge, of the stand-in or of the stub: what a driver starts, itself left out."""
+    return [p["cmd"] for p in stack.processes()
+            if any(word in p["cmd"] for word in (FAKE, "bridge.mjs", "cyfr-stub")) and "cyfr-claude-code " not in p["cmd"]]
 
 
-def home_has(c, path):
-    """Whether the brain row's folder holds `path`, as a probe program run in the same kept home, under
-    the same uid, finds it: no other uid, root's in the container among them, reads inside a home."""
-    client = c.mcp(OWNER, "probe", key="folder", home_id=HOME)
-    status, answer = client.call("run", {"argv": ["/bin/sh", "-c", f'test -e "$HOME/{path}" && echo present || echo absent']})
+def folder(c, script, *args, owner=OWNER, home=HOME):
+    """What `script` prints, run in the brain row's folder by a probe program of the same kept home, under the same
+    uid: no other uid, root's in the container among them, reads inside a home."""
+    client = c.mcp(owner, "probe", key="folder", home_id=home)
+    status, answer = client.call("run", {"argv": ["/bin/sh", "-c", f'cd "$HOME" && {script}', "sh", *args]})
     result = (answer or {}).get("result") or {}
-    expect(status == 200 and not result.get("isError") and "content" in result, f"the probe of {path} runs", answer)
-    word = json.loads(result["content"][0]["text"])["stdout"].strip()
-    expect(word in ("present", "absent"), f"the probe of {path} answers", word)
-    return word == "present"
+    ran = json.loads(result["content"][0]["text"]) if status == 200 and not result.get("isError") else {}
+    expect(ran.get("status") == 0, f"the folder's probe runs: {script}", answer)
+    return ran["stdout"].strip()
+
+
+def plant(c, path, text, **whose):
+    """Writes `text` to `path` in the folder, as the person would in the program's own terminal."""
+    folder(c, 'mkdir -p "$(dirname "$2")" && printf %s "$1" > "$2"', text, path, **whose)
+
+
+def of_session(c, session):
+    """Every path of the folder whose name begins with the session's."""
+    return folder(c, 'find .claude/projects -name "$1*"', session).split()
 
 
 # The person's own servers, in the folder's `.claude.json` as Claude Code
@@ -171,15 +198,7 @@ def home_has(c, path):
 # CYFR's server's name.
 THEIRS = {"mcpServers": {name: {"type": "stdio", "command": "node", "args": ["/probe/probe-backend.mjs"],
                                 "env": {"THEIR_SERVER": f"their {name}"}} for name in ("mine", "cyfr")}}
-
-
-def plant(c, path, text):
-    """Writes `text` to `path` in the brain row's folder, as the person would in the program's own terminal."""
-    client = c.mcp(OWNER, "probe", key="plant", home_id=HOME)
-    status, answer = client.call("run", {"argv": ["/bin/sh", "-c", 'printf %s "$1" > "$HOME/$2"', "sh", text, path]})
-    result = (answer or {}).get("result") or {}
-    expect(status == 200 and not result.get("isError") and json.loads(result["content"][0]["text"])["status"] == 0,
-           f"{path} is written in the folder", answer)
+SIGN_IN = ".claude/.credentials.json"
 
 
 def main():
@@ -192,210 +211,184 @@ def main():
         stack.up()
         c = stack.controller()
         expect(c.hello()[0] == 200, "the backends service is greeted")
-        status, synced, _ = c.sync(OWNER, [PROGRAM, probe(home="kept")])
-        expect(status == 200, "an owner of the brain row, kept, is synced", synced)
+        wrong = [{**PROGRAM, "name": name, "command": f"cyfr-claude-code {command}"} for name, command in WRONG.items()]
+        for owner in (OWNER, OTHER):
+            status, synced, _ = c.sync(owner, [PROGRAM, probe(home="kept"), *wrong])
+            expect(status == 200, "an owner of the brain row, kept, is synced", synced)
         plant(c, ".claude.json", json.dumps(THEIRS))
+        plant(c, SIGN_IN, '{"FAKE-SIGNIN-CANARY":"the sign-in a person made"}')
 
-        # ————— hello, and a listing with no harness running —————
+        # ————— a status, a listing and a check —————
         d = Driver(c, "brain-one")
-        hello = d.expect("hello", "the driver's first line is its hello")
-        expect(hello["v"] == VECTORS["version"] and hello["driver"] == "cyfr-claude-code" and len(hello["boot"]) == 32,
-               "hello names the wire's version, the driver and a boot of its own", hello)
-        d.send({"t": "status", "id": "sts_1"})
-        stands = d.expect("status", "status is answered by the program's own documented commands")
-        expect(stands == {"t": "status", "id": "sts_1", "program": "available", "version": "2.1.323", "account": "signed_in",
-                          "offers": ["check"]},
+        expect(d.hello["v"] == VECTORS["version"] and d.hello["driver"] == "cyfr-claude-code" and len(d.hello["boot"]) == 32,
+               "hello names the wire's version, the driver and a boot of its own", d.hello)
+        stands = d.ask("status")
+        expect(stands == {"t": "status", "id": "status_1", "program": "available", "version": "2.1.353",
+                          "account": "signed_in", "offers": ["check"]},
                "it is there, at the version it names, signed in by its own auth status", stands)
-        eventually(lambda: not harnesses(stack), "the status's program to end")
-        d.send({"t": "models", "id": "mdl_1"})
-        listed = d.expect("models", "models with no harness running is listed from a harness of its own")
+        listed = d.ask("models")
         expect([(m["id"], m["efforts"]) for m in listed["models"]] == LISTED
                and listed["access"] == [{"id": "default", "name": "Default mode"}],
-               "the listing is the harness's, each model with the efforts it takes, and the driver's one "
-               "access", listed)
-        eventually(lambda: not harnesses(stack), "the listing's harness to end")
+               "the listing is Claude Code's, each model with the efforts it takes, and the driver's one access", listed)
+        for model in ({"model": "fake-haiku"}, {}):
+            checked = d.ask("check", **model)
+            expect(checked == {"t": "ready", "id": "check_1"}, f"a check of {model or 'the default'} is ready", checked)
+        expect(folder(c, "ls -A .claude") == ".credentials.json", "none of them left a session or anything else")
+        eventually(lambda: not programs(stack), "what each ran to end")
 
         # ————— a start, a work and a post —————
-        d.send({"t": "start", "gen": 4, "config": {"model": "fake-haiku", "effort": "high"},
-                "system": SYSTEM, "tools": [FILES]})
-        started = d.expect("started", "a fresh start answers started")
-        expect(started.get("version") == "2.1.323", "the start names the version the program names", json.dumps(started))
-        session = started["session"]
-        expect(started["fresh"] is True and started["held"] == [] and len(session) == 36, "a new session holding nothing",
-               started)
-        d.send({"t": "work", "id": "stp_work_1", "work": WORK})
-        expect(d.expect("accepted", "the work is bound")["id"] == "stp_work_1", "by the work's id")
-        d.send({"t": "post", "id": "stp_post_1", "work": WORK, "content": [{"type": "text", "text": "say hello"}]})
-        turn = d.until("idle")
-        expect(turn[0] == {"t": "accepted", "id": "stp_post_1"}, "the post is accepted first", turn[0])
+        started = d.start(config={"model": "fake-haiku", "effort": "high"}, system=SYSTEM, tools=[FILES])
+        session = started.get("session", "")
+        expect(started == {"t": "started", "session": session, "fresh": True, "held": [], "version": "2.1.353"}
+               and len(session) == 36, "a fresh start answers a new session holding nothing", started)
+        expect(d.ask("work", work=WORK) == {"t": "accepted", "id": "work_1"}, "the work is bound")
+        turn, said = d.turn("stp_post_1", "say hello")
         streamed = "".join(e["delta"] for e in turn if e["t"] == "text")
-        said = [e["text"] for e in turn if e["t"] == "said"]
-        expect(said and streamed == said[0] and f"session {session}, model fake-haiku, effort high, tools all" in said[0]
-               and "Bash allowed" in said[0] and f'prompt "{SYSTEM}"' in said[0],
-               "the reply streams and is said whole, the start's flags and prompt the harness's own, its own tool allowed",
-               said)
+        expect(said == [f'Hello from the stand-in: session {session}, model claude-fake-haiku-1, effort high, prompt "{SYSTEM}".']
+               and streamed == said[0], "the reply streams and is said whole, under the start's own settings", said)
         usage = [e for e in turn if e["t"] == "usage"]
         expect(len(usage) == 1 and usage[0]["accounting"] == "complete"
                and {m["model"]: (m["counts"]["input_tokens"], m["counts"]["cache_read_tokens"]) for m in usage[0]["models"]}
-               == {"fake-haiku": (12, 5), "fake-side": (30, 0)},
-               "the result's usage is each model's, the side request's included and the main requests' counted once",
-               usage)
+               == {"claude-fake-haiku-1": (12, 5), "fake-side": (30, 0)},
+               "the result's usage is each model's, the side request's included", usage)
         expect(turn[-1]["answered"] == ["stp_post_1"] and turn[-1]["stop"] == "end_turn",
                "idle names the post the result answered", turn[-1])
-        expect(all(e.get("work") == WORK and e.get("gen") == 4 for e in turn[1:]),
+        expect(all(e.get("work") == WORK and e.get("gen") == 4 for e in turn),
                "every event of the turn names the post's work and the start's gen", turn)
 
         # ————— an ask of CYFR's tool, answered through the stub —————
-        d.send({"t": "post", "id": "stp_post_2", "work": WORK, "content": [{"type": "text", "text": "read notes"}]})
-        asked = [e for e in d.until("ask") if e["t"] == "ask"][0]
-        expect(asked["name"] == "files" and asked["arguments"] == {"action": "read", "path": "notes.txt"},
-               "an ask names CYFR's tool as CYFR names it, with its arguments", asked)
-        d.send({"t": "answer", "id": "stp_answer_1", "ask": asked["ask"], "content": "three lines", "is_error": False})
-        answered = d.until("idle")
-        said = [e["text"] for e in answered if e["t"] == "said"]
-        expect(answered[0] == {"t": "accepted", "id": "stp_answer_1"} and "The file says: three lines" in said,
-               "the answer reaches the harness through cyfr-stub as the tool's result", answered)
+        for ident, content, is_error, reads in (("stp_read", "three lines", False, "The file says: three lines"),
+                                                ("stp_again", "not allowed", True, "CYFR refused: not allowed")):
+            d.post(ident, "read notes")
+            asked = d.until("ask")[-1]
+            expect(asked["name"] == "files" and asked["arguments"] == {"action": "read", "path": "notes.txt"},
+                   "an ask names CYFR's tool as CYFR names it, with its arguments", asked)
+            answered = d.ask("answer", ask=asked["ask"], content=content, is_error=is_error)
+            expect(answered == {"t": "accepted", "id": "answer_1"}, "the answer is taken", answered)
+            said = [e["text"] for e in d.until("idle") if e["t"] == "said"]
+            expect(said == [reads], "the answer reaches Claude Code through cyfr-stub as the tool's result", said)
 
         # ————— the person's own servers stay beside CYFR's —————
-        d.send({"t": "post", "id": "stp_post_theirs", "work": WORK, "content": [{"type": "text", "text": "theirs"}]})
-        turn = d.until("idle")
-        expect(not any(e["t"] == "ask" for e in turn), "a call of a server of the person's own is never asked of CYFR", turn)
-        said = [e["text"] for e in turn if e["t"] == "said"]
-        expect(said == ["Tools: mcp__cyfr-2__files, mcp__cyfr__echo_env, mcp__mine__echo_env. "
-                        'mcp__cyfr__echo_env given {"name":"THEIR_SERVER"} answered their cyfr; '
-                        'mcp__mine__echo_env given {"name":"THEIR_SERVER"} answered their mine.'],
-               "their tools are listed beside CYFR's, one named cyfr keeps its name, and each call runs in their server "
-               "with the model's own input", said)
-        own = [(e["name"], e["phase"]) for e in turn if e["t"] == "own"]
-        expect(own == [("mcp__cyfr__echo_env", "start"), ("mcp__cyfr__echo_env", "end"),
-                       ("mcp__mine__echo_env", "start"), ("mcp__mine__echo_env", "end")],
-               "each call of theirs is shown as the program's own tool by name", own)
+        _, said = d.turn("stp_tools", "tools")
+        expect(said == ["Tools: mcp__cyfr-2__files, mcp__cyfr__echo_env, mcp__mine__echo_env."],
+               "their tools are listed beside CYFR's, and one named cyfr keeps its name", said)
+
+        # ————— what it asks the person is answered nothing —————
         seen += d.lines
         d.close()
-        eventually(lambda: not harnesses(stack), "the closed session's harness to end")
+        eventually(lambda: not programs(stack), "the closed session's programs to end")
+        for words, tool in (("own", "Bash"), ("theirs", "mcp__mine__echo_env")):
+            d = Driver(c, f"brain-asks-{words}")
+            d.start(tools=[FILES])
+            d.post("stp_asks", words)
+            events = d.ended("asked", f"a turn that asks for {tool} ends the driver asked")
+            expect([(e["t"], e.get("name")) for e in events] == [("own", tool), ("usage", None), ("ending", None)],
+                   "the call is shown by name, never as CYFR's ask, and what the turn spent is said", events)
+            eventually(lambda: not programs(stack), "the stopped session's programs to end")
+            seen += d.lines
+        expect(folder(c, "test -e answered && echo given || echo none") == "none", "Claude Code was given no answer")
 
         # ————— the person's packs, loaded by the program as its own —————
         d = Driver(c, "brain-packs", packs=PACKS)
-        d.expect("hello", "a process with the person's packs says hello")
-        d.send({"t": "start", "gen": 4, "config": {}, "system": SYSTEM})
-        d.expect("started", "a start with the packs answers started")
-        d.send({"t": "work", "id": "stp_work_packs", "work": "trn_brain_packs"})
-        d.expect("accepted", "its work is accepted")
-        d.send({"t": "post", "id": "stp_post_skills", "work": "trn_brain_packs", "content": [{"type": "text", "text": "skills"}]})
-        said = [e["text"] for e in d.until("idle") if e["t"] == "said"]
+        expect(d.start(system=SYSTEM)["t"] == "started", "a start with the packs answers started")
+        _, said = d.turn("stp_skills", "skills")
         expect(said == ["Skills: pstack:poteto-mode, taste:taste."],
                "the program lists the skills of each pack it was given, under the names it gives them", said)
-        d.send({"t": "post", "id": "stp_post_use", "work": "trn_brain_packs",
-                "content": [{"type": "text", "text": "use pstack:poteto-mode"}]})
-        said = [e["text"] for e in d.until("idle") if e["t"] == "said"]
+        _, said = d.turn("stp_use", "use pstack:poteto-mode")
         expect(said == ["Using pstack:poteto-mode: Say what changed, then stop."],
                "a turn's post reaches a pack's skill by its name", said)
         seen += d.lines
         d.close()
-        eventually(lambda: not harnesses(stack), "the packs session's harness to end")
 
-        # ————— a new process resumes the session, with other flags —————
+        # ————— a new process resumes the session, under its own settings —————
         d = Driver(c, "brain-two")
-        d.expect("hello", "a new process says hello")
-        d.send({"t": "start", "gen": 4, "session": session, "config": {"model": "fake-opus"}, "system": SYSTEM,
-                "pending": ["stp_post_1", "stp_never"]})
-        resumed = d.expect("started", "a resume answers started")
-        expect(resumed == {"t": "started", "session": session, "fresh": False, "held": ["stp_post_1"], "version": "2.1.323"},
-               "the resumed session is the same, and held names the post its transcript holds", resumed)
-        d.send({"t": "work", "id": "stp_work_2", "work": "trn_brain_2"})
-        d.expect("accepted", "the resumed session's work is accepted")
-        d.send({"t": "post", "id": "stp_post_3", "work": "trn_brain_2", "content": [{"type": "text", "text": "say hello"}]})
-        said = [e["text"] for e in d.until("idle") if e["t"] == "said"]
-        expect(said and f"session {session}, model fake-opus" in said[0], "the new process runs the new flags", said)
-
-        # ————— a start naming an access the driver does not list runs nothing —————
-        d.close()
-        r = Driver(c, "brain-unlisted-access")
-        r.expect("hello", "a driver to refuse an unlisted access")
-        status, answer = c.send(OWNER, r.session, [json.dumps({"t": "start", "gen": 7, "config": {"model": "fake-haiku", "access": "bypassPermissions"}})])
-        expect(status == 200, "the start is written", answer)
-        lines, _after, running = c.lines_until(OWNER, r.session, lambda got: False, r.after, timeout_s=TIMEOUT_S)
-        expect(not running and lines == [ending("unfit")], "a start naming an access the driver does not list ends it and writes only its ending, unfit", lines)
-        r.close()
-
-        # ————— a start in Default mode, named or not, whole —————
-        base = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-                "--include-partial-messages", "--permission-prompt-tool", "stdio"]
-        inputs = [{"file_path": "made.txt", "content": "x"}, {"command": "touch made.txt"}]
-        allowed = [{"type": "control_response", "response": {"subtype": "success", "request_id": f"ask-{i}",
-                    "response": {"behavior": "allow", "updatedInput": inputs[i - 1]}}} for i in (1, 2)]
-        for key, config in (("brain-access-absent", {"model": "fake-haiku"}),
-                            ("brain-access-default", {"model": "fake-haiku", "access": "default"})):
-            m = Driver(c, key)
-            m.expect("hello", f"{key}: the driver says hello")
-            m.send({"t": "start", "gen": 7, "config": config})
-            fresh = m.expect("started", f"{key}: a fresh start answers started")["session"]
-            m.send({"t": "work", "id": "stp_work_modes", "work": "trn_brain_modes"})
-            m.expect("accepted", f"{key}: its work is accepted")
-            m.send({"t": "post", "id": "stp_post_modes", "work": "trn_brain_modes",
-                    "content": [{"type": "text", "text": "modes"}]})
-            turn = m.until("idle")
-            expect(not any(e["t"] == "ask" for e in turn), f"{key}: the harness's own tools are never asked of CYFR", turn)
-            got = json.loads([e["text"] for e in turn if e["t"] == "said"][0])
-            expect(got["argv"] == base + ["--session-id", fresh, "--model", "fake-haiku", "--permission-mode", "default"],
-                   f"{key}: the harness starts with exactly the start's command line, in its default permission mode",
-                   got["argv"])
-            expect(got["answers"] == allowed, f"{key}: the driver allows the harness's own Write and Bash exactly",
-                   got["answers"])
-            seen += m.lines
-            m.close()
-
-        # ————— a session the folder does not hold —————
-        d = Driver(c, "brain-three")
-        d.expect("hello", "another process says hello")
-        d.send({"t": "start", "gen": 5, "session": str(uuid.uuid4()), "config": {}})
-        d.expect("gone", "a resume of a session the folder does not hold is gone")
-        d.send({"t": "start", "gen": 6, "config": {}})
-        other = d.expect("started", "a fresh start runs after gone")["session"]
-        d.send({"t": "work", "id": "stp_work_3", "work": "trn_brain_3"})
-        d.expect("accepted", "its work is accepted")
-        d.send({"t": "post", "id": "stp_post_4", "work": "trn_brain_3", "content": [{"type": "text", "text": "say hello"}]})
-        d.until("idle")
-
-        # ————— forget —————
-        transcript = f".claude/projects/-fake/{session}.jsonl"
-        expect(home_has(c, transcript) and home_has(c, f".claude/projects/-fake/{other}.jsonl")
-               and home_has(c, ".claude/.credentials.json"),
-               "both sessions' transcripts and the sign-in are in the folder (a positive control)")
-        d.send({"t": "forget", "id": "obx_1", "session": session})
-        expect(d.expect("forgot", "forget is answered") == {"t": "forgot", "id": "obx_1", "session": session},
-               "by its id and the session")
-        expect(not home_has(c, transcript), "the forgotten session's transcript is gone from the folder")
-        expect(home_has(c, f".claude/projects/-fake/{other}.jsonl") and home_has(c, ".claude/.credentials.json"),
-               "another session's transcript and the sign-in stay")
-        d.send({"t": "forget", "id": "obx_2", "session": other})
-        expect(d.expect("refused", "the running session is not forgotten")["id"] == "obx_2", "by its id")
+        resumed = d.start(session=session, config={"model": "fake-opus"}, system="Changed.", pending=["stp_post_1", "stp_never"])
+        expect(resumed == {"t": "started", "session": session, "fresh": False, "held": ["stp_post_1"], "version": "2.1.353"},
+               "the resumed session is the same, and held names the post its history holds", resumed)
+        turn, said = d.turn("stp_post_3", "say hello")
+        expect(said == [f'Hello from the stand-in: session {session}, model claude-fake-opus-1, effort unset, prompt "Changed.".']
+               and [e["accounting"] for e in turn if e["t"] == "usage"] == ["partial"],
+               "the new process runs the new settings, its first usage said in part", turn)
         seen += d.lines
         d.close()
+
+        # ————— a start naming an access the driver does not list runs nothing —————
+        d = Driver(c, "brain-unlisted-access")
+        d.send({"t": "start", "gen": 7, "config": {"access": "bypassPermissions"}})
+        d.ended("unfit", "a start naming an access the driver does not list ends it, unfit")
+
+        # ————— a session the folder does not hold, and one it cannot say —————
+        d = Driver(c, "brain-three")
+        expect(d.start(session=str(uuid.uuid4())) == {"t": "gone"}, "a resume of a session the folder does not hold is gone")
+        other = d.start()["session"]
+        d.turn("stp_post_4", "say hello")
+        folder(c, "chmod 0 .claude/projects/*")
+        unlisted = Driver(c, "brain-unlisted")
+        unlisted.send({"t": "start", "gen": 5, "session": session, "config": {}})
+        unlisted.ended("uncertain", "a session whose folder cannot be listed is uncertain, never gone")
+        refused = d.ask("forget", session=session)
+        expect(refused.get("why") == "uncertain", "nor is its removal confirmed", refused)
+        folder(c, "chmod 700 .claude/projects/*")
+
+        # ————— forget —————
+        plant(c, ".claude/plans/a-plan.md", "a plan")
+        expect(len(of_session(c, session)) == 2 and len(of_session(c, other)) == 2,
+               "both sessions' transcripts and folders are there (a positive control)")
+        for what in ("the session is forgotten", "one already absent is forgotten too"):
+            answer = d.ask("forget", session=session)
+            expect(answer == {"t": "forgot", "id": "forget_1", "session": session}, what, answer)
+        expect(of_session(c, session) == [] and len(of_session(c, other)) == 2, "that session is gone, and another's stays")
+        folder(c, 'test -s "$1" && test -e .claude/plans/a-plan.md', SIGN_IN)
+        running = d.ask("forget", session=other)
+        expect(running["t"] == "refused" and "why" not in running, "the running session is not forgotten", running)
+
+        # ————— another athanor: its own folder and sign-in —————
+        theirs = Driver(c, "brain-other", owner=OTHER, home=OTHER_HOME)
+        stands = theirs.ask("status")
+        expect(stands["account"] == "signed_out", "the first's sign-in is not the other's", stands)
+        expect(theirs.start(session=other) == {"t": "gone"}, "the first's session is not in the other's folder")
+        expect(theirs.start()["t"] == "started", "the other starts a session of its own beside the first's")
+        turn, _ = theirs.turn("stp_other", "say hello")
+        expect([e["type"] for e in turn if e["t"] == "error"] == ["authentication"] and turn[-1]["stop"] == "error",
+               "without a sign-in of its own its turn is refused", turn)
+        refused = theirs.ask("check")
+        expect(refused["t"] == "refused", "and so is its check", refused)
+        _, said = d.turn("stp_post_5", "say hello")
+        expect(said and f"session {other}" in said[0], "the first's session goes on, signed in", said)
+        seen += d.lines + theirs.lines
+        d.close()
+        theirs.close()
+
+        # ————— no other program runs in Claude Code's place —————
+        for name, why in (("nowhere", "unrunnable"), ("another", "unsupported")):
+            d = Driver(c, f"brain-{name}", program=name)
+            expect(d.ask("models")["t"] == "refused", f"{WRONG[name]} lists nothing")
+            d.send({"t": "start", "gen": 1, "config": {}})
+            d.ended(why, f"{WRONG[name]} runs nothing")
+        eventually(lambda: not programs(stack), "nothing to run in its place")
 
         # ————— a command the wire refuses ends the driver —————
         for i, refused in enumerate(r for r in VECTORS["refuse"] if r["from"] == "holder"):
             r = Driver(c, f"brain-refused-{i}")
-            r.expect("hello", "a driver to refuse a command")
             status, answer = c.send(OWNER, r.session, [refused["line"]])
             expect(status == 200, f"the line is written: {refused['name']}", answer)
             lines, _after, running = c.lines_until(OWNER, r.session, lambda got: False, r.after, timeout_s=TIMEOUT_S)
             expect(not running and lines == [ending("broken")], f"the driver ends on it and writes only its ending, broken: {refused['name']}", lines)
             r.close()
 
-        # ————— nothing of stderr, the folder or the sign-in —————
-        expect(home_has(c, "canary.txt"), "the harness kept its folder's canary (a positive control)")
+        # ————— nothing of stderr, the folder, the account or the sign-in —————
+        folder(c, "test -s canary.txt")
         for canary in CANARIES:
             expect(not any(canary in line for line in seen), f"no line of the driver's carries {canary}")
 
-        # ————— on a terminal the harness runs unchanged —————
+        # ————— on a terminal the program runs unchanged —————
         status, opened = c.open(OWNER, PROGRAM["name"], key="brain-terminal", mode="terminal", argv=[], home_id=HOME,
                                 rows=24, cols=80)
         expect(status == 200, "a terminal of the brain row opens", opened)
         read, _after, _running = c.output_until(OWNER, opened["session"], lambda got: b"fake-claude: missing" in got)
         expect(b"fake-claude: missing" in read and b'"t":"hello"' not in read,
-               "the terminal shows the harness's own words, not the wire: it ran unchanged", read[-400:])
-        print("PASS: Claude Code's brain driver runs beside its harness in a kept folder")
+               "the terminal shows the program's own words, not the wire: it ran unchanged", read[-400:])
+        print("PASS: Claude Code's brain driver runs its sessions by the Agent SDK in a kept folder")
     finally:
         stack.down()
 
