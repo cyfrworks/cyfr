@@ -443,15 +443,17 @@ defmodule Opus.Programs do
 
   # An emptied folder took each session kept in it as its emptying was asked
   # (`pointers/3`), and each whose removal was owed or unconfirmed by then:
-  # those removals are done, and no program is asked for one.
+  # those removals are done, and no program is asked for one. The holders of
+  # the sessions let go of are closed first, whether or not that is kept: a
+  # removal asked before its receipt lands finds the session gone.
   defp forget_sessions(instance, athanor_id, row_id, emptied) do
     with {:ok, forgotten} <-
            Arca.ThreadStorage.forget_sessions(
              Prima.Actor.in_athanor(instance, athanor_id),
              row_id
-           ),
-         :ok <- emptied(instance, athanor_id, forgotten, emptied) do
-      Opus.Brain.forgotten(instance, athanor_id, forgotten)
+           ) do
+      :ok = Opus.Brain.forgotten(instance, athanor_id, forgotten)
+      emptied(instance, athanor_id, forgotten, emptied)
     end
   end
 

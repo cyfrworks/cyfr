@@ -4914,6 +4914,77 @@ defmodule Aqua.ProgramTest do
       refute_received {:session, "send", _wire, _fields}
     end
 
+    # A finished turn answers only the posts before it: one handed over after
+    # it, and lost with the program, is still said as taken.
+    test "a post handed over after a completed turn is said as taken when the resume is uncertain",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      ctx = %{ctx | origin: :interactive}
+      earlier = accept!(ctx, thread, row, "first")
+      loop = run(ctx, earlier)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, earlier)
+      say(fake, row, accepted(input))
+      say(fake, row, idle(earlier, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+
+      turn = accept!(ctx, thread, row, "second")
+      loop = run(ctx, turn)
+      post = resumed_to_post!(fake, row, "boot-two")
+      say(fake, row, %{"t" => "accepted", "id" => post["id"]})
+      committed!(ctx, thread, 2, "boot-two")
+      Scripted.end_sessions(fake, row.id)
+      opened!(fake, row, "boot-three")
+      assert %{"t" => "start", "session" => @session} = sent()
+      say(fake, row, text(turn, "msg_3", "starting", :none))
+      committed!(ctx, thread, 2, "boot-three")
+      say(fake, row, %{"t" => "ending", "why" => "uncertain"})
+      Scripted.end_sessions(fake, row.id)
+      assert {:failed, _line} = Task.await(loop, 30_000)
+      rows = Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread.id)
+      assert %{"taken" => true} = Arca.ThreadStorage.payload(List.last(rows))
+    end
+
+    # Not known not to have been taken is said as taken: the turns could not
+    # be read as the offer was made.
+    test "an uncertain resume whose posts cannot be read is said to have taken one",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      ctx = %{ctx | origin: :interactive}
+      earlier = accept!(ctx, thread, row, "first")
+      loop = run(ctx, earlier)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, earlier)
+      say(fake, row, accepted(input))
+      say(fake, row, idle(earlier, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+
+      turn = accept!(ctx, thread, row, "go on")
+      loop = run(ctx, turn)
+      opened!(fake, row, "boot-two")
+      assert %{"t" => "start", "session" => @session} = sent()
+      say(fake, row, text(turn, "msg_0", "starting", :none))
+      committed!(ctx, thread, 2, "boot-two")
+
+      # The turns are away once the start's step closed with the failure, so
+      # the offer's read of them fails, and are put back as that read ends.
+      closed? = &(&1[:source] == "turn_steps" and &1[:query] =~ ~r/^UPDATE/)
+
+      after_read!(loop.pid, &match?(%{result: {:error, _}}, &1), fn ->
+        Arca.Repo.query!("ALTER TABLE turns_away RENAME TO turns")
+      end)
+
+      after_read!(loop.pid, closed?, fn ->
+        Arca.Repo.query!("ALTER TABLE turns RENAME TO turns_away")
+      end)
+
+      say(fake, row, %{"t" => "ending", "why" => "uncertain"})
+      Scripted.end_sessions(fake, row.id)
+      assert {:failed, _line} = Task.await(loop, 30_000)
+      rows = Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread.id)
+      assert %{"taken" => true} = Arca.ThreadStorage.payload(List.last(rows))
+    end
+
     test "a resume that ends any other way offers no new session",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       ctx = %{ctx | origin: :interactive}

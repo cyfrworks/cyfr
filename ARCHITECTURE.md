@@ -208,7 +208,7 @@ A run reaches only what its manifest declares; a call outside it is refused unas
 
 ### 5.5 Credentials
 
-A reagent's credential lives in one vault entry bound to its destination, attached to its request, sent once to the pinned address. Only a run whose person answered its secret line holds it, recorded by the run's attempt before the value reaches it; a share's material and an attach-only entry's never reach a run; a run disclosed one or dispensed one since calls no reagent, itself included, and no tool, and its output is masked of it (`Prima.Authority.credential_holder?/1`). A registry push token lives outside the vault (`Sanctum.RegistryCredentials`), as does a program's sign-in, in its kept folder, its terminal unlogged. The control plane opens that folder only to snapshot and restore; a program's driver, the program's side in the person's space, installs and updates there the program and what it needs beside it, keeps a digest of its last instructions, and may list, never open, names in a folder the program documents, to tell a session gone from one unreadable. A typed secret reaches its page as a one-use token (`CyfrWeb.TypedSecrets`).
+A reagent's credential lives in one vault entry bound to its destination, attached to its request, sent once to the pinned address. Only a run whose person answered its secret line holds it, recorded by the run's attempt before the value reaches it; a share's material and an attach-only entry's never reach a run; a run disclosed one or dispensed one since calls no reagent, itself included, and no tool, and its output is masked of it (`Prima.Authority.credential_holder?/1`). A registry push token lives outside the vault (`Sanctum.RegistryCredentials`), as does a program's sign-in, in its kept folder, its terminal unlogged: the control plane opens that folder only to snapshot and restore, and only the program's driver, in the person's space, works in it, by the program's documented ways. A typed secret reaches its page as a one-use token (`CyfrWeb.TypedSecrets`).
 
 ### 5.6 Egress
 
@@ -298,6 +298,8 @@ Who a person is, which devices they connected and whether a change needs a fresh
 
 People talk in a hub's shared threads (§8), each from their own athanor there; there is no messaging protocol beside it and no directory of strangers: each sees, by name, only their own CYFR's people, and may pair with any.
 
+**Why.** Identity is a log the person's own keys extend, checked at each home that relies on it.
+
 ## 10. Answers
 
 Work runs unattended on what its manifest declares and what its person answered always; a person is asked about each guarded call no answer covers, and about what a reagent asks. An answer says what a caller may reach through a reagent, never who may start it: a run keeps its principal, and its card goes to the person it is answered by, whatever started it. A standing answer adds no reach beyond the manifest and never stands in for a fresh confirmation.
@@ -308,6 +310,6 @@ Work runs unattended on what its manifest declares and what its person answered 
 
 ## 12. How the architecture is held
 
-Edges between applications are Mix dependencies. Edges inside `arca`, `sanctum` and `cyfr` are Boundary declarations, which the compiler checks in every build but the test build. The rest is a roster of `Cyfr.Boundaries`, each row with its reason, held by scans of the source and the compiled modules. Seam tests hold actor-first arguments, the markers and the security-read seam. Drift tests hold every derived view to its owner. One set of examples generated from the operation catalog runs through every caller to its owner, and each owner's tests hold its real answers to their declarations. One vector file per protocol two languages implement is read by a test on every side, and containment suites run the shipped image in each role.
+Edges between applications are Mix dependencies. Edges inside `arca`, `sanctum` and `cyfr` are Boundary declarations, which the compiler checks in every build but the test build. The rest is a roster of `Cyfr.Boundaries`, each row with its reason, held by scans of the source and the compiled modules. Seam tests hold actor-first arguments, the markers and the security-read seam. Drift tests hold every derived view to its owner. One set of examples generated from the operation catalog runs through every caller to its owner, comparing what arrived, where it was refused and what it returned, and each owner's tests hold its real answers to their declarations. One vector file per protocol two languages implement is read by a test on every side, and containment suites run the shipped image in each role.
 
 A change to a principle, a layer edge, a port, a channel or an invariant two or more parts keep changes this document with it.
