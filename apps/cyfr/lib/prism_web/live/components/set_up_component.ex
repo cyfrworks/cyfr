@@ -303,8 +303,10 @@ defmodule PrismWeb.SetUpComponent do
   # not stand is said as a step's refusal.
   defp shown_args(name, {id, epoch}), do: {:ok, %{"name" => name, "id" => id, "epoch" => epoch}}
 
-  defp shown_args(name, nil),
-    do: {:error, {:conflict, "#{name} is not on this CYFR yet: install it first."}}
+  defp shown_args(name, nil) do
+    title = with %{title: title} <- Opus.Programs.Definition.brain(name), do: title
+    {:error, {:conflict, "#{title || name} is not installed yet. Install it first."}}
+  end
 
   # Each answer is taken in the focus its step was started in, or dropped.
   # A call's end ends its press whichever way, the answer dropped or not:

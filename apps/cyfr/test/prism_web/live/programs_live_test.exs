@@ -2375,7 +2375,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       send(view.pid, {:set_up, :learnt, row.name})
       assert eventually(fn -> :sys.get_state(view.pid).socket.assigns.servers == [] end)
       view |> with_target("#set-up") |> render_click("own_terminal", %{})
-      says = "openai-codex is not on this CYFR yet: install it first."
+      says = "OpenAI Codex is not installed yet. Install it first."
       assert eventually(fn -> has_element?(view, "#set-up-window", says) end)
       assert Opus.Programs.running(person(user, athanor)) == {:ok, []}
     end
