@@ -27,9 +27,11 @@ exactly its members.
 - CYFR's tools are one server beside the person's own, named as none of
   theirs is and holding the start's tools alone; its call is passed up as an
   ask, whose answer reaches Claude Code through `cyfr-stub`.
-- What Claude Code asks the person, for a tool of its own or of the
-  person's, is answered nothing: its turn is interrupted and the driver ends
-  `asked`, with no process left.
+- What Claude Code asks the person is carried to them as a question and
+  waits: a tool of its own, allowed once and run, or rejected and Claude going
+  on; its questions as one form, answered; a server's form, declined; one
+  Claude Code stops waiting on, unasked; and one the session is closed on,
+  answered by nobody, with no process left.
 - A resume holds the session under its own instructions, and `held` names the
   post its history holds. One the folder does not hold is `gone`; one whose
   folder is not there or cannot be listed is `uncertain`, and never gone.
@@ -320,20 +322,52 @@ def main():
         expect(said == ["Tools: mcp__cyfr-2__files, mcp__cyfr__echo_env, mcp__mine__echo_env."],
                "their tools are listed beside CYFR's, and one named cyfr keeps its name", said)
 
-        # ————— what it asks the person is answered nothing —————
+        # ————— what it asks the person, carried to them —————
+        def asked(ident, words):
+            d.post(ident, words)
+            events = d.until("question")
+            expect(not any(e["t"] in ("idle", "ask") for e in events), f"{words}: the turn waits on its question", events)
+            return events[-1]
+
+        def replied(question, ident, **reply):
+            answered = d.ask("reply", question=question["question"], **reply)
+            expect(answered == {"t": "accepted", "id": "reply_1"}, f"{ident}: the reply is taken", answered)
+            said = [e["text"] for e in d.until("idle") if e["t"] == "said"]
+            return said
+
+        question = asked("stp_allow", "run allowed.txt")
+        expect(question["kind"] == "permission" and question["text"] == "Bash\nMake a file"
+               and [o["is"] for o in question["options"]] == ["allow_once", "allow_always", "reject_once"]
+               and question["about"] == {"name": "Bash", "kind": "run", "detail": "touch allowed.txt"},
+               "leave for its own tool is a permission, in its words, its options the SDK's", question)
+        expect(folder(c, "test -e answered && echo given || echo none") == "none", "nothing is answered before the person")
+        said = replied(question, "allow", outcome="chosen", choice="approve")
+        expect(said == ["Bash said: (Bash completed with no output)"] and folder(c, "test -e allowed.txt && echo ran") == "ran",
+               "allowed once, it runs", said)
+        said = replied(asked("stp_reject", "run rejected.txt"), "reject", outcome="chosen", choice="reject")
+        expect(said == ["Bash said: User declined"] and folder(c, "test -e rejected.txt || echo none") == "none",
+               "rejected, it does not run and Claude goes on", said)
+        question = asked("stp_questions", "questions")
+        expect(question["kind"] == "form" and [f["type"] for f in question["form"]["fields"]] == ["enum", "enums"],
+               "its own questions are one form", question)
+        said = replied(question, "questions", outcome="submitted", form={"q1": "Teal", "q2": ["S", "L"]})
+        expect(said == ['The questions: answered {"Which colour?":"Teal","Which sizes?":"S, L"}'], "answered by the person's words", said)
+        question = asked("stp_form", "form")
+        expect(question["kind"] == "form" and question["decline"] is True, "a server's form can be declined", question)
+        said = replied(question, "form", outcome="declined")
+        expect(said == ['The form: {"action":"decline"}'], "declined, the server is told so", said)
+        d.post("stp_settle", "settle")
+        settled = d.until("idle")
+        question = [e for e in settled if e["t"] == "question"]
+        expect(len(question) == 1 and {"t": "unasked", "gen": 4, "work": WORK, "question": question[0]["question"]} in settled,
+               "one Claude Code stops waiting on is unasked", settled)
+        expect(folder(c, "cat answered") == "allow\ndeny\nallow\ndecline", "each answered once, by the person alone")
+        asked("stp_closed", "run closed.txt")
         seen += d.lines
         d.close()
-        eventually(lambda: not programs(stack), "the closed session's programs to end")
-        for words, tool in (("own", "Bash"), ("theirs", "mcp__mine__echo_env")):
-            d = Driver(c, f"brain-asks-{words}")
-            d.start(tools=[FILES])
-            d.post("stp_asks", words)
-            events = d.ended("asked", f"a turn that asks for {tool} ends the driver asked")
-            expect([(e["t"], e.get("name")) for e in events] == [("own", tool), ("usage", None), ("ending", None)],
-                   "the call is shown by name, never as CYFR's ask, and what the turn spent is said", events)
-            eventually(lambda: not programs(stack), "the stopped session's programs to end")
-            seen += d.lines
-        expect(folder(c, "test -e answered && echo given || echo none") == "none", "Claude Code was given no answer")
+        eventually(lambda: not programs(stack), "a session closed on a question to end, all it started with it")
+        expect(folder(c, "cat answered; test -e closed.txt || echo none") == "allow\ndeny\nallow\ndecline\nnone",
+               "and the question is answered by nobody")
 
         # ————— the person's packs, loaded by the program as its own —————
         d = Driver(c, "brain-packs", packs=PACKS)

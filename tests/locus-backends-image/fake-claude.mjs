@@ -24,9 +24,12 @@
 // - The person's own MCP servers, those `$HOME/.claude.json` names, start
 //   with it, and one set by the SDK under a name of theirs replaces it.
 // - A tool runs without asking only under a rule set for its server
-//   (`apply_flag_settings`). Any other is asked (`can_use_tool`) and waits;
-//   an interrupt ends the turn, and whatever answer a question was given is
-//   kept in `$HOME/answered`.
+//   (`apply_flag_settings`). Any other is asked (`can_use_tool`) and waits for
+//   its answer: an allow runs it (Bash's `touch` makes its file), a deny gives
+//   the model the deny's message, and the turn goes on. An MCP server's form
+//   is asked (`elicitation`) and waits the same way. Claude Code may stop
+//   waiting by itself (`control_cancel_request`); an interrupt ends the
+//   turn. Every answer it was given is kept in `$HOME/answered`, by kind.
 // - A user message's last text is its turn, below.
 // - It writes a canary to its stderr, to its folder and to its sign-in, none
 //   of which the driver may pass on, and one to its account.
@@ -195,19 +198,36 @@ function reply(text) {
 
 // Calls a tool: the server's own answer, once a rule allows it; otherwise the
 // person is asked, and nothing comes back.
-async function call(name, tool, input) {
+// The requests asked of the SDK and not yet answered, by id.
+const asking = new Map();
+function ask(request) {
+  const id = crypto.randomUUID();
+  out({ type: 'control_request', request_id: id, request });
+  return { id, answer: new Promise((settle) => asking.set(id, settle)) };
+}
+
+async function call(name, tool, input, extra = {}) {
   const id = `toolu_${crypto.randomUUID()}`;
   const whole = name ? `mcp__${name}__${tool}` : tool;
   assistant([{ type: 'tool_use', id, name: whole, input }]);
+  const done = (text, isError = false) => {
+    out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text, is_error: isError }] }, parent_tool_use_id: null });
+    return { text, isError };
+  };
   if (!name || !allowed.has(`mcp__${name}__*`)) {
-    out({ type: 'control_request', request_id: crypto.randomUUID(), request: { subtype: 'can_use_tool', tool_name: whole, input, tool_use_id: id,
-      ...(name && { mcp_server: { name, source: servers.get(name).source } }) } });
-    await new Promise(() => {});
+    const asked = ask({ subtype: 'can_use_tool', tool_name: whole, input, tool_use_id: id, ...extra,
+      ...(name && { mcp_server: { name, source: servers.get(name).source } }) });
+    const decision = await asked.answer;
+    if (decision.behavior !== 'allow') return done(decision.message, true);
+    if (tool === 'AskUserQuestion') return done(`answered ${JSON.stringify(decision.updatedInput.answers)}`);
+    if (tool === 'Bash') {
+      fs.writeFileSync(path.join(process.cwd(), input.command.replace(/^touch /, '')), 'made\n');
+      return done('(Bash completed with no output)');
+    }
   }
   const { result: answered } = await servers.get(name).request('tools/call', { name: tool, arguments: input });
   const text = answered.content.map((block) => block.text).join('');
-  out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text, is_error: answered.isError === true }] }, parent_tool_use_id: null });
-  return { text, isError: answered.isError === true };
+  return done(text, answered.isError === true);
 }
 
 let appended = '';
@@ -240,8 +260,29 @@ async function turn({ message, uuid }) {
     reply(`Tools: ${tools().filter((name) => /__(echo_env|files)$/.test(name)).join(', ')}.`);
   } else if (words === 'theirs') {
     await call('mine', 'echo_env', { name: 'THEIR_SERVER' });
-  } else if (words === 'own') {
-    await call(undefined, 'Bash', { command: 'touch made.txt' });
+  } else if (words.startsWith('run ')) {
+    const { text } = await call(undefined, 'Bash', { command: `touch ${words.slice(4)}`, description: 'Make a file' },
+      { permission_suggestions: [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: words.slice(4) }], behavior: 'allow', destination: 'localSettings' }],
+        display_name: 'Bash', description: 'Make a file' });
+    reply(`Bash said: ${text}`);
+  } else if (words === 'questions') {
+    const { text } = await call(undefined, 'AskUserQuestion', { questions: [
+      { question: 'Which colour?', header: 'Colour', multiSelect: false, options: [{ label: 'Red', description: 'warm' }, { label: 'Blue', description: 'cool' }] },
+      { question: 'Which sizes?', header: 'Sizes', multiSelect: true, options: [{ label: 'S', description: 'small' }, { label: 'L', description: 'large' }] }] });
+    reply(`The questions: ${text}`);
+  } else if (words === 'form') {
+    const asked = ask({ subtype: 'elicitation', mcp_server_name: 'mine', message: 'Tell me about you', mode: 'form',
+      requested_schema: { type: 'object', properties: { name: { type: 'string', title: 'Name' }, sizes: { type: 'array', items: { type: 'string', enum: ['s', 'l'] } } }, required: ['name'] } });
+    reply(`The form: ${JSON.stringify(await asked.answer)}`);
+  } else if (words === 'settle') {
+    const asked = ask({ subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'touch settled.txt' }, tool_use_id: 'toolu_settle', display_name: 'Bash' });
+    setTimeout(() => {
+      asking.delete(asked.id);
+      out({ type: 'control_cancel_request', request_id: asked.id });
+      reply('it settled itself');
+      interrupted();
+    }, 200);
+    await new Promise(() => {});
   } else if (words === 'skills') {
     reply(`Skills: ${[...skills.keys()].join(', ')}.`);
   } else if (words.startsWith('use ')) {
@@ -259,7 +300,11 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
   if (message.type === 'user') {
     turns = turns.then(() => Promise.race([turn(message), new Promise((resolve) => (interrupted = resolve))]));
   } else if (message.type === 'control_response') {
-    fs.appendFileSync(path.join(home, 'answered'), `${line}\n`);
+    const settle = asking.get(message.response.request_id);
+    asking.delete(message.response.request_id);
+    const answer = message.response.response;
+    fs.appendFileSync(path.join(home, 'answered'), `${answer?.behavior ?? answer?.action ?? 'nothing'}\n`);
+    settle?.(answer);
   } else if (message.type === 'control_request') {
     const { subtype, ...request } = message.request;
     if (subtype === 'initialize') {
