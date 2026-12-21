@@ -46,8 +46,11 @@ paths='apps config wit scripts tests .github Caddyfile docker-compose.yml Docker
 # its driver's, which its stand-in answers, and Claude Code's stand-in says
 # what Claude Code says of a session it does not hold: the programs' words,
 # not CYFR's.
+# Codex's own words for its questions, as its approval screen words each
+# request and choice, are held in one file of its driver's and shown to the
+# person exactly as Codex has them; nothing of CYFR's wording is in it.
 # This script spells every pattern it refuses.
-excl=':(exclude)**/node_modules/** :(exclude)**/package-lock.json :(exclude)**/priv/static/** :(exclude)apps/codex/internal/holder/bip39_english.txt :(exclude)tests/locus-backends-image/fake-claude.mjs :(exclude)tests/locus-backends-image/fake-acp.mjs :(exclude)apps/locus/keeper/cmd/cyfr-acp/antigravity_words.go :(exclude)scripts/ci/vocabulary.sh'
+excl=':(exclude)**/node_modules/** :(exclude)**/package-lock.json :(exclude)**/priv/static/** :(exclude)apps/codex/internal/holder/bip39_english.txt :(exclude)tests/locus-backends-image/fake-claude.mjs :(exclude)tests/locus-backends-image/fake-acp.mjs :(exclude)apps/locus/keeper/cmd/cyfr-acp/antigravity_words.go :(exclude)apps/locus/keeper/cmd/cyfr-codex/codex_words.go :(exclude)scripts/ci/vocabulary.sh'
 fail=0
 # A path the list names that is gone, or a pattern git grep cannot
 # read (exit 2 or more), fails: either would end that part of the
