@@ -2699,6 +2699,7 @@ defmodule PrismWeb.AquaLive do
                 </option>
               </select>
             </.form_field>
+            <SetUpComponent.not_offered :if={length(@brains) > 1} />
             <input :if={length(@brains) == 1} type="hidden" name="brain" value={@chosen.value} />
             <.form_field label="Model" for="aqua-run-on-model" refusal={@run_on_said}>
               <select

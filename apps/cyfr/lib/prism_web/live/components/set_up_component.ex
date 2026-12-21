@@ -177,8 +177,13 @@ defmodule PrismWeb.SetUpComponent do
   defp name(%{name: name}), do: name
   defp name(_none), do: nil
 
-  # A row the person named otherwise than CYFR does is named beside its program.
-  defp named(%{name: name, title: title}) do
+  @doc """
+  The program of a row by its title, and by the row's name beside it where
+  the person named the row otherwise than CYFR does.
+  """
+  @spec named(%{:name => String.t(), :title => String.t(), optional(any()) => any()}) ::
+          String.t()
+  def named(%{name: name, title: title}) do
     if Opus.Programs.Definition.brain(name), do: title, else: "#{title} (#{name})"
   end
 
@@ -695,7 +700,7 @@ defmodule PrismWeb.SetUpComponent do
   """
   def not_offered(assigns) do
     ~H"""
-    <p
+    <div
       :for={
         said <-
           Opus.Programs.Definition.brains() |> Enum.map(&terminal_only/1) |> Enum.reject(&is_nil/1)
@@ -704,7 +709,7 @@ defmodule PrismWeb.SetUpComponent do
       data-test="not-offered"
     >
       {said}
-    </p>
+    </div>
     """
   end
 

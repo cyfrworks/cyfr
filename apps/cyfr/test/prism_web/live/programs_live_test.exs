@@ -1449,6 +1449,10 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert has_element?(view, ~s([data-test="set-up-did"]), "Updated from 2.1.337 to 2.1.353")
       view |> element(close) |> render_click()
 
+      # The two rows are told apart by the words the window has.
+      assert view |> element(at) |> render() =~ "Claude Code (my-claude)"
+      refute view |> element(~s(tr[data-name="claude-code"])) |> render() =~ "Claude Code ("
+
       # Check asks that row's program alone.
       view |> element(at <> ~s( [data-test="check"]), "Check") |> render_click()
       assert titled.(view)

@@ -2319,6 +2319,18 @@ defmodule PrismWeb.AquaLiveTest do
 
     # Cursor is met nowhere but in its own terminal, which is said wherever a
     # program is chosen.
+    test "Aqua's own choice among programs says where Cursor is available",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      rows = for name <- ["claude-code", "opencode"], do: {brain_row!(ctx, name), listing()}
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, rows)
+      assert has_element?(view, "#aqua-run-on-brain")
+      says = "Cursor is available only in its own terminal on the Programs page."
+      assert has_element?(view, "#aqua-run-on", says)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "each place a program is chosen says where Cursor is available", %{conn: conn, ctx: ctx} do
       fake = backends!()
       row = aqua_on_opencode!(ctx)

@@ -2252,7 +2252,7 @@ defmodule PrismWeb.ProgramsLive do
 
   defp title(server) do
     case server[:brain] && server[:brain].known.shipped do
-      %{title: title} -> title
+      %{} = shipped -> SetUpComponent.named(%{shipped | name: server[:name]})
       _none -> server[:name]
     end
   end
