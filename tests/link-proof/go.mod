@@ -10,7 +10,7 @@ go 1.27.5
 require (
 	github.com/coder/websocket v1.8.16
 	github.com/tailscale/tailcat v0.8.0
-	tailscale.com v1.106.4
+	tailscale.com v1.106.7
 )
 
 require (
@@ -24,7 +24,7 @@ require (
 	github.com/aws/smithy-go v1.28.13 // indirect
 	github.com/axiomhq/hyperloglog v0.3.0 // indirect
 	github.com/creachadair/msync v0.10.1 // indirect
-	github.com/creack/pty v1.1.24 // indirect
+	github.com/creack/pty v1.1.25-0.20260601142114-9246436fffe8 // indirect
 	github.com/dblohm7/wingoes v0.0.0-20260526185140-fb298caac7ca // indirect
 	github.com/dgryski/go-metro v0.0.0-20261008173524-5059e0b1da03 // indirect
 	github.com/fxamacker/cbor/v2 v2.10.0 // indirect
