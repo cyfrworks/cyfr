@@ -656,7 +656,9 @@ func (s *Service) shut(signOut bool, why string) {
 		}
 		who, sh, here, linked, connecting := s.who, s.sh, s.here, s.linked, s.connecting
 		s.who = nil
-		s.forgetCYFRs()
+		if signOut {
+			s.forgetCYFRs()
+		}
 		s.letGo()
 		s.past()
 		s.endSigning(before)

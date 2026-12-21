@@ -71,6 +71,10 @@ const (
 // control says Restarting from there.
 const ClosingApp = "Closing the CYFR app..."
 
+// AppIs ends the record of an app's update that installed release and closed
+// and opened the app again.
+func AppIs(release string) string { return "The CYFR app is release " + release + "." }
+
 // RunningOn begins the last line of an update that left a CYFR running, the
 // release and a full stop after it.
 const RunningOn = "CYFR is running on release "
@@ -108,17 +112,18 @@ type UpdateControl struct {
 }
 
 // The kinds of card: a line that leaves by itself, the question, a command
-// to run in a terminal, and what failed.
+// to run in a terminal, a restart still wanted, and what failed.
 const (
 	cardLine     = "line"
 	cardQuestion = "question"
 	cardTerminal = "terminal"
+	cardRestart  = "restart"
 	cardFailed   = "failed"
 )
 
 // UpdateCard is the card as its page draws it. Offer numbers a question,
-// whose yes names it. Step is what a failed card's Try again presses, ""
-// for none.
+// whose yes names it. Step is what a failed card's Try again presses, "" for
+// none, or a restart's Restart.
 type UpdateCard struct {
 	Kind    string   `json:"kind"`
 	Title   string   `json:"title,omitempty"`
@@ -127,9 +132,6 @@ type UpdateCard struct {
 	Details string   `json:"details,omitempty"`
 	Offer   uint64   `json:"offer,omitempty"`
 	Step    string   `json:"step,omitempty"`
-	// cyfrs is whether it says how a CYFR's update went, which only whoever
-	// is signed in reads (forgetCYFRs).
-	cyfrs bool
 }
 
 // updateRead is both pages' read. Seq is the change it shows, as the rail's
@@ -171,6 +173,9 @@ type updating struct {
 	// behind the folder of this computer's own CYFR while it is the one
 	// open and has an update.
 	newest, behind string
+	// installed is the release an update of the app installed while this
+	// app, the one before it, runs, "" for none: a restart is all it wants.
+	installed string
 	// working is the step of a press being worked out, and run the step of
 	// the run this cyfr started and waits for, each "" for none. closing is
 	// whether that run said ClosingApp.
@@ -179,8 +184,13 @@ type updating struct {
 	// card is the card shown, and plan what a question's yes starts;
 	// questions numbers them. generation counts the CYFRs opened and the
 	// locks, either of which drops a question and its working out.
-	card       *UpdateCard
-	plan       *UpdatePlan
+	card *UpdateCard
+	plan *UpdatePlan
+	// went is how the last CYFR's update went, and whose the account that
+	// started it, which alone reads it (cardNow): neither outlives its Sign
+	// out.
+	went       *UpdateCard
+	whose      string
 	questions  uint64
 	generation uint64
 	// shown is what the pages are given, and told whether main was last
@@ -273,22 +283,39 @@ func (s *Service) look(ctx context.Context) (string, error) {
 	return newest, nil
 }
 
+// readsWent is whether how the last CYFR's update went is for whoever is at
+// the app now, under s.mu: a box's person, or the account that started it
+// while its key is open, so a lock hides it and the unlock shows it.
+func (s *Service) readsWent() bool {
+	return s.Box != "" || s.who != nil && s.who.rec.Identifier == s.update.whose
+}
+
+// cardNow is the card shown now, under s.mu.
+func (s *Service) cardNow() *UpdateCard {
+	if s.update.card == nil && s.readsWent() {
+		return s.update.went
+	}
+	return s.update.card
+}
+
 // updateControl is the control now, under s.mu: what runs, then what
-// failed, then the app's own update, and only with none of these this
-// computer's own CYFR's.
+// failed, then the app's own update, or the restart it still wants, and only
+// with none of these this computer's own CYFR's.
 func (s *Service) updateControl() *UpdateControl {
-	u := &s.update
+	u, card := &s.update, s.cardNow()
 	switch {
 	case u.run == StepStack:
 		return &UpdateControl{Step: StepStack, Label: "Updating", Busy: true}
-	case u.untold, u.run == StepApp && u.closing:
+	case u.untold, u.run == StepApp && u.closing, u.installed != "" && (u.run == StepApp || u.working == StepApp):
 		return &UpdateControl{Step: StepApp, Label: "Restarting", Busy: true}
 	case u.run == StepApp, u.working == StepApp:
 		return &UpdateControl{Step: StepApp, Label: "Downloading", Busy: true}
 	case u.working != "":
 		return &UpdateControl{Step: u.working, Label: "Checking", Busy: true}
-	case u.card != nil && u.card.Kind == cardFailed && u.card.Step != "":
-		return &UpdateControl{Step: u.card.Step, Label: "Not updated", Failed: true}
+	case card != nil && card.Kind == cardFailed && card.Step != "":
+		return &UpdateControl{Step: card.Step, Label: "Not updated", Failed: true}
+	case u.installed != "":
+		return &UpdateControl{Step: StepApp, Label: "Restart app", Title: "Restart the app to finish the update to " + u.installed}
 	case u.newest != "":
 		return &UpdateControl{Step: StepApp, Label: "Update app", Title: "Update the app to " + u.newest}
 	case u.behind != "":
@@ -306,7 +333,7 @@ func (s *Service) showUpdate() {
 	}
 	now := updateRead{Seq: s.update.shown.Seq}
 	if !s.boxHeld() {
-		now.Control, now.Card = s.updateControl(), s.update.card
+		now.Control, now.Card = s.updateControl(), s.cardNow()
 	}
 	if now.Seq > 0 && reflect.DeepEqual(now, s.update.shown) {
 		return
@@ -349,13 +376,9 @@ func (s *Service) anotherCYFR() {
 	s.readBehind()
 }
 
-// forgetCYFRs drops what the card says of a CYFR's update as its account
-// signs out, under s.mu.
-func (s *Service) forgetCYFRs() {
-	if s.update.card != nil && s.update.card.cyfrs {
-		s.showCard(nil, nil)
-	}
-}
+// forgetCYFRs drops how a CYFR's update went as its account signs out, and
+// what one still running will say, under s.mu.
+func (s *Service) forgetCYFRs() { s.update.went, s.update.whose = nil, "" }
 
 // readBehind reads anew whether this computer's own CYFR, where it is the
 // one open, is behind the app, under s.mu.
@@ -411,7 +434,7 @@ func (s *Service) Press(step string) {
 		return
 	}
 	u.working = step
-	s.showCard(nil, nil)
+	s.closeCards()
 	generation, home := u.generation, s.ownOpen()
 	s.work(func(ctx context.Context) {
 		card, plan := s.answerPress(ctx, step, home)
@@ -432,10 +455,16 @@ func (s *Service) Press(step string) {
 // answerPress works out a press: the card it shows, a question's with its
 // plan; or, with no card, the plan to start at once; or neither, where the
 // control says it all. A press on the app's update looks first, since the
-// release the control shows may be a day old, and goes to the newest.
+// release the control shows may be a day old, and goes to the newest; one on
+// the restart an installed update wants goes to that release, looking for none.
 func (s *Service) answerPress(ctx context.Context, step, home string) (*UpdateCard, *UpdatePlan) {
 	target := ""
-	if step != StepStack {
+	if step == StepApp {
+		s.mu.Lock()
+		target = s.update.installed
+		s.mu.Unlock()
+	}
+	if step != StepStack && target == "" {
 		var err error
 		if target, err = s.look(ctx); err != nil {
 			return &UpdateCard{Kind: cardFailed, Says: []string{"The newest release could not be read. Try again later."}, Details: err.Error()}, nil
@@ -496,6 +525,15 @@ func (s *Service) Yes(n uint64) {
 func (s *Service) CloseCard() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.closeCards()
+}
+
+// closeCards closes the card shown, under s.mu: what is hidden while the app
+// is locked stays for its unlock.
+func (s *Service) closeCards() {
+	if s.readsWent() {
+		s.update.went = nil
+	}
 	s.showCard(nil, nil)
 }
 
@@ -518,6 +556,12 @@ func (s *Service) startUpdate(plan UpdatePlan) {
 		return
 	}
 	s.update.run, s.update.closing = plan.Step, false
+	if plan.Step == StepStack {
+		s.forgetCYFRs()
+		if s.who != nil {
+			s.update.whose = s.who.rec.Identifier
+		}
+	}
 	s.showCard(nil, nil)
 	ended := make(chan struct{})
 	// The run outlives this app, and with it the wait for its end.
@@ -552,11 +596,7 @@ func (s *Service) follow(ctx context.Context, step string, ended <-chan struct{}
 			s.sayWent(record)
 			return
 		}
-		card := cyfrWent(record)
-		if s.Box == "" && s.who == nil {
-			card = nil // Signed out meanwhile: it is nobody's here to read.
-		}
-		s.showCard(card, nil)
+		s.update.went = cyfrWent(record)
 		s.readBehind()
 		return
 	}
@@ -618,10 +658,20 @@ func (s *Service) sayHowItWent(ctx context.Context) {
 	s.sayWent(record)
 }
 
-// sayWent says, once, how the app's own update went, under s.mu.
+// sayWent says, once, how the app's own update went, under s.mu. With a
+// restart still wanted it is still to be said, by the app opened next, as it
+// is where this one has ended.
 func (s *Service) sayWent(record string) {
+	if s.ended {
+		return
+	}
 	a, _ := s.askedFor()
 	card := s.appWent(a, record)
+	if card != nil && card.Kind == cardRestart {
+		s.update.installed = a.To
+		s.showCard(card, nil)
+		return
+	}
 	a.Said = "nothing: another release was installed since"
 	if card != nil {
 		a.Said = strings.Join(card.Says, " ")
@@ -632,14 +682,19 @@ func (s *Service) sayWent(record string) {
 
 // appWent is the card for the app's own update a, whose run left record, by
 // what is so: this app is the release asked for; or it is the one it was, and
-// the card says why, with the command where the person has to run it. With
-// neither, another release was installed since, and there is nothing to say.
+// the card says why, with the command where the person has to run it, or,
+// where the record ends on the release asked for, that a restart is wanted:
+// this app was opened while that was being installed. With neither, another
+// release was installed since, and there is nothing to say.
 func (s *Service) appWent(a asked, record string) *UpdateCard {
 	if s.Release == a.To {
 		return lineCard("The app is now " + s.Release + ".")
 	}
 	if a.From != "" && s.Release != a.From {
 		return nil
+	}
+	if a.To != "" && strings.HasSuffix("\n"+strings.TrimRight(record, "\r\n"), "\n"+AppIs(a.To)) {
+		return &UpdateCard{Kind: cardRestart, Says: []string{"Restart the app to finish the update to " + a.To + "."}, Step: StepApp}
 	}
 	why, command := refusalOf(record)
 	if command != "" {
@@ -698,11 +753,11 @@ func cyfrWent(record string) *UpdateCard {
 	}
 	switch {
 	case running == "":
-		return &UpdateCard{Kind: cardFailed, Says: []string{"CYFR was not updated. Details says why, and what to do."}, Details: record, Step: StepStack, cyfrs: true}
+		return &UpdateCard{Kind: cardFailed, Says: []string{"CYFR was not updated. Details says why, and what to do."}, Details: record, Step: StepStack}
 	case refusal == "":
 		return lineCard(running)
 	}
-	return &UpdateCard{Kind: cardFailed, Says: []string{running, refusal}, Details: record, cyfrs: true}
+	return &UpdateCard{Kind: cardFailed, Says: []string{running, refusal}, Details: record}
 }
 
 // boxHeld is a box's screen while it is locked, under s.mu: no update shows

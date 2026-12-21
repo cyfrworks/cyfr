@@ -91,8 +91,14 @@ func windowOffer(ctx context.Context, step, target, project string) desktop.Upda
 // refuse before it closes the app is asked first, as its run, which has no
 // terminal, would meet it (the road's elevation, asking nothing): refused,
 // the person is given the command to run in a terminal, or, where their
-// account may not run it either, told so.
+// account may not run it either, told so. Where the app's files are target
+// already the run only closes the app and opens it again (installedRoad), as
+// any account may.
 func appOffer(target string) desktop.UpdatePlan {
+	run := desktop.UpdatePlan{Step: desktop.StepApp, Target: target, Args: []string{"update", "--version", target}}
+	if machine.appRelease() == target {
+		return run
+	}
 	cask := caskInstalled()
 	road := appRoadHere()
 	if cask {
@@ -107,7 +113,7 @@ func appOffer(target string) desktop.UpdatePlan {
 		return byHand(target, said.String(), err)
 	}
 	let()
-	return desktop.UpdatePlan{Step: desktop.StepApp, Target: target, Args: []string{"update", "--version", target}}
+	return run
 }
 
 // appUpdateCommand is the command that updates the app to target at a

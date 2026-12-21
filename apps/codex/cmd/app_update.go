@@ -293,7 +293,7 @@ func updateApp(ctx context.Context, out io.Writer, road appRoad, before, target,
 	if reopen != "" {
 		return fmt.Errorf("The CYFR app is release %s, but %s, then run '%s' again to update CYFR here; your CYFR was not touched", target, reopen, again)
 	}
-	fmt.Fprintf(out, "The CYFR app is release %s.\n", target)
+	fmt.Fprintln(out, desktop.AppIs(target))
 	return nil
 }
 

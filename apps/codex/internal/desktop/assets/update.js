@@ -1,8 +1,8 @@
 "use strict"
 // The card beside the update's control, as cyfr says it (internal/desktop/
-// update.go): a line, the question, a command to run in a terminal, or what
-// failed. Every press is a navigation to an address main alone answers
-// (states.js ACTS): the page starts nothing itself.
+// update.go): a line, the question, a command to run in a terminal, a restart
+// still wanted, or what failed. Every press is a navigation to an address main
+// alone answers (states.js ACTS): the page starts nothing itself.
 //
 // The page's one read token, from the address main loaded, kept for this view
 // alone; main says in the fragment what the rail is drawn as and whether the
@@ -38,7 +38,7 @@ function show(r) {
   $("card").hidden = !c
   clearTimeout(leaving)
   if (!c) return
-  const failed = c.kind === "failed", question = c.kind === "question"
+  const question = c.kind === "question"
   $("card").className = c.kind + (c.kind === "line" || question ? "" : " closes")
   $("title").hidden = !c.title
   $("title").textContent = c.title || ""
@@ -50,8 +50,8 @@ function show(r) {
   $("command").hidden = $("copy").hidden = !c.command
   $("command").textContent = c.command || ""
   $("copy").textContent = "Copy"
-  $("yes").hidden = !(question || failed && c.step)
-  $("yes").textContent = question ? "Update" : "Try again"
+  $("yes").hidden = !(question || c.step)
+  $("yes").textContent = question ? "Update" : c.kind === "restart" ? "Restart" : "Try again"
   $("yes").href = question ? "/update/start?offer=" + c.offer : "/update/press?step=" + c.step
   $("no").hidden = !question
   $("close").hidden = c.kind === "line" || question

@@ -321,6 +321,32 @@ func TestTheAppsUpdateOfAnAppReplacedMeanwhileOnlyOpensItAgain(t *testing.T) {
 	a.untouched()
 }
 
+// The press starts that run whatever account this is, one that may not
+// install among them, since nothing is installed.
+func TestAnAppReplacedMeanwhileRestartsForAnAccountThatMayNotInstall(t *testing.T) {
+	for _, c := range []struct {
+		system string
+		groups []string
+	}{{"darwin", nil}, {"linux", []string{"users"}}, {"linux", []string{"sudo"}}} {
+		t.Run(c.system+strings.Join(c.groups, ""), func(t *testing.T) {
+			a := newAppScenario(t, "1.0.0", "1.1.0", "1.1.0")
+			a.theAppsOwn()
+			a.machine.system, a.machine.administrator = c.system, c.groups
+			a.road.elevateErr, a.road.ran = errors.New("refused"), true
+			p := windowOffer(a.ctx, desktop.StepApp, "1.1.0", "")
+			if want := (desktop.UpdatePlan{Step: desktop.StepApp, Target: "1.1.0", Args: []string{"update", "--version", "1.1.0"}}); !reflect.DeepEqual(p, want) {
+				t.Fatalf("the press answers %+v", p)
+			}
+			record := theRecord(t)
+			if err := runUpdate(a.ctx, record, record, updateOptions{version: p.Target}); err != nil {
+				t.Fatalf("cyfr update answered %v:\n%s", err, read(t, record.Name()))
+			}
+			a.steps("quit", "reopen")
+			a.untouched()
+		})
+	}
+}
+
 // So a CYFR on that release already, stopped in this computer's folder, is
 // never started by the press on the app's update.
 func TestTheAppsUpdateNeverStartsAStoppedCYFR(t *testing.T) {

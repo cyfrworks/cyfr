@@ -81,6 +81,13 @@ test("what failed is one sentence with Try again for its own step, and what the 
   assert.deepEqual(p.drawn(), ["close"], "no Try again and no Details where cyfr gives none")
 })
 
+test("a restart still wanted is one sentence with Restart, the app's own step", () => {
+  const p = opened()
+  p.show({control, card: {kind: "restart", says: ["Restart the app to finish the update to 0.0.2."], step: "app"}, seq: 1})
+  assert.deepEqual([p.drawn(), p.$("yes").textContent, p.$("yes").href], [["yes", "close"], "Restart", "/update/press?step=app"])
+  assert.deepEqual(p.sizes(), ["/update/size?height=121&at=control&keys=0"], "it comes by itself, so it takes no keyboard")
+})
+
 test("a command to run in a terminal is shown whole and copied", async () => {
   const p = opened()
   p.show({control, card: {kind: "terminal", says: ["Run this in a terminal:"], command: "cyfr update --version 0.0.2"}, seq: 1})

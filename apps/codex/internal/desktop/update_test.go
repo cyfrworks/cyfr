@@ -658,14 +658,59 @@ func TestWhatTheAppAskedForIsKeptBeforeItsRunStarts(t *testing.T) {
 	}
 }
 
+// The person opened the app while its update was being installed, with nothing
+// of it on the screen: this app is the one before, and the record ends on the
+// release asked for. It says a restart is wanted, no failure, and Restart
+// starts that release's run at once, looking for no other. The app opened next
+// still says how it went.
+func TestTheAppOpenedWhileItsUpdateInstalledOffersTheRestart(t *testing.T) {
+	a := newApp(t, t.TempDir(), offline())
+	u := newUpdating(t, a)
+	u.newest = "0.0.3"
+	record := "Updating the CYFR app from 0.0.1 to 0.0.2...\n" + ClosingApp + "\n" + AppIs("0.0.2") + "\n"
+	if err := errors.Join(a.keepAsked(asked{From: "0.0.1", To: "0.0.2"}), os.WriteFile(a.UpdateRecord, []byte(record), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	u.runsLock.Store(true)
+	a.BeginUpdates()
+	a.shown(t, labelled("Restarting"))
+	u.runsLock.Store(false)
+	got := a.shown(t, func(r updateRead) bool { return r.Card != nil })
+	if want := (&UpdateCard{Kind: cardRestart, Says: []string{"Restart the app to finish the update to 0.0.2."}, Step: StepApp}); !reflect.DeepEqual(got.Card, want) {
+		t.Fatalf("the card is %+v, want %+v", got.Card, want)
+	}
+	if c := got.Control; c.Label != "Restart app" || c.Step != StepApp || c.Failed || c.Busy {
+		t.Fatalf("the control is %+v", c)
+	}
+	if _, untold := a.askedFor(); !untold {
+		t.Fatal("the app opened next would say nothing")
+	}
+	within(t, func() bool { u.mu.Lock(); defer u.mu.Unlock(); return u.looked == 1 })
+	a.CloseCard()
+	a.shown(t, labelled("Restart app"))
+	a.Press(StepApp)
+	if c := a.shown(t, labelled("Restarting")).Control; !c.Busy {
+		t.Fatalf("the control is %+v", c)
+	}
+	within(t, func() bool { return len(u.runs()) == 1 })
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if !slices.Equal(u.asked, []string{"app 0.0.2 "}) || u.looked != 1 {
+		t.Fatalf("Restart went to %q, having looked %d times", u.asked, u.looked)
+	}
+}
+
 // The service's end stops what goes on beside it for the updates and waits
-// for it: a look, and the reading of whether the CYFR open is behind.
+// for it, a look and the reading of whether the CYFR open is behind, once it
+// has locked and erased the account's key.
 func TestTheServicesEndWaitsForWhatTheUpdatesBegan(t *testing.T) {
 	var running, stopped, read atomic.Bool
 	running.Store(true)
 	a := rememberLocal(t, t.TempDir(), account.DefaultDirectory, &running)
 	newUpdating(t, a)
 	looking, reading, let := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(let) })
+	defer release()
 	a.Look = func(ctx context.Context) (string, error) {
 		close(looking)
 		<-ctx.Done()
@@ -682,6 +727,7 @@ func TestTheServicesEndWaitsForWhatTheUpdatesBegan(t *testing.T) {
 	<-looking
 	a.openedFolder(t)
 	<-reading
+	key := a.account().key
 	ended := make(chan struct{})
 	go func() {
 		a.End()
@@ -693,7 +739,10 @@ func TestTheServicesEndWaitsForWhatTheUpdatesBegan(t *testing.T) {
 		t.Fatal("the service ended with a reading still going on")
 	case <-time.After(50 * time.Millisecond):
 	}
-	close(let)
+	if !erased(key) {
+		t.Fatal("the key is still open while the end waits")
+	}
+	release()
 	<-ended
 	if !read.Load() {
 		t.Fatal("the reading was not waited for")
@@ -736,6 +785,52 @@ func TestWhatACYFRsUpdateSaidGoesAtSignOut(t *testing.T) {
 	}
 }
 
+// A lock is no Sign out: how a CYFR's update went, whether it was said before
+// the lock or came during it, is hidden while the app is locked, a press then
+// losing nothing of it, and shows once the same account unlocks.
+func TestWhatACYFRsUpdateSaidWaitsForTheUnlock(t *testing.T) {
+	for _, first := range []string{"it failed first", "locked first"} {
+		t.Run(first, func(t *testing.T) {
+			var running atomic.Bool
+			running.Store(true)
+			a := rememberLocal(t, t.TempDir(), account.DefaultDirectory, &running)
+			u := newUpdating(t, a)
+			u.behind.Store(true)
+			a.BeginUpdates()
+			a.openedFolder(t)
+			a.shown(t, labelled("Update CYFR"))
+			a.Press(StepStack)
+			a.Yes(a.shown(t, carded(cardQuestion)).Card.Offer)
+			a.shown(t, labelled("Updating"))
+			ends := func() {
+				u.says(t, "Error: Release 0.0.1 did not start.\nrestore it with:\n  cyfr restore x\n")
+				u.ends <- errors.New("exit status 1")
+			}
+			if first == "it failed first" {
+				ends()
+				a.shown(t, carded(cardFailed))
+			}
+			a.locks(t)
+			if first != "it failed first" {
+				ends()
+			}
+			a.shown(t, labelled(""))
+			a.Press(StepCheck)
+			a.shown(t, carded(cardLine))
+			a.CloseCard()
+			a.shown(t, labelled(""))
+			a.CloseCard()
+			a.unlocks(t)
+			got := a.shown(t, carded(cardFailed))
+			if got.Control.Step != StepStack || !got.Control.Failed || !strings.Contains(got.Card.Details, "cyfr restore x") {
+				t.Fatalf("unlocked, the control is %+v, the card %+v", got.Control, got.Card)
+			}
+			a.CloseCard()
+			a.shown(t, labelled(""))
+		})
+	}
+}
+
 // How the CYFR's update went is read from what it said last: that the CYFR
 // runs, the refusal beside that, or that it was not updated.
 func TestHowTheCYFRsUpdateWent(t *testing.T) {
@@ -748,7 +843,7 @@ func TestHowTheCYFRsUpdateWent(t *testing.T) {
 		"": {Kind: cardFailed, Says: []string{"CYFR was not updated. Details says why, and what to do."}, Step: StepStack},
 	} {
 		if want.Kind == cardFailed {
-			want.Details, want.cyfrs = record, true
+			want.Details = record
 		}
 		if got := cyfrWent(record); !reflect.DeepEqual(got, want) {
 			t.Errorf("%q is told as %+v, want %+v", record, got, want)

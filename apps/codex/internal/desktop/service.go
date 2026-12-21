@@ -1821,7 +1821,6 @@ func (s *Service) End() {
 	joining, opening, who, connecting := s.joining, s.opening, s.who, s.connecting
 	s.joining, s.opening, s.arriving = nil, nil, nil
 	s.mu.Unlock()
-	s.endUpdates()
 	joining.close()
 	opening.end()
 	s.lock("", false)
@@ -1842,6 +1841,7 @@ func (s *Service) End() {
 	if departed != nil {
 		<-departed
 	}
+	s.endUpdates()
 }
 
 // Leave is main's leave numbered id: the device locks and lets go of the
