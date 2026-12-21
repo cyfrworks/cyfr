@@ -41,8 +41,8 @@ func freshCursor(s *wireSession) string {
 	}
 	s.send(startCommand("", map[string]any{}, filesTool))
 	started := s.expect("started")
-	if started["fresh"] != true || started["account"] != "signed_in" || !brainwire.IsUUID(started["session"].(string)) {
-		s.t.Fatalf("a fresh start answers a new session, signed in: %v", started)
+	if started["fresh"] != true || started["account"] != nil || !brainwire.IsUUID(started["session"].(string)) {
+		s.t.Fatalf("a fresh start answers a new session, saying nothing of the account: %v", started)
 	}
 	return started["session"].(string)
 }

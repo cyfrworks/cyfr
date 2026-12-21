@@ -134,14 +134,15 @@ defmodule CyfrWeb.ContextGuardRosterTest do
       {1, [{"live/settings_live/canvases_component.ex", :canvas_pull}]},
     # The one task out at a time, which is a program's listing a press
     # asked for or the start of the terminal Set up asked for; and the
-    # page's watched task, which is Check again's checks or a key's List
+    # page's watched task, which is a Check's or a key's List
     # its models: each answered to the page.
     "live/aqua_live.ex" =>
       {2,
        [
          {"live/aqua_live.ex", :program_listing},
+         {"live/aqua_live.ex", :program_status},
          {"live/aqua_live.ex", :set_up_terminal},
-         {"live/aqua_live.ex", :check_all},
+         {"live/aqua_live.ex", :checked},
          {"live/aqua_live.ex", :list_models}
        ]},
     # An Aqua's offer's sheet, its archive fetched off the page's process,

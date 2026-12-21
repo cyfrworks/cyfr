@@ -58,9 +58,11 @@ defmodule Opus.Programs.UpgradeTest do
     row
   end
 
-  defp upgrade(ctx, name, id, epoch) do
+  defp upgrade(ctx, name, id, epoch), do: press(ctx, "upgrade", name, id, epoch)
+
+  defp press(ctx, action, name, id, epoch) do
     Sanctum.Gate.call_external("programs", ctx, %{
-      "action" => "upgrade",
+      "action" => action,
       "name" => name,
       "id" => id,
       "epoch" => epoch
@@ -152,12 +154,21 @@ defmodule Opus.Programs.UpgradeTest do
 
     task = Task.async(fn -> upgrade(ctx, brain.name, brain.id, brain.epoch) end)
     %{"id" => id} = driver!(fake, brain)
-    say(fake, brain, %{"t" => "updated", "id" => id, "before" => "2.1.323", "after" => "2.1.337"})
+    say(fake, brain, changed(id))
     assert {:ok, _updated} = Task.await(task, 10_000)
 
     assert {:ok, %{programs: listed}} = upgrade_list(ctx)
     assert %{version: "2.1.337"} = Enum.find(listed, &(&1.name == "claude-code"))
   end
+
+  defp changed(id),
+    do: %{
+      "t" => "updated",
+      "id" => id,
+      "change" => "changed",
+      "before" => "2.1.323",
+      "after" => "2.1.337"
+    }
 
   test "a row of the caller's own that is no brain's is refused before any driver runs",
        %{ctx: ctx} do
@@ -190,12 +201,13 @@ defmodule Opus.Programs.UpgradeTest do
     row = row!(ctx, "claude-code")
     task = Task.async(fn -> upgrade(ctx, row.name, row.id, row.epoch) end)
     assert %{"t" => "update", "id" => id} = driver!(fake, row)
-    say(fake, row, %{"t" => "updated", "id" => id, "after" => "2.1.339"})
+    installed = %{"t" => "updated", "id" => id, "change" => "installed", "after" => "2.1.339"}
+    say(fake, row, installed)
     installed = Task.await(task, 10_000)
     held("upgrade", "versions", installed)
 
     assert installed ==
-             {:ok, %{name: "claude-code", before: nil, after: "2.1.339"}}
+             {:ok, %{name: "claude-code", change: :installed, before: nil, after: "2.1.339"}}
   end
 
   test "of a same-named pair, the press runs in the caller's own row alone, and one naming " <>
@@ -207,12 +219,12 @@ defmodule Opus.Programs.UpgradeTest do
 
     task = Task.async(fn -> upgrade(ctx, "claude-code", mine.id, mine.epoch) end)
     assert %{"t" => "update", "id" => id} = driver!(fake, mine)
-    say(fake, mine, %{"t" => "updated", "id" => id, "before" => "2.1.323", "after" => "2.1.337"})
+    say(fake, mine, changed(id))
     updated = Task.await(task, 10_000)
     held("upgrade", "versions", updated)
 
     assert updated ==
-             {:ok, %{name: "claude-code", before: "2.1.323", after: "2.1.337"}}
+             {:ok, %{name: "claude-code", change: :changed, before: "2.1.323", after: "2.1.337"}}
 
     assert runs_nothing(fn -> upgrade(ctx, "claude-code", theirs.id, theirs.epoch) end) ==
              {:error,
@@ -244,5 +256,61 @@ defmodule Opus.Programs.UpgradeTest do
     assert runs_nothing(fn -> upgrade(ctx, row.name, row.id, shown) end) ==
              {:error,
               {:conflict, "claude-code changed since the page showed it; open Programs again."}}
+  end
+
+  # A status is the caller's own row's at the epoch they saw, answered as its
+  # driver named it.
+  test "a status answers how the caller's own program stands, one member for each thing said",
+       %{fake: fake, ctx: ctx} do
+    mine = row!(ctx, "claude-code")
+    {other, _user} = person!("status-other")
+    theirs = row!(other, "claude-code")
+    status = fn id, epoch -> press(ctx, "status", mine.name, id, epoch) end
+
+    for {says, stands} <- [
+          {%{"program" => "missing", "version" => nil, "account" => nil},
+           %{program: :missing, version: nil, account: nil, offers: [:install]}},
+          {%{"plan" => "max"}, %{plan: "max"}},
+          {%{"account" => "key", "connections" => ["OpenAI"], "offers" => []},
+           %{account: :key, connections: ["OpenAI"], offers: []}},
+          # It did not say its account.
+          {%{"account" => nil}, %{account: nil}}
+        ] do
+      task = Task.async(fn -> status.(mine.id, mine.epoch) end)
+      assert %{"t" => "status", "id" => id} = driver!(fake, mine)
+      say(fake, mine, Scripted.status(id, says))
+      answer = Task.await(task, 10_000)
+      held("status", "standing", answer)
+
+      assert answer ==
+               {:ok,
+                Map.merge(
+                  %{
+                    name: "claude-code",
+                    program: :available,
+                    version: "1.0.0",
+                    account: :signed_in,
+                    plan: nil,
+                    connections: [],
+                    offers: [:update, :check]
+                  },
+                  stands
+                )}
+    end
+
+    assert {:ok, %{programs: [%{version: "1.0.0", account: nil}]}} = upgrade_list(ctx)
+
+    for {id, epoch} <- [{theirs.id, theirs.epoch}, {mine.id, mine.epoch + 1}] do
+      assert runs_nothing(fn -> status.(id, epoch) end) ==
+               {:error,
+                {:conflict, "claude-code changed since the page showed it; open Programs again."}}
+    end
+
+    key = %{ctx | auth_method: :api_key, permissions: MapSet.new([:admin])}
+
+    assert {:error, %Prima.Refusal{stage: :admission}} =
+             press(key, "status", mine.name, mine.id, mine.epoch)
+
+    refute_ran()
   end
 end

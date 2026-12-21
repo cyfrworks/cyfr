@@ -113,7 +113,7 @@ exit 1
 `
 
 func standInSignIn(way string, hosts ...string) Program {
-	p := program("standin", "", "", [3]int{1, 0, 0})
+	p := program("standin", "", nil, [3]int{1, 0, 0})
 	p.SignIn = SignIn{Words: []string{"auth", "login"}, Way: way, Hosts: hosts}
 	return p
 }
@@ -344,9 +344,8 @@ read line
 	}
 }
 
-// A login and a check that end well while a detached child still holds
-// their output read as ended well: the code is accepted, so the account is
-// read next, and the check is ready.
+// A login and a command of a check's that end well while a detached child
+// still holds their output read as ended well.
 func TestALoginAndACheckThatEndWellBesideADetachedChildEndWell(t *testing.T) {
 	home := scratchHome(t)
 	putScript(t, home, detached(t, home, "d1")+`echo 'https://claude.example/oauth/authorize?state=s1'
@@ -363,8 +362,10 @@ exit 0
 	d.end()
 
 	home = scratchHome(t)
-	p, script := checking(detached(t, home, "d2") + "echo OK")
-	putScript(t, home, script)
+	putScript(t, home, `case "$1" in --version) echo 2.1.337; exit 0 ;; esac
+`+detached(t, home, "d2")+"echo OK")
+	p := program("standin", "", nil, [3]int{1, 0, 0})
+	p.Check = []string{"-p"}
 	d = serveLive(t, p, []string{"standin"}, home)
 	if got := d.ask(`{"t":"check","id":"k1"}`); got["t"] != "ready" {
 		t.Fatalf("a check that ended well is ready: %v", got)
@@ -435,7 +436,7 @@ func TestASignInOfAProgramThatSignsInOnlyOnItsTerminalOrIsMissingIsRefused(t *te
 		t.Fatalf("a missing program: %v", got)
 	}
 	putScript(t, home, pastedLogin)
-	d = serveLive(t, program("standin", "", "", [3]int{1, 0, 0}), []string{"standin"}, home)
+	d = serveLive(t, program("standin", "", nil, [3]int{1, 0, 0}), []string{"standin"}, home)
 	if got := d.ask(`{"t":"sign_in","id":"s1"}`); got["reason"] != "Stand-in signs in only on its own terminal; open it on the Programs page." {
 		t.Fatalf("a program with no sign-in declared: %v", got)
 	}
@@ -444,65 +445,17 @@ func TestASignInOfAProgramThatSignsInOnlyOnItsTerminalOrIsMissingIsRefused(t *te
 	}
 }
 
-func checking(script string) (Program, string) {
-	p := program("standin", "", "", [3]int{1, 0, 0})
-	p.Check = []string{"-p", CheckMessage}
-	return p, script
-}
-
-func TestACheckSendsItsMessageAndIsReadyWhenTheProgramAnswers(t *testing.T) {
-	home := scratchHome(t)
-	p, script := checking(`printf '%s\n' "$*" > "$HOME/words"; echo OK`)
-	putScript(t, home, script)
-	d := serveLive(t, p, []string{"standin"}, home)
-	if got := d.ask(`{"t":"check","id":"k1"}`); got["t"] != "ready" || got["id"] != "k1" {
-		t.Fatalf("ready: %v", got)
-	}
-	words, _ := os.ReadFile(filepath.Join(home, "words"))
-	if string(words) != "-p "+CheckMessage+"\n" {
-		t.Fatalf("the check's words followed the row's command: %q", words)
-	}
-}
-
-// A check the program fails is refused with the program's own words after
-// the driver's kind, its standard error's among them.
-func TestACheckTheProgramFailsOrOutlivesIsRefused(t *testing.T) {
-	home := scratchHome(t)
-	p, script := checking("echo 'quota exhausted' >&2; exit 1")
-	putScript(t, home, script)
-	d := serveLive(t, p, []string{"standin"}, home)
-	if got := d.ask(`{"t":"check","id":"k1"}`); got["t"] != "refused" || got["reason"] != "Stand-in did not answer CYFR's check: quota exhausted" {
-		t.Fatalf("refused with the program's words: %v", got)
-	}
-	putScript(t, home, lingering)
-	d = serveLive(t, p, []string{"standin"}, home, func(c *Conn) { c.CheckWait = 300 * time.Millisecond })
-	if got := d.ask(`{"t":"check","id":"k2"}`); got["t"] != "refused" || got["reason"] != "Stand-in did not answer CYFR's check within 300ms: Downloading..." {
-		t.Fatalf("refused at its bound: %v", got)
-	}
-	if alive(t, home) {
-		t.Fatal("the check's group was killed at its bound")
-	}
-}
-
 func TestAnUpdateOfAMissingProgramInstallsItAndNamesNoVersionBefore(t *testing.T) {
 	home := scratchHome(t)
 	if err := os.WriteFile(filepath.Join(home, "version"), []byte("2.1.339"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := update(t, program("standin", installerOf(".local/bin/standin"), `touch "$HOME/updated"`, [3]int{9, 9, 9}), []string{"standin"}, home)
-	if got["t"] != "updated" || got["after"] != "2.1.339" || got["before"] != nil {
+	got := update(t, program("standin", installerOf(".local/bin/standin"), []string{"update"}, [3]int{9, 9, 9}), []string{"standin"}, home)
+	if got["t"] != "updated" || got["change"] != "installed" || got["after"] != "2.1.339" || got["before"] != nil {
 		t.Fatalf("installed, naming its version after and none before: %v", got)
 	}
 	prefix, _ := os.ReadFile(filepath.Join(home, "installed"))
 	if string(prefix) != filepath.Join(home, ".local")+"\n" {
 		t.Fatalf("the installer ran with the row's npm prefix: %q", prefix)
-	}
-	if _, err := os.Stat(filepath.Join(home, "updated")); !os.IsNotExist(err) {
-		t.Fatalf("the updater did not run: %v", err)
-	}
-	home = scratchHome(t)
-	got = update(t, program("standin", `echo 'curl: (6) Could not resolve host' >&2; exit 6`, "", [3]int{1, 0, 0}), []string{"standin"}, home)
-	if got["t"] != "refused" || got["reason"] != "Stand-in's installer failed: curl: (6) Could not resolve host" {
-		t.Fatalf("a failing installer is refused in its words: %v", got)
 	}
 }

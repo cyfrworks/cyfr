@@ -229,8 +229,7 @@ defmodule Opus.Programs.Definition do
   # The program brains CYFR ships a driver for: the row's name, the title a
   # person reads, and the command its install form is prefilled with, the
   # driver first and then the program where its vendor's installer leaves
-  # it, which the driver installs on the row's terminal, and how the
-  # program is signed in (`brains/0`).
+  # it, and how the program is signed in (`brains/0`).
   # `Arca.ProgramStorage.driver/1` is the one list of driver words; a
   # test holds each command to it.
   @brains [

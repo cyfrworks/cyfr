@@ -1828,12 +1828,15 @@ defmodule Opus.Programs do
   @doc """
   The box's open of `lifetime` for the holder `holder`, the only open
   there is (a tool server's, a brain's and a terminal's), with `params`
-  (`argv`, and a terminal's `rows` and `cols`), answered by `deadline`
+  (`argv`, a terminal's `rows` and `cols`, and `alone` for one that may
+  run beside no other of its owner's), answered by `deadline`
   (Unix milliseconds). Answers the lifetime's session, `{:error,
   :deadline}` past it, `{:error, :control_plane_lost}` for a BEAM
   without its slot, `:packs_unready` or `:packs_moved` for a program that
   loads the person's packs whose copy could not be made ready before it
-  (`Opus.Programs.Session`), or the refusal: `lifetime_over` for one closed or
+  (`Opus.Programs.Session`), `:program_in_use` for one to run alone while
+  another of its owner's is held, `:program_updating` for any other
+  meanwhile, or the refusal: `lifetime_over` for one closed or
   ended, and `stale_boot` for one of another boot of the service, whose
   caller holds again and mints another. An open that is never given has
   its lifetime closed (`Opus.Programs.Box`, "Sessions").

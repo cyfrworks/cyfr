@@ -10,20 +10,19 @@
 //
 // `codex` is Codex where OpenAI's installer leaves it, in the row's
 // `~/.local/bin`; the driver holds the program's install, update and
-// version commands and its floor (program). On a terminal it runs the
-// harness's command in its place, once that installer has installed a
-// missing `codex`, so the person signs in to Codex on the same row
-// (brainwire's SignInWord).
+// version commands, how it says its account, and its floor (program). On a
+// terminal it runs the harness's command in its place, so the person signs
+// in to Codex on the same row (brainwire's SignInWord), and installs
+// nothing there.
 // Otherwise its one host, Opus.Brain, speaks the brain wire to it over the
 // `run` session's standard input and output (tests/fixtures/brain_wire.json,
 // its "comment"; internal/brainwire serves it, as it does for every brain
 // driver), and it speaks Codex's own app-server protocol to the harness it
 // starts, the command followed by `app-server` (codex.go). It writes
 // nothing to its output but the wire's lines, and nothing of the harness's
-// standard error or its folder reaches them, nor of its account but the
-// plan word: the harness's errors are
-// said in the driver's own words, but for the last words a refused update
-// or install carries (brainwire's program.go).
+// standard error or its folder reaches them, nor of its account but how it
+// stands and the plan word: the harness's errors are said in the driver's
+// own words.
 //
 // It says `hello` first, naming the wire's version and its boot, fresh for
 // each process. A `start` starts the app-server and in it a new thread,
@@ -74,9 +73,8 @@ func run(command []string) int {
 	return brainwire.Main(driverName, program, command, newDriver)
 }
 
-// codexInstaller is OpenAI's installer, run again to update, since Codex
-// has no update command of its own: CODEX_NON_INTERACTIVE keeps it from
-// asking on a terminal whether to start Codex, which the driver starts.
+// codexInstaller is OpenAI's installer: CODEX_NON_INTERACTIVE keeps it
+// from asking whether to start Codex.
 const codexInstaller = `sc=$(curl -fsSL https://chatgpt.com/codex/install.sh) && CODEX_NON_INTERACTIVE=1 sh -c "$sc"`
 
 // program is Codex as OpenAI's installer installs and updates it, and the
@@ -85,12 +83,14 @@ var program = brainwire.Program{
 	Title:        "OpenAI Codex",
 	Word:         "codex",
 	Install:      codexInstaller,
-	Update:       codexInstaller,
+	Update:       []string{"update"},
 	VersionWords: []string{"--version"},
+	VersionLine:  "codex-cli %s",
 	Floor:        [3]int{0, 167, 0},
 	// Its device login names a page to open on any machine and a code to
 	// enter there; Codex's plain login waits on this machine's localhost,
 	// which no other machine's browser reaches (0.167.0 to 0.179.0).
-	SignIn: brainwire.SignIn{Words: []string{"login", "--device-auth"}, Way: brainwire.WayTerminal},
-	Check:  []string{"exec", "--ephemeral", "--skip-git-repo-check", brainwire.CheckMessage},
+	SignIn:  brainwire.SignIn{Words: []string{"login", "--device-auth"}, Way: brainwire.WayTerminal},
+	Account: account,
+	Check:   []string{"exec", "--ephemeral", "--skip-git-repo-check", brainwire.CheckMessage},
 }

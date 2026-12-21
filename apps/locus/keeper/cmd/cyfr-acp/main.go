@@ -15,10 +15,10 @@
 //
 // The program is where its vendor's installer leaves it, a word on PATH or
 // a path in the row's folder beginning with `~/` (OpenCode's); the profile
-// holds the program's install, update and version commands and its floor.
-// On a terminal it runs the program's command in its place, once that
-// installer has installed a missing program, so the person signs the
-// program in on the same row. Otherwise its one host,
+// holds the program's install, update and version commands, how it says its
+// account, and its floor. On a terminal it runs the program's command in its
+// place, so the person signs the program in on the same row, and installs
+// nothing there. Otherwise its one host,
 // Opus.Brain, speaks the brain wire to it over the `run` session's standard
 // input and output (tests/fixtures/brain_wire.json, its "comment";
 // internal/brainwire serves it), and it speaks ACP to the program it
@@ -27,8 +27,7 @@
 // standard error, its folder, its account or its tier reaches them, nor of
 // its sign-in but the page its own login names when CYFR signs it in
 // (brainwire's signin.go): the program's errors are said in the driver's
-// own words, but for the last words a refused update or install carries
-// (brainwire's program.go).
+// own words.
 //
 // CYFR's tools reach the program through CYFR's own MCP server, the stub
 // (`cyfr-stub --socket <name>`), named in every session the driver makes or

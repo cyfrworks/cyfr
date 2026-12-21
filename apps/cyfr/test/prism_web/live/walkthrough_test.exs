@@ -326,8 +326,7 @@ defmodule PrismWeb.WalkthroughTest do
   defp known!(ctx, account) do
     actor = Sanctum.Context.actor(ctx)
     {:ok, row} = Arca.ProgramStorage.get(actor, "claude-code")
-    key = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :account)
-    :ok = Arca.Cache.put(key, account, 600_000)
+    Cyfr.Test.ScriptedBackends.stands!(actor, row, account: account)
   end
 
   # Card 7 away from Aqua's page: the step is not come to again, so what

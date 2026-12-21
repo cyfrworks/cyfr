@@ -3,7 +3,7 @@
 
 defmodule Opus.Brain.Wire do
   @moduledoc """
-  The brain wire, version 13, the holder's side (`Opus.Brain`): one JSON
+  The brain wire, version 14, the holder's side (`Opus.Brain`): one JSON
   object per line over a brain driver's `run` session, commands from the
   holder and events from the driver. `tests/fixtures/brain_wire.json` binds
   this module and every driver's side (`apps/locus/keeper/internal/brainwire`,
@@ -21,7 +21,7 @@ defmodule Opus.Brain.Wire do
   read.
   """
 
-  @version 13
+  @version 14
   @max_line_bytes 1_048_576
   @max_id_bytes 256
   @max_list 1_000
@@ -38,12 +38,14 @@ defmodule Opus.Brain.Wire do
   @update_wait_ms 600_000
   # A driver's bounds on a program's login naming its page, on the
   # login's whole life, on its end after a pasted code, and on a check's
-  # one message (the vector's `link_wait_ms`, `sign_in_wait_ms`,
-  # `code_wait_ms` and `check_wait_ms`).
+  # one message, and on a whole status (the vector's `link_wait_ms`,
+  # `sign_in_wait_ms`, `code_wait_ms`, `check_wait_ms` and
+  # `status_wait_ms`).
   @link_wait_ms 60_000
   @sign_in_wait_ms 900_000
   @code_wait_ms 60_000
   @check_wait_ms 50_000
+  @status_wait_ms 50_000
   @tool_name_bytes 1..128
   # What every harness carries of a tool whole (`carried?/1`): Claude Code
   # keeps a description's first 16,384 characters, counted as JavaScript
@@ -72,7 +74,12 @@ defmodule Opus.Brain.Wire do
   # What a run of the program's own tool does, as its driver reads the
   # tool: `other` for one it does not know.
   @kinds ~w(read edit run search fetch other)
-  @accounts ~w(signed_in signed_out)
+  # What a `status` says: how the program stands, of its account, and what
+  # the driver does with it by a documented way; and what an `updated` did.
+  @programs ~w(missing blocked outdated available unknown)
+  @accounts ~w(signed_in key signed_out not_needed unknown)
+  @offers ~w(install update check)
+  @changes ~w(installed changed unchanged unknown)
   # How a program's login goes on once it has named its page.
   @ways ~w(link_code link)
   @error_types ~w(invalid_request authentication rate_limited overloaded provider_error unknown_model)
@@ -109,7 +116,8 @@ defmodule Opus.Brain.Wire do
     "update" => {~w(t id), [], %{"id" => :id}},
     "sign_in" => {~w(t id), [], %{"id" => :id}},
     "code" => {~w(t id), ~w(code), %{"id" => :id, "code" => :code}},
-    "check" => {~w(t id), [], %{"id" => :id}}
+    "check" => {~w(t id), [], %{"id" => :id}},
+    "status" => {~w(t id), [], %{"id" => :id}}
   }
 
   @events %{
@@ -120,15 +128,21 @@ defmodule Opus.Brain.Wire do
          "session" => :id,
          "fresh" => :boolean,
          "held" => :ids,
-         "account" => :account,
+         "account" => :signed_out,
          "version" => :id
        }},
     "gone" => {~w(t), [], %{}},
     "accepted" => {~w(t id), [], %{"id" => :id}},
     "later" => {~w(t id), [], %{"id" => :id}},
     "refused" =>
-      {~w(t id reason), ~w(account),
-       %{"id" => :id, "reason" => :string, "account" => :signed_out}},
+      {~w(t id reason), ~w(account program version),
+       %{
+         "id" => :id,
+         "reason" => :string,
+         "account" => :signed_out,
+         "program" => :program,
+         "version" => :id
+       }},
     "text" =>
       {~w(t gen message delta), ~w(work),
        %{"gen" => :count, "work" => :id, "message" => :id, "delta" => :string}},
@@ -166,17 +180,23 @@ defmodule Opus.Brain.Wire do
       {~w(t gen type message), ~w(work),
        %{"gen" => :count, "work" => :id, "type" => :error_type, "message" => :string}},
     "models" =>
-      {~w(t id models access), ~w(account plan default),
+      {~w(t id models access), ~w(default),
+       %{"id" => :id, "models" => :models, "access" => :choices, "default" => :id}},
+    "status" =>
+      {~w(t id program offers), ~w(version account plan connections),
        %{
          "id" => :id,
-         "models" => :models,
-         "access" => :choices,
-         "account" => :signed_in,
+         "program" => :program,
+         "offers" => :offers,
+         "version" => :id,
+         "account" => :account,
          "plan" => :plan,
-         "default" => :id
+         "connections" => :ids
        }},
     "forgot" => {~w(t id session), [], %{"id" => :id, "session" => :id}},
-    "updated" => {~w(t id after), ~w(before), %{"id" => :id, "before" => :id, "after" => :id}},
+    "updated" =>
+      {~w(t id change), ~w(before after),
+       %{"id" => :id, "change" => :change, "before" => :id, "after" => :id}},
     "signing_in" => {~w(t id way link), [], %{"id" => :id, "way" => :way, "link" => :link}},
     "ready" => {~w(t id), [], %{"id" => :id}},
     "ending" => {~w(t why), [], %{"why" => :why}}
@@ -252,6 +272,10 @@ defmodule Opus.Brain.Wire do
   @spec check_wait_ms() :: pos_integer()
   def check_wait_ms, do: @check_wait_ms
 
+  @doc "How long a driver gives a whole status, in milliseconds."
+  @spec status_wait_ms() :: pos_integer()
+  def status_wait_ms, do: @status_wait_ms
+
   @doc """
   How a program's login goes on once it has named its page, as a
   `signing_in` names it: `link_code`, the person pastes back the code the
@@ -299,9 +323,32 @@ defmodule Opus.Brain.Wire do
   @spec kinds() :: [String.t()]
   def kinds, do: @kinds
 
-  @doc "What an event may say of the program's account, as its driver read it."
+  @doc """
+  What a `status` says of the program's account, as the program's own
+  account answer does: `signed_in`, an account; `key`, a key or another
+  provider's credential set up in it; `signed_out`; `not_needed`, it asks
+  for none; and `unknown`, it has no documented way to say. None says that a
+  provider still takes the credential.
+  """
   @spec accounts() :: [String.t()]
   def accounts, do: @accounts
+
+  @doc """
+  How the row's program stands, as a `status` and a `refused` name it:
+  `missing`, no such file; `blocked`, one that cannot be run; `outdated`,
+  below its driver's floor; `available`; and `unknown`, it names no version
+  its driver reads.
+  """
+  @spec programs() :: [String.t()]
+  def programs, do: @programs
+
+  @doc "What a driver does with its program by a documented way, as a `status` offers it."
+  @spec offers() :: [String.t()]
+  def offers, do: @offers
+
+  @doc "What an update did, as an `updated` names it."
+  @spec changes() :: [String.t()]
+  def changes, do: @changes
 
   @doc "The types an `error` event names, `Prima.Model`'s refusals a harness can type."
   @spec error_types() :: [String.t()]
@@ -536,11 +583,33 @@ defmodule Opus.Brain.Wire do
       Map.has_key?(usage, "result") != Map.has_key?(usage, "total") and
         Map.has_key?(usage, "models") != (usage["accounting"] == "unavailable")
 
-  # A plan is named only beside the account it is the plan of.
-  defp one_measure?(%{"t" => "models"} = models),
-    do: not Map.has_key?(models, "plan") or Map.has_key?(models, "account")
+  # A status and a refusal name a version exactly beside a program that named
+  # one. A status names an account beside an available one alone, a plan beside an account and
+  # connections beside a key.
+  defp one_measure?(%{"t" => "status", "program" => program} = status),
+    do:
+      named?(status) and
+        (not Map.has_key?(status, "account") or program == "available") and
+        (not Map.has_key?(status, "plan") or status["account"] == "signed_in") and
+        (not Map.has_key?(status, "connections") or status["account"] == "key")
+
+  defp one_measure?(%{"t" => "refused"} = refused), do: named?(refused)
+
+  # An update's versions are the ones its change says.
+  defp one_measure?(%{"t" => "updated", "change" => change} = updated) do
+    case {change, updated["before"], updated["after"]} do
+      {"installed", nil, later} when later != nil -> true
+      {"unchanged", same, same} when same != nil -> true
+      {"changed", before, later} when before != nil and later != nil -> before != later
+      {"unknown", _before, nil} -> true
+      _another -> false
+    end
+  end
 
   defp one_measure?(_message), do: true
+
+  defp named?(event),
+    do: Map.has_key?(event, "version") == event["program"] in ~w(outdated available)
 
   defp of_type?(:id, value), do: id?(value)
   defp of_type?(:string, value), do: is_binary(value)
@@ -563,7 +632,9 @@ defmodule Opus.Brain.Wire do
   defp of_type?(:accounting, value), do: value in @accountings
   defp of_type?(:stop, value), do: value in @stops
   defp of_type?(:account, value), do: value in @accounts
-  defp of_type?(:signed_in, value), do: value == "signed_in"
+  defp of_type?(:program, value), do: value in @programs
+  defp of_type?(:change, value), do: value in @changes
+  defp of_type?(:offers, value), do: list?(value, &(&1 in @offers)) and Enum.uniq(value) == value
   defp of_type?(:signed_out, value), do: value == "signed_out"
   defp of_type?(:why, value), do: value in @endings
   defp of_type?(:way, value), do: value in @ways

@@ -18,8 +18,11 @@ its message is one of the events, with exactly its members.
 - A run session's first line is the driver's `hello`; `models` with no
   program running makes a listing session of the driver's own, removes
   its folder, leaves no process, and lists each of the program's model
-  values whole, with no efforts, the one access the driver honours and
-  that the program is signed in.
+  values whole, with no efforts, and the one access the driver honours.
+- `status` is answered from the program's own documented commands, run one
+  at a time and gone after: that it is there, its version, that it
+  offers no way to say its account, and that its driver offers a
+  check.
 - A start makes a UUID session with CYFR's server, named `cyfr-2` since
   the program lists a server of the person's own named `cyfr`, its model
   set as the session's config option, and answers `started` before any
@@ -192,12 +195,17 @@ def main():
         hello = d.expect("hello", "the driver's first line is its hello")
         expect(hello["v"] == VECTORS["version"] and hello["driver"] == "cyfr-cursor" and len(hello["boot"]) == 32,
                "hello names the wire's version, the driver and a boot of its own", hello)
+        d.send({"t": "status", "id": "sts_1"})
+        stands = d.expect("status", "status is answered by the program's own documented commands")
+        expect(stands == {"t": "status", "id": "sts_1", "program": "available", "version": "2026.11.22-e9042b2", "account": "unknown",
+                          "offers": ["check"]},
+               "it is there, at the version it names, and a program that offers no way to say its account reads unknown", stands)
+        eventually(lambda: not harnesses(stack), "the status's program to end")
         d.send({"t": "models", "id": "mdl_1"})
         listed = d.expect("models", "models with no program running is listed from a session of the driver's own")
         expect([(m["id"], m["name"], m["efforts"]) for m in listed["models"]] == LISTED
-               and listed["account"] == "signed_in"
                and listed["access"] == [{"id": "full-access", "name": "Full access, no approvals"}],
-               "each model value whole with no efforts, the driver's one access and the sign-in", listed)
+               "each model value whole with no efforts, the driver's one access", listed)
         eventually(lambda: not harnesses(stack), "the listing's programs to end")
         expect(folder(c)["sessions"] == [""], "the listing's session folder is removed", folder(c))
 
@@ -206,8 +214,8 @@ def main():
         started = d.expect("started", "a fresh start answers started, before any listing")
         expect(started.get("version") == "2026.11.22-e9042b2", "the start names the version the program names", json.dumps(started))
         first = started["session"]
-        expect(started == {"t": "started", "session": first, "fresh": True, "held": [], "version": "2026.11.22-e9042b2", "account": "signed_in"}
-               and uuid.UUID(first), "a new UUID session, holding nothing, signed in", started)
+        expect(started == {"t": "started", "session": first, "fresh": True, "held": [], "version": "2026.11.22-e9042b2"}
+               and uuid.UUID(first), "a new UUID session, holding nothing", started)
         turn = fresh_turn(d, WORK, "stp_post_1", "say hello")
         expect(turn[0] == {"t": "accepted", "id": "stp_post_1"}, "the post is accepted first", turn[0])
         streamed = "".join(e["delta"] for e in turn if e["t"] == "text")
@@ -294,7 +302,7 @@ def main():
         d.send({"t": "start", "gen": 5, "session": first, "config": {}, "system": SYSTEM,
                 "tools": [FILES], "pending": ["stp_post_1", "stp_never"]})
         resumed = d.expect("started", "a resume answers started")
-        expect(resumed == {"t": "started", "session": first, "fresh": False, "held": [], "version": "2026.11.22-e9042b2", "account": "signed_in"},
+        expect(resumed == {"t": "started", "session": first, "fresh": False, "held": [], "version": "2026.11.22-e9042b2"},
                "the session goes on by its load, and held names none", resumed)
         said = [e["text"] for e in fresh_turn(d, "trn_brain_2", "stp_post_7", "say hello") if e["t"] == "said"]
         expect(said and f"session {first}, opened by load, model default[], mode agent, tools {RELAY}:files, "

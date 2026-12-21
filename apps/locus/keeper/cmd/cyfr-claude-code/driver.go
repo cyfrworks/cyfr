@@ -270,24 +270,18 @@ func (d *driver) answer(id, ask, content string, isError bool) error {
 }
 
 // models answers the harness's model listing: from the answer its running
-// session's `initialize` gave, which reads no account and so says none, or
-// from a harness of its own, started and closed for it, when none runs.
-// That one-off listing says the account it read (`account`) and is refused
-// in `signedOutSentence` while the harness has no sign-in, so a person
-// setting the brain up reads that it is still to sign in.
+// session's `initialize` gave, or from a harness of its own, started and
+// closed for it, when none runs. It says nothing of the account
+// (status.go).
 func (d *driver) models(id string) error {
 	listing := d.listing
-	var account, plan string
 	if d.h != nil && !d.running() {
 		return d.c.Refuse(id, "The harness is starting: its models are listed once it has started.")
 	}
 	if d.h == nil {
 		var err error
-		if listing, account, plan, err = d.listOnce(); err != nil {
+		if listing, err = d.listOnce(); err != nil {
 			return d.c.Refuse(id, brainwire.Reason("Claude Code did not list its models", []byte(err.Error())))
-		}
-		if account == brainwire.SignedOut {
-			return d.c.RefuseSignedOut(id, signedOutSentence)
 		}
 	}
 	var entries []struct {
@@ -300,103 +294,25 @@ func (d *driver) models(id string) error {
 	for _, entry := range entries {
 		models = brainwire.AppendModel(models, entry.Value, entry.DisplayName, entry.Efforts)
 	}
-	return d.c.Emit(brainwire.NewEvent("models").Set("id", id).Set("models", models).Set("access", accessChoices).
-		SetOptional("account", account).SetOptional("plan", plan))
+	return d.c.Emit(brainwire.NewEvent("models").Set("id", id).Set("models", models).Set("access", accessChoices))
 }
 
 // unlistedAccess ends the driver on a start naming an access it does not
 // list.
 const unlistedAccess = "The crew member's access is not one CYFR runs Claude Code with, so nothing ran."
 
-// signedOutSentence refuses a one-off listing while Claude Code has no
-// sign-in and no key it can run with, as its `initialize` answer says.
-const signedOutSentence = "Claude Code has no sign-in or key it can use; sign it in on the program's terminal, or set a key in its settings."
-
-// providers are the providers Claude Code names as its `apiProvider`:
-// firstParty, Anthropic's own, and the others it runs on.
-var providers = map[string]bool{
-	"firstParty": true, "bedrock": true, "vertex": true, "foundry": true, "anthropicAws": true,
-	"anthropicGoogleCloud": true, "mantle": true, "gateway": true,
-}
-
-// account is what an `initialize` answer's `account` says. The answer has
-// one shape: an object whose `apiProvider` is one of providers and whose
-// `subscriptionType`, `tokenSource` and `apiKeySource` are each absent or
-// a string that is not empty, the members spelled exactly so. Anything
-// else is not known, and says nothing, so a sign-in in a shape not yet
-// seen never reads signed out.
-//
-// In that shape signed out is only what Claude Code 2.1.323 answered with
-// no sign-in and no key on an empty folder (`tokenSource` "none",
-// "firstParty", the other two absent). Signed in is only what it names: a
-// plan (all a plan's sign-in names), a token source, a key source, a dead
-// key's among them, or another provider. Nothing of the account is kept
-// but that word.
-func account(response json.RawMessage) string {
-	var answer, members map[string]json.RawMessage
-	if json.Unmarshal(response, &answer) != nil || json.Unmarshal(answer["account"], &members) != nil {
-		return ""
-	}
-	read := map[string]string{}
-	for _, name := range []string{"apiProvider", "subscriptionType", "tokenSource", "apiKeySource"} {
-		if raw, present := members[name]; present {
-			var value *string
-			if json.Unmarshal(raw, &value) != nil || value == nil || *value == "" {
-				return ""
-			}
-			read[name] = *value
-		}
-	}
-	provider := read["apiProvider"]
-	if !providers[provider] {
-		return ""
-	}
-	if provider != "firstParty" {
-		return brainwire.SignedIn
-	}
-	for _, name := range []string{"subscriptionType", "tokenSource", "apiKeySource"} {
-		if value, present := read[name]; present && value != "none" {
-			return brainwire.SignedIn
-		}
-	}
-	if len(read) == 2 && read["tokenSource"] == "none" {
-		return brainwire.SignedOut
-	}
-	return ""
-}
-
-// plan is the plan an `initialize` answer's account names, its
-// `subscriptionType`, for an account read signed in (`account`), when it
-// is a word the wire takes as a plan; "" otherwise. Nothing else of the
-// account is read.
-func plan(response json.RawMessage) string {
-	if account(response) != brainwire.SignedIn {
-		return ""
-	}
-	var answer struct {
-		Account struct {
-			SubscriptionType string `json:"subscriptionType"`
-		} `json:"account"`
-	}
-	if json.Unmarshal(response, &answer) != nil || !brainwire.IsPlan(answer.Account.SubscriptionType) {
-		return ""
-	}
-	return answer.Account.SubscriptionType
-}
-
 // listOnce starts a harness only to ask its `initialize` answer, and
-// closes it: the models it lists, and what it says of its account
-// (`account`) and its plan (`plan`). Its errors are the driver's own
+// closes it: the models it lists. Its errors are the driver's own
 // sentences, never the harness's or the system's words, since a refusal
 // carries them to the wire.
-func (d *driver) listOnce() (json.RawMessage, string, string, error) {
+func (d *driver) listOnce() (json.RawMessage, error) {
 	h, err := d.c.Spawn(append(append([]string{}, d.harnessCommand...), baseArgv...))
 	if err != nil {
-		return nil, "", "", err
+		return nil, err
 	}
 	defer h.Stop()
 	if err := h.Write(initializeLine("")); err != nil {
-		return nil, "", "", errors.New("it ended before it was asked")
+		return nil, errors.New("it ended before it was asked")
 	}
 	deadline := time.After(listingWait)
 	for {
@@ -411,17 +327,17 @@ func (d *driver) listOnce() (json.RawMessage, string, string, error) {
 				continue
 			}
 			if answer.Subtype != "success" {
-				return nil, "", "", errors.New("it refused to start")
+				return nil, errors.New("it refused to start")
 			}
 			var response struct {
 				Models json.RawMessage `json:"models"`
 			}
 			_ = json.Unmarshal(answer.Response, &response)
-			return response.Models, account(answer.Response), plan(answer.Response), nil
+			return response.Models, nil
 		case <-h.Done:
-			return nil, "", "", errors.New("it ended before it answered")
+			return nil, errors.New("it ended before it answered")
 		case <-deadline:
-			return nil, "", "", errors.New("it did not answer in time")
+			return nil, errors.New("it did not answer in time")
 		}
 	}
 }
@@ -516,7 +432,7 @@ func (d *driver) controlResponse(l harnessLine) error {
 			held = heldPosts(d.home, s.session, s.pending)
 		}
 		return d.c.Emit(brainwire.NewEvent("started").Set("session", s.session).Set("fresh", !s.resume).Set("held", held).
-			SetOptional("account", account(s.answer)).SetOptional("version", d.c.Version()))
+			SetOptional("version", d.c.Version()))
 	}
 	if a, ok := d.awaiting[answer.RequestID]; ok {
 		id := a.id

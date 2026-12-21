@@ -66,6 +66,14 @@ if (process.argv.at(-1) === '--version') {
 }
 
 const args = process.argv.slice(2);
+
+// How it stands, as `claude auth status` documents it: its JSON, and exit 0
+// while signed in.
+if (args.join(' ') === 'auth status') {
+  process.stdout.write(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: 'FAKE-ACCOUNT-CANARY@example.invalid' }, null, 2) + '\n');
+  process.exit(0);
+}
+
 const flag = (name) => {
   const at = args.indexOf(name);
   return at >= 0 ? args[at + 1] : undefined;

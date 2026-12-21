@@ -193,10 +193,10 @@ defmodule Arca.Cache.Keys do
     do: Arca.QueryHelpers.no_athanor!("Arca.Cache.Keys.tincture_scan_running/1")
 
   @doc """
-  One thing known of the program in an athanor's row at one epoch: what
-  its driver last read of the account (`:account`), last listed
-  (`:listing`), last read of the program's version (`:version`), how it
-  last answered (`:checked`), or why its last install failed (`:install`).
+  One thing known of the program in an athanor's row at one epoch: how it
+  stands, its version and its account (`:standing`), what its driver last
+  listed (`:listing`), how its last check ended (`:checked`), or why its last
+  install failed (`:install`).
   `Opus.Brain` is the one writer. The row's next epoch is another
   program's definition, of which nothing is known.
   """
@@ -207,7 +207,7 @@ defmodule Arca.Cache.Keys do
         what
       )
       when is_binary(athanor_id) and athanor_id != "" and
-             what in [:account, :listing, :version, :checked, :install],
+             what in [:standing, :listing, :checked, :install],
       do: {id, {:brain_known, athanor_id, row_id, epoch, what}}
 
   def brain_known(%Prima.Actor{}, _row_id, _epoch, _what),

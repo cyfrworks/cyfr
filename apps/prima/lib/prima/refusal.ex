@@ -1076,6 +1076,16 @@ defmodule Prima.Refusal do
   defp row(:packs_moved),
     do: {:conflict, "Your packs changed while this program was starting; start it again."}
 
+  # A program's update, which runs beside nothing else in its folder
+  # (`Opus.Programs.Box`, "Sessions").
+  defp row(:program_updating),
+    do: {:conflict, "The program is being updated. Try again once that is over."}
+
+  defp row(:program_in_use),
+    do:
+      {:conflict,
+       "The program is in use: close its terminal, or let its sign-in or its work end, then update it."}
+
   # A program's driver on another brain wire, as a one command of it
   # answers; a turn says it as its start's failure (`start_failed/2`).
   defp row(:old_driver), do: {:unavailable, "The program's #{@old_wire} #{@old_wire_remedy}"}

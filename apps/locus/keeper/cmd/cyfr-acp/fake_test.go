@@ -848,16 +848,22 @@ func fakeACP() int {
 					"agentInfo":   map[string]any{"name": "OpenCode", "version": version}})
 			case m.Method == "initialize":
 				version := "1.5.16"
+				auth := map[string]any{"logout": map[string]any{}}
+				if os.Getenv("FAKE_AUTH_STATUS") != "" {
+					auth["status"] = map[string]any{}
+				}
 				sessionCaps := map[string]any{"close": map[string]any{}, "load": map[string]any{}, "list": map[string]any{}}
 				if os.Getenv("FAKE_NO_RESUME") == "" {
 					sessionCaps["resume"] = map[string]any{}
 				}
 				caps := map[string]any{"loadSession": os.Getenv("FAKE_NO_LOAD") == "", "promptCapabilities": map[string]any{"image": true, "audio": false, "embeddedContext": true},
-					"sessionCapabilities": sessionCaps, "auth": map[string]any{"logout": map[string]any{}},
+					"sessionCapabilities": sessionCaps, "auth": auth,
 					"_meta": map[string]any{"antigravity": map[string]any{"tier": true, "systemPrompt": map[string]any{"append": os.Getenv("FAKE_NO_APPEND") == ""}}}}
 				answer(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": caps,
 					"agentInfo":   map[string]any{"name": "Antigravity ACP Server", "version": version},
 					"authMethods": []any{map[string]any{"id": "oauth-personal", "name": "Log in with Google"}}})
+			case m.Method == "auth/status" && os.Getenv("FAKE_AUTH_STATUS") != "":
+				answer(m.ID, json.RawMessage(os.Getenv("FAKE_AUTH_STATUS")))
 			case signedOut && strings.HasPrefix(m.Method, "session/") && m.Method != "session/cancel":
 				failWith(m.ID, -32000, "Authentication required")
 			case m.Method == "session/new":

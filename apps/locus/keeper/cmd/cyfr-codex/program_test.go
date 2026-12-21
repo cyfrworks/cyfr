@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -113,15 +114,15 @@ func TestAListingNamesCodexsDefault(t *testing.T) {
 
 // codexInstallerStandIn is what a stand-in curl hands Codex's installer
 // command: an installer that records whether CODEX_NON_INTERACTIVE is set
-// in its environment, in `$HOME/<file>`, and puts a stand-in codex where
-// OpenAI's installer leaves it.
+// in its environment, in `$HOME/saw`, and puts a stand-in codex where
+// OpenAI's installer leaves it, which records the words of its update there.
 const codexInstallerStandIn = `#!/bin/sh
 cat <<'SCRIPT'
 printf '%s\n' "${CODEX_NON_INTERACTIVE-unset}" >> "$HOME/saw"
 mkdir -p "$HOME/.local/bin"
 cat > "$HOME/.local/bin/codex" <<'CODEX'
 #!/bin/sh
-case "$1" in --version) echo "codex-cli 0.167.0" ;; *) printf '%s\n' "$*" > "$HOME/ran" ;; esac
+case "$1" in --version) echo "codex-cli 0.167.0" ;; update) echo "$*" >> "$HOME/saw" ;; *) printf '%s\n' "$*" > "$HOME/ran" ;; esac
 CODEX
 chmod 755 "$HOME/.local/bin/codex"
 SCRIPT
@@ -146,31 +147,57 @@ func codexHomeWithCurl(t *testing.T) string {
 	return home
 }
 
-// Codex's installer, run to install on the terminal and again to update,
-// sees CODEX_NON_INTERACTIVE set, so it never asks on a terminal whether to
-// start Codex, which the driver starts, here on its device login, as CYFR
-// opens its sign-in.
-func TestCodexsInstallerSeesItsQuestionSwitchedOff(t *testing.T) {
+// Codex is installed by OpenAI's installer, which sees CODEX_NON_INTERACTIVE
+// set, so it asks nothing, and updated by its own `codex update`. Its
+// sign-in on a terminal is its device login.
+func TestCodexIsInstalledByItsInstallerAndUpdatedByItsOwnCommand(t *testing.T) {
 	home := codexHomeWithCurl(t)
+	for _, wants := range []map[string]any{
+		{"t": "updated", "id": "u1", "change": "installed", "after": "0.167.0"},
+		{"t": "updated", "id": "u1", "change": "unchanged", "before": "0.167.0", "after": "0.167.0"},
+	} {
+		s := startDriverWith(t, home, []string{"codex"}, func(c *brainwire.Conn) { c.Runs(program, []string{"codex"}, home) })
+		s.expect("hello")
+		s.send(map[string]any{"t": "update", "id": "u1"})
+		if e := s.expect("updated"); !reflect.DeepEqual(e, wants) {
+			t.Fatalf("%v, not %v", e, wants)
+		}
+		s.end()
+	}
+	if saw, _ := os.ReadFile(filepath.Join(home, "saw")); string(saw) != "1\nupdate\n" {
+		t.Fatalf("the installer once, asking nothing, then Codex's own update: %q", saw)
+	}
 	_, tty := openPTY(t)
 	cmd := exec.Command(os.Args[0], "codex", brainwire.SignInWord)
 	cmd.Env = append(os.Environ(), driverMainEnv+"=1")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = tty, tty, tty
 	if err := cmd.Run(); err != nil {
-		t.Fatalf("the terminal installs codex and runs it: %v", err)
+		t.Fatalf("the terminal runs codex: %v", err)
 	}
-	ran, _ := os.ReadFile(filepath.Join(home, "ran"))
-	if string(ran) != "login --device-auth\n" {
-		t.Fatalf("codex ran with the words once installed: %q", ran)
+	if ran, _ := os.ReadFile(filepath.Join(home, "ran")); string(ran) != "login --device-auth\n" {
+		t.Fatalf("its sign-in is the device login: %q", ran)
 	}
-	s := startDriverWith(t, home, []string{"codex"}, func(c *brainwire.Conn) { c.Runs(program, []string{"codex"}, home) })
-	s.expect("hello")
-	s.send(map[string]any{"t": "update", "id": "u1"})
-	if e := s.expect("updated"); e["before"] != "0.167.0" || e["after"] != "0.167.0" {
-		t.Fatalf("the update ran: %v", e)
-	}
-	saw, _ := os.ReadFile(filepath.Join(home, "saw"))
-	if string(saw) != "1\n1\n" {
-		t.Fatalf("the installer and the updater each saw CODEX_NON_INTERACTIVE=1: %q", saw)
+}
+
+// What a status says of the account is Codex's own `account/read` answer,
+// asked with no thread and no turn; one that did not say leaves it out.
+func TestAStatusSaysWhatCodexsAccountReadSays(t *testing.T) {
+	for _, c := range accountAnswers {
+		t.Run(c.answer, func(t *testing.T) {
+			t.Setenv("FAKE_ACCOUNT", c.answer)
+			s := startProgram(t)
+			s.expect("hello")
+			s.send(map[string]any{"t": "status", "id": "s1"})
+			e := s.expect("status")
+			if e["program"] != "available" || e["version"] != "0.167.0" || e["account"] != c.says || e["plan"] != c.plan {
+				t.Fatalf("%v, not %v and the plan %v", e, c.says, c.plan)
+			}
+			if asked, _ := os.ReadFile(filepath.Join(s.home, "asked")); string(asked) != "initialize\ninitialized\naccount/read\n" {
+				t.Fatalf("nothing else is asked of Codex: %q", asked)
+			}
+			if strings.Contains(s.output(), "FAKE-ACCOUNT-CANARY") {
+				t.Fatal("nothing of the account's email reaches the wire")
+			}
+		})
 	}
 }

@@ -18,8 +18,12 @@ exactly its members.
   version and a boot of its own; `models` with no program running makes a
   listing session of the driver's own, leaves no process of it and no file
   of that session, and lists each model with the efforts the program has a
-  variant of, the one access the driver honours, full access with no
-  approvals, and that the program is signed in.
+  variant of and the one access the driver honours, full access with no
+  approvals.
+- `status` is answered from the program's own documented commands, run one
+  at a time and gone after: that it is there, its version, its login by
+  the exit of `agy login --status` and never its words, and that its driver
+  offers a check.
 - A start makes a session with CYFR's server and the start's instructions
   in agy's own place for them, its model and effort set as the session's
   config options, and `started` names the new session once the stub has
@@ -202,14 +206,19 @@ def main():
         hello = d.expect("hello", "the driver's first line is its hello")
         expect(hello["v"] == VECTORS["version"] and hello["driver"] == "cyfr-antigravity" and len(hello["boot"]) == 32,
                "hello names the wire's version, the driver and a boot of its own", hello)
+        d.send({"t": "status", "id": "sts_1"})
+        stands = d.expect("status", "status is answered by the program's own documented commands")
+        expect(stands == {"t": "status", "id": "sts_1", "program": "available", "version": "1.5.28", "account": "signed_in",
+                          "offers": ["check"]},
+               "it is there, at the version it names, signed in by its login's own status, and is offered a check", stands)
+        eventually(lambda: not harnesses(stack), "the status's program to end")
         d.send({"t": "models", "id": "mdl_1"})
         listed = d.expect("models", "models with no program running is listed from a session of the driver's own")
         expect([(m["id"], m["efforts"]) for m in listed["models"]] == LISTED
                and listed["models"][0]["name"] == "Gemini 4 Neon"
-               and listed["account"] == "signed_in"
                and listed["access"] == [{"id": "full-access", "name": "Full access, no approvals"}],
-               "the listing is the session's models, each with the efforts it has a variant of, the driver's one "
-               "access and the sign-in", listed)
+               "the listing is the session's models, each with the efforts it has a variant of, and the driver's one "
+               "access", listed)
         eventually(lambda: not harnesses(stack), "the listing's program to end")
         expect(home_has(c, SHARED[0]) and not home_has(c, f"{CLI}/*/*.db")
                and not home_has(c, f"{CLI}/brain/*") and not home_has(c, f"{CLI}/annotations/*"),
@@ -219,10 +228,10 @@ def main():
         d.send({"t": "start", "gen": 4, "config": {"model": "gemini-3.8-flash", "effort": "medium", "access": "full-access"},
                 "system": SYSTEM, "tools": [FILES]})
         started = d.expect("started", "a fresh start answers started")
-        expect(started.get("version") == "1.5.16", "the start names the version the program names", json.dumps(started))
+        expect(started.get("version") == "1.5.28", "the start names the version the program names", json.dumps(started))
         first = started["session"]
-        expect(started == {"t": "started", "session": first, "fresh": True, "held": [], "version": "1.5.16", "account": "signed_in"}
-               and len(first) == 36, "a new session holding nothing, signed in", started)
+        expect(started == {"t": "started", "session": first, "fresh": True, "held": [], "version": "1.5.28"}
+               and len(first) == 36, "a new session holding nothing", started)
         turn = fresh_turn(d, WORK, "stp_post_1", "say hello")
         expect(turn[0] == {"t": "accepted", "id": "stp_post_1"}, "the post is accepted first", turn[0])
         streamed = "".join(e["delta"] for e in turn if e["t"] == "text")
@@ -320,7 +329,7 @@ def main():
         d.send({"t": "start", "gen": 5, "session": first, "config": {"model": "gemini-4-neon"}, "system": SYSTEM,
                 "tools": [FILES], "pending": ["stp_post_1", "stp_never"]})
         resumed = d.expect("started", "a resume answers started")
-        expect(resumed == {"t": "started", "session": first, "fresh": False, "held": [], "version": "1.5.16", "account": "signed_in"},
+        expect(resumed == {"t": "started", "session": first, "fresh": False, "held": [], "version": "1.5.28"},
                "the resumed session is the same, and held names none, since agy returns no prompt's id", resumed)
         said = [e["text"] for e in fresh_turn(d, "trn_brain_2", "stp_post_7", "say hello") if e["t"] == "said"]
         expect(said and f"session {first}, opened by resume, model gemini-4-neon, effort high, mode default, tools mcp_cyfr_files, "
@@ -335,7 +344,7 @@ def main():
         d.expect("hello", "a process of the loading row says hello")
         d.send({"t": "start", "gen": 6, "session": first, "config": {}, "system": SYSTEM, "tools": [FILES]})
         loaded = d.expect("started", "a resume agy answers by loading answers started")
-        expect(loaded == {"t": "started", "session": first, "fresh": False, "held": [], "version": "1.5.16", "account": "signed_in"},
+        expect(loaded == {"t": "started", "session": first, "fresh": False, "held": [], "version": "1.5.28"},
                "the loaded session is the same, holding none", loaded)
         turn = fresh_turn(d, "trn_brain_3", "stp_post_8", "say hello")
         said = [e["text"] for e in turn if e["t"] == "said"]

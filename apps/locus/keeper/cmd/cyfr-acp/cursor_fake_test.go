@@ -538,10 +538,16 @@ func fakeCursor() int {
 				capabilities, _ = m.Params["clientCapabilities"].(map[string]any)
 				meta, _ := capabilities["_meta"].(map[string]any)
 				picker = meta["parameterizedModelPicker"] == true
-				answer(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": os.Getenv("FAKE_NO_LOAD") == "",
+				var auth any
+				if os.Getenv("FAKE_AUTH_STATUS") != "" {
+					auth = map[string]any{"status": map[string]any{}}
+				}
+				answer(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": os.Getenv("FAKE_NO_LOAD") == "", "auth": auth,
 					"mcpCapabilities": map[string]any{"http": true, "sse": true}, "promptCapabilities": map[string]any{"audio": false, "embeddedContext": false, "image": true},
 					"sessionCapabilities": map[string]any{"list": map[string]any{}}},
 					"authMethods": []any{map[string]any{"id": "cursor_login", "name": "Cursor Login"}}})
+			case m.Method == "auth/status" && os.Getenv("FAKE_AUTH_STATUS") != "":
+				answer(m.ID, json.RawMessage(os.Getenv("FAKE_AUTH_STATUS")))
 			case signedOut && (m.Method == "session/new" || m.Method == "session/load" || m.Method == "session/list"):
 				if m.Method == "session/load" {
 					logLine("load " + str("sessionId"))

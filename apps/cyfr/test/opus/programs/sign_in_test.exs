@@ -126,16 +126,8 @@ defmodule Opus.Programs.SignInTest do
         assert %{"t" => "code", "id" => code_id, "code" => ^pasted} = line = sent()
         say(fake, row, %{"t" => "accepted", "id" => code_id})
 
-        %{"t" => "models", "id" => listing} = driver!(fake, row)
-
-        say(fake, row, %{
-          "t" => "models",
-          "id" => listing,
-          "models" => [],
-          "access" => [],
-          "account" => "signed_in",
-          "plan" => "Max"
-        })
+        %{"t" => "status", "id" => status} = driver!(fake, row)
+        say(fake, row, Scripted.status(status, %{"plan" => "Max"}))
 
         {signed, Task.await(task, 10_000), line}
       end)
@@ -159,7 +151,7 @@ defmodule Opus.Programs.SignInTest do
     assert ChatFixture.leaks(pasted, driver: line) == [{:term, :driver}]
   end
 
-  test "a refused code and a login whose account answer names none are refused in CYFR's " <>
+  test "a refused code and a login that left its program signed out are refused in CYFR's " <>
          "own sentences, and no answer, log, request record, stored row, file or cache entry " <>
          "keeps the page or the code",
        %{fake: fake, ctx: ctx, row: row} do
@@ -186,16 +178,14 @@ defmodule Opus.Programs.SignInTest do
         task = sign_in.()
         %{"t" => "code", "id" => code_id} = sent()
         say(fake, row, %{"t" => "accepted", "id" => code_id})
-        %{"t" => "models", "id" => listing} = driver!(fake, row)
-        say(fake, row, %{"t" => "models", "id" => listing, "models" => [], "access" => []})
+        %{"t" => "status", "id" => status} = driver!(fake, row)
+        say(fake, row, Scripted.status(status, %{"account" => "signed_out"}))
         [code_refused, Task.await(task, 10_000)]
       end)
 
     assert answers == [
              {:error, {:conflict, refused}},
-             {:error,
-              {:conflict,
-               "claude-code's own account answer does not say it signed in; sign in again."}}
+             {:error, {:conflict, "claude-code says it is not signed in. Sign in again."}}
            ]
 
     {:ok, records} = Sanctum.CallLog.list(ctx, tool: "programs")
@@ -343,7 +333,7 @@ defmodule Opus.Programs.SignInTest do
 
     refute_received {:session, "open", _open, _fields}
 
-    # The person's check, as the page's Check again sends it.
+    # The person's check, as the page's Check sends it.
     check = fn reply ->
       task =
         Task.async(fn ->

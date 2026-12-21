@@ -42,6 +42,7 @@ defmodule Aqua.FacadeTest do
     model_status: 2,
     models: 1,
     models: 2,
+    nothing_known: 0,
     offered_pack_sheet: 2,
     offered_share: 2,
     offerings: 3,

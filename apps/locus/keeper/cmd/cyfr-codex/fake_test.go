@@ -56,7 +56,8 @@ import (
 // `initialize`, writes a canary to its standard error, which the driver
 // must never pass on, and keeps a sign-in, `auth.json`, while
 // FAKE_SIGNED_OUT is unset; FAKE_ACCOUNT, when set, is its account's
-// answer, or "fail". A resume sends the thread's last total again
+// answer, or "fail". Each method asked is kept in `$HOME/asked`. A resume
+// sends the thread's last total again
 // unless FAKE_NO_REPEAT is set, and is refused in words other than a
 // missing rollout's while FAKE_RESUME_FAIL is set. A thread whose rollout
 // file is empty is refused in Codex's words for it. An injection
@@ -398,6 +399,10 @@ func fakeCodex() int {
 				methodsMu.Lock()
 				methods = append(methods, m.Method)
 				methodsMu.Unlock()
+				if log, err := os.OpenFile(filepath.Join(os.Getenv("HOME"), "asked"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+					fmt.Fprintln(log, m.Method)
+					log.Close()
+				}
 			}
 			switch {
 			case m.Method == "" && len(m.ID) > 0:

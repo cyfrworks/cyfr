@@ -57,26 +57,43 @@ func reached(err error, what string) error {
 type oneOff struct {
 	p *brainwire.Process
 	n int
-	// wait bounds each request's answer, each its own.
+	// wait bounds each request's answer, each its own, and stop, where it is
+	// set, closes when it is to answer no more.
 	wait time.Duration
+	stop <-chan struct{}
+	init initialized
+	caps agentCapabilities
 }
 
+// openOneOff starts the program for a session of the driver's own, one it
+// can drive.
 func (d *driver) openOneOff() (*oneOff, error) {
+	o, err := d.greet()
+	if err == nil && unqualified(d.p, o.init, o.caps) {
+		o.close()
+		err = errors.New("it is no version CYFR drives")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return o, nil
+}
+
+// greet starts the program and reads what it answers `initialize` with, at
+// CYFR's protocol version.
+func (d *driver) greet() (*oneOff, error) {
 	p, err := d.c.Spawn(append(append([]string{}, d.harnessCommand...), d.p.args...))
 	if err != nil {
 		return nil, err
 	}
-	o := &oneOff{p: p, wait: d.answerWait}
+	o := &oneOff{p: p, wait: d.answerWait, stop: d.stop}
 	answer, err := o.call("initialize", initializeParams(d.p))
-	if err == nil {
-		var init initialized
-		var caps agentCapabilities
-		switch {
-		case answer.Error != nil || json.Unmarshal(answer.Result, &init) != nil:
-			err = errors.New("it refused to start")
-		case json.Unmarshal(init.Capabilities, &caps) != nil || unqualified(d.p, init, caps):
-			err = errors.New("it is no version CYFR drives")
-		}
+	switch {
+	case err != nil:
+	case answer.Error != nil || json.Unmarshal(answer.Result, &o.init) != nil:
+		err = errors.New("it refused to start")
+	case json.Unmarshal(o.init.Capabilities, &o.caps) != nil || string(o.init.ProtocolVersion) != strconv.Itoa(protocolVersion):
+		err = errors.New("it is no version CYFR drives")
 	}
 	if err != nil {
 		o.close()
@@ -115,7 +132,9 @@ func (o *oneOff) call(method string, params any) (rpc, error) {
 		case <-o.p.Done:
 			return rpc{}, errors.New("it ended before it answered")
 		case <-deadline:
-			return rpc{}, errors.New("it did not answer in time")
+			return rpc{}, brainwire.ErrUnanswered
+		case <-o.stop:
+			return rpc{}, brainwire.ErrUnanswered
 		}
 	}
 }
@@ -129,20 +148,23 @@ type listing struct {
 	efforts map[string][]string
 }
 
-// listOnce makes a listing session and answers what it offers, or says the
-// program is signed out, the one shape its profile names.
-func (d *driver) listOnce() (listing, string, error) {
+// errSignedOut is a session the program refused with its signed-out code.
+var errSignedOut = errors.New("it has no sign-in it can use")
+
+// listOnce makes a listing session and answers what it offers, or
+// errSignedOut.
+func (d *driver) listOnce() (listing, error) {
 	records, err := homepath.Walk(d.home, listingRecords, true)
 	if err != nil {
-		return listing{}, "", reached(err, "its listing records could not be reached")
+		return listing{}, reached(err, "its listing records could not be reached")
 	}
 	defer records.Close()
 	if err := d.forgetInterrupted(records); err != nil {
-		return listing{}, "", err
+		return listing{}, err
 	}
 	record, err := holdRecord(records, d.c.Boot)
 	if err != nil {
-		return listing{}, "", reached(err, "its listing record could not be made")
+		return listing{}, reached(err, "its listing record could not be made")
 	}
 	// Removed while its lock is held, then released, unless its session
 	// could not be removed, which a later listing removes by it.
@@ -155,55 +177,54 @@ func (d *driver) listOnce() (listing, string, error) {
 	}()
 	folders, err := homepath.Walk(d.home, listingFolders, true)
 	if err != nil {
-		return listing{}, "", reached(err, "its listing folder could not be made")
+		return listing{}, reached(err, "its listing folder could not be made")
 	}
 	defer folders.Close()
 	if folders.RemoveAll(d.c.Boot) != nil {
-		return listing{}, "", errors.New("its listing folder could not be made")
+		return listing{}, errors.New("its listing folder could not be made")
 	}
 	folder, err := folders.Folder(d.c.Boot, true)
 	if err != nil {
-		return listing{}, "", reached(err, "its listing folder could not be made")
+		return listing{}, reached(err, "its listing folder could not be made")
 	}
-	folder.Close()
 	defer folders.RemoveAll(d.c.Boot)
+	folder.Close()
 	o, err := d.openOneOff()
 	if err != nil {
-		return listing{}, "", err
+		return listing{}, err
 	}
 	answer, err := o.call("session/new", map[string]any{"cwd": folder.Path(), "mcpServers": []any{}})
 	if err != nil {
 		o.close()
-		return listing{}, "", err
+		return listing{}, err
 	}
 	if answer.Error != nil {
 		o.close()
 		if answer.Error.Code == d.p.signedOut {
-			return listing{}, brainwire.SignedOut, nil
+			return listing{}, errSignedOut
 		}
-		return listing{}, "", errors.New("it refused to open a session to list them")
+		return listing{}, errors.New("it refused to open a session")
 	}
-	var listed sessionAnswer
-	_ = json.Unmarshal(answer.Result, &listed)
-	// A session CYFR cannot name is no positive answer, nor one it can
-	// forget.
-	if !d.p.sessionID(listed.SessionID) {
+	var session sessionAnswer
+	_ = json.Unmarshal(answer.Result, &session)
+	// A session CYFR cannot name is none it can forget.
+	if !d.p.sessionID(session.SessionID) {
 		o.close()
-		return listing{}, "", errors.New("it opened no session CYFR can name")
+		return listing{}, errors.New("it opened no session CYFR can name")
 	}
-	_, _ = record.WriteString(listed.SessionID)
-	out := listing{answer: listed}
+	_, _ = record.WriteString(session.SessionID)
+	out := listing{answer: session}
 	if d.p.efforts != nil {
-		out.efforts = d.p.efforts(o, listed)
+		out.efforts = d.p.efforts(o, session)
 	}
-	_, _ = o.call("session/close", map[string]any{"sessionId": listed.SessionID})
+	_, _ = o.call("session/close", map[string]any{"sessionId": session.SessionID})
 	var gone error
 	if d.p.deletes {
-		gone = d.deleteIn(o, listed.SessionID)
+		gone = d.deleteIn(o, session.SessionID)
 	}
 	o.close()
-	keep = gone != nil || d.removeFiles(listed.SessionID) != nil
-	return out, d.p.sessionAccount(), nil
+	keep = gone != nil || d.removeFiles(session.SessionID) != nil
+	return out, nil
 }
 
 // selectEach selects each model the listing session offers in turn and

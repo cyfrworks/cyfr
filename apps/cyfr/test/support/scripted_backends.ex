@@ -329,6 +329,22 @@ defmodule Cyfr.Test.ScriptedBackends do
   end
 
   @doc """
+  End every terminal of `server`'s owner, as its program ending of itself,
+  and leave what its driver is asked running.
+  """
+  def end_terminals(%{agent: agent}, server) do
+    Agent.update(agent, fn st ->
+      sessions =
+        Map.new(st.sessions, fn {id, s} ->
+          ends? = elem(s.owner, 1) == server and s.mode != :run
+          {id, if(ends?, do: %{s | running: false}, else: s)}
+        end)
+
+      %{st | sessions: sessions}
+    end)
+  end
+
+  @doc """
   End every session of `server`'s owner as memory would, by `cause`
   (`:cap`, `:machine` or `:either`): every later answer of each says it
   ended and carries `ended_by`, as the service's does.
@@ -447,6 +463,62 @@ defmodule Cyfr.Test.ScriptedBackends do
     case Jason.decode!(line) do
       %{"t" => ^type} = command -> {session, command}
       _other -> sent!(type)
+    end
+  end
+
+  @doc """
+  Sets what is known of how `row`'s program stands, as its last status left
+  it (`t:Opus.Brain.standing/0`): `known` over a program there, whose driver
+  runs its updater and its check.
+  """
+  @spec stands!(Sanctum.Context.t() | Prima.Actor.t(), map(), Enumerable.t()) :: :ok
+  def stands!(%Sanctum.Context{} = ctx, row, known),
+    do: stands!(Sanctum.Context.actor(ctx), row, known)
+
+  def stands!(%Prima.Actor{} = actor, row, known) do
+    there = %{
+      program: :available,
+      version: "1.0.0",
+      account: nil,
+      plan: nil,
+      connections: [],
+      unanswered: nil,
+      login: nil,
+      moved: false
+    }
+
+    known = Map.new(known)
+    offers = for step <- offers(known[:program] || :available), do: String.to_existing_atom(step)
+    known = there |> Map.put(:offers, offers) |> Map.merge(known)
+    key = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :standing)
+    :ok = Arca.Cache.put(key, known, :timer.hours(1))
+  end
+
+  @doc """
+  A driver's answer to the `status` whose id is `id`: a program there, at
+  1.0.0, signed in, with `says` over it; a nil member is left out.
+  """
+  @spec status(String.t(), map()) :: map()
+  def status(id, says \\ %{}) do
+    %{
+      "t" => "status",
+      "id" => id,
+      "program" => "available",
+      "version" => "1.0.0",
+      "account" => "signed_in",
+      "offers" => offers(says["program"] || "available")
+    }
+    |> Map.merge(says)
+    |> Map.reject(fn {_member, value} -> value == nil end)
+  end
+
+  # What a driver does with a program that stands so.
+  defp offers(program) do
+    case to_string(program) do
+      "available" -> ["update", "check"]
+      "outdated" -> ["update"]
+      "missing" -> ["install"]
+      _blocked_or_unknown -> []
     end
   end
 

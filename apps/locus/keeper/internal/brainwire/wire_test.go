@@ -35,6 +35,10 @@ type wireVectors struct {
 	Stops        []string            `json:"stops"`
 	Phases       []string            `json:"phases"`
 	Accounts     []string            `json:"accounts"`
+	Programs     []string            `json:"programs"`
+	Changes      []string            `json:"changes"`
+	Offers       []string            `json:"offers"`
+	StatusWait   int64               `json:"status_wait_ms"`
 	ErrorTypes   []string            `json:"error_types"`
 	Blocks       []json.RawMessage   `json:"blocks"`
 	MediaTypes   map[string][]string `json:"media_types"`
@@ -125,7 +129,7 @@ var typeNames = map[fieldType]string{
 	tID: "id", tString: "string", tDetail: "detail", tCount: "count", tBoolean: "boolean", tObject: "object", tIDs: "ids",
 	tStrings: "strings", tContent: "content", tTools: "tools", tConfig: "config", tCounts: "counts",
 	tModels: "models", tChoices: "choices", tModelCounts: "model_counts", tPhase: "phase", tErrorType: "error_type",
-	tAccounting: "accounting", tStop: "stop", tAccount: "account", tSignedIn: "signed_in", tSignedOut: "signed_out", tWhy: "why", tKind: "kind",
+	tAccounting: "accounting", tStop: "stop", tAccount: "account", tSignedOut: "signed_out", tProgram: "program", tChange: "change", tOffers: "offers", tWhy: "why", tKind: "kind",
 	tCode: "code", tLink: "link", tWay: "way", tPlan: "plan",
 }
 
@@ -154,8 +158,8 @@ func TestTheWiresBoundsAndVocabulariesAreTheVectors(t *testing.T) {
 		t.Fatalf("the vectors' version and bounds are %d, %d, %d, %d, %d, %d, %d", v.Version, v.MaxLineBytes, v.MaxIDBytes, v.MaxList, v.MaxDetail, v.VersionWait, v.UpdateWait)
 	}
 	if v.LinkWait != LinkWait.Milliseconds() || v.SignInWait != SignInWait.Milliseconds() ||
-		v.CodeWait != CodeWait.Milliseconds() || v.CheckWait != CheckWait.Milliseconds() || !reflect.DeepEqual(ways, v.Ways) || v.SignInWord != SignInWord {
-		t.Fatalf("a sign-in's and a check's bounds and ways are the vectors': %d, %d, %d, %d, %v", v.LinkWait, v.SignInWait, v.CodeWait, v.CheckWait, v.Ways)
+		v.CodeWait != CodeWait.Milliseconds() || v.CheckWait != CheckWait.Milliseconds() || v.StatusWait != StatusWait.Milliseconds() || !reflect.DeepEqual(ways, v.Ways) || v.SignInWord != SignInWord {
+		t.Fatalf("a sign-in's, a check's and a status's bounds and ways are the vectors': %d, %d, %d, %d, %d, %v", v.LinkWait, v.SignInWait, v.CodeWait, v.CheckWait, v.StatusWait, v.Ways)
 	}
 	config := map[string]string{}
 	for name, ft := range configTypes {
@@ -163,7 +167,8 @@ func TestTheWiresBoundsAndVocabulariesAreTheVectors(t *testing.T) {
 	}
 	if !reflect.DeepEqual(config, v.Config) || !reflect.DeepEqual(CountNames, v.Counts) ||
 		!reflect.DeepEqual(accountings, v.Accountings) || !reflect.DeepEqual(stops, v.Stops) ||
-		!reflect.DeepEqual(phases, v.Phases) || !reflect.DeepEqual(accounts, v.Accounts) || !reflect.DeepEqual(errorTypes, v.ErrorTypes) ||
+		!reflect.DeepEqual(phases, v.Phases) || !reflect.DeepEqual(accounts, v.Accounts) ||
+		!reflect.DeepEqual(programs, v.Programs) || !reflect.DeepEqual(changes, v.Changes) || !reflect.DeepEqual(offers, v.Offers) || !reflect.DeepEqual(errorTypes, v.ErrorTypes) ||
 		!reflect.DeepEqual(mediaTypes, v.MediaTypes) || !reflect.DeepEqual(nativeEvents, v.Native) ||
 		!reflect.DeepEqual(whyCodes(), v.Endings) || !reflect.DeepEqual(kinds, v.Kinds) {
 		t.Fatal("the configuration, counts, accountings, stops, phases, accounts, error types, media types, native events, endings and kinds are the vectors'")

@@ -53,9 +53,6 @@ type SignIn struct {
 	Hosts []string
 }
 
-// CheckMessage is the one short message a check sends its program.
-const CheckMessage = "Reply with the single word OK."
-
 const (
 	// LinkWait bounds a login's naming of its page (the vector's
 	// link_wait_ms).
@@ -66,8 +63,6 @@ const (
 	// CodeWait bounds a login's end after a pasted code (the vector's
 	// code_wait_ms).
 	CodeWait = time.Minute
-	// CheckWait bounds a check's one message (the vector's check_wait_ms).
-	CheckWait = 50 * time.Second
 	// maxLoginLine bounds one line of a login's output: past it, nothing
 	// more of the output is read.
 	maxLoginLine = 64 << 10
@@ -380,46 +375,6 @@ func (c *Conn) ended(id, title string, l *login, given bool, bound time.Duration
 	return refuse(title + "'s sign-in ended before it signed in; sign in again.")
 }
 
-// startCheck answers `check` (the wire's comment): the program sent one
-// short message by its own words, answered `ready` once it answered and
-// ended well, or `refused`, the driver's kind with the program's last
-// words, its output's and standard error's.
-func (c *Conn) startCheck(id string) error {
-	p := c.program
-	if p == nil || len(p.Check) == 0 {
-		return c.Refuse(id, "This row's command runs no program CYFR checks.")
-	}
-	path, err := exec.LookPath(c.run[0])
-	if err != nil {
-		return c.Refuse(id, fmt.Sprintf("%s is not installed in this row's folder yet; install it first.", p.Title))
-	}
-	argv := append(append([]string{}, c.run...), p.Check...)
-	var answer *Event
-	c.runAside(func(cancel <-chan struct{}) {
-		cmd := exec.Command(path, argv[1:]...)
-		cmd.Args = argv
-		cmd.Dir = c.home
-		out, st, err := runBounded(cmd, c.checkWait(), cancel)
-		refuse := func(kind string) { answer = NewEvent("refused").Set("id", id).Set("reason", Reason(kind, out)) }
-		switch {
-		case err != nil:
-			refuse(p.Title + " did not start for CYFR's check")
-		case st == 0:
-			answer = NewEvent("ready").Set("id", id)
-		case st < 0:
-			refuse(fmt.Sprintf("%s did not answer CYFR's check within %s", p.Title, span(c.checkWait())))
-		default:
-			refuse(p.Title + " did not answer CYFR's check")
-		}
-	}, func(stopped bool) error {
-		if stopped {
-			return nil
-		}
-		return c.Emit(answer)
-	})
-	return nil
-}
-
 // span says a bound as a person reads it.
 func span(d time.Duration) string {
 	switch {
@@ -434,7 +389,6 @@ func span(d time.Duration) string {
 func (c *Conn) linkWait() time.Duration   { return orDefault(c.LinkWait, LinkWait) }
 func (c *Conn) signInWait() time.Duration { return orDefault(c.SignInWait, SignInWait) }
 func (c *Conn) codeWait() time.Duration   { return orDefault(c.CodeWait, CodeWait) }
-func (c *Conn) checkWait() time.Duration  { return orDefault(c.CheckWait, CheckWait) }
 
 func orDefault(d, otherwise time.Duration) time.Duration {
 	if d > 0 {

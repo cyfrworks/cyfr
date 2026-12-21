@@ -116,20 +116,24 @@ defmodule PrismWeb.ProgramsLive do
   A brain's row (`programs.list`'s `brain`, `Opus.Brain.brain_row?/1`)
   says its program's state in the words the Aqua page gives it
   (`PrismWeb.SetUpComponent.state_words/2`) from what is known of it
-  (`Aqua.known_program/2`), never asking it: Ready only once its account
-  answer said signed in, and Not checked while nothing at all is known,
-  since the page claims no install it has not heard of. Its button is
+  (`Aqua.known_program/2`): Ready only once it said it is signed in, and
+  Not checked while nothing at all is known. Under its name stands the
+  version it last named. Its button is
   its next step, which opens Set up on it. Used by names the crew members
   whose `"program"` is the row's name (the `aqua` tool's list) and the one
-  Aqua runs on. Opening the page asks no program anything, and a step of
-  Set up, or its terminal's end, reads the list again. Its Settings show
-  its Version, `—` while nothing is known, and **Update**, which runs the
+  Aqua runs on. A brain's program that is on, of which no status has said how
+  it stands or whose last one did not answer, is asked as the page opens, one
+  after another; so do its Refresh, an install's end and a terminal's in
+  Set up ask it (`SetUpComponent.status/2`). No message is sent by any.
+  Its Settings show
+  its Version, `—` while nothing is known, and **Update**, or Not offered
+  where its driver runs no updater of its vendor's; Update runs the
   program's own updater (`programs.upgrade` with the row's id and
   epoch as the page read them, so a row replaced or changed since runs
   nothing): the row says `Updating…` and offers nothing else until the
-  answer, then one line, `Already the newest: <version>`, `Updated from
-  <before> to <after>`, or the refusal's own words, the updater's among
-  them. The line stays on that row until the page is opened again or the
+  answer, then one line, `Unchanged: still <version>`, `Updated from
+  <before> to <after>`, `It ended well, and names no version CYFR reads`, or
+  the refusal's own words. The line stays on that row until the page is opened again or the
   row's next Update answers; an answer that did not come claims no
   outcome, and the version shown stays the one known. After **Reset
   folder** nothing is known of the program.
@@ -253,9 +257,9 @@ defmodule PrismWeb.ProgramsLive do
       |> assign(:set_up, nil)
       |> assign(:set_up_start, nil)
       |> assign(:terminal_refused, nil)
-      # The program asked whether the person signed it in on Set up's
-      # terminal, while it is (`looked/3`).
-      |> assign(:looking, nil)
+      # The programs asked how they stand, the first one out, each a press's
+      # or the page's as it opened (`looked/3`).
+      |> assign(:asks, [])
       # The terminal Set up opens, while it is opened: its program, whether
       # it is its own (`:own`) or its sign-in's (`:sign_in`, `:unwanted`
       # once the person closed it as it opened), and what is opened after it.
@@ -301,14 +305,7 @@ defmodule PrismWeb.ProgramsLive do
         {:noreply, socket}
 
       _brain ->
-        start =
-          case params["start"] do
-            "sign_in" -> :sign_in
-            "check" -> :check
-            "install" -> :install
-            _none -> nil
-          end
-
+        start = SetUpComponent.start(params["start"])
         {:noreply, assign(socket, set_up: name, set_up_start: start, terminal_refused: nil)}
     end
   end
@@ -497,6 +494,10 @@ defmodule PrismWeb.ProgramsLive do
   # The program's own updater, for the row as the page read it: its id and
   # epoch go with the press, and a row replaced or changed since runs
   # nothing.
+  # Refresh: the program asked how it stands.
+  def handle_event("ask_program", %{"program" => name}, socket) when is_binary(name),
+    do: {:noreply, looked(socket, name, :press)}
+
   def handle_event("upgrade", %{"name" => name, "id" => id, "epoch" => epoch}, socket) do
     case Integer.parse(epoch) do
       {epoch, ""} ->
@@ -585,7 +586,9 @@ defmodule PrismWeb.ProgramsLive do
 
   @impl true
   def handle_info(:load, socket) do
-    {:noreply, socket |> refresh_servers() |> assign(:loading, false) |> unheard()}
+    socket = socket |> refresh_servers() |> assign(:loading, false)
+    unsaid = Enum.filter(socket.assigns.servers, &unsaid?/1)
+    {:noreply, Enum.reduce(unsaid, socket, &looked(&2, &1.name, :load))}
   end
 
   def handle_info({:focus, name}, socket) do
@@ -601,7 +604,7 @@ defmodule PrismWeb.ProgramsLive do
   # A program's sign-in ended, wherever it was shown: the program is asked
   # whether it signed in, once a page.
   def handle_info(%Cyfr.Bus.Program{kind: :ended, sign_in: true, name: name}, socket),
-    do: {:noreply, looked(socket, name)}
+    do: {:noreply, looked(socket, name, :press)}
 
   def handle_info(%Cyfr.Bus.Program{}, socket), do: {:noreply, load_running(socket)}
 
@@ -624,7 +627,7 @@ defmodule PrismWeb.ProgramsLive do
   # A row expanded here and disabled elsewhere has its details read again:
   # a disabled row's `get` starts nothing, so it is read in place.
   def handle_info(%Cyfr.Bus.ProgramRows{}, socket) do
-    socket = refresh_servers(socket)
+    socket = socket |> refresh_servers() |> looks_moved()
     name = socket.assigns.expanded_name
 
     case Enum.find(socket.assigns.servers, &(&1[:name] == name)) do
@@ -634,30 +637,36 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   # What Set up asks of the page (`PrismWeb.SetUpComponent`): the
-  # program's row made, which the person confirms; the list read again
-  # once a step moved the program or its sign-in finished; its own
+  # program's row made, which the person confirms; the program asked how it
+  # stands, by a press or once an install moved it; the list read again once
+  # a step that answered left something known; its own
   # terminal opened in the window, or given up; the window closed, its
   # terminal given up with it. An install runs on when the window closes:
   # the program's row says that it runs, and why it was refused.
   def handle_info({:set_up, :create, name}, socket),
     do: {:noreply, socket |> SetUpComponent.create(name) |> created()}
 
-  def handle_info({:set_up, moved, _name}, socket) when moved in [:moved, :signed_in],
-    do: {:noreply, refresh_servers(socket)}
+  def handle_info({:set_up, :ask, name}, socket), do: {:noreply, looked(socket, name, :press)}
 
-  # A check that ended says nothing of the account, so a program of whose
-  # account nothing is known is asked.
-  def handle_info({:set_up, :checked, _name}, socket),
-    do: {:noreply, socket |> refresh_servers() |> unheard()}
+  def handle_info({:set_up, :learnt, _name}, socket), do: {:noreply, refresh_servers(socket)}
+
+  def handle_info({:set_up, :moved, name}, socket),
+    do: {:noreply, socket |> refresh_servers() |> look_moved(name)}
+
+  # What the window's install or update did, which the row keeps.
+  def handle_info({:set_up, :did, name, words}, socket),
+    do: {:noreply, row_said(socket, name, [words])}
 
   def handle_info({:set_up, :install_refused, name, sentence}, socket),
     do: {:noreply, row_refused(socket, name, sentence)}
 
   # A check, an install or an update is over, here or on another screen.
   def handle_info({:DOWN, monitor, :process, pid, _reason} = down, socket) do
-    if {pid, monitor} in socket.assigns.watching,
-      do: {:noreply, refresh_servers(socket)},
-      else: unexpected(down, socket)
+    if {pid, monitor} in socket.assigns.watching do
+      {:noreply, socket |> refresh_servers() |> looks_moved(true)}
+    else
+      unexpected(down, socket)
+    end
   end
 
   def handle_info({:set_up, :terminal, name, what}, socket),
@@ -696,17 +705,14 @@ defmodule PrismWeb.ProgramsLive do
   def handle_async({:call, _working}, {:exit, _reason}, socket), do: {:noreply, socket}
 
   # The program answered, or did not: what is known of it now is its
-  # owner's (`Aqua.known_program/2`).
+  # owner's (`Aqua.known_program/2`), and the next that waits is asked.
   def handle_async({:look, {name, tag}}, _answer, socket),
     do:
       CyfrWeb.ContextGuard.deliver(
-        unlooked(socket, name),
+        socket |> unasked(name) |> next_look(),
         tag,
         &{:noreply, refresh_servers(&1)}
       )
-
-  defp unlooked(%{assigns: %{looking: name}} = socket, name), do: assign(socket, :looking, nil)
-  defp unlooked(socket, _another), do: socket
 
   # ————— a row's call —————
 
@@ -918,14 +924,9 @@ defmodule PrismWeb.ProgramsLive do
     do: row_refused(socket, name, "Reset failed: #{error_message(reason)}")
 
   # An Update's one line, on its own row.
-  defp answered(socket, {:upgrade, id}, {:ok, %{before: nil, after: later}}),
-    do: update_line(socket, id, "Installed #{later}")
-
-  defp answered(socket, {:upgrade, id}, {:ok, %{before: same, after: same}}),
-    do: update_line(socket, id, "Already the newest: #{same}")
-
-  defp answered(socket, {:upgrade, id}, {:ok, %{before: before, after: later}}),
-    do: update_line(socket, id, "Updated from #{before} to #{later}")
+  defp answered(socket, {:upgrade, id}, {:ok, %{change: _change} = did}) do
+    update_line(socket, id, SetUpComponent.did_words(did))
+  end
 
   defp answered(socket, {:upgrade, id}, {:error, reason}),
     do: update_line(socket, id, error_message(reason))
@@ -1446,52 +1447,99 @@ defmodule PrismWeb.ProgramsLive do
   def terminal_ended(socket, %{panel: "set-up", sign_in: true} = terminal),
     do: socket |> SetUpComponent.terminal_left(terminal) |> load_running()
 
-  def terminal_ended(socket, %{panel: "set-up"}),
-    do: socket |> load_running() |> refresh_servers()
+  def terminal_ended(socket, %{panel: "set-up", name: name}),
+    do: socket |> load_running() |> looked(name, :press)
 
   def terminal_ended(socket, _ended), do: load_running(socket)
 
-  # The program asked whether it is signed in, by its own account answer
-  # (`Aqua.program_listing/2`), off the page's process: its row and its
-  # window read Checking… until it answered.
-  defp looked(socket, name) do
+  # The program asked how it stands (`SetUpComponent.status/2`), off the
+  # page's process, one at a time: a press before what the page asks as it
+  # opens, and one that is asked or waits not again. While a press's is out
+  # or waits its row and its window read Checking….
+  defp looked(socket, name, by) do
+    asks = socket.assigns.asks
+    {out, waiting} = Enum.split(asks, 1)
+
+    cond do
+      by == :load and List.keymember?(asks, name, 0) ->
+        socket
+
+      asks == [] ->
+        socket |> assign(:asks, [{name, by}]) |> next_look() |> marked()
+
+      List.keymember?(out, name, 0) ->
+        socket |> assign(:asks, [{name, :again} | waiting]) |> marked()
+
+      true ->
+        waiting = List.keydelete(waiting, name, 0)
+        waiting = if by == :press, do: [{name, by} | waiting], else: waiting ++ [{name, by}]
+        socket |> assign(:asks, out ++ waiting) |> marked()
+    end
+  end
+
+  # Whether a brain's program that is on is asked as the page opens: no
+  # status has said how it stands since something changed it, or the last
+  # one did not answer (`Opus.Brain.known/3`).
+  defp unsaid?(%{brain: %{known: %{unsaid: true}}, enabled: enabled}), do: enabled != false
+  defp unsaid?(_server), do: false
+
+  # The ask out ended. One pressed for again meanwhile, by a person or a
+  # sign-in's end, is served by it, unless none is known to have answered: a
+  # sign-in ended as this one did, and that ask is of after it.
+  defp unasked(%{assigns: %{asks: [{name, by} | waiting]}} = socket, name) do
+    known = Aqua.known_program(socket.assigns.context, %{"program" => name})
+    again = if by == :again and known.unanswered != nil, do: [{name, :press}], else: []
+    assign(socket, :asks, again ++ waiting)
+  end
+
+  defp unasked(socket, name), do: update(socket, :asks, &List.keydelete(&1, name, 0))
+
+  # The first that waits is asked, once none is out.
+  defp next_look(%{assigns: %{asks: [{name, _by} | _waiting]}} = socket) do
     ctx = socket.assigns.context
     tag = CyfrWeb.ContextGuard.capture(ctx)
 
-    socket
-    |> assign(:looking, name)
-    |> update(:servers, &being_asked(&1, name))
-    |> start_async(
+    start_async(
+      socket,
       {:look, {name, tag}},
-      fn ->
-        run_to_end(ctx.instance, fn -> Aqua.program_listing(ctx, %{"program" => name}) end)
-      end,
+      fn -> run_to_end(ctx.instance, fn -> SetUpComponent.status(ctx, name) end) end,
       supervisor: Prism.TaskSupervisor
     )
   end
 
-  # A program signed in on its terminal that is known to have been asked,
-  # but nothing of its account, as after a sign-in this page did not see
-  # end, is asked as the page opens and once a check of it ended.
-  defp unheard(socket) do
-    unheard =
-      Enum.find(socket.assigns.servers, fn server ->
-        match?(%{sign_in: :terminal}, Opus.Programs.Definition.brain(server[:name])) and
-          server[:enabled] != false and
-          match?(
-            %{brain: %{known: %{account: nil, checked: %{}, install: nil, installing: false}}},
-            server
-          )
-      end)
+  defp next_look(socket), do: socket
 
-    if unheard, do: looked(socket, unheard.name), else: socket
+  # Each program that something changed since a status last said how it
+  # stands, an update or a turn's news of its account: asked once, whichever
+  # word of it came first. One that did not answer is asked at a press, and
+  # one of which nothing was ever said, a row still to be installed, only
+  # once an install of it is `over?`, however it ended.
+  defp looks_moved(socket, over? \\ false) do
+    names = for %{brain: %{}, name: name} <- socket.assigns.servers, do: name
+    Enum.reduce(names, socket, &look_moved(&2, &1, over?))
   end
 
-  # The list with the program `name`, asked now, so marked; nil marks none.
-  defp being_asked(servers, name) do
+  defp look_moved(socket, name, over? \\ false) do
+    server = Enum.find(socket.assigns.servers, &(&1[:name] == name))
+
+    if server && unsaid?(server) &&
+         match?(%{unanswered: nil, program: p} when over? or p != nil, server.brain.known) &&
+         not List.keymember?(socket.assigns.asks, name, 0),
+       do: looked(socket, name, :press),
+       else: socket
+  end
+
+  defp marked(socket), do: update(socket, :servers, &being_asked(&1, socket.assigns.asks))
+
+  # The list, each program with whether it is said to be asked: a press's
+  # ask, and any of one nothing is known of.
+  defp being_asked(servers, asks) do
     Enum.map(servers, fn
-      %{name: ^name, brain: %{known: known} = brain} = server ->
-        %{server | brain: %{brain | known: %{known | account: :checking}}}
+      %{name: name, brain: %{known: known} = brain} = server ->
+        nothing? = known.program == nil and known.unanswered == nil
+        by = with {_name, by} <- List.keyfind(asks, name, 0), do: by
+        asking? = by in [:press, :again] or (nothing? and (by != nil or known.asking))
+        %{server | brain: %{brain | known: %{known | asking: asking?}}}
 
       server ->
         server
@@ -1645,7 +1693,7 @@ defmodule PrismWeb.ProgramsLive do
   defp put_servers(socket, {servers, unread}),
     do:
       socket
-      |> assign(servers: being_asked(servers, socket.assigns.looking), servers_unread: unread)
+      |> assign(servers: being_asked(servers, socket.assigns.asks), servers_unread: unread)
       |> watch_programs()
 
   # Each check, install and update out of a listed brain's program, whoever began
@@ -1674,9 +1722,7 @@ defmodule PrismWeb.ProgramsLive do
   # Each brain's row in `list` (`programs.list`'s `brain`) with
   # `:brain`: its id and epoch as listed, which its Update carries, what is
   # known of its program (`Aqua.known_program/2`, which asks it nothing),
-  # its crew and which of them Aqua runs on. Nothing known of it at all, no
-  # list it gave among it, is not checked: the page claims no install it
-  # has not heard of. A list it gave answered, as on Aqua's page.
+  # its crew and which of them Aqua runs on.
   defp with_brains(ctx, list) do
     {crew, runs_on} =
       if Enum.any?(list, & &1[:brain]), do: crew(ctx), else: {%{}, nil}
@@ -1690,7 +1736,7 @@ defmodule PrismWeb.ProgramsLive do
           id: id,
           epoch: epoch,
           version: known.version,
-          known: %{known | account: account(known)},
+          known: known,
           crew: names,
           runs_on: if(runs_on in names, do: runs_on)
         })
@@ -1699,9 +1745,6 @@ defmodule PrismWeb.ProgramsLive do
         Map.delete(server, :brain)
     end)
   end
-
-  defp account(%{account: nil, version: nil, checked: nil, listing: nil}), do: :not_checked
-  defp account(%{account: account}), do: account
 
   # The enabled crew members' names by the program each names, as the
   # `aqua` tool lists them, and the member Aqua runs on; none when they
@@ -1923,6 +1966,15 @@ defmodule PrismWeb.ProgramsLive do
                     >
                       {kind(server)}
                     </span>
+                    <span
+                      :if={
+                        version = server[:brain] && SetUpComponent.version_words(server[:brain].known)
+                      }
+                      class="block text-note text-text-muted"
+                      data-test="program-row-version"
+                    >
+                      {version}
+                    </span>
                   </td>
                   <%!-- Stacked, who uses it and its memory are the row's third
                         line, each named, since no header stands above them. --%>
@@ -2019,16 +2071,17 @@ defmodule PrismWeb.ProgramsLive do
                     </div>
                   </td>
                 </tr>
-                <%!-- Why its program's last install failed, the owner's
-                      word, while no press on the row answered since. --%>
+                <%!-- Why its program's last install failed or it last did not
+                      answer, or what one that cannot be run needs, while no
+                      press on the row answered since. --%>
                 <tr
-                  :if={!(@answer && @answer.at == server[:name]) && install_failed(server)}
+                  :if={!(@answer && @answer.at == server[:name]) && trouble(server)}
                   class="block @4xl:table-row"
-                  data-install-failed={server[:name]}
+                  data-trouble={server[:name]}
                 >
                   <td colspan="5" class="block min-w-0 px-4 pb-3 @4xl:table-cell">
                     <p role="status" class="text-note text-status-warning wrap-anywhere">
-                      {install_failed(server)}
+                      {trouble(server)}
                     </p>
                   </td>
                 </tr>
@@ -2137,7 +2190,7 @@ defmodule PrismWeb.ProgramsLive do
 
     # Asked once the sign-in the person closed as it opened has ended.
     ending? = match?({^name, :unwanted, _next}, assigns.opening)
-    known = if known && ending?, do: %{known | account: :checking}, else: known
+    known = if known && ending?, do: %{known | asking: true}, else: known
     SetUpComponent.facts(row, known, assigns.terminal_refused)
   end
 
@@ -2159,10 +2212,11 @@ defmodule PrismWeb.ProgramsLive do
 
   defp known(%{name: name, brain: %{known: known}}), do: %{name => known}
 
-  defp install_failed(%{brain: %{known: known}}), do: SetUpComponent.install_failed(known)
-  defp install_failed(_server), do: nil
+  defp trouble(%{brain: %{known: known}}), do: SetUpComponent.trouble(known)
+  defp trouble(_server), do: nil
 
   defp not_there?(%{brain: %{known: %{install: %{}}}}), do: true
+  defp not_there?(%{brain: %{known: %{program: :missing}}}), do: true
   defp not_there?(_server), do: false
 
   defp title(server) do
@@ -2933,7 +2987,7 @@ defmodule PrismWeb.ProgramsLive do
         Updating…
       </span>
       <.button
-        :if={!acting?(@acting, %{name: @name})}
+        :if={!acting?(@acting, %{name: @name}) and SetUpComponent.offers?(@brain.known, :update)}
         variant="ghost"
         size="sm"
         phx-click="upgrade"
@@ -2945,6 +2999,16 @@ defmodule PrismWeb.ProgramsLive do
       >
         Update
       </.button>
+      <span
+        :if={
+          @brain.known.program == :available and not @brain.known.unsaid and
+            not SetUpComponent.offers?(@brain.known, :update)
+        }
+        class="text-text-muted"
+        data-test="update-not-offered"
+      >
+        Update not offered
+      </span>
       <span
         :if={@line && !acting?(@acting, %{name: @name})}
         class="block text-text-secondary"

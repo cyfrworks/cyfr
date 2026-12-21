@@ -528,10 +528,12 @@ defmodule Aqua.Harness.Program do
   defp refused_open(work, {:no_room, held, names}),
     do: {:refused, {:program_full, work.title, held, names}}
 
-  # A program that loads the person's packs did not open for them: said
-  # as the refusal says it (`Prima.Refusal`).
-  defp refused_open(_work, packs) when packs in [:packs_unready, :packs_moved],
-    do: {:refused, packs}
+  # A program that loads the person's packs did not open for them, or one
+  # being updated did not open at all: said as the refusal says it
+  # (`Prima.Refusal`).
+  defp refused_open(_work, reason)
+       when reason in [:packs_unready, :packs_moved, :program_updating],
+       do: {:refused, reason}
 
   defp refused_open(work, _unavailable), do: refused(work, :unreached)
 

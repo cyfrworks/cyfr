@@ -106,6 +106,9 @@ type driver struct {
 	socketName, stub, server string
 	// answerWait and listWait are the driver's bounds (the constants).
 	answerWait, listWait time.Duration
+	// stop, for a driver made for one status or check, closes when it is to
+	// answer no more (status.go).
+	stop <-chan struct{}
 
 	inbox chan func() error
 	sock  *toolSocket
@@ -458,14 +461,13 @@ func (d *driver) models(id string) error {
 	// program that starts on its last model has none of (lastModel).
 	var byDefault string
 	if d.h == nil || d.p.efforts != nil {
-		var account string
 		var err error
-		listed, account, err = d.listOnce()
+		listed, err = d.listOnce()
+		if errors.Is(err, errSignedOut) {
+			return d.c.RefuseSignedOut(id, d.p.signedOutSentence)
+		}
 		if err != nil {
 			return d.c.Refuse(id, brainwire.Reason(d.p.title+" did not list its models", []byte(err.Error())))
-		}
-		if account == brainwire.SignedOut {
-			return d.c.RefuseSignedOut(id, d.p.signedOutSentence)
 		}
 		if !d.p.lastModel {
 			byDefault = currentModel(listed.answer)
@@ -478,7 +480,7 @@ func (d *driver) models(id string) error {
 		choices = append(choices, a.Choice)
 	}
 	return d.c.Emit(brainwire.NewEvent("models").Set("id", id).Set("models", listedModels(listed.answer, listed.efforts)).Set("access", choices).
-		SetOptional("account", d.p.sessionAccount()).SetOptional("default", byDefault))
+		SetOptional("default", byDefault))
 }
 
 // ---------------------------------------------------------------------------
@@ -645,13 +647,12 @@ func (d *driver) configure(s *starting) error {
 }
 
 // started answers the start once the session answered and the stub listed
-// CYFR's tools: a session the program answered is its positive sign-in
-// answer, but for a program that answers unsigned (sessionAccount). A
-// load's replay is never passed on, so `held` names none.
+// CYFR's tools, which says nothing of the account. A load's replay is never
+// passed on, so `held` names none.
 func (d *driver) started(s *starting) error {
 	d.starting = nil
 	return d.c.Emit(brainwire.NewEvent("started").Set("session", d.session).Set("fresh", !s.resume).Set("held", []string{}).
-		SetOptional("account", d.p.sessionAccount()).SetOptional("version", d.c.Version()))
+		SetOptional("version", d.c.Version()))
 }
 
 // startedSignedOut answers a start the program refused for want of a

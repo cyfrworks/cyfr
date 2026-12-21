@@ -3,8 +3,8 @@
 
 defmodule Aqua.PacksRefusalTest do
   @moduledoc """
-  A program that loads the person's packs and did not open for them, told
-  as the refusal says it (`Prima.Refusal`) wherever it is opened for them:
+  A program that loads the person's packs and did not open for them, or did
+  not open beside its own update, told as the refusal says it (`Prima.Refusal`) wherever it is opened for them:
   Aqua's turn on it (`Aqua.Harness.Program`) and the list of its models on
   the Aqua page (`PrismWeb.AquaLive`).
   """
@@ -90,6 +90,20 @@ defmodule Aqua.PacksRefusalTest do
 
     expected = Prima.Refusal.message(:packs_moved)
     assert {:failed, ^expected} = Task.await(loop, 30_000)
+  end
+
+  test "a turn on Claude Code while it is updated says so",
+       %{ctx: ctx, thread: thread, row: row} do
+    updating = Task.async(fn -> Opus.Brain.update(ctx, row.id, row.epoch) end)
+    assert_receive {:session, "recv", %{"after" => 0}, _fields}, 5_000
+    turn = accept!(ctx, thread, row, "hello")
+
+    expected = "The program is being updated. Try again once that is over."
+
+    assert {:failed, ^expected} =
+             Task.await(Task.async(fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn.id) end), 30_000)
+
+    Task.shutdown(updating, :brutal_kill)
   end
 
   test "the list of Claude Code's models, its packs not made ready, says so",

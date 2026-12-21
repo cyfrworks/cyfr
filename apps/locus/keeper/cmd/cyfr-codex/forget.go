@@ -222,22 +222,25 @@ func readRollout(path string, each func(rolloutEntry)) error {
 	}
 }
 
-// oneOff is an app-server of a command's own, started for one request and
-// closed after: a removal or a listing when no session runs. Its errors are
-// the driver's own sentences, never Codex's or the system's words, since a
-// refusal carries them to the wire.
+// oneOff is an app-server of a command's own, started for a few requests
+// and closed after: a removal, a listing or a status. Its errors
+// are the driver's own sentences, never Codex's or the system's words,
+// since a refusal carries them to the wire.
 type oneOff struct {
-	p        *brainwire.Process
-	n        int
-	deadline <-chan time.Time
+	p *brainwire.Process
+	n int
+	// stop closes when it is to answer no more.
+	stop <-chan struct{}
 }
 
-func (d *driver) openOneOff() (*oneOff, error) {
-	p, err := d.c.Spawn(append(append([]string{}, d.harnessCommand...), appServer))
+// openOneOff starts an app-server by `spawn` and says hello to it, for at
+// most until `stop` closes.
+func openOneOff(spawn func(words ...string) (*brainwire.Process, error), stop <-chan struct{}) (*oneOff, error) {
+	p, err := spawn(appServer)
 	if err != nil {
 		return nil, err
 	}
-	o := &oneOff{p: p, deadline: time.After(oneOffWait)}
+	o := &oneOff{p: p, stop: stop}
 	answer, err := o.call(initializeLine)
 	if err == nil && answer.Error != nil {
 		err = errors.New("it refused to start")
@@ -250,6 +253,16 @@ func (d *driver) openOneOff() (*oneOff, error) {
 		return nil, err
 	}
 	return o, nil
+}
+
+// openOneOff is one of the driver's own for a removal or a listing, for at
+// most oneOffWait.
+func (d *driver) openOneOff() (*oneOff, error) {
+	stop := make(chan struct{})
+	time.AfterFunc(oneOffWait, func() { close(stop) })
+	return openOneOff(func(words ...string) (*brainwire.Process, error) {
+		return d.c.Spawn(append(append([]string{}, d.harnessCommand...), words...))
+	}, stop)
 }
 
 // call writes the request `build` makes and reads to its answer; the
@@ -285,8 +298,8 @@ func (o *oneOff) call(build func(id string) []byte) (rpc, error) {
 			}
 		case <-o.p.Done:
 			return rpc{}, errors.New("it ended before it answered")
-		case <-o.deadline:
-			return rpc{}, errors.New("it did not answer in time")
+		case <-o.stop:
+			return rpc{}, brainwire.ErrUnanswered
 		}
 	}
 }
@@ -294,26 +307,13 @@ func (o *oneOff) call(build func(id string) []byte) (rpc, error) {
 func (o *oneOff) close() { o.p.Stop() }
 
 // listOnce is Codex's model listing, every page of it up to listingPages,
-// read once Codex's account read says it has a sign-in (`signedOut`),
-// from an app-server of its own, with the plan that read names
-// (`planOf`).
-func (d *driver) listOnce() ([]json.RawMessage, string, string, error) {
+// from an app-server of its own.
+func (d *driver) listOnce() ([]json.RawMessage, error) {
 	o, err := d.openOneOff()
 	if err != nil {
-		return nil, "", "", err
+		return nil, err
 	}
 	defer o.close()
-	read, err := o.call(func(id string) []byte { return request(id, "account/read", map[string]any{}) })
-	if err != nil {
-		return nil, "", "", err
-	}
-	if read.Error != nil {
-		return nil, "", "", errors.New("its account could not be read")
-	}
-	account := accountOf(read)
-	if account == brainwire.SignedOut {
-		return nil, account, "", nil
-	}
 	var listing []json.RawMessage
 	cursor := ""
 	for pages := 0; pages < listingPages; pages++ {
@@ -323,14 +323,14 @@ func (d *driver) listOnce() ([]json.RawMessage, string, string, error) {
 		}
 		answer, err := o.call(func(id string) []byte { return request(id, "model/list", params) })
 		if err != nil {
-			return nil, "", "", err
+			return nil, err
 		}
 		var page struct {
 			Data       []json.RawMessage `json:"data"`
 			NextCursor *string           `json:"nextCursor"`
 		}
 		if answer.Error != nil || json.Unmarshal(answer.Result, &page) != nil {
-			return nil, "", "", errors.New("it refused to list them")
+			return nil, errors.New("it refused to list them")
 		}
 		listing = append(listing, page.Data...)
 		if page.NextCursor == nil || *page.NextCursor == "" {
@@ -338,5 +338,5 @@ func (d *driver) listOnce() ([]json.RawMessage, string, string, error) {
 		}
 		cursor = *page.NextCursor
 	}
-	return listing, account, planOf(read), nil
+	return listing, nil
 }

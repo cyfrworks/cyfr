@@ -173,6 +173,39 @@ defmodule Arca.Cache do
   end
 
   @doc """
+  Replace the value of `key` by `fun` of the one kept, nil while none is,
+  for `ttl_ms` from now, in one step: a value another process wrote
+  meanwhile is given to `fun` again, so of two that add to one value neither
+  loses the other's part. `fun` may therefore run more than once.
+  """
+  @spec update(term(), non_neg_integer(), (term() | nil -> term())) ::
+          :ok | {:error, :cache_unavailable}
+  def update(key, ttl_ms, fun) when is_function(fun, 1) do
+    now = System.monotonic_time(:millisecond)
+
+    replaced? =
+      case :ets.lookup(@table_name, key) do
+        [] ->
+          :ets.insert_new(@table_name, {key, fun.(nil), now + ttl_ms})
+
+        [{^key, value, expires_at}] ->
+          next = fun.(if now < expires_at, do: value)
+
+          # The row as read alone is replaced, by its key, value and expiry.
+          :ets.select_replace(@table_name, [
+            {{key, :"$1", :"$2"}, [{:"=:=", :"$1", {:const, value}}, {:"=:=", :"$2", expires_at}],
+             [{{{:const, key}, {:const, next}, now + ttl_ms}}]}
+          ]) == 1
+      end
+
+    if replaced?, do: :ok, else: update(key, ttl_ms, fun)
+  rescue
+    ArgumentError ->
+      Logger.warning("[Arca.Cache] ETS table #{@table_name} not available during update")
+      with :ok <- Arca.Cache.Sweeper.ensure_table(), do: put(key, fun.(nil), ttl_ms)
+  end
+
+  @doc """
   Match entries by key pattern, filtering out expired entries.
 
   The pattern is matched against the key portion of the ETS tuple.
