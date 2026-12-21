@@ -2165,7 +2165,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     >
       <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @md:grid-cols-[11rem_minmax(0,1fr)_minmax(0,8rem)_auto]">
         <span class="flex min-w-0 items-center gap-2.5">
-          <.face src={@face} class={["h-12 w-12", @disabled? && "opacity-50"]} />
+          <.face src={@face} class={["h-12 w-12", @disabled? && "grayscale"]} />
           <span class={[
             "truncate text-note font-medium",
             if(@disabled?, do: "text-text-muted", else: "text-text-primary")

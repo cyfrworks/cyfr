@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#543440">
+  <g transform="translate(-69.5385 -45.9709) scale(3.344121)">
+    <g transform="translate(59 88) scale(0.25)">
+      <g stroke-linecap="round" stroke-linejoin="round">
+        <path d="M81 24H110L89 69H117L69 137L79 86H50Z" fill="var(--main, #543440)" />
+        <g data-from="48">
+          <path d="M88 37H96L74 78H98L78 108L86 80H64Z" fill="var(--glow, #55d5ef)" />
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>
