@@ -33,6 +33,7 @@
 //   or of all, a page of two at a time.
 // - The check's question is answered only in a session of no server, in the
 //   mode `cyfr-check` its own folder's configuration denies every tool and
+//   on `probe/plain`, the model the proof asks for and no session's own, and
 //   asks no title in; in any other it fails.
 // - A prompt is a turn, by the words of its last text block: `hello` runs
 //   its own `read` and replies naming the session, the request that opened
@@ -216,10 +217,10 @@ function toolCall(id, name, kind, rawInput) {
 
 async function turn(words, texts, earlier) {
   if (words === 'Reply with the single word OK.') {
-    if (current.mode === 'cyfr-check' && servers.size === 0 && toolless(session.cwd)) return reply('OK');
+    if (current.mode === 'cyfr-check' && current.model === 'probe/plain' && servers.size === 0 && toolless(session.cwd)) return reply('OK');
     const id = active;
     active = null;
-    return fail(id, -32603, 'Internal error: this check could run a tool', { service: 'session' });
+    return fail(id, -32603, 'Internal error: this check could run a tool, or is of another model', { service: 'session' });
   }
   if (words.includes('hello')) {
     const end = toolCall(`call_${crypto.randomInt(2 ** 47)}`, 'read', 'read', { path: path.join(home, 'notes.md') });

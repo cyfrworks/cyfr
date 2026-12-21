@@ -7,18 +7,17 @@
 // writes, and keeps its sessions in its HOME, the kept folder,
 // as agy does.
 //
-// - Run with `--output-format json models` it prints its models as agy does,
-//   each a model at one of its thinking levels, and with `conversations clean
-//   --yes ID` it removes the conversation of that full id, keeping its logs,
-//   as agy keeps them; a flag after the id is an id it does not have.
+// - Run with `conversations clean --yes ID` it removes the conversation of
+//   that full id, keeping its logs, as agy keeps them; a flag after the id is
+//   an id it does not have.
 // - It refuses to start without the one argument a session takes, `acp`.
 // - `initialize` answers agy's protocol 1, its version and capabilities:
-//   load, resume, close and list of a session, embedded context in a
-//   prompt, and no removal of a session and no `systemPrompt`.
+//   load, resume, close and list of a session (which leaves out one with
+//   no prompt yet), embedded context in a prompt, and no removal of a
+//   session and no `systemPrompt`.
 // - `session/new` answers the session with its models, modes and config
-//   options (model, which also takes a variant's id, a model at a level;
-//   thought_level; mode) and the account's tier in
-//   its `_meta`, then starts each stdio server its `mcpServers` names (the
+//   options (model, thought_level, mode, each taking the values it
+//   lists) and the account's tier in its `_meta`, then starts each stdio server its `mcpServers` names (the
 //   image's cyfr-stub in socket mode), speaks MCP to it as agy does
 //   (`server/discover`, `initialize`, `tools/list`) and calls its tools
 //   through its own `call_mcp_tool`. `session/resume` of a session the folder holds
@@ -77,11 +76,6 @@ const cli = path.join(gemini, 'antigravity-cli');
 const VARIANTS = [['gemini-4-neon-high', 'Gemini 4 Neon (High)'], ['gemini-4-neon-low', 'Gemini 4 Neon (Low)'],
   ['gemini-3.8-flash-high', 'Gemini 3.8 Flash (High)'], ['gemini-3.8-flash-medium', 'Gemini 3.8 Flash (Medium)'], ['gpt-oss-120b-medium', 'GPT-OSS 120B (Medium)']];
 const words = process.argv.slice(2);
-if (words.join(' ') === '--output-format json models') {
-  process.stdout.write(JSON.stringify({ conversation_id: '', status: 'SUCCESS', response: VARIANTS.map((v) => v.join('\t')).join('\n'),
-    command: { name: 'models', data: { models: VARIANTS.map(([id, label]) => ({ id, label })) } } }) + '\n');
-  process.exit(0);
-}
 if (words[0] === 'conversations' && words[1] === 'clean') {
   const ids = words.slice(words[2] === '--yes' ? 3 : 2);
   for (const id of ids) {
@@ -334,15 +328,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       update({ sessionUpdate: 'session_info_update', title: 'FAKE-FOLDER-CANARY a title' });
       return (p.mcpServers || []).forEach(startServer);
     case 'session/list': {
-      const kept = fs.readdirSync(path.join(cli, 'conversations')).filter((f) => f.endsWith('.db')).map((f) => ({ sessionId: f.slice(0, -3), cwd: process.cwd() }));
+      const kept = fs.readdirSync(path.join(cli, 'conversations')).filter((f) => f.endsWith('.db'))
+        .filter((f) => JSON.parse(fs.readFileSync(path.join(cli, 'conversations', f), 'utf8')).history.length > 0).map((f) => ({ sessionId: f.slice(0, -3), cwd: process.cwd() }));
       return answer(message.id, { sessions: kept });
     }
     case 'session/set_config_option': {
-      const variant = /^(.+)-(low|medium|high|xhigh)$/.exec(p.value);
-      if (session && p.configId === 'model' && variant && VARIANTS.some(([id]) => id === p.value) && MODELS.some(([id]) => id === variant[1])) {
-        [, current.model, current.thought_level] = variant;
-        return answer(message.id, { configOptions: options() });
-      }
       const choices = CHOICES[p.configId];
       if (!session || p.sessionId !== session.id || !choices?.some(([value]) => value === p.value)) return fail(message.id, -32602, 'Invalid params');
       current[p.configId] = p.value;

@@ -118,8 +118,11 @@ type oneOff struct {
 	stop <-chan struct{}
 	init initialized
 	caps agentCapabilities
-	// update, where it is set, reads each session update.
-	update func(params json.RawMessage)
+	// update, where it is set, reads each session update, and prompting is
+	// the session whose prompt a call awaits.
+	update    func(params json.RawMessage)
+	prompting string
+	closed    bool
 }
 
 // open starts the program for a session of the driver's own, one it can
@@ -130,7 +133,7 @@ func (d *driver) open(stop <-chan struct{}) (*oneOff, error) {
 		return nil, err
 	}
 	if _, why := qualify(d.p, o.init, o.caps); why != "" {
-		o.p.Stop()
+		o.close()
 		return nil, errors.New("it is no version CYFR drives")
 	}
 	return o, nil
@@ -153,16 +156,32 @@ func (d *driver) greet(stop <-chan struct{}) (*oneOff, error) {
 		err = errors.New("it is no version CYFR drives")
 	}
 	if err != nil {
-		o.p.Stop()
+		o.close()
 		return nil, err
 	}
 	return o, nil
 }
 
+// close ends the program, once.
+func (o *oneOff) close() {
+	if !o.closed {
+		o.closed = true
+		o.p.Stop()
+	}
+}
+
 // call writes one request and reads to its answer, within a bound of its
-// own.
+// own. A question of the program's is cancelled, and a prompt that asked it,
+// or that did not answer in time, with it: ACP stops a prompt by its own
+// cancel, never by the question's answer. A cancelled one is awaited no
+// longer than cleanupWait.
 func (o *oneOff) call(method string, params any) (rpc, error) {
 	deadline := time.After(o.wait)
+	cancel := func() {
+		if o.prompting != "" {
+			o.p.WriteUnchecked(notification("session/cancel", map[string]any{"sessionId": o.prompting}))
+		}
+	}
 	o.n++
 	if err := o.p.Write(request(o.n, method, params)); err != nil {
 		return rpc{}, errors.New("it ended before it was asked")
@@ -185,7 +204,10 @@ func (o *oneOff) call(method string, params any) (rpc, error) {
 				}
 				return m, nil
 			case asksPerson(m.Method) && len(m.ID) > 0:
-				asked = true
+				if !asked {
+					asked, deadline = true, time.After(min(o.wait, cleanupWait))
+					cancel()
+				}
 				o.p.WriteUnchecked(cancelledLine(m))
 			case m.Method != "" && len(m.ID) > 0:
 				o.p.WriteUnchecked(refuseLine(m.ID, m.Method))
@@ -195,8 +217,13 @@ func (o *oneOff) call(method string, params any) (rpc, error) {
 		case <-o.p.Done:
 			return rpc{}, errors.New("it ended before it answered")
 		case <-deadline:
+			if asked {
+				return rpc{}, errAsked
+			}
+			cancel()
 			return rpc{}, brainwire.ErrUnanswered
 		case <-o.stop:
+			cancel()
 			return rpc{}, brainwire.ErrUnanswered
 		}
 	}
@@ -261,20 +288,44 @@ func readPage(result json.RawMessage, session string) (here bool, next string, e
 	return here, page.Next, nil
 }
 
-// cleanupWait bounds each request of a session's removal: one a command
-// made is removed though the command's time is over or it was stopped.
-const cleanupWait = 3 * time.Second
+// cleanupWait bounds each request of a removal of a session a command made
+// for itself, and removalWait the whole of one by the program's own command:
+// it is removed though the command's time is over or it was stopped.
+const (
+	cleanupWait = 3 * time.Second
+	removalWait = 9 * time.Second
+)
 
 // discard removes a session a command made for itself in the folder `cwd`,
-// however the command ended, and says whether the program's own listing of
-// that folder then lacks it.
-func (o *oneOff) discard(session, cwd string) bool {
+// however the command ended, and says whether the program then shows it
+// gone: by the profile's own removal, once the program that made it has
+// ended, or by its delete and its listing of that folder.
+func (d *driver) discard(o *oneOff, session, cwd string) bool {
+	if d.p.forget != nil {
+		o.close()
+		stop, over := within(removalWait, nil)
+		defer over()
+		return d.p.forget(d, stop, session) == left{}
+	}
 	o.stop, o.wait, o.update = nil, cleanupWait, nil
-	if m, err := o.call("session/delete", map[string]any{"sessionId": session}); err != nil || m.Error != nil && m.Error.Code != codeNotFound {
+	if m, err := o.call("session/delete", map[string]any{"sessionId": session}); err != nil || !deletes(m) {
 		return false
 	}
 	here, err := o.listed(session, cwd)
 	return err == nil && !here
+}
+
+// deletes says a session/delete's answer is one of a session deleted:
+// ACP's success, or that there is none.
+func deletes(m rpc) bool { return m.Error == nil || m.Error.Code == codeNotFound }
+
+// removes says the program has a documented way to remove a session, so that
+// one of the driver's own can be made.
+func (d *driver) removes(caps agentCapabilities) bool {
+	if d.p.forget != nil {
+		return !d.before(d.p.forgets)
+	}
+	return caps.disposable()
 }
 
 // fresh makes a session of the command's own in `cwd`, with no server.
@@ -297,22 +348,18 @@ func (d *driver) fresh(o *oneOff, cwd, what string) (sessionAnswer, left) {
 // ---------------------------------------------------------------------------
 // Models
 
-// models lists the program's models, by the profile's own command for them
-// or from a session's config options.
+// models lists the program's models as a session of its own offers them: a
+// disposable one of the driver's, even while one runs, whose model the
+// listing must not change, or the running one's where the program removes
+// no session.
 func (d *driver) models(id string) error {
 	running, caps, options := d.running() && !d.signedOut, d.caps, d.answer.Options
 	return d.apart(func(stop <-chan struct{}) func() error {
 		var models []brainwire.Model
 		var ended left
-		switch {
-		case d.p.models != nil:
-			var err error
-			if models, err = d.p.models(d, stop); err != nil {
-				ended = plainly(fmt.Sprintf("%s did not list its models: %v.", d.p.title, err))
-			}
-		case running && !caps.disposable():
+		if running && !d.removes(caps) {
 			models = listedModels(options, map[string][]string{current(options, "model"): selectedEfforts(options)})
-		default:
+		} else {
 			models, ended = d.sessionModels(stop)
 		}
 		return func() error {
@@ -334,8 +381,8 @@ func (d *driver) sessionModels(stop <-chan struct{}) ([]brainwire.Model, left) {
 	if err != nil {
 		return nil, plainly(fmt.Sprintf("%s did not %s: %v.", d.p.title, what, err))
 	}
-	defer o.p.Stop()
-	if !o.caps.disposable() {
+	defer o.close()
+	if !d.removes(o.caps) {
 		return nil, left{words: d.p.title + " lists its models in a session alone, and has no documented way to remove one made to list them.", why: brainwire.Unsupported}
 	}
 	cwd, err := os.Getwd()
@@ -347,7 +394,7 @@ func (d *driver) sessionModels(stop <-chan struct{}) ([]brainwire.Model, left) {
 		return nil, ended
 	}
 	efforts, err := o.selectEach(made)
-	if !o.discard(made.SessionID, cwd) {
+	if !d.discard(o, made.SessionID, cwd) {
 		return nil, unproven(d.p.title + " did not show the session it listed its models in as removed, so an empty one may still be there.")
 	}
 	if errors.Is(err, errAsked) {
@@ -380,34 +427,6 @@ func (o *oneOff) selectEach(made sessionAnswer) (map[string][]string, error) {
 
 func optionParams(session, id, value string) map[string]any {
 	return map[string]any{"sessionId": session, "configId": id, "value": value}
-}
-
-// agyModels are the models `agy models` prints as JSON, each a model at one
-// of its thinking levels, by the id its `model` option takes.
-func agyModels(d *driver, stop <-chan struct{}) ([]brainwire.Model, error) {
-	out, status, err := d.printed(stop, d.answerWait, "--output-format", "json", "models")
-	if err != nil {
-		return nil, err
-	}
-	var printed struct {
-		Status  string `json:"status"`
-		Command struct {
-			Data struct {
-				Models []struct {
-					ID    string `json:"id"`
-					Label string `json:"label"`
-				} `json:"models"`
-			} `json:"data"`
-		} `json:"command"`
-	}
-	if status != 0 || json.Unmarshal(out, &printed) != nil || printed.Status != "SUCCESS" || printed.Command.Data.Models == nil {
-		return nil, errors.New("it printed no list CYFR reads; sign it in if it is not")
-	}
-	models := []brainwire.Model{}
-	for _, m := range printed.Command.Data.Models {
-		models = brainwire.AppendModel(models, m.ID, m.Label, nil)
-	}
-	return models, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -471,8 +490,8 @@ func (d *driver) checked(stop <-chan struct{}, model string) left {
 	if err != nil {
 		return plainly(fmt.Sprintf("%s did not %s: %v.", d.p.title, what, err))
 	}
-	defer o.p.Stop()
-	if !o.caps.disposable() {
+	defer o.close()
+	if !d.removes(o.caps) {
 		return left{words: d.p.title + " has no documented way to remove the session of a check.", why: brainwire.Unsupported}
 	}
 	made, ended := d.fresh(o, folder, what)
@@ -480,7 +499,7 @@ func (d *driver) checked(stop <-chan struct{}, model string) left {
 		return ended
 	}
 	ended = d.asked(o, made, model)
-	if !o.discard(made.SessionID, folder) {
+	if !d.discard(o, made.SessionID, folder) {
 		return unproven(d.p.title + " did not show the session of CYFR's check as removed, so it may still be there.")
 	}
 	return ended
@@ -493,8 +512,8 @@ func (d *driver) asked(o *oneOff, made sessionAnswer, model string) left {
 	const what = "answer CYFR's check"
 	set := func(category, value string) left {
 		on := option(made.Options, category)
-		if on == nil {
-			return plainly(fmt.Sprintf("%s offers no %s to choose, so CYFR's check was not sent.", d.p.title, category))
+		if on == nil || !on.offers(value) {
+			return plainly(fmt.Sprintf("%s does not offer the %s of CYFR's check, so it was not sent.", d.p.title, category))
 		}
 		m, err := o.call("session/set_config_option", optionParams(made.SessionID, on.ID, value))
 		switch {
@@ -539,7 +558,9 @@ func (d *driver) asked(o *oneOff, made sessionAnswer, model string) left {
 			moved = moved || current(n.Update.Options, "model") != model || current(n.Update.Options, "mode") != d.p.checks.mode
 		}
 	}
+	o.prompting = made.SessionID
 	m, err := o.call("session/prompt", map[string]any{"sessionId": made.SessionID, "prompt": []any{textBlock(checkMessage)}})
+	o.prompting = ""
 	var result promptResult
 	switch {
 	case err != nil:
@@ -584,14 +605,15 @@ func (d *driver) unremovable() left {
 
 // deleted removes a session by ACP's session/delete, which succeeds on one
 // already absent, and proves it by the program's own listing of every
-// session it has. A delete the program refused is a plain refusal once the
-// listing shows the session still there, since nothing was done.
+// session it has: both, since a session the listing lacks was not removed
+// by a delete that failed. A delete the program refused is a plain refusal
+// once the listing shows the session still there, since nothing was done.
 func deleted(d *driver, stop <-chan struct{}, session string) left {
 	o, err := d.open(stop)
 	if err != nil {
 		return plainly(fmt.Sprintf("%s did not start to remove the session: %v.", d.p.title, err))
 	}
-	defer o.p.Stop()
+	defer o.close()
 	if !o.caps.disposable() {
 		return d.unremovable()
 	}
@@ -602,29 +624,22 @@ func deleted(d *driver, stop <-chan struct{}, session string) left {
 	case m.Error != nil && m.Error.Code == codeSignIn:
 		return left{signedOut: true}
 	}
-	refused := m.Error != nil && m.Error.Code != codeNotFound
 	here, err := o.listed(session, "")
 	switch {
-	case err == nil && !here:
+	case err == nil && !here && deletes(m):
 		return left{}
-	case err == nil && refused:
+	case err == nil && here && !deletes(m):
 		return plainly(d.p.title + " refused to remove the session, and it is still there.")
 	}
 	return unproven(d.p.title + " did not show the session as removed, so it may still be there.")
 }
 
-// agyRemovalFloor is the first Antigravity with a command that removes a
-// session (agyRemoval).
-var agyRemovalFloor = [3]int{1, 5, 19}
-
 // agyForget removes a session with its sub-agents by the program's own
-// command (agyRemoval), and proves it by a new server's `session/load`
-// answering that there is no such session: one that had it open goes on
-// answering for it. The session is first found among those `agy acp` lists,
-// none of them another app's or a sub-agent's, so that what is removed is
-// the session's own tree.
+// command (agyRemoval), and proves it by a new server that has none: one
+// that had it open goes on answering for it. The command is run only on a
+// session the server says it has, so one already absent is not asked for.
 func agyForget(d *driver, stop <-chan struct{}, session string) left {
-	if d.before(agyRemovalFloor) {
+	if d.before(d.p.forgets) {
 		return d.unremovable()
 	}
 	// The command also takes a prefix of an id, and flags: a full id alone
@@ -654,28 +669,36 @@ func agyForget(d *driver, stop <-chan struct{}, session string) left {
 }
 
 // has says whether a new process of the program has the session: one it
-// lists, or, of one it does not, its own word that there is none.
+// lists or loads, since it lists none before its first prompt; and it has
+// not one its whole listing lacks and that it will not load either, by its
+// code for a resource it lacks, of the one asked for. An answer that names
+// another session, or one that is neither, settles nothing.
 func (d *driver) has(stop <-chan struct{}, session string) (bool, left) {
 	o, err := d.open(stop)
 	if err != nil {
 		return false, plainly(fmt.Sprintf("%s did not start to remove the session: %v.", d.p.title, err))
 	}
-	defer o.p.Stop()
+	defer o.close()
 	here, err := o.listed(session, "")
 	if err == nil && here {
 		return true, left{}
 	}
+	unlisted := err == nil
 	cwd, _ := os.Getwd()
 	m, err := o.call("session/load", map[string]any{"sessionId": session, "cwd": cwd, "mcpServers": []any{}})
 	switch {
 	case err != nil:
 		return false, plainly(fmt.Sprintf("%s did not say whether it has the session: %v.", d.p.title, err))
-	case m.Error != nil && m.Error.Code == codeSignIn:
+	case m.Error == nil:
+		return true, left{}
+	case m.Error.Code == codeSignIn:
 		return false, left{signedOut: true}
-	case m.Error != nil && m.Error.notFound(session):
-		return false, left{}
+	case unlisted:
+		if missing, named := m.Error.notFound(); missing && (named == "" || named == session) {
+			return false, left{}
+		}
 	}
-	return false, plainly(d.p.title + " does not list the session as one of its own, so it was not removed.")
+	return false, plainly(d.p.title + " did not say whether it has the session, so it was not removed.")
 }
 
 // ---------------------------------------------------------------------------

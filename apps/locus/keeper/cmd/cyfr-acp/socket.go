@@ -22,7 +22,8 @@ func (d *driver) Tools() []brainwire.Tool { return d.tools }
 func (d *driver) Listed() error {
 	d.listed = true
 	if st := d.starting; st != nil && st.stage == stageTools {
-		return d.started(st)
+		// The session is looked at once more: its options may have changed.
+		return d.configure(st)
 	}
 	return nil
 }

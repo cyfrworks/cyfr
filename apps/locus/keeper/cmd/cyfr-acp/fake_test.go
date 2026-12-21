@@ -34,9 +34,8 @@ import (
 // It reaches CYFR's tools as Antigravity's server would, through the socket
 // its session's server names (`--socket NAME`), listing once a session
 // answered, and keeps its sessions in one store of its own, a line each, its
-// id and its folder. It also answers its own commands: `--output-format json
-// models`, and its removal of a session (agyRemoval), whose flags must come
-// before the id, as the program's do. A prompt's last text picks what the turn
+// id and its folder. It also answers its own removal of a session
+// (agyRemoval), whose flags must come before the id, as the program's do. A prompt's last text picks what the turn
 // does:
 //
 //	slow      streams a first part, waits for a second prompt, then replies naming it
@@ -45,9 +44,8 @@ import (
 //	params    replies with what the session, its config options and the prompt were given
 //	own       runs its own tools, a person's server's, and two of CYFR's that are not asks
 //	twice     replies in two messages, each with its own messageId
-//	midpost   says words, calls CYFR's `files` through the socket a moment
-//	          later (so the driver has read the words before the call
-//	          comes), then says more: with no
+//	midpost   says words, calls CYFR's `files` through the socket once the
+//	          driver has read them, then says more: with no
 //	          messageId, as agy writes its chunks, and for OpenCode under a
 //	          messageId of each model step's, or with `same` under the one
 //	          messageId before and after the call; `midblank` says words,
@@ -82,25 +80,30 @@ import (
 //	          but the call that started it (S3, sub-agents)
 //	pendingcall  runs a call it leaves pending at the turn's end, then replies
 //	pendingdone  completes that call in this later prompt, then replies
-//	question  runs a tool of its own, asks the person for a permission, and
-//	          goes on only once that is answered; it keeps the answer in
-//	          `$HOME/fake-question.json`. `form` asks by a form instead
+//	question  runs a tool of its own and asks the person for a permission,
+//	          and says nothing more; the answer is kept in
+//	          `$HOME/fake-question.json` as it is read, before any later
+//	          line is. `form` asks by a form instead
 //
 // It writes a canary to its standard error and its tier, which the driver
 // must never pass on. FAKE_SIGNED_OUT answers every session and prompt
 // -32000; FAKE_NEW_FAIL answers session/new -32603 in words naming a
 // sign-in; FAKE_RESUME_OTHER answers a resume -32603 in other words, and
-// FAKE_LOAD_OTHER a load; FAKE_NO_RESUME and FAKE_NO_LOAD change
+// FAKE_LOAD_OTHER a load; FAKE_LOAD_DATA is the data of a load's
+// not-found; FAKE_STUCK names an option it answers a choice of with its
+// settings as they were, and FAKE_UNDOES one that choosing an effort undoes;
+// FAKE_DRIFTS says its mode changed once a session is made;
+// FAKE_NO_RESUME and FAKE_NO_LOAD change
 // initialize's answer, and FAKE_SYSTEM_PROMPT advertises ACP's own place for
 // instructions; FAKE_VERSION is the version it names to `--version`;
-// FAKE_MODE is the session's mode; FAKE_NO_LIST never lists the tools;
+// FAKE_MODE is the session's mode, and FAKE_NO_MODE offers none; FAKE_NO_LIST never lists the tools;
 // FAKE_STEER_FAIL answers a second prompt with that code at once, and
 // FAKE_CONFIRM_LATE confirms a steer only after the turn's call reached the
 // socket; FAKE_BAD_SESSION answers session/new with no session id;
 // FAKE_HOLD keeps running after its input ends, until a TERM, and
 // FAKE_DEAF_CANCEL answers no cancel. FAKE_LISTING changes its listing of
 // its sessions: `error` refuses it, `endless` never ends, `torn` answers no
-// list. FAKE_CLEAN changes its removal: `skip` leaves the session and
+// list; FAKE_LISTS is a session it lists beside those it has. FAKE_CLEAN changes its removal: `skip` leaves the session and
 // ends well, `fail` leaves it and ends with 1, `hang` never ends. Each
 // session's request, cancel and TERM is logged in `$HOME/fake-acp.log`.
 //
@@ -130,7 +133,9 @@ import (
 // session (`keeps`), or never answers one (`silent`). FAKE_CHECK changes how
 // the check's turn ends: `tool` runs one, `model` moves to another model,
 // `empty` says nothing, `error` fails, `stop` ends at a limit, `question`
-// asks the person, and `slow` never ends. FAKE_SILENT_SELECT never answers a
+// asks the person and waits, whatever it is answered, until it is cancelled,
+// and `slow` never ends. The check is answered only on the model
+// FAKE_CHECK_MODEL names. FAKE_SILENT_SELECT never answers a
 // model's selection.
 //
 // Run with OpenCode's own words for its configuration (`debug config
@@ -169,8 +174,6 @@ func fakeACP() int {
 	switch {
 	case strings.HasSuffix(words, "debug config --standalone"):
 		return fakeServers()
-	case strings.HasSuffix(words, "--output-format json models"):
-		return fakeModels()
 	case strings.HasPrefix(words, strings.Join(agyRemoval[:2], " ")):
 		return fakeClean(home, args[2:])
 	}
@@ -223,6 +226,10 @@ func fakeACP() int {
 		write(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
 		return <-ch
 	}
+
+	// heard returns once the driver has read every line written so far: it
+	// answers a request it has no handler for in its turn.
+	heard := func() { ask("heard", "fs/read_text_file", map[string]any{}) }
 
 	var state struct {
 		sync.Mutex
@@ -308,8 +315,12 @@ func fakeACP() int {
 		if cur {
 			return []any{option("mode", "Mode", "agent", "plan", "ask"), option("model", "Model", "auto", "composer")}
 		}
-		return []any{option("model", "Model", "fake-neon", "fake-flash"), option("thought_level", "Thinking Level", "low", "medium", "high", "xhigh"),
-			option("mode", "Mode", "default", "accept-edits", "auto", "plan")}
+		levels := []string{"low", "medium", "high", "xhigh"}
+		if state.current["model"] == "fake-flash" {
+			levels = levels[:2]
+		}
+		return []any{option("model", "Model", "fake-neon", "fake-flash"), option("thought_level", "Thinking Level", levels...),
+			option("mode", "Mode", "default", "accept-edits", "auto", "plan")}[:cond(os.Getenv("FAKE_NO_MODE") == "", 3, 2)]
 	}
 	sessionResult := func() map[string]any {
 		if oc {
@@ -371,7 +382,11 @@ func fakeACP() int {
 			write(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32602, "message": "Invalid params",
 				"data": map[string]any{"message": `Session "` + session + `" not found`}}})
 		default:
-			failWith(id, -32002, "Session not found: "+session)
+			e := map[string]any{"code": -32002, "message": "Session not found: " + session}
+			if data := os.Getenv("FAKE_LOAD_DATA"); data != "" {
+				e["data"] = json.RawMessage(data)
+			}
+			write(map[string]any{"jsonrpc": "2.0", "id": id, "error": e})
 		}
 	}
 
@@ -417,8 +432,7 @@ func fakeACP() int {
 				method, params = "elicitation/create", map[string]any{"sessionId": state.session, "mode": "form", "message": "Which database?",
 					"requestedSchema": map[string]any{"type": "object", "properties": map[string]any{"db": map[string]any{"type": "string"}}}}
 			}
-			answered := ask("q2", method, params)
-			_ = os.WriteFile(filepath.Join(home, "fake-question.json"), answered, 0o600)
+			ask("q2", method, params)
 		case words == "agyfail":
 			// As agy ends a turn its model service failed: one chunk, then
 			// end_turn with no usage.
@@ -670,6 +684,7 @@ func fakeACP() int {
 				{"toolCallId": "call_other", "kind": "other", "title": "Run mine_tool", "rawInput": map[string]any{}},
 				{"toolCallId": "call_cyfr", "name": "call_mcp_tool", "kind": "execute", "title": "MCP Tool files", "rawInput": map[string]any{"ServerName": state.server, "ToolName": "files"}},
 				{"toolCallId": "call_theirs", "name": "call_mcp_tool", "kind": "execute", "title": "MCP Tool files", "rawInput": map[string]any{"ServerName": "cyfr", "ToolName": "files"}},
+				{"toolCallId": "call_same", "name": "call_mcp_tool", "kind": "execute", "title": "MCP Tool files", "rawInput": map[string]any{"ServerName": "cyfr-tools", "ToolName": "files"}},
 				{"toolCallId": "call_odd", "name": "call_mcp_tool", "kind": "execute", "title": "MCP Tool /home/x/secret", "rawInput": map[string]any{"ServerName": "../home x", "ToolName": "t"}},
 				{"toolCallId": "call_path", "kind": "/home/x/folder", "title": "File /home/x/folder/notes.md", "rawInput": map[string]any{}},
 			} {
@@ -696,7 +711,7 @@ func fakeACP() int {
 			finish(map[string]any{"stopReason": "end_turn", "usage": usage})
 		case strings.Contains(words, "midblank"):
 			callFiles := func(n int) {
-				time.Sleep(100 * time.Millisecond) // sleep-ok: the driver reads the words before the call reaches its socket
+				heard()
 				call := fakeCall(state.server, fmt.Sprintf("call_blank_%d", n), fmt.Sprintf(`{"n":%d}`, n))
 				update(call)
 				var result toolsock.Result
@@ -720,7 +735,7 @@ func fakeACP() int {
 			}
 			say("msg_step_1", "Before ")
 			say("msg_step_1", "the post.")
-			time.Sleep(100 * time.Millisecond) // sleep-ok: the driver reads the words before the call reaches its socket
+			heard()
 			call := fakeCall(state.server, "call_post", `{"post":"mid"}`)
 			update(call)
 			var result toolsock.Result
@@ -809,6 +824,10 @@ func fakeACP() int {
 			}
 			switch {
 			case m.Method == "" && len(m.ID) > 0:
+				if idKey(m.ID) == "q2" {
+					_ = os.WriteFile(filepath.Join(home, "fake-question.json"), line, 0o600)
+					logLine("answered")
+				}
 				answersMu.Lock()
 				ch := answers[idKey(m.ID)]
 				delete(answers, idKey(m.ID))
@@ -873,6 +892,11 @@ func fakeACP() int {
 				cwd, _ := m.Params["cwd"].(string)
 				fakeKeep(home, append(fakeSessions(home), [2]string{state.session, cwd}))
 				logLine("new " + state.session)
+				if !oc && !cur {
+					// Antigravity lists no session before its first prompt,
+					// though it loads and removes one.
+					_ = os.WriteFile(filepath.Join(home, "fake-empty-"+state.session), nil, 0o600)
+				}
 				if os.Getenv("FAKE_BAD_SESSION") != "" {
 					result := sessionResult()
 					result["sessionId"] = ""
@@ -880,6 +904,10 @@ func fakeACP() int {
 					continue
 				}
 				answer(m.ID, sessionResult())
+				if os.Getenv("FAKE_DRIFTS") != "" {
+					state.current["mode"] = "auto"
+					update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": options()})
+				}
 				listSoon(m.Params)
 			case m.Method == "session/resume":
 				id := str("sessionId")
@@ -924,6 +952,7 @@ func fakeACP() int {
 				fakeList(home, m.Params, oc, func(result any) { answer(m.ID, result) }, func() { failWith(m.ID, -32603, "HARNESS-WORDS the index is locked") })
 			case m.Method == "session/set_config_option":
 				id, value := str("configId"), str("value")
+				logLine("set " + id + "=" + value)
 				state.Lock()
 				state.set = append(state.set, map[string]any{"configId": id, "value": value})
 				offered := false
@@ -933,14 +962,15 @@ func fakeACP() int {
 						offered = offered || o["id"] == id && c.(map[string]any)["value"] == value
 					}
 				}
-				// Antigravity's model option takes a variant's id as well, a
-				// model and its thinking level.
-				if base, level, ok := strings.Cut(value, "-neon-"); ok && id == "model" && !oc && !cur {
-					offered, value = true, base+"-neon"
-					state.current["thought_level"] = level
-				}
-				if offered {
+				if offered && os.Getenv("FAKE_STUCK") != id {
 					state.current[id] = value
+					if id == "thought_level" && os.Getenv("FAKE_UNDOES") != "" {
+						state.current[os.Getenv("FAKE_UNDOES")] = "auto"
+					}
+					// An effort the model does not have falls to one it does.
+					if id == "model" && value == "fake-flash" && state.current["thought_level"] != "low" {
+						state.current["thought_level"] = "medium"
+					}
 				}
 				state.Unlock()
 				if !offered {
@@ -1009,6 +1039,7 @@ func fakeACP() int {
 					state.steered <- words
 					continue
 				}
+				_ = os.Remove(filepath.Join(home, "fake-empty-"+state.session))
 				state.active = m.ID
 				state.steered = make(chan string, 1)
 				state.Unlock()
@@ -1033,6 +1064,13 @@ func fakeACP() int {
 			return 0
 		}
 	}
+}
+
+func cond[T any](is bool, then, otherwise T) T {
+	if is {
+		return then
+	}
+	return otherwise
 }
 
 // fakeSessions are the sessions the stand-in keeps, each its id and folder.
@@ -1063,7 +1101,10 @@ func fakeIn(home, id, cwd string) bool {
 // its with an empty page, Antigravity and Cursor with the last session's.
 func fakeList(home string, params map[string]any, oc bool, answer func(any), refuse func()) {
 	cwd, _ := params["cwd"].(string)
-	sessions := slices.DeleteFunc(fakeSessions(home), func(s [2]string) bool { return cwd != "" && s[1] != cwd })
+	sessions := slices.DeleteFunc(fakeSessions(home), func(s [2]string) bool {
+		_, err := os.Stat(filepath.Join(home, "fake-empty-"+s[0]))
+		return err == nil || cwd != "" && s[1] != cwd
+	})
 	at := 0
 	if cursor, ok := params["cursor"].(string); ok {
 		_, _ = fmt.Sscanf(cursor, "after-%d", &at)
@@ -1079,6 +1120,9 @@ func fakeList(home string, params map[string]any, oc bool, answer func(any), ref
 		answer(map[string]any{"sessions": []any{}, "nextCursor": "after-0"})
 		return
 	}
+	if id := os.Getenv("FAKE_LISTS"); id != "" {
+		sessions = append(sessions, [2]string{id, "/work"})
+	}
 	page := map[string]any{"sessions": []any{}}
 	if at < len(sessions) {
 		page["sessions"] = []any{map[string]any{"sessionId": sessions[at][0], "cwd": sessions[at][1], "title": "a title"}}
@@ -1087,18 +1131,6 @@ func fakeList(home string, params map[string]any, oc bool, answer func(any), ref
 		}
 	}
 	answer(page)
-}
-
-// fakeModels prints Antigravity's models as `agy --output-format json
-// models` does, or, signed out, words on its standard error alone.
-func fakeModels() int {
-	if os.Getenv("FAKE_SIGNED_OUT") != "" {
-		fmt.Fprintln(os.Stderr, "Error: Please sign in to view available models.")
-		return 1
-	}
-	fmt.Println(`{"status":"SUCCESS","response":"fake-neon-high\tFake Neon (High)\n","num_turns":0,"command":{"name":"models","data":{"models":[` +
-		`{"id":"fake-neon-high","label":"Fake Neon (High)"},{"id":"fake-neon-low","label":"Fake Neon (Low)"},{"id":"fake-flash","label":"Fake Flash"}]}}}`)
-	return 0
 }
 
 // fakeClean is Antigravity's removal: its flags come before the ids, and
@@ -1180,6 +1212,10 @@ func fakeCheck(oc bool, opened map[string]any, current map[string]string, finish
 		fail(-32603, "HARNESS-WORDS this check could run a tool")
 		return
 	}
+	if want := os.Getenv("FAKE_CHECK_MODEL"); current["model"] != want {
+		fail(-32603, fmt.Sprintf("HARNESS-WORDS the check is of %q, not %q", want, current["model"]))
+		return
+	}
 	say := func(text string) {
 		update(map[string]any{"sessionUpdate": "agent_message_chunk", "messageId": "msg_check", "content": map[string]any{"type": "text", "text": text}})
 	}
@@ -1203,6 +1239,7 @@ func fakeCheck(oc bool, opened map[string]any, current map[string]string, finish
 		return
 	case "question":
 		ask()
+		return
 	case "slow":
 		return
 	}

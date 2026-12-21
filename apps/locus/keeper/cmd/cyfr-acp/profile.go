@@ -41,15 +41,14 @@ type profile struct {
 	// binds is how CYFR's tools are bound in a session, beside the person's
 	// own servers and none of them replaced (session.go).
 	binds binding
-	// models lists the program's models by a documented command of its own;
-	// nil for one whose sessions offer them (session.go's sessionModels).
-	models func(d *driver, stop <-chan struct{}) ([]brainwire.Model, error)
 	// checks is the disposable session of the driver's own a check asks,
 	// nil for a program with no documented way to run one with no tool.
 	checks *checking
 	// forget removes a session by a documented command of the program's;
 	// nil for one that does by ACP's session/delete, where it advertises it.
-	forget func(d *driver, stop <-chan struct{}, session string) left
+	// forgets is the first version that has it.
+	forget  func(d *driver, stop <-chan struct{}, session string) left
+	forgets [3]int
 	// mcpCall is the server and tool a tool call names when it is a call of
 	// an MCP server's, by the tool's name and its input.
 	mcpCall func(d *driver, name string, input json.RawMessage) (server, tool string, ok bool)
@@ -91,10 +90,10 @@ type binding struct {
 	servers []string
 	names   func(out []byte) ([]string, bool)
 	// from is the first version whose own documented rule keeps a client's
-	// server from hiding one of the person's and from being hidden, and
-	// name the one CYFR's then takes. An earlier version is given no tools.
-	from [3]int
-	name string
+	// server and one of the person's from hiding each other, and prefix
+	// what CYFR's then takes a name of. An earlier version is given no tools.
+	from   [3]int
+	prefix string
 }
 
 // checking is the folder and the mode of a check's session: `files` are
@@ -146,12 +145,13 @@ var antigravity = &profile{
 		// and its code, or the address landed on, pasted into the terminal.
 		SignIn: brainwire.SignIn{Words: []string{"acp", "--login"}}},
 	steers: true,
-	// A person's server may well be named `cyfr`. From 1.5.26 the program
-	// renames CYFR's beside one of its name, so CYFR's takes one that says
-	// what it is, and its calls are known by it (mcpCall).
-	binds:  binding{from: [3]int{1, 5, 26}, name: "cyfr-tools"},
-	models: agyModels,
-	forget: agyForget,
+	// Beside a server of its name the program renames CYFR's and tells no
+	// client the name it gave (1.5.26, 1.6.1), so CYFR's takes one no other
+	// server can hold, made up for each process: a call is CYFR's by exactly
+	// that name (mcpCall), and never one of the person's.
+	binds:   binding{from: [3]int{1, 5, 26}, prefix: "cyfr-tools-"},
+	forget:  agyForget,
+	forgets: [3]int{1, 5, 19},
 	mcpCall: func(_ *driver, name string, input json.RawMessage) (string, string, bool) {
 		var call struct {
 			Server string `json:"ServerName"`

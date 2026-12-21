@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -80,6 +81,8 @@ type wireSession struct {
 	stderr *lockedBuffer
 	home   string
 	d      *driver
+	// work is the work last bound.
+	work string
 }
 
 func startDriver(t *testing.T) *wireSession {
@@ -255,8 +258,22 @@ func resumed(s *wireSession, session string, tools ...any) map[string]any {
 	return s.next()
 }
 
+// bind binds the work a post is to be of, once.
+func bind(s *wireSession, work string) {
+	s.t.Helper()
+	if s.work == work {
+		return
+	}
+	s.work = work
+	s.send(map[string]any{"t": "work", "id": "wrk_" + work, "work": work})
+	if e := s.expect("accepted"); e["id"] != "wrk_"+work {
+		s.t.Fatalf("the work is accepted by its id: %v", e)
+	}
+}
+
 func postText(s *wireSession, id, turn, text string) {
 	s.t.Helper()
+	bind(s, turn)
 	s.send(map[string]any{"t": "post", "id": id, "work": turn, "content": []any{map[string]any{"type": "text", "text": text}}})
 	if e := s.expect("accepted"); e["id"] != id {
 		s.t.Fatalf("the post is accepted by its id: %v", e)
@@ -327,9 +344,19 @@ func TestHelloNamesTheProgramsDriverAndAnUnknownNameIsRefused(t *testing.T) {
 	}
 }
 
+// named is the name CYFR's server took in the session, one made up for the
+// process.
+func named(opened map[string]any) string {
+	name, _ := opened["mcpServers"].([]any)[0].(map[string]any)["name"].(string)
+	if !regexp.MustCompile(`^cyfr-tools-[0-9a-f]{16}$`).MatchString(name) {
+		return "no name of its own: " + name
+	}
+	return name
+}
+
 // A new session names CYFR's server, the stub on the socket, and its first
 // prompt leads with the instructions as embedded context; a resume in a
-// second process names the same server and leads with that start's
+// second process names it anew and leads with that start's
 // instructions, and the stub's listing there is that start's tools, a set
 // changed since.
 func TestASessionNamesTheSocketsServerAndAResumeListsTheNewSet(t *testing.T) {
@@ -337,7 +364,8 @@ func TestASessionNamesTheSocketsServerAndAResumeListsTheNewSet(t *testing.T) {
 	session := startFresh(s, map[string]any{})
 	given := sessionGiven(s, "stp_params")
 	opened := given["session"].(map[string]any)
-	server := []any{map[string]any{"name": "cyfr-tools", "command": defaultStub, "args": []any{"--socket", s.d.socketName}, "env": []any{}}}
+	name := named(opened)
+	server := []any{map[string]any{"name": name, "command": defaultStub, "args": []any{"--socket", s.d.socketName}, "env": []any{}}}
 	cwd, _ := os.Getwd()
 	if !reflect.DeepEqual(opened["mcpServers"], server) || opened["cwd"] != cwd || opened["_meta"] != nil || opened["systemPrompt"] != nil {
 		t.Fatalf("session/new names CYFR's server alone and the working folder, and no private member: %v", opened)
@@ -376,7 +404,10 @@ func TestASessionNamesTheSocketsServerAndAResumeListsTheNewSet(t *testing.T) {
 		t.Fatalf("a resume hands the instructions as they are now: %q", text)
 	}
 	again := regiven["session"].(map[string]any)
-	server[0].(map[string]any)["args"] = []any{"--socket", r.d.socketName}
+	if named(again) == name {
+		t.Fatalf("each process's server has a name of its own: %s", name)
+	}
+	server[0].(map[string]any)["name"], server[0].(map[string]any)["args"] = named(again), []any{"--socket", r.d.socketName}
 	if !reflect.DeepEqual(again["mcpServers"], server) || again["sessionId"] != session {
 		t.Fatalf("session/resume names CYFR's server again: %v", again)
 	}
@@ -386,9 +417,9 @@ func TestASessionNamesTheSocketsServerAndAResumeListsTheNewSet(t *testing.T) {
 	}
 }
 
-// A resume the program refuses is loaded; the load's own word that there is
-// no such session is `gone`, naming the session asked of. A load that
-// succeeds goes on with the session, its replay dropped.
+// A resume the program refuses is loaded, and one it will not load either is
+// gone once its whole listing lacks it. A load that succeeds goes on with
+// the session, its replay dropped.
 func TestALoadGoesOnOrSaysTheSessionIsGone(t *testing.T) {
 	t.Run("gone", func(t *testing.T) {
 		s := startDriver(t)
@@ -420,8 +451,9 @@ func TestALoadGoesOnOrSaysTheSessionIsGone(t *testing.T) {
 // A resume and a load that fail without saying the session is not there
 // leave it to the program's own listing: read to its last page without the
 // session it is gone, and anything less, the session listed, a listing
-// refused, torn or without end, ends the driver uncertain. The code of a
-// resource not found is of this session only where the answer names it.
+// refused, torn or without end, ends the driver uncertain. A resource not
+// found is this session only where its typed data names it: the words that
+// name it settle nothing, and data that names another contradicts them.
 func TestOnlyPositiveEvidenceIsGone(t *testing.T) {
 	absent := "8f0e6c0a-0d7e-4b8e-9c1e-6b8b6f0a1d2e"
 	for _, c := range []struct {
@@ -458,20 +490,27 @@ func TestOnlyPositiveEvidenceIsGone(t *testing.T) {
 		})
 	}
 	for _, c := range []struct {
-		code          int
-		message, data string
-		is            bool
+		name, data string
+		there      bool
+		ends       string
 	}{
-		{-32002, "Session not found: " + absent, "", true},
-		{-32002, "Resource not found", `{"sessionId":"` + absent + `"}`, true},
-		{-32002, "Resource not found", `{"uri":"file:///a"}`, false},
-		{-32002, "Session not found: another", "", false},
-		{-32602, "Session not found: " + absent, `{"sessionId":"` + absent + `"}`, false},
-		{-32603, "Session not found: " + absent, "", false},
+		// Listed, so that only the load's typed word can say it is gone.
+		{"its typed word", `{"sessionId":"` + absent + `"}`, true, "gone"},
+		{"its words alone", ``, true, "uncertain"},
+		{"a file's", `{"uri":"file:///a"}`, true, "uncertain"},
+		// Not listed, but another is what the program says it lacks.
+		{"another's typed word", `{"sessionId":"another"}`, false, "uncertain"},
 	} {
-		if e := (&rpcError{Code: c.code, Message: c.message, Data: json.RawMessage(c.data)}); e.notFound(absent) != c.is {
-			t.Errorf("%d %q %s: reads %v", c.code, c.message, c.data, !c.is)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			s := startDriver(t)
+			t.Setenv("FAKE_LOAD_DATA", c.data)
+			if c.there {
+				t.Setenv("FAKE_LISTS", absent)
+			}
+			if e := resumed(s, absent, filesTool); c.ends == "gone" && e["t"] != "gone" || c.ends != "gone" && e["why"] != c.ends {
+				t.Fatalf("%s: %v, not %s", c.name, e, c.ends)
+			}
+		})
 	}
 }
 
@@ -618,8 +657,8 @@ func TestAQuestionEndsTheTurnUnanswered(t *testing.T) {
 		if json.Unmarshal(raw, &said) != nil || !reflect.DeepEqual(said.Result, answer) {
 			t.Fatalf("%s: the question is cancelled and never decided: %s", words, raw)
 		}
-		if log, _ := os.ReadFile(filepath.Join(s.home, "fake-acp.log")); !strings.HasSuffix(string(log), "cancel\nclose\n") {
-			t.Fatalf("%s: the turn is cancelled, then the session closed: %q", words, log)
+		if log, _ := os.ReadFile(filepath.Join(s.home, "fake-acp.log")); !strings.HasSuffix(string(log), "cancel\nanswered\nclose\n") {
+			t.Fatalf("%s: the turn is cancelled, its question with it, then the session closed: %q", words, log)
 		}
 	}
 }
@@ -710,9 +749,9 @@ func TestAStubThatNeverListsFailsTheStart(t *testing.T) {
 // The program's own tools are `own`, by the tool's name, or its kind where
 // it has none, or an MCP call by its server and tool in a fixed form, never
 // by a title, which may carry a folder's path. A call is CYFR's by the
-// server it names and nothing else, so a person's server named cyfr is
-// shown as theirs. What a call runs is its detail, from its input and the
-// place it names, never from its title.
+// server it names and nothing else, so a person's server named cyfr, or by
+// the name CYFR's begins with, is shown as theirs. What a call runs is its
+// detail, from its input and the place it names, never from its title.
 func TestOwnToolsAreOwnAndCYFRsCallsAreNot(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
@@ -729,7 +768,7 @@ func TestOwnToolsAreOwnAndCYFRsCallsAreNot(t *testing.T) {
 		}
 	}
 	var want []string
-	for _, name := range []string{"view_file", "mcp:mine/reverse_text", "other", "mcp:cyfr/files", "call_mcp_tool", "other", "other"} {
+	for _, name := range []string{"view_file", "mcp:mine/reverse_text", "other", "mcp:cyfr/files", "mcp:cyfr-tools/files", "call_mcp_tool", "other", "other"} {
 		want = append(want, name+":start", name+":end")
 	}
 	if !reflect.DeepEqual(seen, want) || strings.Contains(s.output(), "Run m") || strings.Contains(s.output(), "File notes.md") {
@@ -981,10 +1020,9 @@ func TestOnlyTheSignedOutCodeReadsSignedOut(t *testing.T) {
 		if e := s.expect("refused"); e["account"] != "signed_out" || e["reason"] != antigravity.signedOutSentence {
 			t.Fatalf("a post is refused as signed out: %v", e)
 		}
-		// Its models' command says so in words alone, which are not read.
 		s.send(map[string]any{"t": "models", "id": "mdl_1"})
-		if e := s.expect("refused"); e["account"] != nil || e["why"] != nil {
-			t.Fatalf("a listing that printed no list is a plain refusal: %v", e)
+		if e := s.expect("refused"); e["account"] != "signed_out" || e["why"] != nil {
+			t.Fatalf("a listing is refused as signed out: %v", e)
 		}
 		s.send(map[string]any{"t": "forget", "id": "obx_1", "session": brainwire.NewUUID()})
 		if e := s.expect("refused"); e["account"] != "signed_out" || e["why"] != nil {
@@ -1033,6 +1071,19 @@ func TestAntigravitysForgetIsItsOwnCommandProvedByItsServer(t *testing.T) {
 			t.Fatalf("it alone is gone: %v", kept)
 		}
 	}
+	o.end()
+	// One neither listed nor plainly absent is not said to be forgotten.
+	for env, value := range map[string]string{"FAKE_LOAD_DATA": `{"sessionId":"another"}`, "FAKE_LISTING": "error", "FAKE_LOAD_OTHER": "1"} {
+		t.Setenv(env, value)
+		c := startDriverWith(t, antigravity, s.home)
+		c.expect("hello")
+		c.send(map[string]any{"t": "forget", "id": "obx_4", "session": first})
+		if e := c.next(); e["t"] != "refused" || e["why"] != nil {
+			t.Fatalf("%s: its absence is not shown: %v", env, e)
+		}
+		c.end()
+		t.Setenv(env, "")
+	}
 }
 
 // A removal that did not happen is a plain refusal once the program shows
@@ -1049,7 +1100,12 @@ func TestAnUnprovenForgetIsNeverForgot(t *testing.T) {
 			t.Setenv("FAKE_CLEAN", c.clean)
 			t.Setenv("FAKE_VERSION", c.version)
 			s.end()
-			f := startDriverWith(t, antigravity, s.home, func(d *driver) { d.answerWait = 2 * time.Second })
+			f := startDriverWith(t, antigravity, s.home, func(d *driver) {
+				// Only the removal that never ends waits its bound out.
+				if c.clean == "hang" {
+					d.answerWait = 5 * time.Second
+				}
+			})
 			f.expect("hello")
 			f.send(map[string]any{"t": "forget", "id": "obx_1", "session": "8f0e6c0a-0d7e-4b8e-9c1e-6b8b6f0a1d2e"})
 			if e := f.next(); e["t"] != "refused" || e["why"] != c.why || len(fakeSessions(s.home)) != 1 {
@@ -1208,9 +1264,9 @@ func TestAnUnknownUpdateIsDroppedAndAnUnknownRequestRefused(t *testing.T) {
 }
 
 // A start's model and effort are set as the session's config options, and
-// its access's mode where the session's differs, each judged by the program;
-// a model or effort it refuses and an access not listed each end the driver
-// unfit.
+// its access's mode where the session's differs, each only where the option
+// as it then stands lists it: a model or effort it does not list is never
+// asked for, and it and an access not listed each end the driver unfit.
 func TestAStartSetsItsConfigOptionsAndRefusesWhatIsNotOffered(t *testing.T) {
 	t.Setenv("FAKE_MODE", "plan")
 	s := startDriver(t)
@@ -1228,7 +1284,9 @@ func TestAStartSetsItsConfigOptionsAndRefusesWhatIsNotOffered(t *testing.T) {
 	for name, config := range map[string]map[string]any{
 		"model":  {"model": "fake-none"},
 		"effort": {"effort": "beyond"},
-		"access": {"access": "read-only"},
+		// Offered by the first model alone.
+		"dependent effort": {"model": "fake-flash", "effort": "high"},
+		"access":           {"access": "read-only"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := startDriver(t)
@@ -1236,6 +1294,12 @@ func TestAStartSetsItsConfigOptionsAndRefusesWhatIsNotOffered(t *testing.T) {
 			s.send(startCommand("", config, filesTool))
 			if status := s.exit(); status == 0 || s.why() != "unfit" || strings.Contains(s.output(), `"started"`) {
 				t.Fatalf("a start the program cannot honour ends the driver unfit: %d %q", status, s.stderr.String())
+			}
+			log, _ := os.ReadFile(filepath.Join(s.home, "fake-acp.log"))
+			for _, value := range []string{"fake-none", "beyond", "high", "read-only"} {
+				if strings.Contains(string(log), "="+value+"\n") {
+					t.Fatalf("a choice not offered is never sent: %q", log)
+				}
 			}
 		})
 	}
@@ -1293,34 +1357,134 @@ func TestAToolListPastAntigravitysBudgetEndsTheStart(t *testing.T) {
 	}
 }
 
-// Antigravity's models are those its own command prints as JSON, each by the
-// id its session's model option takes, with or without a session running,
-// and no session is made to list them. A start on one of them sets it.
-func TestAntigravitysModelsAreItsCommands(t *testing.T) {
+// A start is `started` only once the program's own settings show every
+// option asked for: one it answers with its settings as they were, or that a
+// later one undid, ends the start unfit, as does an access whose mode the
+// program does not offer.
+func TestAStartIsStartedOnlyAsTheProgramConfirmsIt(t *testing.T) {
+	for _, c := range []struct{ env, value, mode string }{
+		{"FAKE_STUCK", "mode", "auto"}, {"FAKE_STUCK", "model", ""}, {"FAKE_STUCK", "thought_level", ""}, {"FAKE_NO_MODE", "1", ""},
+	} {
+		t.Run(c.env+" "+c.value, func(t *testing.T) {
+			t.Setenv(c.env, c.value)
+			t.Setenv("FAKE_MODE", c.mode)
+			s := startDriver(t)
+			s.expect("hello")
+			s.send(startCommand("", map[string]any{"model": "fake-flash", "effort": "low", "access": "full-access"}, filesTool))
+			if e := s.next(); e["t"] != "ending" || e["why"] != "unfit" {
+				t.Fatalf("a setting the program did not make starts nothing: %v", e)
+			}
+		})
+	}
+	// Choosing an effort puts this program in another mode: the mode, asked
+	// for after it, is what the session then has.
+	t.Setenv("FAKE_UNDOES", "mode")
+	s := startDriver(t)
+	startFresh(s, map[string]any{"effort": "low"})
+	if set := fmt.Sprint(sessionGiven(s, "stp_1")["set"]); set != "[map[configId:thought_level value:low] map[configId:mode value:default]]" {
+		t.Fatalf("the mode a setting undid is asked for again: %s", set)
+	}
+	s.end()
+	t.Setenv("FAKE_UNDOES", "")
+	t.Setenv("FAKE_DRIFTS", "1")
+	d := startDriver(t)
+	startFresh(d, map[string]any{})
+	if set := fmt.Sprint(sessionGiven(d, "stp_1")["set"]); set != "[map[configId:mode value:default]]" {
+		t.Fatalf("a mode the program says it left before the start was answered is asked for again: %s", set)
+	}
+}
+
+// Antigravity's models are those a session of its own offers, each with the
+// thinking levels it offers once selected, all by its own option's values,
+// so that a start can ask for any of them. The session made to list them is
+// gone, by the program's own removal, before the listing answers, and one
+// that is not is no listing.
+func TestAntigravitysModelsAreItsSessionsChoices(t *testing.T) {
 	s := startDriver(t)
 	s.expect("hello")
-	want := []any{map[string]any{"id": "fake-neon-high", "name": "Fake Neon (High)", "efforts": []any{}},
-		map[string]any{"id": "fake-neon-low", "name": "Fake Neon (Low)", "efforts": []any{}},
-		map[string]any{"id": "fake-flash", "name": "Fake Flash", "efforts": []any{}}}
-	list := func(id string) {
+	want := []any{map[string]any{"id": "fake-neon", "name": "Fake-neon", "efforts": []any{"low", "medium", "high", "xhigh"}},
+		map[string]any{"id": "fake-flash", "name": "Fake-flash", "efforts": []any{"low", "medium"}}}
+	list := func(id string, kept int) {
 		t.Helper()
 		s.send(map[string]any{"t": "models", "id": id})
 		listing := s.expect("models")
 		if !reflect.DeepEqual(listing["models"], want) || listing["default"] != nil ||
 			!reflect.DeepEqual(listing["access"], []any{map[string]any{"id": "full-access", "name": "Default"}}) {
-			t.Fatalf("the listing names each model and the access by its mode: %v", listing)
+			t.Fatalf("the listing names each model, its levels and the access by its mode: %v", listing)
+		}
+		if made := fakeSessions(s.home); len(made) != kept {
+			t.Fatalf("the listing's session is gone: %v", made)
 		}
 	}
-	list("mdl_1")
-	if made := fakeSessions(s.home); len(made) != 0 {
-		t.Fatalf("a listing makes no session: %v", made)
-	}
-	s.send(startCommand("", map[string]any{"model": "fake-neon-low"}, filesTool))
+	list("mdl_1", 0)
+	s.send(startCommand("", map[string]any{"model": "fake-flash", "effort": "medium"}, filesTool))
 	s.expect("started")
-	list("mdl_2")
+	list("mdl_2", 1)
 	postText(s, "stp_1", "trn_1", "hello")
-	if usages := ofType(s.until("idle"), "usage"); usages[0]["models"].([]any)[0].(map[string]any)["model"] != "fake-neon" {
-		t.Fatalf("the start took the model listed: %v", usages)
+	if usages := ofType(s.until("idle"), "usage"); usages[0]["models"].([]any)[0].(map[string]any)["model"] != "fake-flash" {
+		t.Fatalf("the running session keeps its model: %v", usages)
+	}
+	s.end()
+	t.Setenv("FAKE_CLEAN", "skip")
+	k := startDriverWith(t, antigravity, s.home)
+	k.expect("hello")
+	k.send(map[string]any{"t": "models", "id": "mdl_3"})
+	if e := k.expect("refused"); e["why"] != "uncertain" {
+		t.Fatalf("a listing whose session stays says so: %v", e)
+	}
+	k.end()
+	t.Setenv("FAKE_VERSION", "1.5.18")
+	o := startDriver(t)
+	o.expect("hello")
+	o.send(map[string]any{"t": "models", "id": "mdl_4"})
+	if e := o.expect("refused"); e["why"] != "unsupported" || len(fakeSessions(o.home)) != 0 {
+		t.Fatalf("a version that removes no session is given none to list by: %v", e)
+	}
+}
+
+// A post is taken of the work bound last and no other, on every program: one
+// of another work, or before any is bound, is refused and written nowhere,
+// and one of a work bound while another's turn runs does not steer it.
+func TestAPostIsOfTheWorkBound(t *testing.T) {
+	for _, p := range []*profile{antigravity, opencode, cursor} {
+		t.Run(p.title, func(t *testing.T) {
+			if p == opencode {
+				t.Setenv("FAKE_OPENCODE", "1")
+			}
+			if p == cursor {
+				t.Setenv("FAKE_CURSOR", "1")
+			}
+			s := startDriver(t)
+			s.end()
+			s = startDriverWith(t, p, s.home)
+			s.expect("hello")
+			s.send(map[string]any{"t": "start", "gen": 1, "config": map[string]any{}, "tools": []any{}})
+			s.expect("started")
+			post := func(id, work, text string) map[string]any {
+				t.Helper()
+				s.send(map[string]any{"t": "post", "id": id, "work": work, "content": []any{map[string]any{"type": "text", "text": text}}})
+				return s.next()
+			}
+			if e := post("stp_0", "trn_first", "hello"); e["t"] != "refused" || e["why"] != nil {
+				t.Fatalf("a post of no work bound is refused: %v", e)
+			}
+			bind(s, "trn_first")
+			if e := post("stp_1", "trn_second", "hello"); e["t"] != "refused" || e["why"] != nil {
+				t.Fatalf("a post of another work is refused: %v", e)
+			}
+			if e := post("stp_2", "trn_first", "slow"); e["t"] != "accepted" {
+				t.Fatalf("a post of the work bound is taken: %v", e)
+			}
+			s.expect("text")
+			bind(s, "trn_second")
+			if e := post("stp_3", "trn_second", "hello"); e["t"] != "later" {
+				t.Fatalf("a post of a later work waits for the turn under way: %v", e)
+			}
+			got := s.until("idle")
+			if last := got[len(got)-1]; last["work"] != "trn_first" || fmt.Sprint(last["answered"]) != "[stp_2]" {
+				t.Fatalf("the turn is its own work's: %v", last)
+			}
+		})
 	}
 }
 
