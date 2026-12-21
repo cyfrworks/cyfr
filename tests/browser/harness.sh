@@ -30,8 +30,8 @@
 # `answer-<id>.json` here); this file holds that loop (`answer_asks`,
 # `proof_await`), and lib.mjs the proof's side of it (`ask`).
 
-# mcr.microsoft.com/playwright:v1.65.2-noble
-PLAYWRIGHT_IMAGE="mcr.microsoft.com/playwright@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5"
+# mcr.microsoft.com/playwright:v1.66.0-noble
+PLAYWRIGHT_IMAGE="mcr.microsoft.com/playwright@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe"
 BROWSER_HOME="$ROOT/tests/browser"
 
 # The run's authority (`browser_authority`), mounted at /authority, and the
