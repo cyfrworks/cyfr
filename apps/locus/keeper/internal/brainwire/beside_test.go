@@ -6,9 +6,20 @@
 package brainwire
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha512"
+	"encoding/base64"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -81,7 +92,7 @@ func TestAProgramWithoutWhatItsDriverNeedsIsUpdated(t *testing.T) {
 			t.Fatalf("%s: it is there after the update: %v", name, got)
 		}
 		ran, _ := os.ReadFile(filepath.Join(home, "npm-ran"))
-		if string(ran) != "ci --omit=optional --omit=peer --ignore-scripts --no-audit --no-fund\n" {
+		if !strings.HasPrefix(string(ran), "ci --omit=optional --omit=peer --ignore-scripts ") {
 			t.Fatalf("%s: the pin's own install, no script of it run: %q", name, ran)
 		}
 	}
@@ -107,25 +118,35 @@ func TestAnInstallBringsWhatTheDriverNeeds(t *testing.T) {
 	}
 }
 
-// A fetch that fails, bytes that are not the pin's among them, leaves the
-// package that was there and says what to press.
+// A fetch that fails leaves the package that was there, nothing of its own,
+// and the program as it was, and says so in a sentence.
 func TestAFetchThatFailsLeavesWhatWasThere(t *testing.T) {
+	broken := "mkdir -p node_modules/@stand/in; echo half > node_modules/@stand/in/package.json; exit 1"
 	home := scratchHome(t)
 	put(t, home, ".local/bin/standin", "2.1.337")
 	updater(t, home, "true")
 	if got := update(t, besided(t, fetches("1.1.0")), []string{"standin"}, home); got["t"] != "updated" {
 		t.Fatalf("an older pin's: %v", got)
 	}
-	got := update(t, besided(t, "mkdir -p node_modules/@stand/in; echo 'npm error code EINTEGRITY' >&2; exit 1"), []string{"standin"}, home)
-	if got["t"] != "refused" || got["program"] != "available" || got["version"] != "2.1.337" ||
-		!strings.HasPrefix(got["reason"].(string), "Stand-in's update of Stand-in's SDK did not finish. ") {
-		t.Fatalf("the fetch failed and the one there stands: %v", got)
+	updater(t, home, `echo 9.9.9 > "$HOME/version"`)
+	p := besided(t, broken)
+	got := update(t, p, []string{"standin"}, home)
+	want := map[string]any{"t": "refused", "id": "u1", "program": "available", "version": "2.1.337",
+		"reason": "Stand-in's SDK could not be fetched, so the copy already there is kept: try Update again."}
+	if !reflect.DeepEqual(got, want) || !p.Beside.stands(home) {
+		t.Fatalf("the one there stands, the program not updated: %v", got)
 	}
 	empty := scratchHome(t)
 	put(t, empty, ".local/bin/standin", "2.1.337")
 	updater(t, empty, "true")
-	if got := update(t, besided(t, "exit 1"), []string{"standin"}, empty); got["t"] != "refused" || got["program"] != "outdated" {
+	want["program"], want["reason"] = "outdated", "Stand-in's SDK, which Stand-in needs here, could not be fetched: try again."
+	if got := update(t, p, []string{"standin"}, empty); !reflect.DeepEqual(got, want) {
 		t.Fatalf("none came: %v", got)
+	}
+	for _, at := range []string{home, empty} {
+		if _, err := os.Stat(filepath.Join(at, p.Beside.Dir+".new")); !os.IsNotExist(err) {
+			t.Fatalf("something of the failed fetch is left: %v", err)
+		}
 	}
 }
 
@@ -138,5 +159,105 @@ func TestAnotherCommandWithoutWhatItsDriverNeedsSaysWhatToChange(t *testing.T) {
 	want := "Stand-in needs Stand-in's SDK, which its update fetches; edit this row's command to `cyfr-standin standin`, then update it."
 	if len(got) != 1 || got[0]["reason"] != want {
 		t.Fatalf("what to change: %v", got)
+	}
+}
+
+// packed is @stand/in at `version` as a registry serves it.
+func packed(t *testing.T, version, marker string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	w := tar.NewWriter(z)
+	for name, text := range map[string]string{
+		"package/package.json": `{"name":"@stand/in","version":"` + version + `","scripts":{"install":"touch $HOME/script-ran"}}`,
+		"package/in.js":        marker,
+	} {
+		if err := w.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(text))}); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte(text))
+	}
+	_, _ = w.Close(), z.Close()
+	return b.Bytes()
+}
+
+// The fetch is npm's own, held to the lock: from the address the lock names
+// and no other, whatever registry the person's npm is set to, and of the
+// bytes whose hash the lock holds. Others are refused, and nothing of them is
+// left or run. It writes in the row's folder alone, in the package's place.
+func TestTheFetchTakesTheLocksBytesFromTheLocksAddressAlone(t *testing.T) {
+	real, err := exec.LookPath("npm")
+	if err != nil {
+		t.Skip("no npm here: the image proof of Claude Code's driver fetches with the image's own")
+	}
+	served := packed(t, "1.2.0", "SERVED-CANARY")
+	var asked []string
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Path+" "+r.Header.Get("Authorization"))
+		_, _ = w.Write(served)
+	}))
+	defer registry.Close()
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("the person's registry was asked %s", r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	defer other.Close()
+	pinned := func(bytes []byte) string {
+		sum := sha512.Sum512(bytes)
+		return fmt.Sprintf(`{"name":"pin","lockfileVersion":3,"requires":true,"packages":{"":{"name":"pin","dependencies":{"@stand/in":"1.2.0"}},`+
+			`"node_modules/@stand/in":{"version":"1.2.0","resolved":"%s/in.tgz","integrity":"sha512-%s","hasInstallScript":true}}}`,
+			registry.URL, base64.StdEncoding.EncodeToString(sum[:]))
+	}
+	for name, c := range map[string]struct {
+		lock, answer, marker string
+	}{
+		"the lock's bytes": {pinned(served), "updated", "SERVED-CANARY"},
+		"other bytes":      {pinned([]byte("what was pinned")), "refused", "KEPT-CANARY"},
+	} {
+		asked = nil
+		p := besided(t, "")
+		npm = real
+		for file, text := range map[string]string{"package.json": `{"name":"pin","dependencies":{"@stand/in":"1.2.0"}}`, "package-lock.json": c.lock} {
+			if err := os.WriteFile(filepath.Join(p.Beside.Pin, file), []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		home := scratchHome(t)
+		t.Setenv("PATH", os.Getenv("PATH")+":"+filepath.Dir(real))
+		t.Setenv("npm_config_registry", other.URL)
+		npmrc := "registry=" + other.URL + "\n@stand:registry=" + other.URL + "\n" + strings.TrimPrefix(registry.URL, "http:") + "/:_authToken=TOKEN-CANARY\n"
+		if err := os.WriteFile(filepath.Join(home, ".npmrc"), []byte(npmrc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		put(t, home, ".local/bin/standin", "2.1.337")
+		updater(t, home, "true")
+		kept := p.Beside.Path(home, "")
+		_ = os.MkdirAll(kept, 0o755)
+		_ = os.WriteFile(filepath.Join(kept, "package.json"), []byte(`{"name":"@stand/in","version":"1.1.0"}`), 0o644)
+		_ = os.WriteFile(filepath.Join(kept, "in.js"), []byte("KEPT-CANARY"), 0o644)
+		if got := update(t, p, []string{"standin"}, home); got["t"] != c.answer {
+			t.Fatalf("%s: %v", name, got)
+		}
+		if asked = slices.Compact(asked); len(asked) != 1 || asked[0] != "/in.tgz " {
+			t.Fatalf("%s: the lock's address alone, with no token: %q", name, asked)
+		}
+		var marked []string
+		_ = filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
+			rel, _ := filepath.Rel(home, path)
+			if err != nil || d.IsDir() {
+				return err
+			}
+			if raw, _ := os.ReadFile(path); bytes.Contains(raw, []byte("-CANARY")) && rel != ".npmrc" {
+				marked = append(marked, rel+" "+string(raw))
+			}
+			if !strings.HasPrefix(rel, p.Beside.Dir+"/node_modules/") && rel != p.Beside.Dir+"/package.json" && rel != p.Beside.Dir+"/package-lock.json" &&
+				rel != ".npmrc" && rel != "version" && rel != "updater" && rel != ".local/bin/standin" {
+				t.Errorf("%s: the fetch left %s", name, rel)
+			}
+			return nil
+		})
+		if want := []string{p.Beside.Dir + "/node_modules/@stand/in/in.js " + c.marker}; !reflect.DeepEqual(marked, want) {
+			t.Fatalf("%s: %q holds what it should, not %q", name, want, marked)
+		}
 	}
 }

@@ -2303,6 +2303,38 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # Without what its driver needs, a program is asked how it stands and
+    # nothing else: no list, no check and no session of it.
+    test "Aqua's program that needs an update has Update as its one next step and is asked no list",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "claude-code")
+      program = "#aqua-program-claude-code"
+      state = program <> ~s( [data-test="program-state"])
+      needs = %{"program" => "outdated", "version" => "2.1.353", "account" => nil}
+
+      own =
+        "This row runs a command of your own, so change it to cyfr-claude-code claude on the " <>
+          "Programs page, then press Update."
+
+      for {offers, buttons, said} <- [{["update"], ["Update"], []}, {[], [], [own]}] do
+        {view, _html} = mount_athanor(conn, "/aqua")
+
+        # A list or a check asked would have no answer here, and fail this.
+        drives!(
+          fake,
+          row,
+          fn -> has_element?(view, state, "Needs an update") and idle?(view) end,
+          %{"status" => &status(&1["id"], Map.put(needs, "offers", offers))}
+        )
+
+        assert words(view, program <> " button") == buttons
+        assert words(view, program <> ~s( [data-test="row-said"])) == said
+        Cyfr.Test.Sandbox.end_views()
+        :ok = Opus.Brain.forget_known(ctx.instance, ctx.athanor_id, row.id)
+      end
+    end
+
     # A press asks the row it was drawn for: another made under its name
     # since is sent no message, which the person never chose to spend.
     for {from, button} <- [

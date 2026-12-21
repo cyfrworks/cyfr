@@ -11,7 +11,8 @@
 // in the entries the SDK's session functions read.
 //
 // - `--version`, and `auth status`, whose `configDirectory` is the folder it
-//   keeps. It is signed in while `.claude/.credentials.json` is there.
+//   keeps. It is signed in while `.claude/.credentials.json` is there. `update`
+//   finds nothing newer.
 // - A run that keeps no session is a listing or a check. It does not start
 //   unless it was given no tools, no MCP server but the ones named to it, the
 //   person's own settings alone and no hooks, and a check that no turn may
@@ -49,6 +50,7 @@ if (args.join(' ') === '--version') {
   process.stdout.write(`${VERSION} (Claude Code)\n`);
   process.exit(0);
 }
+if (args.join(' ') === 'update') process.exit(0);
 if (args.join(' ') === 'auth status') {
   const account = signedIn() ? { loggedIn: true, authMethod: 'claude.ai', email: 'FAKE-ACCOUNT-CANARY@example.invalid' } : { loggedIn: false, authMethod: 'none' };
   process.stdout.write(`${JSON.stringify({ ...account, configDirectory: config }, null, 2)}\n`);

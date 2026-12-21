@@ -1445,6 +1445,43 @@ defmodule PrismWeb.ProgramsLiveTest do
       end
     end
 
+    # A program that needs an update, its own version old or what its driver
+    # needs of its vendor not there, has Update alone, and one that runs by a
+    # command of the person's own says what to change, in the row and window.
+    test "a program that needs an update offers it alone, and one CYFR cannot update says what to change",
+         %{conn: conn, athanor: athanor} do
+      fake = controller!()
+      row = brain_row!(athanor, "claude-code")
+
+      own =
+        "This row runs a command of your own, so change it to cyfr-claude-code claude on the " <>
+          "Programs page, then press Update."
+
+      for {offers, buttons, says} <- [
+            {[:update], ["Update"], "Version 2.1.353 needs an update before CYFR can use it."},
+            {[], [], own}
+          ] do
+        stands!(ctx(athanor), row, program: :outdated, version: "2.1.353", offers: offers)
+        {view, _html} = mount_athanor(conn, "/programs", athanor)
+        assert cell(view, "claude-code", "state") == "Needs an update"
+
+        for kind <- ~w(set-up install update sign-in check ask) do
+          offered? = kind == "update" and buttons != []
+          at = ~s(tr[data-name="claude-code"] [data-test="#{kind}"])
+          assert has_element?(view, at) == offered?, kind
+        end
+
+        assert has_element?(view, ~s(tr[data-trouble="claude-code"]), own) == (offers == [])
+        render_click(view, "set_up", %{"program" => "claude-code"})
+        assert has_element?(view, ~s([data-test="set-up-outdated"]), says)
+        assert has_element?(view, ~s([data-test="set-up-install"]), "Update") == (buttons != [])
+        refute has_element?(view, ~s([data-test="set-up-check"]))
+      end
+
+      assert Scripted.sessions(fake, row.id) == %{}
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # A login that ends while the page's own ask is out: that ask may have
     # read the account before it, so what the row says is of after it.
     test "a login that ends while the page asks is said as the program stands after it",

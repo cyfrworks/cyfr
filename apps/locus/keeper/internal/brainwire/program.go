@@ -455,15 +455,13 @@ func (c *Conn) update(id string, cancel <-chan struct{}) *Event {
 func (c *Conn) upkeep(id, what, before string, cmd *exec.Cmd, cancel <-chan struct{}) *Event {
 	stop, done := within(c.updateWait(), cancel)
 	defer done()
+	if refusal := c.fetchBeside(id, stop, cancel); refusal != nil {
+		return refusal
+	}
 	cmd.Env = installEnv(c.home)
 	cmd.Dir = c.home
 	cmd.Stdout = c.ErrOut
 	ran, err := c.runBounded(cmd, cmd.Args, stop)
-	if beside := c.program.Beside; beside != nil && err == nil && ran.Status == 0 {
-		what = "update of " + beside.Title
-		fetch := beside.fetch(c.home, c.ErrOut)
-		ran, err = c.runBounded(fetch, fetch.Args, stop)
-	}
 	reading, read := within(c.versionWait(), cancel)
 	defer read()
 	after, program := c.readVersion(reading)

@@ -7,7 +7,7 @@ package brainwire
 
 import (
 	"encoding/json"
-	"io"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,17 +54,24 @@ func (b *Beside) stands(home string) bool {
 }
 
 // besideFetch fetches the package into a folder of its own and puts it in
-// place whole, so a fetch that fails leaves the one there. No script of the
-// package runs, and neither its optional packages nor its peers are taken.
-// Its words are the pin's folder, the place and npm.
+// place whole, so a fetch that fails leaves the one there and nothing of its
+// own (fetchBeside). npm takes it from the address the lock names and from no
+// other: the person's npm settings, which may name another registry or hold a
+// token, are not read (two files that are not there stand for them). What npm
+// keeps for itself is kept in that folder and goes with it. It asks twice and
+// then fails, where npm alone waits minutes. No script of the package runs,
+// and neither its optional packages nor its peers are taken. Its words are
+// the pin's folder, the place and npm.
 const besideFetch = `set -e
 new="$2.new"
 rm -rf "$new"
 mkdir -p "$new"
 cp "$1/package.json" "$1/package-lock.json" "$new/"
 cd "$new"
-$3 ci --omit=optional --omit=peer --ignore-scripts --no-audit --no-fund
-rm -rf "$2"
+$3 ci --omit=optional --omit=peer --ignore-scripts --no-audit --no-fund --no-update-notifier \
+  --userconfig="$new/no-user" --globalconfig="$new/no-global" --registry=https://registry.npmjs.org/ --replace-registry-host=never \
+  --cache="$new/.npm" --fetch-retries=1 --fetch-retry-mintimeout=1000 --fetch-retry-maxtimeout=2000
+rm -rf "$new/.npm" "$2"
 mv "$new" "$2"
 `
 
@@ -72,8 +79,29 @@ mv "$new" "$2"
 // installed, whose folder is first on PATH.
 var npm = "/usr/local/bin/node /usr/local/bin/npm"
 
-func (b *Beside) fetch(home string, errOut io.Writer) *exec.Cmd {
-	cmd := exec.Command("/bin/sh", "-c", besideFetch, "sh", b.Pin, filepath.Join(home, b.Dir), npm)
-	cmd.Env, cmd.Dir, cmd.Stdout = installEnv(home), home, errOut
-	return cmd
+// fetchBeside fetches what the driver needs beside the program, before the
+// program itself is installed or updated, and answers the refusal of a fetch
+// that failed: the copy there before stands, and the program is left as it is.
+func (c *Conn) fetchBeside(id string, stop, cancel <-chan struct{}) *Event {
+	b := c.program.Beside
+	if b == nil {
+		return nil
+	}
+	cmd := exec.Command("/bin/sh", "-c", besideFetch, "sh", b.Pin, filepath.Join(c.home, b.Dir), npm)
+	cmd.Env, cmd.Dir, cmd.Stdout = installEnv(c.home), c.home, c.ErrOut
+	ran, err := c.runBounded(cmd, cmd.Args, stop)
+	if err == nil && ran.Status == 0 {
+		return nil
+	}
+	// Whether it failed or was killed, nothing of it is left.
+	_ = os.RemoveAll(filepath.Join(c.home, b.Dir) + ".new")
+	fmt.Fprintf(c.ErrOut, "%s: the fetch of %s ended with %d\n", c.name, b.Name, ran.Status)
+	reading, read := within(c.versionWait(), cancel)
+	defer read()
+	version, program := c.readVersion(reading)
+	said := b.Title + " could not be fetched, so the copy already there is kept: try Update again."
+	if !b.stands(c.home) {
+		said = fmt.Sprintf("%s, which %s needs here, could not be fetched: try again.", b.Title, c.program.Title)
+	}
+	return NewEvent("refused").Set("id", id).Set("reason", said).Set("program", program).SetOptional("version", version)
 }

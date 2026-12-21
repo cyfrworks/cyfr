@@ -6,13 +6,18 @@
 Driven only by requests signed as CYFR signs them (harness.py), as the
 holder (`Opus.Brain`) drives it: an owner whose one program is a brain row,
 `cyfr-claude-code` followed by the person's own Claude Code, kept. The
-driver, its bridge, the SDK and `cyfr-stub` are the image's; Claude Code is
+driver, its bridge and `cyfr-stub` are the image's, the SDK is fetched into
+each folder by the driver's own update, from npm's registry through the box's
+own way out, and Claude Code is
 fake-claude.mjs, a stand-in that speaks to the SDK as Claude Code 2.1.353 was
 seen to, and refuses to start without the options each kind of run needs.
 Every line the driver writes is read against the wire's vectors
 (tests/fixtures/brain_wire.json): its message is one of the events, with
 exactly its members.
 
+- Without the SDK the program is there and needs an update: nothing is
+  listed, checked or started. The update fetches it at the pin's version,
+  whatever registry the person's npm is set to, and leaves nothing beside it.
 - `status` is answered from the program's own documented commands, `models`
   from a query that sends nothing and keeps nothing, and `check` from one
   prompt of the model asked for, run with no tool, server or hook, which
@@ -52,7 +57,7 @@ import uuid
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from harness import ROOT, Stack, ending, eventually, expect, owner_of, probe, require_docker  # noqa: E402
+from harness import ROOT, Stack, ending, eventually, expect, owner_of, probe, read_output, require_docker  # noqa: E402
 from packs import held  # noqa: E402
 
 with open(os.path.join(ROOT, "tests", "fixtures", "brain_wire.json"), encoding="utf-8") as _vectors:
@@ -62,7 +67,9 @@ EVENTS = VECTORS["events"]
 OWNER, OTHER = owner_of("brain-claude-code"), owner_of("brain-claude-other")
 HOME, OTHER_HOME = "mcp_brain-claude-code", "mcp_brain-claude-other"
 FAKE = "/probe/fake-claude.mjs"
-PROGRAM = {"name": "brain", "command": f"cyfr-claude-code {FAKE}", "env": {}, "home": "kept", "packs": True}
+SDK = "@anthropic-ai/claude-agent-sdk"
+CLAUDE = ".local/bin/claude"
+PROGRAM = {"name": "brain", "command": "cyfr-claude-code claude", "env": {}, "home": "kept", "packs": True}
 # Rows whose program is not Claude Code, or is not there.
 WRONG = {"nowhere": "/probe/no-such-claude", "another": "/bin/true"}
 CANARIES = ("FAKE-STDERR-CANARY", "FAKE-FOLDER-CANARY", "FAKE-SIGNIN-CANARY", "FAKE-ACCOUNT-CANARY")
@@ -169,7 +176,7 @@ class Driver:
 def programs(stack):
     """Every process of a bridge, of the stand-in or of the stub: what a driver starts, itself left out."""
     return [p["cmd"] for p in stack.processes()
-            if any(word in p["cmd"] for word in (FAKE, "bridge.mjs", "cyfr-stub")) and "cyfr-claude-code " not in p["cmd"]]
+            if any(word in p["cmd"] for word in (FAKE, CLAUDE, "bridge.mjs", "cyfr-stub")) and "cyfr-claude-code " not in p["cmd"]]
 
 
 def folder(c, script, *args, owner=OWNER, home=HOME):
@@ -215,9 +222,40 @@ def main():
         for owner in (OWNER, OTHER):
             status, synced, _ = c.sync(owner, [PROGRAM, probe(home="kept"), *wrong])
             expect(status == 200, "an owner of the brain row, kept, is synced", synced)
-        # The SDK as Claude Code's update leaves it in each folder.
+
+        # ————— no session without the SDK, which an update fetches —————
+        expect(sorted(read_output(stack.exec("ls -A /opt/cyfr/lib/claude-code"), "the pin's folder").split()) == ["bridge.mjs", "package-lock.json", "package.json"],
+               "the image holds the SDK's pin and not the SDK")
+        with open(os.path.join(ROOT, "apps/locus/keeper/cmd/cyfr-claude-code/sdk/package-lock.json"), encoding="utf-8") as lock:
+            pinned = json.load(lock)["packages"][f"node_modules/{SDK}"]["version"]
         for owner, home in ((OWNER, HOME), (OTHER, OTHER_HOME)):
-            folder(c, "mkdir -p .local/share/cyfr/claude-code && cp -r /opt/cyfr/lib/claude-code/node_modules .local/share/cyfr/claude-code/", owner=owner, home=home)
+            folder(c, f'mkdir -p "$(dirname {CLAUDE})" && ln -s {FAKE} {CLAUDE}', owner=owner, home=home)
+            plant(c, ".npmrc", "registry=http://127.0.0.1:9/\n@anthropic-ai:registry=http://127.0.0.1:9/\n", owner=owner, home=home)
+            d = Driver(c, f"brain-sdk-{home}", owner=owner, home=home)
+            needs = {"program": "outdated", "version": "2.1.353"}
+            stands = d.ask("status")
+            expect(stands == {"t": "status", "id": "status_1", **needs, "offers": ["update"]}, "without it the program needs an update", stands)
+            for asked in ("models", "check"):
+                refused = d.ask(asked)
+                expect(refused == {"t": "refused", "id": f"{asked}_1", **needs, "reason":
+                                   "Claude Code needs Anthropic's Agent SDK, which its update fetches; update it on the Programs page."},
+                       f"without it no {asked}", refused)
+            expect(folder(c, "ls -A .claude .local/share 2>/dev/null; true", owner=owner, home=home) == "", "and nothing of it ran")
+            every = "find . -mindepth 1 -not -path './.local/share/cyfr/claude-code*' | sort"
+            before = folder(c, f"mkdir -p .local/share/cyfr && {every}", owner=owner, home=home)
+            for attempt in range(3):
+                updated = d.ask("update")
+                if updated["t"] == "updated":
+                    break
+            expect(updated == {"t": "updated", "id": "update_1", "change": "unchanged", "before": "2.1.353", "after": "2.1.353"},
+                   "its update fetches the SDK", updated)
+            place = f".local/share/cyfr/claude-code/node_modules/{SDK}"
+            version = json.loads(folder(c, f"cat {place}/package.json", owner=owner, home=home))["version"]
+            expect(version == pinned, "at the pin's version, from the lock's address and not the person's registry", version)
+            expect(folder(c, f"ls {os.path.dirname(place)}", owner=owner, home=home) == "claude-agent-sdk", "without its Claude Code binaries")
+            expect(folder(c, every, owner=owner, home=home) == before, "and nothing is written in the folder beside it")
+            d.close()
+
         plant(c, ".claude.json", json.dumps(THEIRS))
         plant(c, SIGN_IN, '{"FAKE-SIGNIN-CANARY":"the sign-in a person made"}')
 
@@ -227,7 +265,7 @@ def main():
                "hello names the wire's version, the driver and a boot of its own", d.hello)
         stands = d.ask("status")
         expect(stands == {"t": "status", "id": "status_1", "program": "available", "version": "2.1.353",
-                          "account": "signed_in", "offers": ["check"]},
+                          "account": "signed_in", "offers": ["update", "check"]},
                "it is there, at the version it names, signed in by its own auth status", stands)
         listed = d.ask("models")
         expect([(m["id"], m["efforts"]) for m in listed.get("models", [])] == LISTED

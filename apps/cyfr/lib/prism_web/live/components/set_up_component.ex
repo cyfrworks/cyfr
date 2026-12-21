@@ -609,8 +609,8 @@ defmodule PrismWeb.SetUpComponent do
   @doc """
   What a program's row says under it, on each page: why its last install
   failed, why it last did not answer (`failure/1`), what its last check failed
-  with, and when, or what one that is there and cannot be run needs; nil for
-  any other. `said_words/1` draws it.
+  with, and when, or what one that is there and cannot be run, or that CYFR
+  cannot update, needs; nil for any other. `said_words/1` draws it.
   """
   @spec trouble(map() | nil) :: line() | nil
   def trouble(known) do
@@ -619,9 +619,21 @@ defmodule PrismWeb.SetUpComponent do
       match?({:ask, _reason}, failure(known)) -> why(failure(known))
       at = check_failed_at(known) -> {why({:check, known.checked.reason}), at}
       match?(%{program: :blocked, installing: false, asking: false}, known) -> @blocked
+      match?(%{installing: false, asking: false}, known) -> own_command(known)
       true -> nil
     end
   end
+
+  # A program that needs an update and is offered none runs by a command of
+  # the person's own, which CYFR updates nothing of: what to change.
+  defp own_command(%{program: :outdated, shipped: %{command: command}} = known) do
+    if not offers?(known, :update),
+      do:
+        "This row runs a command of your own, so change it to #{command} on the Programs page, " <>
+          "then press Update."
+  end
+
+  defp own_command(_known), do: nil
 
   @doc """
   What a program's row showed since the page opened that it does not show
@@ -1034,7 +1046,8 @@ defmodule PrismWeb.SetUpComponent do
                   class="[grid-area:1/1] text-label text-text-secondary"
                   data-test="set-up-outdated"
                 >
-                  Version {@version} is older than CYFR can use.
+                  {own_command(@facts) ||
+                    "Version #{@version} needs an update before CYFR can use it."}
                 </p>
                 <p
                   :if={not @installed? and not @outdated?}

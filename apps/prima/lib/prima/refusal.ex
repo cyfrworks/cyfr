@@ -2430,7 +2430,7 @@ defmodule Prima.Refusal do
 
   defp start_failed(member, :outdated),
     do:
-      {"#{member} could not start: its program is older than CYFR can drive.",
+      {"#{member} could not start: its program needs an update.",
        "Update it on the Programs page."}
 
   defp start_failed(member, :unsupported),
