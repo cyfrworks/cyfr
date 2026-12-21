@@ -1201,7 +1201,9 @@ defmodule PrismWeb.AquaLiveTest do
         "check" => &%{"t" => "refused", "id" => &1["id"], "reason" => "Still not."}
       })
 
-      assert texts(view, ~s(#aqua-program-opencode [data-test="row-said"])) == ["Still not."]
+      assert texts(view, ~s(#aqua-program-opencode [data-test="row-said"])) ==
+               ["Check failed just now: Still not."]
+
       alone.()
       Cyfr.Test.Sandbox.end_views()
     end
