@@ -258,7 +258,6 @@ const Walkthrough = {
     const view = screenBox()
     // The dock, where it is before the person: over Settings while it waits.
     const dock = find(over ? "#canvas-dock[data-canvas-waits]" : "#canvas-dock")
-    const {width, height} = card.getBoundingClientRect()
     const target = this.target(turn)
     const now = performance.now()
     // Where the ring is drawn, and where it would be were the page not ended
@@ -294,6 +293,8 @@ const Walkthrough = {
     const away = !ring && !offer && now > this.until
     if (away && this.el.dataset.away === undefined) this.pushEventTo(this.el, "away", {})
     this.flag("away", away)
+    // Measured with the way there it now shows, or no longer does.
+    const {width, height} = card.getBoundingClientRect()
 
     this.draw(this.el.querySelector("#walkthrough-ring"), ring && {
       left: ring.left, top: ring.top, width: ring.width, height: ring.height

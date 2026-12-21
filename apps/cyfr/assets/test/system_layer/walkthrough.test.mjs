@@ -195,6 +195,20 @@ test("the server's answer leaves the card where it stands, with its way there, b
   assert.deepEqual(drawn(), before)
 })
 
+test("the first frame with the way there has the card where it stays", () => {
+  const {el, card} = step()
+  // The way there takes a line of its own in the card.
+  card.getBoundingClientRect = () => box(0, 0, CARD.width, CARD.height + (el.dataset.away ? 44 : 0))
+  frame()
+  const without = parseInt(card.style.top)
+  frame(GOING_MS + 100)
+  assert.equal(el.dataset.away, "true")
+  assert.equal(parseInt(card.style.top), without - 44)
+  const first = {...card.style}
+  frame()
+  assert.deepEqual({...card.style}, first)
+})
+
 test("a target gone away is said to the server once, and again only after it was back", () => {
   const it = element(box(400, 300, 200, 40))
   page.on.set("#it", it)
