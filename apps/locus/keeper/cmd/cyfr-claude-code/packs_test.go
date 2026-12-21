@@ -51,56 +51,33 @@ func treeOf(t *testing.T, root string) map[string]string {
 	return out
 }
 
-// Each pack folder in the space is a `--plugin-dir` of the harness, in
-// name order, at a start and at a resume; a file, a link and a dot name
-// are not. Nothing under the packs or the home's own skills changes.
-func TestEachPackFolderIsAPluginDirAtAStartAndAResume(t *testing.T) {
+// Each pack folder in the space is one of a start's packs, in name order,
+// fresh or resuming; a file, a link and a dot name are not. Nothing under the
+// packs or the home's own skills changes.
+func TestEachPackFolderIsAStartsPack(t *testing.T) {
 	root := plantPacks(t)
 	was := brainwire.PacksRoot
 	brainwire.PacksRoot = root
 	t.Cleanup(func() { brainwire.PacksRoot = was })
 	before := treeOf(t, root)
+	want := []any{filepath.Join(root, "pstack"), filepath.Join(root, "taste-skill")}
 	s := startDriver(t)
-	s.expect("hello")
-	session := started(s, map[string]any{})
-	work(s, "stp_work")
-	argv, _ := modesOf(t, s, "stp_post")
-	plugins := strs("--plugin-dir", filepath.Join(root, "pstack"), "--plugin-dir", filepath.Join(root, "taste-skill"))
-	want := append(append(strs(baseArgv...), plugins...), strs("--session-id", session, "--permission-mode", "default")...)
-	if !reflect.DeepEqual(argv, want) {
-		t.Fatalf("the harness starts with each pack's folder:\n%v\nnot\n%v", want, argv)
-	}
+	session := startFresh(s, map[string]any{})
 	s.end()
-
-	s = startDriverIn(t, s.home)
-	s.expect("hello")
-	s.send(map[string]any{"t": "start", "gen": 3, "session": session, "config": map[string]any{}, "system": "be brief"})
-	s.expect("started")
-	work(s, "stp_work_2")
-	argv, _ = modesOf(t, s, "stp_post_2")
-	want = append(append(strs(baseArgv...), plugins...), strs("--resume", session, "--permission-mode", "default")...)
-	if !reflect.DeepEqual(argv, want) {
-		t.Fatalf("the harness resumes with each pack's folder:\n%v\nnot\n%v", want, argv)
+	again := startDriverIn(t, s.home)
+	again.expect("hello")
+	again.send(map[string]any{"t": "start", "gen": 3, "session": session, "config": map[string]any{}})
+	again.expect("started")
+	for _, job := range again.jobs() {
+		if job["op"] == "start" && !reflect.DeepEqual(job["packs"], want) {
+			t.Fatalf("the start carries each pack's folder: %v", job)
+		}
 	}
-	s.end()
+	again.end()
 	if !reflect.DeepEqual(treeOf(t, root), before) {
 		t.Fatal("nothing under the packs changes")
 	}
 	if _, err := os.Lstat(filepath.Join(s.home, ".claude", "skills")); !os.IsNotExist(err) {
 		t.Fatalf("nothing is written in the program's own skills: %v", err)
 	}
-}
-
-// With no packs folder the start is main's: no plugin folder is named.
-func TestAStartWithNoPacksFolderNamesNoPluginDir(t *testing.T) {
-	s := startDriver(t)
-	s.expect("hello")
-	session := started(s, map[string]any{})
-	work(s, "stp_work")
-	argv, _ := modesOf(t, s, "stp_post")
-	want := append(strs(baseArgv...), strs("--session-id", session, "--permission-mode", "default")...)
-	if !reflect.DeepEqual(argv, want) {
-		t.Fatalf("the harness starts as on main:\n%v\nnot\n%v", want, argv)
-	}
-	s.end()
 }

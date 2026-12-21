@@ -10,50 +10,37 @@
 //
 // `claude` is Claude Code where Anthropic's installer leaves it, in the
 // row's `~/.local/bin`; the driver holds the program's install, update and
-// version commands, how it says its account, and its floor (program). On a
-// terminal it runs the harness's command in its place, so the person signs
-// in to Claude Code on the same row, and installs nothing there. Otherwise
-// its one host, Opus.Brain, speaks the brain wire to it over the `run` session's
-// standard input and output (tests/fixtures/brain_wire.json, its
-// "comment"; internal/brainwire serves it, as it does for every brain
-// driver), and it speaks Claude Code's own stream-json protocol, with
-// control requests, to the harness it starts (harness.go). It writes
-// nothing to its output but the wire's lines, and nothing of the
-// harness's standard error or its folder reaches them, nor of its account
-// but how it stands, nor of its sign-in but the page its own login names
-// when CYFR signs it in (brainwire's signin.go): the harness's errors are
-// said in the driver's own words.
+// version commands, how it says its account, its login and its floor
+// (program). On a terminal it runs that command in its place, so the person
+// signs in to Claude Code on the same row. Otherwise its one host, Opus.Brain,
+// speaks the brain wire to it over the `run` session's standard input and
+// output (tests/fixtures/brain_wire.json, its "comment"; internal/brainwire
+// serves it, as it does for every brain driver).
 //
-// It says `hello` first, naming the wire's version and its boot, fresh
-// for each process. A `start` starts the harness for a new session under
-// an id the driver draws, or resuming the session it names; the harness's
-// answer to `initialize` answers `started`, and a harness that holds no
-// transcript of the session named says so and ends, which answers
-// `gone`. A start's tools are not read: each `work` sets CYFR's tools on
-// the stub (`mcp_set_servers`), a `post` writes a user line under a uuid
-// derived from the post's id, an `answer` allows the ask it names with
-// CYFR's answer in its input; each is `accepted` once the harness's input
-// took it. A start runs the harness in the access it names, one of those
-// `models` lists (accessChoices: Default mode, the harness's default
-// permission mode), or in the first when it names none; a start naming
-// another ends the driver before anything runs. The harness's own tools
-// run in its box: their asks are allowed and they are shown by name, each
-// run under its tool use's id with what its input runs, all but its own
-// question (`AskUserQuestion`), which is declined with
-// `brainwire.QuestionsDeclined`, so the model asks in its reply. A
-// subagent's lines (`parent_tool_use_id`) are none of the member's: only
-// the Task call that started it is shown.
-// The driver keeps no account of calls: which post a result answers is
-// the result's own naming of the posts' uuids, which `idle` passes on.
-// A turn's error is said at its result, typed by what the result says
-// (driver.go's failure). A start, and a work's setting of CYFR's tools,
-// that the harness does not answer within answerWait end: the start ends
-// the driver, the work is refused. Its close closes the harness's input,
-// asks it to end with a TERM at 2 s and kills it at 5 s.
+// Its sessions are Anthropic's TypeScript Agent SDK's, whose calls a bridge
+// makes in the image's Node (sdk/bridge.mjs). The one Claude Code the SDK is
+// given is the person's own, by its absolute path, in the row's home under the
+// person's own sign-in: neither the driver nor the bridge sets, reads or logs
+// a token, a key or a login. A bridge serves one session, and a listing, a
+// check and a removal beside it each have one of their own.
+//
+// A start's tools are one MCP stdio server, `cyfr-stub`, on the driver's own
+// socket (internal/toolsock), set under a name no server of the person's
+// takes (serverFor) and allowed by that name, since CYFR's gate decides its
+// calls. Nothing else is allowed: what Claude Code asks the person, for a tool
+// of its own, by a form or in a question, is answered nothing, its turn is
+// interrupted, and the driver ends `asked`. What it runs without asking is
+// shown by name. A subagent's messages are none of the member's: only the call
+// that started it is shown.
+//
+// Which post a result answers is the result's own naming of the posts' uuids,
+// which `idle` passes on. A turn's error is typed by the fields the SDK types
+// (failure), its usage by the running total each result carries (ledger).
 //
 // The driver ends when its input ends (the session is closed), when the
-// harness ends but after `gone`, with the harness's status, and on a
-// hangup or a TERM, each time closing the harness first.
+// session's bridge ends but after `gone`, and on a hangup or a TERM, each time
+// closing the bridge and all it started first: it interrupts a turn under way
+// and closes the query.
 package main
 
 import (
@@ -72,8 +59,7 @@ func run(command []string) int {
 }
 
 // program is Claude Code as Anthropic's installer installs it and its own
-// updater updates it, and the oldest version this driver was proved
-// against, 2.1.318 (harness.go).
+// updater updates it, and the oldest version this driver was proved against.
 var program = brainwire.Program{
 	Title:        drivers.Named(driverName).Title,
 	Word:         drivers.Named(driverName).Program,
@@ -86,5 +72,6 @@ var program = brainwire.Program{
 	// and the code it shows pasted into the terminal.
 	SignIn:  brainwire.SignIn{Words: []string{"auth", "login"}},
 	Account: account,
-	Check:   []string{"-p", "--no-session-persistence", brainwire.CheckMessage},
+	// Every version from the floor takes the options a check runs with.
+	Checks: func(*brainwire.Probe) bool { return true },
 }

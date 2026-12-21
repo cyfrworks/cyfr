@@ -6,95 +6,109 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
+	"github.com/cyfr/locus/keeper/internal/toolsock"
 )
 
 const (
 	driverName = "cyfr-claude-code"
-	// listingWait bounds a model listing's harness.
-	listingWait = 150 * time.Second
 	// The stops an idle names.
-	stopEndTurn = "end_turn"
-	stopLimit   = "limit"
-	stopError   = "error"
+	stopEndTurn   = "end_turn"
+	stopLimit     = "limit"
+	stopCancelled = "cancelled"
+	stopError     = "error"
+)
+
+// answerWait bounds Claude Code's answer to a start, CYFR's tools reaching
+// it included, and to a listing or a removal: a session opens within a
+// second (measured), and a program's first start may fetch what it needs.
+// checkWait bounds a check's answer, which with its end is within the
+// wire's check_wait_ms, and askedWait the end of a turn stopped for a
+// question. Vars, so a test can shorten them.
+var (
+	answerWait = 150 * time.Second
+	checkWait  = 40 * time.Second
+	askedWait  = 3 * time.Second
 )
 
 type post struct{ id, work string }
 
-type heldAsk struct{ arguments map[string]any }
-
-// awaited is a work whose tools request the harness has not answered: the
-// work's id, and when its answer is overdue.
-type awaited struct {
-	id  string
-	due time.Time
-}
-
-// starting is a start the harness has not answered yet: its `initialize`
-// answer, once read (`initialized`), waits for its `mcp_status` answer.
+// starting is a start the bridge has not opened yet, or whose tools have not
+// reached Claude Code yet (`opened` and `bound`).
 type starting struct {
-	session     string
-	resume      bool
-	pending     []string
-	config      brainwire.Config
-	initialized bool
-	answer      json.RawMessage
+	session string
+	resume  bool
+	pending []string
+	opened  *reply
+	bound   bool
 }
 
 type driver struct {
-	harnessCommand []string
-	c              *brainwire.Conn
-	home           string
+	command    []string
+	c          *brainwire.Conn
+	socketName string
+
+	inbox chan func() error
+	sock  *toolsock.Server
+	// aside is the bridge of a listing, a check or a removal, and closed
+	// says the driver takes no more of one's answer.
+	aside  *aside
+	closed chan struct{}
 
 	h        *brainwire.Process
 	starting *starting
-	gen      uint64
-	session  string
-	listing  json.RawMessage
-	// tools are the start's, set in the harness as a work is taken.
-	tools []brainwire.Tool
-	// server is the name CYFR's server takes in the harness that runs.
+	// due is when what the driver waits on is overdue: a start, or the end
+	// of a turn stopped for a question; zero for nothing.
+	due     time.Time
+	gen     uint64
+	session string
+	listing []listedModel
+	tools   []brainwire.Tool
+	// server is the name CYFR's server has in the session, "" for none, and
+	// listed that the tools reached Claude Code through it.
 	server string
-	// What the native turns under way name: each post's line by its uuid,
-	// the work of the native turn under way and its message, the
-	// harness's own tools running, the asks of CYFR's tools it holds, and
-	// the work each tools request was written for.
+	listed bool
+	// asked is a question Claude Code put to the person: the driver only
+	// waits for its turn's end.
+	asked bool
+
+	// What the native turns under way name: each post by its uuid, whether a
+	// turn is under way, its work and its message, and Claude Code's own tools
+	// running. A post written while none is starts one, so a call of its that
+	// comes through the socket before the turn's first message is of its work.
 	posts    map[string]post
+	turning  bool
 	turnWork string
 	message  string
+	own      map[string]string
+	results  int
+	// errKind and errWords are of the errored message of the turn under way,
+	// and limit the last limit Claude Code said was reached.
 	errored  bool
-	// errKind is the type of the errored message of the turn under way,
-	// errWords its own text, and reached when the limit the harness last
-	// said rejected lifts, in Unix seconds, or 0.
 	errKind  string
 	errWords string
-	reached  int64
-	// startDue is when the start's answer is overdue, zero when none is
-	// awaited; each tools request awaited has its own (awaited).
-	startDue time.Time
-	own      map[string]string
-	asks     map[string]heldAsk
-	awaiting map[string]awaited
-	requests int
-	results  int
+	limit    *rateLimit
+	spent    ledger
 }
 
-func newDriver(command []string, c *brainwire.Conn, home string) brainwire.Driver {
+func newDriver(command []string, c *brainwire.Conn, _ string) brainwire.Driver {
 	return &driver{
-		harnessCommand: command,
-		c:              c,
-		home:           home,
-		posts:          map[string]post{},
-		own:            map[string]string{},
-		asks:           map[string]heldAsk{},
-		awaiting:       map[string]awaited{},
+		command:    command,
+		c:          c,
+		socketName: toolsock.Name,
+		inbox:      make(chan func() error),
+		closed:     make(chan struct{}),
+		posts:      map[string]post{},
+		own:        map[string]string{},
 	}
 }
 
@@ -103,43 +117,24 @@ func newDriver(command []string, c *brainwire.Conn, home string) brainwire.Drive
 
 func (d *driver) Process() *brainwire.Process { return d.h }
 
-// Deadline is when the first answer the driver awaits is overdue: the
-// start's, or its tools request's, each its own (answerWait), or nil
-// when it awaits none.
+func (d *driver) Inbox() <-chan func() error { return d.inbox }
+
 func (d *driver) Deadline() <-chan time.Time {
-	first := d.startDue
-	for _, a := range d.awaiting {
-		if first.IsZero() || a.due.Before(first) {
-			first = a.due
-		}
-	}
-	if first.IsZero() {
+	if d.due.IsZero() {
 		return nil
 	}
-	return time.After(time.Until(first))
+	return time.After(time.Until(d.due))
 }
 
-// Expired ends a start the harness did not answer in time, and refuses
-// each work whose tools it did not start in time; a late answer is then
-// read as one of no request.
-// Inbox is none: Claude Code's calls of CYFR's tools come on its own output.
-func (d *driver) Inbox() <-chan func() error { return nil }
-
 func (d *driver) Expired() error {
-	now := time.Now()
-	if !d.startDue.IsZero() && !now.Before(d.startDue) {
-		return brainwire.Fail(1, brainwire.WhyUnanswered, fmt.Sprintf("Claude Code did not answer its start in time (%s)", answerWait))
+	if d.asked {
+		return askedEnd()
 	}
-	for request, a := range d.awaiting {
-		if now.Before(a.due) {
-			continue
-		}
-		delete(d.awaiting, request)
-		if err := d.c.Refuse(a.id, toolsLateSentence()); err != nil {
-			return err
-		}
-	}
-	return nil
+	return brainwire.Fail(1, brainwire.WhyUnanswered, fmt.Sprintf("Claude Code did not answer its start in time (%s)", answerWait))
+}
+
+func askedEnd() error {
+	return brainwire.Fail(1, brainwire.WhyAsked, "Claude Code asked the person something, which was answered nothing")
 }
 
 func (d *driver) Command(t string, members map[string]json.RawMessage) error {
@@ -158,367 +153,403 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 	case "models":
 		return d.models(str("id"))
 	case "check":
-		return d.c.CheckByWords(str("id"))
+		return d.check(str("id"), str("model"))
 	case "forget":
 		return d.forget(str("id"), str("session"))
 	}
 	return brainwire.Fail(2, brainwire.WhyBroken, "a command of no kind")
 }
 
+// claude is the absolute path of the person's own Claude Code, which is all
+// the bridge is given to run: a row's command of more than its path names
+// something the driver does not start.
+func (d *driver) claude() (string, error) {
+	if len(d.command) != 1 {
+		return "", errors.New("the row's command is not Claude Code alone")
+	}
+	path, err := exec.LookPath(d.command[0])
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(path)
+}
+
 func (d *driver) start(members map[string]json.RawMessage, str func(string) string) error {
-	// A harness that said it holds no transcript ends by itself; a start
-	// after its `gone` waits for that end.
+	// A bridge that said a session is gone ends by itself; a start after its
+	// `gone` waits for that end.
 	if d.h != nil && d.h.Expected {
-		d.Close()
+		d.stop()
 	}
 	if d.h != nil {
-		return brainwire.Fail(2, brainwire.WhyBroken, "a start while the harness runs")
+		return brainwire.Fail(2, brainwire.WhyBroken, "a start while a session runs")
 	}
 	var config brainwire.Config
 	var pending []string
-	var gen uint64
-	var tools []brainwire.Tool
-	_ = json.Unmarshal(members["tools"], &tools)
+	d.tools = nil
+	_ = json.Unmarshal(members["tools"], &d.tools)
 	_ = json.Unmarshal(members["config"], &config)
-	_ = json.Unmarshal(members["gen"], &gen)
-	if raw, ok := members["pending"]; ok {
-		_ = json.Unmarshal(raw, &pending)
-	}
+	_ = json.Unmarshal(members["gen"], &d.gen)
+	_ = json.Unmarshal(members["pending"], &pending)
 	access, listed := brainwire.Choose(accessChoices, config.Access)
 	if !listed {
-		return brainwire.Fail(2, brainwire.WhyUnfit, unlistedAccess)
+		return brainwire.Fail(2, brainwire.WhyUnfit, "the start names an access CYFR does not run Claude Code with")
 	}
-	session := str("session")
-	resume := session != ""
-	// A session that is no session id of Claude Code's has no transcript.
-	if resume && !brainwire.IsUUID(session) {
-		return d.c.Emit(brainwire.NewEvent("gone"))
-	}
-	if !resume {
-		session = brainwire.NewUUID()
-	}
-	h, err := d.c.Spawn(harnessArgv(d.harnessCommand, brainwire.Packs(), session, resume, config, access.Native))
+	claude, err := d.claude()
 	if err != nil {
-		// Spawn has said why on the driver's standard error.
+		return brainwire.Fail(1, brainwire.WhyUnrunnable, err.Error())
+	}
+	if len(d.tools) > 0 {
+		if d.sock, err = toolsock.Serve(d.socketName, d.inbox, d); err != nil {
+			return brainwire.Fail(1, brainwire.WhyUnrunnable, "CYFR's tool socket could not be bound: "+err.Error())
+		}
+	}
+	s := &starting{session: str("session"), pending: pending}
+	s.resume = s.session != ""
+	if !s.resume {
+		s.session = brainwire.NewUUID()
+	}
+	uuids := make([]string, len(pending))
+	for i, id := range pending {
+		uuids[i] = brainwire.PostUUID(id)
+	}
+	packs := brainwire.Packs()
+	if packs == nil {
+		packs = []string{}
+	}
+	h, err := d.c.Spawn(bridgeArgv())
+	if err != nil {
 		return brainwire.Fail(1, brainwire.WhyUnrunnable, "")
 	}
-	d.h = h
-	d.gen = gen
-	d.tools = tools
-	d.starting = &starting{session: session, resume: resume, pending: pending, config: config}
-	// A harness started to resume a session it holds no transcript of
-	// says so and ends at once, perhaps before this line reached it: what
-	// it wrote is read all the same, and its end decides.
-	d.startDue = time.Now().Add(answerWait)
-	d.h.WriteUnchecked(initializeLine(str("system")))
-	return nil
+	d.h, d.starting, d.due = h, s, time.Now().Add(answerWait)
+	d.spent = ledger{known: !s.resume}
+	return d.h.Write(job(map[string]any{
+		"op": "start", "claude": claude, "session": s.session, "resume": s.resume, "model": config.Model, "effort": config.Effort,
+		"mode": access.Native, "system": str("system"), "packs": packs, "pending": uuids,
+	}))
 }
 
-func (d *driver) running() bool { return d.h != nil && d.starting == nil && !d.h.Expected }
+func (d *driver) running() bool {
+	return d.h != nil && d.starting == nil && !d.h.Expected && !d.asked
+}
 
 func (d *driver) work(id string) error {
 	if !d.running() {
-		return d.c.Refuse(id, "No harness runs: a work follows a start.")
+		return d.c.Refuse(id, "No session runs: a work follows a start.")
 	}
-	if len(d.asks) > 0 {
-		return d.c.Refuse(id, "The harness holds an ask of CYFR's: it is answered before its tools are set again.")
-	}
-	args := make([]string, 0, len(d.tools))
-	for _, t := range d.tools {
-		arg, err := stubTool(t)
-		if err != nil {
-			return d.c.Refuse(id, fmt.Sprintf("The tool %s cannot be written for cyfr-stub.", t.Name))
-		}
-		if len(arg) > maxStubArgument {
-			return d.c.Refuse(id, fmt.Sprintf("The tool %s is %d bytes as cyfr-stub's argument, past the %d one argument carries.", t.Name, len(arg), maxStubArgument))
-		}
-		args = append(args, arg)
-	}
-	d.requests++
-	request := fmt.Sprintf("%s-%d", toolsID, d.requests)
-	line := setToolsLine(request, d.server, args)
-	if len(line) > brainwire.MaxLineBytes {
-		return d.c.Refuse(id, fmt.Sprintf("The tools are %d bytes as one line to the harness, past the %d one line carries.", len(line), brainwire.MaxLineBytes))
-	}
-	d.awaiting[request] = awaited{id: id, due: time.Now().Add(answerWait)}
-	return d.h.Write(line)
+	return d.c.Accept(id)
 }
 
 func (d *driver) post(id, work string, members map[string]json.RawMessage) error {
 	if !d.running() {
-		return d.c.Refuse(id, "No harness runs: a post follows a start.")
+		return d.c.Refuse(id, "No session runs: a post follows a start.")
 	}
 	var content, context []brainwire.Block
 	_ = json.Unmarshal(members["content"], &content)
-	if raw, ok := members["context"]; ok {
-		_ = json.Unmarshal(raw, &context)
-	}
+	_ = json.Unmarshal(members["context"], &context)
 	uuid := brainwire.PostUUID(id)
 	d.posts[uuid] = post{id: id, work: work}
-	blocks := append(harnessBlocks(context), harnessBlocks(content)...)
-	if err := d.h.Write(userLine(blocks, uuid)); err != nil {
+	if !d.turning {
+		d.turning, d.turnWork = true, work
+	}
+	if err := d.h.Write(job(map[string]any{"op": "post", "uuid": uuid, "content": append(apiBlocks(context), apiBlocks(content)...)})); err != nil {
 		return err
 	}
 	return d.c.Accept(id)
 }
 
 func (d *driver) answer(id, ask, content string, isError bool) error {
-	held, ok := d.asks[ask]
-	if !ok || !d.running() {
-		return d.c.Refuse(id, "The harness holds no ask of that id.")
-	}
-	delete(d.asks, ask)
-	if err := d.h.Write(allowLine(ask, answeredInput(held.arguments, content, isError))); err != nil {
-		return err
-	}
-	return d.c.Accept(id)
-}
-
-// models answers the harness's model listing: from the answer its running
-// session's `initialize` gave, or from a harness of its own, started and
-// closed for it, when none runs. It says nothing of the account
-// (status.go).
-func (d *driver) models(id string) error {
-	listing := d.listing
-	if d.h != nil && !d.running() {
-		return d.c.Refuse(id, "The harness is starting: its models are listed once it has started.")
-	}
-	if d.h == nil {
-		var err error
-		if listing, err = d.listOnce(); err != nil {
-			return d.c.Refuse(id, brainwire.Reason("Claude Code did not list its models", []byte(err.Error())))
+	if d.sock != nil {
+		held, written := d.sock.Answer(ask, bounded(content), isError)
+		switch {
+		case written:
+			return d.c.Accept(id)
+		case held:
+			return d.c.Refuse(id, "Claude Code no longer waits for this call.")
 		}
 	}
-	var entries []struct {
-		Value       string   `json:"value"`
-		DisplayName string   `json:"displayName"`
-		Efforts     []string `json:"supportedEffortLevels"`
+	return d.c.Refuse(id, "Claude Code holds no call of that id.")
+}
+
+// models answers with the running session's listing, or a query's of its own
+// when none runs.
+func (d *driver) models(id string) error {
+	if d.h != nil {
+		if !d.running() {
+			return d.c.Refuse(id, "Claude Code is starting: its models are listed once it has started.")
+		}
+		return d.emitModels(id, d.listing)
 	}
-	_ = json.Unmarshal(listing, &entries)
+	return d.ask(map[string]any{"op": "models"}, answerWait, func(r *reply, err error) error {
+		switch {
+		case err != nil:
+			return d.c.Refuse(id, brainwire.Reason("Claude Code did not list its models", []byte(err.Error())))
+		case r.T != "models":
+			return d.c.Refuse(id, brainwire.Reason("Claude Code did not list its models", []byte(r.Words)))
+		}
+		return d.emitModels(id, r.Models)
+	})
+}
+
+func (d *driver) emitModels(id string, listing []listedModel) error {
 	models := []brainwire.Model{}
-	for _, entry := range entries {
-		models = brainwire.AppendModel(models, entry.Value, entry.DisplayName, entry.Efforts)
+	for _, m := range listing {
+		models = brainwire.AppendModel(models, m.Value, m.DisplayName, m.Efforts)
 	}
 	return d.c.Emit(brainwire.NewEvent("models").Set("id", id).Set("models", models).Set("access", accessChoices))
 }
 
-// unlistedAccess ends the driver on a start naming an access it does not
-// list.
-const unlistedAccess = "The crew member's access is not one CYFR runs Claude Code with, so nothing ran."
+func (d *driver) check(id, model string) error {
+	return d.ask(map[string]any{"op": "check", "model": model, "prompt": checkPrompt}, checkWait, func(r *reply, err error) error {
+		failed := "Claude Code did not answer CYFR's check"
+		switch {
+		case err != nil:
+			return d.c.Refuse(id, brainwire.Reason(failed, []byte(err.Error())))
+		case r.T == "asked":
+			return d.c.Refuse(id, "Claude Code asked something instead of answering CYFR's check, so the check was stopped.")
+		case r.T != "checked":
+			return d.c.Refuse(id, brainwire.Reason(failed, []byte(r.Words)))
+		}
+		if reason := r.failing(); reason != "" {
+			return d.c.Refuse(id, reason)
+		}
+		return d.c.Emit(brainwire.NewEvent("ready").Set("id", id))
+	})
+}
 
-// listOnce starts a harness only to ask its `initialize` answer, and
-// closes it: the models it lists. Its errors are the driver's own
-// sentences, never the harness's or the system's words, since a refusal
-// carries them to the wire.
-func (d *driver) listOnce() (json.RawMessage, error) {
-	h, err := d.c.Spawn(append(append([]string{}, d.harnessCommand...), baseArgv...))
+// forget asks for the SDK's own removal of the session, and says it is
+// forgotten once the bridge has found the session nowhere. What the removal
+// leaves, plans and the session's environment folder, is the declaration's
+// (`leaves`).
+func (d *driver) forget(id, session string) error {
+	if d.h != nil && (session == d.session || d.starting != nil && session == d.starting.session) {
+		return d.c.Refuse(id, "The session runs, so it is not removed.")
+	}
+	return d.ask(map[string]any{"op": "forget", "session": session}, answerWait, func(r *reply, err error) error {
+		// Its bridge fails only before the removal is asked for.
+		if errors.Is(err, brainwire.ErrNotStarted) || err == nil && r.T == "failed" {
+			return d.c.Refuse(id, "Claude Code could not be asked, so the session was not removed.")
+		}
+		if err != nil || r.T != "forgot" {
+			return d.c.RefuseAs(id, brainwire.Uncertain, "Claude Code did not confirm that the session was removed.")
+		}
+		return d.c.Emit(brainwire.NewEvent("forgot").Set("id", id).Set("session", session))
+	})
+}
+
+// ---------------------------------------------------------------------------
+// A bridge beside the session
+
+// aside is a bridge that does one job apart from the loop: stop ends it, and
+// ended is closed once nothing of it runs.
+type aside struct{ stop, ended chan struct{} }
+
+// ask runs one job in a bridge of its own and hands its one answer, or why
+// there is none, to `done` in the loop once the bridge has ended.
+func (d *driver) ask(work map[string]any, bound time.Duration, done func(*reply, error) error) error {
+	claude, err := d.claude()
 	if err != nil {
-		return nil, err
+		fmt.Fprintf(d.c.ErrOut, "%s: %v\n", driverName, err)
+		return done(nil, brainwire.ErrNotStarted)
 	}
-	defer h.Stop()
-	if err := h.Write(initializeLine("")); err != nil {
-		return nil, errors.New("it ended before it was asked")
+	work["claude"] = claude
+	h, err := d.c.Spawn(bridgeArgv())
+	if err != nil {
+		return done(nil, err)
 	}
-	deadline := time.After(listingWait)
+	a := &aside{stop: make(chan struct{}), ended: make(chan struct{})}
+	d.aside = a
+	h.WriteUnchecked(job(work))
+	go func() {
+		r, err := oneReply(h, bound, a.stop)
+		h.Stop()
+		close(a.ended)
+		select {
+		case d.inbox <- func() error { d.aside = nil; return done(r, err) }:
+		case <-d.closed:
+		}
+	}()
+	return nil
+}
+
+func oneReply(h *brainwire.Process, bound time.Duration, stop <-chan struct{}) (*reply, error) {
+	overdue := time.After(bound)
 	for {
 		select {
 		case line := <-h.Lines:
-			var l harnessLine
-			if json.Unmarshal(line, &l) != nil || l.Type != "control_response" {
-				continue
+			var r reply
+			if line == nil || json.Unmarshal(line, &r) != nil {
+				return nil, errors.New("its answer did not read")
 			}
-			answer, ok := controlAnswer(l.Response)
-			if !ok || answer.RequestID != initID {
-				continue
-			}
-			if answer.Subtype != "success" {
-				return nil, errors.New("it refused to start")
-			}
-			var response struct {
-				Models json.RawMessage `json:"models"`
-			}
-			_ = json.Unmarshal(answer.Response, &response)
-			return response.Models, nil
+			return &r, nil
 		case <-h.Done:
 			return nil, errors.New("it ended before it answered")
-		case <-deadline:
+		case <-overdue:
 			return nil, errors.New("it did not answer in time")
+		case <-stop:
+			return nil, errors.New("it was stopped")
 		}
 	}
 }
 
 // ---------------------------------------------------------------------------
-// The harness's lines
-
-type control struct {
-	Subtype   string          `json:"subtype"`
-	RequestID string          `json:"request_id"`
-	Response  json.RawMessage `json:"response"`
-}
-
-func controlAnswer(raw json.RawMessage) (control, bool) {
-	var c control
-	return c, json.Unmarshal(raw, &c) == nil
-}
+// The session's bridge
 
 func (d *driver) Line(line []byte) error {
 	if line == nil {
-		return brainwire.Fail(1, brainwire.WhyUnreadable, "a line of the harness's past its bound")
+		return brainwire.Fail(1, brainwire.WhyUnreadable, "a line of the bridge's past its bound")
 	}
-	var l harnessLine
-	if json.Unmarshal(line, &l) != nil {
+	var r reply
+	if json.Unmarshal(line, &r) != nil {
+		return brainwire.Fail(1, brainwire.WhyUnreadable, "a line of the bridge's that does not read")
+	}
+	switch r.T {
+	case "opened":
+		return d.opened(&r)
+	case "bound":
+		return d.bound(&r)
+	case "gone":
+		d.h.Expected = true
+		d.starting, d.due = nil, time.Time{}
+		d.closeSocket()
+		return d.c.Emit(brainwire.NewEvent("gone"))
+	case "unopened":
+		why := brainwire.WhyRefused
+		if d.starting != nil && d.starting.resume {
+			why = brainwire.WhyUncertain
+		}
+		return brainwire.Fail(1, why, "Claude Code did not open the session: "+r.Words)
+	case "asked":
+		if d.starting != nil {
+			return askedEnd()
+		}
+		d.asked, d.due = true, time.Now().Add(askedWait)
+		return nil
+	case "failed":
+		return brainwire.Fail(1, brainwire.WhyEnded, r.Words)
+	case "message":
+		return d.sdkMessage(r.Message)
+	}
+	return nil
+}
+
+func (d *driver) opened(r *reply) error {
+	if d.starting == nil {
 		return nil
 	}
-	switch l.Type {
-	case "control_response":
-		return d.controlResponse(l)
-	case "control_request":
-		return d.controlRequest(l)
+	d.starting.opened = r
+	if len(d.tools) == 0 {
+		return d.started()
+	}
+	// Without the person's servers listed, no name is known not to be theirs.
+	if r.Servers == nil {
+		return brainwire.Fail(1, brainwire.WhyServersUnlisted, "Claude Code did not list its MCP servers, so no name for CYFR's could be chosen beside the person's own")
+	}
+	d.server = serverFor(r.Servers)
+	return d.h.Write(job(map[string]any{"op": "bind", "name": d.server, "command": stubBinary, "args": []string{"--socket", d.socketName}}))
+}
+
+// bound says that the server set under CYFR's name is the one the driver
+// set, connected, and holds the start's tools and no other.
+func (d *driver) bound(r *reply) error {
+	if d.starting == nil {
+		return nil
+	}
+	want := make([]string, len(d.tools))
+	for i, t := range d.tools {
+		want[i] = t.Name
+	}
+	slices.Sort(want)
+	if len(r.Bound) != 1 || !r.Bound[0].ours(want) {
+		return brainwire.Fail(1, brainwire.WhyUnanswered, fmt.Sprintf("CYFR's tools did not reach Claude Code: %s%v", r.Words, r.Bound))
+	}
+	d.starting.bound = true
+	return d.started()
+}
+
+// started answers the start once the session is open and its tools, when it
+// has any, are both bound and read through the socket.
+func (d *driver) started() error {
+	s := d.starting
+	if s == nil || s.opened == nil || len(d.tools) > 0 && !(s.bound && d.listed) {
+		return nil
+	}
+	d.starting, d.due = nil, time.Time{}
+	d.session, d.listing = s.session, s.opened.Models
+	held := []string{}
+	for _, id := range s.pending {
+		if slices.Contains(s.opened.Held, brainwire.PostUUID(id)) {
+			held = append(held, id)
+		}
+	}
+	return d.c.Emit(brainwire.NewEvent("started").Set("session", s.session).Set("fresh", !s.resume).Set("held", held).
+		SetOptional("version", d.c.Version()))
+}
+
+// ---------------------------------------------------------------------------
+// The SDK's messages
+
+func (d *driver) sdkMessage(raw json.RawMessage) error {
+	var m sdkMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return nil
+	}
+	if d.asked {
+		// The stopped turn's own words are nobody's answer: only what it spent
+		// is said, and then why the driver ends.
+		if m.Type != "result" {
+			return nil
+		}
+		if err := d.usage(m, d.workOf(m.UserMessageIDs)); err != nil {
+			return err
+		}
+		return askedEnd()
+	}
+	switch m.Type {
 	case "system":
-		if l.Subtype == "init" || (l.Subtype == "status" && l.Status == "requesting") {
-			d.turnWork = d.workOf(l.UserMessageIDs)
+		if m.Subtype == "init" {
+			d.turning, d.turnWork = true, d.workOf(m.UserMessageIDs)
+			d.spent.model = m.Model
+			return d.stillAlone(m.Servers)
 		}
 	case "stream_event":
-		if l.main() {
-			return d.streamEvent(l.Event)
+		if m.main() {
+			return d.streamEvent(m)
 		}
 	case "assistant":
-		if l.main() {
-			return d.assistant(l)
+		if m.main() {
+			return d.assistant(m)
 		}
 	case "user":
-		if l.main() {
-			return d.toolResults(l.Message)
+		if m.main() {
+			return d.toolResults(m.Message)
 		}
 	case "rate_limit_event":
-		d.reached = rejectedUntil(l.RateLimitInfo)
+		d.limit = reached(m.RateLimitInfo)
 	case "result":
-		return d.result(l)
+		return d.result(m)
 	}
 	return nil
 }
 
-func (d *driver) controlResponse(l harnessLine) error {
-	answer, ok := controlAnswer(l.Response)
-	if !ok {
+// stillAlone ends the session when a server that is not CYFR's has come to
+// take its name, since the calls allowed by that name are CYFR's alone.
+func (d *driver) stillAlone(servers []sessionServer) error {
+	if d.server == "" {
 		return nil
 	}
-	if answer.RequestID == initID && d.starting != nil && !d.starting.initialized {
-		if answer.Subtype != "success" {
-			return brainwire.Fail(1, brainwire.WhyRefused, "Claude Code refused to start the session")
+	var others []string
+	for _, s := range servers {
+		if s.Name != d.server || s.Source != "dynamic" {
+			others = append(others, s.Name)
 		}
-		// CYFR's server is named once the person's own are known.
-		d.starting.initialized = true
-		d.starting.answer = answer.Response
-		return d.h.Write(statusLine())
 	}
-	if answer.RequestID == statusID && d.starting != nil && d.starting.initialized {
-		// Without the person's servers listed, no name for CYFR's is known
-		// not to replace one of theirs, so nothing is set.
-		listed, ok := listedServers(answer.Response)
-		if answer.Subtype != "success" || !ok {
-			return brainwire.Fail(1, brainwire.WhyServersUnlisted, "Claude Code did not list its MCP servers, so no name for CYFR's could be chosen beside the person's own")
-		}
-		d.server = serverFor(listed)
-		d.startDue = time.Time{}
-		var response struct {
-			Models json.RawMessage `json:"models"`
-		}
-		s := d.starting
-		_ = json.Unmarshal(s.answer, &response)
-		d.starting = nil
-		d.session = s.session
-		d.listing = response.Models
-		// `held` is delivery evidence and no more: the pending posts the
-		// transcript was read to hold. A pending post it leaves out is not
-		// established, never proved absent.
-		held := []string{}
-		if s.resume && len(s.pending) > 0 {
-			held = heldPosts(d.home, s.session, s.pending)
-		}
-		return d.c.Emit(brainwire.NewEvent("started").Set("session", s.session).Set("fresh", !s.resume).Set("held", held).
-			SetOptional("version", d.c.Version()))
-	}
-	if a, ok := d.awaiting[answer.RequestID]; ok {
-		id := a.id
-		delete(d.awaiting, answer.RequestID)
-		var response struct {
-			Errors map[string]any `json:"errors"`
-		}
-		_ = json.Unmarshal(answer.Response, &response)
-		if answer.Subtype != "success" || len(response.Errors) > 0 {
-			return d.c.Refuse(id, "Claude Code could not start CYFR's tools.")
-		}
-		return d.c.Accept(id)
+	if nameTaken(d.server, others) {
+		return brainwire.Fail(1, brainwire.WhyServersUnlisted, "an MCP server of the person's now has the name of CYFR's")
 	}
 	return nil
 }
 
-func (d *driver) controlRequest(l harnessLine) error {
-	var request struct {
-		Subtype   string         `json:"subtype"`
-		ToolName  string         `json:"tool_name"`
-		Input     map[string]any `json:"input"`
-		ToolUseID string         `json:"tool_use_id"`
-		Server    struct {
-			Name   string `json:"name"`
-			Source string `json:"source"`
-		} `json:"mcp_server"`
-	}
-	// A call's numbers are passed on as the model wrote them.
-	decoder := json.NewDecoder(bytes.NewReader(l.Request))
-	decoder.UseNumber()
-	_ = decoder.Decode(&request)
-	if request.Subtype != "can_use_tool" {
-		return d.h.Write(unansweredLine(l.RequestID, request.Subtype))
-	}
-	if request.Input == nil {
-		request.Input = map[string]any{}
-	}
-	if request.ToolName == questionTool {
-		// The harness's own question is declined: in CYFR the model asks in
-		// its reply, and its model reads why as the tool's error.
-		return d.h.Write(denyLine(l.RequestID, brainwire.QuestionsDeclined))
-	}
-	// An ask is CYFR's only when the harness names CYFR's server as the
-	// one it set; every other tool, a server's of the person's own among
-	// them, is the harness's own. This is the one decision of whose a call
-	// is: a tool named with CYFR's prefix is shown as the harness's own only
-	// here, once this says so (assistant waits for it).
-	name, prefixed := strings.CutPrefix(request.ToolName, toolPrefix(d.server))
-	if !prefixed || request.Server.Name != d.server || request.Server.Source != "dynamic" {
-		// The harness's own tool runs in its box: allowed, and shown by name
-		// only, from its tool_use (assistant) or, named as CYFR's are, from
-		// here, until its result or its turn's end. One named as CYFR's that
-		// asks nothing, as a tool the person allowed beforehand need not, is
-		// not shown at all.
-		if prefixed && request.ToolUseID != "" {
-			if _, shown := d.own[request.ToolUseID]; !shown {
-				own := ownName(request.ToolName)
-				d.own[request.ToolUseID] = own
-				input, _ := brainwire.Marshal(request.Input)
-				if err := d.startOwn(request.ToolUseID, own, input); err != nil {
-					return err
-				}
-			}
-		}
-		return d.h.Write(allowLine(l.RequestID, request.Input))
-	}
-	arguments := callArguments(request.Input)
-	if !brainwire.IsID(l.RequestID) {
-		return d.h.Write(allowLine(l.RequestID, answeredInput(arguments, "CYFR could not hold this call: its ask names no id CYFR takes.", true)))
-	}
-	e := brainwire.NewEvent("ask").Set("gen", d.gen).SetOptional("work", d.turnWork).Set("ask", l.RequestID).Set("name", name).Set("arguments", arguments)
-	if line, err := brainwire.EncodeEvent(e); err != nil || len(line) >= brainwire.MaxLineBytes {
-		// A call CYFR cannot be shown in one line is refused to the harness,
-		// which reads why.
-		return d.h.Write(allowLine(l.RequestID, answeredInput(arguments, "This call's arguments are past what CYFR takes in one call; make it smaller.", true)))
-	}
-	d.asks[l.RequestID] = heldAsk{arguments: arguments}
-	return d.c.Emit(e)
-}
-
-func (d *driver) streamEvent(raw json.RawMessage) error {
+func (d *driver) streamEvent(m sdkMessage) error {
 	var e struct {
 		Type    string `json:"type"`
 		Message struct {
@@ -529,8 +560,11 @@ func (d *driver) streamEvent(raw json.RawMessage) error {
 			Text string `json:"text"`
 		} `json:"delta"`
 	}
-	if json.Unmarshal(raw, &e) != nil {
+	if json.Unmarshal(m.Event, &e) != nil {
 		return nil
+	}
+	if len(m.UserMessageIDs) > 0 {
+		d.turnWork = d.workOf(m.UserMessageIDs)
 	}
 	switch {
 	case e.Type == "message_start" && brainwire.IsID(e.Message.ID):
@@ -581,7 +615,7 @@ func (d *driver) messageID(id string) string {
 	return "message-" + d.c.Boot
 }
 
-func (d *driver) assistant(l harnessLine) error {
+func (d *driver) assistant(m sdkMessage) error {
 	var message struct {
 		ID      string `json:"id"`
 		Content []struct {
@@ -592,14 +626,14 @@ func (d *driver) assistant(l harnessLine) error {
 			Input json.RawMessage `json:"input"`
 		} `json:"content"`
 	}
-	_ = json.Unmarshal(l.Message, &message)
-	if l.Error != nil {
+	_ = json.Unmarshal(m.Message, &message)
+	if m.Error != "" {
 		// An errored message is the harness's own words about its account
 		// or its provider: its type and its text are kept for the result
 		// that ends the turn, which says them with what the result adds
 		// (failure).
 		d.errored = true
-		d.errKind = errorKind(*l.Error)
+		d.errKind = errorKind(m.Error)
 		var words strings.Builder
 		for _, block := range message.Content {
 			if block.Type == "text" {
@@ -616,9 +650,9 @@ func (d *driver) assistant(l harnessLine) error {
 		switch {
 		case block.Type == "text":
 			text.WriteString(block.Text)
-		// A tool named with CYFR's prefix may still be a server's of the
-		// person's: its permission says whose it is (controlRequest).
-		case block.Type == "tool_use" && !strings.HasPrefix(block.Name, toolPrefix(d.server)) && block.Name != "":
+		// A tool named with CYFR's prefix is CYFR's, no other server's
+		// beginning with it (stillAlone).
+		case block.Type == "tool_use" && block.Name != "" && (d.server == "" || !strings.HasPrefix(block.Name, toolPrefix(d.server))):
 			name := ownName(block.Name)
 			d.own[block.ID] = name
 			if err := d.startOwn(block.ID, name, block.Input); err != nil {
@@ -657,130 +691,80 @@ func (d *driver) toolResults(raw json.RawMessage) error {
 	return nil
 }
 
-func (d *driver) result(l harnessLine) error {
-	if d.starting != nil && l.noTranscript() {
-		d.h.Expected = true
-		d.starting = nil
-		d.startDue = time.Time{}
-		return d.c.Emit(brainwire.NewEvent("gone"))
-	}
-	work := d.workOf(l.UserMessageIDs)
-	// The native turn ended: none of its own tools runs any more, those it
-	// gave no result for among them, which Aqua settles at the idle.
-	d.own = map[string]string{}
+func (d *driver) usage(m sdkMessage, work string) error {
+	result := m.UUID
 	d.results++
-	result := l.UUID
 	if !brainwire.IsID(result) {
 		result = fmt.Sprintf("result-%s-%d", d.c.Boot, d.results)
 	}
-	usage := brainwire.NewEvent("usage").Set("gen", d.gen).SetOptional("work", work).Set("result", result)
-	read, models := accounting(l.ModelUsage)
-	usage.Set("accounting", read)
+	read, models := d.spent.result(m)
+	e := brainwire.NewEvent("usage").Set("gen", d.gen).SetOptional("work", work).Set("result", result).Set("accounting", read)
 	if read != "unavailable" {
-		usage.Set("models", models)
+		e.Set("models", models)
 	}
-	if err := d.c.Emit(usage); err != nil {
+	return d.c.Emit(e)
+}
+
+func (d *driver) result(m sdkMessage) error {
+	work := d.workOf(m.UserMessageIDs)
+	// The native turn ended: none of its own tools runs any more, those it
+	// gave no result for among them, which Aqua settles at the idle.
+	d.own, d.turning, d.turnWork = map[string]string{}, false, ""
+	if err := d.usage(m, work); err != nil {
 		return err
 	}
 	stop := stopEndTurn
-	failed := l.IsError != nil && *l.IsError
 	switch {
-	case strings.HasPrefix(l.Subtype, "error_max_"):
+	case strings.HasPrefix(m.TerminalReason, "aborted_"):
+		stop = stopCancelled
+	case strings.HasPrefix(m.Subtype, "error_max_"):
 		stop = stopLimit
-	case failed || d.errored || l.StopReason == "refusal" || (l.Subtype != "success" && l.Subtype != ""):
+	case m.IsError || d.errored || m.StopReason == "refusal" || m.Subtype != "success":
 		stop = stopError
-		kind, message := d.failure(l)
+		kind, message := d.failure(m)
 		if err := d.c.Emit(brainwire.NewEvent("error").Set("gen", d.gen).SetOptional("work", work).Set("type", kind).Set("message", message)); err != nil {
 			return err
 		}
 	}
-	d.errored = false
-	d.errKind, d.errWords = "", ""
+	d.errored, d.errKind, d.errWords = false, "", ""
 	answered := []string{}
-	seen := map[string]bool{}
-	for _, uuid := range l.UserMessageIDs {
-		if p, ok := d.posts[uuid]; ok && !seen[p.id] && len(answered) < brainwire.MaxList {
-			seen[p.id] = true
+	for _, uuid := range m.UserMessageIDs {
+		if p, ok := d.posts[uuid]; ok && !slices.Contains(answered, p.id) && len(answered) < brainwire.MaxList {
 			answered = append(answered, p.id)
 		}
 	}
-	if err := d.c.Emit(brainwire.NewEvent("idle").Set("gen", d.gen).SetOptional("work", work).Set("answered", answered).Set("stop", stop)); err != nil {
-		return err
-	}
-	if stop == stopError && unsendable(l) {
-		return d.dropSession()
-	}
-	return nil
+	return d.c.Emit(brainwire.NewEvent("idle").Set("gen", d.gen).SetOptional("work", work).Set("answered", answered).Set("stop", stop))
 }
 
-// dropSession ends a session the model's API refuses for a message of its
-// own history, which every later turn of it would meet: the harness is
-// stopped, the session's transcript and plan files are removed as forget
-// removes them (removeSession), nothing else of the folder, and the driver
-// ends. The next start of the session finds no transcript and answers
-// `gone`, so Aqua forgets the session and starts the thread over from its
-// posts. Claude Code's own copy of that history is lost; the thread keeps
-// every post.
-func (d *driver) dropSession() error {
-	session := d.session
-	d.h.Stop()
-	d.h = nil
-	if reason := removeSession(d.home, session); reason != "" {
-		return brainwire.Fail(1, brainwire.WhyEnded, "a session the model's API refuses could not be removed: "+reason)
-	}
-	return brainwire.Fail(1, brainwire.WhyEnded, "the model's API refuses this session's history, so it was removed")
-}
-
-// failure is the type and the words of a turn that ended in error, as its
-// result says it (Claude Code 2.1.323, measured): a stop of
-// `refusal` is the model's refusal it kept to after its retry, whatever
-// the message's type; then the HTTP status the request ended with, which
-// types a 429 and a 529 when the message's type does not (a 529's is
-// `server_error`); a 400 the API gave for a message of the session's own
-// history (unsendableWords, in the failed result's own text alone); then
-// the errored message's own type; else the
-// provider's error. Its words are the driver's kind, then the errored
-// message's own text, or else the failed result's (brainwire.Reason). A
-// rate limit says when it lifts once the harness said (`rate_limit_event`).
-func (d *driver) failure(l harnessLine) (string, string) {
+// failure is the type and the words of a turn that ended in error, by typed
+// fields alone: a stop of `refusal` is the model's own; the HTTP status types
+// a 429, a 529 and a timeout, which the message's error does not tell apart;
+// then the errored message's own error. A rate limit is a plan's used up once
+// Claude Code said that limit was reached. Its words are the driver's, then
+// the program's for that error.
+func (d *driver) failure(m sdkMessage) (string, string) {
 	words := d.errWords
 	if words == "" {
-		_ = json.Unmarshal(l.Result, &words)
+		words = strings.Join(append([]string{m.Result}, m.Errors...), "\n")
 	}
-	if l.StopReason == "refusal" {
+	if m.StopReason == "refusal" {
 		return "invalid_request", brainwire.Reason(refusalSentence, []byte(words))
 	}
-	if unsendable(l) {
-		return "invalid_request", brainwire.Reason(unsendableSentence, []byte(words))
-	}
-	kind := d.errKind
-	if l.APIErrorStatus != nil {
-		switch *l.APIErrorStatus {
-		case 429:
-			kind = "rate_limited"
-		case 529:
-			kind = "overloaded"
-		}
+	kind := statusKinds[m.APIErrorStatus]
+	if kind == "" {
+		kind = d.errKind
 	}
 	if kind == "" {
 		kind = "provider_error"
 	}
 	said := errorSentence(kind)
-	if kind == "rate_limited" {
-		said = limitSentence(d.reached)
+	if kind == "rate_limited" && d.limit != nil {
+		kind, said = "usage_limited", d.limit.sentence()
 	}
 	return kind, brainwire.Reason(said, []byte(words))
 }
 
-// unsendable is a failed result the model's API gave for a message of the
-// session's own history: a 400 whose result's own text, and nothing the
-// model said, names unsendableWords.
-func unsendable(l harnessLine) bool {
-	var said string
-	return l.APIErrorStatus != nil && *l.APIErrorStatus == 400 && json.Unmarshal(l.Result, &said) == nil && strings.Contains(said, unsendableWords)
-}
-
-// workOf is the work of the first post a line's uuids name, or none.
+// workOf is the work of the first post a message's uuids name, or none.
 func (d *driver) workOf(uuids []string) string {
 	for _, uuid := range uuids {
 		if p, ok := d.posts[uuid]; ok {
@@ -790,43 +774,71 @@ func (d *driver) workOf(uuids []string) string {
 	return ""
 }
 
-// ownName is the harness's own tool's name, at most 128 bytes of it.
+// ---------------------------------------------------------------------------
+// CYFR's tools (toolsock.Handler)
+
+func (d *driver) Tools() []brainwire.Tool { return d.tools }
+
+func (d *driver) Listed() error {
+	d.listed = true
+	return d.started()
+}
+
+func (d *driver) Called(ask, name string, arguments json.RawMessage) (string, error) {
+	if !d.running() {
+		return "CYFR takes no call now.", nil
+	}
+	e, refusal := toolsock.Shown(d.gen, d.turnWork, ask, name, arguments)
+	if refusal != "" {
+		return refusal, nil
+	}
+	return "", d.c.Emit(e)
+}
+
+// ---------------------------------------------------------------------------
+// The end
+
+func (d *driver) closeSocket() {
+	if d.sock != nil {
+		d.sock.Close()
+		d.sock = nil
+	}
+}
+
+// stop ends the session's bridge and all it started, and forgets the session.
+func (d *driver) stop() {
+	d.closeSocket()
+	if d.h != nil {
+		d.h.Stop()
+	}
+	d.h, d.starting, d.due = nil, nil, time.Time{}
+	d.server, d.listed, d.listing, d.session = "", false, nil, ""
+	d.own, d.posts, d.turning, d.turnWork = map[string]string{}, map[string]post{}, false, ""
+}
+
+// Ended is the bridge's own end, which leaves nothing of what it started.
+func (d *driver) Ended() error {
+	expected, status := d.h.Expected, d.h.Status
+	d.stop()
+	if expected {
+		return nil
+	}
+	return brainwire.Fail(max(status, 1), brainwire.WhyEnded, "the bridge ended")
+}
+
+func (d *driver) Close() {
+	close(d.closed)
+	if d.aside != nil {
+		close(d.aside.stop)
+		<-d.aside.ended
+	}
+	d.stop()
+}
+
+// ownName is a tool's name, at most 128 bytes of it.
 func ownName(name string) string {
 	if len(name) <= 128 {
 		return name
 	}
-	cut := []rune(name)
-	for len(string(cut)) > 128 {
-		cut = cut[:len(cut)-1]
-	}
-	return string(cut)
-}
-
-func (d *driver) Ended() error {
-	expected, status := d.h.Expected, d.h.Status
-	d.h = nil
-	d.starting = nil
-	d.listing = nil
-	d.server = ""
-	d.reached = 0
-	d.startDue = time.Time{}
-	d.own = map[string]string{}
-	d.asks = map[string]heldAsk{}
-	d.awaiting = map[string]awaited{}
-	if expected {
-		return nil
-	}
-	if status == 0 {
-		status = 1
-	}
-	return brainwire.Fail(status, brainwire.WhyEnded, "the harness ended")
-}
-
-// Close closes the harness, if one runs.
-func (d *driver) Close() {
-	if d.h != nil {
-		d.h.Stop()
-		d.h = nil
-	}
-	d.own = map[string]string{}
+	return strings.ToValidUTF8(name[:128], "")
 }
