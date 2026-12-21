@@ -178,8 +178,10 @@ func fakeCodex() int {
 		return found
 	}
 	rolloutOf := func(id string) string { return find("sessions", id) }
-	// threadOf is what a rollout says of its thread, and its user messages.
-	threadOf := func(path string) (meta map[string]any, messages []any) {
+	// threadOf is what a rollout says of its thread, and its turns' user
+	// messages.
+	threadOf := func(path string) (meta map[string]any, turns [][]any) {
+		last := any(nil)
 		held, _ := os.ReadFile(path)
 		for _, line := range strings.Split(string(held), "\n") {
 			var entry struct {
@@ -193,10 +195,13 @@ func fakeCodex() int {
 				meta = entry.Payload
 			}
 			if item, _ := entry.Payload["item"].(map[string]any); item["type"] == "UserMessage" {
-				messages = append(messages, map[string]any{"type": "userMessage", "id": "um", "clientId": item["client_id"], "content": []any{}})
+				if len(turns) == 0 || entry.Payload["turn_id"] != last {
+					turns, last = append(turns, nil), entry.Payload["turn_id"]
+				}
+				turns[len(turns)-1] = append(turns[len(turns)-1], map[string]any{"type": "userMessage", "id": "um", "clientId": item["client_id"], "content": []any{}})
 			}
 		}
-		return meta, messages
+		return meta, turns
 	}
 	// listed are the threads under `root` that have a message, or Codex's
 	// words for a folder it cannot read whole.
@@ -209,7 +214,7 @@ func fakeCodex() int {
 				}
 				return err
 			}
-			if meta, messages := threadOf(path); strings.HasSuffix(path, ".jsonl") && len(messages) > 0 {
+			if meta, turns := threadOf(path); strings.HasSuffix(path, ".jsonl") && len(turns) > 0 {
 				threads = append(threads, map[string]any{"id": meta["id"], "source": "vscode", "originator": meta["originator"], "preview": "hello"})
 			}
 			return nil
@@ -655,16 +660,32 @@ func fakeCodex() int {
 				ok(map[string]any{"data": threads[page : page+1], "nextCursor": fmt.Sprint(page + 1)})
 			case m.Method == "thread/read":
 				path := cmp.Or(rolloutOf(str("threadId")), find("archived_sessions", str("threadId")))
-				meta, messages := threadOf(path)
+				meta, _ := threadOf(path)
 				if path == "" || meta == nil {
 					fail(-32600, "thread not loaded: "+str("threadId"))
 					continue
 				}
-				read := map[string]any{"id": meta["id"], "source": "vscode", "originator": meta["originator"], "parentThreadId": meta["parent"], "turns": []any{}}
-				if m.Params["includeTurns"] == true {
-					read["turns"] = []any{map[string]any{"id": "turn_before", "items": messages}}
+				ok(map[string]any{"thread": map[string]any{"id": meta["id"], "source": "vscode", "originator": meta["originator"],
+					"parentThreadId": meta["parent"], "turns": []any{}}})
+			case m.Method == "thread/turns/list":
+				// One turn a page, the last first, each its first message alone
+				// unless asked for whole.
+				_, turns := threadOf(rolloutOf(str("threadId")))
+				page := 0
+				_, _ = fmt.Sscan(str("cursor"), &page)
+				if page >= len(turns) {
+					ok(map[string]any{"data": []any{}, "nextCursor": nil})
+					continue
 				}
-				ok(map[string]any{"thread": read})
+				items := turns[len(turns)-1-page]
+				if str("itemsView") != "full" {
+					items = items[:1]
+				}
+				next := any(nil)
+				if page+1 < len(turns) {
+					next = fmt.Sprint(page + 1)
+				}
+				ok(map[string]any{"data": []any{map[string]any{"id": "turn", "items": items}}, "nextCursor": next})
 			case m.Method == "thread/start" || m.Method == "thread/resume":
 				thread.ephemeral = m.Params["ephemeral"] == true
 				if thread.ephemeral && !runsNothing(m.Params) {

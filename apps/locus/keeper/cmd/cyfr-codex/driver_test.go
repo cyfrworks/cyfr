@@ -1464,14 +1464,18 @@ func TestAResumeNamesThePendingPostsItsRolloutHoldsAndRepeatsOnlyItsTotal(t *tes
 	work(s, "stp_work", "trn_1")
 	postText(s, "stp_held", "trn_1", "hello")
 	s.until("idle")
+	postText(s, "stp_slow", "trn_1", "slow")
+	s.expect("text")
+	postText(s, "stp_steered", "trn_1", "now")
+	s.until("idle")
 	s.end()
 
 	again := startDriverIn(t, s.home)
 	again.expect("hello")
-	again.send(map[string]any{"t": "start", "gen": 3, "session": session, "config": map[string]any{}, "system": "be brief", "pending": []any{"stp_held", "stp_never"}})
+	again.send(map[string]any{"t": "start", "gen": 3, "session": session, "config": map[string]any{}, "system": "be brief", "pending": []any{"stp_held", "stp_never", "stp_steered"}})
 	started := again.expect("started")
-	if started["fresh"] != false || started["session"] != session || fmt.Sprint(started["held"]) != "[stp_held]" {
-		t.Fatalf("a resume names the posts the rollout holds, and only those: %v", started)
+	if started["fresh"] != false || started["session"] != session || fmt.Sprint(started["held"]) != "[stp_held stp_steered]" {
+		t.Fatalf("a resume names the posts the thread holds, in any turn and steered into one, and only those: %v", started)
 	}
 	if e := again.expect("usage"); e["total"] != session {
 		t.Fatalf("the resumed thread's total, sent again: %v", e)
