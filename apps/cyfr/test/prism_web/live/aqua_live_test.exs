@@ -3190,6 +3190,36 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A login that ended of itself, of a program with no way to say whether
+    # it signed in: its last screen stays to be read, said ended and no more,
+    # until the person closes it.
+    test "a sign-in that ended of a program that cannot tell stays to be read, then closes to its steps",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "cursor")
+      program = "#aqua-program-cursor"
+      stands!(ctx, row, account: :unknown)
+
+      says = %{
+        "status" => &status(&1["id"], %{"account" => "unknown"}),
+        "models" => &listed(&1["id"], {:signed_out, @signed_out}, row)
+      }
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      cannot? = fn -> has_element?(view, program, "Cannot tell") and idle?(view) end
+      drives!(fake, row, cannot?, says)
+      view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+      sign_in_terminal!(view)
+      ScriptedBackends.end_terminals(fake, row.id)
+      ended = ~s(#set-up-window [data-test="terminal-ended"])
+      drives!(fake, row, fn -> has_element?(view, ended) and idle?(view) end, says)
+      assert words(view, ended) == ["The sign-in ended."]
+      assert words(view, ~s([data-test="set-up-terminal-state"])) == ["Cannot tell"]
+      view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
+      assert has_element?(view, "#set-up-sign-in", "Cannot tell")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # A program's own terminal that ended is put away by its Close, and the
     # window stands on its steps, never on one still opening.
     test "the program's own terminal that ended goes back to the steps when it is closed",

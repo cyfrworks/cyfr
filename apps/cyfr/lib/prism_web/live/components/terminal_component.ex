@@ -457,7 +457,9 @@ defmodule PrismWeb.TerminalComponent do
         class="px-4 py-2 text-label text-status-warning"
         data-test="terminal-ended"
       >
-        {ended_text(@terminal.ended)}
+        {if @terminal[:sign_in] && @terminal.ended == :exited,
+          do: "The sign-in ended.",
+          else: ended_text(@terminal.ended)}
       </p>
       <%!-- A screen the page drew stays after its program ends, read-only,
            so what the program last printed can be read; a frame shown for
