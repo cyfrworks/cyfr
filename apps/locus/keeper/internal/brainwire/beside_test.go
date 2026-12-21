@@ -6,6 +6,7 @@
 package brainwire
 
 import (
+	"errors"
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
@@ -223,14 +224,22 @@ func TestAnUpdateStoppedAtAnyStepLeavesAWholeCopyOrNone(t *testing.T) {
 			}
 		}
 	})
-	t.Run("a file gone, or cut", func(t *testing.T) {
-		p, home, _ := setUp(t)
-		if err := os.WriteFile(p.Beside.Path(home, "in.js"), []byte("mod"), 0o644); err != nil {
-			t.Fatal(err)
+	t.Run("a file cut, gone, or nothing that says which", func(t *testing.T) {
+		p, home, place := setUp(t)
+		for _, broken := range []func() error{
+			func() error { return os.WriteFile(p.Beside.Path(home, "in.js"), []byte("mod"), 0o644) },
+			func() error { return os.Remove(p.Beside.Path(home, "in.js")) },
+			func() error {
+				return errors.Join(p.Beside.Seal(place), os.Remove(filepath.Join(place, wholeFile)))
+			},
+		} {
+			if err := broken(); err != nil {
+				t.Fatal(err)
+			}
+			if stands := asked(t, p, home, "status")["program"]; stands != "outdated" {
+				t.Fatalf("a copy not whole needs an update: %v", stands)
+			}
 		}
-		holds(t, p, home, "")
-		_ = os.Remove(p.Beside.Path(home, "in.js"))
-		holds(t, p, home, "")
 	})
 }
 

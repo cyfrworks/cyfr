@@ -1646,6 +1646,18 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp afresh_of(_row, _thread), do: nil
 
+  # What its person may do about it, said beside the button: first that a
+  # post a new session is given again may have been worked on.
+  defp afresh_words(thread, offer) do
+    worked =
+      if offer["taken"], do: "The earlier message may already have been worked on. ", else: ""
+
+    retry =
+      if crew?(thread), do: "Ask #{thread.agent} again to retry", else: "Send a message to retry"
+
+    worked <> retry <> ", or start a new session with this thread's posts."
+  end
+
   # The stream owns membership and ordering (stream_insert replaces an
   # existing dom id in place); only whether the thread holds a row, which
   # the empty state reads, is kept as an assign.
@@ -2824,13 +2836,7 @@ defmodule PrismWeb.ThreadPaneLive do
           class="flex items-center gap-3 border-t border-border-default px-3 py-2 text-label text-text-secondary"
         >
           <span class="min-w-0">
-            {if @afresh["taken"], do: "The earlier message may already have been worked on. "}{if crew?(
-                                                                                                    @thread
-                                                                                                  ),
-                                                                                                  do:
-                                                                                                    "Ask #{@thread.agent} again to retry,",
-                                                                                                  else:
-                                                                                                    "Send a message to retry,"} or start a new session with this thread's posts.
+            {afresh_words(@thread, @afresh)}
           </span>
           <button
             type="button"
