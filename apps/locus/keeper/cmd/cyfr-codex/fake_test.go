@@ -40,6 +40,7 @@ import (
 //	          (fakeBigText), and calls a sub-agent whose thread speaks,
 //	          reasons and runs a command of its own, then replies
 //	fail      fails on a 401, its error in the harness's own words
+//	stopped   is interrupted, by none of the driver's asking
 //	late      replies, then runs a turn of its own that no post started
 //	counts    sends a total missing a count, one with none, a reroute, then a whole one
 //	early     calls CYFR's `files` before its item is written, then writes it
@@ -449,6 +450,9 @@ func fakeCodex() int {
 			harness := "HARNESS-WORDS unexpected status 401 Unauthorized, sign in at https://example.invalid"
 			notify("error", map[string]any{"threadId": thread.id, "turnId": turn, "willRetry": true, "error": map[string]any{"message": harness}})
 			complete(turn, "failed", map[string]any{"message": harness, "codexErrorInfo": map[string]any{"httpConnectionFailed": map[string]any{"httpStatusCode": 401}}})
+			return
+		case strings.Contains(words, "stopped"):
+			complete(turn, "interrupted", nil)
 			return
 		case strings.Contains(words, "late"):
 			reply(turn, "early")

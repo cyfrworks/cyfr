@@ -691,6 +691,18 @@ func TestAFailedTurnIsTypedAndSaysCodexsWords(t *testing.T) {
 	}
 }
 
+// A turn Codex says was interrupted is cancelled: no error of anyone's.
+func TestAnInterruptedTurnIsCancelled(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	work(s, "stp_work", "trn_1")
+	postText(s, "stp_post", "trn_1", "stopped")
+	got := s.until("idle")
+	if idle := got[len(got)-1]; idle["stop"] != "cancelled" || fmt.Sprint(idle["answered"]) != "[stp_post]" || len(ofType(got, "error")) != 0 {
+		t.Fatalf("cancelled, and no error: %v", got)
+	}
+}
+
 // An account's error says the account or key Codex used was refused, never
 // which, since a refused key in its environment types the same as a
 // sign-in that is gone, and is worded as the Claude Code driver words it;
