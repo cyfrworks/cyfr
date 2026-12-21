@@ -22,8 +22,9 @@
 //   does not start starts no thread, and one under the person's name is
 //   refused. `thread/read` answers whose thread it is, and
 //   `thread/turns/list` its turns, one a page.
-// - A thread that is not kept (`ephemeral`) starts only with everything that
-//   could run something off, and its turn answers `OK`.
+// - A thread that is not kept (`ephemeral`) starts only read-only, never
+//   asking and with every switch for something that runs off, keeps in the
+//   folder the model it was given, and its turn answers `OK`.
 // - `turn/start` is a turn, by the words of its last text item (a new
 //   thread's context rides before it): `hello` runs its own
 //   command (a `commandExecution` item) and replies naming the turn's
@@ -182,9 +183,10 @@ async function startServer(params) {
   server = { name, child, ask, tools: (await ask('tools/list', {})).result.tools };
 }
 
-// Whether a thread to be thrown away has everything of Codex's that could
-// run something off, and the person's own server with it.
-function runsNothing({ config = {}, sandbox, approvalPolicy }) {
+// Whether a thread to be thrown away is read-only, never asks, and has every
+// switch of Codex's for something that runs off, the person's own server
+// among it.
+function narrowed({ config = {}, sandbox, approvalPolicy }) {
   const off = ['shell_tool', 'view_image', 'image_generation', 'apps', 'plugins', 'hooks', 'goals', 'sleep_tool', 'tool_suggest', 'memories', 'multi_agent', 'multi_agent_v2'];
   return off.every((name) => config.features?.[name] === false) && config.agents?.enabled === false && config.web_search === 'disabled'
     && config.notify?.length === 0 && config.mcp_servers?.[PERSONS]?.enabled === false && config.tools?.update_plan?.enabled === false
@@ -305,7 +307,11 @@ async function read(line) {
       return ok({ data: MODELS, nextCursor: null });
     case 'thread/start': {
       const p = message.params;
-      if (p.ephemeral && !runsNothing(p)) return fail('fake-openai-codex starts no thread to be thrown away whose tools are on');
+      if (p.ephemeral && !narrowed(p)) return fail('fake-openai-codex starts no thread to be thrown away that is not read-only with its switches off');
+      if (p.ephemeral) {
+        fs.mkdirSync(path.join(home, 'fake-checked'), { recursive: true });
+        fs.writeFileSync(path.join(home, 'fake-checked', p.model || 'none'), '');
+      }
       try { await startServer(p); } catch (error) { return failed(error); }
       thread = { id: crypto.randomUUID(), ephemeral: p.ephemeral === true, model: p.model, approvalPolicy: p.approvalPolicy, sandbox: p.sandbox,
         developerInstructions: p.developerInstructions || '', skills: skillsOf(extraRoots),

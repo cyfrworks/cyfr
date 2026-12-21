@@ -20,14 +20,20 @@ const checkWait = brainwire.CheckWait - 6*time.Second
 // checkMessage is the one short message a check sends.
 const checkMessage = "Reply with the single word OK."
 
-// toolless is the configuration of a check's thread, over the person's own:
-// every switch of Codex's for a tool, a hook or a notifier that runs, off,
-// and each of the person's MCP servers with them. What a model brings of
-// its own and no switch takes away (a patch, a script that only calls the
-// tools left) can write and run nothing in the read-only sandbox with
-// nobody to ask (tried on 0.167.0 and 0.179.0), and a tool that ran all
-// the same is an item, which fails the check.
-func toolless(persons []string) map[string]any {
+// switchedOff is the configuration of a check's thread, over the person's
+// own: every switch of Codex's for a tool, a hook or a notifier that runs,
+// off, and each of the person's MCP servers with them.
+//
+// It is not every tool: a model may bring a patch and a script of its own,
+// which Codex has no switch for, runs without a word to its client, and
+// asks the model again after. So a check may cost more than one model call,
+// and `ready` never says that nothing ran. What holds is the read-only
+// sandbox with nobody to ask, tried with each such tool on 0.167.0 and
+// 0.179.0: no file is made, changed or removed, in the folder or beside it,
+// no command runs, and a script has no network, no file and no module. A
+// patch that does not fit reads the file it names to say so, and says no
+// more of it. A tool Codex does report, as an item, fails the check.
+func switchedOff(persons []string) map[string]any {
 	features := map[string]any{}
 	for _, name := range []string{"shell_tool", "view_image", "image_generation", "apps", "plugins", "hooks", "goals", "sleep_tool",
 		"tool_suggest", "memories", "multi_agent", "multi_agent_v2"} {
@@ -44,7 +50,7 @@ func toolless(persons []string) map[string]any {
 	}
 }
 
-// plainItems are the thread items of a turn that ran nothing.
+// plainItems are the thread items of a turn that reports no tool.
 var plainItems = map[string]bool{"userMessage": true, "agentMessage": true, "reasoning": true}
 
 // check asks Codex one short question of `model`, or of its own default
@@ -88,7 +94,7 @@ func checked(c *client, model string) (standing, reason string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	params := map[string]any{"ephemeral": true, "approvalPolicy": "never", "sandbox": "read-only", "config": toolless(persons)}
+	params := map[string]any{"ephemeral": true, "approvalPolicy": "never", "sandbox": "read-only", "config": switchedOff(persons)}
 	if model != "" {
 		params["model"] = model
 	}
@@ -129,8 +135,8 @@ func checked(c *client, model string) (standing, reason string, err error) {
 }
 
 // checkTurn reads the check's turn to its end: it passes when Codex says it
-// completed, having answered something, by the model asked, and having run
-// nothing.
+// completed, having answered something, by the model asked, and reported no
+// tool.
 func checkTurn(c *client, thread, turn string) (standing, reason string, err error) {
 	const ran = "OpenAI Codex ran something of its own to answer CYFR's check, so it did not pass."
 	said := false

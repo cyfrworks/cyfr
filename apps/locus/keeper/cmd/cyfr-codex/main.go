@@ -35,8 +35,9 @@
 // post's id; it is `accepted` once Codex answers that it took it, which is
 // no durable delivery, and refused `uncertain`, never written again, when
 // Codex answered with a failure that does not say. A call of CYFR's tool is
-// held and shown as an `ask` until its `answer`. A `check` is one turn of a
-// thread Codex does not keep, with its tools off (check.go), a `forget` its
+// held and shown as an `ask` until its `answer`. A `check` is one prompt
+// to the model asked, in a thread Codex does not keep, read-only and never
+// asking (check.go), a `forget` its
 // own `thread/delete` (forget.go), and a `models` its own listing, each in
 // an app-server of its own. A request of Codex's that asks the person
 // something is answered by nobody and ends the driver `asked`. A close

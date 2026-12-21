@@ -6,6 +6,7 @@
 package main
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,16 +40,20 @@ func checkedWith(t *testing.T, model string, set ...func(*brainwire.Conn)) (map[
 	return answer, s
 }
 
-// A check passes on a completed turn that answered something, of the model
-// asked, in a thread Codex does not keep, with the person's own servers and
-// every tool of Codex's off: the fake starts no such thread otherwise
-// (runsNothing).
-func TestACheckIsOneToollessTurnOfTheModelAskedAndKeepsNothing(t *testing.T) {
+// A check passes on a completed turn that answered something, in a thread
+// Codex does not keep, read-only and never asking, with the person's own
+// servers and every switch of Codex's off: the fake starts no such thread
+// otherwise (narrowed). The model asked is the one Codex is given, and none
+// where none was.
+func TestACheckIsOneReadOnlyTurnOfTheModelAskedAndKeepsNothing(t *testing.T) {
 	t.Setenv("FAKE_SERVERS", "mine another.one")
 	for _, model := range []string{"", "fake-mini"} {
 		answer, s := checkedWith(t, model)
 		if answer["t"] != "ready" || len(answer) != 2 {
 			t.Fatalf("%q answered: %v", model, answer)
+		}
+		if given, _ := os.ReadFile(filepath.Join(s.home, "checked")); string(given) != cmp.Or(model, "-")+"\n" {
+			t.Fatalf("Codex is given %q, not %q", given, model)
 		}
 		if kept, _ := filepath.Glob(filepath.Join(s.home, ".codex", "sessions", "*", "*", "*", "*")); len(kept) != 0 {
 			t.Fatalf("no thread is kept: %v", kept)

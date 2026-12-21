@@ -67,9 +67,11 @@ type driver struct {
 	calls            []*call
 	early            []early
 
-	waiting  *waiting
-	gen      uint64
-	session  string
+	waiting *waiting
+	gen     uint64
+	session string
+	// admitted is the work begun last, "" for none (work).
+	admitted string
 	model    string
 	config   brainwire.Config
 	signedIn bool
@@ -82,8 +84,9 @@ type driver struct {
 	// Whether the session's total holds a sub-agent's counts is not
 	// established, so from then on its usage is partial.
 	others bool
-	// reached is when the limits Codex last reported reached lift, in Unix
-	// seconds, or 0 (reachedReset).
+	// reached is when the limits Codex reported reached in the native turn
+	// that runs lift, in Unix seconds, or 0 (reachedReset): each turn begins
+	// with none.
 	reached int64
 	// resumed is set while a resumed thread has sent no usable total, one
 	// that carries counts: its first is partial, since it may end a stretch
@@ -133,7 +136,7 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 	case "start":
 		return d.start(members, str)
 	case "work":
-		return d.work(str("id"))
+		return d.work(str("id"), str("work"))
 	case "post":
 		return d.post(str("id"), str("work"), members)
 	case "answer":
@@ -150,17 +153,22 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 	return brainwire.Fail(2, brainwire.WhyBroken, "a command of no kind")
 }
 
-// work begins a work, which Codex is told nothing of.
-func (d *driver) work(id string) error {
+// work begins the work `work`, which Codex is told nothing of: the posts and
+// the answers after it are its own, until another begins.
+func (d *driver) work(id, work string) error {
 	if !d.running() {
 		return d.c.Refuse(id, "No harness runs: a work follows a start.")
 	}
+	d.admitted = work
 	return d.c.Accept(id)
 }
 
 func (d *driver) post(id, work string, members map[string]json.RawMessage) error {
 	if !d.running() {
 		return d.c.Refuse(id, "No harness runs: a post follows a start.")
+	}
+	if work != d.admitted {
+		return d.c.Refuse(id, anotherWork)
 	}
 	var content, context []brainwire.Block
 	_ = json.Unmarshal(members["content"], &content)
@@ -204,8 +212,18 @@ func (d *driver) deliver(w *waiting) error {
 	return d.h.Write(turnStart(w.request, d.session, w.input, w.uuid, d.config))
 }
 
-// answer returns CYFR's answer to the call Codex holds as `ask`.
+// anotherWork refuses a post and an answer of a work not begun, or of one
+// another has followed: nothing of it was written.
+const anotherWork = "That is of another work than the one begun."
+
+// answer returns CYFR's answer to the call Codex holds as `ask`, one of a
+// turn of the work begun.
 func (d *driver) answer(id, ask, content string, isError bool) error {
+	for _, c := range d.calls {
+		if c.ask == ask && (d.admitted == "" || d.workOf(c.turn) != d.admitted) {
+			return d.c.Refuse(id, anotherWork)
+		}
+	}
 	if d.running() && d.sock != nil {
 		if held, written := d.sock.Answer(ask, content, isError); held && written {
 			return d.c.Accept(id)
@@ -479,6 +497,7 @@ func (d *driver) notification(method string, params json.RawMessage) error {
 	work := d.workOf(n.TurnID)
 	switch method {
 	case "turn/started":
+		d.reached = 0
 		d.turnOf(n.Turn.ID)
 		if d.active == "" {
 			d.active = n.Turn.ID
@@ -632,7 +651,7 @@ func (d *driver) Close() {
 		d.h = nil
 	}
 	d.waiting = nil
-	d.session = ""
+	d.session, d.admitted = "", ""
 	d.others = false
 	d.resumed = false
 	d.reached = 0

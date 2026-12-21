@@ -39,6 +39,7 @@ import (
 //	          reverse order and a patch whose diff is past a detail's bound
 //	          (fakeBigText), and calls a sub-agent whose thread speaks,
 //	          reasons and runs a command of its own, then replies
+//	throttled fails on a rate limit, naming no reset
 //	fail      fails on a 401, its error in the harness's own words
 //	stopped   is interrupted, by none of the driver's asking
 //	late      replies, then runs a turn of its own that no post started
@@ -85,9 +86,10 @@ import (
 // The person's own MCP servers are FAKE_SERVERS' names, and a thread takes
 // one server more, of its own configuration, whose tools it lists on the
 // socket the stub would; with FAKE_BINDING it says something else of it.
-// A thread that is not kept (`ephemeral`) is a check's, taken only with
-// everything that could run turned off (runsNothing), whose turn answers
-// OK or as FAKE_CHECK says.
+// A thread that is not kept (`ephemeral`) is a check's, taken only
+// read-only, never asking and with every switch off (narrowed), whose turn
+// answers OK or as FAKE_CHECK says. The model each names is kept in
+// `$HOME/checked`, a line each, "-" for one that names none.
 const fakeEnv = "CYFR_FAKE_CODEX"
 
 const stderrCanary = "FAKE-STDERR-CANARY Codex writes this to its stderr"
@@ -451,6 +453,9 @@ func fakeCodex() int {
 			notify("error", map[string]any{"threadId": thread.id, "turnId": turn, "willRetry": false, "error": limit})
 			complete(turn, "failed", limit)
 			return
+		case strings.Contains(words, "throttled"):
+			complete(turn, "failed", map[string]any{"message": "HARNESS-WORDS slow down", "codexErrorInfo": "rateLimitExceeded"})
+			return
 		case strings.Contains(words, "fail"):
 			harness := "HARNESS-WORDS unexpected status 401 Unauthorized, sign in at https://example.invalid"
 			notify("error", map[string]any{"threadId": thread.id, "turnId": turn, "willRetry": true, "error": map[string]any{"message": harness}})
@@ -688,9 +693,15 @@ func fakeCodex() int {
 				ok(map[string]any{"data": []any{map[string]any{"id": "turn", "items": items}}, "nextCursor": next})
 			case m.Method == "thread/start" || m.Method == "thread/resume":
 				thread.ephemeral = m.Params["ephemeral"] == true
-				if thread.ephemeral && !runsNothing(m.Params) {
-					fail(-32600, "fake-codex starts no thread to be thrown away whose tools are on")
+				if thread.ephemeral && !narrowed(m.Params) {
+					fail(-32600, "fake-codex starts no thread to be thrown away that is not read-only with its switches off")
 					continue
+				}
+				if thread.ephemeral {
+					if log, err := os.OpenFile(filepath.Join(os.Getenv("HOME"), "checked"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+						fmt.Fprintln(log, cmp.Or(str("model"), "-"))
+						log.Close()
+					}
 				}
 				if _, given := m.Params["dynamicTools"]; given {
 					fail(-32600, "thread/start.dynamicTools requires experimentalApi capability")
@@ -891,9 +902,10 @@ func serverGiven(params map[string]any) (name, socket, why string) {
 	return "", "", ""
 }
 
-// runsNothing says whether a thread's parameters turn off everything of
-// Codex's that could run something, the person's own servers among it.
-func runsNothing(params map[string]any) bool {
+// narrowed says whether a thread is read-only, never asks, and has every
+// switch of Codex's for something that runs off, the person's own servers
+// among it.
+func narrowed(params map[string]any) bool {
 	config, _ := params["config"].(map[string]any)
 	features, _ := config["features"].(map[string]any)
 	for _, name := range []string{"shell_tool", "view_image", "image_generation", "apps", "plugins", "hooks", "goals", "sleep_tool", "tool_suggest",

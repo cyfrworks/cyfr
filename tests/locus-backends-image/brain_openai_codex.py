@@ -21,9 +21,10 @@ with exactly its members.
   at a time and gone after: that it is there, its version, its account
   and plan by an app-server's `account/read`, and that its driver offers
   a check.
-- A `check` of a model is `ready` after one turn of a thread Codex does not
-  keep, started with everything of Codex's that could run something off,
-  and leaves no process and no thread.
+- A `check` of a model is `ready` after one prompt to that model, in a
+  thread Codex does not keep, started read-only, never asking and with
+  every switch for something that runs off, and leaves no process and no
+  thread.
 - A start runs the app-server and starts a thread with the start's tools as
   the image's own stub, an MCP server beside the person's of the same name,
   its system prompt as developer instructions, its model,
@@ -244,6 +245,9 @@ def main():
         d.send({"t": "check", "id": "chk_1", "model": "fake-mini"})
         expect(d.expect("ready", "a check of a model is answered ready") == {"t": "ready", "id": "chk_1"}, "by its id")
         eventually(lambda: not harnesses(stack), "the check's app-server to end")
+        expect(home_has(c, ".codex/fake-checked/fake-mini") and not home_has(c, ".codex/fake-checked/fake-sol")
+               and not home_has(c, ".codex/fake-checked/none"),
+               "the model asked is the one the program was given, and no other")
         expect(not home_has(c, ".codex/sessions/2026/11/18/rollout-*"), "the check kept no thread")
 
         # ————— a start, a work and a post —————

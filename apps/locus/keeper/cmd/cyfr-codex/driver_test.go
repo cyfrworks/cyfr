@@ -432,6 +432,60 @@ func asked(home string) []string {
 	return strings.Fields(string(held))
 }
 
+// A limit and its reset are the turn's that reported them: a later turn's
+// failure that names none says none.
+func TestALimitIsItsOwnTurns(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	work(s, "stp_work", "trn_1")
+	message := func(id, words string) any {
+		postText(s, id, "trn_1", words)
+		return ofType(s.until("idle"), "error")[0]["message"]
+	}
+	const own = "OpenAI Codex reported a rate limit: HARNESS-WORDS slow down"
+	if said := message("stp_first", "limited"); !strings.Contains(said.(string), "it lifts at 11:16 UTC") {
+		t.Fatalf("a turn's own reset is said (a positive control): %v", said)
+	}
+	if said := message("stp_second", "throttled"); said != own {
+		t.Fatalf("the turn before's reset is not this one's: %v", said)
+	}
+}
+
+// The driver takes a post and an answer of the work begun alone: one of a
+// work never begun, or of one another has followed, is refused, with
+// nothing of it given to Codex.
+func TestAPostAndAnAnswerAreTheWorkBeguns(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	refused := func(command map[string]any) {
+		t.Helper()
+		s.send(command)
+		if e := s.expect("refused"); e["id"] != command["id"] || e["reason"] != anotherWork || e["why"] != nil {
+			t.Fatalf("%v is refused as another work's: %v", command["t"], e)
+		}
+	}
+	post := func(id, turn string) map[string]any {
+		return map[string]any{"t": "post", "id": id, "work": turn, "content": []any{map[string]any{"type": "text", "text": "hello"}}}
+	}
+	refused(post("stp_early", "trn_1"))
+	work(s, "stp_work", "trn_1")
+	refused(post("stp_other", "trn_2"))
+	if all := asked(s.home); slices.Contains(all, "turn/start") {
+		t.Fatalf("neither was given to Codex: %v", all)
+	}
+	postText(s, "stp_post", "trn_1", "read it")
+	got := s.until("ask")
+	answer := map[string]any{"t": "answer", "id": "stp_answer", "ask": got[len(got)-1]["ask"], "content": "three lines", "is_error": false}
+	work(s, "stp_next", "trn_2")
+	refused(answer)
+	work(s, "stp_back", "trn_1")
+	s.send(answer)
+	s.expect("accepted")
+	if said := saidOf(s.until("idle")); said != `The tool answered "three lines", success true` {
+		t.Fatalf("the call was held for its own work's answer: %q", said)
+	}
+}
+
 // A close during a native turn asks Codex to stop it in its own way,
 // `turn/interrupt` naming the turn, before its input closes, so its
 // rollout keeps the turn as interrupted (0.167.0 and 0.179.0 answer one at
