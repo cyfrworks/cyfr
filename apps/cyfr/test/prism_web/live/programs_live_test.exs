@@ -1700,6 +1700,10 @@ defmodule PrismWeb.ProgramsLiveTest do
          %{conn: conn, athanor: athanor} do
       fake = controller!()
       row = brain_row!(athanor)
+      # Its version known, the row reads installed while it is updated; with
+      # none known it says Installing… once the owner begins, and offers no
+      # next step at all.
+      known!(athanor, row, :version, "2.1.337")
       {view, _html} = mount_athanor(conn, "/programs", athanor)
       view |> element(~s(button[data-test="add-a-program"])) |> render_click()
       step = ~s(tr[data-name="claude-code"] button[phx-click="set_up"])
@@ -1714,10 +1718,11 @@ defmodule PrismWeb.ProgramsLiveTest do
       })
 
       assert has_element?(view, ~s([data-test="programs-working"]), "Updating claude-code…")
+      # Asserted once the owner has begun, and so told the page.
+      id = updating!(fake, row)
       assert has_element?(view, step <> "[disabled]")
       assert has_element?(view, add <> "[disabled]")
 
-      id = updating!(fake, row)
       say(fake, row, %{"t" => "updated", "id" => id, "before" => "2.1.337", "after" => "2.1.337"})
       answered(view)
       assert has_element?(view, step <> ":not([disabled])")
