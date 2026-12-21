@@ -75,6 +75,7 @@ defmodule Aqua.FacadeTest do
     strip_attachment_name: 1,
     switch_pack: 3,
     sync_seeds: 1,
+    tell_day: 1,
     thread_canvas: 2,
     thread_state: 3,
     threads: 2,
@@ -82,7 +83,7 @@ defmodule Aqua.FacadeTest do
     tool_title: 1,
     turn_reachable?: 2,
     virtual_tool_catalog: 0,
-    watch_check: 2,
+    watch_program: 2,
     workspace: 2,
     workspace_thread: 2,
     workspace_threads: 1

@@ -26,14 +26,15 @@ defmodule Arca.Schemas.Message do
   workspace thread and each further ask sent there (its envelope in
   `payload`), waiting for its turn while it has none and no `status`:
   `expired` once the person stopped the thread's work before it started,
-  `error` once its delivery was refused for good; a `pointer` the daily
-  thread's post that points at a workspace thread opened or asked again,
-  and a `report` the daily thread's post of a workspace thread's
-  outcome. A pointer and a report
-  name their workspace thread in `workspace_id`, by which they go with it
-  when it is deleted, as the server's post of its wait on its person
-  does: a `text` row sent by `system` on a daily thread, its payload's
-  `waits_since` the wait it names (`Aqua.Nudge`).
+  `error` once its delivery was refused for good; a `report` a workspace
+  thread's row of how its work ended, written in that thread
+  (`Arca.TurnStorage`'s "Workspace threads"). Rows of earlier releases
+  stand on daily threads too, written there no more: a `pointer` that
+  points at a workspace thread opened or asked again, a `report` of its
+  outcome, and the server's line of its wait on its person, a `system`
+  row of no turn whose payload's `waits_since` names the wait. Each
+  names its workspace thread in `workspace_id`, by which it goes with
+  it when it is deleted.
 
   A model's call's result, a `tool_result`, is `proposed` when it offers
   the person a pack or a share, which the thread shows them as a card.

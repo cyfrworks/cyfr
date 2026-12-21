@@ -37,7 +37,17 @@ func handles(text string) template.HTML {
 //
 // Every refresh names the page it goes to: a page may be the answer to a
 // POST, whose own address answers no GET.
-var pages = template.Must(template.New("page").Funcs(template.FuncMap{"handles": handles}).Parse(`<!doctype html>
+// groups is a recovery code drawn with a line break allowed only after each
+// group's hyphen: a group never breaks, and the code copies as it is.
+func groups(code string) template.HTML {
+	parts := strings.Split(code, "-")
+	for i, p := range parts {
+		parts[i] = template.HTMLEscapeString(p)
+	}
+	return template.HTML(strings.Join(parts, "-<wbr>")) //nolint:gosec // every part is escaped above
+}
+
+var pages = template.Must(template.New("page").Funcs(template.FuncMap{"handles": handles, "groups": groups}).Parse(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 {{if or .Waiting .Unwatched .Unreached .Signing}}<meta http-equiv="refresh" content="{{if .Silent}}15{{else}}2{{end}};url=/">{{end}}
 {{if .Reread}}<meta http-equiv="refresh" content="{{.Reread}}">{{end}}
@@ -87,9 +97,9 @@ var pages = template.Must(template.New("page").Funcs(template.FuncMap{"handles":
 <p><a class="button quiet" href="/?way=phone">Add this device to my account</a></p>
 {{else if eq .Page "recovery"}}
 <h1>Your recovery code</h1>
-<p>If you lose your devices, this is the only way back to <span class="handle">@{{.Name}}</span>. Keep it off this {{if .SignIn}}computer{{else}}device{{end}}: scan it, or print it.</p>
+<p>If you lose your devices, this is the only way back to <span class="handle">@{{.Name}}</span>. Keep it off this {{if .SignIn}}computer{{else}}device{{end}}: print it, or scan it with your phone's camera and save the text it shows. To use it, you type or paste it.</p>
 {{if .RecoveryCode}}<div class="qr">{{.QR}}</div>
-<p class="code">{{.RecoveryCode}}</p>
+<p class="code groups">{{groups .RecoveryCode}}</p>
 <button id="print" type="button" class="quiet">Print</button><script>{{.Print}}</script>
 {{else}}<p>The code shows only on the page the {{if .Digits}}PIN{{else}}passphrase{{end}} was typed on.</p>
 {{if .Reveal}}<form id="reveal" method="post" action="/recovery">{{template "proof"}}</form>{{end}}{{end}}

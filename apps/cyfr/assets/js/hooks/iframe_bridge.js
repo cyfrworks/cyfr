@@ -205,7 +205,7 @@ const IframeBridge = {
     if (this._port && (this._mode !== null || !this._canvas)) this._port.postMessage(message)
   },
 
-  // The person's appearance moved (their time zone): a canvas that has its
+  // The screen's appearance moved (light or dark): a canvas that has its
   // open is posted it again with that appearance, which its page takes as
   // its appearance alone; one not open yet is handed it by its handshake.
   // One the wire refuses is not posted.

@@ -77,7 +77,7 @@ beforeEach(() => {
   Object.assign(win, {innerWidth: 1440, innerHeight: 900, location: {pathname: "/a/x", origin: "http://cyfr"}})
   globalThis.window = win
   globalThis.document = doc
-  globalThis.getComputedStyle = (el) => ({overflowY: el.scrolls ? "auto" : "visible"})
+  globalThis.getComputedStyle = (el) => ({overflowY: el.scrolls ? "auto" : "visible", paddingTop: `${el.padTop ?? 0}px`})
   globalThis.requestAnimationFrame = (act) => page.frames.push(act)
   globalThis.cancelAnimationFrame = () => { page.frames = [] }
   page.clock = performance.now
@@ -258,6 +258,21 @@ test("a target is kept in sight while its page still draws itself, until the per
   globalThis.window.dispatchEvent(new Event("wheel"))
   frame()
   assert.equal(within.scrollTop, 1376 + 976)
+})
+
+// A scroller's top padding is room kept for what stands over the page's
+// top, Settings' close at a desk: the ring is brought below it, and one
+// drawn inside it is brought out.
+test("a target is brought below its scroller's top padding, clear of what stands over it", () => {
+  const within = element(box(240, 0, 1200, 900), {scrolls: true, padTop: 64})
+  const it = element(box(400, 1400, 600, 80), {parentElement: within})
+  page.on.set("#it", it)
+  step()
+  frame()
+  assert.equal(within.scrollTop, 1400 - 64)
+  it.rect = box(400, 30, 600, 80)
+  frame()
+  assert.equal(within.scrollTop, 1400 - 64 + 30 - 64, "one inside the padding is brought below it")
 })
 
 test("a press goes to the step's place, one thing after another, and a page opened again goes nowhere", () => {

@@ -2792,7 +2792,16 @@ defmodule Opus.ProgramsTest do
       }
 
       checked = %{at: ~U[2026-12-09 10:00:00Z], ready: true}
-      known = %{account: :signed_in, listing: listing, version: "2.1.337", checked: checked}
+      install = %{at: ~U[2026-12-09 09:00:00Z], reason: "Claude Code's installer failed."}
+
+      known = %{
+        account: :signed_in,
+        listing: listing,
+        version: "2.1.337",
+        checked: checked,
+        install: install
+      }
+
       places = [{row.id, row.epoch}, {row.id, row.epoch + 1}, {"mcp_another", row.epoch}]
 
       keys =
@@ -2808,13 +2817,27 @@ defmodule Opus.ProgramsTest do
 
       Scripted.refuse_once(fake, "home", "unavailable")
       assert {:error, _refused} = Programs.home(ctx.instance, ctx.athanor_id, row.id, :reset)
-      assert Opus.Brain.known(ctx, row.id, row.epoch) == known
+
+      assert Opus.Brain.known(ctx, row.id, row.epoch) ==
+               Map.merge(known, %{checking: false, installing: false})
 
       assert :ok = Programs.home(ctx.instance, ctx.athanor_id, row.id, :reset)
-      nothing = %{account: nil, listing: nil, version: nil, checked: nil}
+
+      nothing = %{
+        account: nil,
+        listing: nil,
+        version: nil,
+        checked: nil,
+        checking: false,
+        installing: false,
+        install: nil
+      }
+
       assert Opus.Brain.known(ctx, row.id, row.epoch) == nothing
       assert Opus.Brain.known(ctx, row.id, row.epoch + 1) == nothing
-      assert Opus.Brain.known(ctx, "mcp_another", row.epoch) == known
+
+      assert Opus.Brain.known(ctx, "mcp_another", row.epoch) ==
+               Map.merge(known, %{checking: false, installing: false})
     end
 
     test "a retire that does not land is sent again on every tick until it does",

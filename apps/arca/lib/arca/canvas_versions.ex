@@ -166,6 +166,25 @@ defmodule Arca.CanvasVersions do
   end
 
   @doc """
+  The revision the versions of the canvas whose key is `canvas_key` are
+  at, 0 for a document never published, read from its row alone and not
+  its bytes: what a writer compares, inside its own transaction, with the
+  revision it decided on (`get/2`).
+  """
+  @spec revision(Prima.Actor.t(), String.t()) ::
+          {:ok, non_neg_integer()}
+          | {:error, :invalid_canvas | :no_athanor | :database_error | :instance_closed}
+  def revision(%Prima.Actor{} = actor, canvas_key) do
+    with :ok <- canvas_key(canvas_key) do
+      case FencedPublication.document(actor, key(canvas_key)) do
+        %{revision: revision} -> {:ok, revision}
+        :not_found -> {:ok, 0}
+        {:error, _} = refusal -> refusal
+      end
+    end
+  end
+
+  @doc """
   Publish `document` as the versions of the canvas whose key is
   `canvas_key`, over
   `revision_read`, the revision the writer read (0 for none), under this

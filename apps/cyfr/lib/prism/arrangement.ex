@@ -59,8 +59,14 @@ defmodule Prism.Arrangement do
   alias Prima.Layout
 
   @default_tile_share 3000
-  @window %{w: 4000, h: 6000}
-  @cascade 300
+  # A window opens at half the canvas's width and most of its height, room
+  # for a tincture's words and its name in the title bar beside the
+  # controls. Its ten cascaded places step down little, so that the last
+  # still ends above the dock (canvas_chrome.css, 56 px from the area's
+  # foot) on an area 400 px high: a share cannot keep clear of a dock of
+  # fixed pixels on an area of every height.
+  @window %{w: 5000, h: 6800}
+  @cascade %{x: 300, y: 100}
   @browser_window %{x: 5800, y: 600, w: 4000, h: 6000}
 
   @views [:browser, :playground]
@@ -141,8 +147,11 @@ defmodule Prism.Arrangement do
     do: app(ref, :tile, %{side: String.to_existing_atom(tile), share: @default_tile_share})
 
   def open(ref, _size, _desk, placed) do
-    step = rem(placed, 10) * @cascade
-    app(ref, :window, %{geometry: Map.merge(@window, %{x: 1000 + step, y: 800 + step})})
+    step = rem(placed, 10)
+
+    app(ref, :window, %{
+      geometry: Map.merge(@window, %{x: 1000 + step * @cascade.x, y: 800 + step * @cascade.y})
+    })
   end
 
   @doc """

@@ -9,9 +9,10 @@
 // request it signs names the passkey's kid. The recovery code is always
 // offered, its page carrying the request (`recover.js`): a passkey this
 // browser holds may be on no account, which the CYFR alone finds. A sign-in
-// whose passkey was refused also offers one made here (`offer`): the person
-// names the account, and the new passkey goes back to the CYFR, which shows
-// its code for a device of the account to add it.
+// also offers, from the start, a passkey made here (`offer`), for a person
+// whose account is on the CYFR app or a box and on no passkey of this
+// browser: the person names the account, and the new passkey goes back to
+// the CYFR, which shows its code for a device of the account to add it.
 
 import {fromB64url} from "../base64url.js"
 import {b64, refuse} from "../encoding.js"
@@ -19,7 +20,7 @@ import {keyOf, userId} from "../identity.js"
 import {isHandle} from "../registry.js"
 import {here} from "./common.js"
 import {answer, digest, fragment, named, newPasskey, parseFragment, readRequest} from "../sign_in.js"
-import {$, attempt, cyfrAt, factRow, only, refusedPasskey, tell} from "../view.js"
+import {$, attempt, cyfrAt, factRow, only, tell} from "../view.js"
 
 // Each operation in words, naming every field of the body it signs.
 const OPERATIONS = {
@@ -149,16 +150,8 @@ export async function run(doc, env) {
   make.addEventListener("click", () =>
     attempt(doc, make, "offer-error", () => goBack(request, env, () => offer(request, $(doc, "offer-name").value.trim().toLowerCase(), env)))
   )
+  $(doc, "offer-way").hidden = request.purpose !== "sign_in"
   only(doc, "ask")
   const button = $(doc, "use-passkey")
-  button.addEventListener("click", () =>
-    attempt(doc, button, "ask-error", async () => {
-      try {
-        await goBack(request, env, () => sign(request, env))
-      } catch (error) {
-        if (request.purpose === "sign_in" && refusedPasskey(error)) $(doc, "offer-way").hidden = false
-        throw error
-      }
-    })
-  )
+  button.addEventListener("click", () => attempt(doc, button, "ask-error", () => goBack(request, env, () => sign(request, env))))
 }

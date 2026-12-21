@@ -75,7 +75,7 @@ defmodule Aqua.RecallMeasure do
       if post["by"] == "agent", do: {"aqua", "aqua"}, else: {ctx.user_id, "person"}
 
     # A pointer or a report on a daily thread names the workspace thread
-    # of the same work, as `workspace.open` and a report leave them.
+    # of the same work, as earlier releases left them.
     workspace =
       if post["kind"] in ["pointer", "report"] do
         threads
@@ -84,14 +84,15 @@ defmodule Aqua.RecallMeasure do
         |> then(& &1.id)
       end
 
-    {:ok, row} =
-      Threads.append(actor, thread.id, %{
-        author: author,
-        sent_by: sent_by,
-        kind: post["kind"],
-        content: post["content"],
-        workspace_id: workspace
-      })
+    attrs = %{author: author, sent_by: sent_by, kind: post["kind"], content: post["content"]}
+
+    row =
+      if workspace do
+        Arca.Test.EarlierRows.append!(actor, thread.id, Map.put(attrs, :workspace_id, workspace))
+      else
+        {:ok, row} = Threads.append(actor, thread.id, attrs)
+        row
+      end
 
     row.id
   end

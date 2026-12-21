@@ -214,7 +214,6 @@ defmodule PrismWeb.ShellPromptsTest do
           content: "Work",
           payload: %{"ask" => "Work"}
         },
-        pointer: %{author: actor.user_id, sent_by: "person", content: "Work", payload: %{}},
         files: fn _thread, _message -> {:ok, []} end,
         person_id: actor.user_id,
         origin: :interactive

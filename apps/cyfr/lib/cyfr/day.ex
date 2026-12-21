@@ -43,12 +43,28 @@ defmodule Cyfr.Day do
   @spec local(Prima.Instance.t(), String.t() | nil, DateTime.t()) :: DateTime.t() | nil
   def local(instance, user_id, %DateTime{} = at) do
     with zone when is_binary(zone) <- zone_of(instance, user_id),
-         {:ok, local} <- DateTime.shift_zone(at, zone, Tz.TimeZoneDatabase) do
+         %DateTime{} = local <- in_zone(zone, at) do
       local
     else
       _unknown -> nil
     end
   end
+
+  @doc """
+  `at` on the clock of `zone`, as a browser reports its own; nil for one
+  that is no zone (`Opus.Browser.zone?/1`). A time of day a page words is
+  read here in the zone of the screen that shows it, which is not always
+  the person's stored one: that is the last screen's they opened.
+  """
+  @spec in_zone(term(), DateTime.t()) :: DateTime.t() | nil
+  def in_zone(zone, %DateTime{} = at) when is_binary(zone) do
+    case DateTime.shift_zone(at, zone, Tz.TimeZoneDatabase) do
+      {:ok, local} -> local
+      {:error, _unknown} -> nil
+    end
+  end
+
+  def in_zone(_zone, _at), do: nil
 
   defp zone_of(instance, user_id) when is_binary(user_id) do
     with {:ok, user} <- Users.get(instance, user_id),

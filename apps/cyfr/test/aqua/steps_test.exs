@@ -65,7 +65,7 @@ defmodule Aqua.StepsTest do
   test "one table words a step by its operation, and nothing a model wrote" do
     assert Steps.sentence("files", "write") == "Wrote a file"
     assert Steps.sentence("workspace", "open") == "Opened a workspace thread"
-    assert Steps.sentence("workspace", "report") == "Reported back to the daily thread"
+    assert Steps.sentence("workspace", "report") == "Reported the work done"
     assert Steps.sentence("thread", "post") == "Posted in the thread"
     assert Steps.sentence("card", "put") == "Wrote cards"
     assert Steps.sentence("card", "read") == "Read the cards"

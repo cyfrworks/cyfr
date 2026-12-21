@@ -462,9 +462,9 @@ describe("what a canvas frame is told", () => {
     assert.deepEqual(elsewhere, [])
   })
 
-  // L6: the person's zone moved on another screen; every canvas here says
-  // the day it now reads.
-  test("the person's moved appearance reaches every canvas frame and no app", () => {
+  // The person chose light or dark, or the system moved: every canvas here
+  // is told it.
+  test("the screen's moved appearance reaches every canvas frame and no app", () => {
     const frame = canvasFrame(FRAME)
     const app = frameElement(OTHER)
     const seen = told(frame)

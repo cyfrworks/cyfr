@@ -40,7 +40,10 @@ defmodule PrismWeb.ActivitiesLive do
   (`Sanctum.Decisions.background/0`) are left out unless the person asks
   for them (`?all=1`). A call that started a run which answered its
   reagent's error case says so before its technical outcome
-  (`Opus.answered_err/2`).
+  (`Opus.answered_err/2`), and so does one whose work ended without a
+  failure: an argument it could not use, a stop at a question
+  (`Cyfr.Bus.Execution.no_failure/1`). The decision filter's "failed"
+  leaves those out.
   """
 
   use PrismWeb, :live_view
@@ -49,8 +52,6 @@ defmodule PrismWeb.ActivitiesLive do
   on_mount PrismWeb.SystemLayer.Hook
 
   alias Cyfr.Bus
-
-  alias Phoenix.LiveView.JS
 
   require Logger
 
@@ -311,7 +312,7 @@ defmodule PrismWeb.ActivitiesLive do
   @doc """
   What the list shows of the last hour with no filter but the app's own
   calls left out, counted: `total`, the `refused` and the `failed` among
-  them, which System says, each the list filtered so
+  them, which System says, each the count of the list its link opens
   (`list_filters/1`).
   """
   @spec last_hour(Sanctum.Context.t()) ::
@@ -319,8 +320,18 @@ defmodule PrismWeb.ActivitiesLive do
            %{total: non_neg_integer(), refused: non_neg_integer(), failed: non_neg_integer()}}
           | {:error, term()}
   def last_hour(%Sanctum.Context{} = ctx) do
+    counted = fn ctx, decision ->
+      Sanctum.Decisions.count(
+        ctx,
+        list_filters(%{time_filter: "1h", admission_filter: decision})
+      )
+    end
+
     with {:ok, ctx} <- CyfrWeb.ContextGuard.check(ctx),
-         do: Sanctum.Decisions.stats(ctx, list_filters(%{time_filter: "1h"}))
+         {:ok, total} <- counted.(ctx, nil),
+         {:ok, refused} <- counted.(ctx, "refused"),
+         {:ok, failed} <- counted.(ctx, "failed"),
+         do: {:ok, %{total: total, refused: refused, failed: failed}}
   end
 
   # The caller's context, once it still stands: a long-lived socket's
@@ -409,8 +420,9 @@ defmodule PrismWeb.ActivitiesLive do
   defp put_opt(opts, key, value), do: Keyword.put(opts, key, value)
 
   # The decision filter: an admission, or `failed`, admitted work that
-  # ended failed. A name outside the vocabulary filters nothing.
-  defp decided("failed"), do: [admission: :admitted, completion: :failed]
+  # ended in a failure. A name outside the vocabulary filters nothing.
+  defp decided("failed"),
+    do: [admission: :admitted, completion: :failed, except_class: Bus.Execution.no_failure()]
 
   defp decided(name) when is_binary(name) do
     case Enum.find(Prima.Decision.admissions(), &(Atom.to_string(&1) == name)) do
@@ -493,13 +505,33 @@ defmodule PrismWeb.ActivitiesLive do
   defp completion_status(%{completion: :uncertain}), do: "degraded"
   defp completion_status(_decision), do: "unknown"
 
-  # An admitted call that started a run which answered its reagent's
-  # error case: the person's outcome is that error, whatever ended
-  # technically.
-  defp answered_err?(%{admission: :admitted, call_id: id}, answered),
-    do: MapSet.member?(answered, id)
+  # What an admitted call came to for the person, as `{status, words}`,
+  # where its technical outcome does not say it: a run it started answered
+  # its reagent's error case, or the work ended without a failure. A change
+  # that waits for the person's confirmation ends in the class of a run's
+  # stop at a question, and no question was asked: it is told from one by
+  # its operation, which declares the words of its confirmation
+  # (`Sanctum.Catalog.words/1`) as none that starts a run does. Nil
+  # otherwise.
+  defp outcome(%{admission: :admitted, call_id: id, completion_class: class} = call, answered) do
+    no_failure = Bus.Execution.no_failure(class)
 
-  defp answered_err?(_decision, _answered), do: false
+    cond do
+      MapSet.member?(answered, id) ->
+        {"failed", "ended with an error"}
+
+      class == :confirmation_required and Sanctum.Catalog.words(operation_label(call)) != nil ->
+        {"degraded", "Asked you to confirm"}
+
+      no_failure ->
+        {"degraded", no_failure}
+
+      true ->
+        nil
+    end
+  end
+
+  defp outcome(_decision, _answered), do: nil
 
   defp completion_label(%{admission: :refused}), do: "—"
   defp completion_label(%{completion: nil}), do: "unknown"
@@ -649,11 +681,13 @@ defmodule PrismWeb.ActivitiesLive do
               how it was decided and how it ended; Plane, Execs and Request
               ID are the row's detail's to say. A name wraps after its marks
               (`machine_name/1`), so no word is cut in two and no row runs
-              past the card. --%>
+              past the card. A day of another year takes one line from
+              55rem up, two below it; stacked, one too long to stand beside
+              the operation, as some languages write it, stands above it. --%>
         <table class="block w-full @min-[52rem]:table @min-[52rem]:table-fixed">
           <thead class="sr-only border-b border-border-default bg-surface-raised @min-[52rem]:not-sr-only @min-[52rem]:table-header-group">
             <tr>
-              <th class="w-[4.5rem] px-3 py-2 text-left text-label font-medium text-text-muted">
+              <th class="w-[4.5rem] @min-[55rem]:w-[7rem] px-3 py-2 text-left text-label font-medium text-text-muted">
                 When
               </th>
               <th class="px-3 py-2 text-left text-label font-medium text-text-muted">
@@ -681,6 +715,7 @@ defmodule PrismWeb.ActivitiesLive do
               <% id = decision.request_id || "-" %>
               <% fan_out = Map.get(@fan_outs, id, 0) %>
               <% at = Prima.Time.iso8601(decision.inserted_at) %>
+              <% outcome = outcome(decision, @answered_err) %>
               <tr
                 phx-click="toggle_expand"
                 phx-value-id={id}
@@ -690,11 +725,11 @@ defmodule PrismWeb.ActivitiesLive do
                   if(@expanded_id == id, do: "bg-surface-overlay", else: "hover:bg-surface-overlay")
                 ]}
               >
-                <td class="w-16 text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:w-auto @min-[52rem]:px-3 @min-[52rem]:py-2">
-                  <.ago at={at} />
+                <td class="min-w-[5.5rem] whitespace-nowrap text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:min-w-0 @min-[52rem]:whitespace-normal @min-[52rem]:px-3 @min-[52rem]:py-2">
+                  <.ago at={at} day />
                 </td>
                 <td
-                  class="min-w-0 basis-[calc(100%-5rem)] break-words font-mono text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:px-3 @min-[52rem]:py-2"
+                  class="min-w-0 basis-[calc(100%-6.5rem)] break-words font-mono text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:px-3 @min-[52rem]:py-2"
                   title={operation_label(decision)}
                 >
                   <.row_open
@@ -731,20 +766,17 @@ defmodule PrismWeb.ActivitiesLive do
                     —
                   </span>
                   <.decision_state
-                    :if={answered_err?(decision, @answered_err)}
-                    status="failed"
+                    :if={outcome}
+                    status={elem(outcome, 0)}
                     data-test="activity-outcome"
                   >
-                    ended with an error
+                    {elem(outcome, 1)}
                   </.decision_state>
-                  <span
-                    :if={answered_err?(decision, @answered_err)}
-                    class="block text-label text-text-muted"
-                  >
-                    {completion_label(decision)}
+                  <span :if={outcome} class="block text-label text-text-muted">
+                    <.machine_name text={completion_label(decision)} />
                   </span>
                   <.decision_state
-                    :if={decision.admission != :refused and !answered_err?(decision, @answered_err)}
+                    :if={decision.admission != :refused and !outcome}
                     status={completion_status(decision)}
                   >
                     <.machine_name text={completion_label(decision)} />
@@ -863,31 +895,23 @@ defmodule PrismWeb.ActivitiesLive do
       <dl class="grid grid-cols-2 md:grid-cols-4 gap-3 text-note">
         <div class="min-w-0">
           <dt class="text-label text-text-muted">Request ID</dt>
-          <dd class="text-text-primary mt-0.5 font-mono text-label flex items-center gap-1.5">
+          <dd class="text-text-primary mt-0.5 font-mono text-label flex flex-wrap items-center gap-1.5">
             <span class="min-w-0 break-words">
               <.machine_name text={@tree.request_id || "—"} />
             </span>
-            <button
+            <.copy_button
               :if={@tree.request_id}
-              phx-click={JS.dispatch("phx:clipboard", detail: %{text: @tree.request_id})}
-              class="text-text-muted hover:text-text-secondary shrink-0"
-              title="Copy"
-            >
-              <.icon name="clipboard" class="h-3.5 w-3.5" />
-            </button>
+              text={@tree.request_id}
+              what="the request ID"
+              class="-ml-4 font-sans"
+            />
           </dd>
         </div>
         <div :if={@decision} class="min-w-0">
           <dt class="text-label text-text-muted">Call ID</dt>
-          <dd class="text-text-primary mt-0.5 font-mono text-label flex items-center gap-1.5">
+          <dd class="text-text-primary mt-0.5 font-mono text-label flex flex-wrap items-center gap-1.5">
             <span class="min-w-0 break-words"><.machine_name text={@decision.call_id} /></span>
-            <button
-              phx-click={JS.dispatch("phx:clipboard", detail: %{text: @decision.call_id})}
-              class="text-text-muted hover:text-text-secondary shrink-0"
-              title="Copy"
-            >
-              <.icon name="clipboard" class="h-3.5 w-3.5" />
-            </button>
+            <.copy_button text={@decision.call_id} what="the call ID" class="-ml-4 font-sans" />
           </dd>
         </div>
         <div :if={@log != %{}} class="min-w-0">
@@ -936,6 +960,9 @@ defmodule PrismWeb.ActivitiesLive do
               <span class="min-w-[8rem] flex-1 break-words font-mono text-label text-text-secondary">
                 <.machine_name text={operation_label(call)} />
               </span>
+              <span class="text-text-muted text-label">
+                <.local_time at={call.inserted_at} data-test="decision-at" />
+              </span>
               <span class="text-text-muted text-label whitespace-nowrap">{plane_label(call.plane)}</span>
               <span class="text-text-muted text-label">{completion_label(call)}</span>
               <span class="min-w-0 break-words font-mono text-label text-text-muted">
@@ -977,6 +1004,13 @@ defmodule PrismWeb.ActivitiesLive do
                   <.machine_name text={f(exec, :function)} />
                 </span>
               </div>
+              <span
+                :if={words = Bus.Execution.no_failure(f(exec, :error_class))}
+                class="text-label text-status-warning"
+                data-test="run-outcome"
+              >
+                {words}
+              </span>
               <.status_indicator status={to_string(f(exec, :status) || "unknown")} />
               <span class="text-text-muted text-label whitespace-nowrap">
                 {format_duration(f(exec, :duration_ms))}
@@ -1018,39 +1052,21 @@ defmodule PrismWeb.ActivitiesLive do
         <section :if={@has_input} class={if !@has_right, do: "md:col-span-2", else: ""}>
           <div class="flex items-center justify-between mb-1">
             <h4 class="text-label font-medium text-text-secondary">Input</h4>
-            <button
-              phx-click={JS.dispatch("phx:clipboard", detail: %{text: format_input(f(@log, :input))})}
-              class="text-text-muted hover:text-text-secondary"
-              title="Copy"
-            >
-              <.icon name="clipboard" class="h-3.5 w-3.5" />
-            </button>
+            <.copy_button text={format_input(f(@log, :input))} what="the input" />
           </div>
           <pre class="text-label text-text-secondary bg-surface-base rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-words"><code data-test="call-input">{format_input(f(@log, :input))}</code></pre>
         </section>
         <section :if={@has_output} class={if !@has_input, do: "md:col-span-2", else: ""}>
           <div class="flex items-center justify-between mb-1">
             <h4 class="text-label font-medium text-text-secondary">Output</h4>
-            <button
-              phx-click={JS.dispatch("phx:clipboard", detail: %{text: format_json(f(@log, :output))})}
-              class="text-text-muted hover:text-text-secondary"
-              title="Copy"
-            >
-              <.icon name="clipboard" class="h-3.5 w-3.5" />
-            </button>
+            <.copy_button text={format_json(f(@log, :output))} what="the output" />
           </div>
           <pre class="text-label text-text-secondary bg-surface-base rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-words"><code>{format_json(f(@log, :output))}</code></pre>
         </section>
         <section :if={@show_error} class={if !@has_input, do: "md:col-span-2", else: ""}>
           <div class="flex items-center justify-between mb-1">
             <h4 class="text-label font-medium text-status-error">Error</h4>
-            <button
-              phx-click={JS.dispatch("phx:clipboard", detail: %{text: to_string(f(@log, :error))})}
-              class="text-text-muted hover:text-text-secondary"
-              title="Copy"
-            >
-              <.icon name="clipboard" class="h-3.5 w-3.5" />
-            </button>
+            <.copy_button text={to_string(f(@log, :error))} what="the error" />
           </div>
           <pre class="text-label text-status-error bg-error-surface rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-words"><code>{f(@log, :error)}</code></pre>
         </section>

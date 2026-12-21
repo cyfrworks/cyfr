@@ -116,9 +116,11 @@ defmodule Aqua do
   @spec known_program(Context.t(), map()) :: Opus.Brain.known()
   defdelegate known_program(ctx, agent), to: Models
 
-  @doc "Watch the check of an agent's program that is out. See `Aqua.Models.watch_check/2`."
-  @spec watch_check(Context.t(), map()) :: reference() | nil
-  defdelegate watch_check(ctx, agent), to: Models
+  @doc "Watch the check and the install of an agent's program that are out. See `Aqua.Models.watch_program/2`."
+  @spec watch_program(Context.t(), map()) :: %{
+          optional(:check | :update) => {pid(), reference()}
+        }
+  defdelegate watch_program(ctx, agent), to: Models
 
   @doc """
   The words a person reads for the permission `action` of `tool`: those
@@ -254,6 +256,14 @@ defmodule Aqua do
   defdelegate today(ctx), to: Aqua.Day
 
   @doc """
+  Tell every screen of the person that their day may have moved
+  (`Aqua.Day.tell/1`): what a screen that saw the date move with nothing
+  written, as at midnight, says to the others.
+  """
+  @spec tell_day(Context.t()) :: :ok
+  defdelegate tell_day(ctx), to: Aqua.Day, as: :tell
+
+  @doc """
   Move the person's read mark of `thread_id` to `seq`, forward only, while a
   view shows it, and announce the thread again to their list with its
   count (`Aqua.ThreadList`).
@@ -307,8 +317,8 @@ defmodule Aqua do
   defdelegate thread_canvas(ctx, thread), to: Aqua.ThreadList, as: :canvas
 
   @doc """
-  One workspace thread as a view reads it, with the daily thread's post it
-  was opened from (`Aqua.Providers.Workspace.record/2`).
+  One workspace thread as a view reads it
+  (`Aqua.Providers.Workspace.record/2`).
   """
   @spec workspace(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
   defdelegate workspace(ctx, thread_id), to: Aqua.Providers.Workspace, as: :record

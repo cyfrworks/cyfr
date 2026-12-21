@@ -124,7 +124,7 @@ fn a_call_document_the_reagent_cannot_take_fails_its_attempt_clean_in_the_bounda
         ),
         (
             call("compute", json!({"input": 7})),
-            "args/input: a string is a JSON string",
+            "args/input: a string is text in double quotes",
         ),
     ] {
         let job = Job::new(&test_wasm("echo"), &input);

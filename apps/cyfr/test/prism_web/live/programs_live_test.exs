@@ -22,6 +22,7 @@ defmodule PrismWeb.ProgramsLiveTest do
   """
   use PrismWeb.ConnCase, async: false
 
+  import Cyfr.Test.AquaPage, only: [shows?: 3]
   import Cyfr.Test.ChatFixture, only: [held: 1]
   import Cyfr.Test.ScriptedBackends, only: [drives!: 4, sent!: 1]
 
@@ -1301,20 +1302,148 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert has_element?(view, ~s(tr[data-settings="claude-code"] [data-test="update-program"]))
     end
 
+    # A program whose install failed is not there: its row offers Install
+    # again and nothing that needs the program.
+    test "a row whose install failed offers Install again and no terminal",
+         %{conn: conn, athanor: athanor} do
+      row = brain_row!(athanor, "opencode")
+      reason = "OpenCode's installer failed. It last said: exit 6."
+      known!(athanor, row, :install, %{at: DateTime.utc_now(), reason: reason})
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      name = ~s(tr[data-name="opencode"])
+      assert has_element?(view, name <> ~s( [data-test="install"]), "Install again")
+      refute has_element?(view, name <> ~s( [data-test="row-terminal"]))
+      assert has_element?(view, ~s(tr[data-install-failed="opencode"]), reason)
+    end
+
+    # A program found missing with no install tried (after a restart, a
+    # folder reset) is Not installed, offering Install; Install failed is
+    # said only of an install that failed, with the installer's words.
+    test "a row found missing with no install tried reads Not installed and offers Install",
+         %{conn: conn, athanor: athanor} do
+      row = brain_row!(athanor, "opencode")
+      missing = "OpenCode is not installed in this row's folder yet; install it first."
+      known!(athanor, row, :install, %{at: DateTime.utc_now(), reason: missing, kind: :missing})
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      name = ~s(tr[data-name="opencode"])
+      assert cell(view, "opencode", "state") == "Not installed"
+      assert has_element?(view, name <> ~s( [data-test="install"]), "Install")
+      refute has_element?(view, name <> ~s( [data-test="install"]), "Install again")
+      refute has_element?(view, name <> ~s( [data-test="row-terminal"]))
+      refute has_element?(view, ~s(tr[data-install-failed="opencode"]))
+    end
+
+    # The window says the newest outcome: its own Install's refusal over
+    # the owner's word of an earlier install that failed, and the owner's
+    # word of a later one, another screen's, over its own refusal.
+    test "Set up says its own Install's refusal over an earlier failed install",
+         %{conn: conn, athanor: athanor} do
+      fake = controller!()
+      row = brain_row!(athanor, "opencode")
+      earlier = "OpenCode's installer failed. It last said: exit 6."
+      known!(athanor, row, :install, %{at: DateTime.utc_now(), reason: earlier})
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      # The row's Install again opens the window installing.
+      view |> element(~s(tr[data-name="opencode"] [data-test="install"])) |> render_click()
+      refused = "OpenCode's updater failed: npm's installer cache is gone"
+
+      drives!(fake, row, fn -> shows?(view, "#set-up-install", refused) end, %{
+        "update" => &%{"t" => "refused", "id" => &1["id"], "reason" => refused}
+      })
+
+      refute shows?(view, "#set-up-install", earlier)
+
+      # Another screen's install failed later: that is now the newest word.
+      later = "OpenCode's installer failed. It last said: exit 7."
+      at = DateTime.add(DateTime.utc_now(), 1, :second)
+      known!(athanor, row, :install, %{at: at, reason: later, kind: :failed})
+      actor = ctx(athanor)
+
+      Cyfr.Bus.broadcast(
+        actor,
+        Cyfr.Bus.program_rows(actor),
+        Cyfr.Bus.ProgramRows.new(actor, :changed)
+      )
+
+      Prima.Test.Wait.wait_until(
+        fn -> shows?(view, "#set-up-install", later) end,
+        5_000,
+        "the later failure"
+      )
+
+      refute shows?(view, "#set-up-install", refused)
+    end
+
+    # The check after an install is its owner's (`Opus.Brain`): an install
+    # begun here and left running with the window closed, of a program that
+    # needs no sign-in, is checked once it ended well, with no Aqua page
+    # open, and the row says how it ended.
+    test "an install begun here with the window closed is checked once it ended well",
+         %{conn: conn, athanor: athanor} do
+      fake = controller!()
+      row = brain_row!(athanor, "opencode")
+      test = self()
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      view |> element(~s(tr[data-name="opencode"] [data-test="check"])) |> render_click()
+
+      drives!(fake, row, fn -> has_element?(view, "#set-up-check", "Not now.") end, %{
+        "check" => &%{"t" => "refused", "id" => &1["id"], "reason" => "Not now."}
+      })
+
+      view |> element(~s([data-test="set-up-install"])) |> render_click()
+
+      view
+      |> element(~s(#set-up-window button[phx-click="close"][aria-label="Close"]))
+      |> render_click()
+
+      checked? = fn ->
+        receive do
+          :checked -> true
+        after
+          0 -> false
+        end
+      end
+
+      drives!(fake, row, checked?, %{
+        "update" => &%{"t" => "updated", "id" => &1["id"], "after" => "1.18.2"},
+        "check" => fn command ->
+          send(test, :checked)
+          %{"t" => "ready", "id" => command["id"]}
+        end
+      })
+
+      Prima.Test.Wait.wait_until(
+        fn -> cell(view, "opencode", "state") == "No sign-in needed" end,
+        5_000,
+        "the row checked"
+      )
+    end
+
+    # A program that gave its list answered, as Aqua's page reads it: it is
+    # not "Not checked" here while Aqua's page says it needs no sign-in.
+    test "a program that listed reads as Aqua's page reads it, never Not checked",
+         %{conn: conn, athanor: athanor} do
+      row = brain_row!(athanor, "opencode")
+      listing = %{models: [%{id: "big", name: "Big", efforts: []}], access: [], default: nil}
+      known!(athanor, row, :listing, listing)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      assert cell(view, "opencode", "state") == "No sign-in needed"
+    end
+
     # A change of a program's hosts forgets what was known of it
     # (`Opus.Brain.known/3`, by the row's epoch). Its Check opens the window
-    # on the check, sent, with the install offered beside it, since nothing
-    # says either way.
+    # on the check, sent, its Install disabled before the answer, which is
+    # what says whether the program is there; refused, both are offered.
     test "a program whose hosts changed offers Check, and its window checks it at once",
          %{conn: conn, athanor: athanor} do
-      controller!()
+      fake = controller!()
       row = brain_row!(athanor, "opencode")
       known!(athanor, row, :version, "1.14.0")
       known!(athanor, row, :checked, %{at: DateTime.utc_now(), ready: true})
       {view, _html} = mount_athanor(conn, "/programs", athanor)
       refute has_element?(view, ~s(tr[data-name="opencode"] [data-test="check"]))
 
-      {:ok, _row} =
+      {:ok, row} =
         Arca.ProgramStorage.update(ctx(athanor), "opencode", %{hosts: ~s(["opencode.ai"])})
 
       {view, _html} = mount_athanor(conn, "/programs", athanor)
@@ -1324,7 +1453,19 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       assert has_element?(view, "#set-up-window #set-up-check", "Checking…")
       assert has_element?(view, ~s(#set-up-window [data-test="set-up-check"]))
-      assert has_element?(view, ~s(#set-up-window [data-test="set-up-install"]), "Install")
+      install = ~s(#set-up-window [data-test="set-up-install"])
+      assert has_element?(view, install <> "[disabled]", "Install")
+
+      drives!(
+        fake,
+        row,
+        fn -> has_element?(view, install <> ":not([disabled])", "Install") end,
+        %{
+          "check" => &%{"t" => "refused", "id" => &1["id"], "reason" => "Not here."}
+        }
+      )
+
+      assert has_element?(view, ~s(#set-up-window [data-test="set-up-check"]), "Check again")
     end
 
     test "a check refused again shows the program's own reason", %{
@@ -1379,13 +1520,27 @@ defmodule PrismWeb.ProgramsLiveTest do
       |> element(~s(#set-up-window button[phx-click="close"][aria-label="Close"]))
       |> render_click()
 
-      assert cell(view, "claude-code", "state") == "Installing…"
+      Prima.Test.Wait.wait_until(
+        fn -> cell(view, "claude-code", "state") == "Installing…" end,
+        5_000,
+        "the row"
+      )
+
+      # Another screen says so too.
+      {elsewhere, _html} = mount_athanor(conn, "/programs", athanor)
+      assert cell(elsewhere, "claude-code", "state") == "Installing…"
 
       drives!(fake, row, fn -> has_element?(view, answer, "No room.") end, %{
         "update" => &%{"t" => "refused", "id" => &1["id"], "reason" => "No room."}
       })
 
       assert cell(view, "claude-code", "state") == "Check failed"
+
+      Prima.Test.Wait.wait_until(
+        fn -> cell(elsewhere, "claude-code", "state") == "Check failed" end,
+        5_000,
+        "its end"
+      )
     end
 
     # OpenCode answers on its own free models with nothing signed in, and
@@ -1545,6 +1700,10 @@ defmodule PrismWeb.ProgramsLiveTest do
          %{conn: conn, athanor: athanor} do
       fake = controller!()
       row = brain_row!(athanor)
+      # Its version known, the row reads installed while it is updated; with
+      # none known it says Installing… once the owner begins, and offers no
+      # next step at all.
+      known!(athanor, row, :version, "2.1.337")
       {view, _html} = mount_athanor(conn, "/programs", athanor)
       view |> element(~s(button[data-test="add-a-program"])) |> render_click()
       step = ~s(tr[data-name="claude-code"] button[phx-click="set_up"])
@@ -1559,10 +1718,11 @@ defmodule PrismWeb.ProgramsLiveTest do
       })
 
       assert has_element?(view, ~s([data-test="programs-working"]), "Updating claude-code…")
+      # Asserted once the owner has begun, and so told the page.
+      id = updating!(fake, row)
       assert has_element?(view, step <> "[disabled]")
       assert has_element?(view, add <> "[disabled]")
 
-      id = updating!(fake, row)
       say(fake, row, %{"t" => "updated", "id" => id, "before" => "2.1.337", "after" => "2.1.337"})
       answered(view)
       assert has_element?(view, step <> ":not([disabled])")

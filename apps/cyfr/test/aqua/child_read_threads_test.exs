@@ -506,10 +506,11 @@ defmodule Aqua.ChildReadThreadsTest do
     |> Arca.Repo.insert!()
   end
 
-  # A report of `work` landed on `thread`, whose turns' requests carry it.
+  # A report of `work` an earlier release landed on `thread`, whose turns'
+  # requests carry it.
   defp report!(ctx, thread, work) do
-    {:ok, _row} =
-      Threads.append(Sanctum.Context.actor(ctx), thread.id, %{
+    _row =
+      Arca.Test.EarlierRows.append!(Sanctum.Context.actor(ctx), thread.id, %{
         author: Prima.Author.agent(),
         sent_by: "aqua",
         kind: "report",

@@ -386,6 +386,10 @@ defmodule Aqua.Providers.Thread do
                ]},
               description:
                 "send: the shared thread the question is asked beside (shared_thread_id, title), bound into the turn it opens: that turn's threads reads address that chat alone"
+            ),
+            Arg.new("time_zone", :string,
+              description:
+                "send: the time zone of the screen this message was written on, such as Asia/Singapore, which the times it names are read in; it says nothing of any other message"
             )
           ],
           answers: [accepted_answer()],
@@ -1446,6 +1450,7 @@ defmodule Aqua.Providers.Thread do
     opts =
       [id: message_id, attachments: attachments, client_id: args["client_id"]]
       |> put_opt(:model, args["model"])
+      |> put_opt(:time_zone, args["time_zone"])
 
     with {:ok, reach} <- send_reach(args["room"]) do
       case Runner.send_message(ctx, id, text, reach, opts) do

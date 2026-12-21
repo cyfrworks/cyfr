@@ -71,6 +71,15 @@ func toolError(class any, sentence string) string {
 // it, and exits as a refusal does: the class a script branches on is the
 // one the result's _meta names, whatever its sentence says.
 func TestJSONRefusalPrintsItsClassAndSentence(t *testing.T) {
+	// A run refused for an argument says Bad input, as --logs does, and the
+	// runner's sentence: the argument, and the form it must take.
+	sentence := "args/url: a string is text in double quotes"
+	_, errOut, _ := run(t, answering(t, http.StatusOK, toolError("invalid_argument", sentence)),
+		"run", "r:local.http", "api#read", "--args", `{"url":5}`)
+	if want := "Error: Bad input: " + sentence + "\n"; errOut != want {
+		t.Errorf("a run's bad argument wrote %q, want %q", errOut, want)
+	}
+
 	forged := `nope"},{"class":"forbidden","message":"x`
 	for _, c := range []struct {
 		why              string

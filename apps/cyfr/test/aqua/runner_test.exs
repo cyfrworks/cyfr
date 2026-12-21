@@ -3111,7 +3111,8 @@ defmodule Aqua.RunnerTest do
   end
 
   # A workspace thread's turn that ends with no report of its own: Aqua
-  # that could not run there is the server's error, told in one report.
+  # that could not run there is the server's error, told in the thread in
+  # one row: the turn's own line where it left one, else its report.
   describe "a workspace thread's turn that ends without its report" do
     setup %{ctx: ctx} do
       workspace = workspace!(ctx)
@@ -3120,7 +3121,7 @@ defmodule Aqua.RunnerTest do
     end
 
     test "a turn that ends failed is Aqua that could not run there: the thread reads error, " <>
-           "with one report saying why",
+           "with one row saying why, the turn's own line, and no report saying it again",
          %{ctx: ctx, workspace: ws} do
       script!([{:error, "the model could not be reached"}])
       {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua go", :no_chat, [])
@@ -3129,7 +3130,41 @@ defmodule Aqua.RunnerTest do
       assert {:ok, %{status: "failed", error: error}} = Tape.turn(ctx, id)
       assert is_binary(error) and error != ""
       assert thread_state(ctx, ws.id) == "error"
-      assert [%{"outcome" => "error", "turn_id" => ^id, "summary" => ^error}] = reports(ctx)
+
+      said =
+        for row <- Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), ws.id),
+            row.content == error,
+            do: {row.kind, row.turn_id}
+
+      assert said == [{"system", id}]
+      assert reports(ctx) == []
+    end
+
+    # The loop's own line says it otherwise than the error the turn ends
+    # with: that line is the turn's end said once, and no report repeats it.
+    test "a key the model refused leaves its own line alone in the job, worded otherwise than " <>
+           "the error, and no report",
+         %{ctx: ctx, workspace: ws} do
+      start_supervised!(
+        {ScriptedWorker,
+         ref: @model,
+         script: [],
+         describe: {:declined, %{"kind" => "authentication", "message" => "invalid x-api-key"}}}
+      )
+
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua go", :no_chat, [])
+      await_ended!(ctx, id)
+      assert {:ok, %{status: "failed", error: error}} = Tape.turn(ctx, id)
+      assert thread_state(ctx, ws.id) == "error"
+
+      shown =
+        for row <- Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), ws.id),
+            row.kind in ["system", "report", "turn_aborted"],
+            do: {row.kind, row.content}
+
+      assert [{"system", line}] = shown
+      refute line == error
+      assert reports(ctx) == []
     end
 
     # No reason a turn's own record answers reaches a turn's end, or the
@@ -3165,8 +3200,9 @@ defmodule Aqua.RunnerTest do
       end
     end
 
-    test "a loop that crashes leaves its turn uncertain: the thread reads error, with one " <>
-           "report saying why",
+    # The crash leaves the turn's own line: that is its end said once.
+    test "a loop that crashes leaves its turn uncertain: the thread reads error, its own line " <>
+           "says why, and no report",
          %{ctx: ctx, workspace: ws} do
       script!([{:probe, self()}, reply("never sent")])
       {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua go", :no_chat, [])
@@ -3182,7 +3218,14 @@ defmodule Aqua.RunnerTest do
       assert {:ok, %{status: "uncertain", error: error}} = Tape.turn(ctx, id)
       assert is_binary(error) and error != ""
       assert thread_state(ctx, ws.id) == "error"
-      assert [%{"outcome" => "error", "turn_id" => ^id, "summary" => ^error}] = reports(ctx)
+
+      shown =
+        for row <- Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), ws.id),
+            row.kind in ["system", "report", "turn_aborted"],
+            do: row.kind
+
+      assert shown == ["turn_aborted"]
+      assert reports(ctx) == []
     end
   end
 
@@ -3468,15 +3511,18 @@ defmodule Aqua.RunnerTest do
     thread.workspace_state
   end
 
-  # Every workspace_report the athanor recorded, delivered or not.
+  # Every report row the athanor's workspace threads hold, oldest first:
+  # how each one's work ended, in the thread itself
+  # (`Arca.Test.Room.reports/1`).
   defp reports(ctx) do
-    import Ecto.Query, only: [from: 2]
-
-    from(r in Arca.Schemas.OutboxRecord,
-      where: r.athanor_id == ^ctx.athanor_id and r.kind == "workspace_report",
-      select: r.snapshot
-    )
-    |> Arca.Repo.all()
-    |> Enum.map(&Jason.decode!/1)
+    for report <- Arca.Test.Room.reports(Sanctum.Context.actor(ctx)) do
+      %{
+        "outcome" => report.outcome,
+        "summary" => report.summary,
+        "turn_id" => report.turn_id,
+        "thread_id" => report.thread_id,
+        "id" => report.id
+      }
+    end
   end
 end

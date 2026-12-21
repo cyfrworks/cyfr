@@ -1163,7 +1163,6 @@ defmodule Prism.FramesTest do
           content: title,
           payload: %{"ask" => title}
         },
-        pointer: %{author: "aqua", sent_by: "aqua", content: title, payload: %{}},
         files: fn _thread, _message -> {:ok, []} end,
         person_id: actor.user_id,
         origin: :interactive

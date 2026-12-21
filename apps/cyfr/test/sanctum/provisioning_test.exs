@@ -293,7 +293,11 @@ defmodule Sanctum.ProvisioningTest do
     assert {"notes", :dir} in healed
   end
 
-  test "sync_seeds leaves the athanor's copies alone; what a release adds is pulled, not pushed",
+  # A shipped canvas the athanor holds older and never changed follows the
+  # release (`Compendium.CanvasFollowTest`); every other entry a release
+  # adds is offered and pulled by a person.
+  test "sync_seeds leaves the athanor's copies alone; an entry a release adds is offered, " <>
+         "not pushed",
        %{bundle_dir: bundle_dir} do
     write_bundle!(bundle_dir)
     n = System.unique_integer([:positive])

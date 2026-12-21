@@ -684,11 +684,20 @@ defmodule Prima.Card do
 
   @doc """
   Whether a card makes its thread wait on its person: it waits and no
-  dismissed card it sits inside hides it. "Needs you", the reminder and the
-  idle archive read this and nothing else.
+  dismissed card it sits inside hides it. "Needs you" and the idle archive
+  read this and nothing else.
   """
   @spec visible_and_waiting?(t()) :: boolean()
   def visible_and_waiting?(%__MODULE__{waits: waits, hidden: hidden}), do: waits and not hidden
+
+  @doc """
+  Whether a folded card is a task still to do, as a thread's canvas counts
+  its tasks: a task that stands open, not hidden inside a dismissed card.
+  A workspace thread reads done only while none of its cards is one.
+  """
+  @spec open_task?(t()) :: boolean()
+  def open_task?(%__MODULE__{fields: fields, stands: stands, hidden: hidden}),
+    do: fields["kind"] == "task" and stands == "open" and not hidden
 
   # ---------------------------------------------------------------------------
   # A set of cards
@@ -893,6 +902,36 @@ defmodule Prima.Card do
   end
 
   def parse_key(_value), do: :error
+
+  # A plain key alone as a word, or a title already named in guillemets,
+  # whose words are text whatever they hold. A key with a day
+  # (`2026-12-18/C17`) is no plain key.
+  @key_in_text ~r/«[^»]*»|(?<![\w\/])C([1-9][0-9]*)(?![\w])/
+
+  @doc "The `seq` of each plain key `text` names outside a title named in it."
+  @spec keys_in(String.t()) :: [pos_integer()]
+  def keys_in(text) when is_binary(text),
+    do: for([_key, seq] <- Regex.scan(@key_in_text, text), do: String.to_integer(seq))
+
+  @doc """
+  `text` with each plain key in it as the title `titles` holds for its
+  `seq`, in guillemets; a key of none, and anything inside a title already
+  named, stays as written. A plain key names a card within one thread, so
+  `titles` are those of the thread `text` was written in.
+  """
+  @spec titled(String.t(), %{pos_integer() => String.t()}) :: String.t()
+  def titled(text, titles) when is_binary(text) and is_map(titles) do
+    Regex.replace(@key_in_text, text, fn
+      named, "" ->
+        named
+
+      key, seq ->
+        case titles[String.to_integer(seq)] do
+          nil -> key
+          title -> "«" <> title <> "»"
+        end
+    end)
+  end
 
   defp parse_seq("C" <> digits) do
     if digits =~ ~r/\A[1-9][0-9]*\z/, do: {:ok, String.to_integer(digits)}, else: :error

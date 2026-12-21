@@ -68,7 +68,9 @@ defmodule Arca.Cards do
   `inside`; the deletion of a daily thread settles every card of the
   daily threads. A workspace thread reads `needs_you`
   while a first row of it is `pending`, and the idle archive leaves a
-  thread with one (`Arca.TurnStorage`'s state rule).
+  thread with one; reported done, it reads done only while no task card
+  of it stands open (`open_task?/2`), which every write that settles its
+  cards asks again (`Arca.TurnStorage`'s state rule).
 
   ## A canvas's send and its batch
 
@@ -1723,20 +1725,32 @@ defmodule Arca.Cards do
     end
   end
 
+  @doc false
+  # Whether a task card of the workspace thread `workspace` stands open
+  # (`Prima.Card.open_task?/1`), as its canvas counts its tasks: what keeps
+  # a reported thread from reading done (`Arca.TurnStorage`'s state rule).
+  # Cards whose rows do not fold count as none. An in-transaction helper.
+  @spec open_task?(Prima.Actor.t(), Thread.t()) :: boolean()
+  # arca:db-raise-ok inside the caller's transaction
+  def open_task?(%Prima.Actor{athanor_id: athanor_id}, %Thread{kind: "workspace"} = workspace)
+      when is_binary(athanor_id) and athanor_id != "" do
+    case card_rows!(athanor_id, workspace) do
+      {[], _rows} ->
+        false
+
+      {_firsts, rows} ->
+        case Prima.Card.fold_set(rows) do
+          {:ok, cards} -> Enum.any?(Map.values(cards), &Prima.Card.open_task?/1)
+          {:error, _unfolded} -> false
+        end
+    end
+  end
+
   # The rows of the cards a thread reaches, as the fold reads them, with
   # their first rows as stored, the first rows' `seq`, and the day of each
   # daily thread that holds one.
   defp scope!(%Prima.Actor{athanor_id: athanor_id}, %Thread{} = thread) do
-    firsts = first_rows(athanor_id, thread)
-
-    rest =
-      from(m in Message,
-        where: m.athanor_id == ^athanor_id and not is_nil(m.card_id) and not is_nil(m.card_rev),
-        where: m.card_id in subquery(from(f in first_rows(athanor_id, thread), select: f.id))
-      )
-
-    firsts = Repo.all(firsts)
-    rows = Enum.map(firsts ++ Repo.all(rest), &fold_row/1)
+    {firsts, rows} = card_rows!(athanor_id, thread)
     homes = firsts |> Enum.map(& &1.thread_id) |> Enum.uniq()
 
     days =
@@ -1757,6 +1771,21 @@ defmodule Arca.Cards do
       seqs: Map.new(firsts, &{&1.id, &1.seq}),
       days: days
     }
+  end
+
+  # The first rows of the cards a thread reaches as stored, and every row
+  # of those cards as the fold reads them.
+  # arca:db-raise-ok inside the caller's transaction
+  defp card_rows!(athanor_id, %Thread{} = thread) do
+    rest =
+      from(m in Message,
+        where: m.athanor_id == ^athanor_id and not is_nil(m.card_id) and not is_nil(m.card_rev),
+        where: m.card_id in subquery(from(f in first_rows(athanor_id, thread), select: f.id))
+      )
+
+    firsts = Repo.all(first_rows(athanor_id, thread))
+    rows = if firsts == [], do: [], else: Enum.map(firsts ++ Repo.all(rest), &fold_row/1)
+    {firsts, rows}
   end
 
   defp first_rows(athanor_id, %Thread{kind: "daily"}) do

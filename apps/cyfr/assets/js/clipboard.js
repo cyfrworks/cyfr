@@ -51,10 +51,16 @@ function say(el, state, env) {
 export function copy(event, env = globalThis) {
   const text = event.detail && event.detail.text
   if (!text) return Promise.resolve(null)
-  const el = button(event.target)
+  return answer(event.target, () => env.navigator.clipboard.writeText(text), env)
+}
+
+// Makes the write now, inside the press, and answers how it ends on the Copy
+// button `target` is in: "copied" or "refused", as `copy` resolves.
+export function answer(target, write, env = globalThis) {
+  const el = button(target)
   let wrote
   try {
-    wrote = env.navigator.clipboard.writeText(text)
+    wrote = write()
   } catch (error) {
     wrote = Promise.reject(error)
   }

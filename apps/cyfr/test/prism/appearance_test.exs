@@ -77,6 +77,8 @@ defmodule Prism.AppearanceTest do
     for report <- [
           %{},
           %{"locale" => "en_GB", "time_zone" => "../../etc", "safe_areas" => "all"},
+          # A zone by its shape that no one knows: a canvas's formatter throws on it.
+          %{"time_zone" => "Not/A_Zone"},
           %{"locale" => 7, "time_zone" => nil, "safe_areas" => %{"top" => -1, "left" => "3"}}
         ] do
       assert %{

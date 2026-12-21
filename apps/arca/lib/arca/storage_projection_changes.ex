@@ -195,6 +195,32 @@ defmodule Arca.StorageProjectionChanges do
   end
 
   @doc """
+  The generation the unit `unit_key` of `root` last took, and whether the
+  change it names is served, from its row alone: generation 0 and ready
+  for a unit no change has named. Two readings that agree, the first
+  ready, say no change of the unit's bytes began between them; read in a
+  writer's transaction, the second stands until that writer commits.
+  """
+  @spec generation(Prima.Actor.t(), String.t(), String.t()) ::
+          {:ok, %{generation: non_neg_integer(), ready: boolean()}} | refusal()
+  def generation(%Prima.Actor{} = actor, root, unit_key)
+      when is_binary(root) and is_binary(unit_key) do
+    with {:ok, athanor} <- tenant(actor) do
+      rescuing_db(actor, "generation", fn ->
+        from(c in where_athanor(StorageProjectionChange, athanor),
+          where: c.root == ^root and c.unit_key == ^unit_key,
+          select: {c.generation, c.ready}
+        )
+        |> Arca.Repo.one()
+        |> case do
+          nil -> {:ok, %{generation: 0, ready: true}}
+          {generation, ready} -> {:ok, %{generation: generation, ready: ready}}
+        end
+      end)
+    end
+  end
+
+  @doc """
   Whether a replacement made under `token` acknowledges the root's epoch:
   every pending unit it names is ready. A pending unit that is not is
   left pending, and so is the root.

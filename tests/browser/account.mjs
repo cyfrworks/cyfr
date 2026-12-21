@@ -213,10 +213,10 @@ export async function usePasskey(page, keys, { timeoutMs = STEP_MS } = {}) {
 // A sign-in at `home` from a browser whose passkey the browser refuses, as
 // one holding none for the account does: whether the sign page showed "Use
 // your recovery code" before any passkey was asked for (`atOnce`), the
-// sentence it then says, whether it offers "Make a passkey" only once
-// refused and that opens the page asking the account's name, whether
-// "Use your recovery code" carries the sign page's request, and the
-// recovery page it opens.
+// sentence it then says, whether it offers "Create a passkey" from the start
+// and still once refused, and that opens the page asking the account's
+// name, whether "Use your recovery code" carries the sign page's request,
+// and the recovery page it opens.
 export async function refusedPasskey(page, keys, home, { timeoutMs = STEP_MS } = {}) {
   await page.goto(`${home.origin}/login`);
   await page.waitForSelector(".phx-connected", { timeout: timeoutMs });
@@ -230,7 +230,7 @@ export async function refusedPasskey(page, keys, home, { timeoutMs = STEP_MS } =
   const early = await page.locator("#offer-start").isVisible();
   await page.locator("#use-passkey").click();
   const said = await settle(page, [], { timeoutMs });
-  let offered = !early && (await page.locator("#offer-start").isVisible());
+  let offered = early && (await page.locator("#offer-start").isVisible());
   if (offered) {
     await page.locator("#offer-start").click();
     offered = (await settle(page, ["offer"], { timeoutMs })).section === "offer" && (await page.locator("#offer-name").isVisible());
