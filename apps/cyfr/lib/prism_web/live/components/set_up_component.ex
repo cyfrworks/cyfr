@@ -1082,7 +1082,9 @@ defmodule PrismWeb.SetUpComponent do
           <div class="overflow-y-auto divide-y divide-border-default">
             <.step n={1} title="Install" done={@installed?} id="set-up-install">
               <:state :if={@installed? and @version}>{@version}</:state>
-              <:state :if={@installing?}>Installing…</:state>
+              <:state :if={@installing?}>
+                {if @first == :update, do: "Updating…", else: "Installing…"}
+              </:state>
               <:state :if={@asked? and not @installed?}>Checking…</:state>
               <%!-- What step 1 showed since the window opened and shows no
                     more keeps its room, unseen and unread, so no answer
@@ -1121,18 +1123,27 @@ defmodule PrismWeb.SetUpComponent do
                   Installed on your CYFR with its vendor's own installer, in a folder of its own.
                 </p>
               </div>
-              <div
-                :if={@installed? and :install in @stood}
-                aria-hidden="true"
-                class="invisible mt-2 flex flex-wrap items-center gap-3"
-                data-test="set-up-held"
-              >
-                <button type="button" disabled class={button_class("primary", "sm")}>Install</button>
-                <span :if={Enum.any?(@stood, &match?({:said, _}, &1))} class="grid">
-                  <.said :for={{:said, sentence} <- @stood} sentence={sentence} held />
-                </span>
+              <%!-- What the press did stands in the room its button had. --%>
+              <div class="grid">
+                <div
+                  :if={@installed? and :install in @stood}
+                  aria-hidden="true"
+                  class="invisible [grid-area:1/1] mt-2 flex flex-wrap items-center gap-3"
+                  data-test="set-up-held"
+                >
+                  <button type="button" disabled class={button_class("primary", "sm")}>Install</button>
+                  <span :if={Enum.any?(@stood, &match?({:said, _}, &1))} class="grid">
+                    <.said :for={{:said, sentence} <- @stood} sentence={sentence} held />
+                  </span>
+                </div>
+                <p
+                  :if={@did}
+                  class="[grid-area:1/1] text-label text-text-secondary"
+                  data-test="set-up-did"
+                >
+                  {@did}
+                </p>
               </div>
-              <p :if={@did} class="text-label text-text-secondary" data-test="set-up-did">{@did}</p>
               <.said
                 :if={@installed? and match?({:refused, _}, @install)}
                 sentence={elem(@install, 1)}
@@ -1593,7 +1604,7 @@ defmodule PrismWeb.SetUpComponent do
           phx-update="ignore"
           aria-label="The code"
           placeholder="Paste the code"
-          class="min-w-0 flex-1"
+          class="min-w-40 flex-1"
         />
         <button
           type="submit"
