@@ -21,7 +21,7 @@ import (
 // never are: the driver keeps the SHA-256 of what it last handed, one file
 // for each thread, `<codex>/cyfr-instructions/<thread>`, cleared before
 // others are injected, written once Codex took them and removed with the
-// thread (forget.go). So a record stands only for what was last handed:
+// thread (forget.go). A thread id that is no uuid names no file. So a record stands only for what was last handed:
 // one that could not be written is missing, and the next start hands the
 // instructions again. Where it cannot even be cleared nothing is injected,
 // since it would hide the change. Every start
@@ -30,6 +30,14 @@ import (
 // or does not read costs one repeated injection.
 
 const replacingWords = "Your current instructions, in place of any given earlier in this thread:\n"
+
+// codexHome is Codex's folder, where the driver keeps its record.
+func codexHome(home string) string {
+	if dir := os.Getenv("CODEX_HOME"); dir != "" {
+		return dir
+	}
+	return filepath.Join(home, ".codex")
+}
 
 // instructionsFile is where the thread's record is, in the folder.
 func instructionsFile(home, thread string) string {
@@ -44,12 +52,15 @@ func digest(system string) string {
 // wasHanded says whether the thread was last handed `system`.
 func wasHanded(home, thread, system string) bool {
 	last, err := os.ReadFile(instructionsFile(home, thread))
-	return err == nil && string(last) == digest(system)
+	return brainwire.IsUUID(thread) && err == nil && string(last) == digest(system)
 }
 
 // clearHanded withdraws the thread's record, removed or else emptied in
 // place, and says whether none stands.
 func clearHanded(home, thread string) bool {
+	if !brainwire.IsUUID(thread) {
+		return true
+	}
 	file := instructionsFile(home, thread)
 	if err := os.Remove(file); err == nil || brainwire.Absent(err) {
 		return true
@@ -62,7 +73,7 @@ func clearHanded(home, thread string) bool {
 // record was cleared. One that cannot be written is as a lost one.
 func recordHanded(home, thread, system string) {
 	file := instructionsFile(home, thread)
-	if os.MkdirAll(filepath.Dir(file), 0o700) == nil {
+	if brainwire.IsUUID(thread) && os.MkdirAll(filepath.Dir(file), 0o700) == nil {
 		_ = os.WriteFile(file, []byte(digest(system)), 0o600)
 	}
 }
@@ -75,17 +86,4 @@ func injectInstructions(id, thread, system string) []byte {
 		"role":    "developer",
 		"content": []any{map[string]any{"type": "input_text", "text": replacingWords + system}},
 	}}})
-}
-
-// instructionsRecord is the thread's record if the folder holds one, or
-// why that could not be read.
-func instructionsRecord(home, thread string) (string, error) {
-	file := instructionsFile(home, thread)
-	if _, err := os.Lstat(file); err != nil {
-		if brainwire.Absent(err) {
-			return "", nil
-		}
-		return "", err
-	}
-	return file, nil
 }
