@@ -301,7 +301,7 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) erro
 // programOnly is what cyfr update says where CYFR's folder dir holds no
 // CYFR set up: what it looked at, the folder, and no more (noCYFR).
 func programOnly(dir string) string {
-	return "No CYFR is set up in the folder " + dir + ", so the update ends with the program: cyfr up sets CYFR up."
+	return "No CYFR is set up in the folder " + dir + ", so there is nothing more to update; run 'cyfr up' to set one up."
 }
 
 // runHomeUpdate is `cyfr update`'s home step in the working directory: the
@@ -436,7 +436,7 @@ func (u *updater) upOnRelease(offered bool) error {
 	if err := u.up(); err != nil {
 		return fmt.Errorf("Release %s did not come up (%v); the stack is left as it started. 'cyfr restore %s' puts back a snapshot an earlier update took", u.version, err, aSnapshot())
 	}
-	fmt.Fprintf(u.out, "Release %s is up.\n", u.version)
+	fmt.Fprintf(u.out, runningOn, u.version)
 	return u.servedLocally
 }
 
@@ -481,8 +481,6 @@ type updater struct {
 	compose  *composePlan
 	config   *stackConfig
 	running  []string
-	// stopTimes are the stop step's durations, in the order stopped.
-	stopTimes []serviceStop
 	// oldRelease is the old stack's version, as its image answers it.
 	oldRelease string
 	// leaving is the release the schema read's cyfr answers before the
@@ -540,11 +538,6 @@ type updater struct {
 	// servedLocally is the new release's start that left the home on this
 	// machine alone (startedLocally), reported once the update is.
 	servedLocally error
-}
-
-type serviceStop struct {
-	service string
-	took    time.Duration
 }
 
 // signalled is whether a signal has ended the update (ctx is Main's signal
@@ -3065,7 +3058,6 @@ func (u *updater) stop() error {
 		if err != nil {
 			return fmt.Errorf("docker compose stop %s failed (%v)", svc, err)
 		}
-		u.stopTimes = append(u.stopTimes, serviceStop{svc, took})
 		fmt.Fprintf(u.out, "stopped %s in %.1fs\n", svc, took.Seconds())
 	}
 	var rest []string
@@ -3079,9 +3071,7 @@ func (u *updater) stop() error {
 		return fmt.Errorf("docker compose stop failed (%v)", err)
 	}
 	if len(rest) > 0 {
-		name := strings.Join(rest, ", ")
-		u.stopTimes = append(u.stopTimes, serviceStop{name, took})
-		fmt.Fprintf(u.out, "stopped %s in %.1fs\n", name, took.Seconds())
+		fmt.Fprintf(u.out, "stopped %s in %.1fs\n", strings.Join(rest, ", "), took.Seconds())
 	}
 	return nil
 }
@@ -3479,13 +3469,19 @@ func (u *updater) stopFailedStart(ctx context.Context) error {
 	return nil
 }
 
-// report prints the update's outcome.
+// runningOn ends an update that left CYFR running, once every service of
+// the stack was seen up (waitStack). It is an ending's last line, since the
+// CYFR app's Update CYFR shows a run's last line as how it ended
+// (internal/desktop's outcome).
+const runningOn = "CYFR is running on release %s.\n"
+
+// report prints the update's outcome: how to go back, what this computer's
+// update leaves to do on others, and that CYFR runs.
 func (u *updater) report() {
 	fmt.Fprintf(u.out, "\nUpdated to release %s.\n", u.version)
-	for _, s := range u.stopTimes {
-		fmt.Fprintf(u.out, "  stopped %s in %.1fs\n", s.service, s.took.Seconds())
-	}
-	fmt.Fprintf(u.out, "Snapshot of release %s: %s\n", u.oldRelease, u.snapshot)
+	fmt.Fprintf(u.out, "To go back to release %s, restore the copy taken before this update:\n  cyfr restore %s\n", u.oldRelease, u.snapshot)
+	fmt.Fprintln(u.out, "If you use the CYFR app on another computer, update it there: choose Update CYFR in the app.")
+	fmt.Fprintf(u.out, runningOn, u.version)
 }
 
 // mapValue returns the value node for the given key in a mapping node, or

@@ -881,7 +881,7 @@ func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	storageRoot := "Storage root /app/data is " + hostRoot + " on the host."
-	for _, line := range []string{storageRoot, "stopped caddy in ", "stopped tailscale in ", "stopped cyfr in ", "stopped locus-guard in ", "stopped sidecar in ", "Updated to release 0.9.0.", "Snapshot of release 0.8.0: " + dir} {
+	for _, line := range []string{storageRoot, "stopped caddy in ", "stopped tailscale in ", "stopped cyfr in ", "stopped locus-guard in ", "stopped sidecar in ", "Updated to release 0.9.0."} {
 		if !strings.Contains(out, line) {
 			t.Errorf("the output lacks %q:\n%s", line, out)
 		}
@@ -890,6 +890,28 @@ func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 		if strings.Contains(out, secret) || strings.Contains(strings.Join(s.log(), "\n"), secret) {
 			t.Errorf("a secret reached the output or a docker argv")
 		}
+	}
+}
+
+// The update ends on the command that goes back, the app's update on other
+// computers and, as its last line, the release that runs. The stop's
+// timings are said once, as each service stopped, and not again.
+func TestUpdateEndsOnTheWayBackAndTheRunningRelease(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	out, err := s.run(context.Background())
+	if err != nil {
+		t.Fatalf("update: %v\n%s", err, out)
+	}
+	_, end, done := strings.Cut(out, "\nUpdated to release 0.9.0.\n")
+	want := "To go back to release 0.8.0, restore the copy taken before this update:\n" +
+		"  cyfr restore " + s.snapshotDir() + "\n" +
+		"If you use the CYFR app on another computer, update it there: choose Update CYFR in the app.\n" +
+		"CYFR is running on release 0.9.0.\n"
+	if !done || end != want {
+		t.Errorf("after \"Updated to release 0.9.0.\" the update ended on %q, want %q", end, want)
+	}
+	if n := strings.Count(out, "stopped cyfr in "); n != 1 {
+		t.Errorf("the update said %d times that cyfr stopped, want once:\n%s", n, out)
 	}
 }
 
@@ -3335,7 +3357,7 @@ func TestUpdateLeavesAHomeOnItsReleaseAndRefusesANewerOne(t *testing.T) {
 	askWith(t, true, strings.NewReader("yes\n"))
 	s := newUpdateScenario(t, switched(shippedCompose(t)), nil)
 	out, err := s.run(context.Background())
-	if err != nil || !strings.Contains(out, "This CYFR is on release 0.9.0 already, so there is nothing to switch; cyfr update starts it and waits for every service of its stack.\nStarting release 0.9.0...\nRelease 0.9.0 is up.\n") || strings.Contains(out, "Update this CYFR?") {
+	if err != nil || !strings.Contains(out, "This CYFR is on release 0.9.0 already, so there is nothing to switch; cyfr update starts it and waits for every service of its stack.\nStarting release 0.9.0...\nCYFR is running on release 0.9.0.\n") || strings.Contains(out, "Update this CYFR?") {
 		t.Fatalf("a home on its release answered %v:\n%s", err, out)
 	}
 	if log := s.log(); !slices.Equal(log, append([]string{"ENGINE lock update", "ENGINE resume"}, startedAndUp()...)) {
