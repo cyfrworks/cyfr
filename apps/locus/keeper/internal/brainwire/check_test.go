@@ -32,6 +32,23 @@ func TestACheckSendsItsMessageAndIsReadyWhenTheProgramAnswers(t *testing.T) {
 	}
 }
 
+// A check of a program that is gone, or cannot be run, says so of the
+// program beside its words.
+func TestACheckOfAProgramThatIsNotThereSaysHowItStands(t *testing.T) {
+	home := scratchHome(t)
+	p, script := checking("exit 1")
+	if got := serveLive(t, p, []string{"standin"}, home).ask(`{"t":"check","id":"k1"}`); got["program"] != "missing" || got["reason"] != "Stand-in is not installed in this row's folder yet; install it first." {
+		t.Fatalf("a missing program: %v", got)
+	}
+	putScript(t, home, script)
+	if err := os.Chmod(filepath.Join(home, ".local", "bin", "standin"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := serveLive(t, p, []string{"standin"}, home).ask(`{"t":"check","id":"k2"}`); got["program"] != "blocked" || got["reason"] != "Stand-in is in its folder and cannot be run." {
+		t.Fatalf("a program that cannot be run: %v", got)
+	}
+}
+
 // A check the program fails is refused with the program's own words after
 // the driver's kind, its standard error's among them.
 func TestACheckTheProgramFailsOrOutlivesIsRefused(t *testing.T) {

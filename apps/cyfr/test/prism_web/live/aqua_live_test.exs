@@ -2845,7 +2845,8 @@ defmodule PrismWeb.AquaLiveTest do
     # Cursor offers no way to say its account, so its row says that and
     # offers its Sign in, whatever its list then answered: that one request
     # needs a sign-in, which is no word of the account. Until it listed a
-    # model nothing calls it connected.
+    # model nothing calls it connected; signed in on this page it is asked
+    # for them again, that refusal being of before its sign-in.
     test "a program that cannot tell its account reads so though its list needs a sign-in",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
@@ -2868,12 +2869,73 @@ defmodule PrismWeb.AquaLiveTest do
       refute has_element?(view, program, "Needs sign-in")
       refute has_element?(view, connected, "Cursor connected")
       refute has_element?(view, "#aqua-run-on")
-      Cyfr.Test.Sandbox.end_views()
 
-      {view, _html} = mount_athanor(conn, "/aqua")
+      view |> element(program <> ~s( [data-test="sign-in"]), "Sign in") |> render_click()
+      page = "https://cursor.com/loginDeepControl?uuid=u"
+
+      signs_in = %{
+        "sign_in" => &%{"t" => "signing_in", "id" => &1["id"], "way" => "link", "link" => page},
+        "code" => &%{"t" => "accepted", "id" => &1["id"]}
+      }
+
       listed? = fn -> has_element?(view, connected, "Cursor connected") and idle?(view) end
-      drives!(fake, row, listed?, asks.(listing()))
+      drives!(fake, row, listed?, Map.merge(asks.(listing()), signs_in))
       assert has_element?(view, program, "Cannot tell")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The login had the code as the window closed, so it may have signed
+    # the program in: the row says what the program answers after it.
+    test "a window closed while its code is out leaves the row as the program stands after it",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "claude-code")
+      program = "#aqua-program-claude-code"
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, {:signed_out, @signed_out}}])
+      view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+      page = "https://claude.ai/oauth/authorize?state=s"
+
+      drives!(fake, row, fn -> has_element?(view, "#set-up-code") end, %{
+        "sign_in" =>
+          &%{"t" => "signing_in", "id" => &1["id"], "way" => "link_code", "link" => page}
+      })
+
+      view |> typed_form("#set-up-code", %{"code" => "a-code"}) |> render_submit()
+      _sent = sent!("code")
+      view |> element(~s(#set-up-window [data-test="set-up-close"])) |> render_click()
+
+      drives!(fake, row, fn -> has_element?(view, program, "Ready · Max") and idle?(view) end, %{
+        "status" => &status(&1["id"], %{"plan" => "Max"}),
+        "models" => &listed(&1["id"], listing(), row)
+      })
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a check that finds its program gone leaves the row Install, and no Check",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "claude-code")
+      program = "#aqua-program-claude-code"
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+      check!(view)
+      words = "Claude Code is not installed in this row's folder yet; install it first."
+
+      drives!(
+        fake,
+        row,
+        fn -> has_element?(view, program, "Not installed") and idle?(view) end,
+        %{
+          "check" =>
+            &%{"t" => "refused", "id" => &1["id"], "reason" => words, "program" => "missing"},
+          "status" => &gone(&1["id"])
+        }
+      )
+
+      assert has_element?(view, program <> " button", "Install")
+      refute has_element?(view, program <> " button", "Check")
       Cyfr.Test.Sandbox.end_views()
     end
 

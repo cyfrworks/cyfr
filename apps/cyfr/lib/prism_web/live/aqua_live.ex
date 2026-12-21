@@ -1456,9 +1456,18 @@ defmodule PrismWeb.AquaLive do
       :waiting,
       &Enum.reject(&1, fn item -> served? and match?({:ask, ^name, _by}, item) end)
     )
+    |> update(:listings, &if(served?, do: unrefused(&1, name), else: &1))
     |> assign(:moved, make_ref())
     |> list_unlisted(name)
     |> next()
+  end
+
+  # A list refused for want of a sign-in is of before the status that
+  # answered since: the program is asked for it again.
+  defp unrefused(listings, name) do
+    if match?(%{^name => {:signed_out, _sentence}}, listings),
+      do: Map.delete(listings, name),
+      else: listings
   end
 
   # Each program that stands, asked where something changed it.

@@ -209,10 +209,11 @@ defmodule Opus.Brain do
   A status that did not answer, or whose program did not say its account, is
   known with its time and the driver's words, or none where no answer came
   (`unanswered`): it changes nothing else known, and stands until a status
-  answers. A program is so from when a sign-in of it ends, on its terminal
-  or by its pasted code, which may have changed the account, until it is
-  asked (`forget_account/1`). A status out then may have read the account
-  before that end: its holder drops that answer and asks once more, within
+  answers. A program is so from when a sign-in on its terminal ends, which
+  may have changed the account, until it is asked (`forget_account/1`). So may
+  a code sent to its login, however its answer ended but refused: its account
+  is then not known, and each page asks. A status out then may have read the
+  account before that end: its holder drops that answer and asks once more, within
   its deadline, so whoever waits on it is given one from after it.
 
   A listing that answered is known for the names a person reads, with the
@@ -420,7 +421,7 @@ defmodule Opus.Brain do
           account: :signed_in | :key | :signed_out | :not_needed | :unknown | nil,
           plan: String.t() | nil,
           connections: [String.t()],
-          offers: [:update | :check] | nil,
+          offers: [:install | :update | :check] | nil,
           unanswered: %{at: DateTime.t(), reason: String.t() | nil} | nil
         }
 
@@ -431,7 +432,7 @@ defmodule Opus.Brain do
           account: :signed_in | :key | :signed_out | :not_needed | :unknown | nil,
           plan: String.t() | nil,
           connections: [String.t()],
-          offers: [:update | :check] | nil,
+          offers: [:install | :update | :check] | nil,
           unanswered: %{at: DateTime.t(), reason: String.t() | nil} | nil,
           asking: boolean(),
           unsaid: boolean(),
@@ -792,14 +793,14 @@ defmodule Opus.Brain do
           optional(atom()) => term()
         }) :: :ok
   def forget_account(owner) do
-    stands(owner, %{
-      account: nil,
-      plan: nil,
-      connections: [],
-      unanswered: %{at: DateTime.utc_now(), reason: nil},
-      login: make_ref()
-    })
+    unanswered = %{at: DateTime.utc_now(), reason: nil}
+    stands(owner, Map.put(account_forgotten(), :unanswered, unanswered))
   end
+
+  # The account not known, from a sign-in's end: a status that read it
+  # before is not kept (`keep_status/3`).
+  defp account_forgotten,
+    do: %{account: nil, plan: nil, connections: [], login: make_ref()}
 
   @doc """
   The models and access choices the driver of the brain's row
@@ -1678,8 +1679,12 @@ defmodule Opus.Brain do
 
   defp ended_once(%{owner: owner, once: once}), do: keep(owner, once.command, once.answer)
 
-  # The code's login ended well: its account may have changed.
-  defp keep(owner, %{"t" => "code"}, {:ok, %{"t" => "accepted"}}), do: forget_account(owner)
+  # A code that reached its login may have changed the account, whatever
+  # became of its answer, unless the login refused it: each page asks.
+  defp keep(_owner, %{"t" => "code"}, {:ok, %{"t" => "refused"}}), do: :ok
+
+  defp keep(owner, %{"t" => "code"}, _accepted_or_lost),
+    do: stands(owner, Map.merge(account_forgotten(), %{unanswered: nil, moved: true}))
 
   defp keep(owner, %{"t" => "status"}, answer),
     do: stands(owner, %{unanswered: %{at: DateTime.utc_now(), reason: failed_words(answer)}})
@@ -2370,9 +2375,10 @@ defmodule Opus.Brain do
     {:noreply, state}
   end
 
-  # An update or a check that began tells its end too, and a status its own.
+  # An update or a check that began tells its end too, a status its own, and
+  # a code its login's.
   defp told?(%{once: %{command: %{"t" => t}, answer: answer}, owner: owner})
-       when t in ["update", "check", "status"] and owner != nil,
+       when t in ["update", "check", "status", "code"] and owner != nil,
        do: answer != {:error, :installing}
 
   defp told?(_state), do: false

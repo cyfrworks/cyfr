@@ -28,9 +28,12 @@ func (c *Conn) startCheck(id string) error {
 	if p == nil || len(p.Check) == 0 {
 		return c.Refuse(id, "This row's command runs no program CYFR checks.")
 	}
-	path, err := exec.LookPath(c.run[0])
-	if err != nil {
-		return c.Refuse(id, fmt.Sprintf("%s is not installed in this row's folder yet; install it first.", p.Title))
+	path, stands := find(c.run[0], c.home)
+	switch stands {
+	case Missing:
+		return c.refuseStanding(id, p.Title+" is not installed in this row's folder yet; install it first.", Missing, "")
+	case Blocked:
+		return c.refuseStanding(id, p.Title+" is in its folder and cannot be run.", Blocked, "")
 	}
 	argv := append(append([]string{}, c.run...), p.Check...)
 	var answer *Event

@@ -69,7 +69,7 @@ func TestAStatusSaysHowTheProgramStands(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if c.name == "a folder that may not be searched" && os.Geteuid() == 0 {
-				t.Skip("root reads a folder of mode 000, so no folder here is unreadable")
+				t.Skip("root reads a folder of mode 000; \"a link to itself\" holds a look that failed for every user")
 			}
 			home := scratchHome(t)
 			c.make(home)

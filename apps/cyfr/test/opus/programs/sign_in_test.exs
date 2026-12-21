@@ -333,7 +333,7 @@ defmodule Opus.Programs.SignInTest do
 
     refute_received {:session, "open", _open, _fields}
 
-    # The person's check, as the page's Check again sends it.
+    # The person's check, as the page's Check sends it.
     check = fn reply ->
       task =
         Task.async(fn ->

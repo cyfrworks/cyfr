@@ -2473,7 +2473,7 @@ defmodule Opus.BrainTest do
          %{fake: fake, ctx: ctx, row: row} do
       task = Task.async(fn -> Brain.check(ctx, row.id, row.epoch) end)
       %{"t" => "check", "id" => id} = once_driver!(fake, row)
-      words = "Claude Code is not installed."
+      words = "Claude Code is not installed in this row's folder yet; install it first."
       gone = %{"t" => "refused", "id" => id, "reason" => words, "program" => "missing"}
       say(fake, row, gone)
       assert Task.await(task, 10_000) == {:error, {:refused, words}}
@@ -3692,6 +3692,35 @@ defmodule Opus.BrainTest do
       assert %{account: :signed_in} = Brain.known(ctx, row.id, row.epoch)
       tell(fake, updater, installed(update))
       assert {:ok, _did} = Task.await(updating, 10_000)
+    end
+
+    # The login had the code, so it may have signed the program in whoever
+    # still waited; a code it refused changed nothing.
+    for {ending, forgets?} <- [lost: true, refused: false] do
+      test "a pasted code whose answer is #{ending} #{if forgets?, do: "forgets", else: "keeps"} " <>
+             "the account known before it",
+           %{fake: fake, ctx: ctx, row: row} do
+        Scripted.stands!(ctx, row, account: :signed_out)
+        signing = Task.async(fn -> Brain.sign_in(ctx, row.id, row.epoch) end)
+        {login, %{"t" => "sign_in", "id" => id}} = own_driver!(fake)
+        page = %{"t" => "signing_in", "id" => id, "way" => "link_code"}
+        tell(fake, login, Map.put(page, "link", "https://claude.ai/oauth/authorize?state=s"))
+        assert {:ok, _page} = Task.await(signing, 10_000)
+        holder = signing(ctx, row)
+        coding = spawn(fn -> Brain.code(ctx, row.id, row.epoch, "pasted-code#its-state") end)
+        %{"t" => "code", "id" => id} = sent()
+
+        if unquote(forgets?),
+          do: Process.exit(coding, :kill),
+          else: tell(fake, login, %{"t" => "refused", "id" => id, "reason" => "Not that code."})
+
+        ends!(holder, :normal)
+
+        assert %{account: account, unanswered: nil, unsaid: unquote(forgets?)} =
+                 Brain.known(ctx, row.id, row.epoch)
+
+        assert account == if(unquote(forgets?), do: nil, else: :signed_out)
+      end
     end
 
     # The next session opened, its driver's hello written into it alone, and
