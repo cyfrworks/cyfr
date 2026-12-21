@@ -37,6 +37,9 @@ func putSDK(t *testing.T, home string) {
 	if err := os.WriteFile(at, []byte(`{"name":"@anthropic-ai/claude-agent-sdk","version":"0.3.353"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := sdk.Seal(filepath.Join(home, sdk.Dir)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // The program is held to the driver's floor, read from its own words

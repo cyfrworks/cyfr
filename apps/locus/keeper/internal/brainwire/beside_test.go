@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // besided is a stand-in program that needs a package beside it, whose pin
@@ -154,6 +155,85 @@ func TestAFetchThatFailsLeavesWhatWasThere(t *testing.T) {
 	}
 }
 
+// An update stopped at any step leaves the old copy whole, the new one whole,
+// or a row that needs an update: never a copy with a file gone that the row
+// calls good.
+func TestAnUpdateStoppedAtAnyStepLeavesAWholeCopyOrNone(t *testing.T) {
+	module := "echo module > node_modules/@stand/in/in.js\n"
+	setUp := func(t *testing.T) (Program, string, string) {
+		p, home := besided(t, fetches("1.1.0")+module), scratchHome(t)
+		put(t, home, ".local/bin/standin", "2.1.337")
+		updater(t, home, "true")
+		if got := update(t, p, []string{"standin"}, home); got["t"] != "updated" {
+			t.Fatalf("the first copy: %v", got)
+		}
+		return p, home, filepath.Join(home, p.Beside.Dir)
+	}
+	holds := func(t *testing.T, p Program, home, version string) {
+		t.Helper()
+		raw, _ := os.ReadFile(p.Beside.Path(home, "package.json"))
+		stands := asked(t, p, home, "status")["program"]
+		if version == "" && stands == "outdated" {
+			return
+		}
+		if _, err := os.Stat(p.Beside.Path(home, "in.js")); err != nil || stands != "available" || !strings.Contains(string(raw), version) {
+			t.Fatalf("%s whole and in use, not %v with %s (%v)", version, stands, raw, err)
+		}
+	}
+	failing := func(t *testing.T) Program { return besided(t, "exit 1") }
+	t.Run("as it fetches", func(t *testing.T) {
+		p, home, place := setUp(t)
+		slow := besided(t, fetches("1.2.0")+"sleep 60")
+		got := update(t, slow, []string{"standin"}, home, func(c *Conn) { c.UpdateWait = 500 * time.Millisecond })
+		if got["t"] != "refused" || got["program"] != "available" {
+			t.Fatalf("stopped at its bound: %v", got)
+		}
+		holds(t, p, home, "1.1.0")
+		if _, err := os.Stat(place + ".new"); !os.IsNotExist(err) {
+			t.Fatalf("the half fetched is gone: %v", err)
+		}
+	})
+	t.Run("between its two moves", func(t *testing.T) {
+		p, home, place := setUp(t)
+		if err := os.Rename(place, place+".old"); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.MkdirAll(place+".new", 0o755)
+		holds(t, p, home, "")
+		// The next update puts the old one back before anything, so one that
+		// fails too has it to keep.
+		if got := update(t, failing(t), []string{"standin"}, home); got["t"] != "refused" || got["program"] != "available" {
+			t.Fatalf("the old copy is back: %v", got)
+		}
+		holds(t, p, home, "1.1.0")
+	})
+	t.Run("before the old one is removed", func(t *testing.T) {
+		p, home, place := setUp(t)
+		if err := os.MkdirAll(filepath.Join(place+".old", "node_modules"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		holds(t, p, home, "1.1.0")
+		if got := update(t, besided(t, fetches("1.2.0")+module), []string{"standin"}, home); got["t"] != "updated" {
+			t.Fatalf("the next one: %v", got)
+		}
+		holds(t, p, home, "1.2.0")
+		for _, left := range []string{".old", ".new"} {
+			if _, err := os.Stat(place + left); !os.IsNotExist(err) {
+				t.Fatalf("%s is left: %v", left, err)
+			}
+		}
+	})
+	t.Run("a file gone, or cut", func(t *testing.T) {
+		p, home, _ := setUp(t)
+		if err := os.WriteFile(p.Beside.Path(home, "in.js"), []byte("mod"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		holds(t, p, home, "")
+		_ = os.Remove(p.Beside.Path(home, "in.js"))
+		holds(t, p, home, "")
+	})
+}
+
 // A row whose command is the person's own is updated by nobody, so it is
 // told what to change first.
 func TestAnotherCommandWithoutWhatItsDriverNeedsSaysWhatToChange(t *testing.T) {
@@ -239,6 +319,9 @@ func TestTheFetchTakesTheLocksBytesFromTheLocksAddressAlone(t *testing.T) {
 		_ = os.MkdirAll(kept, 0o755)
 		_ = os.WriteFile(filepath.Join(kept, "package.json"), []byte(`{"name":"@stand/in","version":"1.1.0"}`), 0o644)
 		_ = os.WriteFile(filepath.Join(kept, "in.js"), []byte("KEPT-CANARY"), 0o644)
+		if err := p.Beside.Seal(filepath.Join(home, p.Beside.Dir)); err != nil {
+			t.Fatal(err)
+		}
 		if got := update(t, p, []string{"standin"}, home); got["t"] != c.answer {
 			t.Fatalf("%s: %v", name, got)
 		}
@@ -254,7 +337,7 @@ func TestTheFetchTakesTheLocksBytesFromTheLocksAddressAlone(t *testing.T) {
 			if raw, _ := os.ReadFile(path); bytes.Contains(raw, []byte("-CANARY")) && rel != ".npmrc" {
 				marked = append(marked, rel+" "+string(raw))
 			}
-			if !strings.HasPrefix(rel, p.Beside.Dir+"/node_modules/") && rel != p.Beside.Dir+"/package.json" && rel != p.Beside.Dir+"/package-lock.json" &&
+			if !strings.HasPrefix(rel, p.Beside.Dir+"/node_modules/") && rel != p.Beside.Dir+"/package.json" && rel != p.Beside.Dir+"/package-lock.json" && rel != p.Beside.Dir+"/whole.json" &&
 				rel != ".npmrc" && rel != "version" && rel != "updater" && rel != ".local/bin/standin" {
 				t.Errorf("%s: the fetch left %s", name, rel)
 			}
