@@ -895,11 +895,9 @@ defmodule Opus.Programs.TerminalTest do
       assert for(%{session: id, sign_in: true} <- running, do: id) == [last]
     end
 
-    # A sign-in ends with its person's sign-out, which leaves their other
-    # terminals, and at the most a program's login is given; then nothing is
-    # known of the account until the program is asked.
-    test "a sign-in, when its person signs out and when its login's time is over",
-         %{ctx: ctx, row: row, user: user} do
+    # A sign-in ends at the most a program's login is given, and nothing is
+    # known of the account then until the program is asked.
+    test "a sign-in, when its login's time is over", %{ctx: ctx, row: row} do
       sign_in = %{args: [Programs.Definition.sign_in_word()]}
       actor = Sanctum.Context.actor(ctx)
       account = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :account)
@@ -913,16 +911,6 @@ defmodule Opus.Programs.TerminalTest do
       send(terminal(id), :sign_in_over)
       assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^id, reason: :exited}, 2_000
       assert Arca.Cache.get(account) == :miss
-
-      {id, _session} = start!(ctx, row, sign_in)
-
-      Cyfr.Bus.broadcast_global(
-        ctx.instance,
-        Cyfr.Bus.sessions(),
-        %Cyfr.Bus.Session{kind: :revoked, user_id: user.id, reason: :signed_out}
-      )
-
-      assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^id, reason: :closed}, 2_000
       assert {:ok, [%{session: ^own}]} = Programs.running(ctx)
     end
 

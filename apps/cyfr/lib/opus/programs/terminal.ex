@@ -74,8 +74,7 @@ defmodule Opus.Programs.Terminal do
     * `:exited`: as long after its start as any program's login is given
       (`Opus.Brain.Wire.sign_in_wait_ms/0`), when its program did not give
       up first;
-    * `:closed`: a session of its person's was retired, a sign-out of a
-      browser among them, or another sign-in of the row began.
+    * `:closed`: another sign-in of the row began.
 
   As it ends, what was known of its program's account is forgotten
   (`Opus.Brain.forget_account/1`): the login may have changed it, and only
@@ -440,13 +439,6 @@ defmodule Opus.Programs.Terminal do
     {answer, %{ended(state, reason) | session: nil, opening: nil}}
   end
 
-  # A close nobody asked: a start still waiting is refused.
-  defp close_itself(state) do
-    if state.opening, do: GenServer.reply(state.opening, {:error, :closed})
-    {_answer, state} = carry_out_close(state)
-    {:stop, :normal, answer_waiters(state)}
-  end
-
   # A close that answered for a program that runs no more has freed its
   # slot: the session leaves the registry before the answer, since this
   # process ends only after it, so a start made on that answer counts its
@@ -525,8 +517,11 @@ defmodule Opus.Programs.Terminal do
   # which keeps its idle stop: from its start on, opening or open, it ends
   # once that process is gone, killed included, and a start still waiting
   # is refused.
-  def handle_info({:DOWN, ref, :process, _pid, _reason}, %{held_by: {_pid_held, ref}} = state),
-    do: close_itself(state)
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, %{held_by: {_pid_held, ref}} = state) do
+    if state.opening, do: GenServer.reply(state.opening, {:error, :closed})
+    {_answer, state} = carry_out_close(state)
+    {:stop, :normal, answer_waiters(state)}
+  end
 
   def handle_info({:DOWN, ref, :process, pid, _reason}, state) do
     cond do
@@ -574,14 +569,6 @@ defmodule Opus.Programs.Terminal do
     state = %{state | standing: Process.send_after(self(), :standing, @standing_ms)}
     recheck(state)
   end
-
-  # A sign-in ends with any sign-out of its person's, which leaves every
-  # other session of theirs running.
-  def handle_info(
-        %Cyfr.Bus.Session{kind: :revoked, user_id: user_id},
-        %{user_id: user_id, sign_in: true} = state
-      ),
-      do: close_itself(state)
 
   def handle_info(
         %Cyfr.Bus.Session{kind: :revoked, user_id: user_id},
