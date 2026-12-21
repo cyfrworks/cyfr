@@ -14,7 +14,8 @@ defmodule Arca.Overlay do
   FROM: at provisioning (`materialize_shipped/2`), and when a person
   pulls a shipped version or restores a unit to what ships
   (`pull_shipped/2`). A release that ships newer versions changes nothing
-  in an athanor; the newer units read as `:available` until pulled.
+  here; the newer units read as `:available` until pulled, by a person or
+  by the owning domain's follow of a shipped default nobody changed.
 
   ## Shadow units — the domain's grammar, not a depth
 
@@ -385,14 +386,16 @@ defmodule Arca.Overlay do
   # scroll), it is the unit's one-object commit, so the unit is created by
   # writing its own file. Anywhere else, or for a unit its verbs create (an
   # entry), it is refused `{:error, :no_unit}`: nothing lands inside a
-  # unit before the unit exists. The facade accounted the written bytes
+  # unit before the unit exists. A unit its grammar refuses by name is
+  # refused in the grammar's words. The facade accounted the written bytes
   # as a put's and the commit accounted its staged objects as a commit's,
   # so the counters are dropped to be walked true again.
   defp create_by_write(actor, path, content) do
     loc = Arca.Storage.locate(path)
     unit = unit_of(loc)
 
-    if path == completion_of(loc) and UnitLocator.creates_by_write?(unit) do
+    with true <- path == completion_of(loc),
+         true <- UnitLocator.creates_by_write?(unit) do
       source =
         case loc do
           {:file, ^unit} -> {:files, [{[], content}]}
@@ -404,7 +407,8 @@ defmodule Arca.Overlay do
         :ok
       end
     else
-      {:error, :no_unit}
+      false -> {:error, :no_unit}
+      {:error, _} = refused -> refused
     end
   end
 
@@ -1311,6 +1315,23 @@ defmodule Arca.Overlay do
   end
 
   @doc """
+  Where the athanor's unit stands in its changes, from its row alone
+  (`Arca.StorageProjectionChanges.generation/3`): the generation it last
+  took and whether that change is served. Every edit of its bytes takes a
+  new one before it writes, so a caller that reads it ready before the
+  bytes, and the same again in a commit's `verify:`, knows no edit began
+  between.
+  """
+  @spec change_mark(Prima.Actor.t(), Arca.Storage.path()) ::
+          {:ok, %{generation: non_neg_integer(), ready: boolean()}} | {:error, term()}
+  def change_mark(%Prima.Actor{} = actor, unit) do
+    Arca.Instance.bind(actor.instance, fn ->
+      {root, key} = UnitLocator.unit_key(unit)
+      StorageProjectionChanges.generation(actor, root, key)
+    end)
+  end
+
+  @doc """
   Whether the athanor's unit differs from what ships — `diff_unit/2` read
   as one boolean. A unit the seed does not ship differs by everything the
   athanor holds there.
@@ -1348,7 +1369,8 @@ defmodule Arca.Overlay do
   A unit the seed does not ship refuses as `{:error, :not_shipped}`; a
   path that is not a unit as `{:error, :not_a_unit}`.
 
-  `claim:` in `opts` is `commit_unit/4`'s: the copy is a provisioning
+  `verify:` in `opts` is `commit_unit/4`'s, asked as the copy
+  commits. `claim:` in `opts` is `commit_unit/4`'s: the copy is a provisioning
   attempt's, published only while that attempt still holds its claim and
   the slot it was taken under.
   """
@@ -1362,9 +1384,14 @@ defmodule Arca.Overlay do
 
         loc ->
           cond do
-            unit_of(loc) != unit -> {:error, :not_a_unit}
-            not seed_unit_present?(actor, loc) -> {:error, :not_shipped}
-            true -> do_pull_shipped(actor, loc, Keyword.take(opts, [:claim, :if_absent]))
+            unit_of(loc) != unit ->
+              {:error, :not_a_unit}
+
+            not seed_unit_present?(actor, loc) ->
+              {:error, :not_shipped}
+
+            true ->
+              do_pull_shipped(actor, loc, Keyword.take(opts, [:claim, :if_absent, :verify]))
           end
       end
     end)
@@ -1593,6 +1620,10 @@ defmodule Arca.Overlay do
       in its transaction (`Arca.StorageUnits.stamped_commit/6`) instead of
       verifying the slot the server holds now, and refuses
       `{:error, :not_owner}` once the attempt lost either.
+    * `verify:` — a function of no arguments the row commit asks
+      inside its transaction, under the one write lock, before the
+      pointer moves (`Arca.StorageUnits.stamped_commit/6`): anything but
+      `:ok` refuses the commit with that answer, nothing published.
   A file unit commits as `{:files, [{[], bytes}]}` and refuses
   `sentinel:`. A commit over existing tenant content replaces it whole
   (stale files from a prior partial or an overwritten pull do not
@@ -1652,7 +1683,7 @@ defmodule Arca.Overlay do
               do: {:error, :exists},
               else: {:ok, entries}
           end,
-          Keyword.take(opts, [:claim])
+          Keyword.take(opts, [:claim, :verify])
         )
         |> created(if_absent, actor, loc)
       end

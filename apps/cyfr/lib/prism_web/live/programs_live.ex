@@ -253,8 +253,9 @@ defmodule PrismWeb.ProgramsLive do
       |> assign(:set_up, nil)
       |> assign(:set_up_start, nil)
       |> assign(:terminal_refused, nil)
-      # The programs Set up installs now, its window closed or not.
-      |> assign(:installing, [])
+      # The checks, installs and updates of programs that are out, each by its
+      # process and its monitor (`Aqua.watch_program/2`).
+      |> assign(:watching, [])
 
     {:ok, socket}
   end
@@ -297,6 +298,7 @@ defmodule PrismWeb.ProgramsLive do
           case params["start"] do
             "sign_in" -> :sign_in
             "check" -> :check
+            "install" -> :install
             _none -> nil
           end
 
@@ -602,6 +604,9 @@ defmodule PrismWeb.ProgramsLive do
   # What holds memory is read again as often as CYFR asks for it.
   def handle_info(:memory, socket) do
     Process.send_after(self(), :memory, Prima.LocusPool.poll_ms())
+    # A check or an install that ended without its word here is read with it.
+    over? = Enum.any?(socket.assigns.watching, fn {pid, _monitor} -> not Process.alive?(pid) end)
+    socket = if over?, do: refresh_servers(socket), else: socket
 
     case Opus.memory(socket.assigns.context, :mine) do
       {:ok, %{machines: machines, unanswered: unanswered}} ->
@@ -628,21 +633,22 @@ defmodule PrismWeb.ProgramsLive do
   # program's row made, which the person confirms; the list read again
   # once a step moved the program or its sign-in finished; its own
   # terminal opened in the window, or given up; the window closed, its
-  # terminal given up with it. An install runs on when the window closes,
-  # so the program's row says that it runs, and why it was refused.
+  # terminal given up with it. An install runs on when the window closes:
+  # the program's row says that it runs, and why it was refused.
   def handle_info({:set_up, :create, name}, socket),
     do: {:noreply, socket |> SetUpComponent.create(name) |> created()}
 
-  def handle_info({:set_up, moved, name}, socket) when moved in [:moved, :signed_in],
-    do: {:noreply, socket |> update(:installing, &List.delete(&1, name)) |> refresh_servers()}
+  def handle_info({:set_up, moved, _name}, socket) when moved in [:moved, :signed_in, :checked],
+    do: {:noreply, refresh_servers(socket)}
 
-  def handle_info({:set_up, :installing, name}, socket),
-    do: {:noreply, update(socket, :installing, &[name | &1])}
+  def handle_info({:set_up, :install_refused, name, sentence}, socket),
+    do: {:noreply, row_refused(socket, name, sentence)}
 
-  # With no sentence the window says it, open on the program.
-  def handle_info({:set_up, :install_refused, name, sentence}, socket) do
-    socket = update(socket, :installing, &List.delete(&1, name))
-    {:noreply, if(sentence, do: row_refused(socket, name, sentence), else: socket)}
+  # A check, an install or an update is over, here or on another screen.
+  def handle_info({:DOWN, monitor, :process, pid, _reason} = down, socket) do
+    if {pid, monitor} in socket.assigns.watching,
+      do: {:noreply, refresh_servers(socket)},
+      else: unexpected(down, socket)
   end
 
   def handle_info({:set_up, :terminal, name}, socket),
@@ -657,7 +663,9 @@ defmodule PrismWeb.ProgramsLive do
      |> set_up_detached()}
   end
 
-  def handle_info(msg, socket) do
+  def handle_info(msg, socket), do: unexpected(msg, socket)
+
+  defp unexpected(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
     {:noreply, socket}
   end
@@ -1493,7 +1501,20 @@ defmodule PrismWeb.ProgramsLive do
   # A refused list is not an empty one: the page says it could not be
   # read, with the owner's reason, and lists nothing.
   defp put_servers(socket, {servers, unread}),
-    do: assign(socket, servers: servers, servers_unread: unread)
+    do: socket |> assign(servers: servers, servers_unread: unread) |> watch_programs()
+
+  # Each check, install and update out of a listed brain's program, whoever began
+  # it, watched to its end.
+  defp watch_programs(%{assigns: %{watching: watched}} = socket) do
+    for {_pid, monitor} <- watched, do: Process.demonitor(monitor, [:flush])
+
+    watching =
+      for %{brain: %{}, name: name} <- socket.assigns.servers,
+          {_what, watch} <- Aqua.watch_program(socket.assigns.context, %{"program" => name}),
+          do: watch
+
+    assign(socket, :watching, watching)
+  end
 
   defp servers(socket_or_ctx) do
     case call_tool(socket_or_ctx, "programs.list", %{}) do
@@ -1508,8 +1529,9 @@ defmodule PrismWeb.ProgramsLive do
   # Each brain's row in `list` (`programs.list`'s `brain`) with
   # `:brain`: its id and epoch as listed, which its Update carries, what is
   # known of its program (`Aqua.known_program/2`, which asks it nothing),
-  # its crew and which of them Aqua runs on. Nothing known of it at all is
-  # not checked: the page claims no install it has not heard of.
+  # its crew and which of them Aqua runs on. Nothing known of it at all, no
+  # list it gave among it, is not checked: the page claims no install it
+  # has not heard of. A list it gave answered, as on Aqua's page.
   defp with_brains(ctx, list) do
     {crew, runs_on} =
       if Enum.any?(list, & &1[:brain]), do: crew(ctx), else: {%{}, nil}
@@ -1533,7 +1555,7 @@ defmodule PrismWeb.ProgramsLive do
     end)
   end
 
-  defp account(%{account: nil, version: nil, checked: nil}), do: :not_checked
+  defp account(%{account: nil, version: nil, checked: nil, listing: nil}), do: :not_checked
   defp account(%{account: account}), do: account
 
   # The enabled crew members' names by the program each names, as the
@@ -1572,7 +1594,6 @@ defmodule PrismWeb.ProgramsLive do
       |> assign(:placeholder_env, @placeholder_env)
       |> assign(:set_up_program, assigns.set_up && Opus.Programs.Definition.brain(assigns.set_up))
       |> assign(:set_up_facts, assigns.set_up && set_up_facts(assigns, assigns.set_up))
-      |> assign(:servers, Enum.map(assigns.servers, &installing(&1, assigns.installing)))
 
     ~H"""
     <div id="programs-page" class="space-y-6" phx-hook="LocalTimes">
@@ -1826,8 +1847,11 @@ defmodule PrismWeb.ProgramsLive do
                         known={known(server)}
                         disabled={@working != nil}
                       />
+                      <%!-- A program whose install failed, or found
+                            missing, is not there: its row offers its
+                            install alone. --%>
                       <.button
-                        :if={server[:enabled] != false}
+                        :if={server[:enabled] != false and !not_there?(server)}
                         variant="ghost"
                         size="sm"
                         phx-click="open"
@@ -1848,6 +1872,19 @@ defmodule PrismWeb.ProgramsLive do
                         Settings
                       </.button>
                     </div>
+                  </td>
+                </tr>
+                <%!-- Why its program's last install failed, the owner's
+                      word, while no press on the row answered since. --%>
+                <tr
+                  :if={!(@answer && @answer.at == server[:name]) && install_failed(server)}
+                  class="block @4xl:table-row"
+                  data-install-failed={server[:name]}
+                >
+                  <td colspan="5" class="block min-w-0 px-4 pb-3 @4xl:table-cell">
+                    <p role="status" class="text-note text-status-warning wrap-anywhere">
+                      {install_failed(server)}
+                    </p>
                   </td>
                 </tr>
                 <%!-- What the last press on this row answered, under it. --%>
@@ -1976,15 +2013,11 @@ defmodule PrismWeb.ProgramsLive do
 
   defp known(%{name: name, brain: %{known: known}}), do: %{name => known}
 
-  # A program Set up installs, and of which no version is known yet, stands
-  # as that.
-  defp installing(%{name: name, brain: %{known: %{version: nil}}} = server, installing) do
-    if name in installing,
-      do: put_in(server.brain.known.account, :installing),
-      else: server
-  end
+  defp install_failed(%{brain: %{known: known}}), do: SetUpComponent.install_failed(known)
+  defp install_failed(_server), do: nil
 
-  defp installing(server, _installing), do: server
+  defp not_there?(%{brain: %{known: %{install: %{}}}}), do: true
+  defp not_there?(_server), do: false
 
   defp title(server) do
     case server[:brain] && Opus.Programs.Definition.brain(server[:name]) do

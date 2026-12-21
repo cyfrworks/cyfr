@@ -383,7 +383,6 @@ defmodule PrismWeb.ShellThreadCanvasTest do
           content: title,
           payload: %{"ask" => title}
         },
-        pointer: %{author: "aqua", sent_by: "aqua", content: title, payload: %{}},
         files: fn _thread, _message -> {:ok, []} end,
         person_id: actor.user_id,
         origin: :interactive
@@ -1489,7 +1488,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
     # "Add a key" as Aqua opened a thread for a job, and their screen went
     # to it.
     test "leaves a person at Settings with a form half filled where they are: no address moves, " <>
-           "and the new thread stands in the strip with its number and in today's with its Open",
+           "and the new thread stands in the strip and is offered under today's, one press away",
          %{conn: conn, athanor: athanor, person: person, actor: actor} do
       edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
       view = conn |> shell!() |> aqua!()
@@ -1521,8 +1520,8 @@ defmodule PrismWeb.ShellThreadCanvasTest do
           "ask" => "plan five days of walking"
         })
 
-      aqua_asks!(view, person, shows(lakes))
-
+      # The open itself offers it: no `ui.thread.show` of the model's.
+      render(pane(view))
       refute_push_event(view, "navigate", %{}, 50)
       assert shown(view) == "daily"
       assert has_element?(page, "#vault-create-form")
@@ -1536,9 +1535,23 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       )
 
       assert has_element?(panel(view), row, "Lake District")
-      open = ~s(button[phx-click="open_thread"][phx-value-id="#{lakes}"])
-      wait_until(fn -> has_element?(pane(view), open) end, 5_000, "the post's Open")
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+      link = PrismWeb.Focus.path(route, "/?shell=threads&ref=" <> lakes)
+
+      wait_until(
+        fn -> offered(view) == [{"Open Lake District", link}] end,
+        5_000,
+        "the job offered under today's thread"
+      )
+
       assert shown(view) == "daily"
+      refute Enum.any?(Arca.ThreadStorage.messages(actor, today.id), &(&1.workspace_id == lakes))
+
+      # One press opens it.
+      pane(view) |> element(~s([id$="-links"] a[href="#{link}"])) |> render_click()
+      render_hook(view, "shell_key", %{"key" => "threads", "ref" => lakes})
+      followed!(view)
+      wait_until(fn -> render(view) && shown(view) == lakes end, 5_000, "the job pressed")
     end
 
     # What the browser is handed is copied text alone, which its hook does
@@ -1608,9 +1621,10 @@ defmodule PrismWeb.ShellThreadCanvasTest do
                {"Open Shelved", link.(shelved.id)}
              ]
 
-      # The press: the page goes to the link's address, which its hook
-      # hands the shell.
+      # The press: the pane hears it, and the page goes to the link's
+      # address, which its hook hands the shell.
       press = fn address ->
+        pane(view) |> element(~s([id$="-links"] a[href="#{address}"])) |> render_click()
         %{"shell" => key, "ref" => ref} = URI.decode_query(URI.parse(address).query)
         render_hook(view, "shell_key", %{"key" => key, "ref" => ref})
         followed!(view)
@@ -1621,12 +1635,14 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       to = PrismWeb.DesktopLive.thread_path(route, moon.id)
       assert_push_event(view, "navigate", %{to: ^to, replace: true})
       followed!(view)
-      assert offered(view) == [{"Open Shelved", link.(shelved.id)}]
+      # The other link stays under the thread it was offered in.
+      assert offered(view) == []
 
       # Today's thread has its link as any other.
       aqua_asks!(view, person, shows(today.id))
       press.(link.(today.id))
       wait_until(fn -> render(view) && shown(view) == "daily" end, 5_000, "today's")
+      assert offered(view) == [{"Open Shelved", link.(shelved.id)}]
     end
 
     # The form Aqua filled for a reagent's schedule (`Aqua.Loop`) is a page
@@ -1640,7 +1656,367 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
       aqua_asks!(view, person, %{"kind" => "ui.navigate", "path" => form})
       refute_push_event(view, "navigate", %{}, 50)
-      assert offered(view) == [{to, to}]
+      # Named by the page and the name it fills in (E8), its link the address.
+      assert offered(view) == [{"Open Schedules with “supplier-check” filled in", to}]
+    end
+  end
+
+  # Aqua takes the person to a thread they asked for (`PrismWeb.ThreadPaneLive`'s
+  # "Going where the person asked"), from the four things the pane knows,
+  # and the browser can only hold it back.
+  describe "going where the person asked" do
+    # The screen `view` before the person: the panel open on today's thread,
+    # their browser showing it and no page over the canvas.
+    # A model behind Aqua, so the pane's box takes a message, whose real
+    # turn runs and ends.
+    defp connected!(athanor, user) do
+      {:ok, _} = Sanctum.TestContext.mark_provisioned(athanor)
+      _ = ready_athanor!(athanor.id, user.user_id)
+      Cyfr.Test.Sandbox.stop_work_on_exit()
+    end
+
+    defp before_them!(view, athanor) do
+      view = aqua!(view)
+      render_hook(panel(view), "screen", %{"posture" => "desk", "shown" => true})
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+      render_hook(view, "page_shown", %{"path" => PrismWeb.DesktopLive.path(route)})
+      render(panel(view))
+      view
+    end
+
+    # The person's own message, sent from the pane of `view`, and the turn
+    # it started, ended: its id, the message a turn answering it names.
+    defp sent!(view, person, words) do
+      actor = Sanctum.Context.actor(person)
+      today = pane_thread(view)
+      today_id = today.id
+      :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, today_id))
+      pane(view) |> form("form", %{"message" => words}) |> render_submit()
+      assert_receive %Cyfr.Bus.ThreadEvent{thread_id: ^today_id, kind: :turn_finished}, 30_000
+
+      %{id: id} =
+        actor
+        |> Arca.ThreadStorage.messages(today_id)
+        |> Enum.filter(&(&1.sent_by == "person"))
+        |> List.last()
+
+      id
+    end
+
+    # A turn answering `message_id` on the thread the pane shows: it starts,
+    # asks `asked` as the loop announces it, and ends `status`.
+    defp turn!(view, person, message_id, asked, status \\ "completed") do
+      id = pane_thread(view).id
+      {:ok, intent} = Aqua.Intents.validate(asked)
+      Aqua.Tape.announce(person, id, :turn_starting, person.user_id)
+
+      Aqua.Tape.announce(person, id, :intents, %{
+        intents: [intent],
+        user_id: person.user_id,
+        message_id: message_id
+      })
+
+      render(pane(view))
+      Aqua.Tape.announce(person, id, :turn_finished, %{status: status})
+      render(pane(view))
+      render(panel(view))
+      render(view)
+      view
+    end
+
+    defp link_to(athanor, id),
+      do:
+        PrismWeb.Focus.path(
+          Sanctum.Tenancy.Athanors.route_slug(athanor),
+          "/?shell=threads&ref=" <> id
+        )
+
+    # Aqua took the person to the thread `id` by its link's whole road: the
+    # page gave up the keyboard (`aqua:taken`), the shell moved the page to
+    # the link's own address as a new entry, the hook handed its ask to the
+    # shell (`shell_key`) as it does for a press, and the shell put the
+    # thread's address in that entry's place. Answers the history as a
+    # browser then holds it, Today's entry before the thread's: what Back
+    # and Forward show.
+    defp taken!(view, athanor, id) do
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+      link = link_to(athanor, id)
+      assert_push_event(panel(view), "aqua:taken", %{})
+      assert_push_event(view, "navigate", %{to: ^link} = moved)
+      refute Map.has_key?(moved, :replace)
+      render_hook(view, "shell_key", %{"key" => "threads", "ref" => id})
+
+      wait_until(
+        fn -> render(view) && render(panel(view)) && picked(view) == id end,
+        5_000,
+        "the thread taken to"
+      )
+
+      to = PrismWeb.DesktopLive.thread_path(route, id)
+      assert_push_event(view, "navigate", %{to: ^to, replace: true})
+      # A new entry after Today's, then replaced in place.
+      [PrismWeb.DesktopLive.path(route), to]
+    end
+
+    # Nothing moved: today's thread is on screen, with the link under it.
+    defp stayed!(view, athanor, id, name) do
+      refute_push_event(view, "navigate", %{}, 50)
+      refute_push_event(panel(view), "aqua:taken", %{}, 0)
+      assert picked(view) == "daily"
+      assert pane_thread(view).kind == "daily"
+      assert {"Open " <> name, link_to(athanor, id)} in offered(view)
+    end
+
+    test "asked for a job, the turn's end takes the person there as a press of its link does",
+         %{conn: conn, athanor: athanor, person: person, user: user} do
+      connected!(athanor, user)
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [garden] = workspaces!(athanor.id, ["Garden job"], 1)
+      view = conn |> shell!() |> before_them!(athanor)
+      asked = sent!(view, person, "open the garden job")
+
+      turn!(view, person, asked, shows(garden.id))
+
+      # The earlier review's first fault (Today lost from history) and this
+      # review's F1: the move is the press's own road, so Back shows Today
+      # and Forward the job.
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+
+      assert taken!(view, athanor, garden.id) ==
+               [
+                 PrismWeb.DesktopLive.path(route),
+                 PrismWeb.DesktopLive.thread_path(route, garden.id)
+               ]
+
+      followed!(view)
+      assert pane_thread(view).id == garden.id
+    end
+
+    test "asked for a chat they sit in, the turn's end opens it through their own seat",
+         %{conn: conn, athanor: athanor, person: person, user: user} do
+      connected!(athanor, user)
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+
+      ana = test_user()
+      {:ok, chat} = Sanctum.SharedThreads.create(person.instance, person.user_id, "Ana and me")
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(person.instance, person.user_id, chat.id, user_id: ana.user_id)
+
+      view = conn |> shell!() |> before_them!(athanor)
+      asked = sent!(view, person, "take me to my chat with Ana")
+      # What Ana's screens hear: nothing of the person's going there.
+      :ok = Cyfr.Bus.subscribe_global(person.instance, Cyfr.Bus.shared_threads(ana.user_id))
+
+      turn!(view, person, asked, shows(chat.id))
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+
+      assert taken!(view, athanor, chat.id) ==
+               [
+                 PrismWeb.DesktopLive.path(route),
+                 PrismWeb.DesktopLive.thread_path(route, chat.id)
+               ]
+
+      assert :sys.get_state(panel(view).pid).socket.assigns.external.id == chat.id
+      refute_receive %Cyfr.Bus.SharedThreadChanged{}, 100
+
+      # The one box the take arrived at is marked to take no focus as it
+      # mounts; the person's own press of another chat, and of this one
+      # again, marks none.
+      assert chat_box_taken?(view, chat.id)
+      {:ok, other} = Sanctum.SharedThreads.create(person.instance, person.user_id, "Ben and me")
+
+      for pressed <- [other.id, chat.id] do
+        render_hook(view, "shell_key", %{"key" => "threads", "ref" => pressed})
+
+        wait_until(
+          fn -> render(view) && render(panel(view)) && picked(view) == pressed end,
+          5_000,
+          "the chat pressed"
+        )
+
+        refute chat_box_taken?(view, pressed)
+      end
+    end
+
+    # Whether the box of the chat `id` the panel draws carries the take's
+    # mark.
+    defp chat_box_taken?(view, id) do
+      chat = find_live_child(panel(view), "chat-thread-" <> id)
+      assert has_element?(chat, "#shared-input")
+      has_element?(chat, "#shared-input[data-taken]")
+    end
+
+    # The earlier review's second and third faults (the thread menu, an
+    # enlarged picture, a file being pasted): any press, key, paste or drop
+    # since the send is told as `touched`, and the link stands.
+    test "asked and then touched, the turn's end leaves the link where it was",
+         %{conn: conn, athanor: athanor, person: person, user: user} do
+      connected!(athanor, user)
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [garden] = workspaces!(athanor.id, ["Garden job"], 1)
+      view = conn |> shell!() |> before_them!(athanor)
+      asked = sent!(view, person, "open the garden job")
+      render_hook(pane(view), "touched", %{})
+
+      turn!(view, person, asked, shows(garden.id))
+      stayed!(view, athanor, garden.id, "Garden job")
+
+      # Sent again, the page is watched afresh, and the next turn may go.
+      again = sent!(view, person, "now open it")
+      turn!(view, person, again, shows(garden.id))
+      taken!(view, athanor, garden.id)
+    end
+
+    # This review's F2: a touch forgets every send before it, so a later
+    # send does not make a turn answering an earlier one take anyone.
+    test "asked, then typed and sent \"no, stay here\", the first turn's end leaves the person there",
+         %{conn: conn, athanor: athanor, person: person, user: user} do
+      connected!(athanor, user)
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [garden] = workspaces!(athanor.id, ["Garden job"], 1)
+      view = conn |> shell!() |> before_them!(athanor)
+      asked = sent!(view, person, "open the garden job")
+      render_hook(pane(view), "touched", %{})
+      _later = sent!(view, person, "no, stay here")
+
+      turn!(view, person, asked, shows(garden.id))
+      stayed!(view, athanor, garden.id, "Garden job")
+    end
+
+    test "asked with Settings open over the canvas, the page and what is typed in it stay, and the link stands",
+         %{conn: conn, athanor: athanor, person: person, user: user} do
+      connected!(athanor, user)
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [garden] = workspaces!(athanor.id, ["Garden job"], 1)
+      view = conn |> shell!() |> before_them!(athanor)
+      asked = sent!(view, person, "open the garden job")
+
+      vault = PrismWeb.Focus.path(Sanctum.Tenancy.Athanors.route_slug(athanor), "/vault")
+      {:ok, page, _html} = live(conn, vault)
+      render_hook(view, "page_shown", %{"path" => vault})
+      page |> element("button", "Add a key") |> render_click()
+      page |> form("#vault-create-form", %{"name" => "my seed shop"}) |> render_change()
+
+      turn!(view, person, asked, shows(garden.id))
+      stayed!(view, athanor, garden.id, "Garden job")
+      assert has_element?(page, "#vault-create-form")
+    end
+
+    test "a turn the pane's own send did not start takes no one anywhere: another message's, " <>
+           "a schedule's, workspace.open's own offer, another screen of theirs",
+         %{conn: conn, athanor: athanor, person: person, user: user} do
+      connected!(athanor, user)
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [garden] = workspaces!(athanor.id, ["Garden job"], 1)
+      view = conn |> shell!() |> before_them!(athanor)
+      asked = sent!(view, person, "open the garden job")
+
+      # A message the pane never sent: a schedule's or another screen's.
+      turn!(view, person, Prima.UUID7.generate_id("msg"), shows(garden.id))
+      stayed!(view, athanor, garden.id, "Garden job")
+
+      # An offer that names no message, as workspace.open's own does.
+      id = pane_thread(view).id
+      {:ok, link} = Aqua.Intents.validate(shows(garden.id))
+      Aqua.Tape.announce(person, id, :turn_starting, person.user_id)
+      Aqua.Tape.announce(person, id, :intents, %{intents: [link], user_id: person.user_id})
+      Aqua.Tape.announce(person, id, :turn_finished, %{status: "completed"})
+      render(pane(view))
+      stayed!(view, athanor, garden.id, "Garden job")
+
+      # Another screen of the person's hears the turn and stays.
+      other = conn |> shell!() |> before_them!(athanor)
+      turn!(other, person, asked, shows(garden.id))
+      stayed!(other, athanor, garden.id, "Garden job")
+    end
+
+    test "a turn that ended in error or was stopped takes no one anywhere",
+         %{conn: conn, athanor: athanor, person: person, user: user} do
+      connected!(athanor, user)
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [garden] = workspaces!(athanor.id, ["Garden job"], 1)
+      view = conn |> shell!() |> before_them!(athanor)
+
+      for status <- ["failed", "cancelled", "uncertain"] do
+        asked = sent!(view, person, "open the garden job")
+        turn!(view, person, asked, shows(garden.id), status)
+        stayed!(view, athanor, garden.id, "Garden job")
+      end
+    end
+
+    test "a screen the browser does not show takes no one anywhere",
+         %{conn: conn, athanor: athanor, person: person, user: user} do
+      connected!(athanor, user)
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [garden] = workspaces!(athanor.id, ["Garden job"], 1)
+      view = conn |> shell!() |> before_them!(athanor)
+      asked = sent!(view, person, "open the garden job")
+      render_hook(panel(view), "screen", %{"posture" => "desk", "shown" => false})
+
+      turn!(view, person, asked, shows(garden.id))
+      stayed!(view, athanor, garden.id, "Garden job")
+    end
+
+    # The earlier review's fourth fault (Back after a move changed who the
+    # next message goes to): a pane asking Aqua about a chat is never moved.
+    test "asked from a pane asking Aqua about a chat, the turn's end leaves the person there",
+         %{conn: conn, athanor: athanor, person: person, user: user} do
+      connected!(athanor, user)
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [garden] = workspaces!(athanor.id, ["Garden job"], 1)
+      {:ok, chat} = Sanctum.SharedThreads.create(person.instance, person.user_id, "Ana and me")
+      view = conn |> shell!() |> before_them!(athanor)
+      send(panel(view).pid, {:open, :aqua, chat.id})
+      render_hook(view, "shell_key", %{"key" => "threads", "ref" => chat.id})
+
+      wait_until(
+        fn -> render(view) && :sys.get_state(panel(view).pid).socket.assigns.external != nil end,
+        5_000,
+        "Aqua asked about the chat"
+      )
+
+      wait_until(
+        fn -> render(view) && match?(%{kind: "daily"}, pane_thread(view)) end,
+        5_000,
+        "the pane on today's thread, asking about the chat"
+      )
+
+      before = picked(view)
+      asked = sent!(view, person, "open the garden job")
+      turn!(view, person, asked, shows(garden.id))
+
+      refute picked(view) == garden.id
+      assert picked(view) == before
+      assert :sys.get_state(panel(view).pid).socket.assigns.external.id == chat.id
+    end
+
+    # The earlier review's fifth fault (a page offered only as a link opened
+    # on the browser's word): what the browser says carries nothing and can
+    # only hold a move back; the thread followed is the one the server's own
+    # announcement named and the pane offered.
+    test "nothing the browser says opens anything: touched names nothing, and a thread is " <>
+           "followed only as the turn linked and the pane offered it",
+         %{conn: conn, athanor: athanor, person: person, user: user} do
+      connected!(athanor, user)
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [garden, plain] = workspaces!(athanor.id, ["Garden job", "Plain"], 1)
+      view = conn |> shell!() |> before_them!(athanor)
+      sent!(view, person, "open the garden job")
+
+      render_hook(pane(view), "touched", %{
+        "to" => link_to(athanor, plain.id),
+        "thread" => plain.id
+      })
+
+      render(view)
+      refute_push_event(view, "navigate", %{}, 50)
+      assert picked(view) == "daily"
+
+      asked = sent!(view, person, "open the garden job")
+      turn!(view, person, asked, shows(garden.id))
+      taken!(view, athanor, garden.id)
+      refute picked(view) == plain.id
     end
   end
 

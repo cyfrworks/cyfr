@@ -24,13 +24,9 @@ defmodule Arca.Schemas.Thread do
   work, with its `workspace_state` (`workspace_states/0`), the room's
   state as the one rule reads it from its turns and rows, kept here only
   for readers outside a transaction and written by that rule alone
-  (`Arca.TurnStorage`'s "Workspace threads"), the daily thread's post it
-  was `opened_from`, and its `waits_since`:
-  when it last came to wait on its person, reading `needs_you` or
-  `error`, or the person last acted on it while it still waited, by the
-  database's clock and always later than the value before it, so each
-  wait is told apart from the last; it is the wait a reminder names
-  (`Aqua.Nudge`) and stays once the thread stops waiting. A crew thread is a child
+  (`Arca.TurnStorage`'s "Workspace threads"), and the daily thread's
+  post it was `opened_from`, kept and read by nothing. `waits_since` is
+  a column nothing writes or reads any more. A crew thread is a child
   thread a crew member (`agent`) works in under the room thread
   `parent_id` names, a daily or a workspace thread, one per member per
   room while it stands; `retired_at` is when a crew thread was retired,

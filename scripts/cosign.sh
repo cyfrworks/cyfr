@@ -45,11 +45,11 @@
 # this version, signed in the new bundle format both ways.
 set -euo pipefail
 
-VERSION=3.1.6
-SHA256_AMD64=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
-SHA256_ARM64=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
+VERSION=3.1.7
+SHA256_AMD64=51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
+SHA256_ARM64=c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977
 RELEASE_KEY_SHA256=f4cea466e5e887a45da5031757fa1d32655d83420639dc1758749b744179f126
-CHECK_IMAGE=ghcr.io/sigstore/cosign/cosign@sha256:7d08ec40d6f6fd9ced81a498c367ee6d4dd90d73218f58a791f78661bdbef769
+CHECK_IMAGE=ghcr.io/sigstore/cosign/cosign@sha256:14c59b6bf8c81a92558aef3628978860e0ca4997797cff8d1bb363d61266134d
 CHECK_IDENTITY='^keyless@projectsigstore\.iam\.gserviceaccount\.com$'
 CHECK_ISSUER='^https://accounts\.google\.com$'
 

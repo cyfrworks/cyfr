@@ -82,6 +82,11 @@ defmodule Cyfr.Bus.Payload do
   def cause(class), do: Map.fetch!(@cause_of, class)
 
   @doc false
+  # The refusal classes that read as `cause`.
+  @spec classes(atom()) :: [Prima.Refusal.class()]
+  def classes(cause), do: Keyword.fetch!(@causes, cause)
+
+  @doc false
   # A refusal fit for a payload a canvas reads: its class and its cause
   # (`cause/1`), never its sentence, which may carry a reagent's own
   # words. No refusal is `nil`.

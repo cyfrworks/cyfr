@@ -100,7 +100,6 @@ defmodule Cyfr.Providers.CardsTwoCyfrsTest do
           content: "Two CYFRs",
           payload: %{"ask" => "Two CYFRs"}
         },
-        pointer: %{author: "aqua", sent_by: "aqua", content: "Two CYFRs", payload: %{}},
         files: fn _thread, _message -> {:ok, []} end,
         person_id: actor.user_id,
         origin: :interactive

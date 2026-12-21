@@ -51,19 +51,6 @@ defmodule Prima.OutboxRecord do
   and its snapshot holds `workspace_id`, `opening_id` (the opening row
   whose turn the delivery starts), `person_id` and `origin`.
 
-  `workspace_report` is a report of a workspace thread's work: Aqua's
-  `done`, or the server's `error` (`workspace_report/1`):
-  its source is the workspace thread, its revision the move's instant,
-  and its snapshot holds `workspace_id`, `title`, `turn_id` (the turn that
-  reported, or the turn whose end the host reported; none for an
-  opening refused before any turn started), `outcome` (one of
-  `report_outcomes/0`), `summary`
-  (cut to `max_reply_bytes/0` on a character boundary with `truncated`
-  set), `attachments` (the files of the workspace thread's posts the
-  report carries, each `{"message_id", "stored_name"}`, copied at
-  delivery), `read_threads` (the ids of the threads whose posts the turn
-  read, at the move), `person_id` and `origin`.
-
   `card_send` is a thread's batch of a canvas's acts waiting to be told
   to Aqua (`card_send/1`): its source is the daily or workspace thread
   (`thread`), its revision the instant of the send that found none of
@@ -99,17 +86,13 @@ defmodule Prima.OutboxRecord do
   value is left out of the text and reads back as nil.
   """
 
-  @kinds ~w(schedule_outcome crew_request crew_reply workspace_open workspace_report card_send canvas_send brain_forget)
+  @kinds ~w(schedule_outcome crew_request crew_reply workspace_open card_send canvas_send brain_forget)
   @source_kinds ~w(schedule_occurrence message turn thread)
   @max_output_bytes 64 * 1024
   # A reply is delivered as a message to the asking thread, so it is cut
   # to the one bound every message passes (`Aqua.Runner.Admission`).
   @max_reply_bytes 32 * 1024
   @reply_outcomes ~w(done failed cancelled uncertain)
-  # Aqua reports `done`; `error` is the server's, when Aqua could not run.
-  @report_outcomes ~w(done error)
-  # The files one report carries, as a message carries at most.
-  @max_report_files 10
   @origins Prima.Origin.values()
 
   @enforce_keys [:source_kind, :source_id, :source_revision, :athanor_id, :kind, :snapshot]
@@ -150,14 +133,6 @@ defmodule Prima.OutboxRecord do
   @doc "The outcomes a `crew_reply` may carry, a closed roster."
   @spec reply_outcomes() :: [String.t()]
   def reply_outcomes, do: @reply_outcomes
-
-  @doc "The outcomes a `workspace_report` may carry, a closed roster."
-  @spec report_outcomes() :: [String.t()]
-  def report_outcomes, do: @report_outcomes
-
-  @doc "The most files a `workspace_report` carries."
-  @spec max_report_files() :: pos_integer()
-  def max_report_files, do: @max_report_files
 
   @doc """
   The record of a completed schedule occurrence, from what the finish
@@ -388,65 +363,6 @@ defmodule Prima.OutboxRecord do
   end
 
   @doc """
-  The record of a workspace thread's state moved to an outcome, from what
-  the moving transaction read: `athanor_id`, `workspace_id`, `title`,
-  `turn_id` (the reporting turn; nil only for the server's `error`
-  report of an opening refused before any turn started, which then names
-  that opening, `opening_id`), `moved_at`,
-  `outcome` (one of `report_outcomes/0`), `summary`, `attachments`
-  (`[%{"message_id", "stored_name"}]`, at most `max_report_files/0`),
-  `read_threads` (thread ids), `person_id` and `origin`.
-  """
-  @spec workspace_report(map()) :: t()
-  def workspace_report(
-        %{
-          athanor_id: athanor_id,
-          workspace_id: workspace_id,
-          title: title,
-          turn_id: turn_id,
-          moved_at: %DateTime{} = moved_at,
-          outcome: outcome,
-          summary: summary,
-          attachments: attachments,
-          read_threads: read_threads,
-          person_id: person_id,
-          origin: origin
-        } = report
-      )
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(workspace_id) and
-             workspace_id != "" and is_binary(title) and
-             ((is_binary(turn_id) and turn_id != "") or
-                (is_nil(turn_id) and outcome == "error" and
-                   is_binary(:erlang.map_get(:opening_id, report)))) and
-             outcome in @report_outcomes and is_binary(summary) and is_list(attachments) and
-             length(attachments) <= @max_report_files and is_list(read_threads) and
-             is_binary(person_id) and person_id != "" and origin in @origins do
-    files!(attachments)
-    {summary, truncated?} = cap(summary, @max_reply_bytes)
-
-    %__MODULE__{
-      source_kind: "thread",
-      source_id: workspace_id,
-      source_revision: instant(moved_at),
-      athanor_id: athanor_id,
-      kind: "workspace_report",
-      snapshot: %{
-        "workspace_id" => workspace_id,
-        "title" => title,
-        "turn_id" => turn_id,
-        "opening_id" => Map.get(report, :opening_id),
-        "outcome" => outcome,
-        "summary" => summary,
-        "truncated" => truncated?,
-        "attachments" => attachments,
-        "read_threads" => thread_ids!(read_threads),
-        "person_id" => person_id,
-        "origin" => Prima.Origin.to_wire(origin)
-      }
-    }
-  end
-
-  @doc """
   The record of a program's native session owed removal from its row's
   folder, from what the clearing transaction read of the thread before
   it cleared or deleted it: `athanor_id`, `thread_id`, `row_id`,
@@ -478,32 +394,6 @@ defmodule Prima.OutboxRecord do
       }
     }
   end
-
-  @doc """
-  The ids of the threads a `workspace_report` snapshot records the
-  reporting turn read, sorted; none for a snapshot that records none.
-  """
-  @spec report_threads(t()) :: [String.t()]
-  def report_threads(%__MODULE__{kind: "workspace_report", snapshot: %{"read_threads" => ids}})
-      when is_list(ids),
-      do: ids |> Enum.filter(&(is_binary(&1) and &1 != "")) |> Enum.uniq() |> Enum.sort()
-
-  def report_threads(%__MODULE__{}), do: []
-
-  # A file a report carries names a post of the workspace thread and the
-  # blob stored under it, and nothing else.
-  defp files!(attachments) do
-    unless Enum.all?(attachments, &file?/1),
-      do: raise(ArgumentError, "a report's attachments are {message_id, stored_name} pairs")
-
-    :ok
-  end
-
-  defp file?(%{"message_id" => id, "stored_name" => name} = file)
-       when map_size(file) == 2 and is_binary(id) and id != "" and is_binary(name) and name != "",
-       do: true
-
-  defp file?(_file), do: false
 
   defp names!(names, member) do
     unless Enum.all?(names, &(is_binary(&1) and &1 != "")),
@@ -607,13 +497,6 @@ defmodule Prima.OutboxRecord do
 
   defp revision_read(read) when is_integer(read) and read >= 0, do: read
   defp revision_read(nil), do: "absent"
-
-  defp thread_ids!(ids) do
-    unless Enum.all?(ids, &(is_binary(&1) and &1 != "")),
-      do: raise(ArgumentError, "a report's read threads are thread ids")
-
-    ids |> Enum.uniq() |> Enum.sort()
-  end
 
   defp note_name(name) when is_binary(name) and name != "", do: name
   defp note_name(_), do: nil

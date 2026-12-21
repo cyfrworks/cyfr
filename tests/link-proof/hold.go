@@ -378,10 +378,12 @@ func (h *holder) listedStep(q url.Values, say sayer) error {
 	return nil
 }
 
-// removedStep, once NAME is removed: the connection it held open stalls
-// or closes (a request on it the endpoint refuses while the link service
-// still carries it is asked again), a new connection is refused, and a
-// new client under its key gets no answer for ten seconds.
+// removedStep, once NAME is removed: the connection it held open closes,
+// never stalls, which would leave its app showing a dead page (a request on
+// it the endpoint refuses while the link service still carries it is asked
+// again); a new connection carries nothing and, once the link has cut the
+// tunnel, a second after the drop, is refused; and from then on a new
+// client under its key gets no answer for ten seconds.
 func (h *holder) removedStep(q url.Values, say sayer) error {
 	name, p, err := h.named(q)
 	if err != nil {
@@ -393,6 +395,9 @@ func (h *holder) removedStep(q url.Values, say sayer) error {
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		a, err := roundTrip(p.open, p.openR, h.host, readyPath, "", 5*time.Second)
+		if stalled(err) {
+			return fmt.Errorf("%s's open connection %s: its app is told nothing", name, broken(err))
+		}
 		if err != nil {
 			say("%s's open connection %s", name, broken(err))
 			break
@@ -405,18 +410,22 @@ func (h *holder) removedStep(q url.Values, say sayer) error {
 		}
 		time.Sleep(time.Second)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	conn, err := p.client.DialTCPPort(ctx, h.port)
-	cancel()
-	if err == nil {
+	for deadline = time.Now().Add(5 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		conn, err := p.client.DialTCPPort(ctx, h.port)
+		cancel()
+		if err != nil {
+			say("%s's new connection is refused: %v", name, err)
+			break
+		}
 		a, err := roundTrip(conn, bufio.NewReader(conn), h.host, readyPath, "", 5*time.Second)
 		conn.Close()
 		if err == nil {
 			return fmt.Errorf("the link carried a new connection of %s's after the removal: the endpoint answered %v", name, a)
 		}
-		say("%s's new connection opened and %s", name, broken(err))
-	} else {
-		say("%s's new connection is refused: %v", name, err)
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the link still opens a new connection of %s's 5 s after its open one closed", name)
+		}
 	}
 	again := h.client(p.key)
 	defer again.Close()
@@ -525,11 +534,15 @@ func roundTrip(conn net.Conn, r *bufio.Reader, host, path, extra string, within 
 	return answer{resp.StatusCode, string(b)}, err
 }
 
+func stalled(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
 // broken says how a connection failed a request: it stalled (no answer
 // within the bound) or it closed.
 func broken(err error) string {
-	var ne net.Error
-	if errors.As(err, &ne) && ne.Timeout() {
+	if stalled(err) {
 		return "stalls: no answer in 5 s"
 	}
 	return "is closed: " + err.Error()

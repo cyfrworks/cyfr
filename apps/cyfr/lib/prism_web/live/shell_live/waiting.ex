@@ -23,8 +23,8 @@ defmodule PrismWeb.ShellLive.Waiting do
     * `passkeys`, how many passkeys browsers offered wait to be added to
       their account (`PrismWeb.WaitingPasskeys`).
     * `canvas`, the shipped canvas the person's threads are drawn on, by
-      its `name`, that a newer shipped `version` is offered for
-      (`Prism.CanvasOffers`), or nil: the canvas their layout names for
+      its `name`, that they changed and a newer shipped `version` is
+      offered for (`Compendium.canvas_offers/2`), or nil: the canvas their layout names for
       the daily thread or for workspace threads (`layout.get`'s `daily`
       and `workspace`), the daily thread's first. It is read again
       (`canvas/1`) whenever the shell reads its tinctures again or hears
@@ -86,8 +86,9 @@ defmodule PrismWeb.ShellLive.Waiting do
 
   @doc """
   The newer version of the person's canvas, read again: the first offer
-  of an update (`Prism.CanvasOffers.offers/2`) to a canvas their layout
-  names that they have not put away at that version, or none. A layout
+  of an update (`Compendium.canvas_offers/2`) to a canvas they changed
+  that their layout names and they have not put away at that version, or
+  none. A layout
   or preferences that cannot be read keep what was last shown.
   """
   @spec canvas(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
@@ -98,9 +99,8 @@ defmodule PrismWeb.ShellLive.Waiting do
       drawn_on = for key <- ["daily", "workspace"], name = local_name(document[key]), do: name
 
       offers =
-        for %{held: held} = offer <-
-              Prism.CanvasOffers.offers(ctx, Prism.TinctureRegistry.list_tinctures(ctx)),
-            held != nil,
+        for %{changed: true} = offer <-
+              Compendium.canvas_offers(ctx, Prism.TinctureRegistry.list_tinctures(ctx)),
             not closed?(user, ctx, offer),
             into: %{},
             do: {offer.name, %{name: offer.name, version: offer.version}}

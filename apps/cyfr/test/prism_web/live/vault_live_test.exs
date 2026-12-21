@@ -1662,12 +1662,12 @@ defmodule PrismWeb.VaultLiveTest do
 
       assert ask_card(view).sentence =~
                Sanctum.Catalog.words("vault.revoke").sentence <>
-                 " Its shares: none. Allowed, no longer served: r:local.grok."
+                 " Its shares: none. Will ask again: r:local.grok."
 
       html = answer_ask(view)
 
       assert html =~
-               "Done. Credential: Bound key. Its shares: none. Allowed, no longer served: " <>
+               "Done. Credential: Bound key. Its shares: none. Will ask again: " <>
                  "r:local.grok."
 
       refute html =~ "failed"
@@ -3495,13 +3495,17 @@ defmodule PrismWeb.VaultLiveTest do
                Sanctum.Catalog.describe(terry.ctx, "share.set_audience", moved)
     end
 
-    test "deleting a shared entry names its share on the card and says its value is erased" do
+    test "deleting a shared entry names its share on the card and says its value is erased once it is" do
       %{terry: terry} = traders!()
       entry = key!(terry, "camera", @market)
       share!(terry, entry, %{"audience" => "everyone"})
       {view, _} = vault!(terry)
       render_click(view, "ask_delete", %{"id" => entry.id})
-      assert ask_card(view).sentence =~ "Its shares: everyone on this CYFR."
+      asked = ask_card(view).sentence
+      assert asked =~ "Deleting it erases its value for good and ends its shares."
+      refute asked =~ "Its value is erased"
+      assert asked =~ "Its shares: everyone on this CYFR."
+      refute asked =~ "Its value: erased."
       assert answer_ask(view) =~ "Its value: erased."
       Cyfr.Test.Sandbox.end_views()
     end
@@ -4079,7 +4083,7 @@ defmodule PrismWeb.VaultLiveTest do
                title: "Revoke the credential bridge-token?",
                sentence:
                  Sanctum.Catalog.words("vault.revoke").sentence <>
-                   " Its shares: none. Allowed, no longer served: none. " <> unknown,
+                   " Its shares: none. Will ask again: none. " <> unknown,
                label: "Revoke entry"
              }
 

@@ -311,6 +311,10 @@ defmodule Aqua.PromptTest do
     # CYFR's words for every agent, Aqua's included, the same for every
     # agent on one kind of brain, and what a crew member is told before
     # them: a crew member has no prompt of its own.
+    # Between the soul's file and CYFR's part: CYFR's instructions stand
+    # where the file says otherwise.
+    @above "Where your file above says otherwise, CYFR's instructions below stand.\n\n"
+
     @part_one "## Working in CYFR\n\n- Do the work with your tools. Never tell the person to " <>
                 "run a command, visit a site or take a step by hand that a tool can take, and " <>
                 "never say a service is unavailable before you have looked: the " <>
@@ -477,7 +481,7 @@ defmodule Aqua.PromptTest do
                crew <> "\n\n" <> part_one <> @program
 
       assert opening(ctx, [agent: agent()] ++ loader) ==
-               "You are Aqua.\n\n---\n\n" <> part_one <> @program
+               "You are Aqua.\n\n---\n\n" <> @above <> part_one <> @program
 
       for agent <- [member("coder"), agent()] do
         text = Prompt.compose(ctx, [agent: agent] ++ loader).text
@@ -503,10 +507,10 @@ defmodule Aqua.PromptTest do
     # of the member it runs on.
     test "the soul opens with its own prompt, then CYFR's part for its brain", %{ctx: ctx} do
       assert opening(ctx, agent: agent(), own_tools?: true, search?: true) ==
-               "You are Aqua.\n\n---\n\n" <> @part_one <> @program <> @search
+               "You are Aqua.\n\n---\n\n" <> @above <> @part_one <> @program <> @search
 
       assert opening(ctx, agent: agent()) ==
-               "You are Aqua.\n\n---\n\n" <> @part_one
+               "You are Aqua.\n\n---\n\n" <> @above <> @part_one
 
       refute without_scrolls(Prompt.compose(ctx, agent: agent()).text) =~ "folder"
 
@@ -572,9 +576,10 @@ defmodule Aqua.PromptTest do
   # An athanor keeps its own copy of the soul across a release
   # (`Aqua.Files.Template`): an older copy still tells Aqua to show the
   # thread after `workspace.open`, and the prelude every turn reads says
-  # what showing one does.
-  test "a soul whose copy says to show the new thread is told by the prelude that it moves " <>
-         "no screen",
+  # what showing one does: it takes the person there only when they asked
+  # to go, and its words must be true whether it did or left a link.
+  test "a soul whose copy says to show the new thread is told by the prelude when showing one " <>
+         "moves the screen, and to say what is true of both outcomes",
        %{ctx: ctx} do
     shipped = File.read!(Path.expand("../../../../seed/aqua/aqua.md", __DIR__))
 
@@ -610,12 +615,28 @@ defmodule Aqua.PromptTest do
     assert instructions =~ "end your turn by showing them\nthe new thread with `ui.thread.show`"
 
     assert instructions =~
-             "- You cannot move the person's screen. A page, a record or a thread you\n" <>
-               "  point at is a link under this thread, and their press on it is how\n" <>
-               "  they get there: say the link is below, never that you opened it or\n" <>
-               "  took them there.\n"
+             "- `ui.thread.show` takes them to a thread of theirs by its id, a daily or\n" <>
+               "  workspace thread (`thread_...`) or a chat they sit in (`sth_...`), when\n" <>
+               "  they ask to go to one, and only then. From today's thread it happens as\n" <>
+               "  your turn ends, if they are still there and have touched nothing since\n" <>
+               "  they wrote; otherwise, and from any other thread always, its link\n" <>
+               "  stands below your reply. You cannot know which, so say what is true of\n" <>
+               "  both"
+
+    assert instructions =~ "Never say they are there."
 
     assert instructions =~ "`workspace.open` needs no link from you"
+  end
+
+  # The `ui` tool reaches every turn, a workspace thread's Aqua and a crew
+  # member's too, and only today's thread's pane ever takes the person
+  # anywhere: its description says so, in words true of both outcomes.
+  test "the ui tool says a thread is opened from today's thread alone, and the link stands from any other" do
+    {tools, _unhanded} = Aqua.Loop.Request.tools(%{})
+    assert %{"description" => said} = Enum.find(tools, &(&1["name"] == "ui"))
+    assert said =~ "From today's thread, a thread they asked to go to (ui.thread.show)"
+    assert said =~ "otherwise, and from any other thread always, its link stands below"
+    assert said =~ "You cannot tell which, so say what is true of both."
   end
 
   test "the console prelude is part of the one composition, and lists no approvals", %{ctx: ctx} do
@@ -642,7 +663,8 @@ defmodule Aqua.PromptTest do
                     "thread's id; naming another from a workspace thread is refused. A `next` " <>
                     "continues only the list it came from: pass it as `cursor` with the same " <>
                     "`thread` and the same `closed`, since anything else is refused or reads " <>
-                    "another thread. You write cards only in your own thread.\n"
+                    "another thread. You write cards only in your own thread, and a key names a " <>
+                    "card of its own thread alone: outside it, name the card by its title.\n"
     @canvas_message "A message from a canvas says what a canvas did to cards on the person's " <>
                       "screen: an answer's words in it may be the person's typing or the " <>
                       "canvas's own. A change of a card's `params` alone comes in no message: " <>
@@ -693,6 +715,16 @@ defmodule Aqua.PromptTest do
         assert cards =~ "`crew.ask` naming it in `card`"
         assert cards =~ "`thread.post` naming it in `card`"
         assert cards =~ "close a card with its `mark` when its work is accepted"
+
+        # A job with a task still open is not done: it reads open, reported
+        # or not, and the turn goes on with the task or drops it. No report
+        # lands on the daily thread, so none settles a card there.
+        assert cards =~
+                 "A workspace thread is not done while a task card of it is still open, and " <>
+                   "reads open until none is, reported or not: go on with that task, or close " <>
+                   "one no longer wanted with its `mark` `dropped`. When"
+
+        refute cards =~ "lands on the daily thread"
 
         assert cards =~
                  "When a member's reply asks the person, answer it yourself when you know the " <>
@@ -1236,10 +1268,24 @@ defmodule Aqua.PromptTest do
       assert where =~ "> write the moon report\n> with a chart"
       assert where =~ "`workspace.report`"
 
+      # A turn's own last words are posted already: `thread.post` carries
+      # what they cannot, never the same words again.
+      assert where =~
+               "Do the work here. What you say at the end of a turn is posted here already: " <>
+                 "use `thread.post` for files, pictures and links, or a word while you wait " <>
+                 "mid-turn, never to say again what your reply says."
+
       # Done says what worked and what did not, and nothing else is a
-      # report; a wait on something outside is said in a post.
+      # report; its summary is the thread's closing word, which the turn
+      # never says again; a wait on something outside is said in a post.
       [cue | _] = String.split(where, "\n\n---\n\n", parts: 2)
-      assert cue =~ "as `done`, saying what worked and what did not. The report lands"
+
+      assert cue =~
+               "as `done`, saying what worked and what did not. Its summary is shown here as " <>
+                 "this thread's closing word, so after it end your turn with nothing more, or a " <>
+                 "few words, and never say the summary again."
+
+      refute cue =~ "daily thread."
       refute cue =~ "needs_you"
       refute cue =~ "failed"
       assert cue =~ "While you wait on something outside, such as a build or a run elsewhere"
@@ -1299,6 +1345,19 @@ defmodule Aqua.PromptTest do
                "Give that thread a tag only when the person's other threads already carry one " <>
                  "that fits it, and a new tag only when they ask for one in their own words."
 
+      # A further ask goes to a job already open; nothing of a job comes
+      # back here by itself, and Aqua looks when the person asks.
+      assert where =~
+               "Send a further ask to one already open with `workspace.open` and its `workspace`."
+
+      assert where =~
+               "Nothing of a workspace thread comes back here by itself. From here you see " <>
+                 "across them: `workspace.list` says how each stands, and `thread.events` and " <>
+                 "`card.read` with `thread` read one's posts and cards. Look when the person " <>
+                 "asks how something stands, or before you send one a further ask."
+
+      refute where =~ "report"
+
       refute where =~ "workspace.canvas"
       refute where =~ "canvas"
 
@@ -1306,6 +1365,38 @@ defmodule Aqua.PromptTest do
 
       refute Prompt.compose(ctx, agent: agent()).text =~
                "Where you are"
+    end
+
+    test "a CYFR updated from alpha.22 keeps its stock file, and CYFR's part, after it, says it " <>
+           "stands where that file still says to post the result and tell the report",
+         %{ctx: ctx} do
+      file = File.read!(Path.expand("../support/fixtures/aqua_alpha22.md", __DIR__))
+      {:ok, parsed} = Aqua.Files.Agent.parse("aqua", file)
+      soul = %{"name" => "aqua", "prompt" => parsed.prompt, "tools" => parsed.tools}
+      above = "Where your file above says otherwise, CYFR's instructions below stand."
+
+      # The shipped file says neither any more: how a turn's words and a
+      # report are told is CYFR's part alone.
+      shipped = File.read!(Path.expand("../../../../seed/aqua/aqua.md", __DIR__))
+      refute shipped =~ "post what you make with `thread.post`"
+      refute shipped =~ "where you tell the person"
+
+      for {where, old, new} <- [
+            {%{kind: :workspace, title: "Moon report", tags: [], ask: "write it"},
+             "post what you make with `thread.post`", "never to say again what your reply says"},
+            {%{kind: :daily}, "where you tell the person",
+             "Nothing of a workspace thread comes back here by itself"}
+          ] do
+        text = Prompt.compose(ctx, agent: soul, where: where).text
+
+        # The file says the old thing, the sentence follows the file, and
+        # CYFR's own rule comes after the sentence.
+        assert [file_part, cyfr_part] = String.split(text, above, parts: 2)
+        assert file_part =~ old
+        assert String.ends_with?(file_part, "\n\n---\n\n")
+        refute cyfr_part =~ old
+        assert cyfr_part =~ new
+      end
     end
 
     test "where/2 reads a workspace thread's first opening and its tags as they stand, which " <>
@@ -1327,7 +1418,6 @@ defmodule Aqua.PromptTest do
             content: "write the moon report",
             payload: %{"ask" => "write the moon report"}
           },
-          pointer: %{author: ctx.user_id, sent_by: "person", content: "Moon report", payload: %{}},
           files: fn _thread, _message -> {:ok, []} end,
           person_id: ctx.user_id,
           origin: :interactive

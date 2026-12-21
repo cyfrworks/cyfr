@@ -150,7 +150,6 @@ defmodule Sanctum.InvitationsTest do
           content: "own work",
           payload: %{}
         },
-        pointer: %{author: "aqua", sent_by: "aqua", content: "Own work", payload: %{}},
         files: fn _thread, _message -> {:ok, []} end,
         person_id: user.id,
         origin: :interactive

@@ -594,7 +594,6 @@ defmodule Aqua.Providers.ThreadsTest do
           content: "the board",
           payload: %{"ask" => "the board"}
         },
-        pointer: %{author: "aqua", sent_by: "aqua", content: "Board", payload: %{}},
         files: fn _thread, _message -> {:ok, []} end,
         person_id: ctx.user_id,
         origin: :interactive

@@ -302,7 +302,6 @@ defmodule Aqua.Providers.CardTest do
           content: "plan the party",
           payload: %{"ask" => "plan the party"}
         },
-        pointer: %{author: "aqua", sent_by: "aqua", content: "Party", payload: %{}},
         files: fn _thread, _message -> {:ok, []} end,
         person_id: ctx.user_id,
         origin: :interactive

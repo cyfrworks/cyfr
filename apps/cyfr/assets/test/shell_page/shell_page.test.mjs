@@ -693,6 +693,17 @@ describe("the desktop's keys", () => {
     assert.equal(desktopKey({key: "Enter", target: el(["#chat-sheet"])}), true)
   })
 
+  // After Aqua takes the person somewhere the keyboard is on the panel's
+  // sheet (`aqua:taken`): keys typed on there launch no app from the picker
+  // and close no window on the canvas arrived at; on the page's body they
+  // would.
+  test("after a take, keys typed on the panel's sheet are none of the desktop's", () => {
+    for (const key of ["Enter", "Escape", "ArrowLeft", "a"]) {
+      assert.equal(desktopKey({key, target: el(["#aqua-panel-sheet"])}), false, key)
+    }
+    for (const key of ["Enter", "Escape", "ArrowLeft"]) assert.equal(desktopKey({key, target: el([])}), true, key)
+  })
+
   // Sol's probe (#3433): Enter on a dock control activates that control
   // alone; reaching the picker too, it would launch a tincture behind it.
   test("Enter on a dock control is not also the picker keynav", () => {

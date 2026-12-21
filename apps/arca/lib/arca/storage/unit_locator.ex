@@ -60,9 +60,10 @@ defmodule Arca.Storage.UnitLocator do
   row names it: the write is then the unit's one-object commit
   (`Arca.Overlay`). A grammar whose units are made by their own verbs
   answers false, and a plain write into such a unit is refused until
-  the unit exists. False when the locator does not say.
+  the unit exists; one that refuses this unit alone answers the refusal
+  the writer reads. False when the locator does not say.
   """
-  @callback creates_by_write?(unit :: Arca.Storage.path()) :: boolean()
+  @callback creates_by_write?(unit :: Arca.Storage.path()) :: boolean() | {:error, term()}
 
   @doc """
   Whether a directory unit is committed whole by every ordinary write: a
@@ -314,7 +315,7 @@ defmodule Arca.Storage.UnitLocator do
   unit, as the root's locator answers (`c:creates_by_write?/1`); false
   for a locator that does not say.
   """
-  @spec creates_by_write?(Arca.Storage.path()) :: boolean()
+  @spec creates_by_write?(Arca.Storage.path()) :: boolean() | {:error, term()}
   def creates_by_write?([root | _] = unit) when is_binary(root) do
     locator = Map.fetch!(impl!(), root)
 

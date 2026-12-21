@@ -1228,6 +1228,42 @@ defmodule Cyfr.CrossLanguageDriftTest do
     end
   end
 
+  test "an end that is no failure is the same set of causes, called the same, on the canvas, on CYFR's pages and at the command line" do
+    canvas =
+      "seed/entries/local/t/canvas/*/src/model.ts"
+      |> tracked()
+      |> Enum.max_by(&(&1 |> Path.split() |> Enum.at(5)), Version)
+      |> read!()
+
+    for class <- Cyfr.Bus.Execution.no_failure() do
+      words = Cyfr.Bus.Execution.no_failure(class)
+      assert canvas =~ ~s(["#{Cyfr.Bus.Payload.cause(class)}", "#{words}"])
+    end
+
+    [_, listed] = Regex.run(~r/^const NO_FAILURE = \[([^\]]*)\];$/m, canvas)
+
+    excluded =
+      for [_, cause] <- Regex.scan(~r/"([a-z_]+)"/, listed), into: MapSet.new(), do: cause
+
+    assert excluded ==
+             MapSet.new(Cyfr.Bus.Execution.no_failure(), &to_string(Cyfr.Bus.Payload.cause(&1)))
+
+    # The command line's run says the same words, for the same classes
+    # (apps/codex/cmd/run.go badInput, badInputClasses).
+    run = read!("apps/codex/cmd/run.go")
+    [_, words] = Regex.run(~r/^const badInput = "([^"]*)"$/m, run)
+    [_, classes] = Regex.run(~r/^var badInputClasses = \[\]string\{([^}]*)\}$/m, run)
+    said = for [_, class] <- Regex.scan(~r/"([a-z_]+)"/, classes), do: class
+
+    assert said != [] and
+             Enum.sort(said) ==
+               Cyfr.Bus.Execution.no_failure()
+               |> Enum.filter(&(Cyfr.Bus.Execution.no_failure(&1) == words))
+               |> Enum.map(&to_string/1)
+               |> Enum.sort(),
+           "the command line calls #{inspect(said)} #{inspect(words)}, which the server does not"
+  end
+
   test "every copy of model:chat is the model crate's, byte for byte" do
     # The interface is the model reagents' own; a guest that speaks it (the
     # chat fixture, a later model reagent) copies the crate's file.

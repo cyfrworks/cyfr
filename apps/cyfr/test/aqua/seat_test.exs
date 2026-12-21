@@ -249,9 +249,11 @@ defmodule Aqua.SeatTest do
     [opening, context] = String.split(params["system"], @context, parts: 2)
 
     # As the model is handed it: the rule's stand-in made the room's mark.
+    # CYFR's part opens by saying it stands where the file says otherwise.
     assert opening ==
              seat_prompt() <>
                "\n\n---\n\n" <>
+               "Where your file above says otherwise, CYFR's instructions below stand.\n\n" <>
                Aqua.Reader.deliver(
                  Instances.a(),
                  Aqua.Prompt.briefing(Instances.a(), false, false, false, true, true),

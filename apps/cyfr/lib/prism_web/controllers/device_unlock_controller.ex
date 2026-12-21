@@ -49,6 +49,9 @@ defmodule PrismWeb.DeviceUnlockController do
   cannot show this CYFR's confirmations (`Prima.Confirmation.first_app/0`).
   The app's pages name its release (`CYFR/0.6.0-alpha.22`); a package of no
   release is versioned `0.0.x` and is no older app, as a browser is none.
+  Nor is an app of this CYFR's own release or a later one: a tree before
+  the release that raised `first_app/0` still carries the release it
+  follows (`Prima.Version.current/0`), and so does the app built from it.
 
   It is the client's own word, so it chooses a page's words and what is
   drawn there and nothing else: no check that decides what is accepted
@@ -59,7 +62,8 @@ defmodule PrismWeb.DeviceUnlockController do
     with [_all, release] <- Regex.run(~r{(?:\A|\s)CYFR/(\S+)}, user_agent),
          {:ok, %Version{} = version} <- Version.parse(release) do
       {version.major, version.minor} != {0, 0} and
-        Version.compare(version, Prima.Confirmation.first_app()) == :lt
+        Version.compare(version, Prima.Confirmation.first_app()) == :lt and
+        Version.compare(version, Prima.Version.current()) == :lt
     else
       _none -> false
     end

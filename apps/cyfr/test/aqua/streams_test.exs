@@ -501,12 +501,18 @@ defmodule Aqua.StreamsTest do
 
       assert ["Ada", "Bob", "@" <> _handle] = shared["people"]
 
+      # A job that reported holds its report, its closing word, unread.
       assert own == [
-               listed_as(ada, done.id, %{"kind" => "workspace", "title" => "Find flights"}),
+               listed_as(ada, done.id, %{
+                 "kind" => "workspace",
+                 "title" => "Find flights",
+                 "unread" => 1
+               }),
                listed_as(ada, waiting.id, %{
                  "kind" => "workspace",
                  "title" => "Pick a hotel",
-                 "waits_on_you" => true
+                 "waits_on_you" => true,
+                 "unread" => 1
                }),
                listed_as(ada, work.id, %{
                  "kind" => "workspace",

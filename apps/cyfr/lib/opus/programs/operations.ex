@@ -1908,6 +1908,12 @@ defmodule Opus.Programs.Operations do
   defp brain_refusal(:lost, name, :check),
     do: {:timeout, "#{name} did not answer CYFR's check in time."}
 
+  defp brain_refusal(:installing, name, _act),
+    do: {:conflict, "#{name} is being installed. Check it once that is over."}
+
+  defp brain_refusal(:not_installed, name, _act),
+    do: {:conflict, "#{name} is not installed: its install failed. Install it again."}
+
   defp brain_refusal(:not_signed_in, name, _act),
     do: {:conflict, "#{name}'s own account answer does not say it signed in; sign in again."}
 

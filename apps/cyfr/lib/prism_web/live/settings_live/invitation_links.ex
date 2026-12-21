@@ -212,20 +212,21 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
             title={way.link}
           >{way.link}</code>
           <div class="flex flex-wrap gap-2">
-            <.button
+            <.copy_button
+              text={way.link}
+              label="Copy link"
+              variant="primary"
+              size="md"
               data-test={way.test <> "copy"}
-              phx-click={JS.dispatch("phx:clipboard", detail: %{text: way.link})}
-            >
-              Copy link
-            </.button>
-            <.button
+            />
+            <.copy_button
+              label="Copy QR code"
               variant="secondary"
+              size="md"
               class="hidden"
               data-test={way.test <> "copy-qr"}
               data-qr-copy
-            >
-              Copy QR code
-            </.button>
+            />
             <.button variant="secondary" data-test={way.test <> "save-qr"} data-qr-save>
               Save QR code
             </.button>

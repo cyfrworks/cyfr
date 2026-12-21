@@ -54,12 +54,10 @@ defmodule Prima.OutboxRecordTest do
 
   test "the rosters are closed" do
     assert OutboxRecord.kinds() ==
-             ~w(schedule_outcome crew_request crew_reply workspace_open workspace_report card_send canvas_send brain_forget)
+             ~w(schedule_outcome crew_request crew_reply workspace_open card_send canvas_send brain_forget)
 
     assert OutboxRecord.source_kinds() == ~w(schedule_occurrence message turn thread)
     assert OutboxRecord.reply_outcomes() == ~w(done failed cancelled uncertain)
-    assert OutboxRecord.report_outcomes() == ~w(done error)
-    assert OutboxRecord.max_report_files() == 10
     assert OutboxRecord.max_output_bytes() == 64 * 1024
     assert OutboxRecord.max_reply_bytes() == 32 * 1024
   end
@@ -158,99 +156,6 @@ defmodule Prima.OutboxRecordTest do
           %{revision: "7"}
         ] do
       assert_raise FunctionClauseError, fn -> OutboxRecord.canvas_send(canvas_send(bad)) end
-    end
-  end
-
-  defp report(attrs) do
-    Map.merge(
-      %{
-        athanor_id: "ath_1",
-        workspace_id: "thr_work",
-        title: "Moon report",
-        turn_id: "turn_1",
-        moved_at: @at,
-        outcome: "done",
-        summary: "written",
-        attachments: [%{"message_id" => "msg_post", "stored_name" => "0-chart.png"}],
-        read_threads: ["thr_daily", "thr_board", "thr_daily"],
-        person_id: "usr_1",
-        origin: :interactive
-      },
-      attrs
-    )
-  end
-
-  test "a report is a record of its workspace thread at the move, with the turn's read threads" do
-    for outcome <- OutboxRecord.report_outcomes() do
-      assert %OutboxRecord{
-               source_kind: "thread",
-               source_id: "thr_work",
-               source_revision: "2026-11-05T12:00:00.000001Z",
-               kind: "workspace_report",
-               snapshot: %{
-                 "workspace_id" => "thr_work",
-                 "title" => "Moon report",
-                 "turn_id" => "turn_1",
-                 "outcome" => ^outcome,
-                 "summary" => "written",
-                 "truncated" => false,
-                 "attachments" => [
-                   %{"message_id" => "msg_post", "stored_name" => "0-chart.png"}
-                 ],
-                 "read_threads" => ["thr_board", "thr_daily"],
-                 "person_id" => "usr_1",
-                 "origin" => "interactive"
-               }
-             } = record = OutboxRecord.workspace_report(report(%{outcome: outcome}))
-
-      assert OutboxRecord.report_threads(record) == ["thr_board", "thr_daily"]
-    end
-
-    assert %{snapshot: %{"truncated" => true, "summary" => cut}} =
-             OutboxRecord.workspace_report(report(%{summary: String.duplicate("é", 20_000)}))
-
-    assert byte_size(cut) <= 32 * 1024 and String.valid?(cut)
-  end
-
-  test "a report carries only files of posts, ten at most" do
-    assert_raise ArgumentError, fn ->
-      OutboxRecord.workspace_report(report(%{attachments: [%{"path" => "notes/x.md"}]}))
-    end
-
-    eleven = for n <- 1..11, do: %{"message_id" => "msg_#{n}", "stored_name" => "0-x"}
-
-    assert_raise FunctionClauseError, fn ->
-      OutboxRecord.workspace_report(report(%{attachments: eleven}))
-    end
-
-    for outcome <- ~w(failed cancelled needs_you) do
-      assert_raise FunctionClauseError, fn ->
-        OutboxRecord.workspace_report(report(%{outcome: outcome}))
-      end
-    end
-  end
-
-  test "only the server's error report may name no turn" do
-    assert %{snapshot: %{"turn_id" => nil, "opening_id" => "msg_opening", "outcome" => "error"}} =
-             OutboxRecord.workspace_report(
-               report(%{turn_id: nil, opening_id: "msg_opening", outcome: "error"})
-             )
-
-    # Naming no turn, it names the refused opening whose report it is.
-    assert_raise FunctionClauseError, fn ->
-      OutboxRecord.workspace_report(report(%{turn_id: nil, outcome: "error"}))
-    end
-
-    for outcome <- OutboxRecord.report_outcomes() -- ["error"] do
-      assert_raise FunctionClauseError, fn ->
-        OutboxRecord.workspace_report(
-          report(%{turn_id: nil, opening_id: "msg_opening", outcome: outcome})
-        )
-      end
-    end
-
-    assert_raise FunctionClauseError, fn ->
-      OutboxRecord.workspace_report(report(%{turn_id: "", outcome: "error"}))
     end
   end
 
@@ -410,6 +315,9 @@ defmodule Prima.OutboxRecordTest do
 
       assert OutboxRecord.from_stored(row) == {:ok, record}
       assert OutboxRecord.from_stored(%{row | kind: "crew_note"}) == {:error, :unreadable}
+      # A workspace thread's report is a record no more: one an earlier
+      # release left pending reads as none, so nothing acts on it.
+      assert OutboxRecord.from_stored(%{row | kind: "workspace_report"}) == {:error, :unreadable}
       assert OutboxRecord.from_stored(%{row | source_kind: "room"}) == {:error, :unreadable}
     end
   end

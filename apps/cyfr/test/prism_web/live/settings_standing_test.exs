@@ -174,7 +174,10 @@ defmodule PrismWeb.SettingsStandingTest do
     {view, _} = mount_athanor(conn, "/settings/devices", athanor)
     assert PrismWeb.DeviceUnlockController.shell?(:sys.get_state(view.pid).socket.assigns.context)
     row = ~s([data-test="session"][data-id="#{answer.session_id}"])
-    assert has_element?(view, row, "this browser")
+    # The app's own session says it is the app, never a browser.
+    assert has_element?(view, row, "The CYFR app")
+    assert has_element?(view, row <> ~s( [data-test="session-here"]), "this app")
+    refute has_element?(view, row, "this browser")
     refute has_element?(view, row <> " button", "Sign out")
 
     # Account, on the same screen, offers no Sign out of the page's own.

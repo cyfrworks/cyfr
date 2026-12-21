@@ -135,7 +135,6 @@ defmodule PrismWeb.CanvasLiveTest do
           content: title,
           payload: %{"ask" => title}
         },
-        pointer: %{author: user.user_id, sent_by: "person", content: title, payload: %{}},
         files: fn _thread, _message -> {:ok, []} end,
         person_id: user.user_id,
         origin: :interactive

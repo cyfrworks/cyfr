@@ -1275,16 +1275,20 @@ defmodule Sanctum.SharedThreads do
   Set the person's own switch in the thread, whether their Aqua is told
   of a change to the thread's state, whoever made it, their own among
   them (`tell_aqua`), under the thread's lock and through their seat.
-  Turning it off clears the seat's marks. Answers the switch as it
-  stands.
+  Turning it off clears the seat's marks. Their other screens alone are
+  told. Answers the switch as it stands.
   """
   @spec tell_aqua(Prima.Instance.t(), String.t(), String.t(), boolean()) ::
           {:ok, %{tell_aqua: boolean()}} | {:error, term()}
   def tell_aqua(instance, user_id, thread_id, on)
       when is_binary(user_id) and is_binary(thread_id) and is_boolean(on) do
     case Arca.SharedThreadMembers.tell_aqua(server(instance), thread_id, user_id, on) do
-      {:ok, seat} -> {:ok, Map.take(seat, [:tell_aqua])}
-      {:error, reason} -> refused(reason, thread_id)
+      {:ok, seat} ->
+        Sanctum.Telemetry.shared_thread(instance, :changed, thread_id, [user_id])
+        {:ok, Map.take(seat, [:tell_aqua])}
+
+      {:error, reason} ->
+        refused(reason, thread_id)
     end
   end
 

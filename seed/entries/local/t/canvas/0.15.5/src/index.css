@@ -57,6 +57,9 @@ body {
 main {
   padding: 28px 32px 116px;
   display: grid;
+  /* One column the page's own width, so a line that does not wrap, as the
+     finished cards' titles, is cut there instead of widening it. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 22px;
 }
 
@@ -74,6 +77,10 @@ main.stacked {
 
 .today h1 {
   margin: 0;
+  /* A name of one long word wraps where it must, as a card's title does,
+     so it never widens the page. */
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 22px;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -114,6 +121,7 @@ main.stacked {
 
 .column {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 22px;
   align-content: start;
   min-width: 0;
@@ -516,7 +524,7 @@ div.run {
    holds, a group's tiles inside it. */
 .items {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   align-items: start;
   gap: 12px;
   padding: 0 var(--inset) 10px;
@@ -685,7 +693,7 @@ section > .jobs {
 
 .inside {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
   align-items: start;
   gap: 8px;
 }
