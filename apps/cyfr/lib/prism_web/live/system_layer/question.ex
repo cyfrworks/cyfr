@@ -905,7 +905,7 @@ defmodule PrismWeb.SystemLayer.Question do
   # A reagent's answers stand on its own page, which its row in the
   # Compendium opens by "Run" and its name.
   defp take_back({:tool, _key}, _name),
-    do: "Take it back under What Aqua may use, in Settings."
+    do: "Take it back under Tool Permissions on Aqua's page, in Settings."
 
   defp take_back(_line, name),
     do:

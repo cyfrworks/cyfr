@@ -25,10 +25,10 @@
  * A step a press came to is gone to, by the presses the pages have: a
  * page of Settings is opened; Settings is closed for anything else, and
  * the hand's screen turned to the strip or the canvas, or the panel to
- * today's messages. Each is the event the person's own press sends, and no
+ * today's messages. A part of a page the address names is opened by it. Each is the event the person's own press sends, and no
  * more. A step the page opens on goes nowhere. A target that is not on the screen
  * (its page closed, another thread shown, scrolled away) is said by
- * `data-away`, and "Take me there" goes the same way. One that is only
+ * `data-away` and to the server (`away`), and "Take me there" goes the same way. One that is only
  * being drawn again, or on its way after a press, is waited for first. The
  * offer nobody has answered (`data-offer`) follows nobody: it is drawn only
  * where what it points at is.
@@ -125,7 +125,7 @@ const Walkthrough = {
     this.onKey = (event) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
       event.preventDefault()
-      this.card()?.querySelector('[data-test="walkthrough-leave"]')?.click()
+      this.pushEventTo(this.el, "leave", {})
     }
     this.onClick = (event) => {
       if (event.target?.closest?.('[data-test="walkthrough-go"]')) this.go()
@@ -194,8 +194,16 @@ const Walkthrough = {
       act()
     }
     if (place === "page") {
-      if (window.location.pathname === new URL(page, window.location.origin).pathname) this.going = null
-      else once("page", () => this.js().navigate(page))
+      const to = new URL(page, window.location.origin)
+      if (window.location.pathname !== to.pathname) once("page", () => this.js().navigate(page))
+      else {
+        // On the page already, the part the address names is opened by it.
+        if (to.hash && !this.going.page) {
+          window.history.replaceState(window.history.state, "", to.hash)
+          window.dispatchEvent(new Event("hashchange"))
+        }
+        this.going = null
+      }
     } else if (settingsOpen()) {
       once("close", () => this.pushEventTo("#shell-page", "show_canvas", {}))
     } else if (place === "messages" || this.hand()) {
@@ -273,7 +281,9 @@ const Walkthrough = {
 
     if (ring) this.until = now + LOST_MS
     const offer = this.el.dataset.offer !== undefined
-    this.flag("away", !ring && !offer && now > this.until)
+    const away = !ring && !offer && now > this.until
+    if (away && this.el.dataset.away === undefined) this.pushEventTo(this.el, "away", {})
+    this.flag("away", away)
 
     this.draw(this.el.querySelector("#walkthrough-ring"), ring && {
       left: ring.left, top: ring.top, width: ring.width, height: ring.height

@@ -137,27 +137,23 @@ defmodule PrismWeb.AquaLiveTest do
     refute Arca.exists?(Sanctum.Context.actor(their_ctx), Aqua.Files.Path.agent_file("tom"))
   end
 
-  test "Aqua's page leads to what Aqua may use by one row, and draws none of it", %{conn: conn} do
+  test "Aqua's page draws nothing of Tool Permissions until its button opens it", %{conn: conn} do
     user = test_user()
     mine = Sanctum.Test.People.athanor!(user.user_id)
     {view, _html} = conn |> log_in_user(user) |> mount_athanor("/aqua", mine)
 
-    assert has_element?(view, "#aqua-permissions", "What Aqua may use")
+    assert has_element?(view, "#aqua-permissions", "Tool Permissions")
     refute has_element?(view, "#aqua-may-use")
-    refute has_element?(view, "#aqua-may-use-panel")
     refute has_element?(view, "#aqua-tools-mode")
     refute has_element?(view, ~s([data-test="aqua-group"]))
     refute has_element?(view, "#aqua-scrolls-section")
 
-    to = "/a/#{Sanctum.Tenancy.Athanors.route_slug(mine)}/aqua/tools"
+    view
+    |> element(~s(#aqua-permissions [data-test="permissions-press"]), "Open")
+    |> render_click()
 
-    assert {:error, {:live_redirect, %{to: ^to}}} =
-             view
-             |> element(~s(#aqua-permissions a[data-test="aqua-tools-link"]), "Open")
-             |> render_click()
-
-    {tools, _html} = conn |> log_in_user(user) |> mount_athanor("/aqua/tools", mine)
-    assert has_element?(tools, "#aqua-may-use")
+    assert has_element?(view, "#aqua-may-use #aqua-tools-mode")
+    assert has_element?(view, "#aqua-may-use #aqua-scrolls-section")
   end
 
   test "/aqua?canvases=1 opens nothing special, and no link in the app points to it",
@@ -2656,7 +2652,7 @@ defmodule PrismWeb.AquaLiveTest do
         assert has_element?(view, "#aqua-connections", "OpenCode connected")
 
         refute has_element?(view, "#aqua-steps")
-        refute has_element?(view, "#aqua-page", "It needs one program or key to think with.")
+        refute has_element?(view, "#aqua-page", "It needs one program or key to run on.")
 
         # The walkthrough's set-up step points at that reason, and names the
         # button beside it.
@@ -3428,7 +3424,7 @@ defmodule PrismWeb.AquaLiveTest do
     test "S25 full reset after editing the prompt tells the truth about switched-off tools",
          %{conn: conn, ctx: ctx} do
       aqua_shipped!(ctx)
-      {tools, _} = mount_athanor(conn, "/aqua/tools")
+      {tools, _} = mount_permissions(conn)
 
       tools
       |> element(entry_box("#aqua-group-family-execution", "execution.run"))
@@ -3614,7 +3610,7 @@ defmodule PrismWeb.AquaLiveTest do
              )
 
       refute has_element?(view, "#aqua-card-scout input[phx-click=editor_toggle_capability]")
-      {tools, _html} = mount_athanor(conn, "/aqua/tools")
+      {tools, _html} = mount_permissions(conn)
       assert has_element?(tools, "#aqua-may-use input[phx-click=editor_toggle_capability]")
     end
 
@@ -3882,7 +3878,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert html =~ "Shipped files"
       assert has_element?(view, "#aqua-about")
       assert has_element?(view, "#aqua-notes")
-      {tools, _html} = mount_athanor(conn, "/aqua/tools")
+      {tools, _html} = mount_permissions(conn)
       assert has_element?(tools, "#aqua-scrolls")
       assert has_element?(view, "#aqua-programs")
       refute has_element?(view, "#aqua-new-member")
@@ -7455,7 +7451,7 @@ defmodule PrismWeb.AquaLiveTest do
     test "the capability matrix is the soul's alone, its destructive rows among it",
          %{conn: conn, ctx: ctx} do
       :ok = member!(ctx, "explorer")
-      {tools, _html} = mount_athanor(conn, "/aqua/tools")
+      {tools, _html} = mount_permissions(conn)
       {view, _html} = mount_athanor(conn, "/aqua")
 
       assert has_element?(tools, ~s(#aqua-may-use input[phx-value-key="files.delete"]))
@@ -7956,7 +7952,7 @@ defmodule PrismWeb.AquaLiveTest do
       settled(fn -> has_element?(view, @pill, "Not set up") end, "the pill")
 
       assert words(view, "#aqua-page > div:first-child [data-explain]") == [
-               "Aqua is this CYFR's assistant. It needs one program or key to think with."
+               "Aqua is this CYFR's assistant. It needs one program or key to run on."
              ]
 
       assert words(view, "#aqua-step-connect [data-explain]") == ["One is enough."]
@@ -7999,7 +7995,7 @@ defmodule PrismWeb.AquaLiveTest do
       refute has_element?(view, "#aqua-ask")
 
       assert walkthrough_at(view) ==
-               {"Give Aqua something to think with", "aqua-step-connect"}
+               {"Let's set up Aqua", "aqua-step-connect"}
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -8468,7 +8464,7 @@ defmodule PrismWeb.AquaLiveTest do
       })
 
       {view, _html} = mount_athanor(conn, "/aqua")
-      {tools, _html} = mount_athanor(conn, "/aqua/tools")
+      {tools, _html} = mount_permissions(conn)
       group = "#aqua-group-family-schedule"
 
       settled(
@@ -8702,17 +8698,34 @@ defmodule PrismWeb.AquaLiveTest do
 
   # The turn the walkthrough's set-up step is at on this page, as its hook
   # takes it (`PrismWeb.SystemLayer.Walkthrough`): the title, and the id of
-  # the one thing its whole selector points at.
+  # the one thing its whole selector points at. Whatever the pill then reads,
+  # the walkthrough's other cards read the same (`PrismWeb.AquaLive.stands/1`).
   defp walkthrough_at(view) do
     drawn = view |> render() |> LazyHTML.from_fragment()
+    [pill] = drawn |> LazyHTML.query("#aqua-pill") |> LazyHTML.attribute("data-state")
+
+    stands =
+      Map.fetch!(
+        %{
+          "ready" => :answers,
+          "waits" => :waits,
+          "checking" => :waits,
+          "not-set-up" => :unset
+        },
+        pill
+      )
+
+    assert PrismWeb.AquaLive.stands(:sys.get_state(view.pid).socket.assigns.context) == stands
 
     [step] =
       for %{turns: _} = step <- PrismWeb.SystemLayer.Walkthrough.steps("first"), do: step
 
+    first = if stands == :unset, do: Map.merge(step, step.unset), else: step
+
     turn =
       step.turns
       |> Enum.reverse()
-      |> Enum.find(step, &Enum.any?(LazyHTML.query(drawn, &1.when)))
+      |> Enum.find(first, &Enum.any?(LazyHTML.query(drawn, &1.when)))
 
     assert [id] = drawn |> LazyHTML.query(turn.target) |> LazyHTML.attribute("id")
     {turn.title, id}

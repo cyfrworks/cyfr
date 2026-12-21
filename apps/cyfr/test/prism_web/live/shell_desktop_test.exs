@@ -1622,6 +1622,13 @@ defmodule PrismWeb.ShellDesktopTest do
       to = "/a/#{Sanctum.Tenancy.Athanors.route_slug(athanor)}/schedules"
       assert_push_event(view, "navigate", %{to: ^to})
 
+      # A part of a page has a key too, one every link to it goes by: a
+      # button made while it was a page of its own opens it still.
+      verb!(view, main, :settings, %{"page" => "aqua_tools"})
+      to = "/a/#{Sanctum.Tenancy.Athanors.route_slug(athanor)}/aqua#aqua-permissions"
+      assert_push_event(view, "navigate", %{to: ^to})
+      assert dropped(view) == 1
+
       # The page moves under the desktop's own hook; the desktop stays, its
       # canvas held and live.
       assert Process.alive?(view.pid)

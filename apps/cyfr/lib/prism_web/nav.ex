@@ -36,10 +36,16 @@ defmodule PrismWeb.Nav do
 
   @typedoc """
   A setting a page holds: its name, where on the page it stands (a
-  fragment or a query, after the page's path) and what else it is found
-  by.
+  fragment or a query, after the page's path), what else it is found by,
+  and, for one that is led to by name, its key, one of no page's
+  (`address/2`).
   """
-  @type setting :: %{label: String.t(), at: String.t(), words: [String.t()]}
+  @type setting :: %{
+          optional(:key) => String.t(),
+          label: String.t(),
+          at: String.t(),
+          words: [String.t()]
+        }
 
   # The desktop, the athanor's own address under `/a/<athanor>`.
   @desktop_path "/"
@@ -55,16 +61,14 @@ defmodule PrismWeb.Nav do
       words: ~w(assistant model provider brain crew),
       settings: [
         %{label: "Keys for Aqua", at: "#aqua-keys", words: ~w(key api provider)},
-        %{label: "Programs for Aqua", at: "#aqua-programs", words: ~w(program harness install)}
+        %{label: "Programs for Aqua", at: "#aqua-programs", words: ~w(program harness install)},
+        %{
+          key: "aqua_tools",
+          label: "Tool Permissions",
+          at: "#aqua-permissions",
+          words: ~w(tools permissions allow approval mcp scrolls browser)
+        }
       ]
-    },
-    %{
-      key: "aqua_tools",
-      label: "What Aqua may use",
-      path: "/aqua/tools",
-      icon: "sliders",
-      section: :you,
-      words: ~w(tools permissions allow approval mcp scrolls browser)
     },
     %{
       key: "settings",
@@ -347,6 +351,20 @@ defmodule PrismWeb.Nav do
   @doc "The page whose `active_nav` is `key`, or nil."
   @spec item(String.t() | nil) :: item() | nil
   def item(key), do: Enum.find(@items, &(&1.key == key))
+
+  @doc """
+  The path of what `key` names, a page or a part of one, for a person shown
+  it, or nil: what a canvas's `settings` opens by, and every link to such a
+  part.
+  """
+  @spec address(String.t(), boolean()) :: String.t() | nil
+  def address(key, administrator? \\ false) do
+    Enum.find_value(items(administrator?), fn item ->
+      if item.key == key,
+        do: item.path,
+        else: Enum.find_value(item[:settings] || [], &(&1[:key] == key && item.path <> &1.at))
+    end)
+  end
 
   @doc "The DOM id a surface gives a page's link: `settings-icon-api-keys`."
   @spec dom_id(String.t(), String.t()) :: String.t()

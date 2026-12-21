@@ -4680,7 +4680,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
                "Aqua offers the pack review, folder plugins/review, from acme/plugins at v1.2.0"
 
       for row <- [top, inner] do
-        sheet = PrismWeb.Focus.path(athanor, "/aqua/tools?pack_offer=" <> row.id)
+        sheet =
+          PrismWeb.Focus.path(athanor, "/aqua?pack_offer=" <> row.id <> "#aqua-permissions")
+
         assert pane |> element(card(row, "sheet")) |> render() =~ ~s(href="#{sheet}")
         assert pane |> element(card(row, "sheet")) |> render() =~ "Read its sheet"
         refute has_element?(pane, card(row, "save"))

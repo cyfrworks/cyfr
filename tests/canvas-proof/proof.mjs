@@ -5066,11 +5066,11 @@ async function stepPageReload(page, name) {
 
 // walkthrough: the first one, taken again from Tips and pressed through to
 // its end. At each step the ring is round what the step points at, the card
-// is on the screen whole and off its target, save over the canvas and a list
+// is on the screen whole and off its target, save over the canvas and a part of a page
 // longer than the screen leaves room beside (`corner`), and, in Chromium,
 // whose tree can be read, the card over Settings is inside Settings' dialog.
 // A press beside the card reaches the page under it, a reload goes on from
-// the step reached, and Escape in the card leaves Settings open.
+// the step reached, on the main screen and across the step that leaves it, and Escape in the card leaves Settings open.
 async function stepWalkthrough(page, name) {
   const card = "#walkthrough-card";
   const pressCard = (what) => page.click(`${card} [data-test="walkthrough-${what}"]`);
@@ -5125,10 +5125,11 @@ async function stepWalkthrough(page, name) {
   let inSettings = null;
   let live = null;
   let tabs = null;
-  for (let n = 1; n <= 7; n++) {
-    const step = await settled(`${n} of 7`);
+  let across = null;
+  for (let n = 1; n <= 10; n++) {
+    const step = await settled(`${n} of 10`);
     seen.push(step);
-    if (n === 2 && name === "chromium") {
+    if (n === 7 && name === "chromium") {
       const cdp = await page.context().newCDPSession(page);
       const { nodes } = await cdp.send("Accessibility.getFullAXTree");
       const by = new Map(nodes.map((node) => [node.nodeId, node]));
@@ -5144,14 +5145,14 @@ async function stepWalkthrough(page, name) {
       // the card and Shift+Tab comes back to it.
       const on = () => page.evaluate(() => document.activeElement.dataset.test || document.activeElement.closest("[id]").id);
       const order = [];
-      await page.focus('#aqua-permissions [data-test="aqua-tools-link"]');
+      await page.focus('#aqua-permissions [data-test="permissions-press"]');
       for (const key of ["Tab", "Tab", "Shift+Tab", "Shift+Tab"]) {
         await page.keyboard.press(key);
         order.push(await on());
       }
-      tabs = JSON.stringify(order) === JSON.stringify(["aqua-advanced", "walkthrough-back", "aqua-advanced", "aqua-tools-link"]);
+      tabs = JSON.stringify(order) === JSON.stringify(["aqua-advanced", "walkthrough-back", "aqua-advanced", "permissions-press"]);
     }
-    if (n === 4) {
+    if (n === 3) {
       // The page beside the card is the person's: a tab of the strip takes
       // the press, and the reload after it goes on from here.
       await page.click("#aqua-strip-chats");
@@ -5160,7 +5161,22 @@ async function stepWalkthrough(page, name) {
       await page.reload();
       await page.waitForSelector(card, { timeout: 30_000 });
       const on = (await page.locator(".walkthrough-count").textContent()).trim();
-      live = live && on === "4 of 7";
+      live = live && on === "3 of 10";
+    }
+    if (n === 7) {
+      // The main screen opened again on the step of Aqua's page: away from
+      // what it points at, its card keeps every button, Back goes back to
+      // the main screen's, and Next from there comes here again.
+      await openShell(page);
+      await page.waitForSelector("#walkthrough[data-away]", { timeout: 30_000 });
+      const shown = await page.locator(`${card} :is(.walkthrough-count, button)`).evaluateAll((all) => all.filter((el) => el.checkVisibility()).map((el) => el.innerText.trim()));
+      await pressCard("back");
+      const back = await settled("6 of 10");
+      await page.reload();
+      await page.waitForSelector(card, { timeout: 30_000 });
+      await pressCard("next");
+      const again = await settled("7 of 10");
+      across = JSON.stringify(shown) === JSON.stringify(["7 of 10", "Back", "Skip", "Next", "Take me there"]) && back.title === seen[5].title && again.title === step.title;
     }
     await pressCard("next");
   }
@@ -5181,10 +5197,10 @@ async function stepWalkthrough(page, name) {
   if (!inHand(page) && (await page.$("#aqua-panel-close"))) await page.click("#aqua-panel-close");
   // What Aqua reads of shared threads is told beside the message box until
   // it is dismissed: the person of this proof has not.
-  const told = seen[2].kept.length > 0;
-  const held = told && seen.every((step, i) => step.round && step.whole && step.kept.every(Boolean) && (step.beside || (step.corner && [1, 4].includes(i))));
-  note("walkthrough", name, held && live && left && stands && (name !== "chromium" || (inSettings && tabs)),
-    { steps: seen, over_settings_in_its_dialog: inSettings, tab_by_the_folded_part: tabs, page_beside_is_live_and_reload_resumes: live, escape: { on: own.title, card_gone: left, settings_stands: stands } });
+  const told = seen[1].kept.length > 0;
+  const held = told && seen.every((step, i) => step.round && step.whole && step.kept.every(Boolean) && (step.beside || (step.corner && [3, 6, 9].includes(i))));
+  note("walkthrough", name, held && live && across && left && stands && (name !== "chromium" || (inSettings && tabs)),
+    { steps: seen, over_settings_in_its_dialog: inSettings, tab_by_the_folded_part: tabs, page_beside_is_live_and_reload_resumes: live, back_and_reload_across_the_jump: across, escape: { on: own.title, card_gone: left, settings_stands: stands } });
 }
 
 // failed_fire: the scheduler's own failed fire leaves the fixture's claim

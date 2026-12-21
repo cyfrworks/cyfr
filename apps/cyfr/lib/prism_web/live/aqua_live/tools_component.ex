@@ -3,8 +3,8 @@
 
 defmodule PrismWeb.AquaLive.ToolsComponent do
   @moduledoc """
-  What Aqua and every crew member may use, the one section of its page
-  (`PrismWeb.AquaToolsLive`): the soul's tools mode, the person's answers
+  What Aqua and every crew member may use, Tool Permissions on Aqua's page
+  (`PrismWeb.AquaLive`): the soul's tools mode, the person's answers
   that stand for those tools, and one panel in groups
   (`PrismWeb.AquaLive.Catalog.groups/5`): each MCP server of the athanor,
   each of CYFR's tool families, Search and Scrolls (`ScrollsComponent`,
@@ -462,6 +462,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
   def render(assigns) do
     ~H"""
     <div id="aqua-tools">
+      <.live_loading :if={not @loaded} message="Loading Tool Permissions…" />
       <%!-- Why the soul could not be read: a fault's words, or the
             sentence that says what to change in a soul still holding
             `tool_policy`. --%>
@@ -472,25 +473,20 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
       >
         {@soul_unread}
       </p>
-      <section
+      <.may_use
         :if={@soul}
-        id="aqua-may-use-panel"
-        class="rounded-lg border border-border-default bg-surface-raised px-4 py-3"
-      >
-        <.may_use
-          myself={@myself}
-          agent={@soul}
-          groups={shown_groups(assigns)}
-          tools={@soul["tools"] || []}
-          browser={@browser}
-          athanor={@athanor}
-          context={@context}
-          provenance={@provenance}
-          servers_read={@servers != nil}
-          answers={@kept_answers}
-          said={@said[:may_use]}
-        />
-      </section>
+        myself={@myself}
+        agent={@soul}
+        groups={shown_groups(assigns)}
+        tools={@soul["tools"] || []}
+        browser={@browser}
+        athanor={@athanor}
+        context={@context}
+        provenance={@provenance}
+        servers_read={@servers != nil}
+        answers={@kept_answers}
+        said={@said[:may_use]}
+      />
     </div>
     """
   end
@@ -520,11 +516,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
       )
 
     ~H"""
-    <section
-      id="aqua-may-use"
-      aria-label="What Aqua may use"
-      class="space-y-3"
-    >
+    <div id="aqua-may-use" class="space-y-3">
       <div>
         <p class="mt-0.5 text-label text-text-secondary">
           These switches bind CYFR's tools and your MCP servers, not a program's own tools or setup.
@@ -628,7 +620,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
           <% end %>
         </div>
       </div>
-    </section>
+    </div>
     """
   end
 
@@ -638,7 +630,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
 
   # The soul's tools mode, at the head of what Aqua may use: automatic,
   # the mode when none is set, uses what is switched on below without
-  # asking; manual asks the person before each tool call. Under it, in
+  # asking; manual asks the person first. Under it, in
   # either mode, the person's answers that stand for those tools, each
   # with its Remove; `:unread` when they could not be read.
   defp tools_mode(assigns) do
@@ -652,11 +644,11 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
     >
       <div class="flex items-center justify-between gap-3">
         <div>
-          <p class="text-label font-medium text-text-primary">Ask before each tool call</p>
+          <p class="text-label font-medium text-text-primary">Ask first</p>
           <p class="text-label text-text-secondary">
             {if @manual,
               do:
-                "Manual: Aqua asks you before each tool call, unless your answer for that tool stands or the call only shows you something.",
+                "Manual: Aqua asks first, unless your answer for that tool stands or the call only shows you something.",
               else: "Automatic: Aqua uses what is switched on below without asking."}
           </p>
         </div>
@@ -665,7 +657,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
           type="button"
           role="switch"
           aria-checked={to_string(@manual)}
-          aria-label="Ask before each tool call"
+          aria-label="Ask first"
           phx-click="tools_mode_set"
           phx-disable-with="Saving…"
           phx-value-mode={if @manual, do: "automatic", else: "manual"}

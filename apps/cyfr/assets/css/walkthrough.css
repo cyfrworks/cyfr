@@ -46,9 +46,8 @@
 .walkthrough-tip[data-side="above"] { bottom: -8px; border-top: 0; border-left: 0; }
 .walkthrough-tip:not([data-side]) { display: none; }
 
-/* A step whose target is not on the screen offers the way there in place of
- * Back. */
-#walkthrough[data-away] :is(.walkthrough-count, [data-test="walkthrough-back"]),
+/* A step whose target is not on the screen offers the way there beside its
+ * other buttons. */
 #walkthrough:not([data-away]) .walkthrough-go { display: none; }
 
 /* A step's Next is quiet while the page's own button is the one to press, and

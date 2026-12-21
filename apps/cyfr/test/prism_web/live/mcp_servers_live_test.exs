@@ -281,14 +281,14 @@ defmodule PrismWeb.McpServersLiveTest do
              "A server you add is off for Aqua until you switch it on, under"
            )
 
-    # The link leads to the page itself, not to Aqua's page a press before it.
+    # The link leads to the part itself, which its address opens.
     assert has_element?(
              view,
-             ~s([data-test="mcp-off-for-aqua"] a[href$="/aqua/tools"]),
-             "What Aqua may use"
+             ~s([data-test="mcp-off-for-aqua"] a[href$="/aqua#aqua-permissions"]),
+             "Tool Permissions"
            )
 
-    assert has_element?(view, ~s([data-test="mcp-off-for-aqua"]), ", in Settings.")
+    assert has_element?(view, ~s([data-test="mcp-off-for-aqua"]), "on Aqua's page, in Settings.")
 
     # It is the page's one sentence, the first thing under its title.
     assert has_element?(
