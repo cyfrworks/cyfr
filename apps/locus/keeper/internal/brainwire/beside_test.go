@@ -41,7 +41,7 @@ func besided(t *testing.T, script string) Program {
 	npm = filepath.Join(dir, "npm")
 	t.Cleanup(func() { npm = was })
 	p := program("standin", installerOf(".local/bin/standin"), []string{"update"}, [3]int{2, 0, 0})
-	p.Beside = &Beside{Title: "Stand-in's SDK", Name: "@stand/in", Pin: dir, Dir: ".local/share/cyfr/standin", Floor: [3]int{1, 1, 0}}
+	p.Beside = &Beside{Name: "@stand/in", Pin: dir, Dir: ".local/share/cyfr/standin", Floor: [3]int{1, 1, 0}}
 	return p
 }
 
@@ -82,7 +82,7 @@ func TestAProgramWithoutWhatItsDriverNeedsIsUpdated(t *testing.T) {
 		if status != 1 || len(got) != 1 || got[0]["why"] != "outdated" || len(d.got) != 0 {
 			t.Fatalf("%s: a start ends outdated and the driver never sees it: %d %v %v", name, status, got, d.got)
 		}
-		if got := asked(t, p, home, "models"); got["reason"] != "Stand-in needs Stand-in's SDK, which its update fetches; update it on the Programs page." {
+		if got := asked(t, p, home, "models"); got["reason"] != "Stand-in needs an update; choose Update on the Programs page." {
 			t.Fatalf("%s: a listing says what is missing: %v", name, got)
 		}
 		if got := update(t, p, []string{"standin"}, home); got["t"] != "updated" || got["change"] != "unchanged" {
@@ -132,16 +132,20 @@ func TestAFetchThatFailsLeavesWhatWasThere(t *testing.T) {
 	p := besided(t, broken)
 	got := update(t, p, []string{"standin"}, home)
 	want := map[string]any{"t": "refused", "id": "u1", "program": "available", "version": "2.1.337",
-		"reason": "Stand-in's SDK could not be fetched, so the copy already there is kept: try Update again."}
+		"reason": "Stand-in couldn't finish updating. Try Update again."}
 	if !reflect.DeepEqual(got, want) || !p.Beside.stands(home) {
 		t.Fatalf("the one there stands, the program not updated: %v", got)
 	}
 	empty := scratchHome(t)
 	put(t, empty, ".local/bin/standin", "2.1.337")
 	updater(t, empty, "true")
-	want["program"], want["reason"] = "outdated", "Stand-in's SDK, which Stand-in needs here, could not be fetched: try again."
+	want["program"] = "outdated"
 	if got := update(t, p, []string{"standin"}, empty); !reflect.DeepEqual(got, want) {
 		t.Fatalf("none came: %v", got)
+	}
+	want = map[string]any{"t": "refused", "id": "u1", "program": "missing", "reason": "Stand-in couldn't finish installing. Try Install again."}
+	if got := update(t, p, []string{"standin"}, scratchHome(t)); !reflect.DeepEqual(got, want) {
+		t.Fatalf("nor was the program installed: %v", got)
 	}
 	for _, at := range []string{home, empty} {
 		if _, err := os.Stat(filepath.Join(at, p.Beside.Dir+".new")); !os.IsNotExist(err) {
@@ -156,7 +160,7 @@ func TestAnotherCommandWithoutWhatItsDriverNeedsSaysWhatToChange(t *testing.T) {
 	p, home := besided(t, fetches("1.2.0")), scratchHome(t)
 	put(t, home, ".local/bin/npx", "2.1.337")
 	_, got, _ := served(t, p, []string{"npx", "standin"}, home, `{"t":"models","id":"m1"}`+"\n")
-	want := "Stand-in needs Stand-in's SDK, which its update fetches; edit this row's command to `cyfr-standin standin`, then update it."
+	want := "In Programs, change the command to `cyfr-standin standin`, then choose Update."
 	if len(got) != 1 || got[0]["reason"] != want {
 		t.Fatalf("what to change: %v", got)
 	}

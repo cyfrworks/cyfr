@@ -238,7 +238,7 @@ def main():
             for asked in ("models", "check"):
                 refused = d.ask(asked)
                 expect(refused == {"t": "refused", "id": f"{asked}_1", **needs, "reason":
-                                   "Claude Code needs Anthropic's Agent SDK, which its update fetches; update it on the Programs page."},
+                                   "Claude Code needs an update; choose Update on the Programs page."},
                        f"without it no {asked}", refused)
             expect(folder(c, "ls -A .claude .local/share 2>/dev/null; true", owner=owner, home=home) == "", "and nothing of it ran")
             every = "find . -mindepth 1 -not -path './.local/share/cyfr/claude-code*' | sort"

@@ -2303,16 +2303,10 @@ defmodule Prima.Refusal do
   # the thread (`:message`), asking it again (`:ask`, a crew member's job),
   # or nothing that reader can do (`:none`, a schedule's or another
   # source's turn).
-  defp harness(member, {:start_failed, :uncertain, then}) when then in [:message, :ask, :none] do
-    {:unavailable,
-     "#{member} could not go on: its program did not say whether it still has this thread's " <>
-       "session, so nothing was sent to it. " <>
-       case then do
-         :message -> "Start afresh, or send a message to try again."
-         :ask -> "Start it afresh in its thread, or ask #{member} for it again."
-         :none -> "Start it afresh in its thread."
-       end}
-  end
+  # What stands in the thread for good: what to do about it is said beside
+  # its offer while that stands (`Aqua.Tape.end_line/2`).
+  defp harness(member, {:start_failed, :uncertain, then}) when then in [:message, :ask, :none],
+    do: {:unavailable, "#{member} couldn't reopen this conversation."}
 
   defp harness(member, {:start_failed, why, then}) when then in [:message, :ask, :none] do
     case start_failed(member, why) do
@@ -2355,11 +2349,9 @@ defmodule Prima.Refusal do
          "handed that message again. Send a message to go on."}
 
   # A question of the program's own that no driver answers for the person.
-  defp harness(member, :asked),
-    do:
-      {:unavailable,
-       "#{member} stopped: its program asked a question CYFR cannot show here. Nothing was " <>
-         "answered for you."}
+  # A question no one can answer from here, by the program's own title.
+  defp harness(_member, {:asked, program}) when is_binary(program),
+    do: {:unavailable, "#{program} asked a question and stopped before you could answer."}
 
   defp harness(member, :ended), do: {:unavailable, "#{member} stopped before it finished."}
 
@@ -2418,11 +2410,6 @@ defmodule Prima.Refusal do
   # driver's reasons are `Opus.Brain.Wire.endings/0`, its own findings.
   defp start_failed(member, :unanswered),
     do: {"#{member} could not start: its program did not answer in time.", :again}
-
-  defp start_failed(member, :asked),
-    do:
-      {"#{member} could not start: its program asked a question CYFR cannot show here.",
-       "Open its terminal on the Programs page to answer it."}
 
   defp start_failed(member, :servers_unlisted),
     do:

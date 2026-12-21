@@ -24,15 +24,15 @@ defmodule Opus.Brain.Cleanup do
     * `applied` — the driver answered `forgot`: the program's own
       documented removal of the session was asked and confirmed, or the
       program says the session is absent. It speaks for what that removal
-      takes and no more: files a program may leave (`leaves?`,
-      `Prima.Drivers`) stay until its folder is emptied, which the person is
-      told as they delete a thread (`Aqua.Providers.Thread`).
+      takes and no more.
     * `refused` — the driver said the removal is over without that, and why
       (`Opus.Brain.Wire.refusals/0`): the program, at the version installed,
       documents none; its own passed over the session; or it may have been
       done and was not confirmed. Which it was is logged with the driver's
       words, and it is never asked again, since nothing says a second try is
-      safe.
+      safe. The person is told that the program may keep a copy as they
+      delete the thread (`Arca.ThreadStorage.deletion/2`), until its folder
+      is emptied, which settles it (`gone/3`).
     * `superseded` — the thread holds that session again under a later
       generation, a successor's, which is never removed; or the row is
       gone, and the removal passes to the retirement of the row's whole
@@ -283,10 +283,11 @@ defmodule Opus.Brain.Cleanup do
   end
 
   @doc """
-  The records `instance`'s `athanor_id` owes for the program rows
-  `row_ids`, each by its source (`Prima.OutboxRecord.source/1`): the
-  transcript cleanups a removal of the disk they lie on takes with it
-  (`gone/3`), fixed when the removal is asked, so a record owed since is
+  The records of `instance`'s `athanor_id` for the program rows `row_ids`
+  whose removal is not known to be done, owed or ended unconfirmed, each by
+  its source (`Prima.OutboxRecord.source/1`): the transcript cleanups a
+  removal of the disk they lie on, or an emptying of their folder, takes
+  with it (`gone/3`), fixed when that is asked, so a record owed since is
   never among them.
   """
   @spec owed(Prima.Instance.t(), String.t(), [String.t()]) :: {:ok, [map()]} | {:error, term()}
@@ -294,7 +295,7 @@ defmodule Opus.Brain.Cleanup do
       when is_binary(athanor_id) and is_list(row_ids) do
     actor = Prima.Actor.in_athanor(instance, athanor_id)
 
-    with {:ok, records} <- Arca.Outbox.pending(actor, @consumer, @kind) do
+    with {:ok, records} <- Arca.Outbox.unsettled(actor, @consumer, @kind) do
       {:ok,
        for(
          %Prima.OutboxRecord{snapshot: %{"row_id" => row_id}} = record <- records,
@@ -306,14 +307,15 @@ defmodule Opus.Brain.Cleanup do
 
   @doc """
   Receipt the records `sources` names (`owed/3`) `superseded`, asking no
-  driver: the removal of the disk their transcripts lay on took them
-  (`Opus.Programs.remove_disk/2`), and a driver opened for one would
+  driver: the removal of the disk their transcripts lay on, or the emptying
+  of their folder, took them (`Opus.Programs.remove_disk/2`, `home/4`), and a
+  driver opened for one after a removal would
   open its program on whatever disk the person has next. Written by the
   removal under no claim (`Arca.ConsumerReceipts.supersede/3`), so it
   waits on no drain, and leaves none of them to pay: `Opus.Brain.forget/1`
   reads each record again before it opens a driver, and only a drain that
   read one before the receipt landed still pays that one. A record
-  already receipted stays as it is, so doing it twice changes nothing the
+  receipted `applied` stays as it is, and doing it twice changes nothing the
   second time.
   """
   @spec gone(Prima.Instance.t(), String.t(), [map()]) :: :ok | {:error, term()}

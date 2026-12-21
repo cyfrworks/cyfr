@@ -61,7 +61,6 @@ func run(command []string) int {
 // sdk is Anthropic's TypeScript SDK, which the bridge speaks to Claude Code
 // through, at the version cmd/cyfr-claude-code/sdk pins.
 var sdk = brainwire.Beside{
-	Title: "Anthropic's Agent SDK",
 	Name:  "@anthropic-ai/claude-agent-sdk",
 	Pin:   "/opt/cyfr/lib/claude-code",
 	Dir:   ".local/share/cyfr/claude-code",

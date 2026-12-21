@@ -1592,8 +1592,9 @@ defmodule Opus.Brain do
 
     install_over(owner)
 
-    # What a check said of another version, or of none, says nothing of this.
-    if updated["change"] != "unchanged" and known_of(owner, :checked) do
+    # What a check said before it says nothing of the program as it is now,
+    # whose version may be the same and what stands beside it another.
+    if known_of(owner, :checked) do
       owner |> known_key(:checked) |> Arca.Cache.invalidate()
       changed(owner)
     end

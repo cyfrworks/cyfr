@@ -456,8 +456,9 @@ defmodule PrismWeb.AquaLive do
     member = if is_binary(params["member"]), do: params["member"]
 
     shown = SetUpComponent.drawn_row(params)
-    # One replaced or changed since is refused in a sentence.
-    press? = shown != nil and name in standing and (not off? or known[name].shown != shown)
+    # One replaced, changed or gone since is refused in a sentence.
+    moved? = name not in standing or known[name].shown != shown
+    press? = shown != nil and (moved? or not off?)
     {:noreply, if(press?, do: check_program(socket, name, shown, member), else: socket)}
   end
 
@@ -688,9 +689,17 @@ defmodule PrismWeb.AquaLive do
   defp checked(socket, _name, _check, {:error, {:timeout, _no_answer}}), do: socket
 
   defp checked(socket, name, check, {:error, reason}) do
-    if check && check_known?(check, known(socket, name).checked),
-      do: socket,
-      else: said(socket, name, :error, error_message(reason))
+    cond do
+      check && check_known?(check, known(socket, name).checked) ->
+        socket
+
+      Enum.any?(socket.assigns.programs || [], &(&1.name == name)) ->
+        said(socket, name, :error, error_message(reason))
+
+      # A program of a member's own has no row here to say it on.
+      true ->
+        put_flash(socket, :error, error_message(reason))
+    end
   end
 
   # ============================================================================
@@ -1863,6 +1872,8 @@ defmodule PrismWeb.AquaLive do
             shown={@room[program.name] || []}
           />
         </div>
+
+        <SetUpComponent.not_offered />
 
         <div id="aqua-keys" class="divide-y divide-border-default">
           <p

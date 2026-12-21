@@ -191,12 +191,12 @@ func (c *Conn) check(cancel <-chan struct{}) {
 		c.refusal = &checked{WhyUnsupported, fmt.Sprintf("%s named no version CYFR reads; CYFR drives %s or later.", p.Title, p.floor()), program, version}
 	case Outdated:
 		words := fmt.Sprintf("%s %s is older than %s, the first CYFR drives", p.Title, version, p.floor())
-		if !below(version, p.Floor) {
-			words = fmt.Sprintf("%s needs %s, which its update fetches", p.Title, p.Beside.Title)
-		}
-		if !c.managed && !below(version, p.Floor) {
-			words += fmt.Sprintf("; edit this row's command to `%s %s`, then update it", c.name, p.Word)
-		} else if len(p.Update) > 0 {
+		switch {
+		case !below(version, p.Floor) && !c.managed:
+			words = fmt.Sprintf("In Programs, change the command to `%s %s`, then choose Update", c.name, p.Word)
+		case !below(version, p.Floor):
+			words = p.Title + " needs an update; choose Update on the Programs page"
+		case len(p.Update) > 0:
 			words += "; update it on the Programs page"
 		}
 		c.refusal = &checked{WhyOutdated, words + ".", program, version}

@@ -133,6 +133,34 @@ defmodule Arca.Outbox do
   def pending(%Prima.Actor{}, _consumer, _kind), do: {:error, :no_athanor}
 
   @doc """
+  As `pending/3`, and with them the records `consumer` receipted `refused`:
+  every one whose work is not known to be done, whatever became of it.
+  """
+  @spec unsettled(Prima.Actor.t(), String.t(), String.t()) ::
+          {:ok, [Prima.OutboxRecord.t()]}
+          | {:error, :no_athanor | :database_error | :instance_closed}
+  def unsettled(%Prima.Actor{athanor_id: athanor_id} = actor, consumer, kind)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(consumer) and is_binary(kind) do
+    Errors.on_file(actor, "Arca.Outbox.unsettled", fn ->
+      settled = from(c in receipted(consumer), where: c.outcome != "refused")
+
+      rows =
+        Arca.Repo.all(
+          from(r in OutboxRecord,
+            as: :record,
+            where: r.athanor_id == ^athanor_id and r.kind == ^kind,
+            where: not exists(subquery(settled)),
+            order_by: [asc: r.inserted_at, asc: r.source_id]
+          )
+        )
+
+      {:ok, Enum.flat_map(rows, &readable/1)}
+    end)
+  end
+
+  def unsettled(%Prima.Actor{}, _consumer, _kind), do: {:error, :no_athanor}
+
+  @doc """
   The athanors on `instance`'s file holding a record of `kind` that
   `consumer` has not receipted: where a consumer has work, read once
   across athanors.
@@ -191,7 +219,9 @@ defmodule Arca.Outbox do
   @doc """
   Delete — or, with `dry_run`, count — the records in the actor's
   athanor that every consumer of their kind has receipted, the newest of
-  those receipts before `cutoff`, and the records of a kind no consumer
+  those receipts before `cutoff`, but for a `brain_forget` receipted
+  `refused` of a thread that stands, whose deletion says that its program may
+  keep a copy (`Arca.ThreadStorage.deletion/2`), and the records of a kind no consumer
   lists written, and receipted if at all, before `cutoff`, each with its
   receipts. Answers how many records went (or would go).
   """
@@ -225,6 +255,11 @@ defmodule Arca.Outbox do
       on:
         c.athanor_id == r.athanor_id and c.source_kind == r.source_kind and
           c.source_id == r.source_id and c.source_revision == r.source_revision,
+      left_join: t in Arca.Schemas.Thread,
+      on:
+        t.id == r.source_id and t.athanor_id == r.athanor_id and
+          r.kind == "brain_forget" and c.outcome == "refused",
+      where: is_nil(t.id),
       where: r.athanor_id == ^athanor_id and r.kind == ^kind and c.consumer in ^consumers,
       group_by: [r.source_kind, r.source_id, r.source_revision, r.kind],
       having: count(c.consumer, :distinct) == ^length(consumers) and max(c.inserted_at) < ^cutoff,

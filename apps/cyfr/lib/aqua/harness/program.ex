@@ -552,6 +552,7 @@ defmodule Aqua.Harness.Program do
 
   defp refused(work, kind), do: {:refused, {:harness, work.title, kind}}
 
+  defp start_failed(work, {:exited, :asked}), do: asked(work)
   defp start_failed(work, {:exited, why}), do: {:start_failed, why, again(work)}
   defp start_failed(work, :restarted), do: {:start_failed, :restarted, again(work)}
 
@@ -559,6 +560,14 @@ defmodule Aqua.Harness.Program do
     do: {:start_failed, wire, again(work)}
 
   defp start_failed(_work, _unsaid), do: :start_failed
+
+  # The program asked its person something, by the program's title.
+  defp asked(%{title: member, program: %{driver: driver}}) do
+    case Prima.Drivers.named(driver) do
+      %{title: title} -> {:asked, title}
+      nil -> {:asked, member}
+    end
+  end
 
   defp again(work), do: Aqua.Loop.Turn.again(work.turn)
   defp lost(work, kind), do: {:lost, {:harness, work.title, kind}}
@@ -1785,7 +1794,7 @@ defmodule Aqua.Harness.Program do
   # The program asked the person something its driver answers for nobody:
   # the native turn was stopped, and going on with it would meet the same
   # question.
-  defp ended(%{work: work} = state, {:exited, :asked}), do: fail(state, lost(work, :asked))
+  defp ended(%{work: work} = state, {:exited, :asked}), do: fail(state, lost(work, asked(work)))
 
   # One that dies at work is resumed, once for each death.
   defp ended(state, _reason), do: open_session(%{state | phase: :closed, recovering?: true})

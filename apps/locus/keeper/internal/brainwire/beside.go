@@ -19,9 +19,8 @@ import (
 // else does. A program with none there, or one below Floor, stands as one
 // below its own floor does: `outdated`, until it is updated.
 type Beside struct {
-	// Title is the package as a person reads it, and Name as its registry
-	// does.
-	Title, Name string
+	// Name is the package as its registry names it, which no person is told.
+	Name string
 	// Pin is the image's folder of the package.json and package-lock.json
 	// that name the version fetched and its hash, which npm holds the bytes
 	// to, whatever registry the person's own npm is set to.
@@ -82,6 +81,7 @@ var npm = "/usr/local/bin/node /usr/local/bin/npm"
 // fetchBeside fetches what the driver needs beside the program, before the
 // program itself is installed or updated, and answers the refusal of a fetch
 // that failed: the copy there before stands, and the program is left as it is.
+// The person is told which button to press again and no package's name.
 func (c *Conn) fetchBeside(id string, stop, cancel <-chan struct{}) *Event {
 	b := c.program.Beside
 	if b == nil {
@@ -99,9 +99,9 @@ func (c *Conn) fetchBeside(id string, stop, cancel <-chan struct{}) *Event {
 	reading, read := within(c.versionWait(), cancel)
 	defer read()
 	version, program := c.readVersion(reading)
-	said := b.Title + " could not be fetched, so the copy already there is kept: try Update again."
-	if !b.stands(c.home) {
-		said = fmt.Sprintf("%s, which %s needs here, could not be fetched: try again.", b.Title, c.program.Title)
+	said := c.program.Title + " couldn't finish updating. Try Update again."
+	if program == Missing {
+		said = c.program.Title + " couldn't finish installing. Try Install again."
 	}
 	return NewEvent("refused").Set("id", id).Set("reason", said).Set("program", program).SetOptional("version", version)
 }

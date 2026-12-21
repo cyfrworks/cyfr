@@ -1460,8 +1460,8 @@ defmodule Arca.ThreadStorage do
   memory of it is reset and whose open turns there stop, each the same
   shape; the work it ends (`ending_work/4`), each piece as `%{id,
   thread_id}`: work going on in the threads that go, or a reader's open
-  turn there; and `programs`, the program rows whose sessions of any of them
-  it owes a removal (`owe_forgets!/2`), by id. The deletion takes the threads, the readers and the work back (`shown`), the work by
+  turn there; and `programs`, the program rows that hold or held a session
+  of any of them whose removal is not known to be done, by id. The deletion takes the threads, the readers and the work back (`shown`), the work by
   its ids, and is refused when the threads or the readers moved, or when
   it would end a piece of work it was not shown.
   """
@@ -1532,7 +1532,9 @@ defmodule Arca.ThreadStorage do
     |> Enum.uniq_by(& &1.id)
   end
 
-  # The program rows that hold a session of the threads `ids`.
+  # The program rows that hold, or held, a session of the threads `ids`
+  # whose removal is not known to be done: one a thread holds now, and one
+  # let go of whose removal is owed yet or ended unconfirmed.
   # arca:db-raise-ok inside the caller's transaction
   defp programs_of(%Prima.Actor{athanor_id: athanor_id} = actor, ids) do
     held =
@@ -1541,7 +1543,27 @@ defmodule Arca.ThreadStorage do
       )
       |> Repo.all()
 
-    actor |> session_rows(held) |> Map.values() |> List.flatten() |> Enum.uniq() |> Enum.sort()
+    let_go =
+      from(r in Arca.Schemas.OutboxRecord,
+        left_join: c in Arca.Schemas.ConsumerReceipt,
+        on:
+          c.athanor_id == r.athanor_id and c.source_kind == r.source_kind and
+            c.source_id == r.source_id and c.source_revision == r.source_revision and
+            c.outcome != "refused",
+        where: r.athanor_id == ^athanor_id and r.kind == "brain_forget",
+        where: r.source_kind == "thread" and r.source_id in ^ids and is_nil(c.outcome),
+        select: r.snapshot
+      )
+      |> Repo.all()
+      |> Enum.map(&Jason.decode!(&1)["row_id"])
+
+    actor
+    |> session_rows(held)
+    |> Map.values()
+    |> List.flatten()
+    |> Enum.concat(let_go)
+    |> Enum.uniq()
+    |> Enum.sort()
   end
 
   # The threads `ids` as a deletion names them, in the order made, a
@@ -1613,7 +1635,8 @@ defmodule Arca.ThreadStorage do
   their holders' runtime cancels, and the brain sessions it cleared or
   deleted that a program's transcript may back, each owed its removal
   first in the same transaction (`Prima.OutboxRecord.brain_forget/1`), for the caller to
-  close their holders after the commit.
+  close their holders after the commit, and the program rows that may keep a
+  copy (`programs`, as `deletion/2` names them).
   """
   @spec delete(Prima.Actor.t(), String.t(), shown(), map()) ::
           {:ok,
@@ -1621,7 +1644,8 @@ defmodule Arca.ThreadStorage do
              deleted: [String.t()],
              readers: [String.t()],
              cancelled: [map()],
-             forgotten: [forgotten()]
+             forgotten: [forgotten()],
+             programs: [String.t()]
            }}
           | {:error,
              :no_athanor
@@ -1653,8 +1677,8 @@ defmodule Arca.ThreadStorage do
       chosen = stopped_turns(actor, thread)
 
       case Repo.locking_transaction(fn -> delete_rows(actor, id, shown, attrs, chosen) end) do
-        {:ok, %{ids: ids, readers: readers, cancelled: cancelled, forgotten: forgotten}} ->
-          {:ok, %{deleted: ids, readers: readers, cancelled: cancelled, forgotten: forgotten}}
+        {:ok, %{ids: ids} = went} ->
+          {:ok, went |> Map.delete(:ids) |> Map.put(:deleted, ids)}
 
         {:error, :turns_moved} when tries > 1 ->
           do_delete(actor, id, shown, attrs, tries - 1)
@@ -1729,7 +1753,9 @@ defmodule Arca.ThreadStorage do
       # Before anything clears or deletes them: the sessions of the
       # threads that go and of those that read one, read from the rows
       # that hold them.
-      forgotten = owe_forgets_of!(actor, ids ++ Enum.map(readers, &elem(&1, 0)))
+      reached = ids ++ Enum.map(readers, &elem(&1, 0))
+      programs = programs_of(actor, reached)
+      forgotten = owe_forgets_of!(actor, reached)
 
       gone = if thread.kind == "crew", do: "the thread was deleted", else: "the room was deleted"
       cancel = Map.put_new(attrs, :error, gone)
@@ -1786,6 +1812,7 @@ defmodule Arca.ThreadStorage do
 
       %{
         ids: ids,
+        programs: programs,
         readers: Enum.map(readers, &elem(&1, 0)),
         cancelled: cancelled,
         forgotten: forgotten

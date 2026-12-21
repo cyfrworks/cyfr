@@ -1031,7 +1031,7 @@ defmodule PrismWeb.ThreadPaneLive do
         {:noreply,
          socket
          |> assign(:afresh, nil)
-         |> put_flash(:info, "The next message starts a new session on this thread's posts.")}
+         |> put_flash(:info, "Your next request will use this thread's posts.")}
 
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, "Could not do that: #{error_message(reason)}")}
@@ -2820,7 +2820,11 @@ defmodule PrismWeb.ThreadPaneLive do
           id={@dom <> "-afresh"}
           class="flex items-center gap-3 border-t border-border-default px-3 py-2 text-label text-text-secondary"
         >
-          <span class="min-w-0">Go on from this thread's posts, in a new session.</span>
+          <span class="min-w-0">
+            {if crew?(@thread),
+              do: "Ask #{@thread.agent} again to retry,",
+              else: "Send a message to retry,"} or start a new session with this thread's posts.
+          </span>
           <button
             type="button"
             phx-click="start_afresh"

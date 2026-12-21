@@ -768,7 +768,8 @@ defmodule Aqua.Providers.Thread do
               {"deleted", "Deleted"},
               {"readers", "Forgot it"},
               {"stopped", "Stopped"},
-              {"not_stopped", "Not confirmed stopped"}
+              {"not_stopped", "Not confirmed stopped"},
+              {"copies", "Copies"}
             ]
           }
         )
@@ -1208,7 +1209,8 @@ defmodule Aqua.Providers.Thread do
         ids("deleted", min: 1, description: "The threads that went, the thread among them"),
         ids("readers", description: "The threads that forgot them"),
         ids("stopped", description: "The turns stopped"),
-        ids("not_stopped", description: "The turns not confirmed stopped")
+        ids("not_stopped", description: "The turns not confirmed stopped"),
+        ids("copies", description: "The programs that may keep copies of it, by title")
       ],
       description: "What went"
     )
@@ -1826,10 +1828,10 @@ defmodule Aqua.Providers.Thread do
   (`Aqua.Tape.deletion/2`); what it read is bound into the call
   (`shown_threads`, `shown_readers`, `shown_working`), so the delete
   takes what the person was shown or is refused, and its sentence says
-  whose work stops when any runs, and which programs may keep files of
-  their own of it (`Prima.Drivers`, `leaves?`). What it took, after: how many threads went,
-  forgot it and how many turns it stopped, and how many it could not
-  confirm stopped when any.
+  whose work stops when any runs, and which programs may keep copies of it
+  (`Arca.ThreadStorage.deletion/2`, `programs`). What it took, after: how many threads went,
+  forgot it and how many turns it stopped, how many it could not
+  confirm stopped when any, and those programs when any.
   """
   @spec described_delete(Context.t(), map()) :: {:ok, map()} | {:error, term()}
   def described_delete(%Context{} = ctx, %{"thread" => id}) when is_binary(id) do
@@ -1848,7 +1850,7 @@ defmodule Aqua.Providers.Thread do
              "shown_readers" => Enum.map(readers, & &1.id),
              "shown_working" => Enum.map(working, & &1.id)
            },
-           sentence: delete_sentence(id, running(threads, readers, working), leaving(ctx, rows))
+           sentence: delete_sentence(id, running(threads, readers, working), titles(ctx, rows))
          }}
 
       {:error, reason} ->
@@ -1862,7 +1864,7 @@ defmodule Aqua.Providers.Thread do
         _args,
         %{deleted: deleted, readers: readers, stopped: stopped, not_stopped: not_stopped} = ran
       ) do
-    kept = Map.take(ran, [:deleted, :readers, :stopped, :not_stopped])
+    kept = Map.take(ran, [:deleted, :readers, :stopped, :not_stopped, :copies])
 
     details =
       %{
@@ -1876,28 +1878,30 @@ defmodule Aqua.Providers.Thread do
         do: details,
         else: Map.put(details, "not_stopped", counted(length(not_stopped), "turn"))
 
+    details =
+      if copies = may_keep(ran.copies), do: Map.put(details, "copies", copies), else: details
+
     {:ok, %{details: details, kept: kept}}
   end
 
-  # The programs whose sessions of the threads that go can leave files of the
-  # program's own once removed, by title: a row that is gone took its folder.
-  defp leaving(ctx, rows) do
-    for id <- rows,
+  # The programs of the rows `ids`, by title: a row that is gone took its
+  # folder, and what was in it.
+  defp titles(ctx, ids) do
+    for id <- ids,
         {:ok, row} <- [Arca.ProgramStorage.get_by_id(Context.actor(ctx), id)],
-        %{leaves?: true, title: title} <- [
-          Prima.Drivers.named(Arca.ProgramStorage.driver(row))
-        ],
+        %{title: title} <- [Prima.Drivers.named(Arca.ProgramStorage.driver(row))],
         uniq: true,
         do: title
   end
 
-  # The one sentence of a delete: that it is for good, after the work it
+  # What a delete says: that it is for good, after the work it
   # stops, which may run in another thread that read the one deleted: that
-  # one is named, and so is every one where several have work; and before
-  # what the programs that worked in it may keep.
-  defp delete_sentence(_id, [], leaving), do: "It cannot be brought back#{may_keep(leaving)}."
+  # one is named, and so is every one where several have work; and then
+  # which programs may keep a copy.
+  defp delete_sentence(_id, [], copies),
+    do: Enum.join(["It cannot be brought back." | List.wrap(may_keep(copies))], " ")
 
-  defp delete_sentence(id, running, leaving) do
+  defp delete_sentence(id, running, copies) do
     where =
       case running do
         [{^id, _name}] -> "it"
@@ -1905,20 +1909,19 @@ defmodule Aqua.Providers.Thread do
         several -> several |> Enum.map(&elem(&1, 1)) |> and_list()
       end
 
-    "Work running in #{where} stops, and it cannot be brought back#{may_keep(leaving)}."
+    stops = "Work running in #{where} stops, and it cannot be brought back."
+    Enum.join([stops | List.wrap(may_keep(copies))], " ")
   end
 
-  defp may_keep([]), do: ""
+  # What stays of a deleted thread where a program that worked in it is not
+  # known to have removed its own copy, by title.
+  defp may_keep([]), do: nil
 
   defp may_keep([title]),
-    do:
-      ", though #{title} may keep some of it in its own files until its folder is emptied on the " <>
-        "Programs page"
+    do: "#{title} may keep copies. Empty folder in Programs clears its local files."
 
   defp may_keep(titles),
-    do:
-      ", though #{and_list(titles)} may keep some of it in their own files until their folders are " <>
-        "emptied on the Programs page"
+    do: "#{and_list(titles)} may keep copies. Empty folder in Programs clears their local files."
 
   defp and_list(names),
     do: Enum.join(Enum.drop(names, -1), ", ") <> " and " <> List.last(names)
@@ -2060,7 +2063,7 @@ defmodule Aqua.Providers.Thread do
   # never as stopped.
   defp delete(ctx, id, shown) do
     case Tape.delete_thread(ctx, id, shown) do
-      {:ok, %{deleted: deleted, readers: forgot, cancelled: cancelled}} ->
+      {:ok, %{deleted: deleted, readers: forgot, cancelled: cancelled, programs: rows}} ->
         not_stopped =
           case Runner.stop_cancelled(ctx.instance, cancelled) do
             :ok -> []
@@ -2076,7 +2079,8 @@ defmodule Aqua.Providers.Thread do
            deleted: deleted,
            readers: forgot,
            stopped: Enum.map(cancelled, & &1.turn_id) -- not_stopped,
-           not_stopped: not_stopped
+           not_stopped: not_stopped,
+           copies: titles(ctx, rows)
          }}
 
       {:error, reason} ->

@@ -2341,6 +2341,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             <.withdrawn :if={@moving_to && @chosen_program} brains={@brains} value={@moving_to} />
             <.brain_choices brains={@brains} chosen={@shown} />
           </select>
+          <SetUp.not_offered />
         </form>
 
         <%!-- Each change writes the agent's model, so a reconnect replays
@@ -3158,6 +3159,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           disabled={@access_closed}
         />
       </div>
+      <SetUp.not_offered />
       <.form_foot program={@program} listing={@listings[@program]}>
         <button
           type="submit"

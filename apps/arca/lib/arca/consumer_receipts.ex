@@ -118,15 +118,25 @@ defmodule Arca.ConsumerReceipts do
   Write `superseded` for each of `sources` (`Prima.OutboxRecord.source/1`)
   as `consumer`'s, in one transaction only the control plane's holder
   runs (`Arca.Repo.owned/3`) and under no claim: the act that made their
-  work moot writes it, and a source already receipted keeps its receipt.
+  work moot writes it, over a `refused` receipt too, whose work it settles;
+  a source receipted otherwise keeps its receipt.
   Answers `:ok`, or `{:error, :not_owner | :database_error | :instance_closed}`.
   """
   @spec supersede(Prima.Actor.t(), String.t(), [map()]) :: :ok | {:error, term()}
   def supersede(%Prima.Actor{athanor_id: athanor_id} = actor, consumer, sources)
       when is_binary(athanor_id) and athanor_id != "" and is_list(sources) do
     Arca.Repo.owned(actor.instance, "Arca.ConsumerReceipts.supersede", fn ->
-      for source <- sources,
-          do: put!(actor, Map.merge(source, %{consumer: consumer, outcome: "superseded"}))
+      for %{source_kind: kind, source_id: id, source_revision: revision} = source <- sources do
+        with {:error, :receipted} <-
+               put!(actor, Map.merge(source, %{consumer: consumer, outcome: "superseded"})) do
+          from(c in ConsumerReceipt,
+            where: c.athanor_id == ^athanor_id and c.consumer == ^consumer,
+            where: c.source_kind == ^kind and c.source_id == ^id,
+            where: c.source_revision == ^revision and c.outcome == "refused"
+          )
+          |> Arca.Repo.update_all(set: [outcome: "superseded"])
+        end
+      end
 
       {:ok, :superseded}
     end)

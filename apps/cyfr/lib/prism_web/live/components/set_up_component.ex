@@ -177,6 +177,11 @@ defmodule PrismWeb.SetUpComponent do
   defp name(%{name: name}), do: name
   defp name(_none), do: nil
 
+  # A row the person named otherwise than CYFR does is named beside its program.
+  defp named(%{name: name, title: title}) do
+    if Opus.Programs.Definition.brain(name), do: title, else: "#{title} (#{name})"
+  end
+
   @impl true
   # Install, Sign in and its own terminal act on the row their button was drawn
   # for, though the window has been drawn again since (`drawn_row/1`).
@@ -432,15 +437,14 @@ defmodule PrismWeb.SetUpComponent do
 
   defp checked(%{facts: %{checked: %{at: at, ready: true}}}), do: {:ready, at}
 
-  defp checked(%{facts: %{checked: %{reason: reason, at: at}}}),
-    do: {:answered_not, why({:check, reason}), at}
+  defp checked(%{facts: %{checked: %{at: _at}} = facts}), do: {:answered_not, check_line(facts)}
 
   defp checked(_unchecked), do: nil
 
   # How the window's last check ended, said under its button; nothing while
   # a check is out.
   defp said_now(%{checking?: false, checked: {:refused, sentence}}), do: sentence
-  defp said_now(%{checking?: false, checked: {:answered_not, sentence, at}}), do: {sentence, at}
+  defp said_now(%{checking?: false, checked: {:answered_not, line}}), do: line
   defp said_now(_out_or_answered), do: nil
 
   # When the window's last check was answered; nothing while a check is out.
@@ -625,10 +629,29 @@ defmodule PrismWeb.SetUpComponent do
     cond do
       failed = install_failed(known) -> failed
       match?({:ask, _reason}, failure(known)) -> why(failure(known))
-      at = check_failed_at(known) -> {why({:check, known.checked.reason}), at}
+      check_failed_at(known) -> check_line(known)
       match?(%{program: :blocked, installing: false, asking: false}, known) -> @blocked
       match?(%{installing: false, asking: false}, known) -> own_command(known)
       true -> nil
+    end
+  end
+
+  # What a failed check said, when, and of which model: one read later is
+  # never taken for the model chosen since.
+  defp check_line(%{checked: %{reason: reason, at: at}} = known),
+    do: {why({:check, reason}), at, checked_model(known)}
+
+  # The model a program's last check asked, by the name its list gives it,
+  # and its default by that name too where the list says which it is.
+  defp checked_model(%{checked: checked, listing: listing}) do
+    asked = checked[:model]
+    id = if asked in [nil, ""], do: listing[:default], else: asked
+    named = Enum.find(listing[:models] || [], &(&1.id == id))
+
+    cond do
+      named != nil -> named.name
+      asked in [nil, ""] -> "Default model"
+      true -> asked
     end
   end
 
@@ -636,9 +659,7 @@ defmodule PrismWeb.SetUpComponent do
   # the person's own, which CYFR updates nothing of: what to change.
   defp own_command(%{program: :outdated, shipped: %{command: command}} = known) do
     if not offers?(known, :update),
-      do:
-        "This row runs a command of your own, so change it to #{command} on the Programs page, " <>
-          "then press Update."
+      do: "In Programs, change the command to #{command}, then choose Update."
   end
 
   defp own_command(_known), do: nil
@@ -652,11 +673,40 @@ defmodule PrismWeb.SetUpComponent do
   @spec room_of([line()], line() | nil) :: [line()]
   def room_of(shown, now), do: Enum.reject(shown, &(words(&1) == words(now)))
 
-  defp words({sentence, _failed_at}), do: sentence
+  defp words({sentence, _failed_at, _model}), do: sentence
   defp words(sentence), do: sentence
 
-  @typedoc "What is said of a program: a sentence, or one a failed check gave and when it failed."
-  @type line :: String.t() | {String.t(), DateTime.t()}
+  @typedoc """
+  What is said of a program: a sentence, or one a failed check gave, when it
+  failed and the model it asked.
+  """
+  @type line :: String.t() | {String.t(), DateTime.t(), String.t()}
+
+  @doc "Why a program Aqua and crew cannot run on is offered to neither, or nil."
+  @spec terminal_only(map() | nil) :: String.t() | nil
+  def terminal_only(%{works?: false, title: title}),
+    do: "#{title} is available only in its own terminal on the Programs page."
+
+  def terminal_only(_runs_or_unshipped), do: nil
+
+  @doc """
+  Said wherever a program is chosen for Aqua or a crew member: each one CYFR
+  ships that is not among the choices, and where it is instead.
+  """
+  def not_offered(assigns) do
+    ~H"""
+    <p
+      :for={
+        said <-
+          Opus.Programs.Definition.brains() |> Enum.map(&terminal_only/1) |> Enum.reject(&is_nil/1)
+      }
+      class="py-2 text-note text-text-secondary"
+      data-test="not-offered"
+    >
+      {said}
+    </p>
+    """
+  end
 
   @doc "What a program asks of a person before it answers, on its row."
   @spec need(map()) :: String.t()
@@ -800,7 +850,7 @@ defmodule PrismWeb.SetUpComponent do
   def did_words(%{change: change} = did) do
     case to_string(change) do
       "installed" -> "Installed #{did.after}"
-      "unchanged" -> "Unchanged: still #{did.after}"
+      "unchanged" -> "Update complete. Version #{did.after}."
       "changed" -> "Updated from #{did.before} to #{did.after}"
       "unknown" -> "It ended well, and names no version CYFR reads."
     end
@@ -945,6 +995,11 @@ defmodule PrismWeb.SetUpComponent do
           (assigns.checking? or assigns.facts[:asking] == true)
       )
       |> assign(:optional?, assigns.program.sign_in == :optional)
+      |> assign(
+        :unchecked?,
+        assigns.facts[:program] == :available and not offers?(assigns.facts, :check)
+      )
+      |> then(&assign(&1, :check_words, check_words(&1)))
       |> checkable()
       |> assign(
         :own_terminal,
@@ -968,6 +1023,20 @@ defmodule PrismWeb.SetUpComponent do
       assigns.first not in [:install, :update] or assigns.installing? or assigns.asked?
     )
   end
+
+  # What step 3 does, once the program is there and says whether it can.
+  defp check_words(%{unchecked?: true, program: %{title: title}}),
+    do: "Check is unavailable for #{title}."
+
+  defp check_words(%{installed?: true, program: %{title: title}}),
+    do: "CYFR sends #{title} one short message and waits for the reply."
+
+  defp check_words(_not_there), do: nil
+
+  # Nothing is left to do here: it answered, or it is ready and cannot be asked.
+  defp finished?(%{checked: {:ready, _at}}), do: true
+  defp finished?(%{unchecked?: true, facts: facts}), do: said_signed_in?(facts)
+  defp finished?(_steps_left), do: false
 
   defp first_step(%{installed?: true}), do: nil
 
@@ -1022,7 +1091,7 @@ defmodule PrismWeb.SetUpComponent do
         <div :if={@shown == :steps} class="flex flex-col min-h-0" data-test="set-up">
           <div class="flex items-start justify-between gap-3 border-b border-border-default px-5 py-4">
             <div>
-              <h3 class="text-read font-medium text-text-primary">Set up {@program.title}</h3>
+              <h3 class="text-read font-medium text-text-primary">Set up {named(@program)}</h3>
               <p class="mt-1 text-label text-text-secondary">
                 You can close this and come back.
               </p>
@@ -1226,8 +1295,12 @@ defmodule PrismWeb.SetUpComponent do
               id="set-up-check"
             >
               <:state :if={@checking?}>Checking…</:state>
-              <p class="text-label text-text-secondary">
-                CYFR sends {@program.title} one short message and waits for the reply.
+              <p
+                :if={@check_words}
+                class="text-label text-text-secondary"
+                data-test="set-up-check-words"
+              >
+                {@check_words}
               </p>
               <div
                 :if={@checkable? or @said_now != nil}
@@ -1257,7 +1330,7 @@ defmodule PrismWeb.SetUpComponent do
                     class="[grid-area:1/1] text-label text-status-success"
                     data-test="set-up-answered"
                   >
-                    Answered <.ago at={@answered} />
+                    Answered <.ago at={@answered} /> ({checked_model(@facts)})
                   </span>
                   <.said :if={@said_now} line={@said_now} />
                   <.said :for={room <- @rooms} line={room} held />
@@ -1311,10 +1384,10 @@ defmodule PrismWeb.SetUpComponent do
                     leaves the button its width. --%>
               <span class="grid justify-items-center">
                 <span class="[grid-area:1/1]">
-                  {if match?({:ready, _}, @checked), do: "Done", else: "Close, finish later"}
+                  {if finished?(assigns), do: "Done", else: "Close, finish later"}
                 </span>
                 <span aria-hidden="true" class="invisible [grid-area:1/1]">
-                  {if match?({:ready, _}, @checked), do: "Close, finish later", else: "Done"}
+                  {if finished?(assigns), do: "Close, finish later", else: "Done"}
                 </span>
               </span>
             </button>
@@ -1569,10 +1642,13 @@ defmodule PrismWeb.SetUpComponent do
 
   attr :line, :any, required: true
 
-  @doc "What each page's row and the window say of a program (`t:line/0`), with when the check failed."
-  def said_words(%{line: {sentence, at}} = assigns) do
-    assigns = assign(assigns, sentence: sentence, at: at)
-    ~H|<span>Check failed <.ago at={@at} />: </span>{@sentence}|
+  @doc """
+  What each page's row and the window say of a program (`t:line/0`), with when
+  the check failed and the model it asked.
+  """
+  def said_words(%{line: {sentence, at, model}} = assigns) do
+    assigns = assign(assigns, sentence: sentence, at: at, model: model)
+    ~H|<span>Check failed <.ago at={@at} /> ({@model}): </span>{@sentence}|
   end
 
   def said_words(assigns), do: ~H"{@line}"

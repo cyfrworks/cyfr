@@ -304,11 +304,11 @@ defmodule PrismWeb.ProgramsLive do
   # A program brain's Set up: the window on its steps, or on its sign-in
   # started, or its check.
   def handle_event("set_up", %{"program" => name} = params, socket) when is_binary(name) do
-    case Opus.Programs.Definition.brain(name) do
+    case set_up_program(socket.assigns.servers, name) do
       nil ->
         {:noreply, socket}
 
-      _brain ->
+      _program ->
         start = SetUpComponent.start(params)
         {:noreply, assign(socket, set_up: name, set_up_start: start, terminal_refused: nil)}
     end
@@ -1792,7 +1792,10 @@ defmodule PrismWeb.ProgramsLive do
     assigns =
       assigns
       |> assign(:placeholder_env, @placeholder_env)
-      |> assign(:set_up_program, assigns.set_up && Opus.Programs.Definition.brain(assigns.set_up))
+      |> assign(
+        :set_up_program,
+        assigns.set_up && set_up_program(assigns.servers, assigns.set_up)
+      )
       |> assign(:set_up_facts, assigns.set_up && set_up_facts(assigns, assigns.set_up))
 
     ~H"""
@@ -1876,7 +1879,7 @@ defmodule PrismWeb.ProgramsLive do
             >
               <span class="text-read font-medium text-text-primary">{brain.title}</span>
               <span class="order-last col-span-2 text-note text-text-secondary @xl:order-none @xl:col-span-1">
-                {SetUpComponent.need(brain)}
+                {SetUpComponent.terminal_only(brain) || SetUpComponent.need(brain)}
               </span>
               <.button
                 variant="secondary"
@@ -2189,6 +2192,15 @@ defmodule PrismWeb.ProgramsLive do
   # its row as the list read it, a brain's that stands, none, or one that
   # stands otherwise; what is known of its program; why its terminal did
   # not open.
+  # The program the window of the row `name` sets up: the one its row's driver
+  # runs, whatever the row is called, or the one CYFR adds under that name.
+  defp set_up_program(servers, name) do
+    case Enum.find(servers, &(&1[:name] == name)) do
+      %{brain: %{known: %{shipped: %{} = shipped}}} -> %{shipped | name: name}
+      _no_brains_row -> Opus.Programs.Definition.brain(name)
+    end
+  end
+
   defp set_up_facts(assigns, name) do
     server = Enum.find(assigns.servers, &(&1[:name] == name))
 
@@ -2240,6 +2252,9 @@ defmodule PrismWeb.ProgramsLive do
 
   # A brain's crew members and the one Aqua runs on; any other row is used
   # by no crew member.
+  defp used_by(%{brain: %{known: %{shipped: %{works?: false} = shipped}}}),
+    do: SetUpComponent.terminal_only(shipped)
+
   defp used_by(%{brain: %{crew: []}}), do: "no crew member yet"
 
   defp used_by(%{brain: %{crew: crew, runs_on: runs_on}}),

@@ -423,7 +423,7 @@ var Destroys = map[string]Destroy{
 	"schedule.delete":         {Arg: "schedule_id", Person: false, Title: "Delete the schedule", Sentence: "", Labels: map[string]string{"name": "Schedule", "schedule": "Schedule", "schedule_id": "Id"}},
 	"share.revoke":            {Arg: "share_id", Person: true, Title: "Stop sharing", Sentence: "", Labels: map[string]string{"offered_to": "Offered to", "shared": "Shared", "visits": "Visits ended"}},
 	"shared_thread.remove":    {Arg: "user_id", Person: false, Title: "Remove {name} from this chat", Sentence: "", Labels: map[string]string{"person": "Removed", "user_id": "Person id"}},
-	"thread.delete":           {Arg: "thread", Person: true, Title: "Delete the thread", Sentence: "It cannot be brought back.", Labels: map[string]string{"deleted": "Deleted", "forgets": "Forgets it", "goes": "Goes", "not_stopped": "Not confirmed stopped", "readers": "Forgot it", "shown_readers": "Reader ids", "shown_threads": "Thread ids", "shown_working": "Ends work", "stopped": "Stopped", "thread": "Thread", "work": "Work"}},
+	"thread.delete":           {Arg: "thread", Person: true, Title: "Delete the thread", Sentence: "It cannot be brought back.", Labels: map[string]string{"copies": "Copies", "deleted": "Deleted", "forgets": "Forgets it", "goes": "Goes", "not_stopped": "Not confirmed stopped", "readers": "Forgot it", "shown_readers": "Reader ids", "shown_threads": "Thread ids", "shown_working": "Ends work", "stopped": "Stopped", "thread": "Thread", "work": "Work"}},
 	"webhook.revoke":          {Arg: "name", Person: false, Title: "Revoke the webhook", Sentence: "Its address stops working, for good.", Labels: map[string]string{}},
 }
 
@@ -18684,6 +18684,8 @@ type ThreadDeleteAnswer struct {
 	Stopped []string `json:"stopped"`
 	// The turns not confirmed stopped
 	NotStopped []string `json:"not_stopped"`
+	// The programs that may keep copies of it, by title
+	Copies []string `json:"copies"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.

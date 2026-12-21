@@ -1711,8 +1711,7 @@ defmodule Opus.Programs.Operations do
          {:ok, words} <- open_args(args),
          {:ok, rows} <- open_size(args, "rows", 24),
          {:ok, cols} <- open_size(args, "cols", 80),
-         {:ok, row} <- program_row(ctx, name),
-         :ok <- named(row, args),
+         {:ok, row} <- named_row(ctx, name, args),
          {:ok, running} <- own_running(ctx, row, args["reuse"] == true) do
       case running do
         %{session: session} ->
@@ -1936,8 +1935,20 @@ defmodule Opus.Programs.Operations do
   defp shown_row(_args),
     do: {:error, {:invalid_argument, "Missing required parameters: id and epoch"}}
 
-  # A caller that names the row it was shown acts on that one alone.
-  defp named(row, args), do: shown(row, args["id"] || row.id, args["epoch"] || row.epoch)
+  # A caller that names the row it was shown acts on that one alone: gone
+  # since is changed since.
+  defp named_row(ctx, name, args) do
+    case program_row(ctx, name) do
+      {:ok, row} ->
+        with :ok <- shown(row, args["id"] || row.id, args["epoch"] || row.epoch), do: {:ok, row}
+
+      {:error, {:not_found, _program, _name}} when is_map_key(args, "id") ->
+        {:error, changed_since_shown()}
+
+      {:error, _reason} = refused ->
+        refused
+    end
+  end
 
   defp shown(%{id: id, epoch: epoch}, id, epoch), do: :ok
   defp shown(_row, _id, _epoch), do: {:error, changed_since_shown()}
@@ -2188,8 +2199,7 @@ defmodule Opus.Programs.Operations do
 
   defp handle_test(ctx, args) do
     with {:ok, name} <- name_arg(args),
-         {:ok, row} <- program_row(ctx, name),
-         :ok <- named(row, args) do
+         {:ok, row} <- named_row(ctx, name, args) do
       cond do
         row.talk == "brain" -> check(ctx, row, args["model"])
         row.talk != "mcp" -> {:error, untalked(row)}
