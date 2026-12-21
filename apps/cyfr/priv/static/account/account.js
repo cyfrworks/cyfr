@@ -1620,19 +1620,10 @@
       "click",
       () => attempt(doc, make, "offer-error", () => goBack(request, env2, () => offer(request, $(doc, "offer-name").value.trim().toLowerCase(), env2)))
     );
+    $(doc, "offer-way").hidden = request.purpose !== "sign_in";
     only(doc, "ask");
     const button = $(doc, "use-passkey");
-    button.addEventListener(
-      "click",
-      () => attempt(doc, button, "ask-error", async () => {
-        try {
-          await goBack(request, env2, () => sign(request, env2));
-        } catch (error) {
-          if (request.purpose === "sign_in" && refusedPasskey(error)) $(doc, "offer-way").hidden = false;
-          throw error;
-        }
-      })
-    );
+    button.addEventListener("click", () => attempt(doc, button, "ask-error", () => goBack(request, env2, () => sign(request, env2))));
   }
 
   // account/markdown.js

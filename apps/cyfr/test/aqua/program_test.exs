@@ -541,9 +541,11 @@ defmodule Aqua.ProgramTest do
 
       {:ok, %{prompt: prompt}} = Aqua.Files.Template.shipped_agent(Instances.a(), "aqua")
 
+      # CYFR's part opens by saying it stands where the file says otherwise.
       assert opening ==
                String.trim_trailing(prompt) <>
                  "\n\n---\n\n" <>
+                 "Where your file above says otherwise, CYFR's instructions below stand.\n\n" <>
                  Aqua.Reader.deliver(
                    Instances.a(),
                    Aqua.Prompt.briefing(Instances.a(), true, false, true, true, true),
@@ -1128,6 +1130,7 @@ defmodule Aqua.ProgramTest do
            "completes on the idle that answers it",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       workspace = workspace!(ctx, thread)
+      pointer!(ctx, thread, workspace)
       text = "Done: the tip calculator is built."
 
       {:ok, %{turn: turn}} =
@@ -1136,11 +1139,13 @@ defmodule Aqua.ProgramTest do
             author: Prima.Author.agent(),
             sent_by: "aqua",
             kind: "report",
-            workspace_id: workspace.id,
             content: text
           },
           turn: %{agent: "aqua", requested_by: ctx.user_id}
         })
+
+      # An earlier release's report, naming its workspace thread.
+      _named = Arca.Test.EarlierRows.name!(%{id: turn.message_id}, workspace.id)
 
       {:ok, turn} =
         TurnStorage.pin_program(Sanctum.Context.actor(ctx), turn.id, row.id, %{fence: turn.fence})
@@ -1223,11 +1228,13 @@ defmodule Aqua.ProgramTest do
             author: Prima.Author.agent(),
             sent_by: "aqua",
             kind: "report",
-            workspace_id: workspace.id,
             content: text
           },
           turn: %{agent: "aqua", requested_by: ctx.user_id}
         })
+
+      # An earlier release's report, naming its workspace thread.
+      _named = Arca.Test.EarlierRows.name!(%{id: reporting.message_id}, workspace.id)
 
       {:ok, reporting} =
         TurnStorage.pin_program(Sanctum.Context.actor(ctx), reporting.id, row.id, %{
@@ -1279,11 +1286,13 @@ defmodule Aqua.ProgramTest do
             author: Prima.Author.agent(),
             sent_by: "aqua",
             kind: "report",
-            workspace_id: workspace.id,
             content: text
           },
           steer_turn_id: turn.id
         })
+
+      # An earlier release's report, naming its workspace thread.
+      joined = Arca.Test.EarlierRows.name!(joined, workspace.id)
 
       say(fake, row, idle(turn, [input.id]))
       handed = sent()
@@ -1308,11 +1317,13 @@ defmodule Aqua.ProgramTest do
             author: Prima.Author.agent(),
             sent_by: "aqua",
             kind: "report",
-            workspace_id: workspace.id,
             content: "Done."
           },
           turn: %{agent: "aqua", requested_by: ctx.user_id}
         })
+
+      # An earlier release's report, naming its workspace thread.
+      _named = Arca.Test.EarlierRows.name!(%{id: turn.message_id}, workspace.id)
 
       {:ok, turn} =
         TurnStorage.pin_program(Sanctum.Context.actor(ctx), turn.id, row.id, %{fence: turn.fence})
@@ -1348,11 +1359,13 @@ defmodule Aqua.ProgramTest do
             author: Prima.Author.agent(),
             sent_by: "aqua",
             kind: "report",
-            workspace_id: workspace.id,
             content: "Done."
           },
           steer_turn_id: turn.id
         })
+
+      # An earlier release's report, naming its workspace thread.
+      joined = Arca.Test.EarlierRows.name!(joined, workspace.id)
 
       # As the attendant has read the posts that wait, and before it joins
       # the one it hands over, the workspace thread is deleted.
@@ -1417,11 +1430,13 @@ defmodule Aqua.ProgramTest do
               author: Prima.Author.agent(),
               sent_by: "aqua",
               kind: "report",
-              workspace_id: workspace.id,
               content: "Done."
             },
             steer_turn_id: turn.id
           })
+
+        # An earlier release's report, naming its workspace thread.
+        joined = Arca.Test.EarlierRows.name!(joined, workspace.id)
 
         # The turn takes the idle, finds the report pending and so does not
         # end: it says to the harness what it is owed, the report among it,
@@ -1500,6 +1515,7 @@ defmodule Aqua.ProgramTest do
       system = Prima.Author.system()
       agent = Prima.Author.agent()
 
+      pointer!(ctx, thread, work)
       ask = row!(ctx, thread, "check the logs", %{addressee: "builder", status: "answered"})
 
       row!(ctx, thread, "It could not run.", %{
@@ -1615,6 +1631,36 @@ defmodule Aqua.ProgramTest do
 
       assert said_to_api(ctx, thread) ==
                said ++ ["use this file", "and now?", "on the key", removed]
+    end
+
+    test "the line an earlier release left to remind a person of a wait is carried to neither a " <>
+           "program's context nor an API brain's request",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      line = ~s(The workspace thread "Moon report" is waiting on you. Open that thread to answer.)
+
+      for {kind, text} <- [{"text", "what stands before it"}, {"system", line}] do
+        {:ok, _} =
+          Tape.append(ctx, thread.id, %{
+            kind: kind,
+            author: Prima.Author.system(),
+            sent_by: Prima.Author.system(),
+            content: text
+          })
+      end
+
+      turn = accept!(ctx, thread, row, "and now?")
+      loop = run(ctx, turn)
+      started!(fake, row)
+      post = sent()
+      [input] = inputs(ctx, turn)
+
+      assert inspect(post["context"]) =~ "what stands before it"
+      refute inspect(post) =~ "Moon report"
+
+      say(fake, row, accepted(input))
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+      refute Enum.any?(said_to_api(ctx, thread), &(&1 =~ "Moon report"))
     end
 
     test "a card is carried to neither a program's context nor an API brain's request, and " <>
@@ -2260,7 +2306,13 @@ defmodule Aqua.ProgramTest do
       assert {:ok, aborted} = Aqua.Loop.abort(ctx, open, "stopped", stop)
       assert_receive %Cyfr.Bus.ThreadEvent{kind: :delta_abandoned, data: abandoned}, 10_000
       assert abandoned == marker(turn, open.fence, "msg_1", 0)
-      {:ok, _} = Tape.finish(ctx, aborted, "cancelled", %{error: "stopped"})
+
+      {:ok, _} =
+        Tape.finish(ctx, aborted, "cancelled", %{
+          error: "stopped",
+          line: Tape.aborted_line("stopped")
+        })
+
       refute_received %Cyfr.Bus.ThreadEvent{kind: :delta_abandoned}
     end
 
@@ -5100,7 +5152,12 @@ defmodule Aqua.ProgramTest do
       assert_receive {:DOWN, _ref, :process, pid, _reason} when pid == loop.pid, 10_000
       assert running_sessions(fake, row) == []
 
-      {:ok, _} = Tape.finish(ctx, aborted, "cancelled", %{error: "stopped"})
+      {:ok, _} =
+        Tape.finish(ctx, aborted, "cancelled", %{
+          error: "stopped",
+          line: Tape.aborted_line("stopped")
+        })
+
       assert {:ok, %{status: "cancelled"}} = Tape.turn(ctx, turn.id)
       refute_received {:session, "send", _wire, _fields}
     end
@@ -5143,7 +5200,13 @@ defmodule Aqua.ProgramTest do
       send(closing, :go)
       assert {:ok, aborted} = Task.await(stopping, 30_000)
       assert_receive {:DOWN, _ref, :process, pid, _reason} when pid == loop.pid, 10_000
-      {:ok, _} = Tape.finish(ctx, aborted, "cancelled", %{error: "stopped"})
+
+      {:ok, _} =
+        Tape.finish(ctx, aborted, "cancelled", %{
+          error: "stopped",
+          line: Tape.aborted_line("stopped")
+        })
+
       assert {:ok, %{status: "cancelled"}} = Tape.turn(ctx, turn.id)
 
       # The tool's step settles by its own record: a start whose effect
@@ -5225,7 +5288,13 @@ defmodule Aqua.ProgramTest do
       {:ok, open} = Tape.turn(ctx, turn.id)
       assert {:ok, aborted} = Aqua.Loop.abort(ctx, open, "stopped")
       assert_receive {:DOWN, _ref, :process, pid, _reason} when pid == loop.pid, 10_000
-      {:ok, _} = Tape.finish(ctx, aborted, "cancelled", %{error: "stopped"})
+
+      {:ok, _} =
+        Tape.finish(ctx, aborted, "cancelled", %{
+          error: "stopped",
+          line: Tape.aborted_line("stopped")
+        })
+
       send(opening, :go)
 
       Prima.Test.Wait.wait_until(
@@ -5820,7 +5889,13 @@ defmodule Aqua.ProgramTest do
 
       {:ok, open} = Tape.turn(ctx, turn.id)
       assert {:ok, aborted} = Aqua.Loop.abort(ctx, open, "stopped", waiting_out(loop))
-      {:ok, _} = Tape.finish(ctx, aborted, "cancelled", %{error: "stopped"})
+
+      {:ok, _} =
+        Tape.finish(ctx, aborted, "cancelled", %{
+          error: "stopped",
+          line: Tape.aborted_line("stopped")
+        })
+
       assert system_lines(ctx, thread, turn) == []
       assert running_sessions(fake, row) == []
       assert [%{id: id}] = inputs(ctx, turn)
@@ -5951,6 +6026,22 @@ defmodule Aqua.ProgramTest do
       assert Map.delete(post, "context") == posted(input, next, "second")
       say(fake, row, accepted(input))
       say(fake, row, idle(next, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    test "a line's own zone is said beside it, where the facts name another",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      zone = %{"time_zone" => "Asia/Singapore"}
+      turn = accept!(ctx, thread, row, "every day at 9", zone)
+      loop = run(ctx, turn)
+      started!(fake, row)
+
+      assert [%{"type" => "text", "text" => text}] = sent()["content"]
+      assert text =~ "every day at 9\n\n[Written in the time zone Asia/Singapore:"
+
+      [input] = inputs(ctx, turn)
+      say(fake, row, accepted(input))
+      say(fake, row, idle(turn, [input.id]))
       assert :completed = Task.await(loop, 30_000)
     end
 
@@ -6141,11 +6232,13 @@ defmodule Aqua.ProgramTest do
             author: Prima.Author.agent(),
             sent_by: "aqua",
             kind: "report",
-            workspace_id: workspace.id,
             content: "Done."
           },
           steer_turn_id: turn.id
         })
+
+      # An earlier release's report, naming its workspace thread.
+      joined = Arca.Test.EarlierRows.name!(joined, workspace.id)
 
       :ok = Tape.announce(ctx, thread.id, :message, joined)
       assert {:unwritten, _} = Task.await(loop, 15_000)
@@ -6424,17 +6517,19 @@ defmodule Aqua.ProgramTest do
       assert %{"t" => "start", "pending" => [pending]} = sent()
       assert pending == input.id
 
-      {:ok, _report} =
+      {:ok, %{message: report}} =
         TurnStorage.accept_message(Sanctum.Context.actor(ctx), thread.id, %{
           message: %{
             author: Prima.Author.agent(),
             sent_by: "aqua",
             kind: "report",
-            workspace_id: workspace.id,
             content: "Work finished."
           },
           steer_turn_id: turn.id
         })
+
+      # An earlier release's report, naming its workspace thread.
+      Arca.Test.EarlierRows.name!(report, workspace.id)
 
       say(fake, row, started([]))
 
@@ -8564,11 +8659,18 @@ defmodule Aqua.ProgramTest do
 
     offer!(ctx, ["gh:search", "gh:fail", "gh:t" <> mark])
 
+    # A row naming a workspace thread is one an earlier release wrote.
     append = fn attrs ->
-      {:ok, row} =
-        Arca.ThreadStorage.append(actor, thread.id, Map.merge(%{content: said.("words")}, attrs))
+      attrs = Map.merge(%{content: said.("words")}, attrs)
 
-      row
+      case attrs do
+        %{workspace_id: _named} ->
+          Arca.Test.EarlierRows.append!(actor, thread.id, attrs)
+
+        _own ->
+          {:ok, row} = Arca.ThreadStorage.append(actor, thread.id, attrs)
+          row
+      end
     end
 
     append.(%{
@@ -9481,15 +9583,31 @@ defmodule Aqua.ProgramTest do
     :ok = :sys.suspend(attendant, 10_000)
   end
 
+  # A row of `thread`'s; one naming a workspace thread is one an earlier
+  # release wrote (`Arca.Test.EarlierRows`).
   defp row!(ctx, thread, text, fields \\ %{}) do
-    {:ok, said} =
-      Tape.append(
-        ctx,
-        thread.id,
-        Map.merge(%{author: ctx.user_id, sent_by: "person", kind: "text", content: text}, fields)
-      )
+    attrs =
+      Map.merge(%{author: ctx.user_id, sent_by: "person", kind: "text", content: text}, fields)
 
-    said
+    case attrs do
+      %{workspace_id: _named} ->
+        Arca.Test.EarlierRows.append!(Sanctum.Context.actor(ctx), thread.id, attrs)
+
+      _own ->
+        {:ok, said} = Tape.append(ctx, thread.id, attrs)
+        said
+    end
+  end
+
+  # The pointer an earlier release wrote on the daily thread at a workspace
+  # thread it opened: such rows stay, and every reader reads them as before.
+  defp pointer!(ctx, daily, workspace) do
+    row!(ctx, daily, "", %{
+      author: Prima.Author.agent(),
+      sent_by: "aqua",
+      kind: "pointer",
+      workspace_id: workspace.id
+    })
   end
 
   defp reported(workspace, text),
@@ -9617,7 +9735,6 @@ defmodule Aqua.ProgramTest do
             content: "build a tip calculator",
             payload: %{"ask" => "build a tip calculator", "asked_by" => ctx.user_id}
           }),
-        pointer: %{author: "aqua", sent_by: "aqua", content: "Tip calculator app", payload: %{}},
         files: fn _thread, _message -> {:ok, []} end,
         person_id: ctx.user_id,
         origin: :interactive
@@ -10371,7 +10488,12 @@ defmodule Aqua.ProgramTest do
   defp stop!(ctx, turn, loop) do
     {:ok, open} = Tape.turn(ctx, turn.id)
     assert {:ok, aborted} = Aqua.Loop.abort(ctx, open, "stopped", waiting_out(loop))
-    {:ok, _} = Tape.finish(ctx, aborted, "cancelled", %{error: "stopped"})
+
+    {:ok, _} =
+      Tape.finish(ctx, aborted, "cancelled", %{
+        error: "stopped",
+        line: Tape.aborted_line("stopped")
+      })
   end
 
   # What the pane draws of a thread (`PrismWeb.ThreadPaneLive`): its posts,

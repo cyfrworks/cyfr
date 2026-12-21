@@ -276,6 +276,32 @@ defmodule Arca.StorageProjectionChangesTest do
     end
   end
 
+  describe "generation/3" do
+    test "reads a unit's last generation and whether it is served, from its row alone", %{
+      actor: actor,
+      key: key
+    } do
+      assert {:ok, %{generation: 0, ready: true}} =
+               StorageProjectionChanges.generation(actor, @root, key)
+
+      committed = commit!(actor, key, "rev_1")
+      :ok = StorageProjectionChanges.mark_ready(actor, @root, key, committed, "rev_1")
+
+      assert {:ok, %{generation: ^committed, ready: true}} =
+               StorageProjectionChanges.generation(actor, @root, key)
+
+      # An edit's pending mark comes before its write, so a reading taken
+      # before the edit and one after it never agree.
+      {:ok, pending} = StorageProjectionChanges.begin_edit(actor, @root, key)
+
+      assert {:ok, %{generation: ^pending, ready: false}} =
+               StorageProjectionChanges.generation(actor, @root, key)
+
+      assert {:error, :no_athanor} =
+               StorageProjectionChanges.generation(%{actor | athanor_id: nil}, @root, key)
+    end
+  end
+
   describe "settle_stale/3" do
     test "marks a stale edit ready where it stands, and leaves a fresh one", %{
       actor: actor,

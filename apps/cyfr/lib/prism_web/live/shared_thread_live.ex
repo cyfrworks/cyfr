@@ -101,6 +101,9 @@ defmodule PrismWeb.SharedThreadLive do
     socket =
       socket
       |> assign(:thread_id, thread_id)
+      # Opened by Aqua's take of the person to it (`PrismWeb.AquaPanelLive`):
+      # its box mounts without taking the keyboard.
+      |> assign(:taken, session["taken"] == true)
       |> assign(:thread, nil)
       |> assign(:gone, nil)
       |> assign(:people, [])
@@ -976,14 +979,18 @@ defmodule PrismWeb.SharedThreadLive do
             phx-click="tell_aqua"
             data-menu-act
             class={[
-              "min-h-9 rounded-2xl px-2.5 py-1.5 text-left text-label",
+              "flex min-h-9 items-center gap-3 rounded-2xl px-2.5 py-1.5 text-left text-label",
               if(tell_aqua?(assigns),
                 do: "bg-work-surface font-semibold text-status-success",
                 else: "border border-border-control text-text-secondary hover:bg-surface-overlay"
               )
             ]}
           >
-            Tell my Aqua when a card or the canvas changes
+            <span class="min-w-0 flex-1">Tell my Aqua when a card or the canvas changes</span>
+            <%!-- A reader hears it from the switch itself. --%>
+            <span aria-hidden="true" data-test="tell-aqua-state" class="shrink-0 font-semibold">
+              {if tell_aqua?(assigns), do: "On", else: "Off"}
+            </span>
           </button>
           <p id="shared-tell-aqua-note" class="sr-only">
             Aqua gets CYFR's note that it changed, never anyone's words.
@@ -1223,6 +1230,7 @@ defmodule PrismWeb.SharedThreadLive do
             id="shared-input"
             name="content"
             phx-hook="AquaChat"
+            data-taken={@taken}
             data-author={@context.user_id}
             data-thread={@thread_id}
             phx-change="update_input"

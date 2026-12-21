@@ -7,30 +7,40 @@ defmodule PrismWeb.TipsLive do
   card each, in every UI mode. Each card's "Show me" is a link to the
   place it describes, a page of the athanor's, Preferences at its canvas
   settings among them, so a tip opens nothing a person could not open
-  themselves. "Show me around", on top, starts the first walkthrough again
-  (`PrismWeb.SystemLayer.Walkthrough`). The page holds words and links
-  only: it reads and stores nothing.
+  themselves; the cards', which are on the desktop, turns it to them by
+  the panel's own presses (`show_me/0`). "Show me around", on top, starts the first walkthrough
+  again (`PrismWeb.SystemLayer.Walkthrough`). The page holds words and
+  links only: it reads and stores nothing.
   """
 
   use PrismWeb, :live_view
+
+  alias Phoenix.LiveView.JS
 
   @behaviour PrismWeb.SystemLayer.Hook
   on_mount PrismWeb.SystemLayer.Hook
 
   # Each tip's "Show me", by the tip's id: a path under the athanor,
-  # linked through `PrismWeb.Nav.href/2`.
+  # linked through `PrismWeb.Nav.href/2`, or the panel's own events, each
+  # pushed to it in turn. The cards stand on the desktop, whose address names
+  # no thread and turns nothing: a chat on screen stays there, and a phone
+  # stays at its list. So the panel is pressed there: the tab that lists the
+  # workspace threads; Today, at which Settings closes; and the canvas.
   @show_me [
     {"aqua", "/aqua"},
     {"canvases", "/settings/preferences#canvases"},
-    {"cards", "/"},
+    {"cards", {:panel, [{"door", %{door: "aqua"}}, {"today", %{}}, {"side", %{side: "canvas"}}]}},
     {"developer", "/activities"},
     {"people", "/settings/people"},
     {"keys", "/api-keys"},
     {"failures", "/executions"}
   ]
 
-  @doc "Each tip's id and where its \"Show me\" goes, in the page's order."
-  @spec show_me() :: [{String.t(), String.t()}]
+  @doc """
+  Each tip's id and where its "Show me" goes, in the page's order: a path,
+  or `{:panel, events}`, each `{event, value}` pushed to Aqua's panel.
+  """
+  @spec show_me() :: [{String.t(), String.t() | {:panel, [{String.t(), map()}]}}]
   def show_me, do: @show_me
 
   @impl true
@@ -78,14 +88,18 @@ defmodule PrismWeb.TipsLive do
         <p data-glossary="tincture">{Prima.Glossary.sentence(:tincture)}</p>
         <p data-glossary="canvas">{Prima.Glossary.sentence(:canvas)}</p>
         <p>
-          Or ask Aqua: press Aqua's button, at the top left (Ctrl+J), and say what you want to see. It
-          changes either choice,
+          Or ask Aqua: press <strong>Aqua</strong>, the capybara above your threads, then <strong>Today</strong>, the thread marked with today's date, and say there what you
+          want to see. It changes either choice,
           names another canvas for one workspace thread, or writes a new version of a canvas,
           which is checked to start before it shows.
         </p>
       </.tip>
 
-      <.tip id="cards" title="Cards and workspace threads" athanor_route={@athanor_route}>
+      <.tip
+        id="cards"
+        title="Cards and workspace threads"
+        athanor_route={@athanor_route}
+      >
         <p>
           Aqua writes its work on the thread's canvas as cards: tasks, notes and the questions it
           asks you. Answer a question on its card, or dismiss a card you do not need;
@@ -95,6 +109,8 @@ defmodule PrismWeb.TipsLive do
         </p>
         <p>
           A longer job gets a workspace thread of its own, which Aqua opens on a canvas of its own.
+          <strong>New</strong>
+          under Aqua starts one: write what you want done, and it gets a thread of its own.
         </p>
       </.tip>
 
@@ -187,7 +203,8 @@ defmodule PrismWeb.TipsLive do
   slot :inner_block, required: true
 
   defp tip(assigns) do
-    assigns = assign(assigns, :to, show_me_path(assigns.id))
+    {_id, to} = List.keyfind(@show_me, assigns.id, 0)
+    assigns = assign(assigns, :to, to)
 
     ~H"""
     <.card>
@@ -198,7 +215,8 @@ defmodule PrismWeb.TipsLive do
         </div>
         <.link
           :if={@show}
-          navigate={PrismWeb.Nav.href(@to, @athanor_route)}
+          navigate={if is_binary(@to), do: PrismWeb.Nav.href(@to, @athanor_route)}
+          phx-click={presses(@to)}
           id={"tip-" <> @id <> "-show"}
           class="inline-block text-note text-text-primary underline hover:text-text-secondary"
         >
@@ -209,8 +227,11 @@ defmodule PrismWeb.TipsLive do
     """
   end
 
-  defp show_me_path(id) do
-    {^id, path} = List.keyfind(@show_me, id, 0)
-    path
-  end
+  defp presses({:panel, events}),
+    do:
+      Enum.reduce(events, %JS{}, fn {event, value}, js ->
+        JS.push(js, event, value: value, target: "#aqua-panel-root")
+      end)
+
+  defp presses(_path), do: nil
 end

@@ -12,12 +12,17 @@ defmodule Aqua.Intents do
   host, no dot segments — and whether the console serves it is the web
   adapter's decision (`PrismWeb.Nav.page?/1`): the engine names a page, it
   does not read the router. Resource-focus intents compute their target
-  paths, and so does `ui.thread.show`, of one thread by its id. Each is a
-  link the person presses (`PrismWeb.ThreadPaneLive`): no intent moves
-  their screen or takes their keyboard.
+  paths, and so does `ui.thread.show`, of one thread by its id, a daily or
+  a workspace thread's (`thread_…`) or a chat's (`sth_…`), which it carries
+  as `thread`. Each is a link the person presses (`PrismWeb.ThreadPaneLive`),
+  and no intent takes their keyboard. A thread's link is the one that may
+  move the screen: the pane the person asked from follows it as their press
+  would when the turn ends, if they have touched nothing since
+  (`PrismWeb.ThreadPaneLive`'s "Going where the person asked").
 
   The vocabulary, exactly the kinds `validate/1` reads (any other is
-  refused as unknown), reaches the browser and nothing else: no
+  refused as unknown; every refusal is `{:invalid_argument, sentence}`,
+  `Prima.Refusal`'s, naming what of the intent is malformed), reaches the browser and nothing else: no
   intent writes a person's state. Arranging the canvases is the `layout`
   tool's `edit`, called through the gate like any tool.
   """
@@ -40,9 +45,9 @@ defmodule Aqua.Intents do
 
   def validate(%{"kind" => "ui.thread.show"} = obj) do
     with {:ok, id} <- string_field(obj, "thread") do
-      if Prima.UUID7.id?(id, "thread"),
-        do: {:ok, %{kind: "navigate", to: "/?shell=threads&ref=" <> id}},
-        else: {:error, "ui.thread.show: 'thread' must be a thread's id"}
+      if Prima.UUID7.id?(id, "thread") or Prima.UUID7.id?(id, "sth"),
+        do: {:ok, %{kind: "navigate", to: "/?shell=threads&ref=" <> id, thread: id}},
+        else: {:error, {:invalid_argument, "ui.thread.show: 'thread' must be a thread's id"}}
     end
   end
 
@@ -51,14 +56,15 @@ defmodule Aqua.Intents do
       text when is_binary(text) ->
         if byte_size(text) > @max_clipboard_bytes do
           {:error,
-           "ui.copy_clipboard: 'text' exceeds #{@max_clipboard_bytes} bytes " <>
-             "(got #{byte_size(text)})"}
+           {:invalid_argument,
+            "ui.copy_clipboard: 'text' exceeds #{@max_clipboard_bytes} bytes " <>
+              "(got #{byte_size(text)})"}}
         else
           {:ok, %{kind: "copy_clipboard", text: sanitize_clipboard(text)}}
         end
 
       _ ->
-        {:error, "ui.copy_clipboard: requires string 'text'"}
+        {:error, {:invalid_argument, "ui.copy_clipboard: requires string 'text'"}}
     end
   end
 
@@ -97,7 +103,8 @@ defmodule Aqua.Intents do
     end
   end
 
-  def validate(%{"kind" => kind}), do: {:error, "unknown kind: #{inspect(kind)}"}
+  def validate(%{"kind" => kind}),
+    do: {:error, {:invalid_argument, "unknown kind: #{inspect(kind)}"}}
 
   defp focus_intent(obj, key, prefix, path_fn) do
     with {:ok, id} <- string_field(obj, key),
@@ -110,7 +117,7 @@ defmodule Aqua.Intents do
   defp string_field(obj, key) do
     case Map.get(obj, key) do
       v when is_binary(v) and v != "" -> {:ok, v}
-      _ -> {:error, "requires non-empty string '#{key}'"}
+      _ -> {:error, {:invalid_argument, "requires non-empty string '#{key}'"}}
     end
   end
 
@@ -125,7 +132,7 @@ defmodule Aqua.Intents do
 
     if Regex.match?(@page_path, path) and not Enum.any?(segments, &(&1 in [".", ".."])),
       do: :ok,
-      else: {:error, "ui.navigate: path #{inspect(path)} is not a page path"}
+      else: {:error, {:invalid_argument, "ui.navigate: path #{inspect(path)} is not a page path"}}
   end
 
   # The clipboard is the one action whose output leaves the browser: whatever
@@ -155,7 +162,8 @@ defmodule Aqua.Intents do
     if Regex.match?(@id_re, value) do
       :ok
     else
-      {:error, "#{kind}: #{key} #{inspect(value)} contains disallowed characters"}
+      {:error,
+       {:invalid_argument, "#{kind}: #{key} #{inspect(value)} contains disallowed characters"}}
     end
   end
 
@@ -163,7 +171,7 @@ defmodule Aqua.Intents do
     if String.starts_with?(value, prefix) do
       :ok
     else
-      {:error, "focus.#{key} #{inspect(value)} must start with #{prefix}"}
+      {:error, {:invalid_argument, "focus.#{key} #{inspect(value)} must start with #{prefix}"}}
     end
   end
 end

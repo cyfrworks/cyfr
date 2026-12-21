@@ -15,8 +15,11 @@ defmodule Aqua.Files.Seed do
   athanor holding a unit that ships, answers at once. A seed that
   cannot be made is logged.
   `sync/1` is the boot's re-sync: for every filled athanor it copies the
-  shipped units only when the athanor holds none, so a person's edits are
-  kept, and settles the packs against the release.
+  shipped units only when the athanor holds none, brings a copy of the
+  soul or the rules file still holding a text an earlier release shipped
+  to this release's (`Aqua.Files.Template.follow/2`), so a person's edits
+  are kept and nobody's unchanged copy stays behind, and settles the
+  packs against the release.
 
   Each holds the athanor's provisioning claim under its own entry kind,
   `aqua_seed` (`Sanctum.Provisioning`), so every write carries the fence
@@ -68,8 +71,9 @@ defmodule Aqua.Files.Seed do
 
   @doc """
   The boot's re-sync of every filled athanor of `instance`: the shipped
-  Aqua tree copied in when the athanor holds no unit of it, the packs
-  settled, the agents indexed. A failure logs and moves on.
+  Aqua tree copied in when the athanor holds no unit of it, the shipped
+  files nobody changed brought to the release, the packs settled, the
+  agents indexed. A failure logs and moves on to the next athanor.
   """
   @spec sync(Prima.Instance.t()) :: :ok
   def sync(%Prima.Instance{} = instance) do
@@ -121,7 +125,8 @@ defmodule Aqua.Files.Seed do
   end
 
   # What the athanor already chose, kept: the shipped tree is copied in
-  # only when the athanor holds no Aqua unit at all, and the packs are
+  # only when the athanor holds no Aqua unit at all, a shipped file still
+  # as an earlier release shipped it follows this one, and the packs are
   # made whole against the release, `cyfr` the seed's again with its
   # switch kept. A heal: what fails is said and the next boot tries again.
   defp resync(instance, athanor_id, claim) do
@@ -148,6 +153,21 @@ defmodule Aqua.Files.Seed do
 
       {:error, reason} ->
         Logger.warning("[Aqua.Files.Seed] #{athanor_id}: Aqua heal skipped — #{inspect(reason)}")
+    end
+
+    case Aqua.Files.Template.follow(ctx, claim: fence(claim)) do
+      {:ok, []} ->
+        :ok
+
+      {:ok, followed} ->
+        Logger.info(
+          "[Aqua.Files.Seed] #{athanor_id}: #{Enum.join(followed, ", ")} followed the release"
+        )
+
+      {:error, reason} ->
+        Logger.warning(
+          "[Aqua.Files.Seed] #{athanor_id}: shipped files not followed — #{inspect(reason)}"
+        )
     end
 
     case Aqua.Files.Packs.settle(ctx, claim: fence(claim)) do

@@ -224,13 +224,16 @@ func TestAPeerNotHeardFromIsAway(t *testing.T) {
 	})
 }
 
-// After the endpoint's drop the peer leaves the service's peers, its open
-// connection stalls, a new connection is refused, and the key is not
-// asked about again while its refusal is remembered: the service's clock
-// stands still, so the memory lasts the whole test.
+// After the endpoint's drop the peer leaves the service's peers and hears its
+// open connection end, and nothing more it sends is forwarded: not on that
+// connection, nor on a new one while its tunnel still carries the close. A
+// second after the drop the tunnel is cut, a new connection is refused, and
+// the key is not asked about again while its refusal is remembered. The
+// service's clock stands still but where the test moves it.
 func TestServiceDrop(t *testing.T) {
 	t.Parallel()
-	r := start(t, newFakeClock())
+	clk := newFakeClock()
+	r := start(t, clk)
 	k := key.NewNode()
 	c := r.client(t, k)
 	r.ep.list(c.PublicKey())
@@ -247,8 +250,19 @@ func TestServiceDrop(t *testing.T) {
 
 	fmt.Fprintf(open, "GET /after HTTP/1.1\r\nHost: %s\r\n\r\n", r.host())
 	open.SetReadDeadline(time.Now().Add(3 * time.Second))
-	if b, err := io.ReadAll(open); len(b) > 0 || !isTimeout(err) {
-		t.Errorf("the open connection read %q, %v after the drop; want it to stall", b, err)
+	if b, err := io.ReadAll(open); len(b) > 0 || isTimeout(err) {
+		t.Errorf("the open connection read %q, %v after the drop; want it to end", b, err)
+	}
+	if !r.holds(c) {
+		t.Fatal("the tunnel was cut before its second was over")
+	}
+	if r.served(c) {
+		t.Error("the dropped client was served before its tunnel was cut")
+	}
+
+	clk.Advance(partingWithin)
+	if r.holds(c) {
+		t.Error("the tunnel stands a second after the drop")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -265,6 +279,82 @@ func TestServiceDrop(t *testing.T) {
 	}
 	if n := r.ep.askedCount(hexKey(c.PublicKey())); n != asked {
 		t.Errorf("the dropped key was asked about %d times more while its refusal was remembered", n-asked)
+	}
+	r.ep.mu.Lock()
+	defer r.ep.mu.Unlock()
+	if len(r.ep.requests) != 1 {
+		t.Errorf("the endpoint saw %v; want the one request before the drop", r.ep.requests)
+	}
+}
+
+// hungConn is a connection whose peer goes on sending and whose close never
+// ends.
+type hungConn struct {
+	net.Conn
+	closing, release chan struct{}
+}
+
+func (c hungConn) Read(b []byte) (int, error)  { return copy(b, "GET /"), nil }
+func (c hungConn) Write(b []byte) (int, error) { return len(b), nil }
+func (c hungConn) Close() error {
+	close(c.closing)
+	<-c.release
+	return nil
+}
+
+// A close that hangs holds back nothing: its connection carries nothing more,
+// the peer's other connections end, the other hung one's close among them,
+// and the tunnel is cut in its second, a second drop of the key meanwhile
+// putting that off by nothing. Two hang, so that whatever order the closes
+// are made in, one waited on keeps another from beginning.
+func TestServiceDropWaitsOnNoClose(t *testing.T) {
+	t.Parallel()
+	clk := newFakeClock()
+	r := start(t, clk)
+	c := r.client(t, key.NodePrivate{})
+	k := c.PublicKey()
+	r.ep.list(k)
+	r.admitted(t, c)
+	open := r.dial(t, c)
+	fmt.Fprintf(open, "GET /before HTTP/1.1\r\nHost: %s\r\n\r\n", r.host())
+	readBody(t, open)
+	var hung []*peerConn
+	for range 2 {
+		pc := &peerConn{Conn: hungConn{closing: make(chan struct{}), release: make(chan struct{})}, key: k, s: r.svc}
+		t.Cleanup(func() { close(pc.Conn.(hungConn).release) })
+		hung = append(hung, pc)
+		r.svc.mu.Lock()
+		r.svc.conns[k][pc] = struct{}{}
+		r.svc.mu.Unlock()
+	}
+
+	go r.svc.drop(k)
+	for i, pc := range hung {
+		select {
+		case <-pc.Conn.(hungConn).closing:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("hung connection %d was not closed within 3 s of the drop", i)
+		}
+		if n, err := pc.Read(make([]byte, 8)); n != 0 || !errors.Is(err, net.ErrClosed) {
+			t.Errorf("a connection still closing read %d, %v", n, err)
+		}
+		if n, err := pc.Write([]byte("page")); n != 0 || !errors.Is(err, net.ErrClosed) {
+			t.Errorf("a connection still closing wrote %d, %v", n, err)
+		}
+	}
+	open.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if b, err := io.ReadAll(open); len(b) > 0 || isTimeout(err) {
+		t.Errorf("the other connection read %q, %v after the drop; want it to end", b, err)
+	}
+
+	clk.Advance(partingWithin - time.Millisecond)
+	r.svc.drop(k)
+	if !r.holds(c) {
+		t.Fatal("the tunnel was cut before its second was over")
+	}
+	clk.Advance(time.Millisecond)
+	if r.holds(c) {
+		t.Error("the tunnel stands a second after the first drop")
 	}
 }
 
@@ -634,6 +724,12 @@ func (r *rig) dial(t *testing.T, c *tailcat.Client) net.Conn {
 	}
 	t.Cleanup(func() { conn.Close() })
 	return conn
+}
+
+// holds is whether the tailcat server still carries c's packets.
+func (r *rig) holds(c *tailcat.Client) bool {
+	_, held := r.svc.srv.PeerKey(tunnelAddr(c.PublicKey()))
+	return held
 }
 
 // served reports whether a request from c reaches the endpoint within

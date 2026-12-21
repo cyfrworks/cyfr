@@ -26,7 +26,13 @@ defmodule Opus.FacadeTest do
     available?: 0,
     available?: 1,
     cancel: 2,
+    # How long a check of a program can take, which the Aqua page says and
+    # its waits end at.
+    check_bound_ms: 0,
     count_by_request: 2,
+    # A cron's fields as the scheduler reads them, which the Schedules page
+    # words a schedule's time from (`PrismWeb.SchedulesLive`).
+    cron: 1,
     # What follows a turn's end, after its commit, for the runs its
     # terminal write cancelled: Aqua's turn-end sites (`Aqua.Tape`) call it.
     descendants_settled: 2,

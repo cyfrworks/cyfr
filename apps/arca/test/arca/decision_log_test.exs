@@ -558,9 +558,42 @@ defmodule Arca.DecisionLogTest do
       assert stream.call_id not in Enum.map(rows, & &1.call_id)
       assert read.call_id not in Enum.map(rows, & &1.call_id)
 
-      # The counts are the list's, every row and not a page.
-      assert {:ok, %{total: 8, refused: 1, failed: 1}} = DecisionLog.stats(actor, hide: hide)
-      assert {:ok, %{total: 10}} = DecisionLog.stats(actor)
+      # The count is the list's, every row and not a page.
+      assert {:ok, 8} = DecisionLog.count(actor, hide: hide)
+      assert {:ok, 1} = DecisionLog.count(actor, hide: hide, admission: :refused)
+      assert {:ok, 1} = DecisionLog.count(actor, hide: hide, completion: :failed)
+      assert {:ok, 10} = DecisionLog.count(actor)
+    end
+
+    test "except_class leaves out the rows whose work ended in one of the classes, and no other",
+         %{actor: actor} do
+      [argument, broke, done, open] =
+        for class <- [:invalid_argument, :internal, nil, :open] do
+          decision = admitted([])
+          :ok = DecisionLog.append(actor, decision)
+
+          if class != :open do
+            :ok =
+              DecisionLog.finish(actor, decision.call_id, %{
+                completion: if(class, do: :failed, else: :succeeded),
+                completion_class: class,
+                completed_at: DateTime.utc_now(),
+                duration_ms: 1
+              })
+          end
+
+          decision.call_id
+        end
+
+      listed = fn opts ->
+        {:ok, rows} = DecisionLog.list(actor, opts)
+        assert DecisionLog.count(actor, opts) == {:ok, length(rows)}
+        rows |> Enum.map(& &1.call_id) |> Enum.sort()
+      end
+
+      assert argument in listed.(completion: :failed)
+      assert listed.(except_class: [:invalid_argument]) == Enum.sort([broke, done, open])
+      assert listed.(completion: :failed, except_class: [:invalid_argument]) == [broke]
     end
 
     test "refuse an actor with no tenant before any query" do

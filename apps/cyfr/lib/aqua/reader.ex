@@ -22,6 +22,15 @@ defmodule Aqua.Reader do
   (`Aqua.Tape.refused_posts/2`). A delivery that is uncertain is no
   refusal, since it may have been read.
 
+  ## The zone a line was written in
+
+  A person's line keeps the time zone of the screen it was written on
+  (`payload["time_zone"]`, `Aqua.Runner.send_message/5`), and reads with
+  it wherever it is not the one the reader's turn was told (`zone`): the
+  times a line names are that line's zone's, whichever screen was opened
+  last and whatever a turn under way was told as it began. A workspace
+  thread's opening the person wrote keeps its zone the same way.
+
   ## Frames
 
   What the athanor hands a model as its procedure, a scroll, and what an
@@ -64,8 +73,9 @@ defmodule Aqua.Reader do
   assistant's), the stand-in its frames are written with (`frames`:
   `token/1` where a model is handed what it reads, nil where nothing is),
   the turns still open (`open`), the posts whose delivery was refused, whether a person's
-  name goes before their text, the cited posts handed over, the files
-  deleted by row id, and how a person is named.
+  name goes before their text, the zone the reading turn's facts name (nil
+  where they name none, or for a reread), the cited posts handed over, the
+  files deleted by row id, and how a person is named.
   """
   @type reading :: %{
           me: String.t() | :nobody | nil,
@@ -73,6 +83,7 @@ defmodule Aqua.Reader do
           open: [String.t()],
           refused: [String.t()],
           named?: boolean(),
+          zone: String.t() | nil,
           refs: %{String.t() => Tape.row()},
           removed: %{String.t() => [map()]},
           display: (String.t() -> String.t())
@@ -97,6 +108,7 @@ defmodule Aqua.Reader do
         open: [turn.id | joined.open],
         refused: refused,
         named?: true,
+        zone: nil,
         refs: Map.new(joined.cited, &{&1.id, &1}),
         removed: %{},
         display: &Sanctum.Tenancy.Users.public_name(guest.instance, &1)
@@ -351,6 +363,7 @@ defmodule Aqua.Reader do
 
   defp words(%{kind: "opening"} = row, reading), do: {:said, opening_text(row, reading)}
   defp words(%{kind: "pointer"} = row, _reading), do: {:said, pointer_text(row)}
+  defp words(%{kind: "report", workspace_id: nil} = row, _reading), do: {:said, ended_text(row)}
   defp words(%{kind: "report"} = row, _reading), do: {:said, report_text(row)}
   defp words(%{kind: "nudge"} = row, _reading), do: {:said, server_text(row)}
 
@@ -370,7 +383,7 @@ defmodule Aqua.Reader do
       Tape.request?(row) and own?(row, me) -> :none
       Tape.request?(row) -> {:said, request_text(row, reading)}
       # Before the reader's own speech: a line in the server's voice, a
-      # schedule's or the server's own post, which a reading that names no
+      # schedule's or a canvas's message, which a reading that names no
       # reader reads as its own.
       server?(row) -> {:said, server_text(row, frames(reading))}
       own?(row, me) -> {:own, row.content || ""}
@@ -590,7 +603,7 @@ defmodule Aqua.Reader do
       end
 
     "[#{asker} asked, in this workspace thread \"#{title}\" (#{row.thread_id})]\n" <>
-      (row.content || "") <> Enum.join(refs) <> files
+      line(row, reading) <> Enum.join(refs) <> files
   end
 
   # A cited post in the words it reads in by itself, which keep a warning
@@ -619,6 +632,15 @@ defmodule Aqua.Reader do
 
     "[Report from the workspace thread \"#{payload["title"] || ""}\" (#{row.workspace_id}): " <>
       "#{reported(payload)}]\n" <> (row.content || "")
+  end
+
+  # A workspace thread's own report, its closing word: how its work ended,
+  # then the summary or the server's reason.
+  defp ended_text(row) do
+    case Tape.payload(row) do
+      %{"outcome" => "error"} -> "[Aqua could not run this workspace thread]\n"
+      _done -> "[This workspace thread's work was reported done]\n"
+    end <> (row.content || "")
   end
 
   # The outcome as the reading model is told it: Aqua's `done` or the
@@ -654,14 +676,28 @@ defmodule Aqua.Reader do
   defp person_text(row, reading) do
     cond do
       acted = card_act(row) -> acted_text(acted, row, reading)
-      reading.named? == true -> "#{reading.display.(row.author)}: #{row.content}"
-      true -> row.content || ""
+      reading.named? == true -> "#{reading.display.(row.author)}: #{line(row, reading)}"
+      true -> line(row, reading)
+    end
+  end
+
+  # A person's words, and the zone they were written in where it is not
+  # the one the reader was told.
+  defp line(row, reading) do
+    told = Map.get(reading, :zone)
+
+    case Tape.payload(row) do
+      %{"time_zone" => zone} when is_binary(zone) and zone != told ->
+        "#{row.content}\n\n[Written in the time zone #{zone}: the times in it are that zone's.]"
+
+      _same_or_none ->
+        row.content || ""
     end
   end
 
   defp spoken(row, reading) do
     case card_act(row) do
-      nil -> row.content || ""
+      nil -> line(row, reading)
       acted -> acted_text(acted, row, reading)
     end
   end

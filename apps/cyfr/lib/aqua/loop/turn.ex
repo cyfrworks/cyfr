@@ -77,6 +77,8 @@ defmodule Aqua.Loop.Turn do
     # handed it with its first post, and its instructions alone as
     # `system`; an API request's `system` holds both.
     :facts,
+    # The person's zone as those facts name it, or nil where they name none.
+    :zone,
     :tools,
     :options,
     :brain_options,
@@ -182,7 +184,7 @@ defmodule Aqua.Loop.Turn do
           turn_id: turn.id
         )
 
-      {:ok, %{spec | system: prompt.instructions, facts: prompt.facts}}
+      {:ok, %{spec | system: prompt.instructions, facts: prompt.facts, zone: prompt.zone}}
     end
   end
 

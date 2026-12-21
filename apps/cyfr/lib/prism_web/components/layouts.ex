@@ -91,8 +91,12 @@ defmodule PrismWeb.Layouts do
           class={["min-w-0 flex-1 @3xl:order-last @3xl:basis-full", button_class("secondary")]}
         >
           <.icon name="search" class="h-[18px] w-[18px] shrink-0" /> Search
-          <%!-- The client marks a Mac on the page's root (platform.js). --%>
-          <span class="ml-auto text-label text-text-muted">
+          <%!-- The client marks a Mac on the page's root (platform.js); a
+                touch screen has no keyboard to press it on. --%>
+          <span
+            class="ml-auto text-label text-text-muted pointer-coarse:hidden"
+            data-test="search-keys"
+          >
             <span class="[html[data-mac]_&]:hidden">Ctrl+Shift+K</span>
             <span class="hidden [html[data-mac]_&]:inline">⌘⇧K</span>
           </span>

@@ -298,12 +298,15 @@ const Walkthrough = {
   },
 
   // Brought in sight as it comes to be pointed at: the strip's and the
-  // canvas's always are.
+  // canvas's always are. Its scroller's own top padding is room kept for
+  // what stands over the page's top (Settings' close), which the ring is
+  // kept clear of.
   reveal(el, within, seen) {
     if (!within) return
     const at = el.getBoundingClientRect()
-    if (at.top >= seen.top + RING && at.bottom <= seen.bottom - RING) return
-    within.scrollTop += at.top - seen.top - 24
+    const kept = parseFloat(getComputedStyle(within).paddingTop) || 0
+    if (at.top >= seen.top + Math.max(RING, kept) && at.bottom <= seen.bottom - RING) return
+    within.scrollTop += at.top - seen.top - Math.max(24, kept)
   },
 
   focus(card) {

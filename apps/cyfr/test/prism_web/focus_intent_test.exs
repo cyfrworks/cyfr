@@ -200,7 +200,7 @@ defmodule PrismWeb.FocusIntentTest do
     refute pane |> element(~s([id$="-links"])) |> render() =~ ~r/>[^<]*tincture_name=/
   end
 
-  test "a page whose address carries a tincture's name stays a link by its address: the button is for the tincture's own address alone",
+  test "a page whose address carries a tincture's name is that page's: the tincture's button is for its own address alone",
        context do
     for path <- ["/settings?tincture_name=clock", "/settings?publisher=local&tincture_name=clock"] do
       {:ok, intent} = Aqua.Intents.validate(%{"kind" => "ui.navigate", "path" => path})
@@ -215,17 +215,22 @@ defmodule PrismWeb.FocusIntentTest do
       _ = render(context.pane)
     end
 
-    refute has_element?(context.pane, ~s([id$="-links"] a[data-opens]))
+    refute has_element?(context.pane, ~s([id$="-links"] a[data-opens="clock"]))
+    assert has_element?(context.pane, ~s([id$="-links"] a[data-opens="Settings"]))
     refute render(context.pane) =~ "Open clock"
     assert has_element?(context.pane, ~s([id$="-links"] a[href$="/settings?tincture_name=clock"]))
   end
 
-  test "a page Aqua points at stays a link by its address", context do
+  test "a page Aqua points at is offered by the page's own name, its link the address", context do
     {:ok, intent} = Aqua.Intents.validate(%{"kind" => "ui.navigate", "path" => "/settings"})
     offered = offered(context, intent)
 
-    assert render(context.pane) =~ "Aqua points to"
-    refute has_element?(context.pane, ~s([id$="-links"] a[data-opens]))
-    assert has_element?(context.pane, ~s([id$="-links"] a[href="#{offered}"]), offered)
+    refute render(context.pane) =~ "Aqua points to"
+
+    assert has_element?(
+             context.pane,
+             ~s([id$="-links"] a[data-opens="Settings"][href="#{offered}"]),
+             "Open Settings"
+           )
   end
 end

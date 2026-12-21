@@ -661,15 +661,12 @@ defmodule PrismWeb.SchedulesLiveTest do
                Arca.CronSchedule.get(Sanctum.Context.actor(ctx), oldest.id)
     end
 
+    # The page on a screen whose browser reports `zone`.
+    defp on_screen(conn, zone),
+      do: mount_athanor(put_connect_params(conn, %{"time_zone" => zone}), "/schedules")
+
     # A cron expression is read in UTC: a preset that names a time of day
     # says so, and so does the Custom field.
-    # The person's zone, as the shell stores what their browser reports.
-    defp zone!(ctx, zone) do
-      instance = Arca.Test.SuiteBoot.instance()
-      {:ok, user} = Sanctum.Tenancy.Users.get(instance, ctx.user_id)
-      {:ok, _} = Sanctum.Tenancy.Users.put_prefs(instance, user, %{"time_zone" => zone})
-    end
-
     defp presets(view) do
       view
       |> element(~s(select[name="cron_preset"]))
@@ -681,7 +678,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       )
     end
 
-    test "the form's presets say their time on the person's clock, send the same cron, and Custom says it is read in UTC",
+    test "the form's presets say their time on the screen's clock, send the same cron, and Custom says it is read in UTC",
          %{conn: conn, ctx: ctx} do
       # No zone known yet: the hour is said in UTC, and the page says so.
       {view, _html} = mount_athanor(conn, "/schedules")
@@ -690,9 +687,14 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert presets(view)["0 * * * *"] == "Every hour"
       assert has_element?(view, ~s([data-test="schedule-zone"]), "the times shown are in UTC")
 
+      # A zone by its shape that no one knows is none reported.
+      {view, _html} = on_screen(conn, "Not/A_Zone")
+      render_click(view, "toggle_create")
+      assert presets(view)["0 9 * * *"] == "Every day at 9:00 AM UTC"
+      assert has_element?(view, ~s([data-test="schedule-zone"]), "the times shown are in UTC")
+
       # Singapore keeps one offset all year, eight hours ahead.
-      zone!(ctx, "Asia/Singapore")
-      {view, _html} = mount_athanor(conn, "/schedules")
+      {view, _html} = on_screen(conn, "Asia/Singapore")
       render_click(view, "toggle_create")
 
       assert presets(view) == %{
@@ -737,7 +739,36 @@ defmodule PrismWeb.SchedulesLiveTest do
                "Format: minute hour day-of-month month day-of-week, read in UTC"
     end
 
-    test "a preset's words follow the person's zone, its clock changes, and the day it falls on there" do
+    # C5: the person's stored zone is the last screen's they opened or
+    # wrote from, which words no time of day on another.
+    test "each screen words a schedule on its own clock, and a second one moves neither those words nor when it runs",
+         %{conn: conn, ctx: ctx} do
+      :ok = Aqua.put_reading(ctx.instance, ctx.user_id, %{"time_zone" => "Etc/UTC"})
+      {phone, _html} = on_screen(conn, "Asia/Singapore")
+      render_click(phone, "toggle_create")
+      render_change(phone, "change", %{"cron_preset" => "0 9 * * *"})
+
+      render_submit(phone, "create", %{
+        "name" => "words",
+        "target" => "aqua",
+        "line" => "ten words",
+        "missed_runs" => "skip"
+      })
+
+      {:ok, made} = schedule(ctx, %{"name" => "words"})
+      assert row_text(phone, made) =~ "Every day at 5:00 PM"
+
+      {laptop, _html} = on_screen(conn, "Etc/UTC")
+      assert row_text(laptop, made) =~ "Every day at 9:00 AM"
+      refute row_text(laptop, made) =~ "5:00 PM"
+
+      render_click(phone, "refresh")
+      assert row_text(phone, made) =~ "Every day at 5:00 PM"
+      assert {:ok, now} = schedule(ctx, %{"name" => "words"})
+      assert {now.cron_expression, now.next_run_at} == {"0 9 * * *", made.next_run_at}
+    end
+
+    test "a preset's words follow the zone they are read in, its clock changes, and the day it falls on there" do
       words = fn cron, now, zone ->
         PrismWeb.SchedulesLive.when_words(cron, now, fn at ->
           {:ok, local} = DateTime.shift_zone(at, zone, Tz.TimeZoneDatabase)
@@ -775,9 +806,113 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert PrismWeb.SchedulesLive.when_words("0 0 * * 0", winter, fn _ -> nil end) ==
                "Every Sunday at 12:00 AM UTC"
 
-      # No time of day, and no preset.
+      # No time of day.
       assert words.("*/5 * * * *", winter, "Asia/Singapore") == "Every 5 minutes"
-      assert words.("0 7 * * *", winter, "Asia/Singapore") == nil
+
+      # A cron of its own at one time of day reads as a preset does, its
+      # minutes said; any other is no words.
+      assert words.("0 7 * * *", winter, "Asia/Singapore") == "Every day at 3:00 PM"
+      assert words.("0 6 * * 1-5", winter, "Etc/UTC") == "Weekdays at 6:00 AM"
+      assert words.("30 22 * * 1-5", winter, "Asia/Singapore") == "Tuesday to Saturday at 6:30 AM"
+      assert words.("15 8 * * 3", winter, "Etc/UTC") == "Every Wednesday at 8:15 AM"
+      assert words.("0 8 * * 7", winter, "Etc/UTC") == "Every Sunday at 8:00 AM"
+      assert words.("5 4 1 * *", winter, "Etc/UTC") == "The 1st of every month at 4:05 AM"
+      # What it fires on, however spelled: a list of the weekdays as their range.
+      assert words.("30 23 * * 1,2,3,4,5", winter, "Asia/Singapore") ==
+               "Tuesday to Saturday at 7:30 AM"
+
+      assert words.("30 23 * * 1-5", winter, "Asia/Singapore") ==
+               "Tuesday to Saturday at 7:30 AM"
+
+      assert words.("0 6 * 1-12 *", winter, "Etc/UTC") == "Every day at 6:00 AM"
+      assert words.("0 9 1 * 1", winter, "Etc/UTC") == nil
+      assert words.("0 9,17 * * *", winter, "Etc/UTC") == nil
+      assert words.("0 24 * * *", winter, "Etc/UTC") == nil
+    end
+
+    # The third press: Monday, Wednesday and Friday at midnight UTC read
+    # raw on both screens, though a range of days read in words.
+    test "a schedule on a list of days reads in words on each screen, its days moved with the hour",
+         %{conn: conn, ctx: ctx} do
+      row = line!(ctx, "shop check", %{cron_expression: "0 0 * * 1,3,5"})
+
+      {east, _html} = on_screen(conn, "Asia/Singapore")
+      when_east = east |> element(~s(#schedule-rows [data-test="schedule-when"])) |> render()
+      assert when_east =~ "Monday, Wednesday and Friday at 8:00 AM"
+      refute when_east =~ "1,3,5"
+
+      # Midnight UTC is the afternoon before in Los Angeles.
+      {west, _html} = on_screen(conn, "America/Los_Angeles")
+      assert row_text(west, row) =~ ~r/Tuesday, Thursday and Sunday at [45]:00 PM/
+      when_west = west |> element(~s(#schedule-rows [data-test="schedule-when"])) |> render()
+      refute when_west =~ "1,3,5"
+      # The cron stands among the details once the row speaks it.
+      assert has_element?(west, ~s([data-test="schedule-cron-expression"]), "0 0 * * 1,3,5")
+    end
+
+    test "any set of days of the week, and a few days of the month, read in words east and west of UTC" do
+      words = fn cron, zone ->
+        PrismWeb.SchedulesLive.when_words(cron, ~U[2026-01-15 12:00:00Z], fn at ->
+          {:ok, local} = DateTime.shift_zone(at, zone, Tz.TimeZoneDatabase)
+          local
+        end)
+      end
+
+      # In January Singapore is UTC+8, Auckland UTC+13, Los Angeles UTC-8.
+      shapes = [
+        {"0 0 * * 0-6", "Every day at 8:00 AM", "Every day at 4:00 PM"},
+        {"0 0 * * 1-5", "Weekdays at 8:00 AM", "Sunday to Thursday at 4:00 PM"},
+        {"0 12 * * 0,6", "Weekends at 8:00 PM", "Weekends at 4:00 AM"},
+        {"0 0 * * 6,0", "Weekends at 8:00 AM", "Friday and Saturday at 4:00 PM"},
+        {"0 0 * * 3", "Every Wednesday at 8:00 AM", "Every Tuesday at 4:00 PM"},
+        {"0 0 * * 2-6", "Tuesday to Saturday at 8:00 AM", "Weekdays at 4:00 PM"},
+        {"0 0 * * 5,6,0,1", "Friday to Monday at 8:00 AM", "Thursday to Sunday at 4:00 PM"},
+        {"0 0 * * 1,3,5", "Monday, Wednesday and Friday at 8:00 AM",
+         "Tuesday, Thursday and Sunday at 4:00 PM"},
+        {"0 0 * * 1,4", "Monday and Thursday at 8:00 AM", "Wednesday and Sunday at 4:00 PM"},
+        {"0 0 1 * *", "The 1st of every month at 8:00 AM",
+         "The last day of every month at 4:00 PM"},
+        {"0 0 1,15 * *", "The 1st and the 15th of every month at 8:00 AM",
+         "The 14th and the last day of every month at 4:00 PM"},
+        {"0 0 2,12,22 * *", "The 2nd, the 12th and the 22nd of every month at 8:00 AM",
+         "The 1st, the 11th and the 21st of every month at 4:00 PM"}
+      ]
+
+      for {cron, east, west} <- shapes do
+        assert {cron, words.(cron, "Asia/Singapore")} == {cron, east}
+        assert {cron, words.(cron, "America/Los_Angeles")} == {cron, west}
+      end
+
+      # Late enough in UTC, the days east are the next ones.
+      assert words.("0 12 * * 1,3,5", "Pacific/Auckland") ==
+               "Tuesday, Thursday and Saturday at 1:00 AM"
+
+      assert words.("0 20 * * 6,0", "Asia/Singapore") == "Sunday and Monday at 4:00 AM"
+      assert words.("0 20 * * 1-5", "Asia/Singapore") == "Tuesday to Saturday at 4:00 AM"
+
+      assert words.("0 20 1,15 * *", "Asia/Singapore") ==
+               "The 2nd and the 16th of every month at 4:00 AM"
+
+      # No zone known: UTC, said.
+      assert PrismWeb.SchedulesLive.when_words("0 0 * * 1,3,5", ~U[2026-01-15 12:00:00Z], fn _ ->
+               nil
+             end) == "Monday, Wednesday and Friday at 12:00 AM UTC"
+
+      # What no short line says truly is shown as written: several times,
+      # both kinds of day, more than three days of the month, a day of the
+      # month not every month has, or one moved onto such a day.
+      for cron <- [
+            "0 9,17 * * 1,3,5",
+            "0 9 1 * 1",
+            "0 9 1,8,15,22 * *",
+            "0 9 29 * *",
+            "0 9 * 1-6 1,3"
+          ] do
+        assert {cron, words.(cron, "Etc/UTC")} == {cron, nil}
+      end
+
+      assert words.("0 20 28 * *", "Asia/Singapore") == nil
+      assert words.("0 20 28 * *", "Etc/UTC") == "The 28th of every month at 8:00 PM"
     end
 
     # The span ("in 1h") and, under it, the instant in the person's own

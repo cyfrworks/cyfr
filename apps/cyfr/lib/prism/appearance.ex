@@ -16,8 +16,10 @@ defmodule Prism.Appearance do
   reads; its `accent`, a fill that carries white text in that mode
   (`accent/1`); and the `locale`, `time_zone` and
   `safe_areas` the person's browser reports when the view connects
-  (`assets/js/app.js`), each held to the wire's grammar
-  (`Prima.TinctureWire`) and its default where the report holds none
+  (`assets/js/app.js`), the zone held to CYFR's one definition of a zone
+  (`Opus.Browser.zone?/1`), since a canvas cannot say a time in one its
+  formatter does not know, the others to the wire's grammar
+  (`Prima.TinctureWire`), and each its default where the report holds none
   that reads. It carries the person by their display name alone
   (`person_name/1`), never an email, a handle or an id.
 
@@ -80,8 +82,8 @@ defmodule Prism.Appearance do
   person's browser reported when the view connected (`report`, the
   connect parameters, string-keyed): `locale`, `time_zone` and
   `safe_areas` (`top`, `right`, `bottom`, `left`, whole CSS pixels), each
-  its default (`en`, `UTC`, 0) where the report holds none the wire
-  takes.
+  its default (`en`, `UTC`, 0) where the report holds none that is
+  taken.
   """
   @spec block(map(), String.t()) :: block()
   def block(report, mode) when is_map(report) and mode in @modes do
@@ -92,7 +94,7 @@ defmodule Prism.Appearance do
       "mode" => mode,
       "accent" => accent(mode),
       "locale" => if(TinctureWire.locale?(locale), do: locale, else: @locale),
-      "time_zone" => if(TinctureWire.time_zone?(zone), do: zone, else: @time_zone),
+      "time_zone" => if(Opus.Browser.zone?(zone), do: zone, else: @time_zone),
       "safe_areas" => safe_areas(Map.get(report, "safe_areas"))
     }
   end

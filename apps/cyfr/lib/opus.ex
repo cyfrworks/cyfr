@@ -358,6 +358,10 @@ defmodule Opus do
   def run_services,
     do: for(%{service: :runtime, name: name} <- Opus.Memory.endpoints([]), do: name)
 
+  @doc "The most a check of a program takes. See `Opus.Brain.check_bound_ms/0`."
+  @spec check_bound_ms() :: pos_integer()
+  defdelegate check_bound_ms(), to: Opus.Brain
+
   @typedoc """
   A child admitted for the runner that runs its parent: what
   `Opus.Dispatch.claim/4` answers, with `:input`, the call document the
@@ -660,6 +664,14 @@ defmodule Opus do
   defdelegate schedule_fire_text(maker, line),
     to: Opus.Schedules.Provider,
     as: :fire_text
+
+  @doc """
+  A cron expression's fields as the scheduler reads them, each the values
+  it fires on, or why it is no cron (`Opus.Schedules.Cron.parse/1`): what
+  the Schedules page reads a schedule's time in words from.
+  """
+  @spec cron(String.t()) :: {:ok, Opus.Schedules.Cron.t()} | {:error, String.t()}
+  defdelegate cron(expr), to: Opus.Schedules.Cron, as: :parse
 
   @doc """
   Cancel a running execution of the context's athanor; only a running

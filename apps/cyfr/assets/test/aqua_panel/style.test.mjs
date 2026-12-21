@@ -170,3 +170,12 @@ test("a press lands on a button, never on the drawing in it, which a redraw repl
   const app = readFileSync(new URL("../../css/app.css", import.meta.url), "utf8")
   assert.match(app, /:is\(button, a\) :is\(svg, img\)\s*\{\s*pointer-events:\s*none;\s*\}/)
 })
+
+test("in the hand the head's name breaks between words alone, and a word longer than its line is cut with the mark", () => {
+  const name = CSS.match(/\.aqua-head-name\s*\{([^}]*)\}/)
+  assert.ok(name, "the hand's rule for the head's name")
+  assert.match(name[1], /overflow-wrap:\s*normal;/)
+  assert.match(name[1], /text-overflow:\s*ellipsis;/)
+  assert.match(name[1], /-webkit-line-clamp:\s*2;/)
+  assert.doesNotMatch(name[1], /overflow-wrap:\s*anywhere|word-break:\s*break-all/)
+})

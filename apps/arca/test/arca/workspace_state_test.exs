@@ -105,7 +105,7 @@ defmodule Arca.WorkspaceStateTest do
 
       {:ok, _} = finish(a, t, "cancelled", %{ended_by: :recovery, error: "lost"})
       assert state(a, w) == "error"
-      assert [%{snapshot: %{"summary" => "lost", "outcome" => "error"}}] = reports(a)
+      assert [%{summary: "lost", outcome: "error"}] = reports(a)
     end
 
     test "the paused parent beside a second crew member is still waiting on its person",
@@ -232,14 +232,12 @@ defmodule Arca.WorkspaceStateTest do
 
       {:ok, _} =
         TurnStorage.refuse_opening(a, w.id, f.id, %{
-          person_id: a.user_id,
-          origin: "interactive",
           summary: "cannot start"
         })
 
       assert state(a, w) == "error"
-      assert [%{snapshot: %{"outcome" => "error", "opening_id" => id}}] = reports(a)
-      assert id == f.id
+      assert [%{outcome: "error", turn_id: nil, author: "system", thread_id: id}] = reports(a)
+      assert id == w.id
     end
   end
 
@@ -255,8 +253,7 @@ defmodule Arca.WorkspaceStateTest do
 
       assert turn(a, t).ended_seq == turn(a, next).ended_seq
 
-      assert [%{snapshot: %{"outcome" => "error"}}, %{snapshot: %{"outcome" => "done"}}] =
-               reports(a)
+      assert [%{outcome: "error"}, %{outcome: "done"}] = reports(a)
 
       assert state(a, w) == "done"
       assert turn(a, t).ended_order < turn(a, next).ended_order
@@ -282,7 +279,7 @@ defmodule Arca.WorkspaceStateTest do
       assert turn(a, t).ended_seq == opening.seq
 
       {:ok, _} = stop(a, w.id)
-      assert [%{snapshot: %{"outcome" => "done"}}] = reports(a)
+      assert [%{outcome: "done"}] = reports(a)
       assert state(a, w) == "stopped"
     end
   end
@@ -308,13 +305,10 @@ defmodule Arca.WorkspaceStateTest do
 
       {:ok, _} =
         TurnStorage.refuse_opening(a, w.id, f.id, %{
-          person_id: a.user_id,
-          origin: "interactive",
           summary: "cannot start"
         })
 
-      assert {:ok, %{state: "error", waits_since: %DateTime{}}} =
-               TurnStorage.nudge_view(a, w.id, 1)
+      assert {:ok, %{state: "error"}} = TurnStorage.nudge_view(a, w.id, 1, 3)
 
       assert {:ok, {:opening, %{id: id}}} = TurnStorage.workspace_cause(a, w.id)
       assert id == f.id
@@ -389,6 +383,61 @@ defmodule Arca.WorkspaceStateTest do
     end
   end
 
+  describe "a report reads Done only while no task card of the room is open" do
+    test "reported with a task open, the room reads Working; the card that closes the last, " <>
+           "while the reporting turn still runs, reads Done with no second report",
+         %{actor: a, w: w, t: t} do
+      {:ok, [%{key: book}, %{key: plan}, _done, _note]} =
+        Arca.Cards.put(a, t.id, %{
+          fence: t.fence,
+          cards: [
+            %{"title" => "Book the stay", "kind" => "task"},
+            %{"title" => "Plan the basics", "kind" => "task"},
+            %{"title" => "Pick dates", "kind" => "task", "mark" => "done"},
+            %{"title" => "What we know", "kind" => "note"}
+          ]
+        })
+
+      {:ok, _} = report(a, t)
+      assert {state(a, w), rule(a, w)} == {"open", "open"}
+
+      {:ok, _} = close!(a, t, book, "done")
+      assert {state(a, w), rule(a, w)} == {"open", "open"}
+
+      {:ok, _} = close!(a, t, plan, "dropped")
+      assert {state(a, w), rule(a, w)} == {"done", "done"}
+
+      finish!(a, t)
+      assert {state(a, w), rule(a, w)} == {"done", "done"}
+    end
+
+    test "after the reporting turn ended, the person's dismissal of the last open task on the " <>
+           "canvas reads Done at once",
+         %{actor: a, w: w, t: t} do
+      {:ok, [%{id: book}]} =
+        Arca.Cards.put(a, t.id, %{
+          fence: t.fence,
+          cards: [%{"title" => "Book the stay", "kind" => "task"}]
+        })
+
+      {:ok, _} = report(a, t)
+      finish!(a, t)
+      assert {state(a, w), rule(a, w)} == {"open", "open"}
+
+      {:ok, _} =
+        Arca.Cards.send(a, w.id, %{
+          frame: w.id,
+          canvas: "t:alice.board:1.0.0",
+          acts: [%{"card" => book, "act" => "dismiss"}],
+          person_id: a.user_id,
+          origin: :interactive,
+          frame_credential: Arca.Test.Cards.frame!(a, w.id, a.user_id).id
+        })
+
+      assert {state(a, w), rule(a, w)} == {"done", "done"}
+    end
+  end
+
   describe "every writer of a row the rule reads settles the room, a recovery too" do
     test "a paused turn taken over runs again and reads Working", %{actor: a, w: w, t: t} do
       p = pause!(a, t)
@@ -420,8 +469,8 @@ defmodule Arca.WorkspaceStateTest do
       assert t.id in change.uncertain_turn_ids
       assert {turn(a, t).status, turn(a, t).ended_as} == {"uncertain", "error"}
       assert {state(a, w), rule(a, w)} == {"error", "error"}
-      assert [%{snapshot: %{"outcome" => "error"}}] = reports(a)
-      {:ok, view} = TurnStorage.nudge_view(a, w.id, 1)
+      assert [%{outcome: "error"}] = reports(a)
+      {:ok, view} = TurnStorage.nudge_view(a, w.id, 1, 3)
       assert view.state == "error"
     end
 
@@ -433,8 +482,8 @@ defmodule Arca.WorkspaceStateTest do
 
       {:ok, _} = restore!(a)
       assert {state(a, w), rule(a, w)} == {"done", "done"}
-      assert [%{snapshot: %{"outcome" => "done"}}] = reports(a)
-      {:ok, view} = TurnStorage.nudge_view(a, w.id, 1)
+      assert [%{outcome: "done"}] = reports(a)
+      {:ok, view} = TurnStorage.nudge_view(a, w.id, 1, 3)
       assert view.state == "done"
     end
 
@@ -640,6 +689,10 @@ defmodule Arca.WorkspaceStateTest do
         cards: [%{"title" => "Which date?", "asks" => "words"}]
       })
   end
+
+  # A card's mark set by the turn that holds it.
+  defp close!(a, t, key, mark),
+    do: Arca.Cards.put(a, t.id, %{fence: t.fence, cards: [%{"card" => key, "mark" => mark}]})
 
   defp requests(a, w) do
     import Ecto.Query, only: [from: 2]

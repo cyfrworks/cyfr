@@ -146,7 +146,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
   end
 
   # The unread number each tab wears, Aqua's and then Chats', 0 where none
-  # is drawn. Its words say the same.
+  # is drawn. Its words say the same while a post is unread; with all read
+  # and a question waiting they say that alone.
   defp counts(panel) do
     html = panel |> render() |> LazyHTML.from_fragment()
 
@@ -161,8 +162,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
           [n] -> String.to_integer(n)
         end
 
-      assert String.contains?(says, "unread") == n > 0, says
-      assert n == 0 or String.ends_with?(says, "#{n} unread"), says
+      case Regex.run(~r/(\d+) unread/, says) do
+        [_, k] -> assert String.to_integer(k) == n, says
+        nil -> assert n == 0 or String.ends_with?(says, "Needs you"), says
+      end
+
       n
     end
     |> List.to_tuple()
@@ -777,7 +781,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     html = intents(pane, you_thread, user, [%{kind: "navigate", to: "/activities?id=req_abc"}])
     refute_push_event(pane, "aqua:intents", %{intents: _})
-    assert html =~ "Aqua points to"
+    # A page by its own name (E8), its link to the address asked.
+    assert has_element?(pane, ~s([data-opens="Activities"]), "Open Activities")
     assert html =~ PrismWeb.Focus.path(route(mine), "/activities?id=req_abc")
 
     # The panel is on the thread it was on, Aqua asked about the chat, and
@@ -786,9 +791,37 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert has_element?(panel, ~s(#aqua-panel-sheet[data-to="aqua"]))
     assert find_live_child(panel, "chat-thread-" <> team.id)
 
-    # Dismissed, it is gone.
+    # Dismissed, it is gone, its address with it.
     pane |> element(~s(button[phx-click="dismiss_link"])) |> render_click()
-    refute render(pane) =~ "Aqua points to"
+    refute has_element?(pane, "[data-opens]")
+
+    refute has_element?(
+             pane,
+             ~s(a[href="#{PrismWeb.Focus.path(route(mine), "/activities?id=req_abc")}"])
+           )
+
+    # E8: a page Settings names is offered by its name, with the name of
+    # what a new form there is filled with, never as its address.
+    form = "/schedules?new=&name=nine+o%27clock+check&cron_expression=0+1+*+*+*"
+    html = intents(pane, you_thread, user, [%{kind: "navigate", to: form}])
+    refute html =~ "Aqua points to"
+
+    assert has_element?(
+             pane,
+             "[data-opens]",
+             "Open Schedules with “nine o'clock check” filled in"
+           )
+
+    # A filling is said only where the page does it, as the page reads the
+    # address: never on a page that fills nothing, nor for a name its form
+    # reads as absent.
+    for to <- ["/settings?new=&name=Example", "/schedules?new=&name=Example&name%5Bx%5D=Other"] do
+      intents(pane, you_thread, user, [%{kind: "navigate", to: to}])
+    end
+
+    assert has_element?(pane, ~s([data-opens="Settings"]))
+    assert has_element?(pane, ~s([data-opens="Schedules"]))
+    refute render(pane) =~ "“Example” filled in"
 
     # The turn the send started has ended, so no model call of it is
     # still being dispatched when the test does.
@@ -820,8 +853,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
     workspace
   end
 
-  # Its work done: a post of Aqua's the person has not seen, a report, and
-  # the turn ended.
+  # Its work done: its report, the job's closing word, then a post of
+  # Aqua's after it, neither seen by the person, and the turn ended. A
+  # finished job unread holds those two new rows.
   defp finished!(me, workspace) do
     me = %{me | origin: :interactive}
     actor = Sanctum.Context.actor(me)
@@ -843,6 +877,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
         recovery_limit: 3
       })
 
+    {:ok, _} = Aqua.Tape.report_workspace(me, turn, "done", %{summary: "Done."})
+
     {:ok, post} =
       Aqua.Tape.post(me, turn, %{
         id: Prima.UUID7.generate_id("msg"),
@@ -850,7 +886,6 @@ defmodule PrismWeb.AquaPanelLiveTest do
         payload: %{"post" => true}
       })
 
-    {:ok, _} = Aqua.Tape.report_workspace(me, turn, "done", %{summary: "Done."})
     {:ok, current} = Aqua.Tape.turn(me, turn.id)
     {:ok, _} = Aqua.Tape.finish(me, current, "cancelled", %{error: "stopped"})
     post
@@ -1090,8 +1125,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # of its state but that it waits on the person.
     assert says(panel, going.id) == "Going, 1 working"
     assert says(panel, idle.id) == "Idle"
-    assert says(panel, waiting.id) =~ ~r/^Waiting, \d unread, Needs you$/
-    assert says(panel, unread.id) == "Finished unread, 1 unread"
+    assert says(panel, waiting.id) == "Waiting, Needs you"
+    # A finished job unread holds its report and the post after it.
+    assert says(panel, unread.id) == "Finished unread, 2 unread"
     assert says(panel, read.id) == "Finished read"
     refute has_element?(panel, "#aqua-strip-thread-#{shelved.id}")
 
@@ -1118,12 +1154,14 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
   # A card of Aqua's on today's daily thread that waits on the person, put
   # by a turn that then ends: its id.
-  defp daily_asks!(me, title) do
+  defp daily_asks!(me, title), do: asks!(me, today!(me), title)
+
+  # A card of `thread` that waits on the person, put by a turn since ended.
+  defp asks!(me, thread, title) do
     actor = Sanctum.Context.actor(me)
-    today = today!(me)
 
     {:ok, %{turn: turn}} =
-      Arca.TurnStorage.accept_message(actor, today.id, %{
+      Arca.TurnStorage.accept_message(actor, thread.id, %{
         message: %{author: me.user_id, sent_by: "person", content: "ask me"},
         turn: %{agent: "aqua", requested_by: me.user_id, origin: :interactive}
       })
@@ -1139,17 +1177,18 @@ defmodule PrismWeb.AquaPanelLiveTest do
     id
   end
 
-  # The daily thread's canvas dismisses the card `id`.
-  defp canvas_dismiss!(me, id) do
+  # The daily thread's canvas, or `thread`'s own, dismisses the card `id`.
+  defp canvas_dismiss!(me, id), do: canvas_dismiss!(me, today!(me).id, "daily", id)
+
+  defp canvas_dismiss!(me, thread_id, frame, id) do
     {:ok, _} =
-      Arca.Cards.send(Sanctum.Context.actor(me), today!(me).id, %{
-        frame: "daily",
+      Arca.Cards.send(Sanctum.Context.actor(me), thread_id, %{
+        frame: frame,
         canvas: "t:local.canvas:0.11.0",
         acts: [%{"card" => id, "act" => "dismiss"}],
         person_id: me.user_id,
         origin: :interactive,
-        frame_credential:
-          Arca.Test.Cards.frame!(Sanctum.Context.actor(me), "daily", me.user_id).id
+        frame_credential: Arca.Test.Cards.frame!(Sanctum.Context.actor(me), frame, me.user_id).id
       })
   end
 
@@ -1163,22 +1202,22 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # The band is there for a reader to hear before it says anything, first
     # after the head, which holds its controls alone.
     band = ~s(#aqua-panel-sheet > .aqua-panel-head + #aqua-panel-band[role="status"])
-    assert has_element?(panel, band <> " > #aqua-panel-day-waits:only-child", "Needs you")
+    assert has_element?(panel, band <> " > #aqua-panel-waits:only-child", "Needs you")
     assert head_order(panel) == @head_order
 
     canvas_dismiss!(me, first)
-    wait_until(fn -> not has_element?(panel, "#aqua-panel-day-waits") end)
+    wait_until(fn -> not has_element?(panel, "#aqua-panel-waits") end)
     assert has_element?(panel, band)
     refute has_element?(panel, band <> " > *")
 
     second = daily_asks!(me, "Book the hotel?")
-    wait_until(fn -> has_element?(panel, "#aqua-panel-day-waits", "Needs you") end)
+    wait_until(fn -> has_element?(panel, "#aqua-panel-waits", "Needs you") end)
 
     # On a workspace thread it is the strip's Today that says so, and the
     # head's button to it is its name alone.
     pick_own!(panel, work)
     on_thread!(child!(panel, "aqua-panel-pane"), work.id)
-    refute has_element?(panel, "#aqua-panel-day-waits")
+    refute has_element?(panel, "#aqua-panel-waits")
     assert says(panel, "daily") =~ "Needs you"
     assert has_element?(panel, "#aqua-panel-today", ~r/^\s*Today\s*$/)
 
@@ -1194,7 +1233,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     panel = child!(settled_desktop!(conn, "hand"), "aqua-panel")
     pick_own!(panel, :today)
     assert open?(panel)
-    waits = "#aqua-panel-band > #aqua-panel-day-waits"
+    waits = "#aqua-panel-band > #aqua-panel-waits"
     assert {"Aqua", @head_order} = head(panel)
 
     panel
@@ -1208,17 +1247,164 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  for seat <- ["desk", "hand"] do
+    test "a job whose card waits reads Needs you under its own head (#{seat}), not under Today's; " <>
+           "pressed it shows the job's canvas, and it goes as the card is dismissed",
+         %{conn: conn, me: me} do
+      work = workspace!(me, "Trip")
+      card = asks!(me, work, "Which hotel?")
+      desktop = settled_desktop!(conn, unquote(seat))
+      panel = child!(desktop, "aqua-panel")
+      waits = "#aqua-panel-band > #aqua-panel-waits"
+
+      pick_own!(panel, work)
+      on_thread!(child!(panel, "aqua-panel-pane"), work.id)
+      wait_until(fn -> has_element?(panel, waits, "Needs you") end)
+
+      panel |> element(waits) |> render_click()
+      wait_until(fn -> screen(desktop) == work.id end)
+      assert open?(panel) == (unquote(seat) == "desk")
+      assert has_element?(panel, waits, "Needs you")
+
+      if unquote(seat) == "hand", do: to_strip!(panel)
+      pick_own!(panel, :today)
+      wait_until(fn -> screen(desktop) == "daily" and not has_element?(panel, waits) end)
+
+      if unquote(seat) == "hand", do: to_strip!(panel)
+      pick_own!(panel, work)
+      wait_until(fn -> has_element?(panel, waits, "Needs you") end)
+      canvas_dismiss!(me, work.id, work.id, card)
+      wait_until(fn -> not has_element?(panel, waits) end)
+      Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
+  test "an offer under a job lasts in the hand while the person visits its question on the canvas and comes back",
+       %{conn: conn, me: me, user: user} do
+    work = workspace!(me, "Trip")
+    target = workspace!(me, "Budget")
+    asks!(me, work)
+    desktop = settled_desktop!(conn, "hand")
+    panel = child!(desktop, "aqua-panel")
+    pick_own!(panel, work)
+    pane = on_thread!(child!(panel, "aqua-panel-pane"), work.id)
+    wait_until(fn -> screen(desktop) == work.id end)
+    intents(pane, work, user, [%{kind: "navigate", to: "/?shell=threads&ref=" <> target.id}])
+    assert has_element?(pane, "#aqua-panel-pane-links", "Open Budget")
+    press!(panel, "#aqua-panel-waits")
+    refute open?(panel)
+    press!(panel, "#aqua-panel-sheet [phx-value-side=messages]")
+    again = on_thread!(child!(panel, "aqua-panel-pane"), work.id)
+    assert has_element?(again, "#aqua-panel-pane-links", "Open Budget")
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "an archived job whose card still waits reads Needs you under its head", %{
+    conn: conn,
+    me: me
+  } do
+    work = workspace!(me, "Trip")
+    asks!(me, work)
+    actor = Sanctum.Context.actor(me)
+    {:ok, _} = Threads.archive(actor, work.id)
+    desktop = settled_desktop!(conn, "hand")
+    panel = child!(desktop, "aqua-panel")
+    earlier!(panel)
+    assert says(panel, work.id) =~ "Needs you"
+    press!(panel, "#aqua-strip-thread-#{work.id} button")
+    on_thread!(child!(panel, "aqua-panel-pane"), work.id)
+    wait_until(fn -> screen(desktop) == work.id end)
+    showed = has_element?(panel, "#aqua-panel-waits", "Needs you")
+    answer!(me, work)
+    assert showed, "no Needs you on a card that waits in an archived job"
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "an offer under one thread stays when its destination is opened from the strip", %{
+    conn: conn,
+    me: me,
+    user: user
+  } do
+    a = workspace!(me, "Trip")
+    b = workspace!(me, "Budget")
+    target = workspace!(me, "Shed")
+    desktop = settled_desktop!(conn)
+    panel = child!(desktop, "aqua-panel")
+
+    for work <- [a, b] do
+      pick_own!(panel, work)
+      pane = on_thread!(child!(panel, "aqua-panel-pane"), work.id)
+      intents(pane, work, user, [%{kind: "navigate", to: "/?shell=threads&ref=" <> target.id}])
+      assert has_element?(pane, "#aqua-panel-pane-links", "Open Shed")
+    end
+
+    pick_own!(panel, target)
+    on_thread!(child!(panel, "aqua-panel-pane"), target.id)
+    pick_own!(panel, a)
+    pane = on_thread!(child!(panel, "aqua-panel-pane"), a.id)
+    assert has_element?(pane, "#aqua-panel-pane-links", "Open Shed")
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "a job's card title Aqua names on Today in guillemets is drawn as written, a key inside " <>
+         "it included",
+       %{conn: conn, me: me} do
+    today = today!(me)
+    _ = daily_asks!(me, "Call Ana?")
+    [{seq, "Call Ana?"}] = Map.to_list(Aqua.Providers.Card.titles(me, today.id))
+    report = "Finished «Inspect seat C#{seq}»."
+
+    {:ok, row} =
+      Aqua.Tape.append(me, today.id, %{
+        author: Prima.Author.agent(),
+        sent_by: "aqua",
+        content: report
+      })
+
+    {panel, _} = open_panel(settled_desktop!(conn))
+    pane = on_thread!(child!(panel, "aqua-panel-pane"), today.id)
+
+    drawn =
+      pane
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s([id$="-m-#{row.id}"] [data-raw-content]))
+      |> LazyHTML.attribute("data-raw-content")
+
+    assert drawn == [report]
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  defp answer!(me, work) do
+    actor = Sanctum.Context.actor(me)
+
+    {:ok, %{cards: [%{card: %{id: id, question: q, waits: true}}]}} =
+      Arca.Cards.read(actor, work.id)
+
+    assert {:ok, _} =
+             Arca.Cards.send(actor, work.id, %{
+               frame: work.id,
+               canvas: "t:local.canvas:0.15.5",
+               acts: [%{"card" => id, "act" => "answer", "question" => q, "words" => "Yes"}],
+               person_id: me.user_id,
+               origin: :interactive,
+               frame_credential: Arca.Test.Cards.frame!(actor, work.id, me.user_id).id
+             })
+
+    assert %{waiting: 0} = Aqua.cards_counts(me, work.id)
+  end
+
   test "Needs you, pressed while a page covers the daily thread's canvas, " <>
          "closes the page onto that canvas at its address",
        %{conn: conn, mine: mine, me: me} do
     _card = daily_asks!(me, "Call Ana?")
     desktop = settled_desktop!(conn)
     {panel, _html} = open_panel(desktop)
-    assert has_element?(panel, "#aqua-panel-day-waits", "Needs you")
+    assert has_element?(panel, "#aqua-panel-waits", "Needs you")
     assert screen(desktop) == "daily"
 
     render_hook(desktop, "page_shown", %{"path" => "/a/@me/settings"})
-    panel |> element("#aqua-panel-day-waits") |> render_click()
+    panel |> element("#aqua-panel-waits") |> render_click()
     assert_push_event(desktop, "navigate", move)
 
     assert Map.delete(move, :move) == %{
@@ -1277,7 +1463,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     panel |> element("#aqua-panel-today") |> render_click()
     {:ok, today} = Threads.day(actor, Aqua.today(me))
     on_thread!(child!(panel, "aqua-panel-pane"), today.id)
-    assert has_element?(panel, "#aqua-panel-day-waits", "Needs you")
+    assert has_element?(panel, "#aqua-panel-waits", "Needs you")
     Cyfr.Test.Sandbox.end_views()
   end
 
@@ -1515,7 +1701,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     # A run that failed is said and counted; one the person stopped is not
     # said: they know.
-    assert says(panel, waiting.id) =~ ~r/^Account, \d unread, Needs you$/
+    assert [_, n] = Regex.run(~r/^Account, (\d) unread, Needs you$/, says(panel, waiting.id))
+    # The number is the unread, its question among them and never counted
+    # again: the words' number.
+    assert has_element?(panel, "#aqua-strip-thread-#{waiting.id} .aqua-strip-unread", n)
     assert says(panel, stopped.id) =~ ~r/^Halted, \d unread$/
     assert says(panel, broken.id) =~ ~r/^Broken, \d unread, Failed$/
 
@@ -1525,10 +1714,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
       :ok = Aqua.mark_read(me, workspace.id, last.seq)
     end
 
-    # A question waits until it is answered, read or not, and counts.
+    # A question waits until it is answered, read or not, and counts, said
+    # as what it is: nothing is unread there.
     wait_until(fn -> says(panel, broken.id) == "Broken" end)
     wait_until(fn -> says(panel, stopped.id) == "Halted" end)
-    wait_until(fn -> says(panel, waiting.id) == "Account, 1 unread, Needs you" end)
+    wait_until(fn -> says(panel, waiting.id) == "Account, Needs you" end)
+    assert has_element?(panel, "#aqua-strip-thread-#{waiting.id} .aqua-strip-unread", "1")
 
     Cyfr.Test.Sandbox.end_views()
   end
@@ -1662,9 +1853,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
     view = desktop!(conn)
     panel = child!(view, "aqua-panel")
     fire!(me, today!(me), "Morning brief")
-    # Today's one post and the workspace thread's, behind Aqua's door, and the
-    # setup's External thread with an unread line.
-    wait_until(fn -> counts(panel) == {2, 1} end)
+    # Today's one post and the workspace thread's two (its report and the
+    # post after it), behind Aqua's door, and the setup's External thread
+    # with an unread line.
+    wait_until(fn -> counts(panel) == {3, 1} end)
 
     :ok = Aqua.mark_read(me, workspace.id, seen.seq)
 
@@ -2162,9 +2354,15 @@ defmodule PrismWeb.AquaPanelLiveTest do
     reloaded =
       on_thread!(child!(child!(desktop!(conn), "aqua-panel"), "aqua-panel-pane"), thread_id)
 
-    render_hook(reloaded, "restore_draft", envelope)
+    # It keeps the zone it was written in.
+    held = Map.put(envelope, "time_zone", "Pacific/Auckland")
+    render_hook(reloaded, "restore_draft", held)
     assert render(reloaded) =~ "Retry"
-    assert_push_event(reloaded, "aqua:held_send", %{envelope: %{"message_id" => ^message_id}})
+
+    assert_push_event(reloaded, "aqua:held_send", %{
+      envelope: %{"message_id" => ^message_id, "time_zone" => "Pacific/Auckland"}
+    })
+
     assert [] == Threads.latest_messages(Sanctum.Context.actor(ctx), thread_id, 10)
 
     # The fill completes: every pane holding the send retries on its own,
@@ -2955,6 +3153,58 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # The third press's C5: one person's two screens in two zones, each with
+  # Today's canvas. Midnight writes nothing, so the canvas of a screen that
+  # stood open through it held its picture of the day before: the first
+  # screen to see the date move tells every other.
+  test "a day that turns with nothing written is told to every screen of the person's, in whatever zone each is",
+       %{conn: conn, me: me} do
+    instance = Arca.Test.SuiteBoot.instance()
+    actor = Sanctum.Context.actor(me)
+
+    # The app in the east, then the browser in the west: the person's day
+    # is the last opened screen's, and both say it.
+    app = child!(desktop!(put_connect_params(conn, %{"time_zone" => @east})), "aqua-panel")
+    browser = child!(desktop!(put_connect_params(conn, %{"time_zone" => @west})), "aqua-panel")
+    before = Aqua.today(me)
+    {:ok, %{"time_zone" => @west}} = person_prefs(instance, me.user_id)
+    wait_until(fn -> says_today?(app, before) end, 2_000, "the app's day, the browser's")
+    assert says_today?(browser, before)
+
+    # Midnight, as the person's day reads it: the date moves with nothing
+    # written and nothing told.
+    :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.cards(actor, "daily"))
+    {:ok, user} = Sanctum.Tenancy.Users.get(instance, me.user_id)
+    {:ok, _user} = Sanctum.Tenancy.Users.put_prefs(instance, user, %{"time_zone" => @east})
+    after_midnight = Aqua.today(me)
+    assert Date.after?(after_midnight, before)
+    refute_received %Cyfr.Bus.Cards{kind: :reset}
+
+    # The app looks at its clock and tells; the browser, which has not
+    # looked, turns with it, and so does every canvas on the daily cards.
+    send(app.pid, :day)
+    assert_receive %Cyfr.Bus.Cards{kind: :reset, id: "daily"}, 2_000
+    wait_until(fn -> says_today?(browser, after_midnight) end, 2_000, "the browser's new day")
+    assert says_today?(app, after_midnight)
+    refute says_today?(browser, before)
+
+    {:ok, picture} = Cyfr.Providers.Cards.picture(me, "daily")
+    assert %{title: title} = Enum.find(picture, &(&1.id == "daily" and &1.kind == "thread"))
+    assert title == Date.to_iso8601(after_midnight)
+
+    # A look that finds the day it holds tells nothing.
+    send(browser.pid, :day)
+    _ = render(browser)
+    refute_receive %Cyfr.Bus.Cards{kind: :reset}, 200
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  defp person_prefs(instance, user_id) do
+    with {:ok, user} <- Sanctum.Tenancy.Users.get(instance, user_id),
+         do: {:ok, Sanctum.Tenancy.Users.prefs(user)}
+  end
+
   # Place 39 (walk 22's presses): another screen of the person's moving
   # their zone moves this one's strip at once, as the canvas's heading
   # moves, never at the next half-minute's look at the clock.
@@ -3206,7 +3456,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
       # Drawn with the panel closed.
       assert strip(panel) == ["daily", going.id]
       assert says(panel, "daily") == today(me) <> ", 1 unread"
-      assert says(panel, going.id) == "Going, 1 unread"
+      # A finished job unread holds its report and the post after it.
+      assert says(panel, going.id) == "Going, 2 unread"
 
       chats!(panel)
       assert strip(panel) == [pair.id, team.id]
@@ -3295,7 +3546,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert listed == going.id
       assert Enum.sort(more) == Enum.sort([earlier.id, shelved.id])
       assert says(panel, earlier.id) == earlier.title
-      assert says(panel, shelved.id) == "Shelved, 1 unread, Archived"
+      assert says(panel, shelved.id) == "Shelved, 2 unread, Archived"
 
       panel |> press!("#aqua-strip-thread-#{shelved.id} button")
       on_thread!(child!(panel, "aqua-panel-pane"), shelved.id)
@@ -3359,12 +3610,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
       [a, b] = panels = for _ <- 1..2, do: child!(settled_desktop!(conn), "aqua-panel")
 
       for panel <- panels do
-        assert says_foot.(panel) =~ ~s(aria-label="Earlier and archived, 2 unread")
-        assert summed(panel) == {3, 3}
+        # The archived job's report and its post, beside the earlier day's.
+        assert says_foot.(panel) =~ ~s(aria-label="Earlier and archived, 3 unread")
+        assert summed(panel) == {4, 4}
         earlier!(panel)
         assert says_foot.(panel) =~ ~s(aria-label="Earlier and archived")
         refute says_foot.(panel) =~ "data-unread"
-        assert summed(panel) == {3, 3}
+        assert summed(panel) == {4, 4}
       end
 
       press!(a, "#aqua-strip-thread-#{earlier.id} button")
@@ -3372,29 +3624,30 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       for panel <- panels do
         wait_until(fn -> says(panel, earlier.id) == earlier.title end, 5_000, "the day read")
-        assert summed(panel) == {2, 2}
+        assert summed(panel) == {3, 3}
       end
 
       # A post there counts again where it is not open, on its row and the
       # tab at once.
       render_click(a, "close", %{})
       fire!(me, earlier, "Weekly")
-      wait_until(fn -> summed(b) == {3, 3} end, 5_000, "the post counted")
+      wait_until(fn -> summed(b) == {4, 4} end, 5_000, "the post counted")
 
       # Folded, the row has the numbers of its rows, and what comes there
-      # and is read elsewhere moves them; chats the same.
+      # and is read elsewhere moves them; chats the same. The archived job
+      # holds two of them, its report and the post after it.
       press!(b, "#aqua-strip-earlier")
-      assert says_foot.(b) =~ "2 unread"
-      assert summed(b) == {3, 3}
-      fire!(me, earlier, "Weekly")
-      wait_until(fn -> says_foot.(b) =~ "3 unread" end, 5_000, "the folded day's post counted")
+      assert says_foot.(b) =~ "3 unread"
       assert summed(b) == {4, 4}
+      fire!(me, earlier, "Weekly")
+      wait_until(fn -> says_foot.(b) =~ "4 unread" end, 5_000, "the folded day's post counted")
+      assert summed(b) == {5, 5}
       press!(a, "#aqua-strip-thread-#{earlier.id} button")
-      wait_until(fn -> says_foot.(b) =~ "1 unread" end, 5_000, "the day read in the other window")
-      assert summed(b) == {2, 2}
+      wait_until(fn -> says_foot.(b) =~ "2 unread" end, 5_000, "the day read in the other window")
+      assert summed(b) == {3, 3}
 
       {:ok, _} = Sanctum.SharedThreads.archive(instance(), user.user_id, team.id)
-      wait_until(fn -> counts(b) == {2, 1} end, 5_000, "the archived chat on its tab")
+      wait_until(fn -> counts(b) == {3, 1} end, 5_000, "the archived chat on its tab")
       chats!(b)
       assert says_foot.(b) =~ ~s(aria-label="Archived chats, 1 unread")
       assert summed(b) == {1, 1}
@@ -3587,7 +3840,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       _card = daily_asks!(me, "Call Ana?")
 
       wait_until(
-        fn -> says(panel, "daily") == today(me) <> ", 1 unread, Needs you" end,
+        fn -> says(panel, "daily") == today(me) <> ", Needs you" end,
         5_000,
         "Needs you on today's row of the strip"
       )
@@ -4313,7 +4566,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       # A post in the oldest moves its row up, counted.
       _post = finished!(me, report)
       wait_until(fn -> strip(panel) == ["daily", report.id, waiting.id] end)
-      assert says(panel, report.id) == "Moon report, 1 unread"
+      assert says(panel, report.id) == "Moon report, 2 unread"
       assert has_element?(icon(panel, report.id, tint))
 
       # The pair, with nothing said yet, stands by its making, after the
@@ -4342,16 +4595,17 @@ defmodule PrismWeb.AquaPanelLiveTest do
       {b, _html} = open_panel(settled_desktop!(conn))
       panels = [a, b]
       both = fn check -> for p <- panels, do: wait_until(fn -> check.(p) end) end
-      counted? = fn p, id -> has_element?(icon(p, id, "[data-unread='1']")) end
+      counted? = fn p, id, n -> has_element?(icon(p, id, "[data-unread='#{n}']")) end
 
       work = workspace!(me, "Mine")
       both.(&(work.id in strip(&1)))
 
       # New on both, and read on one it is read on the other.
+      # A finished job: its report and the post after it.
       _post = finished!(me, work)
-      both.(&counted?.(&1, work.id))
+      both.(&counted?.(&1, work.id, 2))
       render_click(icon(b, work.id))
-      both.(&(not counted?.(&1, work.id)))
+      both.(&(not counted?.(&1, work.id, 2)))
       {:ok, _} = Threads.archive(Sanctum.Context.actor(me), work.id)
       both.(&(strip(&1) == ["daily"]))
       for p <- panels, do: refute(invisible.id in strip(earlier!(p)))
@@ -4363,7 +4617,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
         Sanctum.SharedThreads.add(instance(), other.user_id, group.id, user_id: user.user_id)
 
       {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, group.id, "Morning")
-      both.(&(strip(&1) == [group.id, team.id] and counted?.(&1, group.id)))
+      both.(&(strip(&1) == [group.id, team.id] and counted?.(&1, group.id, 1)))
       {:ok, _} = Sanctum.SharedThreads.rename(instance(), other.user_id, group.id, "Older team")
       both.(&(letters(&1, group.id) == "OT"))
 
@@ -4442,7 +4696,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       assert says(panel, "daily") == today(me)
       daily_asks!(me, "Call Ana?")
-      wait_until(fn -> says(panel, "daily") == today(me) <> ", 1 unread, Needs you" end)
+      wait_until(fn -> says(panel, "daily") == today(me) <> ", Needs you" end)
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -4735,18 +4989,19 @@ defmodule PrismWeb.AquaPanelLiveTest do
         |> LazyHTML.attribute("aria-label")
       end
 
-      assert rows.() == ["Boxes, 1 unread", "Boxes, 1 unread"]
-      tab = ~s(#aqua-panel-button[aria-label="Aqua, 1 working, 1 unread"])
+      # A finished job unread holds its report and the post after it.
+      assert rows.() == ["Boxes, 2 unread", "Boxes, 2 unread"]
+      tab = ~s(#aqua-panel-button[aria-label="Aqua, 1 working, 2 unread"])
       assert has_element?(panel, tab)
 
       # Open, a heading says its name alone, its rows having the numbers.
       assert heading_says(panel, "travel") == "travel"
       refute has_element?(panel, heading("travel") <> " .aqua-strip-counts")
       panel |> element(heading("travel")) |> render_click()
-      assert heading_says(panel, "travel") == "travel, 1 working, 1 unread"
+      assert heading_says(panel, "travel") == "travel, 1 working, 2 unread"
       assert {"travel", false, []} in listed(panel)
-      assert has_element?(panel, heading("travel") <> ~s( [data-working="1"][data-unread="1"]))
-      assert rows.() == ["Boxes, 1 unread"]
+      assert has_element?(panel, heading("travel") <> ~s( [data-working="1"][data-unread="2"]))
+      assert rows.() == ["Boxes, 2 unread"]
       assert has_element?(panel, tab)
 
       :ok = Aqua.mark_read(me, boxes.id, post.seq)
@@ -5338,7 +5593,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "New under Aqua opens the panel on today's thread, made then, and its canvas, with the box ready",
+    test "New under Aqua is new work: nothing is made until the person sends, and the send " <>
+           "opens a workspace thread of its own, their words its opening, where they stand",
          %{conn: conn, me: me, team: team} do
       actor = Sanctum.Context.actor(me)
       day = Aqua.today(me)
@@ -5350,24 +5606,147 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert letters(panel, "daily") == to_string(day.day)
       assert says(panel, "daily") == today(me)
 
-      new = ~s(#aqua-strip-start[aria-label="New work with Aqua"])
+      new = ~s(#aqua-strip-start[aria-label="New workspace thread"])
+      assert has_element?(panel, new, "a thread for one piece of work")
       panel |> element(new, "New") |> render_click()
       assert_push_event(panel, "aqua:compose", %{})
-      assert {:ok, today} = Threads.day(actor, day)
-      pane = on_thread!(child!(panel, "aqua-panel-pane"), today.id)
-      assert has_element?(child!(desktop!(conn), "aqua-panel"), "#aqua-panel-sheet")
+      pane = child!(panel, "aqua-panel-pane")
+      wait_until(fn -> :sys.get_state(pane.pid).socket.assigns.drafting end)
 
-      # From a chat, Aqua's New leaves it for today's thread.
+      # The panel on no thread: headed New work, New's row marked and no
+      # thread's, nothing in a menu, the box asking what is to be done and
+      # taking words alone.
+      assert has_element?(panel, "#aqua-panel-day-name", "New work")
+      assert has_element?(panel, ~s(#aqua-strip-start[aria-current="true"]))
+      assert marked(panel) == []
+      refute has_element?(panel, "#aqua-panel-more")
+      refute has_element?(panel, ~s(#aqua-panel-sheet [data-test="sides"]))
+      assert has_element?(pane, "#aqua-panel-pane-thread", "It gets a thread of its own.")
+      assert has_element?(pane, "#aqua-panel-pane-thread", "Files can be added once it is sent.")
+      assert has_element?(pane, ~s(textarea[placeholder="What do you want done?"]))
+      refute has_element?(pane, ~s(#aqua-panel-pane-composer input[type="file"]))
+
+      # The press made nothing, and leaving leaves nothing.
+      assert {:error, :not_found} = Threads.day(actor, day)
+      # The panel stays open for the next page, which opens it on the
+      # thread on screen.
+      assert has_element?(child!(desktop!(conn), "aqua-panel"), "#aqua-panel-sheet")
       pick_chat!(panel, team)
       external!(panel, team)
       assert marked(panel) == [team.id]
+      assert Threads.list(actor, kind: "workspace") == []
+      assert unwritten_today?(actor, day)
+
+      # From a chat, Aqua's New leaves it for new work.
       panel |> aqua!() |> element(new) |> render_click()
-      assert_push_event(panel, "aqua:compose", %{})
-      wait_until(fn -> marked(panel) == ["daily"] end)
+      wait_until(fn -> :sys.get_state(pane.pid).socket.assigns.drafting end)
       assert has_element?(panel, ~s(#aqua-panel-sheet[data-to="aqua"]))
-      on_thread!(pane, today.id)
       refute has_element?(panel, "#aqua-panel-about")
       refute find_live_child(panel, "chat-thread-" <> team.id)
+
+      words = "\n\nPlan the garden\nwith raised beds by the fence"
+      pane |> form("#aqua-panel-pane-composer", %{"message" => words}) |> render_submit()
+      # The words kept for New's return go with the send that opened.
+      assert_push_event(pane, "aqua:sent", %{thread: "new"})
+
+      assert [work] = Threads.list(actor, kind: "workspace")
+      assert %{title: "Plan the garden", tags: tags} = work
+      assert tags in [nil, []]
+      on_thread!(pane, work.id)
+      refute :sys.get_state(pane.pid).socket.assigns.drafting
+      wait_until(fn -> has_element?(panel, "#aqua-panel-day-name", "Plan the garden") end)
+      assert has_element?(panel, "#aqua-panel-more")
+      assert has_element?(panel, "#aqua-panel-tabs")
+      assert marked(panel) == [work.id]
+
+      me_id = me.user_id
+      trimmed = String.trim(words)
+
+      assert [%{kind: "opening", author: ^me_id, content: ^trimmed}] =
+               Threads.messages(actor, work.id)
+
+      # Its envelope names no daily thread, and today's thread is still
+      # unmade, or made by the chat's pick with nothing in it: the words
+      # went to the new thread, and nothing of it to a daily thread.
+      assert Threads.payload(hd(Threads.messages(actor, work.id)))["from"] == %{}
+      assert unwritten_today?(actor, day)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Today's thread holds nothing: unmade, or made by a chat's pick with
+    # no line in it.
+    defp unwritten_today?(actor, day) do
+      case Threads.day(actor, day) do
+        {:error, :not_found} -> true
+        {:ok, today} -> Threads.messages(actor, today.id) == []
+      end
+    end
+
+    # New's box keeps its words under a key of its own (`AquaChat`, whose
+    # keeping is assets/test/aqua_chat/draft.test.mjs's), so whichever way
+    # the person leaves, by Today, a chat or Escape, New again names the
+    # same draft; Today's box names its own.
+    test "New's box names its own draft wherever the person leaves it for and comes back from",
+         %{conn: conn, team: team} do
+      panel = child!(settled_desktop!(conn), "aqua-panel")
+      new_box = ~s(#aqua-panel-pane-textarea[data-thread="new"])
+
+      new! = fn ->
+        panel |> aqua!() |> element("#aqua-strip-start") |> render_click()
+        pane = child!(panel, "aqua-panel-pane")
+        wait_until(fn -> has_element?(pane, new_box) end)
+        pane
+      end
+
+      pane = new!.()
+
+      pane
+      |> element("#aqua-panel-pane-textarea")
+      |> render_change(%{"message" => "half a thought"})
+
+      panel |> element("#aqua-strip-thread-daily button") |> render_click()
+      wait_until(fn -> not has_element?(pane, new_box) end)
+      assert has_element?(pane, ~s(#aqua-panel-pane-textarea[data-thread^="thread_"]))
+      new!.()
+
+      pick_chat!(panel, team)
+      external!(panel, team)
+      new!.()
+
+      render_click(panel, "close", %{})
+      refute has_element?(panel, "#aqua-panel-sheet")
+      new!.()
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "new work refused keeps its words in the box and says why, and opens nothing",
+         %{conn: conn, me: me} do
+      actor = Sanctum.Context.actor(me)
+      panel = child!(settled_desktop!(conn), "aqua-panel")
+      panel |> element("#aqua-strip-start") |> render_click()
+      pane = child!(panel, "aqua-panel-pane")
+      wait_until(fn -> :sys.get_state(pane.pid).socket.assigns.drafting end)
+
+      # More than an opening holds.
+      words = String.duplicate("a", 32 * 1024 + 1)
+      pane |> element("#aqua-panel-pane-textarea") |> render_change(%{"message" => words})
+      html = pane |> form("#aqua-panel-pane-composer", %{"message" => words}) |> render_submit()
+
+      assert html =~ "That is too long for new work: up to 32 KiB of text."
+      assert :sys.get_state(pane.pid).socket.assigns.drafting
+      assert :sys.get_state(pane.pid).socket.assigns.input == words
+      assert Threads.list(actor, kind: "workspace") == []
+
+      # Letters of two bytes each: within the gate's count of characters,
+      # past the provider's of bytes, and the same sentence.
+      words = String.duplicate("é", 16 * 1024 + 1)
+      html = pane |> form("#aqua-panel-pane-composer", %{"message" => words}) |> render_submit()
+      assert html =~ "That is too long for new work: up to 32 KiB of text."
+      refute html =~ "per line"
+      assert :sys.get_state(pane.pid).socket.assigns.drafting
+      assert Threads.list(actor, kind: "workspace") == []
 
       Cyfr.Test.Sandbox.end_views()
     end

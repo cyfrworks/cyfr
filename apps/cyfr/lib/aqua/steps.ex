@@ -108,7 +108,7 @@ defmodule Aqua.Steps do
     {"thread", "search"} => "Searched past posts",
     {"thread", "events"} => "Read a thread",
     {"workspace", "open"} => "Opened a workspace thread",
-    {"workspace", "report"} => "Reported back to the daily thread",
+    {"workspace", "report"} => "Reported the work done",
     {"workspace", "list"} => "Looked at the workspace threads",
     {"card", "put"} => "Wrote cards",
     {"card", "read"} => "Read the cards",

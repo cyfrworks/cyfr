@@ -84,6 +84,17 @@ defmodule Cyfr.Bus.Execution do
     uncertain: "The run's outcome is uncertain."
   ]
 
+  # The causes that are no failure: the work was turned back for what it
+  # was given, or stopped for the person's answer, and nothing broke. Each
+  # has the words a page says of it, the canvas's own
+  # (`seed/entries/local/t/canvas`, `SHORT_REASONS`).
+  @no_failure [stopped_at_question: "Stopped at a question", bad_input: "Bad input"]
+
+  @no_failure_words for {cause, words} <- @no_failure,
+                        class <- Payload.classes(cause),
+                        into: %{},
+                        do: {class, words}
+
   @doc "The closed union of what this payload says happened."
   @spec kinds() :: [kind()]
   def kinds, do: @kinds
@@ -94,6 +105,27 @@ defmodule Cyfr.Bus.Execution do
   """
   @spec causes() :: [{atom(), String.t()}]
   def causes, do: @causes
+
+  @doc """
+  The refusal classes that end a run, or a call, without a failure: an
+  argument it could not use and a stop at a question. Such a run is kept
+  as failed all the same. The one definition of them: what counts or
+  lists failures leaves them out, and what shows one says `no_failure/1`.
+  """
+  @spec no_failure() :: [Prima.Refusal.class()]
+  def no_failure, do: Map.keys(@no_failure_words)
+
+  @doc """
+  What an end in `class`, as a class or as a record stores it, is called
+  when it is no failure (`no_failure/0`); nil for any other class and for
+  none.
+  """
+  @spec no_failure(Prima.Refusal.class() | String.t() | nil) :: String.t() | nil
+  def no_failure(class) do
+    Enum.find_value(@no_failure_words, fn {no_failure, words} ->
+      if to_string(class) == Atom.to_string(no_failure), do: words
+    end)
+  end
 
   @doc """
   An error as a run's record keeps it: its sentence and the refusal class

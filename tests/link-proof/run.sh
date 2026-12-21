@@ -53,8 +53,9 @@
 #                installation's own
 #   removed      once the person removes it (the pairing tool's remove,
 #                Sanctum.Pairing.remove/2, confirmed the same way), its open
-#                connection stalls or closes, a new one is refused, a new
-#                client under its key gets no connection, and the endpoint
+#                connection closes and never stalls, a new one carries
+#                nothing and, within seconds, is refused, a new client under
+#                its key gets no connection from then on, and the endpoint
 #                answers it 403
 #   kept         once the stand-in's map offers a second region, which a
 #                start that chooses its region takes and whose node the

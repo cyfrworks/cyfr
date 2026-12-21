@@ -16,8 +16,8 @@ defmodule Aqua.Attachments do
 
   A message's files are its own: a reader resolves a ref under the row
   that holds it, so a file carried from elsewhere — a daily thread's post
-  into a workspace thread's opening, a workspace thread's post into the
-  report on a daily thread — is copied into the destination message's
+  into a workspace thread's opening, a request's files into its crew
+  member's thread — is copied into the destination message's
   own blobs before that message is written (`carried/3`, then `copy/4`),
   and a write that fails discards the copies (`discard/3`). A copied file
   carries the read threads of the post that held it, in its ref's

@@ -265,7 +265,7 @@ defmodule Sanctum.Pairing do
       )
       when authenticated? == true and is_binary(client_id) and is_binary(user_id) and
              is_binary(a) and is_binary(device_key) do
-    now = now_ms()
+    now = DeviceCerts.now()
 
     with {:ok, proof} <- read_proof(proof),
          :ok <- renewal_proof(proof, ctx, device_key, now),
@@ -736,8 +736,6 @@ defmodule Sanctum.Pairing do
        do: {:error, :missing_tenant}
 
   defp person_focused(%Context{}), do: {:error, :unauthenticated}
-
-  defp now_ms, do: System.os_time(:millisecond)
 
   # ---------------------------------------------------------------------------
   # After a declared restore
