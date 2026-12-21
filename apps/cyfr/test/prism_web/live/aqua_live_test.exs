@@ -1565,7 +1565,10 @@ defmodule PrismWeb.AquaLiveTest do
         "the row's end"
       )
 
-      assert has_element?(view, program <> ~s( [data-test="row-said"]), words)
+      # One answer, on the row and in the window.
+      failed = ["Check failed just now: " <> words]
+      assert words(view, program <> ~s( [data-test="row-said"])) == failed
+      assert words(view, check <> ~s( [data-test="set-up-said"])) == failed
       assert has_element?(view, program <> ~s( [data-test="row-held"]), "It gave no answer.")
       refute has_element?(view, program <> ~s( [data-test="check"][disabled]))
       assert has_element?(view, program <> ~s( [data-test="check"]), "Check")

@@ -391,10 +391,13 @@ defmodule PrismWeb.SetUpComponent do
   defp said_signed_in?(facts),
     do: facts[:account] in @runs and not match?({:ask, _reason}, failure(facts))
 
+  # A press's refusal is said as such until a later check, but for the
+  # check's own words, which are known and said as the row says them.
   defp checked(%{check: {:refused, sentence, at}, facts: facts} = assigns) do
-    if get_in(facts, [:checked, :at]) == at,
-      do: {:refused, sentence},
-      else: checked(%{assigns | check: nil})
+    case facts[:checked] || %{at: nil, reason: nil} do
+      %{at: ^at, reason: reason} when reason != sentence -> {:refused, sentence}
+      _known_so_or_later -> checked(%{assigns | check: nil})
+    end
   end
 
   defp checked(%{facts: %{checked: %{at: at, ready: true}}}), do: {:ready, at}
