@@ -14,6 +14,20 @@ defmodule Aqua.AvatarTest.ReadsSeen do
   end
 end
 
+# Runs what the test left with it once, as the record of the pack `mine` is
+# read: another writer's edit between a read of the packs and the next.
+defmodule Aqua.AvatarTest.Meanwhile do
+  @moduledoc false
+  use Arca.Storage.TestDouble
+
+  def get(actor, path) do
+    if "mine" in path and List.last(path) == ".cyfr-pack.json",
+      do: (Process.delete(__MODULE__) || fn -> :ok end).()
+
+    Arca.Adapters.Local.get(actor, path)
+  end
+end
+
 defmodule Aqua.AvatarTest do
   @moduledoc """
   The crew's avatars at the domain's boundary: a set as files of a pack,
@@ -551,6 +565,20 @@ defmodule Aqua.AvatarTest do
       assert {:ok, "mine:crown"} = Avatar.add(ctx, "mine", "hat", "crown.svg", @square)
       assert ["mine:crown"] = Enum.map(offers(ctx, "hat", %{"set" => "mine"}), & &1.ref)
       refute "mine:crown" in refs(ctx, "hat")
+    end
+
+    test "is refused when the pack became a set while it was being added", %{ctx: ctx} do
+      scroll!(ctx, "mine")
+      Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Aqua.AvatarTest.Meanwhile)
+
+      Process.put(Aqua.AvatarTest.Meanwhile, fn ->
+        assert {:ok, _} = file(ctx, "set.json", AvatarSet.record())
+      end)
+
+      assert {:error, {:invalid_argument, "Open the avatar again" <> _}} =
+               Avatar.add(ctx, "cyfr", "hat", "crown.svg", @square)
+
+      assert offers(ctx, "hat", %{"set" => "mine"}) == []
     end
   end
 
