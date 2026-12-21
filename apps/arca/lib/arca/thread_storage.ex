@@ -1401,9 +1401,10 @@ defmodule Arca.ThreadStorage do
   none) and is nil for a room; the
   readers, every other thread with a turn that read one of them, whose
   memory of it is reset and whose open turns there stop, each the same
-  shape; and the work it ends (`ending_work/4`), each piece as `%{id,
+  shape; the work it ends (`ending_work/4`), each piece as `%{id,
   thread_id}`: work going on in the threads that go, or a reader's open
-  turn there. The deletion takes all three back (`shown`), the work by
+  turn there; and `programs`, the program rows whose sessions of any of them
+  it owes a removal (`owe_forgets!/2`), by id. The deletion takes the threads, the readers and the work back (`shown`), the work by
   its ids, and is refused when the threads or the readers moved, or when
   it would end a piece of work it was not shown.
   """
@@ -1418,7 +1419,8 @@ defmodule Arca.ThreadStorage do
            %{
              threads: [map()],
              readers: [map()],
-             working: [%{id: String.t(), thread_id: String.t()}]
+             working: [%{id: String.t(), thread_id: String.t()}],
+             programs: [String.t()]
            }}
           | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
   def deletion(%Prima.Actor{athanor_id: athanor_id} = actor, id)
@@ -1434,11 +1436,13 @@ defmodule Arca.ThreadStorage do
           %Thread{} = thread ->
             ids = [thread.id | child_ids(actor, thread)]
             readers = readers(athanor_id, ids)
+            reading = Enum.map(readers, &elem(&1, 0))
 
             %{
               threads: named_threads(athanor_id, ids),
-              readers: named_threads(athanor_id, Enum.map(readers, &elem(&1, 0))),
-              working: ending_work(actor, thread, ids, readers)
+              readers: named_threads(athanor_id, reading),
+              working: ending_work(actor, thread, ids, readers),
+              programs: programs_of(actor, ids ++ reading)
             }
         end
       end)
@@ -1469,6 +1473,18 @@ defmodule Arca.ThreadStorage do
        open ++
        for({reader, _since, turns} <- readers, turn <- turns, do: %{id: turn, thread_id: reader}))
     |> Enum.uniq_by(& &1.id)
+  end
+
+  # The program rows that hold a session of the threads `ids`.
+  # arca:db-raise-ok inside the caller's transaction
+  defp programs_of(%Prima.Actor{athanor_id: athanor_id} = actor, ids) do
+    held =
+      from(c in Thread,
+        where: c.athanor_id == ^athanor_id and c.id in ^ids and not is_nil(c.brain_session)
+      )
+      |> Repo.all()
+
+    actor |> session_rows(held) |> Map.values() |> List.flatten() |> Enum.uniq() |> Enum.sort()
   end
 
   # The threads `ids` as a deletion names them, in the order made, a

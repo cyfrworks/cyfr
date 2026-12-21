@@ -33,9 +33,9 @@ defmodule Arca.ProgramStorage do
   @typedoc "The row a write expects to find under its name: its id and epoch."
   @type expected :: Definitions.expected()
 
-  # The brains' drivers, each a command's first word (`driver/1`), by its
-  # name or by the path the box installs it at (`Dockerfile.locus`).
-  @drivers ~w(cyfr-claude-code cyfr-codex cyfr-antigravity cyfr-opencode cyfr-cursor)
+  # The brains' drivers (`Prima.Drivers`), each a command's first word
+  # (`driver/1`), by its name or by the path the box installs it at
+  # (`Dockerfile.locus`).
   @driver_dir "/opt/cyfr/bin"
 
   # What `update/4` writes, as named (nil clears one). `talk` and `name`
@@ -66,8 +66,11 @@ defmodule Arca.ProgramStorage do
   @spec driver(map()) :: String.t() | nil
   def driver(%{command: command}) when is_binary(command) do
     case String.split(command) do
-      [first | _args] -> Enum.find(@drivers, &(first in [&1, Path.join(@driver_dir, &1)]))
-      [] -> nil
+      [first | _args] ->
+        Enum.find(Prima.Drivers.words(), &(first in [&1, Path.join(@driver_dir, &1)]))
+
+      [] ->
+        nil
     end
   end
 

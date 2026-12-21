@@ -138,6 +138,17 @@ func TestAStatusOffersWhatTheDriverDoes(t *testing.T) {
 			t.Errorf("%q offers %v, not %v", version, got["offers"], offers)
 		}
 	}
+	// A driver whose check needs a later version than its floor offers it
+	// from there, an account that did not answer beside it or not.
+	p.Check, p.Checks = nil, func(probe *Probe) bool { return probe.AtLeast([3]int{2, 1, 340}) }
+	p.Account = saying(Account{}, ErrUnanswered)
+	for version, offers := range map[string][]any{"2.1.337": {"update"}, "2.1.340": {"update", "check"}} {
+		home := scratchHome(t)
+		put(t, home, ".local/bin/standin", version)
+		if got := asked(t, p, home, "status"); !reflect.DeepEqual(got["offers"], offers) {
+			t.Errorf("%q offers %v, not %v", version, got["offers"], offers)
+		}
+	}
 	home := scratchHome(t)
 	put(t, home, ".local/bin/standin", "2.1.337")
 	p = program("standin", "", nil, [3]int{1, 0, 0})

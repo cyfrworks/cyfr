@@ -58,6 +58,8 @@ type driver struct {
 	gen      uint64
 	session  string
 	listing  json.RawMessage
+	// tools are the start's, set in the harness as a work is taken.
+	tools []brainwire.Tool
 	// server is the name CYFR's server takes in the harness that runs.
 	server string
 	// What the native turns under way name: each post's line by its uuid,
@@ -102,7 +104,7 @@ func newDriver(command []string, c *brainwire.Conn, home string) brainwire.Drive
 func (d *driver) Process() *brainwire.Process { return d.h }
 
 // Deadline is when the first answer the driver awaits is overdue: the
-// start's, or a work's tools request's, each its own (answerWait), or nil
+// start's, or its tools request's, each its own (answerWait), or nil
 // when it awaits none.
 func (d *driver) Deadline() <-chan time.Time {
 	first := d.startDue
@@ -146,7 +148,7 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 	case "start":
 		return d.start(members, str)
 	case "work":
-		return d.work(str("id"), members["tools"])
+		return d.work(str("id"))
 	case "post":
 		return d.post(str("id"), str("work"), members)
 	case "answer":
@@ -155,6 +157,8 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 		return d.answer(str("id"), str("ask"), str("content"), isError)
 	case "models":
 		return d.models(str("id"))
+	case "check":
+		return d.c.CheckByWords(str("id"))
 	case "forget":
 		return d.forget(str("id"), str("session"))
 	}
@@ -173,6 +177,8 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 	var config brainwire.Config
 	var pending []string
 	var gen uint64
+	var tools []brainwire.Tool
+	_ = json.Unmarshal(members["tools"], &tools)
 	_ = json.Unmarshal(members["config"], &config)
 	_ = json.Unmarshal(members["gen"], &gen)
 	if raw, ok := members["pending"]; ok {
@@ -198,6 +204,7 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 	}
 	d.h = h
 	d.gen = gen
+	d.tools = tools
 	d.starting = &starting{session: session, resume: resume, pending: pending, config: config}
 	// A harness started to resume a session it holds no transcript of
 	// says so and ends at once, perhaps before this line reached it: what
@@ -209,23 +216,21 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 
 func (d *driver) running() bool { return d.h != nil && d.starting == nil && !d.h.Expected }
 
-func (d *driver) work(id string, raw json.RawMessage) error {
+func (d *driver) work(id string) error {
 	if !d.running() {
 		return d.c.Refuse(id, "No harness runs: a work follows a start.")
 	}
 	if len(d.asks) > 0 {
 		return d.c.Refuse(id, "The harness holds an ask of CYFR's: it is answered before its tools are set again.")
 	}
-	var tools []brainwire.Tool
-	_ = json.Unmarshal(raw, &tools)
-	args := make([]string, 0, len(tools))
-	for _, t := range tools {
+	args := make([]string, 0, len(d.tools))
+	for _, t := range d.tools {
 		arg, err := stubTool(t)
 		if err != nil {
 			return d.c.Refuse(id, fmt.Sprintf("The tool %s cannot be written for cyfr-stub.", t.Name))
 		}
-		if len(arg) > brainwire.MaxStubArgument {
-			return d.c.Refuse(id, fmt.Sprintf("The tool %s is %d bytes as cyfr-stub's argument, past the %d one argument carries.", t.Name, len(arg), brainwire.MaxStubArgument))
+		if len(arg) > maxStubArgument {
+			return d.c.Refuse(id, fmt.Sprintf("The tool %s is %d bytes as cyfr-stub's argument, past the %d one argument carries.", t.Name, len(arg), maxStubArgument))
 		}
 		args = append(args, arg)
 	}

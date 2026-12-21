@@ -155,10 +155,10 @@ defmodule Aqua.Loop.Request do
   Why an outside entry of the offered set (`server:tool`) is not handed:
   its server does not list it now (`:unlisted`), its server answered with
   no revision for its call to stand on (`:ungranted`), its name
-  spells no one key (`:name`, `Aqua.Loop.Binding.outside_name/1`), some
-  harness would not carry its definition whole (`:uncarried`,
-  `Opus.Brain.carried?/1`, or a property no proxied call carries to
-  its server, `Sanctum.Proxy.host_stamped/0`), or the list's line was
+  spells no one key (`:name`, `Aqua.Loop.Binding.outside_name/1`), what the
+  turn runs on would not carry its name or definition whole (`:uncarried`,
+  `t:Prima.Drivers.tools/0`, or a property no proxied call carries to
+  its server, `Sanctum.Proxy.host_stamped/0`), or the list was
   full before it (`:past_the_line`).
   """
   @type unhanded :: :unlisted | :ungranted | :name | :uncarried | :past_the_line
@@ -181,16 +181,18 @@ defmodule Aqua.Loop.Request do
   which the `connection` argument's description lists; absent or nil, as
   when they could not be read, the declared description stands), `:mark`
   (the turn's thread's mark, `Aqua.Reader.mark/2`), `:token` (the frames'
-  stand-in of the turn's CYFR, `Aqua.Reader.token/1`).
+  stand-in of the turn's CYFR, `Aqua.Reader.token/1`), `:limits` (what the
+  turn's program takes of a turn's tools beyond a line's own bounds, declared
+  of its driver, `t:Prima.Drivers.tools/0`; absent or nil for none, as a
+  model's harness's).
 
   An outside tool is handed under the one name its key spells
   (`Aqua.Loop.Binding.outside_name/1`), never one that holds the thread's
   mark or the frames' stand-in (`Aqua.Reader.token/1`), which delivery
   would rename after the name is bound (`Aqua.Reader.deliver/3`), only
-  when every harness carries
-  its definition whole, so every harness is handed the same list: in key
-  order, while the list's tools fit their line (`Opus.Brain.max_tools/0`), and
-  none after the first that does not.
+  when what the turn runs on carries it whole: in key order, while the
+  list's tools fit their line (`Opus.Brain.max_tools/0`) and what that
+  program takes of a list, and none after the first that does not.
   """
   @spec tools(map(), keyword()) :: {[tool()], %{String.t() => unhanded()}}
   def tools(offered, opts \\ []) when is_map(offered) do
@@ -206,7 +208,8 @@ defmodule Aqua.Loop.Request do
       outside(
         Keyword.get(opts, :external, []),
         hands ++ catalog ++ last,
-        Enum.reject([Keyword.get(opts, :mark), Keyword.get(opts, :token)], &is_nil/1)
+        Enum.reject([Keyword.get(opts, :mark), Keyword.get(opts, :token)], &is_nil/1),
+        Keyword.get(opts, :limits) || %{}
       )
 
     {hands ++ catalog ++ outside ++ last, unhanded}
@@ -214,17 +217,17 @@ defmodule Aqua.Loop.Request do
 
   # The outside tools handed beside `own`, CYFR's, in key order, and why
   # each other is not. A tool joins a list of `own` and those before it as
-  # its share of the line, its stub argument and a comma
-  # (`Opus.Brain.tools_bytes/1`).
-  defp outside(entries, own, marks) do
+  # its share of the list, itself and a comma (`Opus.Brain.tools_bytes/1`).
+  defp outside(entries, own, marks, limits) do
     max = Opus.Brain.max_tools()
-    room = {max.bytes - Opus.Brain.tools_bytes(own), max.count - length(own)}
+    bytes = min(max.bytes, limits[:max_bytes] || max.bytes)
+    room = {bytes - Opus.Brain.tools_bytes(own), max.count - length(own)}
 
     {handed, unhanded, _room} =
       entries
       |> Enum.sort_by(& &1.name)
       |> Enum.reduce({[], %{}, room}, fn entry, {handed, unhanded, room} ->
-        case outside_tool(entry, room, marks) do
+        case outside_tool(entry, room, marks, limits) do
           {:ok, tool, room} -> {[tool | handed], unhanded, room}
           {:error, reason, room} -> {handed, Map.put(unhanded, entry.name, reason), room}
         end
@@ -233,14 +236,14 @@ defmodule Aqua.Loop.Request do
     {Enum.reverse(handed), unhanded}
   end
 
-  defp outside_tool(entry, room, marks) do
+  defp outside_tool(entry, room, marks, limits) do
     with {:ok, name} <- outside_name(entry.name, marks),
          tool = %{
            "name" => name,
            "description" => entry.description || "",
            "parameters" => entry.input_schema || %{"type" => "object"}
          },
-         :ok <- carried_whole(tool) do
+         :ok <- carried_whole(tool, limits) do
       fit(tool, room)
     else
       {:error, reason} -> {:error, reason, room}
@@ -261,15 +264,120 @@ defmodule Aqua.Loop.Request do
     end
   end
 
-  # Carried whole by every harness, and naming no argument a proxied call
-  # leaves behind, declared or required (`Opus.Brain.named_properties/1`):
-  # one the model gives that its server never sees.
-  defp carried_whole(%{"parameters" => parameters} = tool) do
-    dropped =
-      is_map(parameters) and
-        Enum.any?(Sanctum.Proxy.host_stamped(), &(&1 in Opus.Brain.named_properties(parameters)))
+  # Carried whole by what the turn runs on, its name, its description and its
+  # parameters, an object, and naming no argument a proxied call leaves
+  # behind, declared or required (`named_properties/1`): one the model gives
+  # that its server never sees.
+  defp carried_whole(%{"name" => name, "parameters" => parameters} = tool, limits) do
+    refused = limits[:refuses]
 
-    if Opus.Brain.carried?(tool) and not dropped, do: :ok, else: {:error, :uncarried}
+    cond do
+      not is_map(parameters) ->
+        {:error, :uncarried}
+
+      Enum.any?(Sanctum.Proxy.host_stamped(), &(&1 in named_properties(parameters))) ->
+        {:error, :uncarried}
+
+      refused != nil and Regex.match?(Regex.compile!(refused), name) ->
+        {:error, :uncarried}
+
+      past?(tool["description"], limits[:max_description]) ->
+        {:error, :uncarried}
+
+      true ->
+        :ok
+    end
+  end
+
+  # Counted as the programs that keep a description's start alone count it,
+  # in UTF-16 code units.
+  defp past?(_description, nil), do: false
+
+  defp past?(description, most) do
+    case :unicode.characters_to_binary(description, :utf8, :utf16) do
+      units when is_binary(units) -> div(byte_size(units), 2) > most
+      _not_utf8 -> true
+    end
+  end
+
+  # The argument names a tool's parameters name at their top: those its
+  # `properties` declare, when an object, and those its `required` lists,
+  # when a list, since a schema may require one it does not declare, there
+  # or through what composes the top: each schema of `allOf`, `anyOf` and
+  # `oneOf`, `then` and `else`, and a `$ref` into the same document (`#`
+  # and a JSON pointer), each schema read once. A call carries each of these
+  # as an argument of that name.
+  defp named_properties(parameters) do
+    {names, _seen} = named(parameters, parameters, MapSet.new())
+    Enum.uniq(names)
+  end
+
+  @composing ~w(allOf anyOf oneOf)
+
+  defp named(schema, root, seen) when is_map(schema) do
+    if MapSet.member?(seen, schema) do
+      {[], seen}
+    else
+      seen = MapSet.put(seen, schema)
+      own = declared(schema) ++ required(schema)
+
+      Enum.reduce(composed(schema, root), {own, seen}, fn part, {names, seen} ->
+        {more, seen} = named(part, root, seen)
+        {names ++ more, seen}
+      end)
+    end
+  end
+
+  defp named(_schema, _root, seen), do: {[], seen}
+
+  defp declared(%{"properties" => %{} = properties}), do: Map.keys(properties)
+  defp declared(_schema), do: []
+
+  defp required(%{"required" => required}) when is_list(required),
+    do: Enum.filter(required, &is_binary/1)
+
+  defp required(_schema), do: []
+
+  defp composed(schema, root) do
+    listed =
+      for key <- @composing,
+          %{^key => parts} when is_list(parts) <- [schema],
+          part <- parts,
+          do: part
+
+    branches = for key <- ~w(then else), %{^key => part} <- [schema], do: part
+
+    referenced =
+      case schema do
+        %{"$ref" => "#" <> pointer} -> [pointed(root, pointer)]
+        _ -> []
+      end
+
+    listed ++ branches ++ referenced
+  end
+
+  # The schema a same-document JSON pointer names (`#` the whole), nil
+  # for one naming nothing.
+  defp pointed(root, ""), do: root
+
+  defp pointed(root, "/" <> pointer) do
+    pointer
+    |> String.split("/")
+    |> Enum.map(&(&1 |> String.replace("~1", "/") |> String.replace("~0", "~")))
+    |> Enum.reduce_while(root, fn
+      segment, %{} = node -> {:cont, Map.get(node, segment)}
+      segment, node when is_list(node) -> {:cont, list_at(node, segment)}
+      _segment, _leaf -> {:halt, nil}
+    end)
+  end
+
+  defp pointed(_root, _pointer), do: nil
+
+  defp list_at(list, segment) do
+    case Integer.parse(segment) do
+      {index, ""} when index >= 0 -> Enum.at(list, index)
+      _ -> nil
+    end
   end
 
   # A line once full stays full: no later tool is handed past the first

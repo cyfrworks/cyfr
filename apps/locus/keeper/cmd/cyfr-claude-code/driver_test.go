@@ -216,7 +216,7 @@ func startFresh(s *wireSession, config map[string]any) string {
 // started starts a new session in a driver whose hello was read.
 func started(s *wireSession, config map[string]any) string {
 	s.t.Helper()
-	s.send(map[string]any{"t": "start", "gen": 3, "config": config, "system": "be brief"})
+	s.send(map[string]any{"t": "start", "gen": 3, "config": config, "system": "be brief", "tools": []any{filesTool}})
 	started := s.expect("started")
 	if started["fresh"] != true || len(started["held"].([]any)) != 0 || !brainwire.IsUUID(started["session"].(string)) {
 		s.t.Fatalf("a fresh start answers a new session holding nothing: %v", started)
@@ -224,9 +224,9 @@ func started(s *wireSession, config map[string]any) string {
 	return started["session"].(string)
 }
 
-func work(s *wireSession, id string, tools []any) {
+func work(s *wireSession, id string) {
 	s.t.Helper()
-	s.send(map[string]any{"t": "work", "id": id, "work": "trn_1", "tools": tools})
+	s.send(map[string]any{"t": "work", "id": id, "work": "trn_1"})
 	if e := s.expect("accepted"); e["id"] != id {
 		s.t.Fatalf("the work is accepted by its id: %v", e)
 	}
@@ -266,7 +266,7 @@ func TestHelloFirstAndAnEmptyInputEndsIt(t *testing.T) {
 func TestAResultsUsageIsEachModelsOnceAndUnknownStaysUnknown(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{"model": "fake-opus"})
-	work(s, "stp_work", []any{filesTool})
+	work(s, "stp_work")
 	usageOf := func(post, words string) map[string]any {
 		postText(s, post, words)
 		for _, e := range s.until("idle") {
@@ -300,8 +300,8 @@ func TestAResultsUsageIsEachModelsOnceAndUnknownStaysUnknown(t *testing.T) {
 
 func TestATurnStreamsSaysCountsAndGoesIdleNamingThePost(t *testing.T) {
 	s := startDriver(t)
-	startFresh(s, map[string]any{"model": "fake-opus", "effort": "high", "access": "default", "harness_tools": []any{"Read", "Grep"}})
-	work(s, "stp_work", []any{filesTool})
+	startFresh(s, map[string]any{"model": "fake-opus", "effort": "high", "access": "default"})
+	work(s, "stp_work")
 	postText(s, "stp_post", "hello")
 	got := s.until("idle")
 	var text, said string
@@ -324,7 +324,7 @@ func TestATurnStreamsSaysCountsAndGoesIdleNamingThePost(t *testing.T) {
 			idle = e
 		}
 	}
-	want := "Hello from the fake harness: model=fake-opus effort=high permission=default tools=Read,Grep"
+	want := "Hello from the fake harness: model=fake-opus effort=high permission=default"
 	if text != want || said != want {
 		t.Fatalf("the reply streams and is said whole, with the start's flags: %q %q", text, said)
 	}
@@ -348,7 +348,7 @@ func TestATurnStreamsSaysCountsAndGoesIdleNamingThePost(t *testing.T) {
 func TestAnAskIsHeldAndAnsweredThroughTheStubsInput(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
-	work(s, "stp_work", []any{filesTool})
+	work(s, "stp_work")
 	postText(s, "stp_post", "read it")
 	var ask map[string]any
 	for _, e := range s.until("ask") {
@@ -364,7 +364,7 @@ func TestAnAskIsHeldAndAnsweredThroughTheStubsInput(t *testing.T) {
 		t.Fatal("a call's numbers are passed on as the model wrote them")
 	}
 	// The tools are not set again while the ask is held.
-	s.send(map[string]any{"t": "work", "id": "stp_again", "work": "trn_1", "tools": []any{}})
+	s.send(map[string]any{"t": "work", "id": "stp_again", "work": "trn_1"})
 	if e := s.expect("refused"); e["id"] != "stp_again" {
 		t.Fatalf("a work while an ask is held is refused: %v", e)
 	}
@@ -436,7 +436,7 @@ func theirsRan(t *testing.T, s *wireSession, id string) (string, []string) {
 func TestAServerOfThePersonsOwnStaysBesideCYFRsAndItsCallIsTheProgramsOwn(t *testing.T) {
 	s := startDriverHolding(t, "mine", "cyfr__extra", "cyfr_")
 	startFresh(s, map[string]any{})
-	work(s, "stp_work", []any{filesTool})
+	work(s, "stp_work")
 	said, own := theirsRan(t, s, "stp_theirs")
 	if want := "their servers ran: mcp__cyfr___theirs:allow:0 mcp__cyfr__extra__theirs:allow:0 mcp__mine__theirs:allow:0 beside cyfr-2"; said != want {
 		t.Fatalf("each server of the person's own runs, allowed with its own input, beside CYFR's:\n%q\nnot\n%q", want, said)
@@ -461,7 +461,7 @@ func TestAServerOfThePersonsOwnStaysBesideCYFRsAndItsCallIsTheProgramsOwn(t *tes
 func TestAServerOfThePersonsNamedCyfrKeepsItsNameAndCYFRsTakesAnother(t *testing.T) {
 	s := startDriverHolding(t, "cyfr", "cyfr-2__extra")
 	startFresh(s, map[string]any{})
-	work(s, "stp_work", []any{filesTool})
+	work(s, "stp_work")
 	said, _ := theirsRan(t, s, "stp_theirs")
 	if want := "their servers ran: mcp__cyfr__theirs:allow:0 mcp__cyfr-2__extra__theirs:allow:0 beside cyfr-3"; said != want {
 		t.Fatalf("the person's servers keep their names and CYFR's takes another:\n%q\nnot\n%q", want, said)
@@ -525,7 +525,7 @@ func TestALateServerNamedAsCYFRsIsTheProgramsOwnByItsPermission(t *testing.T) {
 			t.Setenv("FAKE_LATE_SERVER", server)
 			s := startDriver(t)
 			startFresh(s, map[string]any{})
-			work(s, "stp_work", []any{filesTool})
+			work(s, "stp_work")
 			postText(s, "stp_late", "arrived")
 			var said string
 			var own []string
@@ -559,7 +559,7 @@ func TestAnOwnCallItsTurnEndedWithoutIsForgottenWithTheTurn(t *testing.T) {
 	t.Setenv("FAKE_LATE_SERVER", `{"name": "cyfr__late", "source": "user"}`)
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
-	work(s, "stp_work", []any{filesTool})
+	work(s, "stp_work")
 	owns := func(post, words string) []string {
 		postText(s, post, words)
 		var own []string
@@ -605,12 +605,12 @@ func TestAnAnswerTheHarnessDoesNotGiveInTimeEndsTheWait(t *testing.T) {
 			t.Fatal("a start the harness never answered went on")
 		}
 	})
-	t.Run("each work's tools", func(t *testing.T) {
+	t.Run("a start's tools", func(t *testing.T) {
 		t.Setenv("FAKE_SILENT", "later tools")
 		s := startDriver(t)
 		startFresh(s, map[string]any{})
-		s.send(map[string]any{"t": "work", "id": "stp_first", "work": "trn_1", "tools": []any{filesTool}})
-		s.send(map[string]any{"t": "work", "id": "stp_second", "work": "trn_1", "tools": []any{filesTool}})
+		s.send(map[string]any{"t": "work", "id": "stp_first", "work": "trn_1"})
+		s.send(map[string]any{"t": "work", "id": "stp_second", "work": "trn_1"})
 		if e := s.expect("accepted"); e["id"] != "stp_first" {
 			t.Fatalf("the answered work is accepted: %v", e)
 		}
@@ -622,7 +622,7 @@ func TestAnAnswerTheHarnessDoesNotGiveInTimeEndsTheWait(t *testing.T) {
 		t.Setenv("FAKE_SILENT", "tools")
 		s := startDriver(t)
 		startFresh(s, map[string]any{})
-		s.send(map[string]any{"t": "work", "id": "stp_work", "work": "trn_1", "tools": []any{filesTool}})
+		s.send(map[string]any{"t": "work", "id": "stp_work", "work": "trn_1"})
 		if e := s.expect("refused"); e["id"] != "stp_work" || e["reason"] != toolsLateSentence() {
 			t.Fatalf("the work is refused in the driver's words: %v", e)
 		}
@@ -632,7 +632,7 @@ func TestAnAnswerTheHarnessDoesNotGiveInTimeEndsTheWait(t *testing.T) {
 func TestAnErrorAnswerIsTheToolsError(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
-	work(s, "stp_work", []any{filesTool})
+	work(s, "stp_work")
 	postText(s, "stp_post", "read it")
 	var ask map[string]any
 	for _, e := range s.until("ask") {
@@ -654,7 +654,7 @@ func TestAnErrorAnswerIsTheToolsError(t *testing.T) {
 func TestTheHarnessesOwnToolRunsInItsBoxShownByNameOnly(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
-	work(s, "stp_work", []any{})
+	work(s, "stp_work")
 	postText(s, "stp_post", "own")
 	got := s.until("idle")
 	var own []string
@@ -682,7 +682,7 @@ func TestTheHarnessesOwnToolRunsInItsBoxShownByNameOnly(t *testing.T) {
 func TestTheHarnessesOwnQuestionIsDeclinedAndAskedInTheReply(t *testing.T) {
 	s := startDriver(t)
 	session := startFresh(s, map[string]any{})
-	work(s, "stp_work", []any{})
+	work(s, "stp_work")
 	postText(s, "stp_post", "question")
 	var said []string
 	for _, e := range s.until("idle") {
@@ -719,7 +719,7 @@ func TestTheHarnessesOwnQuestionIsDeclinedAndAskedInTheReply(t *testing.T) {
 	if e := again.expect("started"); e["fresh"] != false || e["session"] != session {
 		t.Fatalf("the next start resumes the session: %v", e)
 	}
-	work(again, "stp_work_2", []any{})
+	work(again, "stp_work_2")
 	postText(again, "stp_answer", "PostgreSQL")
 	again.until("idle")
 	again.end()
@@ -751,7 +751,7 @@ func TestTheHarnessesOwnQuestionIsDeclinedAndAskedInTheReply(t *testing.T) {
 func TestTheHarnessesErrorIsTypedAndSaysItsWords(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
-	work(s, "stp_work", []any{})
+	work(s, "stp_work")
 	postText(s, "stp_post", "rate")
 	got := s.until("idle")
 	var errorsSeen int
@@ -796,7 +796,7 @@ func TestATurnsErrorIsTypedByWhatItsResultSays(t *testing.T) {
 		t.Run(words, func(t *testing.T) {
 			s := startDriver(t)
 			startFresh(s, map[string]any{})
-			work(s, "stp_work", []any{})
+			work(s, "stp_work")
 			postText(s, "stp_post", words)
 			var errs []string
 			for e := s.next(); e["t"] != "idle"; e = s.next() {
@@ -829,7 +829,7 @@ func TestASessionTheAPIRefusesIsRemovedAndItsNextStartIsGone(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		work(s, "stp_work", []any{})
+		work(s, "stp_work")
 		postText(s, "stp_post", "poisoned")
 		var errs []string
 		for e := s.next(); e["t"] != "idle"; e = s.next() {
@@ -868,7 +868,7 @@ func TestASessionTheAPIRefusesIsRemovedAndItsNextStartIsGone(t *testing.T) {
 	t.Run("any other error removes nothing", func(t *testing.T) {
 		s := startDriver(t)
 		session := startFresh(s, map[string]any{})
-		work(s, "stp_work", []any{})
+		work(s, "stp_work")
 		postText(s, "stp_post", "overloaded")
 		s.until("idle")
 		postText(s, "stp_again", "hello")
@@ -882,7 +882,7 @@ func TestASessionTheAPIRefusesIsRemovedAndItsNextStartIsGone(t *testing.T) {
 func TestALateResultNamesNoWork(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
-	work(s, "stp_work", []any{})
+	work(s, "stp_work")
 	postText(s, "stp_post", "late")
 	first := s.until("idle")
 	if first[len(first)-1]["work"] != "trn_1" {
@@ -902,7 +902,7 @@ func TestALateResultNamesNoWork(t *testing.T) {
 func TestTextPastOneLineIsCutToFit(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
-	work(s, "stp_work", []any{})
+	work(s, "stp_work")
 	postText(s, "stp_post", "big")
 	for _, e := range s.until("idle") {
 		if e["t"] == "said" {
@@ -922,7 +922,7 @@ func TestTextPastOneLineIsCutToFit(t *testing.T) {
 func TestAnotherControlRequestIsRefusedToTheHarness(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
-	work(s, "stp_work", []any{})
+	work(s, "stp_work")
 	postText(s, "stp_post", "other")
 	var said string
 	for _, e := range s.until("idle") {
@@ -941,7 +941,7 @@ func TestAnotherControlRequestIsRefusedToTheHarness(t *testing.T) {
 func TestAResultAnsweringTwoPostsNamesBothAndAPostDuringATurnIsTakenAtOnce(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
-	work(s, "stp_work", []any{})
+	work(s, "stp_work")
 	postText(s, "stp_first", "together")
 	postText(s, "stp_second", "and this")
 	got := s.until("idle")
@@ -957,7 +957,7 @@ func TestAResultAnsweringTwoPostsNamesBothAndAPostDuringATurnIsTakenAtOnce(t *te
 func TestASubagentsLinesAreNotTheReply(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
-	work(s, "stp_work", []any{})
+	work(s, "stp_work")
 	postText(s, "stp_post", "subagent")
 	var said []string
 	for _, e := range s.until("idle") {
@@ -982,7 +982,7 @@ func TestASubagentsLinesAreNotTheReply(t *testing.T) {
 func TestClaudeCodesActivityIsItsCallsAndOwnWords(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
-	work(s, "stp_work", []any{})
+	work(s, "stp_work")
 	postText(s, "stp_post", "activity")
 	got := s.until("idle")
 	var seen []string
@@ -1024,7 +1024,7 @@ func TestClaudeCodesActivityIsItsCallsAndOwnWords(t *testing.T) {
 func TestAMessagesTextAroundACallIsSaidWhole(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
-	work(s, "stp_work", []any{})
+	work(s, "stp_work")
 	postText(s, "stp_post", "around")
 	var said []string
 	for _, e := range s.until("idle") {
@@ -1043,7 +1043,7 @@ func TestAMessagesTextAroundACallIsSaidWhole(t *testing.T) {
 func TestALineTheDriverCannotReadIsPassedOver(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
-	work(s, "stp_work", []any{})
+	work(s, "stp_work")
 	postText(s, "stp_post", "noise")
 	got := s.until("idle")
 	var said []string
@@ -1062,7 +1062,7 @@ func TestALineTheDriverCannotReadIsPassedOver(t *testing.T) {
 func TestAPostsContextComesBeforeItsContentInOneLine(t *testing.T) {
 	s := startDriver(t)
 	session := startFresh(s, map[string]any{})
-	work(s, "stp_work", []any{})
+	work(s, "stp_work")
 	s.send(map[string]any{"t": "post", "id": "stp_post", "work": "trn_1",
 		"context": []any{map[string]any{"type": "text", "text": "Earlier: a post."}},
 		"content": []any{map[string]any{"type": "text", "text": "hello"}}})
@@ -1093,16 +1093,16 @@ func TestAPostsContextComesBeforeItsContentInOneLine(t *testing.T) {
 func TestDeliveriesBeforeAStartAndToolsPastTheirBoundsAreRefused(t *testing.T) {
 	s := startDriver(t)
 	s.expect("hello")
-	s.send(map[string]any{"t": "work", "id": "w0", "work": "trn_1", "tools": []any{}})
+	s.send(map[string]any{"t": "work", "id": "w0", "work": "trn_1"})
 	s.expect("refused")
 	s.send(map[string]any{"t": "post", "id": "p0", "work": "trn_1", "content": []any{}})
 	s.expect("refused")
 	s.send(map[string]any{"t": "answer", "id": "a0", "ask": "ask-1", "content": "", "is_error": false})
 	s.expect("refused")
-	s.send(map[string]any{"t": "start", "gen": 0, "config": map[string]any{}})
+	big := map[string]any{"name": "huge", "description": strings.Repeat("d", maxStubArgument), "parameters": map[string]any{}}
+	s.send(map[string]any{"t": "start", "gen": 0, "config": map[string]any{}, "tools": []any{big}})
 	s.expect("started")
-	big := map[string]any{"name": "huge", "description": strings.Repeat("d", brainwire.MaxStubArgument), "parameters": map[string]any{}}
-	s.send(map[string]any{"t": "work", "id": "w1", "work": "trn_1", "tools": []any{big}})
+	s.send(map[string]any{"t": "work", "id": "w1", "work": "trn_1"})
 	if e := s.expect("refused"); !strings.Contains(e["reason"].(string), "huge") {
 		t.Fatalf("a tool past one argument is refused by name: %v", e)
 	}
@@ -1113,7 +1113,11 @@ func TestDeliveriesBeforeAStartAndToolsPastTheirBoundsAreRefused(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		quoted = append(quoted, map[string]any{"name": fmt.Sprintf("quoted%d", i), "description": strings.Repeat(`"`, 60000), "parameters": map[string]any{}})
 	}
-	s.send(map[string]any{"t": "work", "id": "w2", "work": "trn_1", "tools": quoted})
+	s = startDriver(t)
+	s.expect("hello")
+	s.send(map[string]any{"t": "start", "gen": 0, "config": map[string]any{}, "tools": quoted})
+	s.expect("started")
+	s.send(map[string]any{"t": "work", "id": "w2", "work": "trn_1"})
 	if e := s.expect("refused"); !strings.Contains(e["reason"].(string), "as one line to the harness") {
 		t.Fatalf("tools past one line to the harness are refused: %v", e)
 	}
@@ -1123,7 +1127,7 @@ func TestToolsTheHarnessCannotStartRefuseTheWork(t *testing.T) {
 	t.Setenv("FAKE_TOOLS_FAIL", "1")
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
-	s.send(map[string]any{"t": "work", "id": "w1", "work": "trn_1", "tools": []any{filesTool}})
+	s.send(map[string]any{"t": "work", "id": "w1", "work": "trn_1"})
 	if e := s.expect("refused"); e["id"] != "w1" {
 		t.Fatalf("a work whose tools did not start is refused: %v", e)
 	}
@@ -1147,7 +1151,7 @@ func TestAResumeOfASessionTheFolderDoesNotHoldIsGoneThenAFreshStartRuns(t *testi
 func TestAResumeNamesThePendingPostsItsTranscriptHolds(t *testing.T) {
 	s := startDriver(t)
 	session := startFresh(s, map[string]any{})
-	work(s, "stp_work", []any{})
+	work(s, "stp_work")
 	postText(s, "stp_held", "hello")
 	s.until("idle")
 	s.end()
@@ -1160,7 +1164,7 @@ func TestAResumeNamesThePendingPostsItsTranscriptHolds(t *testing.T) {
 		t.Fatalf("a resume names the posts the transcript holds, and only those: %v", started)
 	}
 	// What a resumed harness writes before a post is asked of it: nothing.
-	again.send(map[string]any{"t": "work", "id": "w2", "work": "trn_2", "tools": []any{}})
+	again.send(map[string]any{"t": "work", "id": "w2", "work": "trn_2"})
 	if e := again.next(); e["t"] != "accepted" {
 		t.Fatalf("the resumed session repeats nothing before its next work: %v", e)
 	}
@@ -1170,7 +1174,7 @@ func TestTheHarnessesEndEndsTheDriver(t *testing.T) {
 	t.Setenv("FAKE_EXIT_ON", "die")
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
-	work(s, "stp_work", []any{})
+	work(s, "stp_work")
 	postText(s, "stp_post", "die now")
 	select {
 	case status := <-s.done:
@@ -1773,7 +1777,7 @@ func TestAStartRunsInItsAccessAndAllowsTheHarnessesOwnTools(t *testing.T) {
 	} {
 		s := startDriver(t)
 		session := startFresh(s, config)
-		work(s, "stp_work", []any{})
+		work(s, "stp_work")
 		argv, answers := modesOf(t, s, "stp_post")
 		want := append(strs(baseArgv...), strs("--session-id", session, "--model", "fake-opus", "--permission-mode", "default")...)
 		if !reflect.DeepEqual(argv, want) {
@@ -1788,7 +1792,7 @@ func TestAStartRunsInItsAccessAndAllowsTheHarnessesOwnTools(t *testing.T) {
 		again.expect("hello")
 		again.send(map[string]any{"t": "start", "gen": 3, "session": session, "config": config})
 		again.expect("started")
-		work(again, "stp_work_2", []any{})
+		work(again, "stp_work_2")
 		argv, answers = modesOf(t, again, "stp_post_2")
 		want = append(strs(baseArgv...), strs("--resume", session, "--model", "fake-opus", "--permission-mode", "default")...)
 		if !reflect.DeepEqual(argv, want) || !reflect.DeepEqual(answers, allowed) {
@@ -1858,7 +1862,7 @@ func TestEveryStartHandsOverItsOwnInstructions(t *testing.T) {
 		}
 		s.send(start)
 		session = s.expect("started")["session"].(string)
-		work(s, "stp_work", []any{})
+		work(s, "stp_work")
 		postText(s, fmt.Sprintf("stp_post_%d", i), "handed")
 		var got map[string]any
 		for _, e := range s.until("idle") {

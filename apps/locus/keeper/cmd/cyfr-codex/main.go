@@ -63,6 +63,7 @@ import (
 	"os"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
+	"github.com/cyfr/locus/keeper/internal/drivers"
 )
 
 func main() {
@@ -80,8 +81,8 @@ const codexInstaller = `sc=$(curl -fsSL https://chatgpt.com/codex/install.sh) &&
 // program is Codex as OpenAI's installer installs and updates it, and the
 // oldest version this driver was proved against, 0.167.0 (codex.go).
 var program = brainwire.Program{
-	Title:        "OpenAI Codex",
-	Word:         "codex",
+	Title:        drivers.Named(driverName).Title,
+	Word:         drivers.Named(driverName).Program,
 	Install:      codexInstaller,
 	Update:       []string{"update"},
 	VersionWords: []string{"--version"},

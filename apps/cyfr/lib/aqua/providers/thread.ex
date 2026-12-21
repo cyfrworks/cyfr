@@ -1791,14 +1791,15 @@ defmodule Aqua.Providers.Thread do
   (`Aqua.Tape.deletion/2`); what it read is bound into the call
   (`shown_threads`, `shown_readers`, `shown_working`), so the delete
   takes what the person was shown or is refused, and its sentence says
-  whose work stops when any runs. What it took, after: how many threads went,
+  whose work stops when any runs, and which programs may keep files of
+  their own of it (`Prima.Drivers`, `leaves?`). What it took, after: how many threads went,
   forgot it and how many turns it stopped, and how many it could not
   confirm stopped when any.
   """
   @spec described_delete(Context.t(), map()) :: {:ok, map()} | {:error, term()}
   def described_delete(%Context{} = ctx, %{"thread" => id}) when is_binary(id) do
     case Tape.deletion(ctx, id) do
-      {:ok, %{threads: threads, readers: readers, working: working}} ->
+      {:ok, %{threads: threads, readers: readers, working: working, programs: rows}} ->
         {:ok,
          %{
            details:
@@ -1812,7 +1813,7 @@ defmodule Aqua.Providers.Thread do
              "shown_readers" => Enum.map(readers, & &1.id),
              "shown_working" => Enum.map(working, & &1.id)
            },
-           sentence: delete_sentence(id, running(threads, readers, working))
+           sentence: delete_sentence(id, running(threads, readers, working), leaving(ctx, rows))
          }}
 
       {:error, reason} ->
@@ -1843,12 +1844,25 @@ defmodule Aqua.Providers.Thread do
     {:ok, %{details: details, kept: kept}}
   end
 
+  # The programs whose sessions of the threads that go can leave files of the
+  # program's own once removed, by title: a row that is gone took its folder.
+  defp leaving(ctx, rows) do
+    for id <- rows,
+        {:ok, row} <- [Arca.ProgramStorage.get_by_id(Context.actor(ctx), id)],
+        %{leaves?: true, title: title} <- [
+          Prima.Drivers.named(Arca.ProgramStorage.driver(row))
+        ],
+        uniq: true,
+        do: title
+  end
+
   # The one sentence of a delete: that it is for good, after the work it
   # stops, which may run in another thread that read the one deleted: that
-  # one is named, and so is every one where several have work.
-  defp delete_sentence(_id, []), do: "It cannot be brought back."
+  # one is named, and so is every one where several have work; and before
+  # what the programs that worked in it may keep.
+  defp delete_sentence(_id, [], leaving), do: "It cannot be brought back#{may_keep(leaving)}."
 
-  defp delete_sentence(id, running) do
+  defp delete_sentence(id, running, leaving) do
     where =
       case running do
         [{^id, _name}] -> "it"
@@ -1856,8 +1870,20 @@ defmodule Aqua.Providers.Thread do
         several -> several |> Enum.map(&elem(&1, 1)) |> and_list()
       end
 
-    "Work running in #{where} stops, and it cannot be brought back."
+    "Work running in #{where} stops, and it cannot be brought back#{may_keep(leaving)}."
   end
+
+  defp may_keep([]), do: ""
+
+  defp may_keep([title]),
+    do:
+      ", though #{title} may keep some of its own files until its folder is emptied on the " <>
+        "Programs page"
+
+  defp may_keep(titles),
+    do:
+      ", though #{and_list(titles)} may keep some of their own files until their folders are " <>
+        "emptied on the Programs page"
 
   defp and_list(names),
     do: Enum.join(Enum.drop(names, -1), ", ") <> " and " <> List.last(names)

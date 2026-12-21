@@ -5691,6 +5691,8 @@ func (args *ProgramsStatusArgs) UnmarshalJSON(data []byte) error {
 type ProgramsTestArgs struct {
 	// The program's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
+	// The model a brain's program is asked on, by the id it lists; its own default when absent
+	Model Field[string] `json:"model,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.

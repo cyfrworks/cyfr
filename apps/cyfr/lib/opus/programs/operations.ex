@@ -249,7 +249,17 @@ defmodule Opus.Programs.Operations do
           planes: [:external],
           permission: :admin
         ),
-        Operation.new("programs", "test", "Test a program", [name],
+        Operation.new(
+          "programs",
+          "test",
+          "Test a program",
+          [
+            name,
+            Arg.new("model", :string,
+              description:
+                "The model a brain's program is asked on, by the id it lists; its own default when absent"
+            )
+          ],
           answers: tested_answers(),
           kind: :execute,
           planes: [:external],
@@ -1809,10 +1819,10 @@ defmodule Opus.Programs.Operations do
   def described_reset_home(_ctx, _args, %{emptied: emptied}),
     do: {:ok, %{details: %{"emptied" => emptied}, kept: %{emptied: emptied}}}
 
-  defp program_title(%{name: name}) do
-    case Definition.brain(name) do
+  defp program_title(row) do
+    case Definition.shipped(row) do
       %{title: title} -> title
-      nil -> name
+      nil -> row.name
     end
   end
 
@@ -1924,6 +1934,9 @@ defmodule Opus.Programs.Operations do
 
   defp brain_refusal(:lost, name, :status),
     do: {:timeout, "#{name} did not answer in time."}
+
+  defp brain_refusal(:checking, name, _act),
+    do: {:conflict, "#{name} is being checked on another model. Try again once that is over."}
 
   defp brain_refusal(:installing, name, _act),
     do: {:conflict, "#{name} is being installed. Try again once that is over."}
@@ -2143,7 +2156,7 @@ defmodule Opus.Programs.Operations do
     with {:ok, name} <- name_arg(args),
          {:ok, row} <- program_row(ctx, name) do
       cond do
-        row.talk == "brain" -> check(ctx, row)
+        row.talk == "brain" -> check(ctx, row, args["model"])
         row.talk != "mcp" -> {:error, untalked(row)}
         not row.enabled -> {:error, disabled(name)}
         true -> reconnected(ctx, row)
@@ -2168,10 +2181,10 @@ defmodule Opus.Programs.Operations do
     end
   end
 
-  # A brain's program is tested by one short message of its own: ready, or
+  # A brain's program is tested by one short question of the model named: ready, or
   # a refusal in the driver's words.
-  defp check(ctx, %{name: name} = row) do
-    case Opus.Brain.check(ctx, row.id, row.epoch) do
+  defp check(ctx, %{name: name} = row, model) do
+    case Opus.Brain.check(ctx, row.id, row.epoch, model) do
       :ok -> {:ok, %{name: name, status: "ready"}}
       {:error, reason} -> {:error, brain_refusal(reason, name, :check)}
     end

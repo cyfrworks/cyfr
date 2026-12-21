@@ -1015,6 +1015,12 @@ defmodule Prima.Refusal do
          "or add a program whose talk is brain, with a kept folder and a command that starts " <>
          "with its driver"}
 
+  defp row({:crew_unready, member, :program_left_out}) when is_binary(member),
+    do:
+      {:setup_required,
+       "#{member}'s program documents no way to be given instructions, so it runs only in its " <>
+         "own terminal — choose another program or key on its card on the Aqua page"}
+
   defp row({:crew_unready, member, :signed_out}) when is_binary(member),
     do:
       {:setup_required,
@@ -2337,6 +2343,13 @@ defmodule Prima.Refusal do
        "#{member} was interrupted after it was handed your last message, and it is not " <>
          "handed that message again. Send a message to go on."}
 
+  # A question of the program's own that no driver answers for the person.
+  defp harness(member, :asked),
+    do:
+      {:unavailable,
+       "#{member} stopped: its program asked a question CYFR cannot show here. Nothing was " <>
+         "answered for you."}
+
   defp harness(member, :ended), do: {:unavailable, "#{member} stopped before it finished."}
 
   defp harness(member, {:ended, stop}) when is_binary(stop),
@@ -2364,6 +2377,17 @@ defmodule Prima.Refusal do
        "Aqua page. " <> said}
   end
 
+  # A plan's, a credit's or a spending limit used up, which waiting a moment
+  # does not lift.
+  defp harness(member, {:provider, "usage_limited", text}) when is_binary(text) do
+    {class, said} = harness(member, {:provider, "limit", text})
+
+    {class,
+     "#{member} used up what its plan or key allows. It answers again once that resets or is " <>
+       "raised; to use another program or key, press Edit on the crew member's row on the Aqua " <>
+       "page. " <> said}
+  end
+
   # The provider's or the program's own words, masked of credential shapes
   # as every sentence a guest is answered is.
   defp harness(member, {:provider, type, text}) when is_binary(type) and is_binary(text),
@@ -2383,6 +2407,16 @@ defmodule Prima.Refusal do
   # driver's reasons are `Opus.Brain.Wire.endings/0`, its own findings.
   defp start_failed(member, :unanswered),
     do: {"#{member} could not start: its program did not answer in time.", :again}
+
+  defp start_failed(member, :uncertain),
+    do:
+      {"#{member} could not go on: its program did not say whether it still has this thread's " <>
+         "session, so nothing was sent to it.", :again}
+
+  defp start_failed(member, :asked),
+    do:
+      {"#{member} could not start: its program asked a question CYFR cannot show here.",
+       "Open its terminal on the Programs page to answer it."}
 
   defp start_failed(member, :servers_unlisted),
     do:

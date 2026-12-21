@@ -88,7 +88,7 @@ var accessChoices = []brainwire.Access[[]string]{
 // (`brainwire.Packs`), which Claude Code loads as plugins for this
 // process alone, each named by its `.claude-plugin/plugin.json` or else
 // by its folder, beside the person's own; then the session, the start's
-// model and effort, its access's arguments and the harness's own tools.
+// model and effort, and its access's arguments.
 func harnessArgv(command, packs []string, session string, resume bool, config brainwire.Config, access []string) []string {
 	argv := append([]string{}, command...)
 	argv = append(argv, baseArgv...)
@@ -109,9 +109,6 @@ func harnessArgv(command, packs []string, session string, resume bool, config br
 		}
 	}
 	argv = append(argv, access...)
-	if config.HarnessTools != nil {
-		argv = append(argv, "--tools", strings.Join(*config.HarnessTools, ","))
-	}
 	return argv
 }
 
@@ -201,9 +198,13 @@ func toolNamePart(server string) string {
 // toolPrefix begins the name of each tool of CYFR's server `server`.
 func toolPrefix(server string) string { return "mcp__" + server + "__" }
 
-// stubTool is one tool as the stub's argument.
+// maxStubArgument is the most one tool takes as the stub's argument, the
+// kernel's bound on one argument with its NUL (MAX_ARG_STRLEN).
+const maxStubArgument = 131071
+
+// stubTool is one tool as the stub's argument: the wire's own tool.
 func stubTool(t brainwire.Tool) (string, error) {
-	line, err := brainwire.StubArgument(t)
+	line, err := brainwire.Marshal(map[string]any{"name": t.Name, "description": t.Description, "parameters": t.Parameters})
 	return string(line), err
 }
 

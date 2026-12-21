@@ -2198,12 +2198,10 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   # A brain's row that is on, as the program `SetUpComponent` words, or nil.
-  defp brain_program(%{brain: %{}, enabled: enabled, name: name}) when enabled != false do
-    case Opus.Programs.Definition.brain(name) do
-      nil -> nil
-      brain -> Map.put(brain, :state, :ready)
-    end
-  end
+  # What CYFR ships of the driver the row runs, never of the row's name.
+  defp brain_program(%{brain: %{known: %{shipped: %{} = shipped}}, enabled: enabled, name: name})
+       when enabled != false,
+       do: Map.merge(shipped, %{name: name, state: :ready})
 
   defp brain_program(_server), do: nil
 
@@ -2217,7 +2215,7 @@ defmodule PrismWeb.ProgramsLive do
   defp not_there?(_server), do: false
 
   defp title(server) do
-    case server[:brain] && Opus.Programs.Definition.brain(server[:name]) do
+    case server[:brain] && server[:brain].known.shipped do
       %{title: title} -> title
       _none -> server[:name]
     end

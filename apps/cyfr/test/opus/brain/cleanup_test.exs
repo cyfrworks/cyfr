@@ -214,6 +214,30 @@ defmodule Opus.Brain.CleanupTest do
     refute_received {:session, "open", _open, _fields}
   end
 
+  # Over without being done, and never asked again: nothing says a second try
+  # is safe.
+  for why <- Opus.Brain.Wire.refusals() do
+    test "a removal the driver says is #{why} is receipted refused, logged and asked no more",
+         %{fake: fake, actor: actor, thread: thread, row: row} do
+      record = owed!(actor, thread.id, row)
+      reason = "Claude Code keeps this session."
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          task = draining(actor)
+          %{"t" => "forget", "id" => id} = driver!(fake, row)
+          refused = %{"t" => "refused", "id" => id, "reason" => reason, "why" => unquote(why)}
+          say(fake, row, refused)
+          assert Task.await(task, 10_000) == {:ok, %{unquote(why) => 1}}
+        end)
+
+      assert log =~ "(#{unquote(why)}): #{reason}"
+      assert outcome(actor, record) == {:ok, "refused"}
+      assert Cleanup.drain(actor.instance, actor.athanor_id) == {:ok, %{}}
+      refute_received {:session, "open", _open, _fields}
+    end
+  end
+
   # A holder of the row's owner for the test: it holds the owner and, given
   # `params`, opens the session they name as a brain holder of a thread
   # opens its own. Supervised by the test, it stops before the controller

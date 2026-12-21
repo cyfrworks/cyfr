@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package brainwire is the brain wire, version 15, a driver's side, for
+// Package brainwire is the brain wire, version 16, a driver's side, for
 // every brain driver (cmd/cyfr-claude-code, cmd/cyfr-codex, cmd/cyfr-acp):
 // tests/fixtures/brain_wire.json defines it (its "comment") and binds this
 // package and the holder (Opus.Brain.Wire) to the same lines. Commands come
@@ -23,15 +23,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 	"time"
-	"unicode/utf16"
 	"unicode/utf8"
 )
 
 const (
-	Version      = 15
+	Version      = 16
 	MaxLineBytes = 1 << 20
 	MaxIDBytes   = 256
 	MaxList      = 1000
@@ -56,25 +54,21 @@ const (
 	Installed = "installed"
 	Changed   = "changed"
 	Unchanged = "unchanged"
+	// What a `refused` that is no plain refusal says (the vector's
+	// `refusals`): the program has no documented way to do it at the version
+	// installed; it may have been done, so nobody asks it again; and its own
+	// documented removal passed over the session, as it will again.
+	Unsupported = "unsupported"
+	Uncertain   = "uncertain"
+	Skipped     = "skipped"
 	// uuidPrefix starts what a post's uuid is derived from.
 	uuidPrefix = "cyfr-brain-post\x00"
-	// What every harness carries of a tool whole (Carried): Claude Code
-	// keeps a description's first MaxDescription characters, counted as
-	// JavaScript counts them, in UTF-16 code units; its stub takes a tool
-	// as one argument of at most MaxStubArgument bytes, the kernel's bound
-	// on one argument with its NUL (MAX_ARG_STRLEN); and its driver
-	// takes the stub's answer members (uncarried) out of every call's
-	// arguments.
-	MaxDescription  = 16384
-	MaxStubArgument = 131071
-	// MaxToolsBytes bounds a list of carried tools as the stub's
-	// arguments, each a JSON string in one array (ToolsBytes): three
-	// quarters of a line, the rest for what a line carries beside them, a
-	// start's instructions and the set Claude Code's driver wraps them in.
+	// MaxToolsBytes bounds a start's tools as the line writes them
+	// (ToolsBytes): three quarters of a line, the rest for what a line
+	// carries beside them, a start's instructions first. What one program
+	// takes beyond it is its driver's declaration (package drivers).
 	MaxToolsBytes = 786432
 )
-
-var uncarried = []string{"result", "error"}
 
 var (
 	ErrUnreadable = errors.New("unreadable")
@@ -110,6 +104,7 @@ const (
 	tChange
 	tOffers
 	tWhy
+	tRefusal
 	tKind
 	tPlan
 )
@@ -123,22 +118,22 @@ type Spec struct {
 }
 
 var configTypes = map[string]fieldType{
-	"model":         tString,
-	"effort":        tString,
-	"access":        tString,
-	"harness_tools": tStrings,
+	"model":  tString,
+	"effort": tString,
+	"access": tString,
 }
 
 // CountNames are the four counts of a model's usage, in the wire's order.
 var CountNames = []string{"input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"}
 var accountings = []string{"complete", "partial", "unavailable"}
-var stops = []string{"end_turn", "limit", "error"}
+var stops = []string{"end_turn", "limit", "cancelled", "error"}
 var phases = []string{"start", "end"}
 var accounts = []string{SignedIn, KeySet, SignedOut, NotNeeded, Unknown}
 var programs = []string{Missing, Blocked, Outdated, Available, Unknown}
 var changes = []string{Installed, Changed, Unchanged, Unknown}
 var offers = []string{"install", "update", "check"}
-var errorTypes = []string{"invalid_request", "authentication", "rate_limited", "overloaded", "provider_error", "unknown_model"}
+var errorTypes = []string{"invalid_request", "authentication", "rate_limited", "usage_limited", "overloaded", "timed_out", "provider_error", "unknown_model"}
+var refusals = []string{Unsupported, Uncertain, Skipped}
 var mediaTypes = map[string][]string{
 	"image":    {"image/jpeg", "image/png", "image/gif", "image/webp"},
 	"document": {"application/pdf"},
@@ -162,8 +157,7 @@ var kinds = []string{KindRead, KindEdit, KindRun, KindSearch, KindFetch, KindOth
 var Commands = map[string]Spec{
 	"start": {[]string{"t", "gen", "config"}, []string{"session", "system", "pending", "tools"},
 		map[string]fieldType{"gen": tCount, "config": tConfig, "session": tID, "system": tString, "pending": tIDs, "tools": tTools}},
-	"work": {[]string{"t", "id", "work", "tools"}, nil,
-		map[string]fieldType{"id": tID, "work": tID, "tools": tTools}},
+	"work": {[]string{"t", "id", "work"}, nil, map[string]fieldType{"id": tID, "work": tID}},
 	"post": {[]string{"t", "id", "work", "content"}, []string{"context"},
 		map[string]fieldType{"id": tID, "work": tID, "content": tContent, "context": tContent}},
 	"answer": {[]string{"t", "id", "ask", "content", "is_error"}, nil,
@@ -171,7 +165,7 @@ var Commands = map[string]Spec{
 	"models": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 	"forget": {[]string{"t", "id", "session"}, nil, map[string]fieldType{"id": tID, "session": tID}},
 	"update": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
-	"check":  {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
+	"check":  {[]string{"t", "id"}, []string{"model"}, map[string]fieldType{"id": tID, "model": tID}},
 	"status": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 }
 
@@ -184,8 +178,8 @@ var Events = map[string]Spec{
 	"gone":     {[]string{"t"}, nil, map[string]fieldType{}},
 	"accepted": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 	"later":    {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
-	"refused": {[]string{"t", "id", "reason"}, []string{"account", "program", "version"},
-		map[string]fieldType{"id": tID, "reason": tString, "account": tSignedOut, "program": tProgram, "version": tID}},
+	"refused": {[]string{"t", "id", "reason"}, []string{"why", "account", "program", "version"},
+		map[string]fieldType{"id": tID, "reason": tString, "why": tRefusal, "account": tSignedOut, "program": tProgram, "version": tID}},
 	"text": {[]string{"t", "gen", "message", "delta"}, []string{"work"},
 		map[string]fieldType{"gen": tCount, "work": tID, "message": tID, "delta": tString}},
 	"said": {[]string{"t", "gen", "message", "text"}, []string{"work"},
@@ -401,7 +395,7 @@ func messageOK(t string, members map[string]json.RawMessage, s Spec) bool {
 	case "status":
 		return statusOK(members)
 	case "refused":
-		return namedOK(members)
+		return refusedOK(members)
 	case "updated":
 		return updatedOK(members)
 	}
@@ -419,6 +413,13 @@ func statusOK(members map[string]json.RawMessage) bool {
 		(!has("account") || program == Available) &&
 		(!has("plan") || account == SignedIn) &&
 		(!has("connections") || account == KeySet)
+}
+
+// refusedOK says whether a refusal's members stand together: a version as
+// namedOK has it, and a why beside no account and no program.
+func refusedOK(members map[string]json.RawMessage) bool {
+	has := func(name string) bool { _, ok := members[name]; return ok }
+	return namedOK(members) && !(has("why") && (has("account") || has("program")))
 }
 
 // namedOK says whether an event names a version exactly beside a program
@@ -526,6 +527,8 @@ func ofType(ft fieldType, raw json.RawMessage) bool {
 		})
 	case tWhy:
 		return OneOf(raw, whyCodes())
+	case tRefusal:
+		return OneOf(raw, refusals)
 	case tKind:
 		return OneOf(raw, kinds)
 	case tPlan:
@@ -733,139 +736,11 @@ func toolOK(raw json.RawMessage) bool {
 		len(name) >= 1 && len(name) <= 128 && ofType(tString, m["description"]) && ofType(tObject, m["parameters"])
 }
 
-// Carried is whether a tool a line carries is one every harness carries
-// whole: its description at most MaxDescription UTF-16 code units, its
-// parameters naming none of uncarried (carriedProperties), and at most
-// MaxStubArgument bytes as the stub's argument. A line may carry a tool
-// past these, which a driver refuses; the holder hands an outside
-// server's tool only when it is carried (Aqua.Loop.Request).
-func Carried(raw json.RawMessage) bool {
-	var t Tool
-	if !toolOK(raw) || json.Unmarshal(raw, &t) != nil ||
-		len(utf16.Encode([]rune(t.Description))) > MaxDescription || !carriedProperties(t.Parameters) {
-		return false
-	}
-	arg, err := StubArgument(t)
-	return err == nil && len(arg) <= MaxStubArgument
-}
-
-// carriedProperties is whether parameters name none of uncarried
-// (namedProperties).
-func carriedProperties(parameters json.RawMessage) bool {
-	named := map[string]bool{}
-	for _, name := range namedProperties(parameters) {
-		named[name] = true
-	}
-	for _, name := range uncarried {
-		if named[name] {
-			return false
-		}
-	}
-	return true
-}
-
-// namedProperties are the argument names parameters name at their top:
-// those their properties declare, when an object, and those their
-// required lists, when a list, there or through what composes the top:
-// each schema of allOf, anyOf and oneOf, then and else, and a $ref into
-// the same document ("#" and a JSON pointer), each schema read once.
-func namedProperties(parameters json.RawMessage) []string {
-	var root any
-	if json.Unmarshal(parameters, &root) != nil {
-		return nil
-	}
-	var names []string
-	seen := map[string]bool{}
-	var walk func(schema any)
-	walk = func(schema any) {
-		m, ok := schema.(map[string]any)
-		if !ok {
-			return
-		}
-		key, _ := json.Marshal(m)
-		if seen[string(key)] {
-			return
-		}
-		seen[string(key)] = true
-		if properties, ok := m["properties"].(map[string]any); ok {
-			for name := range properties {
-				names = append(names, name)
-			}
-		}
-		if required, ok := m["required"].([]any); ok {
-			for _, name := range required {
-				if s, ok := name.(string); ok {
-					names = append(names, s)
-				}
-			}
-		}
-		for _, composing := range []string{"allOf", "anyOf", "oneOf"} {
-			if parts, ok := m[composing].([]any); ok {
-				for _, part := range parts {
-					walk(part)
-				}
-			}
-		}
-		for _, branch := range []string{"then", "else"} {
-			walk(m[branch])
-		}
-		if ref, ok := m["$ref"].(string); ok && strings.HasPrefix(ref, "#") {
-			walk(pointed(root, strings.TrimPrefix(ref, "#")))
-		}
-	}
-	walk(root)
-	return names
-}
-
-// pointed is the schema a same-document JSON pointer names ("" the
-// whole), nil for one naming nothing.
-func pointed(root any, pointer string) any {
-	if pointer == "" {
-		return root
-	}
-	if !strings.HasPrefix(pointer, "/") {
-		return nil
-	}
-	node := root
-	for _, segment := range strings.Split(pointer[1:], "/") {
-		segment = strings.ReplaceAll(strings.ReplaceAll(segment, "~1", "/"), "~0", "~")
-		switch n := node.(type) {
-		case map[string]any:
-			node = n[segment]
-		case []any:
-			index, err := strconv.Atoi(segment)
-			if err != nil || index < 0 || index >= len(n) {
-				return nil
-			}
-			node = n[index]
-		default:
-			return nil
-		}
-	}
-	return node
-}
-
-// StubArgument is a tool as the stub's one argument: the wire's own tool,
-// `{description, name, parameters}` in that order (Opus.Brain.Wire
-// measures the same bytes), which the stub lists in MCP's form.
-func StubArgument(t Tool) ([]byte, error) {
-	return Marshal(map[string]any{"name": t.Name, "description": t.Description, "parameters": t.Parameters})
-}
-
-// ToolsBytes is what tools take as the stub's arguments, each a JSON
-// string in one array, as Claude Code's driver sets them: a list of
-// carried tools takes at most MaxToolsBytes.
+// ToolsBytes is what tools take of a line, in the list a start carries
+// them in: at most MaxToolsBytes.
 func ToolsBytes(tools []Tool) (int, error) {
-	args := make([]string, 0, len(tools))
-	for _, t := range tools {
-		arg, err := StubArgument(t)
-		if err != nil {
-			return 0, err
-		}
-		args = append(args, string(arg))
-	}
-	line, err := Marshal(args)
-	return len(line), err
+	list, err := Marshal(tools)
+	return len(list), err
 }
 
 func idNameOK(raw json.RawMessage) bool {
@@ -901,10 +776,9 @@ type Tool struct {
 // Config is a start's configuration: absent members are the harness's
 // defaults, and an absent Access the driver's first listed choice.
 type Config struct {
-	Model        string    `json:"model"`
-	Effort       string    `json:"effort"`
-	Access       *string   `json:"access"`
-	HarnessTools *[]string `json:"harness_tools"`
+	Model  string  `json:"model"`
+	Effort string  `json:"effort"`
+	Access *string `json:"access"`
 }
 
 // Model is one model a driver lists: its id, the name a person reads and

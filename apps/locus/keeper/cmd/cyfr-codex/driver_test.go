@@ -228,7 +228,7 @@ func started(s *wireSession, config map[string]any) string {
 
 func work(s *wireSession, id, turn string) {
 	s.t.Helper()
-	s.send(map[string]any{"t": "work", "id": id, "work": turn, "tools": []any{filesTool}})
+	s.send(map[string]any{"t": "work", "id": id, "work": turn})
 	if e := s.expect("accepted"); e["id"] != id {
 		s.t.Fatalf("the work is accepted by its id: %v", e)
 	}
@@ -757,7 +757,7 @@ func TestDeliveriesBeforeAStartAreRefused(t *testing.T) {
 	s := startDriver(t)
 	s.expect("hello")
 	for _, command := range []map[string]any{
-		{"t": "work", "id": "w0", "work": "trn_1", "tools": []any{}},
+		{"t": "work", "id": "w0", "work": "trn_1"},
 		{"t": "post", "id": "p0", "work": "trn_1", "content": []any{}},
 		{"t": "answer", "id": "a0", "ask": "call_1", "content": "", "is_error": false},
 	} {
@@ -924,19 +924,18 @@ func TestALineTheDriverCannotReadIsPassedOver(t *testing.T) {
 	}
 }
 
-// A start Codex cannot honour ends the driver before anything starts: the
-// harness's own tools, a tool name Codex does not take, its own `mcp` and
+// A start Codex cannot honour ends the driver before anything starts: a tool
+// name Codex does not take, its own `mcp` and
 // `mcp__…` among them, or one named twice.
 func TestAStartCodexCannotHonourEndsTheDriver(t *testing.T) {
 	tool := func(name string) []any {
 		return []any{map[string]any{"name": name, "description": "", "parameters": map[string]any{}}}
 	}
 	for name, start := range map[string]map[string]any{
-		"the harness's tools": {"t": "start", "gen": 0, "config": map[string]any{"harness_tools": []any{}}},
-		"a tool name":         {"t": "start", "gen": 0, "config": map[string]any{}, "tools": tool("files.read")},
-		"the name mcp":        {"t": "start", "gen": 0, "config": map[string]any{}, "tools": tool("mcp")},
-		"a name under mcp__":  {"t": "start", "gen": 0, "config": map[string]any{}, "tools": tool("mcp__files")},
-		"a tool named twice":  {"t": "start", "gen": 0, "config": map[string]any{}, "tools": []any{filesTool, filesTool}},
+		"a tool name":        {"t": "start", "gen": 0, "config": map[string]any{}, "tools": tool("files.read")},
+		"the name mcp":       {"t": "start", "gen": 0, "config": map[string]any{}, "tools": tool("mcp")},
+		"a name under mcp__": {"t": "start", "gen": 0, "config": map[string]any{}, "tools": tool("mcp__files")},
+		"a tool named twice": {"t": "start", "gen": 0, "config": map[string]any{}, "tools": []any{filesTool, filesTool}},
 	} {
 		s := startDriver(t)
 		s.expect("hello")
@@ -1147,7 +1146,7 @@ func TestAResumeNamesThePendingPostsItsRolloutHoldsAndRepeatsOnlyItsTotal(t *tes
 	} else if _, named := e["work"]; named {
 		t.Fatalf("the repeated total names no work: %v", e)
 	}
-	again.send(map[string]any{"t": "work", "id": "w2", "work": "trn_2", "tools": []any{}})
+	again.send(map[string]any{"t": "work", "id": "w2", "work": "trn_2"})
 	if e := again.next(); e["t"] != "accepted" {
 		t.Fatalf("the resumed thread repeats nothing else before its next work: %v", e)
 	}

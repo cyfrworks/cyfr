@@ -1026,8 +1026,7 @@ defmodule Aqua.ProgramTest do
       assert work == %{
                "t" => "work",
                "id" => start_step.id,
-               "work" => turn.id,
-               "tools" => json(spec.tools)
+               "work" => turn.id
              }
 
       post = sent()
@@ -3696,8 +3695,7 @@ defmodule Aqua.ProgramTest do
       assert work == %{
                "t" => "work",
                "id" => start_step(ctx, turn).id,
-               "work" => turn.id,
-               "tools" => json(spec!(ctx, turn).tools)
+               "work" => turn.id
              }
 
       assert inputs(ctx, turn) == []
@@ -3818,8 +3816,7 @@ defmodule Aqua.ProgramTest do
       assert work == %{
                first_work
                | "id" => start_step(ctx, next).id,
-                 "work" => next.id,
-                 "tools" => json(spec!(ctx, next).tools)
+                 "work" => next.id
              }
 
       # A post written before the work is taken is written nothing yet.
@@ -3948,8 +3945,7 @@ defmodule Aqua.ProgramTest do
       assert work == %{
                "t" => "work",
                "id" => start_step(ctx, next).id,
-               "work" => next.id,
-               "tools" => json(spec!(ctx, next).tools)
+               "work" => next.id
              }
 
       say(fake, row, %{"t" => "accepted", "id" => work["id"]})
@@ -4782,6 +4778,74 @@ defmodule Aqua.ProgramTest do
       assert system_lines(ctx, thread, turn) == [line]
     end
 
+    test "a resume whose session its program neither gave nor said gone sends nothing and " <>
+           "keeps the session",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      ctx = %{ctx | origin: :interactive}
+      earlier = accept!(ctx, thread, row, "first")
+      loop = run(ctx, earlier)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, earlier)
+      say(fake, row, accepted(input))
+      say(fake, row, idle(earlier, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+      {:ok, before} = Tape.brain(ctx, thread.id)
+      turn = accept!(ctx, thread, row, "go on")
+      loop = run(ctx, turn)
+      opened!(fake, row, "boot-two")
+      assert %{"t" => "start", "session" => @session} = sent()
+      say(fake, row, %{"t" => "ending", "why" => "uncertain"})
+      Scripted.end_sessions(fake, row.id)
+
+      line =
+        "#{@title} could not go on: its program did not say whether it still has this " <>
+          "thread's session, so nothing was sent to it. Send a message to try again."
+
+      assert {:failed, ^line} = Task.await(loop, 30_000)
+      refute_received {:session, "send", _wire, _fields}
+      assert {:ok, %{session: @session, generation: generation}} = Tape.brain(ctx, thread.id)
+      assert generation == before.generation
+    end
+
+    # No driver answers a question of its program's for the person, and going
+    # on with the session would meet the same one.
+    test "a program that asks the person something ends the work saying so, and is not opened again",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      turn = accept!(ctx, thread, row, "remove the build folder")
+      loop = run(ctx, turn)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, turn)
+      say(fake, row, accepted(input))
+      committed!(ctx, thread, 4)
+      say(fake, row, %{"t" => "ending", "why" => "asked"})
+      Scripted.end_sessions(fake, row.id)
+
+      line =
+        "#{@title} stopped: its program asked a question CYFR cannot show here. Nothing was " <>
+          "answered for you."
+
+      assert {:failed, ^line} = Task.await(loop, 30_000)
+      refute_receive {:session, "open", _open, _fields}, 300
+    end
+
+    test "tools of CYFR's own past what its program takes of a list start nothing",
+         %{ctx: ctx, thread: thread, fake: fake} do
+      ctx = %{ctx | origin: :interactive}
+      row = brain_row!(ctx, "antigravity", "cyfr-antigravity agy")
+      offer!(ctx, every_tool())
+      turn = accept!(ctx, thread, row, "work on it")
+
+      line =
+        "#{@title} could not start: its program takes fewer tools than Aqua offers its crew. " <>
+          "Turn some off on the Aqua page."
+
+      assert {:failed, ^line} = Task.await(run(ctx, turn), 30_000)
+      refute_received {:session, "open", _open, _fields}
+      assert Scripted.sessions(fake, row.id) == %{}
+    end
+
     test "a driver on an older brain wire than CYFR's ends the turn saying so, and what " <>
            "brings it to CYFR's release",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
@@ -4911,8 +4975,7 @@ defmodule Aqua.ProgramTest do
       assert work == %{
                first_work
                | "id" => start_step(ctx, last).id,
-                 "work" => last.id,
-                 "tools" => json(spec!(ctx, last).tools)
+                 "work" => last.id
              }
 
       say(fake, row, %{"t" => "accepted", "id" => work["id"]})
@@ -5049,6 +5112,33 @@ defmodule Aqua.ProgramTest do
                },
                "baseline" => %{"total" => %{"thread" => @session, "counts" => tokens(130)}}
              }
+    end
+
+    test "a post the program may have taken is never written again, and the turn ends uncertain",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      turn = accept!(ctx, thread, row, "first")
+      loop = run(ctx, turn)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, turn)
+      reason = "Claude Code did not say whether it took the post."
+
+      say(fake, row, %{
+        "t" => "refused",
+        "id" => input.id,
+        "reason" => reason,
+        "why" => "uncertain"
+      })
+
+      line =
+        "#{@title} was interrupted after it was handed your last message, and it is not " <>
+          "handed that message again. Send a message to go on."
+
+      assert {:failed, ^line} = Task.await(loop, 30_000)
+      refute_received {:session, "send", _wire, _fields}
+      # It is no refusal, which would say the post was not written.
+      assert [%{outcome: outcome}] = inputs(ctx, turn)
+      refute outcome == "refused"
     end
 
     test "a post whose write is uncertain is never written again: the resume names it, the " <>
@@ -5675,8 +5765,7 @@ defmodule Aqua.ProgramTest do
       assert work == %{
                first_work
                | "id" => start_step(ctx, next).id,
-                 "work" => next.id,
-                 "tools" => json(spec!(ctx, next).tools)
+                 "work" => next.id
              }
 
       say(fake, row, %{"t" => "accepted", "id" => work["id"]})
@@ -5741,8 +5830,7 @@ defmodule Aqua.ProgramTest do
       assert work == %{
                first_work
                | "id" => start_step(ctx, next).id,
-                 "work" => next.id,
-                 "tools" => json(spec!(ctx, next).tools)
+                 "work" => next.id
              }
 
       say(fake, row, %{"t" => "accepted", "id" => work["id"]})
@@ -7994,9 +8082,8 @@ defmodule Aqua.ProgramTest do
       offer!(ctx, ["gh:search"])
       turn = accept!(ctx, thread, row, "search for it")
       loop = run(ctx, turn)
-      %{start: start, work: work} = started!(fake, row)
+      %{start: start} = started!(fake, row)
       assert handed_search() in start["tools"]
-      assert handed_search() in work["tools"]
       _post = sent()
       [input] = inputs(ctx, turn)
       say(fake, row, accepted(input))
@@ -8038,9 +8125,8 @@ defmodule Aqua.ProgramTest do
       offering!(ctx)
       turn = accept!(ctx, thread, row, "read them")
       loop = run(ctx, turn)
-      %{start: start, work: work} = started!(fake, row)
+      %{start: start} = started!(fake, row)
       assert handed_offerings(start["tools"]) == ["docs__prompts", "docs__resources"]
-      assert handed_offerings(work["tools"]) == ["docs__prompts", "docs__resources"]
       _post = sent()
       [input] = inputs(ctx, turn)
       say(fake, row, accepted(input))
@@ -8112,11 +8198,12 @@ defmodule Aqua.ProgramTest do
       refute_received {:called, _path, _call}
     end
 
-    # A name that would spell no one key, or a definition some harness
-    # would not carry whole, is handed to no harness, each saying why, and
-    # nothing of the turn is refused for it: the start and the work stand.
+    # A name that would spell no one key, or an argument no proxied call
+    # carries, is handed to no harness, and what a program does not take
+    # whole not to that program, each saying why; nothing of the turn is
+    # refused for it.
     @tag harness: :api
-    test "names and definitions no harness carries, on the model's harness",
+    test "names and definitions a turn does not hand, on the model's harness",
          %{ctx: ctx, thread: thread} do
       uncarried!(ctx)
       turn = api_turn!(ctx, thread, "search for it", [answer("Hi.")])
@@ -8124,28 +8211,31 @@ defmodule Aqua.ProgramTest do
       assert not_handed(ctx, turn) == uncarried_reasons()
 
       assert for(%{"name" => name} <- chat_tools(), String.contains?(name, "__"), do: name) ==
-               ["gh__search"]
+               ~w(gh__bare_result gh__big gh__error_tool gh__result_tool gh__search gh__wordy
+                  mcp__search)
     end
 
     @tag harness: :program
-    test "names and definitions no harness carries, on a program",
+    test "names and definitions a turn does not hand, on a program",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       uncarried!(ctx)
       turn = accept!(ctx, thread, row, "search for it")
       loop = run(ctx, turn)
-      %{start: start, work: work} = started!(fake, row)
+      %{start: start} = started!(fake, row)
 
-      for tools <- [start["tools"], work["tools"]] do
-        assert for(%{"name" => name} <- tools, String.contains?(name, "__"), do: name) ==
-                 ["gh__search"]
-      end
+      # Claude Code keeps no more of a description than its first 16,384
+      # characters.
+      assert for(%{"name" => name} <- start["tools"], String.contains?(name, "__"), do: name) ==
+               ~w(gh__bare_result gh__big gh__error_tool gh__result_tool gh__search mcp__search)
 
       _post = sent()
       [input] = inputs(ctx, turn)
       say(fake, row, accepted(input))
       say(fake, row, idle(turn, [input.id]))
       assert :completed = Task.await(loop, 30_000)
-      assert not_handed(ctx, turn) == uncarried_reasons()
+
+      assert not_handed(ctx, turn) ==
+               Map.put(uncarried_reasons(), "gh:wordy", :uncarried)
     end
   end
 
@@ -9211,6 +9301,21 @@ defmodule Aqua.ProgramTest do
     }
 
   # `keys` on Aqua's list, as the person puts them there.
+  # Every tool of CYFR's own.
+  defp every_tool do
+    catalog =
+      for tool <- Sanctum.Catalog.list_tools(),
+          action <- Map.keys(Sanctum.Annotations.actions_of(tool)),
+          do: "#{tool.name}.#{action}"
+
+    hands =
+      for {tool, %{actions: actions}} <- Aqua.Hands.catalog(),
+          action <- Map.keys(actions),
+          do: "#{tool}.#{action}"
+
+    catalog ++ hands
+  end
+
   defp offer!(ctx, keys) do
     {:ok, _} =
       Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "tools_add" => keys})
@@ -9278,6 +9383,7 @@ defmodule Aqua.ProgramTest do
       Aqua.Loop.Turn.tools(
         ctx,
         spec.offered,
+        spec.program && Prima.Drivers.named(spec.program.driver).tools,
         nil,
         Aqua.Reader.mark(Instances.a(), turn.thread_id)
       )
@@ -9323,8 +9429,9 @@ defmodule Aqua.ProgramTest do
 
   @long_tool String.duplicate("t", 61)
 
-  # Servers and tools of names that spell no one key, and definitions some
-  # harness would not carry whole, beside `gh:search`.
+  # Servers and tools of names that spell no one key, arguments no proxied
+  # call carries, and what one program or another would not take, beside
+  # `gh:search`.
   defp uncarried!(ctx) do
     stub = HTTPStub.open()
     tool = &%{search_tool() | "name" => &1}
@@ -9353,7 +9460,11 @@ defmodule Aqua.ProgramTest do
     for {name, path} <- [{"a__b", "/ab"}, {"ends_", "/ends"}, {"mcp", "/mcp"}],
         do: served!(ctx, stub, name, [search_tool()], path: path)
 
-    offer!(ctx, Map.keys(uncarried_reasons()) ++ ["gh:search"])
+    offer!(
+      ctx,
+      Map.keys(uncarried_reasons()) ++
+        ~w(gh:search gh:result_tool gh:error_tool gh:wordy gh:big gh:bare_result mcp:search)
+    )
   end
 
   defp uncarried_reasons,
@@ -9363,14 +9474,8 @@ defmodule Aqua.ProgramTest do
       ("gh:" <> @long_tool) => :name,
       "a__b:search" => :name,
       "ends_:search" => :name,
-      "mcp:search" => :name,
-      "gh:result_tool" => :uncarried,
-      "gh:error_tool" => :uncarried,
       "gh:act" => :uncarried,
       "gh:threaded" => :uncarried,
-      "gh:wordy" => :uncarried,
-      "gh:big" => :uncarried,
-      "gh:bare_result" => :uncarried,
       "gh:bare_action" => :uncarried,
       "gh:composed_action" => :uncarried
     }

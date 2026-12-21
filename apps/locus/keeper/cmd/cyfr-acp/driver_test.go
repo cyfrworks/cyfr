@@ -25,6 +25,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
+	"github.com/cyfr/locus/keeper/internal/drivers"
 	"github.com/cyfr/locus/keeper/internal/toolsock"
 )
 
@@ -1128,10 +1129,9 @@ func TestAStartSetsItsConfigOptionsAndRefusesWhatIsNotOffered(t *testing.T) {
 		t.Fatalf("usage is counted under the model set: %v", usages)
 	}
 	for name, config := range map[string]map[string]any{
-		"model":         {"model": "fake-none"},
-		"effort":        {"effort": "max"},
-		"harness tools": {"harness_tools": []any{"Read"}},
-		"access":        {"access": "read-only"},
+		"model":  {"model": "fake-none"},
+		"effort": {"effort": "max"},
+		"access": {"access": "read-only"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := startDriver(t)
@@ -1146,8 +1146,7 @@ func TestAStartSetsItsConfigOptionsAndRefusesWhatIsNotOffered(t *testing.T) {
 
 // toolsOf are n tools whose compact {name, description, parameters}
 // together take exactly total bytes, as Antigravity counts a list, each
-// description within what every harness carries and filled with fill,
-// ASCII, repeated.
+// description filled with fill, ASCII, repeated.
 func toolsOf(t *testing.T, n, total int, fill string) []any {
 	t.Helper()
 	tools := make([]any, 0, n)
@@ -1158,7 +1157,7 @@ func toolsOf(t *testing.T, n, total int, fill string) []any {
 			size = total - (n-1)*(total/n)
 		}
 		bare, err := json.Marshal(brainwire.Tool{Name: name, Parameters: json.RawMessage(`{"type":"object"}`)})
-		if err != nil || size < len(bare) || size-len(bare) > brainwire.MaxDescription {
+		if err != nil || size < len(bare) || size-len(bare) > brainwire.MaxToolsBytes {
 			t.Fatalf("no tool %s of %d bytes: %v", name, size, err)
 		}
 		pad := size - len(bare)
@@ -1168,16 +1167,18 @@ func toolsOf(t *testing.T, n, total int, fill string) []any {
 }
 
 // Antigravity drops whole tools from a list past its budget and says
-// nothing, so a start whose tools sum past the profile's budget ends the
+// nothing, so a start whose tools sum past what is declared of it ends the
 // driver with too_many_tools before the program runs, and a list at the
 // budget starts. `<`, `>` and `&` count one byte each, as Antigravity
 // counts them, never the six of an HTML escape.
 func TestAToolListPastAntigravitysBudgetEndsTheStart(t *testing.T) {
+	// A list of four is its tools, two brackets and three commas.
+	budget := antigravity.tools.MaxBytes - 5
 	for _, fill := range []string{"x", "<>&x"} {
 		t.Run(fill, func(t *testing.T) {
 			s := startDriver(t)
 			s.expect("hello")
-			s.send(startCommand("", map[string]any{}, toolsOf(t, 4, antigravity.toolBudget+1, fill)...))
+			s.send(startCommand("", map[string]any{}, toolsOf(t, 4, budget+1, fill)...))
 			if why := s.why(); why != "too_many_tools" {
 				t.Fatalf("a list past the budget ends too_many_tools: %v", why)
 			}
@@ -1187,7 +1188,7 @@ func TestAToolListPastAntigravitysBudgetEndsTheStart(t *testing.T) {
 
 			s = startDriver(t)
 			s.expect("hello")
-			s.send(startCommand("", map[string]any{}, toolsOf(t, 4, antigravity.toolBudget, fill)...))
+			s.send(startCommand("", map[string]any{}, toolsOf(t, 4, budget, fill)...))
 			if started := s.expect("started"); started["fresh"] != true {
 				t.Fatalf("a list at the budget starts: %v", started)
 			}
@@ -1293,7 +1294,7 @@ func TestAHeldCallIsAnsweredAnErrorOnClose(t *testing.T) {
 	s.end()
 	select {
 	case result := <-answered:
-		if result.Text != closedSentence || !result.IsError {
+		if !strings.Contains(result.Text, "closed the session") || !result.IsError {
 			t.Fatalf("the held call is answered an error: %v", result)
 		}
 	case <-time.After(20 * time.Second):
@@ -1521,7 +1522,7 @@ func TestAListingNotHandedDoesNotStart(t *testing.T) {
 	// cannot be handed, and past Antigravity's budget: the profile is held
 	// to none here, so the start reaches its listing.
 	unbudgeted := *antigravity
-	unbudgeted.toolBudget = 0
+	unbudgeted.tools = drivers.Tools{}
 	s := startDriverWith(t, &unbudgeted, home, func(d *driver) { d.listWait = 300 * time.Millisecond })
 	s.expect("hello")
 	big := map[string]any{"name": "big", "description": strings.Repeat("d", 900_000), "parameters": map[string]any{"type": "object"}}

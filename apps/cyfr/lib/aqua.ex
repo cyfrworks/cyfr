@@ -115,12 +115,20 @@ defmodule Aqua do
   defdelegate program_listing(ctx, agent), to: Models
 
   @doc "What is known of an agent's program, never asking it. See `Aqua.Models.known_program/2`."
-  @spec known_program(Context.t(), map()) :: Opus.Brain.known()
+  @spec known_program(Context.t(), map()) :: Aqua.Models.known()
   defdelegate known_program(ctx, agent), to: Models
 
+  @doc "The model a check of a program asks. See `Aqua.Models.selected_model/3`."
+  @spec selected_model(Context.t(), String.t(), String.t() | nil) :: String.t() | nil
+  defdelegate selected_model(ctx, program, member \\ nil), to: Models
+
+  @doc "Whether a program's last check asked this model. See `Aqua.Models.checked_for?/2`."
+  @spec checked_for?(Models.known(), String.t() | nil) :: boolean()
+  defdelegate checked_for?(known, model), to: Models
+
   @doc "What is known of a program nobody has asked."
-  @spec nothing_known() :: Opus.Brain.known()
-  defdelegate nothing_known(), to: Opus.Brain
+  @spec nothing_known() :: Aqua.Models.known()
+  defdelegate nothing_known(), to: Models
 
   @doc "Watch the status, the check and the install of an agent's program that are out. See `Aqua.Models.watch_program/2`."
   @spec watch_program(Context.t(), map()) :: %{

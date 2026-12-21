@@ -440,13 +440,17 @@ defmodule PrismWeb.AquaLive do
   end
 
   # Check of the one program named, off the page's process and watched, as a
-  # key's press is (`watched/2`): one message to it, and to no other. One
+  # key's press is (`watched/2`): one message to it, and to no other, on the
+  # model the member pressed is on. One
   # whose Check could not be pressed (`AgentsComponent.check_off?/3`) is not
   # checked. How it ended is known with its time (`Opus.Brain.check/3`).
-  def handle_event("check_program", %{"program" => name}, %{assigns: assigns} = socket) do
+  def handle_event("check_program", %{"program" => name} = params, %{assigns: assigns} = socket) do
     {standing, _asks, known} = rows_known(assigns)
     off? = AgentsComponent.check_off?(known, Map.keys(assigns.installs), name)
-    {:noreply, if(name in standing and not off?, do: check_program(socket, name), else: socket)}
+    member = if is_binary(params["member"]), do: params["member"]
+
+    {:noreply,
+     if(name in standing and not off?, do: check_program(socket, name, member), else: socket)}
   end
 
   # Refresh: the program asked how it stands.
@@ -473,10 +477,8 @@ defmodule PrismWeb.AquaLive do
     end
   end
 
-  defp check_program(socket, name) do
-    check = fn ctx, tag ->
-      {:checked, tag, name, PrismWeb.Ops.call_tool(ctx, "programs.test", %{"name" => name})}
-    end
+  defp check_program(socket, name, member) do
+    check = fn ctx, tag -> {:checked, tag, name, SetUpComponent.checked_on(ctx, name, member)} end
 
     since = DateTime.utc_now()
     socket = update(socket, :said, &Map.delete(&1, name))
@@ -1221,16 +1223,21 @@ defmodule PrismWeb.AquaLive do
     |> ask_standing()
   end
 
-  # The program brains CYFR ships (`Opus.Programs.Definition.brains/0`),
-  # each with how the row of its name stands, as a crew member on it
-  # reads it (`Aqua.model_status/2`).
+  # The program brains CYFR ships that Aqua and crew may run on
+  # (`Opus.Programs.Definition.brains/0`), each with how the row of its name
+  # stands, as a crew member on it reads it (`Aqua.model_status/2`): a row of
+  # that name on another driver is not this program.
   defp program_brains(ctx) do
-    brains = Opus.Programs.Definition.brains()
+    brains = Enum.filter(Opus.Programs.Definition.brains(), & &1.works?)
     status = Aqua.model_status(ctx, Enum.map(brains, &%{"name" => &1.name, "program" => &1.name}))
 
     for brain <- brains do
       {state, _name} = Map.get(status, brain.name, {:model_unavailable, brain.name})
-      Map.put(brain, :state, state)
+
+      other? =
+        state == :ready and Aqua.known_program(ctx, %{"program" => brain.name}).shipped != brain
+
+      Map.put(brain, :state, if(other?, do: :program_unfit, else: state))
     end
   end
 

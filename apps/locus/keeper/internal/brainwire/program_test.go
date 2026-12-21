@@ -136,7 +136,8 @@ func program(word, install string, update []string, floor [3]int) Program {
 }
 
 // spawning is a driver whose start runs its program, as every driver's
-// does through Spawn, and whose listing answers an empty one.
+// does through Spawn, whose listing answers an empty one, and whose check is
+// its program's words.
 type spawning struct {
 	c       *Conn
 	command []string
@@ -156,16 +157,22 @@ func (d *spawning) Command(t string, members map[string]json.RawMessage) error {
 		return d.c.Emit(NewEvent("started").Set("session", "s").Set("fresh", true).Set("held", []string{}).SetOptional("version", d.c.Version()))
 	case "models":
 		return d.c.Emit(NewEvent("models").Set("id", Str(members, "id")).Set("models", []Model{}).Set("access", []Choice{}))
+	case "check":
+		return d.c.CheckByWords(Str(members, "id"))
 	}
 	return nil
 }
 func (d *spawning) Process() *Process          { return nil }
 func (d *spawning) Line([]byte) error          { return nil }
 func (d *spawning) Ended() error               { return nil }
-func (d *spawning) Close()                     {}
 func (d *spawning) Deadline() <-chan time.Time { return nil }
 func (d *spawning) Expired() error             { return nil }
 func (d *spawning) Inbox() <-chan func() error { return nil }
+func (d *spawning) Close() {
+	if d.p != nil {
+		d.p.Stop()
+	}
+}
 
 // served runs one driver bound to `p` and `command` in `home` on the
 // command `in`, its input held open until it has answered, as the holder

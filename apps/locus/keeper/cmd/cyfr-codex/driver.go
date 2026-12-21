@@ -149,6 +149,8 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 		return d.answer(str("id"), str("ask"), str("content"), isError)
 	case "models":
 		return d.models(str("id"))
+	case "check":
+		return d.c.CheckByWords(str("id"))
 	case "forget":
 		return d.forget(str("id"), str("session"))
 	}
@@ -157,9 +159,7 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 
 // start starts Codex's app-server, and in it a new thread with the start's
 // tools or the thread the start names, under the policy of the start's
-// access. A configuration Codex cannot honour ends the driver: an access
-// the driver does not list, and the harness's own tools, which Codex has
-// no switch for.
+// access. An access the driver does not list ends the driver.
 func (d *driver) start(members map[string]json.RawMessage, str func(string) string) error {
 	if d.h != nil {
 		return brainwire.Fail(2, brainwire.WhyBroken, "a start while the harness runs")
@@ -178,9 +178,6 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 	access, listed := brainwire.Choose(accessChoices, config.Access)
 	if !listed {
 		return brainwire.Fail(2, brainwire.WhyUnfit, unlistedAccess)
-	}
-	if config.HarnessTools != nil {
-		return brainwire.Fail(2, brainwire.WhyBroken, "a start names the harness's own tools, which Codex has no switch for")
 	}
 	session := str("session")
 	resume := session != ""

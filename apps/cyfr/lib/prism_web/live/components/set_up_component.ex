@@ -258,9 +258,24 @@ defmodule PrismWeb.SetUpComponent do
 
     socket
     |> pressed(:check)
-    |> start_async(:check, fn ->
-      {tag, PrismWeb.Ops.call_tool(ctx, "programs.test", %{"name" => name})}
-    end)
+    |> start_async(:check, fn -> {tag, checked_on(ctx, name)} end)
+  end
+
+  @doc """
+  The one check either page asks of the program of the row named `name`: a
+  message, on the model of the crew member `member` pressed, or of Aqua
+  (`Aqua.selected_model/3`), off the page's process.
+  """
+  @spec checked_on(Sanctum.Context.t(), String.t(), String.t() | nil) ::
+          {:ok, map()} | {:error, term()}
+  def checked_on(ctx, name, member \\ nil) do
+    args =
+      case Aqua.selected_model(ctx, name, member) do
+        model when model in [nil, ""] -> %{"name" => name}
+        model -> %{"name" => name, "model" => model}
+      end
+
+    PrismWeb.Ops.call_tool(ctx, "programs.test", args)
   end
 
   @doc """

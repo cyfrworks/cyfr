@@ -217,7 +217,7 @@ defmodule Opus.Programs.Definition do
   @doc """
   Whether the program a kept row's command runs lives in the row's own
   folder: a word of its command is a path beginning `~/`, where its
-  vendor's installer leaves it (`opencode`'s, `@brains`). Emptying the
+  vendor's installer leaves it (`opencode`'s, `brains/0`). Emptying the
   folder then takes the program too.
   """
   @spec in_folder?(map()) :: boolean()
@@ -226,82 +226,40 @@ defmodule Opus.Programs.Definition do
 
   def in_folder?(_row), do: false
 
-  # The program brains CYFR ships a driver for: the row's name, the title a
-  # person reads, and the command its install form is prefilled with, the
-  # driver first and then the program where its vendor's installer leaves
-  # it, and how the program is signed in (`brains/0`).
-  # `Arca.ProgramStorage.driver/1` is the one list of driver words; a
-  # test holds each command to it.
-  @brains [
-    %{
-      name: "claude-code",
-      title: "Claude Code",
-      sign_in: :required,
-      command: "cyfr-claude-code claude"
-    },
-    %{
-      name: "openai-codex",
-      title: "OpenAI Codex",
-      sign_in: :required,
-      command: "cyfr-codex codex"
-    },
-    %{
-      name: "antigravity",
-      title: "Antigravity",
-      sign_in: :required,
-      command: "cyfr-antigravity agy"
-    },
-    %{
-      name: "opencode",
-      title: "OpenCode",
-      sign_in: :optional,
-      command: "cyfr-opencode ~/.opencode/bin/opencode"
-    },
-    %{
-      name: "cursor",
-      title: "Cursor",
-      sign_in: :required,
-      command: "cyfr-cursor cursor-agent"
-    }
-  ]
-
-  # The drivers that point their program at the athanor's packs in its
-  # session's space, which the program loads as its own skills (T5).
-  @pack_drivers ~w(cyfr-claude-code cyfr-codex)
-
   @doc """
   Whether a program row's driver points its program at the athanor's
   packs in its session's space (`/run/cyfr/scrolls`), each loaded by the
-  program as its own skills: the one fact that decides it, from the row's
-  driver word (`Arca.ProgramStorage.driver/1`). True for Claude Code's
-  driver and Codex's; false for every other driver, an ACP program's
-  among them, and for a row that names none. Such a program's own loader
-  is the list of its scrolls, so its turn's briefing carries no index of
-  them (`Aqua.Harness.facts/1`, `loader?`).
+  program as its own skills: the one fact that decides it, declared of the
+  row's driver (`Arca.ProgramStorage.driver/1`, `t:Prima.Drivers.t/0`);
+  false for a row that names none. Such a program's own loader is the list
+  of its scrolls, so its turn's briefing carries no index of them
+  (`Aqua.Harness.facts/1`, `loader?`).
   """
   @spec loads_packs?(String.t() | nil) :: boolean()
-  def loads_packs?(driver), do: driver in @pack_drivers
-
-  @typedoc "A program brain CYFR ships a driver for (`brains/0`)."
-  @type brain :: %{
-          name: String.t(),
-          title: String.t(),
-          sign_in: :required | :optional,
-          command: String.t()
-        }
+  def loads_packs?(driver), do: match?(%{packs?: true}, Prima.Drivers.named(driver))
 
   @doc """
   The program brains a person can connect, in the order Aqua's setup
-  lists them: each a row whose talk is brain, with a kept folder, named `name`, whose
-  command is `command`. `sign_in` says whether the program answers only
-  once signed in to the person's own plan (`:required`), or also unsigned,
-  on models of its own that cost nothing (`:optional`); either way the
-  person signs in on a terminal of the program (`sign_in_word/0`). The one
-  source of a brain's install: Set up (`PrismWeb.SetUpComponent`, on the Aqua and Programs pages) makes its
-  row from it once the person confirms it, and it runs nothing itself.
+  lists them (`Prima.Drivers.all/0`): each a row whose talk is brain, with a
+  kept folder, named `name`, whose command is `command`. `sign_in` says
+  whether the program answers only once signed in to the person's own plan
+  (`:required`), or also unsigned, on models of its own that cost nothing
+  (`:optional`); either way the person signs in on a terminal of the program
+  (`sign_in_word/0`). The one source of a brain's install: Set up
+  (`PrismWeb.SetUpComponent`, on the Aqua and Programs pages) makes its row
+  from it once the person confirms it, and it runs nothing itself. One whose
+  `works?` is false is offered on the Programs page alone.
   """
-  @spec brains() :: [brain()]
-  def brains, do: @brains
+  @spec brains() :: [Prima.Drivers.t()]
+  def brains, do: Prima.Drivers.all()
+
+  @doc """
+  The shipped driver a stored row runs (`Prima.Drivers`), by its command and
+  never by its name, or nil: what CYFR ships of a program holds for that
+  driver, so a familiar name on another command has none of it.
+  """
+  @spec shipped(map()) :: Prima.Drivers.t() | nil
+  def shipped(row), do: row |> Arca.ProgramStorage.driver() |> Prima.Drivers.named()
 
   @doc """
   The one word that follows a brain's command on a terminal to open the
@@ -312,9 +270,9 @@ defmodule Opus.Programs.Definition do
   @spec sign_in_word() :: String.t()
   def sign_in_word, do: "cyfr-sign-in"
 
-  @doc "The program brain named `name` (`brains/0`), or nil."
-  @spec brain(String.t()) :: brain() | nil
-  def brain(name) when is_binary(name), do: Enum.find(@brains, &(&1.name == name))
+  @doc "The program brain CYFR adds as the row `name` (`brains/0`), or nil."
+  @spec brain(String.t()) :: Prima.Drivers.t() | nil
+  def brain(name) when is_binary(name), do: Enum.find(brains(), &(&1.name == name))
 
   @doc """
   The `config` a program row of the brain named `name` is made with, as

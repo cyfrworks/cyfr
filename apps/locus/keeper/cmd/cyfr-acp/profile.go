@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
+	"github.com/cyfr/locus/keeper/internal/drivers"
 	"github.com/cyfr/locus/keeper/internal/homepath"
 )
 
@@ -25,6 +26,9 @@ type profile struct {
 	// name is the driver's name, which a row's command starts with, and
 	// title the program's name as a person reads it in the driver's words.
 	name, title string
+	// tools are what the program takes of a turn's tools, as its driver is
+	// declared.
+	tools drivers.Tools
 	// args follow the row's own command to start the program's ACP server.
 	args []string
 	// program is the program as its vendor installs and updates it, and its
@@ -170,11 +174,6 @@ type profile struct {
 	failure func(text string) (kind, words string)
 	// access is the choices the driver lists, each with its native mode.
 	access []brainwire.Access[nativeAccess]
-	// toolBudget, where it is set, is the most a start's tools may take,
-	// each as its compact {name, description, parameters} (toolsBytes),
-	// for a program that drops tools from a longer list without a word: a
-	// start past it ends too_many_tools before the program runs.
-	toolBudget int
 }
 
 // nativeAccess is a choice's native setting: the session's mode, as its
@@ -220,9 +219,10 @@ func programOf(p *profile) brainwire.Program {
 // Antigravity's lack.
 var antigravity = &profile{
 	name:  "cyfr-antigravity",
-	title: "Antigravity",
+	title: drivers.Named("cyfr-antigravity").Title,
+	tools: drivers.Named("cyfr-antigravity").Tools,
 	args:  []string{"acp"},
-	program: brainwire.Program{Word: "agy", Install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+	program: brainwire.Program{Word: drivers.Named("cyfr-antigravity").Program, Install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
 		Update: []string{"update"}, VersionWords: []string{"--version"}, VersionLine: "%s", Floor: [3]int{1, 5, 16},
 		// Seen in Antigravity 1.6.1: a Google page, opened on any machine,
 		// and its code, or the address landed on, pasted into the terminal.
@@ -316,20 +316,7 @@ var antigravity = &profile{
 	access: []brainwire.Access[nativeAccess]{
 		{Choice: brainwire.Choice{ID: "full-access", Name: "Full access, no approvals"}, Native: nativeAccess{mode: "default"}},
 	},
-	toolBudget: agyToolBudget,
 }
-
-// agyToolBudget is Antigravity's list budget. Measured on Antigravity
-// 1.5.16 with tools of ASCII text, on the API-key path: it counts the sum
-// of each of CYFR's tools as its compact {name, description, parameters},
-// `<`, `>` and `&` a byte each (four tools of 57,000 such bytes, 500 of
-// them `<`, all reached its model), never the person's own servers, and
-// past about 57,200 bytes and 39 more a tool it drops whole tools, largest
-// first, saying nothing. On the account path, signed in, one tool of
-// 56,000 bytes reached its model and one of 57,600 was dropped. How it
-// counts text outside ASCII, and the line and paragraph separators Go
-// escapes, was not measured.
-const agyToolBudget = 57000
 
 // agyFailureForm is the whole of the chunk Antigravity 1.5.16 writes for a
 // turn whose model request failed, seen on the API-key path (429, 503, 401
@@ -402,9 +389,10 @@ func geminiPath(home string, steps ...string) homepath.Path {
 // turn has ended, outside any prompt: that work is not shown.
 var opencode = &profile{
 	name:  "cyfr-opencode",
-	title: "OpenCode",
+	title: drivers.Named("cyfr-opencode").Title,
+	tools: drivers.Named("cyfr-opencode").Tools,
 	args:  []string{"acp"},
-	program: brainwire.Program{Word: "~/.opencode/bin/opencode", Install: "curl -fsSL https://opencode.ai/v2/install | bash",
+	program: brainwire.Program{Word: drivers.Named("cyfr-opencode").Program, Install: "curl -fsSL https://opencode.ai/v2/install | bash",
 		Update: []string{"upgrade"}, VersionWords: []string{"--version"}, VersionLine: "opencode v%s", Floor: [3]int{2, 4, 1},
 		// Its free models need no sign-in. Seen in OpenCode 2.6.6: a menu
 		// of providers, each then a page and a code, an address to paste
@@ -559,9 +547,10 @@ func agyServers(out []byte) ([]string, bool) {
 // failure, its lack.
 var cursor = &profile{
 	name:  "cyfr-cursor",
-	title: "Cursor",
+	title: drivers.Named("cyfr-cursor").Title,
+	tools: drivers.Named("cyfr-cursor").Tools,
 	args:  []string{"acp"},
-	program: brainwire.Program{Word: "cursor-agent", Install: "curl https://cursor.com/install -fsS | bash",
+	program: brainwire.Program{Word: drivers.Named("cyfr-cursor").Program, Install: "curl https://cursor.com/install -fsS | bash",
 		// Its own help (2026.12.15-99da7c2) names it: "agent update [options]:
 		// Update Cursor Agent to the latest version", `agent` and
 		// `cursor-agent` being one file as its installer leaves them.

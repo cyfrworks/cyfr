@@ -156,9 +156,9 @@ defmodule Opus.Brain do
       session of the row, and none beside it (`Opus.Programs.Box`,
       "Sessions").
     * **Check** (`check/3`) runs as an update does, one at a time for
-      a row: one short message of the program's own, answered ready or
-      the driver's words, and known with its time. It says nothing of
-      the account.
+      a row: one short question of the model it names, answered ready or
+      the driver's words, and known with its time and that model. It says
+      nothing of the account.
 
   A discovery, a status, a check or an update once begun is the row's, not its
   caller's, and a row has one of each at a time: its
@@ -211,10 +211,10 @@ defmodule Opus.Brain do
 
   How the last check ended is known apart, with its time (`checked`):
   whether the program answered and, where it did not, the driver's words, or
-  none where no answer came (`reason`). It asked the program's default model
-  alone, so once the program listed its models it speaks of that one. It
+  none where no answer came (`reason`). It speaks of the one model it asked
+  (`model`, nil for the program's default) and of no other. It
   stands until a check answers, an update ends well, or, where it failed, a
-  native turn on the default model ends well. A check is known as not
+  native turn on that model ends well. A check is known as not
   answered from when it begins, so one that is killed is never read as an
   earlier check's outcome. Nothing asks a check but a person's press.
 
@@ -421,7 +421,14 @@ defmodule Opus.Brain do
           asking: boolean(),
           unsaid: boolean(),
           listing: listing() | nil,
-          checked: %{at: DateTime.t(), ready: boolean(), reason: String.t() | nil} | nil,
+          checked:
+            %{
+              at: DateTime.t(),
+              ready: boolean(),
+              reason: String.t() | nil,
+              model: String.t() | nil
+            }
+            | nil,
           checking: boolean(),
           installing: boolean(),
           install: %{at: DateTime.t(), reason: String.t()} | nil
@@ -460,14 +467,6 @@ defmodule Opus.Brain do
   @doc "Whether `name` is as long as the wire holds a tool's name to (`Opus.Brain.Wire`)."
   @spec tool_name?(term()) :: boolean()
   def tool_name?(name), do: Wire.tool_name?(name)
-
-  @doc "Whether every harness carries `tool` whole (`Opus.Brain.Wire.carried?/1`)."
-  @spec carried?(term()) :: boolean()
-  def carried?(tool), do: Wire.carried?(tool)
-
-  @doc "The argument names a tool's parameters name (`Opus.Brain.Wire.named_properties/1`)."
-  @spec named_properties(map()) :: [String.t()]
-  def named_properties(parameters), do: Wire.named_properties(parameters)
 
   @doc "The bytes `tools` take of their line (`Opus.Brain.Wire.tools_bytes/1`)."
   @spec tools_bytes([map()]) :: non_neg_integer()
@@ -656,7 +655,11 @@ defmodule Opus.Brain do
   Remove from its row's folder the native session one `brain_forget`
   record of `instance` names, for the `brain_cleanup` consumer
   (moduledoc, "Paths no turn admits"). Answers `:forgot` once the
-  driver answered `forgot` for the record's id and session, and otherwise
+  driver answered `forgot` for the record's id and session;
+  `{:left, why, reason}` where the removal is over and is not to be asked
+  again, `why` one of `Opus.Brain.Wire.refusals/0`: the program has no
+  documented one, its own passed over the session, or it may have been done
+  and was not confirmed; and otherwise
   what stands in the way:
   `{:error, :not_owed}` (no such record is owed to the consumer),
   `{:error, :successor}` (the thread holds that session again),
@@ -668,7 +671,8 @@ defmodule Opus.Brain do
   session's open or the line's write, and `{:error, :lost}` for an answer
   that did not come.
   """
-  @spec forget(Prima.Instance.t(), Prima.OutboxRecord.t()) :: :forgot | {:error, term()}
+  @spec forget(Prima.Instance.t(), Prima.OutboxRecord.t()) ::
+          :forgot | {:left, String.t(), String.t()} | {:error, term()}
   def forget(
         %Prima.Instance{} = instance,
         %Prima.OutboxRecord{kind: "brain_forget", athanor_id: athanor_id} = record
@@ -687,6 +691,9 @@ defmodule Opus.Brain do
       case ask_once(pid, &{:forget, owner(instance, athanor_id, row), record, &1}) do
         {:ok, %{"t" => "forgot", "id" => ^id, "session" => ^session}} ->
           :forgot
+
+        {:ok, %{"t" => "refused", "why" => why, "reason" => reason}} ->
+          {:left, why, detail(reason)}
 
         {:ok, %{"t" => "refused", "reason" => reason}} ->
           {:error, {:refused, detail(reason)}}
@@ -1000,20 +1007,30 @@ defmodule Opus.Brain do
   def check_bound_ms, do: bound(@once_ms)
 
   @doc """
-  Check that the program of the brain's row `row_id` at `epoch` answers:
-  one short message by its own words, for a person at a screen. `:ok`
+  Check that the program of the brain's row `row_id` at `epoch` answers on
+  `model`, or on its own default for nil: one short question it answers
+  with no tool and keeps nothing of, for a person at a screen. `:ok`
   once it answered, `{:error, {:refused, reason}}` when it did not,
   `reason` the driver's kind and the words the program gave with its error,
   masked and bounded. However it ends, its end is known of the program (moduledoc,
   "What is known of a program"), and it ends within `check_bound_ms/0`,
   as a discovery does. A row has one check at a time: one asked while another
-  runs is given that one's answer. One of a program being installed, or
+  runs is given that one's answer, or, of another model, `{:error,
+  :checking}`. One of a program being installed, or
   known not to be there, is refused (`:installing`, `:not_installed`)
   and asks nothing. The rest as `update/3`. It says nothing of the
   account.
   """
-  @spec check(Sanctum.Context.t(), String.t(), pos_integer()) :: :ok | {:error, term()}
-  def check(%Sanctum.Context{athanor_id: athanor_id, instance: instance} = ctx, row_id, epoch)
+  @spec check(Sanctum.Context.t(), String.t(), pos_integer(), String.t() | nil) ::
+          :ok | {:error, term()}
+  def check(ctx, row_id, epoch, model \\ nil)
+
+  def check(
+        %Sanctum.Context{athanor_id: athanor_id, instance: instance} = ctx,
+        row_id,
+        epoch,
+        model
+      )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(row_id) and
              is_integer(epoch) do
     id = command_id("chk_")
@@ -1025,6 +1042,7 @@ defmodule Opus.Brain do
          {:ok, pid} <- shared_holder(instance, {athanor_id, checking(row_id, epoch)}) do
       owner = owner(instance, athanor_id, row)
       command = %{"t" => "check", "id" => id}
+      command = if model in [nil, ""], do: command, else: Map.put(command, "model", model)
 
       ask = fn -> ask_once(pid, &{:once, owner, command, &1}) end
 
@@ -1115,11 +1133,13 @@ defmodule Opus.Brain do
   defp gone_after(pid, ask) do
     monitor = Process.monitor(pid)
     answer = ask.()
+    # One that asks another model goes on, and its key with it.
+    out = if answer == {:error, :checking}, do: 0, else: way_out() + @answer_margin_ms
 
     receive do
       {:DOWN, ^monitor, :process, ^pid, _reason} -> answer
     after
-      way_out() + @answer_margin_ms ->
+      out ->
         Process.demonitor(monitor, [:flush])
         answer
     end
@@ -1494,16 +1514,11 @@ defmodule Opus.Brain do
   defp keep(owner, %{"t" => "models"}, {:ok, %{"t" => "models"} = answer}),
     do: remember(owner, :listing, listed(answer))
 
-  defp keep(owner, %{"t" => "check"}, {:ok, %{"t" => "ready"}}),
-    do: remember(owner, :checked, %{at: DateTime.utc_now(), ready: true, reason: nil})
+  defp keep(owner, %{"t" => "check"} = command, {:ok, %{"t" => "ready"}}),
+    do: checked(owner, command, true, nil)
 
-  defp keep(owner, %{"t" => "check"}, answer),
-    do:
-      remember(owner, :checked, %{
-        at: DateTime.utc_now(),
-        ready: false,
-        reason: failed_words(answer)
-      })
+  defp keep(owner, %{"t" => "check"} = command, answer),
+    do: checked(owner, command, false, failed_words(answer))
 
   # The program is there, whatever version it then named; what its last check
   # failed with was another version's, or none's. How it stands is its next
@@ -1546,6 +1561,16 @@ defmodule Opus.Brain do
 
   defp keep(_owner, _command, _answer), do: :ok
 
+  # How a check ended, on the model it asked (nil for the program's default).
+  defp checked(owner, command, ready?, reason),
+    do:
+      remember(owner, :checked, %{
+        at: DateTime.utc_now(),
+        ready: ready?,
+        reason: reason,
+        model: command["model"]
+      })
+
   # Whether the status `answer`, asked when the row's last sign-in's end was
   # `login`, is kept: not once another ended since.
   defp keep_status(owner, answer, login) do
@@ -1564,10 +1589,10 @@ defmodule Opus.Brain do
   defp login(owner), do: (known_of(owner, :standing) || @no_standing)[:login]
 
   # The program answered since its last check failed, on `model` (nil for
-  # its default): that failure ends, where the default
-  # model answered, which a check asks.
+  # its default): that failure ends, where it was of the model that answered.
   defp failure_over(owner, model) do
-    with %{ready: false} <- known_of(owner, :checked), true <- default_model?(owner, model) do
+    with %{ready: false} = checked <- known_of(owner, :checked),
+         true <- same_model?(known_of(owner, :listing), checked[:model], model) do
       owner |> known_key(:checked) |> Arca.Cache.invalidate()
       changed(owner)
     end
@@ -1575,11 +1600,16 @@ defmodule Opus.Brain do
     :ok
   end
 
-  defp default_model?(_owner, model) when model in [nil, ""], do: true
+  @doc """
+  Whether two selections of a program are one model: nil and the empty name
+  are its default, as is the name its `listing` gives that default.
+  """
+  @spec same_model?(listing() | nil, String.t() | nil, String.t() | nil) :: boolean()
+  def same_model?(listing, one, other), do: selected(listing, one) == selected(listing, other)
 
-  defp default_model?(owner, model) do
-    match?(%{default: ^model}, known_of(owner, :listing))
-  end
+  defp selected(_listing, model) when model in [nil, ""], do: :default
+  defp selected(%{default: model}, model), do: :default
+  defp selected(_listing, model), do: model
 
   # Each page that shows the athanor's programs reads them again.
   defp changed(owner) do
@@ -1841,14 +1871,18 @@ defmodule Opus.Brain do
 
   @impl true
   # A discovery, a check or an update asked of a row that is out already:
-  # the answer is this caller's too.
+  # the answer is this caller's too, but for a check of another model than the
+  # one out asks, whose answer speaks of its own alone.
   def handle_call(
-        {:once, owner, %{"t" => t}, _until},
+        {:once, owner, %{"t" => t} = command, _until},
         from,
         %{owner: owner, once: %{command: %{"t" => t}} = once} = state
       )
-      when t in @rows,
-      do: {:noreply, %{state | once: Map.update(once, :joined, [from], &[from | &1])}}
+      when t in @rows do
+    if command["model"] == once.command["model"],
+      do: {:noreply, %{state | once: Map.update(once, :joined, [from], &[from | &1])}},
+      else: {:reply, {:error, :checking}, state}
+  end
 
   # A call that comes while the holder's one command is out waits for the
   # holder's end, which its caller sees: so a successor's open never ends
@@ -1975,7 +2009,7 @@ defmodule Opus.Brain do
     state = %{claimed(state) | owner: owner, until: until, once: once}
     Process.send_after(self(), :once_over, left(state, @update_ms))
 
-    case begun(state, command["t"]) do
+    case begun(state, command) do
       :ok ->
         # Each refusal stops with the state that holds what was taken, so the
         # way out (`terminate/2`) closes the lifetime a failed open was given
@@ -2000,11 +2034,11 @@ defmodule Opus.Brain do
   # it asks, so one that is killed is never read as an earlier check's
   # outcome. An update and a check tell the athanor's readers of its programs
   # as they begin (`Cyfr.Bus.ProgramRows`).
-  defp begun(%{owner: owner} = state, t) when t in ["models", "check"] do
+  defp begun(%{owner: owner} = state, %{"t" => t} = command) when t in ["models", "check"] do
     with :ok <- not_installing(state.instance, state.athanor_id, row_of(owner)),
          :ok <- installed(state.instance, state.athanor_id, row_of(owner)) do
       if t == "check" do
-        remember(owner, :checked, %{at: DateTime.utc_now(), ready: false, reason: nil})
+        checked(owner, command, false, nil)
         changed(owner)
       end
 
@@ -2012,10 +2046,10 @@ defmodule Opus.Brain do
     end
   end
 
-  defp begun(%{owner: owner} = state, "status"),
+  defp begun(%{owner: owner} = state, %{"t" => "status"}),
     do: not_installing(state.instance, state.athanor_id, row_of(owner))
 
-  defp begun(%{owner: owner} = state, "update") do
+  defp begun(%{owner: owner} = state, %{"t" => "update"}) do
     row = row_of(owner)
     changed(owner)
 
@@ -2026,7 +2060,7 @@ defmodule Opus.Brain do
     :ok
   end
 
-  defp begun(_state, _t), do: :ok
+  defp begun(_state, _command), do: :ok
 
   defp row_of(owner), do: %{id: owner.server_id, epoch: owner.epoch}
 

@@ -1108,7 +1108,7 @@ defmodule Opus.ToolServers.ProxyTest do
 
       keys = ["docs:numbered", "docs:spelled", "docs:fine"]
       offered = Map.new(keys, &{&1, "offered"})
-      {handed, unhanded} = Aqua.Loop.Turn.tools(ctx, offered, [listing])
+      {handed, unhanded} = Aqua.Loop.Turn.tools(ctx, offered, nil, [listing])
 
       assert unhanded == %{"docs:numbered" => :uncarried, "docs:spelled" => :uncarried}
       names = Enum.map(handed, & &1["name"])

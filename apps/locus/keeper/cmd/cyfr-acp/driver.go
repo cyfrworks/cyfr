@@ -111,7 +111,7 @@ type driver struct {
 	stop <-chan struct{}
 
 	inbox chan func() error
-	sock  *toolSocket
+	sock  *toolsock.Server
 
 	h         *brainwire.Process
 	starting  *starting
@@ -233,7 +233,10 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 	case "answer":
 		var isError bool
 		_ = json.Unmarshal(members["is_error"], &isError)
-		held, written := d.answerAsk(str("ask"), str("content"), isError)
+		held, written := false, false
+		if d.sock != nil {
+			held, written = d.sock.Answer(str("ask"), str("content"), isError)
+		}
 		switch {
 		case !held:
 			return d.c.Refuse(str("id"), "The harness holds no ask of that id.")
@@ -243,6 +246,8 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 		return d.c.Accept(str("id"))
 	case "models":
 		return d.models(str("id"))
+	case "check":
+		return d.c.CheckByWords(str("id"))
 	case "forget":
 		return d.forget(str("id"), str("session"))
 	}
@@ -255,22 +260,9 @@ func (d *driver) unlistedAccess() string {
 	return "The crew member's access is not one CYFR runs " + d.p.title + " with, so nothing ran."
 }
 
-// toolsBytes is what tools take as a program counts its list: the sum of
-// each one's compact {name, description, parameters}, `<`, `>` and `&`
-// written as themselves.
-func toolsBytes(tools []brainwire.Tool) int {
-	size := 0
-	for _, t := range tools {
-		b, _ := brainwire.Marshal(t)
-		size += len(b)
-	}
-	return size
-}
-
 // start binds the tool socket, starts the program and in it the session.
 // A configuration the program cannot honour ends the driver: an access the
-// driver does not list, the harness's own tools, which ACP has no switch
-// for, tools past the profile's budget, and a model or effort the session
+// driver does not list, tools past the profile's budget, and a model or effort the session
 // does not offer.
 func (d *driver) start(members map[string]json.RawMessage, str func(string) string) error {
 	if d.h != nil {
@@ -287,12 +279,15 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 	if !listed {
 		return brainwire.Fail(2, brainwire.WhyUnfit, d.unlistedAccess())
 	}
-	if config.HarnessTools != nil {
-		return brainwire.Fail(2, brainwire.WhyBroken, "a start names the harness's own tools, which "+d.p.title+" has no switch for")
-	}
-	if d.p.toolBudget > 0 {
-		if size := toolsBytes(tools); size > d.p.toolBudget {
-			return brainwire.Fail(2, brainwire.WhyTooManyTools, fmt.Sprintf("CYFR's tools take %d bytes, past the %d %s takes whole, so nothing ran.", size, d.p.toolBudget, d.p.title))
+	// CYFR holds a turn's tools to this before it is admitted; a program that
+	// drops tools from a longer list without a word is never handed one.
+	// Measured on Antigravity 1.5.16 with ASCII tools: past about 57,200
+	// bytes of them, each as its compact {name, description, parameters}, it
+	// drops whole tools, largest first; signed in, one tool of 56,000 bytes
+	// reached its model and one of 57,600 was dropped.
+	if most := d.p.tools.MaxBytes; most > 0 {
+		if size, err := brainwire.ToolsBytes(tools); err != nil || size > most {
+			return brainwire.Fail(2, brainwire.WhyTooManyTools, fmt.Sprintf("CYFR's tools take %d bytes, past the %d %s takes whole, so nothing ran.", size, most, d.p.title))
 		}
 	}
 	session := str("session")
@@ -324,9 +319,11 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 		}
 		d.server = serverFor(servers)
 	}
-	if err := d.listen(); err != nil {
+	sock, err := toolsock.Serve(d.socketName, d.inbox, d)
+	if err != nil {
 		return brainwire.Fail(1, brainwire.WhyUnrunnable, "CYFR's tool socket could not be bound: "+err.Error())
 	}
+	d.sock = sock
 	h, err := d.c.Spawn(append(append([]string{}, d.harnessCommand...), d.p.args...))
 	if err != nil {
 		// Spawn has said why on the driver's standard error.
@@ -376,7 +373,7 @@ func (d *driver) post(id, work string, members map[string]json.RawMessage) error
 	if d.turn != nil {
 		// A held ask's answer comes after the post's (main.go).
 		switch {
-		case d.p.steer == steerLater || (d.sock != nil && len(d.sock.held) > 0):
+		case d.p.steer == steerLater || (d.sock != nil && d.sock.Holding()):
 			return d.c.Later(id)
 		case d.p.steer == steerRequest:
 			key, err := d.send(d.p.steerMethod, map[string]any{"sessionId": d.session, "prompt": promptContent(blocks, d.caps, d.p.title),

@@ -751,12 +751,11 @@ defmodule Opus.BrainTest do
 
   describe "the configuration" do
     # What a caller names: the member's model and options, its access
-    # among them, and the harness's own tools.
+    # among them.
     @named %{
       "model" => "opus",
       "effort" => "high",
-      "access" => "default",
-      "harness_tools" => ["Read", "Grep"]
+      "access" => "default"
     }
 
     test "a start writes the caller's configuration unchanged, its access among it",
@@ -766,7 +765,7 @@ defmodule Opus.BrainTest do
       assert :ok = Brain.write(brain, binding, start)
       assert sent() == start
       harness_started!(fake, row, brain)
-      work = %{"t" => "work", "id" => "stp_work", "work" => binding.turn_id, "tools" => []}
+      work = %{"t" => "work", "id" => "stp_work", "work" => binding.turn_id}
       [{running, _}] = running_sessions(fake, row)
       assert :ok = Brain.write(brain, binding, work)
       assert sent() == work
@@ -1061,7 +1060,7 @@ defmodule Opus.BrainTest do
       :ok = Brain.read_on(brain, "boot-one", seq)
       set_turn(turn, status: "paused")
 
-      work = %{"t" => "work", "id" => "stp_work", "work" => binding.turn_id, "tools" => []}
+      work = %{"t" => "work", "id" => "stp_work", "work" => binding.turn_id}
       assert Brain.write(brain, binding, work) == {:error, {:not_admitted, :paused}}
       refute_sent()
 
@@ -1138,7 +1137,7 @@ defmodule Opus.BrainTest do
       binding: binding,
       brain: {_pid, ref} = brain
     } do
-      work = %{"t" => "work", "id" => "stp_work", "work" => binding.turn_id, "tools" => []}
+      work = %{"t" => "work", "id" => "stp_work", "work" => binding.turn_id}
       assert :ok = Brain.write(brain, binding, work)
       assert %{"t" => "work"} = sent()
       say(fake, row, %{"t" => "later", "id" => "stp_work"})
@@ -2578,6 +2577,30 @@ defmodule Opus.BrainTest do
       assert %{ready: false} = checked.()
       assert :ok = ask.(check, ready)
       assert %{ready: true} = checked.()
+    end
+
+    # A check speaks of the model it asked: that model goes in the command
+    # and in what is kept, one asked of another meanwhile is not given its
+    # answer, and a turn on another model ends no failure of it.
+    test "a check asks the model it names and is known as that model's",
+         %{fake: fake, ctx: ctx, row: row} do
+      checked = fn -> Brain.known(ctx, row.id, row.epoch).checked end
+      asking = Task.async(fn -> Brain.check(ctx, row.id, row.epoch, "opus") end)
+      assert %{"t" => "check", "id" => id, "model" => "opus"} = once_driver!(fake, row)
+      written_and_reading!()
+      assert %{ready: false, reason: nil, model: "opus"} = checked.()
+      assert Brain.check(ctx, row.id, row.epoch, "haiku") == {:error, :checking}
+      assert Brain.check(ctx, row.id, row.epoch) == {:error, :checking}
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => "Opus is over its limit."})
+      assert Task.await(asking, 10_000) == {:error, {:refused, "Opus is over its limit."}}
+      assert %{ready: false, reason: "Opus is over its limit.", model: "opus"} = checked.()
+
+      asking = Task.async(fn -> Brain.check(ctx, row.id, row.epoch, "") end)
+      command = once_driver!(fake, row)
+      refute Map.has_key?(command, "model")
+      say(fake, row, %{"t" => "ready", "id" => command["id"]})
+      assert Task.await(asking, 10_000) == :ok
+      assert %{ready: true, model: nil} = checked.()
     end
 
     # The bound the Aqua page states: 60 seconds for the question and its

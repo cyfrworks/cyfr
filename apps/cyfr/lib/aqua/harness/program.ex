@@ -27,14 +27,10 @@ defmodule Aqua.Harness.Program do
   `program.start` of that row, which `open/1` answers for the loop to
   decide as a model's `program.start` is decided. Opened again with that
   step admitted, it starts this process, which opens a session, starts
-  or resumes the harness with the turn's instructions and configuration
-  and sets the turn's work (`work`, with the turn's tools); the loop is
-  told when the work is taken (`{:took, ...}`). Every start names the
-  turn's tools too, a resume's among them: a harness that keeps its
-  session's tools for the session's life (Codex) takes a new session's
-  there alone, so a tool a later turn adds is not one it can call and one
-  a later turn lacks is still refused at CYFR's gate, and one given its
-  tools again at a resume (an ACP program) takes the turn's there. A start
+  or resumes the harness with the turn's instructions, configuration and
+  tools, which the program is offered for as long as that process lives,
+  and binds the turn's work to it (`work`); the loop is
+  told when the work is taken (`{:took, ...}`). A start
   the program says is
   signed out is given no post, and no new native session of it is kept.
   The first post a process is written carries the turn's facts
@@ -288,9 +284,26 @@ defmodule Aqua.Harness.Program do
       }
     }
 
-    with {:ok, work} <- moved_over(work),
+    with :ok <- takes_tools(work),
+         {:ok, work} <- moved_over(work),
          :ok <- join_startup(work),
          do: {:admit, proposal}
+  end
+
+  # The turn's tools held to what its program takes of a list, declared of
+  # its driver (`Prima.Drivers`), before anything is asked of the person or
+  # the program: outside tools were left out of a full list
+  # (`Aqua.Loop.Request.tools/2`), and CYFR's own past it start nothing.
+  defp takes_tools(%{program: %{driver: driver}} = work) do
+    case Prima.Drivers.named(driver) do
+      %{tools: %{max_bytes: most}} when is_integer(most) ->
+        if Opus.Brain.tools_bytes(work.tools) <= most,
+          do: :ok,
+          else: {:end, refused(work, start_failed(work, {:exited, :too_many_tools}))}
+
+      _no_bound ->
+        :ok
+    end
   end
 
   # A turn whose program is another row than the one the thread's native
@@ -607,11 +620,7 @@ defmodule Aqua.Harness.Program do
   defp pending(_work, nil), do: {:ok, []}
   defp pending(work, _session), do: Tape.brain_pending(work.guest, work.turn)
 
-  # Every start names the work's tools beside the work's own: a harness
-  # whose session keeps the tools it started with for its life (Codex)
-  # takes a new session's here and nowhere else, one given its tools again
-  # at a resume (an ACP program) takes them here at each start, and one
-  # that takes each work's (Claude Code) reads them from the `work`.
+  # Every start names the work's tools, and nothing else does.
   defp write_start(%{work: work} = state, session, pending) do
     command =
       %{
@@ -649,7 +658,7 @@ defmodule Aqua.Harness.Program do
   end
 
   defp write_work(%{work: work} = state) do
-    command = %{"t" => "work", "id" => work.start, "work" => work.turn.id, "tools" => work.tools}
+    command = %{"t" => "work", "id" => work.start, "work" => work.turn.id}
 
     case write(state, command) do
       :ok -> %{state | phase: :working}
@@ -837,6 +846,11 @@ defmodule Aqua.Harness.Program do
       do: put_commit(acc, :accepted, id) |> busy(true),
       else: acc
   end
+
+  # One the program may have taken all the same is not recorded as refused:
+  # its step stays as a write whose answer was lost does (`on_answers/2`).
+  defp effect(%{"t" => "refused", "why" => "uncertain"} = event, acc, _work, _id, _outstanding),
+    do: %{acc | refused: acc.refused ++ [event]}
 
   defp effect(%{"t" => "refused", "id" => id} = event, acc, _work, _work_id, outstanding) do
     acc = %{acc | refused: acc.refused ++ [event]}
@@ -1040,6 +1054,11 @@ defmodule Aqua.Harness.Program do
       cond do
         state.phase == :working and id == work.start ->
           fail(shut(state), turned_away(work, refusal, {:work_refused, reason}))
+
+        # Never written again: its session closes, and the next resume says
+        # what its transcript holds.
+        match?(%{id: ^id}, state.outstanding) and refusal["why"] == "uncertain" ->
+          fail(shut(state), lost(work, :uncertain))
 
         match?(%{id: ^id, deliver: "answer"}, state.outstanding) ->
           refused_answer(%{state | outstanding: nil}, effects, state.outstanding)
@@ -1762,6 +1781,11 @@ defmodule Aqua.Harness.Program do
   # `:new_driver`).
   defp ended(%{phase: phase, work: work} = state, reason) when phase in @starting,
     do: fail(state, refused(work, start_failed(work, reason)))
+
+  # The program asked the person something its driver answers for nobody:
+  # the native turn was stopped, and going on with it would meet the same
+  # question.
+  defp ended(%{work: work} = state, {:exited, :asked}), do: fail(state, lost(work, :asked))
 
   # One that dies at work is resumed, once for each death.
   defp ended(state, _reason), do: open_session(%{state | phase: :closed, recovering?: true})

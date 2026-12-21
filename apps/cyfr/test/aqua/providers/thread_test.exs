@@ -22,6 +22,8 @@ defmodule Aqua.Providers.ThreadTest do
   # credential may not.
   use ExUnit.Case, async: false
 
+  import Ecto.Query, only: [from: 2]
+
   alias Cyfr.Test.Instances
 
   require Ecto.Query
@@ -1413,6 +1415,52 @@ defmodule Aqua.Providers.ThreadTest do
                call(ctx, Map.merge(%{"action" => "delete", "thread" => target.id}, takes))
 
       assert {:ok, %{status: "cancelled"}} = Aqua.Tape.turn(ctx, turn_id)
+    end
+
+    test "the card names each program that may keep files of the thread, by its row's driver",
+         %{ctx: ctx, thread: thread} do
+      leaves = program_row!(ctx, "my-harness", Opus.Programs.Definition.brain("claude-code"))
+      leaves_none = program_row!(ctx, "codex", Opus.Programs.Definition.brain("opencode"))
+
+      worked_on!(thread, leaves_none)
+      assert sentence(ctx, thread) == "It cannot be brought back."
+
+      worked_on!(thread, leaves)
+
+      assert sentence(ctx, thread) ==
+               "It cannot be brought back, though Claude Code may keep some of its own files " <>
+                 "until its folder is emptied on the Programs page."
+    end
+
+    defp program_row!(ctx, name, %{command: command}) do
+      {:ok, row} =
+        Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
+          cap: 0,
+          name: name,
+          talk: "brain",
+          home: "kept",
+          command: command,
+          env: %{}
+        })
+
+      row
+    end
+
+    defp worked_on!(thread, row) do
+      {1, _} =
+        Arca.Repo.update_all(from(t in Arca.Schemas.Thread, where: t.id == ^thread.id),
+          set: [
+            brain_session: "sess_#{row.name}",
+            brain_progress: Jason.encode!(%{"row" => row.id})
+          ]
+        )
+    end
+
+    defp sentence(ctx, thread) do
+      {:ok, %{sentence: sentence}} =
+        Sanctum.Catalog.describe(ctx, "thread.delete", %{"thread" => thread.id})
+
+      sentence
     end
 
     # The walk's card named the deleted room's own crew thread and another

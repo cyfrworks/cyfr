@@ -60,6 +60,7 @@ import (
 	"os"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
+	"github.com/cyfr/locus/keeper/internal/drivers"
 )
 
 func main() {
@@ -74,8 +75,8 @@ func run(command []string) int {
 // updater updates it, and the oldest version this driver was proved
 // against, 2.1.318 (harness.go).
 var program = brainwire.Program{
-	Title:        "Claude Code",
-	Word:         "claude",
+	Title:        drivers.Named(driverName).Title,
+	Word:         drivers.Named(driverName).Program,
 	Install:      "curl -fsSL https://claude.ai/install.sh | bash",
 	Update:       []string{"update"},
 	VersionWords: []string{"--version"},

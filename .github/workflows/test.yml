@@ -872,6 +872,8 @@ jobs:
           cp mix.lock "$island/"
           cp -R apps/prima "$island/apps/"
           cp -R deps wit _tools "$island/"
+          # The drivers' declaration, which Prima embeds (Prima.Drivers).
+          cp --parents apps/locus/keeper/internal/drivers/drivers.json "$island/"
           cp -R tests/fixtures "$island/tests/"
           cp -R seed/entries "$island/seed/"
           jq -r '.cases[] | .path // empty' tests/fixtures/reagent_features.json |
@@ -914,6 +916,8 @@ jobs:
           cp mix.lock "$island/"
           cp -R apps/prima apps/arca "$island/apps/"
           cp -R deps wit "$island/"
+          # The drivers' declaration, which Prima embeds (Prima.Drivers).
+          cp --parents apps/locus/keeper/internal/drivers/drivers.json "$island/"
           cd "$island/apps/arca"
           mix compile --warnings-as-errors
           mix test
@@ -950,6 +954,8 @@ jobs:
           cp mix.lock "$island/"
           cp -R apps/prima apps/arca apps/sanctum "$island/apps/"
           cp -R deps wit "$island/"
+          # The drivers' declaration, which Prima embeds (Prima.Drivers).
+          cp --parents apps/locus/keeper/internal/drivers/drivers.json "$island/"
           cp -R tests/fixtures "$island/tests/"
           cd "$island/apps/sanctum"
           mix compile --warnings-as-errors

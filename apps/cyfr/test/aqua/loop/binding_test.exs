@@ -184,7 +184,7 @@ defmodule Aqua.Loop.BindingTest do
     end
 
     # A server or a tool holding `__`, a server ending in `_` or a tool
-    # beginning with one, the server `mcp`, a tool named as a server's
+    # beginning with one, a tool named as a server's
     # resources or prompts, a character outside the grammar, a whole name
     # past 64 characters.
     for key <- [
@@ -192,7 +192,6 @@ defmodule Aqua.Loop.BindingTest do
           "a:b__c",
           "a_:b",
           "a:_b",
-          "mcp:x",
           "a:resources",
           "a:prompts",
           "a:@other",
@@ -210,7 +209,6 @@ defmodule Aqua.Loop.BindingTest do
     for name <- [
           "a___b",
           "a__b__c",
-          "mcp__x",
           "a__@resources",
           "__x",
           "x__",

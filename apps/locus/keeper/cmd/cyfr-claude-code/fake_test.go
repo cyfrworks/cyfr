@@ -154,7 +154,7 @@ func fakeClaude() int {
 	}
 	transcript, _ := os.OpenFile(filepath.Join(project, session+".jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	defer transcript.Close()
-	flags := fmt.Sprintf("model=%s effort=%s permission=%s tools=%s", flag("--model"), flag("--effort"), flag("--permission-mode"), flag("--tools"))
+	flags := fmt.Sprintf("model=%s effort=%s permission=%s", flag("--model"), flag("--effort"), flag("--permission-mode"))
 
 	answers := map[string]chan map[string]any{}
 	// wholes are the driver's answers as their whole lines, by request id.

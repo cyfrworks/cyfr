@@ -14,7 +14,9 @@ defmodule Arca.ConsumerReceipts do
       one's was not done over it;
     * `conflict` — someone other than the source changed what the work
       would have replaced since the source read it, and it was kept;
-    * `refused` — the authority the record was recorded under is gone.
+    * `refused` — the authority the record was recorded under is gone, or
+      what was to do the work said it is over without being done, or without
+      its being known to be, and it is not asked again.
 
   Until its receipt, a consumer's try of a record that puts bytes
   records where (`place/4`, `Arca.Schemas.DeliveryCopy`), written and

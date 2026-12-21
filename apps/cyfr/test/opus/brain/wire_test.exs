@@ -49,6 +49,7 @@ defmodule Opus.Brain.WireTest do
     assert v["media_types"] == Wire.media_types()
     assert v["native"] == Wire.native()
     assert v["endings"] == Wire.endings()
+    assert v["refusals"] == Wire.refusals()
   end
 
   test "every message is the vectors', and its example reads", %{vectors: v} do
@@ -123,27 +124,15 @@ defmodule Opus.Brain.WireTest do
            }) == {:error, :too_large}
   end
 
-  test "each tool and list the vectors measure takes their bytes and is carried as they say",
-       %{vectors: v} do
+  test "each tool and list the vectors measure takes the bytes they say", %{vectors: v} do
     tools = v["tools"]
-    assert tools["max_description"] == Wire.max_description()
-    assert tools["max_stub_argument"] == Wire.max_stub_argument()
     assert tools["max_tools_bytes"] == Wire.max_tools_bytes()
-    assert tools["uncarried"] == Wire.uncarried()
 
-    for %{"name" => name} = vector <- tools["cases"] do
-      tool = built(vector)
-      assert byte_size(Wire.stub_argument(tool)) == vector["stub_argument_bytes"], name
-      assert Wire.tools_bytes([tool]) == vector["tools_bytes"], name
-      assert Wire.carried?(tool) == vector["carried"], name
-
-      if names = vector["names"],
-        do: assert(Enum.sort(Wire.named_properties(tool["parameters"])) == Enum.sort(names), name)
-    end
+    for %{"name" => name} = vector <- tools["cases"],
+        do: assert(Wire.tools_bytes([built(vector)]) == vector["tools_bytes"], name)
 
     for %{"name" => name, "pads" => pads} = list <- tools["lists"] do
       listed = Enum.map(pads, &built(%{"tool" => bare(), "pad" => &1}))
-      assert Enum.all?(listed, &Wire.carried?/1), name
       assert Wire.tools_bytes(listed) == list["tools_bytes"], name
       assert list["tools_bytes"] <= Wire.max_tools_bytes() == list["fits"], name
     end

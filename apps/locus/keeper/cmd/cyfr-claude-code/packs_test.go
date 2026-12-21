@@ -63,7 +63,7 @@ func TestEachPackFolderIsAPluginDirAtAStartAndAResume(t *testing.T) {
 	s := startDriver(t)
 	s.expect("hello")
 	session := started(s, map[string]any{})
-	work(s, "stp_work", []any{})
+	work(s, "stp_work")
 	argv, _ := modesOf(t, s, "stp_post")
 	plugins := strs("--plugin-dir", filepath.Join(root, "pstack"), "--plugin-dir", filepath.Join(root, "taste-skill"))
 	want := append(append(strs(baseArgv...), plugins...), strs("--session-id", session, "--permission-mode", "default")...)
@@ -76,7 +76,7 @@ func TestEachPackFolderIsAPluginDirAtAStartAndAResume(t *testing.T) {
 	s.expect("hello")
 	s.send(map[string]any{"t": "start", "gen": 3, "session": session, "config": map[string]any{}, "system": "be brief"})
 	s.expect("started")
-	work(s, "stp_work_2", []any{})
+	work(s, "stp_work_2")
 	argv, _ = modesOf(t, s, "stp_post_2")
 	want = append(append(strs(baseArgv...), plugins...), strs("--resume", session, "--permission-mode", "default")...)
 	if !reflect.DeepEqual(argv, want) {
@@ -96,7 +96,7 @@ func TestAStartWithNoPacksFolderNamesNoPluginDir(t *testing.T) {
 	s := startDriver(t)
 	s.expect("hello")
 	session := started(s, map[string]any{})
-	work(s, "stp_work", []any{})
+	work(s, "stp_work")
 	argv, _ := modesOf(t, s, "stp_post")
 	want := append(strs(baseArgv...), strs("--session-id", session, "--permission-mode", "default")...)
 	if !reflect.DeepEqual(argv, want) {

@@ -56,6 +56,11 @@ type Program struct {
 	Account func(*Probe) (Account, error)
 	// SignIn is the vendor's own login, run on a terminal (signin.go).
 	SignIn SignIn
+	// Checks says whether the driver answers a `check` of the program as it
+	// stands, from its version or what it advertises, with no message sent;
+	// one that cannot say is not offered. Nil for a driver that offers none,
+	// or whose check is still `Check`.
+	Checks func(*Probe) bool
 	// Check follows the row's command to send the program one short
 	// message, which it answers on its output and ends (check.go).
 	Check []string

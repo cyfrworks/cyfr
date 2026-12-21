@@ -10,13 +10,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
-	"github.com/cyfr/locus/keeper/internal/toolsock"
 )
 
 // A call of one of CYFR's own tools is never an own row and never carries
@@ -59,7 +57,6 @@ func TestACallOfCYFRsIsNoOwnRowWhateverTheGateDid(t *testing.T) {
 				var wire bytes.Buffer
 				d := newDriver(c.p, nil, brainwire.NewConn("test", &wire, io.Discard), t.TempDir())
 				d.h, d.session, d.server, d.turn = &brainwire.Process{}, "ses", "cyfr", &nativeTurn{work: "trn_1"}
-				d.sock = &toolSocket{held: map[string]net.Conn{}}
 				update := func(u string) {
 					t.Helper()
 					line := `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses","update":` + strings.ReplaceAll(u, "\n", `\n`) + `}}`
@@ -75,13 +72,8 @@ func TestACallOfCYFRsIsNoOwnRowWhateverTheGateDid(t *testing.T) {
 					update(u)
 				}
 				if gate == "refused" {
-					peer, server := net.Pipe()
-					answered := make(chan []byte, 1)
-					go func() { raw, _ := io.ReadAll(peer); answered <- raw }()
-					err := d.socketRequest(d.sock, server, toolsock.Request{Op: "call", Name: "files", Arguments: json.RawMessage(arguments)})
-					server.Close()
-					if answer := <-answered; err != nil || !bytes.Contains(answer, []byte("past what CYFR takes")) {
-						t.Fatalf("the gate refuses the call: %s %v", answer, err)
+					if refusal, err := d.Called("ask-1", "files", json.RawMessage(arguments)); err != nil || !strings.Contains(refusal, "past what CYFR takes") {
+						t.Fatalf("the gate refuses the call: %s %v", refusal, err)
 					}
 				}
 				id := "c1"
@@ -128,7 +120,6 @@ func TestAFrameThatNamesNoToolHasNoDetail(t *testing.T) {
 	var wire bytes.Buffer
 	d := newDriver(antigravity, nil, brainwire.NewConn("test", &wire, io.Discard), t.TempDir())
 	d.h, d.session, d.server, d.turn = &brainwire.Process{}, "ses", "cyfr", &nativeTurn{work: "trn_1"}
-	d.sock = &toolSocket{held: map[string]net.Conn{}}
 	update := func(u string) {
 		t.Helper()
 		if err := d.Line([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses","update":` + u + `}}`)); err != nil {
@@ -136,13 +127,8 @@ func TestAFrameThatNamesNoToolHasNoDetail(t *testing.T) {
 		}
 	}
 	update(`{"sessionUpdate":"tool_call","kind":"other","toolCallId":"mcp","status":"in_progress","rawInput":{"Arguments":` + arguments + `,"toolSummary":"synthetic MCP call"}}`)
-	peer, server := net.Pipe()
-	answered := make(chan []byte, 1)
-	go func() { raw, _ := io.ReadAll(peer); answered <- raw }()
-	err := d.socketRequest(d.sock, server, toolsock.Request{Op: "call", Name: "files", Arguments: json.RawMessage(arguments)})
-	server.Close()
-	if answer := <-answered; err != nil || !bytes.Contains(answer, []byte("past what CYFR takes")) {
-		t.Fatalf("the gate refuses the call: %s %v", answer, err)
+	if refusal, err := d.Called("ask-1", "files", json.RawMessage(arguments)); err != nil || !strings.Contains(refusal, "past what CYFR takes") {
+		t.Fatalf("the gate refuses the call: %s %v", refusal, err)
 	}
 	update(`{"sessionUpdate":"tool_call_update","toolCallId":"mcp","status":"failed"}`)
 	var own []map[string]any
@@ -246,16 +232,10 @@ func TestAFrameThatNamesNoToolShowsNoCommandOrPath(t *testing.T) {
 				var wire bytes.Buffer
 				d := testDriver(t, p, &wire)
 				d.turn = &nativeTurn{work: "trn_1"}
-				d.sock = &toolSocket{held: map[string]net.Conn{}}
 				arguments := fmt.Sprintf(`{%q:"FIELD-CANARY","pad":%q}`, key, strings.Repeat("x", brainwire.MaxLineBytes))
 				sessionUpdate(t, d, `{"sessionUpdate":"tool_call","toolCallId":"mcp","kind":"other","status":"in_progress","rawInput":`+arguments+`}`)
-				peer, server := net.Pipe()
-				answered := make(chan []byte, 1)
-				go func() { raw, _ := io.ReadAll(peer); answered <- raw }()
-				err := d.socketRequest(d.sock, server, toolsock.Request{Op: "call", Name: "files", Arguments: json.RawMessage(arguments)})
-				server.Close()
-				if answer := <-answered; err != nil || !bytes.Contains(answer, []byte("past what CYFR takes")) {
-					t.Fatalf("the gate refuses the call: %s %v", answer, err)
+				if refusal, err := d.Called("ask-1", "files", json.RawMessage(arguments)); err != nil || !strings.Contains(refusal, "past what CYFR takes") {
+					t.Fatalf("the gate refuses the call: %s %v", refusal, err)
 				}
 				sessionUpdate(t, d, `{"sessionUpdate":"tool_call_update","toolCallId":"mcp","status":"failed"}`)
 				if strings.Contains(wire.String(), "FIELD-CANARY") || strings.Count(wire.String(), `"t":"own"`) != 2 || strings.Contains(wire.String(), `"detail"`) {

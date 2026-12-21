@@ -19,22 +19,18 @@ const CheckMessage = "Reply with the single word OK."
 // CheckWait bounds a check's one message (the vector's check_wait_ms).
 const CheckWait = 50 * time.Second
 
-// startCheck answers `check` (the wire's comment): the program sent one
-// short message by its own words, answered `ready` once it answered and
-// ended well, or `refused`, the driver's kind with the program's last
-// words, its output's and standard error's.
-func (c *Conn) startCheck(id string) error {
+// CheckByWords answers a `check` as a driver with no check of its own yet
+// does: the program sent one short message by the words it declares
+// (Program.Check), on its own default model whatever the command names,
+// `ready` once it ended well, or `refused` with its output's last words. It
+// goes, with this file, once each driver asks through its program's session
+// interface as the wire has it.
+func (c *Conn) CheckByWords(id string) error {
 	p := c.program
 	if p == nil || len(p.Check) == 0 {
 		return c.Refuse(id, "This row's command runs no program CYFR checks.")
 	}
-	path, stands := find(c.run[0], c.home)
-	switch stands {
-	case Missing:
-		return c.refuseStanding(id, p.Title+" is not installed in this row's folder yet; install it first.", Missing, "")
-	case Blocked:
-		return c.refuseStanding(id, p.Title+" is in its folder and cannot be run.", Blocked, "")
-	}
+	path, _ := find(c.run[0], c.home)
 	argv := append(append([]string{}, c.run...), p.Check...)
 	var answer *Event
 	c.runAside(func(cancel <-chan struct{}) {

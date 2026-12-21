@@ -12,10 +12,14 @@ import (
 	"time"
 )
 
+// named makes a stand-in's script answer its version command first, as every
+// driver asks before it runs its program.
+const named = "case \"$1\" in --version) echo 2.1.337; exit 0 ;; esac\n"
+
 func checking(script string) (Program, string) {
 	p := program("standin", "", nil, [3]int{1, 0, 0})
 	p.Check = []string{"-p", CheckMessage}
-	return p, script
+	return p, named + script
 }
 
 func TestACheckSendsItsMessageAndIsReadyWhenTheProgramAnswers(t *testing.T) {
@@ -37,7 +41,7 @@ func TestACheckSendsItsMessageAndIsReadyWhenTheProgramAnswers(t *testing.T) {
 func TestACheckOfAProgramThatIsNotThereSaysHowItStands(t *testing.T) {
 	home := scratchHome(t)
 	p, script := checking("exit 1")
-	if got := serveLive(t, p, []string{"standin"}, home).ask(`{"t":"check","id":"k1"}`); got["program"] != "missing" || got["reason"] != "Stand-in is not installed in this row's folder yet; install it first." {
+	if got := serveLive(t, p, []string{"standin"}, home).ask(`{"t":"check","id":"k1"}`); got["program"] != "missing" || got["reason"] != "Stand-in is not installed." {
 		t.Fatalf("a missing program: %v", got)
 	}
 	putScript(t, home, script)
@@ -59,7 +63,7 @@ func TestACheckTheProgramFailsOrOutlivesIsRefused(t *testing.T) {
 	if got := d.ask(`{"t":"check","id":"k1"}`); got["t"] != "refused" || got["reason"] != "Stand-in did not answer CYFR's check: quota exhausted" {
 		t.Fatalf("refused with the program's words: %v", got)
 	}
-	putScript(t, home, lingering)
+	putScript(t, home, named+lingering)
 	d = serveLive(t, p, []string{"standin"}, home, func(c *Conn) { c.CheckWait = 300 * time.Millisecond })
 	if got := d.ask(`{"t":"check","id":"k2"}`); got["t"] != "refused" || got["reason"] != "Stand-in did not answer CYFR's check within 300ms: Downloading..." {
 		t.Fatalf("refused at its bound: %v", got)

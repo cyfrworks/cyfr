@@ -25,9 +25,8 @@ its message is one of the events, with exactly its members.
   line and the driver's whole answers. A start naming an access the driver
   does not list ends the driver before anything runs, its one line its
   `ending`, `unfit`.
-- A start runs the harness with the start's configuration as its flags,
-  and `started` names the new session; a work sets CYFR's tools on the stub;
-  a post is a turn, streamed as `text` and said whole, its usage each
+- A start runs the harness with the start's configuration as its flags and
+  its tools on the stub, and `started` names the new session; a post is a turn, streamed as `text` and said whole, its usage each
   model's, a side request's included and the main requests' counted once,
   and its `idle` naming the post, every event naming the post's work.
 - An ask of CYFR's tool is passed up with its arguments, held, and answered
@@ -217,21 +216,21 @@ def main():
         eventually(lambda: not harnesses(stack), "the listing's harness to end")
 
         # ————— a start, a work and a post —————
-        d.send({"t": "start", "gen": 4, "config": {"model": "fake-haiku", "effort": "high", "harness_tools": ["Bash", "Read"]},
-                "system": SYSTEM})
+        d.send({"t": "start", "gen": 4, "config": {"model": "fake-haiku", "effort": "high"},
+                "system": SYSTEM, "tools": [FILES]})
         started = d.expect("started", "a fresh start answers started")
         expect(started.get("version") == "2.1.323", "the start names the version the program names", json.dumps(started))
         session = started["session"]
         expect(started["fresh"] is True and started["held"] == [] and len(session) == 36, "a new session holding nothing",
                started)
-        d.send({"t": "work", "id": "stp_work_1", "work": WORK, "tools": [FILES]})
-        expect(d.expect("accepted", "the work's tools are set on the stub")["id"] == "stp_work_1", "by the work's id")
+        d.send({"t": "work", "id": "stp_work_1", "work": WORK})
+        expect(d.expect("accepted", "the work is bound")["id"] == "stp_work_1", "by the work's id")
         d.send({"t": "post", "id": "stp_post_1", "work": WORK, "content": [{"type": "text", "text": "say hello"}]})
         turn = d.until("idle")
         expect(turn[0] == {"t": "accepted", "id": "stp_post_1"}, "the post is accepted first", turn[0])
         streamed = "".join(e["delta"] for e in turn if e["t"] == "text")
         said = [e["text"] for e in turn if e["t"] == "said"]
-        expect(said and streamed == said[0] and f"session {session}, model fake-haiku, effort high, tools Bash,Read" in said[0]
+        expect(said and streamed == said[0] and f"session {session}, model fake-haiku, effort high, tools all" in said[0]
                and "Bash allowed" in said[0] and f'prompt "{SYSTEM}"' in said[0],
                "the reply streams and is said whole, the start's flags and prompt the harness's own, its own tool allowed",
                said)
@@ -280,7 +279,7 @@ def main():
         d.expect("hello", "a process with the person's packs says hello")
         d.send({"t": "start", "gen": 4, "config": {}, "system": SYSTEM})
         d.expect("started", "a start with the packs answers started")
-        d.send({"t": "work", "id": "stp_work_packs", "work": "trn_brain_packs", "tools": []})
+        d.send({"t": "work", "id": "stp_work_packs", "work": "trn_brain_packs"})
         d.expect("accepted", "its work is accepted")
         d.send({"t": "post", "id": "stp_post_skills", "work": "trn_brain_packs", "content": [{"type": "text", "text": "skills"}]})
         said = [e["text"] for e in d.until("idle") if e["t"] == "said"]
@@ -303,7 +302,7 @@ def main():
         resumed = d.expect("started", "a resume answers started")
         expect(resumed == {"t": "started", "session": session, "fresh": False, "held": ["stp_post_1"], "version": "2.1.323"},
                "the resumed session is the same, and held names the post its transcript holds", resumed)
-        d.send({"t": "work", "id": "stp_work_2", "work": "trn_brain_2", "tools": []})
+        d.send({"t": "work", "id": "stp_work_2", "work": "trn_brain_2"})
         d.expect("accepted", "the resumed session's work is accepted")
         d.send({"t": "post", "id": "stp_post_3", "work": "trn_brain_2", "content": [{"type": "text", "text": "say hello"}]})
         said = [e["text"] for e in d.until("idle") if e["t"] == "said"]
@@ -331,7 +330,7 @@ def main():
             m.expect("hello", f"{key}: the driver says hello")
             m.send({"t": "start", "gen": 7, "config": config})
             fresh = m.expect("started", f"{key}: a fresh start answers started")["session"]
-            m.send({"t": "work", "id": "stp_work_modes", "work": "trn_brain_modes", "tools": []})
+            m.send({"t": "work", "id": "stp_work_modes", "work": "trn_brain_modes"})
             m.expect("accepted", f"{key}: its work is accepted")
             m.send({"t": "post", "id": "stp_post_modes", "work": "trn_brain_modes",
                     "content": [{"type": "text", "text": "modes"}]})
@@ -353,7 +352,7 @@ def main():
         d.expect("gone", "a resume of a session the folder does not hold is gone")
         d.send({"t": "start", "gen": 6, "config": {}})
         other = d.expect("started", "a fresh start runs after gone")["session"]
-        d.send({"t": "work", "id": "stp_work_3", "work": "trn_brain_3", "tools": []})
+        d.send({"t": "work", "id": "stp_work_3", "work": "trn_brain_3"})
         d.expect("accepted", "its work is accepted")
         d.send({"t": "post", "id": "stp_post_4", "work": "trn_brain_3", "content": [{"type": "text", "text": "say hello"}]})
         d.until("idle")

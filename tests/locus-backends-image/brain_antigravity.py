@@ -55,7 +55,7 @@ exactly its members.
 - Every command line the vectors refuse (their `refuse` lines from the
   holder) ends the driver, its one line its `ending`, `broken`; a start
   naming an access the driver does not list, fresh or resuming, ends it
-  with `unfit`, and one naming the program's own tools with `broken`.
+  with `unfit`.
 - Nothing of the program's standard error, its folder, its tier or its
   sign-in reaches a line of the driver's.
 - On a terminal, the driver runs the program's command unchanged: the
@@ -298,7 +298,7 @@ def main():
         beside = b.expect("started", "a second session starts while the first runs, its socket bound in its own space")
         second = beside["session"]
         expect(beside["fresh"] is True and second != first, "a session of its own", beside)
-        b.send({"t": "work", "id": "stp_work_b", "work": "trn_brain_b", "tools": [FILES]})
+        b.send({"t": "work", "id": "stp_work_b", "work": "trn_brain_b"})
         b.expect("accepted", "the second session's work is accepted")
         reached = probe_run(c, "reach", r"""printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' """
                             r"""'{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' | /opt/cyfr/bin/cyfr-stub --socket cyfr-tools""")
@@ -388,15 +388,13 @@ def main():
             expect(not running and lines == [ending("broken")], f"the driver ends on it and writes only its ending, broken: {refused['name']}", lines)
             r.close()
         for key, start in (("brain-unlisted-access", {"t": "start", "gen": 9, "config": {"access": "default"}, "tools": [FILES]}),
-                           ("brain-unlisted-access-resumed", {"t": "start", "gen": 9, "session": second, "config": {"access": "auto"}}),
-                           ("brain-own-tools", {"t": "start", "gen": 9, "config": {"harness_tools": ["read_file"]}})):
+                           ("brain-unlisted-access-resumed", {"t": "start", "gen": 9, "session": second, "config": {"access": "auto"}})):
             r = Driver(c, key)
             r.expect("hello", f"{key}: a driver to refuse a start it cannot honour")
             status, answer = c.send(OWNER, r.session, [json.dumps(start)])
             expect(status == 200, f"{key}: the start is written", answer)
             lines, _after, running = c.lines_until(OWNER, r.session, lambda got: False, r.after, timeout_s=TIMEOUT_S)
-            why = "broken" if key == "brain-own-tools" else "unfit"
-            expect(not running and lines == [ending(why)], f"{key}: the start ends the driver and writes only its ending, {why}", lines)
+            expect(not running and lines == [ending("unfit")], f"{key}: the start ends the driver and writes only its ending, unfit", lines)
             r.close()
         eventually(lambda: not harnesses(stack), "no program to run for a refused start")
 

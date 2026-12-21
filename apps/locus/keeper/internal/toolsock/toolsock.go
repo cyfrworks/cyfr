@@ -10,7 +10,7 @@
 // space is one spawn of the backends service and its own network and IPC
 // namespaces, so only the session's own processes reach its driver's
 // socket, and two sessions of one home never reach each other's. The
-// driver is its one listener.
+// driver is its one listener (Server).
 //
 // Each connection carries one request and its answer, one JSON object a
 // line each way: `{"op":"list"}` is answered `{"tools":[…]}`, each tool

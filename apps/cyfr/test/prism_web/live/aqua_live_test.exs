@@ -2219,28 +2219,35 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # A check that fails speaks for the program's default model. Aqua on
-    # another one goes on working, and the page says so.
-    test "Aqua on a model of its own stays ready when the program's default model fails its check",
+    # A check speaks of the model it asked and of no other: pressed on the
+    # page, that is the one Aqua is on.
+    test "a check asks the model Aqua is on, and one of another model leaves Aqua ready",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
       row = aqua_on_opencode!(ctx)
       put = %{"action" => "update", "name" => "opencode", "model" => "opus"}
       {:ok, _} = Cyfr.Test.AquaTool.call(ctx, put)
       said = "OpenCode did not answer CYFR's check: Free usage limit reached."
-      {view, _html} = mount_athanor(conn, "/aqua")
-      lists!(fake, row, fn -> has_element?(view, @pill, "Ready") and idle?(view) end)
-      check!(view)
-      checked!(view, fake, row, %{"t" => "refused", "reason" => said})
-
       program = "#aqua-program-opencode"
-      # Which model is its default the program's list says.
+      key = Arca.Cache.Keys.brain_known(Sanctum.Context.actor(ctx), row.id, row.epoch, :checked)
+      failed = %{at: DateTime.utc_now(), ready: false, reason: said, model: nil}
+      :ok = Arca.Cache.put(key, failed, 600_000)
+
+      # The program's default failed; Aqua is on another model.
+      {view, _html} = mount_athanor(conn, "/aqua")
       lists!(fake, row, fn -> has_element?(view, program, "Check failed") and idle?(view) end)
       assert texts(view, program <> ~s( [data-test="row-said"])) == [said]
       assert has_element?(view, @pill, "Ready")
       assert has_element?(view, "#aqua-ask")
       assert has_element?(view, "#aqua-connections", "OpenCode connected")
       assert texts(view, ~s([data-test="program-why"])) == []
+
+      # Pressed now, the check asks Aqua's model, and its failure is Aqua's.
+      check!(view)
+      hello!(fake, row)
+      {_session, %{"id" => id, "model" => "opus"}} = sent!("check")
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => said})
+      settled(fn -> has_element?(view, @pill, "Check failed") end, "Aqua's own model failed")
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -2831,7 +2838,7 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # Cursor offers no way to say its account, so its row says that and
+    # Antigravity before 1.5.28 has no way to say its account, so its row says that and
     # offers its Sign in, whatever its list then answered: that one request
     # needs a sign-in, which is no word of the account. Until it listed a
     # model nothing calls it connected; signed in on this page it is asked
@@ -2839,8 +2846,8 @@ defmodule PrismWeb.AquaLiveTest do
     test "a program that cannot tell its account reads so though its list needs a sign-in",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
-      row = brain_row!(ctx, "cursor")
-      program = "#aqua-program-cursor"
+      row = brain_row!(ctx, "antigravity")
+      program = "#aqua-program-antigravity"
       connected = ~s([data-test="connected"])
 
       asks = fn list ->
@@ -2856,13 +2863,13 @@ defmodule PrismWeb.AquaLiveTest do
       drives!(fake, row, said?, signed_out)
       assert has_element?(view, program <> ~s( [data-test="sign-in"]), "Sign in")
       refute has_element?(view, program, "Needs sign-in")
-      refute has_element?(view, connected, "Cursor connected")
+      refute has_element?(view, connected, "Antigravity connected")
       refute has_element?(view, "#aqua-run-on")
 
       view |> element(program <> ~s( [data-test="sign-in"]), "Sign in") |> render_click()
       sign_in_terminal!(view)
       ScriptedBackends.end_terminals(fake, row.id)
-      listed? = fn -> has_element?(view, connected, "Cursor connected") and idle?(view) end
+      listed? = fn -> has_element?(view, connected, "Antigravity connected") and idle?(view) end
       drives!(fake, row, listed?, asks.(listing()))
       assert has_element?(view, program, "Cannot tell")
       Cyfr.Test.Sandbox.end_views()
@@ -3149,7 +3156,7 @@ defmodule PrismWeb.AquaLiveTest do
       pane = ~s(#set-up-window [data-test="set-up-own-terminal"])
 
       rows =
-        for brain <- Opus.Programs.Definition.brains(), do: {brain, brain_row!(ctx, brain.name)}
+        for brain <- offered(), do: {brain, brain_row!(ctx, brain.name)}
 
       {view, _html} = mount_athanor(conn, "/aqua")
       loaded!(view, fake, for({_brain, row} <- rows, do: {row, {:signed_out, @signed_out}}))
@@ -3224,8 +3231,8 @@ defmodule PrismWeb.AquaLiveTest do
     test "a sign-in that ended of a program that cannot tell stays to be read, then closes to its steps",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
-      row = brain_row!(ctx, "cursor")
-      program = "#aqua-program-cursor"
+      row = brain_row!(ctx, "antigravity")
+      program = "#aqua-program-antigravity"
       stands!(ctx, row, account: :unknown)
 
       says = %{
@@ -5393,7 +5400,7 @@ defmodule PrismWeb.AquaLiveTest do
          %{conn: conn, athanor: athanor} do
       {view, _html} = mount_athanor(conn, "/aqua")
 
-      for %{name: name} <- Opus.Programs.Definition.brains(),
+      for %{name: name} <- offered(),
           do:
             assert(
               has_element?(
@@ -6563,7 +6570,9 @@ defmodule PrismWeb.AquaLiveTest do
             do: name
 
       assert Enum.sort(keys) == Enum.sort(shipped)
-      assert programs == Enum.map(Opus.Programs.Definition.brains(), & &1.name)
+      # A program Aqua and crew cannot run on is on the Programs page alone.
+      assert programs == Enum.map(offered(), & &1.name)
+      refute "cursor" in programs
       assert keys -- programs == keys, "a program brain's name is no model reagent's beside it"
       Cyfr.Test.Sandbox.end_views()
     end
@@ -6579,7 +6588,7 @@ defmodule PrismWeb.AquaLiveTest do
     # saved, a move to a key takes the program away again, and the access
     # with it in the same write, so the member answers on the key's brain
     # once a model of the key's is chosen.
-    for %{name: name, title: title, command: command} <- Opus.Programs.Definition.brains() do
+    for %{name: name, title: title, command: command, works?: true} <- Prima.Drivers.all() do
       @tag brain: {name, title, command}
       test "the page offers #{name} as a program brain, sets it up, signs it in and makes it " <>
              "a crew member's harness; a move to a key takes it back",
@@ -8456,7 +8465,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       # Each program says what it costs and whether it signs in, at every
       # width: the words are drawn once, never hidden for a narrow screen.
-      for %{name: name} = program <- Opus.Programs.Definition.brains() do
+      for %{name: name} = program <- offered() do
         assert words(view, ~s|#aqua-program-#{name} [data-test="program-need"]:not(.hidden)|) ==
                  [PrismWeb.SetUpComponent.need(program)]
       end
@@ -8702,7 +8711,7 @@ defmodule PrismWeb.AquaLiveTest do
       fake = backends!()
 
       [one, two] =
-        Opus.Programs.Definition.brains()
+        offered()
         |> Enum.reject(&(&1.sign_in == :optional))
         |> Enum.map(& &1.name)
         |> Enum.take(2)
@@ -9921,6 +9930,9 @@ defmodule PrismWeb.AquaLiveTest do
     render_click(view, "check_program", %{"program" => name})
     assert checking?(view)
   end
+
+  # The program brains Aqua's page offers: those Aqua and crew may run on.
+  defp offered, do: Enum.filter(Opus.Programs.Definition.brains(), & &1.works?)
 
   # That check answered as the program's driver answers it, with `said`,
   # until the page waits on it no more.

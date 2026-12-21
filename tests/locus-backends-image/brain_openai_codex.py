@@ -241,7 +241,7 @@ def main():
         thread = started["session"]
         expect(started["fresh"] is True and started["held"] == [] and len(thread) == 36, "a new thread holding nothing",
                started)
-        d.send({"t": "work", "id": "stp_work_1", "work": WORK, "tools": [FILES]})
+        d.send({"t": "work", "id": "stp_work_1", "work": WORK})
         expect(d.expect("accepted", "the work is accepted, writing nothing")["id"] == "stp_work_1", "by the work's id")
         d.send({"t": "post", "id": "stp_post_1", "work": WORK, "content": [{"type": "text", "text": "say hello"}]})
         turn = d.until("idle")
@@ -299,7 +299,7 @@ def main():
         d.expect("hello", "a process with the person's packs says hello")
         d.send({"t": "start", "gen": 4, "config": {}, "system": SYSTEM})
         d.expect("started", "a start with the packs answers started")
-        d.send({"t": "work", "id": "stp_work_packs", "work": "trn_brain_packs", "tools": []})
+        d.send({"t": "work", "id": "stp_work_packs", "work": "trn_brain_packs"})
         d.expect("accepted", "its work is accepted")
         d.send({"t": "post", "id": "stp_post_skills", "work": "trn_brain_packs", "content": [{"type": "text", "text": "skills"}]})
         said = [e["text"] for e in d.until("idle") if e["t"] == "said"]
@@ -322,7 +322,7 @@ def main():
         resumed = d.expect("started", "a resume answers started")
         expect(resumed == {"t": "started", "session": thread, "fresh": False, "held": ["stp_post_1"], "version": "0.169.0"},
                "the resumed thread is the same, and held names the post its rollout holds", resumed)
-        d.send({"t": "work", "id": "stp_work_2", "work": "trn_brain_2", "tools": []})
+        d.send({"t": "work", "id": "stp_work_2", "work": "trn_brain_2"})
         d.expect("accepted", "the resumed thread's work is accepted")
         d.send({"t": "post", "id": "stp_post_5", "work": "trn_brain_2", "content": [{"type": "text", "text": "say hello"}]})
         said = [e["text"] for e in d.until("idle") if e["t"] == "said"]
@@ -340,7 +340,7 @@ def main():
         d.expect("gone", "a resume of a thread the folder does not hold is gone")
         d.send({"t": "start", "gen": 6, "config": {}, "tools": [FILES]})
         other = d.expect("started", "a fresh start runs after gone")["session"]
-        d.send({"t": "work", "id": "stp_work_3", "work": "trn_brain_3", "tools": []})
+        d.send({"t": "work", "id": "stp_work_3", "work": "trn_brain_3"})
         d.expect("accepted", "its work is accepted")
         d.send({"t": "post", "id": "stp_post_6", "work": "trn_brain_3", "content": [{"type": "text", "text": "say hello"}]})
         d.until("idle")
