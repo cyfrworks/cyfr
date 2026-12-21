@@ -1835,7 +1835,12 @@ defmodule PrismWeb.AquaLiveTest do
       reason = program <> ~s( [data-test="row-said"])
       ScriptedBackends.refuse_once(fake, "open", "capacity")
       {view, _html} = mount_athanor(conn, "/aqua")
-      settled(fn -> has_element?(view, card, "Refresh") end, "the ask not begun")
+
+      settled(
+        fn -> has_element?(view, card, "Refresh") and has_element?(view, reason) end,
+        "the ask not begun"
+      )
+
       [earlier] = texts(view, reason)
       assert shows?(view, card, earlier)
 
@@ -6623,7 +6628,25 @@ defmodule PrismWeb.AquaLiveTest do
           "options_patch" => %{"effort" => "low", "access" => "full-access"}
         })
 
-      view |> form("#aqua-card-mine-model", %{"value" => "haiku"}) |> render_change()
+      settled(
+        fn ->
+          has_element?(
+            view,
+            ~s(#aqua-card-mine-model input[name="program"][value="openai-codex"])
+          )
+        end,
+        "the card on Codex"
+      )
+
+      # The pick the card left open sends, as it showed the member.
+      view
+      |> with_target("#aqua-agents")
+      |> render_change("editor_set_model", %{
+        "name" => "mine",
+        "brain" => "program",
+        "program" => "claude-code",
+        "value" => "haiku"
+      })
 
       assert {:ok,
               %{
