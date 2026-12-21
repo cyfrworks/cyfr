@@ -61,6 +61,16 @@ export const GOING_MS = 8000
 // How long a target newly pointed at is kept in sight while the page it is
 // on still draws itself, unless the person moves the page first.
 export const REVEAL_MS = 3000
+// What the hook alone writes, of the step it is at: the server's drawing of
+// the same step again, at any of its answers, leaves these as they are, so
+// the card and its way there never go until the next frame. Another step's
+// drawing takes them off (`beforeUpdate`).
+const OWN = {
+  "#walkthrough": ["data-away", "data-met"],
+  "#walkthrough-ring": ["style"],
+  "#walkthrough-card": ["style"],
+  "#walkthrough-tip": ["style", "data-side"]
+}
 const MOVES = ["wheel", "touchstart", "pointerdown", "keydown"]
 
 const box = (left, top, right, bottom) => ({left, top, right, bottom, width: right - left, height: bottom - top})
@@ -101,6 +111,8 @@ export function cardPlace({ring, keep = ring, width, height, view, clear = null,
 }
 
 const find = (selector) => document.querySelector(selector)
+// The step the server drew in `root`, by its count, and whether it is the offer.
+const stepOf = (root) => `${root.querySelector(".walkthrough-count")?.textContent} ${root.dataset.offer !== undefined}`
 const shows = (el) => el !== null && visible(el)
 
 // What the screen shows of itself, above the keyboard a phone raised.
@@ -137,6 +149,13 @@ const Walkthrough = {
     this.show()
   },
 
+  beforeUpdate(next) {
+    if (stepOf(next) === stepOf(this.el)) return
+    for (const [part, names] of Object.entries(OWN)) {
+      for (const name of names) find(part)?.removeAttribute(name)
+    }
+  },
+
   updated() {
     // A view that joined again counts from none: no press, so no move.
     const moved = Number(this.el.dataset.moves) > Number(this.moves || 0)
@@ -161,6 +180,7 @@ const Walkthrough = {
     if (on && !this.frame) {
       this.until = performance.now() + GOING_MS
       this.focusing = "card"
+      for (const [part, names] of Object.entries(OWN)) this.js().ignoreAttributes(find(part), names)
       const each = () => {
         this.frame = requestAnimationFrame(each)
         this.follow()
@@ -248,7 +268,6 @@ const Walkthrough = {
     const view = screenBox()
     // The dock, where it is before the person: over Settings while it waits.
     const dock = find(over ? "#canvas-dock[data-canvas-waits]" : "#canvas-dock")
-    const {width, height} = card.getBoundingClientRect()
     const target = this.target(turn)
     const now = performance.now()
     // Where the ring is drawn, and where it would be were the page not ended
@@ -284,6 +303,8 @@ const Walkthrough = {
     const away = !ring && !offer && now > this.until
     if (away && this.el.dataset.away === undefined) this.pushEventTo(this.el, "away", {})
     this.flag("away", away)
+    // Measured with the way there it now shows, or no longer does.
+    const {width, height} = card.getBoundingClientRect()
 
     this.draw(this.el.querySelector("#walkthrough-ring"), ring && {
       left: ring.left, top: ring.top, width: ring.width, height: ring.height

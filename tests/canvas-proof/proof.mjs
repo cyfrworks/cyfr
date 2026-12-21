@@ -5074,10 +5074,11 @@ async function stepPageReload(page, name) {
 async function stepWalkthrough(page, name) {
   const card = "#walkthrough-card";
   const pressCard = (what) => page.click(`${card} [data-test="walkthrough-${what}"]`);
-  const at = () => page.evaluate(() => {
+  const at = (n) => page.evaluate((n) => {
     const root = document.querySelector("#walkthrough");
     const ring = document.querySelector("#walkthrough-ring");
     if (!ring || ring.style.visibility !== "visible" || root.dataset.away) return null;
+    if (document.querySelector(".walkthrough-count").textContent.trim() !== n) return null;
     const box = (el) => { const { left, top, right, bottom } = el.getBoundingClientRect(); return { left, top, right, bottom }; };
     const over = document.querySelector("#settings-overlay");
     const turns = JSON.parse(root.dataset.turns);
@@ -5098,14 +5099,16 @@ async function stepWalkthrough(page, name) {
       corner: !document.querySelector("#walkthrough-tip").dataset.side,
       focus: document.activeElement?.dataset?.test || document.activeElement?.id || document.activeElement?.tagName || null,
     };
-  });
+  }, n);
   // A step in its place: the target's, the ring's and the card's boxes the
-  // same twice, so nothing still moves.
+  // same twice, so nothing still moves. Its count is read with them, in one
+  // reading, so an answer that comes between two never gives one card's
+  // boxes to another.
   const settled = async (n) => {
     let last = null;
     return lib.waitFor(async () => {
-      const now = await at();
-      const same = now && n === (await page.locator(".walkthrough-count").textContent()).trim() && now.focus === "walkthrough-next" && JSON.stringify(now) === last;
+      const now = await at(n);
+      const same = now && now.focus === "walkthrough-next" && JSON.stringify(now) === last;
       last = JSON.stringify(now);
       return same ? now : null;
     }, { timeoutMs: 20_000, stepMs: 150, what: `walkthrough ${n}` }).catch((error) => {
