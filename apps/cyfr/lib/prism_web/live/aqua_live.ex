@@ -736,8 +736,8 @@ defmodule PrismWeb.AquaLive do
   def handle_info({:set_up, :signed_in, name}, socket),
     do: {:noreply, update(socket, :accounts, &Map.put(&1, name, :signed_in))}
 
-  def handle_info({:set_up, :terminal, name}, socket),
-    do: {:noreply, socket |> assign(:terminal_refused, nil) |> ask([{:terminal, name}])}
+  def handle_info({:set_up, :terminal, name, what}, socket),
+    do: {:noreply, socket |> assign(:terminal_refused, nil) |> ask([{:terminal, name, what}])}
 
   def handle_info({:set_up, :detach}, socket),
     do: {:noreply, socket |> set_up_detached() |> next()}
@@ -746,7 +746,10 @@ defmodule PrismWeb.AquaLive do
     {:noreply,
      socket
      |> assign(set_up: nil, set_up_start: nil, terminal_refused: nil)
-     |> update(:waiting, &Enum.reject(&1, fn item -> match?({:terminal, _name}, item) end))
+     |> update(
+       :waiting,
+       &Enum.reject(&1, fn item -> match?({:terminal, _name, _what}, item) end)
+     )
      |> set_up_detached()
      |> next()
      |> watch_programs()}
@@ -1152,8 +1155,8 @@ defmodule PrismWeb.AquaLive do
   # One thing at a time
   # ============================================================================
 
-  # What waits is a program's own terminal, opened for Set up
-  # (`{:terminal, name}`), or one program's ask, a press's
+  # What waits is a program's terminal, opened for Set up, its own or its
+  # sign-in's (`{:terminal, name, :own | :sign_in}`), or one program's ask, a press's
   # (`{:ask, name, :press}`) or the load's (`{:ask, name, :load}`). An ask
   # authorizes nothing until it answered, so asking takes the last answer
   # away.
@@ -1200,8 +1203,8 @@ defmodule PrismWeb.AquaLive do
   # runs two of its program at once from here; then the first ask, one
   # program to a task.
   defp next(%{assigns: %{out: nil, waiting: waiting, terminal: terminal}} = socket) do
-    case Enum.find(waiting, &match?({:terminal, _name}, &1)) do
-      {:terminal, _name} = item ->
+    case Enum.find(waiting, &match?({:terminal, _name, _what}, &1)) do
+      {:terminal, _name, _what} = item ->
         socket |> update(:waiting, &List.delete(&1, item)) |> open_terminal(item)
 
       nil ->
@@ -1240,17 +1243,17 @@ defmodule PrismWeb.AquaLive do
   # kept folder never runs two of the program at once from Set up, and
   # sessions that cannot be read refuse the open. Through the gate like
   # the Programs page's Open, at a default size the frame corrects when it
-  # attaches. That call runs to its end.
-  defp open_terminal(socket, {:terminal, program} = item) do
+  # attaches. Its sign-in's is always one of its own
+  # (`SetUpComponent.terminal_args/2`). That call runs to its end.
+  defp open_terminal(socket, {:terminal, program, what} = item) do
     start(socket, item, fn ctx, _page, tag ->
       opened =
         run_to_end(ctx.instance, fn ->
-          PrismWeb.Ops.call_tool(ctx, "programs.open", %{
-            "name" => program,
-            "rows" => 24,
-            "cols" => 80,
-            "reuse" => true
-          })
+          PrismWeb.Ops.call_tool(
+            ctx,
+            "programs.open",
+            SetUpComponent.terminal_args(program, what)
+          )
         end)
 
       {:set_up_terminal, tag, opened}
@@ -1286,7 +1289,7 @@ defmodule PrismWeb.AquaLive do
     |> next()
   end
 
-  defp refused(socket, {:terminal, _program}, reason),
+  defp refused(socket, {:terminal, _program, _what}, reason),
     do: socket |> assign(:terminal_refused, error_message(reason)) |> next()
 
   # `fun`, ended with a page that goes as a link would end it: a page that
@@ -1384,17 +1387,20 @@ defmodule PrismWeb.AquaLive do
     |> next()
   end
 
-  defp lost(socket, {:terminal, _program}),
+  defp lost(socket, {:terminal, _program, _what}),
     do: socket |> assign(:terminal_refused, "Its terminal did not open. Try again.") |> next()
 
   # Set up's terminal, shown in its window; one that did not open says
   # why there.
-  defp terminal_opened(%{assigns: %{out: %{doing: {:terminal, program}}}} = socket, result) do
+  defp terminal_opened(
+         %{assigns: %{out: %{doing: {:terminal, program, what}}}} = socket,
+         result
+       ) do
     socket = answered(socket)
 
     case result do
       {:ok, %{session: session}} ->
-        shown = %{session: session, name: program, panel: "set-up", back: nil}
+        shown = SetUpComponent.shown_terminal(program, what, session)
         socket |> TerminalComponent.show(shown) |> next()
 
       {:error, reason} ->
@@ -1404,9 +1410,19 @@ defmodule PrismWeb.AquaLive do
 
   defp terminal_opened(socket, _result), do: socket
 
-  # Set up's terminal given up: the page detaches, which ends nothing.
-  defp set_up_detached(%{assigns: %{terminal: %{panel: "set-up"}}} = socket),
-    do: TerminalComponent.detach(socket)
+  # Set up's terminal given up. Its sign-in's is ended, and its program
+  # asked once it has (`terminal_ended/2`). Its own runs on, and the person
+  # may have signed in on it, so its program is asked now; one that ended
+  # was asked then.
+  defp set_up_detached(
+         %{assigns: %{terminal: %{panel: "set-up", sign_in: true, ended: nil}}} = socket
+       ),
+       do: TerminalComponent.close(socket)
+
+  defp set_up_detached(%{assigns: %{terminal: %{panel: "set-up"} = terminal}} = socket) do
+    socket = TerminalComponent.detach(socket)
+    if terminal.ended, do: socket, else: ask(socket, [{:ask, terminal.name, :press}])
+  end
 
   defp set_up_detached(socket), do: socket
 
@@ -1461,8 +1477,8 @@ defmodule PrismWeb.AquaLive do
   # The person may have signed in on Set up's terminal: its program is
   # asked once it ends, and what waited on it then.
   @impl PrismWeb.TerminalComponent
-  def terminal_ended(socket, %{panel: "set-up", name: name}),
-    do: ask(socket, [{:ask, name, :press}])
+  def terminal_ended(socket, %{panel: "set-up", name: name} = terminal),
+    do: socket |> SetUpComponent.terminal_left(terminal) |> ask([{:ask, name, :press}])
 
   def terminal_ended(socket, %{}), do: next(socket)
   def terminal_ended(socket, nil), do: socket

@@ -364,7 +364,10 @@ defmodule Opus.Programs.DefinitionTest do
 
     # OpenCode alone answers unsigned, on its own free models.
     assert for(%{name: name, sign_in: :optional} <- Definition.brains(), do: name) == ["opencode"]
-    assert Enum.all?(Definition.brains(), &(&1.sign_in in [:required, :optional]))
+
+    # Codex alone is signed in on its terminal.
+    assert for(%{name: name, sign_in: :terminal} <- Definition.brains(), do: name) ==
+             ["openai-codex"]
   end
 
   test "each program brain's command is its driver, then its program where its vendor's " <>

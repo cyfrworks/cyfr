@@ -958,7 +958,7 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       program!(ctx, "claude-code", "brain")
       {view, _html} = mount_athanor(conn, "/programs")
       render_click(view, "set_up", %{"program" => "claude-code"})
-      page = %{way: "link_code", link: "https://example.com/a", host: "example.com", code: nil}
+      page = %{way: "link_code", link: "https://example.com/a", host: "example.com"}
 
       Phoenix.LiveView.send_update(view.pid, SetUpComponent,
         id: "set-up",

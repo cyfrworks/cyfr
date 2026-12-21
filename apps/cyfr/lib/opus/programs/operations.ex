@@ -867,12 +867,7 @@ defmodule Opus.Programs.Operations do
        [
          Arg.new("name", :string, required: true),
          Arg.new("way", :string, required: true, enum: Opus.Brain.Wire.ways()),
-         Arg.new("auth_link", :string, required: true, description: "The sign-in's page"),
-         Arg.new("code", :string,
-           required: true,
-           nullable: true,
-           description: "The code the page asks for, for a sign-in that shows one"
-         )
+         Arg.new("auth_link", :string, required: true, description: "The sign-in's page")
        ]},
       description: "The sign-in started"
     )
@@ -1829,14 +1824,14 @@ defmodule Opus.Programs.Operations do
     end
   end
 
-  # A sign-in's page and code go to the caller alone, under keys every log
-  # and the request's record redact (`auth_link` and `code`,
-  # `Prima.Sanitizer`), so neither is kept.
+  # A sign-in's page goes to the caller alone, under a key every log and
+  # the request's record redact (`auth_link`, `Prima.Sanitizer`), so it is
+  # not kept.
   defp handle_sign_in(ctx, args) do
     with {:ok, name, row} <- shown_program(ctx, args) do
       case Opus.Brain.sign_in(ctx, row.id, row.epoch) do
-        {:ok, %{way: way, link: link, code: code}} ->
-          {:ok, %{name: name, way: way, auth_link: link, code: code}}
+        {:ok, %{way: way, link: link}} ->
+          {:ok, %{name: name, way: way, auth_link: link}}
 
         {:error, reason} ->
           {:error, brain_refusal(reason, name, :sign_in)}

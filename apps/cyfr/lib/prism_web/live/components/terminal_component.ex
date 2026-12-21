@@ -103,6 +103,34 @@ defmodule PrismWeb.TerminalComponent do
     |> assign(:terminal, Map.merge(shown, state))
   end
 
+  @doc """
+  End the session shown, as its frame's Close does: its ending comes to
+  the page as any other (`c:terminal_ended/2`), `:closed` once confirmed.
+  One already closing or ended is left as it is.
+  """
+  @spec close(Socket.t()) :: Socket.t()
+  def close(%{assigns: %{terminal: %{session: session, ended: nil, closing: nil}}} = socket),
+    do: closing(socket, session, close_task(socket, session))
+
+  def close(socket), do: socket
+
+  # The session's close, off the page's process, answered to it.
+  defp close_task(socket, session) do
+    ctx = socket.assigns.context
+    tag = CyfrWeb.ContextGuard.capture(ctx)
+    page = self()
+
+    {:ok, task} =
+      Task.Supervisor.start_child(Prism.TaskSupervisor, fn ->
+        result =
+          PrismWeb.Ops.run_to_end(ctx.instance, fn -> Opus.Programs.close(ctx, session) end)
+
+        send(page, {:terminal_closed, tag, session, result})
+      end)
+
+    task
+  end
+
   @doc "Show no frame: the page detaches, which ends nothing."
   @spec detach(Socket.t()) :: Socket.t()
   def detach(%{assigns: %{terminal: %{session: session}}} = socket) do
@@ -184,21 +212,8 @@ defmodule PrismWeb.TerminalComponent do
   defp on_event("terminal_dismiss", _params, socket),
     do: {:halt, socket.view.terminal_dismissed(socket)}
 
-  defp on_event("terminal_close", %{"session" => session}, socket) do
-    ctx = socket.assigns.context
-    tag = CyfrWeb.ContextGuard.capture(ctx)
-    page = self()
-
-    {:ok, task} =
-      Task.Supervisor.start_child(Prism.TaskSupervisor, fn ->
-        result =
-          PrismWeb.Ops.run_to_end(ctx.instance, fn -> Opus.Programs.close(ctx, session) end)
-
-        send(page, {:terminal_closed, tag, session, result})
-      end)
-
-    {:halt, closing(socket, session, task)}
-  end
+  defp on_event("terminal_close", %{"session" => session}, socket),
+    do: {:halt, closing(socket, session, close_task(socket, session))}
 
   defp on_event(_event, _params, socket), do: {:cont, socket}
 

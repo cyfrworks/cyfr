@@ -3031,6 +3031,101 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # Codex is signed in on a terminal its Sign in opens in its folder,
+    # which its driver runs its login on: the driver is asked for no sign-in
+    # over the wire. While that runs nothing is asked beside it; once it ends and
+    # the program's own account answer says it is signed in, the window goes
+    # back to its steps by itself, that step done and its check run.
+    test "Codex's Sign in opens its terminal on its login, and its account answer ends the step",
+         %{conn: conn, ctx: ctx} do
+      {fake, row, view, program} = codex!(conn, ctx)
+      view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+
+      assert_receive {:session, "open", %{"mode" => "terminal", "argv" => ["cyfr-sign-in"]},
+                      _fields},
+                     5_000
+
+      sign_in_terminal!(view)
+      pane = ~s(#set-up-window [data-test="set-up-own-terminal"])
+      assert has_element?(view, pane, "Sign in here. Close this when you are finished.")
+      refute has_element?(view, pane, "The other way")
+
+      assert words(view, pane <> ~s( [data-test="set-up-terminal-state"])) == [
+               "Not signed in yet"
+             ]
+
+      refute_received {:session, "open", %{"mode" => "run"}, _fields}
+
+      ScriptedBackends.end_sessions(fake, row.id)
+
+      drives!(
+        fake,
+        row,
+        fn ->
+          has_element?(view, ~s(#set-up-sign-in[data-done="true"]), "Signed in") and
+            has_element?(view, ~s(#set-up-check[data-done="true"])) and idle?(view)
+        end,
+        %{
+          "models" => &listed(&1["id"], listing(), row),
+          "check" => &%{"t" => "ready", "id" => &1["id"]}
+        }
+      )
+
+      refute has_element?(view, pane)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Close ends that login alone, never the terminal the person left open
+    # beside it, and then asks the program: the step says it is not signed
+    # in, and Sign in opens a login of its own again.
+    test "Codex's sign-in is ended by its Close, the program asked, and another terminal left alone",
+         %{conn: conn, ctx: ctx} do
+      {fake, row, view, program} = codex!(conn, ctx)
+      {:ok, own} = Opus.Programs.start(ctx, row.id, %{rows: 24, cols: 80, args: []})
+      view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+      first = sign_in_terminal!(view)
+      refute first == own
+      view |> element(~s([data-test="set-up-sign-in-close"]), "Close") |> render_click()
+      assert has_element?(view, "#set-up-sign-in", "Checking…")
+
+      lists!(
+        fake,
+        row,
+        fn -> has_element?(view, "#set-up-sign-in", "Not signed in yet") and idle?(view) end,
+        {:signed_out, @signed_out}
+      )
+
+      {:ok, running} = Opus.Programs.running(ctx)
+      assert for(%{session: session} <- running, do: session) == [own]
+      assert has_element?(view, ~s(#set-up-sign-in[data-done="false"]))
+
+      view
+      |> element(~s(#set-up-window [data-test="set-up-sign-in"]), "Sign in")
+      |> render_click()
+
+      refute sign_in_terminal!(view) in [first, own]
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    defp codex!(conn, ctx) do
+      fake = backends!()
+      row = brain_row!(ctx, "openai-codex")
+      # Its install named its version.
+      key = Arca.Cache.Keys.brain_known(Sanctum.Context.actor(ctx), row.id, row.epoch, :version)
+      :ok = Arca.Cache.put(key, "0.179.0", 600_000)
+      program = "#aqua-program-openai-codex"
+      {view, _html} = mount_athanor(conn, "/aqua")
+
+      lists!(
+        fake,
+        row,
+        fn -> has_element?(view, program <> ~s([data-state="signed_out"])) end,
+        {:signed_out, @signed_out}
+      )
+
+      {fake, row, view, program}
+    end
+
     # Set up's own terminal shows the person's running terminal of the row
     # when one runs, whichever open started it, so the kept folder never
     # runs a second of the program from here; once that terminal has
@@ -7634,10 +7729,8 @@ defmodule PrismWeb.AquaLiveTest do
     end
 
     # A sign-in's page whose host is not plain ASCII (a look-alike of the
-    # vendor's) is not drawn, and a device code with nothing left once its
-    # control and direction characters are taken out draws no box: each is
-    # said as the window's own sentence.
-    test "a sign-in page of a look-alike host and a device code of nothing are said, never drawn",
+    # vendor's) is not drawn: the window says so in its own sentence.
+    test "a sign-in page of a look-alike host is said, never drawn",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
       row = brain_row!(ctx, "claude-code")
@@ -7667,25 +7760,6 @@ defmodule PrismWeb.AquaLiveTest do
       refute has_element?(view, "#set-up-window a[href^='https://']")
       refute has_element?(view, "#set-up-code")
 
-      view |> element(~s(#set-up-window [data-test="set-up-sign-in"])) |> render_click()
-
-      drives!(
-        fake,
-        row,
-        fn -> has_element?(view, "#set-up-sign-in", "could not be shown here") end,
-        %{
-          "sign_in" =>
-            &%{
-              "t" => "signing_in",
-              "id" => &1["id"],
-              "way" => "device_code",
-              "link" => "https://claude.ai/device",
-              "code" => "\u202E\u0007"
-            }
-        }
-      )
-
-      refute has_element?(view, ~s([data-test="set-up-device-code"]))
       ScriptedBackends.end_sessions(fake, row.id)
       Cyfr.Test.Sandbox.end_views()
     end
@@ -7737,8 +7811,7 @@ defmodule PrismWeb.AquaLiveTest do
 
     # The sign-in's page and its code reach the person and the login, and
     # nothing else: the link only as an escaped href with its host apart,
-    # a device code in its own box with control and right-to-left
-    # characters stripped, neither in the page's assigns, a log, a record
+    # neither in the page's assigns, a log, a record
     # or a row once the sign-ins ended, one refused and one signed in; a
     # reload offers a new sign-in.
     test "a sign-in's link and code are drawn only where the person uses them and are kept in " <>
@@ -7749,11 +7822,9 @@ defmodule PrismWeb.AquaLiveTest do
       program = "#aqua-program-claude-code"
       page = "https://claude.ai/oauth/authorize?state=page-canary-c7a1"
       pasted = "code-canary-5f3d#state-canary-08e2"
-      device = "WXYZ-1234"
-      sent_device = "WXYZ\u202E-12\u000734"
       Prima.Test.Env.configure_logger(level: :debug)
 
-      {{waiting, drawn_device, held_waiting, ended, assigns, line}, log} =
+      {{waiting, held_waiting, ended, assigns, line}, log} =
         with_log([level: :debug], fn ->
           {view, _html} = mount_athanor(conn, "/aqua")
 
@@ -7786,27 +7857,19 @@ defmodule PrismWeb.AquaLiveTest do
 
           settled(fn -> has_element?(view, "#set-up-sign-in", "Wrong code.") end, "refused")
 
-          # A device code with a right-to-left override and a control
-          # character in it is drawn in its own labelled box, without them.
+          # Signed in again, the page is held while the person uses it.
           view |> element(~s(#set-up-window [data-test="set-up-sign-in"])) |> render_click()
 
           drives!(
             fake,
             row,
-            fn -> has_element?(view, ~s([data-test="set-up-device-code"])) end,
+            fn -> has_element?(view, ~s([data-test="set-up-waiting"])) end,
             %{
               "sign_in" =>
-                &%{
-                  "t" => "signing_in",
-                  "id" => &1["id"],
-                  "way" => "device_code",
-                  "link" => "https://claude.ai/device",
-                  "code" => sent_device
-                }
+                &%{"t" => "signing_in", "id" => &1["id"], "way" => "link", "link" => page}
             }
           )
 
-          drawn_device = texts(view, ~s([data-test="set-up-device-code"] code))
           held_waiting = held(set_up_assigns(view))
 
           # Driven until the page asked the program again after the
@@ -7829,16 +7892,15 @@ defmodule PrismWeb.AquaLiveTest do
           ended = render(view)
           assigns = held({:sys.get_state(view.pid).socket.assigns, set_up_assigns(view)})
           Cyfr.Test.Sandbox.end_views()
-          {waiting, drawn_device, held_waiting, ended, assigns, line}
+          {waiting, held_waiting, ended, assigns, line}
         end)
 
-      assert drawn_device == [device]
       assert line["code"] == pasted
 
       {:ok, records} = Sanctum.CallLog.list(ctx, tool: "programs")
       {:ok, decisions} = Sanctum.Decisions.list(ctx, [])
 
-      for canary <- [page, pasted, device, sent_device] do
+      for canary <- [page, pasted] do
         assert ChatFixture.leaks(canary,
                  page: ended,
                  assigns: assigns,
@@ -7851,10 +7913,10 @@ defmodule PrismWeb.AquaLiveTest do
       end
 
       # The scan finds what is there: the page was drawn while the person
-      # used it, the window held the device code while it was shown, and
-      # the code reached the login.
+      # used it, the window held it while it was shown, and the code
+      # reached the login.
       assert ChatFixture.leaks(page, page: waiting) == [{:term, :page}]
-      assert ChatFixture.leaks(device, assigns: held_waiting) == [{:term, :assigns}]
+      assert ChatFixture.leaks(page, assigns: held_waiting) == [{:term, :assigns}]
       assert ChatFixture.leaks(pasted, driver: line) == [{:term, :driver}]
 
       # A reload offers a sign-in again, never the old code field.

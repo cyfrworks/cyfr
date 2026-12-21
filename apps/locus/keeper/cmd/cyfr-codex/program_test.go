@@ -56,6 +56,19 @@ func TestTheProgramIsHeldToTheDriversFloor(t *testing.T) {
 	}
 }
 
+// Codex is signed in on its terminal: its login's page and code are the
+// person's to read there, and the driver reads neither, whatever way that
+// login writes them.
+func TestCodexIsSignedInOnItsTerminalAlone(t *testing.T) {
+	s := startProgram(t)
+	s.expect("hello")
+	s.send(map[string]any{"t": "sign_in", "id": "s1"})
+	if e := s.expect("refused"); e["reason"] != "OpenAI Codex signs in only on its own terminal; open it on the Programs page." {
+		t.Fatalf("the sign-in is the terminal's: %v", e)
+	}
+	s.end()
+}
+
 // A version the program names with a terminal's sequences and control
 // characters in it is no version, so a listing's refusal carries none of
 // them.
@@ -135,11 +148,12 @@ func codexHomeWithCurl(t *testing.T) string {
 
 // Codex's installer, run to install on the terminal and again to update,
 // sees CODEX_NON_INTERACTIVE set, so it never asks on a terminal whether to
-// start Codex, which the driver starts.
+// start Codex, which the driver starts, here on its device login, as CYFR
+// opens its sign-in.
 func TestCodexsInstallerSeesItsQuestionSwitchedOff(t *testing.T) {
 	home := codexHomeWithCurl(t)
 	_, tty := openPTY(t)
-	cmd := exec.Command(os.Args[0], "codex", "login", "--device-auth")
+	cmd := exec.Command(os.Args[0], "codex", brainwire.SignInWord)
 	cmd.Env = append(os.Environ(), driverMainEnv+"=1")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = tty, tty, tty
 	if err := cmd.Run(); err != nil {

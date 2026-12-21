@@ -3,7 +3,7 @@
 
 defmodule Opus.Brain.Wire do
   @moduledoc """
-  The brain wire, version 12, the holder's side (`Opus.Brain`): one JSON
+  The brain wire, version 13, the holder's side (`Opus.Brain`): one JSON
   object per line over a brain driver's `run` session, commands from the
   holder and events from the driver. `tests/fixtures/brain_wire.json` binds
   this module and every driver's side (`apps/locus/keeper/internal/brainwire`,
@@ -21,7 +21,7 @@ defmodule Opus.Brain.Wire do
   read.
   """
 
-  @version 12
+  @version 13
   @max_line_bytes 1_048_576
   @max_id_bytes 256
   @max_list 1_000
@@ -74,7 +74,7 @@ defmodule Opus.Brain.Wire do
   @kinds ~w(read edit run search fetch other)
   @accounts ~w(signed_in signed_out)
   # How a program's login goes on once it has named its page.
-  @ways ~w(link_code device_code link)
+  @ways ~w(link_code link)
   @error_types ~w(invalid_request authentication rate_limited overloaded provider_error unknown_model)
   @media_types %{
     "image" => ~w(image/jpeg image/png image/gif image/webp),
@@ -177,8 +177,7 @@ defmodule Opus.Brain.Wire do
        }},
     "forgot" => {~w(t id session), [], %{"id" => :id, "session" => :id}},
     "updated" => {~w(t id after), ~w(before), %{"id" => :id, "before" => :id, "after" => :id}},
-    "signing_in" =>
-      {~w(t id way link), ~w(code), %{"id" => :id, "way" => :way, "link" => :link, "code" => :id}},
+    "signing_in" => {~w(t id way link), [], %{"id" => :id, "way" => :way, "link" => :link}},
     "ready" => {~w(t id), [], %{"id" => :id}},
     "ending" => {~w(t why), [], %{"why" => :why}}
   }
@@ -256,8 +255,7 @@ defmodule Opus.Brain.Wire do
   @doc """
   How a program's login goes on once it has named its page, as a
   `signing_in` names it: `link_code`, the person pastes back the code the
-  page shows; `device_code`, the person enters there the code the answer
-  names; `link`, the person signs in there.
+  page shows; `link`, the person signs in there.
   """
   @spec ways() :: [String.t()]
   def ways, do: @ways

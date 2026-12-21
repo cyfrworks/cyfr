@@ -898,12 +898,11 @@ defmodule Opus.Brain do
   Start a sign-in of the program of the brain's row `row_id`, as it
   stood at `epoch`, with the program's own login, for the person at a
   screen (moduledoc, "Paths no turn admits"): `{:ok, %{way: way, link:
-  link, code: code}}` once the login has named its page, `link` that page
-  on its vendor's host, `way` one of `Opus.Brain.Wire.ways/0`, and `code`
-  the code the person enters on that page for a `"device_code"`, else
-  nil. The login goes on for that person's `code/4`, which ends it, for
+  link}}` once the login has named its page, `link` that page on its
+  vendor's host and `way` one of `Opus.Brain.Wire.ways/0`. The login goes
+  on for that person's `code/4`, which ends it, for
   `Opus.Brain.Wire.sign_in_wait_ms/0` at most; a later sign-in of the row
-  ends it first. Neither the page nor the code is kept or logged here.
+  ends it first. The page is not kept or logged here.
   `{:error, {:refused, reason}}` when the driver did not start it,
   `reason` its words; `{:error, :not_interactive}` for any other caller;
   `:not_standing` or `:unavailable` as `Opus.Programs.caller/1` answers;
@@ -913,7 +912,7 @@ defmodule Opus.Brain do
   an answer that did not come.
   """
   @spec sign_in(Sanctum.Context.t(), String.t(), pos_integer()) ::
-          {:ok, %{way: String.t(), link: String.t(), code: String.t() | nil}}
+          {:ok, %{way: String.t(), link: String.t()}}
           | {:error, term()}
   def sign_in(%Sanctum.Context{athanor_id: athanor_id, instance: instance} = ctx, row_id, epoch)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(row_id) and
@@ -930,8 +929,8 @@ defmodule Opus.Brain do
       wait = @once_ms + @link_ms + way_out() + @answer_margin_ms
 
       case call(pid, {:sign_in, owner, ctx.user_id, command, until}, wait) do
-        {:ok, %{"t" => "signing_in", "id" => ^id, "way" => way, "link" => link} = named} ->
-          {:ok, %{way: way, link: link, code: named["code"]}}
+        {:ok, %{"t" => "signing_in", "id" => ^id, "way" => way, "link" => link}} ->
+          {:ok, %{way: way, link: link}}
 
         {:ok, %{"t" => "refused", "reason" => reason}} ->
           {:error, {:refused, detail(reason)}}
@@ -956,7 +955,7 @@ defmodule Opus.Brain do
   @doc """
   Finish the sign-in `sign_in/3` started of the row `row_id` at `epoch`,
   for the person who started it: `code` the code the page showed, for a
-  `"link_code"` sign-in, nil for the other ways, whose login learns of
+  `"link_code"` sign-in, nil for a `"link"`, whose login learns of
   the sign-in itself. Once the login ended well, whether it signed the
   program in is the program's own account answer's to say, read by a
   listing (`models/2`): `{:ok, %{account: :signed_in, plan: plan}}` only

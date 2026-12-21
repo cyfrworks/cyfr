@@ -253,6 +253,9 @@ defmodule PrismWeb.ProgramsLive do
       |> assign(:set_up, nil)
       |> assign(:set_up_start, nil)
       |> assign(:terminal_refused, nil)
+      # The program asked whether the person signed it in on Set up's
+      # terminal, while it is (`looked/2`).
+      |> assign(:looking, nil)
       # The checks, installs and updates of programs that are out, each by its
       # process and its monitor (`Aqua.watch_program/2`).
       |> assign(:watching, [])
@@ -651,8 +654,8 @@ defmodule PrismWeb.ProgramsLive do
       else: unexpected(down, socket)
   end
 
-  def handle_info({:set_up, :terminal, name}, socket),
-    do: {:noreply, socket |> assign(:terminal_refused, nil) |> set_up_terminal(name)}
+  def handle_info({:set_up, :terminal, name, what}, socket),
+    do: {:noreply, socket |> assign(:terminal_refused, nil) |> set_up_terminal(name, what)}
 
   def handle_info({:set_up, :detach}, socket), do: {:noreply, set_up_detached(socket)}
 
@@ -683,6 +686,19 @@ defmodule PrismWeb.ProgramsLive do
   # is taken only through the guard, with the focus it was started under:
   # a stopped call carries none, so nothing is changed for it.
   def handle_async({:call, _working}, {:exit, _reason}, socket), do: {:noreply, socket}
+
+  # The program answered, or did not: what is known of it now is its
+  # owner's (`Aqua.known_program/2`).
+  def handle_async({:look, {name, tag}}, _answer, socket),
+    do:
+      CyfrWeb.ContextGuard.deliver(
+        unlooked(socket, name),
+        tag,
+        &{:noreply, refresh_servers(&1)}
+      )
+
+  defp unlooked(%{assigns: %{looking: name}} = socket, name), do: assign(socket, :looking, nil)
+  defp unlooked(socket, _another), do: socket
 
   # ————— a row's call —————
 
@@ -966,7 +982,8 @@ defmodule PrismWeb.ProgramsLive do
   defp answered(socket, {:open, _name}, {:ok, %{session: session}}),
     do: push_patch(socket, to: terminal_path(socket, session))
 
-  defp answered(socket, {:set_up_terminal, name}, result), do: set_up_opened(socket, name, result)
+  defp answered(socket, {:set_up_terminal, name, what}, result),
+    do: set_up_opened(socket, name, what, result)
 
   defp answered(socket, {:open, name}, {:error, :words_unread}),
     do: row_refused(socket, name, "The words after the command do not read.")
@@ -1414,35 +1431,68 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   # An ending, the shown session's or another's, moves what runs; the
-  # person may have signed in on Set up's terminal, so the list is read
-  # again once it ends.
+  # person may have signed in on Set up's terminal, so its program is
+  # asked once it ends.
   @impl PrismWeb.TerminalComponent
-  def terminal_ended(socket, %{panel: "set-up"}),
-    do: socket |> load_running() |> refresh_servers()
+  def terminal_ended(socket, %{panel: "set-up", name: name} = terminal),
+    do: socket |> SetUpComponent.terminal_left(terminal) |> load_running() |> looked(name)
 
   def terminal_ended(socket, _ended), do: load_running(socket)
 
+  # The program asked whether it is signed in, by its own account answer
+  # (`Aqua.program_listing/2`), off the page's process.
+  defp looked(socket, name) do
+    ctx = socket.assigns.context
+    tag = CyfrWeb.ContextGuard.capture(ctx)
+
+    socket
+    |> assign(:looking, name)
+    |> start_async(
+      {:look, {name, tag}},
+      fn ->
+        run_to_end(ctx.instance, fn -> Aqua.program_listing(ctx, %{"program" => name}) end)
+      end,
+      supervisor: Prism.TaskSupervisor
+    )
+  end
+
   # Set up's own terminal of the program: the owner attaches the person's
   # running one or starts one (`programs.open`'s `reuse`), so one kept
-  # folder never runs two of it from Set up, whichever screen asked.
-  defp set_up_terminal(socket, name) do
-    args = %{"name" => name, "rows" => 24, "cols" => 80, "reuse" => true}
-    call(socket, working({:open, name}), {:set_up_terminal, name}, "programs.open", args)
+  # folder never runs two of it from Set up, whichever screen asked; its
+  # sign-in's is always one of its own (`SetUpComponent.terminal_args/2`).
+  defp set_up_terminal(socket, name, what) do
+    args = SetUpComponent.terminal_args(name, what)
+    call(socket, working({:open, name}), {:set_up_terminal, name, what}, "programs.open", args)
   end
 
   # Shown in the window while it is open on that program; one that did not
   # open says why there.
-  defp set_up_opened(%{assigns: %{set_up: name}} = socket, name, {:ok, %{session: session}}),
-    do:
-      TerminalComponent.show(socket, %{session: session, name: name, panel: "set-up", back: nil})
+  defp set_up_opened(
+         %{assigns: %{set_up: name}} = socket,
+         name,
+         what,
+         {:ok, %{session: session}}
+       ),
+       do: TerminalComponent.show(socket, SetUpComponent.shown_terminal(name, what, session))
 
-  defp set_up_opened(%{assigns: %{set_up: name}} = socket, name, {:error, reason}),
+  defp set_up_opened(%{assigns: %{set_up: name}} = socket, name, _what, {:error, reason}),
     do: assign(socket, :terminal_refused, error_message(reason))
 
-  defp set_up_opened(socket, _name, _result), do: socket
+  defp set_up_opened(socket, _name, _what, _result), do: socket
 
-  defp set_up_detached(%{assigns: %{terminal: %{panel: "set-up"}}} = socket),
-    do: TerminalComponent.detach(socket)
+  # Set up's terminal given up. Its sign-in's is ended, and its program
+  # asked once it has (`terminal_ended/2`). Its own runs on, and the person
+  # may have signed in on it, so its program is asked now; one that ended
+  # was asked then.
+  defp set_up_detached(
+         %{assigns: %{terminal: %{panel: "set-up", sign_in: true, ended: nil}}} = socket
+       ),
+       do: TerminalComponent.close(socket)
+
+  defp set_up_detached(%{assigns: %{terminal: %{panel: "set-up"} = terminal}} = socket) do
+    socket = TerminalComponent.detach(socket)
+    if terminal.ended, do: socket, else: looked(socket, terminal.name)
+  end
 
   defp set_up_detached(socket), do: socket
 
@@ -1988,11 +2038,9 @@ defmodule PrismWeb.ProgramsLive do
         true -> :ready
       end
 
-    SetUpComponent.facts(
-      row,
-      server && server[:brain] && server[:brain].known,
-      assigns.terminal_refused
-    )
+    known = server && server[:brain] && server[:brain].known
+    known = if known && assigns.looking == name, do: %{known | account: :checking}, else: known
+    SetUpComponent.facts(row, known, assigns.terminal_refused)
   end
 
   # The program brains CYFR ships that no row has the name of yet.

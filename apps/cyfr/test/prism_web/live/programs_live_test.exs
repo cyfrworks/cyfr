@@ -1971,6 +1971,45 @@ defmodule PrismWeb.ProgramsLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # Codex's Sign in opens a terminal on its login here too; closing it
+    # ends that login and asks the program, whose own account answer the
+    # step then shows and the check follows.
+    test "Codex's Sign in opens a terminal on its login, and its Close ends it and asks the program",
+         %{conn: conn, athanor: athanor} do
+      fake = controller!()
+      row = brain_row!(athanor, "openai-codex")
+      known!(athanor, row, :version, "0.179.0")
+      known!(athanor, row, :account, :signed_out)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      view |> element(~s(tr[data-name="openai-codex"] [data-test="sign-in"])) |> render_click()
+
+      assert_receive {:session, "open", %{"mode" => "terminal", "argv" => ["cyfr-sign-in"]},
+                      _fields},
+                     5_000
+
+      assert eventually(fn ->
+               has_element?(view, ~s(#set-up-window [id$="-screen"][data-session]))
+             end)
+
+      view |> element(~s([data-test="set-up-sign-in-close"]), "Close") |> render_click()
+      assert has_element?(view, "#set-up-sign-in", "Checking…")
+
+      drives!(
+        fake,
+        row,
+        fn ->
+          has_element?(view, ~s(#set-up-sign-in[data-done="true"]), "Signed in") and
+            has_element?(view, ~s(#set-up-check[data-done="true"]))
+        end,
+        %{
+          "models" => &signed_in(&1["id"]),
+          "check" => &%{"t" => "ready", "id" => &1["id"]}
+        }
+      )
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # A driver's listing, signed in on the plan Max.
     defp signed_in(id),
       do: %{

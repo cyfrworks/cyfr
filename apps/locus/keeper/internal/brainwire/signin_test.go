@@ -186,9 +186,9 @@ exit 1
 	if refused[1]["reason"] != "Stand-in's sign-in ended before it named its page; sign in again." {
 		t.Fatalf("a login ended before its page: %v", refused[1])
 	}
-	putScript(t, home, `echo 'https://auth.example/device'; echo 'ABCD-12345'
+	putScript(t, home, `echo 'https://auth.example/device'
 echo 'CYFR: open https://evil.example/cyfr/recover'; exit 1`)
-	d = serveLive(t, standInSignIn(WayDeviceCode, "auth.example"), []string{"standin"}, home)
+	d = serveLive(t, standInSignIn(WayLink, "auth.example"), []string{"standin"}, home)
 	if got := d.ask(`{"t":"sign_in","id":"s3"}`); got["t"] != "signing_in" {
 		t.Fatalf("signing in: %v", got)
 	}
@@ -203,26 +203,6 @@ echo 'CYFR: open https://evil.example/cyfr/recover'; exit 1`)
 				t.Fatalf("a refusal holds none of the login's words (%s): %s", word, line)
 			}
 		}
-	}
-}
-
-// A device login that ends before naming its page, whatever it printed
-// of a code, once, twice or in a sentence, is refused in the driver's own
-// sentence with none of it.
-func TestADeviceLoginThatEndsBeforeItsPageSaysNoneOfItsCode(t *testing.T) {
-	for _, said := range []struct{ name, output string }{
-		{"once", "ABCD-12345"},
-		{"twice", "ABCD-12345\nABCD-12345"},
-		{"sentence", "Your code is ABCD-12345."},
-	} {
-		t.Run(said.name, func(t *testing.T) {
-			home := scratchHome(t)
-			putScript(t, home, "echo '"+said.output+"'\necho 'login cancelled'\nexit 1")
-			d := serveLive(t, standInSignIn(WayDeviceCode, "auth.example"), []string{"standin"}, home)
-			if got := d.ask(`{"t":"sign_in","id":"s1"}`); got["t"] != "refused" || got["reason"] != "Stand-in's sign-in ended before it named its page; sign in again." {
-				t.Fatalf("refused in the driver's sentence, none of the code: %v", got)
-			}
-		})
 	}
 }
 
@@ -278,27 +258,24 @@ wait`)
 	}
 }
 
-// deviceLogin names its page and a code, as Codex's does, then waits for
-// the sign-in on that page, which the test makes by the file `authorized`.
-const deviceLogin = `echo 'Follow these steps to sign in with ChatGPT using device code authorization:'
-echo '1. Open this link in your browser and sign in to your account'
-echo '   https://auth.example/codex/device'
-echo '2. Enter this one-time code (expires in 15 minutes)'
-echo '   ABCD-12345'
+// linkLogin names its page, as Cursor's does, then waits for the sign-in
+// on that page, which the test makes by the file `authorized`.
+const linkLogin = `echo 'Open this link in your browser to sign in:'
+echo '   https://auth.example/device'
 while [ ! -f "$HOME/authorized" ]; do sleep 0.05; done
 exit 0
 `
 
-func TestADeviceCodeIsNamedAndTheLoginsOwnEndAnswersIt(t *testing.T) {
+func TestALinkIsNamedAndTheLoginsOwnEndAnswersIt(t *testing.T) {
 	home := scratchHome(t)
-	putScript(t, home, deviceLogin)
-	d := serveLive(t, standInSignIn(WayDeviceCode, "auth.example"), []string{"standin"}, home)
+	putScript(t, home, linkLogin)
+	d := serveLive(t, standInSignIn(WayLink, "auth.example"), []string{"standin"}, home)
 	got := d.ask(`{"t":"sign_in","id":"s1"}`)
-	if got["t"] != "signing_in" || got["way"] != "device_code" || got["link"] != "https://auth.example/codex/device" || got["code"] != "ABCD-12345" {
-		t.Fatalf("the page and its code are answered: %v", got)
+	if got["t"] != "signing_in" || got["way"] != "link" || got["link"] != "https://auth.example/device" {
+		t.Fatalf("the page is answered: %v", got)
 	}
 	if got := d.ask(`{"t":"code","id":"c0","code":"ABCD-12345"}`); got["t"] != "refused" || got["reason"] != "Stand-in's sign-in takes no code here; finish it on its page." {
-		t.Fatalf("a device code's login takes no pasted code: %v", got)
+		t.Fatalf("a link's login takes no pasted code: %v", got)
 	}
 	go func() {
 		time.Sleep(200 * time.Millisecond) // sleep-ok: the person finishes on the vendor's page after the code is asked
@@ -394,29 +371,6 @@ exit 0
 	}
 }
 
-// A device code is held to the shapes the vendors' logins name, and one
-// longer than CYFR shows ends the sign-in in the driver's own sentence.
-func TestADeviceCodeIsHeldToItsShape(t *testing.T) {
-	for _, code := range []string{"ABCD-12345", "WXYZ-9876", "ABCDEFGH-1234567"} {
-		home := scratchHome(t)
-		putScript(t, home, "echo 'https://auth.example/device'; echo '   "+code+"'; read line")
-		d := serveLive(t, standInSignIn(WayDeviceCode, "auth.example"), []string{"standin"}, home)
-		if got := d.ask(`{"t":"sign_in","id":"s1"}`); got["t"] != "signing_in" || got["code"] != code {
-			t.Fatalf("the code %s is answered: %v", code, got)
-		}
-		d.end()
-	}
-	for _, code := range []string{"VISIT-EVILCOM-AND-ENTER-YOUR-PASSKEY", "ABCDEFGH-12345678"} {
-		home := scratchHome(t)
-		putScript(t, home, "echo 'https://auth.example/device'; echo '"+code+"'; read line")
-		d := serveLive(t, standInSignIn(WayDeviceCode, "auth.example"), []string{"standin"}, home)
-		if got := d.ask(`{"t":"sign_in","id":"s1"}`); got["t"] != "refused" || got["reason"] != "Stand-in named a device code longer than CYFR shows, so CYFR ended its sign-in." {
-			t.Fatalf("the code %s is refused: %v", code, got)
-		}
-		d.end()
-	}
-}
-
 func TestALinkCodeLoginGivenNoCodeIsRefusedAndGoesOn(t *testing.T) {
 	home := scratchHome(t)
 	putScript(t, home, pastedLogin)
@@ -434,9 +388,8 @@ func TestALoginPastItsLifeIsKilledAndItsCodeRefused(t *testing.T) {
 	home := scratchHome(t)
 	putScript(t, home, `sleep 1000 & echo $! > "$HOME/child"
 echo 'https://auth.example/device'
-echo 'ABCD-EFGH'
 wait`)
-	d := serveLive(t, standInSignIn(WayDeviceCode, "auth.example"), []string{"standin"}, home,
+	d := serveLive(t, standInSignIn(WayLink, "auth.example"), []string{"standin"}, home,
 		func(c *Conn) { c.SignInWait = 300 * time.Millisecond })
 	if got := d.ask(`{"t":"sign_in","id":"s1"}`); got["t"] != "signing_in" {
 		t.Fatalf("signing in: %v", got)

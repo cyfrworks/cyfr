@@ -413,7 +413,7 @@ defmodule PrismWeb.TypedSecretFramesTest do
 
   defp drawn!(browser, %{component: SetUpComponent}) do
     browser = click!(browser, "set_up", %{"program" => "claude-code"})
-    page = %{way: "link_code", link: "https://example.com/a", host: "example.com", code: nil}
+    page = %{way: "link_code", link: "https://example.com/a", host: "example.com"}
 
     Phoenix.LiveView.send_update(browser.page, SetUpComponent,
       id: "set-up",
