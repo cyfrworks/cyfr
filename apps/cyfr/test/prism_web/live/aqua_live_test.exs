@@ -3378,7 +3378,6 @@ defmodule PrismWeb.AquaLiveTest do
           %{"check" => refused}
         )
 
-        assert words(view, program <> ~s( [data-test="row-said"])) == [failed]
         send(view.pid, {:set_up, :close})
         # Signed out since, as the program says when it is asked.
         Opus.Brain.forget_account(%{

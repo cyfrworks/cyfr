@@ -78,15 +78,15 @@ defmodule PrismWeb.AquaLive do
 
   Two more it reads have no notice, and the page asks them itself: how a
   program stands, as the program answers a status, at this page's load, at a
-  press, once an install of it ended and at the end of its sign-in on a
-  terminal, and the models a key lists, as the catalogue answers this page's
+  press, once an install of it ended and once the person leaves a terminal
+  of it or that one ends, and the models a key lists, as the catalogue answers this page's
   ask.
 
   Programs and keys: a row for each program brain CYFR ships
   (`Opus.Programs.Definition.brains/0`), then each installed model
   reagent of Aqua's fixed brain list (`Aqua.providers/1`), a key someone
-  shared with the person first, each with its state and one button for
-  its next step. A program's button opens Set up
+  shared with the person first, each with its state and the buttons of
+  `SetUpComponent.row_button/1`. A program's button opens Set up
   (`PrismWeb.SetUpComponent`), the window that installs it, signs it in
   and checks that it answers, the program's row made first where none
   stands, which the person confirms in the page's system layer
@@ -1747,10 +1747,10 @@ defmodule PrismWeb.AquaLive do
   Programs and keys: what Aqua and its crew think with. A row for each
   program brain CYFR ships (`Opus.Programs.Definition.brains/0`), its
   state as this page's own ask of it answered (`AgentsComponent.known/4`)
-  and one button for its next step: Not installed, with Set up; Needs
-  sign-in, with Sign in, which opens Set up on its sign-in; Ready, with
-  the plan its account answer named, only once that answer said signed
-  in; Checking while it is asked. Then a row for each key: no key, with
+  and its buttons (`SetUpComponent.row_button/1`): Not installed, with
+  Set up; Needs sign-in, with Sign in, which opens Set up on its sign-in;
+  Ready, with the plan its account answer named, only once that answer said
+  signed in; Checking while it is asked. Then a row for each key: no key, with
   Add key, which opens the key's one field (`key_field/1`) for a key CYFR
   ships the definition of and leads to the Vault page for any other; a saved key as its provider answered its `models` call
   (`brain_state/1`), with Change key for the person's own, each leading
