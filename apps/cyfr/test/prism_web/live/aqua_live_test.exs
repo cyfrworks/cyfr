@@ -2567,6 +2567,17 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, "#set-up-install", "Checking…")
       assert has_element?(view, install <> "[disabled]", "Install")
       refute has_element?(view, offered)
+
+      # The window's call is linked to the page, so `end_views/0` does not
+      # wait for it: the check is answered before the test ends.
+      refused = &%{"t" => "refused", "id" => &1["id"], "reason" => "Not here."}
+
+      drives!(fake, row, fn -> has_element?(view, offered, "Install") and idle?(view) end, %{
+        "check" => refused,
+        "models" => refused
+      })
+
+      assert linked_tasks(view) == []
       Cyfr.Test.Sandbox.end_views()
     end
 
