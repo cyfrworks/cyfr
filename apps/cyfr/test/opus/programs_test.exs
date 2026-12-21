@@ -2795,7 +2795,7 @@ defmodule Opus.ProgramsTest do
       standing =
         nothing
         |> Map.take(~w(program version account plan connections offers unanswered)a)
-        |> Map.merge(%{program: :available, version: "2.1.337", account: :signed_in})
+        |> Map.merge(%{program: :available, version: "2.1.337", account: :signed_in, offers: []})
 
       known = %{
         standing: standing,
@@ -2804,7 +2804,8 @@ defmodule Opus.ProgramsTest do
         install: %{at: ~U[2026-12-09 09:00:00Z], reason: "Claude Code's installer failed."}
       }
 
-      all = nothing |> Map.merge(Map.delete(known, :standing)) |> Map.merge(standing)
+      all =
+        Map.merge(%{nothing | unsaid: false}, Map.merge(Map.delete(known, :standing), standing))
 
       places = [{row.id, row.epoch}, {row.id, row.epoch + 1}, {"mcp_another", row.epoch}]
 

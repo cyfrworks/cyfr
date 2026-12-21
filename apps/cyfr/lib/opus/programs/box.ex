@@ -223,7 +223,12 @@ defmodule Opus.Programs.Box do
   a program that loads the person's packs has them held for the lifetime
   first, in that process, by `Opus.Programs.Session.open/3`. The answer is
   given to the caller that asked while it waits inside its deadline and
-  its holder holds the owner. An open never given, however it failed, has its
+  its holder holds the owner. An open that asks to run `alone`, a brain
+  program's update, which writes the folder every other runs from, is refused
+  `:program_in_use` while the box holds any other lifetime of the owner's,
+  opening, given or still to be confirmed closed, and while it holds that one
+  any other open of the owner's is refused `:program_updating`: the box takes
+  one open at a time, so neither ever runs beside the other. An open never given, however it failed, has its
   lifetime closed, so whatever it started is ended and nothing of it
   starts later. A holder may ask again for a lifetime it was given, which
   the service answers while that process runs.
@@ -416,6 +421,8 @@ defmodule Opus.Programs.Box do
       sessions: %{},
       opens: %{},
       closing: %{},
+      # The lifetimes that run alone, of those held (`beside/2`).
+      alone: [],
       closed: %{},
       # Each drain waiting for its CYFR's closes ("Draining a CYFR"):
       # ref => %{instance, from, timer}.
@@ -677,6 +684,9 @@ defmodule Opus.Programs.Box do
           g != lifetime.generation or Map.has_key?(state.closing, lifetime) or
               Map.has_key?(state.closed, lifetime) ->
             {:reply, {:error, {:refused, :lifetime_over, nil}}, state}
+
+          refusal = beside(state, open) ->
+            {:reply, {:error, refusal}, state}
 
           true ->
             {:noreply, start_open(state, open)}
@@ -2683,12 +2693,34 @@ defmodule Opus.Programs.Box do
           end)
 
         tether(worker, box)
+        alone = if open.params[:alone], do: [lifetime | state.alone], else: state.alone
 
         %{
           state
-          | opens: Map.put(state.opens, ref, %{open | timer: timer, worker: worker})
+          | opens: Map.put(state.opens, ref, %{open | timer: timer, worker: worker}),
+            alone: alone
         }
     end
+  end
+
+  # Why an open may not run beside what the box holds of its owner, or nil
+  # ("Sessions"). A holder asks again for a lifetime it was given.
+  defp beside(state, %{lifetime: lifetime, params: params}) do
+    owner = owner_of(lifetime)
+    others? = fn held -> Enum.any?(held, &(&1 != lifetime and owner_of(&1) == owner)) end
+
+    cond do
+      others?.(state.alone) -> :program_updating
+      params[:alone] == true and others?.(held(state)) -> :program_in_use
+      true -> nil
+    end
+  end
+
+  # Every lifetime the box holds: opening, given or still to be confirmed
+  # closed.
+  defp held(state) do
+    Map.keys(state.sessions) ++
+      Map.keys(state.closing) ++ Enum.map(Map.values(state.opens), & &1.lifetime)
   end
 
   # A watcher that ends `worker` once `box` ends, however it ends, and
@@ -2890,7 +2922,9 @@ defmodule Opus.Programs.Box do
         if result == :ok do
           Enum.each(record.waiters, &GenServer.reply(&1, :ok))
           closed = Map.put(state.closed, lifetime, Process.monitor(record.holder))
-          settle_drains(%{state | closing: Map.delete(state.closing, lifetime), closed: closed})
+          closing = Map.delete(state.closing, lifetime)
+          alone = List.delete(state.alone, lifetime)
+          settle_drains(%{state | closing: closing, closed: closed, alone: alone})
         else
           closing = Map.put(state.closing, lifetime, %{record | inflight: nil})
           state = unanswered(%{state | closing: closing}, lifetime)
@@ -2919,10 +2953,7 @@ defmodule Opus.Programs.Box do
   # A drain is answered `:ok` once the box holds no lifetime of its CYFR:
   # none opening, given or still to be confirmed closed.
   defp settle_drains(state) do
-    held =
-      Map.keys(state.sessions) ++
-        Map.keys(state.closing) ++ Enum.map(Map.values(state.opens), & &1.lifetime)
-
+    held = held(state)
     answer_drains(state, fn instance -> not Enum.any?(held, &of_cyfr?(&1, instance)) end, :ok)
   end
 

@@ -467,7 +467,8 @@ defmodule Cyfr.Test.ScriptedBackends do
       plan: nil,
       connections: [],
       offers: [:update, :check],
-      unanswered: nil
+      unanswered: nil,
+      login: nil
     }
 
     key = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :standing)

@@ -634,7 +634,7 @@ defmodule PrismWeb.ProgramsLive do
   # A row expanded here and disabled elsewhere has its details read again:
   # a disabled row's `get` starts nothing, so it is read in place.
   def handle_info(%Cyfr.Bus.ProgramRows{}, socket) do
-    socket = refresh_servers(socket)
+    socket = socket |> refresh_servers() |> looks_moved()
     name = socket.assigns.expanded_name
 
     case Enum.find(socket.assigns.servers, &(&1[:name] == name)) do
@@ -666,9 +666,7 @@ defmodule PrismWeb.ProgramsLive do
   # A check, an install or an update is over, here or on another screen.
   def handle_info({:DOWN, monitor, :process, pid, _reason} = down, socket) do
     if {pid, monitor} in socket.assigns.watching do
-      socket = refresh_servers(socket)
-      names = for %{brain: %{}, name: name} <- socket.assigns.servers, do: name
-      {:noreply, Enum.reduce(names, socket, &look_moved(&2, &1))}
+      {:noreply, socket |> refresh_servers() |> looks_moved()}
     else
       unexpected(down, socket)
     end
@@ -714,7 +712,7 @@ defmodule PrismWeb.ProgramsLive do
   def handle_async({:look, {name, tag}}, _answer, socket),
     do:
       CyfrWeb.ContextGuard.deliver(
-        socket |> update(:asks, &List.keydelete(&1, name, 0)) |> next_look(),
+        socket |> unasked(name) |> next_look(),
         tag,
         &{:noreply, refresh_servers(&1)}
       )
@@ -1482,7 +1480,7 @@ defmodule PrismWeb.ProgramsLive do
         socket |> assign(:asks, [{name, by}]) |> next_look() |> marked()
 
       List.keymember?(out, name, 0) ->
-        socket |> assign(:asks, [{name, by} | waiting]) |> marked()
+        socket |> assign(:asks, [{name, :again} | waiting]) |> marked()
 
       true ->
         waiting = List.keydelete(waiting, name, 0)
@@ -1492,13 +1490,21 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   # Whether a brain's program that is on is asked as the page opens: no
-  # status has said how it stands, or the last one did not answer.
-  defp unsaid?(%{brain: %{known: known}, enabled: enabled}),
-    do:
-      enabled != false and not known.installing and known.install == nil and
-        (known.program == nil or known.unanswered != nil)
-
+  # status has said how it stands since something changed it, or the last
+  # one did not answer (`Opus.Brain.known/3`).
+  defp unsaid?(%{brain: %{known: %{unsaid: true}}, enabled: enabled}), do: enabled != false
   defp unsaid?(_server), do: false
+
+  # The ask out ended. One pressed for again meanwhile, by a person or a
+  # sign-in's end, is served by it, unless none is known to have answered: a
+  # sign-in ended as this one did, and that ask is of after it.
+  defp unasked(%{assigns: %{asks: [{name, by} | waiting]}} = socket, name) do
+    known = Aqua.known_program(socket.assigns.context, %{"program" => name})
+    again = if by == :again and known.unanswered != nil, do: [{name, :press}], else: []
+    assign(socket, :asks, again ++ waiting)
+  end
+
+  defp unasked(socket, name), do: update(socket, :asks, &List.keydelete(&1, name, 0))
 
   # The first that waits is asked, once none is out.
   defp next_look(%{assigns: %{asks: [{name, _by} | _waiting]}} = socket) do
@@ -1515,17 +1521,23 @@ defmodule PrismWeb.ProgramsLive do
 
   defp next_look(socket), do: socket
 
-  # A program an install left there, of which no status has said how it
-  # stands since: asked once, whichever word of that end came first.
-  defp look_moved(socket, name) do
-    case Enum.find(socket.assigns.servers, &(&1[:name] == name)) do
-      %{brain: %{known: %{version: version, offers: nil, unanswered: nil, installing: false}}}
-      when version != nil ->
-        looked(socket, name, :press)
+  # Each program that something changed since a status last said how it
+  # stands, an update or a turn's news of its account: asked once, whichever
+  # word of it came first. One that did not answer is asked at a press, and
+  # one of which nothing was ever said, a row still to be installed, not here.
+  defp looks_moved(socket) do
+    names = for %{brain: %{}, name: name} <- socket.assigns.servers, do: name
+    Enum.reduce(names, socket, &look_moved(&2, &1))
+  end
 
-      _known_or_none ->
-        socket
-    end
+  defp look_moved(socket, name) do
+    server = Enum.find(socket.assigns.servers, &(&1[:name] == name))
+
+    if server && unsaid?(server) &&
+         match?(%{unanswered: nil, program: p} when p != nil, server.brain.known) &&
+         not List.keymember?(socket.assigns.asks, name, 0),
+       do: looked(socket, name, :press),
+       else: socket
   end
 
   defp marked(socket), do: update(socket, :servers, &being_asked(&1, socket.assigns.asks))
@@ -1537,7 +1549,7 @@ defmodule PrismWeb.ProgramsLive do
       %{name: name, brain: %{known: known} = brain} = server ->
         nothing? = known.program == nil and known.unanswered == nil
         by = with {_name, by} <- List.keyfind(asks, name, 0), do: by
-        asking? = by == :press or (nothing? and (by != nil or known.asking))
+        asking? = by in [:press, :again] or (nothing? and (by != nil or known.asking))
         %{server | brain: %{brain | known: %{known | asking: asking?}}}
 
       server ->

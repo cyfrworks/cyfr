@@ -575,12 +575,15 @@ defmodule PrismWeb.AquaLive do
     |> ask_moved(name)
   end
 
-  # A program an install left there, of which no status has said how it
-  # stands since: asked once, whichever word of that end came first.
+  # A program that something changed since a status last said how it stands,
+  # an update or a turn's news of its account: asked once, whichever word of
+  # it came first. One that did not answer is asked at a press, and one of
+  # which nothing was ever said, a row still to be installed, not here.
   defp ask_moved(socket, name) do
-    if match?(%{version: v, offers: nil, unanswered: nil} when v != nil, known(socket, name)),
-      do: ask(socket, [{:ask, name, :press}]),
-      else: socket
+    if match?(%{unsaid: true, unanswered: nil, program: p} when p != nil, known(socket, name)) and
+         not is_map_key(asks(socket.assigns), name),
+       do: ask(socket, [{:ask, name, :press}]),
+       else: socket
   end
 
   # The check of `name` answered: it is out no more, nor is the run it was
@@ -931,7 +934,7 @@ defmodule PrismWeb.AquaLive do
   def handle_info(%Cyfr.Bus.AgentsChanged{}, socket), do: readiness_moved(socket, :rows)
 
   def handle_info(%Cyfr.Bus.ProgramRows{}, socket),
-    do: socket |> servers_moved() |> readiness_moved(:rows)
+    do: socket |> servers_moved() |> asked_moved() |> readiness_moved(:rows)
 
   def handle_info(%Cyfr.Bus.VaultEntryChanged{}, socket), do: readiness_moved(socket, :keys)
   def handle_info(%Cyfr.Bus.ShareChanged{}, socket), do: readiness_moved(socket, :keys)
@@ -1464,14 +1467,25 @@ defmodule PrismWeb.AquaLive do
   defp answered(socket), do: socket
 
   # A status ended: what is known of the program is read again, and it serves
-  # an ask of the same program that waited for it.
+  # an ask of the same program that waited for it, unless none is known to
+  # have answered: a sign-in ended as this one did, and that ask is of after
+  # it.
   defp told(socket, name) do
+    served? = known(socket, name).unanswered == nil
+
     socket
-    |> update(:waiting, &Enum.reject(&1, fn item -> match?({:ask, ^name, _by}, item) end))
+    |> update(
+      :waiting,
+      &Enum.reject(&1, fn item -> served? and match?({:ask, ^name, _by}, item) end)
+    )
     |> assign(:moved, make_ref())
     |> list_unlisted(name)
     |> next()
   end
+
+  # Each program that stands, asked where something changed it.
+  defp asked_moved(%{assigns: %{programs: programs, agents_read: read}} = socket),
+    do: programs |> standing(read) |> Enum.reduce(socket, &ask_moved(&2, &1))
 
   # Until Aqua is set up the page offers a program's models, and only a list
   # of this view authorizes one: a program that can be run is asked for its

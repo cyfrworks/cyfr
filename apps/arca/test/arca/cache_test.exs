@@ -54,6 +54,48 @@ defmodule Arca.CacheTest do
     end
   end
 
+  describe "update/3" do
+    test "gives what is kept, nil for none or an expired one, and keeps the answer" do
+      key = {:test, "key1"}
+      assert Cache.update(key, 60_000, &{:was, &1}) == :ok
+      assert Cache.get(key) == {:ok, {:was, nil}}
+      assert Cache.update(key, 60_000, &{:was, &1}) == :ok
+      assert Cache.get(key) == {:ok, {:was, {:was, nil}}}
+      :ok = Cache.put(key, "value", 0)
+      assert Cache.update(key, 60_000, &{:was, &1}) == :ok
+      assert Cache.get(key) == {:ok, {:was, nil}}
+    end
+
+    # A value written while another adds to it is given again, so neither's
+    # part is lost.
+    test "two that add to one value at an instant each keep their part" do
+      key = {:test, "key1"}
+      :ok = Cache.put(key, %{one: 0})
+      test = self()
+
+      first =
+        Task.async(fn ->
+          Cache.update(key, 60_000, fn kept ->
+            send(test, {:read, kept})
+
+            receive do
+              :go -> Map.put(kept, :two, 2)
+            after
+              5_000 -> kept
+            end
+          end)
+        end)
+
+      assert_receive {:read, %{one: 0}}, 5_000
+      :ok = Cache.update(key, 60_000, &Map.put(&1, :one, 1))
+      send(first.pid, :go)
+      assert_receive {:read, %{one: 1}}, 5_000
+      send(first.pid, :go)
+      assert Task.await(first) == :ok
+      assert Cache.get(key) == {:ok, %{one: 1, two: 2}}
+    end
+  end
+
   describe "put/3 with custom TTL" do
     test "respects custom TTL" do
       :ok = Cache.put({:test, "key1"}, "value", 100_000)

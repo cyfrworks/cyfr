@@ -538,49 +538,71 @@ defmodule Opus.BrainTest do
   end
 
   describe "what is known of the account" do
-    # A turn's program says of its account only that it needs a sign-in: one
-    # that started and one that ran claim no sign-in.
-    test "a start or a refused post that needs a sign-in says so, and no turn says signed in",
+    # What one request needs is that request's: another of the program's
+    # models may need no sign-in, so neither a start nor a refused post says
+    # anything of the program's account, whatever was known, nothing at all
+    # among it, and a configured key and what it is for stand.
+    test "a start and a refused post that need a sign-in say nothing of the program's account",
          %{fake: fake, ctx: ctx, row: row, binding: binding} do
-      known = fn -> Map.take(Brain.known(ctx, row.id, row.epoch), [:account, :plan]) end
-      brain = opened!(fake, row, binding)
-      assert :ok = Brain.write(brain, binding, %{"t" => "start", "gen" => 0, "config" => %{}})
-      assert %{"t" => "start"} = sent()
-      harness_started!(fake, row, brain, "boot-one", %{"version" => "2.1.323"})
-      assert known.() == %{account: nil, plan: nil}
+      known = fn ->
+        Map.take(Brain.known(ctx, row.id, row.epoch), [:account, :plan, :connections])
+      end
 
-      Scripted.stands!(ctx, row, account: :signed_in, plan: "max")
-      assert :ok = Brain.write(brain, binding, post(binding))
-      assert %{"t" => "post", "id" => id} = sent()
+      signed_out = %{"account" => "signed_out", "version" => "2.1.323"}
 
-      say(fake, row, %{
-        "t" => "refused",
-        "id" => id,
-        "reason" => "Sign it in.",
-        "account" => "signed_out"
-      })
+      for stands <- [
+            nil,
+            %{account: :unknown},
+            %{account: :key, connections: ["OpenAI"]},
+            %{account: :signed_in, plan: "max"},
+            %{account: :signed_out}
+          ] do
+        if stands, do: Scripted.stands!(ctx, row, stands)
+        before = known.()
+        brain = opened!(fake, row, binding)
+        assert :ok = Brain.write(brain, binding, %{"t" => "start", "gen" => 0, "config" => %{}})
+        assert %{"t" => "start"} = sent()
+        harness_started!(fake, row, brain, "boot-one", signed_out)
+        assert known.() == before
 
-      assert {"boot-one", [{seq, %{"t" => "refused"}}]} = batch(brain)
-      :ok = Brain.read_on(brain, "boot-one", seq)
-      assert known.() == %{account: :signed_out, plan: nil}
-      :ok = Brain.close(brain)
+        # A program nothing was known of is known to be there, and each page
+        # that shows it asks.
+        unless stands,
+          do: assert(%{program: :available, unsaid: true} = Brain.known(ctx, row.id, row.epoch))
 
-      Scripted.stands!(ctx, row, account: :signed_in)
-      brain = opened!(fake, row, binding)
-      assert :ok = Brain.write(brain, binding, %{"t" => "start", "gen" => 0, "config" => %{}})
-      assert %{"t" => "start"} = sent()
-      harness_started!(fake, row, brain, "boot-one", %{"account" => "signed_out"})
-      assert known.() == %{account: :signed_out, plan: nil}
-      :ok = Brain.close(brain)
+        assert :ok = Brain.write(brain, binding, post(binding))
+        assert %{"t" => "post", "id" => id} = sent()
+        refused = %{"t" => "refused", "id" => id, "reason" => "Sign it in."}
+        say(fake, row, Map.put(refused, "account", "signed_out"))
+        assert {"boot-one", [{seq, %{"t" => "refused"}}]} = batch(brain)
+        :ok = Brain.read_on(brain, "boot-one", seq)
+        assert known.() == before
+        :ok = Brain.close(brain)
+      end
+    end
 
-      # A program that cannot tell its account: what one request of it needs
-      # is that request's, and another of its models may need no sign-in.
-      Scripted.stands!(ctx, row, account: :unknown)
-      brain = opened!(fake, row, binding)
-      assert :ok = Brain.write(brain, binding, %{"t" => "start", "gen" => 0, "config" => %{}})
-      assert %{"t" => "start"} = sent()
-      harness_started!(fake, row, brain, "boot-one", %{"account" => "signed_out"})
-      assert known.() == %{account: :unknown, plan: nil}
+    # A program that starts, or runs a turn, is not signed out, whoever
+    # signed it in: that stands no more, and each page hears it and asks.
+    # Only a status says that it is signed in.
+    for ran <- [:start, :turn] do
+      @tag ran: ran
+      test "a #{ran} that ran takes back a known sign-out, and says no sign-in",
+           %{fake: fake, ctx: ctx, row: row, binding: binding, ran: ran} do
+        actor = Sanctum.Context.actor(ctx)
+        :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.program_rows(actor))
+        if ran == :start, do: Scripted.stands!(ctx, row, account: :signed_out)
+        brain = started!(fake, row, binding)
+
+        if ran == :turn do
+          Scripted.stands!(ctx, row, account: :signed_out)
+          idle = %{"t" => "idle", "gen" => 0, "work" => binding.turn_id, "answered" => []}
+          say(fake, row, Map.put(idle, "stop", "end_turn"))
+          assert {"boot-one", [{_seq, %{"t" => "idle"}}]} = batch(brain)
+        end
+
+        assert_receive %Cyfr.Bus.ProgramRows{kind: :changed}, 5_000
+        assert %{account: nil, unsaid: true} = Brain.known(ctx, row.id, row.epoch)
+      end
     end
 
     test "a start's version is known, and a start that names none leaves it",
@@ -697,14 +719,12 @@ defmodule Opus.BrainTest do
 
     for before <- [nil, :signed_out, :signed_in] do
       @tag before: before
-      test "an authentication error, an account read's failure, an idle after an error and a " <>
-             "start that names no account neither set nor clear it, known #{inspect(before)}",
+      test "an authentication error, an account read's failure and an idle after an error " <>
+             "neither set nor clear it, known #{inspect(before)}",
            %{fake: fake, ctx: ctx, row: row, binding: binding, before: before} do
-        if before, do: Scripted.stands!(ctx, row, account: before)
         known = fn -> Brain.known(ctx, row.id, row.epoch).account end
-
         brain = started!(fake, row, binding)
-        assert known.() == before
+        if before, do: Scripted.stands!(ctx, row, account: before)
 
         assert :ok = Brain.write(brain, binding, post(binding))
         assert %{"t" => "post", "id" => id} = sent()
@@ -2328,7 +2348,7 @@ defmodule Opus.BrainTest do
           ] do
         assert {:ok, standing} = status!(fake, ctx, row, says)
         known = Brain.known(ctx, row.id, row.epoch)
-        wants = Brain.nothing_known() |> Map.put(:offers, both) |> Map.merge(stands)
+        wants = %{Brain.nothing_known() | offers: both, unsaid: false} |> Map.merge(stands)
         assert known == wants, inspect(says)
         assert standing == Map.take(wants, Map.keys(standing)), inspect(says)
       end
@@ -3257,13 +3277,22 @@ defmodule Opus.BrainTest do
         Task.await(task, 10_000)
       end
 
-      words = "Claude Code's installer failed with status 6."
+      words = "Claude Code's installer did not finish. Install it again."
 
-      for program <- ["available", "unknown", "blocked"] do
+      # The version there now is known, and each page asks how it stands.
+      for {program, version} <- [
+            {"available", "2.1.337"},
+            {"unknown", nil},
+            {"outdated", "2.1.3"},
+            {"blocked", nil}
+          ] do
         assert {:error, _} = update.(%{"reason" => words, "program" => "missing"})
         assert %{reason: ^words} = known.().install
-        assert {:error, {:refused, ^words}} = update.(%{"reason" => words, "program" => program})
-        assert %{install: nil} = known.()
+        Scripted.stands!(ctx, row, account: :signed_in, version: "2.1.323")
+        says = if version, do: %{"version" => version}, else: %{}
+        says = Map.merge(says, %{"reason" => words, "program" => program})
+        assert {:error, {:refused, ^words}} = update.(says)
+        assert %{install: nil, version: ^version, unsaid: true} = known.()
         assert to_string(known.().program) == program
       end
 
@@ -3272,7 +3301,7 @@ defmodule Opus.BrainTest do
             "Claude Code is not installed in this row's folder yet; install it first.",
             "Claude Code's updater failed."
           ] do
-        before = known.()
+        before = %{known.() | offers: nil, unsaid: true}
         assert {:error, {:refused, ^words}} = update.(%{"reason" => words})
         assert known.() == before
         task = Task.async(fn -> Brain.check(ctx, row.id, row.epoch) end)
@@ -3598,6 +3627,179 @@ defmodule Opus.BrainTest do
       assert Task.await(task, 10_000) == {:error, :not_signed_in}
       given_back!(fake, ctx, row)
       assert Brain.known(ctx, row.id, row.epoch).account == :signed_out
+    end
+
+    # A status out when a sign-in ends may have read the account before it:
+    # its answer is dropped, and it and whoever asked since are given one
+    # asked after. Nothing says the old one meanwhile.
+    test "a status out when the sign-in on the terminal ends answers from after it",
+         %{fake: fake, ctx: ctx, row: row} do
+      Scripted.stands!(ctx, row, account: :signed_out)
+      early = Task.async(fn -> Brain.status(ctx, row.id, row.epoch) end)
+      %{"t" => "status", "id" => id} = once_driver!(fake, row)
+      signs_in!(ctx, row)
+      assert %{status: {holder, _monitor}} = Brain.watch(ctx, row.id, row.epoch)
+      late = Task.async(fn -> Brain.status(ctx, row.id, row.epoch) end)
+
+      wait_until(
+        fn -> match?(%{once: %{joined: [_one]}}, :sys.get_state(holder)) end,
+        5_000,
+        "the ask made after the end"
+      )
+
+      say(fake, row, account_of(id, "signed_out"))
+      assert %{"t" => "status", "id" => again} = once_driver!(fake, row)
+      assert again != id
+      assert [_one] = running_sessions(fake, row)
+      assert %{account: nil, unanswered: %{}} = Brain.known(ctx, row.id, row.epoch)
+      say(fake, row, account_of(again, "signed_in"))
+      assert {:ok, %{account: :signed_in}} = Task.await(early, 10_000)
+      assert {:ok, %{account: :signed_in}} = Task.await(late, 10_000)
+      assert %{account: :signed_in, unanswered: nil} = Brain.known(ctx, row.id, row.epoch)
+      given_back!(fake, ctx, row)
+    end
+
+    # The same by its code: the login's own ask waits on the row's one
+    # status, which an update waits for too.
+    test "a status out when a pasted code's login ends does not undo it, and no update runs beside",
+         %{fake: fake, ctx: ctx, row: row} do
+      signing = Task.async(fn -> Brain.sign_in(ctx, row.id, row.epoch) end)
+      {login, %{"t" => "sign_in", "id" => id}} = own_driver!(fake)
+      page = %{"t" => "signing_in", "id" => id, "way" => "link_code"}
+      tell(fake, login, Map.put(page, "link", "https://claude.ai/oauth/authorize?state=s"))
+      assert {:ok, _page} = Task.await(signing, 10_000)
+
+      early = Task.async(fn -> Brain.status(ctx, row.id, row.epoch) end)
+      {asked, %{"t" => "status", "id" => early_id}} = own_driver!(fake)
+      holder = signing(ctx, row)
+      coding = Task.async(fn -> Brain.code(ctx, row.id, row.epoch, "pasted-code#its-state") end)
+      %{"t" => "code", "id" => id} = sent()
+      tell(fake, login, %{"t" => "accepted", "id" => id})
+      ends!(holder, :normal)
+      flush_sessions()
+      updating = Task.async(fn -> Brain.update(ctx, row.id, row.epoch) end)
+      refute_receive {:session, "open", _update, _fields}, 300
+
+      tell(fake, asked, account_of(early_id, "signed_out"))
+      {asked, %{"t" => "status", "id" => again}} = own_driver!(fake)
+      assert [{^asked, _session}] = running_sessions(fake, row)
+      tell(fake, asked, account_of(again, "signed_in"))
+      assert Task.await(coding, 10_000) == {:ok, %{account: :signed_in, plan: nil}}
+      assert {:ok, %{account: :signed_in}} = Task.await(early, 10_000)
+
+      {updater, %{"t" => "update", "id" => update}} = own_driver!(fake)
+      assert [{^updater, _session}] = running_sessions(fake, row)
+      assert %{account: :signed_in} = Brain.known(ctx, row.id, row.epoch)
+      tell(fake, updater, installed(update))
+      assert {:ok, _did} = Task.await(updating, 10_000)
+    end
+
+    # The next session opened, its driver's hello written into it alone, and
+    # the command it was sent: rows' sessions side by side read their own.
+    defp own_driver!(fake) do
+      assert_receive {:session, "recv", %{"after" => 0, "session" => session}, _fields}, 5_000
+      tell(fake, session, hello())
+
+      assert_receive {:session, "send", %{"lines" => [line], "session" => ^session}, _fields},
+                     5_000
+
+      {session, Jason.decode!(line)}
+    end
+
+    defp tell(fake, session, event),
+      do: Scripted.write_session(fake, session, Jason.encode!(event))
+
+    # One asked as the row's status goes, its answer given already, is asked
+    # by a status of its own.
+    test "a status asked while the last one is on its way out is asked afresh",
+         %{fake: fake, ctx: ctx, row: row} do
+      first = Task.async(fn -> Brain.status(ctx, row.id, row.epoch) end)
+      %{"t" => "status", "id" => id} = once_driver!(fake, row)
+      Scripted.hold(fake, "close")
+      assert %{status: {holder, _monitor}} = Brain.watch(ctx, row.id, row.epoch)
+      say(fake, row, account_of(id, "signed_out"))
+      assert_receive {:held, "close", service}, 5_000
+      signs_in!(ctx, row)
+      late = Task.async(fn -> Brain.status(ctx, row.id, row.epoch) end)
+
+      wait_until(
+        fn -> Process.info(holder, :message_queue_len) != {:message_queue_len, 0} end,
+        5_000,
+        "the ask of the holder that goes"
+      )
+
+      send(service, :go)
+      assert {:ok, %{account: :signed_out}} = Task.await(first, 10_000)
+      assert %{"t" => "status", "id" => again} = once_driver!(fake, row)
+      say(fake, row, account_of(again, "signed_in"))
+      assert {:ok, %{account: :signed_in}} = Task.await(late, 10_000)
+      assert %{account: :signed_in, unanswered: nil} = Brain.known(ctx, row.id, row.epoch)
+    end
+
+    # The end of a sign-in on the row's terminal, as its owner says it.
+    defp signs_in!(ctx, row) do
+      :ok =
+        Brain.forget_account(%{
+          instance: ctx.instance,
+          athanor_id: ctx.athanor_id,
+          server_id: row.id,
+          epoch: row.epoch
+        })
+    end
+
+    defp account_of(id, account),
+      do: %{
+        "t" => "status",
+        "id" => id,
+        "program" => "available",
+        "offers" => [],
+        "version" => "2.1.353",
+        "account" => account
+      }
+
+    # An update owns the row's folder: what holds the row refuses it, and it
+    # refuses what comes, each in one sentence, with one session at a time.
+    test "an update runs beside no turn, terminal or sign-in of its row, and none beside it",
+         %{fake: fake, ctx: ctx, row: row, binding: binding} do
+      update = fn -> Brain.update(ctx, row.id, row.epoch) end
+      brain = opened!(fake, row, binding)
+      assert update.() == {:error, :program_in_use}
+      assert [_the_turn] = running_sessions(fake, row)
+      :ok = Brain.close(brain)
+      flush_sessions()
+
+      {{:ok, _page}, _holder} = signing_in!(fake, ctx, row)
+      assert update.() == {:error, :program_in_use}
+      :ok = Scripted.end_sessions(fake, row.id)
+      wait_until(fn -> signing(ctx, row) == nil end, 5_000, "the sign-in over")
+
+      {:ok, _terminal} = Opus.Programs.start(ctx, row.id, %{rows: 24, cols: 80, args: []})
+      assert update.() == {:error, :program_in_use}
+      :ok = Scripted.end_sessions(fake, row.id)
+      wait_until(fn -> Opus.Programs.running(ctx) == {:ok, []} end, 5_000, "the terminal over")
+      flush_sessions()
+
+      updating = Task.async(update)
+      assert %{"t" => "update", "id" => id} = once_driver!(fake, row)
+      assert Brain.open(binding) == {:error, :program_updating}
+      assert Brain.sign_in(ctx, row.id, row.epoch) == {:error, :program_updating}
+
+      assert Opus.Programs.start(ctx, row.id, %{rows: 24, cols: 80, args: []}) ==
+               {:error, :program_updating}
+
+      assert [_the_update] = running_sessions(fake, row)
+      say(fake, row, installed(id))
+      assert {:ok, _did} = Task.await(updating, 10_000)
+      # It is over, and the next turn opens.
+      assert {:ok, _brain} = Brain.open(binding)
+    end
+
+    defp flush_sessions do
+      receive do
+        {:session, _op, _message, _fields} -> flush_sessions()
+      after
+        0 -> :ok
+      end
     end
 
     # A program with no way to say, and one that did not: neither is a
