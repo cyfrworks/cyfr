@@ -797,15 +797,13 @@ defmodule PrismWeb.AquaLive do
 
   # What one check of this page's run answered, taken only under the focus
   # it was asked under; it is no longer out either way.
-  def handle_info({:checked, tag, name, answer}, socket) do
-    check = socket.assigns.checking[name]
-
-    CyfrWeb.ContextGuard.deliver(
-      check_over(socket, name),
-      tag,
-      &{:noreply, &1 |> checked(name, check, answer) |> list_unlisted(name)}
-    )
-  end
+  def handle_info({:checked, tag, name, answer}, %{assigns: %{checking: checking}} = socket),
+    do:
+      CyfrWeb.ContextGuard.deliver(
+        check_over(socket, name),
+        tag,
+        &{:noreply, &1 |> checked(name, checking[name], answer) |> list_unlisted(name)}
+      )
 
   # An ask ended and its word never came here (`{:look, watch}`): how the
   # program stands is known, and the list it last gave is its answer; one
