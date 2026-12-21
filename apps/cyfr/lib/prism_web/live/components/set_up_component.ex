@@ -63,17 +63,13 @@ defmodule PrismWeb.SetUpComponent do
   # (`Opus.Brain`), so whether one runs and how it ended are read from what
   # the page knows of it (`facts`): this window holds only that it was
   # pressed (`{:pressed, ref}`), until the owner is seen to hold it, its call
-  # ends or the bound of its answer passes (`@look_ms`), and the refusal its
+  # ends or the bound of its answer passes (`Opus.check_bound_ms/0`), and the refusal its
   # call answered, words the owner does not keep (a check's with the outcome
   # known when it came). An install also stands `:asked` while its row
   # waits on the person's confirmation. The sign-in also stands `{:waiting, page}`
   # while its login waits on the person, `page` the link, its host, the
   # way and a device code, `:finishing` while its code's call runs, and
   # `:code_refused` what stands under the code's field.
-  # How long a press waits to see its program's owner hold what it asked:
-  # the bound of a check's answer.
-  @look_ms 90_000
-
   @impl true
   def mount(socket) do
     {:ok,
@@ -172,7 +168,7 @@ defmodule PrismWeb.SetUpComponent do
 
   defp pressed(socket, step) do
     ref = make_ref()
-    send_update_after(__MODULE__, [id: socket.assigns.id, looked: ref], @look_ms)
+    send_update_after(__MODULE__, [id: socket.assigns.id, looked: ref], Opus.check_bound_ms())
     assign(socket, step, {:pressed, ref})
   end
 
@@ -186,11 +182,16 @@ defmodule PrismWeb.SetUpComponent do
   @impl true
   def handle_event("install", _params, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      if socket.assigns.facts[:row] == :program_missing do
-        send(self(), {:set_up, :create, socket.assigns.program.name})
-        {:noreply, pressed(socket, :install)}
-      else
-        {:noreply, install(socket)}
+      cond do
+        view(socket.assigns).install_off? ->
+          {:noreply, socket}
+
+        socket.assigns.facts[:row] == :program_missing ->
+          send(self(), {:set_up, :create, socket.assigns.program.name})
+          {:noreply, pressed(socket, :install)}
+
+        true ->
+          {:noreply, install(socket)}
       end
     end)
   end
@@ -216,8 +217,12 @@ defmodule PrismWeb.SetUpComponent do
 
   def handle_event("finish", _params, socket), do: {:noreply, socket}
 
-  def handle_event("check", _params, socket),
-    do: CyfrWeb.ContextGuard.guard(socket, &{:noreply, check(&1)})
+  def handle_event("check", _params, socket) do
+    CyfrWeb.ContextGuard.guard(
+      socket,
+      &{:noreply, if(view(&1.assigns).checking?, do: &1, else: check(&1))}
+    )
+  end
 
   def handle_event("own_terminal", _params, socket) do
     send(self(), {:set_up, :terminal, socket.assigns.program.name})
@@ -360,7 +365,7 @@ defmodule PrismWeb.SetUpComponent do
 
   # A call cancelled answered nothing: what cancelled it set the window
   # as it goes on (a new sign-in, its own terminal, a close). A check's
-  # press otherwise lost ends at its bound (`@look_ms`).
+  # press otherwise lost ends at its bound (`pressed/2`).
   def handle_async(_step, {:exit, _reason}, socket), do: {:noreply, socket}
 
   defp unpress_of(%{assigns: %{program: %{name: name}}} = socket, name, step),
@@ -852,7 +857,10 @@ defmodule PrismWeb.SetUpComponent do
       )
       |> assign(:terminal_running?, terminal_running?(assigns.terminal, program_name))
 
-    assign(assigns, :install_shows, install_shows(assigns))
+    assigns
+    |> assign(:install_shows, install_shows(assigns))
+    # Whether Install can be pressed, for its button and for its event.
+    |> assign(:install_off?, assigns.installed? or assigns.installing? or assigns.asked?)
   end
 
   # What step 1 shows below its title: which sentence says where the
@@ -955,7 +963,7 @@ defmodule PrismWeb.SetUpComponent do
                   type="button"
                   phx-click="install"
                   phx-target={@myself}
-                  disabled={@installing? or @asked?}
+                  disabled={@install_off?}
                   data-test="set-up-install"
                   class={button_class("primary", "sm")}
                 >

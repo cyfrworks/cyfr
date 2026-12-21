@@ -22,6 +22,7 @@ defmodule PrismWeb.ProgramsLiveTest do
   """
   use PrismWeb.ConnCase, async: false
 
+  import Cyfr.Test.AquaPage, only: [shows?: 3]
   import Cyfr.Test.ChatFixture, only: [held: 1]
   import Cyfr.Test.ScriptedBackends, only: [drives!: 4, sent!: 1]
 
@@ -1346,11 +1347,11 @@ defmodule PrismWeb.ProgramsLiveTest do
       view |> element(~s(tr[data-name="opencode"] [data-test="install"])) |> render_click()
       refused = "OpenCode's updater failed: npm's installer cache is gone"
 
-      drives!(fake, row, fn -> has_element?(view, "#set-up-install", refused) end, %{
+      drives!(fake, row, fn -> shows?(view, "#set-up-install", refused) end, %{
         "update" => &%{"t" => "refused", "id" => &1["id"], "reason" => refused}
       })
 
-      refute has_element?(view, ~s(#set-up-install [data-test="set-up-said"]), earlier)
+      refute shows?(view, "#set-up-install", earlier)
 
       # Another screen's install failed later: that is now the newest word.
       later = "OpenCode's installer failed. It last said: exit 7."
@@ -1365,12 +1366,12 @@ defmodule PrismWeb.ProgramsLiveTest do
       )
 
       Prima.Test.Wait.wait_until(
-        fn -> has_element?(view, "#set-up-install", later) end,
+        fn -> shows?(view, "#set-up-install", later) end,
         5_000,
         "the later failure"
       )
 
-      refute has_element?(view, ~s(#set-up-install [data-test="set-up-said"]), refused)
+      refute shows?(view, "#set-up-install", refused)
     end
 
     # The check after an install is its owner's (`Opus.Brain`): an install

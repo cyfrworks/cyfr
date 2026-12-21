@@ -142,7 +142,7 @@ defmodule PrismWeb.AquaLive do
   presses before it, so a person waits for at most the one thing out, and
   an answer to the ask out serves a press of the same program that waits
   for it; the page asks nothing while a program's terminal runs, and then
-  says Checking… of none. An ask ends within 90 seconds, answered or not,
+  says Checking… of none. An ask ends within its bound, answered or not,
   and it and a check are the program's, not the page's (`Opus.Brain`): a
   page that goes ends its wait and not the question, so what was learnt
   stands at the next visit, which waits for a check still out and starts
@@ -153,9 +153,9 @@ defmodule PrismWeb.AquaLive do
   while it runs the program says Installing…, the page asks it nothing, and
   once it is over the page asks it and says what it answered.
 
-  A page may lose the word that ends a wait. 90 seconds after a wait
-  began, the bound of an ask and of a check, it looks whether what it waits
-  for is over (`{:look, watch}`), and again each 90 seconds while it is
+  A page may lose the word that ends a wait. Once the bound of an ask and
+  of a check (`Opus.check_bound_ms/0`) has passed since a wait began, it looks whether what it waits
+  for is over (`{:look, watch}`), and again as long after while it is
   not: of a check or an install that is over it reads what is known of the
   program, and of an ask the list the program last gave, asking again only
   where it gave none. A key's List its models that is over reads No answer,
@@ -197,10 +197,6 @@ defmodule PrismWeb.AquaLive do
 
   # What step 2's model reads where the person has to choose one.
   @choose "Choose a model"
-
-  # How long after a wait began the page looks whether it is over: the bound
-  # of an ask and of a check.
-  @look_ms 90_000
 
   @impl true
   def mount(_params, _session, socket) do
@@ -414,18 +410,20 @@ defmodule PrismWeb.AquaLive do
 
   # Check again: every installed program, or the one named beside Aqua's
   # state, checked once, one after another, off the page's process and
-  # watched, as a key's press is (`watched/2`). One being checked already
-  # is not checked again. How each ended is known with its time
-  # (`Opus.Brain.check/3`).
+  # watched, as a key's press is (`watched/2`). One whose Check again could
+  # not be pressed (`AgentsComponent.check_off?/3`) is not checked. How each
+  # ended is known with its time (`Opus.Brain.check/3`).
   def handle_event("check_all", params, %{assigns: assigns} = socket) do
-    named = fn name -> params["program"] in [nil, name] end
-    names = Enum.filter(standing(assigns.programs, assigns.agents_read), named)
+    {standing, _accounts, known} = rows_known(assigns)
+    installs = Map.keys(assigns.installs)
 
-    busy? =
-      &(is_map_key(assigns.checking, &1) or is_map_key(assigns.installs, &1) or
-          known(socket, &1).install != nil)
+    names =
+      for name <- standing,
+          params["program"] in [nil, name],
+          not AgentsComponent.check_off?(known, installs, name),
+          do: name
 
-    {:noreply, check_programs(socket, Enum.reject(names, busy?))}
+    {:noreply, check_programs(socket, names)}
   end
 
   # The person asks for the model list again after it could not be read.
@@ -575,8 +573,10 @@ defmodule PrismWeb.AquaLive do
   defp check_known?({:run, _run, since}, %{at: at}), do: DateTime.compare(at, since) != :lt
   defp check_known?({:run, _run, _since}, nil), do: false
 
-  # The look at `watch`, a wait that begins now (`{:look, watch}`).
-  defp look_at(watch), do: Process.send_after(self(), {:look, watch}, @look_ms)
+  # The look at `watch`, a wait that begins now (`{:look, watch}`), once the
+  # bound of an ask and of a check has passed.
+  defp look_at(watch),
+    do: Process.send_after(self(), {:look, watch}, Opus.check_bound_ms())
 
   # What the page waits for, each a process with its monitor.
   defp awaited(%{out: out, checking: checking, installs: installs, key_asks: keys}) do
@@ -1715,7 +1715,7 @@ defmodule PrismWeb.AquaLive do
           size="sm"
           phx-click="check_all"
           data-test="check-all"
-          busy={Enum.all?(@installed, &is_map_key(@checking, &1))}
+          busy={Enum.all?(@installed, &AgentsComponent.checking?(@known, &1))}
           busy_label="Checking…"
         >
           Check again
@@ -1917,8 +1917,9 @@ defmodule PrismWeb.AquaLive do
     {standing, accounts, AgentsComponent.known(assigns.context, standing, accounts, checking)}
   end
 
-  # Why its program's last install failed, the owner's word; else the row's
-  # own notice; else, but while its program is being installed, why it last
+  # Why its program's last install failed, the owner's word; else, but
+  # while its program is being checked, the row's own notice; else, but
+  # while it is being installed, why it last
   # did not answer, why its list did not come, or what it said as it
   # answered signed out.
   defp row_said(name, said, listings, known) do
@@ -1932,6 +1933,7 @@ defmodule PrismWeb.AquaLive do
 
     cond do
       failed = SetUpComponent.install_failed(known) -> {:error, failed}
+      match?(%{checking: true}, known) -> nil
       said[name] -> said[name]
       match?(%{installing: true}, known) -> nil
       SetUpComponent.unanswered(known) -> {:error, SetUpComponent.why_unanswered(known, heard)}
@@ -2446,6 +2448,7 @@ defmodule PrismWeb.AquaLive do
           down={@down}
           heard={@heard}
           checking={Map.keys(@checking)}
+          installs={Map.keys(@installs)}
         />
 
         <%!-- Once Aqua is set up the programs and keys stand folded under

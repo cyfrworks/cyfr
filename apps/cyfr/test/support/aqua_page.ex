@@ -84,14 +84,39 @@ defmodule Cyfr.Test.AquaPage do
     :ok
   end
 
-  # The text of each element `selector` finds, trimmed.
+  # The text of each element `selector` finds, trimmed, less what the page
+  # keeps under it for its room alone, unseen and unread.
   def texts(view, selector) do
     view
     |> render()
     |> LazyHTML.from_fragment()
     |> LazyHTML.query(selector)
-    |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+    |> Enum.map(fn element ->
+      [{_tag, _attributes, children}] = LazyHTML.to_tree(element)
+      children |> seen() |> LazyHTML.from_tree() |> LazyHTML.text() |> String.trim()
+    end)
   end
+
+  # Whether an element `selector` finds shows `words`, read as `texts/2` does.
+  def shows?(view, selector, words), do: Enum.any?(texts(view, selector), &(&1 =~ words))
+
+  defp seen(nodes) do
+    for node <- nodes, not held?(node) do
+      case node do
+        {tag, attributes, children} -> {tag, attributes, seen(children)}
+        text_or_comment -> text_or_comment
+      end
+    end
+  end
+
+  defp held?({_tag, attributes, _children}) do
+    attributes = Map.new(attributes)
+
+    attributes["aria-hidden"] == "true" and
+      "invisible" in String.split(attributes["class"] || "")
+  end
+
+  defp held?(_text_or_comment), do: false
 
   # A section re-reads itself on a message the write sends after it
   # answers, so a card's new state is awaited rather than read at once.

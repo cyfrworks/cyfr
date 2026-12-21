@@ -316,9 +316,8 @@ defmodule Opus.Brain do
   @known_ms :timer.hours(24)
   # A cleanup's, a discovery's or a check's deadline, from when its caller
   # asked: all of it, the hold, the open, the write and the wait for the
-  # answer. With the way out it is within the 90 seconds the Aqua page
-  # says, and a driver's own bound on a check (`Wire.check_wait_ms/0`) is
-  # inside it.
+  # answer. How long its caller may wait is `check_bound_ms/0`, and a
+  # driver's own bound on a check (`Wire.check_wait_ms/0`) is inside it.
   @once_ms 60_000
   # An update's: the driver's bounds on the version read before it, the
   # updater and the version read after it (the wire's), so the driver's own
@@ -744,8 +743,7 @@ defmodule Opus.Brain do
   not come.
 
   A row is asked for its list once at a time, and the question ends
-  within 90 seconds (`@once_ms` and the way out), whoever still waits for
-  it (moduledoc, "Paths no turn admits").
+  within `check_bound_ms/0`, whoever still waits for it (moduledoc, "Paths no turn admits").
   """
   @spec models(Sanctum.Context.t(), String.t()) ::
           {:ok, listed()} | {:error, {:signed_out, String.t()}} | {:error, term()}
@@ -1006,13 +1004,20 @@ defmodule Opus.Brain do
   end
 
   @doc """
+  The most a check or a discovery takes, from its ask to its answer: its
+  deadline, the holder's way out and a margin.
+  """
+  @spec check_bound_ms() :: pos_integer()
+  def check_bound_ms, do: bound(@once_ms)
+
+  @doc """
   Check that the program of the brain's row `row_id` at `epoch` answers:
   one short message by its own words, for a person at a screen. `:ok`
   once it answered, `{:error, {:refused, reason}}` when it did not,
   `reason` the driver's kind and the program's own words, masked and
   bounded. However it ends, its end is known of the program (moduledoc,
-  "What is known of a program"), and it ends within 90 seconds, as a
-  discovery does. A row has one check at a time: one asked while another
+  "What is known of a program"), and it ends within `check_bound_ms/0`,
+  as a discovery does. A row has one check at a time: one asked while another
   runs is given that one's answer. One of a program being installed, or
   whose last install failed, is refused (`:installing`, `:not_installed`)
   and asks nothing. The rest as `update/3`. It says nothing of the
@@ -1229,8 +1234,10 @@ defmodule Opus.Brain do
   # and a margin, since the holder answers on its way out.
   defp ask_once(pid, message, deadline_ms \\ @once_ms) do
     until = System.monotonic_time(:millisecond) + deadline_ms
-    call(pid, message.(until), deadline_ms + way_out() + @answer_margin_ms)
+    call(pid, message.(until), bound(deadline_ms))
   end
+
+  defp bound(deadline_ms), do: deadline_ms + way_out() + @answer_margin_ms
 
   defp call(pid, message, timeout) do
     GenServer.call(pid, message, timeout)
