@@ -38,8 +38,11 @@ with exactly its members.
   `idle` names both posts.
 - An ask of CYFR's tool comes through the stub with its arguments, held, and
   is answered by an `answer`, which reaches Codex as the call's result.
-- What Codex asks the person in a turn is answered by nobody: the driver
-  ends `asked`, the turn interrupted and the thread left in Codex's way.
+- What Codex asks the person in a turn is their question, in Codex's words
+  and with its own choices: a choice and a decline reach Codex as its
+  answers, once; a question the program withdraws is unasked; and one a
+  Stop finds waiting is answered by nobody, the turn interrupted and the
+  thread left in Codex's way.
 - A start of a session the person's packs are bound into
   (/run/cyfr/scrolls, held and named as Opus holds them) names each pack's
   `skills/` to Codex before the thread starts, and a turn's post lists the
@@ -378,14 +381,43 @@ def main():
         d.send({"t": "forget", "id": "obx_2", "session": other})
         expect(d.expect("refused", "the running thread is not forgotten")["id"] == "obx_2", "by its id")
 
-        # ————— what Codex asks the person is answered by nobody —————
-        d.send({"t": "post", "id": "stp_post_7", "work": "trn_brain_3", "content": [{"type": "text", "text": "patch"}]})
-        expect(d.until("ending")[-1] == json.loads(ending("asked")), "the driver ends asked")
+        # ————— what Codex asks the person is their question —————
+        def question(id, words):
+            d.send({"t": "post", "id": id, "work": "trn_brain_3", "content": [{"type": "text", "text": words}]})
+            return [e for e in d.until("question") if e["t"] == "question"][0]
+        asked = question("stp_post_7", "approve")
+        expect(asked["kind"] == "permission" and asked["work"] == "trn_brain_3"
+               and [(o["label"], o["is"]) for o in asked["options"]] == [("Yes, proceed", "allow_once"),
+               ("Yes, and don't ask again for commands that start with `touch out.txt`", "allow_always"),
+               ("No, and tell Codex what to do differently", "reject_once")],
+               "a command's approval is the person's, with Codex's own choices in its order", asked)
+        d.send({"t": "reply", "id": "rpl_1", "question": asked["question"], "outcome": "chosen", "choice": "0"})
+        turn = d.until("idle")
+        said = [json.loads(e["text"][len("answered "):]) for e in turn if e["t"] == "said" and e["text"].startswith("answered ")]
+        expect(turn[0] == {"t": "accepted", "id": "rpl_1"} and said == [{"decision": "accept"}],
+               "the choice reaches Codex as its answer", turn)
+        asked = question("stp_post_8", "form")
+        expect(asked["kind"] == "form" and asked["decline"] is True and [f["name"] for f in asked["form"]["fields"]] == ["colour", "name"],
+               "a server's form is the person's form", asked)
+        d.send({"t": "reply", "id": "rpl_2", "question": asked["question"], "outcome": "declined"})
+        turn = d.until("idle")
+        said = [json.loads(e["text"][len("answered "):]) for e in turn if e["t"] == "said" and e["text"].startswith("answered ")]
+        expect(turn[0] == {"t": "accepted", "id": "rpl_2"} and said == [{"action": "decline", "content": None, "_meta": None}],
+               "a decline reaches Codex as its own", turn)
+        asked = question("stp_post_9", "withdraw")
+        turn = d.until("idle")
+        expect([e for e in turn if e["t"] == "unasked"] == [{"t": "unasked", "gen": 6, "work": "trn_brain_3", "question": asked["question"]}],
+               "a question the server withdrew is unasked", turn)
+        d.send({"t": "reply", "id": "rpl_3", "question": asked["question"], "outcome": "declined"})
+        expect(d.expect("refused", "a reply to it reaches nothing")["id"] == "rpl_3", "by its id")
+        question("stp_post_10", "hold")
         seen += d.lines
         d.close()
         eventually(lambda: not harnesses(stack), "the asking session's app-server to end")
-        expect(home_has(c, ".codex/fake-left") and not home_has(c, ".codex/fake-patch-answered"),
-               "the turn was interrupted and the thread left, and the request answered by nothing")
+        status, answer = c.mcp(OWNER, "probe", key="folder", home_id=HOME).call("run", {"argv": ["/bin/sh", "-c", 'cat "$HOME/.codex/fake-answered"']})
+        answers = json.loads(answer["result"]["content"][0]["text"])["stdout"].split()
+        expect(home_has(c, ".codex/fake-left") and len(answers) == 2,
+               "the question a Stop found waiting was answered by nobody, its turn interrupted and the thread left", answers)
 
         # ————— a command the wire refuses ends the driver —————
         for i, refused in enumerate(r for r in VECTORS["refuse"] if r["from"] == "holder"):

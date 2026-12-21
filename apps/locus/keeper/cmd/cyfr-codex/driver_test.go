@@ -821,31 +821,6 @@ func TestUsageIsTheThreadsTotalAndUnknownStaysUnknown(t *testing.T) {
 	}
 }
 
-// Whatever Codex asks the person in a turn is answered by nobody: the
-// driver ends `asked`, the native turn is stopped in Codex's own way, and
-// no answer to the request, a grant or a refusal, is written.
-func TestAQuestionForThePersonEndsTheDriverUnanswered(t *testing.T) {
-	for _, method := range []string{"item/commandExecution/requestApproval", "item/fileChange/requestApproval", "execCommandApproval",
-		"applyPatchApproval", "item/permissions/requestApproval", "mcpServer/elicitation/request", "item/tool/requestUserInput", "item/aNewKind/ask"} {
-		t.Run(method, func(t *testing.T) {
-			s := startDriver(t)
-			startFresh(s, map[string]any{})
-			work(s, "stp_work", "trn_1")
-			postText(s, "stp_post", "trn_1", "asks "+method)
-			if why := s.why(); why != "asked" {
-				t.Fatalf("the driver ends asked: %v", why)
-			}
-			if status := s.exit(); status != 1 {
-				t.Fatalf("with 1: %d", status)
-			}
-			all := asked(s.home)
-			if after := all[slices.Index(all, "turn/start")+1:]; !reflect.DeepEqual(after, []string{"turn/interrupt", "thread/unsubscribe"}) {
-				t.Fatalf("the turn is interrupted and the request answered by nothing: %v", after)
-			}
-		})
-	}
-}
-
 // A request that asks the person nothing is refused, with nothing of a
 // token or a clock given, and the turn goes on.
 func TestARequestThatAsksNobodyIsRefusedAndTheTurnGoesOn(t *testing.T) {
@@ -1082,7 +1057,7 @@ func TestAStartNamingNoModelOrEffortSendsNeither(t *testing.T) {
 		"thread": map[string]any{"approvalPolicy": "never", "sandbox": "danger-full-access", "developerInstructions": "be brief",
 			"config": map[string]any{"mcp_servers": map[string]any{"cyfr": map[string]any{"command": "/opt/cyfr/bin/cyfr-stub",
 				"args": []any{"--socket", s.d.socketName}, "required": true, "supports_parallel_tool_calls": true, "omit_tools_from": []any{"deferred"},
-				"tool_timeout_sec": float64(2592000), "tool_input_schema_max_bytes": float64(1048576)}}}},
+				"tool_timeout_sec": float64(2592000), "tool_input_schema_max_bytes": float64(1048576), "default_tools_approval_mode": "approve"}}}},
 		"turn": map[string]any{"threadId": session, "clientUserMessageId": brainwire.PostUUID("stp_post"),
 			"input": []any{map[string]any{"type": "text", "text": "params", "text_elements": []any{}}}},
 	}

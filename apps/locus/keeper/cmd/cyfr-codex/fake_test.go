@@ -7,6 +7,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"fmt"
@@ -46,7 +47,11 @@ import (
 //	counts    sends a total missing a count, one with none, a reroute, then a whole one
 //	early     calls CYFR's `files` before its item is written, then writes it
 //	withdrawn calls CYFR's `files` and ends the call before it is answered, then the turn
-//	asks M    sends the request M, which asks the person something, and waits
+//	asks K    asks the person the question of kind K (questionOf), as Codex
+//	          sends it, and replies with the answer it was given; one of
+//	          kind "withdrawn" is withdrawn by Codex once a steer comes, and
+//	          every answer is kept, as received, in `$HOME/answered`; a
+//	          steer naming "stopped" ends its turn interrupted instead
 //	unasked   sends the requests that ask the person nothing, then replies with the answers' codes
 //	stranger  has a sub-agent's thread call CYFR's tool, then replies with the answer
 //	child     a sub-agent's thread starts a turn and counts its usage, then it replies
@@ -334,8 +339,44 @@ func fakeCodex() int {
 			}
 			reply(turn, said)
 		case strings.HasPrefix(words, "asks "):
-			ask(strings.TrimPrefix(words, "asks "), map[string]any{"threadId": thread.id, "turnId": turn, "itemId": "cmd_2", "questions": []any{}})
-			return
+			kind := strings.TrimPrefix(words, "asks ")
+			if kind == "file" {
+				patch := map[string]any{"type": "fileChange", "id": "patch_q", "status": "inProgress",
+					"changes": []any{map[string]any{"path": "notes.md", "kind": map[string]any{"type": "add"}, "diff": "x\n"}}}
+				notify("item/started", map[string]any{"threadId": thread.id, "turnId": turn, "item": patch})
+			}
+			method, params := questionOf(kind, thread.id, turn)
+			answersMu.Lock()
+			id := asked + 1
+			answersMu.Unlock()
+			waiting := call(method, params)
+			if kind == "withdrawn" {
+				// Withdrawn at the first steer, the turn going on to the
+				// second.
+				<-thread.steered
+				answersMu.Lock()
+				delete(answers, fmt.Sprint(id))
+				answersMu.Unlock()
+				notify("serverRequest/resolved", map[string]any{"requestId": id})
+				<-thread.steered
+				reply(turn, "withdrawn")
+				break
+			}
+			var answer struct {
+				Result json.RawMessage `json:"result"`
+			}
+			select {
+			case got := <-waiting:
+				_ = json.Unmarshal(got, &answer)
+			case steer := <-thread.steered:
+				// Codex ends the turn itself, the question with it, and
+				// says nothing of the request.
+				if strings.Contains(steer, "stopped") {
+					complete(turn, "interrupted", nil)
+					return
+				}
+			}
+			reply(turn, "answered "+string(answer.Result))
 		case strings.Contains(words, "hello"):
 			reply(turn, fmt.Sprintf("Hello from the fake Codex: policy %s/%s, tools %s, model %s, effort %v, instructions %q",
 				thread.policy, thread.sandbox, strings.Join(thread.tools, ","), thread.model, params["effort"], thread.instructions))
@@ -562,6 +603,10 @@ func fakeCodex() int {
 			}
 			switch {
 			case m.Method == "" && len(m.ID) > 0:
+				if held, err := os.OpenFile(filepath.Join(os.Getenv("HOME"), "answered"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+					held.Write(append(bytes.TrimSpace(line), '\n'))
+					held.Close()
+				}
 				answersMu.Lock()
 				ch := answers[string(m.ID)]
 				delete(answers, string(m.ID))
@@ -878,6 +923,65 @@ func fakeCodex() int {
 			return 0
 		}
 	}
+}
+
+// questionOf is a question of the kind `kind`, the request Codex sends for
+// it and its parameters, as Codex 0.179.0 sent each (rig p10 to p13).
+func questionOf(kind, thread, turn string) (string, map[string]any) {
+	where := map[string]any{"threadId": thread, "turnId": turn}
+	with := func(more map[string]any) map[string]any {
+		for k, v := range where {
+			more[k] = v
+		}
+		return more
+	}
+	read := func(s string) any {
+		var v any
+		_ = json.Unmarshal([]byte(s), &v)
+		return v
+	}
+	command := func(decisions string) map[string]any {
+		return with(map[string]any{"kind": "command", "itemId": "call_q", "startedAtMs": 1797895505681, "environmentId": "local",
+			"reason": "To make the file", "command": "/bin/bash -lc 'touch out.txt'", "cwd": "/work",
+			"proposedExecpolicyAmendment": []any{"touch", "out.txt"}, "availableDecisions": read(decisions)})
+	}
+	form := func(schema string) map[string]any {
+		return with(map[string]any{"serverName": "mine", "environmentId": nil, "mode": "form", "_meta": nil,
+			"message": "Which colour shall the label be?", "requestedSchema": read(schema)})
+	}
+	const fields = `{"type": "object", "properties": {"agree": {"type": "boolean"}, "colour": {"type": "string", "enum": ["blue", "green"], "enumNames": ["Blue", "Green"]}, "count": {"type": "integer"}, "mail": {"type": "string", "title": "Mail", "description": "Where to write", "format": "email"}, "name": {"type": "string", "title": "Your name"}, "size": {"type": "string", "oneOf": [{"const": "s", "title": "Small"}, {"const": "l", "title": "Large"}]}, "tags": {"type": "array", "items": {"type": "string", "enum": ["a", "b"]}}}, "required": ["name"]}`
+	switch kind {
+	case "command":
+		return "item/commandExecution/requestApproval", command(`["accept", {"acceptWithExecpolicyAmendment": {"execpolicy_amendment": ["touch", "out.txt"]}}, "cancel"]`)
+	case "network":
+		params := command(`["accept", "acceptForSession", {"applyNetworkPolicyAmendment": {"network_policy_amendment": {"host": "example.com", "action": "allow"}}}, {"applyNetworkPolicyAmendment": {"network_policy_amendment": {"host": "example.com", "action": "deny"}}}, "decline", "cancel"]`)
+		params["networkApprovalContext"] = map[string]any{"host": "example.com", "protocol": "https"}
+		return "item/commandExecution/requestApproval", params
+	case "undecided":
+		params := command(`[]`)
+		delete(params, "availableDecisions")
+		return "item/commandExecution/requestApproval", params
+	case "new decision":
+		return "item/commandExecution/requestApproval", command(`["accept", "acceptForever"]`)
+	case "file":
+		return "item/fileChange/requestApproval", with(map[string]any{"itemId": "patch_q", "startedAtMs": 1797895505679, "reason": nil, "grantRoot": nil})
+	case "permissions":
+		return "item/permissions/requestApproval", with(map[string]any{"itemId": "call_p", "environmentId": "local", "startedAtMs": 1797895521688,
+			"cwd": "/work", "reason": "To reach the web", "permissions": read(`{"network": {"enabled": true}, "fileSystem": null}`)})
+	case "tool":
+		return "mcpServer/elicitation/request", with(map[string]any{"serverName": "mine", "environmentId": nil, "mode": "form",
+			"_meta":   read(`{"codex_approval_kind": "mcp_tool_call", "persist": ["session", "always"], "tool_name": "ask", "tool_description": "x", "tool_params": {"path": "a.txt"}, "tool_params_display": []}`),
+			"message": "Allow the mine MCP server to run tool \"ask\"?", "requestedSchema": read(`{"type": "object", "properties": {}}`)})
+	case "form", "withdrawn":
+		return "mcpServer/elicitation/request", form(fields)
+	case "odd form":
+		return "mcpServer/elicitation/request", form(`{"type": "object", "properties": {"where": {"type": "object"}}}`)
+	case "url":
+		return "mcpServer/elicitation/request", with(map[string]any{"serverName": "mine", "mode": "url", "_meta": nil, "message": "Sign in", "url": "https://example.com", "elicitationId": "e1"})
+	case "input":
+		return "item/tool/requestUserInput", with(map[string]any{"itemId": "call_i", "questions": []any{}})
+	}
+	return kind, with(map[string]any{})
 }
 
 // serverGiven is the one MCP server a thread's configuration adds and the
