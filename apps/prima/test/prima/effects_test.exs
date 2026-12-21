@@ -52,6 +52,7 @@ defmodule Prima.EffectsTest do
     Prima.LocusBackends => {:encryption_iv, [:entropy]},
     Prima.WorkerAuth => {:encryption_iv, [:entropy]},
     Prima.WIT => {:compile_time, [:file]},
+    Prima.Drivers => {:compile_time, [:file]},
     Prima.Version => {:compile_time, [:mix]},
     # The test seams' gate: its macro reads the test permission while the
     # module that calls it compiles (`Application.compile_env/4`), and its

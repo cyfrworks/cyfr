@@ -531,6 +531,15 @@ defmodule Prima.RefusalTest do
      "Ada reached a usage or rate limit. It answers again once the limit lifts. Another model " <>
        "may meet the same limit; to try one, press Edit on the crew member's row on the Aqua " <>
        "page. Ada could not answer: Slow down."},
+    # A plan used up is not the limit that lifts by waiting a moment.
+    {{:harness, "Aqua", {:provider, "usage_limited", "It resets on Monday."}}, :unavailable,
+     "Aqua used up what its plan or key allows. It answers again once that resets or is raised; " <>
+       "to use another program or key, press Edit on the crew member's row on the Aqua page. " <>
+       "Aqua could not answer: It resets on Monday."},
+    {{:harness, "Aqua", {:provider, "timed_out", "The provider did not answer."}}, :unavailable,
+     "Aqua could not answer: The provider did not answer."},
+    {{:harness, "Aqua", {:ended, "cancelled"}}, :unavailable,
+     "Aqua stopped before it finished (cancelled)."},
     # A failed start, by what its driver, the start clock or the service
     # said, each with what starts the member again where it is read.
     {{:harness, "Aqua", {:start_failed, :unanswered, :message}}, :unavailable,

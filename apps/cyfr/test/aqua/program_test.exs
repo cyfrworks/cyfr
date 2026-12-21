@@ -2369,6 +2369,37 @@ defmodule Aqua.ProgramTest do
       assert byte_size(line) <= byte_size(said) + Opus.Brain.Wire.max_detail_bytes()
     end
 
+    for {native, line, words} <- [
+          {"cancelled its own turn", %{"t" => "idle", "answered" => [], "stop" => "cancelled"},
+           "stopped before it finished (cancelled)."},
+          {"used up its plan",
+           %{"t" => "error", "type" => "usage_limited", "message" => "It resets on Monday."},
+           "used up what its plan or key allows. It answers again once that resets or is raised; " <>
+             "to use another program or key, press Edit on the crew member's row on the Aqua " <>
+             "page. #{@title} could not answer: It resets on Monday."},
+          {"was not answered in time",
+           %{"t" => "error", "type" => "timed_out", "message" => "The provider did not answer."},
+           "could not answer: The provider did not answer."}
+        ] do
+      @tag native: line, words: words
+      test "a program that #{native} fails the turn, saying which, and is asked nothing again",
+           %{ctx: ctx, thread: thread, row: row, fake: fake, native: line, words: words} do
+        turn = accept!(ctx, thread, row, "work on it")
+        loop = run(ctx, turn)
+        started!(fake, row)
+        _post = sent()
+        [input] = inputs(ctx, turn)
+        say(fake, row, accepted(input))
+        say(fake, row, Map.merge(line, %{"gen" => 0, "work" => turn.id}))
+
+        said = "#{@title} #{words}"
+        assert {:failed, ^said} = Task.await(loop, 30_000)
+        assert system_lines(ctx, thread, turn) == [said]
+        assert {:ok, %{error: ^said}} = Tape.turn(ctx, turn.id)
+        assert Enum.map(inputs(ctx, turn), & &1.action) == ["post"]
+      end
+    end
+
     test "a program's error longer than the wire's bound is saved cut within it, its mark " <>
            "of the cut inside",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
