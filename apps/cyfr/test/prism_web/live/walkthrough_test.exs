@@ -367,10 +367,13 @@ defmodule PrismWeb.WalkthroughTest do
     [_, _, threads, canvas | _] = Walkthrough.steps("first")
     assert threads.words =~ "press New (+) under Aqua."
 
-    assert canvas.words =~
-             "The one you start with shows tasks, notes and Aqua's questions as cards."
+    # One set of words, whatever Aqua's state: nothing in it is Aqua's work.
+    assert canvas.title == "Every thread has a canvas"
 
-    assert canvas.words =~ "Preferences sets Today's canvas and the default for workspaces."
+    assert canvas.words ==
+             "Things show up here as the thread goes. You can change it to another design."
+
+    refute is_map_key(canvas, :waits) or is_map_key(canvas, :unset)
     refute List.last(Walkthrough.steps("first")).words =~ "each"
   end
 

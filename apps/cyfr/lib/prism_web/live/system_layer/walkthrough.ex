@@ -118,8 +118,7 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
       place: :canvas,
       target: "#canvas",
       title: "Every thread has a canvas",
-      words:
-        "The thread's own page. It fills in as work comes. The one you start with shows tasks, notes and Aqua's questions as cards. Preferences sets Today's canvas and the default for workspaces. Get more from the Compendium, or have Aqua change one or make one. The dock shows what waits for you."
+      words: "Things show up here as the thread goes. You can change it to another design."
     },
     %{
       place: :strip,
