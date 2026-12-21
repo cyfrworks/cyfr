@@ -118,7 +118,7 @@ defmodule PrismWeb.WalkthroughTest do
              {:strip, "#open-settings"}
            ]
 
-    assert hd(page).title == "Let's set up Aqua"
+    assert hd(page).unset.title == "Let's set up Aqua"
 
     assert Enum.map(page, & &1.place) ==
              ["/aqua", "/aqua", "/aqua", "/aqua#aqua-permissions"]
@@ -209,7 +209,7 @@ defmodule PrismWeb.WalkthroughTest do
       for {%{waits: waits} = step, n} <- Enum.with_index(Walkthrough.steps("first")),
           do: {n, step, step[:unset] || waits}
 
-    assert for({n, _step, _unset} <- promising, do: n) == [0, 1, 4]
+    assert for({n, _step, _unset} <- promising, do: n) == [0, 1, 4, 6]
 
     for {n, step, unset} <- promising do
       refute unset.title <> unset.words =~ ~r/\bask\b/i, "#{step.title}: invites a message"
@@ -328,6 +328,38 @@ defmodule PrismWeb.WalkthroughTest do
     {:ok, row} = Arca.ProgramStorage.get(actor, "claude-code")
     key = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :account)
     :ok = Arca.Cache.put(key, account, 600_000)
+  end
+
+  # Card 7 away from Aqua's page: the step is not come to again, so what
+  # its card says is read as the browser says its target left the screen.
+  test "back on the main screen, the card of Aqua's page says how Aqua stands by then", %{
+    conn: conn,
+    user: user
+  } do
+    step = Enum.at(Walkthrough.steps("first"), 6)
+    keep!(user, %{"walkthrough" => 6})
+    view = desktop!(conn)
+    assert shows?(view, step.unset)
+
+    # Set up on its page meanwhile, and Settings closed.
+    ctx = set_up_on_program!(user)
+    known!(ctx, :signed_in)
+    away = fn -> view |> with_target("#walkthrough") |> render_click("away", %{}) end
+    away.()
+    assert shows?(view, step)
+    refute has_element?(view, "#walkthrough-title", "Let's set up Aqua")
+
+    known!(ctx, :signed_out)
+    away.()
+    assert shows?(view, step.waits)
+
+    # No press, so nothing moved and the step kept is the same.
+    assert has_element?(view, ~s(#walkthrough[data-moves="0"]))
+    assert kept(user) == 6
+
+    # And opened anew, it says so from the start.
+    known!(ctx, :signed_in)
+    assert conn |> desktop!() |> shows?(step)
   end
 
   # What holds of every canvas and every tab, and no more.

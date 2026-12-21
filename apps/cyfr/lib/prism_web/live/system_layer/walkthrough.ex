@@ -37,7 +37,9 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
       button is the one to press.
     * `waits`, for a step that promises Aqua's work: the title and words it
       has instead until Aqua can answer, as the pill of Aqua's page says it
-      (`PrismWeb.AquaLive.stands/1`), read as the step is come to. They hold
+      (`PrismWeb.AquaLive.stands/1`), read as the step is come to and again
+      as its target leaves the screen, since a person may have set Aqua up
+      meanwhile. They hold
       for an Aqua set up and not answering and for one that cannot be read.
       `unset`, where it has one, is said in their place while Aqua is not
       set up.
@@ -142,9 +144,18 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
     %{
       place: "/aqua",
       target: "#aqua-step-connect",
-      title: "Let's set up Aqua",
-      words:
-        "Press Set up or Add key on one of these, then choose its model in step 2 below. With no plan or key of your own, set up OpenCode: it has free models.",
+      # Said away from the page, whose own turns are said on it.
+      title: "Aqua is ready",
+      words: "Next is its own page: what it runs on, its crew and what it may use.",
+      waits: %{
+        title: "Aqua's own page",
+        words: "If Aqua can't answer yet, its own page says why."
+      },
+      unset: %{
+        title: "Let's set up Aqua",
+        words:
+          "Press Set up or Add key on one of these, then choose its model in step 2 below. With no plan or key of your own, set up OpenCode: it has free models."
+      },
       turns: [
         %{
           when: ~s(#aqua-step-runs-on[data-step="open"]),
@@ -265,8 +276,9 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
   defp offer(socket), do: socket
 
   @impl true
-  def handle_event(event, params, socket) when event in ["start", "next", "back", "leave"],
-    do: CyfrWeb.ContextGuard.guard(socket, &{:noreply, pressed(event, params, &1)})
+  def handle_event(event, params, socket)
+      when event in ["start", "next", "back", "leave", "away"],
+      do: CyfrWeb.ContextGuard.guard(socket, &{:noreply, pressed(event, params, &1)})
 
   defp pressed("start", %{"walk" => walk}, socket) when is_map_key(@walks, walk),
     do: socket |> assign(:walk, walk) |> move(0)
@@ -280,6 +292,10 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
     do: move(socket, step - 1)
 
   defp pressed("leave", _params, socket), do: leave(socket)
+
+  # The browser's word that the step's target left the screen: no press, so
+  # no move.
+  defp pressed("away", _params, %{assigns: %{step: step}} = socket), do: at(socket, step)
   defp pressed(_event, _params, socket), do: socket
 
   # `moves` counts the moves a press made: the hook goes to the step's

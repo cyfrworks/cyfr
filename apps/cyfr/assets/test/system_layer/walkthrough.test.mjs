@@ -154,6 +154,22 @@ test("a target gone a moment is waited for; one that stays gone offers the way t
   assert.equal(el.dataset.away, undefined)
 })
 
+test("a target gone away is said to the server once, and again only after it was back", () => {
+  const it = element(box(400, 300, 200, 40))
+  page.on.set("#it", it)
+  const {el} = step()
+  frame()
+  page.on.delete("#it")
+  frame(LOST_MS + 100)
+  frame()
+  assert.deepEqual(page.pushed.splice(0), [[el, "away", {}]])
+  page.on.set("#it", it)
+  frame()
+  page.on.delete("#it")
+  frame(LOST_MS + 100)
+  assert.deepEqual(page.pushed, [[el, "away", {}]])
+})
+
 test("under Settings only a part of Settings is before the person", () => {
   page.on.set("#it", element(box(0, 0, 120, 44)))
   page.on.set("#settings-overlay", element(DESK))

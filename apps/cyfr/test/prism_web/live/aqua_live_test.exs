@@ -8698,10 +8698,12 @@ defmodule PrismWeb.AquaLiveTest do
     [step] =
       for %{turns: _} = step <- PrismWeb.SystemLayer.Walkthrough.steps("first"), do: step
 
+    first = if stands == :unset, do: Map.merge(step, step.unset), else: step
+
     turn =
       step.turns
       |> Enum.reverse()
-      |> Enum.find(step, &Enum.any?(LazyHTML.query(drawn, &1.when)))
+      |> Enum.find(first, &Enum.any?(LazyHTML.query(drawn, &1.when)))
 
     assert [id] = drawn |> LazyHTML.query(turn.target) |> LazyHTML.attribute("id")
     {turn.title, id}

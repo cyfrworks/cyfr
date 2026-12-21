@@ -28,7 +28,7 @@
  * today's messages. A part of a page the address names is opened by it. Each is the event the person's own press sends, and no
  * more. A step the page opens on goes nowhere. A target that is not on the screen
  * (its page closed, another thread shown, scrolled away) is said by
- * `data-away`, and "Take me there" goes the same way. One that is only
+ * `data-away` and to the server (`away`), and "Take me there" goes the same way. One that is only
  * being drawn again, or on its way after a press, is waited for first. The
  * offer nobody has answered (`data-offer`) follows nobody: it is drawn only
  * where what it points at is.
@@ -281,7 +281,9 @@ const Walkthrough = {
 
     if (ring) this.until = now + LOST_MS
     const offer = this.el.dataset.offer !== undefined
-    this.flag("away", !ring && !offer && now > this.until)
+    const away = !ring && !offer && now > this.until
+    if (away && this.el.dataset.away === undefined) this.pushEventTo(this.el, "away", {})
+    this.flag("away", away)
 
     this.draw(this.el.querySelector("#walkthrough-ring"), ring && {
       left: ring.left, top: ring.top, width: ring.width, height: ring.height
