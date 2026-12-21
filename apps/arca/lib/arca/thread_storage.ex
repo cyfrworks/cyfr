@@ -999,20 +999,77 @@ defmodule Arca.ThreadStorage do
               thread.id in pinned or stored_row(thread) == row_id,
               do: thread
 
-        forgotten = owe_forgets!(actor, threads)
-        ids = Enum.map(threads, & &1.id)
-
-        {_count, _} =
-          from(c in Thread, where: c.id in ^ids)
-          |> QueryHelpers.where_tenant(actor)
-          |> Repo.update_all(set: [brain_session: nil], inc: [brain_generation: 1])
-
-        forgotten
+        let_go!(actor, threads)
       end)
     end)
   end
 
   def forget_sessions(%Prima.Actor{}, _row_id), do: {:error, :no_athanor}
+
+  @doc """
+  Let go of the brain session of the thread `id` by its person's word, while
+  the thread holds one at `generation`, the one they were shown: its next
+  turn opens a new session on the thread's posts, and nothing is sent by
+  this. It is forgotten as `forget_sessions/2` forgets one, its removal owed
+  first. Refused `:session_moved` once the thread holds another or none, and
+  `:turn_open` while a turn of it is open. Answers what `forget_sessions/2`
+  does.
+  """
+  @spec start_afresh(Prima.Actor.t(), String.t(), non_neg_integer()) ::
+          {:ok, [forgotten()]}
+          | {:error,
+             :no_athanor
+             | :not_found
+             | :session_moved
+             | :turn_open
+             | :database_error
+             | :instance_closed}
+  def start_afresh(%Prima.Actor{athanor_id: athanor_id} = actor, id, generation)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_integer(generation) do
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.start_afresh", fn ->
+      Repo.locking_transaction(fn ->
+        case lock_threads!(actor, [id]) do
+          [%Thread{brain_session: session, brain_generation: ^generation} = thread]
+          when is_binary(session) ->
+            if turn_open?(athanor_id, id), do: Repo.rollback(:turn_open)
+            let_go!(actor, [thread])
+
+          [_moved] ->
+            Repo.rollback(:session_moved)
+
+          [] ->
+            Repo.rollback(:not_found)
+        end
+      end)
+    end)
+  end
+
+  def start_afresh(%Prima.Actor{}, _id, _generation), do: {:error, :no_athanor}
+
+  # arca:db-raise-ok inside the caller's transaction
+  # arca:unscoped-ok the statement names the athanor.
+  defp turn_open?(athanor_id, thread_id) do
+    from(t in Arca.Schemas.Turn,
+      where: t.athanor_id == ^athanor_id and t.thread_id == ^thread_id,
+      where: t.status in ^Prima.TurnState.open_statuses()
+    )
+    |> Repo.exists?()
+  end
+
+  # The sessions of `threads`, which the caller holds, cleared and their
+  # generations raised, each one's removal owed first.
+  # arca:db-raise-ok inside the caller's transaction
+  defp let_go!(actor, threads) do
+    forgotten = owe_forgets!(actor, threads)
+    ids = Enum.map(threads, & &1.id)
+
+    {_count, _} =
+      from(c in Thread, where: c.id in ^ids)
+      |> QueryHelpers.where_tenant(actor)
+      |> Repo.update_all(set: [brain_session: nil], inc: [brain_generation: 1])
+
+    forgotten
+  end
 
   @typedoc """
   A thread's saved brain session as a removal of the disk it lies on

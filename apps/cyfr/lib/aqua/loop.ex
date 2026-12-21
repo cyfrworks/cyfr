@@ -919,13 +919,24 @@ defmodule Aqua.Loop do
   # that could not be written, and one refused for a moved fence leaves
   # the turn to whoever took it, this loop cancelled. The sentence is the
   # line the turn's end writes in its own transaction (`conclude/2`).
-  defp harness_failed(%State{} = state, sentence) do
+  defp harness_failed(%State{} = state, sentence, afresh \\ nil) do
     case settle_aborted(ctx(state), state.turn, sentence, ctx(state).instance.activation) do
-      :ok -> {:halt, {:failed, sentence}, %{state | end_line: Tape.end_line(sentence)}}
+      :ok -> {:halt, {:failed, sentence}, %{state | end_line: Tape.end_line(sentence, afresh)}}
       {:error, reason} when reason in @taken -> {:halt, :cancelled, state}
       {:error, _unkept} -> {:halt, {:unwritten, {:failed, sentence}}, state}
     end
   end
+
+  # The session a program neither gave nor said is gone stays the thread's:
+  # going on without it is its person's to choose, at the generation it has.
+  defp afresh(state, {:harness, _member, {:start_failed, :uncertain, _again}}) do
+    case Tape.brain(ctx(state), state.turn.thread_id) do
+      {:ok, %{session: session, generation: generation}} when is_binary(session) -> generation
+      _none_or_unread -> nil
+    end
+  end
+
+  defp afresh(_state, _reason), do: nil
 
   # The store did not keep a write of the turn's, or did not answer a read
   # of it, the fence unmoved: the loop writes nothing more, neither a line
@@ -964,13 +975,13 @@ defmodule Aqua.Loop do
     case admission(state) do
       {:ok, %{dispatch_state: "dispatched"} = start} ->
         case Tape.close_step(guest(state), state.turn, start, "error", %{error: sentence}) do
-          {:ok, _} -> harness_failed(state, sentence)
+          {:ok, _} -> harness_failed(state, sentence, afresh(state, reason))
           {:error, taken} when taken in @taken -> {:halt, :cancelled, state}
           _unkept -> {:halt, {:unwritten, {:failed, sentence}}, state}
         end
 
       {:ok, _taken_or_none} ->
-        harness_failed(state, sentence)
+        harness_failed(state, sentence, afresh(state, reason))
 
       {:error, _unread} ->
         {:halt, {:unwritten, {:failed, sentence}}, state}

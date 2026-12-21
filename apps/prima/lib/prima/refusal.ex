@@ -2411,7 +2411,7 @@ defmodule Prima.Refusal do
   defp start_failed(member, :uncertain),
     do:
       {"#{member} could not go on: its program did not say whether it still has this thread's " <>
-         "session, so nothing was sent to it.", :again}
+         "session, so nothing was sent to it. You can start it afresh in its thread.", :again}
 
   defp start_failed(member, :asked),
     do:

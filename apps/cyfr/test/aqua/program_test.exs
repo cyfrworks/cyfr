@@ -4810,7 +4810,7 @@ defmodule Aqua.ProgramTest do
     end
 
     test "a resume whose session its program neither gave nor said gone sends nothing and " <>
-           "keeps the session",
+           "keeps the session, until its person starts afresh from the thread's posts",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       ctx = %{ctx | origin: :interactive}
       earlier = accept!(ctx, thread, row, "first")
@@ -4831,12 +4831,42 @@ defmodule Aqua.ProgramTest do
 
       line =
         "#{@title} could not go on: its program did not say whether it still has this " <>
-          "thread's session, so nothing was sent to it. Send a message to try again."
+          "thread's session, so nothing was sent to it. You can start it afresh in its thread. " <>
+          "Send a message to try again."
 
       assert {:failed, ^line} = Task.await(loop, 30_000)
       refute_received {:session, "send", _wire, _fields}
       assert {:ok, %{session: @session, generation: generation}} = Tape.brain(ctx, thread.id)
       assert generation == before.generation
+      assert owed(ctx) == []
+
+      # The turn's line offers it, at the session it was said of.
+      rows = Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread.id)
+      assert %{kind: "system", content: ^line} = offer = List.last(rows)
+      assert Arca.ThreadStorage.payload(offer)["afresh"] == generation
+
+      # The person's word lets the session go, its removal owed, and sends
+      # nothing.
+      assert :ok = Tape.start_afresh(ctx, thread.id, generation)
+      assert {:ok, %{session: nil, generation: raised}} = Tape.brain(ctx, thread.id)
+      assert raised == generation + 1
+      assert owed(ctx) == [forget_record(ctx, thread, row, @session, generation)]
+      assert Tape.start_afresh(ctx, thread.id, generation) == {:error, :session_moved}
+      refute_received {:session, "send", _wire, _fields}
+
+      # Their next message starts a new session, the posts before it context.
+      next = accept!(ctx, thread, row, "and now?")
+      loop = run(ctx, next)
+      opened!(fake, row, "boot-three")
+      %{start: start} = begun!(fake, row)
+      refute Map.has_key?(start, "session")
+      post = sent()
+      assert [%{"text" => "and now?"}] = post["content"]
+      said = inspect(post["context"])
+      assert said =~ "first" and said =~ "go on" and said =~ "as context only"
+      say(fake, row, %{"t" => "accepted", "id" => post["id"]})
+      say(fake, row, %{idle(next, [post["id"]]) | "gen" => raised})
+      assert :completed = Task.await(loop, 30_000)
     end
 
     # No driver answers a question of its program's for the person, and going

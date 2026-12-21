@@ -34,9 +34,8 @@ type Driver struct {
 // Tools are what a program takes of a turn's tools beyond the wire's own
 // bounds, each zero for no bound.
 type Tools struct {
-	MaxDescription int    `json:"max_description"`
-	MaxBytes       int    `json:"max_bytes"`
-	Refuses        string `json:"refuses"`
+	MaxDescription int `json:"max_description"`
+	MaxBytes       int `json:"max_bytes"`
 }
 
 var all = read()

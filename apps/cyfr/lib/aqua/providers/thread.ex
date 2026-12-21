@@ -468,6 +468,34 @@ defmodule Aqua.Providers.Thread do
         ),
         Operation.new(
           "thread",
+          "start_afresh",
+          "Start a thread afresh",
+          [
+            Arg.new("thread", :string,
+              required: true,
+              description:
+                "The thread whose program did not say whether it still has its session: the session is let go, nothing is sent, and the next turn starts on the thread's posts"
+            ),
+            Arg.new("generation", :integer,
+              required: true,
+              description:
+                "The session's generation as the failure's line names it (afresh): refused once the thread holds another"
+            )
+          ],
+          answers: [
+            record("afresh", [flag("afresh")], description: "The next turn starts a new session")
+          ],
+          kind: :write,
+          planes: [:external],
+          consent: :interactive,
+          words: %{
+            title: "Start the thread afresh",
+            sentence: "Its program's own session of it is let go. The thread's posts stay.",
+            labels: [{"thread", "Thread"}, {"generation", "Session"}]
+          }
+        ),
+        Operation.new(
+          "thread",
           "events",
           "Events thread",
           [
@@ -1598,6 +1626,13 @@ defmodule Aqua.Providers.Thread do
     end
   end
 
+  defp act("start_afresh", ctx, id, %{"generation" => generation}) do
+    case Tape.start_afresh(ctx, id, generation) do
+      :ok -> {:ok, %{afresh: true}}
+      {:error, reason} -> {:error, refusal(reason, id)}
+    end
+  end
+
   # The durable truth of a thread is `messages.seq`, so replay is a
   # cursor over rows. Deliberately NOT `Opus.events_since/3`:
   # that is keyed by execution id and carries a turn's in-flight tool
@@ -2060,6 +2095,12 @@ defmodule Aqua.Providers.Thread do
     do:
       {:conflict,
        "What this delete takes changed since it was shown: a thread was made or read it, or work started. Read what it takes again (thread.deletion) and ask again."}
+
+  defp translate(:turn_open, _id),
+    do: {:conflict, "Work is running in this thread. Stop it first, then start afresh."}
+
+  defp translate(:session_moved, _id),
+    do: {:conflict, "This thread has gone on since, so there is nothing to start afresh."}
 
   defp translate(:empty, _id), do: {:invalid_argument, @says_nothing}
 

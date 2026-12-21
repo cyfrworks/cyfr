@@ -41,21 +41,19 @@ defmodule Prima.Drivers do
                leaves?: driver["leaves"],
                tools: %{
                  max_description: tools["max_description"],
-                 max_bytes: tools["max_bytes"],
-                 refuses: tools["refuses"]
+                 max_bytes: tools["max_bytes"]
                }
              }
            end)
 
   @typedoc """
   What a program takes of a turn's tools beyond the wire's own bounds, each
-  nil for no bound: the UTF-16 code units of a description, the bytes of the
-  list, and the pattern of a name it does not take.
+  nil for no bound: the UTF-16 code units of a description, and the bytes of
+  the list.
   """
   @type tools :: %{
           max_description: pos_integer() | nil,
-          max_bytes: pos_integer() | nil,
-          refuses: String.t() | nil
+          max_bytes: pos_integer() | nil
         }
 
   @typedoc """

@@ -4322,6 +4322,45 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     row
   end
 
+  describe "a thread whose program did not say whether it holds its session" do
+    test "offers its person to start afresh, which lets the session go and sends nothing",
+         %{conn: conn, athanor: athanor, here: here, thread: thread} do
+      actor = Sanctum.Context.actor(here)
+      held!(thread, program_row!(actor), "sess_unsaid")
+      offer = "button[phx-click=start_afresh]"
+      line = "Aqua could not go on."
+
+      ended! = fn ->
+        {:ok, %{turn: turn}} =
+          Aqua.Tape.accept(here, thread.id, %{
+            message: %{author: here.user_id, sent_by: "person", content: "go on"},
+            turn: %{agent: "aqua", requested_by: here.user_id, model: "scripted-small"}
+          })
+
+        end_line = Aqua.Tape.end_line(line, 0)
+        {:ok, _} = Aqua.Tape.finish(here, turn, "failed", %{error: line, line: end_line})
+      end
+
+      ended!.()
+      pane = open_pane(conn, athanor, thread)
+      other = open_pane(conn, athanor, thread)
+      assert has_element?(pane, offer, "Start afresh")
+      count = length(Threads.messages(actor, thread.id))
+      pane |> element(offer) |> render_click()
+      refute has_element?(pane, offer)
+      assert render(pane) =~ "The next message starts a new session"
+      assert {:ok, %{session: nil, generation: 1}} = Aqua.Tape.brain(here, thread.id)
+      assert length(Threads.messages(actor, thread.id)) == count
+
+      # A page left open says why its press does nothing, and one opened
+      # since offers none.
+      other |> element(offer) |> render_click()
+      assert render(other) =~ "This thread has gone on since"
+      refute has_element?(open_pane(conn, athanor, thread), offer)
+      Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
   # `session` held on `thread` as a driver's batch stores it, with its row.
   defp held!(thread, row, session) do
     {1, _} =

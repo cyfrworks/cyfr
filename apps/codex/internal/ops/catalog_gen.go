@@ -288,6 +288,7 @@ const (
 	ThreadList              = "list"
 	ThreadSearch            = "search"
 	ThreadSend              = "send"
+	ThreadStartAfresh       = "start_afresh"
 	ThreadStop              = "stop"
 	ThreadTags              = "tags"
 	ThreadToday             = "today"
@@ -351,7 +352,7 @@ var Actions = map[string][]string{
 	"shared_thread": {"add", "archive", "attach", "create", "get", "leave", "list", "messages", "pair", "people", "people_here", "post", "remove", "rename", "tell_aqua", "unarchive"},
 	"state":         {"put"},
 	"system":        {"notify", "status"},
-	"thread":        {"aloud", "archive", "attach", "delete", "deletion", "discard", "events", "get", "list", "search", "send", "stop", "tags", "today"},
+	"thread":        {"aloud", "archive", "attach", "delete", "deletion", "discard", "events", "get", "list", "search", "send", "start_afresh", "stop", "tags", "today"},
 	"tincture":      {"invoke_protected"},
 	"tools":         {"list"},
 	"vault":         {"authorize", "create", "delete", "list", "rebind", "rename", "revoke", "rotate", "set_default", "status"},
@@ -898,6 +899,8 @@ func ArgsFor(tool, action string) any {
 		return &ThreadSearchArgs{}
 	case "thread.send":
 		return &ThreadSendArgs{}
+	case "thread.start_afresh":
+		return &ThreadStartAfreshArgs{}
 	case "thread.stop":
 		return &ThreadStopArgs{}
 	case "thread.tags":
@@ -1416,6 +1419,8 @@ func AnswerFor(tool, action string) any {
 		return &ThreadSearchAnswer{}
 	case "thread.send":
 		return &ThreadSendAnswer{}
+	case "thread.start_afresh":
+		return &ThreadStartAfreshAnswer{}
 	case "thread.stop":
 		return &ThreadStopAnswer{}
 	case "thread.tags":
@@ -8368,6 +8373,34 @@ func (args *ThreadSendArgsRoom) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*args = ThreadSendArgsRoom(value)
+	return nil
+}
+
+// ThreadStartAfreshArgs carries arguments for thread.start_afresh.
+type ThreadStartAfreshArgs struct {
+	// The thread whose program did not say whether it still has its session: the session is let go, nothing is sent, and the next turn starts on the thread's posts
+	Thread string `json:"thread"`
+	// The session's generation as the failure's line names it (afresh): refused once the thread holds another
+	Generation int `json:"generation"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ThreadStartAfreshArgs) MarshalJSON() ([]byte, error) {
+	type fields ThreadStartAfreshArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ThreadStartAfresh, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ThreadStartAfreshArgs) UnmarshalJSON(data []byte) error {
+	type fields ThreadStartAfreshArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ThreadStartAfreshArgs(value)
 	return nil
 }
 
@@ -18964,6 +18997,22 @@ func (answer *ThreadSendAnswer) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*answer = ThreadSendAnswer(value)
+	return nil
+}
+
+// ThreadStartAfreshAnswer is what thread.start_afresh answers.
+type ThreadStartAfreshAnswer struct {
+	Afresh bool `json:"afresh"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ThreadStartAfreshAnswer) UnmarshalJSON(data []byte) error {
+	type fields ThreadStartAfreshAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ThreadStartAfreshAnswer(value)
 	return nil
 }
 

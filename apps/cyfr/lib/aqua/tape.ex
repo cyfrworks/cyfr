@@ -234,9 +234,16 @@ defmodule Aqua.Tape do
   A line in the server's voice, as a turn's end takes it (`finish/4`'s
   `:line`): written in the end's own transaction, it says the end, and a
   workspace thread's own turn ended in error gets no report beside it.
+  `afresh` is the session generation its person may let go of there
+  (`start_afresh/3`), nil where the end offers that not.
   """
-  @spec end_line(String.t()) :: %{kind: String.t(), content: String.t()}
-  def end_line(text) when is_binary(text), do: %{kind: "system", content: text}
+  @spec end_line(String.t(), non_neg_integer() | nil) :: map()
+  def end_line(text, afresh \\ nil)
+
+  def end_line(text, nil) when is_binary(text), do: %{kind: "system", content: text}
+
+  def end_line(text, afresh) when is_binary(text),
+    do: %{kind: "system", content: text, payload: %{"afresh" => afresh}}
 
   @doc """
   The `turn_aborted` mark as a turn's end takes it (`finish/4`'s
@@ -671,6 +678,19 @@ defmodule Aqua.Tape do
         fence: turn.fence,
         generation: generation
       })
+
+  @doc """
+  Let go of the thread's brain session at `generation`, by its person's
+  press (`Arca.ThreadStorage.start_afresh/3`), and have its holder closed and
+  its removal asked (`Opus.Brain.forgotten/3`). The next turn starts on the
+  thread's posts; none is sent by this.
+  """
+  @spec start_afresh(Context.t(), String.t(), non_neg_integer()) :: :ok | {:error, term()}
+  def start_afresh(%Context{} = ctx, thread_id, generation) do
+    with {:ok, forgotten} <-
+           Arca.ThreadStorage.start_afresh(Sanctum.Context.actor(ctx), thread_id, generation),
+         do: Opus.Brain.forgotten(ctx.instance, ctx.athanor_id, forgotten)
+  end
 
   @doc """
   Record one delivery to a program brain before its command is written,

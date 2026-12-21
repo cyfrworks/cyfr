@@ -2484,6 +2484,16 @@
 {"args":{"client_id":"x","time_zone":""},"name":"time_zone \"\"","outcome":{"passed":{"client_id":"x","time_zone":""}}},
 {"args":{"action":"send","client_id":"x"},"name":"second action","named":true,"outcome":{"passed":{"client_id":"x"}}}
 ]},
+{"action":"start_afresh","answer_schemas":{"afresh":{"additionalProperties":false,"properties":{"afresh":{"type":"boolean"}},"required":["afresh"],"type":"object"}},"answers":{"afresh":{"full":{"afresh":true},"least":{"afresh":false},"whole":{"afresh":true}}},"planes":["external"],"tool":"thread","examples":[
+{"args":{"generation":1,"thread":"x"},"name":"base","outcome":{"passed":{"generation":1,"thread":"x"}}},
+{"args":{"generation":1},"name":"thread absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: thread"}}},
+{"args":{"generation":1,"thread":null},"canonical":{"class":"invalid_argument","message":"thread.start_afresh: the argument thread is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"thread null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'thread' must be a string"}}},
+{"args":{"generation":1,"thread":""},"name":"thread \"\"","outcome":{"passed":{"generation":1,"thread":""}}},
+{"args":{"thread":"x"},"name":"generation absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: generation"}}},
+{"args":{"generation":null,"thread":"x"},"canonical":{"class":"invalid_argument","message":"thread.start_afresh: the argument generation is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"generation null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'generation' must be an integer"}}},
+{"args":{"generation":0,"thread":"x"},"name":"generation 0","outcome":{"passed":{"generation":0,"thread":"x"}}},
+{"args":{"action":"start_afresh","generation":1,"thread":"x"},"name":"second action","named":true,"outcome":{"passed":{"generation":1,"thread":"x"}}}
+]},
 {"action":"stop","answer_schemas":{"stopped":{"additionalProperties":false,"properties":{"stopped":{"type":"boolean"}},"required":["stopped"],"type":"object"}},"answers":{"stopped":{"full":{"stopped":true},"least":{"stopped":false},"whole":{"stopped":true}}},"planes":["external"],"tool":"thread","examples":[
 {"args":{"thread":"x"},"name":"base","outcome":{"passed":{"thread":"x"}}},
 {"args":{},"name":"thread absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: thread"}}},

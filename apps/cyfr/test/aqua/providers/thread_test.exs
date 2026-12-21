@@ -239,7 +239,7 @@ defmodule Aqua.Providers.ThreadTest do
            "post is a chain's alone, and the two reads are the person's and a chain's" do
       actions = Tool.definition().annotations.actions
 
-      assert map_size(actions) == 15
+      assert map_size(actions) == 16
 
       for {name, spec} <- Map.drop(actions, ["post", "search", "events"]) do
         assert spec.planes == [:external], "#{name} is reachable in-chain"
@@ -2641,6 +2641,43 @@ defmodule Aqua.Providers.ThreadTest do
       ctx = person_ctx(ctx)
       {:ok, today} = Aqua.Day.current(ctx)
       held("stop", "stopped", call(ctx, %{"action" => "stop", "thread" => today.id}))
+    end
+
+    test "a thread is started afresh by a person alone, at the session it was offered for, " <>
+           "with no work open",
+         %{ctx: ctx} do
+      person = person_ctx(ctx)
+      {:ok, thread} = Aqua.Day.current(person)
+
+      worked_on!(
+        thread,
+        program_row!(person, "mine", Opus.Programs.Definition.brain("openai-codex"))
+      )
+
+      args = %{"action" => "start_afresh", "thread" => thread.id, "generation" => 0}
+
+      key = %{person | auth_method: :api_key}
+
+      assert {:error, %Prima.Refusal{stage: :admission}} =
+               Sanctum.Gate.call_external("thread", key, args)
+
+      assert call(person, %{args | "generation" => 1}) ==
+               {:error,
+                {:conflict, "This thread has gone on since, so there is nothing to start afresh."}}
+
+      {:ok, %{turn: turn}} =
+        Aqua.Tape.accept(person, thread.id, %{
+          message: %{author: person.user_id, sent_by: "person", content: "working"},
+          turn: %{agent: "aqua", requested_by: person.user_id, model: "scripted-small"}
+        })
+
+      assert call(person, args) ==
+               {:error,
+                {:conflict, "Work is running in this thread. Stop it first, then start afresh."}}
+
+      {:ok, _} = call(person, %{"action" => "stop", "thread" => turn.thread_id})
+      held("start_afresh", "afresh", call(person, args))
+      assert {:ok, %{session: nil, generation: 1}} = Aqua.Tape.brain(person, thread.id)
     end
 
     test "a crew member's thread, archived, answers it retired", %{ctx: ctx, thread: room} do

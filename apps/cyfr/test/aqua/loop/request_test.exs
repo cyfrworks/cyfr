@@ -147,9 +147,6 @@ defmodule Aqua.Loop.RequestTest do
     for tool <- Request.tool_definitions(Aqua.Offered.resolve(keys ++ hands, {:ok, true})),
         %{driver: driver, tools: takes} <- Prima.Drivers.all() do
       assert String.length(tool["description"]) <= (takes.max_description || :infinity),
-             tool["name"]
-
-      refute takes.refuses && tool["name"] =~ Regex.compile!(takes.refuses),
              "#{driver} #{tool["name"]}"
     end
   end
@@ -172,7 +169,7 @@ defmodule Aqua.Loop.RequestTest do
 
     for {driver, left_out} <- [
           {"cyfr-claude-code", ["gh:wordy"]},
-          {"cyfr-codex", ["mcp:search"]},
+          {"cyfr-codex", []},
           {"cyfr-opencode", []}
         ] do
       {tools, unhanded} = offered.(driver)

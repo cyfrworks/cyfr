@@ -264,21 +264,16 @@ defmodule Aqua.Loop.Request do
     end
   end
 
-  # Carried whole by what the turn runs on, its name, its description and its
+  # Carried whole by what the turn runs on, its description and its
   # parameters, an object, and naming no argument a proxied call leaves
   # behind, declared or required (`named_properties/1`): one the model gives
   # that its server never sees.
-  defp carried_whole(%{"name" => name, "parameters" => parameters} = tool, limits) do
-    refused = limits[:refuses]
-
+  defp carried_whole(%{"parameters" => parameters} = tool, limits) do
     cond do
       not is_map(parameters) ->
         {:error, :uncarried}
 
       Enum.any?(Sanctum.Proxy.host_stamped(), &(&1 in named_properties(parameters))) ->
-        {:error, :uncarried}
-
-      refused != nil and Regex.match?(Regex.compile!(refused), name) ->
         {:error, :uncarried}
 
       past?(tool["description"], limits[:max_description]) ->
