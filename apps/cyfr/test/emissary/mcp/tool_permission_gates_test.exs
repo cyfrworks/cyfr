@@ -96,7 +96,7 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
 
       for action <-
             ~w(create update delete get test refresh enable disable restart open reset_home
-               upgrade sign_in sign_in_code) do
+               upgrade sign_in) do
         assert {:error, %Prima.Refusal{stage: :admission, reason: reason}} =
                  Sanctum.Gate.call_external("programs", ctx, %{
                    "action" => action,

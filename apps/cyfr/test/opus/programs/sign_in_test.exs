@@ -3,18 +3,18 @@
 
 defmodule Opus.Programs.SignInTest do
   @moduledoc """
-  `programs.sign_in`, `sign_in_code` and `test` of a brain's row
-  through the external gate, against the scripted backends service, the
-  test playing the driver whose stand-in login named a page: the page and
-  the code the person pastes pass through to the person and to the login,
-  and nothing CYFR logs or stores keeps either, whether the sign-in
-  succeeds or is refused.
+  `programs.sign_in` and `test` of a brain's row through the external
+  gate, against the scripted backends service. A sign-in is a terminal
+  session of the row the caller was shown, started with the one word its
+  driver runs its program's login for; what the login prints and what the
+  person types pass through to each, and nothing CYFR logs or stores keeps
+  either.
 
   The scan (`ChatFixture.leaks/2`) reads every SQLite table, the files
   under the storage root, the cache, the logs captured at debug and the
-  request records. It does not read PostgreSQL, telemetry, or the
-  driver's and the backends service's side in Go: what a login's own words
-  reach there is held by brainwire's `signin_test.go`.
+  request records. It does not read PostgreSQL or telemetry. That the word
+  runs the program's own login, with its words and environment, is held by
+  brainwire's `signin_test.go` and each driver's `program_test.go`.
   """
   use ExUnit.Case, async: false
 
@@ -106,8 +106,158 @@ defmodule Opus.Programs.SignInTest do
         result
       )
 
-  test "a sign-in's page and the code the person pastes pass through to them and to the " <>
-         "login, and no log, request record, stored row, file or cache entry keeps either",
+  test "each program's sign-in opens a terminal of the shown row with the one word, a session " <>
+         "of its own whatever runs",
+       %{ctx: ctx} do
+    for %{name: name, command: command} <- Opus.Programs.Definition.brains(),
+        name != "claude-code" do
+      {:ok, _row} = insert(ctx, name, "brain", command)
+    end
+
+    for %{name: name} <- Opus.Programs.Definition.brains() do
+      {:ok, row} = Arca.ProgramStorage.get(Sanctum.Context.actor(ctx), name)
+      {:ok, own} = Opus.Programs.start(ctx, row.id, %{rows: 24, cols: 80, args: []})
+      assert_receive {:session, "open", %{"mode" => "terminal", "argv" => []}, _fields}, 5_000
+      opened = act(ctx, "sign_in", row)
+      held("sign_in", "session", opened)
+      assert {:ok, %{session: session, program: ^name, attached: false}} = opened
+      assert session != own
+      home = Prima.Instance.Wire.encode_home(ctx.instance, row.id)
+
+      assert_receive {:session, "open",
+                      %{"mode" => "terminal", "argv" => ["cyfr-sign-in"], "home_id" => ^home},
+                      _fields},
+                     5_000
+
+      # The general terminal's reuse is never the sign-in.
+      open = %{"action" => "open", "name" => name, "reuse" => true}
+
+      assert {:ok, %{session: ^own, attached: true}} =
+               Sanctum.Gate.call_external("programs", ctx, open)
+
+      {:ok, running} = Opus.Programs.running(ctx)
+      assert for(%{session: id, sign_in: true} <- running, do: id) == [session], name
+      for id <- [own, session], do: {:ok, :closed} = Opus.Programs.close(ctx, id)
+    end
+  end
+
+  test "a sign-in of a row changed or replaced since it was shown, turned off, or no brain's " <>
+         "opens nothing",
+       %{ctx: ctx, row: row} do
+    changed =
+      {:error,
+       {:conflict, "Claude Code changed since this page showed it, so open the page again."}}
+
+    assert act(ctx, "sign_in", %{row | epoch: row.epoch + 1}) == changed
+    assert act(ctx, "sign_in", %{row | id: "prg_another"}) == changed
+
+    {:ok, plain} = insert(ctx, "mine", "terminal", "cyfr-claude-code claude")
+
+    assert act(ctx, "sign_in", plain) ==
+             {:error,
+              {:invalid_argument,
+               "'mine' is not a program a brain drives, so CYFR does not sign it in."}}
+
+    # A word of the caller's is no argument of it.
+    assert {:error, _refused} = act(ctx, "sign_in", row, %{"terminal_args" => ["--help"]})
+
+    actor = Sanctum.Context.actor(ctx)
+    {:ok, off} = insert(ctx, "cursor", "brain", "cyfr-cursor cursor-agent", false)
+    assert {:error, {:invalid_argument, _turned_off}} = act(ctx, "sign_in", off)
+    assert {:ok, %{enabled: false}} = Arca.ProgramStorage.get(actor, "cursor")
+    refute_received {:session, "open", _open, _fields}
+  end
+
+  # The row is read once to compare it with the one shown, and again as its
+  # terminal starts: one changed between the two is refused the same.
+  for action <- ["sign_in", "open"] do
+    test "a #{action} of a row changed as it starts opens nothing", %{ctx: ctx, row: row} do
+      changed_as_it_starts(ctx, row, unquote(action))
+    end
+  end
+
+  defp changed_as_it_starts(ctx, row, action) do
+    reads = reads_by_name!(fn _read -> :ok end)
+    assert {:ok, %{session: session}} = act(ctx, action, row)
+    last = Agent.get(reads, & &1)
+    assert last > 0
+    {:ok, :closed} = Opus.Programs.close(ctx, session)
+    assert_receive {:session, "open", %{"mode" => "terminal"}, _fields}, 5_000
+
+    actor = Sanctum.Context.actor(ctx)
+    hosts = %{hosts: ~s(["api.anthropic.com"])}
+
+    reads_by_name!(fn read ->
+      if read == last, do: {:ok, _row} = Arca.ProgramStorage.update(actor, row.name, hosts)
+    end)
+
+    assert act(ctx, action, row) ==
+             {:error,
+              {:conflict,
+               "Claude Code changed since this page showed it, so open the page again."}}
+
+    assert {:ok, %{epoch: epoch}} = Arca.ProgramStorage.get(actor, row.name)
+    assert epoch > row.epoch
+    refute_received {:session, "open", _open, _fields}
+    assert Opus.Programs.running(ctx) == {:ok, []}
+  end
+
+  # Only a sign-in is ended by another page's; the person's own terminal is
+  # closed from the list, and says that.
+  test "a terminal closed as it opens says so, and not that a sign-in was opened again",
+       %{fake: fake, ctx: ctx, row: row} do
+    Scripted.hold(fake, "open")
+    opening = Task.async(fn -> act(ctx, "open", row) end)
+    assert_receive {:held, "open", service}, 5_000
+    {:ok, [%{session: session}]} = Opus.Programs.running(ctx)
+    _ = Opus.Programs.close(ctx, session)
+
+    assert Task.await(opening, 10_000) ==
+             {:error, {:conflict, "Claude Code's terminal was closed as it opened."}}
+
+    send(service, :go)
+  end
+
+  # Calls `each` with the number of every read of a program by its name this
+  # process makes, once it has answered, and counts them.
+  defp reads_by_name!(each) do
+    counted = start_supervised!({Agent, fn -> 0 end}, id: make_ref())
+    handler = {__MODULE__, make_ref()}
+    caller = self()
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:arca, :repo, :query],
+        fn _event, _measured, %{query: query, source: source}, _config ->
+          if self() == caller and source == "programs" and query =~ ~r/^SELECT.*"name" = /s,
+            do: each.(Agent.get_and_update(counted, &{&1 + 1, &1 + 1}))
+        end,
+        nil
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+    counted
+  end
+
+  test "one person's sign-in is neither seen nor ended by another's", %{ctx: ctx, row: row} do
+    {:ok, %{session: session}} = act(ctx, "sign_in", row)
+    {:ok, user} = Sanctum.Test.People.linked(%{id: "another", provider: "local", verified: true})
+    athanor = Sanctum.Test.People.athanor!(user)
+    other = %{ctx | user_id: user.id, athanor_id: athanor.id}
+
+    assert act(other, "sign_in", row) == {:error, {:not_found, "Program", "claude-code"}}
+    assert Opus.Programs.running(other) == {:ok, []}
+    assert Opus.Programs.attach(other, session) == {:error, :not_found}
+    :ok = Opus.Programs.end_sign_in(other, row.name)
+    {:ok, theirs} = insert(other, "claude-code", "brain", row.command)
+    {:ok, %{session: another}} = act(other, "sign_in", theirs)
+    assert {:ok, [%{session: ^session}]} = Opus.Programs.running(ctx)
+    assert {:ok, [%{session: ^another}]} = Opus.Programs.running(other)
+  end
+
+  test "what a login prints and what the person types to it reach each other, and no log, " <>
+         "request record, stored row, file or cache entry keeps either",
        %{fake: fake, ctx: ctx, row: row} do
     page = "https://claude.ai/oauth/authorize?state=page-canary-5d1e9b"
     pasted = "code-canary-7c2f41#state-canary-a90b3e"
@@ -115,115 +265,55 @@ defmodule Opus.Programs.SignInTest do
     # Every level is logged and captured while the sign-in runs.
     Prima.Test.Env.configure_logger(level: :debug)
 
-    {{signed, finished, line}, log} =
+    {{shown, typed}, log} =
       with_log([level: :debug], fn ->
-        task = Task.async(fn -> act(ctx, "sign_in", row) end)
-        %{"t" => "sign_in", "id" => id} = driver!(fake, row)
-        say(fake, row, %{"t" => "signing_in", "id" => id, "way" => "link_code", "link" => page})
-        signed = Task.await(task, 10_000)
-
-        task = Task.async(fn -> act(ctx, "sign_in_code", row, %{"code" => pasted}) end)
-        assert %{"t" => "code", "id" => code_id, "code" => ^pasted} = line = sent()
-        say(fake, row, %{"t" => "accepted", "id" => code_id})
-
-        %{"t" => "status", "id" => status} = driver!(fake, row)
-        say(fake, row, Scripted.status(status, %{"plan" => "Max"}))
-
-        {signed, Task.await(task, 10_000), line}
+        {:ok, %{session: session}} = act(ctx, "sign_in", row)
+        {:ok, _attached} = Opus.Programs.attach(ctx, session)
+        Scripted.write(fake, row.id, "If the browser didn't open, visit: " <> page)
+        assert_receive {Opus.Programs, ^session, {:bytes, _delivery, %{bytes: shown}}}, 5_000
+        :ok = Opus.Programs.input(ctx, session, pasted <> "\r")
+        assert_receive {:session, "input", %{"bytes" => typed}, _fields}, 5_000
+        :ok = Opus.Programs.end_sign_in(ctx, row.name)
+        assert_receive {Opus.Programs, ^session, {:ended, :closed}}, 5_000
+        {shown, Base.decode64!(typed)}
       end)
 
-    held("sign_in", "sign_in", signed)
-    held("sign_in_code", "signed_in", finished)
-    assert signed == {:ok, %{name: "claude-code", way: "link_code", auth_link: page}}
-    assert finished == {:ok, %{name: "claude-code", account: :signed_in, plan: "Max"}}
-
-    # The call log holds both acts, each a success.
     {:ok, records} = Sanctum.CallLog.list(ctx, tool: "programs")
+    assert [%{action: "sign_in", status: "success"}] = records
 
-    assert %{"sign_in" => "success", "sign_in_code" => "success"} =
-             Map.new(records, &{&1.action, &1.status})
-
-    kept_nowhere!([page, pasted], log, records)
-
-    # The scan finds what is there: the page reached the person, the code
-    # the login's driver.
-    assert ChatFixture.leaks(page, answer: signed) == [{:term, :answer}]
-    assert ChatFixture.leaks(pasted, driver: line) == [{:term, :driver}]
-  end
-
-  test "a refused code and a login that left its program signed out are refused in CYFR's " <>
-         "own sentences, and no answer, log, request record, stored row, file or cache entry " <>
-         "keeps the page or the code",
-       %{fake: fake, ctx: ctx, row: row} do
-    page = "https://claude.ai/oauth/authorize?state=page-canary-31c8e0"
-    pasted = "code-canary-e4b6d2#state-canary-0f9a17"
-    refused = "Claude Code did not take that code; sign in again for a new one."
-    Prima.Test.Env.configure_logger(level: :debug)
-
-    sign_in = fn ->
-      task = Task.async(fn -> act(ctx, "sign_in", row) end)
-      %{"t" => "sign_in", "id" => id} = driver!(fake, row)
-      say(fake, row, %{"t" => "signing_in", "id" => id, "way" => "link_code", "link" => page})
-      assert {:ok, %{auth_link: ^page}} = Task.await(task, 10_000)
-      Task.async(fn -> act(ctx, "sign_in_code", row, %{"code" => pasted}) end)
-    end
-
-    {answers, log} =
-      with_log([level: :debug], fn ->
-        task = sign_in.()
-        %{"t" => "code", "id" => code_id} = sent()
-        say(fake, row, %{"t" => "refused", "id" => code_id, "reason" => refused})
-        code_refused = Task.await(task, 10_000)
-
-        task = sign_in.()
-        %{"t" => "code", "id" => code_id} = sent()
-        say(fake, row, %{"t" => "accepted", "id" => code_id})
-        %{"t" => "status", "id" => status} = driver!(fake, row)
-        say(fake, row, Scripted.status(status, %{"account" => "signed_out"}))
-        [code_refused, Task.await(task, 10_000)]
-      end)
-
-    assert answers == [
-             {:error, {:conflict, refused}},
-             {:error, {:conflict, "claude-code says it is not signed in. Sign in again."}}
-           ]
-
-    {:ok, records} = Sanctum.CallLog.list(ctx, tool: "programs")
-    assert ["error", "error"] = for(%{action: "sign_in_code"} = r <- records, do: r.status)
-    kept_nowhere!([page, pasted], log, records)
-    assert ChatFixture.leaks(page, answers: answers) == []
-    assert ChatFixture.leaks(pasted, answers: answers) == []
-  end
-
-  # Neither canary is in the captured log, the cache, the request records,
-  # any table or any stored file.
-  defp kept_nowhere!(canaries, log, records) do
-    for canary <- canaries do
+    for canary <- [page, pasted] do
       assert ChatFixture.leaks(canary, log: log, cache: Arca.Cache.match(:_), records: records) ==
                [],
              canary
     end
+
+    # The scan finds what is there: each reached the one it was for.
+    assert ChatFixture.leaks(page, shown: shown) == [{:term, :shown}]
+    assert ChatFixture.leaks(pasted, typed: typed) == [{:term, :typed}]
   end
 
-  test "a code with no sign-in under way is refused, and nothing runs", %{ctx: ctx, row: row} do
-    assert act(ctx, "sign_in_code", row, %{"code" => "pasted"}) ==
-             {:error, {:conflict, "No sign-in of claude-code is under way here; sign in again."}}
-
-    refute_received {:session, "open", _open, _fields}
-  end
-
-  test "an API key starts no sign-in and hands no code", %{ctx: ctx, row: row} do
+  test "an API key starts no sign-in", %{ctx: ctx, row: row} do
     key = %{ctx | auth_method: :api_key, permissions: MapSet.new([:admin])}
 
-    for {action, args} <- [{"sign_in", %{}}, {"sign_in_code", %{"code" => "pasted"}}] do
-      assert {:error,
-              %Prima.Refusal{
-                stage: :admission,
-                reason: {:consent_class_required, {:surface_not_permitted, :api_key}}
-              }} = act(key, action, row, args)
-    end
+    assert {:error,
+            %Prima.Refusal{
+              stage: :admission,
+              reason: {:consent_class_required, {:surface_not_permitted, :api_key}}
+            }} = act(key, "sign_in", row)
 
     refute_received {:session, "open", _open, _fields}
+  end
+
+  defp insert(ctx, name, talk, command, enabled \\ true) do
+    Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
+      cap: 0,
+      name: name,
+      talk: talk,
+      home: "kept",
+      command: command,
+      enabled: enabled,
+      env: %{}
+    })
   end
 
   test "a test of a brain's row sends its program the check and answers ready or refused",

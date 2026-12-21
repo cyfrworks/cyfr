@@ -228,7 +228,8 @@ defmodule Opus.Programs.UpgradeTest do
 
     assert runs_nothing(fn -> upgrade(ctx, "claude-code", theirs.id, theirs.epoch) end) ==
              {:error,
-              {:conflict, "claude-code changed since the page showed it; open Programs again."}}
+              {:conflict,
+               "Claude Code changed since this page showed it, so open the page again."}}
   end
 
   test "another athanor's row alone is not found, and nothing runs", %{ctx: ctx} do
@@ -255,7 +256,8 @@ defmodule Opus.Programs.UpgradeTest do
 
     assert runs_nothing(fn -> upgrade(ctx, row.name, row.id, shown) end) ==
              {:error,
-              {:conflict, "claude-code changed since the page showed it; open Programs again."}}
+              {:conflict,
+               "Claude Code changed since this page showed it, so open the page again."}}
   end
 
   # A status is the caller's own row's at the epoch they saw, answered as its
@@ -303,7 +305,8 @@ defmodule Opus.Programs.UpgradeTest do
     for {id, epoch} <- [{theirs.id, theirs.epoch}, {mine.id, mine.epoch + 1}] do
       assert runs_nothing(fn -> status.(id, epoch) end) ==
                {:error,
-                {:conflict, "claude-code changed since the page showed it; open Programs again."}}
+                {:conflict,
+                 "Claude Code changed since this page showed it, so open the page again."}}
     end
 
     key = %{ctx | auth_method: :api_key, permissions: MapSet.new([:admin])}

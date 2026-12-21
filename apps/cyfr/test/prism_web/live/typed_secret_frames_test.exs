@@ -25,7 +25,7 @@ defmodule PrismWeb.TypedSecretFramesTest do
 
   alias CyfrWeb.TypedSecrets
   alias Phoenix.LiveView.Socket
-  alias PrismWeb.{SetUpComponent, SystemLayer}
+  alias PrismWeb.SystemLayer
 
   @planted "planted-canary"
   @mismatch :no_such_event
@@ -110,14 +110,6 @@ defmodule PrismWeb.TypedSecretFramesTest do
       owner: "vault.create",
       shipped: "openai",
       with: %{"provider" => "openai", "note" => @planted}
-    },
-    %{
-      field: "code",
-      page: "/programs",
-      event: "finish",
-      component: SetUpComponent,
-      program: "claude-code",
-      with: %{"note" => @planted}
     },
     %{
       field: "headers",
@@ -325,7 +317,6 @@ defmodule PrismWeb.TypedSecretFramesTest do
   # The form on the page, as a person has it before they type.
   defp at_form!(conn, ctx, form) do
     entry = form[:entry] && entry!(ctx, form.entry)
-    if form[:program], do: program!(ctx, form.program)
     if form[:shipped], do: shipped!(ctx, form.shipped)
     if form[:connection], do: connection!(ctx, form.connection)
     browser = browse!(conn, form.page)
@@ -351,19 +342,6 @@ defmodule PrismWeb.TypedSecretFramesTest do
         url: "https://127.0.0.1:9/mcp",
         headers: %{"Authorization" => "vault:hub", "X-Hub" => "stored-literal-0123"},
         enabled: false
-      })
-  end
-
-  # The window's program, on this CYFR.
-  defp program!(ctx, name) do
-    {:ok, _row} =
-      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
-        cap: 0,
-        name: name,
-        talk: "brain",
-        home: "kept",
-        command: Opus.Programs.Definition.brain(name).command,
-        env: %{}
       })
   end
 
@@ -405,19 +383,6 @@ defmodule PrismWeb.TypedSecretFramesTest do
     Phoenix.LiveView.send_update(browser.page, SystemLayer,
       id: SystemLayer.layer_id(),
       prompt: prompt
-    )
-
-    _ = :sys.get_state(browser.page)
-    browser
-  end
-
-  defp drawn!(browser, %{component: SetUpComponent}) do
-    browser = click!(browser, "set_up", %{"program" => "claude-code"})
-    page = %{way: "link_code", link: "https://example.com/a", host: "example.com"}
-
-    Phoenix.LiveView.send_update(browser.page, SetUpComponent,
-      id: "set-up",
-      sign_in: {:waiting, page}
     )
 
     _ = :sys.get_state(browser.page)

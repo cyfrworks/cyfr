@@ -23,7 +23,7 @@ defmodule PrismWeb.TypedSecretFieldsTest do
   import Prima.Test.Wait
 
   alias CyfrWeb.TypedSecrets
-  alias PrismWeb.{SetUpComponent, SystemLayer}
+  alias PrismWeb.SystemLayer
 
   # Each control by its file and its name as the template writes it.
   @others %{
@@ -952,33 +952,6 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       assert html =~ "The words after the command do not read."
       refute html =~ "unclosed"
       refute html =~ @said
-    end
-
-    test "a sign-in's code, whose page stays to take it again", %{conn: conn, ctx: ctx} do
-      {:ok, row} = program!(ctx, "claude-code", "brain")
-      Cyfr.Test.ScriptedBackends.stands!(ctx, row, account: :signed_out, version: "1.0.0")
-      {view, _html} = mount_athanor(conn, "/programs")
-      render_click(view, "set_up", %{"program" => "claude-code"})
-      page = %{way: "link_code", link: "https://example.com/a", host: "example.com"}
-
-      Phoenix.LiveView.send_update(view.pid, SetUpComponent,
-        id: "set-up",
-        sign_in: {:waiting, page}
-      )
-
-      view |> form("#set-up-code", lost("code")) |> render_submit()
-
-      wait_until(
-        fn -> has_element?(view, "#set-up-code-field-refusal", @said) end,
-        5_000,
-        "the refusal under the code"
-      )
-
-      assert has_element?(view, ~s|#set-up-code [data-test="set-up-finish"]:not([disabled])|)
-
-      # Nothing pasted sends nothing.
-      view |> form("#set-up-code", %{}) |> render_submit()
-      assert has_element?(view, "#set-up-code-field-refusal", @said)
     end
   end
 

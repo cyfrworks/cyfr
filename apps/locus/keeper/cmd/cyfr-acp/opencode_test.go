@@ -543,14 +543,14 @@ func TestOpenCodeHoldsNothingOfItsCallsAfterEach(t *testing.T) {
 }
 
 // A provider's refusal of the credential OpenCode holds for it says so, and
-// says to connect that provider again on the program's terminal.
+// says to connect that provider again.
 func TestOpenCodeProvidersRefusalNamesItsReconnection(t *testing.T) {
 	s := startOpenCode(t, "")
 	freshOpenCode(s, map[string]any{})
 	postText(s, "stp_1", "trn_1", "rpcerr:-32000:Authentication required: provider authentication required")
 	errs := ofType(s.until("idle"), "error")
 	if len(errs) != 1 || errs[0]["type"] != "authentication" ||
-		errs[0]["message"] != "OpenCode's provider refused the credential OpenCode holds for it; connect that provider again in OpenCode, on the program's terminal opened with the words `auth login`: HARNESS-WORDS Authentication required: provider authentication required" {
+		errs[0]["message"] != "OpenCode's provider refused the credential OpenCode holds for it; connect that provider again with Sign in on the Programs page: HARNESS-WORDS Authentication required: provider authentication required" {
 		t.Fatalf("the provider's refusal and its fix: %v", errs)
 	}
 }

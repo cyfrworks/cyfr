@@ -80,6 +80,15 @@ defmodule Opus.Programs.TerminalTest do
     row
   end
 
+  # A program a brain drives, whose account a person signs in.
+  defp brain_row(ctx) do
+    program_row(ctx, "openai-codex", %{
+      talk: "brain",
+      home_max_bytes: nil,
+      command: "cyfr-codex codex"
+    })
+  end
+
   # A connection: a tool server elsewhere, which is no program.
   defp remote_row(ctx) do
     {:ok, row} =
@@ -898,7 +907,8 @@ defmodule Opus.Programs.TerminalTest do
     # However a sign-in ends, opening or open, its holder killed included,
     # its person hears it, and its program is known as not answered since.
     test "a sign-in, by its Close while it opens or by its holder's loss, said and its account forgotten",
-         %{ctx: ctx, row: row, fake: fake} do
+         %{ctx: ctx, fake: fake} do
+      row = brain_row(ctx)
       start = %{rows: 24, cols: 80, args: [Programs.Definition.sign_in_word()]}
 
       unheard = fn ->
@@ -926,9 +936,34 @@ defmodule Opus.Programs.TerminalTest do
       unheard.()
     end
 
+    # The person may sign in, or out, on a program's own terminal too: as a
+    # screen leaves it, though it runs on, and as it ends, its program's
+    # account is forgotten and said so. A program no brain drives has none.
+    test "a brain's own terminal says its account may have changed as it is left and as it ends",
+         %{ctx: ctx, row: row} do
+      brain = brain_row(ctx)
+
+      for {of, account} <- [{brain, true}, {row, false}] do
+        {id, _session} = start!(ctx, of)
+        Scripted.stands!(ctx, of, account: :signed_in)
+        known = fn -> Opus.Brain.known(ctx, of.id, of.epoch).account end
+        stands = if account, do: nil, else: :signed_in
+        {:ok, _tail} = Programs.attach(ctx, id)
+        assert known.() == :signed_in
+        :ok = Programs.detach(ctx, id)
+        assert_receive %Cyfr.Bus.Program{kind: :changed, session: ^id, account: ^account}, 2_000
+        assert known.() == stands
+        Scripted.stands!(ctx, of, account: :signed_in)
+        Process.exit(terminal(id), :kill)
+        assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^id, account: ^account}, 5_000
+        assert known.() == stands
+      end
+    end
+
     # A sign-in ends at the most a program's login is given, and nothing is
     # known of the account then until the program is asked.
-    test "a sign-in, when its login's time is over", %{ctx: ctx, row: row} do
+    test "a sign-in, when its login's time is over", %{ctx: ctx} do
+      row = brain_row(ctx)
       sign_in = %{args: [Programs.Definition.sign_in_word()]}
       {own, _session} = start!(ctx, row)
       assert %{sign_in_over: nil} = :sys.get_state(terminal(own))
@@ -936,7 +971,8 @@ defmodule Opus.Programs.TerminalTest do
       {id, _session} = start!(ctx, row, sign_in)
       Scripted.stands!(ctx, row, account: :signed_out)
       left = Process.read_timer(:sys.get_state(terminal(id)).sign_in_over)
-      assert left in 890_000..Opus.Brain.Wire.sign_in_wait_ms()
+      # Fifteen minutes from its start, less what this test took so far.
+      assert left in 890_000..900_000
       send(terminal(id), :sign_in_over)
       assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^id, reason: :exited}, 2_000
       assert %{account: nil} = Opus.Brain.known(ctx, row.id, row.epoch)

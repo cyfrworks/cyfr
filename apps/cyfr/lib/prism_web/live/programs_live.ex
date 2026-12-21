@@ -22,11 +22,12 @@ defmodule PrismWeb.ProgramsLive do
   A program's home is `scratch`, made for each process and scrubbed when
   it ends, or `kept`: the row's own folder, which survives its sessions
   and is removed with the row. A row may set a kept home's disk bound;
-  no row sets a memory bound. A program's hosts are its network list: the
-  only hosts it reaches beside the deployment's private hosts, exact names
-  resolved each time it starts, which the program forms set and an
-  expanded program row changes (`programs.update` with the row's config and the
-  new list); none named, every public host.
+  no row sets a memory bound. A program's hosts are the public hosts it may
+  reach, exact names resolved each time it starts, a name that shares an
+  address with another admitting that other too; none named, every public
+  host. The list says nothing of the private hosts a deployment lets its
+  programs reach. The program forms set it, and an expanded program row
+  changes it (`programs.update` with the row's config and the new list).
 
   A row says the program, who uses it, its state and its memory, with
   its next step's button where it has one, **Open terminal** and
@@ -257,12 +258,15 @@ defmodule PrismWeb.ProgramsLive do
       |> assign(:set_up, nil)
       |> assign(:set_up_start, nil)
       |> assign(:terminal_refused, nil)
+      # The row the last press of a terminal in Set up was drawn for.
+      |> assign(:terminal_row, nil)
       # The programs asked how they stand, the first one out, each a press's
       # or the page's as it opened (`looked/3`).
       |> assign(:asks, [])
       # The terminal Set up opens, while it is opened: its program, whether
-      # it is its own (`:own`) or its sign-in's (`:sign_in`, `:unwanted`
-      # once the person closed it as it opened), and what is opened after it.
+      # it is its own (`:own`) or its sign-in's (`:sign_in`), that kind
+      # `{:unwanted, kind}` once the person gave it up as it opened, and
+      # what is opened after it.
       |> assign(:opening, nil)
       # The checks, installs and updates of programs that are out, each by its
       # process and its monitor (`Aqua.watch_program/2`).
@@ -305,7 +309,7 @@ defmodule PrismWeb.ProgramsLive do
         {:noreply, socket}
 
       _brain ->
-        start = SetUpComponent.start(params["start"])
+        start = SetUpComponent.start(params)
         {:noreply, assign(socket, set_up: name, set_up_start: start, terminal_refused: nil)}
     end
   end
@@ -600,11 +604,11 @@ defmodule PrismWeb.ProgramsLive do
   def handle_info({:add_browser, chrome}, socket),
     do: {:noreply, prefill_browser(socket, chrome)}
 
-  # The person's running sessions moved, here or on another surface.
-  # A program's sign-in ended, wherever it was shown: the program is asked
-  # whether it signed in, once a page.
-  def handle_info(%Cyfr.Bus.Program{kind: :ended, sign_in: true, name: name}, socket),
-    do: {:noreply, looked(socket, name, :press)}
+  # The person's running sessions moved, here or on another surface. They may
+  # have changed a program's account on a terminal of it they left, or that
+  # ended: the program is asked how it stands, once a page.
+  def handle_info(%Cyfr.Bus.Program{account: true, name: name}, socket),
+    do: {:noreply, socket |> load_running() |> looked(name, :press)}
 
   def handle_info(%Cyfr.Bus.Program{}, socket), do: {:noreply, load_running(socket)}
 
@@ -669,17 +673,19 @@ defmodule PrismWeb.ProgramsLive do
     end
   end
 
-  def handle_info({:set_up, :terminal, name, what}, socket),
-    do: {:noreply, socket |> assign(:terminal_refused, nil) |> set_up_terminal(name, what)}
+  def handle_info({:set_up, :terminal, name, what, shown}, socket) do
+    socket = assign(socket, terminal_refused: nil, terminal_row: shown)
+    {:noreply, set_up_terminal(socket, name, what)}
+  end
 
   def handle_info({:set_up, :detach}, socket),
-    do: {:noreply, socket |> sign_in_unwanted() |> set_up_detached()}
+    do: {:noreply, socket |> terminal_unwanted() |> set_up_detached()}
 
   def handle_info({:set_up, :close}, socket) do
     {:noreply,
      socket
      |> assign(set_up: nil, set_up_start: nil, terminal_refused: nil)
-     |> sign_in_unwanted()
+     |> terminal_unwanted()
      |> set_up_detached()}
   end
 
@@ -1379,6 +1385,14 @@ defmodule PrismWeb.ProgramsLive do
     page = TypedSecrets.page(socket)
     args = %{"name" => name, "rows" => 24, "cols" => 80}
 
+    # The row the press was drawn for, its button's or its form's: another by
+    # then is refused.
+    args =
+      case SetUpComponent.drawn_row(params["drawn"] || params) do
+        {id, epoch} -> Map.merge(args, %{"id" => id, "epoch" => epoch})
+        nil -> args
+      end
+
     opened = fn ctx, tool, args, repeat ->
       TypedSecrets.open(page, params, fn typed ->
         case words(typed["terminal_args"] || "") do
@@ -1440,15 +1454,10 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   # An ending, the shown session's or another's, moves what runs; the
-  # person may have signed in on Set up's terminal, so the list is read
-  # again once it ends. A sign-in's end asks its program by its own notice
-  # (`Cyfr.Bus.Program`).
+  # program it was of is asked by its own notice (`Cyfr.Bus.Program`).
   @impl PrismWeb.TerminalComponent
-  def terminal_ended(socket, %{panel: "set-up", sign_in: true} = terminal),
+  def terminal_ended(socket, %{panel: "set-up"} = terminal),
     do: socket |> SetUpComponent.terminal_left(terminal) |> load_running()
-
-  def terminal_ended(socket, %{panel: "set-up", name: name}),
-    do: socket |> load_running() |> looked(name, :press)
 
   def terminal_ended(socket, _ended), do: load_running(socket)
 
@@ -1483,12 +1492,11 @@ defmodule PrismWeb.ProgramsLive do
   defp unsaid?(%{brain: %{known: %{unsaid: true}}, enabled: enabled}), do: enabled != false
   defp unsaid?(_server), do: false
 
-  # The ask out ended. One pressed for again meanwhile, by a person or a
-  # sign-in's end, is served by it, unless none is known to have answered: a
-  # sign-in ended as this one did, and that ask is of after it.
+  # The ask out ended. One pressed for again meanwhile is served by it,
+  # answered or not, unless the account may have changed since it was asked.
   defp unasked(%{assigns: %{asks: [{name, by} | waiting]}} = socket, name) do
     known = Aqua.known_program(socket.assigns.context, %{"program" => name})
-    again = if by == :again and known.unanswered != nil, do: [{name, :press}], else: []
+    again = if by == :again and :account in known.old, do: [{name, :press}], else: []
     assign(socket, :asks, again ++ waiting)
   end
 
@@ -1549,21 +1557,33 @@ defmodule PrismWeb.ProgramsLive do
   # Set up's own terminal of the program: the owner attaches the person's
   # running one or starts one (`programs.open`'s `reuse`), so one kept
   # folder never runs two of it from Set up, whichever screen asked; its
-  # sign-in's is always one of its own (`SetUpComponent.terminal_args/2`).
-  # One is opened at a time: what is asked while one opens is opened after it.
+  # sign-in's is always one of its own (`SetUpComponent.open_terminal/4`).
+  # One is opened at a time: what is asked while one opens is opened after
+  # it, but for the program's own asked for again, which that one is.
   defp set_up_terminal(socket, name, what) do
     if opening?(socket) do
       {opened, how, _next} = socket.assigns.opening
-      how = if how == :sign_in, do: :unwanted, else: how
-      assign(socket, :opening, {opened, how, {name, what}})
+
+      if {opened, opened_as(how), what} == {name, :own, :own},
+        do: assign(socket, :opening, {name, :own, nil}),
+        else: assign(socket, :opening, {opened, {:unwanted, opened_as(how)}, {name, what}})
     else
-      args = SetUpComponent.terminal_args(name, what)
+      shown = socket.assigns.terminal_row
 
       socket
       |> assign(:opening, {name, what, nil})
-      |> call(working({:open, name}), {:set_up_terminal, name}, "programs.open", args)
+      |> call(
+        working({:open, name}),
+        {:set_up_terminal, name},
+        "programs.open",
+        %{},
+        fn ctx, _tool, _args, _repeat -> SetUpComponent.open_terminal(ctx, name, what, shown) end
+      )
     end
   end
+
+  defp opened_as({:unwanted, what}), do: what
+  defp opened_as(what), do: what
 
   # Whether that open is still out: an answer of a focus the person left
   # never comes.
@@ -1572,33 +1592,32 @@ defmodule PrismWeb.ProgramsLive do
 
   defp opening?(_socket), do: false
 
-  # The person closed a sign-in still to open: it is its owner's to end,
-  # whether this page stays or goes (`Opus.Programs.end_sign_in/2`).
-  defp sign_in_unwanted(%{assigns: %{opening: {name, how, _next}}} = socket) do
+  # The person gave up the terminal still to open, which is not shown
+  # (`set_up_answered/3`). A sign-in is its owner's to end, whether this page
+  # stays or goes (`Opus.Programs.end_sign_in/2`).
+  defp terminal_unwanted(%{assigns: %{opening: {name, how, _next}}} = socket) do
     if how == :sign_in, do: :ok = Opus.Programs.end_sign_in(socket.assigns.context, name)
-    assign(socket, :opening, {name, if(how == :sign_in, do: :unwanted, else: how), nil})
+    assign(socket, :opening, {name, {:unwanted, opened_as(how)}, nil})
   end
 
-  defp sign_in_unwanted(socket), do: socket
+  defp terminal_unwanted(socket), do: socket
 
-  # The open Set up asked for answered. A sign-in the person closed as it
-  # opened never becomes the page's terminal. One that opened all the same,
-  # its owner asked before it had it, is ended now, unless the next one the
-  # person asked for meanwhile ends it as it opens (`Opus.Programs.start/3`).
+  # The open Set up asked for answered: shown in the window, or said there
+  # why it did not open. One the person gave up as it opened never becomes the
+  # page's terminal, and is ended.
   defp set_up_answered(%{assigns: %{opening: {name, how, next}}} = socket, name, result) do
     socket = assign(socket, :opening, nil)
 
     socket =
-      case {how, next, result} do
-        {:unwanted, nil, {:ok, _opened}} ->
-          :ok = Opus.Programs.end_sign_in(socket.assigns.context, name)
-          socket
+      case {how, result} do
+        {{:unwanted, _what}, result} ->
+          SetUpComponent.unshown(socket, result)
 
-        {:unwanted, _next, _any} ->
-          socket
+        {what, {:ok, %{session: session}}} ->
+          TerminalComponent.show(socket, SetUpComponent.shown_terminal(name, what, session))
 
-        _wanted ->
-          set_up_opened(socket, name, how, result)
+        {_what, {:error, reason}} ->
+          assign(socket, :terminal_refused, error_message(reason))
       end
 
     case next do
@@ -1608,21 +1627,6 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   defp set_up_answered(socket, _name, _result), do: socket
-
-  # Shown in the window while it is open on that program; one that did not
-  # open says why there.
-  defp set_up_opened(
-         %{assigns: %{set_up: name}} = socket,
-         name,
-         what,
-         {:ok, %{session: session}}
-       ),
-       do: TerminalComponent.show(socket, SetUpComponent.shown_terminal(name, what, session))
-
-  defp set_up_opened(%{assigns: %{set_up: name}} = socket, name, _what, {:error, reason}),
-    do: assign(socket, :terminal_refused, error_message(reason))
-
-  defp set_up_opened(socket, _name, _what, _result), do: socket
 
   # Set up's terminal given up. Its sign-in's is ended. From its own the page detaches,
   # which ends nothing.
@@ -2053,6 +2057,8 @@ defmodule PrismWeb.ProgramsLive do
                         size="sm"
                         phx-click="open"
                         phx-value-name={server[:name]}
+                        phx-value-id={server[:id]}
+                        phx-value-epoch={server[:epoch]}
                         disabled={@working != nil}
                         data-test="row-terminal"
                       >
@@ -2081,7 +2087,7 @@ defmodule PrismWeb.ProgramsLive do
                 >
                   <td colspan="5" class="block min-w-0 px-4 pb-3 @4xl:table-cell">
                     <p role="status" class="text-note text-status-warning wrap-anywhere">
-                      {trouble(server)}
+                      <SetUpComponent.said_words line={trouble(server)} />
                     </p>
                   </td>
                 </tr>
@@ -2189,7 +2195,7 @@ defmodule PrismWeb.ProgramsLive do
     known = server && server[:brain] && server[:brain].known
 
     # Asked once the sign-in the person closed as it opened has ended.
-    ending? = match?({^name, :unwanted, _next}, assigns.opening)
+    ending? = match?({^name, {:unwanted, :sign_in}, _next}, assigns.opening)
     known = if known && ending?, do: %{known | asking: true}, else: known
     SetUpComponent.facts(row, known, assigns.terminal_refused)
   end
@@ -2644,12 +2650,7 @@ defmodule PrismWeb.ProgramsLive do
         />
       </.form_field>
       <p class="mt-1 max-w-prose-line text-note text-text-muted" data-test="hosts-help">
-        The public hosts it may reach: exact names such as <code>api.anthropic.com</code>,
-        separated by commas; left empty, every public host. Whatever is listed, it also reaches
-        the private hosts this CYFR is set up with, its own registries and MCP servers, and the
-        resolver that looks names up; it reaches no other private address. A name that shares an
-        address with another admits that other too. A program can still reach a host you said no
-        to on a card: this is where to limit it.
+        List public hosts by name, separated by commas, or leave this blank to allow all public hosts.
       </p>
     </div>
     <div>
@@ -2718,6 +2719,8 @@ defmodule PrismWeb.ProgramsLive do
         class="flex flex-wrap items-end gap-2"
       >
         <input type="hidden" name="name" value={@server[:name]} />
+        <input type="hidden" name="drawn[id]" value={@server[:id]} />
+        <input type="hidden" name="drawn[epoch]" value={@server[:epoch]} />
         <.form_field
           label="Words after its command"
           for={"terminal-args-" <> @server[:name]}

@@ -2823,14 +2823,16 @@ defmodule Opus.ProgramsTest do
       Scripted.refuse_once(fake, "home", "unavailable")
       assert {:error, _refused} = Programs.home(ctx.instance, ctx.athanor_id, row.id, :reset)
 
-      assert Opus.Brain.known(ctx, row.id, row.epoch) == all
+      # What is known names the row and epoch it is of.
+      at = fn known, id, epoch -> %{known | shown: {id, epoch}} end
+      assert Opus.Brain.known(ctx, row.id, row.epoch) == at.(all, row.id, row.epoch)
 
       assert :ok = Programs.home(ctx.instance, ctx.athanor_id, row.id, :reset)
 
-      assert Opus.Brain.known(ctx, row.id, row.epoch) == nothing
-      assert Opus.Brain.known(ctx, row.id, row.epoch + 1) == nothing
+      assert Opus.Brain.known(ctx, row.id, row.epoch) == at.(nothing, row.id, row.epoch)
+      assert Opus.Brain.known(ctx, row.id, row.epoch + 1) == at.(nothing, row.id, row.epoch + 1)
 
-      assert Opus.Brain.known(ctx, "mcp_another", row.epoch) == all
+      assert Opus.Brain.known(ctx, "mcp_another", row.epoch) == at.(all, "mcp_another", row.epoch)
     end
 
     test "a retire that does not land is sent again on every tick until it does",

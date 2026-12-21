@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package brainwire is the brain wire, version 14, a driver's side, for
+// Package brainwire is the brain wire, version 15, a driver's side, for
 // every brain driver (cmd/cyfr-claude-code, cmd/cyfr-codex, cmd/cyfr-acp):
 // tests/fixtures/brain_wire.json defines it (its "comment") and binds this
 // package and the holder (Opus.Brain.Wire) to the same lines. Commands come
@@ -31,7 +31,7 @@ import (
 )
 
 const (
-	Version      = 14
+	Version      = 15
 	MaxLineBytes = 1 << 20
 	MaxIDBytes   = 256
 	MaxList      = 1000
@@ -111,9 +111,6 @@ const (
 	tOffers
 	tWhy
 	tKind
-	tCode
-	tLink
-	tWay
 	tPlan
 )
 
@@ -141,7 +138,6 @@ var accounts = []string{SignedIn, KeySet, SignedOut, NotNeeded, Unknown}
 var programs = []string{Missing, Blocked, Outdated, Available, Unknown}
 var changes = []string{Installed, Changed, Unchanged, Unknown}
 var offers = []string{"install", "update", "check"}
-var ways = []string{WayLinkCode, WayLink}
 var errorTypes = []string{"invalid_request", "authentication", "rate_limited", "overloaded", "provider_error", "unknown_model"}
 var mediaTypes = map[string][]string{
 	"image":    {"image/jpeg", "image/png", "image/gif", "image/webp"},
@@ -172,13 +168,11 @@ var Commands = map[string]Spec{
 		map[string]fieldType{"id": tID, "work": tID, "content": tContent, "context": tContent}},
 	"answer": {[]string{"t", "id", "ask", "content", "is_error"}, nil,
 		map[string]fieldType{"id": tID, "ask": tID, "content": tString, "is_error": tBoolean}},
-	"models":  {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
-	"forget":  {[]string{"t", "id", "session"}, nil, map[string]fieldType{"id": tID, "session": tID}},
-	"update":  {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
-	"sign_in": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
-	"code":    {[]string{"t", "id"}, []string{"code"}, map[string]fieldType{"id": tID, "code": tCode}},
-	"check":   {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
-	"status":  {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
+	"models": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
+	"forget": {[]string{"t", "id", "session"}, nil, map[string]fieldType{"id": tID, "session": tID}},
+	"update": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
+	"check":  {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
+	"status": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 }
 
 // Events are the messages a driver writes.
@@ -213,8 +207,6 @@ var Events = map[string]Spec{
 	"forgot": {[]string{"t", "id", "session"}, nil, map[string]fieldType{"id": tID, "session": tID}},
 	"updated": {[]string{"t", "id", "change"}, []string{"before", "after"},
 		map[string]fieldType{"id": tID, "change": tChange, "before": tID, "after": tID}},
-	"signing_in": {[]string{"t", "id", "way", "link"}, nil,
-		map[string]fieldType{"id": tID, "way": tWay, "link": tLink}},
 	"ready":  {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 	"ending": {[]string{"t", "why"}, nil, map[string]fieldType{"why": tWhy}},
 }
@@ -536,39 +528,11 @@ func ofType(ft fieldType, raw json.RawMessage) bool {
 		return OneOf(raw, whyCodes())
 	case tKind:
 		return OneOf(raw, kinds)
-	case tWay:
-		return OneOf(raw, ways)
-	case tCode:
-		var s string
-		return isString(raw) && json.Unmarshal(raw, &s) == nil && IsCode(s)
-	case tLink:
-		var s string
-		return isString(raw) && json.Unmarshal(raw, &s) == nil && IsLink(s)
 	case tPlan:
 		var s string
 		return isString(raw) && json.Unmarshal(raw, &s) == nil && IsPlan(s)
 	}
 	return false
-}
-
-// IsCode is a code the wire carries to a program's login: not empty, at
-// most MaxDetailBytes bytes, one line, with no NUL.
-func IsCode(s string) bool {
-	return s != "" && len(s) <= MaxDetailBytes && !strings.ContainsAny(s, "\r\n\x00")
-}
-
-// IsLink is a sign-in link the wire carries: an https address of at most
-// MaxDetailBytes bytes, with no white space or control character.
-func IsLink(s string) bool {
-	if len(s) > MaxDetailBytes || !strings.HasPrefix(s, "https://") || len(s) == len("https://") {
-		return false
-	}
-	for _, r := range s {
-		if r <= ' ' || r == 0x7f {
-			return false
-		}
-	}
-	return true
 }
 
 // IsPlan is a plan word the wire carries: 1 to 32 bytes of letters,

@@ -102,9 +102,9 @@ defmodule Opus.Brain do
 
   ## Paths no turn admits
 
-  A `models`, a `status`, a `forget`, an `update`, a `sign_in`, a `code`
-  or a `check` is never a delivery: `write/3` refuses each with nothing
-  written, so no turn and no binding reaches one. Each
+  A `models`, a `status`, a `forget`, an `update` or a `check` is never a
+  delivery: `write/3` refuses each with nothing written, so no turn and no
+  binding reaches one. Each
   runs in a process of its own under the holders' supervisor, which holds
   the row's owner, opens a new process of the driver, writes the one
   command after its `hello`, reads the one answer and ends; it starts no
@@ -155,16 +155,6 @@ defmodule Opus.Brain do
       It runs alone in the row's folder: the box opens it beside no other
       session of the row, and none beside it (`Opus.Programs.Box`,
       "Sessions").
-    * **Sign-in** (`sign_in/3`, `code/4`) runs as an update does, for the
-      person who started it: its holder, one per row under a key no
-      thread has, answers the program's page as soon as the driver names
-      it and keeps the driver's process, and with it the program's own
-      login, for that person's code, for the wire's sign-in bound with a
-      margin; a later sign-in of the row ends it first. The code's
-      answer ends the holder. A login that ended well is read as signed
-      in only when a status asked after it says so (`status/3`), never from
-      the login's words or its exit. The
-      page and the code pass through the holder's memory alone.
     * **Check** (`check/3`) runs as an update does, one at a time for
       a row: one short message of the program's own, answered ready or
       the driver's words, and known with its time. It says nothing of
@@ -209,16 +199,23 @@ defmodule Opus.Brain do
   A status that did not answer, or whose program did not say its account, is
   known with its time and the driver's words, or none where no answer came
   (`unanswered`): it changes nothing else known, and stands until a status
-  answers. A program is so from when a sign-in on its terminal ends, which
-  may have changed the account, until it is asked (`forget_account/1`). So may
-  a code sent to its login, however its answer ended but refused: its account
-  is then not known, and each page asks. A status out then may have read the
-  account before that end: its holder drops that answer and asks once more, within
+  answers. A program is so from when a sign-in of it ends
+  (`Opus.Programs.Terminal`), which may have changed the account, until it
+  is asked (`forget_account/1`). So does the person's leaving of the
+  program's own terminal, and its end. A status out then may have read the account
+  before that end: its holder drops that answer and asks once more, within
   its deadline, so whoever waits on it is given one from after it.
 
   A listing that answered is known for the names a person reads, with the
   model the program takes when a start names none (`default`, nil where its
   driver named none).
+
+  A status, a listing and a check are each of the account they were asked
+  under. `old` names those of before it may last have changed: `:account`
+  until a status asked since has ended, answered or not, `:listing` until a
+  list asked since has, and `:checked` until a check asked since ends. A
+  list out at that moment is dropped and asked once more, as a status is, and
+  one asked since that gave no list forgets the one of before.
 
   How the last check ended is known apart, with its time (`checked`):
   whether the program answered and, where it did not, the driver's words, or
@@ -336,11 +333,6 @@ defmodule Opus.Brain do
   # updater and the version read after it (the wire's), so the driver's own
   # refusal at its bound comes before this one.
   @update_ms Wire.version_wait_ms() + Wire.update_wait_ms() + Wire.version_wait_ms()
-  # A sign-in's: the driver's bound on the login naming its page, for the
-  # answer of `sign_in`, and on its whole life, for the holder that keeps
-  # the driver's process for the code, each with a margin past it.
-  @link_ms Wire.link_wait_ms() + @answer_margin_ms
-  @sign_in_ms Wire.sign_in_wait_ms() + @answer_margin_ms
   # The refusals of a session route that say the session is not on the
   # service any more.
   @gone [:unknown_session, :stale_boot, :epoch_ahead, :unknown_owner, :lapsed]
@@ -362,9 +354,13 @@ defmodule Opus.Brain do
     connections: [],
     offers: nil,
     unanswered: nil,
-    # The holder's own: the last sign-in's end, which a status compares, and
-    # whether something changed how it stands since a status last answered.
+    # The holder's own: when its account may last have changed (`login`), when
+    # that was as the last status that ended was asked (`asked`) and as the
+    # last list was (`listed`), and whether something changed how it stands
+    # since a status last answered.
     login: nil,
+    asked: nil,
+    listed: nil,
     moved: false
   }
   # What a send's failure says of its line: these may follow its writing.
@@ -436,6 +432,8 @@ defmodule Opus.Brain do
           unanswered: %{at: DateTime.t(), reason: String.t() | nil} | nil,
           asking: boolean(),
           unsaid: boolean(),
+          shown: {String.t(), pos_integer()} | nil,
+          old: [:account | :listing | :checked],
           listing: listing() | nil,
           checked: %{at: DateTime.t(), ready: boolean(), reason: String.t() | nil} | nil,
           checking: boolean(),
@@ -550,8 +548,8 @@ defmodule Opus.Brain do
   `answer`) under `binding`, read again from the store just before it is
   written (moduledoc). Answers `:ok` once the service took it, or
   `{:error, reason}` with nothing written: `:not_a_delivery` (a `models`,
-  a `status`, a `forget`, an `update`, a `sign_in`, a `code` or a `check`,
-  which no binding writes), `:busy` (before the `hello`, or
+  a `status`, a `forget`, an `update` or a `check`, which no binding
+  writes), `:busy` (before the `hello`, or
   while the last command's answer is outstanding), `:not_attached`,
   `:unreadable`, `:running` (a `start` while a harness runs),
   `:not_started`, `:not_this_work`, `:not_this_generation` (a `start`
@@ -729,18 +727,28 @@ defmodule Opus.Brain do
   def known(%Sanctum.Context{} = ctx, row_id, epoch) do
     actor = Sanctum.Context.actor(ctx)
     out? = &is_pid(whereis(ctx.instance, ctx.athanor_id, &1))
-    standing = recalled(actor, row_id, epoch, :standing) || @no_standing
+    standing = Map.merge(@no_standing, recalled(actor, row_id, epoch, :standing) || %{})
+    listing = recalled(actor, row_id, epoch, :listing)
+    checked = recalled(actor, row_id, epoch, :checked)
     {asking, updating} = {out?.(asking(row_id, epoch)), out?.(updating(row_id, epoch))}
     install = recalled(actor, row_id, epoch, :install)
-    unsaid = standing.offers == nil or standing[:moved] == true or standing.unanswered != nil
+    unsaid = standing.offers == nil or standing.moved or standing.unanswered != nil
+
+    old = [
+      account: standing.asked != standing.login,
+      listing: standing.listed != standing.login,
+      checked: checked != nil and checked[:login] != standing.login
+    ]
 
     standing
-    |> Map.drop([:login, :moved])
+    |> Map.drop([:login, :asked, :listed, :moved])
     |> Map.merge(%{
       asking: asking,
       unsaid: unsaid and install == nil and not asking and not updating,
-      listing: recalled(actor, row_id, epoch, :listing),
-      checked: recalled(actor, row_id, epoch, :checked),
+      shown: {row_id, epoch},
+      old: for({what, true} <- old, do: what),
+      listing: listing && Map.delete(listing, :login),
+      checked: checked && Map.delete(checked, :login),
       checking: out?.(checking(row_id, epoch)),
       installing: standing.version == nil and updating,
       install: install
@@ -752,10 +760,12 @@ defmodule Opus.Brain do
   def nothing_known,
     do:
       @no_standing
-      |> Map.drop([:login, :moved])
+      |> Map.drop([:login, :asked, :listed, :moved])
       |> Map.merge(%{
         asking: false,
         unsaid: true,
+        shown: nil,
+        old: [],
         listing: nil,
         checked: nil,
         checking: false,
@@ -779,9 +789,9 @@ defmodule Opus.Brain do
 
   @doc """
   Forget whether the program of the row `owner` holds is signed in, at the
-  owner's epoch: a sign-in of it ended, on its terminal
-  (`Opus.Programs.Terminal`) or by its code (`code/4`), and may have changed
-  it. Its status is known as not answered from then until one asked since
+  owner's epoch: the person left a terminal of it, its sign-in's or its own,
+  or that one ended (`Opus.Programs.Terminal`), and may have changed it
+  there. Its status is known as not answered from then until one asked since
   answers (moduledoc, "What is known of a program"): a program that cannot
   be asked after it is never read as it stood before.
   """
@@ -793,14 +803,15 @@ defmodule Opus.Brain do
           optional(atom()) => term()
         }) :: :ok
   def forget_account(owner) do
-    unanswered = %{at: DateTime.utc_now(), reason: nil}
-    stands(owner, Map.put(account_forgotten(), :unanswered, unanswered))
+    # A status that read the account before is not kept (`keep_status/3`).
+    stands(owner, %{
+      account: nil,
+      plan: nil,
+      connections: [],
+      unanswered: %{at: DateTime.utc_now(), reason: nil},
+      login: make_ref()
+    })
   end
-
-  # The account not known, from a sign-in's end: a status that read it
-  # before is not kept (`keep_status/3`).
-  defp account_forgotten,
-    do: %{account: nil, plan: nil, connections: [], login: make_ref()}
 
   @doc """
   The models and access choices the driver of the brain's row
@@ -1009,114 +1020,6 @@ defmodule Opus.Brain do
   end
 
   @doc """
-  Start a sign-in of the program of the brain's row `row_id`, as it
-  stood at `epoch`, with the program's own login, for the person at a
-  screen (moduledoc, "Paths no turn admits"): `{:ok, %{way: way, link:
-  link}}` once the login has named its page, `link` that page on its
-  vendor's host and `way` one of `Opus.Brain.Wire.ways/0`. The login goes
-  on for that person's `code/4`, which ends it, for
-  `Opus.Brain.Wire.sign_in_wait_ms/0` at most; a later sign-in of the row
-  ends it first. The page is not kept or logged here.
-  `{:error, {:refused, reason}}` when the driver did not start it,
-  `reason` its words; `{:error, :not_interactive}` for any other caller;
-  `:not_standing` or `:unavailable` as `Opus.Programs.caller/1` answers;
-  `{:error, :row_not_found}`, `:row_changed`, `:not_a_brain_row`,
-  `:no_driver` or `:disabled` for the row; or the refusal of the owner's
-  hold, the session's open or the line's write, and `{:error, :lost}` for
-  an answer that did not come.
-  """
-  @spec sign_in(Sanctum.Context.t(), String.t(), pos_integer()) ::
-          {:ok, %{way: String.t(), link: String.t()}}
-          | {:error, term()}
-  def sign_in(%Sanctum.Context{athanor_id: athanor_id, instance: instance} = ctx, row_id, epoch)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(row_id) and
-             is_integer(epoch) do
-    id = command_id("sgn_")
-
-    with :ok <- interactive(ctx),
-         {:ok, row} <- brain_row_at(ctx, row_id, epoch),
-         :ok <- end_sign_in(instance, athanor_id, row_id),
-         {:ok, pid} <- holder(instance, {athanor_id, signing(row_id)}) do
-      command = %{"t" => "sign_in", "id" => id}
-      until = System.monotonic_time(:millisecond) + @sign_in_ms
-      owner = owner(instance, athanor_id, row)
-      wait = @once_ms + @link_ms + way_out() + @answer_margin_ms
-
-      case call(pid, {:sign_in, owner, ctx.user_id, command, until}, wait) do
-        {:ok, %{"t" => "signing_in", "id" => ^id, "way" => way, "link" => link}} ->
-          {:ok, %{way: way, link: link}}
-
-        {:ok, %{"t" => "refused", "reason" => reason}} ->
-          {:error, {:refused, detail(reason)}}
-
-        {:ok, _another_answer} ->
-          {:error, :unreadable}
-
-        # Only this press's holder is ended: another press's may hold the
-        # row by now.
-        {:error, :unavailable} ->
-          _ = end_holder(pid)
-          {:error, :unavailable}
-
-        {:error, reason} ->
-          {:error, reason}
-      end
-    end
-  catch
-    :exit, _ -> {:error, :unavailable}
-  end
-
-  @doc """
-  Finish the sign-in `sign_in/3` started of the row `row_id` at `epoch`,
-  for the person who started it: `code` the code the page showed, for a
-  `"link_code"` sign-in, nil for a `"link"`, whose login learns of
-  the sign-in itself. Once the login ended well, whether it signed the
-  program in is the program's own to say, asked by a status (`status/3`):
-  `{:ok, %{account: account, plan: plan}}`, `account` `:signed_in` or `:key`
-  when it said so, or `:unknown` when it has no way to say;
-  `{:error, :not_signed_in}` when it said it is signed out;
-  `{:error, {:refused, reason}}` when the login did not end well,
-  `reason` the driver's own sentence, and the refusal of a status that did
-  not answer;
-  `{:error, :no_sign_in}` when no sign-in of that person's waits on the
-  row; `{:error, :invalid_code}` for a code the wire does not carry; the
-  rest as `sign_in/3`. The login is over whichever way it answers.
-  """
-  @spec code(Sanctum.Context.t(), String.t(), pos_integer(), String.t() | nil) ::
-          {:ok, %{account: atom(), plan: String.t() | nil}} | {:error, term()}
-  def code(
-        %Sanctum.Context{athanor_id: athanor_id, instance: instance} = ctx,
-        row_id,
-        epoch,
-        code
-      )
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(row_id) and
-             is_integer(epoch) and (is_binary(code) or is_nil(code)) do
-    command =
-      if code,
-        do: %{"t" => "code", "id" => command_id("cod_"), "code" => code},
-        else: %{"t" => "code", "id" => command_id("cod_")}
-
-    id = command["id"]
-
-    with :ok <- interactive(ctx),
-         {:ok, row} <- brain_row_at(ctx, row_id, epoch),
-         :ok <- carried(command),
-         {:ok, pid} <- signing_holder(instance, athanor_id, row_id) do
-      wait = @sign_in_ms + way_out() + @answer_margin_ms
-
-      case call(pid, {:code, ctx.user_id, row_id, epoch, command}, wait) do
-        {:ok, %{"t" => "accepted", "id" => ^id}} -> signed(ctx, row)
-        {:ok, %{"t" => "refused", "reason" => reason}} -> {:error, {:refused, detail(reason)}}
-        {:ok, _another_answer} -> {:error, :unreadable}
-        {:error, reason} -> {:error, reason}
-      end
-    end
-  catch
-    :exit, _ -> {:error, :unavailable}
-  end
-
-  @doc """
   The most a check, a status or a discovery takes, from its ask to its answer: its
   deadline, the holder's way out and a margin.
   """
@@ -1170,18 +1073,6 @@ defmodule Opus.Brain do
     :exit, _ -> {:error, :unavailable}
   end
 
-  # What a login's good end did is the program's own to say, never the
-  # login's words or its exit: its holder marked that end as it went
-  # (`keep/3`), so a status out by then answers from after it.
-  defp signed(ctx, row) do
-    case status(ctx, row.id, row.epoch) do
-      {:ok, %{account: :signed_out}} -> {:error, :not_signed_in}
-      {:ok, %{account: nil}} -> {:error, :lost}
-      {:ok, %{account: account, plan: plan}} -> {:ok, %{account: account, plan: plan}}
-      {:error, reason} -> {:error, reason}
-    end
-  end
-
   @doc """
   Watch what is out of the row `row_id` at `epoch`, its status
   (`status/3`), its check (`check/3`) and its update (`update/3`), whoever asked: for each that is, its holder
@@ -1205,7 +1096,7 @@ defmodule Opus.Brain do
   end
 
   # A row's check holder, one per row at its epoch, keyed apart from every
-  # thread and from the row's sign-in.
+  # thread.
   defp checking(row_id, epoch), do: "check:#{row_id}:#{epoch}"
 
   # A row's status holder, one per row at its epoch.
@@ -1275,47 +1166,6 @@ defmodule Opus.Brain do
          :ok <- if(row.epoch == epoch, do: :ok, else: {:error, :row_changed}),
          :ok <- brain_row(row),
          do: {:ok, row}
-  end
-
-  # A code the wire carries, so a paste it does not refuses here and
-  # leaves the sign-in waiting for another.
-  defp carried(command) do
-    case Wire.encode(command) do
-      {:ok, _line} -> :ok
-      {:error, _refusal} -> {:error, :invalid_code}
-    end
-  end
-
-  # A row's sign-in holder, one per row, keyed apart from every thread.
-  defp signing(row_id), do: "sign_in:" <> row_id
-
-  defp signing_holder(instance, athanor_id, row_id) do
-    case whereis(instance, athanor_id, signing(row_id)) do
-      nil -> {:error, :no_sign_in}
-      pid -> {:ok, pid}
-    end
-  end
-
-  # The row's sign-in under way, if any, is ended, and gone, before
-  # another starts: its login with it, since the driver's process goes.
-  defp end_sign_in(instance, athanor_id, row_id) do
-    case whereis(instance, athanor_id, signing(row_id)) do
-      nil -> :ok
-      pid -> end_holder(pid)
-    end
-  end
-
-  # The sign-in holder `pid` is ended, and gone.
-  defp end_holder(pid) do
-    monitor = Process.monitor(pid)
-    wait = way_out() + @answer_margin_ms
-    _ = call(pid, :end_sign_in, wait)
-
-    receive do
-      {:DOWN, ^monitor, :process, ^pid, _reason} -> :ok
-    after
-      wait -> {:error, :busy}
-    end
   end
 
   # The holder's way out: its process's close and the owner's release.
@@ -1528,29 +1378,15 @@ defmodule Opus.Brain do
     end
   end
 
-  # A sign-in's page answers its caller at once, and the holder keeps the
-  # driver's process, and its login, for the code (`code/4`).
-  defp exchanged(
-         %{once: %{phase: :sign_in, command: %{"id" => id}} = once} = state,
-         seq,
-         %{"t" => "signing_in", "id" => id} = event
-       ) do
-    GenServer.reply(once.from, {:ok, event})
-    Process.demonitor(once.monitor, [:flush])
-    send(state.reader, {:go, seq})
-    once = %{once | from: nil, monitor: nil, phase: :code, answer: {:error, :lost}}
-    {:noreply, %{state | after: seq, once: once}}
-  end
-
   # A one command's driver that ends says why first: its end answers it.
   defp exchanged(state, seq, %{"t" => "ending"}) do
     send(state.reader, {:go, seq})
     {:noreply, %{state | after: seq}}
   end
 
-  # A status is kept as it answers, unless a sign-in of the row ended since
-  # it was asked: that answer may be of before it, so it is dropped and the
-  # program asked once more (moduledoc).
+  # A status is kept as it answers, unless the account may have changed since
+  # it was asked (`forget_account/1`): that answer may be of before it, so it
+  # is dropped and the program asked once more (moduledoc). So is a list.
   defp exchanged(
          %{once: %{command: %{"t" => "status", "id" => id}, login: login} = once} = state,
          _seq,
@@ -1561,7 +1397,15 @@ defmodule Opus.Brain do
       else: asked_again(state)
   end
 
-  defp exchanged(%{once: %{command: command}} = state, _seq, event) do
+  defp exchanged(%{once: %{command: %{"t" => "models"} = command} = once} = state, seq, event) do
+    if login(state.owner) == once.login or match?({:error, _}, answer(event, command)),
+      do: learnt(state, seq, event),
+      else: asked_again(state)
+  end
+
+  defp exchanged(state, seq, event), do: learnt(state, seq, event)
+
+  defp learnt(%{once: %{command: command}} = state, _seq, event) do
     result = answer(event, command)
     with {:ok, answered} <- result, do: learn(state.owner, answered)
     {:stop, :normal, answering(state, result)}
@@ -1571,7 +1415,7 @@ defmodule Opus.Brain do
   defp asked_again(%{once: once} = state) do
     Process.exit(state.reader, :kill)
     _ = Programs.box_close(state.lifetime)
-    command = Map.put(once.command, "id", command_id("sts_"))
+    command = Map.update!(once.command, "id", &command_id(binary_part(&1, 0, 4)))
     once = %{once | command: command, login: login(state.owner)}
     state = %{state | reader: nil, session: nil, boot: nil, after: 0, applied: 0, once: once}
 
@@ -1584,7 +1428,7 @@ defmodule Opus.Brain do
   defp answering(state, answer), do: %{state | once: %{state.once | answer: answer}}
 
   defp answer(%{"t" => t, "id" => id} = event, %{"id" => id})
-       when t in ~w(forgot models status updated refused signing_in accepted ready),
+       when t in ~w(forgot models status updated refused ready),
        do: {:ok, event}
 
   defp answer(_event, _command), do: {:error, :unreadable}
@@ -1658,7 +1502,7 @@ defmodule Opus.Brain do
   # How a refused command found the program, and its version. A program that
   # is not there has no account either.
   defp found("missing", _version),
-    do: %{Map.delete(@no_standing, :login) | program: :missing, moved: true}
+    do: %{Map.drop(@no_standing, [:login, :asked, :listed]) | program: :missing, moved: true}
 
   defp found(program, version),
     do: %{
@@ -1677,31 +1521,47 @@ defmodule Opus.Brain do
        when refused in [:installing, :not_installed],
        do: :ok
 
+  # A status that ended, answered or not, is the one ask a change of the
+  # account calls for, unless it was asked before that change.
+  defp ended_once(%{owner: owner, once: %{command: %{"t" => "status"}} = once}) do
+    unanswered = %{at: DateTime.utc_now(), reason: failed_words(once.answer)}
+
+    stands(owner, fn %{login: login} ->
+      if login == once.login,
+        do: %{unanswered: unanswered, asked: login},
+        else: %{unanswered: unanswered}
+    end)
+  end
+
+  # A list and a check are of the account they were made under. One that gave
+  # no list leaves the last one of that same account, and none of before.
+  defp ended_once(%{owner: owner, once: %{command: %{"t" => "models"}, login: login} = once}) do
+    case {once.answer, known_of(owner, :listing)} do
+      {{:ok, %{"t" => "models"} = answer}, _last} ->
+        remember(owner, :listing, Map.put(listed(answer), :login, login))
+
+      {_unlisted, %{} = last} when last.login != login ->
+        owner |> known_key(:listing) |> Arca.Cache.invalidate()
+
+      _none_or_its_own ->
+        :ok
+    end
+
+    stands(owner, %{listed: login})
+  end
+
+  defp ended_once(%{owner: owner, once: %{command: %{"t" => "check"}} = once}) do
+    ready? = match?({:ok, %{"t" => "ready"}}, once.answer)
+
+    remember(owner, :checked, %{
+      at: DateTime.utc_now(),
+      ready: ready?,
+      reason: if(not ready?, do: failed_words(once.answer)),
+      login: once.login
+    })
+  end
+
   defp ended_once(%{owner: owner, once: once}), do: keep(owner, once.command, once.answer)
-
-  # A code that reached its login may have changed the account, whatever
-  # became of its answer, unless the login refused it: each page asks.
-  defp keep(_owner, %{"t" => "code"}, {:ok, %{"t" => "refused"}}), do: :ok
-
-  defp keep(owner, %{"t" => "code"}, _accepted_or_lost),
-    do: stands(owner, Map.merge(account_forgotten(), %{unanswered: nil, moved: true}))
-
-  defp keep(owner, %{"t" => "status"}, answer),
-    do: stands(owner, %{unanswered: %{at: DateTime.utc_now(), reason: failed_words(answer)}})
-
-  defp keep(owner, %{"t" => "models"}, {:ok, %{"t" => "models"} = answer}),
-    do: remember(owner, :listing, listed(answer))
-
-  defp keep(owner, %{"t" => "check"}, {:ok, %{"t" => "ready"}}),
-    do: remember(owner, :checked, %{at: DateTime.utc_now(), ready: true, reason: nil})
-
-  defp keep(owner, %{"t" => "check"}, answer),
-    do:
-      remember(owner, :checked, %{
-        at: DateTime.utc_now(),
-        ready: false,
-        reason: failed_words(answer)
-      })
 
   # The program is there, whatever version it then named; what its last check
   # failed with was another version's, or none's. How it stands is its next
@@ -1744,13 +1604,13 @@ defmodule Opus.Brain do
 
   defp keep(_owner, _command, _answer), do: :ok
 
-  # Whether the status `answer`, asked when the row's last sign-in's end was
-  # `login`, is kept: not once another ended since.
+  # Whether the status `answer`, asked as the account last changed at `login`,
+  # is kept: not once it may have changed again.
   defp keep_status(owner, answer, login) do
     standing = standing(answer)
 
     stands(owner, fn
-      %{login: ^login} -> Map.put(standing, :moved, false)
+      %{login: ^login} -> Map.merge(standing, %{moved: false, asked: login})
       _signed_in_since -> %{}
     end)
 
@@ -2029,7 +1889,7 @@ defmodule Opus.Brain do
   end
 
   # The claim takes over from the start's watch: from here what was opened
-  # watches its own caller, for as long as its phase does.
+  # watches its own caller.
   defp claimed(%{starter: nil} = state), do: state
 
   defp claimed(%{starter: monitor} = state) do
@@ -2038,37 +1898,6 @@ defmodule Opus.Brain do
   end
 
   @impl true
-  # A sign-in's code, from the person who started it, for its row at its
-  # epoch, once its page was answered: written to the driver, whose
-  # answer, once its login has ended, ends the holder and answers it.
-  def handle_call(
-        {:code, person, row_id, epoch, command},
-        {caller, _} = from,
-        %{once: %{phase: :code, person: person}, owner: %{server_id: row_id, epoch: epoch}} =
-          state
-      ) do
-    once = %{state.once | from: from, monitor: Process.monitor(caller), command: command}
-
-    with {:ok, line} <- encode(command),
-         :ok <- send_once(state, line) do
-      {:noreply, %{state | once: %{once | phase: nil}}}
-    else
-      {:error, reason} -> {:stop, :normal, %{state | once: %{once | answer: {:error, reason}}}}
-    end
-  end
-
-  def handle_call({:code, _person, _row_id, _epoch, _command}, _from, state),
-    do: {:reply, {:error, :no_sign_in}, state}
-
-  # A new sign-in of the row ends this one, whatever it waits on, and a
-  # holder another press started ends before its sign-in reached it.
-  def handle_call(:end_sign_in, _from, %{once: %{person: person}} = state)
-      when is_binary(person),
-      do: {:stop, :normal, :ok, state}
-
-  def handle_call(:end_sign_in, _from, %{once: nil, owner: nil} = state),
-    do: {:stop, :normal, :ok, state}
-
   # A discovery, a check or an update asked of a row that is out already:
   # the answer is this caller's too.
   def handle_call(
@@ -2184,40 +2013,25 @@ defmodule Opus.Brain do
   # (`exchanged/3`), and the caller left waiting and watched until the
   # holder ends, which answers it (`terminate/2`).
   def handle_call({:once, owner, command, until}, from, %{attendant: nil, owner: nil} = state),
-    do: open_once(state, owner, command, until, from, %{phase: nil, person: nil})
+    do: open_once(state, owner, command, until, from)
 
   def handle_call({:once, _owner, _command, _until}, _from, state),
     do: {:reply, {:error, :busy}, state}
 
-  # A sign-in, opened as a one command is, its first answer, the page,
-  # handed to its caller while the holder keeps the driver's process for
-  # the person's code, until `until` at most.
-  def handle_call(
-        {:sign_in, owner, person, command, until},
-        from,
-        %{attendant: nil, owner: nil} = state
-      ),
-      do: open_once(state, owner, command, until, from, %{phase: :sign_in, person: person})
-
-  def handle_call({:sign_in, _owner, _person, _command, _until}, _from, state),
-    do: {:reply, {:error, :busy}, state}
-
-  defp open_once(state, owner, command, until, {caller, _} = from, kind) do
+  defp open_once(state, owner, command, until, {caller, _} = from) do
     # One that is the row's outlives its caller (moduledoc).
-    monitor = if command["t"] not in @rows, do: Process.monitor(caller)
+    if command["t"] not in @rows, do: Process.monitor(caller)
 
-    once =
-      Map.merge(kind, %{
-        from: from,
-        monitor: monitor,
-        command: command,
-        answer: {:error, :lost},
-        kept: false,
-        login: command["t"] == "status" && login(owner)
-      })
+    once = %{
+      from: from,
+      command: command,
+      answer: {:error, :lost},
+      kept: false,
+      login: login(owner)
+    }
 
     state = %{claimed(state) | owner: owner, until: until, once: once}
-    Process.send_after(self(), :once_over, left(state, @sign_in_ms))
+    Process.send_after(self(), :once_over, left(state, @update_ms))
 
     case begun(state, command["t"]) do
       :ok ->
@@ -2248,7 +2062,13 @@ defmodule Opus.Brain do
     with :ok <- not_installing(state.instance, state.athanor_id, row_of(owner)),
          :ok <- installed(state.instance, state.athanor_id, row_of(owner)) do
       if t == "check" do
-        remember(owner, :checked, %{at: DateTime.utc_now(), ready: false, reason: nil})
+        remember(owner, :checked, %{
+          at: DateTime.utc_now(),
+          ready: false,
+          reason: nil,
+          login: state.once.login
+        })
+
         changed(owner)
       end
 
@@ -2375,10 +2195,9 @@ defmodule Opus.Brain do
     {:noreply, state}
   end
 
-  # An update or a check that began tells its end too, a status its own, and
-  # a code its login's.
+  # An update or a check that began tells its end too, and a status its own.
   defp told?(%{once: %{command: %{"t" => t}, answer: answer}, owner: owner})
-       when t in ["update", "check", "status", "code"] and owner != nil,
+       when t in ["update", "check", "status"] and owner != nil,
        do: answer != {:error, :installing}
 
   defp told?(_state), do: false
@@ -2390,7 +2209,7 @@ defmodule Opus.Brain do
     if told?(state), do: changed(state.owner)
 
     disconnect(state)
-    if state.once && state.once.from, do: GenServer.reply(state.once.from, state.once.answer)
+    if state.once, do: GenServer.reply(state.once.from, state.once.answer)
 
     for from <- (state.once || %{})[:joined] || [],
         do: GenServer.reply(from, state.once.answer)
@@ -2720,7 +2539,7 @@ defmodule Opus.Brain do
   # No path no turn admits is a delivery: nothing a binding proves writes
   # one.
   defp deliver(state, _binding, %{"t" => t})
-       when t in ["models", "status", "forget", "update", "sign_in", "code", "check"],
+       when t in ["models", "status", "forget", "update", "check"],
        do: {:reply, {:error, :not_a_delivery}, state}
 
   defp deliver(state, binding, %{"t" => t} = command) when is_binary(t) do

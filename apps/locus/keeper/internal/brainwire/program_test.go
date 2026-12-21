@@ -29,7 +29,8 @@ const terminalEnv = "BRAINWIRE_TEST_TERMINAL"
 
 func TestMain(m *testing.M) {
 	if os.Getenv(terminalEnv) != "" {
-		p := Program{Title: "Stand-in", Word: os.Getenv("STANDIN_WORD"), Install: os.Getenv("STANDIN_INSTALL")}
+		p := Program{Title: "Stand-in", Word: os.Getenv("STANDIN_WORD"), Install: os.Getenv("STANDIN_INSTALL"),
+			SignIn: SignIn{Words: []string{"auth", "login"}, Env: []string{"NO_OPEN_BROWSER=1"}}}
 		os.Exit(Main("cyfr-standin", p, os.Args[1:], nil))
 	}
 	os.Exit(m.Run())
@@ -477,16 +478,15 @@ func TestAnUpdateOfARowNotManagedIsRefused(t *testing.T) {
 	}
 }
 
-// onTerminal runs the test binary as the driver on a terminal of its own,
-// with `word` its program word and `install` its installer, the command
-// `args`, and answers its status.
-func onTerminal(t *testing.T, home, word, install string, args ...string) int {
+// terminal opens a pseudo-terminal: its far end, and the end a program runs
+// on.
+func terminal(t *testing.T) (*os.File, *os.File) {
 	t.Helper()
 	ptmx, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
 	if err != nil {
 		t.Skipf("no terminal to run on: %v", err)
 	}
-	defer ptmx.Close()
+	t.Cleanup(func() { _ = ptmx.Close() })
 	if err := unix.IoctlSetPointerInt(int(ptmx.Fd()), unix.TIOCSPTLCK, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -498,14 +498,22 @@ func onTerminal(t *testing.T, home, word, install string, args ...string) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tty.Close()
+	t.Cleanup(func() { _ = tty.Close() })
+	return ptmx, tty
+}
+
+// onTerminal runs the test binary as the driver on a terminal of its own,
+// with `word` its program word and `install` its installer, the command
+// `args`, and answers its status.
+func onTerminal(t *testing.T, home, word, install string, args ...string) int {
+	t.Helper()
+	ptmx, tty := terminal(t)
 	go func() { _, _ = io.Copy(io.Discard, ptmx) }()
 	cmd := exec.Command(os.Args[0], args...)
 	cmd.Env = append(os.Environ(), terminalEnv+"=1", "STANDIN_WORD="+word, "STANDIN_INSTALL="+install)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = tty, tty, tty
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	err = cmd.Run()
-	return status(err)
+	return status(cmd.Run())
 }
 
 // The terminal installs nothing: a program that is not there is said, and

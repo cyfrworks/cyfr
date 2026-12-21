@@ -114,6 +114,13 @@ defmodule PrismWeb.TerminalComponent do
 
   def close(socket), do: socket
 
+  @doc "End the session `session` of the person's, one the page does not show."
+  @spec close(Socket.t(), String.t()) :: Socket.t()
+  def close(socket, session) do
+    _task = close_task(socket, session)
+    socket
+  end
+
   # The session's close, off the page's process, answered to it.
   defp close_task(socket, session) do
     ctx = socket.assigns.context
@@ -241,13 +248,13 @@ defmodule PrismWeb.TerminalComponent do
 
   # The person's running sessions moved, here or on another surface; the
   # one shown ended, though its end never reached this page (it died).
-  # That a program's sign-in ended goes on to the page, which asks its
-  # program.
+  # That its program's account may have changed goes on to the page, which
+  # asks the program.
   defp on_info(
          %Cyfr.Bus.Program{kind: :ended, session: session, reason: reason} = end_of,
          socket
        ),
-       do: {if(end_of.sign_in, do: :cont, else: :halt), ended(socket, session, reason)}
+       do: {if(end_of.account, do: :cont, else: :halt), ended(socket, session, reason)}
 
   defp on_info({:terminal_closed, _tag, _session, _result} = answer, socket),
     do: {:halt, elem(handle_info(answer, socket), 1)}
@@ -450,7 +457,9 @@ defmodule PrismWeb.TerminalComponent do
         class="px-4 py-2 text-label text-status-warning"
         data-test="terminal-ended"
       >
-        {ended_text(@terminal.ended)}
+        {if @terminal[:sign_in] && @terminal.ended == :exited,
+          do: "The sign-in ended.",
+          else: ended_text(@terminal.ended)}
       </p>
       <%!-- A screen the page drew stays after its program ends, read-only,
            so what the program last printed can be read; a frame shown for

@@ -5,8 +5,8 @@ defmodule Opus.Programs.Operations do
   @moduledoc """
   The `programs` tool: the programs CYFR runs on the backends service —
   create, update, delete, list, get, status, enable, disable, restart, test,
-  refresh, open, reset_home, upgrade, sign_in, sign_in_code and, as a
-  platform administrator, remove_disk.
+  refresh, open, reset_home, upgrade, sign_in
+  and, as a platform administrator, remove_disk.
 
   A program is one command and an env map whose credentials are vault
   templates (`Opus.Programs.Definition`), a row of `programs`, with how
@@ -37,15 +37,14 @@ defmodule Opus.Programs.Operations do
   after, or the driver's own sentence. `status` asks that row's program how
   it stands, its version and its account, by its own documented ways
   (`Opus.Brain.status/3`): it sends the program no message, so it spends
-  nothing, and `list` says what the last one answered. `sign_in` starts the program's own login
-  there (`Opus.Brain.sign_in/3`) and answers its page, `auth_link`, and
-  its way, for a program whose login names one; `sign_in_code`
-  hands the login the code the page showed, or none, and answers with what
-  the program's own status, asked after the login's end, says of its account
-  (`Opus.Brain.code/4`). The page and the code pass through to
-  the caller and the login under names every log redacts
-  (`Prima.Sanitizer`), and nothing keeps them. Each is a person's act:
-  interactive, admin. `test` of a brain's row sends the program one short
+  nothing, and `list` says what the last one answered. `sign_in` opens the
+  program's own login on a terminal, for the row the caller's page showed: a
+  session as `open`'s, started with the one word that makes the row's driver
+  run it (`Opus.Programs.Definition.sign_in_word/0`), which no caller names
+  here, and never one that runs already. The person follows it there, nothing
+  of it is read or kept, and its end is the session's
+  (`Opus.Programs.Terminal`). Each is a person's act: interactive, admin.
+  `test` of a brain's row sends the program one short
   message (`Opus.Brain.check/3`) and answers `ready`, for a person at a
   screen alone: any other caller's is refused, saying so, and `list` and
   `get` say an enabled brain's program as its last check answered
@@ -309,6 +308,11 @@ defmodule Opus.Programs.Operations do
             Arg.new("reuse", :boolean,
               description:
                 "true attaches to the caller's own running session of the program when one runs, and starts one when none does; the answer's attached says which. Refused when the running sessions cannot be read, or while the caller's session is still starting"
+            ),
+            shown_id_arg(),
+            Arg.new("epoch", :integer,
+              description:
+                "The row's epoch as the caller read it: one changed since is refused and nothing starts"
             )
           ],
           answers: [opened_answer()],
@@ -344,24 +348,7 @@ defmodule Opus.Programs.Operations do
           "sign_in",
           "Start a program's sign-in",
           shown_row_args("The program's name; a program a brain drives"),
-          answers: [sign_in_answer()],
-          kind: :execute,
-          planes: [:external],
-          consent: :interactive,
-          permission: :admin
-        ),
-        Operation.new(
-          "programs",
-          "sign_in_code",
-          "Finish a program's sign-in",
-          shown_row_args("The program's name, whose sign-in this caller started") ++
-            [
-              Arg.new("code", :string,
-                description:
-                  "The code the sign-in page showed, for a sign-in that takes one; none for the others"
-              )
-            ],
-          answers: [signed_in_answer()],
+          answers: [opened_answer()],
           kind: :execute,
           planes: [:external],
           consent: :interactive,
@@ -933,41 +920,6 @@ defmodule Opus.Programs.Operations do
     )
   end
 
-  defp sign_in_answer do
-    alias Prima.Arg
-
-    Arg.new(
-      "sign_in",
-      {:record,
-       [
-         Arg.new("name", :string, required: true),
-         Arg.new("way", :string, required: true, enum: Opus.Brain.Wire.ways()),
-         Arg.new("auth_link", :string, required: true, description: "The sign-in's page")
-       ]},
-      description: "The sign-in started"
-    )
-  end
-
-  defp signed_in_answer do
-    alias Prima.Arg
-
-    Arg.new(
-      "signed_in",
-      {:record,
-       [
-         Arg.new("name", :string, required: true),
-         # What the program says of its account after its login ended.
-         Arg.new("account", :string,
-           required: true,
-           enum: Opus.Brain.Wire.accounts(),
-           example: :signed_in
-         ),
-         Arg.new("plan", :string, required: true, nullable: true)
-       ]},
-      description: "The program's sign-in ended"
-    )
-  end
-
   defp reset_answer do
     alias Prima.Arg
 
@@ -1014,7 +966,6 @@ defmodule Opus.Programs.Operations do
   defp dispatch("upgrade", ctx, args), do: handle_upgrade(ctx, args)
   defp dispatch("status", ctx, args), do: handle_status(ctx, args)
   defp dispatch("sign_in", ctx, args), do: handle_sign_in(ctx, args)
-  defp dispatch("sign_in_code", ctx, args), do: handle_sign_in_code(ctx, args)
   defp dispatch("remove_disk", ctx, args), do: handle_remove_disk(ctx, args)
 
   # ============================================================================
@@ -1745,13 +1696,16 @@ defmodule Opus.Programs.Operations do
          {:ok, rows} <- open_size(args, "rows", 24),
          {:ok, cols} <- open_size(args, "cols", 80),
          {:ok, row} <- program_row(ctx, name),
+         :ok <- shown(row, args["id"] || row.id, args["epoch"] || row.epoch),
          {:ok, running} <- own_running(ctx, row, args["reuse"] == true) do
       case running do
         %{session: session} ->
           {:ok, %{session: session, program: name, attached: true}}
 
         nil ->
-          case Opus.Programs.start(ctx, row.id, %{rows: rows, cols: cols, args: words}) do
+          start = %{rows: rows, cols: cols, args: words, epoch: args["epoch"]}
+
+          case Opus.Programs.start(ctx, row.id, start) do
             {:ok, session} -> {:ok, %{session: session, program: name, attached: false}}
             {:error, reason} -> {:error, open_refusal(reason, name)}
           end
@@ -1822,6 +1776,14 @@ defmodule Opus.Programs.Operations do
     do:
       {:invalid_argument,
        "terminal_args are at most 64 words, each at most 4096 bytes of text with no NUL"}
+
+  # The row moved past the epoch the call named, between its read and its
+  # start's.
+  defp open_refusal(:row_changed, name), do: changed_since_shown(name)
+
+  # The person closed it from the list as it opened.
+  defp open_refusal(:closed, name),
+    do: {:conflict, "#{program_title(%{name: name})}'s terminal was closed as it opened."}
 
   defp open_refusal(:not_standing, _name), do: :not_standing
   defp open_refusal(reason, name), do: programs_refusal(reason, "Opening #{name}")
@@ -1922,38 +1884,26 @@ defmodule Opus.Programs.Operations do
     end
   end
 
-  # A sign-in's page goes to the caller alone, under a key every log and
-  # the request's record redact (`auth_link`, `Prima.Sanitizer`), so it is
-  # not kept.
+  # The sign-in is a terminal session of the row the page showed, of its own
+  # each time: the one the person had of it ends first (`Opus.Programs.start/3`).
   defp handle_sign_in(ctx, args) do
-    with {:ok, name, row} <- shown_program(ctx, args) do
-      case Opus.Brain.sign_in(ctx, row.id, row.epoch) do
-        {:ok, %{way: way, link: link}} ->
-          {:ok, %{name: name, way: way, auth_link: link}}
-
-        {:error, reason} ->
-          {:error, brain_refusal(reason, name, :sign_in)}
-      end
-    end
-  end
-
-  defp handle_sign_in_code(ctx, args) do
     with {:ok, name, row} <- shown_program(ctx, args),
-         {:ok, code} <- code_arg(args) do
-      case Opus.Brain.code(ctx, row.id, row.epoch, code) do
-        {:ok, %{account: account, plan: plan}} ->
-          {:ok, %{name: name, account: account, plan: plan}}
+         :ok <-
+           if(Opus.Brain.brain_row?(row), do: :ok, else: {:error, not_driven(name, :sign_in)}) do
+      word = Opus.Programs.Words.new([Definition.sign_in_word()])
 
-        {:error, reason} ->
-          {:error, brain_refusal(reason, name, :sign_in)}
+      case Opus.Programs.start(ctx, row.id, %{rows: 24, cols: 80, args: word, epoch: row.epoch}) do
+        {:ok, session} -> {:ok, %{session: session, program: name, attached: false}}
+        {:error, :closed} -> {:error, sign_in_reopened(name)}
+        {:error, reason} -> {:error, open_refusal(reason, name)}
       end
     end
   end
 
-  defp code_arg(%{"code" => code}) when is_binary(code) and code != "", do: {:ok, code}
-  defp code_arg(%{"code" => code}) when code in [nil, ""], do: {:ok, nil}
-  defp code_arg(%{"code" => _code}), do: {:error, {:invalid_argument, "code must be a string"}}
-  defp code_arg(_args), do: {:ok, nil}
+  # Another press of the same sign-in, on another page, ended this one as it
+  # opened (`Opus.Programs.start/3`).
+  defp sign_in_reopened(name),
+    do: {:conflict, "#{program_title(%{name: name})}'s sign-in was opened again on another page."}
 
   defp shown_program(ctx, args) do
     with {:ok, name} <- name_arg(args),
@@ -1974,7 +1924,9 @@ defmodule Opus.Programs.Operations do
   defp shown(%{name: name}, _id, _epoch), do: {:error, changed_since_shown(name)}
 
   defp changed_since_shown(name),
-    do: {:conflict, "#{name} changed since the page showed it; open Programs again."}
+    do:
+      {:conflict,
+       "#{program_title(%{name: name})} changed since this page showed it, so open the page again."}
 
   # A brain's act refused, in the act's own words.
   defp brain_refusal({:refused, reason}, _name, _act), do: {:conflict, reason}
@@ -1982,18 +1934,13 @@ defmodule Opus.Programs.Operations do
   defp brain_refusal(:row_not_found, name, _act), do: changed_since_shown(name)
 
   defp brain_refusal(reason, name, act) when reason in [:not_a_brain_row, :no_driver],
-    do:
-      {:invalid_argument,
-       "'#{name}' is not a program a brain drives, so CYFR does not #{act_words(act)}."}
+    do: not_driven(name, act)
 
   defp brain_refusal(:disabled, name, act),
     do: {:invalid_argument, "'#{name}' is turned off: turn it on to #{act_words(act)}."}
 
   defp brain_refusal(:lost, _name, :update),
     do: {:timeout, "The update's answer did not come; the version shown is what is there now."}
-
-  defp brain_refusal(:lost, name, :sign_in),
-    do: {:timeout, "#{name}'s sign-in did not answer in time; sign in again."}
 
   defp brain_refusal(:lost, name, :check),
     do: {:timeout, "#{name} did not answer CYFR's check in time."}
@@ -2007,9 +1954,6 @@ defmodule Opus.Programs.Operations do
   defp brain_refusal(:not_installed, name, _act),
     do: {:conflict, "#{name} is not installed. Install it first."}
 
-  defp brain_refusal(:not_signed_in, name, _act),
-    do: {:conflict, "#{name} says it is not signed in. Sign in again."}
-
   # A brain's program is checked only for a person at a screen
   # (`Opus.Brain.check/3`), whatever the row's state: turned off, a brain
   # the Aqua page does not list, never checked. The sentence names no
@@ -2020,16 +1964,13 @@ defmodule Opus.Programs.Operations do
        "CYFR checks #{name} only when a person signed in at a screen asks, and this call " <>
          "is not from one."}
 
-  defp brain_refusal(:no_sign_in, name, _act),
-    do: {:conflict, "No sign-in of #{name} is under way here; sign in again."}
-
-  defp brain_refusal(:invalid_code, _name, _act),
-    do:
-      {:invalid_argument,
-       "That is not a code CYFR can pass on: paste the page's code on one line."}
-
   defp brain_refusal(reason, name, act),
     do: programs_refusal(reason, "#{act_doing(act)} #{name}")
+
+  defp not_driven(name, act),
+    do:
+      {:invalid_argument,
+       "'#{name}' is not a program a brain drives, so CYFR does not #{act_words(act)}."}
 
   defp act_words(:update), do: "update it"
   defp act_words(:sign_in), do: "sign it in"
@@ -2037,7 +1978,6 @@ defmodule Opus.Programs.Operations do
   defp act_words(:status), do: "ask how it stands"
 
   defp act_doing(:update), do: "Updating"
-  defp act_doing(:sign_in), do: "Signing in"
   defp act_doing(:check), do: "Checking"
   defp act_doing(:status), do: "Asking"
 

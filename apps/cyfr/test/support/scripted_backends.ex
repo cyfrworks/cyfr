@@ -571,6 +571,45 @@ defmodule Cyfr.Test.ScriptedBackends do
   end
 
   @doc """
+  The program `row` taken off and another made under its name, Cursor's, with
+  the notice each open page hears of it, as the operations give it.
+  """
+  @spec replaced!(Prima.Actor.t(), map()) :: map()
+  def replaced!(actor, row) do
+    {:ok, _gone} = Arca.ProgramStorage.delete(actor, row.name, %{id: row.id, epoch: row.epoch})
+    made = %{cap: 0, name: row.name, talk: "brain", home: "kept", env: %{}}
+    made = Map.put(made, :command, "cyfr-cursor cursor-agent")
+    {:ok, new} = Arca.ProgramStorage.insert(actor, made)
+    notice = Cyfr.Bus.ProgramRows.new(actor, :changed)
+    :ok = Cyfr.Bus.broadcast(actor, Cyfr.Bus.program_rows(actor), notice)
+    new
+  end
+
+  @logins Path.expand("../../../../tests/fixtures/program_logins.json", __DIR__)
+  @external_resource @logins
+  @login_screens @logins
+                 |> File.read!()
+                 |> Jason.decode!()
+                 |> Map.fetch!("logins")
+                 |> Map.new(&{&1["program"], &1["writes"]})
+
+  @doc "What the program brain `name`'s own login writes on a terminal (`tests/fixtures/program_logins.json`)."
+  def login_screen(name), do: Map.fetch!(@login_screens, name)
+
+  @doc """
+  What the driver of the program brain `name` says of an account signed in
+  with that login, as a `status` answer's members, and the words the window's
+  step then says: Codex alone names a plan, and OpenCode and Cursor cannot
+  say that they are signed in.
+  """
+  def signed_in_as("openai-codex"),
+    do: {%{"account" => "signed_in", "plan" => "plus"}, "Signed in · plus"}
+
+  def signed_in_as("opencode"), do: {%{"account" => "unknown"}, "No sign-in needed"}
+  def signed_in_as("cursor"), do: {%{"account" => "unknown"}, "Cannot tell"}
+  def signed_in_as(_claude_or_antigravity), do: {%{"account" => "signed_in"}, "Signed in"}
+
+  @doc """
   Write `line` into the running session `session` alone, as its program
   would: a row's sessions running side by side each read only their own.
   """

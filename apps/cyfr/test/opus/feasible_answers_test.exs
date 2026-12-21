@@ -61,16 +61,10 @@ defmodule Opus.FeasibleAnswersTest do
     end
   end
 
-  test "a sign-in's way and a brain's account are the brain wire's" do
-    sign_in = least("programs.sign_in", "sign_in")
-    assert sign_in.way in Opus.Brain.Wire.ways()
-    refused("programs.sign_in", "sign_in", %{sign_in | way: "invalid"})
-
+  test "a brain's account is the brain wire's" do
     %{programs: [row]} = listed = full("programs.list", "programs")
     assert row.account in Opus.Brain.Wire.accounts()
     refused("programs.list", "programs", %{listed | programs: [%{row | account: "invalid"}]})
-
-    assert least("programs.sign_in_code", "signed_in").account == :signed_in
   end
 
   test "a run answers completed under the policy CYFR built" do

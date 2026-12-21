@@ -50,25 +50,37 @@ defmodule PrismWeb.AnswersRunsTest do
     end
   end
 
+  defp actor(user, athanor) do
+    Sanctum.Context.actor(
+      Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
+        user_id: user.user_id,
+        athanor_id: athanor.id,
+        permissions: [:*],
+        scope: :athanor,
+        auth_method: :session,
+        authenticated: true,
+        via: :screen
+      )
+    )
+  end
+
+  # Claude Code's own row, which a press in Set up's window names, its
+  # program known. Of one nothing is known of, the Programs page asks as it
+  # opens and reads its list again at the answer: inside a stand-in whose
+  # least list holds no program, that takes the row from under the press.
+  defp claude_code!(user, athanor) do
+    row = %{cap: 0, name: "claude-code", talk: "brain", home: "kept", env: %{}}
+    row = Map.put(row, :command, "cyfr-claude-code claude")
+    {:ok, row} = Arca.ProgramStorage.insert(actor(user, athanor), row)
+    :ok = Cyfr.Test.ScriptedBackends.stands!(actor(user, athanor), row, account: :signed_out)
+  end
+
   # A row of `storage` stored for `user` in `athanor`, listed (under the
   # page's `listed` assign) and read by the page at `path`, its form open
   # on it.
   defp editing(conn, {path, listed}, athanor, user, storage, row) do
-    actor =
-      Sanctum.Context.actor(
-        Sanctum.Context.build(
-          instance: Arca.Test.SuiteBoot.instance(),
-          user_id: user.user_id,
-          athanor_id: athanor.id,
-          permissions: [:*],
-          scope: :athanor,
-          auth_method: :session,
-          authenticated: true,
-          via: :screen
-        )
-      )
-
-    {:ok, _} = storage.insert(actor, Map.put(row, :cap, 0))
+    {:ok, _} = storage.insert(actor(user, athanor), Map.put(row, :cap, 0))
     {view, _html} = mount_athanor(conn, path, athanor)
 
     Prima.Test.Wait.wait_until(
@@ -157,7 +169,10 @@ defmodule PrismWeb.AnswersRunsTest do
     # The terminal Set up opens on this page stands in its window under
     # the session the least answer named.
     test "a Set up terminal's open answered its least answer shows that session's terminal",
-         %{view: view} do
+         %{conn: conn, user: user, athanor: athanor} do
+      claude_code!(user, athanor)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      assert assigns(view).asks == []
       render_click(view, "set_up", %{"program" => "claude-code"})
 
       LeastAnswers.serve(Opus.Programs.Operations, fn ->
@@ -400,7 +415,8 @@ defmodule PrismWeb.AnswersRunsTest do
     # it: its button is offered once the program answered, and none runs
     # here.
     test "a terminal's open answered its least answer shows that session's terminal",
-         %{conn: conn, athanor: athanor} do
+         %{conn: conn, user: user, athanor: athanor} do
+      claude_code!(user, athanor)
       view = aqua(conn, athanor)
       render_click(view, "set_up", %{"program" => "claude-code"})
 
@@ -419,11 +435,9 @@ defmodule PrismWeb.AnswersRunsTest do
     end
 
     # Set up's window, its steps' readers each handed its call's least
-    # answer as the window's task delivers it: install, sign-in and code
-    # read the row's id and epoch from `programs.list` before their call,
-    # which the least list leaves empty. How a check ended is read from what
-    # is known of the program, so its answer moves the program and ends the
-    # press, and nothing in the window is said from it.
+    # answer as the window's task delivers it. How a check ended is read from
+    # what is known of the program, so its answer moves the program and ends
+    # the press, and nothing in the window is said from it.
     test "Set up's check answered its least answer says the program answered",
          %{conn: conn, athanor: athanor} do
       html =
@@ -499,42 +513,6 @@ defmodule PrismWeb.AnswersRunsTest do
       assert did =~ "x"
       assert_received {:set_up, :moved, "claude-code"}
       assert_received {:set_up, :did, "claude-code", ^did}
-    end
-
-    # A sign-in whose least answer names a page that is no https address
-    # opens none, and says so.
-    test "Set up's sign-in answered its least answer says its page is not one CYFR opens",
-         %{conn: conn, athanor: athanor} do
-      html =
-        set_up_answered(
-          aqua(conn, athanor),
-          "claude-code",
-          %{row: :ready, installed: true},
-          :sign_in,
-          least("sign_in", "sign_in")
-        )
-
-      assert text(html, ~s(#set-up-sign-in [data-test="set-up-said"])) ==
-               ["The sign-in named a page CYFR does not open."]
-    end
-
-    # A code answered the least `signed_in` answer, the account
-    # `Opus.Brain.code/4` answers, signs the program in.
-    test "Set up's code answered its least answer is signed in",
-         %{conn: conn, athanor: athanor} do
-      html =
-        set_up_answered(
-          aqua(conn, athanor),
-          "claude-code",
-          %{row: :ready, installed: true},
-          :code,
-          least("sign_in_code", "signed_in")
-        )
-
-      assert text(html, ~s(#set-up-sign-in[data-done="true"] [data-test="set-up-state"])) ==
-               ["Signed in"]
-
-      assert_received {:set_up, :learnt, "claude-code"}
     end
   end
 end

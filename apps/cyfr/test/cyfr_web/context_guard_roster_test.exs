@@ -149,14 +149,12 @@ defmodule CyfrWeb.ContextGuardRosterTest do
     # answered to the Scrolls group.
     "live/aqua_live/scrolls_component.ex" =>
       {1, [{"live/aqua_live/scrolls_component.ex", :offered_sheet}]},
-    # Set up's steps: a program's install, its sign-in, the code that
-    # finishes it, and its check, each answered to the window.
+    # Set up's steps: a program's install and its check, each answered to
+    # the window.
     "live/components/set_up_component.ex" =>
-      {4,
+      {2,
        [
          {"live/components/set_up_component.ex", :install},
-         {"live/components/set_up_component.ex", :sign_in},
-         {"live/components/set_up_component.ex", :code},
          {"live/components/set_up_component.ex", :check}
        ]},
     # The system layer's listener on `prompt.changes`, whose facts

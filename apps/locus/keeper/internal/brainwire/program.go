@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,8 +55,7 @@ type Program struct {
 	// Account reads what the program says of its account by its documented
 	// way (status.go), nil for one that has none.
 	Account func(*Probe) (Account, error)
-	// SignIn is the vendor's own login run without a terminal (signin.go),
-	// its Way "" for a program that signs in only on its terminal.
+	// SignIn is the vendor's own login, run on a terminal (signin.go).
 	SignIn SignIn
 	// Check follows the row's command to send the program one short
 	// message, which it answers on its output and ends (check.go).
@@ -130,13 +130,18 @@ func HomeWord(word, home string) string {
 // that removes an npm install of its program (Claude Code's) removes none
 // the person made in /work.
 func installEnv(home string) []string {
-	env := []string{}
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "NPM_CONFIG_PREFIX=") {
-			env = append(env, kv)
-		}
-	}
-	return append(env, "NPM_CONFIG_PREFIX="+filepath.Join(home, ".local"))
+	return environ([]string{"NPM_CONFIG_PREFIX=" + filepath.Join(home, ".local")})
+}
+
+// environ is the driver's environment with `set` in it, each variable `set`
+// names there once: a second of its name, the row's own, would be the one
+// some programs read.
+func environ(set []string) []string {
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.ContainsFunc(set, func(own string) bool { return strings.HasPrefix(own, name+"=") })
+	})
+	return append(env, set...)
 }
 
 // Runs binds c to the program its row's command runs, `command` the words
@@ -379,11 +384,10 @@ func (c *Conn) asideEnded() error {
 	return a.then(false)
 }
 
-// stopAside kills the aside's process group, when one runs, and a login
-// running beside the loop, and waits for their end: the driver's input
-// ended, a TERM or a hangup came, or the driver ends. An update is still
+// stopAside kills the aside's process group, when one runs, and waits for
+// its end: the driver's input ended, a TERM or a hangup came, or the driver ends. An update is still
 // answered, refused, as the driver's last line; a command that waited on
-// the version read, a sign-in, a status or a check is not.
+// the version read, a status or a check is not.
 func (c *Conn) stopAside() {
 	if a := c.aside; a != nil {
 		c.aside = nil
@@ -391,7 +395,6 @@ func (c *Conn) stopAside() {
 		<-a.ended
 		_ = a.then(true)
 	}
-	c.endLogin()
 }
 
 // startUpdate answers `update` (the wire's comment): it runs the program's
