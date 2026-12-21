@@ -27,63 +27,56 @@
 // standard error, its folder, its account or its tier reaches them: the
 // program's errors are said in the driver's own words.
 //
-// CYFR's tools reach the program through CYFR's own MCP server, the stub
-// (`cyfr-stub --socket <name>`), named in every session the driver makes or
-// goes on with, under a name no server of the person's has (relay.go). The stub asks the driver's tool socket (internal/toolsock)
-// for the start's tools and passes each call to it; the driver shows each
-// call as an `ask`, holds it, and its `answer` is the call's result, so
-// every call of CYFR's tools passes CYFR's gate whatever the program's own
-// permission mode. A start answers `started` only once the stub has listed
-// the tools, or, for a program whose servers list at a session's first
-// prompt, at once, the native turn that ends with no listing ending with an
-// error saying CYFR's tools did not reach it. The program's permission questions are each answered allow;
-// none stands in for an ask. The program's own tools are shown as `own`
-// (own.go), each run under its tool call's id with what its input runs and
-// the diffs its end shows. Its message chunks are said whole under the message id it gives them; where
-// it gives none (Cursor, Antigravity), the turn's words are one message,
-// and what it says after a tool call starts begins a paragraph. A call of
-// CYFR's says the message under way before it is asked, since what the
-// call does is stored at once, and the words after it are a message of
-// their own (driver.go's saidBeforeCall). A
-// sub-agent's frames are none of the member's: OpenCode's, each marked
-// `_meta["opencode/child-session"]`, are dropped, and Cursor and
-// Antigravity put none on the stream, so only the call that started it is
-// shown.
+// Everything it asks is ACP the program advertises, or a command the
+// program's own pages document; it reads no file of the program's, nothing
+// the program prints for a person, and no status from words.
 //
-// A `start` makes a new session (`session/new`), or goes on with the one it
-// names (`session/resume`, and `session/load` where the program says the
-// resume found nothing, or at once for a program that offers no resume);
-// only the load's own not-found answer is `gone`.
-// The start's model and effort are the session's config options, and its
-// instructions go where the program takes instructions for one process, or
-// else lead the session's first prompt (instructions.go). A `post` is a
-// prompt carrying the post's uuid in its `_meta`, since an ACP prompt takes
-// no id of the client's; a post while a prompt runs is a second prompt
-// where the program steers with one, `accepted` once the program has
-// answered the earlier, or the program's own steer request, `accepted`
-// once it says it took it and `later` where it says no turn runs, and is
-// otherwise answered `later`, so the driver holds no post. While a call of CYFR's tools is held, a post during the
-// running prompt is answered `later` on every profile, steering or not, and
-// nothing is written: the holder writes one command at a time, so a steer's
+// CYFR's tools reach the program through CYFR's own MCP server, the stub
+// (`cyfr-stub --socket <name>`), named in every session of a start with
+// tools, under a name that leaves the person's servers theirs (session.go).
+// The stub asks the driver's tool socket (internal/toolsock) for the start's
+// tools and passes each call to it; the driver shows each call as an `ask`,
+// holds it, and its `answer` is the call's result, so every call of CYFR's
+// tools passes CYFR's gate whatever the program's own permission mode. A
+// start answers `started` only once the stub has listed the tools. What the
+// program asks the person, a permission or a form, the driver decides for no
+// one: in a session it cancels the turn and ends `asked`, and elsewhere it
+// cancels the question and refuses the command. The program's own tools are
+// shown as `own` (own.go), each run under its tool call's id with what its
+// input runs and the diffs its end shows. Its message chunks are said whole
+// under the message id it gives them; where it gives none, the turn's words
+// are one message, and what it says after a tool call starts begins a
+// paragraph. A call of CYFR's says the message under way before it is asked,
+// since what the call does is stored at once, and the words after it are a
+// message of their own (driver.go's saidBeforeCall).
+//
+// A `start` makes a new session, or goes on with the one it names by a
+// resume, a load where that fails, and after both the program's listing of
+// its sessions: only its own word that there is none of that name, or a
+// listing read to its end without it, is `gone`, and anything less ends the
+// driver `uncertain`. The start's model, effort and access are the session's
+// config options, and its instructions go where the program documents a
+// place for them (driver.go's instruct), handed at every start; a program
+// with none is given no work that carries some. A `post` is a prompt
+// carrying the post's uuid in its `_meta`, since an ACP prompt takes no id
+// of the client's; a post while a prompt runs is a second prompt where the
+// program steers with one, `accepted` once the program has answered the
+// earlier, and otherwise `later`, so the driver holds no post. While a call
+// of CYFR's tools is held it is `later` on every profile, and nothing is
+// written: the holder writes one command at a time, so a steer's
 // confirmation that waited on the program, itself waiting on the ask's
 // answer, would wait forever. The native turn's `idle` names every post its
 // prompts carried. A load's replay is never passed on, so `held` names none.
 //
-// A `forget` removes the session's files the profile names and proves them
-// absent, then, where the profile says so, asks the program to load it,
-// forgotten only on the load's not-found answer; or, for a program that
-// keeps its sessions in a store of its own with its sign-in, asks the
-// program to delete it and to load it after, forgotten only on the load's
-// not-found answer. What a program keeps of every session in one index of its own
-// stays (Antigravity: each session's title and summary, in its index under
-// antigravity-cli, antigravity_words.go), since CYFR never writes a
-// program's database.
+// `models`, `check` and `forget` each run a process of their own beside the
+// loop (session.go), which the driver's end ends.
 //
-// Stop is the session's close: a prompt running is first cancelled in
-// ACP's way (`session/cancel`), then the program's input closes, a TERM
-// follows at 2 s and a kill at 5 s (brainwire's Process.Stop). The driver
-// ends when its input ends, when the program ends, with its status, and on
-// a hangup or a TERM, each time closing the program first.
+// Stop is the session's close: a prompt running is cancelled in ACP's way
+// and awaited, the session closed where the program closes one, each within
+// a bound, then the program's input closes, a TERM follows at 2 s and a kill
+// at 5 s (brainwire's Process.Stop). The driver ends when its input ends,
+// when the program ends, with its status, and on a hangup or a TERM, each
+// time closing the program first.
 package main
 
 import (
@@ -113,7 +106,7 @@ func run(name string, command []string) int {
 		return brainwire.Usage(name, fmt.Sprintf("usage: %s HARNESS [ARG]...: cyfr-acp runs under a program's name, one of %s",
 			strings.Join(names, " | "), strings.Join(names, ", ")))
 	}
-	return brainwire.Main(p.name, programOf(p), command, func(command []string, c *brainwire.Conn, home string) brainwire.Driver {
-		return newDriver(p, command, c, home)
+	return brainwire.Main(p.name, programOf(p), command, func(command []string, c *brainwire.Conn, _ string) brainwire.Driver {
+		return newDriver(p, command, c)
 	})
 }

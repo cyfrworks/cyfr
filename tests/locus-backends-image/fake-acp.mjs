@@ -3,23 +3,25 @@
 // Copyright 2026 CYFR Works Inc.
 //
 // A stand-in for Antigravity's ACP server, `agy acp`, run under
-// cyfr-antigravity by brain_antigravity.py: it speaks the lines agy 1.5.16
-// was probed writing, and keeps its sessions in its HOME, the kept folder,
+// cyfr-antigravity by brain_antigravity.py: it speaks the lines agy 1.5.28
+// writes, and keeps its sessions in its HOME, the kept folder,
 // as agy does.
 //
-// - Run with `mcp list` it prints agy's listing of no MCP server, "No MCP
-//   servers configured.", as agy does for a folder that holds none.
+// - Run with `--output-format json models` it prints its models as agy does,
+//   each a model at one of its thinking levels, and with `conversations clean
+//   --yes ID` it removes the conversation of that full id, keeping its logs,
+//   as agy keeps them; a flag after the id is an id it does not have.
 // - It refuses to start without the one argument a session takes, `acp`.
 // - `initialize` answers agy's protocol 1, its version and capabilities:
-//   load, resume, close and list of a session, and a place for one
-//   process's instructions (`_meta.antigravity.systemPrompt.append`).
+//   load, resume, close and list of a session, embedded context in a
+//   prompt, and no removal of a session and no `systemPrompt`.
 // - `session/new` answers the session with its models, modes and config
-//   options (model, thought_level, mode; each model's efforts are the
-//   available models named `<model>-<effort>`) and the account's tier in
+//   options (model, which also takes a variant's id, a model at a level;
+//   thought_level; mode) and the account's tier in
 //   its `_meta`, then starts each stdio server its `mcpServers` names (the
 //   image's cyfr-stub in socket mode), speaks MCP to it as agy does
-//   (`server/discover`, `initialize`, `tools/list`) and offers its tools as
-//   `mcp_<server>_<tool>`. `session/resume` of a session the folder holds
+//   (`server/discover`, `initialize`, `tools/list`) and calls its tools
+//   through its own `call_mcp_tool`. `session/resume` of a session the folder holds
 //   does the same and replays nothing; of one it lacks it answers -32603
 //   "Failed to read session <id>; retry, or load it with session/load".
 //   `session/load` replays the session's user and agent chunks before its
@@ -30,14 +32,15 @@
 //   its own `read_file` and replies naming the session, the request that
 //   opened it in this process, its config, the
 //   tools its servers offered, the prompt's text blocks, how many prompts
-//   the session held before and the appended instructions; `read` calls
-//   CYFR's `files` through its server after its permission question
-//   (`session/request_permission`), the call's arguments without the
-//   `toolSummary` agy adds, and replies with the answer; `slow` streams a
+//   the session held before and the instructions this prompt embedded;
+//   `read` calls CYFR's `files` through its server, as a person whose
+//   settings allow that server has it, and replies with the answer; `ask`
+//   asks for a permission first (`session/request_permission`), as agy does
+//   otherwise, and goes on only once it is answered; `slow` streams a
 //   first part and waits for a second prompt, which steers the turn: the
 //   earlier prompt answers `end_turn` at once, with no usage, or with the
-//   counts so far while a call of a server's is open (as agy 1.5.16 was
-//   measured answering, in both orders), and the turn replies naming the
+//   counts so far while a call of a server's is open (as agy was measured
+//   answering, in both orders), and the turn replies naming the
 //   steer. Each reply streams as agent message chunks,
 //   then the prompt's answer with its usage. `session/cancel` answers the
 //   open prompt `cancelled`.
@@ -68,18 +71,34 @@ if (process.argv.slice(2).join(' ') === 'login --status') {
   process.stdout.write('Not signed in.\n');
   process.exit(0);
 }
-if (process.argv.slice(2).join(' ') === 'mcp list') {
-  process.stdout.write('No MCP servers configured.\n');
-  process.exit(0);
-}
-if (process.argv.slice(2).join(' ') !== 'acp') {
-  process.stderr.write(`fake-acp: started with ${process.argv.slice(2).join(' ')}, not acp\n`);
-  process.exit(2);
-}
-
 const home = process.env.HOME;
 const gemini = path.join(home, '.gemini');
 const cli = path.join(gemini, 'antigravity-cli');
+const VARIANTS = [['gemini-4-neon-high', 'Gemini 4 Neon (High)'], ['gemini-4-neon-low', 'Gemini 4 Neon (Low)'],
+  ['gemini-3.8-flash-high', 'Gemini 3.8 Flash (High)'], ['gemini-3.8-flash-medium', 'Gemini 3.8 Flash (Medium)'], ['gpt-oss-120b-medium', 'GPT-OSS 120B (Medium)']];
+const words = process.argv.slice(2);
+if (words.join(' ') === '--output-format json models') {
+  process.stdout.write(JSON.stringify({ conversation_id: '', status: 'SUCCESS', response: VARIANTS.map((v) => v.join('\t')).join('\n'),
+    command: { name: 'models', data: { models: VARIANTS.map(([id, label]) => ({ id, label })) } } }) + '\n');
+  process.exit(0);
+}
+if (words[0] === 'conversations' && words[1] === 'clean') {
+  const ids = words.slice(words[2] === '--yes' ? 3 : 2);
+  for (const id of ids) {
+    if (!fs.existsSync(path.join(cli, 'conversations', `${id}.db`))) {
+      process.stderr.write(`Error: conversation "${id}" not found\n`);
+      process.exit(1);
+    }
+  }
+  if (words[2] !== '--yes' || ids.length === 0) process.exit(1);
+  for (const id of ids) fs.rmSync(path.join(cli, 'conversations', `${id}.db`));
+  process.stdout.write(`Deleted ${ids.length} conversation(s), reclaimed 1.2 MB.\n`);
+  process.exit(0);
+}
+if (words.join(' ') !== 'acp') {
+  process.stderr.write(`fake-acp: started with ${words.join(' ')}, not acp\n`);
+  process.exit(2);
+}
 for (const dir of ['brain', 'conversations', 'annotations']) fs.mkdirSync(path.join(cli, dir), { recursive: true });
 const signin = path.join(gemini, 'oauth_creds.json');
 if (!fs.existsSync(signin)) fs.writeFileSync(signin, '{"FAKE-SIGNIN-CANARY": "the sign-in a person made"}\n');
@@ -90,16 +109,14 @@ const resumeFails = process.env.FAKE_RESUME_FAILS === '1';
 const CAPABILITIES = {
   loadSession: true, load_session: true,
   promptCapabilities: { image: true, audio: false, embeddedContext: true },
-  sessionCapabilities: { resume: {}, close: {}, load: {}, list: {}, additionalDirectories: {} },
-  session_capabilities: { resume: {}, close: {}, load: {}, list: {}, additionalDirectories: {} },
+  sessionCapabilities: { resume: {}, close: {}, load: {}, list: {}, additionalDirectories: {}, fork: {} },
+  session_capabilities: { resume: {}, close: {}, load: {}, list: {}, additionalDirectories: {}, fork: {} },
   auth: { logout: {} },
   _meta: { antigravity: { tier: true, systemPrompt: { append: true } } },
 };
 const MODELS = [['gemini-4-neon', 'Gemini 4 Neon'], ['gemini-3.8-flash', 'Gemini 3.8 Flash'], ['gpt-oss-120b-medium', 'GPT-OSS 120B (Medium)']];
 const LEVELS = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra']];
 const MODES = [['default', 'Default'], ['accept-edits', 'Accept edits'], ['auto', 'Auto'], ['plan', 'Plan']];
-const VARIANTS = ['gemini-4-neon-high', 'gemini-4-neon-xhigh', 'gemini-4-neon-medium', 'gemini-4-neon-low',
-  'gemini-3.8-flash-high', 'gemini-3.8-flash-medium', 'gemini-3.8-flash-low', 'gpt-oss-120b-medium'];
 const CHOICES = { model: MODELS, thought_level: LEVELS, mode: MODES };
 const current = { model: 'gemini-4-neon', thought_level: 'high', mode: 'default' };
 
@@ -107,10 +124,9 @@ const out = (message) => process.stdout.write(JSON.stringify(message) + '\n');
 const answer = (id, result) => out({ jsonrpc: '2.0', result, id });
 const fail = (id, code, message) => out({ jsonrpc: '2.0', error: { code, message }, id });
 
-// The session this process holds, and the instructions its session
-// request appended.
+// The session this process holds, and the instructions a prompt embedded.
 let session = null;
-let appended = '';
+let embedded = '';
 let openedBy = '';
 const update = (u) => out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: session.id, update: u } });
 
@@ -135,7 +151,7 @@ function sessionResult() {
   return {
     sessionId: session.id,
     modes: { currentModeId: current.mode, availableModes: MODES.map(([id, name]) => ({ id, name, description: name })) },
-    models: { availableModels: VARIANTS.map((modelId) => ({ modelId, name: modelId })), currentModelId: VARIANTS.includes(variant) ? variant : current.model },
+    models: { availableModels: VARIANTS.map(([modelId, name]) => ({ modelId, name })), currentModelId: VARIANTS.some(([id]) => id === variant) ? variant : current.model },
     configOptions: options(),
     _meta: { antigravity: { tier: { name: 'FAKE-TIER-CANARY' } } },
   };
@@ -189,7 +205,7 @@ function startServer(entry) {
     send({ id, method, params });
   });
   server.request('server/discover', {})
-    .then(() => server.request('initialize', { protocolVersion: '2025-06-18', capabilities: { roots: { listChanged: true } }, clientInfo: { name: 'antigravity', version: '1.5.16' } }))
+    .then(() => server.request('initialize', { protocolVersion: '2025-06-18', capabilities: { roots: { listChanged: true } }, clientInfo: { name: 'antigravity-client', version: 'v1.0.0' } }))
     .then(() => {
       send({ method: 'notifications/initialized' });
       return server.request('tools/list', {});
@@ -206,7 +222,7 @@ function stopServers() {
   servers.clear();
 }
 
-const offered = () => [...servers.entries()].flatMap(([name, s]) => s.tools.map((t) => `mcp_${name}_${t.name}`));
+const offered = () => [...servers.entries()].flatMap(([name, s]) => s.tools.map((t) => `${name}/${t.name}`));
 
 // ---- A turn ----
 let active = null;
@@ -246,25 +262,25 @@ async function turn(words, params, earlier) {
     update({ ...call, sessionUpdate: 'tool_call_update', status: 'completed', rawOutput: read, content: [{ type: 'content', content: { type: 'text', text: read } }] });
     const blocks = params.prompt.filter((b) => b.type === 'text').length;
     reply(`Hello from the fake Antigravity: session ${session.id}, opened by ${openedBy}, model ${current.model}, effort ${current.thought_level}, mode ${current.mode}, `
-      + `tools ${offered().join(',')}, blocks ${blocks}, earlier ${earlier}, instructions "${appended}".`);
-  } else if (words.includes('read')) {
+      + `tools ${offered().join(',')}, blocks ${blocks}, earlier ${earlier}, instructions ${JSON.stringify(embedded)}.`);
+  } else if (words.includes('read') || words.includes('ask')) {
     const server = [...servers.entries()].find(([, s]) => s.tools.some((t) => t.name === 'files'));
     if (!server) return reply('No files tool was offered.');
     const [name, held] = server;
     const args = { action: 'read', path: 'notes.txt' };
-    const call = { sessionUpdate: 'tool_call', toolCallId: `call_${crypto.randomInt(2 ** 47)}`, name: `mcp_${name}_files`, args: { ...args, toolSummary: 'Read notes' },
-      status: 'in_progress', kind: 'other', title: `Run mcp_${name}_files`, rawInput: { ...args, toolSummary: 'Read notes' } };
+    const call = { sessionUpdate: 'tool_call', toolCallId: `call_${crypto.randomInt(2 ** 47)}`, name: 'call_mcp_tool',
+      status: 'in_progress', kind: 'execute', title: 'MCP Tool files', rawInput: { ServerName: name, ToolName: 'files', Arguments: args } };
     update(call);
     callOpen = true;
-    update({ ...call, sessionUpdate: 'tool_call_update', status: 'pending' });
-    const permission = await ask('session/request_permission', { sessionId: session.id, toolCall: { ...call, status: 'pending' },
-      options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] });
-    if (permission.result?.outcome?.optionId !== 'allow') {
+    if (words.includes('ask')) {
+      update({ ...call, sessionUpdate: 'tool_call_update', status: 'pending' });
+      const permission = await ask('session/request_permission', { sessionId: session.id, toolCall: { ...call, status: 'pending' },
+        options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] });
+      fs.writeFileSync(path.join(home, 'permission.json'), JSON.stringify(permission.result));
       callOpen = false;
-      update({ ...call, sessionUpdate: 'tool_call_update', status: 'failed' });
-      return reply('The call was not allowed.');
+      if (permission.result?.outcome?.optionId !== 'allow') return undefined;
+      update({ ...call, sessionUpdate: 'tool_call_update', status: 'in_progress' });
     }
-    update({ ...call, sessionUpdate: 'tool_call_update', status: 'in_progress' });
     const called = await held.request('tools/call', { name: 'files', arguments: args });
     callOpen = false;
     update({ ...call, sessionUpdate: 'tool_call_update', status: 'completed' });
@@ -292,12 +308,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
   const opened = (how) => {
     openedBy = how;
-    appended = p._meta?.antigravity?.systemPrompt?.append ?? '';
     answer(message.id, sessionResult());
   };
   switch (message.method) {
     case 'initialize':
-      return answer(message.id, { protocolVersion: 1, agentCapabilities: CAPABILITIES, agentInfo: { name: 'Antigravity ACP Server', version: '1.5.16' },
+      return answer(message.id, { protocolVersion: 1, agentCapabilities: CAPABILITIES, agentInfo: { name: 'Antigravity ACP Server', version: '1.5.28' },
         authMethods: [{ id: 'oauth-personal', name: 'Log in with Google', description: 'Log in with your Google account' }] });
     case 'session/new':
       made(crypto.randomUUID());
@@ -318,7 +333,16 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       opened('load');
       update({ sessionUpdate: 'session_info_update', title: 'FAKE-FOLDER-CANARY a title' });
       return (p.mcpServers || []).forEach(startServer);
+    case 'session/list': {
+      const kept = fs.readdirSync(path.join(cli, 'conversations')).filter((f) => f.endsWith('.db')).map((f) => ({ sessionId: f.slice(0, -3), cwd: process.cwd() }));
+      return answer(message.id, { sessions: kept });
+    }
     case 'session/set_config_option': {
+      const variant = /^(.+)-(low|medium|high|xhigh)$/.exec(p.value);
+      if (session && p.configId === 'model' && variant && VARIANTS.some(([id]) => id === p.value) && MODELS.some(([id]) => id === variant[1])) {
+        [, current.model, current.thought_level] = variant;
+        return answer(message.id, { configOptions: options() });
+      }
       const choices = CHOICES[p.configId];
       if (!session || p.sessionId !== session.id || !choices?.some(([value]) => value === p.value)) return fail(message.id, -32602, 'Invalid params');
       current[p.configId] = p.value;
@@ -329,6 +353,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       const texts = (p.prompt || []).filter((b) => b.type === 'text').map((b) => b.text);
       const words = texts[texts.length - 1] ?? '';
       const earlier = session.history.length;
+      embedded = (p.prompt || []).find((b) => b.resource?.uri === 'cyfr://instructions')?.resource.text ?? '';
       heard(words, p._meta?.cyfr?.post);
       if (active !== null) {
         const before = active;

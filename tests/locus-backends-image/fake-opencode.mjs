@@ -4,7 +4,7 @@
 //
 // A stand-in for OpenCode's ACP server, `opencode acp`, run under
 // cyfr-opencode by brain_opencode.py: it speaks the lines OpenCode 2.4.1
-// was probed writing, and keeps its sign-in and its sessions in a store of
+// writes, and keeps its sign-in and its sessions in a store of
 // its own in its HOME, the kept folder, as OpenCode keeps them in its one
 // database, which every process of the folder shares: the sign-in in
 // `opencode.db`, and each session in a file of its own under `sessions/`,
@@ -17,8 +17,8 @@
 //   `mcp.servers` in the home's, its secret value masked.
 // - It refuses to start without the one argument a session takes, `acp`.
 // - `initialize` answers OpenCode's protocol 1, its version and
-//   capabilities (load, resume, close, delete and list of a session) and
-//   its steering in its `_meta`.
+//   capabilities (load, resume, close, delete and list of a session), and
+//   no `systemPrompt`.
 // - `session/new` answers the session, an id of OpenCode's own form
 //   (`ses_` and 26 letters and digits), with its config options: model,
 //   effort (category thought_level) only while the model selected has
@@ -29,17 +29,20 @@
 //   session's user and agent chunks before its answer; each answers -32602
 //   "Invalid params: session not found: <id>" for one the store lacks.
 //   `session/delete` removes a session from the store and answers {},
-//   whether it held it or not.
+//   whether it held it or not, and `session/list` lists them, of one folder
+//   or of all, a page of two at a time.
+// - The check's question is answered only in a session of no server, in the
+//   mode `cyfr-check` its own folder's configuration denies every tool and
+//   asks no title in; in any other it fails.
 // - A prompt is a turn, by the words of its last text block: `hello` runs
 //   its own `read` and replies naming the session, the request that opened
 //   it in this process, its config, the tools its servers offered, the
-//   prompt's text blocks whole, in order, as the session keeps them, and
+//   prompt's text blocks whole, in order, each with its audience where it
+//   names one, as the session keeps them, and
 //   how many prompts the session held before; `read` calls CYFR's `files` from
 //   inside its own tool `execute`, as OpenCode calls every MCP tool, and
-//   replies with the answer; `slow` streams a first part and waits for a
-//   steer. A second prompt while one runs is refused -32603; the steer is
-//   `_session/steering`, answered `injected` while a turn runs, its text
-//   then read by the turn, and `promptRequired` when none runs. Each reply
+//   replies with the answer; `slow` streams a first part and waits a while. A
+//   second prompt while one runs is refused -32603. Each reply
 //   streams as agent message chunks, then the prompt's answer with its
 //   usage: no cache writes, its output without its thoughts. A retry notice
 //   (`session_info_update`) comes before each reply. `session/cancel`
@@ -105,7 +108,19 @@ process.stderr.write('FAKE-STDERR-CANARY OpenCode writes this to its stderr\n');
 
 const MODELS = [['opencode/big-pickle', 'opencode/Big Pickle'], ['probe/think', 'probe/Think'], ['probe/plain', 'probe/Plain']];
 const EFFORTS = { 'probe/think': [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['default', 'Default']], 'probe/plain': [['default', 'Default']] };
+// The modes: its own, and the one a session's own folder configures with no
+// tool at all.
 const MODES = [['build', 'Build'], ['plan', 'Plan']];
+function toolless(cwd) {
+  try {
+    const { agents } = JSON.parse(fs.readFileSync(path.join(cwd, '.opencode', 'opencode.json'), 'utf8'));
+    const rules = agents['cyfr-check'].permissions;
+    return agents.title.disabled === true && rules.length === 1 && rules[0].action === '*' && rules[0].resource === '*' && rules[0].effect === 'deny';
+  } catch {
+    return false;
+  }
+}
+const modes = () => (session && toolless(session.cwd) ? [...MODES, ['cyfr-check', 'cyfr-check']] : MODES);
 const current = { model: 'opencode/big-pickle', effort: 'default', mode: 'build' };
 
 const out = (message) => process.stdout.write(JSON.stringify(message) + '\n');
@@ -122,7 +137,7 @@ function options() {
     options: choices.map(([value, label]) => ({ value, name: label })) });
   const list = [option('model', 'Model', 'model', MODELS)];
   if (EFFORTS[current.model]) list.push(option('effort', 'Effort', 'thought_level', EFFORTS[current.model]));
-  list.push(option('mode', 'Session Mode', 'mode', MODES));
+  list.push(option('mode', 'Session Mode', 'mode', modes()));
   return list;
 }
 
@@ -168,7 +183,6 @@ const offered = () => [...servers.entries()].flatMap(([name, s]) => s.tools.map(
 
 // ---- A turn ----
 let active = null;
-let steered = null;
 // The message a turn's reply streams under, one id for each message.
 let messageId = null;
 const usage = (text) => ({ inputTokens: 12, outputTokens: text.length + 1, thoughtTokens: 3, cachedReadTokens: 5, totalTokens: 21 + text.length });
@@ -201,6 +215,12 @@ function toolCall(id, name, kind, rawInput) {
 }
 
 async function turn(words, texts, earlier) {
+  if (words === 'Reply with the single word OK.') {
+    if (current.mode === 'cyfr-check' && servers.size === 0 && toolless(session.cwd)) return reply('OK');
+    const id = active;
+    active = null;
+    return fail(id, -32603, 'Internal error: this check could run a tool', { service: 'session' });
+  }
   if (words.includes('hello')) {
     const end = toolCall(`call_${crypto.randomInt(2 ** 47)}`, 'read', 'read', { path: path.join(home, 'notes.md') });
     fs.readFileSync(path.join(home, 'notes.md'), 'utf8');
@@ -219,15 +239,15 @@ async function turn(words, texts, earlier) {
   } else if (words.includes('slow')) {
     messageId = `msg_${crypto.randomBytes(12).toString('hex')}`;
     update({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text: 'Starting' } });
-    const steer = await Promise.race([new Promise((resolve) => { steered = resolve; }), new Promise((resolve) => setTimeout(() => resolve(null), 20000))]);
-    steered = null;
-    reply(steer === null ? ' No steer came.' : ` Read the steer: ${steer}`);
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    reply(' and done.');
   } else {
     reply('ok');
   }
 }
 
-const textsOf = (prompt) => (prompt || []).filter((b) => b.type === 'text').map((b) => b.text);
+const textsOf = (prompt) => (prompt || []).filter((b) => b.type === 'text')
+  .map((b) => (b.annotations?.audience ? `[${b.annotations.audience.join(',')}] ${b.text}` : b.text));
 
 // ---- The client's lines ----
 let turns = Promise.resolve();
@@ -244,7 +264,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       authMethods: [{ description: 'Run `opencode auth login` in the terminal', name: 'Login with opencode', id: 'opencode-login' }],
       _meta: { steering: { supported: true } }, agentInfo: { name: 'OpenCode', version: '2.4.1' } });
     case 'session/new':
-      session = { id: `ses_${crypto.randomBytes(13).toString('hex')}`, history: [] };
+      session = { id: `ses_${crypto.randomBytes(13).toString('hex')}`, cwd: p.cwd, history: [] };
       save();
       openedBy = 'new';
       answer(message.id, { sessionId: session.id, configOptions: options() });
@@ -270,8 +290,15 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       if (file) fs.rmSync(file, { force: true });
       return answer(message.id, {});
     }
+    case 'session/list': {
+      const kept = fs.readdirSync(sessionsDir).filter((f) => f.endsWith('.json')).sort().map((f) => readSession(f.slice(0, -5)))
+        .filter((s) => s && (p.cwd === undefined || s.cwd === p.cwd));
+      const at = Number(p.cursor ?? 0);
+      const page = kept.slice(at, at + 2).map((s) => ({ sessionId: s.id, cwd: s.cwd, title: 'FAKE-FOLDER-CANARY a title' }));
+      return answer(message.id, page.length ? { sessions: page, nextCursor: String(at + 2) } : { sessions: page });
+    }
     case 'session/set_config_option': {
-      const choices = { model: MODELS, effort: EFFORTS[current.model] || [], mode: MODES }[p.configId];
+      const choices = { model: MODELS, effort: EFFORTS[current.model] || [], mode: modes() }[p.configId];
       if (!session || p.sessionId !== session.id || !choices?.some(([value]) => value === p.value)) return fail(message.id, -32602, `Invalid params: ${p.configId} not found: ${p.value}`);
       current[p.configId] = p.value;
       if (p.configId === 'model') current.effort = 'default';
@@ -287,14 +314,6 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       save();
       active = message.id;
       turns = turns.then(() => turn(words, texts, earlier));
-      return undefined;
-    }
-    case '_session/steering': {
-      if (active === null || steered === null) return answer(message.id, { outcome: 'promptRequired', reason: 'noRunningTurn' });
-      const texts = textsOf(p.prompt);
-      session.history.push({ user: texts[texts.length - 1] ?? '', agent: '' });
-      answer(message.id, { outcome: 'injected' });
-      steered(texts[texts.length - 1] ?? '');
       return undefined;
     }
     case 'session/cancel':

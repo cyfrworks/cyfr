@@ -36,14 +36,11 @@ func startProgram(t *testing.T, p *profile, env string) *wireSession {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("GEMINI_HOME", "")
-	t.Setenv("CURSOR_CONFIG_DIR", "")
-	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv(fakeEnv, "1")
 	if env != "" {
 		t.Setenv(env, "1")
 	}
-	return startDriverWith(t, p, home, func(d *driver) { d.c.Runs(programOf(p), []string{os.Args[0]}, home) })
+	return startDriverWith(t, p, home)
 }
 
 // Each program is held to its driver's floor, read from its own words
@@ -52,9 +49,11 @@ func startProgram(t *testing.T, p *profile, env string) *wireSession {
 func TestEachProgramIsHeldToItsDriversFloor(t *testing.T) {
 	for _, c := range programCases {
 		t.Run(c.p.title, func(t *testing.T) {
+			// At its floor, with nothing a later version is needed for.
+			t.Setenv("FAKE_VERSION", c.version)
 			s := startProgram(t, c.p, c.env)
 			s.expect("hello")
-			s.send(startCommand("", map[string]any{}, filesTool))
+			s.send(map[string]any{"t": "start", "gen": 1, "config": map[string]any{}, "tools": []any{}})
 			if e := s.expect("started"); e["version"] != c.version {
 				t.Fatalf("started names %s: %v", c.version, e)
 			}
@@ -177,7 +176,7 @@ func commandStandIn(t *testing.T, p *profile, version, says string, status int) 
 	if err := errors.Join(os.MkdirAll(filepath.Dir(word), 0o755), os.WriteFile(word, []byte(script), 0o755), os.WriteFile(filepath.Join(home, "says"), []byte(says), 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	s := startDriverWith(t, p, home, func(d *driver) { d.c.Runs(programOf(p), []string{p.program.Word}, home) })
+	s := startDriverWith(t, p, home, func(d *driver) { d.harnessCommand = d.c.Runs(programOf(p), []string{p.program.Word}, home) })
 	s.expect("hello")
 	return s
 }
@@ -208,7 +207,7 @@ func TestAntigravitysAccountIsItsLoginStatusesExit(t *testing.T) {
 		{"1.6.1", "", 2, nil, "--version\nlogin --status\n"},
 	} {
 		s := commandStandIn(t, antigravity, c.version, c.says, c.status)
-		if e := status(s); e["account"] != c.account || e["version"] != c.version || fmt.Sprint(e["offers"]) != "[update check]" {
+		if e := status(s); e["account"] != c.account || e["version"] != c.version || fmt.Sprint(e["offers"]) != "[update]" {
 			t.Errorf("%s ending %d: %v, not %v", c.version, c.status, e, c.account)
 		}
 		if got := askedOf(s); got != c.asked {
@@ -230,7 +229,7 @@ func TestAProgramASignalEndedDidNotSayItsAccount(t *testing.T) {
 		if err := errors.Join(os.MkdirAll(filepath.Dir(word), 0o755), os.WriteFile(word, []byte(script), 0o755)); err != nil {
 			t.Fatal(err)
 		}
-		s := startDriverWith(t, antigravity, home, func(d *driver) { d.c.Runs(programOf(antigravity), []string{"agy"}, home) })
+		s := startDriverWith(t, antigravity, home, func(d *driver) { d.harnessCommand = d.c.Runs(programOf(antigravity), []string{"agy"}, home) })
 		s.expect("hello")
 		if e := status(s); e["program"] != "available" || e["account"] != nil {
 			t.Errorf("ended by %s: %v, not an account it did not say", signal, e)
@@ -344,7 +343,7 @@ func TestCursorsAccountIsItsAuthStatusWhereItHasOne(t *testing.T) {
 		if e := status(s); e["account"] != account {
 			t.Errorf("%s: %v, not %v", state, e, account)
 		}
-		if made, _ := os.ReadDir(filepath.Join(s.home, ".cursor", "acp-sessions")); len(made) != 0 {
+		if made := fakeSessions(s.home); len(made) != 0 {
 			t.Errorf("%s: a status made a session: %v", state, made)
 		}
 		s.end()

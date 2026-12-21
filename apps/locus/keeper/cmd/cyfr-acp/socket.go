@@ -21,7 +21,7 @@ func (d *driver) Tools() []brainwire.Tool { return d.tools }
 // Listed qualifies a start that waits for its tools to reach the program.
 func (d *driver) Listed() error {
 	d.listed = true
-	if st := d.starting; st != nil && st.stage == stageListing {
+	if st := d.starting; st != nil && st.stage == stageTools {
 		return d.started(st)
 	}
 	return nil
@@ -41,16 +41,11 @@ func (d *driver) Called(ask, name string, arguments json.RawMessage) (string, er
 		return refusal, nil
 	}
 	if d.turn != nil {
-		// A call of CYFR's is something the turn did, and what it does
-		// comes after what the turn said before it.
-		d.output++
-		if err := d.release(); err != nil {
-			return "", err
-		}
+		// What a call of CYFR's does comes after what the turn said before
+		// it.
 		if err := d.saidBeforeCall(); err != nil {
 			return "", err
 		}
-		d.claim(arguments)
 	}
 	return "", d.c.Emit(e)
 }
