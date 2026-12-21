@@ -3617,6 +3617,15 @@ defmodule Opus.BrainTest do
 
       signs_in!(ctx, row)
       assert :listing in Brain.known(ctx, row.id, row.epoch).old
+
+      # One asked since that gives none is the ask that end calls for, and the
+      # list of before goes with it.
+      asked = Task.async(fn -> Brain.models(ctx, row.id) end)
+      %{"t" => "models", "id" => id} = once_driver!(fake, row)
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => "It could not say."})
+      assert {:error, {:refused, _reason}} = Task.await(asked, 10_000)
+      assert %{listing: nil, old: old} = Brain.known(ctx, row.id, row.epoch)
+      refute :listing in old
     end
 
     # One asked as the row's status goes, its answer given already, is asked

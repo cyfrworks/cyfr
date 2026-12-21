@@ -309,7 +309,7 @@ defmodule PrismWeb.ProgramsLive do
         {:noreply, socket}
 
       _brain ->
-        start = SetUpComponent.start(params["start"])
+        start = SetUpComponent.start(params)
         {:noreply, assign(socket, set_up: name, set_up_start: start, terminal_refused: nil)}
     end
   end
@@ -1385,6 +1385,14 @@ defmodule PrismWeb.ProgramsLive do
     page = TypedSecrets.page(socket)
     args = %{"name" => name, "rows" => 24, "cols" => 80}
 
+    # The row the press was drawn for, its button's or its form's: another by
+    # then is refused.
+    args =
+      case SetUpComponent.drawn_row(params["drawn"] || params) do
+        {id, epoch} -> Map.merge(args, %{"id" => id, "epoch" => epoch})
+        nil -> args
+      end
+
     opened = fn ctx, tool, args, repeat ->
       TypedSecrets.open(page, params, fn typed ->
         case words(typed["terminal_args"] || "") do
@@ -2049,6 +2057,8 @@ defmodule PrismWeb.ProgramsLive do
                         size="sm"
                         phx-click="open"
                         phx-value-name={server[:name]}
+                        phx-value-id={server[:id]}
+                        phx-value-epoch={server[:epoch]}
                         disabled={@working != nil}
                         data-test="row-terminal"
                       >
@@ -2709,6 +2719,8 @@ defmodule PrismWeb.ProgramsLive do
         class="flex flex-wrap items-end gap-2"
       >
         <input type="hidden" name="name" value={@server[:name]} />
+        <input type="hidden" name="drawn[id]" value={@server[:id]} />
+        <input type="hidden" name="drawn[epoch]" value={@server[:epoch]} />
         <.form_field
           label="Words after its command"
           for={"terminal-args-" <> @server[:name]}

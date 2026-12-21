@@ -124,9 +124,9 @@ defmodule PrismWeb.SetUpComponent do
 
     step =
       case {opened?, assigns[:start]} do
-        {true, :sign_in} -> &terminal(&1, :sign_in)
-        {true, :check} -> &check/1
-        {true, start} when start in [:install, :update] -> &install/1
+        {true, {:sign_in, row}} -> &terminal(&1, :sign_in, row)
+        {true, {:check, _row}} -> &check/1
+        {true, {start, row}} when start in [:install, :update] -> &install(&1, row)
         _none -> nil
       end
 
@@ -231,8 +231,9 @@ defmodule PrismWeb.SetUpComponent do
 
   # ————— the steps —————
 
-  # The press is of the row the window was drawn for (`facts/3`), or of the
-  # one just made: another by then is refused.
+  # The press is of the row the window was drawn for (`facts/3`), of the one
+  # the pressed row was (`start/1`), or of the one just made: another by then
+  # is refused.
   defp install(socket, shown \\ nil) do
     %{context: ctx, program: %{name: name}, facts: facts} = socket.assigns
     args = shown_args(name, shown || facts[:shown])
@@ -250,10 +251,10 @@ defmodule PrismWeb.SetUpComponent do
     end)
   end
 
-  defp terminal(socket, shown) do
+  defp terminal(socket, what, row \\ nil) do
     %{program: %{name: name}, facts: facts} = socket.assigns
-    send(self(), {:set_up, :terminal, name, shown, facts[:shown]})
-    assign(socket, :shown, shown)
+    send(self(), {:set_up, :terminal, name, what, row || facts[:shown]})
+    assign(socket, :shown, what)
   end
 
   defp check(socket) do
@@ -635,8 +636,8 @@ defmodule PrismWeb.SetUpComponent do
   (`next_step/2`), and beside it the free way in, Sign in, of any program
   that is there and not known to be signed in or to need none, whatever a
   check of it said. Set up, Install, Update, Sign in and Check open the window
-  through the page's `set_up` event, each but the first on that step started
-  (`start/1`). Check alone sends the program a message, one, and stands where
+  through the page's `set_up` event, each but the first on that step started,
+  of the row this one was drawn for (`start/1`). Check alone sends the program a message, one, and stands where
   nothing else is left to do. Refresh, of one that did not say how it stands,
   asks it (`ask_program`) and spends nothing. A program that cannot be run has
   none: its row says what to do.
@@ -656,6 +657,7 @@ defmodule PrismWeb.SetUpComponent do
 
     assigns =
       assigns
+      |> assign(:row, known[program.name] && known[program.name][:shown])
       |> assign(:next, next_step(program, shown))
       |> assign(:state, state(program, shown))
       |> assign(:disabled, assigns.disabled or checking?)
@@ -668,6 +670,8 @@ defmodule PrismWeb.SetUpComponent do
       phx-click={if @next == :ask, do: "ask_program", else: "set_up"}
       phx-value-program={@program.name}
       phx-value-start={if @next not in [:set_up, :ask], do: @next}
+      phx-value-id={@row && elem(@row, 0)}
+      phx-value-epoch={@row && elem(@row, 1)}
       disabled={@disabled}
       data-test={@next |> to_string() |> String.replace("_", "-")}
       class={button_class("secondary", "sm")}
@@ -680,6 +684,8 @@ defmodule PrismWeb.SetUpComponent do
       phx-click="set_up"
       phx-value-program={@program.name}
       phx-value-start="sign_in"
+      phx-value-id={@row && elem(@row, 0)}
+      phx-value-epoch={@row && elem(@row, 1)}
       disabled={@disabled}
       data-test="sign-in"
       class={button_class("ghost", "sm")}
@@ -724,12 +730,25 @@ defmodule PrismWeb.SetUpComponent do
   def offers?(%{offers: offers}, step) when is_list(offers), do: step in offers
   def offers?(_unsaid, _step), do: false
 
-  @doc "The step a press of a program's row starts the window on (`row_button/1`), or nil."
-  @spec start(term()) :: :install | :update | :sign_in | :check | nil
-  def start(step) when step in ~w(install update sign_in check),
-    do: String.to_existing_atom(step)
+  @doc """
+  The step a press of a program's row starts the window on (`row_button/1`,
+  its event's `params`) and the row it was drawn for, by its id and epoch, or
+  nil for one that starts none.
+  """
+  @spec start(map()) ::
+          {:install | :update | :sign_in | :check, {String.t(), pos_integer()} | nil} | nil
+  def start(%{"start" => step} = params) when step in ~w(install update sign_in check),
+    do: {String.to_existing_atom(step), drawn_row(params)}
 
   def start(_none), do: nil
+
+  @doc "The row a press was drawn for, as its event's `params` name it, or nil."
+  @spec drawn_row(map()) :: {String.t(), pos_integer()} | nil
+  def drawn_row(%{"id" => id, "epoch" => epoch}) when is_binary(id) and is_binary(epoch) do
+    with {epoch, ""} when epoch > 0 <- Integer.parse(epoch), do: {id, epoch}, else: (_ -> nil)
+  end
+
+  def drawn_row(_unnamed), do: nil
 
   @doc """
   What an update or an install did (`programs.upgrade`), in the words the

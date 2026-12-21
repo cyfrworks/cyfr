@@ -3369,6 +3369,66 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A list of the account before is not offered as the present one: where
+    # the new one cannot be read step 2 says so, and Refresh asks for it. One
+    # sign-in's end asks for it once, also where a list was out as it ended.
+    for out <- [false, true] do
+      test "the models that cannot be read after a sign-in are said so, never those of before" <>
+             if(out, do: ", a list being out as it ended", else: ""),
+           %{conn: conn, ctx: ctx} do
+        fake = backends!()
+        row = brain_row!(ctx, "opencode")
+        :ok = member!(ctx, "opencode")
+        step = "#aqua-step-runs-on"
+        menu = "#aqua-run-on-model option"
+        free = [%{"id" => "opencode/free", "name" => "Free", "efforts" => []}]
+        both = free ++ [%{"id" => "anthropic/claude", "name" => "Claude", "efforts" => []}]
+        key = &status(&1["id"], %{"account" => "key", "connections" => ["Anthropic"]})
+        {view, _html} = mount_athanor(conn, "/aqua")
+        offered = fn name -> has_element?(view, menu, name) and idle?(view) end
+        lists!(fake, row, fn -> offered.("Free") end, free)
+        flush_sessions()
+
+        word = [Opus.Programs.Definition.sign_in_word()]
+        {:ok, login} = Opus.Programs.start(ctx, row.id, %{rows: 24, cols: 80, args: word})
+
+        # A crew member's editor, opened, asks for the list.
+        if unquote(out) do
+          edit!(view, "opencode")
+          hello!(fake, row)
+          {asked, %{"id" => id}} = sent!("models")
+          {:ok, :closed} = Opus.Programs.close(ctx, login)
+          before = Jason.encode!(listed(id, free, row))
+          ScriptedBackends.write_session(fake, asked, before)
+        else
+          {:ok, :closed} = Opus.Programs.close(ctx, login)
+        end
+
+        page = self()
+
+        unread = fn command ->
+          send(page, {:asked, :models})
+          %{"t" => "refused", "id" => command["id"], "reason" => "It could not say."}
+        end
+
+        missed = step <> ~s( [data-test="models-missed"])
+        told = fn -> has_element?(view, missed) and idle?(view) end
+        drives!(fake, row, told, %{"status" => key, "models" => unread})
+        assert asked_of(fake, row) == []
+        assert_received {:asked, :models}
+        refute_received {:asked, :models}
+        assert words(view, missed) == ["Its models could not be read. Refresh"]
+        assert choices(view, menu) == [{"", "Its default model"}]
+
+        view |> element(missed <> " button", "Refresh") |> render_click()
+        refute has_element?(view, missed)
+        listing = &listed(&1["id"], both, row)
+        drives!(fake, row, fn -> offered.("Claude") end, %{"models" => listing})
+        refute has_element?(view, missed)
+        Cyfr.Test.Sandbox.end_views()
+      end
+    end
+
     # The row says the account as it is now: a check that failed before the
     # sign-in is what happened then, said with its time, on the row and in
     # the window alike.
@@ -3542,6 +3602,25 @@ defmodule PrismWeb.AquaLiveTest do
         assert Opus.Programs.running(ctx) == {:ok, []}
         Cyfr.Test.Sandbox.end_views()
       end
+    end
+
+    # The row's own button names the row it was drawn for, so one replaced
+    # before the press, its notice not yet here, is refused as well.
+    test "Sign in on a row replaced since the page drew it is refused", %{conn: conn, ctx: ctx} do
+      {_fake, row, view, program} = codex!(conn, ctx)
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, _row} = Arca.ProgramStorage.delete(actor, row.name, %{id: row.id, epoch: row.epoch})
+      made = %{cap: 0, talk: "brain", home: "kept", command: "cyfr-cursor cursor-agent"}
+
+      {:ok, _new} =
+        Arca.ProgramStorage.insert(actor, Map.merge(made, %{name: row.name, env: %{}}))
+
+      view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+      refused = "OpenAI Codex changed since this page showed it, so open the page again."
+      window = ~s([data-test="set-up-own-terminal"])
+      settled(fn -> has_element?(view, window, refused) end, "the refusal")
+      assert Opus.Programs.running(ctx) == {:ok, []}
+      Cyfr.Test.Sandbox.end_views()
     end
 
     # One login of a program runs at a time, the last pressed: the page whose

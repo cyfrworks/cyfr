@@ -170,9 +170,15 @@ defmodule Opus.Programs.SignInTest do
 
   # The row is read once to compare it with the one shown, and again as its
   # terminal starts: one changed between the two is refused the same.
-  test "a sign-in of a row changed as it starts opens nothing", %{ctx: ctx, row: row} do
+  for action <- ["sign_in", "open"] do
+    test "a #{action} of a row changed as it starts opens nothing", %{ctx: ctx, row: row} do
+      changed_as_it_starts(ctx, row, unquote(action))
+    end
+  end
+
+  defp changed_as_it_starts(ctx, row, action) do
     reads = reads_by_name!(fn _read -> :ok end)
-    assert {:ok, %{session: session}} = act(ctx, "sign_in", row)
+    assert {:ok, %{session: session}} = act(ctx, action, row)
     last = Agent.get(reads, & &1)
     assert last > 0
     {:ok, :closed} = Opus.Programs.close(ctx, session)
@@ -185,7 +191,7 @@ defmodule Opus.Programs.SignInTest do
       if read == last, do: {:ok, _row} = Arca.ProgramStorage.update(actor, row.name, hosts)
     end)
 
-    assert act(ctx, "sign_in", row) ==
+    assert act(ctx, action, row) ==
              {:error,
               {:conflict,
                "Claude Code changed since this page showed it, so open the page again."}}
@@ -194,6 +200,22 @@ defmodule Opus.Programs.SignInTest do
     assert epoch > row.epoch
     refute_received {:session, "open", _open, _fields}
     assert Opus.Programs.running(ctx) == {:ok, []}
+  end
+
+  # Only a sign-in is ended by another page's; the person's own terminal is
+  # closed from the list, and says that.
+  test "a terminal closed as it opens says so, and not that a sign-in was opened again",
+       %{fake: fake, ctx: ctx, row: row} do
+    Scripted.hold(fake, "open")
+    opening = Task.async(fn -> act(ctx, "open", row) end)
+    assert_receive {:held, "open", service}, 5_000
+    {:ok, [%{session: session}]} = Opus.Programs.running(ctx)
+    _ = Opus.Programs.close(ctx, session)
+
+    assert Task.await(opening, 10_000) ==
+             {:error, {:conflict, "Claude Code's terminal was closed as it opened."}}
+
+    send(service, :go)
   end
 
   # Calls `each` with the number of every read of a program by its name this

@@ -1703,7 +1703,9 @@ defmodule Opus.Programs.Operations do
           {:ok, %{session: session, program: name, attached: true}}
 
         nil ->
-          case Opus.Programs.start(ctx, row.id, %{rows: rows, cols: cols, args: words}) do
+          start = %{rows: rows, cols: cols, args: words, epoch: args["epoch"]}
+
+          case Opus.Programs.start(ctx, row.id, start) do
             {:ok, session} -> {:ok, %{session: session, program: name, attached: false}}
             {:error, reason} -> {:error, open_refusal(reason, name)}
           end
@@ -1775,10 +1777,13 @@ defmodule Opus.Programs.Operations do
       {:invalid_argument,
        "terminal_args are at most 64 words, each at most 4096 bytes of text with no NUL"}
 
-  # Another press of the same sign-in, on another page, ended this one as it
-  # opened (`Opus.Programs.start/3`).
+  # The row moved past the epoch the call named, between its read and its
+  # start's.
+  defp open_refusal(:row_changed, name), do: changed_since_shown(name)
+
+  # The person closed it from the list as it opened.
   defp open_refusal(:closed, name),
-    do: {:conflict, "#{program_title(%{name: name})}'s sign-in was opened again on another page."}
+    do: {:conflict, "#{program_title(%{name: name})}'s terminal was closed as it opened."}
 
   defp open_refusal(:not_standing, _name), do: :not_standing
   defp open_refusal(reason, name), do: programs_refusal(reason, "Opening #{name}")
@@ -1889,11 +1894,16 @@ defmodule Opus.Programs.Operations do
 
       case Opus.Programs.start(ctx, row.id, %{rows: 24, cols: 80, args: word, epoch: row.epoch}) do
         {:ok, session} -> {:ok, %{session: session, program: name, attached: false}}
-        {:error, :row_changed} -> {:error, changed_since_shown(name)}
+        {:error, :closed} -> {:error, sign_in_reopened(name)}
         {:error, reason} -> {:error, open_refusal(reason, name)}
       end
     end
   end
+
+  # Another press of the same sign-in, on another page, ended this one as it
+  # opened (`Opus.Programs.start/3`).
+  defp sign_in_reopened(name),
+    do: {:conflict, "#{program_title(%{name: name})}'s sign-in was opened again on another page."}
 
   defp shown_program(ctx, args) do
     with {:ok, name} <- name_arg(args),
