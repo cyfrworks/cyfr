@@ -212,7 +212,7 @@ defmodule Prima.OperationTest do
     refute Map.has_key?(Operation.tool([op]).annotations.actions["run"], :host)
   end
 
-  test "words are a title, a sentence and labels by detail name, absent from the views" do
+  test "words are a title, a sentence or none, and labels by detail name, absent from the views" do
     words = %{
       title: "Make the API key",
       sentence: "It runs what its scope allows.",
@@ -237,13 +237,15 @@ defmodule Prima.OperationTest do
     assert op.words == nil
     assert worded.words == words
 
+    assert %{} = Operation.tool([%{op | words: %{words | sentence: nil}}])
+
     assert Operation.tool([worded]).annotations == Operation.tool([op]).annotations
     assert Operation.tool([worded]).input_schema == Operation.tool([op]).input_schema
 
     for bad <- [
           %{title: "Make the API key"},
           %{words | title: ""},
-          %{words | sentence: nil},
+          %{words | sentence: ""},
           %{words | labels: [{"scope", ""}]},
           %{words | labels: %{"scope" => "What it may do"}},
           %{words | labels: [{"scope", "What it may do"}, {"scope", "Its scope"}]},

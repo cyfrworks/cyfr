@@ -287,8 +287,7 @@ defmodule Compendium.Providers.Entry do
           destroys: "reference",
           words: %{
             title: "Reset",
-            sentence:
-              "Its copy is replaced by the version CYFR ships, and every edit made to it is lost.",
+            sentence: "Your changes to it are lost.",
             labels: [{"replaced", "Replaced"}]
           },
           answers: [reset_answer()]

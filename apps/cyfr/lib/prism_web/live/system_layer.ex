@@ -4065,6 +4065,7 @@ defmodule PrismWeb.SystemLayer do
   # (`Prima.Operation`): those its confirmation's entry carries, or, for a
   # record read without its entry (`Prompt.confirmation/2`'s bare record)
   # and a frame's request, those its declaration gives by its name.
+  defp words_of(%{subject: %{words: %{sentence: ""} = words}}), do: %{words | sentence: nil}
   defp words_of(%{subject: %{words: %{} = words}}), do: words
 
   defp words_of(%{subject: %{operation: operation}}) when is_binary(operation),

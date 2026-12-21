@@ -243,7 +243,13 @@ defmodule PrismWeb.SettingsLiveTest do
 
     # On asks first, in words that say what it lets in.
     admin_view |> element(~s([data-test="door-switch-toggle"])) |> render_click()
-    assert render(admin_view) =~ "Let anyone with this CYFR&#39;s link join?"
+
+    assert ask_card(admin_view) == %{
+             title: "Let anyone with this CYFR's link join?",
+             sentence: "People you removed can come back too.",
+             label: "Turn on"
+           }
+
     assert answer_ask(admin_view) =~ "Anyone with this CYFR&#39;s link can join now."
     assert {:ok, :allowed} = Sanctum.Door.admit_identifier(instance, stranger)
 
@@ -253,7 +259,13 @@ defmodule PrismWeb.SettingsLiveTest do
     # Off asks too, and everyone here stays.
     here = Sanctum.Door.Store.here(instance)
     admin_view |> element(~s([data-test="door-switch-toggle"])) |> render_click()
-    assert render(admin_view) =~ "Only people with an invitation?"
+
+    assert ask_card(admin_view) == %{
+             title: "Let only invited people join?",
+             sentence: nil,
+             label: "Turn off"
+           }
+
     assert answer_ask(admin_view) =~ "everyone here stays"
     assert {:error, :not_allowed} = Sanctum.Door.admit_identifier(instance, stranger)
     assert Sanctum.Door.Store.here(instance) |> elem(1) |> length() == here |> elem(1) |> length()
@@ -815,8 +827,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
     assert %{title: title, label: "Remove", sentence: sentence} = ask_card(view)
     assert title == "Remove @#{mira.namespace}?"
-    assert sentence =~ "They are signed out everywhere"
-    refute sentence =~ "nblock"
+    assert sentence == "They are signed out everywhere and leave their chats."
     assert {:ok, %{id: still}} = Sanctum.Door.Store.get(instance, own.id)
     assert still == own.id
 
@@ -1355,8 +1366,8 @@ defmodule PrismWeb.SettingsLiveTest do
 
     assert ask_card(view) == owner_ask("door.deny", name, "Block")
 
-    assert ask_card(view).sentence =~
-             "their private chats close, to open again if they come back"
+    assert ask_card(view).sentence ==
+             "They are signed out, leave their chats, and cannot come back until you unblock them."
 
     denied = answer_ask(view)
     assert flash_text(view) == "#{name} is blocked."
@@ -1373,13 +1384,7 @@ defmodule PrismWeb.SettingsLiveTest do
     blocked = ~s([data-test="blocked-row"][data-id="#{deny_id}"])
     view |> element(blocked <> ~s( [data-test="blocked-menu"])) |> render_click()
     view |> element(blocked <> ~s( [data-test="unblock"])) |> render_click()
-    assert %{title: title, label: "Unblock", sentence: sentence} = ask_card(view)
-    assert title == "Unblock #{name}?"
-
-    assert sentence ==
-             "They can come in again with an invitation, or while anyone may join. Their " <>
-               "private chats open again when they are back; somebody in a group gives them " <>
-               "back its seat."
+    assert ask_card(view) == %{title: "Unblock #{name}?", sentence: nil, label: "Unblock"}
 
     # Unblocking lets somebody in: its button is no danger.
     refute view |> element("#system-layer [data-test=ask-act]") |> render() =~ "bg-red"
@@ -1388,7 +1393,7 @@ defmodule PrismWeb.SettingsLiveTest do
     assert flash_text(view) ==
              "#{name} is unblocked. They come in only with an invitation, or while anyone may join."
 
-    # As the question said: unblocked, they are not here, and are asked in
+    # Unblocked, they are not here, and are asked in
     # as anyone is.
     assert {:error, :not_allowed} = Sanctum.Door.admit_person(instance, %{id: person.user_id})
     refute has_element?(view, row)
@@ -1557,7 +1562,12 @@ defmodule PrismWeb.SettingsLiveTest do
     |> element(~s([data-test="waiting-cancel"][phx-value-id="#{allow.id}"]))
     |> render_click()
 
-    assert %{title: "Cancel @gil's place here?", label: "Cancel their place"} = ask_card(view)
+    assert ask_card(view) == %{
+             title: "Cancel @gil's place here?",
+             sentence: nil,
+             label: "Cancel their place"
+           }
+
     assert {:ok, :allowed} = Sanctum.Door.admit_identifier(instance, id)
 
     answer_ask(view)
@@ -1724,8 +1734,7 @@ defmodule PrismWeb.SettingsLiveTest do
       |> element(~s([data-test="waiting-cancel"][phx-value-id="#{allow.id}"]))
       |> render_click()
 
-      refute ask_card(view).sentence =~ "only with an invitation"
-      assert ask_card(view).sentence =~ "they can still come in by it"
+      assert ask_card(view).sentence == "They can still join by this CYFR's link."
     end
 
     test "the switch asked about as it stood changes nothing once another turned it",

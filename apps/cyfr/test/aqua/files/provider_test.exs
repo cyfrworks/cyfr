@@ -1127,14 +1127,22 @@ defmodule Aqua.Files.ProviderToolTest do
       actor = Sanctum.Context.actor(ctx)
       :ok = Arca.put(actor, ["aqua", "crew", "keeper.md"], "---\ntitle: Keeper\n---\n")
 
-      assert {:ok, %{details: kept_set, takes: %{"shown" => "sha256:" <> _}}} =
+      assert {:ok, %{details: kept_set, takes: %{"shown" => "sha256:" <> _}, sentence: kept}} =
                Sanctum.Catalog.describe(ctx, "aqua.reset", %{"all" => false})
 
+      assert kept == "Your changes to 1 file are lost."
       assert kept_set["consequences"] == ["aqua/aqua.md goes back to what ships"]
       assert "aqua/crew/keeper.md" in kept_set["keeps"]
 
-      assert {:ok, %{details: all_set}} =
+      assert {:ok, %{details: all_set, sentence: lost}} =
                Sanctum.Catalog.describe(ctx, "aqua.reset", %{"all" => true})
+
+      assert lost ==
+               "#{length(kept_set["keeps"])} crew members and your changes to 1 file are lost " <>
+                 "for good. Aqua also stops until you choose what it runs on."
+
+      assert {:ok, %{sentence: "Your changes to it are lost."}} =
+               Sanctum.Catalog.describe(ctx, "aqua.reset", %{"name" => "aqua"})
 
       assert ["aqua/aqua.md goes back to what ships" | deleted] = all_set["consequences"]
       # The fixture's Aqua runs on claude-code, which the reset deletes.

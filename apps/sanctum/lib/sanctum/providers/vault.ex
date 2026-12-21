@@ -198,8 +198,7 @@ defmodule Sanctum.Providers.Vault do
           ],
           words: %{
             title: "Add the credential",
-            sentence:
-              "Adding it seals it in your vault, and only what you allow when you are asked may use it.",
+            sentence: "Only what you allow can use it.",
             labels: @sent ++ [{"field_names", "Stored as"}, {"disclosed", "Reagents may read it"}]
           }
         ),
@@ -261,8 +260,7 @@ defmodule Sanctum.Providers.Vault do
           ],
           words: %{
             title: "Replace the value of the credential",
-            sentence:
-              "Replacing it gives what uses it the new value from then on and discards the old one for good."
+            sentence: "The old value is gone for good."
           }
         ),
         Operation.new(
@@ -299,8 +297,7 @@ defmodule Sanctum.Providers.Vault do
           ],
           words: %{
             title: "Widen the reach of the credential",
-            sentence:
-              "Widening it lets it go to more places, or show its fields to what uses it, as listed.",
+            sentence: nil,
             labels: [
               {"destination", "Destination"},
               {"destination_before", "Destination before"},
@@ -376,8 +373,7 @@ defmodule Sanctum.Providers.Vault do
           ],
           words: %{
             title: "Connect an account as the credential",
-            sentence:
-              "Connecting it seals the account's tokens in your vault, and only what you allow when you are asked may use them.",
+            sentence: "Only what you allow can use it.",
             labels: @sent ++ [{"disclosed", "Reagents may read it"}]
           }
         ),
@@ -394,9 +390,7 @@ defmodule Sanctum.Providers.Vault do
           describe: {__MODULE__, :described_revoke},
           words: %{
             title: "Revoke the credential",
-            sentence:
-              "Revoking it stops it working at once and ends its shares. Answers that allowed " <>
-                "something to use it stay but no longer serve: each asks again.",
+            sentence: nil,
             labels: effect_labels()
           }
         ),
@@ -412,9 +406,7 @@ defmodule Sanctum.Providers.Vault do
           describe: {__MODULE__, :described_delete},
           words: %{
             title: "Delete the credential",
-            sentence:
-              "Deleting it erases its value for good and ends its shares. Answers that allowed " <>
-                "something to use it stay but no longer serve: each asks again.",
+            sentence: nil,
             labels: effect_labels()
           }
         )

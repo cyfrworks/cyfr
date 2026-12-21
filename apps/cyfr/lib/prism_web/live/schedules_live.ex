@@ -306,7 +306,7 @@ defmodule PrismWeb.SchedulesLive do
   def handle_event("ask_delete", %{"id" => id}, socket) do
     {:noreply,
      ask_owner(pressed(socket), id, "schedule.delete", %{"schedule_id" => id}, "schedule",
-       label: "Delete schedule",
+       label: "Delete",
        event: "delete"
      )}
   end
@@ -314,7 +314,7 @@ defmodule PrismWeb.SchedulesLive do
   def handle_event("ask_remove_feed", %{"id" => id}, socket) do
     {:noreply,
      ask_owner(pressed(socket), nil, "feed.remove", %{"binding" => id}, "feed",
-       label: "Remove feed",
+       label: "Remove",
        event: "remove_feed"
      )}
   end

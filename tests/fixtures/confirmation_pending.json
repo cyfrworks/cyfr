@@ -86,7 +86,7 @@
         ],
         "words": {
           "title": "Add the credential",
-          "sentence": "Adding it seals it in your vault, and only what you allow when you are asked may use it."
+          "sentence": "Only what you allow can use it."
         },
         "one_step": false
       },
@@ -211,7 +211,7 @@
         ],
         "words": {
           "title": "Connect an account as the credential",
-          "sentence": "Connecting it seals the account's tokens in your vault, and only what you allow when you are asked may use them."
+          "sentence": "Only what you allow can use it."
         },
         "one_step": false
       },
@@ -390,7 +390,7 @@
         "one_step": true,
         "words": {
           "title": "Add the program",
-          "sentence": "It runs on this CYFR as listed."
+          "sentence": ""
         }
       },
       "question": "Add the program antigravity?",

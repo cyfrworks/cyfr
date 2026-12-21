@@ -107,7 +107,9 @@ defmodule Prima.Operation do
   facts shown beside the call's own arguments, each under a name no
   argument has (`Sanctum.Catalog`'s `detail`), and `takes` are values
   of the action's own arguments that replace the caller's, so the change
-  takes what the person was shown. A refusal stops the request before
+  takes what the person was shown. Beside them the owner may answer
+  `sentence`, this call's own in place of the declared one, or nil for
+  none: what goes, by its count. A refusal stops the request before
   the person is asked. `function/3`, with the arguments and the call's
   success, answers `{:ok, %{details: details, kept: kept}}`, what the
   card shows the person of what was done and what the card keeps to
@@ -194,7 +196,7 @@ defmodule Prima.Operation do
   @typedoc "What a person reads of a change waiting for their confirmation."
   @type words :: %{
           required(:title) => String.t(),
-          required(:sentence) => String.t(),
+          required(:sentence) => String.t() | nil,
           optional(:labels) => [{String.t(), String.t()}]
         }
 
@@ -204,7 +206,7 @@ defmodule Prima.Operation do
   @valid_planes [:external, :in_chain]
   @resource_kinds [:storage_path, :egress_domain, :program_row]
 
-  @words_shape "words are a title, a sentence and one label by detail name, in order"
+  @words_shape "words are a title, a sentence or nil, and one label by detail name, in order"
 
   # The largest time an Erlang timer holds, in milliseconds.
   @longest_wait_ms 4_294_967_295
@@ -465,7 +467,7 @@ defmodule Prima.Operation do
 
   defp validate_words!(%__MODULE__{words: %{title: title, sentence: sentence} = words}) do
     unless Map.keys(words) -- [:title, :sentence, :labels] == [] and text?(title) and
-             text?(sentence) and labels?(Map.get(words, :labels, [])),
+             (is_nil(sentence) or text?(sentence)) and labels?(Map.get(words, :labels, [])),
            do: raise(ArgumentError, @words_shape)
 
     :ok

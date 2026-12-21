@@ -353,7 +353,7 @@ defmodule Sanctum.Providers.ConfirmationTest do
             vectors["cases"] do
         words = Sanctum.Catalog.words(operation)
 
-        assert %{"title" => words.title, "sentence" => words.sentence} == entry["words"],
+        assert %{"title" => words.title, "sentence" => words.sentence || ""} == entry["words"],
                operation
 
         labels =

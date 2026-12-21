@@ -78,7 +78,7 @@ defmodule Sanctum.Providers.Invitation do
           destroys: "invitation_id",
           words: %{
             title: "Cancel the invitation",
-            sentence: "Its link admits no one from now on."
+            sentence: nil
           },
           answers: [
             Arg.new(

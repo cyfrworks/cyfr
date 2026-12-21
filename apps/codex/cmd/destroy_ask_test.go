@@ -115,7 +115,11 @@ func TestDestroyAsk_WithNoTerminalRunsAndPrintsWhatWent(t *testing.T) {
 			// The act's sentence by the name it acted on, then each
 			// labelled field of the answer; an unlabelled field is the
 			// command's own output alone.
-			block := operation + " " + mark.Arg + " ledger: " + mark.Sentence + "\n"
+			block := operation + " " + mark.Arg + " ledger"
+			if mark.Sentence != "" {
+				block += ": " + mark.Sentence
+			}
+			block += "\n"
 			if label, ok := mark.Labels["destroyed"]; ok {
 				block += "  " + label + ": ledger\n"
 			}
@@ -211,7 +215,7 @@ func TestDestroyAsk_AnActOnlyAPersonMakesIsAskedNothing(t *testing.T) {
 				t.Fatalf("the terminal was asked: %q (%v)", out, err)
 			}
 			<-term.lines
-			if strings.Contains(out, "to go on") || strings.Contains(out, mark.Sentence) {
+			if strings.Contains(out, "to go on") {
 				t.Errorf("a question was printed: %q", out)
 			}
 			if srv.count() != 1 {

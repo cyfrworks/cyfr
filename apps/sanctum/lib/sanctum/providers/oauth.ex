@@ -161,9 +161,7 @@ defmodule Sanctum.Providers.OAuth do
           describe: {__MODULE__, :described_delete_client},
           words: %{
             title: "Remove the sign-in app of the provider",
-            sentence:
-              "Accounts at this provider that connect through it cannot refresh their " <>
-                "tokens until another app is set.",
+            sentence: "Accounts connected through it soon stop working, until you set another.",
             labels: [
               {"provider", "Provider"},
               {"client_id", "Its client id"},

@@ -41,7 +41,8 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
   def handle_event("ask_restore_shipped", _params, socket) do
     {:noreply,
      ask_reset(socket, %{"all" => false},
-       label: "Restore shipped files",
+       title: "Reset Aqua's files?",
+       label: "Reset",
        event: "restore_shipped",
        failed: &put_flash(&1, :error, &2)
      )}
@@ -50,7 +51,8 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
   def handle_event("ask_restore_all", _params, socket) do
     {:noreply,
      ask_reset(socket, %{"all" => true},
-       label: "Remove everything",
+       title: "Reset Aqua and delete your crew?",
+       label: "Reset and delete",
        event: "restore_all",
        failed: &put_flash(&1, :error, &2)
      )}
@@ -94,20 +96,11 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
   """
   @spec ask_reset(Phoenix.LiveView.Socket.t(), map(), keyword()) :: Phoenix.LiveView.Socket.t()
   def ask_reset(socket, args, opts) do
-    %{title: title, sentence: sentence} = words = Sanctum.Catalog.words("aqua.reset")
-
     case Sanctum.Catalog.describe(socket.assigns.context, "aqua.reset", args) do
-      {:ok, %{details: details, takes: takes}} ->
-        named = if opts[:title], do: "#{title}: #{opts[:title]}?", else: "#{title}?"
-
-        facts =
-          for key <- ["consequences", "keeps"], lines = details[key], lines != nil do
-            "#{Prima.Operation.label(words, key)}: #{Enum.join(List.wrap(lines), "; ")}."
-          end
-
+      {:ok, %{sentence: sentence, takes: takes}} ->
         PrismWeb.SystemLayer.ask(socket, %{
-          title: named,
-          sentence: Enum.join([sentence | facts], " "),
+          title: Keyword.fetch!(opts, :title),
+          sentence: sentence,
           label: Keyword.fetch!(opts, :label),
           event: Keyword.fetch!(opts, :event),
           params: Map.merge(Keyword.get(opts, :params, %{}), takes)

@@ -275,7 +275,7 @@ defmodule PrismWeb.WebhooksLive do
      SystemLayer.ask(
        socket,
        Map.merge(PrismWeb.Ops.asked("webhook.revoke", name), %{
-         label: "Revoke webhook",
+         label: "Revoke",
          event: "revoke",
          params: %{"id" => name}
        })

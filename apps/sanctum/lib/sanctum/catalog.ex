@@ -742,23 +742,35 @@ defmodule Sanctum.Catalog do
   function is called with what its handler is handed (the provider's
   `context_kind`), and its refusal is answered as it gave it. An action
   that declares no `describe` takes what it was given:
-  `{:ok, %{details: %{}, takes: %{}}}`. An answer outside that shape, a
+  `{:ok, %{details: %{}, takes: %{}}}`. An owner whose sentence turns on
+  the call answers it as `sentence`, nil for none. An answer outside that shape, a
   detail named as an argument or a value for an argument the action
   lacks, and an owner that raises, exits or does not answer within
   three seconds, is `{:error, {:unavailable, what}}`: nothing is shown on it.
   """
   @spec describe(Context.t(), String.t(), map()) ::
-          {:ok, %{details: %{optional(String.t()) => detail()}, takes: map()}} | {:error, term()}
+          {:ok,
+           %{
+             required(:details) => %{optional(String.t()) => detail()},
+             required(:takes) => map(),
+             optional(:sentence) => String.t() | nil
+           }}
+          | {:error, term()}
   def describe(%Context{} = ctx, name, args) when is_binary(name) and is_map(args) do
     case described(name) do
       {:ok, module, %Operation{describe: {owner, function}} = operation} ->
         names = Enum.map(operation.args, & &1.name)
 
         case owned(owner, function, [handler_subject(module, ctx), args]) do
-          {:ok, %{details: details, takes: takes}} when is_map(takes) ->
-            if details?(details, names) and Enum.all?(Map.keys(takes), &(&1 in names)),
-              do: {:ok, %{details: named(ctx, details), takes: takes}},
-              else: undescribed(name)
+          {:ok, %{details: details, takes: takes} = answered} when is_map(takes) ->
+            if details?(details, names) and Enum.all?(Map.keys(takes), &(&1 in names)) and
+                 sentence?(answered),
+               do:
+                 {:ok,
+                  answered
+                  |> Map.take([:sentence])
+                  |> Map.merge(%{details: named(ctx, details), takes: takes})},
+               else: undescribed(name)
 
           {:error, _refusal} = refused ->
             refused
@@ -877,6 +889,11 @@ defmodule Sanctum.Catalog do
       :context -> ctx
     end
   end
+
+  defp sentence?(%{sentence: sentence}),
+    do: is_nil(sentence) or (is_binary(sentence) and sentence != "")
+
+  defp sentence?(_none), do: true
 
   defp details?(%{} = details, names) when not is_struct(details),
     do:

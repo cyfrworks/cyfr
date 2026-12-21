@@ -567,8 +567,7 @@ defmodule Aqua.Providers.Thread do
           describe: {__MODULE__, :described_aloud},
           words: %{
             title: "Paste aloud into the chat",
-            sentence:
-              "These lines are posted in the chat under your name, with their files, for everyone in it to read; they cannot be taken back.",
+            sentence: "Everyone in it can read them, and they cannot be taken back.",
             labels: [
               {"thread", "From thread"},
               {"message_ids", "Lines"},
@@ -603,8 +602,7 @@ defmodule Aqua.Providers.Thread do
           consent: :interactive,
           words: %{
             title: "Archive the thread",
-            sentence:
-              "A daily or workspace thread goes behind your list's Archived filter; a crew member's thread is retired, and its member's next job opens a new one. Nothing is archived while work runs in it: stop the work first.",
+            sentence: nil,
             labels: [{"thread", "Thread"}]
           }
         ),
@@ -729,8 +727,7 @@ defmodule Aqua.Providers.Thread do
           destroys: "thread",
           words: %{
             title: "Delete the thread",
-            sentence:
-              "Its posts, files and turns go, with every crew thread under it and any record a program keeps of them; each thread that read it forgets what it read, and work running in any of them stops. This cannot be undone.",
+            sentence: "It cannot be brought back.",
             labels: [
               {"thread", "Thread"},
               {"shown_threads", "Thread ids"},

@@ -439,8 +439,7 @@ defmodule PrismWeb.SettingsDevicesTest do
       # The confirmation is its one sentence, true of every kind; what
       # the removal ends stands beside the act just pressed.
       assert asked =~
-               "It is signed out of this CYFR now. A device or an installation stays out unless you " <>
-                 "allow it again; a passkey can sign in again at once."
+               "A device stays out until you allow it again; a passkey can sign in again at once."
 
       assert beside(view, last) == @installation_removed
 
@@ -460,8 +459,7 @@ defmodule PrismWeb.SettingsDevicesTest do
       assert [%{ref: _ref}] = pending(user.user_id, "pairing.remove")
 
       assert asked(view) =~
-               "It is signed out of this CYFR now. A device or an installation stays out unless you " <>
-                 "allow it again; a passkey can sign in again at once."
+               "A device stays out until you allow it again; a passkey can sign in again at once."
 
       assert standing(device) == "active"
     end

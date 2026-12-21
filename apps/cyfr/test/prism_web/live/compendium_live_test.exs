@@ -209,19 +209,19 @@ defmodule PrismWeb.CompendiumLiveTest do
   end
 
   # What a push does is said before it: the name it is published under,
-  # that its source goes with it, and that it stays.
-  test "Push says under which name, that the source goes too, and that it stays",
+  # that its source is there to read, and that it stays.
+  test "Push says under which name, that the source is public, and that it stays",
        %{conn: conn} do
     {view, _html} = listed_page(conn)
     render_click(view, "ask_push", %{"ref" => "r:local.shelf-tool:1.0.0"})
     slug = :sys.get_state(view.pid).socket.assigns.context.namespace
 
-    assert %{title: "Push shelf-tool 1.0.0 to the registry?", sentence: sentence} = ask_card(view)
-
-    assert sentence ==
-             "It is published as #{slug}.shelf-tool 1.0.0, where anyone can find and install " <>
-               "it. Its source files go with it. It stays: you can deprecate or yank this " <>
-               "version later, but not change or delete it."
+    assert ask_card(view) == %{
+             title: "Publish shelf-tool 1.0.0 as #{slug}.shelf-tool?",
+             sentence:
+               "Anyone can install it and read its source, and you cannot delete it later.",
+             label: "Publish"
+           }
   end
 
   # The page reads what the athanor holds beside its own process: held in
@@ -907,8 +907,7 @@ defmodule PrismWeb.CompendiumLiveTest do
 
     assert ask_card(view) == %{
              title: "Reset shelf-tool 1.0.0?",
-             sentence:
-               "Its copy is replaced by the version CYFR ships, and every edit made to it is lost.",
+             sentence: "Your changes to it are lost.",
              label: "Reset"
            }
 

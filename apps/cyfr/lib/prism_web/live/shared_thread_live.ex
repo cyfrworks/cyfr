@@ -198,8 +198,8 @@ defmodule PrismWeb.SharedThreadLive do
 
   # An add asks first, on the panel's layer, with what it gives: the
   # person added reads the whole chat, its earlier messages too, since a
-  # seat reads every line (`Arca.SharedMessages`), can open the tinctures
-  # shared with it, and may remove anyone, its maker too. The ask
+  # seat reads every line (`Arca.SharedMessages`), and may add and remove
+  # anyone, its maker too. The ask
   # overlays the chat, read whole at any width by keyboard and by touch.
   def handle_event("add", %{"person" => person}, socket) do
     case person_name(person) do
@@ -207,8 +207,8 @@ defmodule PrismWeb.SharedThreadLive do
         {:noreply,
          ask(socket, %{
            title: "Add @#{name} to this chat?",
-           sentence: seat_gives(),
-           label: "Add to chat",
+           sentence: "They can read everything said so far, and add or remove people.",
+           label: "Add",
            event: "add_confirmed",
            params: %{"person" => name}
          })}
@@ -233,13 +233,13 @@ defmodule PrismWeb.SharedThreadLive do
   def handle_event("ask_remove", %{"user-id" => user_id}, socket) do
     case Enum.find(socket.assigns.people, &(&1[:user_id] == user_id)) do
       %{name: name} ->
-        %{title: title, sentence: sentence} = Sanctum.Catalog.words("shared_thread.remove")
+        %{sentence: sentence} = Sanctum.Catalog.words("shared_thread.remove")
 
         {:noreply,
          ask(socket, %{
-           title: "#{title} #{name}?",
+           title: "Remove #{name} from this chat?",
            sentence: sentence,
-           label: "Remove from thread",
+           label: "Remove",
            event: "remove",
            params: %{"user-id" => user_id}
          })}
@@ -351,26 +351,24 @@ defmodule PrismWeb.SharedThreadLive do
   def handle_event("ask_archive", _params, socket) do
     {:noreply,
      ask(socket, %{
-       title: "Archive this thread for you?",
-       sentence:
-         "It leaves your list and goes on for the others, who are not told. Bring it back from Archived chats, where it is marked Archived.",
-       label: "Archive thread",
+       title: "Archive this chat for you?",
+       sentence: nil,
+       label: "Archive",
        event: "archive"
      })}
   end
 
   # What a leave takes is the owner's read (`Sanctum.SharedThreads.leave_effect/3`):
-  # whether the person is its last seat, so leaving closes it, and how
-  # many of their open windows of it close. The leave takes back what it
-  # showed and is refused when that moved.
+  # whether the person is its last seat, so leaving closes it. The leave
+  # takes back what it showed and is refused when that moved.
   def handle_event("ask_leave", _params, %{assigns: %{context: ctx, thread_id: id}} = socket) do
     case Sanctum.SharedThreads.leave_effect(ctx.instance, ctx.user_id, id) do
-      {:ok, %{last: last, windows: windows}} ->
+      {:ok, %{last: last}} ->
         {:noreply,
          ask(socket, %{
-           title: "Leave this thread?",
-           sentence: leave_sentence(last, windows),
-           label: "Leave thread",
+           title: "Leave this chat?",
+           sentence: if(last, do: "You are the last one in it, so it closes."),
+           label: "Leave",
            event: "leave",
            params: %{"last" => last}
          })}
@@ -415,8 +413,8 @@ defmodule PrismWeb.SharedThreadLive do
   # The person's shared threads changed
   # ============================================================================
 
-  # What a seat in a chat gives: the add asks it, and a link into the chat
-  # says it, so its newcomer is invited knowing it.
+  # What a seat in a chat gives, said by a link into the chat, so its
+  # newcomer is invited knowing it.
   defp seat_gives,
     do:
       "Someone you add reads the whole chat, its earlier messages too, and can open " <>
@@ -645,18 +643,6 @@ defmodule PrismWeb.SharedThreadLive do
     do: put_flash(socket, :error, error_message(reason))
 
   # A control's call, and what the pane does when it answers.
-  defp leave_sentence(true, windows),
-    do:
-      "You are the last person in it: leaving closes it. Your messages stay in it." <>
-        windows_closing(windows)
-
-  defp leave_sentence(false, windows),
-    do: "Your messages stay in it for the people who remain." <> windows_closing(windows)
-
-  defp windows_closing(0), do: ""
-  defp windows_closing(1), do: " The window of it you have open closes."
-  defp windows_closing(n), do: " The #{n} windows of it you have open close."
-
   defp left_sentence(chat, true, revoked),
     do: "You left #{chat}, and it closed." <> closed(revoked)
 

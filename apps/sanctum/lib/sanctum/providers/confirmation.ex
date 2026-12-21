@@ -239,7 +239,7 @@ defmodule Sanctum.Providers.Confirmation do
         {:record,
          [
            text.("title", []),
-           text.("sentence", [])
+           text.("sentence", description: "Empty when the title says it all")
          ]},
         required: true,
         nullable: true,
@@ -464,7 +464,8 @@ defmodule Sanctum.Providers.Confirmation do
 
   defp words(operation) do
     case Sanctum.Catalog.words(operation) do
-      %{} = words -> Map.take(words, [:title, :sentence])
+      # Text for none too: the CYFR app reads this field as required.
+      %{title: title, sentence: sentence} -> %{title: title, sentence: sentence || ""}
       nil -> nil
     end
   end

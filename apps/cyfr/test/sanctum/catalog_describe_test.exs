@@ -47,6 +47,16 @@ defmodule Sanctum.CatalogDescribeTest.Probe do
       {:ok,
        %{details: %{"owner" => "Ada", "files" => ["a.txt"]}, takes: %{"folder" => "data/in"}}}
 
+  # This call's own sentence, in place of the declared one, or none.
+  def described(_actor, %{"name" => "counted"}),
+    do: {:ok, %{details: %{}, takes: %{}, sentence: "2 files are lost."}}
+
+  def described(_actor, %{"name" => "silent"}),
+    do: {:ok, %{details: %{}, takes: %{}, sentence: nil}}
+
+  def described(_actor, %{"name" => "blank"}),
+    do: {:ok, %{details: %{}, takes: %{}, sentence: ""}}
+
   # A detail named as an argument would show one value while the call
   # runs with another.
   def described(_actor, %{"name" => "shadow"}),
@@ -112,6 +122,11 @@ defmodule Sanctum.CatalogDescribeTest do
       assert Sanctum.Catalog.describe(ctx, "describe_probe.take", %{"name" => "refused"}) ==
                {:error, {:conflict, "Not now"}}
 
+      for {name, sentence} <- [{"counted", "2 files are lost."}, {"silent", nil}] do
+        assert Sanctum.Catalog.describe(ctx, "describe_probe.take", %{"name" => name}) ==
+                 {:ok, %{details: %{}, takes: %{}, sentence: sentence}}
+      end
+
       # An action that declares none takes what it was given.
       assert Sanctum.Catalog.describe(ctx, "describe_probe.plain", %{"name" => "x"}) ==
                {:ok, %{details: %{}, takes: %{}}}
@@ -127,7 +142,7 @@ defmodule Sanctum.CatalogDescribeTest do
          "shape is shown on nothing",
        %{ctx: ctx} do
     described(fn ->
-      for name <- ~w(shadow stranger numbers malformed) do
+      for name <- ~w(shadow stranger numbers blank malformed) do
         assert Sanctum.Catalog.describe(ctx, "describe_probe.take", %{"name" => name}) ==
                  {:error, {:unavailable, "What describe_probe.take takes"}},
                name

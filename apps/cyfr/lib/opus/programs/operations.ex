@@ -197,7 +197,7 @@ defmodule Opus.Programs.Operations do
           permission: :admin,
           words: %{
             title: "Add the program",
-            sentence: "It runs on this CYFR as listed.",
+            sentence: nil,
             labels: @program_labels
           }
         ),
@@ -222,7 +222,7 @@ defmodule Opus.Programs.Operations do
           permission: :admin,
           words: %{
             title: "Change the program",
-            sentence: "It changes to what is listed.",
+            sentence: nil,
             labels: @program_labels
           }
         ),
@@ -233,7 +233,7 @@ defmodule Opus.Programs.Operations do
           permission: :admin,
           words: %{
             title: "Remove the program",
-            sentence: "It stops, and what goes with it is listed.",
+            sentence: nil,
             labels: @program_labels
           }
         ),
@@ -374,8 +374,7 @@ defmodule Opus.Programs.Operations do
           describe: {__MODULE__, :described_reset_home},
           words: %{
             title: "Empty the folder of",
-            sentence:
-              "Its sessions end, and its sign-in and everything it kept in its folder are removed for good.",
+            sentence: "Its sign-in and everything it kept there are lost.",
             labels: [{"consequences", "What goes"}, {"emptied", "Emptied"}]
           }
         ),
@@ -397,8 +396,7 @@ defmodule Opus.Programs.Operations do
           planes: [:external],
           words: %{
             title: "Remove the disk of",
-            sentence:
-              "Their files, their programs' folders and those programs' sign-ins go, and this cannot be undone.",
+            sentence: "Their files and their programs' sign-ins are gone for good.",
             labels: [
               {"name", "Person"},
               {"consequences", "What goes"}
@@ -1768,15 +1766,18 @@ defmodule Opus.Programs.Operations do
   def described_reset_home(%Context{} = ctx, args) do
     with {:ok, name} <- name_arg(args),
          {:ok, row} <- program_row(ctx, name) do
-      details =
-        if Definition.in_folder?(row),
-          do: %{
-            "consequences" =>
-              "#{program_title(row)} itself, which runs from this folder, and must be installed again"
-          },
-          else: %{}
-
-      {:ok, %{details: details, takes: %{}}}
+      if Definition.in_folder?(row),
+        do:
+          {:ok,
+           %{
+             details: %{
+               "consequences" =>
+                 "#{program_title(row)} itself, which runs from this folder, and must be installed again"
+             },
+             takes: %{},
+             sentence: "You will have to install it and sign in again."
+           }},
+        else: {:ok, %{details: %{}, takes: %{}}}
     end
   end
 

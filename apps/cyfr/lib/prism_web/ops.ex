@@ -266,13 +266,14 @@ defmodule PrismWeb.Ops do
   @doc """
   What a page asks before it calls the action `operation` on what `named`
   names, in the owner's words (`Sanctum.Catalog.words/1`): the words'
-  title followed by the name, and their sentence. A page writes no
-  question of its own for an action whose owner declares its words, save
+  title followed by the name, and their sentence, nil when the title says
+  it all. A page writes a title of its own only where the name stands
+  inside it ("Remove Ana from this chat?"), and a question of its own only
   where one action is several acts the page offers apart, each asked in
   words that say what that act alone does: `door.remove` is Remove,
   Unblock and Cancel their place on the People page.
   """
-  @spec asked(String.t(), String.t()) :: %{title: String.t(), sentence: String.t()}
+  @spec asked(String.t(), String.t()) :: %{title: String.t(), sentence: String.t() | nil}
   def asked(operation, named) when is_binary(operation) and is_binary(named) do
     %{title: title, sentence: sentence} = Sanctum.Catalog.words(operation)
     %{title: "#{title} #{named}?", sentence: sentence}

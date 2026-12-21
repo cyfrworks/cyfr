@@ -63,7 +63,10 @@ func (a *destroyAsk) around(ctx context.Context, name string, args json.RawMessa
 		return result, err
 	}
 
-	fmt.Fprintf(a.out, "%s\n  Type %s to go on: ", mark.Sentence, called)
+	if mark.Sentence != "" {
+		fmt.Fprintln(a.out, mark.Sentence)
+	}
+	fmt.Fprintf(a.out, "  Type %s to go on: ", called)
 	select {
 	case <-ctx.Done():
 		fmt.Fprintln(a.out)
@@ -78,7 +81,7 @@ func (a *destroyAsk) around(ctx context.Context, name string, args json.RawMessa
 }
 
 // destroyed is the line a call run unasked prints: the operation's own
-// declared sentence of what goes, by what it acted on (the argument's
+// declared sentence of what goes, where it declares one, by what it acted on (the argument's
 // label and the value sent, with the name the person gave beside it when
 // they differ), then each field
 // of the owner's answer the operation's words label, by its label: what
@@ -86,7 +89,11 @@ func (a *destroyAsk) around(ctx context.Context, name string, args json.RawMessa
 // such as a reset keeps what it names. Any other field of the answer is
 // the command's own output, never copied here.
 func destroyed(out io.Writer, operation string, mark ops.Destroy, acted string, result map[string]any) {
-	fmt.Fprintf(out, "%s %s: %s\n", operation, acted, mark.Sentence)
+	if mark.Sentence == "" {
+		fmt.Fprintf(out, "%s %s\n", operation, acted)
+	} else {
+		fmt.Fprintf(out, "%s %s: %s\n", operation, acted, mark.Sentence)
+	}
 	fields := make([]string, 0, len(mark.Labels))
 	for field := range mark.Labels {
 		if _, ok := result[field]; ok {

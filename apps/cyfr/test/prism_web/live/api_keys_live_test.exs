@@ -366,12 +366,10 @@ defmodule PrismWeb.ApiKeysLiveTest do
     |> element(~s(button[phx-click="ask_revoke"][phx-value-id="to-revoke"]))
     |> render_click()
 
-    %{title: title, sentence: sentence} = Sanctum.Catalog.words("key.revoke")
-
     assert ask_card(view) == %{
-             title: "#{title} to-revoke?",
-             sentence: sentence,
-             label: "Revoke key"
+             title: "Revoke the API key to-revoke?",
+             sentence: "Whatever uses it stops working, for good.",
+             label: "Revoke"
            }
 
     html = answer_ask(view)

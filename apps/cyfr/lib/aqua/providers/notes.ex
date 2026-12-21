@@ -251,8 +251,7 @@ defmodule Aqua.Providers.Notes do
           destroys: "name",
           words: %{
             title: "Forget the note",
-            sentence:
-              "It is gone for everyone here, and Aqua no longer reads it. It cannot be brought back.",
+            sentence: nil,
             labels: [{"forgot", "Forgot"}]
           },
           answers: [

@@ -245,8 +245,7 @@ defmodule Sanctum.Providers.SharedThread do
           destroys: "user_id",
           words: %{
             title: "Remove the seat of",
-            sentence:
-              "They no longer read this thread or post in it, and the windows of it they have open close; what they said stays.",
+            sentence: nil,
             labels: [{"user_id", "Person id"}, {"person", "Removed"}]
           },
           answers: [

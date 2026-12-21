@@ -142,7 +142,7 @@ defmodule PrismWeb.ApiKeysLive do
          SystemLayer.ask(
            socket,
            Map.merge(PrismWeb.Ops.asked("key.revoke", id), %{
-             label: "Revoke key",
+             label: "Revoke",
              event: "revoke",
              params: %{"id" => id, "key_id" => key_id}
            })

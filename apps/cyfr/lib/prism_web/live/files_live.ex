@@ -251,28 +251,28 @@ defmodule PrismWeb.FilesLive do
 
   defp event("save", _params, socket), do: {:noreply, socket}
 
-  # A delete is asked first on the system layer's card, which names a
-  # folder's as removing all it holds.
+  # A delete is asked first on the system layer's card, whose title says
+  # a folder goes with all it holds.
   defp event("ask_delete", %{"path" => path}, socket) do
-    {what, sentence} =
+    named =
       case socket.assigns.listing do
         %{entries: entries} ->
           if Enum.any?(
                entries,
                &(&1.kind == :dir and child(socket.assigns.path, &1.name) == path)
              ),
-             do: {"folder", "The folder and everything in it are removed"},
-             else: {"file", "The file is removed"}
+             do: "#{path} and everything in it",
+             else: path
 
         _unread ->
-          {"file", "The file is removed"}
+          path
       end
 
     {:noreply,
      PrismWeb.SystemLayer.ask(socket, %{
-       title: "Delete #{path}?",
-       sentence: sentence <> ". It cannot be brought back.",
-       label: "Delete #{what}",
+       title: "Delete #{named}?",
+       sentence: "It cannot be brought back.",
+       label: "Delete",
        event: "delete",
        params: %{"path" => path}
      })}

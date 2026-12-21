@@ -277,9 +277,9 @@ defmodule PrismWeb.CompendiumLive do
   def handle_event("ask_push", %{"ref" => ref}, socket) do
     {:noreply,
      SystemLayer.ask(socket, %{
-       title: "Push #{named(ref)} to the registry?",
-       sentence: push_sentence(socket.assigns.context, ref),
-       label: "Push to registry",
+       title: "Publish #{named(ref)} #{published_as(socket.assigns.context, ref)}?",
+       sentence: "Anyone can install it and read its source, and you cannot delete it later.",
+       label: "Publish",
        event: "push",
        params: %{"ref" => ref}
      })}
@@ -1005,20 +1005,16 @@ defmodule PrismWeb.CompendiumLive do
     end
   end
 
-  # What a push does, said before it: the public name the registry lists
-  # the version under (`Compendium.OCI.Client.push/3` puts a local entry
-  # under the person's own name), what goes with it, and that it stays.
-  defp push_sentence(ctx, ref) do
-    as =
-      with {:ok, %{name: name, version: version}} <- Prima.EntryRef.parse(ref),
-           {:ok, %{name: slug}} when is_binary(slug) <- call_tool(ctx, "registry.whoami", %{}) do
-        "as #{slug}.#{name} #{version}"
-      else
-        _unnamed -> "under your name at the registry"
-      end
-
-    "It is published #{as}, where anyone can find and install it. Its source files go with " <>
-      "it. It stays: you can deprecate or yank this version later, but not change or delete it."
+  # The public name the registry lists a pushed version under
+  # (`Compendium.OCI.Client.push/3` puts a local entry under the person's
+  # own name), or only where it goes while that name cannot be read.
+  defp published_as(ctx, ref) do
+    with {:ok, %{name: name}} <- Prima.EntryRef.parse(ref),
+         {:ok, %{name: slug}} when is_binary(slug) <- call_tool(ctx, "registry.whoami", %{}) do
+      "as #{slug}.#{name}"
+    else
+      _unnamed -> "to the registry"
+    end
   end
 
   defp named(ref) when is_binary(ref) do
