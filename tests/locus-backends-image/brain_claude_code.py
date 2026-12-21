@@ -27,7 +27,7 @@ exactly its members.
   `asked`, with no process left.
 - A resume holds the session under its own instructions, and `held` names the
   post its history holds. One the folder does not hold is `gone`; one whose
-  folder cannot be listed is `uncertain`, and never gone.
+  folder is not there or cannot be listed is `uncertain`, and never gone.
 - `forget` removes that session and its subagents' folder, and leaves
   another's, the plans and the sign-in; one it cannot confirm is refused
   `uncertain`.
@@ -322,13 +322,15 @@ def main():
         expect(d.start(session=str(uuid.uuid4())) == {"t": "gone"}, "a resume of a session the folder does not hold is gone")
         other = d.start()["session"]
         d.turn("stp_post_4", "say hello")
-        folder(c, "chmod 0 .claude/projects/*")
-        unlisted = Driver(c, "brain-unlisted")
-        unlisted.send({"t": "start", "gen": 5, "session": session, "config": {}})
-        unlisted.ended("uncertain", "a session whose folder cannot be listed is uncertain, never gone")
-        refused = d.ask("forget", session=session)
-        expect(refused.get("why") == "uncertain", "nor is its removal confirmed", refused)
-        folder(c, "chmod 700 .claude/projects/*")
+        for how, hide, show in (("cannot be listed", "chmod 0 .claude/projects/*", "chmod 700 .claude/projects/*"),
+                                ("is not there", "mv .claude/projects .claude/aside", "mv .claude/aside .claude/projects")):
+            folder(c, hide)
+            unlisted = Driver(c, f"brain-unlisted-{how.split()[0]}")
+            unlisted.send({"t": "start", "gen": 5, "session": session, "config": {}})
+            unlisted.ended("uncertain", f"a session whose folder {how} is uncertain, never gone")
+            refused = d.ask("forget", session=session)
+            expect(refused.get("why") == "uncertain", "nor is its removal confirmed", refused)
+            folder(c, show)
 
         # ————— forget —————
         plant(c, ".claude/plans/a-plan.md", "a plan")
@@ -346,7 +348,6 @@ def main():
         theirs = Driver(c, "brain-other", owner=OTHER, home=OTHER_HOME)
         stands = theirs.ask("status")
         expect(stands["account"] == "signed_out", "the first's sign-in is not the other's", stands)
-        expect(theirs.start(session=other) == {"t": "gone"}, "the first's session is not in the other's folder")
         expect(theirs.start()["t"] == "started", "the other starts a session of its own beside the first's")
         turn, _ = theirs.turn("stp_other", "say hello")
         expect([e["type"] for e in turn if e["t"] == "error"] == ["authentication"] and turn[-1]["stop"] == "error",
@@ -357,6 +358,9 @@ def main():
         expect(said and f"session {other}" in said[0], "the first's session goes on, signed in", said)
         seen += d.lines + theirs.lines
         d.close()
+        theirs.close()
+        theirs = Driver(c, "brain-other-two", owner=OTHER, home=OTHER_HOME)
+        expect(theirs.start(session=other) == {"t": "gone"}, "the first's session is not in the other's folder")
         theirs.close()
 
         # ————— no other program runs in Claude Code's place —————

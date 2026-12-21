@@ -176,28 +176,22 @@ async function locate(claude) {
 
 // Whether the session is in none of the program's folders, once they are
 // located. `getSessionInfo` answers undefined for one it does not find, and
-// also for a sidechain, one with no summary and one it could not read, so the
-// folder that Claude Code documents for its transcripts,
-// `projects/<project>/<session>.jsonl`, is listed whole: one entry of the
-// session's name, or one folder that does not list, and its absence is not
-// proven.
+// also for a sidechain, one with no summary and one it could not read. So the
+// folder Claude Code documents for its transcripts,
+// `projects/<project>/<session>.jsonl`, is listed whole, by name alone: an
+// entry of the session's name, or a folder that is not there or does not
+// list, and its absence is not proven. Nothing else of the driver's or the
+// bridge's looks into the program's folder.
 async function absent(session) {
   if ((await sdk.getSessionInfo(session, { dir })) || (await sdk.getSessionInfo(session))) return false;
-  const list = async (folder) => {
-    try {
-      return await readdir(folder);
-    } catch (error) {
-      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return undefined;
-      throw error;
-    }
-  };
   try {
-    const config = process.env.CLAUDE_CONFIG_DIR;
-    const projects = await list(join(config, 'projects'));
-    // With no folder of projects, the one that would hold it still lists.
-    if (!projects) return Boolean((await list(config)) ?? (await list(join(config, '..'))));
-    for (const project of projects) {
-      const names = (await list(join(config, 'projects', project))) ?? [];
+    const projects = join(process.env.CLAUDE_CONFIG_DIR, 'projects');
+    for (const project of await readdir(projects)) {
+      const names = await readdir(join(projects, project)).catch((error) => {
+        // A file beside the projects holds none.
+        if (error.code === 'ENOTDIR') return [];
+        throw error;
+      });
       if (names.some((name) => name.startsWith(session))) return false;
     }
     return true;

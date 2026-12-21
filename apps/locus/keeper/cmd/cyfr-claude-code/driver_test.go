@@ -475,7 +475,7 @@ func TestAStartWhoseToolsAreNotProvenBoundEnds(t *testing.T) {
 	was := answerWait
 	answerWait = 500 * time.Millisecond
 	t.Cleanup(func() { answerWait = was })
-	for _, bound := range []string{"failed", "another's", "twice", "more tools", "unread", "silence"} {
+	for _, bound := range []string{"failed", "another's", "twice", "more tools", "unread", "silence", "refused"} {
 		t.Run(bound, func(t *testing.T) {
 			t.Setenv("FAKE_BOUND", bound)
 			s := startDriver(t)

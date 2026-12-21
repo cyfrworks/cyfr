@@ -208,6 +208,9 @@ func (f *fake) bind(command object) {
 		bound = []any{object{"name": f.server, "source": "dynamic", "status": "connected", "tools": []string{"files"}}}
 	case "silence":
 		return
+	case "refused":
+		f.write(object{"t": "bound", "words": "the server was refused"})
+		return
 	}
 	f.write(object{"t": "bound", "bound": bound})
 }
