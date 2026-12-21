@@ -669,16 +669,14 @@ defmodule PrismWeb.AquaLive do
 
   # How a check ended is known of its program (`Aqua.known_program/2`), and
   # every place that says it reads that, one that got no answer among them.
-  # A refusal known otherwise, or not at all, is said on the program's row.
-  defp checked(socket, _name, {:ok, _ready}), do: socket
-  defp checked(socket, _name, {:error, {:timeout, _no_answer}}), do: socket
+  # A press refused before any check of it began is said on the program's row.
+  defp checked(socket, _name, _check, {:ok, _ready}), do: socket
+  defp checked(socket, _name, _check, {:error, {:timeout, _no_answer}}), do: socket
 
-  defp checked(socket, name, {:error, reason}) do
-    sentence = error_message(reason)
-
-    if match?(%{reason: ^sentence}, known(socket, name).checked),
+  defp checked(socket, name, check, {:error, reason}) do
+    if check && check_known?(check, known(socket, name).checked),
       do: socket,
-      else: said(socket, name, :error, sentence)
+      else: said(socket, name, :error, error_message(reason))
   end
 
   # ============================================================================
@@ -799,13 +797,15 @@ defmodule PrismWeb.AquaLive do
 
   # What one check of this page's run answered, taken only under the focus
   # it was asked under; it is no longer out either way.
-  def handle_info({:checked, tag, name, answer}, socket),
-    do:
-      CyfrWeb.ContextGuard.deliver(
-        check_over(socket, name),
-        tag,
-        &{:noreply, &1 |> checked(name, answer) |> list_unlisted(name)}
-      )
+  def handle_info({:checked, tag, name, answer}, socket) do
+    check = socket.assigns.checking[name]
+
+    CyfrWeb.ContextGuard.deliver(
+      check_over(socket, name),
+      tag,
+      &{:noreply, &1 |> checked(name, check, answer) |> list_unlisted(name)}
+    )
+  end
 
   # An ask ended and its word never came here (`{:look, watch}`): how the
   # program stands is known, and the list it last gave is its answer; one
@@ -1839,7 +1839,6 @@ defmodule PrismWeb.AquaLive do
           <.row_said
             said={row_said(program.name, @said, @known)}
             shown={@room[program.name] || []}
-            failed_at={SetUpComponent.check_failed_at(@known[program.name])}
           />
         </div>
 
@@ -2064,15 +2063,14 @@ defmodule PrismWeb.AquaLive do
 
   attr :said, :any, required: true
   attr :shown, :list, default: []
-  attr :failed_at, :any, default: nil
 
   # What a row's button caused, said under that row. What the row showed
   # since the page opened keeps its room in the same cell, unseen and
   # unread (`SetUpComponent.room_of/2`), so the row never grows shorter
   # while a person is on the page.
   defp row_said(assigns) do
-    assigns =
-      assign(assigns, :rooms, SetUpComponent.room_of(assigns.shown, said_sentence(assigns.said)))
+    line = words_of(assigns.said)
+    assigns = assign(assigns, line: line, rooms: SetUpComponent.room_of(assigns.shown, line))
 
     ~H"""
     <div :if={@said || @rooms != []} class="mt-1 grid">
@@ -2085,7 +2083,7 @@ defmodule PrismWeb.AquaLive do
           if(elem(@said, 0) == :ok, do: "text-text-secondary", else: "text-status-warning")
         ]}
       >
-        <SetUpComponent.check_failed at={elem(@said, 0) == :check && @failed_at} />{elem(@said, 1)}
+        <SetUpComponent.said_words line={@line} />
       </p>
       <p
         :for={room <- @rooms}
@@ -2093,14 +2091,15 @@ defmodule PrismWeb.AquaLive do
         data-test="row-held"
         class="invisible [grid-area:1/1] text-note wrap-anywhere"
       >
-        {room}
+        <SetUpComponent.said_words line={room} />
       </p>
     </div>
     """
   end
 
-  defp said_sentence({_kind, sentence}) when is_binary(sentence), do: sentence
-  defp said_sentence(_none), do: nil
+  # What a row says, as `SetUpComponent.said_words/1` takes it.
+  defp words_of({_kind, line}), do: line
+  defp words_of(nil), do: nil
 
   # What each program's row shows, remembered after each render for as long
   # as the page stands (`SetUpComponent.room_of/2`), read as the row drew it.
@@ -2109,9 +2108,9 @@ defmodule PrismWeb.AquaLive do
 
     room =
       Enum.reduce(programs, assigns.row_room, fn %{name: name}, room ->
-        case said_sentence(row_said(name, assigns.said, known)) do
+        case words_of(row_said(name, assigns.said, known)) do
           nil -> room
-          sentence -> Map.update(room, name, [sentence], &Enum.uniq(&1 ++ [sentence]))
+          line -> Map.update(room, name, [line], &[line | SetUpComponent.room_of(&1, line)])
         end
       end)
 
@@ -2141,7 +2140,6 @@ defmodule PrismWeb.AquaLive do
     cond do
       SetUpComponent.install_failed(known) -> {:error, trouble}
       said -> said
-      trouble && SetUpComponent.check_failed_at(known) -> {:check, trouble}
       trouble -> {:error, trouble}
       true -> nil
     end

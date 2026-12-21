@@ -309,7 +309,11 @@ defmodule Opus.Programs.Operations do
               description:
                 "true attaches to the caller's own running session of the program when one runs, and starts one when none does; the answer's attached says which. Refused when the running sessions cannot be read, or while the caller's session is still starting"
             ),
-            shown_id_arg()
+            shown_id_arg(),
+            Arg.new("epoch", :integer,
+              description:
+                "The row's epoch as the caller read it: one changed since is refused and nothing starts"
+            )
           ],
           answers: [opened_answer()],
           kind: :execute,
@@ -1692,7 +1696,7 @@ defmodule Opus.Programs.Operations do
          {:ok, rows} <- open_size(args, "rows", 24),
          {:ok, cols} <- open_size(args, "cols", 80),
          {:ok, row} <- program_row(ctx, name),
-         :ok <- still_shown(row, args),
+         :ok <- shown(row, args["id"] || row.id, args["epoch"] || row.epoch),
          {:ok, running} <- own_running(ctx, row, args["reuse"] == true) do
       case running do
         %{session: session} ->

@@ -3583,6 +3583,37 @@ defmodule Opus.BrainTest do
       given_back!(fake, ctx, row)
     end
 
+    # A list is of the account it was asked under, as a status is: one out as
+    # a sign-in ends is dropped and asked once more, and one kept from before
+    # says so until a list asked since answers.
+    test "a list out when the sign-in on the terminal ends answers from after it",
+         %{fake: fake, ctx: ctx, row: row} do
+      models = fn id, names ->
+        listed = for name <- names, do: %{"id" => name, "name" => name, "efforts" => []}
+        %{"t" => "models", "id" => id, "models" => listed, "access" => []}
+      end
+
+      ids = fn %{models: listed} -> Enum.map(listed, & &1.id) end
+      Scripted.stands!(ctx, row, account: :unknown)
+      asked = Task.async(fn -> Brain.models(ctx, row.id) end)
+      %{"t" => "models", "id" => id} = once_driver!(fake, row)
+      signs_in!(ctx, row)
+      say(fake, row, models.(id, ["free"]))
+      assert %{"t" => "models", "id" => again} = once_driver!(fake, row)
+      assert again != id
+      assert Brain.known(ctx, row.id, row.epoch).listing == nil
+      say(fake, row, models.(again, ["free", "of-the-login"]))
+      assert {:ok, listing} = Task.await(asked, 10_000)
+      assert ids.(listing) == ["free", "of-the-login"]
+      known = Brain.known(ctx, row.id, row.epoch)
+      assert ids.(known.listing) == ["free", "of-the-login"]
+      refute :listing in known.old
+      given_back!(fake, ctx, row)
+
+      signs_in!(ctx, row)
+      assert :listing in Brain.known(ctx, row.id, row.epoch).old
+    end
+
     # One asked as the row's status goes, its answer given already, is asked
     # by a status of its own.
     test "a status asked while the last one is on its way out is asked afresh",

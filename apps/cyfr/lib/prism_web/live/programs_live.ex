@@ -2077,9 +2077,7 @@ defmodule PrismWeb.ProgramsLive do
                 >
                   <td colspan="5" class="block min-w-0 px-4 pb-3 @4xl:table-cell">
                     <p role="status" class="text-note text-status-warning wrap-anywhere">
-                      <SetUpComponent.check_failed at={
-                        SetUpComponent.check_failed_at(server.brain.known)
-                      } />{trouble(server)}
+                      <SetUpComponent.said_words line={trouble(server)} />
                     </p>
                   </td>
                 </tr>

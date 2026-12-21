@@ -5499,6 +5499,8 @@ type ProgramsOpenArgs struct {
 	Reuse Field[bool] `json:"reuse,omitzero"`
 	// The program's id (prg_…) as the caller read it: another program of the name is refused and nothing is taken
 	Id Field[string] `json:"id,omitzero"`
+	// The row's epoch as the caller read it: one changed since is refused and nothing starts
+	Epoch Field[int] `json:"epoch,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
