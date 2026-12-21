@@ -76,8 +76,9 @@ defmodule Prima.Operation do
   `words` is what a person reads of a change of this action that waits
   for their confirmation (`Sanctum.Consent.Authz`): a `title` naming the
   act as a question's start ("Add the program"), which a surface follows
-  with the preview's resource when it has one and a question mark; one
-  `sentence` saying what the change does; and `labels`, the one place
+  with the preview's resource when it has one and a question mark; a
+  `sentence` of what the person would not expect of it, or nil when the
+  title and the details say it all; and `labels`, the one place
   that says what a person reads for each detail the preview carries
   (`Prima.Confirmation.Preview`) and in what order: a list of
   `{name, label}`, absent when it carries none, read through `label/2`
