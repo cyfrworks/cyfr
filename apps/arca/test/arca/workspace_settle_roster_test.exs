@@ -94,6 +94,8 @@ defmodule Arca.WorkspaceSettleRosterTest do
       "a frame's state rows, found by their thread: no turn, row or thread",
     {"Arca.FrameState", "sent!/2"} =>
       "a frame's state rows, found by their thread: no turn, row or thread",
+    {"Arca.Outbox", "prune/3"} =>
+      "outbox records deleted, their thread read to keep one it still owes: no turn, row or thread",
     {"Arca.SecurityTransitions", "deny_user/3"} =>
       "a person's seats in shared threads: " <> @shared,
     {"Arca.SecurityTransitions", "remove_user/3"} =>
