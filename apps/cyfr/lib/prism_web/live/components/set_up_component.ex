@@ -1140,7 +1140,16 @@ defmodule PrismWeb.SetUpComponent do
               data-test="set-up-close"
               class={button_class("secondary", "sm")}
             >
-              {if match?({:ready, _}, @checked), do: "Done", else: "Close, finish later"}
+              <%!-- Both its words keep their room in one cell, so an answer
+                    leaves the button its width. --%>
+              <span class="grid justify-items-center">
+                <span class="[grid-area:1/1]">
+                  {if match?({:ready, _}, @checked), do: "Done", else: "Close, finish later"}
+                </span>
+                <span aria-hidden="true" class="invisible [grid-area:1/1]">
+                  {if match?({:ready, _}, @checked), do: "Close, finish later", else: "Done"}
+                </span>
+              </span>
             </button>
           </div>
         </div>

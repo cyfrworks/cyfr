@@ -1773,6 +1773,15 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, held <> " button[disabled]", "Install")
       assert has_element?(view, held, "CYFR installs OpenCode")
       refute has_element?(view, step <> ~s( button[data-test="set-up-install"]))
+      # The footer's button says Done and keeps the room of what it said.
+      close = ~s(#set-up-window [data-test="set-up-close"])
+      assert has_element?(view, close <> " span:not(.invisible)", "Done")
+
+      assert has_element?(
+               view,
+               close <> ~s( [aria-hidden="true"].invisible),
+               "Close, finish later"
+             )
 
       view
       |> element(~s(#set-up-window button[phx-click="close"][aria-label="Close"]))
