@@ -38,6 +38,9 @@ func TestMain(m *testing.M) {
 	case os.Getenv(driverMainEnv) != "":
 		os.Exit(run(os.Args[1:]))
 	}
+	// The race detector holds each process a second at its exit, and the
+	// stand-ins are many.
+	os.Setenv("GORACE", "atexit_sleep_ms=0")
 	// No test sees the host's packs: a test that plants some sets its own.
 	brainwire.PacksRoot = "/nonexistent/cyfr/scrolls"
 	os.Exit(m.Run())
