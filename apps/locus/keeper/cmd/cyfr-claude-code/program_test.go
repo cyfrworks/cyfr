@@ -162,6 +162,8 @@ func TestAStatusSaysWhatClaudesAuthStatusSays(t *testing.T) {
 		{`{"loggedIn":true,"authMethod":"something_new"}`, 0, "unknown"},
 		// Its JSON and its exit disagree.
 		{`{"loggedIn":false,"authMethod":"none"}`, 0, "unknown"},
+		// It names a method and says it is not signed in.
+		{`{"loggedIn":false,"authMethod":"claude.ai"}`, 1, "unknown"},
 		{`{"loggedIn":true,"authMethod":"claude.ai"}`, 1, "unknown"},
 		// No answer: whatever its words say.
 		{"Not logged in", 1, nil},
