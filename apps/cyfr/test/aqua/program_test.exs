@@ -4833,7 +4833,7 @@ defmodule Aqua.ProgramTest do
       say(fake, row, %{"t" => "ending", "why" => "uncertain"})
       Scripted.end_sessions(fake, row.id)
 
-      line = "#{@title} couldn't reopen this conversation."
+      line = "#{@title} couldn't reopen this thread."
       assert {:failed, ^line} = Task.await(loop, 30_000)
       refute_received {:session, "send", _wire, _fields}
       assert {:ok, %{session: @session, generation: generation}} = Tape.brain(ctx, thread.id)
@@ -4874,7 +4874,7 @@ defmodule Aqua.ProgramTest do
            "taken the post, until a turn completes",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       ctx = %{ctx | origin: :interactive}
-      line = "#{@title} couldn't reopen this conversation."
+      line = "#{@title} couldn't reopen this thread."
 
       offered = fn ->
         rows = Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread.id)

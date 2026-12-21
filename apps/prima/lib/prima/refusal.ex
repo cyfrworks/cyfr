@@ -2306,7 +2306,7 @@ defmodule Prima.Refusal do
   # What stands in the thread for good: what to do about it is said beside
   # its offer while that stands (`Aqua.Tape.end_line/2`).
   defp harness(member, {:start_failed, :uncertain, then}) when then in [:message, :ask, :none],
-    do: {:unavailable, "#{member} couldn't reopen this conversation."}
+    do: {:unavailable, "#{member} couldn't reopen this thread."}
 
   defp harness(member, {:start_failed, why, then}) when then in [:message, :ask, :none] do
     case start_failed(member, why) do

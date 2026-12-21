@@ -6,12 +6,12 @@
 package brainwire
 
 import (
-	"errors"
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
 	"crypto/sha512"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"

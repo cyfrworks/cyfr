@@ -4328,7 +4328,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       actor = Sanctum.Context.actor(here)
       held!(thread, program_row!(actor), "sess_unsaid")
       offer = "button[phx-click=start_afresh]"
-      line = "Aqua couldn't reopen this conversation."
+      line = "Aqua couldn't reopen this thread."
       strip = ~s([id$="-afresh"])
       choice = "Send a message to retry, or start a new session with this thread's posts."
       worked = "The earlier message may already have been worked on."
@@ -4391,7 +4391,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         turn: %{agent: "explorer", requested_by: here.user_id, model: "scripted-small"}
       })
 
-    line = "explorer couldn't reopen this conversation."
+    line = "explorer couldn't reopen this thread."
     end_line = Aqua.Tape.end_line(line, %{"afresh" => 0, "taken" => false})
     {:ok, _} = Aqua.Tape.finish(here, turn, "failed", %{error: line, line: end_line})
     pane = open_pane(conn, athanor, child)

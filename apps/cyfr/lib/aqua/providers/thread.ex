@@ -1884,14 +1884,17 @@ defmodule Aqua.Providers.Thread do
     {:ok, %{details: details, kept: kept}}
   end
 
-  # The programs of the rows `ids`, by title: a row that is gone took its
-  # folder, and what was in it.
+  # The programs of the rows `ids`, by title, in the order of their titles: a
+  # row that is gone took its folder, and what was in it.
   defp titles(ctx, ids) do
-    for id <- ids,
-        {:ok, row} <- [Arca.ProgramStorage.get_by_id(Context.actor(ctx), id)],
-        %{title: title} <- [Prima.Drivers.named(Arca.ProgramStorage.driver(row))],
-        uniq: true,
-        do: title
+    titles =
+      for id <- ids,
+          {:ok, row} <- [Arca.ProgramStorage.get_by_id(Context.actor(ctx), id)],
+          %{title: title} <- [Prima.Drivers.named(Arca.ProgramStorage.driver(row))],
+          uniq: true,
+          do: title
+
+    Enum.sort(titles)
   end
 
   # What a delete says: that it is for good, after the work it
