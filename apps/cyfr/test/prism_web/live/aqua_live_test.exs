@@ -2845,6 +2845,41 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # Cursor offers no way to say its account, so its row says that and
+    # offers its Sign in, whatever its list then answered: that one request
+    # needs a sign-in, which is no word of the account. Until it listed a
+    # model nothing calls it connected.
+    test "a program that cannot tell its account reads so though its list needs a sign-in",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "cursor")
+      program = "#aqua-program-cursor"
+      connected = ~s([data-test="connected"])
+
+      asks = fn list ->
+        %{
+          "status" => &status(&1["id"], %{"account" => "unknown", "offers" => []}),
+          "models" => &listed(&1["id"], list, row)
+        }
+      end
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      signed_out = asks.({:signed_out, @signed_out})
+      said? = fn -> has_element?(view, program, "Cannot tell") and idle?(view) end
+      drives!(fake, row, said?, signed_out)
+      assert has_element?(view, program <> ~s( [data-test="sign-in"]), "Sign in")
+      refute has_element?(view, program, "Needs sign-in")
+      refute has_element?(view, connected, "Cursor connected")
+      refute has_element?(view, "#aqua-run-on")
+      Cyfr.Test.Sandbox.end_views()
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      listed? = fn -> has_element?(view, connected, "Cursor connected") and idle?(view) end
+      drives!(fake, row, listed?, asks.(listing()))
+      assert has_element?(view, program, "Cannot tell")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # The member's badge and the program's row say one thing of a program
     # whose last check failed, never that all is well with it.
     test "a member whose program failed its last check says so, not that it needs no sign-in",

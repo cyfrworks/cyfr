@@ -131,7 +131,7 @@ defmodule PrismWeb.ProgramsLive do
   program's own updater (`programs.upgrade` with the row's id and
   epoch as the page read them, so a row replaced or changed since runs
   nothing): the row says `Updating…` and offers nothing else until the
-  answer, then one line, `Already the newest: <version>`, `Updated from
+  answer, then one line, `Unchanged: still <version>`, `Updated from
   <before> to <after>`, `It ended well, and names no version CYFR reads`, or
   the refusal's own words. The line stays on that row until the page is opened again or the
   row's next Update answers; an answer that did not come claims no
@@ -935,7 +935,7 @@ defmodule PrismWeb.ProgramsLive do
       id,
       case to_string(change) do
         "installed" -> "Installed #{did.after}"
-        "unchanged" -> "Already the newest: #{did.after}"
+        "unchanged" -> "Unchanged: still #{did.after}"
         "changed" -> "Updated from #{did.before} to #{did.after}"
         "unknown" -> "It ended well, and names no version CYFR reads."
       end

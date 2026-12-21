@@ -194,7 +194,8 @@ defmodule Opus.Brain do
   way (`offers`). Only a status says a program is signed in. Three other
   answers change a part of it, each a typed member and never a word of a
   reason: a `started` or a `refused` whose program itself answered that it
-  needs a sign-in (`account`), a `refused` that says how the program stands
+  needs a sign-in (`account`; of a program whose status cannot tell it is
+  that request's alone), a `refused` that says how the program stands
   (`program`), and the version of a `started` or an `updated`
   (`Opus.Brain.Wire.program_version/1`, any other word none). Any other
   event says nothing of it, a listing that answered and a turn that ran
@@ -1535,10 +1536,13 @@ defmodule Opus.Brain do
   # What an event says of how the program stands beside a status's whole
   # answer: its own typed answer that it needs a sign-in, how a refused
   # command found it, and the version a start or an update named
-  # (`Opus.Brain.Wire`). Any other event changes nothing.
+  # (`Opus.Brain.Wire`). Any other event changes nothing, and nor does a
+  # sign-in one request needs of a program whose status cannot tell: another
+  # of its models may need none.
   defp learn(owner, event, model \\ nil) do
-    if event["account"] == "signed_out" and event["t"] != "status",
-      do: stands(owner, %{account: :signed_out, plan: nil, connections: [], unanswered: nil})
+    if event["account"] == "signed_out" and event["t"] != "status" and
+         not match?(%{account: :unknown}, known_of(owner, :standing)),
+       do: stands(owner, %{account: :signed_out, plan: nil, connections: [], unanswered: nil})
 
     case event do
       %{"t" => "refused", "program" => program} ->

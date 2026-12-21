@@ -1648,7 +1648,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       id = updating!(fake, row)
       say(fake, row, updated(id, "unchanged", "2.1.337", "2.1.337"))
       answered(view)
-      assert cell(view, "claude-code", "update-line") == "Already the newest: 2.1.337"
+      assert cell(view, "claude-code", "update-line") == "Unchanged: still 2.1.337"
       assert cell(view, "claude-code", "version") == "2.1.337"
       assert has_element?(view, button)
       assert has_element?(view, ~s([data-test="reset-folder"]))

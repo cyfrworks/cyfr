@@ -571,6 +571,16 @@ defmodule Opus.BrainTest do
       assert %{"t" => "start"} = sent()
       harness_started!(fake, row, brain, "boot-one", %{"account" => "signed_out"})
       assert known.() == %{account: :signed_out, plan: nil}
+      :ok = Brain.close(brain)
+
+      # A program that cannot tell its account: what one request of it needs
+      # is that request's, and another of its models may need no sign-in.
+      Scripted.stands!(ctx, row, account: :unknown)
+      brain = opened!(fake, row, binding)
+      assert :ok = Brain.write(brain, binding, %{"t" => "start", "gen" => 0, "config" => %{}})
+      assert %{"t" => "start"} = sent()
+      harness_started!(fake, row, brain, "boot-one", %{"account" => "signed_out"})
+      assert known.() == %{account: :unknown, plan: nil}
     end
 
     test "a start's version is known, and a start that names none leaves it",

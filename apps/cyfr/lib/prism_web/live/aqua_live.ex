@@ -2401,7 +2401,7 @@ defmodule PrismWeb.AquaLive do
 
   # What Aqua can be put on in step 2, as the crew's form offers them
   # (`AgentsComponent.brains/4`), less a program whose next step is still
-  # its own.
+  # its own: of one that cannot tell its sign-in, until it listed a model.
   defp connected(assigns, known) do
     assigns.models_by_provider
     |> AgentsComponent.brains(
@@ -2410,10 +2410,26 @@ defmodule PrismWeb.AquaLive do
       assigns.providers
     )
     |> Enum.filter(fn
-      %{value: "program:" <> name} -> connected?(assigns.programs, known, name)
-      _key -> true
+      %{value: "program:" <> name} ->
+        connected?(assigns.programs, known, name) and
+          (not cannot_tell?(assigns.programs, known, name) or
+             listed?(assigns.listings, known, name))
+
+      _key ->
+        true
     end)
   end
+
+  # Whether the program needs a sign-in and has no way to say it has one.
+  defp cannot_tell?(programs, known, name) do
+    shipped = Enum.find(programs || [], &(&1.name == name))
+    known[name].account == :unknown and shipped != nil and shipped.sign_in != :optional
+  end
+
+  # Whether the program listed a model, and did not say it needs a sign-in
+  # to when this page last asked.
+  defp listed?(listings, known, name),
+    do: known[name].listing != nil and not match?({:signed_out, _sentence}, listings[name])
 
   # The models step 2 offers for what is chosen: a key's, as its provider
   # listed them; a program's own default first, then what its list of this
