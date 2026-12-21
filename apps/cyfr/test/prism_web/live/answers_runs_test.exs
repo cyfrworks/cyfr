@@ -65,11 +65,15 @@ defmodule PrismWeb.AnswersRunsTest do
     )
   end
 
-  # Claude Code's own row, which a press in Set up's window names.
+  # Claude Code's own row, which a press in Set up's window names, its
+  # program known. Of one nothing is known of, the Programs page asks as it
+  # opens and reads its list again at the answer: inside a stand-in whose
+  # least list holds no program, that takes the row from under the press.
   defp claude_code!(user, athanor) do
     row = %{cap: 0, name: "claude-code", talk: "brain", home: "kept", env: %{}}
     row = Map.put(row, :command, "cyfr-claude-code claude")
-    {:ok, _row} = Arca.ProgramStorage.insert(actor(user, athanor), row)
+    {:ok, row} = Arca.ProgramStorage.insert(actor(user, athanor), row)
+    :ok = Cyfr.Test.ScriptedBackends.stands!(actor(user, athanor), row, account: :signed_out)
   end
 
   # A row of `storage` stored for `user` in `athanor`, listed (under the
@@ -168,6 +172,7 @@ defmodule PrismWeb.AnswersRunsTest do
          %{conn: conn, user: user, athanor: athanor} do
       claude_code!(user, athanor)
       {view, _html} = mount_athanor(conn, "/programs", athanor)
+      assert assigns(view).asks == []
       render_click(view, "set_up", %{"program" => "claude-code"})
 
       LeastAnswers.serve(Opus.Programs.Operations, fn ->
