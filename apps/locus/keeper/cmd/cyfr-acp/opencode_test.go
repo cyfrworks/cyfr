@@ -19,8 +19,8 @@ import (
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
 
-// OpenCode's profile against the stand-in speaking as `opencode acp` 2.4.1
-// does (fake_test.go, FAKE_OPENCODE).
+// OpenCode's profile against the stand-in speaking as `opencode acp` does
+// (fake_test.go, FAKE_OPENCODE).
 
 func startOpenCode(t *testing.T, home string) *wireSession {
 	t.Helper()
@@ -49,22 +49,21 @@ func freshOpenCode(s *wireSession, config map[string]any) string {
 }
 
 func openCodeStore(home string) string {
-	held, _ := os.ReadFile(filepath.Join(home, ".local", "share", "opencode", "fake.db"))
+	held, _ := os.ReadFile(filepath.Join(home, "fake-sessions"))
 	return string(held)
 }
 
-// A session id of OpenCode's own form is taken and named on the wire, and
-// goes on in a second process whose resume answer does not name it; an id
-// of another form is gone without the program being asked, and one the
-// program lacks is gone on its load's not-found answer alone.
-func TestOpenCodeSessionsAreOfItsOwnForm(t *testing.T) {
+// A session of OpenCode's is named on the wire by its own id and goes on in a
+// second process whose resume answer does not name it. Its answer for one it
+// lacks is an invalid parameter's, which says nothing by itself: the session
+// is gone once every page of OpenCode's own listing lacks it, and uncertain
+// where it is listed, as one of another folder is.
+func TestOpenCodeSaysASessionIsGoneByItsWholeListing(t *testing.T) {
 	s := startOpenCode(t, "")
 	session := freshOpenCode(s, map[string]any{})
 	if !strings.HasPrefix(session, "ses_") || brainwire.IsUUID(session) {
 		t.Fatalf("the session is OpenCode's own id: %q", session)
 	}
-	postText(s, "stp_1", "trn_1", "hello")
-	s.until("idle")
 	s.end()
 
 	r := startOpenCode(t, s.home)
@@ -73,115 +72,88 @@ func TestOpenCodeSessionsAreOfItsOwnForm(t *testing.T) {
 	}
 	r.end()
 
+	elsewhere := "ses_" + strings.Repeat("e", 26)
+	fakeKeep(s.home, append(fakeSessions(s.home), [2]string{"ses_" + strings.Repeat("b", 26), "/a"}, [2]string{elsewhere, "/another/folder"}))
 	g := startOpenCode(t, s.home)
-	if e := resumed(g, brainwire.NewUUID(), filesTool); e["t"] != "gone" {
-		t.Fatalf("a UUID is no session of OpenCode's: %v", e)
+	if e := resumed(g, "ses_"+strings.Repeat("a", 26), filesTool); e["t"] != "gone" {
+		t.Fatalf("a session no page lists is gone: %v", e)
 	}
 	g.end()
-	l := startOpenCode(t, s.home)
-	if e := resumed(l, "ses_"+strings.Repeat("a", 26), filesTool); e["t"] != "gone" {
-		t.Fatalf("a session the program lacks is gone: %v", e)
+	u := startOpenCode(t, s.home)
+	if e := resumed(u, elsewhere, filesTool); e["t"] != "ending" || e["why"] != "uncertain" {
+		t.Fatalf("a session of another folder is not gone: %v", e)
 	}
 }
 
-// A post mid-turn is OpenCode's steer request: taken, it is accepted and
-// the turn's idle names it; while no turn runs it is later; refused, it is
-// refused; and a turn answered before its steer ends once the steer is.
-func TestOpenCodeSteerIsItsOwnRequest(t *testing.T) {
-	steerOf := func(t *testing.T, env string) []map[string]any {
-		if env != "" {
-			t.Setenv(env, "1")
-		}
-		s := startOpenCode(t, "")
-		freshOpenCode(s, map[string]any{})
-		postText(s, "stp_first", "trn_1", "slow")
-		if e := s.expect("text"); e["delta"] != "Starting. " {
-			t.Fatalf("the turn's first part streams: %v", e)
-		}
-		s.send(map[string]any{"t": "post", "id": "stp_second", "work": "trn_1", "content": []any{map[string]any{"type": "text", "text": "the steer"}}})
-		return s.until("idle")
+// OpenCode runs one prompt at a time, so a post mid-turn is `later` at once
+// and nothing of it is written.
+func TestAPostMidTurnIsLaterAndWritesNothing(t *testing.T) {
+	s := startOpenCode(t, "")
+	freshOpenCode(s, map[string]any{})
+	postText(s, "stp_first", "trn_1", "slow")
+	s.expect("text")
+	s.send(map[string]any{"t": "post", "id": "stp_second", "work": "trn_1", "content": []any{map[string]any{"type": "text", "text": "the steer"}}})
+	if e := s.expect("later"); e["id"] != "stp_second" {
+		t.Fatalf("a post mid-turn is later: %v", e)
 	}
-	t.Run("taken", func(t *testing.T) {
-		got := steerOf(t, "")
-		if len(ofType(got, "accepted")) != 1 || saidOf(got) != "Starting. Read the steer: the steer" ||
-			fmt.Sprint(got[len(got)-1]["answered"]) != "[stp_first stp_second]" {
-			t.Fatalf("the steer is accepted into the turn its idle names: %v", got)
-		}
-	})
-	t.Run("answered after the turn", func(t *testing.T) {
-		got := steerOf(t, "FAKE_CONFIRM_LATE")
-		accepted := -1
-		for i, e := range got {
-			if e["t"] == "accepted" && e["id"] == "stp_second" {
-				accepted = i
-			}
-		}
-		if accepted < 0 || accepted > len(got)-2 || fmt.Sprint(got[len(got)-1]["answered"]) != "[stp_first stp_second]" {
-			t.Fatalf("the turn ends once its steer is answered, naming it: %v", got)
-		}
-	})
-	t.Run("no turn", func(t *testing.T) {
-		got := steerOf(t, "FAKE_STEER_NO_TURN")
-		if later := ofType(got, "later"); len(later) != 1 || later[0]["id"] != "stp_second" ||
-			fmt.Sprint(got[len(got)-1]["answered"]) != "[stp_first]" {
-			t.Fatalf("a steer the program takes no turn for is later: %v", got)
-		}
-	})
-	t.Run("refused", func(t *testing.T) {
-		got := steerOf(t, "FAKE_STEER_FAIL")
-		if refused := ofType(got, "refused"); len(refused) != 1 || refused[0]["id"] != "stp_second" ||
-			fmt.Sprint(got[len(got)-1]["answered"]) != "[stp_first]" || strings.Contains(fmt.Sprint(refused), "HARNESS-WORDS") {
-			t.Fatalf("a refused steer is refused in the driver's words: %v", got)
-		}
-	})
+	got := s.until("idle")
+	if saidOf(got) != "Starting. no steer came" || fmt.Sprint(got[len(got)-1]["answered"]) != "[stp_first]" {
+		t.Fatalf("nothing of the later post was written: %v", got)
+	}
+	postText(s, "stp_second", "trn_1", "hello")
+	if got := s.until("idle"); fmt.Sprint(got[len(got)-1]["answered"]) != "[stp_second]" {
+		t.Fatalf("written again after the idle, it is the next prompt: %v", got)
+	}
 }
 
-// A forget is OpenCode's own delete, proved by its load's not-found answer:
-// the session leaves the program's store and another stays; a delete the
-// program refuses, or one after which it still has the session, is a forget
-// that failed.
-func TestOpenCodeForgetIsItsDeleteProvedByItsLoad(t *testing.T) {
+// A forget is OpenCode's own delete, proved by its listing: the session
+// leaves it and another stays, and one already absent is forgotten. A delete
+// refused is a plain refusal once the session is shown still there; one that
+// answered well and kept it, or never answered, or whose listing does not
+// read, is uncertain.
+func TestOpenCodesForgetIsItsDeleteProvedByItsListing(t *testing.T) {
 	s := startOpenCode(t, "")
 	first := freshOpenCode(s, map[string]any{})
-	postText(s, "stp_1", "trn_1", "hello")
-	s.until("idle")
 	s.end()
 	o := startOpenCode(t, s.home)
 	second := freshOpenCode(o, map[string]any{})
-	o.send(map[string]any{"t": "forget", "id": "obx_uuid", "session": brainwire.NewUUID()})
-	if e := o.expect("refused"); e["id"] != "obx_uuid" {
-		t.Fatalf("a UUID names no session of OpenCode's: %v", e)
-	}
 	o.end()
-
-	for _, env := range []string{"FAKE_DELETE_FAIL", "FAKE_DELETE_KEEPS"} {
-		t.Setenv(env, "1")
+	forget := func(session string) map[string]any {
 		f := startOpenCode(t, s.home)
+		f.d.answerWait = time.Second
 		f.expect("hello")
-		f.send(map[string]any{"t": "forget", "id": "obx_fail", "session": first})
-		if e := f.expect("refused"); e["id"] != "obx_fail" || strings.Contains(fmt.Sprint(e), "HARNESS-WORDS") || !strings.Contains(openCodeStore(s.home), first) {
-			t.Fatalf("%s: a forget the program did not prove is refused in the driver's words: %v", env, e)
-		}
+		f.send(map[string]any{"t": "forget", "id": "obx_1", "session": session})
+		e := f.next()
 		f.end()
-		os.Unsetenv(env)
+		return e
 	}
-
-	f := startOpenCode(t, s.home)
-	f.expect("hello")
-	f.send(map[string]any{"t": "forget", "id": "obx_1", "session": first})
-	if e := f.expect("forgot"); e["id"] != "obx_1" || e["session"] != first {
-		t.Fatalf("the forget is answered: %v", e)
+	for _, c := range []struct {
+		env, value string
+		why        any
+	}{{"FAKE_DELETE", "refuse", nil}, {"FAKE_DELETE", "keeps", "uncertain"}, {"FAKE_DELETE", "silent", "uncertain"}} {
+		t.Setenv(c.env, c.value)
+		if e := forget(first); e["t"] != "refused" || e["why"] != c.why || strings.Contains(fmt.Sprint(e), "HARNESS-WORDS") || !strings.Contains(openCodeStore(s.home), first) {
+			t.Fatalf("%s: a forget not proved is refused in the driver's words: %v", c.value, e)
+		}
+		t.Setenv(c.env, "")
+	}
+	for range 2 {
+		if e := forget(first); e["t"] != "forgot" || e["id"] != "obx_1" || e["session"] != first {
+			t.Fatalf("the session is forgotten, and again once absent: %v", e)
+		}
 	}
 	if store := openCodeStore(s.home); strings.Contains(store, first) || !strings.Contains(store, second) {
 		t.Fatalf("the forgotten session left the program's store and another stayed: %q", store)
 	}
-	if _, err := os.Lstat(instructionsFile(s.home, first)); !brainwire.Absent(err) {
-		t.Fatalf("the driver's own record of the session went with it: %v", err)
+	t.Setenv("FAKE_LISTING", "error")
+	if e := forget(second); e["t"] != "refused" || e["why"] != "uncertain" {
+		t.Fatalf("a removal no listing shows is uncertain: %v", e)
 	}
 }
 
-// A prompt's usage sums its output with its thoughts, names no cache
-// writes as 0, and is partial.
+// A prompt's usage sums its output with its thoughts and is partial. A count
+// OpenCode leaves out is none only because those it gives make its total: a
+// total they do not make names no count.
 func TestOpenCodeUsageSumsItsThoughtsAndIsPartial(t *testing.T) {
 	s := startOpenCode(t, "")
 	freshOpenCode(s, map[string]any{})
@@ -192,36 +164,39 @@ func TestOpenCodeUsageSumsItsThoughtsAndIsPartial(t *testing.T) {
 	if len(usages) != 1 || usages[0]["accounting"] != "partial" || !reflect.DeepEqual(usages[0]["models"], want) {
 		t.Fatalf("the prompt's counts, output with thoughts, partial: %v", usages)
 	}
-}
-
-// OpenCode's spent free allowance, as its error names it, is a limit's;
-// another error that only mentions a usage limit is the provider's.
-func TestOpenCodeSpentAllowanceIsALimit(t *testing.T) {
-	cases := []struct{ words, kind string }{
-		{"rpcerr:-32603:FreeUsageLimitError: Free usage limit reached", "rate_limited"},
-		{"rpcerr:-32603:Could not read usage limit settings", "provider_error"},
-	}
-	for _, c := range cases {
-		s := startOpenCode(t, "")
-		freshOpenCode(s, map[string]any{})
-		postText(s, "stp_1", "trn_1", c.words)
-		errs := ofType(s.until("idle"), "error")
-		if len(errs) != 1 || errs[0]["type"] != c.kind {
-			t.Fatalf("%s: error %q: %v", c.words, c.kind, errs)
+	for raw, read := range map[string]bool{
+		`{"inputTokens":60,"outputTokens":20,"totalTokens":130,"thoughtTokens":10,"cachedReadTokens":40}`: true,
+		`{"inputTokens":20,"outputTokens":9,"totalTokens":29}`:                                            true,
+		`{"inputTokens":20,"outputTokens":9,"totalTokens":40}`:                                            false,
+		`{"inputTokens":20,"outputTokens":9}`:                                                             false,
+		`{"inputTokens":60,"outputTokens":30,"totalTokens":90,"thoughtTokens":10,"cachedReadTokens":40}`:  false,
+		`{"inputTokens":-1,"outputTokens":9,"totalTokens":8}`:                                             false,
+	} {
+		if accounting, models := promptUsage(json.RawMessage(raw), "m", opencode); accounting != "partial" || (len(models) == 1) != read {
+			t.Errorf("%s: %s %v", raw, accounting, models)
 		}
 	}
 }
 
-// OpenCode's own words at its spent free allowance reach the person after
-// the driver's one line, as OpenCode 2.5.1 answered a prompt at the cap.
-func TestOpenCodeSpentAllowanceSaysItsOwnWords(t *testing.T) {
+// A failed prompt is typed by its error's `data`, as OpenCode documents it,
+// and by nothing it says: its spent free allowance is a usage limit used up,
+// and the same words with no data are the provider's error.
+func TestOpenCodesFailureIsTypedByItsData(t *testing.T) {
 	s := startOpenCode(t, "")
 	freshOpenCode(s, map[string]any{})
-	postText(s, "stp_1", "trn_1", "rpcerr:-32603:Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.")
-	errs := ofType(s.until("idle"), "error")
-	if len(errs) != 1 || errs[0]["type"] != "rate_limited" ||
-		errs[0]["message"] != "OpenCode reported a usage or rate limit: HARNESS-WORDS Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models." {
-		t.Fatalf("the limit in OpenCode's own words: %v", errs)
+	for i, c := range []struct{ words, kind, message string }{
+		{`rpcdata:{"service":"session","errorName":"provider.free-limit","status":429}`, "usage_limited", "OpenCode reported that a usage limit is used up: HARNESS-WORDS Internal error"},
+		{`rpcdata:{"errorName":"provider.rate-limit","status":429}`, "rate_limited", "OpenCode reported a rate limit: HARNESS-WORDS Internal error"},
+		{`rpcdata:{"errorName":"provider.timeout"}`, "timed_out", "OpenCode reported that its provider did not answer in time: HARNESS-WORDS Internal error"},
+		{`rpcdata:{"errorName":"provider.internal","status":503}`, "overloaded", "OpenCode reported its model service overloaded: HARNESS-WORDS Internal error"},
+		{`rpcdata:{"errorName":"provider.new"}`, "provider_error", "OpenCode reported an error of its provider: HARNESS-WORDS Internal error"},
+		{"rpcerr:-32603:FreeUsageLimitError: Free usage limit reached", "provider_error", "OpenCode reported an error of its provider: HARNESS-WORDS FreeUsageLimitError: Free usage limit reached"},
+	} {
+		postText(s, fmt.Sprintf("stp_%d", i), "trn_1", c.words)
+		errs := ofType(s.until("idle"), "error")
+		if len(errs) != 1 || errs[0]["type"] != c.kind || errs[0]["message"] != c.message {
+			t.Fatalf("%s: error %q, %q: %v", c.words, c.kind, c.message, errs)
+		}
 	}
 }
 
@@ -248,16 +223,16 @@ func TestOpenCodeSpentAllowanceSaysWhenItLifts(t *testing.T) {
 		}
 	}
 	lifts := func(at int64) string {
-		return "OpenCode reported a usage or rate limit; " + brainwire.UntilWords(at) + ": " + said
+		return "OpenCode reported that a usage limit is used up; " + brainwire.UntilWords(at) + ": " + said
 	}
-	if len(errs) != 1 || errs[0]["type"] != "rate_limited" || errs[0]["message"] != lifts(before+8485) && errs[0]["message"] != lifts(after+8486) {
+	if len(errs) != 1 || errs[0]["type"] != "usage_limited" || errs[0]["message"] != lifts(before+8485) && errs[0]["message"] != lifts(after+8486) {
 		t.Fatalf("the limit, when it lifts and OpenCode's words: %s", wire.String())
 	}
 }
 
 // OpenCode's marks are OpenCode's alone: a frame marked as a sub-agent's
-// is dropped and its free-limit words type an error a limit's for
-// OpenCode, and for Cursor and Antigravity neither means anything.
+// is dropped, and its error's data types an error, for OpenCode; for Cursor
+// and Antigravity neither means anything.
 func TestOnlyOpenCodeReadsItsOwnMarks(t *testing.T) {
 	for _, p := range []*profile{cursor, antigravity, opencode} {
 		t.Run(p.name, func(t *testing.T) {
@@ -265,21 +240,22 @@ func TestOnlyOpenCodeReadsItsOwnMarks(t *testing.T) {
 			d := testDriver(t, p, &wire)
 			d.turn = &nativeTurn{work: "trn_1"}
 			sessionUpdate(t, d, `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ordinary description"},"_meta":{"opencode/child-session":{"id":"child"}}}`)
-			if (d.output == 0) != (p == opencode) {
-				t.Fatalf("a frame marked as OpenCode's sub-agent's is dropped by OpenCode's driver alone: output %d", d.output)
+			if (wire.Len() == 0) != (p == opencode) {
+				t.Fatalf("a frame marked as OpenCode's sub-agent's is dropped by OpenCode's driver alone: %s", wire.String())
 			}
-			if kind := errorKind(p, &rpcError{Code: -32603, Message: "Free usage limit reached"}); (kind == "rate_limited") != (p == opencode) {
-				t.Fatalf("OpenCode's free-limit words are a limit's for OpenCode alone: %s", kind)
+			if kind, _ := failed(p, &rpcError{Code: -32603, Data: json.RawMessage(`{"errorName":"provider.free-limit"}`)}, time.Now()); (kind == "usage_limited") != (p == opencode) {
+				t.Fatalf("OpenCode's error data is OpenCode's alone: %s", kind)
 			}
 		})
 	}
 }
 
 // Each model is listed with the efforts OpenCode offers once it is
-// selected, read in a listing session of the driver's own, also while a
-// session runs, whose model the listing leaves; the listing session is
-// deleted from the program's store. OpenCode starts a session on the model
-// it last ran, so a listing names no default.
+// selected, read in a disposable session of the driver's own, also while a
+// session runs, whose model the listing leaves; that session is deleted and
+// shown gone before the listing answers, and one that is not is no listing.
+// OpenCode starts a session on the model it last ran, so a listing names no
+// default.
 func TestOpenCodeEffortsAreReadBySelectingEachModel(t *testing.T) {
 	s := startOpenCode(t, "")
 	s.expect("hello")
@@ -305,6 +281,14 @@ func TestOpenCodeEffortsAreReadBySelectingEachModel(t *testing.T) {
 	given := sessionGiven(s, "stp_params")
 	if fmt.Sprint(given["set"]) != "[map[configId:model value:probe/think] map[configId:effort value:high]]" {
 		t.Fatalf("the running session's model and effort are the start's alone: %v", given["set"])
+	}
+	s.end()
+	t.Setenv("FAKE_DELETE", "keeps")
+	k := startOpenCode(t, s.home)
+	k.expect("hello")
+	k.send(map[string]any{"t": "models", "id": "mdl_3"})
+	if e := k.expect("refused"); e["id"] != "mdl_3" || e["why"] != "uncertain" {
+		t.Fatalf("a listing whose session stays says so: %v", e)
 	}
 }
 
@@ -417,63 +401,40 @@ func TestOpenCodeRetryNoticesAreNotWork(t *testing.T) {
 	}
 }
 
-// CYFR's server takes no name of a server of the person's own, as the
-// program itself lists them: `cyfr`, or else the first of `cyfr-2`,
-// `cyfr-3`… that no listed server takes, a name another begins with as a
-// tool prefix (`cyfr_x`) among them; a program that does not list them
-// starts nothing.
+// CYFR's server takes no name of a server of the person's own, as OpenCode's
+// own configuration names them: `cyfr`, or else the first of `cyfr-2`,
+// `cyfr-3`… that none takes, a name another begins with as a tool prefix
+// (`cyfr_x`) among them; a program that does not print it starts nothing.
 func TestTheRelayTakesNoNameOfThePersonsServers(t *testing.T) {
-	for _, p := range []*profile{opencode, antigravity} {
-		for listed, want := range map[string]string{"": "cyfr", "cyfr,mine": "cyfr-2", "cyfr,cyfr-2": "cyfr-3", "mine,cyfr_x": "cyfr-2"} {
-			t.Run(p.title+"/"+listed, func(t *testing.T) {
-				home := t.TempDir()
-				t.Setenv("HOME", home)
-				t.Setenv("GEMINI_HOME", "")
-				t.Setenv(fakeEnv, "1")
-				if p == opencode {
-					t.Setenv("FAKE_OPENCODE", "1")
-				}
-				t.Setenv("FAKE_SERVERS", listed)
-				s := startDriverWith(t, p, home)
-				s.expect("hello")
-				s.send(startCommand("", map[string]any{}, filesTool))
-				s.expect("started")
-				servers := sessionGiven(s, "stp_params")["session"].(map[string]any)["mcpServers"].([]any)
-				if len(servers) != 1 || servers[0].(map[string]any)["name"] != want {
-					t.Fatalf("CYFR's server is named %s beside %q: %v", want, listed, servers)
-				}
-			})
-		}
-		t.Run(p.title+"/unlisted", func(t *testing.T) {
-			home := t.TempDir()
-			t.Setenv("HOME", home)
-			t.Setenv("GEMINI_HOME", "")
-			t.Setenv(fakeEnv, "1")
-			if p == opencode {
-				t.Setenv("FAKE_OPENCODE", "1")
-			}
-			t.Setenv("FAKE_SERVERS_FAIL", "1")
-			s := startDriverWith(t, p, home)
-			s.expect("hello")
-			s.send(startCommand("", map[string]any{}, filesTool))
-			if status := s.exit(); status == 0 || !strings.Contains(s.stderr.String(), "did not list its MCP servers") ||
-				s.why() != "servers_unlisted" {
-				t.Fatalf("a start with the person's servers unknown ends, saying why: %d %s", status, s.stderr.String())
+	for listed, want := range map[string]string{"": "cyfr", "cyfr,mine": "cyfr-2", "cyfr,cyfr-2": "cyfr-3", "mine,cyfr_x": "cyfr-2"} {
+		t.Run(listed, func(t *testing.T) {
+			t.Setenv("FAKE_SERVERS", listed)
+			s := startOpenCode(t, "")
+			freshOpenCode(s, map[string]any{})
+			servers := sessionGiven(s, "stp_params")["session"].(map[string]any)["mcpServers"].([]any)
+			if len(servers) != 1 || servers[0].(map[string]any)["name"] != want {
+				t.Fatalf("CYFR's server is named %s beside %q: %v", want, listed, servers)
 			}
 		})
+	}
+	t.Setenv("FAKE_SERVERS_FAIL", "1")
+	s := startOpenCode(t, "")
+	s.expect("hello")
+	s.send(startCommand("", map[string]any{}, filesTool))
+	if status := s.exit(); status == 0 || !strings.Contains(s.stderr.String(), "did not list its MCP servers") || s.why() != "servers_unlisted" {
+		t.Fatalf("a start with the person's servers unknown ends, saying why: %d %s", status, s.stderr.String())
 	}
 }
 
 // Each request of a listing has a bound of its own: a selection the
-// program never answers ends the efforts' reading, and a close it never
-// answers still leaves the listing session deleted.
+// program never answers ends the efforts' reading, and still leaves the
+// listing session deleted.
 func TestAListingBoundsEachRequest(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv(fakeEnv, "1")
 	t.Setenv("FAKE_OPENCODE", "1")
 	t.Setenv("FAKE_SILENT_SELECT", "1")
-	t.Setenv("FAKE_SILENT_CLOSE", "1")
 	s := startDriverWith(t, opencode, home, func(d *driver) { d.answerWait = 500 * time.Millisecond })
 	s.expect("hello")
 	s.send(map[string]any{"t": "models", "id": "mdl_1"})
@@ -482,64 +443,147 @@ func TestAListingBoundsEachRequest(t *testing.T) {
 		t.Fatalf("the models are listed, their efforts unread: %v", listing)
 	}
 	if store := strings.TrimSpace(openCodeStore(home)); store != "" {
-		t.Fatalf("the listing session is deleted though its close was never answered: %q", store)
+		t.Fatalf("the listing session is deleted though a selection was never answered: %q", store)
 	}
 }
 
-// The record that a session has its instructions is written once the
-// program answered the prompt that carried them: a program that ended
-// before it did is handed them again in the session's next prompt.
-func TestInstructionsAreRecordedOnceTheProgramTookThem(t *testing.T) {
+// OpenCode's instructions are a text block of their own for its model alone,
+// outside the person's message, at the head of a process's first prompt and
+// of no other; a prompt that failed hands them again, and so does the next
+// process.
+func TestOpenCodesInstructionsAreTheAssistantsOwnBlock(t *testing.T) {
+	leads := func(given map[string]any) bool {
+		t.Helper()
+		blocks := given["prompt"].(map[string]any)["prompt"].([]any)
+		first := blocks[0].(map[string]any)
+		if len(blocks) == 1 {
+			return false
+		}
+		if len(blocks) != 2 || !strings.HasSuffix(first["text"].(string), "\nbe brief") ||
+			!reflect.DeepEqual(first["annotations"], map[string]any{"audience": []any{"assistant"}}) || blocks[1].(map[string]any)["annotations"] != nil {
+			t.Fatalf("the instructions are the assistant's own block, and the person's words are not: %v", blocks)
+		}
+		return true
+	}
 	s := startOpenCode(t, "")
 	session := freshOpenCode(s, map[string]any{})
-	s.send(map[string]any{"t": "post", "id": "stp_die", "work": "trn_1", "content": []any{map[string]any{"type": "text", "text": "die"}}})
-	s.expect("accepted")
-	s.exit()
+	postText(s, "stp_fails", "trn_1", "rpcerr:-32603:Internal error")
+	s.until("idle")
+	if !leads(sessionGiven(s, "stp_1")) || leads(sessionGiven(s, "stp_2")) {
+		t.Fatal("a failed prompt's instructions lead the next, and then no other")
+	}
+	s.end()
 	r := startOpenCode(t, s.home)
-	if e := resumed(r, session, filesTool); e["t"] != "started" {
-		t.Fatalf("the session goes on: %v", e)
-	}
-	blocks := sessionGiven(r, "stp_params")["prompt"].(map[string]any)["prompt"].([]any)
-	if len(blocks) != 2 || blocks[0].(map[string]any)["text"] != replacingWords+"be brief" {
-		t.Fatalf("the instructions the program never took lead the next prompt: %v", blocks)
-	}
-	again := sessionGiven(r, "stp_params_2")["prompt"].(map[string]any)["prompt"].([]any)
-	if len(again) != 1 {
-		t.Fatalf("taken, they lead no later prompt: %v", again)
+	resumed(r, session, filesTool)
+	if !leads(sessionGiven(r, "stp_3")) {
+		t.Fatal("a resume hands them again")
 	}
 }
 
-// A forget is confirmed only by the not-found of the session asked about,
-// and only an id of OpenCode's own form, `ses_` and 26 letters and digits,
-// names one.
-func TestOpenCodeForgetNeedsItsOwnSessionsNotFound(t *testing.T) {
-	t.Setenv("FAKE_DELETE_KEEPS", "1")
-	t.Setenv("FAKE_NOTFOUND_OTHER", "1")
+// OpenCode's check: one question in a disposable session in a folder of its
+// own, on the model asked, in a mode with no tool (the stand-in answers no
+// other), the session shown gone before the answer. A turn that ran a tool,
+// moved to another model, said nothing, failed, ended at a limit, asked the
+// person or never ended did not pass; nor does a model it does not have, or
+// a session whose removal is not shown.
+func TestOpenCodesCheckIsOneAnswerWithNoToolAndNothingKept(t *testing.T) {
+	for _, c := range []struct {
+		name, env, value, model string
+		answer                  string
+		why                     any
+	}{
+		{"the default", "", "", "", "ready", nil},
+		{"a model", "", "", "probe/think", "ready", nil},
+		{"a model it lacks", "", "", "probe/none", "refused", nil},
+		{"a tool ran", "FAKE_CHECK", "tool", "", "refused", nil},
+		{"another model", "FAKE_CHECK", "model", "", "refused", nil},
+		{"nothing said", "FAKE_CHECK", "empty", "", "refused", nil},
+		{"a failure", "FAKE_CHECK", "error", "", "refused", nil},
+		{"a limit", "FAKE_CHECK", "stop", "", "refused", nil},
+		{"a question", "FAKE_CHECK", "question", "", "refused", nil},
+		{"no answer", "FAKE_CHECK", "slow", "", "refused", nil},
+		{"kept", "FAKE_DELETE", "keeps", "", "refused", "uncertain"},
+		{"removal refused", "FAKE_DELETE", "refuse", "", "refused", "uncertain"},
+		{"listing unread", "FAKE_LISTING", "error", "", "refused", "uncertain"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.env != "" {
+				t.Setenv(c.env, c.value)
+			}
+			t.Setenv("TMPDIR", t.TempDir())
+			s := startOpenCode(t, "")
+			if c.value == "slow" {
+				s.d.checkWait = time.Second
+			}
+			s.expect("hello")
+			command := map[string]any{"t": "check", "id": "chk_1"}
+			if c.model != "" {
+				command["model"] = c.model
+			}
+			s.send(command)
+			if e := s.next(); e["t"] != c.answer || e["id"] != "chk_1" || e["why"] != c.why || e["account"] != nil {
+				t.Fatalf("%s: %v, not %s %v", c.name, e, c.answer, c.why)
+			}
+			if kept := fakeSessions(s.home); c.why == nil && len(kept) != 0 {
+				t.Fatalf("no session is left: %v", kept)
+			}
+			if left, _ := os.ReadDir(os.Getenv("TMPDIR")); len(left) != 0 {
+				t.Fatalf("no folder is left: %v", left)
+			}
+		})
+	}
+}
+
+// The stand-in answers the check in no session that could run a tool: a
+// driver that left out its folder's configuration, its mode or gave a server
+// would be refused, which is what makes the check above one.
+func TestTheStandInsCheckNeedsEachOption(t *testing.T) {
+	whole := opencode.checks.files[".opencode/opencode.json"]
+	for name, files := range map[string]map[string]string{
+		"no configuration": {},
+		"tools allowed":    {".opencode/opencode.json": strings.Replace(whole, "deny", "allow", 1)},
+		"a title asked":    {".opencode/opencode.json": strings.Replace(whole, `"disabled": true`, `"disabled": false`, 1)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := *opencode
+			p.checks = &checking{mode: "cyfr-check", files: files}
+			s := startOpenCode(t, "")
+			s.end()
+			c := startDriverWith(t, &p, s.home)
+			c.expect("hello")
+			c.send(map[string]any{"t": "check", "id": "chk_1"})
+			c.expect("refused")
+		})
+	}
+}
+
+// A person who denies OpenCode's `execute` has CYFR's tools listed by its
+// server's name: such a call is CYFR's, so it is no own row and nothing of
+// it is shown.
+func TestOpenCodesDirectCallOfCYFRsIsNoOwnRow(t *testing.T) {
+	t.Setenv("FAKE_SERVERS", "cyfr")
 	s := startOpenCode(t, "")
-	s.expect("hello")
-	for _, id := range []string{"ses_" + strings.Repeat("a", 26), "ses_" + strings.Repeat("a", 25), "ses_" + strings.Repeat("a", 27), "ses_" + strings.Repeat("a", 25) + "-"} {
-		s.send(map[string]any{"t": "forget", "id": "obx_1", "session": id})
-		if e := s.expect("refused"); e["id"] != "obx_1" {
-			t.Fatalf("%s: no forget without its own not-found, nor of an id of another form: %v", id, e)
-		}
+	freshOpenCode(s, map[string]any{})
+	postText(s, "stp_1", "trn_1", "direct")
+	if got := s.until("idle"); len(ofType(got, "own")) != 0 || strings.Contains(s.output(), "DIRECT-CANARY") {
+		t.Fatalf("CYFR's call is no own row: %v", got)
 	}
 }
 
-// Nothing of CYFR's calls is kept to match where the program never shows
-// one in a form the driver can match: after each answer, none is held.
-func TestOpenCodeHoldsNothingOfItsCallsAfterEach(t *testing.T) {
+// CYFR's calls inside one `execute` are asked one after another, each
+// answered before the next.
+func TestOpenCodeAsksEachCallOfAnExecute(t *testing.T) {
 	s := startOpenCode(t, "")
 	freshOpenCode(s, map[string]any{})
 	postText(s, "stp_1", "trn_1", "executes")
-	for n := 0; n < 3; n++ {
+	for n := range 3 {
 		got := s.until("ask")
-		s.send(map[string]any{"t": "answer", "id": fmt.Sprintf("ans_%d", n), "ask": got[len(got)-1]["ask"], "content": "x", "is_error": false})
+		s.send(map[string]any{"t": "answer", "id": fmt.Sprintf("ans_%d", n), "ask": got[len(got)-1]["ask"], "content": fmt.Sprint(n), "is_error": false})
 		s.expect("accepted")
-		if sizes := inLoop(s, held); sizes[1] != 0 || sizes[2] != 0 {
-			t.Fatalf("call %d: nothing of an answered call is held: %v", n+1, sizes)
-		}
 	}
-	s.until("idle")
+	if said := saidOf(s.until("idle")); said != "answered 0,1,2" {
+		t.Fatalf("each call has its own answer: %q", said)
+	}
 }
 
 // A provider's refusal of the credential OpenCode holds for it says so, and

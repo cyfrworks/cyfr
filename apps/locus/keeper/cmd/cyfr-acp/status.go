@@ -13,14 +13,6 @@ import (
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
 
-// probing is a driver of the profile for one status, its program
-// run as `probe` runs it.
-func probing(p *profile, probe *brainwire.Probe) *driver {
-	d := newDriver(p, probe.Command(), probe.Conn(), probe.Home)
-	d.stop = probe.Stop
-	return d
-}
-
 // acpStates are ACP's `auth/status` states as the wire's accounts.
 var acpStates = map[string]string{
 	"authenticated": brainwire.SignedIn, "unauthenticated": brainwire.SignedOut, "not_required": brainwire.NotNeeded,
@@ -31,13 +23,13 @@ var acpStates = map[string]string{
 // way to say. What else it can do is a session's to need.
 func acpAccount(p *profile) func(*brainwire.Probe) (brainwire.Account, error) {
 	return func(probe *brainwire.Probe) (brainwire.Account, error) {
-		o, err := probing(p, probe).greet()
+		o, err := newDriver(p, probe.Command(), probe.Conn()).greet(probe.Stop)
 		if err != nil {
 			return brainwire.Account{}, err
 		}
-		defer o.close()
+		defer o.p.Stop()
 		account := brainwire.Account{Standing: brainwire.Unknown}
-		if status := o.caps.Auth.Status; len(status) == 0 || string(status) == "null" {
+		if !offered(o.caps.Auth.Status) {
 			return account, nil
 		}
 		answer, err := o.call("auth/status", map[string]any{})
