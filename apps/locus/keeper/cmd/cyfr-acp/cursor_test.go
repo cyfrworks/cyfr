@@ -189,8 +189,8 @@ func TestCursorsFailedTurnIsAnErrorOnlyWhenItIsAllTheTurnSaid(t *testing.T) {
 	}
 	for words, want := range map[string][2]string{
 		"fail":      {"provider_error", "Cursor could not reach its service; ask again once the network is back: Error: RetriableError: [unavailable] getaddrinfo EAI_AGAIN agentn.global.api5.cursor.sh"},
-		"unauth":    {"authentication", "Cursor's sign-in was refused; sign it in again on the program's terminal, opened with the word `login`: Error: [unauthenticated] Backend rejected authentication. Verify this is a User API Key for the same endpoint/environment, then rerun with --debug for request-level auth logs."},
-		"signin":    {"authentication", "Cursor's sign-in was refused; sign it in again on the program's terminal, opened with the word `login`: Please sign in to continue"},
+		"unauth":    {"authentication", "Cursor's sign-in was refused; sign it in again on the Programs page: Error: [unauthenticated] Backend rejected authentication. Verify this is a User API Key for the same endpoint/environment, then rerun with --debug for request-level auth logs."},
+		"signin":    {"authentication", "Cursor's sign-in was refused; sign it in again on the Programs page: Please sign in to continue"},
 		"exhausted": {"rate_limited", "Cursor reported a usage or rate limit: Error: ConnectError: [resource_exhausted] HARNESS-WORDS too many requests"},
 	} {
 		t.Run(words, func(t *testing.T) {
@@ -411,7 +411,7 @@ func TestCursorSignedOutIsItsOneShape(t *testing.T) {
 		t.Fatalf("signed out: %v", e)
 	}
 	s.send(map[string]any{"t": "post", "id": "stp_1", "work": "trn_1", "content": []any{map[string]any{"type": "text", "text": "hi"}}})
-	if e := s.next(); e["t"] != "refused" || !strings.Contains(fmt.Sprint(e["reason"]), "opened with the word `login`") {
+	if e := s.next(); e["t"] != "refused" || !strings.Contains(fmt.Sprint(e["reason"]), "sign it in on the Programs page.") {
 		t.Fatalf("a post is refused as signed out: %v", e)
 	}
 }

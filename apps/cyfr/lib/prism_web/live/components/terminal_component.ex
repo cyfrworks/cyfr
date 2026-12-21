@@ -114,6 +114,13 @@ defmodule PrismWeb.TerminalComponent do
 
   def close(socket), do: socket
 
+  @doc "End the session `session` of the person's, one the page does not show."
+  @spec close(Socket.t(), String.t()) :: Socket.t()
+  def close(socket, session) do
+    _task = close_task(socket, session)
+    socket
+  end
+
   # The session's close, off the page's process, answered to it.
   defp close_task(socket, session) do
     ctx = socket.assigns.context

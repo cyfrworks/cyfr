@@ -81,9 +81,9 @@ var program = brainwire.Program{
 	VersionWords: []string{"--version"},
 	VersionLine:  "%s (Claude Code)",
 	Floor:        [3]int{2, 1, 318},
-	// Seen in Claude Code 2.1.339 with no terminal: a claude.ai page, and
-	// the code it shows read on its input.
-	SignIn:  brainwire.SignIn{Words: []string{"auth", "login"}, Way: brainwire.WayLinkCode, Hosts: []string{"claude.ai"}},
+	// Seen in Claude Code 2.1.353: a claude.ai page, opened on any machine,
+	// and the code it shows pasted into the terminal.
+	SignIn:  brainwire.SignIn{Words: []string{"auth", "login"}},
 	Account: account,
 	Check:   []string{"-p", "--no-session-persistence", brainwire.CheckMessage},
 }

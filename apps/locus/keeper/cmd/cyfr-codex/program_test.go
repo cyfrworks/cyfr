@@ -57,19 +57,6 @@ func TestTheProgramIsHeldToTheDriversFloor(t *testing.T) {
 	}
 }
 
-// Codex is signed in on its terminal: its login's page and code are the
-// person's to read there, and the driver reads neither, whatever way that
-// login writes them.
-func TestCodexIsSignedInOnItsTerminalAlone(t *testing.T) {
-	s := startProgram(t)
-	s.expect("hello")
-	s.send(map[string]any{"t": "sign_in", "id": "s1"})
-	if e := s.expect("refused"); e["reason"] != "OpenAI Codex signs in only on its own terminal; open it on the Programs page." {
-		t.Fatalf("the sign-in is the terminal's: %v", e)
-	}
-	s.end()
-}
-
 // A version the program names with a terminal's sequences and control
 // characters in it is no version, so a listing's refusal carries none of
 // them.

@@ -54,8 +54,7 @@ type Program struct {
 	// Account reads what the program says of its account by its documented
 	// way (status.go), nil for one that has none.
 	Account func(*Probe) (Account, error)
-	// SignIn is the vendor's own login run without a terminal (signin.go),
-	// its Way "" for a program that signs in only on its terminal.
+	// SignIn is the vendor's own login, run on a terminal (signin.go).
 	SignIn SignIn
 	// Check follows the row's command to send the program one short
 	// message, which it answers on its output and ends (check.go).
@@ -379,11 +378,10 @@ func (c *Conn) asideEnded() error {
 	return a.then(false)
 }
 
-// stopAside kills the aside's process group, when one runs, and a login
-// running beside the loop, and waits for their end: the driver's input
-// ended, a TERM or a hangup came, or the driver ends. An update is still
+// stopAside kills the aside's process group, when one runs, and waits for
+// its end: the driver's input ended, a TERM or a hangup came, or the driver ends. An update is still
 // answered, refused, as the driver's last line; a command that waited on
-// the version read, a sign-in, a status or a check is not.
+// the version read, a status or a check is not.
 func (c *Conn) stopAside() {
 	if a := c.aside; a != nil {
 		c.aside = nil
@@ -391,7 +389,6 @@ func (c *Conn) stopAside() {
 		<-a.ended
 		_ = a.then(true)
 	}
-	c.endLogin()
 }
 
 // startUpdate answers `update` (the wire's comment): it runs the program's

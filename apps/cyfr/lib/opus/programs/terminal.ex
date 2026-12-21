@@ -71,9 +71,8 @@ defmodule Opus.Programs.Terminal do
   one of a program at a time. It lives on when its page goes, since the
   person may be on the vendor's page, and it also ends:
 
-    * `:exited`: as long after its start as any program's login is given
-      (`Opus.Brain.Wire.sign_in_wait_ms/0`), when its program did not give
-      up first;
+    * `:exited`: fifteen minutes after its start, when its program did not
+      give up first;
     * `:closed`: another sign-in of the row began.
 
   As it ends, opening or open, killed included, what was known of its
@@ -130,6 +129,8 @@ defmodule Opus.Programs.Terminal do
   @read_bytes 64 * 1024
   @idle_ms 86_400_000
   @standing_ms 300_000
+  # A sign-in's whole life, from its start: the one bound there is on it.
+  @sign_in_ms 900_000
   @recv_wait_ms 25_000
   # How long the reader keeps asking a service that does not answer
   # before it takes the program as gone.
@@ -225,7 +226,7 @@ defmodule Opus.Programs.Terminal do
        sign_in: sign_in,
        sign_in_over:
          if(sign_in,
-           do: Process.send_after(self(), :sign_in_over, Opus.Brain.Wire.sign_in_wait_ms())
+           do: Process.send_after(self(), :sign_in_over, @sign_in_ms)
          ),
        lifetime: Keyword.fetch!(args, :lifetime),
        athanor_id: Keyword.fetch!(args, :athanor_id),
@@ -582,7 +583,7 @@ defmodule Opus.Programs.Terminal do
 
   def handle_info({:idle, _stale}, state), do: {:noreply, state}
 
-  # A sign-in nobody finished in the time a program's login is given.
+  # A sign-in nobody finished in its life.
   def handle_info(:sign_in_over, %{sign_in: true} = state), do: finish(state, :exited)
 
   def handle_info(:standing, state) do

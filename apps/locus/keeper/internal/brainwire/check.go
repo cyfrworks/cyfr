@@ -116,3 +116,18 @@ func (t *tail) bytes() []byte {
 	defer t.mu.Unlock()
 	return append([]byte{}, t.b...)
 }
+
+// span says a bound as a person reads it.
+func span(d time.Duration) string {
+	if d >= time.Minute && d%time.Minute == 0 {
+		return fmt.Sprintf("%d minutes", d/time.Minute)
+	}
+	return d.String()
+}
+
+func orDefault(d, otherwise time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return otherwise
+}

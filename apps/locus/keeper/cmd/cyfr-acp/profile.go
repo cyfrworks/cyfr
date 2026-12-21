@@ -224,9 +224,9 @@ var antigravity = &profile{
 	args:  []string{"acp"},
 	program: brainwire.Program{Word: "agy", Install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
 		Update: []string{"update"}, VersionWords: []string{"--version"}, VersionLine: "%s", Floor: [3]int{1, 5, 16},
-		// Seen in Antigravity 1.5.26 with no terminal: a Google page, and
-		// its code, or the address landed on, read on its input.
-		SignIn: brainwire.SignIn{Words: []string{"acp", "--login"}, Way: brainwire.WayLinkCode, Hosts: []string{"accounts.google.com"}},
+		// Seen in Antigravity 1.6.1: a Google page, opened on any machine,
+		// and its code, or the address landed on, pasted into the terminal.
+		SignIn: brainwire.SignIn{Words: []string{"acp", "--login"}},
 		Check:  []string{"-p", brainwire.CheckMessage}},
 	steer:     steerPrompt,
 	sessionID: brainwire.IsUUID,
@@ -406,8 +406,10 @@ var opencode = &profile{
 	args:  []string{"acp"},
 	program: brainwire.Program{Word: "~/.opencode/bin/opencode", Install: "curl -fsSL https://opencode.ai/v2/install | bash",
 		Update: []string{"upgrade"}, VersionWords: []string{"--version"}, VersionLine: "opencode v%s", Floor: [3]int{2, 4, 1},
-		// No sign-in CYFR runs: its free models need none, and a provider's
-		// is made on its own terminal.
+		// Its free models need no sign-in. Seen in OpenCode 2.6.6: a menu
+		// of providers, each then a page and a code, an address to paste
+		// back or a key, so any machine's browser does.
+		SignIn:  brainwire.SignIn{Words: []string{"acp", "--login"}},
 		Account: openCodeAccount,
 		Check:   []string{"run", "--archived", brainwire.CheckMessage}},
 	steer: steerRequest,
@@ -463,10 +465,10 @@ var opencode = &profile{
 	counts: map[string][]string{"input_tokens": {"inputTokens"}, "output_tokens": {"outputTokens", "thoughtTokens"},
 		"cache_read_tokens": {"cachedReadTokens"}, "cache_write_tokens": {}},
 	efforts:           (*oneOff).selectEach,
-	signedOutSentence: "OpenCode has no provider it can use; connect one on the program's terminal, opened with the words `auth login`.",
+	signedOutSentence: "OpenCode has no provider it can use; connect one with Sign in on the Programs page.",
 	// A provider's 401 is that provider refusing the credential OpenCode
 	// holds for it.
-	refusedSentence: "OpenCode's provider refused the credential OpenCode holds for it; connect that provider again in OpenCode, on the program's terminal opened with the words `auth login`",
+	refusedSentence: "OpenCode's provider refused the credential OpenCode holds for it; connect that provider again with Sign in on the Programs page",
 	// Its spent free allowance (FreeUsageLimitError, "Free usage limit
 	// reached", as 2.5.1 answered a prompt at the cap).
 	limitWords: []string{"freeusagelimiterror", "free usage limit reached"},
@@ -564,10 +566,11 @@ var cursor = &profile{
 		// Update Cursor Agent to the latest version", `agent` and
 		// `cursor-agent` being one file as its installer leaves them.
 		Update: []string{"update"}, VersionWords: []string{"--version"}, VersionLine: "%s", Floor: [3]int{2026, 11, 22},
-		// Seen in Cursor 2026.12.04-3564be9 with no terminal: a page of
-		// Cursor's, the login waiting for the sign-in there. NO_OPEN_BROWSER
-		// keeps it from running a browser opener of its own first.
-		SignIn: brainwire.SignIn{Words: []string{"login"}, Env: []string{"NO_OPEN_BROWSER=1"}, Way: brainwire.WayLink, Hosts: []string{"cursor.com"}},
+		// Seen in Cursor 2026.12.15-99da7c2: a page of Cursor's, opened on
+		// any machine, the login waiting for the sign-in there. Its help
+		// documents NO_OPEN_BROWSER, which keeps it from looking for a
+		// browser on the box first.
+		SignIn: brainwire.SignIn{Words: []string{"login"}, Env: []string{"NO_OPEN_BROWSER=1"}},
 		Check:  []string{"-p", "--mode", "ask", "--trust", brainwire.CheckMessage}},
 	steer: steerLater,
 	// Seen in Cursor 2026.11.22-e9042b2: crypto.randomUUID() names each.
@@ -629,7 +632,7 @@ var cursor = &profile{
 	// Its prompts carry no usage: the accounting is never read.
 	counted:           "partial",
 	counts:            map[string][]string{},
-	signedOutSentence: "Cursor has no sign-in it can use; sign it in on the program's terminal, opened with the word `login`.",
+	signedOutSentence: "Cursor has no sign-in it can use; sign it in on the Programs page.",
 	failure:           cursorFailure,
 	access: []brainwire.Access[nativeAccess]{
 		{Choice: brainwire.Choice{ID: "full-access", Name: "Full access, no approvals"}, Native: nativeAccess{mode: "agent"}},
@@ -773,7 +776,7 @@ func cursorFailure(text string) (string, string) {
 	case m == nil:
 		return "", ""
 	case m[1] == "unauthenticated" || m[2] == "Please sign in to continue":
-		return "authentication", "Cursor's sign-in was refused; sign it in again on the program's terminal, opened with the word `login`"
+		return "authentication", "Cursor's sign-in was refused; sign it in again on the Programs page"
 	case m[1] == "unavailable":
 		return "provider_error", "Cursor could not reach its service; ask again once the network is back"
 	case m[1] == "resource_exhausted" || m[2] == "Upgrade your plan to continue":

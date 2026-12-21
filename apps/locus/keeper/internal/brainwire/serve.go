@@ -109,11 +109,9 @@ type Conn struct {
 	Boot string
 	// UpdateWait bounds the program's updater, UpdateWait when zero, and
 	// VersionWait its naming of its version, VersionWait when zero; so do
-	// LinkWait, SignInWait and CodeWait (signin.go) and StatusWait and
-	// CheckWait (status.go) theirs.
-	UpdateWait, VersionWait        time.Duration
-	LinkWait, SignInWait, CodeWait time.Duration
-	StatusWait, CheckWait          time.Duration
+	// StatusWait and CheckWait (status.go) theirs.
+	UpdateWait, VersionWait time.Duration
+	StatusWait, CheckWait   time.Duration
 
 	// The program the row's command runs (Runs), and what the driver read
 	// of it: none for a driver bound to no program, which reads nothing.
@@ -126,7 +124,6 @@ type Conn struct {
 	stands      string
 	refusal     *checked
 	aside       *aside
-	login       *login
 }
 
 // NewConn writes the wire's events to out, for the driver `name`.
@@ -303,8 +300,8 @@ func Unserved(c *Conn, end Fatal) int {
 }
 
 // command reads one command and hands it to the driver, but for what
-// brainwire answers for every driver: `update`, `sign_in`, `code`,
-// `status` and `check`, and, before the driver first runs its program for
+// brainwire answers for every driver: `update`, `status` and `check`, and,
+// before the driver first runs its program for
 // anything else, the program's version held to its floor,
 // which ends a start (`outdated` or `unsupported`) and refuses any other.
 func (c *Conn) command(d Driver, line []byte) error {
@@ -322,11 +319,6 @@ func (c *Conn) command(d Driver, line []byte) error {
 	case "update":
 		c.startUpdate(Str(members, "id"))
 		return nil
-	case "sign_in":
-		return c.startSignIn(Str(members, "id"))
-	case "code":
-		_, given := members["code"]
-		return c.startCode(Str(members, "id"), Str(members, "code"), given)
 	case "status":
 		return c.startStatus(Str(members, "id"))
 	case "check":
@@ -401,17 +393,15 @@ func isTerminal(fd int) bool {
 }
 
 // runOnTerminal replaces the driver with the harness's command, its words
-// as given, so the terminal is the harness's; with SignInWord last, for a
-// program signed in there (WayTerminal), its login's words in its place.
+// as given, so the terminal is the harness's; with SignInWord last, its
+// login in its place (SignIn).
 func runOnTerminal(name string, program Program, command []string, home string) int {
-	if last := len(command) - 1; last > 0 && command[last] == SignInWord && program.SignIn.Way == WayTerminal {
-		command = append(append([]string{}, command[:last]...), program.SignIn.Words...)
-	}
+	command, env := program.SignIn.command(command)
 	path, st := installed(name, program, command, home, os.Stderr)
 	if st != 0 {
 		return st
 	}
-	err := syscall.Exec(path, append([]string{HomeWord(command[0], home)}, command[1:]...), os.Environ())
+	err := syscall.Exec(path, append([]string{HomeWord(command[0], home)}, command[1:]...), append(os.Environ(), env...))
 	fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
 	if errors.Is(err, syscall.ENOENT) {
 		return 127

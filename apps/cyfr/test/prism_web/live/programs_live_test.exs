@@ -4655,11 +4655,11 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert has_element?(view, ~s(button[data-test="add-a-program"]))
   end
 
-  # What the guard does with a program's hosts (`apps/locus/keeper/guard/
-  # rules.go`): the deployment's private hosts pass before the list is read,
-  # every other private address is refused, and the list admits among the
-  # rest.
-  test "the hosts' words say what the list limits and what stays reachable",
+  # What a person's machine lets a program reach (`apps/locus/keeper/cmd/
+  # cyfr-guest/person_linux.go`, `guardEnv`): public hosts alone, all of them
+  # or those listed. Its guard names no private host, so the words promise
+  # none.
+  test "the hosts' words say what the list limits, and promise no private host",
        %{conn: conn, athanor: athanor} do
     controller!()
     {view, _html} = mount_athanor(conn, "/programs", athanor)
@@ -4676,10 +4676,8 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     assert help ==
              "The public hosts it may reach: exact names such as api.anthropic.com, separated " <>
-               "by commas; left empty, every public host. Whatever is listed, it also reaches " <>
-               "the private hosts this CYFR is set up with, its own registries and MCP " <>
-               "servers, and the resolver that looks names up; it reaches no other private " <>
-               "address. A name that shares an address with another admits that other too. " <>
+               "by commas; left empty, every public host. " <>
+               "A name that shares an address with another admits that other too. " <>
                "A program can still reach a host you said no to on a card: this is where to " <>
                "limit it."
 

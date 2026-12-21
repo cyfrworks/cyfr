@@ -23,7 +23,7 @@ defmodule PrismWeb.ProgramsLive do
   it ends, or `kept`: the row's own folder, which survives its sessions
   and is removed with the row. A row may set a kept home's disk bound;
   no row sets a memory bound. A program's hosts are its network list: the
-  only hosts it reaches beside the deployment's private hosts, exact names
+  only hosts it reaches, exact names
   resolved each time it starts, which the program forms set and an
   expanded program row changes (`programs.update` with the row's config and the
   new list); none named, every public host.
@@ -261,8 +261,9 @@ defmodule PrismWeb.ProgramsLive do
       # or the page's as it opened (`looked/3`).
       |> assign(:asks, [])
       # The terminal Set up opens, while it is opened: its program, whether
-      # it is its own (`:own`) or its sign-in's (`:sign_in`, `:unwanted`
-      # once the person closed it as it opened), and what is opened after it.
+      # it is its own (`:own`) or its sign-in's (`:sign_in`), that kind
+      # `{:unwanted, kind}` once the person gave it up as it opened, and
+      # what is opened after it.
       |> assign(:opening, nil)
       # The checks, installs and updates of programs that are out, each by its
       # process and its monitor (`Aqua.watch_program/2`).
@@ -672,14 +673,17 @@ defmodule PrismWeb.ProgramsLive do
   def handle_info({:set_up, :terminal, name, what}, socket),
     do: {:noreply, socket |> assign(:terminal_refused, nil) |> set_up_terminal(name, what)}
 
-  def handle_info({:set_up, :detach}, socket),
-    do: {:noreply, socket |> sign_in_unwanted() |> set_up_detached()}
+  def handle_info({:set_up, :detach}, socket) do
+    own = SetUpComponent.own_running(socket.assigns.terminal)
+    socket = socket |> terminal_unwanted() |> set_up_detached()
+    {:noreply, if(own, do: looked(socket, own, :press), else: socket)}
+  end
 
   def handle_info({:set_up, :close}, socket) do
     {:noreply,
      socket
      |> assign(set_up: nil, set_up_start: nil, terminal_refused: nil)
-     |> sign_in_unwanted()
+     |> terminal_unwanted()
      |> set_up_detached()}
   end
 
@@ -1549,21 +1553,31 @@ defmodule PrismWeb.ProgramsLive do
   # Set up's own terminal of the program: the owner attaches the person's
   # running one or starts one (`programs.open`'s `reuse`), so one kept
   # folder never runs two of it from Set up, whichever screen asked; its
-  # sign-in's is always one of its own (`SetUpComponent.terminal_args/2`).
-  # One is opened at a time: what is asked while one opens is opened after it.
+  # sign-in's is always one of its own (`SetUpComponent.open_terminal/3`).
+  # One is opened at a time: what is asked while one opens is opened after
+  # it, but for the program's own asked for again, which that one is.
   defp set_up_terminal(socket, name, what) do
     if opening?(socket) do
       {opened, how, _next} = socket.assigns.opening
-      how = if how == :sign_in, do: :unwanted, else: how
-      assign(socket, :opening, {opened, how, {name, what}})
-    else
-      args = SetUpComponent.terminal_args(name, what)
 
+      if {opened, opened_as(how), what} == {name, :own, :own},
+        do: assign(socket, :opening, {name, :own, nil}),
+        else: assign(socket, :opening, {opened, {:unwanted, opened_as(how)}, {name, what}})
+    else
       socket
       |> assign(:opening, {name, what, nil})
-      |> call(working({:open, name}), {:set_up_terminal, name}, "programs.open", args)
+      |> call(
+        working({:open, name}),
+        {:set_up_terminal, name},
+        "programs.open",
+        %{},
+        fn ctx, _tool, _args, _repeat -> SetUpComponent.open_terminal(ctx, name, what) end
+      )
     end
   end
+
+  defp opened_as({:unwanted, what}), do: what
+  defp opened_as(what), do: what
 
   # Whether that open is still out: an answer of a focus the person left
   # never comes.
@@ -1572,33 +1586,32 @@ defmodule PrismWeb.ProgramsLive do
 
   defp opening?(_socket), do: false
 
-  # The person closed a sign-in still to open: it is its owner's to end,
-  # whether this page stays or goes (`Opus.Programs.end_sign_in/2`).
-  defp sign_in_unwanted(%{assigns: %{opening: {name, how, _next}}} = socket) do
+  # The person gave up the terminal still to open, which is not shown
+  # (`set_up_answered/3`). A sign-in is its owner's to end, whether this page
+  # stays or goes (`Opus.Programs.end_sign_in/2`).
+  defp terminal_unwanted(%{assigns: %{opening: {name, how, _next}}} = socket) do
     if how == :sign_in, do: :ok = Opus.Programs.end_sign_in(socket.assigns.context, name)
-    assign(socket, :opening, {name, if(how == :sign_in, do: :unwanted, else: how), nil})
+    assign(socket, :opening, {name, {:unwanted, opened_as(how)}, nil})
   end
 
-  defp sign_in_unwanted(socket), do: socket
+  defp terminal_unwanted(socket), do: socket
 
-  # The open Set up asked for answered. A sign-in the person closed as it
-  # opened never becomes the page's terminal. One that opened all the same,
-  # its owner asked before it had it, is ended now, unless the next one the
-  # person asked for meanwhile ends it as it opens (`Opus.Programs.start/3`).
+  # The open Set up asked for answered: shown in the window, or said there
+  # why it did not open. One the person gave up as it opened never becomes the
+  # page's terminal, and is ended.
   defp set_up_answered(%{assigns: %{opening: {name, how, next}}} = socket, name, result) do
     socket = assign(socket, :opening, nil)
 
     socket =
-      case {how, next, result} do
-        {:unwanted, nil, {:ok, _opened}} ->
-          :ok = Opus.Programs.end_sign_in(socket.assigns.context, name)
-          socket
+      case {how, result} do
+        {{:unwanted, _what}, result} ->
+          SetUpComponent.unshown(socket, result)
 
-        {:unwanted, _next, _any} ->
-          socket
+        {what, {:ok, %{session: session}}} ->
+          TerminalComponent.show(socket, SetUpComponent.shown_terminal(name, what, session))
 
-        _wanted ->
-          set_up_opened(socket, name, how, result)
+        {_what, {:error, reason}} ->
+          assign(socket, :terminal_refused, error_message(reason))
       end
 
     case next do
@@ -1608,21 +1621,6 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   defp set_up_answered(socket, _name, _result), do: socket
-
-  # Shown in the window while it is open on that program; one that did not
-  # open says why there.
-  defp set_up_opened(
-         %{assigns: %{set_up: name}} = socket,
-         name,
-         what,
-         {:ok, %{session: session}}
-       ),
-       do: TerminalComponent.show(socket, SetUpComponent.shown_terminal(name, what, session))
-
-  defp set_up_opened(%{assigns: %{set_up: name}} = socket, name, _what, {:error, reason}),
-    do: assign(socket, :terminal_refused, error_message(reason))
-
-  defp set_up_opened(socket, _name, _what, _result), do: socket
 
   # Set up's terminal given up. Its sign-in's is ended. From its own the page detaches,
   # which ends nothing.
@@ -2189,7 +2187,7 @@ defmodule PrismWeb.ProgramsLive do
     known = server && server[:brain] && server[:brain].known
 
     # Asked once the sign-in the person closed as it opened has ended.
-    ending? = match?({^name, :unwanted, _next}, assigns.opening)
+    ending? = match?({^name, {:unwanted, :sign_in}, _next}, assigns.opening)
     known = if known && ending?, do: %{known | asking: true}, else: known
     SetUpComponent.facts(row, known, assigns.terminal_refused)
   end
@@ -2645,9 +2643,7 @@ defmodule PrismWeb.ProgramsLive do
       </.form_field>
       <p class="mt-1 max-w-prose-line text-note text-text-muted" data-test="hosts-help">
         The public hosts it may reach: exact names such as <code>api.anthropic.com</code>,
-        separated by commas; left empty, every public host. Whatever is listed, it also reaches
-        the private hosts this CYFR is set up with, its own registries and MCP servers, and the
-        resolver that looks names up; it reaches no other private address. A name that shares an
+        separated by commas; left empty, every public host. A name that shares an
         address with another admits that other too. A program can still reach a host you said no
         to on a card: this is where to limit it.
       </p>

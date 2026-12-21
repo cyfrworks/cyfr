@@ -1679,6 +1679,21 @@ func TestOnATerminalTheHarnessRunsUnchanged(t *testing.T) {
 	}
 }
 
+// Claude Code's sign-in on a terminal is `claude auth login`.
+func TestClaudesSignInIsItsOwnLoginOnTheTerminal(t *testing.T) {
+	_, slave := openPTY(t)
+	echo, err := exec.LookPath("echo")
+	if err != nil {
+		t.Skip("no echo here")
+	}
+	cmd := exec.Command(os.Args[0], echo, brainwire.SignInWord)
+	cmd.Env = append(os.Environ(), driverMainEnv+"=1")
+	cmd.Stdin = slave
+	if out, err := cmd.Output(); err != nil || string(out) != "auth login\n" {
+		t.Fatalf("the word runs its login: %v, %q", err, out)
+	}
+}
+
 // A harness that does not start says why on the driver's standard error
 // alone: its command's path may name the folder, and the refusal of a
 // listing, and the start's end, carry none of it to the wire.

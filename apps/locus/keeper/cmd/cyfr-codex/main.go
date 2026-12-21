@@ -90,7 +90,7 @@ var program = brainwire.Program{
 	// Its device login names a page to open on any machine and a code to
 	// enter there; Codex's plain login waits on this machine's localhost,
 	// which no other machine's browser reaches (0.167.0 to 0.179.0).
-	SignIn:  brainwire.SignIn{Words: []string{"login", "--device-auth"}, Way: brainwire.WayTerminal},
+	SignIn:  brainwire.SignIn{Words: []string{"login", "--device-auth"}},
 	Account: account,
 	Check:   []string{"exec", "--ephemeral", "--skip-git-repo-check", brainwire.CheckMessage},
 }

@@ -8,19 +8,13 @@ defmodule PrismWeb.SetUpComponent do
   install, sign in and check, each through the gate's `programs`
   operations on the person's external plane: `upgrade` installs the
   program, or updates one already there (`Opus.Brain.update/3`);
-  `sign_in` starts the program's own login and answers its page
-  (`Opus.Brain.sign_in/3`);
-  `sign_in_code` hands the login the code the page showed, or none, and
-  answers with what the program then says of its account
-  (`Opus.Brain.code/4`); a program whose login the person follows on its
-  terminal (`:terminal`, `Opus.Programs.Definition.brains/0`) has one
-  opened on it instead, of its own, which closing ends, and goes on once
-  the page's ask of the program, after that end, reads it signed in; `test`
+  `sign_in` opens the program's own login on a terminal, a session of its
+  own that Close ends, and the step goes on once the page's ask of the
+  program, after that end, reads it signed in; `test`
   sends the program one short message (`Opus.Brain.check/3`), at a press of
   Check and nothing else. Each call reads the row as it stands first and
   names it by its id and epoch, and runs off the page's process
-  (`start_async/3`); a code's call is watched by the program's login,
-  which ends when the window closes or the page goes.
+  (`start_async/3`).
 
   The page that shows it holds which program is open and what it knows
   of it (`facts/3`: whether its row stands, how its program stands, its
@@ -31,7 +25,7 @@ defmodule PrismWeb.SetUpComponent do
   program's own terminal, or one on its sign-in (`{:set_up, :terminal,
   name, :own | :sign_in}`), drawn here from the page's `terminal`, and
   giving it up (`{:set_up, :detach}`), after which the page asks the
-  program whether it is signed in; asking the program how it stands
+  program how it stands, a sign-in's once it ended; asking the program how it stands
   (`status/2`), at a press of the window's Refresh (`{:set_up, :ask,
   name}`) and once an install moved it (`{:set_up, :moved, name}`); reading
   again what a step that answered left known (`{:set_up, :learnt, name}`);
@@ -44,21 +38,12 @@ defmodule PrismWeb.SetUpComponent do
   (`state_words/2`). "Use an API key instead" goes to the page's `keys`
   address, or to the key rows on the page itself when it names none.
 
-  The sign-in's page is the person's alone: it is drawn only as the
-  escaped address of a link the person opens, its host shown apart from
-  it, and only a host of plain ASCII letters, digits, dots and hyphens. It
-  is not put in a URL, a flash, an event's value, the page title or
-  anything the page keeps, and it leaves the window's assigns once the
-  sign-in ends, whichever way. The pasted
-  code reaches this window as a token, opened once by the call that hands
-  it to the login (`CyfrWeb.TypedSecrets`), and is never kept: one call
-  per paste, its button held while it waits, and none repeated after a
-  time-out.
+  A sign-in is the program's and the person's: the window draws its terminal
+  and reads nothing of it, names no page and takes no code.
   """
 
   use PrismWeb, :live_component
 
-  alias CyfrWeb.TypedSecrets
   alias Phoenix.LiveView.JS
   alias PrismWeb.TerminalComponent
 
@@ -70,10 +55,7 @@ defmodule PrismWeb.SetUpComponent do
   # ends or the bound of its answer passes (`Opus.check_bound_ms/0`), and the refusal its
   # call answered, words the owner does not keep (a check's with the outcome
   # known when it came). An install also stands `:asked` while its row
-  # waits on the person's confirmation. The sign-in also stands `{:waiting, page}`
-  # while its login waits on the person, `page` the link, its host and the
-  # way, `:finishing` while its code's call runs, and
-  # `:code_refused` what stands under the code's field.
+  # waits on the person's confirmation.
   @impl true
   def mount(socket) do
     {:ok,
@@ -90,16 +72,10 @@ defmodule PrismWeb.SetUpComponent do
     # `:steps`, `:sign_in`, the terminal of its sign-in, or `:own`, the
     # program's own terminal.
     |> assign(:shown, :steps)
-    # Whether that sign-in is still to be heard of: from its opening until
-    # the program reads signed in.
-    |> assign(:signing, false)
     |> assign(:install, nil)
     # When this window's own install was refused, to say the newer of its
     # refusal and the owner's word of a later install's failure.
     |> assign(:install_refused_at, nil)
-    |> assign(:sign_in, nil)
-    |> assign(:finishing, false)
-    |> assign(:code_refused, nil)
     |> assign(:check, nil)
     # What step 1 showed since the window opened (`remember/1`).
     |> assign(:stood, [])
@@ -136,22 +112,20 @@ defmodule PrismWeb.SetUpComponent do
     {:ok, socket}
   end
 
-  # Another program, or none: what the last one was doing goes with it,
-  # its login among it (`cancel_async/2` ends the call it watches), but for
-  # an install, which runs on and is drawn again where its program is. The
+  # Another program, or none: what the last one was doing goes with it, but
+  # for an install, which runs on and is drawn again where its program is. The
   # row's Sign in opens the window on its sign-in, started, its Check on its
   # check, and its Install or Update on that.
   def update(%{program: program} = assigns, socket) do
     opened? = name(program) != name(socket.assigns.program)
-    socket = if opened?, do: socket |> cancel_all() |> fresh(), else: socket
+    socket = if opened?, do: socket |> cancel_async(:check) |> fresh(), else: socket
     before = socket.assigns.terminal
     socket = socket |> assign(Map.delete(assigns, :start)) |> held()
-    signed? = socket.assigns.signing and signed_in?(socket.assigns)
-    socket = returned(socket, before, signed?)
+    socket = returned(socket, before)
 
     step =
       case {opened?, assigns[:start]} do
-        {true, :sign_in} -> &sign_in/1
+        {true, :sign_in} -> &terminal(&1, :sign_in)
         {true, :check} -> &check/1
         {true, start} when start in [:install, :update] -> &install/1
         _none -> nil
@@ -167,23 +141,28 @@ defmodule PrismWeb.SetUpComponent do
 
   def update(assigns, socket), do: {:ok, socket |> assign(assigns) |> held() |> remember()}
 
-  # The window goes back to its steps once the program it was opened to sign
-  # in reads `signed?`, and once the sign-in it shows was ended elsewhere,
-  # by another one of the program's say; one the person closed here left
-  # its terminal then.
-  defp returned(%{assigns: %{shown: shown}} = socket, _before, true) do
-    if shown != :steps, do: send(self(), {:set_up, :detach})
-    assign(socket, shown: :steps, signing: false)
+  # The window goes back to its steps once the login it shows has ended and
+  # the program reads signed in, and once the terminal it showed is shown no
+  # more: the person put an ended one's screen away, or a sign-in was ended
+  # elsewhere. One they closed here left its terminal then.
+  defp returned(%{assigns: %{shown: :steps}} = socket, _before), do: socket
+
+  defp returned(%{assigns: %{shown: shown, terminal: terminal, facts: facts}} = socket, before) do
+    sign_in? = shown == :sign_in
+    over? = match?(%{panel: "set-up", sign_in: true, ended: ended} when ended != nil, terminal)
+
+    cond do
+      sign_in? and over? and facts[:asking] != true and signed_in?(facts) ->
+        send(self(), {:set_up, :detach})
+        assign(socket, :shown, :steps)
+
+      terminal == nil and match?(%{panel: "set-up", sign_in: ^sign_in?, closing: nil}, before) ->
+        assign(socket, :shown, :steps)
+
+      true ->
+        socket
+    end
   end
-
-  defp returned(
-         %{assigns: %{shown: :sign_in, terminal: nil}} = socket,
-         %{sign_in: true, closing: nil},
-         false
-       ),
-       do: assign(socket, :shown, :steps)
-
-  defp returned(socket, _before, false), do: socket
 
   # A press the owner is seen to hold is the owner's from then.
   defp held(%{assigns: %{facts: facts}} = socket) do
@@ -205,10 +184,6 @@ defmodule PrismWeb.SetUpComponent do
   defp name(%{name: name}), do: name
   defp name(_none), do: nil
 
-  defp cancel_all(socket) do
-    Enum.reduce([:sign_in, :code, :check], socket, &cancel_async(&2, &1))
-  end
-
   @impl true
   def handle_event("install", _params, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
@@ -227,25 +202,7 @@ defmodule PrismWeb.SetUpComponent do
   end
 
   def handle_event("sign_in", _params, socket),
-    do: CyfrWeb.ContextGuard.guard(socket, &{:noreply, sign_in(&1)})
-
-  # One call per paste: a code pressed while one waits is not sent.
-  def handle_event(
-        "finish",
-        params,
-        %{assigns: %{sign_in: {:waiting, page}, finishing: false}} = socket
-      ) do
-    if page.way == "link_code" and blank?(params) do
-      {:noreply, socket}
-    else
-      CyfrWeb.ContextGuard.guard(
-        socket,
-        &{:noreply, finish(&1, if(page.way == "link_code", do: params))}
-      )
-    end
-  end
-
-  def handle_event("finish", _params, socket), do: {:noreply, socket}
+    do: CyfrWeb.ContextGuard.guard(socket, &{:noreply, terminal(&1, :sign_in)})
 
   def handle_event("check", _params, socket) do
     CyfrWeb.ContextGuard.guard(
@@ -270,7 +227,7 @@ defmodule PrismWeb.SetUpComponent do
 
   def handle_event("close", _params, socket) do
     send(self(), {:set_up, :close})
-    {:noreply, socket |> cancel_all() |> fresh()}
+    {:noreply, socket |> cancel_async(:check) |> fresh()}
   end
 
   # ————— the steps —————
@@ -291,64 +248,10 @@ defmodule PrismWeb.SetUpComponent do
     end)
   end
 
-  defp sign_in(%{assigns: %{program: %{sign_in: :terminal}}} = socket),
-    do: terminal(socket, :sign_in)
-
-  defp sign_in(socket) do
-    %{context: ctx, program: %{name: name}} = socket.assigns
-    tag = CyfrWeb.ContextGuard.capture(ctx)
-
-    socket
-    |> cancel_async(:code)
-    |> assign(sign_in: :running, finishing: false, code_refused: nil)
-    |> start_async(:sign_in, fn ->
-      {tag,
-       with {:ok, args} <- shown(ctx, name) do
-         PrismWeb.Ops.call_tool(ctx, "programs.sign_in", args)
-       end}
-    end)
-  end
-
   defp terminal(socket, shown) do
     send(self(), {:set_up, :terminal, socket.assigns.program.name, shown})
-
-    socket
-    |> cancel_async(:code)
-    |> assign(sign_in: nil, finishing: false, code_refused: nil)
-    |> assign(shown: shown, signing: shown == :sign_in)
+    assign(socket, :shown, shown)
   end
-
-  # A field left empty is sent empty (`CyfrWeb.TypedSecrets`).
-  defp blank?(%{"typed_secret" => %{"code" => typed}}), do: typed == ""
-  defp blank?(_no_code), do: true
-
-  # The call that hands the login its code, or none for a login that
-  # learns of the sign-in itself, is watched by the login: it ends when the
-  # window cancels it or the page goes. The code is opened in the call's
-  # own process (`CyfrWeb.TypedSecrets`) from `pasted`, the form's event,
-  # and handed on from there: the window never holds it.
-  defp finish(socket, pasted) do
-    %{context: ctx, program: %{name: name}} = socket.assigns
-    tag = CyfrWeb.ContextGuard.capture(ctx)
-    page = TypedSecrets.page(socket)
-
-    socket
-    |> assign(finishing: true, code_refused: nil)
-    |> start_async(:code, fn ->
-      {tag,
-       with {:ok, args} <- shown(ctx, name) do
-         # A login that takes no code is sent none: the field is a string.
-         if pasted,
-           do: TypedSecrets.open(page, pasted, &send_code(ctx, args, String.trim(&1["code"]))),
-           else: PrismWeb.Ops.call_tool(ctx, "programs.sign_in_code", args)
-       end}
-    end)
-  end
-
-  defp send_code(_ctx, _args, ""), do: {:error, :no_code}
-
-  defp send_code(ctx, args, code),
-    do: PrismWeb.Ops.call_tool(ctx, "programs.sign_in_code", Map.put(args, "code", code))
 
   defp check(socket) do
     %{context: ctx, program: %{name: name}} = socket.assigns
@@ -403,12 +306,6 @@ defmodule PrismWeb.SetUpComponent do
   def handle_async({:install, {name, tag}}, {:exit, _reason}, socket),
     do: CyfrWeb.ContextGuard.deliver(unpress_of(socket, name, :install), tag, &{:noreply, &1})
 
-  def handle_async(:sign_in, {:ok, {tag, result}}, socket),
-    do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, signing_in(&1, result)})
-
-  def handle_async(:code, {:ok, {tag, result}}, socket),
-    do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, coded(&1, result)})
-
   def handle_async(:check, {:ok, {tag, result}}, socket),
     do:
       CyfrWeb.ContextGuard.deliver(
@@ -417,9 +314,8 @@ defmodule PrismWeb.SetUpComponent do
         &{:noreply, answered(&1, result)}
       )
 
-  # A call cancelled answered nothing: what cancelled it set the window
-  # as it goes on (a new sign-in, its own terminal, a close). A check's
-  # press otherwise lost ends at its bound (`pressed/2`).
+  # A check's call cancelled answered nothing: its window closed. A press
+  # otherwise lost ends at its bound (`pressed/2`).
   def handle_async(_step, {:exit, _reason}, socket), do: {:noreply, socket}
 
   defp unpress_of(%{assigns: %{program: %{name: name}}} = socket, name, step),
@@ -455,41 +351,6 @@ defmodule PrismWeb.SetUpComponent do
     socket
   end
 
-  defp signing_in(socket, {:ok, %{way: way, auth_link: link}}) do
-    case drawn(link) do
-      :error ->
-        assign(socket, :sign_in, {:refused, "The sign-in named a page CYFR does not open."})
-
-      {:ok, host} ->
-        page = %{way: way, link: link, host: host}
-        socket = assign(socket, :sign_in, {:waiting, page})
-
-        # A login that learns of the sign-in itself is waited on at once,
-        # its page shown while it waits.
-        if way == "link_code", do: socket, else: finish(socket, nil)
-    end
-  end
-
-  defp signing_in(socket, {:error, reason}),
-    do: assign(socket, :sign_in, {:refused, error_message(reason)})
-
-  # The login ended, and the program said what it is signed in with, or that
-  # it has no way to say.
-  defp coded(socket, {:ok, %{account: account} = said}) do
-    learnt(socket.assigns.program.name)
-    done = if account != :unknown, do: {:done, Map.take(said, [:account, :plan])}
-    assign(socket, sign_in: done, finishing: false)
-  end
-
-  # Nothing reached the login, so it still waits, and its page stays: a
-  # paste of spaces alone is as none.
-  defp coded(socket, {:error, :no_code}), do: assign(socket, :finishing, false)
-
-  defp coded(socket, {:error, {:not_arrived, _code}}),
-    do: assign(socket, finishing: false, code_refused: TypedSecrets.not_arrived())
-
-  defp coded(socket, {:error, reason}), do: ended(socket, error_message(reason))
-
   # How a check ended is known of its program: the page reads it again.
   defp answered(socket, {:ok, %{status: "ready"}}) do
     learnt(socket.assigns.program.name)
@@ -503,37 +364,14 @@ defmodule PrismWeb.SetUpComponent do
     assign(socket, :check, {:refused, error_message(reason), known})
   end
 
-  # A sign-in that ended is said, and its page leaves the window.
-  defp ended(socket, sentence),
-    do: assign(socket, sign_in: {:refused, sentence}, finishing: false)
-
   defp moved(name), do: send(self(), {:set_up, :moved, name})
   defp learnt(name), do: send(self(), {:set_up, :learnt, name})
-
-  # A page drawn only as an https link with a host, the host shown with
-  # no control or direction character in it.
-  # Only a host of plain letters, digits, dots and hyphens is drawn, so a
-  # look-alike of another alphabet never reads as the vendor's.
-  defp drawn(link) when is_binary(link) do
-    case URI.parse(link) do
-      %URI{scheme: "https", host: host} when is_binary(host) ->
-        if host =~ ~r/\A[A-Za-z0-9.-]+\z/, do: {:ok, host}, else: :error
-
-      _not_drawn ->
-        :error
-    end
-  end
-
-  defp drawn(_none), do: :error
 
   # ————— what each step reads —————
 
   # The install is done once the program is there and can be run, as its last
-  # status or its update left it. A sign-in this window ran did find it: an
-  # ask the page runs after says nothing yet, and never takes it back.
+  # status or its update left it.
   defp installed?(%{installing?: true}), do: false
-  defp installed?(%{sign_in: {:done, _said}}), do: true
-  defp installed?(%{signing: true}), do: true
   defp installed?(%{facts: facts}), do: facts[:installed] == true
 
   defp install_said(%{install: {:refused, sentence}, install_refused_at: at, facts: facts}) do
@@ -553,8 +391,7 @@ defmodule PrismWeb.SetUpComponent do
   # The accounts a turn may be sent on, as far as the program says.
   @runs [:signed_in, :key, :not_needed]
 
-  defp signed_in?(%{sign_in: {:done, _said}}), do: true
-  defp signed_in?(%{facts: facts}), do: facts[:account] in @runs
+  defp signed_in?(facts), do: facts[:account] in @runs
 
   defp checked(%{check: {:refused, sentence, at}, facts: facts} = assigns) do
     if get_in(facts, [:checked, :at]) == at,
@@ -880,21 +717,41 @@ defmodule PrismWeb.SetUpComponent do
   defp next_words(:sign_in, _state), do: "Sign in"
 
   @doc """
-  What the page opens a terminal of the program `name` with
-  (`programs.open`), at a size the frame corrects when it attaches: its
-  `:own`, the person's running one of the row when one runs, or its
-  `:sign_in`, always one of its own, so what the window ends as it closes
-  is that sign-in alone.
+  A terminal of the program `name`, opened as the page's person (off the
+  page's process), at a size the frame corrects when it attaches: its `:own`
+  (`programs.open`), the person's running one of the row when one runs, or
+  its `:sign_in` (`programs.sign_in`), always one of its own.
   """
-  @spec terminal_args(String.t(), :own | :sign_in) :: map()
-  def terminal_args(name, what) do
-    args = %{"name" => name, "rows" => 24, "cols" => 80}
-
-    case what do
-      :own -> Map.put(args, "reuse", true)
-      :sign_in -> Map.put(args, "terminal_args", [Opus.Programs.Definition.sign_in_word()])
-    end
+  @spec open_terminal(Sanctum.Context.t(), String.t(), :own | :sign_in) ::
+          {:ok, map()} | {:error, term()}
+  def open_terminal(ctx, name, :own) do
+    PrismWeb.Ops.call_tool(ctx, "programs.open", %{"name" => name, "reuse" => true})
   end
+
+  def open_terminal(ctx, name, :sign_in) do
+    with {:ok, args} <- shown(ctx, name),
+         do: PrismWeb.Ops.call_tool(ctx, "programs.sign_in", args)
+  end
+
+  @doc """
+  The page as `open_terminal/3` answered a terminal the person gave up as it
+  opened: one it started is ended, and one that ran before runs on.
+  """
+  @spec unshown(Phoenix.LiveView.Socket.t(), {:ok, map()} | {:error, term()}) ::
+          Phoenix.LiveView.Socket.t()
+  def unshown(socket, {:ok, %{session: session, attached: false}}),
+    do: TerminalComponent.close(socket, session)
+
+  def unshown(socket, _attached_or_refused), do: socket
+
+  @doc """
+  The program whose own terminal runs in the window (`terminal`, the page's),
+  where the person may have signed it in, or nil: the page asks it as they go
+  back to the steps.
+  """
+  @spec own_running(map() | nil) :: String.t() | nil
+  def own_running(%{panel: "set-up", sign_in: false, ended: nil, name: name}), do: name
+  def own_running(_none), do: nil
 
   @doc "That terminal's `session` as the page shows it (`TerminalComponent.show/2`)."
   @spec shown_terminal(String.t(), :own | :sign_in, String.t()) :: map()
@@ -972,7 +829,7 @@ defmodule PrismWeb.SetUpComponent do
       |> assign(:installed?, installed?(assigns))
       |> assign(:version, assigns.facts[:version])
       |> assign(:did, with({:done, did} <- assigns.install, do: did_words(did), else: (_ -> nil)))
-      |> assign(:signed_in?, signed_in?(assigns))
+      |> assign(:signed_in?, signed_in?(assigns.facts))
       |> assign(:account_done, account_done(assigns))
       |> assign(:checked, checked(assigns))
       |> then(&assign(&1, :said_now, said_now(&1)))
@@ -1218,49 +1075,17 @@ defmodule PrismWeb.SetUpComponent do
               id="set-up-sign-in"
             >
               <:state :if={@signed_in?}>{@account_done}</:state>
-              <:state :if={match?({:waiting, %{way: "link_code"}}, @sign_in) and not @finishing}>
-                Waiting for the code
-              </:state>
-              <:state :if={match?({:waiting, %{way: "link_code"}}, @sign_in) and @finishing}>
-                Checking the code…
-              </:state>
-              <:state :if={match?({:waiting, %{way: way}} when way != "link_code", @sign_in)}>
-                Waiting for the sign-in
-              </:state>
               <:state :if={@installed? and @account_words}>{@account_words}</:state>
               <p :if={not @signed_in? and not @asks_again?} class="text-label text-text-secondary">
-                You sign in on {@program.title}'s own page, so your password stays with them.{sign_in_words(
-                  @sign_in
-                )}
+                You sign in on {@program.title}'s own page, so your password stays with them.
               </p>
               <div
                 :if={@installed? and not @signed_in?}
                 class="mt-2 flex flex-wrap items-center gap-3"
               >
-                <%= case @sign_in do %>
-                  <% {:waiting, page} -> %>
-                    <.sign_in_page
-                      page={page}
-                      myself={@myself}
-                      finishing={@finishing}
-                      refused={@code_refused}
-                    />
-                  <% _any when @asks_again? -> %>
-                    <.refresh myself={@myself} />
-                    <.said sentence={why(failure(@facts))} />
-                  <% state -> %>
-                    <button
-                      type="button"
-                      phx-click="sign_in"
-                      phx-target={@myself}
-                      disabled={state == :running}
-                      data-test="set-up-sign-in"
-                      class={button_class("primary", "sm")}
-                    >
-                      {if state == :running, do: "Opening the sign-in…", else: "Sign in"}
-                    </button>
-                    <.said :if={match?({:refused, _}, state)} sentence={elem(state, 1)} />
-                <% end %>
+                <.refresh :if={@asks_again?} myself={@myself} />
+                <.said :if={@asks_again?} sentence={why(failure(@facts))} />
+                <.sign_in_button :if={not @asks_again?} myself={@myself} variant="primary" />
               </div>
             </.step>
 
@@ -1276,14 +1101,12 @@ defmodule PrismWeb.SetUpComponent do
                 {@account_words || @account_done || "No sign-in needed"}
               </:state>
               <p class="text-label text-text-secondary">
-                {@program.title}'s free models need no sign-in; sign a provider of your own in on its own terminal.
+                {@program.title}'s free models need no sign-in; sign in to use a provider of your own.
               </p>
-              <div
-                :if={@installed? and @asks_again?}
-                class="mt-2 flex flex-wrap items-center gap-3"
-              >
-                <.refresh myself={@myself} />
-                <.said sentence={why(failure(@facts))} />
+              <div :if={@installed?} class="mt-2 flex flex-wrap items-center gap-3">
+                <.refresh :if={@asks_again?} myself={@myself} />
+                <.said :if={@asks_again?} sentence={why(failure(@facts))} />
+                <.sign_in_button :if={not @asks_again?} myself={@myself} variant="secondary" />
               </div>
             </.step>
 
@@ -1485,12 +1308,10 @@ defmodule PrismWeb.SetUpComponent do
   defp terminal_running?(%{panel: "set-up", name: name, ended: nil}, name), do: true
   defp terminal_running?(_terminal, _name), do: false
 
-  # What the window says of a program that is signed in, in one label: as it
-  # is known, else as the login that just ended left it.
+  # What the window says of a program that is signed in, in one label.
   defp account_done(%{facts: %{account: account} = facts}) when account in @runs,
     do: done_words(facts)
 
-  defp account_done(%{sign_in: {:done, said}}), do: done_words(said)
   defp account_done(_unsaid), do: nil
 
   defp done_words(%{account: :not_needed}), do: "No sign-in needed"
@@ -1500,18 +1321,12 @@ defmodule PrismWeb.SetUpComponent do
 
   defp done_words(said), do: labelled("Signed in", said[:plan])
 
-  # What the window says of the sign-in of a program not known signed in,
-  # but while its login waits on the person: its terminal is ended first once
+  # What the window says of the sign-in of a program not known signed in:
+  # its terminal is ended first once
   # it is closed, and the program is asked after it. Not signed in is the
   # program's own answer alone, and one with no way to say cannot tell; one
   # that did not answer reads as its row does (`state_words/2`), its Check
   # again beside its Sign in, and of one not asked nothing is said.
-  defp account_words(%{sign_in: sign_in})
-       when sign_in == :running or
-              (is_tuple(sign_in) and
-                 elem(sign_in, 0) == :waiting),
-       do: nil
-
   defp account_words(%{signed_in?: false, facts: facts} = assigns) do
     cond do
       closing?(assigns.terminal) or facts[:asking] == true -> "Checking…"
@@ -1523,11 +1338,6 @@ defmodule PrismWeb.SetUpComponent do
   end
 
   defp account_words(_signed_in), do: nil
-
-  # What the sign-in asks of the person once its page is named.
-  defp sign_in_words({:waiting, %{way: "link_code"}}), do: " It shows a code: paste it here."
-  defp sign_in_words({:waiting, _link}), do: " Sign in there; CYFR waits for it."
-  defp sign_in_words(_not_yet), do: nil
 
   attr :n, :integer, required: true
   attr :title, :string, required: true
@@ -1568,72 +1378,21 @@ defmodule PrismWeb.SetUpComponent do
     """
   end
 
-  attr :page, :map, required: true
   attr :myself, :any, required: true
-  attr :finishing, :boolean, required: true
-  attr :refused, :string, default: nil
+  attr :variant, :string, required: true
 
-  # The page as a link the person opens, its host apart from it; the paste
-  # field, named code. The field is the
-  # browser's alone (`phx-update="ignore"`): what was pasted stays in it
-  # while its call runs, and the server never holds it to draw it again.
-  defp sign_in_page(assigns) do
+  # The program's own login, opened on a terminal in this window.
+  defp sign_in_button(assigns) do
     ~H"""
-    <div class="w-full space-y-3">
-      <form
-        :if={@page.way == "link_code"}
-        id="set-up-code"
-        phx-submit="finish"
-        phx-target={@myself}
-        phx-auto-recover="ignore"
-        class="flex flex-wrap items-center gap-3"
-      >
-        <a
-          href={@page.link}
-          target="_blank"
-          rel="noopener noreferrer"
-          data-test="set-up-open"
-          class={button_class("primary", "sm")}
-        >
-          Open {@page.host}
-        </a>
-        <.secret_field
-          id="set-up-code-field"
-          field="code"
-          as="text"
-          phx-update="ignore"
-          aria-label="The code"
-          placeholder="Paste the code"
-          class="min-w-40 flex-1"
-        />
-        <button
-          type="submit"
-          disabled={@finishing}
-          phx-disable-with="Checking the code…"
-          data-test="set-up-finish"
-          class={button_class("secondary", "sm")}
-        >
-          {if @finishing, do: "Checking the code…", else: "Finish"}
-        </button>
-        <.field_refusal :if={@refused} id="set-up-code-field-refusal" class="basis-full">
-          {@refused}
-        </.field_refusal>
-      </form>
-      <div :if={@page.way != "link_code"} class="flex flex-wrap items-center gap-3">
-        <a
-          href={@page.link}
-          target="_blank"
-          rel="noopener noreferrer"
-          data-test="set-up-open"
-          class={button_class("primary", "sm")}
-        >
-          Open {@page.host}
-        </a>
-        <span class="text-label text-text-secondary" data-test="set-up-waiting">
-          This window goes on once you are signed in there.
-        </span>
-      </div>
-    </div>
+    <button
+      type="button"
+      phx-click="sign_in"
+      phx-target={@myself}
+      data-test="set-up-sign-in"
+      class={button_class(@variant, "sm")}
+    >
+      Sign in
+    </button>
     """
   end
 

@@ -1084,7 +1084,7 @@ defmodule Prima.Refusal do
   defp row(:program_in_use),
     do:
       {:conflict,
-       "The program is in use: close its terminal, or let its sign-in or its work end, then update it."}
+       "The program is in use: close its terminal or its sign-in, or let its work end, then update it."}
 
   # A program's driver on another brain wire, as a one command of it
   # answers; a turn says it as its start's failure (`start_failed/2`).

@@ -199,7 +199,6 @@ const (
 	ProgramsResetHome       = "reset_home"
 	ProgramsRestart         = "restart"
 	ProgramsSignIn          = "sign_in"
-	ProgramsSignInCode      = "sign_in_code"
 	ProgramsStatus          = "status"
 	ProgramsTest            = "test"
 	ProgramsUpdate          = "update"
@@ -339,7 +338,7 @@ var Actions = map[string][]string{
 	"oauth":         {"delete_client", "list", "set_client"},
 	"pairing":       {"allow_again", "approve", "installs", "list", "remove", "renew", "resolve", "settle", "waiting"},
 	"policy_log":    {"correlate", "get", "list"},
-	"programs":      {"create", "delete", "disable", "enable", "get", "list", "open", "refresh", "remove_disk", "reset_home", "restart", "sign_in", "sign_in_code", "status", "test", "update", "upgrade"},
+	"programs":      {"create", "delete", "disable", "enable", "get", "list", "open", "refresh", "remove_disk", "reset_home", "restart", "sign_in", "status", "test", "update", "upgrade"},
 	"question":      {"answer", "answers", "forget", "pending", "set"},
 	"record":        {"get", "list", "payload"},
 	"registry":      {"appeal", "claim_publisher", "get_namespace", "legal_page", "legal_version", "list_my_reports", "members_add", "members_list", "members_remove", "members_update", "report", "sync", "tokens_issue", "tokens_list", "tokens_revoke", "verify_publisher", "whoami"},
@@ -721,8 +720,6 @@ func ArgsFor(tool, action string) any {
 		return &ProgramsRestartArgs{}
 	case "programs.sign_in":
 		return &ProgramsSignInArgs{}
-	case "programs.sign_in_code":
-		return &ProgramsSignInCodeArgs{}
 	case "programs.status":
 		return &ProgramsStatusArgs{}
 	case "programs.test":
@@ -1241,8 +1238,6 @@ func AnswerFor(tool, action string) any {
 		return &ProgramsRestartAnswer{}
 	case "programs.sign_in":
 		return &ProgramsSignInAnswer{}
-	case "programs.sign_in_code":
-		return &ProgramsSignInCodeAnswer{}
 	case "programs.status":
 		return &ProgramsStatusAnswer{}
 	case "programs.test":
@@ -5659,38 +5654,6 @@ func (args *ProgramsSignInArgs) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*args = ProgramsSignInArgs(value)
-	return nil
-}
-
-// ProgramsSignInCodeArgs carries arguments for programs.sign_in_code.
-type ProgramsSignInCodeArgs struct {
-	// The program's name, whose sign-in this caller started
-	Name string `json:"name"`
-	// The row's id as the caller read it; another row of the name is refused
-	Id string `json:"id"`
-	// The row's epoch as the caller read it; a row changed since is refused
-	Epoch int `json:"epoch"`
-	// The code the sign-in page showed, for a sign-in that takes one; none for the others
-	Code Field[string] `json:"code,omitzero"`
-}
-
-// MarshalJSON supplies the operation's fixed action discriminator.
-func (args ProgramsSignInCodeArgs) MarshalJSON() ([]byte, error) {
-	type fields ProgramsSignInCodeArgs
-	return json.Marshal(struct {
-		Action string `json:"action"`
-		fields
-	}{Action: ProgramsSignInCode, fields: fields(args)})
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ProgramsSignInCodeArgs) UnmarshalJSON(data []byte) error {
-	type fields ProgramsSignInCodeArgs
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ProgramsSignInCodeArgs(value)
 	return nil
 }
 
@@ -15342,10 +15305,10 @@ func (value *ProgramsRestartAnswerTalk) UnmarshalJSON(data []byte) error {
 
 // ProgramsSignInAnswer is what programs.sign_in answers.
 type ProgramsSignInAnswer struct {
-	Name string                  `json:"name"`
-	Way  ProgramsSignInAnswerWay `json:"way"`
-	// The sign-in's page
-	AuthLink string `json:"auth_link"`
+	Session string `json:"session"`
+	Program string `json:"program"`
+	// true when a running session was attached, false when one started
+	Attached bool `json:"attached"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -15357,40 +15320,6 @@ func (answer *ProgramsSignInAnswer) UnmarshalJSON(data []byte) error {
 	}
 	*answer = ProgramsSignInAnswer(value)
 	return nil
-}
-
-// ProgramsSignInAnswerWay is one of "link_code", "link".
-type ProgramsSignInAnswerWay string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *ProgramsSignInAnswerWay) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "link_code", "link")
-}
-
-// ProgramsSignInCodeAnswer is what programs.sign_in_code answers.
-type ProgramsSignInCodeAnswer struct {
-	Name    string                          `json:"name"`
-	Account ProgramsSignInCodeAnswerAccount `json:"account"`
-	Plan    *string                         `json:"plan"`
-}
-
-// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
-func (answer *ProgramsSignInCodeAnswer) UnmarshalJSON(data []byte) error {
-	type fields ProgramsSignInCodeAnswer
-	var value fields
-	if err := decodeAnswer(data, &value); err != nil {
-		return err
-	}
-	*answer = ProgramsSignInCodeAnswer(value)
-	return nil
-}
-
-// ProgramsSignInCodeAnswerAccount is one of "signed_in", "key", "signed_out", "not_needed", "unknown".
-type ProgramsSignInCodeAnswerAccount string
-
-// UnmarshalJSON reads only the values the declaration lists.
-func (value *ProgramsSignInCodeAnswerAccount) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "signed_in", "key", "signed_out", "not_needed", "unknown")
 }
 
 // ProgramsStatusAnswer is what programs.status answers.

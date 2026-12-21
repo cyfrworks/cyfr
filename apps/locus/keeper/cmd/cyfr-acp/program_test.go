@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
+	"golang.org/x/sys/unix"
 )
 
 // The programs each ACP profile drives, the stand-in speaking as each: its
@@ -93,27 +95,54 @@ func TestAVersionsTerminalSequencesStayOffTheWire(t *testing.T) {
 	s.end()
 }
 
-// Cursor's login runs with NO_OPEN_BROWSER, as the check of its sign-in
-// recorded, and names its page; OpenCode signs in on its terminal alone.
-func TestCursorsLoginOpensNoBrowserAndOpenCodeOffersNoSignIn(t *testing.T) {
-	s := startProgram(t, cursor, "FAKE_CURSOR")
-	s.expect("hello")
-	s.send(map[string]any{"t": "sign_in", "id": "sgn_1"})
-	if e := s.expect("signing_in"); e["way"] != "link" || e["link"] != "https://cursor.com/loginDeepControl?uuid=u1&mode=login" {
-		t.Fatalf("Cursor's page is answered: %v", e)
+// Each program's sign-in on a terminal is the login its vendor documents,
+// with what it adds to the environment: Cursor's alone names
+// NO_OPEN_BROWSER, and no program opened without the word has either.
+func TestEachProgramsSignInIsItsOwnLoginOnTheTerminal(t *testing.T) {
+	for _, c := range []struct{ driver, program, word, ran string }{
+		{"cyfr-antigravity", ".local/bin/agy", brainwire.SignInWord, "acp --login, NO_OPEN_BROWSER=unset"},
+		{"cyfr-opencode", ".opencode/bin/opencode", brainwire.SignInWord, "acp --login, NO_OPEN_BROWSER=unset"},
+		{"cyfr-cursor", ".local/bin/cursor-agent", brainwire.SignInWord, "login, NO_OPEN_BROWSER=1"},
+		{"cyfr-cursor", ".local/bin/cursor-agent", "--help", "--help, NO_OPEN_BROWSER=unset"},
+	} {
+		home := t.TempDir()
+		full := filepath.Join(home, c.program)
+		script := "#!/bin/sh\nprintf '%s, NO_OPEN_BROWSER=%s' \"$*\" \"${NO_OPEN_BROWSER-unset}\" > \"$HOME/ran\"\n"
+		if err := errors.Join(os.MkdirAll(filepath.Dir(full), 0o755), os.WriteFile(full, []byte(script), 0o755)); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(os.Args[0], full, c.word)
+		cmd.Env = append(os.Environ(), driverMainEnv+"="+c.driver, "HOME="+home, "PATH=/usr/bin:/bin")
+		cmd.Stdin = openPTY(t)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s runs its program on the terminal: %v, %s", c.driver, err, out)
+		}
+		if ran, _ := os.ReadFile(filepath.Join(home, "ran")); string(ran) != c.ran {
+			t.Fatalf("%s opened with %s ran %q, not %q", c.driver, c.word, ran, c.ran)
+		}
 	}
-	s.end()
-	if log, _ := os.ReadFile(filepath.Join(os.Getenv("HOME"), "fake-acp.log")); !strings.Contains(string(log), "login NO_OPEN_BROWSER=1\n") {
-		t.Fatalf("Cursor's login ran with NO_OPEN_BROWSER: %q", log)
-	}
+}
 
-	s = startProgram(t, opencode, "FAKE_OPENCODE")
-	s.expect("hello")
-	s.send(map[string]any{"t": "sign_in", "id": "sgn_2"})
-	if e := s.expect("refused"); e["reason"] != "OpenCode signs in only on its own terminal; open it on the Programs page." {
-		t.Fatalf("OpenCode offers no sign-in: %v", e)
+// openPTY is the end of a pseudo-terminal a program runs on.
+func openPTY(t *testing.T) *os.File {
+	t.Helper()
+	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Skipf("no pseudo-terminal here: %v", err)
 	}
-	s.end()
+	if err := unix.IoctlSetPointerInt(int(master.Fd()), unix.TIOCSPTLCK, 0); err != nil {
+		t.Fatal(err)
+	}
+	n, err := unix.IoctlGetInt(int(master.Fd()), unix.TIOCGPTN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tty, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { master.Close(); tty.Close() })
+	return tty
 }
 
 // An ACP kind reads as the wire's kind of what a run does.

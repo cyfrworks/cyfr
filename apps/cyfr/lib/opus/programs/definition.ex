@@ -242,7 +242,7 @@ defmodule Opus.Programs.Definition do
     %{
       name: "openai-codex",
       title: "OpenAI Codex",
-      sign_in: :terminal,
+      sign_in: :required,
       command: "cyfr-codex codex"
     },
     %{
@@ -286,7 +286,7 @@ defmodule Opus.Programs.Definition do
   @type brain :: %{
           name: String.t(),
           title: String.t(),
-          sign_in: :required | :terminal | :optional,
+          sign_in: :required | :optional,
           command: String.t()
         }
 
@@ -294,11 +294,9 @@ defmodule Opus.Programs.Definition do
   The program brains a person can connect, in the order Aqua's setup
   lists them: each a row whose talk is brain, with a kept folder, named `name`, whose
   command is `command`. `sign_in` says whether the program answers only
-  once signed in to the person's own plan, by a login that names its page
-  (`:required`, `Opus.Brain.sign_in/3`) or by one the person follows on
-  a terminal of the program (`:terminal`, `sign_in_word/0`), or also
-  unsigned, on models of its own that
-  cost nothing (`:optional`). The one source of a brain's install: Set up
+  once signed in to the person's own plan (`:required`), or also unsigned,
+  on models of its own that cost nothing (`:optional`); either way the
+  person signs in on a terminal of the program (`sign_in_word/0`). The one source of a brain's install: Set up
   (`PrismWeb.SetUpComponent`, on the Aqua and Programs pages) makes its
   row from it once the person confirms it, and it runs nothing itself.
   """

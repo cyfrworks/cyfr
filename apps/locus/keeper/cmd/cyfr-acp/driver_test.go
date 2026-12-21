@@ -28,9 +28,15 @@ import (
 	"github.com/cyfr/locus/keeper/internal/toolsock"
 )
 
+// driverMainEnv runs the test binary as the driver it names.
+const driverMainEnv = "CYFR_DRIVER_MAIN"
+
 func TestMain(m *testing.M) {
 	if os.Getenv(fakeEnv) != "" {
 		os.Exit(fakeACP())
+	}
+	if name := os.Getenv(driverMainEnv); name != "" {
+		os.Exit(run(name, os.Args[1:]))
 	}
 	os.Exit(m.Run())
 }
