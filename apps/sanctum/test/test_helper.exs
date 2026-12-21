@@ -27,12 +27,20 @@ Sanctum.Test.Settings.install!()
 
 # The operation table, whose words label what a confirmation shows. The host
 # loads it at its boot, which an umbrella run has done; Sanctum's own build
-# configures no provider, so there the suite loads the empty one, and a
-# detail reads by its own name.
+# configures no provider, so there the suite configures every one Sanctum
+# itself holds and loads those: a confirmation reads here as it does in CYFR.
 try do
   Sanctum.Catalog.operations()
 rescue
-  Sanctum.Catalog.NotLoadedError -> Sanctum.Catalog.load!()
+  Sanctum.Catalog.NotLoadedError ->
+    providers =
+      for module <- Application.spec(:sanctum, :modules),
+          Code.ensure_loaded?(module),
+          Prima.Provider in Keyword.get(module.module_info(:attributes), :behaviour, []),
+          do: module
+
+    Application.put_env(:sanctum, :tool_providers, providers)
+    Sanctum.Catalog.load!()
 end
 
 # The one redaction vocabulary, which the host feeds Phoenix at boot.
