@@ -80,7 +80,7 @@ defmodule Aqua.AvatarTest do
     do: ctx |> Avatar.faces(size, [name]) |> Map.fetch!(name) |> svg()
 
   defp offers(ctx, slot, avatar \\ nil) do
-    {:ok, %{slots: slots}} = Avatar.wardrobe(ctx, "web", avatar, nil)
+    {:ok, %{slots: slots}} = Avatar.wardrobe(ctx, "web", avatar)
     Enum.find(slots, &(&1.slot == slot)).offers
   end
 
@@ -129,7 +129,7 @@ defmodule Aqua.AvatarTest do
              face =~ ~s(fill="#d4a650")
 
     refute face =~ "#82384c"
-    {:ok, %{worn: worn}} = Avatar.wardrobe(ctx, "web", %{"palette" => "plum"}, nil)
+    {:ok, %{worn: worn}} = Avatar.wardrobe(ctx, "web", %{"palette" => "plum"})
     # The slots a character is never without are filled, and no other.
     assert worn |> Map.keys() |> Enum.sort() == ~w(eyes head palette set)
   end
@@ -230,14 +230,14 @@ defmodule Aqua.AvatarTest do
        %{ctx: ctx, actor: actor} do
     own!(ctx, "hat", "crown")
     script = ~s(<svg viewBox="0 0 9 9"><script>alert\(1\)</script></svg>)
-    says = "`bad.svg` holds a script: an avatar part is shapes in plain colours"
+    says = "bad.svg holds a script: an avatar part is shapes in plain colours"
     bad = "aqua/scrolls/mine/skills/avatars/hat/bad.svg"
 
     assert {:error, {:invalid_argument, ^says}} = file(ctx, "skills/avatars/hat/bad.svg", script)
     assert {:error, {:invalid_argument, ^says}} = Arca.Files.write(actor, bad, script)
 
     # Over a part that stands, which is kept as it was.
-    assert {:error, {:invalid_argument, "`crown.svg` holds" <> _}} =
+    assert {:error, {:invalid_argument, "crown.svg holds" <> _}} =
              Arca.Files.write(actor, @crown, script)
 
     assert {:error, {:invalid_argument, _}} =
@@ -251,7 +251,7 @@ defmodule Aqua.AvatarTest do
           {"hat/deep/crown.svg", @square, "is no avatar part"},
           {"crown.svg", @square, "is no avatar part"},
           {"HAT/crown.svg", @square, "is no avatar part"},
-          {"set.json", "{}", "`set.json` names no `canvas`"}
+          {"set.json", "{}", "set.json names no canvas"}
         ] do
       assert {:error, {:invalid_argument, sentence}} =
                file(ctx, "skills/avatars/" <> path, bytes)
@@ -330,7 +330,7 @@ defmodule Aqua.AvatarTest do
 
     # CYFR's own set is what it was, and its parts are not offered in the other.
     refute Enum.any?(offers(ctx, "hat"), &String.starts_with?(&1.ref, "crabs:"))
-    assert {:ok, wardrobe} = Avatar.wardrobe(ctx, "web", %{"set" => "crabs"}, nil)
+    assert {:ok, wardrobe} = Avatar.wardrobe(ctx, "web", %{"set" => "crabs"})
     assert wardrobe.sets == ["crabs", "cyfr"]
     assert wardrobe.add_to == nil
 

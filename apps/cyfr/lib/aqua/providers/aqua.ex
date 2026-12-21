@@ -1078,9 +1078,9 @@ defmodule Aqua.Providers.Aqua do
          :ok <- no_crew_tools(name, args),
          :ok <- no_crew_prompt(name, args),
          :ok <- validate_options(args["options"]),
-         {:ok, args} <- checked_avatar(name, args),
+         {:ok, %{avatar: avatar}} <- checked_avatar(%{name: name, avatar: args["avatar"]}),
          :ok <- one_brain(%{brain_ref: args["brain_ref"], program: args["program"]}) do
-      create_member(ctx, name, args)
+      create_member(ctx, name, Map.put(args, "avatar", avatar))
     end
   end
 
@@ -1098,7 +1098,50 @@ defmodule Aqua.Providers.Aqua do
   # answered) and is refused as a conflict when the prompt has changed
   # since, rather than writing over the other member's words.
   def handle(%Context{} = ctx, %{"action" => "update", "name" => name} = args) do
-    with {:ok, args} <- checked_avatar(name, args), do: update_agent(ctx, name, args)
+    rewrite = fn bytes ->
+      with {:ok, agent} <- AquaAgent.parse(name, bytes),
+           :ok <- check_expected_digest(agent, args["expected_digest"]),
+           {:ok, agent} <- checked_avatar(apply_updates(agent, args)),
+           :ok <- one_brain(agent) do
+        tools = patched_tools(agent.tools, args["tools_add"], args["tools_remove"])
+        options = patched_options(agent.options, args["options_patch"])
+        {:ok, AquaAgent.serialize(%{agent | tools: tools, options: options})}
+      end
+    end
+
+    with :ok <- validate_name(name),
+         :ok <- no_crew_tools(name, args),
+         :ok <- no_crew_prompt(name, args),
+         :ok <- prompt_read(args),
+         :ok <- no_seat_brain(name, args),
+         :ok <- validate_member(name, args),
+         :ok <- one_tools_argument(args),
+         :ok <- validate_tools(args["tools"]),
+         :ok <- validate_tools(args["tools_add"]),
+         :ok <- validate_tools(args["tools_remove"]),
+         :ok <- one_options_argument(args),
+         :ok <- validate_options(args["options"]),
+         :ok <- validate_options_patch(args["options_patch"]),
+         :ok <-
+           Arca.Overlay.update(Sanctum.Context.actor(ctx), AquaPath.agent_file(name), rewrite) do
+      resync_index(ctx)
+      {:ok, %{updated: name}}
+    else
+      {:error, :not_found} ->
+        {:error, {:not_found, "Aqua or crew member", name}}
+
+      {:error, :crew_has_no_prompt} ->
+        {:error, {:conflict, AquaAgent.prompt_refused(name)}}
+
+      {:error, :seat_has_brain} ->
+        {:error, {:conflict, Prima.AgentRef.seat_has_brain()}}
+
+      {:error, reason} when is_binary(reason) ->
+        {:error, reason}
+
+      {:error, reason} ->
+        passthrough_or_unavailable(reason, "aqua.update #{name}")
+    end
   end
 
   # --- delete ---
@@ -1843,62 +1886,15 @@ defmodule Aqua.Providers.Aqua do
     end
   end
 
-  defp update_agent(ctx, name, args) do
-    rewrite = fn bytes ->
-      with {:ok, agent} <- AquaAgent.parse(name, bytes),
-           :ok <- check_expected_digest(agent, args["expected_digest"]),
-           agent = apply_updates(agent, args),
-           :ok <- one_brain(agent) do
-        tools = patched_tools(agent.tools, args["tools_add"], args["tools_remove"])
-        options = patched_options(agent.options, args["options_patch"])
-        {:ok, AquaAgent.serialize(%{agent | tools: tools, options: options})}
-      end
-    end
-
-    with :ok <- validate_name(name),
-         :ok <- no_crew_tools(name, args),
-         :ok <- no_crew_prompt(name, args),
-         :ok <- prompt_read(args),
-         :ok <- no_seat_brain(name, args),
-         :ok <- validate_member(name, args),
-         :ok <- one_tools_argument(args),
-         :ok <- validate_tools(args["tools"]),
-         :ok <- validate_tools(args["tools_add"]),
-         :ok <- validate_tools(args["tools_remove"]),
-         :ok <- one_options_argument(args),
-         :ok <- validate_options(args["options"]),
-         :ok <- validate_options_patch(args["options_patch"]),
-         :ok <-
-           Arca.Overlay.update(Sanctum.Context.actor(ctx), AquaPath.agent_file(name), rewrite) do
-      resync_index(ctx)
-      {:ok, %{updated: name}}
-    else
-      {:error, :not_found} ->
-        {:error, {:not_found, "Aqua or crew member", name}}
-
-      {:error, :crew_has_no_prompt} ->
-        {:error, {:conflict, AquaAgent.prompt_refused(name)}}
-
-      {:error, :seat_has_brain} ->
-        {:error, {:conflict, Prima.AgentRef.seat_has_brain()}}
-
-      {:error, reason} when is_binary(reason) ->
-        {:error, reason}
-
-      {:error, reason} ->
-        passthrough_or_unavailable(reason, "aqua.update #{name}")
-    end
-  end
-
-  # An avatar as it is kept, its colours checked before anything is
-  # written. Aqua is drawn as herself and wears none.
-  defp checked_avatar(name, %{"avatar" => avatar} = args) do
+  # An agent with its avatar as it is kept, each colour checked before
+  # anything is written. Aqua is drawn as herself and wears none.
+  defp checked_avatar(%{name: name, avatar: avatar} = agent) do
     case {AquaPath.soul?(name) and avatar != nil, Aqua.Avatar.check(avatar)} do
       {true, _any} ->
         {:error, {:invalid_argument, "An avatar is a crew member's: Aqua is drawn as herself"}}
 
       {false, {:ok, avatar}} ->
-        {:ok, %{args | "avatar" => avatar}}
+        {:ok, %{agent | avatar: avatar}}
 
       {false, {:error, :avatar_invalid}} ->
         {:error,
@@ -1906,8 +1902,6 @@ defmodule Aqua.Providers.Aqua do
           "An avatar names each part as 'pack:name' and each colour as '#rrggbb'"}}
     end
   end
-
-  defp checked_avatar(_name, args), do: {:ok, args}
 
   defp create_member(ctx, name, args) do
     member = %{

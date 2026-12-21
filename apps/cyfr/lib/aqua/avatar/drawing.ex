@@ -97,12 +97,12 @@ defmodule Aqua.Avatar.Drawing do
 
   # What must be the drawing's own say, or nothing.
   @unless_none %{
-    "filter" => "an effect (`filter`)",
-    "mask" => "an effect (`mask`)",
-    "clip-path" => "an effect (`clip-path`)",
-    "marker-start" => "a reference (`marker`)",
-    "marker-mid" => "a reference (`marker`)",
-    "marker-end" => "a reference (`marker`)",
+    "filter" => "an effect (filter)",
+    "mask" => "an effect (mask)",
+    "clip-path" => "an effect (clip-path)",
+    "marker-start" => "a reference (marker)",
+    "marker-mid" => "a reference (marker)",
+    "marker-end" => "a reference (marker)",
     "stroke-dasharray" => "a dashed line"
   }
 
@@ -111,7 +111,7 @@ defmodule Aqua.Avatar.Drawing do
     "handler" => "a script",
     "listener" => "a script",
     "a" => "a link",
-    "use" => "a reference (`use`)",
+    "use" => "a reference (use)",
     "style" => "a stylesheet",
     "link" => "a stylesheet",
     "image" => "a picture inside it",
@@ -137,11 +137,11 @@ defmodule Aqua.Avatar.Drawing do
     "lineargradient" => "a gradient",
     "radialgradient" => "a gradient",
     "pattern" => "a pattern",
-    "filter" => "an effect (`filter`)",
-    "mask" => "an effect (`mask`)",
-    "clippath" => "an effect (`clipPath`)",
-    "marker" => "a reference (`marker`)",
-    "symbol" => "a reference (`symbol`)"
+    "filter" => "an effect (filter)",
+    "mask" => "an effect (mask)",
+    "clippath" => "an effect (clipPath)",
+    "marker" => "a reference (marker)",
+    "symbol" => "a reference (symbol)"
   }
 
   @named_colours %{
@@ -416,7 +416,7 @@ defmodule Aqua.Avatar.Drawing do
     word = local(name)
 
     refuse(
-      "holds " <> (@refused[word] || @effects[word] || "`<#{name}>`, which CYFR does not draw")
+      "holds " <> (@refused[word] || @effects[word] || "<#{name}>, which CYFR does not draw")
     )
   end
 
@@ -429,10 +429,10 @@ defmodule Aqua.Avatar.Drawing do
     local = local(name)
 
     cond do
-      String.starts_with?(local, "on") -> refuse("holds a script (`#{name}`)")
+      String.starts_with?(local, "on") -> refuse("holds a script (#{name})")
       local in ~w(href src) -> refuse("holds a link")
-      value =~ ~r/url\s*\(|@import|javascript:/i -> refuse("holds a reference (`url`)")
-      name == "style" and value =~ "\\" -> refuse("holds a `style` CYFR cannot read")
+      value =~ ~r/url\s*\(|@import|javascript:/i -> refuse("holds a reference (url)")
+      name == "style" and value =~ "\\" -> refuse("holds a style CYFR cannot read")
       true -> :ok
     end
   end
@@ -474,7 +474,7 @@ defmodule Aqua.Avatar.Drawing do
   defp marked(value) do
     case Colour.parse(value) do
       {:ok, colour} -> colour
-      :error -> refuse("names a main or accent colour that is no `#rrggbb`")
+      :error -> refuse("names a main or accent colour that is no #rrggbb")
     end
   end
 
@@ -483,7 +483,7 @@ defmodule Aqua.Avatar.Drawing do
   defp place(%{"viewBox" => box}) do
     case numbers(box) do
       [x, y, width, height] when width >= 1 and height >= 1 -> {x, y, width, height}
-      _other -> refuse("has a `viewBox` CYFR cannot read")
+      _other -> refuse("has a viewBox CYFR cannot read")
     end
   end
 
@@ -494,7 +494,7 @@ defmodule Aqua.Avatar.Drawing do
     end
   end
 
-  defp place(_unsaid), do: refuse("says no `viewBox`, so its size is not known")
+  defp place(_unsaid), do: refuse("says no viewBox, so its size is not known")
 
   # Every attribute known, or passed over, or refused by its name.
   defp checked(attrs, known) do
@@ -509,7 +509,7 @@ defmodule Aqua.Avatar.Drawing do
         words = @unless_none[name] -> String.trim(value) != "none" and refuse("holds " <> words)
         name in @passed_attributes -> false
         String.starts_with?(name, @passed_prefixes) -> false
-        true -> refuse("holds `#{name}`, which CYFR does not draw")
+        true -> refuse("holds #{name}, which CYFR does not draw")
       end
     end)
   end
@@ -565,7 +565,7 @@ defmodule Aqua.Avatar.Drawing do
     end
   end
 
-  defp declared("transform", _value), do: refuse("holds a transform in its `style`")
+  defp declared("transform", _value), do: refuse("holds a transform in its style")
 
   defp declared(name, value) do
     cond do
@@ -588,7 +588,7 @@ defmodule Aqua.Avatar.Drawing do
   defp layer(nil, _depth), do: false
   defp layer("behind", 1), do: true
   defp layer("behind", _deeper), do: refuse("marks a layer inside a layer")
-  defp layer(_other, _depth), do: refuse("names a layer other than `behind`")
+  defp layer(_other, _depth), do: refuse("names a layer other than behind")
 
   # ---------------------------------------------------------------------------
   # Values
@@ -660,7 +660,7 @@ defmodule Aqua.Avatar.Drawing do
   defp colour(word) do
     case Colour.parse(word) do
       {:ok, colour} -> colour
-      :error -> refuse("holds a colour CYFR cannot read: write it `#rrggbb`")
+      :error -> refuse("holds a colour CYFR cannot read: write it #rrggbb")
     end
   end
 
@@ -847,7 +847,7 @@ defmodule Aqua.Avatar.Drawing do
   # ---------------------------------------------------------------------------
 
   defp no_svg, do: refuse("is not an SVG drawing CYFR can read")
-  defp unread(what), do: refuse("holds a `#{what}` CYFR cannot read")
+  defp unread(what), do: refuse("holds a #{what} CYFR cannot read")
 
   @spec refuse(String.t()) :: no_return()
   defp refuse(words), do: throw({:refused, words})

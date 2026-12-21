@@ -468,9 +468,9 @@ defmodule Aqua do
   defdelegate faces(ctx, size, names \\ []), to: Aqua.Avatar
 
   @doc "What a crew member's avatar is chosen from (`Aqua.Avatar.wardrobe/4`)."
-  @spec wardrobe(Context.t(), String.t(), map() | nil, String.t() | nil) ::
+  @spec wardrobe(Context.t(), String.t(), map() | nil, map()) ::
           {:ok, map()} | {:error, term()}
-  defdelegate wardrobe(ctx, name, avatar, runs_on), to: Aqua.Avatar
+  defdelegate wardrobe(ctx, name, avatar, brain), to: Aqua.Avatar
 
   @doc "The scroll of a pack that holds its avatar parts (`Aqua.Avatar.scroll/1`)."
   @spec avatar_scroll(String.t()) :: String.t()

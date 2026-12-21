@@ -98,7 +98,7 @@ defmodule Aqua.Avatar.Set do
   end
 
   defp canvas(side) when is_integer(side) and side in 16..@max_side, do: {:ok, side}
-  defp canvas(_other), do: {:error, "names no `canvas` from 16 to #{@max_side}"}
+  defp canvas(_other), do: {:error, "names no canvas from 16 to #{@max_side}"}
 
   defp slots([_ | _] = slots, canvas) when length(slots) <= @max_slots do
     with {:ok, read} <- each(slots, &slot(&1, canvas)) do
@@ -108,7 +108,7 @@ defmodule Aqua.Avatar.Set do
     end
   end
 
-  defp slots(_other, _canvas), do: {:error, "names no `slots`, or more than #{@max_slots}"}
+  defp slots(_other, _canvas), do: {:error, "names no slots, or more than #{@max_slots}"}
 
   defp slot(%{"slot" => slot, "title" => title, "box" => box} = map, canvas) do
     with true <- slot_name?(slot) and slot not in @own_keys and title?(title),
@@ -148,12 +148,12 @@ defmodule Aqua.Avatar.Set do
          true <- Enum.all?(choices, &is_map_key(&1.colours, main)) do
       {:ok, %{title: title, main: main, choices: choices}}
     else
-      _other -> {:error, "holds a `palette` CYFR cannot read"}
+      _other -> {:error, "holds a palette CYFR cannot read"}
     end
   end
 
   defp palette(_other),
-    do: {:error, "names no `palette`, or more than #{@max_choices} choices in it"}
+    do: {:error, "names no palette, or more than #{@max_choices} choices in it"}
 
   defp choice(%{"name" => name, "title" => title, "colours" => %{} = colours})
        when map_size(colours) in 1..@max_colours do
@@ -167,7 +167,7 @@ defmodule Aqua.Avatar.Set do
 
   defp colours(list) when is_list(list) and length(list) <= @max_choices do
     with :error <- each(list, &Colour.parse/1),
-         do: {:error, "holds a colour that is no `#rrggbb`"}
+         do: {:error, "holds a colour that is no #rrggbb"}
   end
 
   defp colours(_other), do: {:error, "holds more than #{@max_choices} swatches"}
@@ -175,11 +175,11 @@ defmodule Aqua.Avatar.Set do
   defp glow(%{"default" => _} = glow) when map_size(glow) <= @max_choices do
     case named(glow) do
       {:ok, glow} -> {:ok, Map.new(glow)}
-      :error -> {:error, "holds a `glow` that is no `#rrggbb`"}
+      :error -> {:error, "holds a glow that is no #rrggbb"}
     end
   end
 
-  defp glow(_other), do: {:error, "names no `glow` with a `default`"}
+  defp glow(_other), do: {:error, "names no glow with a `default`"}
 
   defp named(map) do
     each(Enum.sort(map), fn {name, value} ->

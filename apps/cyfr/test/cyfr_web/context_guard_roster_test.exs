@@ -45,7 +45,7 @@ defmodule CyfrWeb.ContextGuardRosterTest do
 
   # Each `handle_event` and `update` that acts on the context runs inside `guard/2`.
   @components ~w(
-    AquaLive.AgentsComponent AquaLive.NotesComponent AquaLive.RestoreComponent
+    AquaLive.AgentsComponent AquaLive.AvatarComponent AquaLive.NotesComponent AquaLive.RestoreComponent
     AquaLive.ScrollsComponent AquaLive.ToolsComponent SettingsLive.CanvasesComponent
     ReportComponent
     CommandPaletteLiveComponent SystemLayer SystemLayer.Walkthrough CanvasLive

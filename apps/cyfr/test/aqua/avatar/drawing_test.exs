@@ -39,33 +39,33 @@ defmodule Aqua.Avatar.DrawingTest do
           {"<script>alert(1)</script>", "a script"},
           {"<SCRIPT>alert(1)</SCRIPT>", "a script"},
           {"<svg:script>alert(1)</svg:script>", "a script"},
-          {~s(<path d="M0 0" onload="alert\(1\)"/>), "a script (`onload`)"},
-          {~s(<g ONCLICK="alert\(1\)"/>), "a script (`ONCLICK`)"},
+          {~s(<path d="M0 0" onload="alert\(1\)"/>), "a script (onload)"},
+          {~s(<g ONCLICK="alert\(1\)"/>), "a script (ONCLICK)"},
           {~s(<a href="https://x.test">#{@part}</a>), "a link"},
           {~s(<path d="M0 0" href="https://x.test"/>), "a link"},
           {~s(<path d="M0 0" xlink:href="//x.test"/>), "a link"},
-          {~s(<use href="#a"/>), "a reference (`use`)"},
+          {~s(<use href="#a"/>), "a reference (use)"},
           {~s(<image href="https://x.test/a.png"/>), "a picture inside it"},
           {"<foreignObject><p>x</p></foreignObject>", "a page inside it"},
           {"<iframe/>", "a page inside it"},
           {"<style>path{fill:red}</style>", "a stylesheet"},
           {"<text>hello</text>", "text"},
           {"hello", "text"},
-          {~s(<path d="M0 0" fill="url\(#a\)"/>), "a reference (`url`)"},
-          {~s(<path d="M0 0" fill="url  \(https://x.test\)"/>), "a reference (`url`)"},
-          {~s(<path d="M0 0" style="fill:URL\(https://x.test\)"/>), "a reference (`url`)"},
-          {~s(<path d="M0 0" style="background:url\(https://x.test\)"/>), "a reference (`url`)"},
-          {~s(<path d="M0 0" style="fill:u\\72l\(x\)"/>), "a `style` CYFR cannot read"},
-          {~s(<path d="M0 0" filter="blur\(4px\)"/>), "an effect (`filter`)"},
-          {~s(<path d="M0 0" style="mask:x"/>), "an effect (`mask`)"},
+          {~s(<path d="M0 0" fill="url\(#a\)"/>), "a reference (url)"},
+          {~s(<path d="M0 0" fill="url  \(https://x.test\)"/>), "a reference (url)"},
+          {~s(<path d="M0 0" style="fill:URL\(https://x.test\)"/>), "a reference (url)"},
+          {~s(<path d="M0 0" style="background:url\(https://x.test\)"/>), "a reference (url)"},
+          {~s(<path d="M0 0" style="fill:u\\72l\(x\)"/>), "a style CYFR cannot read"},
+          {~s(<path d="M0 0" filter="blur\(4px\)"/>), "an effect (filter)"},
+          {~s(<path d="M0 0" style="mask:x"/>), "an effect (mask)"},
           {"<linearGradient/>", "a gradient"},
-          {"<mask/>", "an effect (`mask`)"},
+          {"<mask/>", "an effect (mask)"},
           {~s(<animate attributeName="d"/>), "an animation"},
           {~s(<set attributeName="href" to="x"/>), "an animation"},
           {~s(<path d="M0 0" stroke-dasharray="0.0001"/>), "a dashed line"},
           {~s(<path d="M0 0" display="none"/>), "a hidden shape"},
-          {"<blink/>", "`<blink>`"},
-          {~s(<path d="M0 0" zoom="9"/>), "`zoom`"},
+          {"<blink/>", "<blink>"},
+          {~s(<path d="M0 0" zoom="9"/>), "zoom"},
           {"<?php echo 1 ?>", "a processing instruction"},
           {"<![CDATA[x]]>", "a document type or an entity"}
         ] do
@@ -96,7 +96,7 @@ defmodule Aqua.Avatar.DrawingTest do
           {"<metadata><script>alert(1)</script></metadata>", "a script"},
           {"<defs><g><script/></g></defs>", "a script"},
           {~s(<title onclick="x">t</title>), nil},
-          {~s(<defs><path onload="alert\(1\)"/></defs>), "a script (`onload`)"},
+          {~s(<defs><path onload="alert\(1\)"/></defs>), "a script (onload)"},
           {~s(<desc><a xlink:href="x"/></desc>), "a link"},
           {"<defs><style>x</style></defs>", "a stylesheet"}
         ] do
@@ -131,7 +131,7 @@ defmodule Aqua.Avatar.DrawingTest do
 
     # The first is refused at its first unknown name; the names passed over
     # are read past.
-    assert {:error, "holds `<zq1" <> _} = hd(read)
+    assert {:error, "holds <zq1" <> _} = hd(read)
     assert Enum.count(read, &match?({:ok, _}, &1)) >= 5
   end
 
@@ -203,8 +203,8 @@ defmodule Aqua.Avatar.DrawingTest do
       assert refusal(bytes) == "is not an SVG drawing CYFR can read"
     end
 
-    assert refusal(~s(<svg>#{@part}</svg>)) =~ "says no `viewBox`"
-    assert refusal(~s(<svg viewBox="0 0 0 0">#{@part}</svg>)) =~ "`viewBox`"
+    assert refusal(~s(<svg>#{@part}</svg>)) =~ "says no viewBox"
+    assert refusal(~s(<svg viewBox="0 0 0 0">#{@part}</svg>)) =~ "viewBox"
   end
 
   test "what is written is written anew: a drawing program's leavings and a file's own text are not in it" do

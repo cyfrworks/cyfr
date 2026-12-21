@@ -155,7 +155,7 @@ defmodule Aqua.Avatar do
   defp refusal({[@record], bytes}) do
     case Set.read(bytes) do
       {:ok, _record} -> nil
-      {:error, words} -> refuse("`#{@record}` #{words}")
+      {:error, words} -> refuse("#{@record} #{words}")
     end
   end
 
@@ -163,7 +163,7 @@ defmodule Aqua.Avatar do
     if Set.slot_name?(slot) and part_name(file) != nil do
       case Drawing.read(bytes) do
         {:ok, _drawing} -> nil
-        {:error, words} -> refuse("`#{file}` #{words}: an avatar part is shapes in plain colours")
+        {:error, words} -> refuse("#{file} #{words}: an avatar part is shapes in plain colours")
       end
     else
       misplaced([slot, file])
@@ -176,7 +176,7 @@ defmodule Aqua.Avatar do
     if not String.ends_with?(List.last(rel), ".md"),
       do:
         refuse(
-          "`#{Enum.join(rel, "/")}` is no avatar part: a part is `skills/avatars/<slot>/<name>.svg`"
+          "#{Enum.join(rel, "/")} is no avatar part: a part is skills/avatars/<slot>/<name>.svg"
         )
   end
 
@@ -273,12 +273,12 @@ defmodule Aqua.Avatar do
   the one it wears with a picture of each, its colours, and the avatar as
   it stands, every choice said (`worn`), the one its name picks when it has
   none, and the pack a part of the person's own is added to, nil for a set
-  that was brought in, which is kept as it came. `on` is what the member
-  runs on.
+  that was brought in, which is kept as it came. `brain` is the member's
+  `program` or `brain_ref`, whose light it wears.
   """
-  @spec wardrobe(Context.t(), String.t(), avatar() | nil, String.t() | nil) ::
+  @spec wardrobe(Context.t(), String.t(), avatar() | nil, map()) ::
           {:ok, map()} | {:error, term()}
-  def wardrobe(%Context{} = ctx, name, avatar, on) do
+  def wardrobe(%Context{} = ctx, name, avatar, brain \\ %{}) do
     with {:ok, sets} <- sets(ctx) do
       look = look(sets, avatar, name)
       set = look.set
@@ -306,7 +306,7 @@ defmodule Aqua.Avatar do
          palette: set.record.palette,
          swatches: set.record.swatches,
          worn: said(look),
-         picture: draw(look, drawings, on, 128),
+         picture: draw(look, drawings, runs_on(brain), 128),
          add_to: add_to(sets, set)
        }}
     end

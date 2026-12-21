@@ -731,6 +731,7 @@ defmodule Aqua.Files.ProviderToolTest do
                program: nil,
                model: nil,
                options: %{},
+               avatar: nil,
                disabled: false
              }
     end
@@ -1307,7 +1308,7 @@ defmodule Aqua.Files.ProviderToolTest do
       # CYFR's own pack, as the fill copied it in.
       {:ok, shipped} = Tool.handle("aqua", ctx, %{"action" => "skill_list"})
 
-      assert ~w(artisan browser builder canvas capability-acquisition packs planner research web)
+      assert ~w(artisan avatars browser builder canvas capability-acquisition packs planner research web)
              |> Enum.map(&("cyfr:" <> &1)) == Enum.map(shipped.skills, & &1.name)
 
       by_name = Map.new(shipped.skills, &{&1.name, &1.description})

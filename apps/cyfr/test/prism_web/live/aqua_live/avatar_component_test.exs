@@ -63,7 +63,7 @@ defmodule PrismWeb.AquaLive.AvatarComponentTest do
   test "each choice is written as it is pressed and keeps the rest, a colour of the person's own among them, and Start over takes it off",
        %{view: view, ctx: ctx} do
     picker!(view)
-    {:ok, %{worn: worn}} = Aqua.wardrobe(ctx, "web", nil, nil)
+    {:ok, %{worn: worn}} = Aqua.wardrobe(ctx, "web", nil, %{})
 
     view |> element(@dom <> ~s( button[title="Plum"])) |> render_click()
     assert avatar(ctx) == Map.put(worn, "palette", "plum")
@@ -73,7 +73,7 @@ defmodule PrismWeb.AquaLive.AvatarComponentTest do
 
     view
     |> element(@dom <> "-main-own")
-    |> render_change(%{"key" => "hat.main", "value" => "#abcdef"})
+    |> render_change(%{"of" => "hat.main", "value" => "#abcdef"})
 
     assert %{"hat" => "cyfr:scholar-beret", "hat.main" => "#abcdef", "palette" => "plum"} =
              avatar(ctx)
@@ -95,7 +95,7 @@ defmodule PrismWeb.AquaLive.AvatarComponentTest do
 
     view
     |> element(@dom <> "-palette-own")
-    |> render_change(%{"key" => "palette", "value" => "red;background:url(x)"})
+    |> render_change(%{"of" => "palette", "value" => "red;background:url(x)"})
 
     assert has_element?(view, @dom <> ~s( [data-test="notice"]), "each colour as '#rrggbb'")
     assert avatar(ctx) == nil
@@ -143,8 +143,8 @@ defmodule PrismWeb.AquaLive.AvatarComponentTest do
 
     for {name, bytes, words} <- [
           {"bad.svg", ~s(<svg viewBox="0 0 9 9"><script>x</script></svg>),
-           "`bad.svg` holds a script"},
-          {"photo.svg", <<0xFF, 0xD8, 0xFF, 0xE0>>, "`photo.svg` is not an SVG drawing"}
+           "bad.svg holds a script"},
+          {"photo.svg", <<0xFF, 0xD8, 0xFF, 0xE0>>, "photo.svg is not an SVG drawing"}
         ] do
       add!(view, name, bytes)
       assert has_element?(view, @dom <> ~s( [data-test="notice"]), words)

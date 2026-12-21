@@ -71,7 +71,9 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
     seen = {agent["avatar"], agent["program"], agent["brain_ref"]}
 
     if again or seen != socket.assigns.seen do
-      case Aqua.wardrobe(socket.assigns.context, agent["name"], agent["avatar"], glow(agent)) do
+      brain = %{program: agent["program"], brain_ref: agent["brain_ref"]}
+
+      case Aqua.wardrobe(socket.assigns.context, agent["name"], agent["avatar"], brain) do
         {:ok, wardrobe} ->
           tabs = ["palette" | Enum.map(wardrobe.slots, & &1.slot)]
           tab = if socket.assigns.tab in tabs, do: socket.assigns.tab, else: "palette"
@@ -86,18 +88,6 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
       socket
     end
   end
-
-  # What the member runs on, as a set's glow names it.
-  defp glow(%{"program" => program}) when is_binary(program) and program != "", do: program
-
-  defp glow(%{"brain_ref" => ref}) when is_binary(ref) do
-    case Prima.EntryRef.parse(ref) do
-      {:ok, %{name: name}} -> name
-      _other -> nil
-    end
-  end
-
-  defp glow(_agent), do: nil
 
   # ============================================================================
   # Events
@@ -117,31 +107,38 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
     do: {:noreply, socket |> assign(:said, nil) |> assign(:tab, tab)}
 
   def handle_event("wear", %{"slot" => slot, "ref" => ref}, %{assigns: %{wardrobe: %{}}} = socket) do
-    if Enum.any?(socket.assigns.wardrobe.slots, &(&1.slot == slot)) do
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
       worn = Map.drop(socket.assigns.wardrobe.worn, [slot, slot <> ".main", slot <> ".accent"])
-      write(socket, if(ref == "", do: worn, else: Map.put(worn, slot, ref)))
-    else
-      {:noreply, socket}
-    end
+
+      if Enum.any?(socket.assigns.wardrobe.slots, &(&1.slot == slot)),
+        do: {:noreply, written(socket, if(ref == "", do: worn, else: Map.put(worn, slot, ref)))},
+        else: {:noreply, socket}
+    end)
   end
 
   # A colour of the character's or of a part's; an empty one is the
   # drawing's own again. The writer checks that it is a colour.
   def handle_event(
         "colour",
-        %{"key" => key, "value" => value},
+        %{"of" => of, "value" => value},
         %{assigns: %{wardrobe: %{}}} = socket
       )
-      when is_binary(key) and is_binary(value) do
-    worn = socket.assigns.wardrobe.worn
-    write(socket, if(value == "", do: Map.delete(worn, key), else: Map.put(worn, key, value)))
+      when is_binary(of) and is_binary(value) do
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      worn = socket.assigns.wardrobe.worn
+      worn = if value == "", do: Map.delete(worn, of), else: Map.put(worn, of, value)
+      {:noreply, written(socket, worn)}
+    end)
   end
 
   def handle_event("set", %{"set" => set}, %{assigns: %{wardrobe: %{sets: sets}}} = socket) do
-    if set in sets, do: write(socket, %{"set" => set}), else: {:noreply, socket}
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      {:noreply, if(set in sets, do: written(socket, %{"set" => set}), else: socket)}
+    end)
   end
 
-  def handle_event("start_over", _params, socket), do: write(socket, nil)
+  def handle_event("start_over", _params, socket),
+    do: CyfrWeb.ContextGuard.guard(socket, &{:noreply, written(&1, nil)})
 
   # The upload's own form: its file is written once it is here (`landed/3`).
   def handle_event("part_chosen", _params, socket), do: {:noreply, assign(socket, :said, nil)}
@@ -173,12 +170,6 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
     end)
   end
 
-  defp write(socket, avatar) do
-    CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      {:noreply, socket |> assign(:said, nil) |> written(avatar)}
-    end)
-  end
-
   defp written(socket, avatar) do
     agent = socket.assigns.agent
 
@@ -193,6 +184,7 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
         socket
         |> assign(:chosen, {avatar, List.delete([agent["avatar"] | over], avatar)})
         |> assign(:agent, Map.put(agent, "avatar", avatar))
+        |> assign(:said, nil)
         |> read(true)
 
       {:error, reason} ->
@@ -275,13 +267,13 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
 
     ~H"""
     <section id={@dom} aria-label="Avatar" class="space-y-3">
-      <div class="flex items-center gap-3">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
         <.face
           src={if @open && @wardrobe, do: @wardrobe.picture, else: @face}
-          class={if @open, do: "h-24 w-24", else: "h-12 w-12"}
+          class={if @open, do: "h-20 w-20 md:h-24 md:w-24", else: "h-12 w-12"}
         />
         <p class="text-note font-medium text-text-primary">Avatar</p>
-        <span class="ml-auto flex items-center gap-1">
+        <span class="ml-auto flex shrink-0 items-center gap-1">
           <button
             :if={@open and @agent["avatar"] != nil}
             id={@dom <> "-start-over"}
@@ -349,7 +341,7 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
         <.colours
           :if={@slot == nil}
           id={@dom <> "-palette"}
-          key="palette"
+          of="palette"
           label={@wardrobe.palette.title}
           chosen={@wardrobe.worn["palette"]}
           choices={
@@ -417,12 +409,13 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
           >
             {words}
           </p>
+          <.notice said={@said} />
 
           <%= if worn = Enum.find(@slot.offers, &(&1.ref == @wardrobe.worn[@slot.slot])) do %>
             <.colours
               :for={tone <- worn.tones}
               id={@dom <> "-" <> tone}
-              key={@slot.slot <> "." <> tone}
+              of={@slot.slot <> "." <> tone}
               label={if tone == "main", do: "Colour", else: "Trim"}
               chosen={@wardrobe.worn[@slot.slot <> "." <> tone]}
               choices={Enum.map(@wardrobe.swatches, &{&1, &1, &1})}
@@ -444,13 +437,13 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
           <% end %>
         </div>
       </div>
-      <.notice said={@said} />
+      <.notice :if={@slot == nil} said={@said} />
     </section>
     """
   end
 
   attr :id, :string, required: true
-  attr :key, :string, required: true
+  attr :of, :string, required: true
   attr :label, :string, required: true
   attr :chosen, :any, required: true
   attr :choices, :list, required: true
@@ -474,7 +467,7 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
           :if={@as_drawn}
           type="button"
           phx-click="colour"
-          phx-value-key={@key}
+          phx-value-of={@of}
           phx-value-value=""
           phx-target={@myself}
           aria-pressed={to_string(@chosen == nil)}
@@ -492,7 +485,7 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
           :for={{value, title, colour} <- @choices}
           type="button"
           phx-click="colour"
-          phx-value-key={@key}
+          phx-value-of={@of}
           phx-value-value={value}
           phx-target={@myself}
           title={title}
@@ -505,19 +498,20 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
           ]}
         />
         <form id={@id <> "-own"} phx-change="colour" phx-auto-recover="ignore" phx-target={@myself}>
-          <input type="hidden" name="key" value={@key} />
-          <input
-            type="color"
-            name="value"
-            value={@own || elem(hd(@choices), 2)}
-            phx-debounce="300"
-            title="Your own colour"
-            aria-label={"Your own colour: " <> @label}
-            class={[
-              "block h-8 w-10 cursor-pointer rounded-md border border-border-control bg-surface-raised p-0.5",
-              @own && "ring-2 ring-text-primary ring-offset-2 ring-offset-surface-base"
-            ]}
-          />
+          <input type="hidden" name="of" value={@of} />
+          <label class="flex items-center gap-1.5 text-label text-text-secondary">
+            Your own<input
+              type="color"
+              name="value"
+              value={@own || elem(hd(@choices), 2)}
+              phx-debounce="300"
+              aria-label={"Your own colour: " <> @label}
+              class={[
+                "block h-8 w-10 cursor-pointer rounded-md border border-border-control bg-surface-raised p-0.5",
+                @own && "ring-2 ring-text-primary ring-offset-2 ring-offset-surface-base"
+              ]}
+            />
+          </label>
         </form>
       </div>
     </div>
