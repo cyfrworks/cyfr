@@ -1035,8 +1035,10 @@ defmodule Opus.Brain do
 
   @doc """
   Check that the program of the brain's row `row_id` at `epoch` answers on
-  `model`, or on its own default for nil: one short question it answers
-  with no tool and keeps nothing of, for a person at a screen. `:ok`
+  `model`, or on its own default for nil: one short question it keeps
+  nothing of, for a person at a screen, with every tool off that the
+  program has a switch for (`Opus.Brain.Wire`, `check`: Codex has two it
+  has none for, so its check may cost more than one model call). `:ok`
   once it answered, `{:error, {:refused, reason}}` when it did not,
   `reason` the driver's kind and the words the program gave with its error,
   masked and bounded. However it ends, its end is known of the program (moduledoc,
