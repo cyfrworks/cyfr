@@ -35,7 +35,12 @@
 //   `read` calls CYFR's `files` through its server, as a person whose
 //   settings allow that server has it, and replies with the answer; `ask`
 //   asks for a permission first (`session/request_permission`), as agy does
-//   otherwise, and goes on only once it is answered; `slow` streams a
+//   otherwise, and goes on only once it is answered; `question` asks leave
+//   to run its own command, `form` asks its questions by an ACP form where
+//   the client advertised forms (each as 1.6.1 asked), and `withdraw` asks
+//   leave and withdraws the request by ACP's `$/cancel_request`: each
+//   answer is added to `~/answers.jsonl` as it is read, and the reply says
+//   it; `slow` streams a
 //   first part and waits for a second prompt, which steers the turn: the
 //   earlier prompt answers `end_turn` at once, with no usage, or with the
 //   counts so far while a call of a server's is open (as agy was measured
@@ -131,6 +136,50 @@ function ask(method, params) {
   const id = String(++asked);
   out({ jsonrpc: '2.0', method, params, id });
   return new Promise((resolve) => waiting.set(id, resolve));
+}
+
+// The client's capabilities, as its initialize gave them.
+let client = {};
+
+// keep adds an answer to one of its own questions to `~/answers.jsonl`.
+function keep(response) {
+  fs.appendFileSync(path.join(home, 'answers.jsonl'), JSON.stringify({ result: response.result, error: response.error }) + '\n');
+}
+
+// said replies and says the words were a question's turn.
+const said = (text) => { reply(text); return true; };
+
+// asks runs a turn of the program's own questions, as agy 1.6.1 asked them,
+// and says whether the words were one.
+async function asks(words) {
+  if (words.includes('form')) {
+    if (!client.elicitation?.form) return said('Which package manager, and which tests?');
+    const call = { sessionUpdate: 'tool_call', toolCallId: `call_${crypto.randomInt(2 ** 47)}`, name: 'ask_question', status: 'in_progress', kind: 'other', title: 'Run ask_question' };
+    update(call);
+    const answered = await ask('elicitation/create', { sessionId: session.id, toolCallId: call.toolCallId, mode: 'form', message: 'The agent has 2 questions.',
+      requestedSchema: { type: 'object', properties: {
+        q1: { type: 'string', title: 'Which package manager?', oneOf: [{ const: '1', title: 'Bun' }, { const: '2', title: 'npm' }] },
+        q1_other: { type: 'string', title: 'Other', description: 'Optional free-form answer to: Which package manager?' },
+        q2: { type: 'array', title: 'Which tests?', items: { anyOf: [{ const: '1', title: 'unit' }, { const: '2', title: 'e2e' }] } },
+        q2_other: { type: 'string', title: 'Other', description: 'Optional free-form answer to: Which tests?' } } } });
+    keep(answered);
+    update({ ...call, sessionUpdate: 'tool_call_update', status: 'completed' });
+    return said(`The person ${answered.result?.action}: ${JSON.stringify(answered.result?.content ?? null)}`);
+  }
+  if (!words.includes('question') && !words.includes('withdraw')) return false;
+  const call = { sessionUpdate: 'tool_call', toolCallId: `call_${crypto.randomInt(2 ** 47)}`, name: 'run_command', status: 'pending', kind: 'execute',
+    title: 'echo hi > made.txt', rawInput: { CommandLine: 'echo hi > made.txt', toolSummary: 'Make a file' } };
+  update(call);
+  const asking = ask('session/request_permission', { sessionId: session.id, toolCall: call,
+    options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] });
+  if (words.includes('withdraw')) out({ jsonrpc: '2.0', method: '$/cancel_request', params: { requestId: String(asked) } });
+  const answered = await asking;
+  keep(answered);
+  if (answered.result?.outcome?.outcome === 'cancelled') return true;
+  const allowed = answered.result?.outcome?.optionId === 'allow';
+  update({ ...call, sessionUpdate: 'tool_call_update', status: allowed ? 'completed' : 'failed' });
+  reply(answered.error ? 'I went on without leave.' : allowed ? 'The command ran.' : 'The person denied the command.');
+  return true;
 }
 
 function options() {
@@ -257,6 +306,8 @@ async function turn(words, params, earlier) {
     const blocks = params.prompt.filter((b) => b.type === 'text').length;
     reply(`Hello from the fake Antigravity: session ${session.id}, opened by ${openedBy}, model ${current.model}, effort ${current.thought_level}, mode ${current.mode}, `
       + `tools ${offered().join(',')}, blocks ${blocks}, earlier ${earlier}, instructions ${JSON.stringify(embedded)}.`);
+  } else if (await asks(words)) {
+    // The program's own questions.
   } else if (words.includes('read') || words.includes('ask')) {
     const server = [...servers.entries()].find(([, s]) => s.tools.some((t) => t.name === 'files'));
     if (!server) return reply('No files tool was offered.');
@@ -306,6 +357,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   };
   switch (message.method) {
     case 'initialize':
+      client = p.clientCapabilities || {};
       return answer(message.id, { protocolVersion: 1, agentCapabilities: CAPABILITIES, agentInfo: { name: 'Antigravity ACP Server', version: '1.5.28' },
         authMethods: [{ id: 'oauth-personal', name: 'Log in with Google', description: 'Log in with your Google account' }] });
     case 'session/new':

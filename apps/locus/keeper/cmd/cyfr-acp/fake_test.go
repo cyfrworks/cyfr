@@ -81,9 +81,16 @@ import (
 //	pendingcall  runs a call it leaves pending at the turn's end, then replies
 //	pendingdone  completes that call in this later prompt, then replies
 //	question  runs a tool of its own and asks the person for a permission,
-//	          and says nothing more; the answer is kept in
+//	          then says what it was answered; the answer is kept in
 //	          `$HOME/fake-question.json` as it is read, before any later
-//	          line is. `form` asks by a form instead
+//	          line is. `form` asks by a form instead (fakeForm), `urlform`
+//	          by a form of ACP's address mode, `deepform` by a form with a
+//	          field no schema type of ACP's has; `withdraw` withdraws the
+//	          question by ACP's `$/cancel_request`, and `giveup` ends the
+//	          turn while it waits; `many` offers seventeen options
+//	ourcall   asks leave for a call of CYFR's own server, the session's
+//	          first, and says what it was answered; `theircall NAME` for a
+//	          call of the server NAME
 //
 // It writes a canary to its standard error and its tier, which the driver
 // must never pass on. FAKE_SIGNED_OUT answers every session and prompt
@@ -100,6 +107,7 @@ import (
 // FAKE_STEER_FAIL answers a second prompt with that code at once, and
 // FAKE_CONFIRM_LATE confirms a steer only after the turn's call reached the
 // socket; FAKE_BAD_SESSION answers session/new with no session id;
+// FAKE_ASK_AT_NEW asks a permission before it answers session/new;
 // FAKE_HOLD keeps running after its input ends, until a TERM, and
 // FAKE_DEAF_CANCEL answers no cancel. FAKE_LISTING changes its listing of
 // its sessions: `error` refuses it, `endless` never ends, `torn` answers no
@@ -421,18 +429,76 @@ func fakeACP() int {
 			state.Unlock()
 			write(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32603, "message": "HARNESS-WORDS Internal error",
 				"data": json.RawMessage(strings.TrimPrefix(words, "rpcdata:"))}})
-		case strings.Contains(words, "question"), strings.Contains(words, "form"):
+		case strings.Contains(words, "question"), strings.Contains(words, "form"), strings.Contains(words, "withdraw"), strings.Contains(words, "giveup"):
 			call := map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call_write", "name": "write_file", "title": "Write export.sql", "kind": "edit",
 				"status": "in_progress", "locations": []any{map[string]any{"path": "export.sql"}}}
 			chunk("I need to write. ")
 			update(call)
-			method, params := "session/request_permission", map[string]any{"sessionId": state.session, "toolCall": call,
-				"options": []any{map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, map[string]any{"optionId": "deny", "name": "Deny", "kind": "reject_once"}}}
-			if strings.Contains(words, "form") {
+			method, params := "session/request_permission", map[string]any{"sessionId": state.session, "toolCall": call, "options": fakeOptions(words)}
+			switch {
+			case strings.Contains(words, "urlform"):
+				method, params = "elicitation/create", map[string]any{"sessionId": state.session, "mode": "url", "elicitationId": "e1",
+					"url": "https://example.com/connect", "message": "Connect your account."}
+			case strings.Contains(words, "deepform"):
 				method, params = "elicitation/create", map[string]any{"sessionId": state.session, "mode": "form", "message": "Which database?",
-					"requestedSchema": map[string]any{"type": "object", "properties": map[string]any{"db": map[string]any{"type": "string"}}}}
+					"requestedSchema": json.RawMessage(`{"type":"object","properties":{"db":{"type":"object"}}}`)}
+			case strings.Contains(words, "form") && !func() bool { state.Lock(); defer state.Unlock(); return formsAdvertised(state.capabilities) }():
+				// ACP's agent never asks a form of a client that did not
+				// advertise forms: it asks in its words instead.
+				reply("Which database? Say it in your reply.")
+				return
+			case strings.Contains(words, "form"):
+				method, params = "elicitation/create", map[string]any{"sessionId": state.session, "mode": "form", "message": "Which database?",
+					"toolCallId": "call_write", "requestedSchema": json.RawMessage(fakeForm)}
 			}
-			ask("q2", method, params)
+			id := "q2"
+			ch := make(chan json.RawMessage, 1)
+			answersMu.Lock()
+			answers[id] = ch
+			answersMu.Unlock()
+			write(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+			switch {
+			case strings.Contains(words, "withdraw"):
+				// The program settles the question itself and says so.
+				write(map[string]any{"jsonrpc": "2.0", "method": "$/cancel_request", "params": map[string]any{"requestId": id}})
+			case strings.Contains(words, "giveup"):
+				// It ends its turn while the question waits.
+				reply("I went on without an answer.")
+			}
+			got := <-ch
+			var a struct {
+				Result, Error json.RawMessage
+			}
+			_ = json.Unmarshal(got, &a)
+			state.Lock()
+			open := state.active != nil
+			state.Unlock()
+			if open {
+				reply(fmt.Sprintf("the person answered %s%s", a.Result, a.Error))
+			}
+		case strings.Contains(words, "ourcall"), strings.Contains(words, "theircall"):
+			// A prompt for a call of an MCP server's: CYFR's own, or a
+			// person's server of a name like it.
+			state.Lock()
+			server := ""
+			if servers, _ := state.opened["mcpServers"].([]any); len(servers) > 0 {
+				server, _ = servers[0].(map[string]any)["name"].(string)
+			}
+			state.Unlock()
+			if strings.Contains(words, "theircall") {
+				server = strings.TrimPrefix(strings.TrimPrefix(words, "theircall"), " ")
+			}
+			call := map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call_mcp", "name": "call_mcp_tool", "title": "MCP Tool files", "kind": "execute",
+				"status": "pending", "rawInput": map[string]any{"ServerName": server, "ToolName": "files", "Arguments": map[string]any{"path": "a"}}}
+			if oc {
+				call = map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call_mcp", "name": server + "_files", "title": server + "_files", "kind": "other",
+					"status": "pending", "rawInput": map[string]any{"path": "a"}}
+			}
+			update(call)
+			got := ask("q2", "session/request_permission", map[string]any{"sessionId": state.session, "toolCall": call, "options": fakeOptions(words)})
+			var a struct{ Result json.RawMessage }
+			_ = json.Unmarshal(got, &a)
+			reply(fmt.Sprintf("the program was answered %s for server %s", a.Result, server))
 		case words == "agyfail":
 			// As agy ends a turn its model service failed: one chunk, then
 			// end_turn with no usage.
@@ -824,7 +890,7 @@ func fakeACP() int {
 			}
 			switch {
 			case m.Method == "" && len(m.ID) > 0:
-				if idKey(m.ID) == "q2" {
+				if strings.HasPrefix(idKey(m.ID), "q") {
 					_ = os.WriteFile(filepath.Join(home, "fake-question.json"), line, 0o600)
 					logLine("answered")
 				}
@@ -892,6 +958,10 @@ func fakeACP() int {
 				cwd, _ := m.Params["cwd"].(string)
 				fakeKeep(home, append(fakeSessions(home), [2]string{state.session, cwd}))
 				logLine("new " + state.session)
+				if os.Getenv("FAKE_ASK_AT_NEW") != "" {
+					write(map[string]any{"jsonrpc": "2.0", "id": "q9", "method": "session/request_permission", "params": map[string]any{"sessionId": state.session,
+						"toolCall": map[string]any{"toolCallId": "call_x", "title": "Set up"}, "options": fakeOptions("")}})
+				}
 				if !oc && !cur {
 					// Antigravity lists no session before its first prompt,
 					// though it loads and removes one.
@@ -1270,3 +1340,38 @@ func fakeServers() int {
 // agyFailureText is the chunk agy 1.5.16, 1.5.26 and 1.6.1 each wrote for a
 // model request that failed, which reads as any words of the model's do.
 const agyFailureText = "\n⚠ agent executor error: generating and executing: Error 503, Message: The model is overloaded. Please try again later., Status: UNAVAILABLE, Details: []\n"
+
+// fakeForm is the stand-in's form, of each field type ACP's schema has, as
+// Antigravity 1.6.1 and OpenCode 2.6.6 asked theirs: a pick of one with
+// titled options and its own words beside it, a pick of several, a number,
+// an integer and a yes or no.
+const fakeForm = `{"type":"object","properties":{` +
+	`"pm":{"type":"string","title":"Which package manager?","oneOf":[{"const":"1","title":"Bun"},{"const":"2","title":"npm"}]},` +
+	`"pm_other":{"type":"string","title":"Other","description":"Optional free-form answer"},` +
+	`"tests":{"type":"array","title":"Which tests?","items":{"anyOf":[{"const":"unit","title":"Unit"},{"const":"e2e","title":"End to end"}]}},` +
+	`"plain":{"type":"string","enum":["a","b"]},` +
+	`"ratio":{"type":"number","title":"Ratio"},"count":{"type":"integer","title":"Count"},"ok":{"type":"boolean","title":"Go on?"}},` +
+	`"required":["pm"]}`
+
+// fakeOptions are a permission's options: Antigravity's two, or seventeen
+// for `many`.
+func fakeOptions(words string) []any {
+	options := []any{map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+		map[string]any{"optionId": "always", "name": "Always allow", "kind": "allow_always"},
+		map[string]any{"optionId": "deny", "name": "Deny", "kind": "reject_once"}}
+	if !strings.Contains(words, "many") {
+		return options
+	}
+	for i := len(options); i < 17; i++ {
+		options = append(options, map[string]any{"optionId": fmt.Sprintf("o%d", i), "name": fmt.Sprintf("Option %d", i), "kind": "reject_once"})
+	}
+	return options
+}
+
+// formsAdvertised says the client advertised elicitation's form mode, as
+// ACP has it: an object present and not null.
+func formsAdvertised(capabilities map[string]any) bool {
+	elicitation, _ := capabilities["elicitation"].(map[string]any)
+	form, ok := elicitation["form"].(map[string]any)
+	return ok && form != nil
+}

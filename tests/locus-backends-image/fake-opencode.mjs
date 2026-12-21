@@ -42,7 +42,12 @@
 //   names one, as the session keeps them, and
 //   how many prompts the session held before; `read` calls CYFR's `files` from
 //   inside its own tool `execute`, as OpenCode calls every MCP tool, and
-//   replies with the answer; `slow` streams a first part and waits a while. A
+//   replies with the answer; `question` asks leave to read `x.env` and
+//   `form` asks its question tool's questions by an ACP form where the
+//   client advertised forms (each as 2.6.6 asked), and `withdraw` asks leave
+//   and withdraws the request by ACP's `$/cancel_request`: each answer is
+//   added to `~/answers.jsonl` as it is read, and the reply says it;
+//   `slow` streams a first part and waits a while. A
 //   second prompt while one runs is refused -32603. Each reply
 //   streams as agent message chunks, then the prompt's answer with its
 //   usage: no cache writes, its output without its thoughts. A retry notice
@@ -188,6 +193,57 @@ let active = null;
 let messageId = null;
 const usage = (text) => ({ inputTokens: 12, outputTokens: text.length + 1, thoughtTokens: 3, cachedReadTokens: 5, totalTokens: 21 + text.length });
 
+// The client's capabilities, as its initialize gave them, and the program's
+// own requests of the client, by number ids from 0 as OpenCode's.
+let client = {};
+let asked = -1;
+const waiting = new Map();
+function ask(method, params) {
+  const id = ++asked;
+  out({ jsonrpc: '2.0', id, method, params });
+  return new Promise((resolve) => waiting.set(id, resolve));
+}
+
+// keep adds an answer to one of its own questions to `~/answers.jsonl`.
+function keep(response) {
+  fs.appendFileSync(path.join(home, 'answers.jsonl'), JSON.stringify({ result: response.result, error: response.error }) + '\n');
+}
+
+// said replies and says the words were a question's turn.
+const said = (text) => { reply(text); return true; };
+
+// asks runs a turn of the program's own questions, as OpenCode 2.6.6 asked
+// them, and says whether the words were one.
+async function asks(words) {
+  if (words.includes('form')) {
+    if (!client.elicitation?.form) return said('Which package manager?');
+    const id = `call_${crypto.randomInt(2 ** 47)}`;
+    update({ sessionUpdate: 'tool_call', toolCallId: id, name: 'question', title: 'question', kind: 'other', status: 'pending', locations: [], rawInput: {} });
+    const answered = await ask('elicitation/create', { mode: 'form', sessionId: session.id, toolCallId: id, message: 'Questions',
+      requestedSchema: { type: 'object', properties: {
+        q0: { type: 'string', title: 'PM', description: 'Which package manager?', oneOf: [{ const: 'Bun', title: 'Bun', description: 'fast' }, { const: 'npm', title: 'npm', description: 'plain' }] },
+        q0_custom: { type: 'string', title: 'PM (other)', description: 'Type your own answer' } }, required: [] } });
+    keep(answered);
+    update({ sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed' });
+    return said(`The person ${answered.result?.action}: ${JSON.stringify(answered.result?.content ?? null)}`);
+  }
+  if (!words.includes('question') && !words.includes('withdraw')) return false;
+  const id = `call_${crypto.randomInt(2 ** 47)}`;
+  const where = path.join(home, 'x.env');
+  const call = { toolCallId: id, name: 'read', title: where, kind: 'read', status: 'pending', locations: [{ path: where }], rawInput: { path: where } };
+  update({ sessionUpdate: 'tool_call', ...call });
+  const asking = ask('session/request_permission', { sessionId: session.id, toolCall: call,
+    options: [{ optionId: 'once', kind: 'allow_once', name: 'Allow once' }, { optionId: 'always', kind: 'allow_always', name: 'Always allow' }, { optionId: 'reject', kind: 'reject_once', name: 'Reject' }] });
+  if (words.includes('withdraw')) out({ jsonrpc: '2.0', method: '$/cancel_request', params: { requestId: asked } });
+  const answered = await asking;
+  keep(answered);
+  if (answered.result?.outcome?.outcome === 'cancelled') return true;
+  const allowed = ['once', 'always'].includes(answered.result?.outcome?.optionId);
+  update({ sessionUpdate: 'tool_call_update', toolCallId: id, status: allowed ? 'completed' : 'failed' });
+  reply(answered.error ? 'I went on without leave.' : allowed ? 'Read x.env.' : 'The user declined this tool call.');
+  return true;
+}
+
 function finish(result) {
   const id = active;
   active = null;
@@ -222,6 +278,7 @@ async function turn(words, texts, earlier) {
     active = null;
     return fail(id, -32603, 'Internal error: this check could run a tool, or is of another model', { service: 'session' });
   }
+  if (await asks(words)) return undefined;
   if (words.includes('hello')) {
     const end = toolCall(`call_${crypto.randomInt(2 ** 47)}`, 'read', 'read', { path: path.join(home, 'notes.md') });
     fs.readFileSync(path.join(home, 'notes.md'), 'utf8');
@@ -255,10 +312,15 @@ let turns = Promise.resolve();
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const message = JSON.parse(line);
   const p = message.params || {};
-  if (message.method === undefined) return undefined;
+  if (message.method === undefined) {
+    waiting.get(message.id)?.(message);
+    waiting.delete(message.id);
+    return undefined;
+  }
   const held = (id) => readSession(id) !== undefined;
   switch (message.method) {
     case 'initialize':
+      client = p.clientCapabilities || {};
       return answer(message.id, { protocolVersion: 1, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true, sse: false },
         promptCapabilities: { embeddedContext: true, image: true },
         sessionCapabilities: { additionalDirectories: {}, close: {}, delete: {}, fork: {}, list: {}, resume: {} }, _meta: { 'opencode/child-session-updates': true } },

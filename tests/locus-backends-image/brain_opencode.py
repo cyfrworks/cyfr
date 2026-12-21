@@ -48,6 +48,11 @@ exactly its members.
   turn's `idle`.
 - A second run session of the same home at once binds a socket of its
   own: each session's ask is answered in its own session.
+- Each question of OpenCode's in a turn, leave to read a file and its
+  question tool's questions as an ACP form, goes out as one `question` in
+  its words and options, and its person's `reply` is its answer, once: a
+  choice, a form filled, a decline. A question it withdraws is `unasked`,
+  and a Stop cancels a waiting one with the turn.
 - A new process, started resuming the session, holds it: the session's
   history, the start's tools and instructions, and `held` naming none.
 - A resume of a session no page of the store's listing has is `gone`, and a fresh start runs in the same driver.
@@ -184,6 +189,71 @@ def fresh_turn(d, work, post, words):
     d.expect("accepted", f"the work before {post} is accepted, writing nothing")
     d.send({"t": "post", "id": post, "work": work, "content": [{"type": "text", "text": words}]})
     return d.until("idle")
+
+def questions(c, stack, d, gen, permission, form, filled, mine):
+    """The program's own questions in a turn of `d`, a session at `gen`: a
+    permission and a form, each carried in the program's words and options
+    and answered by the person alone; a form declined; a question the
+    program withdraws; and one a Stop cancels. Each answer the program read
+    is the last line of its `~/answers.jsonl`."""
+    def last_answer():
+        return json.loads(probe_run(c, "answers", 'tail -n 1 "$HOME/answers.jsonl"'))
+
+    def asked(post, words):
+        d.send({"t": "post", "id": post, "work": WORK, "content": [{"type": "text", "text": words}]})
+        got = d.until("question")
+        expect(got[0] == {"t": "accepted", "id": post}, f"{post}: the post is accepted", got)
+        return got[-1]
+
+    def reply(question, rid, **outcome):
+        d.send({"t": "reply", "id": rid, "question": question["question"], **outcome})
+        return d.event()
+
+    q = asked("stp_q_permission", "question")
+    expect(q == {"t": "question", "gen": gen, "work": WORK, "question": q["question"], **permission},
+           "a permission goes out in the program's words, exactly its options in its order, and the call it is for", q)
+    d.send({"t": "post", "id": "stp_q_later", "work": WORK, "content": [{"type": "text", "text": "and this"}]})
+    expect(d.event() == {"t": "later", "id": "stp_q_later"}, "a post while the question waits is later")
+    expect(probe_run(c, "answers-none", 'test -e "$HOME/answers.jsonl" && echo some || echo none').strip() == "none",
+           "nothing answers the question while it waits")
+    deny = [o for o in permission["options"] if o["is"] == "reject_once"][0]["id"]
+    expect(reply(q, "stp_r_permission", outcome="chosen", choice=deny) == {"t": "accepted", "id": "stp_r_permission"},
+           "the person's choice is accepted")
+    d.until("idle")
+    expect(last_answer() == {"result": {"outcome": {"outcome": "selected", "optionId": deny}}},
+           "the program has the person's choice, once", last_answer())
+    expect(reply(q, "stp_r_again", outcome="chosen", choice=deny)["t"] == "refused", "a second reply is refused")
+
+    q = asked("stp_q_form", "form")
+    expect(q == {"t": "question", "gen": gen, "work": WORK, "question": q["question"], **form},
+           "a form goes out in the program's words, a field per property in its order, with its decline", q)
+    expect(reply(q, "stp_r_form", outcome="submitted", form=filled) == {"t": "accepted", "id": "stp_r_form"},
+           "a form that fits is accepted")
+    said = [e["text"] for e in d.until("idle") if e["t"] == "said"]
+    expect(last_answer() == {"result": {"action": "accept", "content": filled}} and said == [f"The person accept: {json.dumps(filled, separators=(',', ':'))}"],
+           "the program has the form as filled, and its turn goes on", (last_answer(), said))
+    expect(not [line for line in d.lines if mine in line and json.loads(line)["t"] not in ("text", "said")],
+           "no line of the driver's carries a value of the form, but the program's own words")
+
+    q = asked("stp_q_decline", "form")
+    expect(reply(q, "stp_r_decline", outcome="declined") == {"t": "accepted", "id": "stp_r_decline"}, "a decline is accepted")
+    d.until("idle")
+    expect(last_answer() == {"result": {"action": "decline"}}, "the program has the person's decline", last_answer())
+
+    d.send({"t": "post", "id": "stp_q_withdraw", "work": WORK, "content": [{"type": "text", "text": "withdraw"}]})
+    got = d.until("idle")
+    q = [e for e in got if e["t"] == "question"]
+    expect(len(q) == 1 and [e for e in got if e["t"] == "unasked"] == [{"t": "unasked", "gen": gen, "work": WORK, "question": q[0]["question"]}],
+           "a question the program withdraws is unasked", got)
+    expect(last_answer() == {"error": {"code": -32800, "message": "Request cancelled"}},
+           "its request is answered as ACP has the side that receives the cancel answer it", last_answer())
+    expect(reply(q[0], "stp_r_late", outcome="chosen", choice=deny)["t"] == "refused", "a reply to it after is refused")
+
+    asked("stp_q_stop", "question")
+    d.close()
+    eventually(lambda: not harnesses(stack), "the stopped program to end")
+    expect(last_answer() == {"result": {"outcome": {"outcome": "cancelled"}}},
+           "a Stop cancels the turn and the question with it, never deciding it", last_answer())
 
 
 def main():
@@ -325,6 +395,26 @@ def main():
             seen += driver.lines
             driver.close()
         eventually(lambda: not harnesses(stack), "the closed sessions' programs to end")
+
+        # ————— the program's own questions in a turn —————
+        d = Driver(c, "brain-asked")
+        d.expect("hello", "a process to be asked something says hello")
+        d.send({"t": "start", "gen": 6, "config": {}, "tools": [FILES]})
+        d.expect("started", "it starts")
+        d.send({"t": "work", "id": "stp_work_ask", "work": WORK})
+        d.expect("accepted", "its work is accepted")
+        where = probe_run(c, "home", 'printf %s "$HOME"') + "/x.env"
+        questions(c, stack, d, 6,
+                  {"kind": "permission", "text": where, "decline": False,
+                   "options": [{"id": "once", "label": "Allow once", "is": "allow_once"}, {"id": "always", "label": "Always allow", "is": "allow_always"},
+                               {"id": "reject", "label": "Reject", "is": "reject_once"}],
+                   "about": {"name": "read", "kind": "read", "detail": where}},
+                  {"kind": "form", "text": "Questions", "decline": True, "form": {"fields": [
+                      {"name": "q0", "title": "PM", "description": "Which package manager?", "type": "enum",
+                       "options": [{"value": "Bun", "label": "Bun"}, {"value": "npm", "label": "npm"}]},
+                      {"name": "q0_custom", "title": "PM (other)", "description": "Type your own answer", "type": "string"}]}},
+                  {"q0": "npm", "q0_custom": "FORM-VALUE-MINE"}, "FORM-VALUE-MINE")
+        seen += d.lines
 
         # ————— a new process resumes the session —————
         d = Driver(c, "brain-two")

@@ -39,9 +39,12 @@
 // holds it, and its `answer` is the call's result, so every call of CYFR's
 // tools passes CYFR's gate whatever the program's own permission mode. A
 // start answers `started` only once the stub has listed the tools. What the
-// program asks the person, a permission or a form, the driver decides for no
-// one: in a session it cancels the turn and ends `asked`, and elsewhere it
-// cancels the question and refuses the command. The program's own tools are
+// program asks the person in a turn, a permission or a form, goes to the
+// person as a `question` and their `reply` is its answer (question.go): the
+// driver answers none itself but the program's prompt for a call of CYFR's
+// own server (settleOwnServer). One the wire cannot carry, or one outside a
+// turn, ends the session `asked`; one asked during `models`, `check` or
+// `forget` is cancelled and the command refused. The program's own tools are
 // shown as `own` (own.go), each run under its tool call's id with what its
 // input runs and the diffs its end shows. Its message chunks are said whole
 // under the message id it gives them; where it gives none, the turn's words
