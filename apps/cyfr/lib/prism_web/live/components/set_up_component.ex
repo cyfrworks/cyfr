@@ -1290,7 +1290,7 @@ defmodule PrismWeb.SetUpComponent do
             >
               {@account_words || @account_done || if(@optional?, do: "No sign-in needed")}
             </span>
-            <div class="flex items-center gap-3">
+            <div class="flex flex-wrap items-center gap-3">
               <button
                 :if={@shown == :sign_in}
                 type="button"
