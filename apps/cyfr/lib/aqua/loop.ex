@@ -109,6 +109,7 @@ defmodule Aqua.Loop do
   """
 
   require Logger
+  require Prima.TestSeam
 
   alias Aqua.Loop.Binding
   alias Aqua.Loop.Binding.Call
@@ -1632,7 +1633,11 @@ defmodule Aqua.Loop do
   Needs you.
   """
   @spec ask_wait_ms() :: pos_integer()
-  def ask_wait_ms, do: @ask_deadline_s * 1_000
+  def ask_wait_ms do
+    Prima.TestSeam.value(@ask_deadline_s * 1_000, fn ->
+      Application.get_env(:cyfr, :ask_wait_ms, @ask_deadline_s * 1_000)
+    end)
+  end
 
   # The step's question, asked by the soul with the person's Aqua as its
   # caller of the turn's person, watched as the turn's origin says
@@ -1641,7 +1646,7 @@ defmodule Aqua.Loop do
   # a Stop ends the worker that waits. Past its deadline it can no longer
   # be answered, and is taken as left.
   defp asked(%State{} = state, step, call, key) do
-    deadline = DateTime.add(DateTime.utc_now(), @ask_deadline_s, :second)
+    deadline = DateTime.add(DateTime.utc_now(), ask_wait_ms(), :millisecond)
 
     request = %{
       line: {:tool, key},
