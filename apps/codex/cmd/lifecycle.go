@@ -643,10 +643,7 @@ func recordLocal() error {
 // folder it runs in, so the command enters dir first and runs as printed
 // from wherever the person stands, a new login's home included.
 func hostingCreate(dir string) string {
-	if !plainWord.MatchString(dir) {
-		dir = shellQuote([]string{dir})
-	}
-	return "cd " + dir + ` && docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.create(%{address: "https://<its address>"}))'`
+	return "cd " + shellWord(dir) + ` && docker compose exec cyfr bin/cyfr rpc 'IO.inspect(Enterprise.Hosting.Operator.create(%{address: "https://<its address>"}))'`
 }
 
 // hostingEnding is a hosting machine's last word after each start, in its

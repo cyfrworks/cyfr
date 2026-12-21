@@ -670,10 +670,10 @@ func (u *updater) run() error {
 		return u.stopAfterSwitch(err)
 	}
 	retireAppArmor(u.out, u.oldAppArmor)
-	u.report()
 	if u.signalled() {
 		fmt.Fprintln(u.out, "An interrupt arrived during the switch; the switch and the start ran to their end, so the stack is not left half-switched.")
 	}
+	u.report()
 	return u.servedLocally
 }
 
@@ -2622,11 +2622,11 @@ func (u *updater) revertScaffold(reason error) error {
 			err = writeFileAtomic(".env", data, 0600)
 		}
 		if err != nil {
-			return fmt.Errorf("%v.\n.env could not be put back from the snapshot (%v), so the stack is left stopped; restore the snapshot with:\n  cyfr restore %s", u.redactor().Text(reason.Error()), err, u.snapshot)
+			return fmt.Errorf("%v.\n.env could not be put back from the snapshot (%v), so the stack is left stopped; restore the snapshot with:\n  %s", u.redactor().Text(reason.Error()), err, restoreCommand(u.snapshot))
 		}
 	}
 	if err := putScaffoldBack(u.snapshot, u.scaffold.Managed()); err != nil {
-		return fmt.Errorf("%v.\nThe scaffold files could not be put back from the snapshot (%v), so the stack is left stopped; restore the snapshot with:\n  cyfr restore %s", u.redactor().Text(reason.Error()), err, u.snapshot)
+		return fmt.Errorf("%v.\nThe scaffold files could not be put back from the snapshot (%v), so the stack is left stopped; restore the snapshot with:\n  %s", u.redactor().Text(reason.Error()), err, restoreCommand(u.snapshot))
 	}
 	return u.restartOld(fmt.Errorf("%v; the scaffold files were put back from the snapshot %s", reason, u.snapshot))
 }
@@ -3451,7 +3451,7 @@ func (u *updater) stopAfterSwitch(reason error) error {
 		// A stop keeps the container, so its log is still there to read.
 		message += "\n" + fatal
 	}
-	return fmt.Errorf("%s\nThe snapshot of release %s is %s; restore it with:\n  cyfr restore %s", message, u.oldRelease, u.snapshot, u.snapshot)
+	return fmt.Errorf("%s\nThe snapshot of release %s is %s; restore it with:\n  %s", message, u.oldRelease, u.snapshot, restoreCommand(u.snapshot))
 }
 
 // stopFailedStart stops every service of the stack after a start that
@@ -3475,11 +3475,34 @@ func (u *updater) stopFailedStart(ctx context.Context) error {
 // (internal/desktop's outcome).
 const runningOn = "CYFR is running on release %s.\n"
 
+// restoreCommand is the line a person pastes, now or in a later terminal,
+// to put snapshot back into the CYFR this command acts on. cyfr restore
+// takes one path and restores into the folder cyfrFolder answers there, so
+// each path is one word of this system's shell, and the line names the
+// folder where it is not the one an unset CYFR_FOLDER gives.
+func restoreCommand(snapshot string) string {
+	dir, err := cyfrFolder()
+	own, ownErr := ownCYFRFolder()
+	elsewhere := err == nil && (ownErr != nil || dir != own)
+	if machine.system() == "windows" {
+		command := "cyfr restore " + powerShellWord(snapshot)
+		if elsewhere {
+			command = "$env:" + folderVar + " = " + powerShellQuote(dir) + "; " + command
+		}
+		return command
+	}
+	command := commandSaid([]string{"restore", snapshot})
+	if elsewhere {
+		command = folderVar + "=" + shellWord(dir) + " " + command
+	}
+	return command
+}
+
 // report prints the update's outcome: how to go back, what this computer's
 // update leaves to do on others, and that CYFR runs.
 func (u *updater) report() {
 	fmt.Fprintf(u.out, "\nUpdated to release %s.\n", u.version)
-	fmt.Fprintf(u.out, "To go back to release %s, restore the copy taken before this update:\n  cyfr restore %s\n", u.oldRelease, u.snapshot)
+	fmt.Fprintf(u.out, "To go back to release %s, restore the copy taken before this update:\n  %s\n", u.oldRelease, restoreCommand(u.snapshot))
 	fmt.Fprintln(u.out, "If you use the CYFR app on another computer, update it there: choose Update CYFR in the app.")
 	fmt.Fprintf(u.out, runningOn, u.version)
 }

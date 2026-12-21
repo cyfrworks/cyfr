@@ -904,7 +904,7 @@ func TestUpdateEndsOnTheWayBackAndTheRunningRelease(t *testing.T) {
 	}
 	_, end, done := strings.Cut(out, "\nUpdated to release 0.9.0.\n")
 	want := "To go back to release 0.8.0, restore the copy taken before this update:\n" +
-		"  cyfr restore " + s.snapshotDir() + "\n" +
+		"  CYFR_FOLDER=" + s.project + " cyfr restore " + s.snapshotDir() + "\n" +
 		"If you use the CYFR app on another computer, update it there: choose Update CYFR in the app.\n" +
 		"CYFR is running on release 0.9.0.\n"
 	if !done || end != want {
@@ -912,6 +912,83 @@ func TestUpdateEndsOnTheWayBackAndTheRunningRelease(t *testing.T) {
 	}
 	if n := strings.Count(out, "stopped cyfr in "); n != 1 {
 		t.Errorf("the update said %d times that cyfr stopped, want once:\n%s", n, out)
+	}
+}
+
+// pasted is the CYFR_FOLDER and the arguments the one restore command said
+// gives cyfr, pasted into sh where another CYFR's folder is selected.
+func pasted(t *testing.T, said string) (folder string, args []string) {
+	t.Helper()
+	lines := regexp.MustCompile(`(?m)^  (?:CYFR_FOLDER=.* )?cyfr restore .*$`).FindAllString(said, -1)
+	if len(lines) != 1 {
+		t.Fatalf("not one restore command, but %q in:\n%s", lines, said)
+	}
+	c := exec.Command("/bin/sh", "-c", `cyfr() { printf '%s\n' "$CYFR_FOLDER" "$@"; }`+"\n"+lines[0])
+	c.Env = append(os.Environ(), folderVar+"=/another/cyfr")
+	got, err := c.CombinedOutput()
+	if err != nil {
+		t.Fatalf("sh refused %q (%v): %s", lines[0], err, got)
+	}
+	words := strings.Split(strings.TrimSuffix(string(got), "\n"), "\n")
+	return words[0], words[1:]
+}
+
+// The restore command an update prints, done or failed at its start,
+// restores that update's snapshot into the CYFR it updated, wherever it is
+// pasted: under another CYFR_FOLDER, and with a path a shell would split.
+func TestUpdatesRestoreCommandGoesBackToTheCYFRItUpdated(t *testing.T) {
+	for name, fails := range map[string]bool{"done": false, "failed at its start": true} {
+		for _, folder := range []string{"cyfr", "CYFR Home", "Ada's $HOME"} {
+			// The scenario's folders are made under TMPDIR.
+			under := filepath.Join(t.TempDir(), folder)
+			if err := os.MkdirAll(under, 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("TMPDIR", under)
+			t.Run(name+" in "+folder, func(t *testing.T) {
+				s := newUpdateScenario(t, shippedCompose(t), nil)
+				if fails {
+					s.answer("up.exit", "1")
+				}
+				said, err := s.run(context.Background())
+				if fails != (err != nil) {
+					t.Fatalf("update answered %v:\n%s", err, said)
+				}
+				if fails {
+					said = err.Error()
+				}
+				into, args := pasted(t, said)
+				if want := []string{"restore", s.snapshotDir()}; into != s.project || !slices.Equal(args, want) {
+					t.Errorf("pasted, it runs cyfr %q for the folder %q, want %q for %q:\n%s", args, into, want, s.project, said)
+				}
+			})
+		}
+	}
+}
+
+// The restore command is as short as it can be: it names the folder only
+// where that is not the account's own cyfr, and quotes only a path the
+// system's shell would not read as one word.
+func TestRestoreCommandNamesTheFolderAndQuotesOnlyWhereNeeded(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	own := filepath.Join(home, "cyfr")
+	s := standInMachine(t)
+	for _, c := range []struct{ system, folder, snapshot, want string }{
+		{"linux", "", own + "/backups/2026", "cyfr restore " + own + "/backups/2026"},
+		{"linux", own, own + "/backups/2026", "cyfr restore " + own + "/backups/2026"},
+		{"darwin", "/srv/cyfr", "/srv/cyfr/backups/2026", "CYFR_FOLDER=/srv/cyfr cyfr restore /srv/cyfr/backups/2026"},
+		{"linux", "/srv/CYFR Home", "/srv/CYFR Home/backups/2026", "CYFR_FOLDER='/srv/CYFR Home' cyfr restore '/srv/CYFR Home/backups/2026'"},
+		{"windows", "", `C:\Users\ada\cyfr\backups\2026`, `cyfr restore C:\Users\ada\cyfr\backups\2026`},
+		{"windows", "", `C:\Users\Ada L\cyfr\backups\2026`, `cyfr restore 'C:\Users\Ada L\cyfr\backups\2026'`},
+		{"windows", "/srv/cyfr", "/srv/cyfr/backups/2026", "$env:CYFR_FOLDER = '/srv/cyfr'; cyfr restore /srv/cyfr/backups/2026"},
+	} {
+		s.system = c.system
+		t.Setenv(folderVar, c.folder)
+		if got := restoreCommand(c.snapshot); got != c.want {
+			t.Errorf("on %s with CYFR_FOLDER=%q the command is\n%s\nwant\n%s", c.system, c.folder, got, c.want)
+		}
 	}
 }
 
@@ -1144,7 +1221,7 @@ func TestUpdateLeavesTheStackStoppedWhenTheNewReleaseFails(t *testing.T) {
 	}
 	want := "Release 0.9.0 did not start (cyfr did not become healthy (docker compose up: exit status 1)); the stack is left stopped.\n" +
 		"A service refused to boot, and its log says why:\n  " + fatal + "\n" +
-		"The snapshot of release 0.8.0 is " + s.snapshotDir() + "; restore it with:\n  cyfr restore " + s.snapshotDir()
+		"The snapshot of release 0.8.0 is " + s.snapshotDir() + "; restore it with:\n  CYFR_FOLDER=" + s.project + " cyfr restore " + s.snapshotDir()
 	if err.Error() != want {
 		t.Errorf("the refusal is\n%v\nwant\n%s", err, want)
 	}
@@ -1918,7 +1995,7 @@ func TestUpdateFailsWhenAServiceDoesNotComeUp(t *testing.T) {
 				c.want,
 				"see why with 'docker compose logs " + strings.Join(services, " ") + "'",
 				"the stack is left stopped",
-				"The snapshot of release 0.8.0 is " + s.snapshotDir() + "; restore it with:\n  cyfr restore " + s.snapshotDir(),
+				"The snapshot of release 0.8.0 is " + s.snapshotDir() + "; restore it with:\n  CYFR_FOLDER=" + s.project + " cyfr restore " + s.snapshotDir(),
 			} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("the refusal lacks %q:\n%v", want, err)
@@ -2425,6 +2502,9 @@ func TestUpdateFinishesTheSwitchOnASignal(t *testing.T) {
 	}
 	if !strings.Contains(out, "An interrupt arrived during the switch") {
 		t.Errorf("the update did not report the interrupt:\n%s", out)
+	}
+	if !strings.HasSuffix(out, "\nCYFR is running on release 0.9.0.\n") {
+		t.Errorf("the interrupted update does not end on the running release:\n%s", out)
 	}
 	if got, err := os.ReadFile(filepath.Join(s.project, "docker-compose.yml")); err != nil || !bytes.Equal(got, switched(s.compose)) {
 		t.Errorf("docker-compose.yml is not the switched file (error %v)", err)

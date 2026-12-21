@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -291,6 +292,17 @@ func removal(path string, root bool) string {
 		command = "sudo " + command
 	}
 	return command
+}
+
+// powerShellPlain is a word PowerShell hands a program as it is.
+var powerShellPlain = regexp.MustCompile(`^[A-Za-z0-9:\\/._-]+$`)
+
+// powerShellWord is s as one PowerShell word, quoted where it needs it.
+func powerShellWord(s string) string {
+	if powerShellPlain.MatchString(s) {
+		return s
+	}
+	return powerShellQuote(s)
 }
 
 // powerShellQuote is s as one PowerShell word: in single quotes, where
