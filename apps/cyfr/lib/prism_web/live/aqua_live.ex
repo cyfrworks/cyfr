@@ -603,7 +603,7 @@ defmodule PrismWeb.AquaLive do
     for {name, check} <- over, not is_map_key(socket.assigns.checking, name), reduce: socket do
       socket ->
         if check_known?(check, known(socket, name).checked),
-          do: socket,
+          do: list_unlisted(socket, name),
           else: said(socket, name, :error, @no_answer)
     end
   end
@@ -748,9 +748,18 @@ defmodule PrismWeb.AquaLive do
   def handle_info({:agents_read, read}, socket),
     do: {:noreply, socket |> assign(:agents_read, read) |> watch_programs() |> ask_standing()}
 
-  # A press in an editor asks these programs for their lists.
-  def handle_info({:ask_programs, names}, socket),
-    do: {:noreply, ask(socket, Enum.map(names, &{:list, &1}))}
+  # A press in an editor asks these programs for their lists, and one last
+  # known signed out how it stands first, which no list says.
+  def handle_info({:ask_programs, names}, socket) do
+    items =
+      Enum.flat_map(names, fn name ->
+        if known(socket, name).account == :signed_out,
+          do: [{:ask, name, :press}, {:list, name}],
+          else: [{:list, name}]
+      end)
+
+    {:noreply, ask(socket, items)}
+  end
 
   # A press on a member's line, or in Set up, asks the program how it stands.
   def handle_info({:ask_program, name}, socket),
@@ -817,7 +826,7 @@ defmodule PrismWeb.AquaLive do
       CyfrWeb.ContextGuard.deliver(
         check_over(socket, name),
         tag,
-        &{:noreply, checked(&1, name, answer)}
+        &{:noreply, &1 |> checked(name, answer) |> list_unlisted(name)}
       )
 
   # An ask ended and its word never came here (`{:look, watch}`): how the
@@ -1460,21 +1469,25 @@ defmodule PrismWeb.AquaLive do
     socket
     |> update(:waiting, &Enum.reject(&1, fn item -> match?({:ask, ^name, _by}, item) end))
     |> assign(:moved, make_ref())
-    |> list_for_step_two(name)
+    |> list_unlisted(name)
     |> next()
   end
 
-  # Until Aqua is set up its page offers a program's models, so one that can
-  # be run and never listed them is asked for them once it said how it
-  # stands.
-  defp list_for_step_two(%{assigns: %{agents_read: read} = assigns} = socket, name) do
+  # Until Aqua is set up the page offers a program's models, and only a list
+  # of this view authorizes one: a program that can be run is asked for its
+  # list once it said how it stands. So is one whose check failed that never
+  # listed: whether a member is on another model than that default, its list
+  # says.
+  defp list_unlisted(%{assigns: %{agents_read: read} = assigns} = socket, name) do
     {standing, _asks, known} = rows_known(assigns)
 
     with true <- name in standing and not is_map_key(assigns.listings, name),
-         %{listing: nil} <- known[name],
+         %{listing: listing, checked: checked} <- known[name],
          true <- connected?(assigns.programs, known, name),
          down = crew_down(read, assigns.providers, assigns),
-         false <- set_up?(AgentsComponent.aqua_state(read, known, assigns.providers, down)) do
+         true <-
+           (listing == nil and match?(%{ready: false}, checked)) or
+             not set_up?(AgentsComponent.aqua_state(read, known, assigns.providers, down)) do
       ask(socket, [{:list, name}])
     else
       _set_up_or_listed -> socket
@@ -1483,7 +1496,11 @@ defmodule PrismWeb.AquaLive do
 
   # What a step left known of the program is read again.
   defp learnt(socket, name),
-    do: socket |> update(:said, &Map.delete(&1, name)) |> load_section(:setup)
+    do:
+      socket
+      |> update(:said, &Map.delete(&1, name))
+      |> load_section(:setup)
+      |> list_unlisted(name)
 
   # An answer is the program's as it is now, so it serves a press that waits
   # for the same program's list, which is not asked again.
@@ -2366,7 +2383,7 @@ defmodule PrismWeb.AquaLive do
 
   # A program a member can be put on now: it is there, says nothing against a
   # turn, and did not last fail to answer, or failed its check alone, which
-  # asks its default model, and listed others. While it is asked, it stands
+  # asks its default model, and is not known to list no other. While it is asked, it stands
   # as it did before, so step 2 keeps its place through the ask.
   defp connected?(programs, known, name) do
     shipped = Enum.find(programs || [], &(&1.name == name))
@@ -2378,7 +2395,7 @@ defmodule PrismWeb.AquaLive do
       case SetUpComponent.failure(known) do
         nil -> true
         {:ask, _reason} -> false
-        {:check, _reason} -> match?(%{models: [_ | _]}, known.listing)
+        {:check, _reason} -> not match?(%{models: []}, known.listing)
       end
   end
 
@@ -2467,10 +2484,12 @@ defmodule PrismWeb.AquaLive do
       |> assign(:heard, heard(assigns))
       |> assign(:brains, brains)
       |> assign(:chosen, chosen)
-      # Step 2 waits on every ask of its program, a load's listing too.
+      # Step 2 waits on every ask of its program, a load's too, whose list
+      # then follows.
       |> assign(
         :chosen_asked,
-        chosen && program_asked(chosen, asked ++ listing_asked(assigns.listings))
+        chosen &&
+          program_asked(chosen, asked ++ Map.keys(asks) ++ listing_asked(assigns.listings))
       )
       |> assign(:models, chosen && run_on_models(chosen, assigns.listings, known))
       |> assign(:default_down, default_down(chosen, known))
@@ -2637,8 +2656,7 @@ defmodule PrismWeb.AquaLive do
               </select>
             </.form_field>
             <%!-- Closed while the program chosen is checked or its list
-                  asked, a load's ask too, as the crew's forms close what
-                  waits on a list; what the form says of it, Checking… or
+                  asked, a load's ask too, as the crew's forms close what waits on a list; what the form says of it, Checking… or
                   why its default model did not answer, stands in the same
                   foot (`AgentsComponent.form_foot/1`), under the controls. --%>
             <AgentsComponent.form_foot>
@@ -2943,7 +2961,7 @@ defmodule PrismWeb.AquaLive do
   defp listed_names(many),
     do: Enum.join(Enum.drop(many, -1), ", ") <> " and " <> List.last(many)
 
-  # The programs whose list this page is asking for, a load's ask among them.
+  # The programs whose list this page is asking for.
   defp listing_asked(listings), do: for({name, :asking} <- listings, do: name)
 
   # The program `chosen` names, while it is being checked or asked.

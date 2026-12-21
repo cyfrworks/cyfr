@@ -635,7 +635,7 @@ defmodule PrismWeb.SetUpComponent do
   def state(%{state: state}, _known), do: to_string(state)
 
   # The states a failure is said in place of (`failure/1`).
-  @failing ~w(not_checked signed_in key not_needed unknown)
+  @failing ~w(not_checked signed_in key signed_out not_needed unknown)
 
   @doc """
   A program row's state in the words every page gives it, nil for a row
@@ -1185,6 +1185,10 @@ defmodule PrismWeb.SetUpComponent do
                       Check again
                     </button>
                     <.said :if={match?({:refused, _}, state)} sentence={elem(state, 1)} />
+                    <.said
+                      :if={@asks_again? and not match?({:refused, _}, state)}
+                      sentence={why(failure(@facts))}
+                    />
                 <% end %>
               </div>
             </.step>
