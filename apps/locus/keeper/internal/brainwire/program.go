@@ -430,7 +430,7 @@ func (c *Conn) update(id string, cancel <-chan struct{}) *Event {
 	case len(p.Update) == 0:
 		return refuse(stands, before, " has no documented way to be updated, so CYFR does not offer it.")
 	case before == "":
-		return refuse(stands, "", " named no version CYFR reads, so it was not updated. "+c.byHand())
+		return refuse(stands, "", " named no version CYFR reads, so it was not updated. "+tryAgain)
 	}
 	return c.upkeep(id, "updater", before, exec.Command(path, p.Update...), cancel)
 }
@@ -451,7 +451,7 @@ func (c *Conn) upkeep(id, what, before string, cmd *exec.Cmd, cancel <-chan stru
 	defer read()
 	after, program := c.readVersion(reading)
 	refuse := func(how string) *Event {
-		next := c.byHand()
+		next := tryAgain
 		switch program {
 		case Missing:
 			next = "Install it again."
@@ -485,11 +485,9 @@ func (c *Conn) upkeep(id, what, before string, cmd *exec.Cmd, cancel <-chan stru
 	return NewEvent("updated").Set("id", id).Set("change", change).SetOptional("before", before).SetOptional("after", after)
 }
 
-// byHand is what the person can do where the driver could not update the
-// program: its own updater on its terminal, which says why itself.
-func (c *Conn) byHand() string {
-	return fmt.Sprintf("Open its terminal and run `%s %s`.", filepath.Base(c.program.Word), strings.Join(c.program.Update, " "))
-}
+// tryAgain is the next step where a program that is there was not updated.
+// Its terminal is no way: it runs the program itself, no shell.
+const tryAgain = "Try Update again. If it fails again, reset its folder, then install it again."
 
 func (c *Conn) updateWait() time.Duration {
 	if c.UpdateWait > 0 {

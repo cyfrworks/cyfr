@@ -1801,7 +1801,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       # The driver's sentence, and the version there now, which it read.
       update!(view, "claude-code")
       id = updating!(fake, row)
-      words = "Claude Code's updater did not finish. Open its terminal and run `claude update`."
+      words = "Claude Code's updater did not finish. Try Update again. If it fails again, reset its folder, then install it again."
 
       say(fake, row, %{
         "t" => "refused",

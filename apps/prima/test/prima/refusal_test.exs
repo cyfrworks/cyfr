@@ -449,7 +449,7 @@ defmodule Prima.RefusalTest do
      "Your packs changed while this program was starting; start it again."},
     {:program_updating, :conflict, "The program is being updated. Try again once that is over."},
     {:program_in_use, :conflict,
-     "The program is in use: close its terminal, or wait for its work to end, then update it."},
+     "The program is in use: close its terminal, or let its sign-in or its work end, then update it."},
     {:old_driver, :unavailable,
      "The program's driver speaks an older brain wire than this CYFR. Run `cyfr update` on " <>
        "the machine CYFR runs on, which brings the part that runs programs to this CYFR's " <>

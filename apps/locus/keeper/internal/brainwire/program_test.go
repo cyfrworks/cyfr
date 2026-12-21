@@ -340,9 +340,9 @@ func TestAnUpdateSaysWhatItLeft(t *testing.T) {
 	}{
 		{"a failing installer", words + "exit 6", "", map[string]any{"t": "refused", "reason": "Stand-in's installer did not finish. Install it again.", "program": "missing"}},
 		{"an installer that installs nothing", words + "exit 0", "", map[string]any{"t": "refused", "reason": "Stand-in's installer left no program CYFR can run. Install it again.", "program": "missing"}},
-		{"a failing updater", "", words + "exit 3", map[string]any{"t": "refused", "reason": "Stand-in's updater did not finish. Open its terminal and run `standin update`.", "program": "available", "version": "2.1.323"}},
-		{"a failing updater that replaced the program", "", `echo 2.1.337 > "$HOME/version"; exit 1`, map[string]any{"t": "refused", "reason": "Stand-in's updater did not finish. Open its terminal and run `standin update`.", "program": "available", "version": "2.1.337"}},
-		{"an updater a signal ended", "", `kill -KILL $PPID`, map[string]any{"t": "refused", "reason": "Stand-in's updater was stopped before it finished. Open its terminal and run `standin update`.", "program": "available", "version": "2.1.323"}},
+		{"a failing updater", "", words + "exit 3", map[string]any{"t": "refused", "reason": "Stand-in's updater did not finish. Try Update again. If it fails again, reset its folder, then install it again.", "program": "available", "version": "2.1.323"}},
+		{"a failing updater that replaced the program", "", `echo 2.1.337 > "$HOME/version"; exit 1`, map[string]any{"t": "refused", "reason": "Stand-in's updater did not finish. Try Update again. If it fails again, reset its folder, then install it again.", "program": "available", "version": "2.1.337"}},
+		{"an updater a signal ended", "", `kill -KILL $PPID`, map[string]any{"t": "refused", "reason": "Stand-in's updater was stopped before it finished. Try Update again. If it fails again, reset its folder, then install it again.", "program": "available", "version": "2.1.323"}},
 		{"an updater that broke the program", "", words + `rm "$HOME/.local/bin/standin"; exit 0`, map[string]any{"t": "refused", "reason": "Stand-in's updater left no program CYFR can run. Install it again.", "program": "missing"}},
 		{"an updater that left no version", "", words + `echo soon > "$HOME/version"`, map[string]any{"t": "updated", "change": "unknown", "before": "2.1.323"}},
 		{"an installer that left no version", installerOf(".local/bin/standin"), "", map[string]any{"t": "updated", "change": "unknown"}},
@@ -369,7 +369,7 @@ func TestAnUpdateOfAProgramItCannotReadRunsNothing(t *testing.T) {
 	put(t, home, ".local/bin/standin", "")
 	updater(t, home, `touch "$HOME/updated"`)
 	p := program("standin", `touch "$HOME/updated"`, []string{"update"}, [3]int{1, 0, 0})
-	if got := update(t, p, []string{"standin"}, home); got["program"] != "unknown" || got["reason"] != "Stand-in named no version CYFR reads, so it was not updated. Open its terminal and run `standin update`." {
+	if got := update(t, p, []string{"standin"}, home); got["program"] != "unknown" || got["reason"] != "Stand-in named no version CYFR reads, so it was not updated. Try Update again. If it fails again, reset its folder, then install it again." {
 		t.Fatalf("no version: %v", got)
 	}
 	_ = os.Chmod(filepath.Join(home, ".local", "bin", "standin"), 0o644)
@@ -410,7 +410,7 @@ func TestAnUpdaterPastItsBoundHasItsGroupKilledAndIsRefused(t *testing.T) {
 	updater(t, home, lingering)
 	got := update(t, updatable([3]int{1, 0, 0}), []string{"standin"}, home,
 		func(c *Conn) { c.UpdateWait = 500 * time.Millisecond })
-	if got["t"] != "refused" || got["reason"] != "Stand-in's updater took too long, so CYFR stopped it. Open its terminal and run `standin update`." || got["program"] != "available" {
+	if got["t"] != "refused" || got["reason"] != "Stand-in's updater took too long, so CYFR stopped it. Try Update again. If it fails again, reset its folder, then install it again." || got["program"] != "available" {
 		t.Fatalf("refused at the bound: %v", got)
 	}
 	if alive(t, home) {
@@ -455,7 +455,7 @@ func TestAnUpdaterWhoseDriversInputEndsHasItsGroupKilledAndIsRefused(t *testing.
 	_ = inW.Close()
 	e := <-read
 	status, got := e.status, e.got
-	if status != 0 || len(got) != 1 || got[0]["t"] != "refused" || got[0]["reason"] != "Stand-in's updater took too long, so CYFR stopped it. Open its terminal and run `standin update`." {
+	if status != 0 || len(got) != 1 || got[0]["t"] != "refused" || got[0]["reason"] != "Stand-in's updater took too long, so CYFR stopped it. Try Update again. If it fails again, reset its folder, then install it again." {
 		t.Fatalf("refused as its driver ends: %d %v", status, got)
 	}
 	if alive(t, home) {
