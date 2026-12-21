@@ -945,10 +945,15 @@ func (d *driver) Ended() error {
 // input closes, and Stop asks it to end and kills it at the bound. The tool
 // socket closes after the program has ended.
 func (d *driver) Close() {
-	if stop := d.stopApart; stop != nil {
-		d.stopApart = nil
-		stop()
-	}
+	// Side by side, so that the two ways out take the longer of them.
+	ended := make(chan struct{})
+	go func(stop func()) {
+		defer close(ended)
+		if stop != nil {
+			stop()
+		}
+	}(d.stopApart)
+	d.stopApart = nil
 	if d.turn != nil {
 		// Shown before the program is stopped, whatever it writes after.
 		_ = d.flushOwn()
@@ -958,6 +963,7 @@ func (d *driver) Close() {
 		d.h.Stop()
 		d.h = nil
 	}
+	<-ended
 	d.closeSocket()
 	d.server = ""
 	d.starting = nil

@@ -417,9 +417,10 @@ func agyModels(d *driver, stop <-chan struct{}) ([]brainwire.Model, error) {
 const checkMessage = "Reply with the single word OK."
 
 // checkWait bounds a check from its start to its answer: with the removal
-// after it (cleanupWait, twice) and the program's end (brainwire's
-// Process.Stop, 5 s) it stays inside the wire's check_wait_ms.
-const checkWait = 38 * time.Second
+// after it (cleanupWait for the delete, twice that for its listing) and the
+// program's end (brainwire's Process.Stop, 5 s) it stays inside the wire's
+// check_wait_ms.
+const checkWait = 34 * time.Second
 
 // check asks one short question of `model`, the program's default when it
 // is "", in a disposable session in a folder of its own whose configuration
