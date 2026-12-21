@@ -75,6 +75,15 @@ defmodule PrismWeb.ModelCatalog do
   # leave the caller waiting out the deadline.
   def load(%Sanctum.Context{}, _ask), do: :unavailable
 
+  @doc "The catalogue kept now for `ctx`'s athanor, as `parse/1` gives it: with none kept, one that says nothing."
+  @spec kept(Sanctum.Context.t()) :: %{models: map(), refs: map(), errors: map(), refused: map()}
+  def kept(%Sanctum.Context{instance: instance, athanor_id: athanor_id}) do
+    case Arca.Cache.get(key(instance, athanor_id)) do
+      {:ok, result} -> parse(result)
+      :miss -> parse(nil)
+    end
+  end
+
   defp run(%Sanctum.Context{instance: instance, athanor_id: athanor_id} = ctx, tag, ask) do
     lv = self()
     logger_metadata = Prima.LoggerContext.capture()

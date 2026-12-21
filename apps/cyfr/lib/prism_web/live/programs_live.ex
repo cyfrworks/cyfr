@@ -1390,7 +1390,7 @@ defmodule PrismWeb.ProgramsLive do
     # Only Aqua's Tool Permissions sends a person here, to add a browser.
     back =
       if socket.assigns.from_aqua,
-        do: PrismWeb.Focus.path(socket.assigns.athanor_route, "/aqua#aqua-permissions")
+        do: PrismWeb.Nav.href(PrismWeb.Nav.address("aqua_tools"), socket.assigns.athanor_route)
 
     # The frame's label only: a read that fails names it "program".
     sessions =

@@ -947,7 +947,7 @@ defmodule PrismWeb.McpServersLive do
       >
         A server you add is off for Aqua until you switch it on, under
         <.link
-          navigate={PrismWeb.Focus.path(@athanor_route, "/aqua#aqua-permissions")}
+          navigate={PrismWeb.Focus.path(@athanor_route, PrismWeb.Nav.address("aqua_tools"))}
           class="text-text-primary underline hover:text-text-secondary"
         >Tool Permissions</.link> on Aqua's page, in Settings.
       </p>

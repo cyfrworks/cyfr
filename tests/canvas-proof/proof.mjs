@@ -5070,7 +5070,7 @@ async function stepPageReload(page, name) {
 // longer than the screen leaves room beside (`corner`), and, in Chromium,
 // whose tree can be read, the card over Settings is inside Settings' dialog.
 // A press beside the card reaches the page under it, a reload goes on from
-// the step reached, and Escape in the card leaves Settings open.
+// the step reached, on the main screen and across the step that leaves it, and Escape in the card leaves Settings open.
 async function stepWalkthrough(page, name) {
   const card = "#walkthrough-card";
   const pressCard = (what) => page.click(`${card} [data-test="walkthrough-${what}"]`);
@@ -5125,6 +5125,7 @@ async function stepWalkthrough(page, name) {
   let inSettings = null;
   let live = null;
   let tabs = null;
+  let across = null;
   for (let n = 1; n <= 10; n++) {
     const step = await settled(`${n} of 10`);
     seen.push(step);
@@ -5162,6 +5163,21 @@ async function stepWalkthrough(page, name) {
       const on = (await page.locator(".walkthrough-count").textContent()).trim();
       live = live && on === "3 of 10";
     }
+    if (n === 7) {
+      // The main screen opened again on the step of Aqua's page: away from
+      // what it points at, its card keeps every button, Back goes back to
+      // the main screen's, and Next from there comes here again.
+      await openShell(page);
+      await page.waitForSelector("#walkthrough[data-away]", { timeout: 30_000 });
+      const shown = await page.locator(`${card} :is(.walkthrough-count, button)`).evaluateAll((all) => all.filter((el) => el.checkVisibility()).map((el) => el.innerText.trim()));
+      await pressCard("back");
+      const back = await settled("6 of 10");
+      await page.reload();
+      await page.waitForSelector(card, { timeout: 30_000 });
+      await pressCard("next");
+      const again = await settled("7 of 10");
+      across = JSON.stringify(shown) === JSON.stringify(["7 of 10", "Back", "Skip", "Next", "Take me there"]) && back.title === seen[5].title && again.title === step.title;
+    }
     await pressCard("next");
   }
   await page.waitForSelector(card, { state: "detached", timeout: 10_000 });
@@ -5183,8 +5199,8 @@ async function stepWalkthrough(page, name) {
   // it is dismissed: the person of this proof has not.
   const told = seen[1].kept.length > 0;
   const held = told && seen.every((step, i) => step.round && step.whole && step.kept.every(Boolean) && (step.beside || (step.corner && [3, 6, 9].includes(i))));
-  note("walkthrough", name, held && live && left && stands && (name !== "chromium" || (inSettings && tabs)),
-    { steps: seen, over_settings_in_its_dialog: inSettings, tab_by_the_folded_part: tabs, page_beside_is_live_and_reload_resumes: live, escape: { on: own.title, card_gone: left, settings_stands: stands } });
+  note("walkthrough", name, held && live && across && left && stands && (name !== "chromium" || (inSettings && tabs)),
+    { steps: seen, over_settings_in_its_dialog: inSettings, tab_by_the_folded_part: tabs, page_beside_is_live_and_reload_resumes: live, back_and_reload_across_the_jump: across, escape: { on: own.title, card_gone: left, settings_stands: stands } });
 }
 
 // failed_fire: the scheduler's own failed fire leaves the fixture's claim

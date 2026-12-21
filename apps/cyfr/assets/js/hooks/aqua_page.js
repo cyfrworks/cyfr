@@ -8,8 +8,8 @@
 // keys (`#aqua-programs`, `#aqua-keys`), folded once something is
 // connected, and Tool Permissions (`#aqua-permissions`). The server never
 // sees an address's fragment, so the page is told, by the part's own event,
-// and what was named is kept at the top while the page still draws itself
-// and what stands above it, unless the person moves the page first.
+// and says once the part and what stands above it are drawn (`part_drawn`),
+// when what was named is brought to the top.
 //
 // A key's field that changed says so (`key_touched`, with the key's
 // provider and nothing typed), so the refusal under it goes when the
@@ -21,7 +21,6 @@ const OPENS = new Map([
   ["#aqua-permissions", "permissions_open"]
 ])
 
-export const KEPT_MS = 3000
 const MOVES = ["wheel", "touchstart", "pointerdown", "keydown"]
 
 export function opens(hash) {
@@ -35,14 +34,14 @@ const AquaPage = {
       const provider = event.target?.dataset?.keyProvider
       if (provider) this.pushEvent("key_touched", {provider})
     }
-    this.onMove = () => { this.until = 0 }
+    this.onMove = () => { this.named = null }
     this.window().addEventListener("hashchange", this.onHash)
     for (const type of MOVES) this.window().addEventListener(type, this.onMove, {capture: true, passive: true})
     this.el.addEventListener("input", this.onInput)
+    this.handleEvent("part_drawn", () => this.arrive())
     this.open()
   },
   destroyed() {
-    this.until = 0
     this.window().removeEventListener("hashchange", this.onHash)
     for (const type of MOVES) this.window().removeEventListener(type, this.onMove, {capture: true})
     this.el.removeEventListener("input", this.onInput)
@@ -55,17 +54,18 @@ const AquaPage = {
     const hash = this.window().location.hash
     const event = opens(hash)
     if (!event) return
-    this.pushEvent(event, {}, () => {
-      const kept = {}
-      this.kept = kept
-      this.until = performance.now() + KEPT_MS
-      const keep = () => {
-        if (this.kept !== kept || performance.now() > this.until) return
-        this.el.querySelector(hash)?.scrollIntoView({block: "start"})
-        requestAnimationFrame(keep)
-      }
-      keep()
-    })
+    this.named = hash
+    this.held = document.activeElement
+    this.pushEvent(event, {})
+  },
+  // Once, as the part arrives, and never after the person moved the page or
+  // something on it took the focus, a pack's sheet that asks to be read.
+  arrive() {
+    const hash = this.named
+    this.named = null
+    const at = document.activeElement
+    if (!hash || (at !== this.held && this.el.contains(at))) return
+    this.el.querySelector(hash)?.scrollIntoView({block: "start"})
   }
 }
 

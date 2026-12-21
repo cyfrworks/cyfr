@@ -11,8 +11,7 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
   It is no prompt. It asks nothing, grants nothing and waits in no queue:
   the page under it stays live, nothing is dimmed and no focus is held.
   Of the person's own it writes one thing, the key `walkthrough` of
-  `users.prefs`, and reads that and whether Aqua has a crew member to run
-  on. Going to a step's place does what the person's own press of that
+  `users.prefs`, and reads that and whether Aqua can answer now. Going to a step's place does what the person's own press of that
   place does, by that press's one event and nothing beside it: the message
   box is come to by the panel's Today, which makes today's thread where the
   day has none, and its posts are then read as they come in sight, by the
@@ -36,9 +35,12 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
       those before it once its `when`, a selector, is on the page. The last
       is the step done; until then its Next is quiet, since the page's own
       button is the one to press.
-    * `unset`, for a step that promises Aqua's work: the title and words it
-      has instead until Aqua is known to have a crew member to run on
-      (`aqua.list`), read as the step is come to.
+    * `waits`, for a step that promises Aqua's work: the title and words it
+      has instead until Aqua can answer, as the pill of Aqua's page says it
+      (`PrismWeb.AquaLive.stands/1`), read as the step is come to. They hold
+      for an Aqua set up and not answering and for one that cannot be read.
+      `unset`, where it has one, is said in their place while Aqua is not
+      set up.
 
   The `first` one offers itself: its first step is the offer, shown to
   whom `first_step/1` says, where its target is before them and nowhere
@@ -76,6 +78,10 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
       title: "This is Aqua",
       words:
         "Aqua is your assistant. Ask it for anything: it answers, remembers and makes things for you.",
+      waits: %{
+        title: "This is Aqua",
+        words: "Aqua is your assistant: it answers, remembers and makes things for you."
+      },
       unset: %{
         title: "This is Aqua",
         words:
@@ -89,6 +95,10 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
       keep: ["#aqua-panel-pane-links", "#aqua-panel-pane-reads-notice"],
       title: "Ask Aqua something",
       words: "Type what you want here. Try: “Make a card with three things I should do today.”",
+      waits: %{
+        title: "Where you write to Aqua",
+        words: "You write to Aqua here. If it can't answer yet, the end of this tour says why."
+      },
       unset: %{
         title: "Where you write to Aqua",
         words: "You write to Aqua here. It answers once it is set up, at the end of this tour."
@@ -100,29 +110,23 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
       keep: ["#aqua-strip-start"],
       title: "Today and workspaces",
       words:
-        "Today is your thread with Aqua, a new one each day. A workspace is a thread for one bigger job: Aqua opens one when a job needs it, or press New (+). Chats, above, is for writing to the people on this CYFR."
+        "Today is your thread with Aqua, a new one each day. A workspace is a thread for one bigger job: Aqua opens one when a job needs it, or press New (+) under Aqua. Chats, above, is for writing to the people on this CYFR."
     },
     %{
       place: :canvas,
       target: "#canvas",
       title: "Every thread has a canvas",
       words:
-        "The canvas is the thread's own page. It fills in as work happens: tasks, notes and Aqua's questions arrive as cards. Choose another canvas in Preferences, get more from the Compendium, or have Aqua change it or make you one. When something needs your answer, the dock at the foot says so.",
-      unset: %{
-        title: "Every thread has a canvas",
-        words:
-          "The canvas is the thread's own page. Once Aqua is set up it fills in as work happens: tasks, notes and Aqua's questions arrive as cards. Choose another canvas in Preferences, get more from the Compendium, or have Aqua change it or make you one."
-      }
+        "The thread's own page. It fills in as work comes. The one you start with shows tasks, notes and Aqua's questions as cards. Preferences sets Today's canvas and the default for workspaces. Get more from the Compendium, or have Aqua change one or make one. The dock shows what waits for you."
     },
     %{
       place: :strip,
       target: "#shell-door-button",
       title: "Tinctures: make, use, share",
       words: "Small apps of your own. Ask Aqua to make one, open it here, then share it.",
-      unset: %{
+      waits: %{
         title: "Tinctures: make, use, share",
-        words:
-          "Small apps of your own. Once Aqua is set up it can make one for you. Open it here, then share it."
+        words: "Small apps of your own. Aqua can make one for you. Open it here, then share it."
       }
     },
     %{
@@ -187,11 +191,10 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
     },
     %{
       # The part's own address, which opens it.
-      place: "/aqua#aqua-permissions",
+      place: PrismWeb.Nav.address("aqua_tools"),
       target: "#aqua-permissions",
       title: "Tool Permissions",
-      words:
-        "Choose what Aqua and its crew may use, and whether Aqua asks you before each tool call."
+      words: "Choose what Aqua and its crew may use, and whether Aqua asks first."
     }
   ]
 
@@ -233,7 +236,7 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
 
   @impl true
   def mount(socket),
-    do: {:ok, assign(socket, walk: nil, step: 0, moves: 0, read: false, unset: false)}
+    do: {:ok, assign(socket, walk: nil, step: 0, moves: 0, read: false, stands: :answers)}
 
   @impl true
   def update(assigns, socket) do
@@ -284,23 +287,14 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
   defp move(socket, step),
     do: socket |> at(step) |> update(:moves, &(&1 + 1)) |> keep(step)
 
-  # At `step`, with whether Aqua has nothing to run on where its words ask.
+  # At `step`, with how Aqua stands where its words turn on it.
   defp at(%{assigns: %{walk: walk}} = socket, step) do
-    unset? = walk |> steps() |> Enum.at(step) |> is_map_key(:unset)
-    assign(socket, step: step, unset: unset? and aqua_unset?(socket))
-  end
+    promises? = walk |> steps() |> Enum.at(step) |> is_map_key(:waits)
 
-  # Set up is read, never supposed: the soul names its member and no
-  # refusal of it. A list not yet filled or not read has no such soul, so
-  # nobody is told to ask an Aqua that cannot answer.
-  defp aqua_unset?(socket) do
-    case PrismWeb.Ops.call_tool(socket, "aqua.list", %{"detail" => true}) do
-      {:ok, %{guides: guides}} ->
-        not Enum.any?(guides, &(&1[:member] != nil and &1[:member_refusal] == nil))
+    stands =
+      if promises?, do: PrismWeb.AquaLive.stands(socket.assigns.context), else: :answers
 
-      _unread ->
-        true
-    end
+    assign(socket, step: step, stands: stands)
   end
 
   defp leave(socket), do: socket |> keep("done") |> assign(:walk, nil)
@@ -314,6 +308,11 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
 
   defp keep(socket, _reached), do: socket
 
+  # What a step says in place of its own words while Aqua does not answer.
+  defp instead(%{unset: words}, :unset), do: words
+  defp instead(%{waits: words}, stands) when stands != :answers, do: words
+  defp instead(_step, _stands), do: %{}
+
   @impl true
   def render(%{walk: nil} = assigns) do
     ~H"""
@@ -324,7 +323,7 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
   def render(assigns) do
     steps = steps(assigns.walk)
     now = Enum.at(steps, assigns.step)
-    now = if assigns.unset, do: Map.merge(now, now.unset), else: now
+    now = Map.merge(now, instead(now, assigns.stands))
 
     assigns =
       assign(assigns,

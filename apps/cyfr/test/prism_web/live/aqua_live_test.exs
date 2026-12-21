@@ -8676,9 +8676,24 @@ defmodule PrismWeb.AquaLiveTest do
 
   # The turn the walkthrough's set-up step is at on this page, as its hook
   # takes it (`PrismWeb.SystemLayer.Walkthrough`): the title, and the id of
-  # the one thing its whole selector points at.
+  # the one thing its whole selector points at. Whatever the pill then reads,
+  # the walkthrough's other cards read the same (`PrismWeb.AquaLive.stands/1`).
   defp walkthrough_at(view) do
     drawn = view |> render() |> LazyHTML.from_fragment()
+    [pill] = drawn |> LazyHTML.query("#aqua-pill") |> LazyHTML.attribute("data-state")
+
+    stands =
+      Map.fetch!(
+        %{
+          "ready" => :answers,
+          "waits" => :waits,
+          "checking" => :waits,
+          "not-set-up" => :unset
+        },
+        pill
+      )
+
+    assert PrismWeb.AquaLive.stands(:sys.get_state(view.pid).socket.assigns.context) == stands
 
     [step] =
       for %{turns: _} = step <- PrismWeb.SystemLayer.Walkthrough.steps("first"), do: step

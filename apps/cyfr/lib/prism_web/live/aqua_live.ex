@@ -365,15 +365,17 @@ defmodule PrismWeb.AquaLive do
   # An address that names the list (`#aqua-programs`, `#aqua-keys`), which
   # only the browser reads (the `AquaPage` hook), opens it.
   def handle_event("connect_open", _params, socket),
-    do: {:noreply, assign(socket, :connect_open, true)}
+    do: {:noreply, socket |> assign(:connect_open, true) |> say_drawn()}
 
   # Tool Permissions opened and folded by its button, and opened by an
   # address that names it (`#aqua-permissions`, the `AquaPage` hook).
   def handle_event("permissions", _params, %{assigns: %{permissions: true}} = socket),
     do: {:noreply, assign(socket, :permissions, false)}
 
-  def handle_event(event, _params, socket) when event in ["permissions", "permissions_open"],
-    do: {:noreply, open_permissions(socket)}
+  def handle_event("permissions", _params, socket), do: {:noreply, open_permissions(socket)}
+
+  def handle_event("permissions_open", _params, socket),
+    do: {:noreply, socket |> open_permissions() |> say_drawn()}
 
   # Step 2's form changed: what it holds is kept, another program or key
   # taking its own first model, and what its last press was refused with
@@ -733,6 +735,13 @@ defmodule PrismWeb.AquaLive do
 
   def handle_info(:loaded, socket), do: {:noreply, assign(socket, :loading, false)}
 
+  def handle_info(:reads_out, socket) do
+    send(self(), :drawn)
+    {:noreply, socket}
+  end
+
+  def handle_info(:drawn, socket), do: {:noreply, push_event(socket, "part_drawn", %{})}
+
   # The roster read how its brains stand: the setup is open while the
   # soul's is not connected, and names the crew members whose is not.
   def handle_info({:prompt_said, said}, socket),
@@ -948,6 +957,16 @@ defmodule PrismWeb.AquaLive do
   end
 
   def handle_info(msg, socket), do: unexpected(msg, socket)
+
+  # Tells the browser the part its address named stands, for it to scroll
+  # there once, both the part and the page being drawn by then. `:reads_out`
+  # is behind every read the page and the part have queued, and `:drawn`
+  # behind what those reads told the page (`{:agents_read, read}`, which
+  # draws the steps): the address may be heard before the first read ran.
+  defp say_drawn(socket) do
+    send(self(), :reads_out)
+    socket
+  end
 
   defp servers_moved(socket) do
     if permissions_read?(socket),
@@ -2237,6 +2256,45 @@ defmodule PrismWeb.AquaLive do
     down: "Not ready"
   }
 
+  @doc """
+  How Aqua of `ctx`'s athanor stands, as the pill of its page would read it
+  now: `:answers` (Ready), `:waits`, set up and not answering, or `:unset`.
+  It is read from what is known of the crew, the keys and the programs: no
+  program is asked and no brain is run. A crew that cannot be read is
+  `:waits`, since nothing says it is not set up.
+  """
+  @spec stands(Sanctum.Context.t()) :: :answers | :waits | :unset
+  def stands(ctx) do
+    case AgentsComponent.read(ctx) do
+      nil ->
+        :waits
+
+      read ->
+        providers = Aqua.providers(ctx)
+        known = AgentsComponent.known(ctx, read.listable, %{}, [])
+        down = crew_down(read, providers, listing(PrismWeb.ModelCatalog.kept(ctx)))
+        state = AgentsComponent.aqua_state(read, known, providers, down)
+
+        cond do
+          state in @ready -> :answers
+          set_up?(state) -> :waits
+          true -> :unset
+        end
+    end
+  end
+
+  # What the page's `answer/2` reads of a listing, of one kept.
+  defp listing(parsed) do
+    %{
+      models_by_provider: parsed.models,
+      model_refused: parsed.refused,
+      model_errors: parsed.errors,
+      models_unread: false,
+      models_loaded: true,
+      key_asks: %{}
+    }
+  end
+
   defp pill(state) when state in @ready, do: "Ready"
   defp pill(state), do: Map.get(@waits, state, "Not set up")
 
@@ -2711,10 +2769,10 @@ defmodule PrismWeb.AquaLive do
   # How Tool Permissions stands while it is folded, in one line: the tools
   # mode of Aqua's file as the roster read it.
   defp permissions_stand(%{aqua: %{"tools_mode" => "manual"}}),
-    do: "Manual: Aqua asks you before each tool call."
+    do: "Manual: Aqua asks first."
 
   defp permissions_stand(%{aqua: %{}}),
-    do: "Automatic: Aqua uses what is switched on here without asking."
+    do: "Automatic: Aqua uses what is switched on without asking."
 
   defp permissions_stand(_unread), do: "What Aqua and its crew may use."
 

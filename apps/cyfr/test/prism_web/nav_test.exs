@@ -71,6 +71,20 @@ defmodule PrismWeb.NavTest do
     end
   end
 
+  test "a key leads to one place, a page or a part of one, for a person shown it" do
+    for administrator? <- [false, true],
+        item <- Nav.items(administrator?),
+        do: assert(Nav.address(item.key, administrator?) == item.path)
+
+    assert Nav.address("aqua_tools") == "/aqua#aqua-permissions"
+    assert Nav.address("people") == nil
+    assert Nav.address("no_such_page") == nil
+
+    parts = for item <- Nav.items(true), %{key: key} <- item[:settings] || [], do: key
+    keys = Enum.map(Nav.items(true), & &1.key) ++ parts
+    assert keys == Enum.uniq(keys)
+  end
+
   # Search finds a setting by its key, at its part of the Platform page.
   test "every platform setting's key is a word of its part of the Platform page" do
     %{settings: parts} = Enum.find(Nav.items(true), &(&1.key == "platform"))

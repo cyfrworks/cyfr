@@ -630,7 +630,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
 
   # The soul's tools mode, at the head of what Aqua may use: automatic,
   # the mode when none is set, uses what is switched on below without
-  # asking; manual asks the person before each tool call. Under it, in
+  # asking; manual asks the person first. Under it, in
   # either mode, the person's answers that stand for those tools, each
   # with its Remove; `:unread` when they could not be read.
   defp tools_mode(assigns) do
@@ -644,11 +644,11 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
     >
       <div class="flex items-center justify-between gap-3">
         <div>
-          <p class="text-label font-medium text-text-primary">Ask before each tool call</p>
+          <p class="text-label font-medium text-text-primary">Ask first</p>
           <p class="text-label text-text-secondary">
             {if @manual,
               do:
-                "Manual: Aqua asks you before each tool call, unless your answer for that tool stands or the call only shows you something.",
+                "Manual: Aqua asks first, unless your answer for that tool stands or the call only shows you something.",
               else: "Automatic: Aqua uses what is switched on below without asking."}
           </p>
         </div>
@@ -657,7 +657,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
           type="button"
           role="switch"
           aria-checked={to_string(@manual)}
-          aria-label="Ask before each tool call"
+          aria-label="Ask first"
           phx-click="tools_mode_set"
           phx-disable-with="Saving…"
           phx-value-mode={if @manual, do: "automatic", else: "manual"}
