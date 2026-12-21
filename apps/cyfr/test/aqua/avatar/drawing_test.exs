@@ -277,6 +277,8 @@ defmodule Aqua.Avatar.DrawingTest do
           {~s(<path d="M0 0L1..2 0"/>), nil},
           {~s(<path d="M0 0L. 0"/>), "plain SVG"},
           {~s(<path d="L0 0"/>), "plain SVG"},
+          {~s(<path d="M0 0L"/>), "plain SVG"},
+          {~s(<path d="M0 0Lz"/>), "plain SVG"},
           {~s(<path d="M0 0X1"/>), "plain SVG"},
           {~s(<path d="M0"/>), "plain SVG"},
           {~s(<path d="M0 0a1 1 0 2 1 3 3"/>), "plain SVG"},

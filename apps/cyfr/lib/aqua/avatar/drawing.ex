@@ -631,7 +631,7 @@ defmodule Aqua.Avatar.Drawing do
   defp value("points", value) do
     points = numbers(value)
     if rem(length(points), 2) != 0, do: refuse(@plain)
-    {:text, points |> Enum.map(&number_text/1) |> Enum.intersperse(" ")}
+    {:text, Enum.map_join(points, " ", &number_text/1)}
   end
 
   defp value(name, value) when name in @shares do
@@ -796,44 +796,43 @@ defmodule Aqua.Avatar.Drawing do
     ?z => 0
   }
 
+  # Written onto one binary as it is read: a part may be all path, and a
+  # page draws many.
   defp path(text) do
     case blank(text) do
       "" -> ""
-      <<c, _::binary>> = rest when c in [?M, ?m] -> commands(rest, [])
+      <<c, _::binary>> = rest when c in [?M, ?m] -> commands(rest, "")
       _other -> refuse(@plain)
     end
   end
 
-  defp commands("", written), do: Enum.reverse(written)
+  defp commands("", written), do: written
 
   defp commands(<<c, rest::binary>>, written) do
+    written = <<written::binary, c>>
+
     case @arity[lower(c)] do
       nil -> refuse(@plain)
-      0 -> commands(blank(rest), [c | written])
-      arity -> groups(blank(rest), arity, lower(c), [c | written], 0)
+      0 -> commands(blank(rest), written)
+      arity -> groups(blank(rest), arity, lower(c), written, 0)
     end
   end
 
-  # A command's numbers, one group or more of them.
-  defp groups(<<c, _::binary>> = rest, _arity, _command, written, read)
-       when read > 0 and (c in ?a..?z or c in ?A..?Z),
-       do: commands(rest, written)
-
-  defp groups("", _arity, _command, written, read) when read > 0, do: commands("", written)
-  defp groups("", _arity, _command, _written, 0), do: refuse(@plain)
-
+  # A command's numbers, `read` of them so far: one group or more, each whole.
   defp groups(rest, arity, command, written, read) do
-    {numbers, rest} =
-      Enum.map_reduce(1..arity, rest, fn n, rest ->
-        {number, rest} =
-          if command == ?a and n in [4, 5], do: flag(rest), else: number(rest)
+    at = rem(read, arity)
 
-        {number, blank(rest)}
-      end)
-
-    text = numbers |> Enum.map(&number_text/1) |> Enum.intersperse(" ")
-    groups(rest, arity, command, [[text, " "] | written], read + 1)
+    if read > 0 and at == 0 and command?(rest) do
+      commands(rest, written)
+    else
+      {number, rest} = if command == ?a and at in [3, 4], do: flag(rest), else: number(rest)
+      written = <<written::binary, number_text(number)::binary, " ">>
+      groups(blank(rest), arity, command, written, read + 1)
+    end
   end
+
+  defp command?(""), do: true
+  defp command?(<<c, _::binary>>), do: c in ?a..?z or c in ?A..?Z
 
   # An arc's flags are one digit, often with nothing after them.
   defp flag(<<c, rest::binary>>) when c in [?0, ?1], do: {c - ?0, rest}
