@@ -2620,7 +2620,8 @@ defmodule PrismWeb.AquaLive do
   # programs and keys. In the first step it stands once something there can
   # be chosen, the list standing open until then; once Aqua is set up it
   # stands `always`, so the list has its opener whatever is connected, and
-  # with nothing to name it says what is being checked.
+  # with nothing to name it says what is being checked. On a phone the
+  # opener stands on a line of its own under the words, whatever they say.
   defp connected_line(assigns) do
     ~H"""
     <div
@@ -2628,10 +2629,10 @@ defmodule PrismWeb.AquaLive do
       data-test="connected"
       class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
     >
-      <p :if={@names} class="min-w-0 text-read text-text-secondary">
+      <p :if={@names} class="min-w-0 basis-full text-read text-text-secondary sm:basis-auto">
         <b class="font-semibold text-text-primary">{@names}</b> connected
       </p>
-      <p :if={!@names} class="min-w-0 text-read text-text-secondary">
+      <p :if={!@names} class="min-w-0 basis-full text-read text-text-secondary sm:basis-auto">
         {if @checking == [],
           do: "Nothing here is ready to run on right now.",
           else: checking_words(@checking)}

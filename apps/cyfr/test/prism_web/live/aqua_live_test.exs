@@ -2004,6 +2004,44 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # What is connected and the opener of the list keep one layout whatever
+    # the words are: on a phone the words take the whole line, so the opener
+    # stands under them before, while and after a check is out.
+    test "the connected line lays out the same whether nothing is ready, one is checked or one is connected",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = aqua_on_opencode!(ctx)
+      line = ~s(#aqua-connections [data-test="connected"])
+      {view, _html} = mount_athanor(conn, "/aqua")
+      nothing = "Nothing here is ready to run on right now."
+      lists!(fake, row, fn -> has_element?(view, line, nothing) end, {:refused, "Not here."})
+
+      layout = fn ->
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#{line}, #{line} > *")
+        |> Enum.map(&{LazyHTML.tag(&1), LazyHTML.attribute(&1, "class")})
+      end
+
+      before = layout.()
+      assert [_line, {["p"], [words]}, {["button"], _class}] = before
+      assert ["basis-full", "sm:basis-auto"] -- String.split(words) == []
+
+      check_all!(view)
+      assert has_element?(view, line, "OpenCode is being checked.")
+      assert layout.() == before
+
+      drives!(fake, row, fn -> has_element?(view, @pill, "Ready") and idle?(view) end, %{
+        "check" => &%{"t" => "ready", "id" => &1["id"]},
+        "models" => &listed(&1["id"], listing(), row)
+      })
+
+      assert has_element?(view, line, "OpenCode connected")
+      assert layout.() == before
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # Aqua's card says why its program last did not answer, when, and Check
     # again. While the next check is out, Check again stands where it stood,
     # disabled, and the reason keeps its room, unseen and unread; when the
