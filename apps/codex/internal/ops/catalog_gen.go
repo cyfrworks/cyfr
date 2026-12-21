@@ -8300,6 +8300,8 @@ type ThreadSendArgs struct {
 	Model Field[string] `json:"model,omitzero"`
 	// send: the shared thread the question is asked beside (shared_thread_id, title), bound into the turn it opens: that turn's threads reads address that chat alone
 	Room Field[ThreadSendArgsRoom] `json:"room,omitzero"`
+	// send: the time zone of the screen this message was written on, such as Asia/Singapore, which the times it names are read in; it says nothing of any other message
+	TimeZone Field[string] `json:"time_zone,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -9141,7 +9143,7 @@ func (args *WorkspaceListArgs) UnmarshalJSON(data []byte) error {
 
 // WorkspaceOpenArgs carries arguments for workspace.open.
 type WorkspaceOpenArgs struct {
-	// open: a short title for a new workspace thread, plain text on one line of at most 64 characters
+	// open: a short title for a new workspace thread, plain text on one line of at most 64 characters; the person's own open may leave it out, and the first line of the ask names it
 	Title Field[string] `json:"title,omitzero"`
 	// open: a new workspace thread's tags. A tag groups it with the person's other threads that carry it: give one they already use, and leave this out where none fits, since a tag none of them carries is not given. At most 8 of at most 32 characters each, on one line with no comma
 	Tags Field[[]string] `json:"tags,omitzero"`
@@ -9149,9 +9151,9 @@ type WorkspaceOpenArgs struct {
 	Ask string `json:"ask"`
 	// open: an existing workspace thread to send this ask to, in place of a title
 	Workspace Field[string] `json:"workspace,omitzero"`
-	// open: the daily thread the posts are of, when the person opens one; a turn opens from its own
+	// open: the daily thread whose posts or files the person's own opening names, needed only with refs or attachments; a turn opens from its own
 	Thread Field[string] `json:"thread,omitzero"`
-	// open: up to 20 ids of that daily thread's posts the work refers to, read as they are when the work starts
+	// open: up to 20 ids of that daily thread's posts the work refers to, read as they are when the work starts; the person's own opening may name none, its ask then their words for this thread alone
 	Refs Field[[]string] `json:"refs,omitzero"`
 	// open: files of that daily thread's posts to carry into the workspace thread, each {message_id, stored_name}
 	Attachments Field[[]WorkspaceOpenArgsAttachmentsItem] `json:"attachments,omitzero"`
@@ -9159,6 +9161,8 @@ type WorkspaceOpenArgs struct {
 	Scrolls Field[[]string] `json:"scrolls,omitzero"`
 	// open: keep this work's browser apart from the person's other work
 	Apart Field[bool] `json:"apart,omitzero"`
+	// open, the person's own: the time zone of the screen the ask was written on, such as Asia/Singapore, which the times it names are read in
+	TimeZone Field[string] `json:"time_zone,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -12870,19 +12874,21 @@ func (value *ExecutionListAnswerExecutionsItemAnswered) UnmarshalJSON(data []byt
 
 // ExecutionLogsAnswer is what execution.logs answers.
 type ExecutionLogsAnswer struct {
-	ExecutionId     string                    `json:"execution_id"`
-	RequestId       *string                   `json:"request_id"`
-	UserId          string                    `json:"user_id"`
-	Status          ExecutionLogsAnswerStatus `json:"status"`
-	StartedAt       string                    `json:"started_at"`
-	CompletedAt     *string                   `json:"completed_at"`
-	DurationMs      *Int                      `json:"duration_ms"`
-	Error           *string                   `json:"error"`
-	Function        string                    `json:"function"`
-	ReferenceDigest *string                   `json:"reference_digest"`
-	Reference       string                    `json:"reference"`
-	Input           json.RawMessage           `json:"input"`
-	Output          json.RawMessage           `json:"output"`
+	ExecutionId string                    `json:"execution_id"`
+	RequestId   *string                   `json:"request_id"`
+	UserId      string                    `json:"user_id"`
+	Status      ExecutionLogsAnswerStatus `json:"status"`
+	StartedAt   string                    `json:"started_at"`
+	CompletedAt *string                   `json:"completed_at"`
+	DurationMs  *Int                      `json:"duration_ms"`
+	Error       *string                   `json:"error"`
+	// The kind of error it is; confirmation_required where it stopped at a question
+	ErrorClass      *ExecutionLogsAnswerErrorClass `json:"error_class"`
+	Function        string                         `json:"function"`
+	ReferenceDigest *string                        `json:"reference_digest"`
+	Reference       string                         `json:"reference"`
+	Input           json.RawMessage                `json:"input"`
+	Output          json.RawMessage                `json:"output"`
 	// The execution's record as text
 	Logs string `json:"logs"`
 }
@@ -12904,6 +12910,14 @@ type ExecutionLogsAnswerStatus string
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *ExecutionLogsAnswerStatus) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "running", "completed", "failed", "cancelled")
+}
+
+// ExecutionLogsAnswerErrorClass is one of "unauthenticated", "forbidden", "confirmation_required", "setup_required", "invalid_argument", "not_found", "conflict", "stale", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "uncertain", "internal".
+type ExecutionLogsAnswerErrorClass string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ExecutionLogsAnswerErrorClass) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "unauthenticated", "forbidden", "confirmation_required", "setup_required", "invalid_argument", "not_found", "conflict", "stale", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "uncertain", "internal")
 }
 
 // ExecutionReadResourceAnswer is what execution.read_resource answers.

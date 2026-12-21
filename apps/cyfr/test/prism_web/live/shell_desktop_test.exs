@@ -195,7 +195,6 @@ defmodule PrismWeb.ShellDesktopTest do
           content: title,
           payload: %{"ask" => title}
         },
-        pointer: %{author: user.user_id, sent_by: "person", content: title, payload: %{}},
         files: fn _thread, _message -> {:ok, []} end,
         person_id: user.user_id,
         origin: :interactive
@@ -1959,24 +1958,18 @@ defmodule PrismWeb.ShellDesktopTest do
       assert zone.() == "Asia/Singapore"
     end
 
-    # L6: one person has one day everywhere: another screen of theirs that
-    # moves the zone has this screen's canvases told it, and a canvas opened
-    # after is handed it, so the heading says the day the panel does.
-    test "another screen's zone is this one's: told to its canvases and handed to the next open",
+    # C5: a canvas's times are on the clock of the screen it stands on, as
+    # the messages beside it are: another screen's zone reaches neither the
+    # canvases open here nor one opened after. The one day is the thread's.
+    test "another screen's zone leaves this one's canvases on this one's clock",
          %{conn: conn} do
       laptop = shell!(put_connect_params(conn, %{"time_zone" => "Europe/Berlin"}))
       phone = shell!(put_connect_params(conn, %{"time_zone" => "Pacific/Auckland"}))
 
-      assert_push_event(
-        laptop,
-        "canvas_appearance",
-        %{appearance: %{"time_zone" => "Pacific/Auckland"}},
-        2_000
-      )
-
-      refute_push_event(phone, "canvas_appearance", _, 100)
-      reply = handshake!(laptop, canvas(laptop).id)
-      assert reply["canvas"]["appearance"]["time_zone"] == "Pacific/Auckland"
+      refute_push_event(laptop, "canvas_appearance", _, 100)
+      zone = fn view -> handshake!(view, canvas(view).id)["canvas"]["appearance"]["time_zone"] end
+      assert zone.(laptop) == "Europe/Berlin"
+      assert zone.(phone) == "Pacific/Auckland"
     end
 
     # Light or dark, as a canvas is told it: the person's own choice where

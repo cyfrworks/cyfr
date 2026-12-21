@@ -50,7 +50,6 @@ defmodule Cyfr do
       Bus.Program,
       Bus.ProgramRows,
       Bus.Progress,
-      Bus.ReadingChanged,
       Bus.Request,
       Bus.ScheduleCompleted,
       Bus.ScheduleTurnDue,

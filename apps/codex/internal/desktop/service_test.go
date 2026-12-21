@@ -651,6 +651,9 @@ func TestALockEndsASelectionWaitingForMain(t *testing.T) {
 var (
 	proofShape = regexp.MustCompile(`data-proof="([^"]+)"`)
 	codeShape  = regexp.MustCompile(`<p class="code">([^<]+)</p>`)
+	// A recovery code as the page draws it, a break allowed after each
+	// group's hyphen.
+	recoveryShape = regexp.MustCompile(`<p class="code groups">((?:[^<]+-<wbr>)*[^<]+)</p>`)
 )
 
 // A lock at the recovery-code page of a box's screen, before the device's
@@ -673,7 +676,7 @@ func TestALockBeforeTheFirstConnectionErasesTheKeyAndTheProof(t *testing.T) {
 		t.Fatal("no passphrase was drawn")
 	}
 	setup := b.press("/setup", url.Values{"name": {"alice"}, "secret": {drawn[1]}, "again": {drawn[1]}}).Body.String()
-	proof, code := proofShape.FindStringSubmatch(setup), codeShape.FindStringSubmatch(setup)
+	proof, code := proofShape.FindStringSubmatch(setup), recoveryShape.FindStringSubmatch(setup)
 	if proof == nil || code == nil {
 		t.Fatalf("setup did not reach the recovery code:\n%s", setup)
 	}
@@ -684,7 +687,9 @@ func TestALockBeforeTheFirstConnectionErasesTheKeyAndTheProof(t *testing.T) {
 	if m := b.next(t); m.Type != TypeLocked {
 		t.Fatalf("main heard %+v", m)
 	}
-	if page := b.press("/recovery", url.Values{"proof": {proof[1]}}).Body.String(); strings.Contains(page, code[1]) {
+	// Neither as drawn nor as typed.
+	if page := b.press("/recovery", url.Values{"proof": {proof[1]}}).Body.String(); strings.Contains(page, code[1]) ||
+		strings.Contains(page, strings.ReplaceAll(code[1], "<wbr>", "")) {
 		t.Fatalf("the proof still shows the recovery code after the lock:\n%s", page)
 	}
 }

@@ -314,18 +314,35 @@ mkfifo "$W/fixture/app-output"
 person() { timeout 300 docker exec -u proof -e CYFR_FOLDER="$1" -e HOME=/home/proof -e PATH=/opt/wrap:/usr/bin:/bin "$CLIENT_ID" cyfr "${@:2}"; }
 # The run's authority loaded into the node of the CYFR in the folder `$1`,
 # as an operator adds a certificate authority to a node's store, tried
-# until the node answers or two minutes pass: `ok`, or what answered.
+# until the node answers or two minutes pass: `ok`, its store read back and
+# holding it, or what answered.
+# It is loaded only once that CYFR answers readiness. While a node starts,
+# tls_certificate_check reads the system's certificates and then saves them
+# over whatever the store holds, so an authority loaded meanwhile is lost,
+# and one read back at once is still there. Readiness comes after that save
+# by the order a node starts in: an application starts once those it
+# depends on have, tls_certificate_check has only once it has saved, and
+# cyfr, which answers readiness, depends on it through
+# opentelemetry_exporter. A store that holds certificates is not read in
+# again.
 trust() {
-  local cid said="no container of the folder's stack serves it" closes=$((SECONDS + 120))
+  local cid port said="no container of the folder's stack serves it" closes=$((SECONDS + 120))
   while [ "$SECONDS" -lt "$closes" ]; do
     cid=$(docker ps -q --filter "label=com.docker.compose.project.working_dir=$1" --filter label=com.docker.compose.service=cyfr | head -n 1)
     if [ -n "$cid" ]; then
-      said=$(timeout 60 docker exec -u app "$cid" /app/bin/cyfr rpc \
-        ':public_key.cacerts_load("/run/cyfr-proof/authority.pem"); IO.puts("TRUST=ok")' 2>&1 | sed -n 's/^TRUST=//p' | tail -n 1) || true
-      [ "$said" != ok ] || { echo ok; return; }
-      said=${said:-"its node did not answer"}
+      port=$(sed -n 's/^CYFR_PORT=//p' "$1/.env" | tail -n 1)
+      if curl -fsS -m 5 -o /dev/null "http://127.0.0.1:$port/api/health/ready" 2>/dev/null; then
+        said=$(timeout 60 docker exec -u app "$cid" /app/bin/cyfr rpc \
+          'path = "/run/cyfr-proof/authority.pem"; :ok = :public_key.cacerts_load(path)
+          [{:Certificate, der, _}] = :public_key.pem_decode(File.read!(path))
+          true = Enum.any?(:public_key.cacerts_get(), &(elem(&1, 1) == der)); IO.puts("TRUST=ok")' 2>&1 | sed -n 's/^TRUST=//p' | tail -n 1) || true
+        [ "$said" != ok ] || { echo ok; return; }
+        said=${said:-"its node did not take it"}
+      else
+        said="its CYFR does not answer readiness"
+      fi
     fi
-    sleep 2 # sleep-ok: polls the folder's node until it answers, bounded
+    sleep 2 # sleep-ok: polls the folder's CYFR until it answers, bounded
   done
   echo "refused: $said"
 }

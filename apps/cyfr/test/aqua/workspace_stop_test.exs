@@ -133,14 +133,19 @@ defmodule Aqua.WorkspaceStopTest do
     records
   end
 
-  # Every workspace_report the athanor recorded, delivered or not.
+  # Every report row the athanor's workspace threads hold, oldest first:
+  # how each one's work ended, in the thread itself
+  # (`Arca.Test.Room.reports/1`).
   defp reports(ctx) do
-    from(r in Arca.Schemas.OutboxRecord,
-      where: r.athanor_id == ^ctx.athanor_id and r.kind == "workspace_report",
-      select: r.snapshot
-    )
-    |> Arca.Repo.all()
-    |> Enum.map(&Jason.decode!/1)
+    for report <- Arca.Test.Room.reports(Sanctum.Context.actor(ctx)) do
+      %{
+        "outcome" => report.outcome,
+        "summary" => report.summary,
+        "turn_id" => report.turn_id,
+        "thread_id" => report.thread_id,
+        "id" => report.id
+      }
+    end
   end
 
   defp await_status(ctx, turn_id, status) do

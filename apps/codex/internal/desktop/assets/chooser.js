@@ -51,30 +51,46 @@ function state(wait){return ask("/bootstrap/state",main.connect?{address:main.co
 // computer in or the person cancels, which cyfr is told (cancel): an ask
 // the CYFR does not answer takes the link's ten seconds. Where cyfr could
 // not reach the link's relay (offline), the page says so beside it.
-let joinAt=null,joinNo=0,joinHome="";
+// joinLast is the answer the request shows, timed and tried the asks
+// (joinAt) whose TRYING began and ended, trying the timer of the one
+// opening now.
+let joinAt=null,joinNo=0,joinHome="",joinLast=null,timed=null,tried=null,trying=null;
 // A QR code drawn from the modules cyfr answers with: a dark path on a
 // light square of side size.
 function qr(size,path,label){const n="http://www.w3.org/2000/svg",svg=document.createElementNS(n,"svg"),bg=document.createElementNS(n,"rect"),dark=document.createElementNS(n,"path");
 svg.setAttribute("viewBox","0 0 "+size+" "+size);svg.setAttribute("shape-rendering","crispEdges");svg.setAttribute("role","img");svg.setAttribute("aria-label",label);
 bg.setAttribute("width",size);bg.setAttribute("height",size);bg.setAttribute("fill","#fff");dark.setAttribute("d",path);dark.setAttribute("fill","#000");svg.append(bg,dark);return svg}
 function draw(j){$("qr").replaceChildren(qr(j.size,j.path,"This computer's request as a QR code"))}
-// A CYFR that let this computer in before and does not now is said one
-// way, wherever it is pressed: it does not open for you now, off or out of
-// reach or you no longer in it (the link's silence cannot tell which), and
-// whoever runs it can say which and invite you again. Its request stays
-// under it, for a device of your own already in there.
-const WAITING="Waiting to be let in. The CYFR then opens here by itself.",PRESS="Once a device of yours allows it, press this CYFR in the list to open it.";
-const NOOPEN=" does not open for you now",SILENT="It is off or out of reach, or you are no longer in it. Whoever runs it can tell you which, and invite you again.";
-function joined(a){joinHome=a.cyfr;const b=!!a.join.before;$("letin").textContent=b?"The CYFR at":"Let this computer into the CYFR at";$("noopen").textContent=NOOPEN;$("silent").textContent=SILENT;$("noopen").hidden=$("silent").hidden=!b;$("invited").hidden=b;$("joining").textContent=a.cyfr;$("request").textContent=a.join.request;$("code").textContent=a.join.code.replace(/(.{4})(?=.)/g,"$1 ");$("check").textContent=a.join.check;$("relay").hidden=!a.join.offline;$("waiting").textContent=a.join.refused?PRESS:WAITING;draw(a.join);
+// A CYFR that let this computer in before and does not answer now is
+// opening while the app tries it by itself: for TRYING the page says only
+// that, asking again every three seconds as ever, since one waking or
+// restarting is back within that. Then, or at once where that CYFR refused
+// this computer itself, it does not open for you now, and the page names
+// each case it cannot tell apart (the link's silence and a refusal say
+// nothing of which) with its own next step: off or out of reach, it opens
+// here once back; blocked or no longer in it, whoever runs it can say and
+// invite you again; only this device taken off it, a device of yours still
+// in there lets it in by its request, under it.
+const WAITING="Waiting to be let in. The CYFR then opens here by itself.",PRESS="Once a device of yours allows it, press this CYFR in the list to open it.",TRYING=30000;
+const NOOPEN=" does not open for you now",OUT="If you were blocked or are no longer in it, whoever runs it can tell you, and invite you again.",
+SILENT="It may be off or out of reach: it then opens here by itself once it is back. "+OUT,REFUSED="It answered, and did not let this device in. "+OUT;
+function joined(a){joinHome=a.cyfr;const b=!!a.join.before;$("letin").textContent=b?"The CYFR at":"Let this computer into the CYFR at";$("noopen").textContent=NOOPEN;$("silent").textContent=a.join.refused?REFUSED:SILENT;$("noopen").hidden=$("silent").hidden=$("onlythis").hidden=!b;$("invited").hidden=b;$("joining").textContent=a.cyfr;$("request").textContent=a.join.request;$("code").textContent=a.join.code.replace(/(.{4})(?=.)/g,"$1 ");$("check").textContent=a.join.check;$("relay").hidden=!a.join.offline;$("waiting").textContent=a.join.refused?PRESS:WAITING;draw(a.join);
 // A CYFR that refused this computer itself is asked nothing more by the
 // page: a press asks it again (desktop/link.go through.refused), which the
 // page says where the waiting one says it opens by itself.
 if(a.join.refused){joinNo++;return}
 const at=joinAt,no=++joinNo;setTimeout(()=>{if(at===joinAt&&no===joinNo)post("/bootstrap/connect",Object.assign({again:true},at)).then(a=>{if(at===joinAt&&no===joinNo)connected(a)})},3000)}
-function unjoin(){joinAt=null;joinNo++;$("copied").textContent=""}
+// TRYING's end changes what is shown and nothing else: the ask queued or
+// in flight goes on as it was, and an answer shows the moment it comes.
+function untry(){clearTimeout(trying);trying=null}
+function unjoin(){untry();joinAt=null;joinNo++;joinLast=null;$("copied").textContent=""}
 // A CYFR open is main's to show, in the app; on a box's screen the page goes
 // on to the device's pages, or, with something to tell, offers them.
-function show(a,told){say(a.error||told,true,a.error&&a.again);const stay=!!(a.next&&told),join=!!(a.join&&joinAt);if(!join)unjoin();$("wait").hidden=true;$("join").hidden=!join;if(join)joined(a);$("choose").hidden=stay||join;$("road").hidden=!stay;
+function show(a,told){say(a.error||told,true,a.error&&a.again);const stay=!!(a.next&&told),join=!!(a.join&&joinAt),at=joinAt,
+opening=join&&!main.box&&!!a.join.before&&!a.join.refused&&tried!==at;if(!join)unjoin();
+if(!opening&&trying){untry();tried=at}
+if(opening&&timed!==at){untry();timed=at;trying=setTimeout(()=>{trying=null;if(at===joinAt){tried=at;$("wait").hidden=true;$("join").hidden=false}},TRYING)}
+if(opening&&!at.kept)$("which").textContent=a.cyfr;$("wait").hidden=!opening;$("join").hidden=!join||opening;if(join){joinLast=a;joined(a)}$("choose").hidden=stay||join;$("road").hidden=!stay;
 if(stay){$("open").textContent=a.cyfr;$("words").onclick=()=>location.assign(a.next)}
 else if(a.next&&main.box)location.replace(a.next)}
 function connected(a){if(main.box||!a.next)show(a)}
@@ -194,8 +210,8 @@ $("copy").addEventListener("click",()=>copy("request","copied","The request coul
 $("copyrun").addEventListener("click",()=>copy("commands","copiedrun","The commands could not be copied: select them and copy them."));
 // Cancel says what the page said: a CYFR that let this computer in before
 // in the page's own one sentence, any other that this computer is not let in.
-$("unjoin").addEventListener("click",()=>{const at=joinAt&&joinHome,before=!$("silent").hidden;unjoin();show({});if(at)post("/bootstrap/cancel",{cyfr:at});
-say(before?"The CYFR at "+at+NOOPEN+". "+SILENT:"This computer is not let in. Its request stays the same: connect again to show it.")});
+$("unjoin").addEventListener("click",()=>{const at=joinAt&&joinHome,before=!$("silent").hidden,said=joinLast&&joinLast.join.refused?REFUSED:SILENT;unjoin();show({});if(at)post("/bootstrap/cancel",{cyfr:at});
+say(before?"The CYFR at "+at+NOOPEN+". "+said:"This computer is not let in. Its request stays the same: connect again to show it.")});
 // Ways in: how the CYFR set up in the folder shown is reached, and a change
 // of its browser address. The kinds, who reaches CYFR by each, the options
 // each takes and every sentence are the engine's, as cyfr access says them.

@@ -149,6 +149,8 @@ defmodule Aqua.Loop do
                         "them: the person can make this schedule on the Schedules page themself"
   @schedule_form_offered "The New Schedule form, filled in with this, is linked under the chat. " <>
                            "Nothing is scheduled until the person opens it and presses Create."
+  @no_thread_shown "ui.thread.show: no thread or chat of the person's by that id is open to " <>
+                     "them, so nothing is shown: it may be gone or archived, or not theirs"
 
   defmodule State do
     @moduledoc false
@@ -177,7 +179,10 @@ defmodule Aqua.Loop do
       # moved fence (`:taken`): the loop returns, and its return is an end
       # that could not be written, or cancelled, whatever it was
       # (`conclude/2`).
-      unkept: nil
+      unkept: nil,
+      # The line that says why the turn ends, which its end writes in the
+      # end's own transaction (`conclude/2`, `Aqua.Tape.end_line/1`).
+      end_line: nil
     ]
   end
 
@@ -229,11 +234,10 @@ defmodule Aqua.Loop do
     end)
   end
 
-  # A turn refused before it took its slot says why where the person can
-  # act on it (`say_unrun/3`) and ends failed in the same words.
+  # A turn refused before it took its slot ends failed, saying why where
+  # the person can act on it (`unrun_line/1`).
   defp refused(ctx, turn, reason) do
-    say_unrun(ctx, turn, reason)
-    finish = Tape.finish(ctx, turn, "failed", %{error: turn_words(reason)})
+    finish = Tape.finish(ctx, turn, "failed", unrun_end(reason))
     unrun(turn, {:failed, reason}, finish)
   end
 
@@ -257,47 +261,47 @@ defmodule Aqua.Loop do
   # context, since no spec was built to carry it, and the slot given back.
   # A brain not set up is said as the brain's own state
   # (`Aqua.Loop.Turn`), a line that points at the Aqua page.
-  defp never_ran(ctx, slot, turn, reason) do
-    say_unrun(ctx, turn, reason)
-    end_unrun(ctx, slot, turn, reason)
-  end
+  defp never_ran(ctx, slot, turn, reason), do: end_unrun(ctx, slot, turn, reason)
 
-  # A turn that never ran says why in the thread where the person can act
-  # on it: a brain whose provider refused its key, in the provider's
-  # words, a member whose file still holds the retired `tool_policy`
-  # or a `tools` entry that names no one action, and a soul's file that
-  # names a brain of its own, in the sentence that says what to change,
-  # and Aqua whose crew member does not stand, or a program brain whose
-  # row does not, in the sentence the Aqua page says.
-  defp say_unrun(ctx, turn, {:model_refused, _release, %{"kind" => @refused_key} = error}),
-    do: unrun_line(ctx, turn, Prima.Refusal.message({:model_key_refused, error["message"]}))
+  # The end of a turn that never ran: failed with its reason's words, and
+  # the line that says why where it has one (`unrun_line/1`).
+  defp unrun_end(reason), do: %{error: turn_words(reason), line: unrun_line(reason)}
 
-  defp say_unrun(ctx, turn, :tool_policy_retired),
-    do: unrun_line(ctx, turn, Prima.AgentRef.tool_policy_retired())
+  @doc false
+  # The line a turn that never ran hands its end, saying why in the thread
+  # where the person can act on it (`Aqua.Runner` ends a continued turn
+  # its spec refused with it too): a brain whose provider refused its key,
+  # in the provider's words, a member whose file still holds the retired
+  # `tool_policy` or a `tools` entry that names no one action, and a
+  # soul's file that names a brain of its own, in the sentence that says
+  # what to change, and Aqua whose crew member does not stand, or a
+  # program brain whose row does not, in the sentence the Aqua page says.
+  # Any other reason has no line, and its end is said as its error.
+  @spec unrun_line(term()) :: map() | nil
+  def unrun_line({:model_refused, _release, %{"kind" => @refused_key} = error}),
+    do: Tape.end_line(Prima.Refusal.message({:model_key_refused, error["message"]}))
 
-  defp say_unrun(ctx, turn, :seat_has_brain),
-    do: unrun_line(ctx, turn, Prima.AgentRef.seat_has_brain())
+  def unrun_line(:tool_policy_retired), do: Tape.end_line(Prima.AgentRef.tool_policy_retired())
+  def unrun_line(:seat_has_brain), do: Tape.end_line(Prima.AgentRef.seat_has_brain())
 
   # Aqua whose crew member does not stand, and a brain that is a program
   # whose row does not, in the sentence the Aqua page says too.
-  defp say_unrun(ctx, turn, {:aqua_runs_on, _state, _member} = reason),
-    do: unrun_line(ctx, turn, turn_words(reason))
+  def unrun_line({:aqua_runs_on, _state, _member} = reason),
+    do: Tape.end_line(turn_words(reason))
 
-  defp say_unrun(ctx, turn, {:crew_unready, _member, _state} = reason),
-    do: unrun_line(ctx, turn, turn_words(reason))
+  def unrun_line({:crew_unready, _member, _state} = reason),
+    do: Tape.end_line(turn_words(reason))
 
-  defp say_unrun(ctx, turn, {:tools_invalid_entry, _entry} = reason),
-    do: unrun_line(ctx, turn, turn_words(reason))
+  def unrun_line({:tools_invalid_entry, _entry} = reason),
+    do: Tape.end_line(turn_words(reason))
 
   # The member's pinned settings moved while its start read its servers.
-  defp say_unrun(ctx, turn, :agent_moved), do: unrun_line(ctx, turn, turn_words(:agent_moved))
+  def unrun_line(:agent_moved), do: Tape.end_line(turn_words(:agent_moved))
 
-  defp say_unrun(_ctx, _turn, _reason), do: :ok
-
-  defp unrun_line(ctx, turn, line), do: Tape.append_line(ctx, turn, line)
+  def unrun_line(_reason), do: nil
 
   defp end_unrun(ctx, slot, turn, reason) do
-    finish = Tape.finish(ctx, turn, "failed", %{error: turn_words(reason)})
+    finish = Tape.finish(ctx, turn, "failed", unrun_end(reason))
     ended = unrun(turn, {:failed, reason}, finish)
     Aqua.Slots.give_back(slot)
     ended
@@ -346,19 +350,14 @@ defmodule Aqua.Loop do
   end
 
   # The spec of a continued turn, built from its row alone: its offer
-  # again from the soul's list at the pinned digest (`Turn.build/3`). The
-  # member's pinned settings moved ends the turn said in its thread as it
-  # is mid-turn; the runner ends it with the same sentence as its error. A
-  # spec that cannot be built gives the slot back.
+  # again from the soul's list at the pinned digest (`Turn.build/3`). A
+  # spec that cannot be built gives the slot back, and the runner ends the
+  # turn with its refusal, said as a turn that never ran says it
+  # (`unrun_line/1`).
   defp rebuilt(ctx, slot, turn) do
     case Turn.build(ctx, turn) do
       {:ok, spec} ->
         {:ok, spec}
-
-      {:error, :agent_moved = reason} ->
-        Aqua.Slots.give_back(slot)
-        _ = unrun_line(ctx, turn, turn_words(reason))
-        {:error, reason}
 
       refused ->
         Aqua.Slots.give_back(slot)
@@ -432,8 +431,9 @@ defmodule Aqua.Loop do
   handler is cancelled, dispatched steps settle by
   `Prima.TurnStep.unresolved/1` — a call whose effect is unknown is
   marked `uncertain`, since a cancel does not prove the effect never
-  happened — unstarted steps are skipped, and the aborted mark is
-  written. The caller then ends the turn.
+  happened — and unstarted steps are skipped. The caller then ends the
+  turn, handing its end the aborted mark (`Aqua.Tape.aborted_line/2`),
+  which the end writes in its own transaction.
 
   `stop` runs after the fence is raised and before any child is cancelled,
   since a cancelled child answers the call waiting on it. The local holder
@@ -444,24 +444,20 @@ defmodule Aqua.Loop do
   the runner's own (`Aqua.Runner`), by default the context's own: each
   write of the abort is taken only while that opening still acts
   (`Arca.ControlPlane.owner?/2`), `{:error, :control_plane_lost}`
-  otherwise. `said` is what the aborted mark says beside its reason
-  (`Aqua.Tape.append_aborted/4`): a person's stop names them
-  (`"stopped_by"`).
+  otherwise.
   """
   @spec abort(
           Context.t(),
           Tape.turn(),
           String.t(),
           (-> term()),
-          Prima.Instance.activation() | nil,
-          map()
+          Prima.Instance.activation() | nil
         ) ::
           {:ok, Tape.turn()} | {:error, term()}
   def abort(%Context{} = ctx, turn, reason, stop \\ fn -> :ok end),
     do: abort(ctx, turn, reason, stop, ctx.instance.activation)
 
-  def abort(%Context{} = ctx, turn, reason, stop, activation, said \\ %{})
-      when is_function(stop, 0) do
+  def abort(%Context{} = ctx, turn, reason, stop, activation) when is_function(stop, 0) do
     guest = Context.enter_guest(ctx)
     holder = holder(ctx.instance, turn.id)
 
@@ -470,8 +466,7 @@ defmodule Aqua.Loop do
          :ok <- stop_harness(ctx.instance, turn.id),
          :ok <- stop_aborted(stop, holder),
          :ok <- acting(ctx, activation),
-         :ok <- settle_aborted(ctx, superseded, reason, activation),
-         {:ok, _} <- Tape.append_aborted(guest, superseded, reason, said) do
+         :ok <- settle_aborted(ctx, superseded, reason, activation) do
       {:ok, superseded}
     end
   end
@@ -765,7 +760,7 @@ defmodule Aqua.Loop do
         {status, error} = terminal(result)
         if status != "completed", do: skip_pages(ended)
 
-        case Tape.finish(ctx(state), ended.turn, status, %{error: error}) do
+        case Tape.finish(ctx(state), ended.turn, status, %{error: error, line: ended.end_line}) do
           # A steer landed while the last answer was written: the turn goes
           # on to answer it.
           {:error, :steer_pending} ->
@@ -918,18 +913,15 @@ defmodule Aqua.Loop do
   defp harness_ended(%State{} = state, reason),
     do: harness_failed(state, Prima.Refusal.message(reason))
 
-  # A moved fence wins: the sentence's own write presents the loop's, and
-  # one refused so leaves the turn to whoever took it, this loop cancelled.
   # Nothing of a turn the engine ends is left proposed or dispatched: what
   # its harness left open is settled first with its true outcome, as an
-  # abort settles it (`settle_aborted/4`). The sentence is written before
-  # the turn's end, and one not kept, or a settling not kept, is an end that
-  # could not be written: its end is then not written either.
+  # abort settles it (`settle_aborted/4`); a settling not kept is an end
+  # that could not be written, and one refused for a moved fence leaves
+  # the turn to whoever took it, this loop cancelled. The sentence is the
+  # line the turn's end writes in its own transaction (`conclude/2`).
   defp harness_failed(%State{} = state, sentence) do
-    with :ok <- settle_aborted(ctx(state), state.turn, sentence, ctx(state).instance.activation),
-         {:ok, _row} <- system_row(state, sentence) do
-      {:halt, {:failed, sentence}, state}
-    else
+    case settle_aborted(ctx(state), state.turn, sentence, ctx(state).instance.activation) do
+      :ok -> {:halt, {:failed, sentence}, %{state | end_line: Tape.end_line(sentence)}}
       {:error, reason} when reason in @taken -> {:halt, :cancelled, state}
       {:error, _unkept} -> {:halt, {:unwritten, {:failed, sentence}}, state}
     end
@@ -1148,18 +1140,19 @@ defmodule Aqua.Loop do
       system: spec.system,
       facts: spec.facts,
       tools: spec.tools,
-      history: history(spec.guest, state.turn)
+      history: history(spec, state.turn)
     }
   end
 
   # The turn's rows `keep?` keeps, and `handed`, rows to hand over beside
   # them, joined to the turn in one join before they are read
-  # (`Aqua.Reader.join/5`), with their reading.
-  defp history(guest, turn) do
+  # (`Aqua.Reader.join/5`), with their reading, which holds the zone the
+  # turn's facts name.
+  defp history(%Turn{guest: guest, zone: zone}, turn) do
     fn keep?, handed ->
       with {:ok, rows} <- Tape.projection(guest, turn),
            {:ok, joined} <- Reader.join(guest, turn, handed ++ Enum.filter(rows, keep?)),
-           do: {:ok, %{rows: joined.rows, reading: joined.reading}}
+           do: {:ok, %{rows: joined.rows, reading: %{joined.reading | zone: zone}}}
     end
   end
 
@@ -1817,8 +1810,14 @@ defmodule Aqua.Loop do
   end
 
   defp execute(%State{} = state, _step, %Call{kind: :ui, args: args}) do
-    with {:ok, intent} <- Aqua.Intents.validate(args) do
-      announce(state, :intents, %{intents: [intent], user_id: ctx(state).user_id})
+    with {:ok, intent} <- Aqua.Intents.validate(args),
+         :ok <- showable(ctx(state), intent) do
+      announce(state, :intents, %{
+        intents: [intent],
+        user_id: ctx(state).user_id,
+        message_id: state.turn.message_id
+      })
+
       {:ok, "done"}
     end
   end
@@ -1864,6 +1863,28 @@ defmodule Aqua.Loop do
   # A handed tool as MCP's Tool object, the shape `tools.list` answers.
   defp listed(%{"name" => name, "description" => description, "parameters" => schema}),
     do: %{"name" => name, "description" => description, "inputSchema" => schema}
+
+  # A thread's link names a thread the turn's person may open as their
+  # press would: one of their athanor's not archived, or a chat they sit
+  # in that neither they nor its people archived, read through their own
+  # seat. Any other is
+  # refused in one sentence, the same for one that is gone, archived or
+  # another person's, so the refusal tells nothing of whose it is.
+  defp showable(ctx, %{thread: "sth_" <> _ = id}) do
+    case Sanctum.SharedThreads.get(ctx.instance, ctx.user_id, id) do
+      {:ok, %{status: "active", archived_by_you: false}} -> :ok
+      _gone -> {:error, {:invalid_argument, @no_thread_shown}}
+    end
+  end
+
+  defp showable(ctx, %{thread: id}) do
+    case Tape.thread(ctx, id) do
+      {:ok, %{archived_at: nil}} -> :ok
+      _gone -> {:error, {:invalid_argument, @no_thread_shown}}
+    end
+  end
+
+  defp showable(_ctx, _intent), do: :ok
 
   # A reagent's schedule asked by the turn, offered to the sender as the
   # form they press Create on: a link, as any page pointed at is.
@@ -2347,14 +2368,14 @@ defmodule Aqua.Loop do
 
   # An unwatched turn's call whose question was left: the turn stops at
   # it. What else of the response still runs is cancelled, what has not
-  # started is skipped, its thread is told in one line, since nobody watched
-  # it, and the turn ends saying its person has not answered, the question
-  # waiting on their screens.
+  # started is skipped, and the turn ends saying its person has not
+  # answered, the question waiting on their screens: its end tells its
+  # thread in one line, since nobody watched it.
   defp stop_left(%State{} = state, key, rest) do
     cancel_rest(state, rest)
     _ = Tape.skip_steps(guest(state), state.turn, "the turn stopped at a question to its person")
-    _ = system_row(state, "Aqua " <> Prima.Question.Line.stopped("it", {:tool, key}))
-    {:halt, {:failed, {:tool_unanswered, key}}, state}
+    line = Tape.end_line("Aqua " <> Prima.Question.Line.stopped("it", {:tool, key}))
+    {:halt, {:failed, {:tool_unanswered, key}}, %{state | end_line: line}}
   end
 
   # The step's mark, the covering aborted row and the pause are one
@@ -3031,9 +3052,6 @@ defmodule Aqua.Loop do
       i -> List.update_at(activity, i, &%{&1 | status: :done})
     end
   end
-
-  defp system_row(%State{} = state, text),
-    do: Tape.append_line(guest(state), state.turn, text)
 
   defp announce(%State{} = state, kind, data),
     do: Tape.announce(guest(state), state.turn.thread_id, kind, data)

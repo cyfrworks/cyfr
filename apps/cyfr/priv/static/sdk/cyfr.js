@@ -1168,7 +1168,7 @@
        * `appearance` (`mode`, `accent`, `locale`, `time_zone`, `safe_areas`)
        * and `person` (`name`, their display name, or null). Null until the
        * canvas's open arrives; `cyfr.on("canvas", …)` hears it then,
-       * after each write, and as the person's time zone moves.
+       * after each write, and as the screen's appearance moves.
        */
       get canvas() {
         return desktopValue();

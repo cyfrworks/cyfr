@@ -102,7 +102,7 @@ export default function Canvas() {
   if (state.thread?.kind === "shared") {
     return (
       <main className="stacked">
-        <Heading state={state} now={now} />
+        <Heading state={state} />
         <Thread state={state} />
       </main>
     );
@@ -113,7 +113,7 @@ export default function Canvas() {
 
   return (
     <main className={stacked ? "stacked" : "desk"}>
-      <Heading state={state} now={now} />
+      <Heading state={state} />
       <Hidden state={state} />
       <Thread state={state} />
       {stacked ? (
@@ -188,7 +188,7 @@ function Desk({ state, attention, now }: { state: State; attention: ReactNode; n
 
 // The daily thread's canvas says the day; a workspace or a shared thread's
 // says its title and how it stands.
-function Heading({ state, now }: { state: State; now: Date }) {
+function Heading({ state }: { state: State }) {
   if (state.thread?.kind === "workspace" || state.thread?.kind === "shared") {
     const view = board(state);
     const said = [view.status, view.count, atWork(view.atWork)];
@@ -199,7 +199,7 @@ function Heading({ state, now }: { state: State; now: Date }) {
       </header>
     );
   }
-  const day = today(state, now);
+  const day = today(state);
   return (
     <header className="today">
       <h1>{day.date}</h1>

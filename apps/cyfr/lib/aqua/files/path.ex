@@ -26,7 +26,8 @@ defmodule Aqua.Files.Path do
 
   The soul's name is reserved: `aqua` is the file at the root and never a
   crew member, so `agent_file/1` is the one router from a name to its
-  file.
+  file. No crew member is made under it or under another name CYFR writes
+  a thread's lines by (`free_name/1`).
   Layout only — the file format is `Aqua.Files.Agent`'s, the reset and
   drift surfaces `Aqua.Files.Template`'s.
   """
@@ -95,6 +96,38 @@ defmodule Aqua.Files.Path do
   """
   @spec soul?(term()) :: boolean()
   def soul?(name), do: name == @soul
+
+  @doc """
+  Whether a crew member may be made under `name`, or the refusal its maker
+  reads: never under a name a thread's row carries as the sender of a line
+  that is no crew member's, the assistant's and the server's
+  (`Prima.Author.reserved/0`) and the person's
+  (`Aqua.Runner.Admission.person/0`), since a member's lines are known by
+  its name alone. Asked as a member is made, by `aqua.create` and by the
+  write of its file (`creates_by_write?/1`); one already there under such a
+  name is read, edited and deleted as any.
+
+  ## Examples
+
+      iex> Aqua.Files.Path.free_name("web")
+      :ok
+
+      iex> Aqua.Files.Path.free_name("system")
+      {:error,
+       {:invalid_argument,
+        "'system' is a name CYFR itself uses, so no crew member can have it. Choose another name."}}
+
+  """
+  @spec free_name(String.t()) :: :ok | {:error, {:invalid_argument, String.t()}}
+  def free_name(name) when is_binary(name) do
+    if name in [Aqua.Runner.Admission.person() | Prima.Author.reserved()],
+      do:
+        {:error,
+         {:invalid_argument,
+          "'#{name}' is a name CYFR itself uses, so no crew member can have it. " <>
+            "Choose another name."}},
+      else: :ok
+  end
 
   @doc """
   The soul file — a shadow unit of its own, at the root of the tree.
@@ -290,9 +323,14 @@ defmodule Aqua.Files.Path do
   def locate(_path), do: :above_unit
 
   # A crew member, the soul or the rules file is created by writing its own
-  # file: the write of the unit's one file is its commit. A pack is made by the write of
-  # any file under its folder, through `admit_edit/4`.
+  # file: the write of the unit's one file is its commit, a member's under
+  # a name it may have. A pack is made by the write of any file under its
+  # folder, through `admit_edit/4`.
   @impl Arca.Storage.UnitLocator
+  def creates_by_write?([@root_name, @crew, file]) do
+    with :ok <- free_name(Path.basename(file, ".md")), do: true
+  end
+
   def creates_by_write?(_unit), do: true
 
   # A pack is committed whole by every write; the soul, the rules file and

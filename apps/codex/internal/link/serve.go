@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -66,6 +67,10 @@ const (
 	// redialMax caps the wait between attempts to open the control
 	// channel.
 	redialMax = 10 * time.Second
+	// partingWithin is how long after a key is dropped its tunnel still
+	// carries packets: the closes of its connections, so that its app hears
+	// them end. Nothing is served to it meanwhile.
+	partingWithin = time.Second
 	// socketMax is the longest path a Unix socket's address holds with
 	// its terminating NUL.
 	socketMax = 107
@@ -172,13 +177,17 @@ type Service struct {
 	conns   map[key.NodePublic]map[*peerConn]struct{}
 	// admitted is the keys allow said yes to and nothing dropped since,
 	// and the one gate: a connection is served only while its key is
-	// here, and a key the tailcat server holds that is not here is
-	// disconnected. tailcat adds a client only after the hook returns,
+	// here, and a key the tailcat server holds that
+	// is not here is disconnected, a parting one once its time is over.
+	// tailcat adds a client only after the hook returns,
 	// so a drop in between leaves it holding a key the service dropped.
 	// Its Status cannot stand in for the set, since the WireGuard engine
 	// keeps reporting a peer it has had a session with after the server
 	// forgot it.
 	admitted map[key.NodePublic]bool
+	// parting is the keys dropped within the last partingWithin, whose
+	// tunnels are still to be cut.
+	parting map[key.NodePublic]bool
 	// afterYes, a test's, runs once allow has said yes and before it
 	// returns, the window in which a drop finds no client to disconnect.
 	afterYes func(key.NodePublic)
@@ -222,6 +231,7 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 		conns:  map[key.NodePublic]map[*peerConn]struct{}{},
 
 		admitted: map[key.NodePublic]bool{},
+		parting:  map[key.NodePublic]bool{},
 	}
 	if s.logf == nil {
 		s.logf = log.Printf
@@ -365,26 +375,46 @@ func (s *Service) allow(k key.NodePublic) bool {
 	return true
 }
 
-// drop is the endpoint's drop: k is refused unasked for RefusalMemory,
-// disconnected, and its connections closed. Its open connections stall
-// at the peer, since the tunnel no longer carries its packets.
+// drop is the endpoint's drop: k is refused unasked for RefusalMemory and
+// disconnected.
 func (s *Service) drop(k key.NodePublic) {
 	s.gate.refuse(k)
 	s.disconnect(k)
 	s.poke()
 }
 
+// disconnect ends k here: from its first line nothing more is served to k,
+// its connections are closed, and partingWithin later its tunnel is cut. The
+// cut is last because tailcat's DisconnectClient resets nothing: a connection
+// closed behind it stalls at the peer, whose app then shows this CYFR's last
+// page until its own check fails. The cut waits on no close. Until it, tailcat
+// still acknowledges k's announcement, as of a client it knows, and a
+// connection k opens is closed with nothing read of it.
 func (s *Service) disconnect(k key.NodePublic) {
 	s.mu.Lock()
 	delete(s.admitted, k)
-	s.srv.DisconnectClient(k)
+	if !s.parting[k] {
+		s.parting[k] = true
+		s.clock.AfterFunc(partingWithin, func() { s.cut(k) })
+	}
 	var open []*peerConn
 	for pc := range s.conns[k] {
+		pc.dropped.Store(true)
 		open = append(open, pc)
 	}
 	s.mu.Unlock()
 	for _, pc := range open {
-		pc.Close()
+		go pc.Close()
+	}
+}
+
+// cut ends k's tunnel, the parting over.
+func (s *Service) cut(k key.NodePublic) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.parting, k)
+	if s.ctx.Err() == nil && !s.admitted[k] {
+		s.srv.DisconnectClient(k)
 	}
 }
 
@@ -541,14 +571,14 @@ func (s *Service) reportPeers() {
 }
 
 // sweep disconnects every key the tailcat server reports that the
-// service does not hold admitted: a client tailcat added after a drop
-// that came between the hook's yes and the add.
+// service does not hold admitted and is not parting: a client tailcat
+// added after a drop that came between the hook's yes and the add.
 func (s *Service) sweep() {
 	status := s.srv.Status().Peer
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for k := range status {
-		if !s.admitted[k] {
+		if !s.admitted[k] && !s.parting[k] {
 			s.srv.DisconnectClient(k)
 		}
 	}
@@ -710,7 +740,9 @@ func (l *peerListener) Accept() (net.Conn, error) {
 		}
 		l.s.mu.Lock()
 		if !l.s.admitted[k] {
-			l.s.srv.DisconnectClient(k)
+			if !l.s.parting[k] {
+				l.s.srv.DisconnectClient(k)
+			}
 			l.s.mu.Unlock()
 			c.Close()
 			continue
@@ -725,11 +757,29 @@ func (l *peerListener) Accept() (net.Conn, error) {
 	}
 }
 
+// peerConn is one connection of an admitted peer. Once its key is dropped it
+// carries nothing more either way, its close done or not.
 type peerConn struct {
 	net.Conn
-	key  key.NodePublic
-	s    *Service
-	once sync.Once
+	key     key.NodePublic
+	s       *Service
+	once    sync.Once
+	dropped atomic.Bool
+}
+
+func (c *peerConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if c.dropped.Load() {
+		return 0, net.ErrClosed
+	}
+	return n, err
+}
+
+func (c *peerConn) Write(b []byte) (int, error) {
+	if c.dropped.Load() {
+		return 0, net.ErrClosed
+	}
+	return c.Conn.Write(b)
 }
 
 func (c *peerConn) Close() error {

@@ -96,7 +96,6 @@ defmodule Cyfr.Bus do
     ProgramRows,
     Progress,
     Prompt,
-    ReadingChanged,
     Request,
     ScheduleCompleted,
     ScheduleTurnDue,
@@ -509,13 +508,14 @@ defmodule Cyfr.Bus do
       struct: Cards,
       match: {:prefix, "bus:cards:"},
       template: "tenant:<athanor_id>:bus:cards:<thread>",
-      producers: ["Cyfr.TelemetryBridge", "Aqua.Reading"],
+      producers: ["Cyfr.TelemetryBridge", "Aqua.Day"],
       consumers: ["stream:cards.changes", "PrismWeb.AquaPanelLive"],
       reason:
         "one thread's cards moved, on that thread's own topic (a workspace thread's id, or " <>
           "daily for every daily thread), so a frame bound to one thread hears no other " <>
           "thread's cards; Aqua's panel reads again whether a daily card waits; and the " <>
-          "person's zone moved, which moves the day the daily picture names"
+          "person's day may have moved, by a move of their zone or at midnight, which moves " <>
+          "the day the daily picture names"
     },
     %{
       key: :frame_state,
@@ -651,18 +651,6 @@ defmodule Cyfr.Bus do
       reason:
         "the subject is the person: a shared thread is no athanor's, so its change is told " <>
           "to each of its people on their own topic"
-    },
-    %{
-      key: :reading,
-      scope: :global,
-      struct: ReadingChanged,
-      match: {:prefix, "aqua:reading:"},
-      template: "aqua:reading:<user_id>",
-      producers: ["Aqua.Reading"],
-      consumers: ["PrismWeb.ShellLive"],
-      reason:
-        "the subject is the person: their time zone reads their one day in every athanor " <>
-          "they open, so each of their screens says the day it now reads"
     },
     # --- instance rows: a frame's grant names one, picked from its
     # credential row (`granted: true`); no declaration does
@@ -1201,11 +1189,6 @@ defmodule Cyfr.Bus do
   @spec shared_threads(String.t()) :: String.t()
   def shared_threads(user_id) when is_binary(user_id) and user_id != "",
     do: "sanctum:shared_threads:" <> user_id
-
-  @doc "One person's time zone moved (`Cyfr.Bus.ReadingChanged`)."
-  @spec reading(String.t()) :: String.t()
-  def reading(user_id) when is_binary(user_id) and user_id != "",
-    do: "aqua:reading:" <> user_id
 
   @doc "One person's frame credentials suspended or revoked (`Cyfr.Bus.FrameCredential`)."
   @spec frame_credentials(String.t()) :: String.t()

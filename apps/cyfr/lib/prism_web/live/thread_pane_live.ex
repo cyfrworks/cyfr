@@ -34,6 +34,18 @@ defmodule PrismWeb.ThreadPaneLive do
   (`thread.send`); its files are written under today's first
   (`thread.today`). When the thread it joined is not the one shown, the
   pane turns to it and asks its host to show it, `{:open_thread, id}`.
+  New work is a pane on no thread that the host turns to with
+  `{:switch_thread, :new}`, or mounts with `new_work` in the session, and
+  that reports itself `:new`: the box asks what is to be done and takes
+  words alone, and their send opens a workspace thread of its own on the
+  person's road (`workspace.open` naming no daily thread, no post and no
+  title, which the provider makes of their first line) and tagged with
+  nothing, writing nothing on a daily thread; the pane
+  turns to it and asks its host to show it. Nothing is made before the
+  send, and a refused one leaves the words in the box. The box keeps its
+  draft under `new` (`AquaChat`), which a send that opens lets go, and it
+  carries the screen's zone, as a send does. While the assistant cannot
+  answer (the page says why) nothing opens and Send cannot be pressed.
   While the pane shows a thread and is in sight the person has seen it:
   the read mark moves to the newest row when the thread opens and as each
   row lands (`Aqua.mark_read/3`, forward only). The host says whether the
@@ -89,8 +101,12 @@ defmodule PrismWeb.ThreadPaneLive do
   dismissing it writes `users.prefs`' `aqua_reads_threads_seen`, so it is
   said once.
 
-  A workspace thread's pointer and each of its reports on a daily thread
-  is a card: the post as it was written (a report's summary with its
+  A workspace thread's own report is its closing word, drawn as Aqua's
+  post headed Report (or, for the server's, as CYFR's sentence that Aqua
+  could not run it) with the files it names, from the posts that hold
+  them. Nothing of a workspace thread is written on a daily thread any
+  more; the pointer and each report earlier releases left there is a
+  card: the post as it was written (a report's summary with its
   pictures, files and links), the workspace thread's state as it is now
   (`Aqua.workspace/2`, worded by `PrismWeb.DisplayHelpers.work_state/1`,
   never the outcome the report was written with), and Open, which asks
@@ -125,12 +141,43 @@ defmodule PrismWeb.ThreadPaneLive do
 
   What a turn asks of the browser is its sender's alone, heard by each of
   their panes on the turn's thread: a page the assistant points at is
-  offered as a link under the thread (`<dom>-links`), never followed, so
+  offered as a link under that thread and no other (`<dom>-links`), until
+  it is pressed or shut, and never followed, so
   the page the person is reading stays, a tincture's as a button, "Open
   ‹name›", whose one press opens it on the desktop, and a thread's
-  (`ui.thread.show`) the same by its title; every other intent is pushed
-  as `aqua:intents` naming this pane. Nothing a turn asks moves the
-  person's screen: every move is their own press.
+  (`ui.thread.show`) the same by its title, a chat's by its one name as
+  the person's own seat reads it, and a page Settings names the
+  same by that page's name, with the name a new form there is filled
+  with ("Open Schedules with “…” filled in"); an address no page names is
+  offered as it is. Every other intent is pushed
+  as `aqua:intents` naming this pane. A turn moves the person's screen
+  only to a thread they asked to go to, as below; every other move is
+  their own press. The panel keeps a copy of
+  the offers (`links` of the session it mounts a pane with), so a pane put
+  away and mounted again offers what it offered, but for a thread's link
+  whose thread is gone: one deleted while the pane stands leaves at once
+  (`Cyfr.Bus.ThreadListed` `:removed`), and a pane mounted again offers
+  none that leads nowhere. A thread Aqua's daily turn opened or asked
+  again (`workspace.open`) is offered the same way, by that call itself.
+
+  ## Going where the person asked
+
+  A thread's link (`ui.thread.show`) is the one offer a turn's end may
+  follow for the person, as their press on it would, and the pane decides
+  it from what it knows. The turn was started by a message this pane sent
+  (the announcement names the turn's message, and the pane keeps the ids
+  of the messages it sent), so no other screen of the person's, no other
+  person's, and no turn nobody asked from it (a schedule's, a nudge's, a
+  crew member's, or `workspace.open`'s own offer, which names no message)
+  is followed. The pane shows a daily thread. The turn ended completed:
+  one in error or stopped follows nothing. Nothing was pressed, typed,
+  pasted or dropped on the page since that send: the pane's hook says so
+  once (`touched`, which carries nothing and can only hold the move back,
+  so a page that never says it loses only its own protection). The last
+  thread the turn linked and this pane offered is then asked of the host
+  (`{:switch, id}`), which opens it as a press of the link lands, while
+  the panel is open before the person, covered by no page and asking
+  about no chat. In every other case the link stands under the reply.
 
   The panel's own header names Aqua and the thread, so the pane draws no
   name or thread label of its own, and its model override, soul or crew
@@ -155,7 +202,7 @@ defmodule PrismWeb.ThreadPaneLive do
   # The `sent_by` of a person's line; any other names an agent.
   @person "person"
 
-  # How many pages the assistant may leave pointed at in the panel at once.
+  # How many pages the assistant may leave pointed at under a thread at once.
   @max_links 5
 
   # The thread events that carry a row the pane draws, each with its files
@@ -188,12 +235,10 @@ defmodule PrismWeb.ThreadPaneLive do
       socket
       |> assign(:dom, socket.id)
       |> beside(session)
+      |> assign(:time_zone, text_or_nil((get_connect_params(socket) || %{})["time_zone"]))
       |> open(ctx, session)
 
-    if connected?(socket) do
-      thread = socket.assigns.thread
-      tell_host(socket, {:ready, self(), thread && thread.id})
-    end
+    if connected?(socket), do: tell_host(socket, {:ready, self(), on(socket)})
 
     {:ok, socket, layout: false}
   end
@@ -276,8 +321,13 @@ defmodule PrismWeb.ThreadPaneLive do
         if(connected?(socket), do: model_ready(ctx, agents(ctx)), else: :pending)
       )
       |> assign(:own?, Users.own_athanor?(ctx.instance, ctx.user_id, ctx.athanor_id))
-      |> assign(:links, [])
+      |> assign(:links, leading(Map.get(session, "links", %{}), &linked(ctx, &1)))
       |> assign(:held_send, nil)
+      # The ids of the messages this pane sent since the page was last
+      # touched, and the thread a turn answering one of them linked to be
+      # taken to ("Going where the person asked").
+      |> assign(:sent, MapSet.new())
+      |> assign(:going, nil)
       |> assign(:model_override, nil)
       |> assign(:models_by_provider, %{})
       |> assign(:models_loaded, false)
@@ -300,8 +350,20 @@ defmodule PrismWeb.ThreadPaneLive do
 
     socket = if connected?(socket), do: load_models(socket), else: socket
 
-    open_thread(socket, thread_of(ctx, session["thread_id"]))
+    if session["new_work"],
+      do: draft(socket),
+      else: open_thread(socket, thread_of(ctx, session["thread_id"]))
   end
+
+  # What the pane is on, as it tells its host: a thread's id, `:new` for
+  # new work not yet sent, or nil.
+  defp on(%{assigns: %{drafting: true}}), do: :new
+  defp on(%{assigns: %{thread: thread}}), do: thread && thread.id
+
+  # New work, before it is sent: no thread, the box ready, and a send opens
+  # a workspace thread of its own (`open_work/2`). Nothing is made until
+  # then.
+  defp draft(socket), do: socket |> open_thread(nil) |> assign(:drafting, true)
 
   # The athanor's own topic. `Sanctum.Provisioning` broadcasts
   # `:athanor_changed` when a fill completes, which is what clears the
@@ -344,6 +406,18 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp thread_of(_ctx, _none), do: nil
 
+  # A thread a link may name: one of the athanor's, or a chat the person
+  # sits in that neither they nor its people archived, read through their
+  # own seat, titled with its one name; nil for any other.
+  defp linked(ctx, "sth_" <> _ = id) do
+    case PrismWeb.Ops.call_tool(ctx, "shared_thread.get", %{"thread" => id}) do
+      {:ok, %{status: "active", archived_by_you: false, name: name}} -> %{title: name}
+      _gone -> nil
+    end
+  end
+
+  defp linked(ctx, id), do: thread_of(ctx, id)
+
   # A daily or a workspace thread: one the person archives.
   defp room?(%{kind: kind}), do: kind in ["daily", "workspace"]
   defp room?(_none), do: false
@@ -376,6 +450,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> clear_flash()
       |> carry_after_delete()
       |> assign(:thread, thread)
+      |> assign(:drafting, false)
       |> assign(:assistant, nil)
       |> assign(:input, "")
       |> drop_files()
@@ -390,10 +465,6 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:works, %{})
       |> assign(:titles, %{})
       |> assign(:stop_ends, false)
-      # A link to the thread opened has been followed.
-      |> update(:links, fn links ->
-        Enum.reject(links, &(thread && String.ends_with?(&1.to, "&ref=" <> thread.id)))
-      end)
       |> assign(:reach, %{days: @days, rows: @timeline})
       |> assign(:earlier_read, 0)
       |> assign(:day_ids, [])
@@ -808,6 +879,7 @@ defmodule PrismWeb.ThreadPaneLive do
     # only then.
     |> assign(:turn_replied, false)
     |> assign(:cancel_requested, false)
+    |> assign(:going, nil)
   end
 
   defp apply_live(socket, %{} = live) do
@@ -860,6 +932,12 @@ defmodule PrismWeb.ThreadPaneLive do
     cond do
       message == "" and not has_uploads ->
         {:noreply, socket}
+
+      socket.assigns.drafting and unanswered?(socket.assigns.model_ready) ->
+        {:noreply, socket}
+
+      socket.assigns.drafting ->
+        open_work(socket, message)
 
       true ->
         case read_attachments(socket) do
@@ -1109,9 +1187,15 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   # A page the assistant pointed at, taken or left.
-  def handle_event("dismiss_link", %{"to" => to}, socket) do
-    {:noreply, assign(socket, :links, Enum.reject(socket.assigns.links, &(&1.to == to)))}
-  end
+  def handle_event(taken, %{"to" => to}, socket) when taken in ["dismiss_link", "follow_link"],
+    do: {:noreply, put_links(socket, Enum.reject(links_here(socket.assigns), &(&1.to == to)))}
+
+  # The page was pressed, typed, pasted or dropped on, or left for a frame,
+  # since this pane's latest send (the pane's hook, once each send): every
+  # send before it is forgotten, so no turn answering one takes the person
+  # anywhere. It carries nothing, and can only hold a move back.
+  def handle_event("touched", _params, socket),
+    do: {:noreply, assign(socket, sent: MapSet.new(), going: nil)}
 
   def handle_event("validate_upload", _params, socket), do: {:noreply, socket}
 
@@ -1189,6 +1273,8 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   def handle_info(%ThreadListed{kind: :removed, id: id}, socket) do
+    socket = unlink(socket, id)
+
     cond do
       Map.has_key?(socket.assigns.works, id) -> {:noreply, drop_work(socket, id)}
       # A day of the timeline was deleted: the days that stand are drawn
@@ -1223,15 +1309,25 @@ defmodule PrismWeb.ThreadPaneLive do
   # The host turned this pane to another thread — or to the blank slate.
   # The thread it is already on is left alone: a host that patched its
   # address to the thread this pane just created must not reset the tape.
-  def handle_info({:switch_thread, id}, socket) do
-    current = socket.assigns.thread && socket.assigns.thread.id
+  # `:new` turns it to new work not yet sent (`draft/1`).
+  # The host took the person where a thread's link under this thread led,
+  # as a press of it would: the link is taken, as a pressed one is.
+  def handle_info({:followed, id}, socket) do
+    links = Enum.reject(links_here(socket.assigns), &(linked_thread(&1.to) == id))
+    {:noreply, put_links(socket, links)}
+  end
 
-    if id == current do
+  def handle_info({:switch_thread, id}, socket) do
+    if id == on(socket) do
       {:noreply, socket}
     else
       # The model chosen was the thread's that is left.
       socket = assign(socket, :model_override, nil)
-      {:noreply, open_thread(socket, thread_of(socket.assigns.context, id))}
+
+      case id do
+        :new -> {:noreply, draft(socket)}
+        id -> {:noreply, open_thread(socket, thread_of(socket.assigns.context, id))}
+      end
     end
   end
 
@@ -1382,6 +1478,7 @@ defmodule PrismWeb.ThreadPaneLive do
     socket = assign(socket, :announcement, "Aqua is thinking.")
 
     socket
+    |> assign(:going, nil)
     |> assign(:turn_replied, false)
     |> assign(:running, true)
     |> assign(:paused, false)
@@ -1406,7 +1503,9 @@ defmodule PrismWeb.ThreadPaneLive do
     |> assign(:paused, true)
   end
 
-  defp handle_thread_event(socket, :turn_finished, _data) do
+  defp handle_thread_event(socket, :turn_finished, data) do
+    socket = go(socket, data)
+
     said =
       if socket.assigns.turn_replied, do: "Aqua replied.", else: "Aqua stopped without a reply."
 
@@ -1424,8 +1523,10 @@ defmodule PrismWeb.ThreadPaneLive do
 
   # Client intents are the sender's alone: another member's browser must
   # not navigate because this one asked.
-  defp handle_thread_event(socket, :intents, %{intents: intents, user_id: user_id}) do
-    if user_id == socket.assigns.context.user_id, do: push_intents(socket, intents), else: socket
+  defp handle_thread_event(socket, :intents, %{intents: intents, user_id: user_id} = data) do
+    if user_id == socket.assigns.context.user_id,
+      do: socket |> push_intents(intents) |> going(intents, data[:message_id]),
+      else: socket
   end
 
   defp handle_thread_event(socket, :error, text), do: put_flash(socket, :error, text)
@@ -1542,17 +1643,75 @@ defmodule PrismWeb.ThreadPaneLive do
         text: message,
         attachments: refs,
         model: socket.assigns.model_override,
-        room: asked_beside(socket.assigns.room)
+        room: asked_beside(socket.assigns.room),
+        time_zone: socket.assigns.time_zone
       }
 
       case offer(socket, envelope) do
         {:refused, socket} -> {:noreply, socket}
-        {_taken, socket} -> {:noreply, drop_files(socket)}
+        {_taken, socket} -> {:noreply, socket |> drop_files() |> watching(message_id)}
       end
     else
       {:error, reason} -> {:noreply, refuse(socket, reason)}
     end
   end
+
+  # New work sent: a workspace thread of its own, opened on the person's
+  # own road (`workspace.open` naming no daily thread and no post), with
+  # their words as its opening and its first line as its title until Aqua
+  # names it like their others; no tag, since they named none. Nothing is
+  # written on any daily thread. The pane then stands in it, and its host
+  # shows it. Refused, the words stay in the box and the page says why.
+  defp open_work(socket, message) do
+    ctx = socket.assigns.context
+
+    with {:ok, %{workspace: id}} <-
+           PrismWeb.Ops.call_tool(
+             ctx,
+             "workspace.open",
+             Map.reject(
+               %{"ask" => message, "time_zone" => socket.assigns.time_zone},
+               fn {_k, v} -> is_nil(v) end
+             )
+           ) do
+      tell_host(socket, {:open_thread, id})
+
+      {:noreply,
+       socket
+       |> push_event("aqua:sent", %{thread: "new"})
+       |> open_thread(thread_of(ctx, id))}
+    else
+      {:error, reason} -> {:noreply, refuse_work(socket, reason)}
+    end
+  end
+
+  # Why new work did not open, in a sentence the person reads. The ask is
+  # bounded twice: by the gate in characters, before the provider runs,
+  # and by the provider in bytes, which letters of more than one byte
+  # reach first. Either is too long for new work; any other refusal is a
+  # send's.
+  defp refuse_work(socket, %Prima.Refusal{reason: {:invalid_argument, "Field 'ask' " <> _}}),
+    do: too_long(socket)
+
+  defp refuse_work(socket, :message_too_long), do: too_long(socket)
+
+  defp refuse_work(socket, reason), do: refuse(socket, reason)
+
+  defp too_long(socket),
+    do: put_flash(socket, :error, "That is too long for new work: up to 32 KiB of text.")
+
+  # Whether the assistant cannot answer, which the page says in place of
+  # the box's invitation: new work then opens nothing, since its thread
+  # could only fail.
+  defp unanswered?(model_ready),
+    do:
+      model_ready in [:no_model, :no_key] or match?({:unseated, _}, model_ready) or
+        match?({:program, _, _}, model_ready)
+
+  # The box's draft key (`AquaChat`): its thread's, or new work's own, so
+  # words typed there wait for the person's return until they are sent.
+  defp draft_key(true, _thread), do: "new"
+  defp draft_key(false, thread), do: thread && thread.id
 
   # One send, identified once: the envelope carries the message id, the
   # `client_id` and every argument, so a retry — the person's, the pane's
@@ -1657,7 +1816,8 @@ defmodule PrismWeb.ThreadPaneLive do
       "client_id" => envelope.client_id,
       "attachments" => envelope.attachments,
       "model" => envelope.model,
-      "room" => envelope.room
+      "room" => envelope.room,
+      "time_zone" => envelope.time_zone
     }
     |> Map.reject(fn {_k, v} -> is_nil(v) end)
   end
@@ -1706,8 +1866,9 @@ defmodule PrismWeb.ThreadPaneLive do
          message_id: message_id,
          text: text,
          attachments: attachments,
-         model: if(is_binary(params["model"]), do: params["model"]),
-         room: room
+         model: text_or_nil(params["model"]),
+         room: room,
+         time_zone: text_or_nil(params["time_zone"])
        }}
     else
       _ -> :error
@@ -1715,6 +1876,8 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   defp restored(_socket, _params), do: :error
+
+  defp text_or_nil(text), do: if(is_binary(text), do: text)
 
   defp readable?(socket, thread_id) when is_binary(thread_id),
     do: match?({:ok, _}, Threads.get(Sanctum.Context.actor(socket.assigns.context), thread_id))
@@ -1976,6 +2139,13 @@ defmodule PrismWeb.ThreadPaneLive do
   # placeholder and its label, short enough for the box's one line at a
   # phone's width; a longer name is cut there (`placeholder:truncate`).
   # Its keys are said on the send control's title and label.
+  # What the box says before a word is in it: new work asks what is to be
+  # done; a thread asks its assistant.
+  defp box_words(true, _assistant, _roster, _athanor), do: "What do you want done?"
+
+  defp box_words(false, assistant, roster, athanor),
+    do: composer_placeholder(assistant_handle(current_assistant(assistant, roster), athanor))
+
   defp composer_placeholder({_handle, label}), do: "Ask #{label}…"
   defp composer_placeholder(nil), do: "Say something…"
 
@@ -1991,6 +2161,44 @@ defmodule PrismWeb.ThreadPaneLive do
       "/attachments/#{URI.encode(message_id, &URI.char_unreserved?/1)}/#{URI.encode(filename, &URI.char_unreserved?/1)}"
     )
   end
+
+  # A send this pane made: its message is one of the pane's, and the page
+  # is watched for a touch (`aqua:watch`, the pane's hook).
+  defp watching(socket, message_id) do
+    socket
+    |> update(:sent, &MapSet.put(&1, message_id))
+    |> push_event("aqua:watch", %{pane: pane_id(socket)})
+  end
+
+  # The thread a turn of this pane's own send linked on a daily thread, as
+  # offered under it: the last one stands to be taken to.
+  defp going(%{assigns: %{thread: %{kind: "daily"}, sent: sent}} = socket, intents, message_id)
+       when is_binary(message_id) do
+    offered = MapSet.new(links_here(socket.assigns), & &1.to)
+    route = socket.assigns.athanor_route
+
+    target =
+      for %{thread: id, to: to} when is_binary(id) <- intents,
+          MapSet.member?(offered, PrismWeb.Nav.href(to, route)),
+          do: id
+
+    if MapSet.member?(sent, message_id) and target != [],
+      do: assign(socket, :going, List.last(target)),
+      else: socket
+  end
+
+  defp going(socket, _intents, _message_id), do: socket
+
+  # The turn ended completed, and the page was not touched since the send
+  # it answers (a touch forgets every send before it): the thread it linked
+  # is asked of the host, which takes the person there by the link's own
+  # road; any other end takes no one anywhere.
+  defp go(%{assigns: %{going: id}} = socket, %{status: "completed"}) when is_binary(id) do
+    tell_host(socket, {:switch, id})
+    assign(socket, :going, nil)
+  end
+
+  defp go(socket, _end), do: assign(socket, :going, nil)
 
   # Navigate intents are page paths (`/activities`); the athanor this pane
   # is on is added here, so the assistant never addresses another athanor's
@@ -2014,29 +2222,75 @@ defmodule PrismWeb.ThreadPaneLive do
       |> Enum.split_with(&(&1.kind == "navigate"))
 
     offered =
-      for %{to: to} <- navigates, {:ok, opens} <- [opens(to, socket.assigns.context)] do
+      for %{to: to} <- navigates, {:ok, opens} <- [opens(to, socket.assigns.context, route)] do
         %{to: to, opens: opens}
       end
 
-    socket =
-      update(socket, :links, fn links ->
-        (Enum.reverse(offered) ++ links) |> Enum.uniq_by(& &1.to) |> Enum.take(@max_links)
-      end)
+    links = (Enum.reverse(offered) ++ links_here(socket.assigns)) |> Enum.uniq_by(& &1.to)
+    socket = put_links(socket, Enum.take(links, @max_links))
 
     if rest == [],
       do: socket,
       else: push_event(socket, "aqua:intents", %{pane: pane_id(socket), intents: rest})
   end
 
+  # A thread's links offered under any thread, as `links` holds them,
+  # with those to a thread `found` no longer finds taken out.
+  defp leading(links, found) do
+    Map.new(links, fn {thread_id, pages} ->
+      {thread_id,
+       Enum.reject(pages, fn %{to: to} ->
+         case linked_thread(to) do
+           nil -> false
+           id -> is_nil(found.(id))
+         end
+       end)}
+    end)
+  end
+
+  # A deleted thread's links taken out from under every thread.
+  defp unlink(socket, id) do
+    links = leading(socket.assigns.links, &if(&1 == id, do: nil, else: :kept))
+
+    if links == socket.assigns.links do
+      socket
+    else
+      socket = assign(socket, :links, links)
+      tell_host(socket, {:links, links})
+      socket
+    end
+  end
+
+  # The thread a link's address opens (`ui.thread.show`'s), or nil.
+  defp linked_thread(to) do
+    with %URI{query: query} when is_binary(query) <- URI.parse(to),
+         %{"shell" => "threads", "ref" => id} <- URI.decode_query(query) do
+      id
+    else
+      _other -> nil
+    end
+  end
+
+  # The pages pointed at under the thread shown.
+  defp links_here(%{links: links, thread: thread}),
+    do: Map.get(links, thread && thread.id, [])
+
+  defp put_links(%{assigns: %{thread: thread}} = socket, pages) do
+    socket = update(socket, :links, &Map.put(&1, thread && thread.id, pages))
+    tell_host(socket, {:links, socket.assigns.links})
+    socket
+  end
+
   defp pane_id(socket), do: socket.assigns.dom <> "-pane"
 
-  # What a link's address opens on the desktop, by its name: the desktop's
-  # own address, plain or under an athanor, naming a publisher and a
-  # tincture (`Aqua.Intents`' `ui.tincture.focus`) or a thread of the
-  # person's (`ui.thread.show`). Nil for every other address, a page's that
-  # carries such a query among them; an error for a thread not found, which
-  # no link is offered to.
-  defp opens(to, ctx) do
+  # What a link's address opens, by its name: on the desktop's own address,
+  # plain or under an athanor, a tincture a publisher and a name name
+  # (`Aqua.Intents`' `ui.tincture.focus`) or a thread of the person's
+  # (`ui.thread.show`); any other page by its own name (`PrismWeb.Nav`),
+  # with the name of what a new form there is filled with. Nil for an
+  # address no page names; an error for a thread not found, which no link
+  # is offered to.
+  defp opens(to, ctx, route) do
     with %URI{path: path, query: query} when is_binary(query) <- URI.parse(to),
          true <- Regex.match?(~r{\A(/a/[^/]+)?/?\z}, path || "") do
       case URI.decode_query(query) do
@@ -2045,15 +2299,39 @@ defmodule PrismWeb.ThreadPaneLive do
           {:ok, name}
 
         %{"shell" => "threads", "ref" => id} ->
-          with %{} = thread <- thread_of(ctx, id) || :error, do: {:ok, room_name(thread)}
+          with %{} = thread <- linked(ctx, id) || :error, do: {:ok, room_name(thread)}
 
         _other ->
           {:ok, nil}
       end
     else
-      _page -> {:ok, nil}
+      _page -> {:ok, page_named(to, route)}
     end
   end
+
+  defp page_named(to, route) do
+    %URI{path: path, query: query} = URI.parse(to)
+    path = if route, do: String.replace_prefix(path || "", "/a/" <> route, ""), else: path
+
+    case PrismWeb.Nav.page(path || "") do
+      %{key: key, label: label} -> label <> filled(key, query)
+      nil -> nil
+    end
+  end
+
+  # The name a page's new form is filled with from the address, said only
+  # where the page fills it, by the page's own reading of the query as it
+  # receives it (`PrismWeb.SchedulesLive.prefill/1`).
+  defp filled("schedules", query) when is_binary(query) do
+    case PrismWeb.SchedulesLive.prefill(Plug.Conn.Query.decode(query)) do
+      %{"name" => name} -> if String.trim(name) == "", do: "", else: " with “#{name}” filled in"
+      _none -> ""
+    end
+  rescue
+    Plug.Conn.InvalidQueryError -> ""
+  end
+
+  defp filled(_page, _query), do: ""
 
   # A navigate lands on a page the console serves or nowhere: the link,
   # focused on this pane's athanor, must resolve in the router, and a
@@ -2333,6 +2611,9 @@ defmodule PrismWeb.ThreadPaneLive do
                 <span data-test="model-unavailable">
                   This model cannot be read right now — try again.
                 </span>
+              <% @drafting -> %>
+                <span>Write what you want done. It gets a thread of its own.</span>
+                <span class="text-text-muted">Files can be added once it is sent.</span>
               <% true -> %>
                 <span>
                   Ask {assistant_label(current_assistant(@assistant, @roster))} anything.
@@ -2436,87 +2717,97 @@ defmodule PrismWeb.ThreadPaneLive do
         </div>
       </div>
 
-      <div
-        :if={@held_send}
-        class="flex items-center gap-2 bg-warning-surface px-3 py-2 text-label text-status-warning"
-      >
-        <span class="truncate">
-          Still being prepared — your message is held and goes when the athanor is ready.
-        </span>
-        <button
-          type="button"
-          phx-click="retry_send"
-          class={["ml-auto border-current", button_class("secondary", "sm")]}
+      <%!-- What stands over the box gives way after the thread, scrolling in
+            its own place, so the box, its Attach, Send and Stop stay in
+            sight at any height. --%>
+      <div id={@dom <> "-over"} class="min-h-0 shrink overflow-y-auto">
+        <div
+          :if={@held_send}
+          class="flex items-center gap-2 bg-warning-surface px-3 py-2 text-label text-status-warning"
         >
-          Retry
-        </button>
-        <button
-          type="button"
-          phx-click="discard_send"
-          class="min-h-6 rounded-full px-2 py-0.5 text-text-secondary hover:text-text-primary"
-        >
-          Discard
-        </button>
-      </div>
-
-      <div
-        :if={@links != []}
-        id={@dom <> "-links"}
-        class="flex flex-col gap-1 border-t border-border-default px-3 py-1.5 text-label text-text-muted"
-      >
-        <div :for={%{to: to, opens: opens} <- @links} class="flex min-w-0 items-center gap-2">
-          <.link
-            :if={opens}
-            navigate={to}
-            data-opens={opens}
-            class="truncate rounded-md bg-accent-primary px-2.5 text-note font-medium leading-7 text-on-accent hover:bg-accent-hover"
-          >
-            Open {opens}
-          </.link>
-          <span :if={!opens} class="shrink-0">Aqua points to</span>
-          <.link
-            :if={!opens}
-            navigate={to}
-            class="truncate leading-6 text-text-primary underline hover:text-text-secondary"
-          >
-            {to}
-          </.link>
+          <span class="truncate">
+            Still being prepared — your message is held and goes when the athanor is ready.
+          </span>
           <button
             type="button"
-            phx-click="dismiss_link"
-            phx-value-to={to}
-            aria-label="Dismiss"
-            class="ml-auto grid min-h-8 min-w-8 shrink-0 place-items-center rounded-full text-text-muted hover:text-text-primary"
+            phx-click="retry_send"
+            class={["ml-auto border-current", button_class("secondary", "sm")]}
           >
-            <.icon name="close" class="h-4 w-4" />
+            Retry
+          </button>
+          <button
+            type="button"
+            phx-click="discard_send"
+            class="min-h-6 rounded-full px-2 py-0.5 text-text-secondary hover:text-text-primary"
+          >
+            Discard
           </button>
         </div>
-      </div>
 
-      <div
-        :if={@reads_notice?}
-        id={@dom <> "-reads-notice"}
-        class="flex items-start gap-2 border-t border-border-default px-3 py-1.5 text-label text-text-secondary"
-      >
-        <p class="min-w-0 flex-1">
-          Aqua reads your shared threads when you ask about them. What it reads there, other people's words included, goes to your model provider.
-        </p>
-        <button
-          type="button"
-          phx-click="dismiss_reads_notice"
-          class="min-h-6 shrink-0 px-1 text-text-muted hover:text-text-primary"
+        <div
+          :if={links_here(assigns) != []}
+          id={@dom <> "-links"}
+          class="flex flex-col gap-1 border-t border-border-default px-3 py-1.5 text-label text-text-muted"
         >
-          Got it
-        </button>
-      </div>
+          <div
+            :for={%{to: to, opens: opens} <- links_here(assigns)}
+            class="flex min-w-0 items-center gap-2"
+          >
+            <.link
+              :if={opens}
+              navigate={to}
+              phx-click={JS.push("follow_link", value: %{to: to})}
+              data-opens={opens}
+              class="truncate rounded-md bg-accent-primary px-2.5 text-note font-medium leading-7 text-on-accent hover:bg-accent-hover"
+            >
+              Open {opens}
+            </.link>
+            <span :if={!opens} class="shrink-0">Aqua points to</span>
+            <.link
+              :if={!opens}
+              navigate={to}
+              phx-click={JS.push("follow_link", value: %{to: to})}
+              class="truncate leading-6 text-text-primary underline hover:text-text-secondary"
+            >
+              {to}
+            </.link>
+            <button
+              type="button"
+              phx-click="dismiss_link"
+              phx-value-to={to}
+              aria-label="Dismiss"
+              class="ml-auto grid min-h-8 min-w-8 shrink-0 place-items-center rounded-full text-text-muted hover:text-text-primary"
+            >
+              <.icon name="close" class="h-4 w-4" />
+            </button>
+          </div>
+        </div>
 
-      <p
-        :if={asked_beside(@room) != nil and not crew?(@thread)}
-        id={@dom <> "-read-room"}
-        class="border-t border-border-default px-3 py-1.5 text-note text-text-secondary"
-      >
-        Only you see this. Aqua reads that chat when your question needs it.
-      </p>
+        <div
+          :if={@reads_notice?}
+          id={@dom <> "-reads-notice"}
+          class="flex items-start gap-2 border-t border-border-default px-3 py-1.5 text-label text-text-secondary"
+        >
+          <p class="min-w-0 flex-1">
+            Aqua reads your shared threads when you ask about them. What it reads there, other people's words included, goes to your model provider.
+          </p>
+          <button
+            type="button"
+            phx-click="dismiss_reads_notice"
+            class="min-h-6 shrink-0 px-1 text-text-muted hover:text-text-primary"
+          >
+            Got it
+          </button>
+        </div>
+
+        <p
+          :if={asked_beside(@room) != nil and not crew?(@thread)}
+          id={@dom <> "-read-room"}
+          class="border-t border-border-default px-3 py-1.5 text-note text-text-secondary"
+        >
+          Only you see this. Aqua reads that chat when your question needs it.
+        </p>
+      </div>
 
       <div
         :if={crew?(@thread) and (@running or @paused or @queued > 0)}
@@ -2531,7 +2822,7 @@ defmodule PrismWeb.ThreadPaneLive do
         id={@dom <> "-composer"}
         phx-submit="submit"
         phx-change="validate_upload"
-        class="space-y-2 px-4 pt-3 pb-5"
+        class="shrink-0 space-y-2 px-4 pt-3 pb-5"
       >
         <div :if={@uploads.attachments.entries != []} class="flex flex-wrap gap-1">
           <div
@@ -2556,8 +2847,20 @@ defmodule PrismWeb.ThreadPaneLive do
           <.upload_refusal upload={@uploads.attachments} />
         </div>
 
+        <%!-- Stop stands over the box, as a chat's Insert does, so the box's
+              own line is one in both: attach, the words and Send. --%>
+        <div
+          :if={@running or @paused or @queued > 0 or @stop_ends}
+          id={@dom <> "-stop"}
+          class="flex justify-end"
+        >
+          <.stop_button cancel_requested={@cancel_requested} />
+        </div>
         <div class="flex items-end gap-1.5 rounded-2xl border border-border-control bg-surface-raised p-2 has-[textarea:focus-visible]:outline-3 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-border-focus">
+          <%!-- New work takes words alone: its thread, which files are
+                written under, is made as they are sent. --%>
           <label
+            :if={not @drafting}
             class="icon-button relative cursor-pointer has-focus-visible:outline-3 has-focus-visible:outline-border-focus"
             title="Attach files"
           >
@@ -2573,16 +2876,12 @@ defmodule PrismWeb.ThreadPaneLive do
             id={@dom <> "-textarea"}
             phx-hook="AquaChat"
             data-author={@context.user_id}
-            data-thread={@thread && @thread.id}
+            data-thread={draft_key(@drafting, @thread)}
             name="message"
             phx-change="update_input"
             rows="1"
-            placeholder={
-              composer_placeholder(assistant_handle(current_assistant(@assistant, @roster), @athanor))
-            }
-            aria-label={
-              composer_placeholder(assistant_handle(current_assistant(@assistant, @roster), @athanor))
-            }
+            placeholder={box_words(@drafting, @assistant, @roster, @athanor)}
+            aria-label={box_words(@drafting, @assistant, @roster, @athanor)}
             class="max-h-40 min-h-9 flex-1 resize-none self-center overflow-y-auto bg-transparent px-1 py-1.5 text-read text-text-primary placeholder-text-muted placeholder:truncate focus-visible:outline-none"
             disabled={@roster == [] and not @preparing?}
           >{@input}</textarea>
@@ -2591,17 +2890,14 @@ defmodule PrismWeb.ThreadPaneLive do
             size="sm"
             disabled={
               (@roster == [] and not @preparing?) or
-                (@input == "" and @uploads.attachments.entries == [])
+                (@input == "" and @uploads.attachments.entries == []) or
+                (@drafting and unanswered?(@model_ready))
             }
             title="Send (Enter). Shift+Enter makes a new line."
             aria-label="Send (Enter). Shift+Enter makes a new line."
           >
             Send <.icon name="send" class="h-[18px] w-[18px]" />
           </.button>
-          <.stop_button
-            :if={@running or @paused or @queued > 0 or @stop_ends}
-            cancel_requested={@cancel_requested}
-          />
         </div>
       </form>
     </section>
@@ -2645,7 +2941,7 @@ defmodule PrismWeb.ThreadPaneLive do
           content={@msg.content}
           author={"#{speaker(@msg, @members, @context)} asked #{@msg.addressee} · #{request_state(@msg)}"}
           attachments={attachments(@msg)}
-          attachment_href={&attachment_path(@athanor_route, @msg.id, &1)}
+          attachment_href={&attachment_path(@athanor_route, @msg.id, &1["stored_name"])}
           athanor_route={@athanor_route}
           links={Threads.payload(@msg)["links"] || []}
         />
@@ -2685,6 +2981,20 @@ defmodule PrismWeb.ThreadPaneLive do
           msg={@msg}
           athanor_route={@athanor_route}
         />
+      <% closing?(@msg) -> %>
+        <.message_bubble
+          id={@dom <> "-msg-" <> @msg.id}
+          role={role_of(@msg)}
+          content={@msg.content}
+          author={closing_label(@msg)}
+          at={@msg.inserted_at}
+          aqua={aqua?(@msg)}
+          attachments={closing_files(@msg)}
+          attachment_href={
+            &attachment_path(@athanor_route, closing_post(@msg, &1), &1["stored_name"])
+          }
+          athanor_route={@athanor_route}
+        />
       <% card?(@msg) -> %>
         <.work_card
           id={@dom <> "-msg-" <> @msg.id}
@@ -2703,10 +3013,22 @@ defmodule PrismWeb.ThreadPaneLive do
             at={@msg.inserted_at}
             aqua={aqua?(@msg)}
             attachments={attachments(@msg)}
-            attachment_href={&attachment_path(@athanor_route, @msg.id, &1)}
+            attachment_href={&attachment_path(@athanor_route, @msg.id, &1["stored_name"])}
             athanor_route={@athanor_route}
             links={Threads.payload(@msg)["links"] || []}
           />
+          <%!-- The server's line of a thread that waits on its person leads
+                there (`Aqua.Nudge`). --%>
+          <button
+            :if={match?(%{kind: "system", workspace_id: id} when is_binary(id), @msg)}
+            id={@dom <> "-msg-" <> @msg.id <> "-open"}
+            type="button"
+            phx-click="open_thread"
+            phx-value-id={@msg.workspace_id}
+            class="min-h-6 px-1 text-label text-text-primary underline hover:text-text-secondary"
+          >
+            Open
+          </button>
           <%!-- A line you may paste onto one of your chats: yours,
               or your assistant's in your own athanor. It names
               the chat its question was asked beside, the others
@@ -2966,7 +3288,7 @@ defmodule PrismWeb.ThreadPaneLive do
   A post as the pane draws it, by its `role` and `author`: it draws what it
   holds, whoever wrote it, a picture in place, which opens large over the
   page, any other file a chip that downloads (`attachment_href`, a
-  function of the stored name), a file marked `"removed"` (deleted from
+  function of the file's ref), a file marked `"removed"` (deleted from
   Files) a line saying so, and a link a link, never fetched. Only the
   assistant's text is read as Markdown. A server's line and an agent's
   row of a turn that ended short of done (`"ended"`: a crew member's
@@ -3037,7 +3359,7 @@ defmodule PrismWeb.ThreadPaneLive do
               class="block min-h-6 rounded-lg hover:opacity-90"
             >
               <img
-                src={@attachment_href.(a["stored_name"])}
+                src={@attachment_href.(a)}
                 alt={a["filename"]}
                 loading="lazy"
                 class="max-h-48 max-w-full rounded-lg"
@@ -3052,7 +3374,7 @@ defmodule PrismWeb.ThreadPaneLive do
                 class="fixed inset-0 z-50 flex flex-col items-center justify-center gap-2 bg-scrim/85 p-4"
               >
                 <img
-                  src={@attachment_href.(a["stored_name"])}
+                  src={@attachment_href.(a)}
                   alt={a["filename"]}
                   class="max-h-[90%] max-w-full object-contain"
                 />
@@ -3076,7 +3398,7 @@ defmodule PrismWeb.ThreadPaneLive do
           <%= for a <- @files do %>
             <a
               :if={@attachment_href && a["stored_name"]}
-              href={@attachment_href.(a["stored_name"])}
+              href={@attachment_href.(a)}
               download={a["filename"]}
               class={button_class("secondary")}
             >
@@ -3189,7 +3511,7 @@ defmodule PrismWeb.ThreadPaneLive do
         content={@reply.content}
         author={"#{agent_name(@reply.sent_by)} · #{outcome_words(@reply.outcome)}"}
         attachments={attachments(@reply)}
-        attachment_href={&attachment_path(@athanor_route, @reply.id, &1)}
+        attachment_href={&attachment_path(@athanor_route, @reply.id, &1["stored_name"])}
         athanor_route={@athanor_route}
         links={@payload["links"] || []}
       />
@@ -3231,7 +3553,7 @@ defmodule PrismWeb.ThreadPaneLive do
         content={@msg.content}
         author={@author}
         attachments={attachments(@msg)}
-        attachment_href={&attachment_path(@athanor_route, @msg.id, &1)}
+        attachment_href={&attachment_path(@athanor_route, @msg.id, &1["stored_name"])}
         athanor_route={@athanor_route}
         links={@payload["links"] || []}
       />
@@ -3280,6 +3602,11 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp quoted(labels), do: Enum.map_join(labels, ", ", &"«#{&1}»")
 
+  # The head of one act of a canvas's message, in the person's words.
+  defp acted(%{"act" => "answer", "title" => title}), do: "You answered «#{title}»"
+  defp acted(%{"act" => "dismiss", "title" => title}), do: "You dismissed «#{title}»"
+  defp acted(%{"title" => title}), do: "You changed «#{title}»"
+
   attr :id, :string, required: true
   attr :acts, :list, required: true
 
@@ -3309,17 +3636,18 @@ defmodule PrismWeb.ThreadPaneLive do
           id={@id <> "-act-" <> Integer.to_string(n)}
           class="space-y-1"
         >
+          <%!-- What the person did, by the card's title as they read it,
+                never its key; the words as they wrote them, nothing of
+                this template's own spacing in a line kept as written. --%>
           <p class="text-label text-status-info">
-            {act["key"]} «{act["title"]}»<span
+            {acted(act)}<span
               :if={@each?}
               id={@id <> "-act-" <> Integer.to_string(n) <> "-canvas"}
             > · {canvas_name(act)}</span>
           </p>
           <%= case act["act"] do %>
             <% "answer" -> %>
-              <p class="whitespace-pre-wrap [overflow-wrap:anywhere]">
-                {answered(act["labels"], act["words"])}
-              </p>
+              <p class="whitespace-pre-wrap [overflow-wrap:anywhere]" phx-no-format>{answered(act["labels"], act["words"])}</p>
             <% "dismiss" -> %>
               <p>Dismissed</p>
             <% _change -> %>
@@ -3425,10 +3753,6 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp shown_content(row), do: row.content
 
-  # A card's key in a line an agent wrote, alone as a word: `C17`. A key
-  # another day's thread carries (`2026-12-18/C17`) is left as written.
-  @card_key ~r/(?<![\w\/])C([1-9][0-9]*)(?![\w])/
-
   @doc """
   The titles of the cards `row`'s line names by their keys, read into
   `titles` (`%{thread_id => %{seq => title}}`) when the line names one it
@@ -3441,7 +3765,7 @@ defmodule PrismWeb.ThreadPaneLive do
       when is_binary(thread_id) and is_binary(content) do
     held = Map.get(titles, thread_id, %{})
 
-    if agent_text?(row) and Enum.any?(card_seqs(content), &(not is_map_key(held, &1))) do
+    if agent_text?(row) and Enum.any?(Prima.Card.keys_in(content), &(not is_map_key(held, &1))) do
       case Aqua.card_titles(ctx, thread_id) do
         %{} = read -> Map.put(titles, thread_id, read)
         nil -> titles
@@ -3453,26 +3777,14 @@ defmodule PrismWeb.ThreadPaneLive do
 
   def card_titles(titles, _ctx, _row), do: titles
 
-  defp card_seqs(content),
-    do: for([_key, seq] <- Regex.scan(@card_key, content), do: String.to_integer(seq))
-
   defp agent_text?(row), do: row.kind == "text" and row.sent_by != @person
 
   # A line an agent wrote, each card it names by its key named by its
   # title; a key of no card read stays as written.
   defp named(content, %{thread_id: thread_id} = row, titles) when is_binary(content) do
-    held = Map.get(titles, thread_id, %{})
-
-    if held != %{} and agent_text?(row) do
-      Regex.replace(@card_key, content, fn key, seq ->
-        case held[String.to_integer(seq)] do
-          nil -> key
-          title -> "«" <> title <> "»"
-        end
-      end)
-    else
-      content
-    end
+    if agent_text?(row),
+      do: Prima.Card.titled(content, Map.get(titles, thread_id, %{})),
+      else: content
   end
 
   defp named(content, _row, _titles), do: content
@@ -3622,8 +3934,11 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp speaker(%{sent_by: agent}, _members, _ctx), do: agent_name(agent)
 
-  defp aqua?(%{author: @agent_author, sent_by: name}), do: Prima.AgentRef.soul?(name)
-  defp aqua?(_msg), do: false
+  defp aqua?(%{kind: "opening"} = msg), do: not asked_through?(msg) and souls?(msg)
+  defp aqua?(msg), do: souls?(msg)
+
+  defp souls?(%{author: @agent_author, sent_by: name}), do: Prima.AgentRef.soul?(name)
+  defp souls?(_msg), do: false
 
   defp agent_name(name) do
     if Prima.AgentRef.soul?(name), do: "Aqua", else: name
@@ -3712,12 +4027,22 @@ defmodule PrismWeb.ThreadPaneLive do
   defp role_of(%{kind: "error"}), do: "error"
   # The server's lines: a note, a nudge, and the line a stopped turn leaves.
   defp role_of(%{kind: kind}) when kind in ["system", "nudge", "turn_aborted"], do: "system"
+  # A workspace thread's opening is its person's where they wrote it or
+  # Aqua wrote down their ask; one Aqua opened of its own is Aqua's.
+  defp role_of(%{kind: "opening", sent_by: @person}), do: "user"
+
+  defp role_of(%{kind: "opening"} = msg),
+    do: if(asked_through?(msg), do: "user", else: role_of(%{msg | kind: "text"}))
 
   defp role_of(%{author: @agent_author} = msg),
     do: if(ended?(msg), do: "ended", else: "assistant")
 
-  # A post in the server's voice: a schedule's line, or a post of the
-  # server's own (`Aqua.Nudge`), never the person's.
+  # The server's report that a workspace thread could not run, its own
+  # closing word: CYFR's sentence, drawn as text.
+  defp role_of(%{kind: "report", author: @system_author}), do: "ended"
+
+  # A post in the server's voice: a schedule's line, or a canvas's message,
+  # never the person's.
   defp role_of(%{kind: "text", author: @system_author}), do: "server"
 
   defp role_of(_), do: "user"
@@ -3743,6 +4068,26 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp notice?(%{kind: "nudge"}), do: true
   defp notice?(msg), do: is_map(Threads.payload(msg)["nudge"])
+
+  # A workspace thread's own report, its closing word, written in the
+  # thread itself (`Arca.TurnStorage.report_workspace/4`): no Open, since
+  # the person stands in it, and the files it names drawn from the posts
+  # that hold them. A report on a daily thread, of an earlier release,
+  # names its workspace thread and is a card (`card?/1`).
+  defp closing?(%{kind: "report", workspace_id: nil}), do: true
+  defp closing?(_msg), do: false
+
+  defp closing_label(msg) do
+    case Threads.payload(msg)["outcome"] do
+      "error" -> "Aqua could not run this"
+      _done -> "Report"
+    end
+  end
+
+  defp closing_files(msg), do: Threads.payload(msg)["files"] || []
+
+  # The post a file the report names is stored under: its own ref says.
+  defp closing_post(msg, ref), do: ref["message_id"] || msg.id
 
   # A workspace thread's pointer, whose post is the title it was written
   # with, and its report, which names the thread by the title it has now,
@@ -3774,12 +4119,33 @@ defmodule PrismWeb.ThreadPaneLive do
     do: nil
 
   # A copy of an assistant's line is the person's, and says so.
+  # An opening Aqua wrote down from a person's line names them first; one
+  # Aqua opened of its own is Aqua's.
+  defp author_label(%{kind: "opening", sent_by: agent} = msg, members, ctx)
+       when agent != @person do
+    case {asked_through?(msg), Threads.payload(msg)["asked_by"]} do
+      {true, asker} when asker == ctx.user_id ->
+        "You, through #{agent_name(agent)}"
+
+      {true, asker} when is_binary(asker) ->
+        "#{label_for(members, asker, ctx)}, through #{agent_name(agent)}"
+
+      _own ->
+        agent_name(agent)
+    end
+  end
+
   defp author_label(msg, members, ctx) do
     PrismWeb.People.credit(
       speaker(msg, members, ctx),
       Threads.payload(msg)["shared_agent"] == true
     )
   end
+
+  # Whether an opening an agent wrote is a person's ask written down: its
+  # envelope says the line it was written from was theirs
+  # (`Aqua.Providers.Workspace`).
+  defp asked_through?(msg), do: match?(%{"from" => %{"by" => "person"}}, Threads.payload(msg))
 
   # A member from the labels read at mount; anyone since gone by the same
   # rule.

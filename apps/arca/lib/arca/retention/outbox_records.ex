@@ -6,7 +6,10 @@ defmodule Arca.Retention.OutboxRecords do
   Outbox records (`Arca.Outbox`) every consumer of their kind has
   receipted go N days after the newest of those receipts, with the
   receipts. A record some consumer has not receipted stays, whatever its
-  age: it is work still to be done. Independent of the schedule payloads
+  age: it is work still to be done. A record of a kind no consumer lists
+  any more, which nothing will deliver, goes N days after the newest of
+  its writing and its receipts, so no kind's leaving the code keeps
+  anything of a person's on file. Independent of the schedule payloads
   (`Arca.Retention.SchedulePayloads`): a record's snapshot is its own
   copy, kept until its consumers are done with it.
   """

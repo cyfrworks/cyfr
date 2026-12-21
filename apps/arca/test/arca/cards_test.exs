@@ -69,7 +69,6 @@ defmodule Arca.CardsTest do
           content: "write the moon report",
           payload: %{"ask" => "write the moon report"}
         },
-        pointer: %{author: "aqua", sent_by: "aqua", content: "Moon report", payload: %{}},
         files: fn _thread, _message -> {:ok, []} end,
         person_id: actor.user_id,
         origin: :interactive

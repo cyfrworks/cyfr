@@ -89,11 +89,19 @@ defmodule PrismWeb.LinkScreensTest do
       link = view |> element(~s([data-test="invitation-link"])) |> render() |> text()
       assert String.starts_with?(link, @link <> "/invite#")
       assert has_element?(view, ~s([data-test="invitation-qr"] svg))
-      assert has_element?(view, ~s([data-test="invitation-copy"]), "Copy link")
+      # Marked as what the script answers on: copied, or could not copy.
+      copy = ~s(button[data-copy][data-test="invitation-copy"])
+      assert has_element?(view, copy <> " [data-copy-label]", "Copy link")
+      assert has_element?(view, copy <> ~s( [data-copy-said][role="status"]))
       assert has_element?(view, ~s([data-test="invitation-save-qr"]), "Save QR code")
 
       # Copy QR code is the page's script's to show, where the browser can.
-      assert has_element?(view, ~s([data-test="invitation-copy-qr"].hidden), "Copy QR code")
+      assert has_element?(
+               view,
+               ~s(button[data-copy][data-test="invitation-copy-qr"].hidden [data-copy-label]),
+               "Copy QR code"
+             )
+
       refute has_element?(view, ~s([data-test="invitation-local"]))
 
       [copy] =

@@ -42,7 +42,7 @@ const COVERING = ["window"]
  * frame asked for closed) as `cyfr:credential-closed`, its `frame_bearer`
  * pushes (a frame's rotated credential) as `cyfr:frame-bearer` on the one
  * frame they name, its `canvas_installed` pushes to the canvas frame
- * they name, its `canvas_appearance` pushes (the person's moved
+ * they name, its `canvas_appearance` pushes (the screen's moved
  * appearance) to every canvas frame, its `canvas_answer` pushes to the bridge of the frame each
  * names, which posts each once: the outcome of a canvas's write of its
  * preferences to a canvas frame alone, and the answers to a request
@@ -322,7 +322,7 @@ const Canvas = {
     }
   },
 
-  // The person's appearance moved (their time zone): every canvas frame's
+  // The screen's appearance moved (light or dark): every canvas frame's
   // bridge posts it to its page.
   _appearance(payload) {
     const appearance = payload && payload.appearance

@@ -1108,11 +1108,20 @@ export function answeredWithError(run: Item): boolean {
   return run.kind === "completed" && run.answered === "err";
 }
 
+// The causes that are no failure, as CYFR's pages count them
+// (Cyfr.Bus.Execution): a run that stopped at a question for the person
+// ended there, and the dock holds the question while it waits; one given
+// input it could not use was turned back, and nothing broke.
+const NO_FAILURE = ["stopped_at_question", "bad_input"];
+
+function causeOf(run: Item): string {
+  return text(isItem(run.error) ? run.error.cause : "");
+}
+
 // Whether a run failed: CYFR itself could not run it, the one thing the
-// canvas counts as a failure. One that stopped at a question for the person
-// ended there, and the dock holds the question while it waits.
+// canvas counts as a failure.
 function runFailed(run: Item): boolean {
-  return run.kind === "failed" && !(isItem(run.error) && run.error.cause === "stopped_at_question");
+  return run.kind === "failed" && !NO_FAILURE.includes(causeOf(run));
 }
 
 // The held runs that failed, grouped by the cause they read as, each
@@ -1175,18 +1184,32 @@ export function scope(thread: Thread | null): string | null {
 }
 
 // The daily thread's day as a person writes it, "Friday, December 18": the
-// thread's own day when its title is one (`2026-12-18`, read as that
-// calendar day), today's in the person's zone otherwise.
-export function dayHeading(thread: Thread | null, now: Date, zone: string | null): string {
-  const own = /^(\d{4})-(\d{2})-(\d{2})$/.exec(thread?.title ?? "");
-  const day = own ? Date.UTC(Number(own[1]), Number(own[2]) - 1, Number(own[3])) : calendarDay(now, zone);
-  return said(day, { weekday: "long", month: "long", day: "numeric" });
+// day its own item of the cards names (`threadDay`), so every screen of one
+// person says one day, whatever zone each is in. Until the cards are told it
+// is the thread's name, "Today".
+export function dayHeading(state: State): string {
+  const day = threadDay(state);
+  return day === null ? threadTitle(state) : said(day, { weekday: "long", month: "long", day: "numeric" });
+}
+
+// The person's day as the thread's own item of the cards names it
+// (`2026-12-18`, read as that calendar day, as `calendarDay` answers one),
+// or null where it names none: a workspace thread, or before the cards are
+// told.
+function threadDay(state: State): number | null {
+  const named = /^(\d{4})-(\d{2})-(\d{2})$/.exec(threadTitle(state));
+  return named ? Date.UTC(Number(named[1]), Number(named[2]) - 1, Number(named[3])) : null;
+}
+
+function threadTitle(state: State): string {
+  const own: Item = (state.thread && state.cards.get(state.thread.id)) || {};
+  return text(own.title) || state.thread?.title || "";
 }
 
 // What the day says: the date, and one sentence about the held runs, none
 // while there is no run to speak of.
-export function today(state: State, now: Date): { date: string; sentence: string } {
-  const date = dayHeading(state.thread, now, state.zone);
+export function today(state: State): { date: string; sentence: string } {
+  const date = dayHeading(state);
   const settled = state.runs.filter((run) => run.kind !== "started");
   const failed = settled.filter(runFailed).length;
   if (settled.length === 0) return { date, sentence: "" };
@@ -1250,14 +1273,16 @@ export function starter(origin: unknown): string | null {
 // answered with an error as that, never as finished.
 function outcome(run: Item): string {
   if (answeredWithError(run)) return "Ended with an error";
-  if (run.kind === "failed") return shortReason(text(isItem(run.error) ? run.error.cause : ""));
+  if (run.kind === "failed") return shortReason(causeOf(run));
   if (run.kind === "started") return "Running";
   return run.kind === "cancelled" ? "Cancelled" : "Finished";
 }
 
 // The day's sentence of a last run that did not fail.
 function ended(run: Item): string {
-  return `Your last run ${run.kind === "cancelled" ? "was cancelled" : outcome(run).toLowerCase()}.`;
+  if (run.kind === "cancelled") return "Your last run was cancelled.";
+  if (causeOf(run) === "bad_input") return "Your last run was given input it could not use.";
+  return `Your last run ${outcome(run).toLowerCase()}.`;
 }
 
 // The first `limit` runs as rows, newest first, and how many more there are.
@@ -1327,12 +1352,14 @@ export interface Day {
   next: string[];
 }
 
-// The next seven days from `now`'s, in the person's zone, each with the
-// live schedules whose next run (the stream's `next_run_at`, as the server
-// plans it) falls on it. The canvas reads no cron expression: what fires
-// after the next run is the server's to say.
+// The next seven days from the person's day, the one the daily thread is
+// headed by (`threadDay`), the same on every screen; where the thread names
+// none, from `now`'s on the frame's clock. Each day holds the live schedules
+// whose next run (the stream's `next_run_at`, as the server plans it) falls
+// on it on the frame's clock. The canvas reads no cron expression: what
+// fires after the next run is the server's to say.
 export function week(state: State, now: Date): Day[] {
-  const start = calendarDay(now, state.zone);
+  const start = threadDay(state) ?? calendarDay(now, state.zone);
   const days: Day[] = Array.from({ length: 7 }, (_, i) => {
     const day = start + i * DAY_MS;
     return {

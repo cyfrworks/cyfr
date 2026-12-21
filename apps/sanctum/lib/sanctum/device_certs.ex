@@ -219,7 +219,7 @@ defmodule Sanctum.DeviceCerts do
     with {:ok, identifier} <- Sanctum.Caller.holder_identity(instance, user_id, :not_standing),
          {:ok, seconds} <- cert_seconds(instance),
          {:ok, home} <- Sanctum.SignIn.audience(instance, entry),
-         now = System.os_time(:millisecond),
+         now = now(),
          {:ok, unsigned} <-
            DeviceCert.new(
              kid: kid,
@@ -301,6 +301,22 @@ defmodule Sanctum.DeviceCerts do
   end
 
   # ---------------------------------------------------------------------------
+  # The clock
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  This CYFR's clock for a device's certificate and its `connect` and
+  `renew` challenges, in milliseconds. Whoever dates one of them and
+  whoever checks it (here, `Sanctum.Pairing`, the device channel) reads
+  this one function. It is the computer's clock, which the sleep of the
+  computer moves at once: Erlang's own (`System.system_time/1`) follows up
+  to a minute later, and a challenge dated by it until then is expired on
+  arrival.
+  """
+  @spec now() :: integer()
+  def now, do: System.os_time(:millisecond)
+
+  # ---------------------------------------------------------------------------
   # On a connection
   # ---------------------------------------------------------------------------
 
@@ -360,7 +376,7 @@ defmodule Sanctum.DeviceCerts do
         %Challenge{purpose: :connect} = challenge
       )
       when is_binary(client_id) do
-    now = now_ms()
+    now = now()
     source = Map.get(connection, :source)
 
     # The address's bound is read before any signature is checked, and a
@@ -391,7 +407,7 @@ defmodule Sanctum.DeviceCerts do
         %Challenge{purpose: :renew} = c
       )
       when is_binary(client_id) do
-    now = now_ms()
+    now = now()
     source = Map.get(connection, :source)
 
     entry = Map.get(connection, :entry)
@@ -578,7 +594,7 @@ defmodule Sanctum.DeviceCerts do
       when is_binary(client_id) do
     with :ok <- names_context(certificate, ctx),
          {:ok, %Context{user_id: user_id} = checked} <-
-           checked_request(ctx.instance, certificate, ctx, now_ms(),
+           checked_request(ctx.instance, certificate, ctx, now(),
              request_id: ctx.request_id,
              client_ip: ctx.client_ip,
              entry: ctx.entry
@@ -993,6 +1009,4 @@ defmodule Sanctum.DeviceCerts do
   # An ingress that knew no address charges one shared bucket, never none.
   defp source_key(source) when is_binary(source) and source != "", do: source
   defp source_key(_source), do: "unknown"
-
-  defp now_ms, do: System.os_time(:millisecond)
 end

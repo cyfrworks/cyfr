@@ -81,7 +81,9 @@ defmodule Compendium.Pull do
   member slot it was taken under: the copy then publishes only while that
   claim and slot are still the caller's (`Arca.Overlay.pull_shipped/3`),
   and answers `{:error, :not_owner}` otherwise. Without it the copy is
-  the member's as it stands.
+  the member's as it stands. `verify:` is asked as the copy commits
+  (`Arca.Overlay.commit_unit/4`): anything but `:ok` lands nothing and is
+  the answer.
   """
   @spec pull_shipped(Context.t(), String.t(), keyword()) ::
           {:ok, %{status: String.t(), entry_ref: String.t()}} | {:error, term()}
@@ -96,7 +98,7 @@ defmodule Compendium.Pull do
            Arca.Overlay.pull_shipped(
              Sanctum.Context.actor(ctx),
              unit,
-             [if_absent: true] ++ Keyword.take(opts, [:claim])
+             [if_absent: true] ++ Keyword.take(opts, [:claim, :verify])
            ),
          {:ok, _} <- Compendium.Registry.register_from_arca(ctx, unit) do
       pulled = %Prima.EntryRef{cref | version: version}

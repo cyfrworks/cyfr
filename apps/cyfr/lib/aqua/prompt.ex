@@ -104,8 +104,21 @@ defmodule Aqua.Prompt do
   @typedoc "How many of a thread's cards are open, and how many of them wait on the person."
   @type cards :: %{open: non_neg_integer(), waiting: non_neg_integer()}
 
-  @typedoc "A composed prompt: the instructions, the turn's facts, and the two joined as `text`."
-  @type composed :: %{instructions: String.t(), facts: String.t(), text: String.t()}
+  @typedoc """
+  A composed prompt: the instructions, the turn's facts, the two joined as
+  `text`, and the person's zone as the facts name it, nil where not known.
+  """
+  @type composed :: %{
+          instructions: String.t(),
+          facts: String.t(),
+          text: String.t(),
+          zone: String.t() | nil
+        }
+
+  # Said between the soul's file and CYFR's part: a file the person keeps,
+  # an earlier release's stock one among them, may still say how a turn's
+  # words and a report are told, which CYFR's part alone now says.
+  @above "Where your file above says otherwise, CYFR's instructions below stand.\n\n"
 
   # Said to the soul alone, when it is offered `card.put`: how the work is
   # written as cards, the two rules a canvas's `params` keep, and what a
@@ -120,7 +133,10 @@ defmodule Aqua.Prompt do
            "card waits again if it still asks. " <>
            "Hand a card to a crew member with `crew.ask` naming it in `card`, post a result " <>
            "to its card with `thread.post` naming it in `card`, and close a card with its " <>
-           "`mark` when its work is accepted. When a member's reply asks the person, answer " <>
+           "`mark` when its work is accepted. A workspace thread is not done while a task " <>
+           "card of it is still open, and reads open until none is, reported or not: go on " <>
+           "with that task, or close one no longer wanted with its `mark` `dropped`. " <>
+           "When a member's reply asks the person, answer " <>
            "it yourself when you know the answer, or else ask the person with a card, your " <>
            "recommendation in its words.\n\n" <>
            "- Before writing cards for a thread of your own, read the manifest of the " <>
@@ -135,7 +151,8 @@ defmodule Aqua.Prompt do
            "naming another from a workspace thread is refused. A `next` continues only the " <>
            "list it came from: pass it as `cursor` with the same `thread` and the same " <>
            "`closed`, since anything else is refused or reads another thread. You write " <>
-           "cards only in your own thread.\n" <>
+           "cards only in your own thread, and a key names a card of its own thread alone: " <>
+           "outside it, name the card by its title.\n" <>
            "- The one exception is a shared thread, only on the person's word: `card.read` " <>
            "and `card.put` with `thread` naming a shared thread the person sits in read and " <>
            "write its cards, " <>
@@ -184,6 +201,7 @@ defmodule Aqua.Prompt do
           [
             String.trim_trailing(prompt),
             "\n\n---\n\n",
+            @above,
             briefing(ctx.instance, own_tools?, search?, loader?, writes?, cards?)
           ]
 
@@ -207,17 +225,25 @@ defmodule Aqua.Prompt do
         if(cards?, do: @cards, else: [])
       ])
 
+    now = DateTime.utc_now()
+    local = Cyfr.Day.local(ctx.instance, ctx.user_id, now)
+
     facts =
       [
         requests(Keyword.get(opts, :requests, [])),
         if(cards?, do: cards(Keyword.get(opts, :cards)), else: []),
         this_turn(Keyword.get(opts, :turn_id), ctx.origin),
-        clock(ctx)
+        clock(local, now)
       ]
       |> IO.iodata_to_binary()
       |> String.replace_prefix(@section, "")
 
-    %{instructions: instructions, facts: facts, text: system(instructions, facts)}
+    %{
+      instructions: instructions,
+      facts: facts,
+      text: system(instructions, facts),
+      zone: local && local.time_zone
+    }
   end
 
   @doc """
@@ -426,14 +452,7 @@ defmodule Aqua.Prompt do
   # the zone their day is read in (`Cyfr.Day`), which it names, and then
   # in UTC, the zone a schedule's cron expression is read in; in UTC alone,
   # saying so, when their zone is not known.
-  defp clock(%Context{instance: instance, user_id: user_id}) do
-    now = DateTime.utc_now()
-
-    [
-      @section,
-      "## Now\n\nCurrent date: " | now_words(Cyfr.Day.local(instance, user_id, now), now)
-    ]
-  end
+  defp clock(local, now), do: [@section, "## Now\n\nCurrent date: " | now_words(local, now)]
 
   defp now_words(nil, now),
     do: [
@@ -483,9 +502,14 @@ defmodule Aqua.Prompt do
     [
       "\n\n---\n\n## Where you are\n\nYou are on the person's daily thread, where they talk " <>
         "to you. Answer quick things here; open a workspace thread for real work " <>
-        "(`workspace.open`), and its report comes back here. Give that thread a tag only when " <>
-        "the person's other threads already carry one that fits it, and a new tag only when " <>
-        "they ask for one in their own words."
+        "(`workspace.open`). Give that thread a tag only when the person's other threads " <>
+        "already carry one that fits it, and a new tag only when they ask for one in their " <>
+        "own words. Send a further ask to one already open with `workspace.open` and its " <>
+        "`workspace`.\n\n" <>
+        "Nothing of a workspace thread comes back here by itself. From here you see across " <>
+        "them: `workspace.list` says how each stands, and `thread.events` and `card.read` with " <>
+        "`thread` read one's posts and cards. Look when the person asks how something stands, " <>
+        "or before you send one a further ask."
     ]
   end
 
@@ -497,9 +521,13 @@ defmodule Aqua.Prompt do
       tagged(tags),
       ", which the person's daily thread opened for one piece of work. ",
       Reader.asked(ask),
-      "\n\nDo the work here and post what you make with `thread.post`. When it is done, " <>
+      "\n\nDo the work here. What you say at the end of a turn is posted here already: use " <>
+        "`thread.post` for files, pictures and links, or a word while you wait mid-turn, " <>
+        "never to say again what your reply says. When it is done, " <>
         "report it with `workspace.report` as `done`, saying what worked and what did not. " <>
-        "The report lands on the daily thread. While you wait on something " <>
+        "Its summary is shown here as this thread's closing word, so after it end your turn " <>
+        "with nothing more, or a few words, and never say the summary again. While you wait " <>
+        "on something " <>
         "outside, such as a build or a run elsewhere, say so in a post here.\n\n" <>
         "On your first turn here, read what was asked, and see with `workspace.list` how " <>
         "the person's other threads are named and tagged. With `workspace.canvas`, give this " <>

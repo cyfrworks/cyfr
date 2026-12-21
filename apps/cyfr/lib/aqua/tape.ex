@@ -136,7 +136,7 @@ defmodule Aqua.Tape do
   when that turn is Aqua's and asks a model, or opens one as the
   context's person under its origin with the `:options` of the work it is
   bound to (`:work`, the turn the binding was read from). `attrs`:
-  `:content`, `:options`, `:work`, `:quiet`, `:claim`,
+  `:content`, `:options`, `:work`, `:quiet`, `:most`, `:claim`,
   `:slot`, `:join_only`. The row is broadcast after the commit, and a turn it
   opened announced as an acceptance's is.
   """
@@ -147,6 +147,7 @@ defmodule Aqua.Tape do
       turn: line_turn(ctx, Map.get(attrs, :options, %{})),
       work: Map.fetch!(attrs, :work),
       quiet: Map.fetch!(attrs, :quiet),
+      most: Map.fetch!(attrs, :most),
       claim: Map.fetch!(attrs, :claim),
       slot: Map.fetch!(attrs, :slot),
       join_only: Map.get(attrs, :join_only, false)
@@ -215,21 +216,36 @@ defmodule Aqua.Tape do
   """
   @spec append_aborted(Context.t(), turn(), String.t(), map()) ::
           {:ok, row()} | {:error, term()}
-  def append_aborted(%Context{} = ctx, turn, reason, said \\ %{})
-      when is_binary(reason) and is_map(said) do
-    row = %{author: Prima.Author.system(), kind: "turn_aborted", content: reason}
-    turn_row(ctx, turn, if(said == %{}, do: row, else: Map.put(row, :payload, said)))
-  end
+  def append_aborted(%Context{} = ctx, turn, reason, said \\ %{}),
+    do: turn_row(ctx, turn, Map.put(aborted_line(reason, said), :author, Prima.Author.system()))
 
   @doc """
-  A line in the server's voice that `turn`'s loop writes in its thread,
-  its failure's sentence among them, under the fence `turn` holds: a loop
-  whose turn was taken writes none (`{:error, :superseded}`), and a turn
-  that is over takes none (`{:error, :not_open}`).
+  A line in the server's voice that a turn writes in its thread while it
+  goes on, under the fence `turn` holds: a loop whose turn was taken
+  writes none (`{:error, :superseded}`), and a turn that is over takes
+  none (`{:error, :not_open}`). A line that says the turn's end is handed
+  to the end instead (`end_line/1`, `finish/4`).
   """
   @spec append_line(Context.t(), turn(), String.t()) :: {:ok, row()} | {:error, term()}
-  def append_line(%Context{} = ctx, turn, text) when is_binary(text) do
-    turn_row(ctx, turn, %{author: Prima.Author.system(), kind: "system", content: text})
+  def append_line(%Context{} = ctx, turn, text),
+    do: turn_row(ctx, turn, Map.put(end_line(text), :author, Prima.Author.system()))
+
+  @doc """
+  A line in the server's voice, as a turn's end takes it (`finish/4`'s
+  `:line`): written in the end's own transaction, it says the end, and a
+  workspace thread's own turn ended in error gets no report beside it.
+  """
+  @spec end_line(String.t()) :: %{kind: String.t(), content: String.t()}
+  def end_line(text) when is_binary(text), do: %{kind: "system", content: text}
+
+  @doc """
+  The `turn_aborted` mark as a turn's end takes it (`finish/4`'s
+  `:line`), its reason and what it says beside it (`append_aborted/4`).
+  """
+  @spec aborted_line(String.t(), map()) :: map()
+  def aborted_line(reason, said \\ %{}) when is_binary(reason) and is_map(said) do
+    line = %{kind: "turn_aborted", content: reason}
+    if said == %{}, do: line, else: Map.put(line, :payload, said)
   end
 
   # A row the turn owns, written inside its fence. Each changes what
@@ -338,7 +354,9 @@ defmodule Aqua.Tape do
   grant to stand; a turn that fails, is cancelled or ends uncertain
   retires work and needs only the stored stamp. A turn with a reply
   address recorded its reply there, and the crew's delivery consumer is
-  woken after the commit.
+  woken after the commit; the line the end was handed (`:line`) and a
+  workspace thread's error report the end wrote there (`finish/4`'s
+  `line` and `report`) are broadcast on that thread.
   """
   @spec finish(Context.t(), turn(), String.t(), map()) :: {:ok, turn()} | {:error, term()}
   def finish(%Context{} = ctx, turn, status, attrs \\ %{}) do
@@ -355,8 +373,10 @@ defmodule Aqua.Tape do
       Opus.questions_closed(ctx.instance, finished.athanor_id, finished.closed_questions)
       Opus.end_turn_programs(ctx.instance, finished.athanor_id, finished.id)
       announce_lists(ctx, turn.thread_id, {:ended, finished})
-      broadcast(ctx, turn.thread_id, :turn_finished, nil)
-      if finished.asking_thread_id || workspace?(ctx, turn.thread_id), do: wake_crew(ctx)
+      if finished.line, do: broadcast(ctx, turn.thread_id, :message, finished.line)
+      if finished.report, do: broadcast(ctx, turn.thread_id, :message, finished.report)
+      broadcast(ctx, turn.thread_id, :turn_finished, %{status: status})
+      if finished.asking_thread_id, do: wake_crew(ctx)
       end_fire(ctx, finished)
       {:ok, finished}
     end
@@ -615,7 +635,7 @@ defmodule Aqua.Tape do
     do: closed(ctx, turn, step, outcome, attrs, {:current, ctx.instance})
 
   @doc """
-  Close a dispatched step a turn's abort settles (`Aqua.Loop.abort/6`), as
+  Close a dispatched step a turn's abort settles (`Aqua.Loop.abort/5`), as
   `close_step/5` does but as part of the write that retires the turn: it
   passes on the turn's stored stamp alone, so a turn whose athanor was
   archived is still cancelled.
@@ -1019,23 +1039,23 @@ defmodule Aqua.Tape do
     cancelled
     |> Enum.map(& &1.thread_id)
     |> Enum.uniq()
-    |> Enum.each(&broadcast(ctx, &1, :turn_finished, nil))
+    |> Enum.each(&broadcast(ctx, &1, :turn_finished, %{status: "cancelled"}))
   end
 
   @doc """
   An opening whose delivery is refused for good, with the consumer's
   receipt (`Arca.TurnStorage.refuse_opening/4`): the opening ends, and
-  the server's `error` report tells the daily thread why the work could
-  not start. The thread's place in the person's list is announced and
-  the crew's delivery consumer woken after the commit.
+  the server's `error` report, a row of the workspace thread itself, says
+  why the work could not start. The thread's place in the person's list
+  is announced and the report's row broadcast after the commit.
   """
   @spec refuse_opening(Context.t(), String.t(), String.t(), map()) ::
           {:ok, map()} | {:error, term()}
   def refuse_opening(%Context{} = ctx, workspace_id, opening_id, attrs) when is_map(attrs) do
-    with {:ok, thread} <-
+    with {:ok, %{workspace: thread, report: report}} <-
            TurnStorage.refuse_opening(Sanctum.Context.actor(ctx), workspace_id, opening_id, attrs) do
       announce_lists(ctx, workspace_id, nil)
-      wake_crew(ctx)
+      if report, do: broadcast(ctx, workspace_id, :message, report)
       {:ok, thread}
     end
   end
@@ -1055,22 +1075,20 @@ defmodule Aqua.Tape do
   # ---------------------------------------------------------------------------
 
   @doc """
-  Open a workspace thread, or ask an existing one again: the thread, its
-  opening and the daily thread's pointer, with the `workspace_open`
-  record, in one transaction (`Arca.TurnStorage.open_workspace/2`, whose
-  `attrs` these are). The opening and the pointer are broadcast on their
-  threads after the commit, both threads' places in the person's list
-  are announced, and the crew's delivery consumer is woken.
+  Open a workspace thread, or ask an existing one again: the thread and
+  its opening, with the `workspace_open` record, in one transaction
+  (`Arca.TurnStorage.open_workspace/2`, whose `attrs` these are). The
+  opening is broadcast on the workspace thread after the commit, its
+  place in the person's list announced, and the crew's delivery consumer
+  woken. Nothing is written on a daily thread.
   """
   @spec open_workspace(Context.t(), map()) ::
-          {:ok, %{workspace: map(), opening: row(), pointer: row()}} | {:error, term()}
+          {:ok, %{workspace: map(), opening: row()}} | {:error, term()}
   def open_workspace(%Context{} = ctx, attrs) when is_map(attrs) do
-    with {:ok, %{workspace: workspace, opening: opening, pointer: pointer}} = opened <-
+    with {:ok, %{workspace: workspace, opening: opening}} = opened <-
            TurnStorage.open_workspace(Sanctum.Context.actor(ctx), attrs) do
       announce_lists(ctx, workspace.id, nil)
-      announce_lists(ctx, pointer.thread_id, nil)
       broadcast(ctx, workspace.id, :message, opening)
-      broadcast(ctx, pointer.thread_id, :message, pointer)
       wake_crew(ctx)
       opened
     end
@@ -1078,14 +1096,15 @@ defmodule Aqua.Tape do
 
   @doc """
   Report the outcome of the workspace thread `turn` runs in, under its
-  fence (`Arca.TurnStorage.report_workspace/4`): its `workspace_report`
-  recorded, and the thread moved to the outcome once its work is finished. The thread's place in the person's list is
-  announced and the crew's delivery consumer woken after the commit.
+  fence (`Arca.TurnStorage.report_workspace/4`): its report written as a
+  row of the thread itself, and the thread moved to the outcome once its
+  work is finished. The thread's place in the person's list is announced
+  and the report's row broadcast after the commit. Answers the thread.
   """
   @spec report_workspace(Context.t(), turn(), String.t(), map()) ::
           {:ok, map()} | {:error, term()}
   def report_workspace(%Context{} = ctx, turn, outcome, attrs) when is_map(attrs) do
-    with {:ok, thread} <-
+    with {:ok, %{workspace: thread, report: report}} <-
            TurnStorage.report_workspace(
              Sanctum.Context.actor(ctx),
              turn.id,
@@ -1093,7 +1112,7 @@ defmodule Aqua.Tape do
              Map.put_new(attrs, :fence, turn.fence)
            ) do
       announce_lists(ctx, thread.id, nil)
-      wake_crew(ctx)
+      broadcast(ctx, thread.id, :message, report)
       {:ok, thread}
     end
   end
@@ -1539,12 +1558,6 @@ defmodule Aqua.Tape do
   # answering one, or any other row.
   defp row_kind(%{reply_to: reply_to}) when is_binary(reply_to), do: :reply
   defp row_kind(row), do: if(request?(row), do: :request, else: :message)
-
-  # A workspace thread's turn ending may have recorded a report
-  # (`Arca.TurnStorage`'s host moves); a read that fails wakes nobody, and
-  # the consumer's tick delivers it.
-  defp workspace?(ctx, thread_id),
-    do: match?({:ok, %{kind: "workspace"}}, Threads.get(Sanctum.Context.actor(ctx), thread_id))
 
   # A wake-up for the delivery consumer, after the commit that recorded
   # its work; a lost one is delivered by its tick.

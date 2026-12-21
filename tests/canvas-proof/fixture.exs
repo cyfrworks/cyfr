@@ -662,7 +662,6 @@ fn args ->
               content: ask,
               payload: %{"ask" => ask, "asked_by" => ctx.user_id}
             },
-            pointer: %{author: "aqua", sent_by: "aqua", content: title, payload: %{}},
             files: fn _thread, _opening -> {:ok, []} end,
             person_id: ctx.user_id,
             origin: :interactive

@@ -12,8 +12,8 @@ defmodule Arca.WorkspaceStateOrdersTest do
   code; a write is admitted exactly when the model says it is, each
   refused write with the reason the model gives, and a refused write
   moves nothing; every admitted report and every error ending has its
-  `workspace_report` record; a room with work that can run never reads
-  Stopped.
+  report row in the workspace thread; a room with work that can run never
+  reads Stopped.
 
   The orders are a set of 1,108 that reaches every pair of a modelled
   state and an event the whole enumeration reaches (1,230 pairs), and
@@ -26,7 +26,8 @@ defmodule Arca.WorkspaceStateOrdersTest do
   it took about 322 seconds on one quarter of the verification host.
 
   The model takes two facts from the store, never from the rule: the
-  workspace thread's highest `seq` before each event, the position at
+  workspace thread's highest `seq` before each event, its report rows
+  aside (a report is no position of its own), the position at
   which an ending that event records stands, and after it, the position
   of the row the event wrote (a request, or the person's steer).
   """
@@ -1585,19 +1586,18 @@ defmodule Arca.WorkspaceStateOrdersTest do
   # thread's own key, never the athanor's whole outbox.
   defp reported(a, w) do
     Arca.Repo.one(
-      from(r in Arca.Schemas.OutboxRecord,
-        where: r.athanor_id == ^a.athanor_id and r.kind == "workspace_report",
-        where: r.source_kind == "thread" and r.source_id == ^w.id,
+      from(m in Arca.Schemas.Message,
+        where: m.athanor_id == ^a.athanor_id and m.thread_id == ^w.id and m.kind == "report",
         select: count()
       )
     )
   end
 
-  # The workspace thread's highest `seq`.
+  # The workspace thread's highest `seq`, its report rows aside.
   defp position(a, w) do
     Arca.Repo.one(
       from(m in Arca.Schemas.Message,
-        where: m.athanor_id == ^a.athanor_id and m.thread_id == ^w.id,
+        where: m.athanor_id == ^a.athanor_id and m.thread_id == ^w.id and m.kind != "report",
         select: coalesce(max(m.seq), 0)
       )
     )

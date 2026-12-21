@@ -162,9 +162,9 @@ async function main(browser, proxy) {
   if (!row("refused_passkey",
     record.refused_passkey.error === "The passkey was not used. Try again." && record.refused_passkey.atOnce &&
       record.refused_passkey.offered && record.refused_passkey.carries && record.refused_passkey.recover === "enter",
-    "a browser holding no passkey for the account signs in at A: the sign page shows the recovery code from the start, its link " +
-      "carrying A's request to the recovery page, and once the passkey was not used says so and offers making one in this browser " +
-      "(Make a passkey, which asks the account's name)",
+    "a browser holding no passkey for the account signs in at A: the sign page shows the recovery code and making a passkey in " +
+      "this browser from the start (Create a passkey, which asks the account's name), the code's link carrying A's request to the " +
+      "recovery page, and once the passkey was not used says so and still offers both",
     record.refused_passkey)) return;
 
   // second_code

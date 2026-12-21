@@ -419,13 +419,14 @@ defmodule Compendium do
   defdelegate shipped_versions(instance, kind, name), to: Compendium.Provenance
 
   @doc """
-  The canvases this install's seed bundle ships, each local name with its
-  newest version (`Compendium.Provenance.shipped_canvases/1`): what the
-  canvas settings offer to install or update.
+  What the person is offered of the canvases CYFR ships, against the
+  athanor's listing `held` (`Compendium.Canvas.offers/2`): each one the
+  athanor lacks, to install, and each one it holds older, to update,
+  marked `changed` where the person changed it. One never changed also
+  follows the release by itself at the next start.
   """
-  @spec shipped_canvases(Prima.Instance.t()) ::
-          {:ok, [%{name: String.t(), version: String.t()}]} | {:error, term()}
-  defdelegate shipped_canvases(instance), to: Compendium.Provenance
+  @spec canvas_offers(Context.t(), [Compendium.Canvas.held()]) :: [Compendium.Canvas.offer()]
+  defdelegate canvas_offers(ctx, held), to: Compendium.Canvas, as: :offers
 
   # ---------------------------------------------------------------------------
   # The layout (`Compendium.Providers.Layout`)

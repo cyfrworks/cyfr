@@ -211,6 +211,18 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     end
   end
 
+  # The screen under the panel shows the thread `id`, as the shell told the
+  # panel, and the panel has drawn it.
+  defp shown!(panel, id) do
+    Prima.Test.Wait.wait_until(
+      fn -> :sys.get_state(panel.pid).socket.assigns.screen == id end,
+      5_000,
+      "the screen to show the thread"
+    )
+
+    render(panel)
+  end
+
   # The pane in its host: Aqua's panel on the desktop, opened at `thread`
   # as a canvas's `aqua` setting opens it. Answers the panel and its pane.
   defp panel_pane(conn, thread) do
@@ -219,6 +231,27 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     send(panel.pid, {:open, :aqua, thread.id})
     render(panel)
     {panel, on_thread!(child!(panel, "aqua-panel-pane"), thread.id)}
+  end
+
+  # A pointer an earlier release wrote on a daily thread at the workspace
+  # thread it opened: such rows stay on people's daily threads, and the
+  # pane draws them as cards. Nothing writes one any more.
+  defp pointer!(actor, daily, workspace) do
+    {:ok, %{message: row}} =
+      Arca.TurnStorage.accept_message(actor, daily.id, %{
+        message: %{
+          author: Prima.Author.agent(),
+          sent_by: "aqua",
+          kind: "pointer",
+          content: workspace.title,
+          payload: %{"workspace" => workspace.id, "title" => workspace.title}
+        }
+      })
+
+    # An earlier release's row, naming its workspace thread.
+    row = Arca.Test.EarlierRows.name!(row, workspace.id)
+
+    row
   end
 
   # The pages the pane offers as links, by their addresses.
@@ -466,6 +499,112 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # C5: an hour a line names is the hour on the screen it was written on.
+  # The laptop opened last, so the person's day and the turn's own clock are
+  # its, and a send moves neither.
+  describe "a line from a screen in another zone than the one opened last" do
+    @laptop %{"time_zone" => "Etc/UTC", "locale" => "en-US"}
+    @phone %{"time_zone" => "Asia/Singapore", "locale" => "en-SG"}
+    @written "\n\n[Written in the time zone Asia/Singapore: the times in it are that zone's.]"
+
+    setup %{conn: conn, user: user, athanor: athanor, here: here, thread: thread} do
+      connected!(athanor, user)
+      phone = open_pane(put_connect_params(conn, @phone), athanor, thread)
+      :ok = Aqua.put_reading(here.instance, here.user_id, @laptop)
+      {:ok, today} = Aqua.Day.current(here)
+      %{phone: phone, today: today}
+    end
+
+    test "reaches Aqua with its own zone as the first line of a turn", %{phone: phone} = held do
+      script_model!([model_reply("Every morning, then.")])
+      ended = hear_turns(held.here, held.today.id)
+      phone |> form("form", %{"message" => "@aqua ten words every day at 9"}) |> render_submit()
+      ended.()
+
+      assert [request | _] = model_requests()
+      assert request["system"] =~ "in the person's time zone, Etc/UTC;"
+      assert request_text(request) =~ "ten words every day at 9" <> @written
+      assert reading(held.here) == @laptop
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "reaches Aqua with its own zone as a follow-up into the laptop's running turn",
+         %{phone: phone} = held do
+      script_model!([{:hold, self()}, model_reply("First."), model_reply("At nine, then.")])
+      laptop = open_pane(put_connect_params(held.conn, @laptop), held.athanor, held.thread)
+      ended = hear_turns(held.here, held.today.id)
+      laptop |> form("form", %{"message" => "@aqua plan my mornings"}) |> render_submit()
+      assert_receive {:scripted_probe, player, _execution}, 30_000
+
+      phone |> form("form", %{"message" => "@aqua make that every day at 9"}) |> render_submit()
+      send(player, :continue)
+      ended.()
+
+      text = model_requests() |> List.last() |> request_text()
+      assert text =~ "make that every day at 9" <> @written
+      # The laptop's own line is on the clock the turn was told, and says none.
+      assert text =~ "plan my mornings"
+      refute text =~ "plan my mornings\n\n[Written"
+      assert reading(held.here) == @laptop
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "reaches Aqua with its own zone as the opening of new work", held do
+      script_model!([model_reply("Every morning, then.")])
+
+      {:ok, phone, _} =
+        live_isolated(put_connect_params(held.conn, @phone), PrismWeb.ThreadPaneLive,
+          session: view_session(%{"athanor_id" => held.athanor.id, "new_work" => true})
+        )
+
+      phone |> form("form", %{"message" => "ten words every day at 9"}) |> render_submit()
+      actor = Sanctum.Context.actor(held.here)
+      [work] = Threads.list(actor, kind: "workspace")
+      [opening] = Threads.messages(actor, work.id)
+      assert %{"time_zone" => "Asia/Singapore"} = Threads.payload(opening)
+
+      ended = hear_turns(held.here, work.id)
+      assert {:ok, %{"applied" => 1}} = Aqua.Crew.drain(held.here.instance, held.athanor.id)
+      ended.()
+
+      assert [request | _] = model_requests()
+      assert request["system"] =~ "in the person's time zone, Etc/UTC;"
+      assert request_text(request) =~ "ten words every day at 9" <> @written
+      assert reading(held.here) == @laptop
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "moves nothing of the person's when it is refused", %{phone: phone, here: here} do
+      long = String.duplicate("a", Aqua.Runner.Admission.max_message_bytes() + 1)
+      phone |> form("form", %{"message" => long}) |> render_submit()
+      assert reading(here) == @laptop
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "is an ordinary line where the screen reports no zone, or one nobody knows", held do
+      script_model!(List.duplicate(model_reply("Hello."), 3))
+      ended = hear_turns(held.here, held.today.id)
+
+      for zone <- [%{}, %{"time_zone" => "Not/A_Zone"}, %{"time_zone" => 7}] do
+        pane = open_pane(put_connect_params(held.conn, zone), held.athanor, held.thread)
+        pane |> form("form", %{"message" => "@aqua hello"}) |> render_submit()
+        ended.()
+      end
+
+      actor = Sanctum.Context.actor(held.here)
+      lines = Enum.filter(Threads.messages(actor, held.today.id), &(&1.content == "@aqua hello"))
+      assert Enum.map(lines, & &1.payload) == [nil, nil, nil]
+      assert [_, _, _] = requests = model_requests()
+      for request <- requests, do: refute(request_text(request) =~ "[Written in")
+      Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
+  defp reading(here) do
+    {:ok, person} = Sanctum.Tenancy.Users.get(here.instance, here.user_id)
+    person |> Sanctum.Tenancy.Users.prefs() |> Map.take(["time_zone", "locale"])
+  end
+
   test "files are attached from the keyboard: the box's file field can take the focus and is named",
        %{conn: conn, athanor: athanor, thread: thread} do
     pane = open_pane(conn, athanor, thread)
@@ -588,7 +727,53 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute has_element?(pane, notice)
   end
 
-  test "a workspace thread's pointer and report are cards with its state as it is now and Open, which shows its canvas with the panel on it; a deleted one takes them away",
+  # W13: three authors of an opening, each as themselves: the person's own
+  # words, Aqua's writing down of the person's line ("You, through Aqua"),
+  # and one Aqua opened of its own, which is Aqua's.
+  test "a workspace thread's opening is drawn as whoever's it is: the person's, theirs through Aqua, or Aqua's own",
+       %{conn: conn, athanor: athanor, here: here, thread: thread} do
+    actor = Sanctum.Context.actor(here)
+
+    open! = fn author, sent_by, payload, words ->
+      {:ok, %{workspace: workspace, opening: opening}} =
+        Arca.TurnStorage.open_workspace(actor, %{
+          daily_id: thread.id,
+          id: Prima.UUID7.generate_id("thread"),
+          title: "Job",
+          opening: %{
+            id: Prima.UUID7.generate_id("msg"),
+            author: author,
+            sent_by: sent_by,
+            content: words,
+            payload: Map.merge(%{"ask" => words, "asked_by" => here.user_id}, payload)
+          },
+          files: fn _thread, _message -> {:ok, []} end,
+          person_id: here.user_id,
+          origin: :interactive
+        })
+
+      pane = open_pane(conn, athanor, workspace)
+      {pane, ~s([id$="-m-#{opening.id}"])}
+    end
+
+    {pane, line} = open!.(here.user_id, "person", %{}, "Plan the garden")
+    assert has_element?(pane, line <> ~s( [data-role="user"]), "Plan the garden")
+    refute render(pane) =~ "through Aqua"
+
+    through = %{"from" => %{"thread" => thread.id, "by" => "person"}}
+    {pane, line} = open!.(Prima.Author.agent(), "aqua", through, "Choose a city bike")
+    assert has_element?(pane, line, "You, through Aqua")
+    assert has_element?(pane, line <> ~s( [data-role="user"]), "Choose a city bike")
+
+    own = %{"from" => %{"thread" => thread.id}}
+    {pane, line} = open!.(Prima.Author.agent(), "aqua", own, "Look at the news")
+    assert has_element?(pane, line <> ~s( [data-role="assistant"]))
+    refute has_element?(pane, line <> ~s( [data-role="user"]))
+    refute render(pane) =~ "through Aqua"
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "an earlier release's pointer and report are cards with the job's state as it is now and Open, which shows its canvas with the panel on it; a deleted job takes them away",
        %{conn: conn, athanor: athanor, here: here, thread: thread} do
     actor = Sanctum.Context.actor(here)
 
@@ -604,12 +789,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           content: "write the moon report",
           payload: %{"ask" => "write the moon report"}
         },
-        pointer: %{
-          author: Prima.Author.agent(),
-          sent_by: "aqua",
-          content: "Moon report",
-          payload: %{"workspace" => "w", "title" => "Moon report"}
-        },
         files: fn _thread, _message -> {:ok, []} end,
         person_id: here.user_id,
         origin: :interactive
@@ -623,7 +802,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           author: Prima.Author.agent(),
           sent_by: "aqua",
           kind: "report",
-          workspace_id: workspace.id,
           content: "The moon report is written.",
           payload: %{
             "workspace" => workspace.id,
@@ -642,8 +820,11 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         }
       })
 
+    # An earlier release's row, naming its workspace thread.
+    report = Arca.Test.EarlierRows.name!(report, workspace.id)
+
     kept!(actor, report)
-    [pointer] = Enum.filter(Threads.messages(actor, thread.id), &(&1.kind == "pointer"))
+    pointer = pointer!(actor, thread, workspace)
     {desktop, _html} = mount_desktop(conn)
     panel = child!(desktop, "aqua-panel")
     send(panel.pid, {:open, :aqua, thread.id})
@@ -731,8 +912,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "a workspace thread its Aqua retitled: its pointer draws its post as written and names the " <>
-         "present title, its report reads the present title, and a further ask points by it",
+  test "a job its Aqua retitled: an earlier release's pointer draws its post as written and " <>
+         "names the present title, its report reads it, and a further ask writes no pointer",
        %{conn: conn, here: here, thread: thread} do
     actor = Sanctum.Context.actor(here)
 
@@ -748,12 +929,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           content: "write the moon report",
           payload: %{"ask" => "write the moon report"}
         },
-        pointer: %{
-          author: Prima.Author.agent(),
-          sent_by: "aqua",
-          content: "Moon report",
-          payload: %{"title" => "Moon report"}
-        },
         files: fn _thread, _message -> {:ok, []} end,
         person_id: here.user_id,
         origin: :interactive
@@ -765,13 +940,15 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           author: Prima.Author.agent(),
           sent_by: "aqua",
           kind: "report",
-          workspace_id: workspace.id,
           content: "The moon report is written.",
           payload: %{"workspace" => workspace.id, "title" => "Moon report", "outcome" => "done"}
         }
       })
 
-    [pointer] = Enum.filter(Threads.messages(actor, thread.id), &(&1.kind == "pointer"))
+    # An earlier release's row, naming its workspace thread.
+    report = Arca.Test.EarlierRows.name!(report, workspace.id)
+
+    pointer = pointer!(actor, thread, workspace)
     {_panel, pane} = panel_pane(conn, thread)
     card = fn msg -> ~s([id$="-m-#{msg.id}"]) end
 
@@ -822,16 +999,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         "ask" => "add the tides"
       })
 
-    assert [_first, %{content: "Moon board"} = again] =
+    assert [%{id: only}] =
              Enum.filter(Threads.messages(actor, thread.id), &(&1.kind == "pointer"))
 
-    assert Threads.payload(again)["title"] == "Moon board"
+    assert only == pointer.id
 
-    # Opened again, the new pointer, the person's post, reads the present
-    # title and names no other; the first still names the present title.
+    # Opened again, the pointer there still names the present title.
     {_panel, pane} = panel_pane(conn, thread)
-    assert has_element?(pane, card.(again), "Moon board")
-    refute has_element?(pane, ~s(#{card.(again)} [id$="-title"]))
     assert has_element?(pane, ~s(#{card.(pointer)} [id$="-title"]), "Moon board")
 
     Cyfr.Test.Sandbox.end_views()
@@ -841,7 +1015,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
        %{conn: conn, here: here, thread: thread} do
     actor = Sanctum.Context.actor(here)
 
-    {:ok, %{workspace: _workspace}} =
+    {:ok, %{workspace: workspace}} =
       Arca.TurnStorage.open_workspace(actor, %{
         daily_id: thread.id,
         id: Prima.UUID7.generate_id("thread"),
@@ -853,18 +1027,12 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           content: "write the moon report",
           payload: %{"ask" => "write the moon report"}
         },
-        pointer: %{
-          author: Prima.Author.agent(),
-          sent_by: "aqua",
-          content: "Moon report",
-          payload: %{"workspace" => "w", "title" => "Moon report"}
-        },
         files: fn _thread, _message -> {:ok, []} end,
         person_id: here.user_id,
         origin: :interactive
       })
 
-    [pointer] = Enum.filter(Threads.messages(actor, thread.id), &(&1.kind == "pointer"))
+    pointer = pointer!(actor, thread, workspace)
 
     for n <- 1..500 do
       {:ok, _} =
@@ -929,12 +1097,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           content: "write the moon report",
           payload: %{"ask" => "write the moon report"}
         },
-        pointer: %{
-          author: Prima.Author.agent(),
-          sent_by: "aqua",
-          content: "Moon report",
-          payload: %{"workspace" => "w", "title" => "Moon report"}
-        },
         files: fn _thread, _message -> {:ok, []} end,
         person_id: here.user_id,
         origin: :interactive
@@ -950,13 +1112,15 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           author: Prima.Author.agent(),
           sent_by: "aqua",
           kind: "report",
-          workspace_id: workspace.id,
           content:
             ~s|Aqua could not run the workspace thread "Moon report": | <>
               Prima.Refusal.message({:harness, "Aqua", {:provider, "provider_error", words}}),
           payload: %{"workspace" => workspace.id, "title" => "Moon report", "outcome" => "error"}
         }
       })
+
+    # An earlier release's row, naming its workspace thread.
+    report = Arca.Test.EarlierRows.name!(report, workspace.id)
 
     pane = open_pane(conn, athanor, thread)
     card = ~s([id$="-m-#{report.id}"])
@@ -1268,12 +1432,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
             sent_by: "person",
             content: "write the moon report",
             payload: %{"ask" => "write the moon report"}
-          },
-          pointer: %{
-            author: Prima.Author.agent(),
-            sent_by: "aqua",
-            content: "Moon report",
-            payload: %{"workspace" => "w", "title" => "Moon report"}
           },
           files: fn _thread, _message -> {:ok, []} end,
           person_id: ctx.user_id,
@@ -1722,8 +1880,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute has_element?(pane, ~s([id$="-m-msg_nudge"] [data-role="user"]))
   end
 
-  test "a post of the server's own on a daily thread counts as unread, and is drawn as the server's " <>
-         "on opening the pane and as it lands, never as the person's or the assistant's",
+  test "the line of a wait an earlier release left on a daily thread counts as unread, and is " <>
+         "drawn as the server's on opening the pane and as it lands, never as the person's or " <>
+         "the assistant's",
        %{conn: conn, athanor: athanor, here: here, thread: thread} do
     actor = Sanctum.Context.actor(here)
     {:ok, unseen} = Threads.get(actor, thread.id)
@@ -1732,6 +1891,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     post = fn content ->
       {:ok, row} =
         Aqua.Tape.append(here, thread.id, %{
+          kind: "system",
           author: Prima.Author.system(),
           sent_by: Prima.Author.system(),
           content: content
@@ -1740,25 +1900,81 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       row
     end
 
-    kept = post.("Needs your attention: the workspace thread Moon report is waiting on you.")
+    kept =
+      post.(~s(The workspace thread "Moon report" is waiting on you. Open that thread to answer.))
+
     {:ok, unseen} = Threads.get(actor, thread.id)
     assert {:ok, count} = Threads.unread(actor, unseen)
     assert count == before + 1
 
     pane = open_pane(conn, athanor, thread)
-    landed = post.("Needs your attention: the workspace thread Sun report ran into an error.")
+
+    landed =
+      post.(
+        ~s(The workspace thread "Sun report" ran into an error. Open that thread to see what happened.)
+      )
+
     Prima.Test.Wait.wait_until(fn -> has_element?(pane, ~s([id$="-m-#{landed.id}"])) end)
 
     for row <- [kept, landed] do
       shown = ~s([id$="-m-#{row.id}"])
       assert has_element?(pane, shown, row.content)
-      assert has_element?(pane, ~s(#{shown} [data-role="server"]))
+      assert has_element?(pane, ~s(#{shown} [data-role="system"]))
       assert has_element?(pane, "#{shown} .items-start")
       refute has_element?(pane, "#{shown} .items-end")
       refute has_element?(pane, ~s(#{shown} [data-role="user"]))
       refute has_element?(pane, ~s(#{shown} [phx-hook="MarkdownContent"]))
       refute has_element?(pane, shown, "Schedule ·")
     end
+  end
+
+  test "the line of a wait an earlier release left has Open under it, which turns the panel to " <>
+         "the thread that waits; a server's note of no thread has none",
+       %{conn: conn, here: here, thread: thread} do
+    actor = Sanctum.Context.actor(here)
+
+    {:ok, %{workspace: workspace}} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        daily_id: thread.id,
+        id: Prima.UUID7.generate_id("thread"),
+        title: "Moon report",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: here.user_id,
+          sent_by: "person",
+          content: "write the moon report",
+          payload: %{"ask" => "write the moon report"}
+        },
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: here.user_id,
+        origin: :interactive
+      })
+
+    [line, note] =
+      for named <- [workspace.id, nil] do
+        {:ok, row} =
+          Threads.append(actor, thread.id, %{
+            kind: "system",
+            author: Prima.Author.system(),
+            sent_by: Prima.Author.system(),
+            content:
+              ~s(The workspace thread "Moon report" is waiting on you. Open that thread to answer.)
+          })
+
+        if named, do: Arca.Test.EarlierRows.name!(row, named), else: row
+      end
+
+    {panel, pane} = panel_pane(conn, thread)
+    open = &~s([id$="-msg-#{&1.id}-open"])
+    assert has_element?(pane, open.(line), "Open")
+    refute has_element?(pane, open.(note))
+
+    pane |> element(open.(line)) |> render_click()
+    on_thread!(pane, workspace.id)
+    # The press turns the screen too: its views are shown before the test
+    # ends them, or a stop lands under a view still joining.
+    shown!(panel, workspace.id)
+    Cyfr.Test.Sandbox.end_views()
   end
 
   test "the thread shown is read to its newest row as it opens and as each row lands, never back",
@@ -1940,6 +2156,159 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     heard.(thread.id, here.user_id)
     assert links(pane) == [PrismWeb.Focus.path(route(athanor), intent.to)]
     refute_push_event(pane, "aqua:intents", %{intents: _})
+  end
+
+  test "a job's report names its files by the posts that hold them: two of one name open each " <>
+         "its own post's file",
+       %{conn: conn, athanor: athanor, here: here} do
+    actor = Sanctum.Context.actor(here)
+
+    {:ok, %{workspace: job}} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        id: Prima.UUID7.generate_id("thread"),
+        title: "Charts",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: here.user_id,
+          sent_by: "person",
+          content: "chart it twice",
+          payload: %{"ask" => "chart it twice"}
+        },
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: here.user_id,
+        origin: :interactive
+      })
+
+    png = %{"filename" => "chart.png", "media_type" => "image/png", "bytes" => "PNG"}
+
+    [first, second] =
+      for _ <- 1..2 do
+        id = Prima.UUID7.generate_id("msg")
+        {:ok, [ref]} = Aqua.Attachments.copy(here, job.id, id, [png])
+
+        {:ok, _} =
+          Threads.append(actor, job.id, %{
+            id: id,
+            author: Prima.Author.agent(),
+            sent_by: "aqua",
+            content: "a chart",
+            payload: %{"post" => true, "attachments" => [ref]}
+          })
+
+        Map.put(ref, "message_id", id)
+      end
+
+    # Both stored under one name, each under its own post.
+    assert first["stored_name"] == second["stored_name"]
+
+    {:ok, report} =
+      Threads.append(actor, job.id, %{
+        kind: "report",
+        author: Prima.Author.agent(),
+        sent_by: "aqua",
+        content: "Two charts.",
+        payload: %{"outcome" => "done", "files" => [first, second]}
+      })
+
+    pane = open_pane(conn, athanor, job)
+
+    hrefs =
+      pane
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s([id$="-m-#{report.id}"] button > img))
+      |> LazyHTML.attribute("src")
+
+    expected =
+      for ref <- [first, second],
+          do:
+            PrismWeb.ThreadPaneLive.attachment_path(
+              route(athanor),
+              ref["message_id"],
+              ref["stored_name"]
+            )
+
+    assert hrefs == expected
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "a job offered under the daily thread is offered no more once the job is deleted, " <>
+         "and a pane mounted again with the panel's copy offers nothing that leads nowhere",
+       %{conn: conn, athanor: athanor, here: here, thread: thread} do
+    actor = Sanctum.Context.actor(here)
+
+    {:ok, %{workspace: job}} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        id: Prima.UUID7.generate_id("thread"),
+        title: "Moon report",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: here.user_id,
+          sent_by: "person",
+          content: "write the moon report",
+          payload: %{"ask" => "write the moon report"}
+        },
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: here.user_id,
+        origin: :interactive
+      })
+
+    pane = open_pane(conn, athanor, thread, %{})
+    {:ok, offer} = Aqua.Intents.validate(%{"kind" => "ui.thread.show", "thread" => job.id})
+    Aqua.Tape.announce(here, thread.id, :intents, %{intents: [offer], user_id: here.user_id})
+    link = PrismWeb.Focus.path(route(athanor), offer.to)
+    Prima.Test.Wait.wait_until(fn -> links(pane) == [link] end)
+    kept = :sys.get_state(pane.pid).socket.assigns.links
+
+    {:ok, _} = Cyfr.Test.Deletion.delete_thread(here, job.id)
+    Prima.Test.Wait.wait_until(fn -> links(pane) == [] end)
+
+    # A copy the panel kept from before is read again as the pane mounts.
+    again = open_pane(conn, athanor, thread, %{"links" => kept})
+    assert links(again) == []
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "a page Aqua points at stands under the thread it was offered in alone, until it is pressed or dismissed",
+       %{conn: conn, athanor: athanor, here: here, thread: thread} do
+    {panel, pane} = panel_pane(conn, thread)
+    {:ok, other} = Aqua.Day.current(here)
+
+    offered = [PrismWeb.Focus.path(route(athanor), "/activities")]
+
+    offer = fn id ->
+      intents = [%{kind: "navigate", to: "/activities"}]
+      Aqua.Tape.announce(here, id, :intents, %{intents: intents, user_id: here.user_id})
+      Prima.Test.Wait.wait_until(fn -> links(pane) == offered end)
+    end
+
+    offer.(thread.id)
+
+    turn = fn id ->
+      send(panel.pid, {:open, :aqua, id})
+      render(panel)
+      on_thread!(pane, id)
+    end
+
+    turn.(other.id)
+    assert links(pane) == []
+    offer.(other.id)
+    turn.(thread.id)
+    assert links(pane) == offered
+
+    pane |> element(~s(button[phx-click="dismiss_link"])) |> render_click()
+    assert links(pane) == []
+    turn.(other.id)
+    assert links(pane) == offered
+
+    # Pressed, it is spent here alone.
+    turn.(thread.id)
+    offer.(thread.id)
+    pane |> element(~s([id$="-links"] a)) |> render_click()
+    assert links(pane) == []
+    turn.(other.id)
+    assert links(pane) == offered
+    Cyfr.Test.Sandbox.end_views()
   end
 
   test "a navigate is offered only for a page the console serves", %{
@@ -2485,7 +2854,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           content: "write the moon report",
           payload: %{"ask" => "write the moon report"}
         },
-        pointer: %{author: Prima.Author.agent(), sent_by: "aqua", content: "Moon report"},
         files: fn _thread, _message -> {:ok, []} end,
         person_id: here.user_id,
         origin: :interactive
@@ -2520,6 +2888,14 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
     Aqua.ThreadList.changed(here, workspace.id)
     Prima.Test.Wait.wait_until(fn -> has_element?(pane, stop, "Stop") end)
+
+    # It stands on a line of its own over the box, whose line keeps the
+    # width it has with nothing to stop. The box never gives way: what
+    # stands over it does, in a place of its own that scrolls.
+    assert has_element?(pane, ~s([id$="-composer"].shrink-0))
+    assert has_element?(pane, ~s([id$="-over"].min-h-0.overflow-y-auto + [id$="-composer"]))
+    assert has_element?(pane, ~s|[id$="-composer"] > [id$="-stop"]:has(+ div > textarea) #{stop}|)
+    refute has_element?(pane, ~s|div:has(> textarea) #{stop}|)
 
     {:ok, current} = Aqua.Tape.turn(here, planner.id)
     {:ok, _} = Aqua.Tape.finish(here, current, "cancelled", %{error: "ended"})
@@ -2644,7 +3020,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     # A turn that ends with no reply (a refused key, a failure) is not
     # announced as one.
     turn.(:turn_starting, user.user_id)
-    turn.(:turn_finished, nil)
+    turn.(:turn_finished, %{status: "completed"})
     assert announced.() == "Aqua stopped without a reply."
 
     {:ok, reply} =
@@ -2657,7 +3033,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     turn.(:turn_starting, user.user_id)
     turn.(:turn_started, "trn_replied")
     turn.(:message, reply)
-    turn.(:turn_finished, nil)
+    turn.(:turn_finished, %{status: "completed"})
     assert announced.() == "Aqua replied."
   end
 
@@ -2767,6 +3143,29 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       refute has_element?(pane, ~s([data-test="agents-unavailable"]))
       refute render(pane) =~ "has no model yet"
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # With no assistant to answer, new work opens nothing: its thread could
+    # only fail, so the page says why and Send cannot be pressed.
+    test "new work with no assistant set up opens nothing", %{
+      conn: conn,
+      athanor: athanor,
+      here: here
+    } do
+      {:ok, pane, _} =
+        live_isolated(conn, PrismWeb.ThreadPaneLive,
+          session: view_session(%{"athanor_id" => athanor.id, "new_work" => true})
+        )
+
+      assert render(pane) =~ "has no model yet"
+      refute render(pane) =~ "It gets a thread of its own."
+      pane |> element("#" <> pane.id <> "-textarea") |> render_change(%{"message" => "plan it"})
+      assert has_element?(pane, ~s(##{pane.id}-composer button[type="submit"][disabled]))
+
+      pane |> form("#" <> pane.id <> "-composer", %{"message" => "plan it"}) |> render_submit()
+      assert :sys.get_state(pane.pid).socket.assigns.drafting
+      assert Threads.list(Sanctum.Context.actor(here), kind: "workspace") == []
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -3545,7 +3944,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
             content: "review",
             payload: %{"ask" => "review"}
           },
-          pointer: %{author: "aqua", sent_by: "aqua", content: "Review"},
           files: fn _thread, _message -> {:ok, []} end,
           person_id: here.user_id,
           origin: :interactive
@@ -4819,7 +5217,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert shown.() == {false, true}
       told.(:tool_activity, listed("trn_a", 1, []))
       assert shown.() == {true, false}
-      told.(:turn_finished, nil)
+      told.(:turn_finished, %{status: "completed"})
       assert shown.() == {false, false}
       Cyfr.Test.Sandbox.end_views()
     end
@@ -4835,7 +5233,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert has_element?(pane, @rows, "Read a file")
 
       # After A's end.
-      told.(:turn_finished, nil)
+      told.(:turn_finished, %{status: "completed"})
       told.(:tool_activity, listed("trn_a", 1, [ran("Read a file", :running)]))
       refute has_element?(pane, @rows)
 
@@ -5257,6 +5655,50 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       # The empty object clears a card's params, and reads so.
       assert pane |> element(drawn <> ~s( [id$="-act-2-params"])) |> render() =~ "cleared"
       assert [_one] = Regex.scan(~r/From board/, render(pane))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # W13: an answer from a card reads as the person's, by the card's title
+    # and never its key, its words as they wrote them with nothing before.
+    test "an answer from a canvas card reads as the person's answer, by title, its words unindented",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+
+      acts = [
+        %{
+          "card" => "msg_a",
+          "key" => "C13",
+          "title" => "Coffee or tea?",
+          "act" => "answer",
+          "labels" => ["Tea"],
+          "words" => "with milk",
+          "canvas" => @canvas
+        },
+        %{
+          "card" => "msg_b",
+          "key" => "C14",
+          "title" => "Old note",
+          "act" => "dismiss",
+          "canvas" => @canvas
+        }
+      ]
+
+      {:ok, message} =
+        Threads.append(Sanctum.Context.actor(here), today.id, %{
+          author: Prima.Author.system(),
+          sent_by: Prima.Author.system(),
+          content: "From board: Card C13 «Coffee or tea?»: answered",
+          payload: %{"card_send" => %{"acts" => acts}}
+        })
+
+      pane = open_pane(conn, athanor, today)
+      drawn = ~s([id$="-msg-#{message.id}"])
+      assert has_element?(pane, drawn <> ~s( [id$="-act-0"]), "You answered «Coffee or tea?»")
+      assert has_element?(pane, drawn <> ~s( [id$="-act-1"]), "You dismissed «Old note»")
+      refute pane |> element(drawn) |> render() =~ ~r/\bC1[34]\b/
+
+      answer = pane |> element(drawn <> ~s( [id$="-act-0"])) |> render()
+      assert answer =~ ~r/whitespace-pre-wrap[^>]*>Chose «Tea»\nwith milk<\/p>/
       Cyfr.Test.Sandbox.end_views()
     end
 
