@@ -16,7 +16,8 @@
 // - A run that keeps no session is a listing or a check. It does not start
 //   unless it was given no tools, no MCP server but the ones named to it, the
 //   person's own settings alone and no hooks, and a check that no turn may
-//   follow. A check answers from the model it was given.
+//   follow. A check is answered for the model `$HOME/check-model` names, the
+//   one its case asked for, and for no other: none is none given.
 // - Any other run is a session: it does not start without the arguments a
 //   session takes, and a `--resume` of a session its folder does not hold
 //   ends as Claude Code's does, a result of no turn and exit 1.
@@ -226,7 +227,9 @@ async function turn({ message, uuid }) {
     result({ is_error: true, result: said, terminal_reason: 'api_error', stop_reason: 'stop_sequence' });
   } else if (unkept) {
     // One prompt, and no turn after it.
-    if (flag('--max-turns') === '1') reply('OK');
+    const wanted = fs.readFileSync(path.join(home, 'check-model'), 'utf8');
+    if ((flag('--model') ?? '') !== wanted) result({ subtype: 'error_during_execution', is_error: true, errors: [`a check of ${flag('--model')} and not of ${wanted}`] });
+    else if (flag('--max-turns') === '1') reply('OK');
     else result({ subtype: 'error_during_execution', is_error: true, errors: ['a check that a turn may follow'] });
   } else if (words === 'say hello') {
     reply(`Hello from the stand-in: session ${session}, model ${model}, effort ${flag('--effort') ?? 'unset'}, prompt "${appended}".`);

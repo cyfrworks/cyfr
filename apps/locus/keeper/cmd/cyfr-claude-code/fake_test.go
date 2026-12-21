@@ -30,7 +30,8 @@ import (
 // Claude Code 2.1.353 (the real bridge and SDK run in the image's proof,
 // tests/locus-backends-image/brain_claude_code.py). It keeps every line it
 // is written in `$HOME/jobs`. FAKE_REPLY is its one answer to a listing, a
-// check or a removal in place of its own, or `silence`, `end` or `killed`.
+// check or a removal in place of its own, or `silence`, `end` or `killed`. A
+// check is answered for the model FAKE_CHECK_MODEL names alone, none when unset.
 //
 // A start is opened with the servers FAKE_SERVERS names (`none` lists none)
 // and the posts `$HOME/posts` keeps, by uuid, as its history; a resume of a
@@ -122,6 +123,8 @@ func fakeBridge() int {
 			_, _ = os.Stdout.WriteString(reply + "\n")
 		case work["op"] == "models":
 			f.write(object{"t": "models", "models": models})
+		case work["op"] == "check" && work["model"] != os.Getenv("FAKE_CHECK_MODEL"):
+			f.write(object{"t": "failed", "words": fmt.Sprintf("asked of the model %q", work["model"])})
 		case work["op"] == "check":
 			f.write(checked(nil))
 		case work["op"] == "forget":
@@ -360,6 +363,9 @@ func (f *fake) turn(uuid, words string) {
 	case "limited":
 		f.message(object{"type": "rate_limit_event", "rate_limit_info": object{"status": "rejected", "rateLimitType": "five_hour", "resetsAt": 1795518975}})
 		failed("rate_limit", 429, "stop_sequence")
+	case "limited after":
+		f.reply(uuids, "ok")
+		f.message(object{"type": "rate_limit_event", "rate_limit_info": object{"status": "rejected", "rateLimitType": "five_hour", "resetsAt": 1795518975}})
 	case "warned":
 		f.message(object{"type": "rate_limit_event", "rate_limit_info": object{"status": "allowed_warning", "rateLimitType": "five_hour", "resetsAt": 1795518975}})
 		failed("rate_limit", 429, "stop_sequence")

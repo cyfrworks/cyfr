@@ -82,6 +82,9 @@ type driver struct {
 	// asked is a question Claude Code put to the person: the driver only
 	// waits for its turn's end.
 	asked bool
+	// admitted is the work the session was given last, "" for none: a post is
+	// of it or is refused.
+	admitted string
 
 	// What the native turns under way name: each post by its uuid, whether a
 	// turn is under way, its work and its message, and Claude Code's own tools
@@ -94,7 +97,7 @@ type driver struct {
 	own      map[string]string
 	results  int
 	// errKind and errWords are of the errored message of the turn under way,
-	// and limit the last limit Claude Code said was reached.
+	// and limit the limit Claude Code last said in it was reached.
 	errored  bool
 	errKind  string
 	errWords string
@@ -146,7 +149,7 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 	case "start":
 		return d.start(members, str)
 	case "work":
-		return d.work(str("id"))
+		return d.work(str("id"), str("work"))
 	case "post":
 		return d.post(str("id"), str("work"), members)
 	case "answer":
@@ -235,16 +238,20 @@ func (d *driver) running() bool {
 	return d.h != nil && d.starting == nil && !d.h.Expected && !d.asked
 }
 
-func (d *driver) work(id string) error {
+func (d *driver) work(id, work string) error {
 	if !d.running() {
 		return d.c.Refuse(id, "No session runs: a work follows a start.")
 	}
+	d.admitted = work
 	return d.c.Accept(id)
 }
 
 func (d *driver) post(id, work string, members map[string]json.RawMessage) error {
 	if !d.running() {
 		return d.c.Refuse(id, "No session runs: a post follows a start.")
+	}
+	if work != d.admitted {
+		return d.c.Refuse(id, "This post is of a work the session was not given.")
 	}
 	var content, context []brainwire.Block
 	_ = json.Unmarshal(members["content"], &content)
@@ -512,6 +519,8 @@ func (d *driver) sdkMessage(raw json.RawMessage) error {
 		if m.Subtype == "init" {
 			d.turning, d.turnWork = true, d.workOf(m.UserMessageIDs)
 			d.spent.model = m.Model
+			// A limit is the turn's that reports it.
+			d.limit = nil
 			return d.stillAlone(m.Servers)
 		}
 	case "stream_event":
