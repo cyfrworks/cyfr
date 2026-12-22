@@ -29,7 +29,7 @@ import Canvas from "./canvas/index"
 import SystemLayer, {LocalTimes, Menu} from "./system_layer/index"
 import Walkthrough from "./system_layer/walkthrough"
 import {completeUnlock} from "./device_unlock"
-import {pageSecret} from "./page_secret"
+import {joinParams} from "./join_params"
 
 // A protected device's unlock page posts the ticket its fragment carries,
 // and nothing else on it starts.
@@ -84,15 +84,6 @@ function appearance() {
   return {locale: navigator.language || locale, time_zone: timeZone, safe_areas: safeAreas(), scheme: scheme()}
 }
 
-// The sign-in the Set up window of the page `view` shows
-// (PrismWeb.SetUpComponent.returning/1): a page that joins again after its
-// connection dropped is still drawn as it was, and one opened anew, or the
-// socket itself, which has no view, names none.
-function signingIn(view) {
-  const session = view?.querySelector("[data-signing-in]")?.dataset.signingIn
-  return session ? {_signing_in: session} : {}
-}
-
 function scheme() {
   return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"
 }
@@ -111,9 +102,7 @@ function safeAreas() {
 }
 
 let liveSocket = new LiveSocket("/live", Socket, {
-  // `_path`, the page's address at each join, tells the desktop whether a
-  // Dashboard page is drawn over it (PrismWeb.ShellLive).
-  params: (view) => ({_csrf_token: csrfToken, _path: window.location.pathname, ...pageSecret(view), ...appearance(), ...signingIn(view)}),
+  params: joinParams(csrfToken, appearance),
   hooks: Hooks
 })
 

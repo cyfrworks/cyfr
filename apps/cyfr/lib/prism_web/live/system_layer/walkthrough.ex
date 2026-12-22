@@ -42,7 +42,9 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
       meanwhile. They hold
       for an Aqua set up and not answering and for one that cannot be read.
       `unset`, where it has one, is said in their place while Aqua is not
-      set up.
+      set up. `check_failed`, where it has one, is said while Aqua's last
+      check failed: Aqua can be asked then, so any other step has its own
+      words.
 
   The `first` one offers itself: its first step is the offer, shown to
   whom `first_step/1` says, where its target is before them and nowhere
@@ -71,6 +73,12 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
   @key "walkthrough"
   @id "walkthrough"
   @starts "Show me around"
+
+  # A failed check, which keeps nobody from asking Aqua.
+  @check_failed %{
+    title: "Aqua's last check failed",
+    words: "You can still ask Aqua, and Check on its page tries again."
+  }
 
   # The main screen, card by card. None of these leaves it.
   @main [
@@ -171,6 +179,7 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
         title: "Aqua's own page",
         words: "If Aqua can't answer yet, its own page says why."
       },
+      check_failed: @check_failed,
       unset: %{
         title: "Let's set up Aqua",
         words:
@@ -189,8 +198,12 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
           target: "#aqua-runs-on",
           title: "Aqua can't answer right now",
           words:
-            "It is set up, and the reason stands here. If the page says “No answer”, press Refresh. If it says “Check failed”, press Check. If it says “Needs sign-in”, press Sign in."
+            "It is set up, and the reason stands here. If the page says “No answer”, press Refresh. If it says “Needs sign-in”, press Sign in."
         },
+        Map.merge(@check_failed, %{
+          when: ~s(#aqua-pill[data-state="check-failed"]),
+          target: "#aqua-runs-on"
+        }),
         %{
           when: ~s(#aqua-pill[data-state="checking"]),
           target: "#aqua-runs-on",
@@ -326,7 +339,8 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
 
   # What a step says in place of its own words while Aqua does not answer.
   defp instead(%{unset: words}, :unset), do: words
-  defp instead(%{waits: words}, stands) when stands != :answers, do: words
+  defp instead(%{check_failed: words}, :check_failed), do: words
+  defp instead(%{waits: words}, stands) when stands in [:waits, :unset], do: words
   defp instead(_step, _stands), do: %{}
 
   @impl true

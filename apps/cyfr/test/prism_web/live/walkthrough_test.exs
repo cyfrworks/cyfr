@@ -275,6 +275,25 @@ defmodule PrismWeb.WalkthroughTest do
     said?.(:waits)
   end
 
+  # A failed check turns nobody away: the cards invite a message as ever, and
+  # the one that would say Aqua is ready says what the pill does.
+  test "after a failed check the cards still invite a message, and none says Aqua is ready", %{
+    conn: conn,
+    user: user
+  } do
+    ctx = set_up_on_program!(user)
+    known!(ctx, :signed_in)
+    check_failed!(ctx)
+    assert PrismWeb.AquaLive.stands(ctx) == :check_failed
+
+    for {%{waits: _} = step, n} <- Enum.with_index(Walkthrough.steps("first")) do
+      keep!(user, %{"walkthrough" => n})
+      view = desktop!(conn)
+      assert shows?(view, step[:check_failed] || step)
+      assert shows?(view, step) == (step.title != "Aqua is ready")
+    end
+  end
+
   # Back and a new opening across the step that leaves the main screen.
   test "Back from Aqua's page and a new opening on either side of the jump keep the road", %{
     conn: conn,
@@ -331,6 +350,14 @@ defmodule PrismWeb.WalkthroughTest do
     actor = Sanctum.Context.actor(ctx)
     {:ok, row} = Arca.ProgramStorage.get(actor, "claude-code")
     Cyfr.Test.ScriptedBackends.stands!(actor, row, account: account)
+  end
+
+  defp check_failed!(ctx) do
+    actor = Sanctum.Context.actor(ctx)
+    {:ok, row} = Arca.ProgramStorage.get(actor, "claude-code")
+    key = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :checked)
+    failed = %{at: DateTime.utc_now(), ready: false, reason: "No.", model: nil}
+    :ok = Arca.Cache.put(key, failed, :timer.minutes(10))
   end
 
   # The last card away from Aqua's page: the step is not come to again, so what
