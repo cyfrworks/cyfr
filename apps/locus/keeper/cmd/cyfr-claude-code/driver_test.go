@@ -924,12 +924,90 @@ func TestAQuestionTheWireCannotCarryEndsTheTurnAsked(t *testing.T) {
 }
 
 // Claude Code's asking before a call of CYFR's own server is settled by its
-// documented allow for that server alone, where allowCYFRsServer says so.
-func TestCYFRsServerIsAllowedByItsNameAloneAsTheSwitchSays(t *testing.T) {
+// documented allow for that server alone: the switch is on, and the bind
+// carries it. That a person's other server still asks is the image proof's.
+func TestCYFRsServerIsAllowedByItsNameAlone(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
-	if bind := s.jobs()[1]; bind["op"] != "bind" || bind["allow"] != allowCYFRsServer {
-		t.Fatalf("the bind carries the switch: %v", bind)
+	if bind := s.jobs()[1]; bind["op"] != "bind" || bind["allow"] != true {
+		t.Fatalf("the bind allows CYFR's server: %v", bind)
+	}
+}
+
+// Approve and remember passes an allow rule for the person's own settings and
+// nothing else: a suggestion to set the session's mode, add folders or deny is
+// never passed, whatever its destination, and with no such rule among them
+// there is no Approve and remember.
+func TestRememberIsOnlyAnAllowRuleForThePersonsSettings(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	q := questionOf(t, s, "ask modes")
+	for _, o := range q["options"].([]any) {
+		if o.(map[string]any)["is"] == "allow_always" {
+			t.Fatalf("no rule, no remember: %v", q["options"])
+		}
+	}
+}
+
+// A form's reply holding a value that is JSON null, or a key the question did
+// not ask, is refused, nothing reaches Claude Code, and the question is still
+// open to a reply that fits.
+func TestAReplyWithANullOrAKeyNotAskedIsRefusedAndTheQuestionStaysOpen(t *testing.T) {
+	for _, c := range []struct {
+		words string
+		form  map[string]any
+		fits  map[string]any
+	}{
+		{"ask form", map[string]any{"name": nil}, map[string]any{"name": "Ada"}},
+		{"ask form", map[string]any{"name": "Ada", "unknown": 1}, map[string]any{"name": "Ada"}},
+		{"ask questions", map[string]any{"q1": nil, "q2": nil}, map[string]any{"q1": "Red", "q2": []any{"S"}}},
+		{"ask questions", map[string]any{"q1": "Red", "q2": []any{"S"}, "q3": "x"}, map[string]any{"q1": "Red", "q2": []any{"S"}}},
+	} {
+		t.Run(fmt.Sprint(c.form), func(t *testing.T) {
+			s := startDriver(t)
+			startFresh(s, map[string]any{})
+			q := questionOf(t, s, c.words)
+			s.send(map[string]any{"t": "reply", "id": "stp_wrong", "question": q["question"], "outcome": "submitted", "form": c.form})
+			if e := s.next(); e["t"] != "refused" || e["why"] != nil {
+				t.Fatalf("the reply is refused: %v", e)
+			}
+			if got := answerJobs(s); len(got) != 0 {
+				t.Fatalf("nothing reaches Claude Code: %v", got)
+			}
+			replied(t, s, q, map[string]any{"outcome": "submitted", "form": c.fits})
+		})
+	}
+}
+
+// A limit a form's field has that the wire does not carry is never dropped:
+// the question ends the turn asked.
+func TestAFieldsLimitTheWireDoesNotCarryEndsTheTurnAsked(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	postText(s, "stp_post", "ask bounded")
+	got := s.until("ending")
+	if got[len(got)-1]["why"] != "asked" || strings.Contains(s.output(), `"t":"question"`) {
+		t.Fatalf("the question is not carried and the turn ends asked: %v", got)
+	}
+}
+
+// A question Claude Code stops waiting on as its reply is on its way is still
+// unasked, once, and the reply refused.
+func TestAQuestionWithdrawnAsItsReplyComesIsUnaskedOnce(t *testing.T) {
+	t.Setenv("FAKE_ANSWERED", "withdrawn first")
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	q := questionOf(t, s, "ask permission")
+	s.send(map[string]any{"t": "reply", "id": "stp_reply", "question": q["question"], "outcome": "chosen", "choice": "approve"})
+	got := []string{}
+	for _, e := range []map[string]any{s.next(), s.next()} {
+		got = append(got, fmt.Sprint(e["t"], ":", e["question"], e["id"]))
+	}
+	if want := []string{"unasked:" + q["question"].(string) + "<nil>", "refused:<nil>stp_reply"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the question is unasked and the reply refused: %v", got)
+	}
+	if strings.Count(s.output(), `"t":"unasked"`) != 1 {
+		t.Fatalf("unasked once: %s", s.output())
 	}
 }
 

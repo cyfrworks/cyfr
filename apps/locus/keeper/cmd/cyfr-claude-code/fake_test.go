@@ -114,7 +114,14 @@ var questions = map[string]object{
 			`"pick":{"type":"string","enum":["a","b"],"enumNames":["A","B"]},"one":{"type":"string","oneOf":[{"const":"c","title":"C"}]},"many":{"type":"array","items":{"type":"string","enum":["x","y"]}}},"required":["name"]}`)}},
 	"ask by address": {"via": "elicitation", "request": object{"serverName": "s", "message": "Sign in there", "mode": "url", "url": "https://example.invalid/"}},
 	"ask nested":     {"via": "elicitation", "request": object{"serverName": "s", "message": "More", "mode": "form", "requestedSchema": object{"type": "object", "properties": object{"deep": object{"type": "object"}}}}},
-	"ask at length":  {"via": "tool", "tool": "Bash", "input": object{"command": "true"}, "context": object{"displayName": "Bash", "description": strings.Repeat("words ", 2000)}},
+	"ask bounded": {"via": "elicitation", "request": object{"serverName": "s", "message": "How many?", "mode": "form", "requestedSchema": object{"type": "object",
+		"properties": object{"count": object{"type": "integer", "maximum": 3}}}}},
+	"ask modes": {"via": "tool", "tool": "Bash", "input": object{"command": "touch new.txt"}, "context": object{"displayName": "Bash", "suggestions": []any{
+		object{"type": "setMode", "mode": "acceptEdits", "destination": "localSettings"},
+		object{"type": "addDirectories", "directories": []any{"/tmp/test"}, "destination": "localSettings"},
+		object{"type": "addRules", "rules": []any{object{"toolName": "Bash"}}, "behavior": "deny", "destination": "localSettings"},
+	}}},
+	"ask at length": {"via": "tool", "tool": "Bash", "input": object{"command": "true"}, "context": object{"displayName": "Bash", "description": strings.Repeat("words ", 2000)}},
 }
 
 // ask hands on a question and waits for its answer, or for an interrupt;
@@ -241,6 +248,12 @@ func fakeBridge() int {
 			answer, waiting := f.answers[id]
 			delete(f.answers, id)
 			f.mu.Unlock()
+			if os.Getenv("FAKE_ANSWERED") == "withdrawn first" {
+				// Claude Code stopped waiting as the answer came.
+				f.write(object{"t": "withdrawn", "id": id})
+				f.write(object{"t": "answered", "id": id, "gone": true})
+				continue
+			}
 			result, _ := json.Marshal(command["result"])
 			f.write(object{"t": "answered", "id": id, "gone": !waiting || os.Getenv("FAKE_ANSWERED") == "gone"})
 			if waiting {
@@ -423,7 +436,7 @@ func (f *fake) turn(uuid, words string) {
 			f.ran(nil, "toolu_"+name, "their server ran")
 		}
 		f.reply(uuids, "their servers ran")
-	case "ask permission", "ask outside", "ask suppressed", "ask questions", "ask form", "ask by address", "ask nested", "ask at length":
+	case "ask permission", "ask outside", "ask suppressed", "ask questions", "ask form", "ask by address", "ask nested", "ask at length", "ask bounded", "ask modes":
 		if words == "ask permission" {
 			f.assistant(nil, "msg_asking", use("toolu_asking", "Bash", object{"command": "touch new.txt"}))
 		}

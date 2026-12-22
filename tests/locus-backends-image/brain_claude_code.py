@@ -309,7 +309,9 @@ def main():
         for ident, content, is_error, reads in (("stp_read", "three lines", False, "The file says: three lines"),
                                                 ("stp_again", "not allowed", True, "CYFR refused: not allowed")):
             d.post(ident, "read notes")
-            asked = d.until("ask")[-1]
+            events = d.until("ask")
+            expect(not any(e["t"] == "question" for e in events), "CYFR's own server is allowed by its name, and asks nothing", events)
+            asked = events[-1]
             expect(asked["name"] == "files" and asked["arguments"] == {"action": "read", "path": "notes.txt"},
                    "an ask names CYFR's tool as CYFR names it, with its arguments", asked)
             answered = d.ask("answer", ask=asked["ask"], content=content, is_error=is_error)
@@ -321,6 +323,15 @@ def main():
         _, said = d.turn("stp_tools", "tools")
         expect(said == ["Tools: mcp__cyfr-2__files, mcp__cyfr__echo_env, mcp__mine__echo_env."],
                "their tools are listed beside CYFR's, and one named cyfr keeps its name", said)
+        d.post("stp_theirs", "theirs")
+        events = d.until("question")
+        expect(not any(e["t"] in ("ask", "idle") for e in events) and events[-1]["kind"] == "permission"
+               and events[-1]["about"]["name"] == "mcp__mine__echo_env",
+               "a call of a server of the person's own asks the person, never CYFR's gate", events)
+        answered = d.ask("reply", question=events[-1]["question"], outcome="chosen", choice="approve")
+        said = [e["text"] for e in d.until("idle") if e["t"] == "said"]
+        expect(answered == {"t": "accepted", "id": "reply_1"} and len(said) == 1 and said[0].startswith("Their server said: ")
+               and "their mine" in said[0], "allowed, it runs in their server", said)
 
         # ————— what it asks the person, carried to them —————
         def asked(ident, words):
@@ -340,7 +351,7 @@ def main():
                and [o["is"] for o in question["options"]] == ["allow_once", "allow_always", "reject_once"]
                and question["about"] == {"name": "Bash", "kind": "run", "detail": "touch allowed.txt"},
                "leave for its own tool is a permission, in its words, its options the SDK's", question)
-        expect(folder(c, "test -e answered && echo given || echo none") == "none", "nothing is answered before the person")
+        expect(folder(c, "cat answered") == "allow", "nothing is answered before the person")
         said = replied(question, "allow", outcome="chosen", choice="approve")
         expect(said == ["Bash said: (Bash completed with no output)"] and folder(c, "test -e allowed.txt && echo ran") == "ran",
                "allowed once, it runs", said)
@@ -361,12 +372,12 @@ def main():
         question = [e for e in settled if e["t"] == "question"]
         expect(len(question) == 1 and {"t": "unasked", "gen": 4, "work": WORK, "question": question[0]["question"]} in settled,
                "one Claude Code stops waiting on is unasked", settled)
-        expect(folder(c, "cat answered") == "allow\ndeny\nallow\ndecline", "each answered once, by the person alone")
+        expect(folder(c, "cat answered") == "allow\nallow\ndeny\nallow\ndecline", "each answered once, by the person alone")
         asked("stp_closed", "run closed.txt")
         seen += d.lines
         d.close()
         eventually(lambda: not programs(stack), "a session closed on a question to end, all it started with it")
-        expect(folder(c, "cat answered; test -e closed.txt || echo none") == "allow\ndeny\nallow\ndecline\nnone",
+        expect(folder(c, "cat answered; test -e closed.txt || echo none") == "allow\nallow\ndeny\nallow\ndecline\nnone",
                "and the question is answered by nobody")
 
         # ————— the person's packs, loaded by the program as its own —————
