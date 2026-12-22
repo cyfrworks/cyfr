@@ -264,8 +264,9 @@ cli_ok() {
 # whose REF is a line of $PROOF/candidate-pulls (the candidate's images by
 # digest, on no registry) answers from the image store; while
 # $PROOF/refuse-start exists, a `docker compose ... up` is refused before
-# it reaches Docker, which $PROOF/start-refused records; every other call
-# is the real docker's.
+# it reaches Docker, which $PROOF/start-refused records; an `image rm` is
+# answered as Docker answers for an image in use, since other runs' images
+# share this host's store; every other call is the real docker's.
 shim_install() {
   mkdir -p "$PROOF/shim"
   cat >"$PROOF/shim/docker" <<SH
@@ -274,6 +275,10 @@ if [ "\$#" -eq 2 ] && [ "\$1" = pull ] && grep -qxF -- "\$2" "$PROOF/candidate-p
   "$REAL_DOCKER" image inspect "\$2" >/dev/null || exit 1
   echo "docker (the proof's): \$2 is in the image store by that digest"
   exit 0
+fi
+if [ "\${1:-} \${2:-}" = "image rm" ]; then
+  echo "conflict: the proof keeps the image \$3" >&2
+  exit 1
 fi
 if [ "\${1:-}" = compose ] && [ -e "$PROOF/refuse-start" ]; then
   for arg in "\$@"; do
@@ -643,6 +648,7 @@ snapshot_readings() {
   snapshot="$(sed -nE 's/^Taking a snapshot into (.*)\.\.\.$/\1/p' "$PROOF/logs/update.log" | tail -n 1)"
   [ -n "$snapshot" ] && [ -f "$snapshot/snapshot.json" ] || fail "the update names no snapshot that holds a snapshot.json: '$snapshot'"
   [ "$(jget "$(cat "$snapshot/snapshot.json")" complete)" = true ] || fail "the snapshot $snapshot does not say complete"
+  [ "$(jget "$(cat "$snapshot/snapshot.json")" taken_by)" = update ] || fail "the snapshot $snapshot does not say an update took it"
   why="$(snapshot_parts "$snapshot")" || fail "$why"
   python3 -I -c 'import json, sys; sys.exit("homes" not in json.load(open(sys.argv[1]))["parts"])' "$snapshot/snapshot.json" ||
     fail "the snapshot $snapshot lists no part homes, the folders programs keep"

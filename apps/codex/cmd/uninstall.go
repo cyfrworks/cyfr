@@ -656,14 +656,14 @@ func (r *uninstallRun) run(ctx context.Context) error {
 	}
 	r.done("the stack's networks")
 	for _, image := range p.images {
-		res, err := docker("image", "rm", image)
-		stderr := string(res.Stderr)
-		switch {
-		case err == nil, strings.Contains(stderr, "No such image"):
-		case strings.Contains(stderr, "conflict"), strings.Contains(stderr, "is being used by"):
-			r.keptImages = append(r.keptImages, image)
-		default:
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), uninstallTimeout)
+		stays, err := removeImage(ctx, e.Docker(), image)
+		cancel()
+		if err != nil {
 			return r.failed("removing the image "+image, err)
+		}
+		if stays {
+			r.keptImages = append(r.keptImages, image)
 		}
 	}
 	r.done("the stack's images")

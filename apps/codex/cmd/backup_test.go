@@ -99,6 +99,7 @@ func TestBackupTakesTheUpdatesSnapshotAndStartsTheStackAgain(t *testing.T) {
 		"parts":           []any{"database", "database-wal", "storage", "scaffold", "keyring", ".env", "compose"},
 		"storage_adapter": "local",
 		"scaffold":        []any{"aqua/aqua.md", "configuration-guide.md", "keeper.seccomp.json", "wit/cyfr/a.wit"},
+		"taken_by":        "backup",
 		"complete":        true,
 	}
 	if !reflect.DeepEqual(snapshot, want) {

@@ -158,7 +158,12 @@ case "$1" in
   rm) answer rm ;;
   image)
     # An image named in image.absent is not on this machine.
-    if [ -f "$d/image.absent" ] && grep -qxF -- "${@: -1}" "$d/image.absent"; then exit 1; fi ;;
+    if [ -f "$d/image.absent" ] && grep -qxF -- "${@: -1}" "$d/image.absent"; then exit 1; fi
+    case "$2 $*" in
+      "ls "*) [ ! -f "$d/image-ls.out" ] || put "$d/image-ls.out" ;;
+      "inspect "*'{{.Size}}'*) echo 536870912 ;;
+      "rm "*) if [ -f "$d/image-rm-$3.err" ]; then put "$d/image-rm-$3.err" >&2; exit 1; fi ;;
+    esac ;;
   exec) answer schema ;;
   pull)
     if [ -f "$d/pull.fail" ] && [[ "$2" == *"$(cat "$d/pull.fail")"* ]]; then exit 1; fi
@@ -688,12 +693,16 @@ func startedAndUp() []string {
 	return append(started("update"), profiles+"config --services", profiles+"ps --format json")
 }
 
-// The happy path runs the six steps in their order: the configuration, the
+// imageListing is a finished update's look at the images on this machine.
+const imageListing = "image ls --no-trunc --digests --format {{.ID}} {{.Repository}} {{.Tag}} {{.Digest}}"
+
+// The happy path runs the seven steps in their order: the configuration, the
 // release's scaffold fetched and the pulls by digest of its compose file's
 // images, the roster through the running cyfr, each service stopped in
 // order, the offline re-read until no slot is live, the snapshot
 // (snapshot.json last, 0700 and 0600), the release's compose file written
-// pinned, and the start that waits for cyfr's health, then every service's.
+// pinned, and the start that waits for cyfr's health, then every service's, and the
+// look for what the updates before it kept.
 func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.answer("eval.live", "1")
@@ -735,6 +744,7 @@ func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 		profiles+"up -d",
 		profiles+"config --services",
 		profiles+"ps --format json",
+		imageListing,
 	)
 	logged := s.namedLog()
 	if !slices.Equal(logged, want) {
@@ -837,6 +847,7 @@ func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 		"parts":           []any{"database", "database-wal", "storage", "scaffold", "keyring", ".env", "compose"},
 		"storage_adapter": "local",
 		"scaffold":        []any{"keeper.seccomp.json", "configuration-guide.md", "wit/cyfr/added.wit"},
+		"taken_by":        "update",
 		"complete":        true,
 	}
 	if !reflect.DeepEqual(snapshot, wantSnapshot) {
@@ -903,7 +914,7 @@ func TestUpdateEndsOnTheWayBackAndTheRunningRelease(t *testing.T) {
 		t.Fatalf("update: %v\n%s", err, out)
 	}
 	_, end, done := strings.Cut(out, "\nUpdated to release 0.9.0.\n")
-	want := "To go back to release 0.8.0, restore the copy taken before this update. That undoes everything done since, and everyone signs in and enters their Vault's credentials again:\n" +
+	want := "To go back to release 0.8.0, restore the copy this update took, the one copy it keeps. That undoes everything done since, and everyone signs in and enters their Vault's credentials again:\n" +
 		"  CYFR_FOLDER=" + s.project + " cyfr restore " + s.snapshotDir() + "\n" +
 		"Where the CYFR app on another computer is behind, press Update app at its lower left.\n" +
 		"CYFR is running on release 0.9.0.\n"
@@ -1253,8 +1264,8 @@ func TestUpdateKeepsAHomeServedLocallyRunning(t *testing.T) {
 	if err == nil || err.Error() != want || ExitStatus(err) != exitStartedLocally || !strings.Contains(out, "Updated to release 0.9.0.") {
 		t.Fatalf("update answered %v (exit %d), want %q and exit %d after the report\n%s", err, ExitStatus(err), want, exitStartedLocally, out)
 	}
-	if log := s.log(); !slices.Equal(log[len(log)-4:], startedAndUp()) {
-		t.Errorf("the update did more than start the new release and wait for it:\n%s", strings.Join(log, "\n"))
+	if log := s.log(); !slices.Equal(log[len(log)-5:], append(startedAndUp(), imageListing)) {
+		t.Errorf("the update did more than start the new release, wait for it and look for images nothing needs:\n%s", strings.Join(log, "\n"))
 	}
 
 	r := newRestoreScenario(t, shippedCompose(t), nil, nil)

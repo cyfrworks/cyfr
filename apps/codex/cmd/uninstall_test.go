@@ -68,6 +68,10 @@ func (d *uninstallDocker) Run(ctx context.Context, c access.Call) (access.Result
 			res.ExitCode, res.Stderr = 1, []byte("Error response from daemon: No such image: "+image)
 		}
 	}
+	if res.ExitCode != 0 {
+		// As the engine's own runner answers a call that ended so.
+		return res, fmt.Errorf("docker exited with status %d", res.ExitCode)
+	}
 	return res, nil
 }
 

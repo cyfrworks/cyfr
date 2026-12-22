@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,7 +37,7 @@ var backupCmd = &cobra.Command{
 	GroupID:     "server",
 	Long: `Take a snapshot of CYFR into backups/<UTC timestamp>/ in CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names, the one cyfr update takes before it changes anything, which 'cyfr restore ~/cyfr/backups/<timestamp>' puts back, the snapshot named by its full path.
 
-The snapshot holds the database, the local storage root (on S3 storage, the host's state in data/host, which the storage root holds otherwise; on a hosting machine, CYFR_ENTERPRISE=on, every CYFR's folder under it, each its database, storage and secrets with its keyring, and on S3 storage data/cyfrs, in place of one database and keyring), the folders programs keep and every person's /work with each program's sign-in (the Locus service's homes volume, whole), the relay region the link runs on when the link has ever started, the managed scaffold files CYFR's folder holds (the guides, the WIT definitions, the seccomp profiles and the shipped Aqua files), the keyring, .env and docker-compose.yml, then snapshot.json, written last. A snapshot holds the keyring, the database and every program's sign-in: keep it as you keep the data. Storage on S3 is not in it.
+The snapshot holds the database, the local storage root (on S3 storage, the host's state in data/host, which the storage root holds otherwise; on a hosting machine, CYFR_ENTERPRISE=on, every CYFR's folder under it, each its database, storage and secrets with its keyring, and on S3 storage data/cyfrs, in place of one database and keyring), the folders programs keep and every person's /work with each program's sign-in (the Locus service's homes volume, whole), the relay region the link runs on when the link has ever started, the managed scaffold files CYFR's folder holds (the guides, the WIT definitions, the seccomp profiles and the shipped Aqua files), the keyring, .env and docker-compose.yml, then snapshot.json, written last. A snapshot holds the keyring, the database and every program's sign-in: keep it as you keep the data. Storage on S3 is not in it. It stays until you remove it: cyfr update removes only the copies earlier updates took.
 
 It takes the stack's lock first, and refuses before anything stops a snapshot the disk that holds backups/ has not the room for, saying what it needs and what is free. A running CYFR is stopped for the snapshot, as cyfr update stops it, and started again afterwards, also when the snapshot fails; a stopped one stays stopped. A backup killed while it holds CYFR stopped leaves the start to the next cyfr command that takes the lock, which says so.`,
 	Example: "  cyfr backup",
@@ -241,7 +242,58 @@ type snapshotManifest struct {
 	// absent from it when the update created it; a backup's, the managed
 	// files the directory holds.
 	Scaffold []string `json:"scaffold"`
-	Complete bool     `json:"complete"`
+	// TakenBy is the command that took the snapshot: takenByUpdate for an
+	// update's own, which the next update removes (tidyCopies), and backup
+	// for a person's. A cyfr before 0.6.0-alpha.24 wrote none.
+	TakenBy  string `json:"taken_by"`
+	Complete bool   `json:"complete"`
+}
+
+const (
+	// recordFile is the snapshot's own record (snapshotManifest).
+	recordFile = "snapshot.json"
+	// takenByUpdate is an update's name in its snapshots' records.
+	takenByUpdate = "update"
+)
+
+// readRecord reads the record of the snapshot at dir, refusing one that is
+// not a snapshot's.
+func readRecord(dir string) (snapshotManifest, error) {
+	var m snapshotManifest
+	data, err := os.ReadFile(filepath.Join(dir, recordFile))
+	if err != nil {
+		return m, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&m); err != nil {
+		return m, notARecord{err}
+	}
+	return m, nil
+}
+
+// notARecord is a snapshot.json that is no snapshot's.
+type notARecord struct{ error }
+
+// writeRecord writes the record of the snapshot at dir: to a temporary
+// name, synced and renamed, so it is there only whole.
+func writeRecord(dir string, m snapshotManifest) error {
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(dir, "."+recordFile+".tmp")
+	if err := writeNewFile(tmp, append(data, '\n')); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, filepath.Join(dir, recordFile)); err != nil {
+		return err
+	}
+	if d, err := os.Open(dir); err == nil {
+		d.Sync()
+		d.Close()
+	}
+	return nil
 }
 
 // taken is when the snapshot was taken, as every sentence of cyfr restore
@@ -351,31 +403,16 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	}
 	parts = append(parts, "compose")
 
-	data, err := json.MarshalIndent(snapshotManifest{
+	// Written only after every part is.
+	return writeRecord(dir, snapshotManifest{
 		Version:        release,
 		TakenAt:        now.Format(time.RFC3339),
 		Parts:          parts,
 		StorageAdapter: c.storage,
 		Scaffold:       managed,
+		TakenBy:        u.command,
 		Complete:       true,
-	}, "", "  ")
-	if err != nil {
-		return err
-	}
-	// Written to a temporary name, synced and renamed, so snapshot.json
-	// exists only whole and only after every part is.
-	tmp := filepath.Join(dir, ".snapshot.json.tmp")
-	if err := writeNewFile(tmp, append(data, '\n')); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, filepath.Join(dir, "snapshot.json")); err != nil {
-		return err
-	}
-	if d, err := os.Open(dir); err == nil {
-		d.Sync()
-		d.Close()
-	}
-	return nil
+	})
 }
 
 // backupsIgnore is backups/.gitignore: nothing under backups/ is tracked.
