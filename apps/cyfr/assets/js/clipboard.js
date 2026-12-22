@@ -16,6 +16,10 @@
 export const SAID_MS = 2000
 export const COPIED = "Copied"
 export const REFUSED = "Could not copy"
+const COPY = {done: COPIED, refused: REFUSED}
+// What a button that saves a picture rather than copying it answers: the
+// page hands the browser the file and never learns whether it was kept.
+export const SAVE = {done: "Download started", refused: "Could not save"}
 
 // The words a button read before its answer, and the timer that puts them
 // back, by button.
@@ -25,14 +29,14 @@ function button(target) {
   return target && typeof target.closest === "function" ? target.closest("[data-copy]") : null
 }
 
-function say(el, state, env) {
+function say(el, state, answers, env) {
   if (!el) return state
   const label = el.querySelector("[data-copy-label]")
   const said = el.querySelector("[data-copy-said]")
   const before = held.get(el)
   if (before) env.clearTimeout(before.timer)
   const words = before ? before.words : label ? label.textContent : ""
-  const now = state === "copied" ? COPIED : REFUSED
+  const now = state === "copied" ? answers.done : answers.refused
   if (label) label.textContent = now
   if (said) said.textContent = now
   el.setAttribute("data-copied", state)
@@ -51,12 +55,13 @@ function say(el, state, env) {
 export function copy(event, env = globalThis) {
   const text = event.detail && event.detail.text
   if (!text) return Promise.resolve(null)
-  return answer(event.target, () => env.navigator.clipboard.writeText(text), env)
+  return answer(event.target, () => env.navigator.clipboard.writeText(text), COPY, env)
 }
 
-// Makes the write now, inside the press, and answers how it ends on the Copy
-// button `target` is in: "copied" or "refused", as `copy` resolves.
-export function answer(target, write, env = globalThis) {
+// Makes the write now, inside the press, and answers how it ends, in the
+// words of `answers`, on the button `target` is in: "copied" or "refused",
+// as `copy` resolves.
+export function answer(target, write, answers = COPY, env = globalThis) {
   const el = button(target)
   let wrote
   try {
@@ -65,7 +70,7 @@ export function answer(target, write, env = globalThis) {
     wrote = Promise.reject(error)
   }
   return Promise.resolve(wrote).then(
-    () => say(el, "copied", env),
-    () => say(el, "refused", env)
+    () => say(el, "copied", answers, env),
+    () => say(el, "refused", answers, env)
   )
 }

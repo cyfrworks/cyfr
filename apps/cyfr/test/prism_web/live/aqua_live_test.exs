@@ -5701,7 +5701,16 @@ defmodule PrismWeb.AquaLiveTest do
       )
 
       assert has_element?(view, aqua, "Ready")
-      assert has_element?(view, row <> ~s( [data-test="aqua-runs-here"]))
+      # On a phone it stands on a line of its own, never beside the member's
+      # name, which it would cut.
+      assert has_element?(
+               view,
+               row <> ~s( .contents > .order-last.col-span-2[data-test="aqua-runs-here"])
+             )
+
+      # Aqua's face stands beside the line that names what it runs on, so a
+      # line that wraps never runs under it.
+      assert has_element?(view, @runs_on <> " > img + span", "Aqua runs on")
       socket = :sys.get_state(view.pid).socket
       tag = CyfrWeb.ContextGuard.capture(socket.assigns.context)
       refs = %{"refs" => %{"openai" => ref}}

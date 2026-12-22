@@ -549,9 +549,69 @@ defmodule PrismWeb.EntryLiveTest do
 
       assert has_element?(view, ~s([data-test="function"][data-name="api#run"]))
       assert html =~ "api#run(trap: option&lt;bool&gt;) -&gt;"
+      # A signature wraps between its words before it breaks inside one.
+      assert has_element?(view, ~s([data-test="function"] p.wrap-anywhere), "api#run(")
       assert has_element?(view, ~s(#run-form select[name="function"] option[value="api#run"]))
       assert has_element?(view, ~s([data-glossary="reagent"]))
       assert has_element?(view, ~s([data-glossary="reference"]))
+    end
+
+    # What the arguments' box says is the chosen function's own: a parameter
+    # a call must give is never called optional.
+    test "the empty arguments' box names what the chosen function requires", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      import Ecto.Query
+
+      function = fn name, params ->
+        params = for {name, type} <- params, do: %{"name" => name, "type" => type}
+        %{"name" => name, "docs" => "", "params" => params, "result" => nil, "json" => true}
+      end
+
+      functions = [
+        function.("api#all", []),
+        function.("api#order", [
+          {"what", "string"},
+          {"count", "u32"},
+          {"note", %{"option" => "string"}}
+        ]),
+        function.("api#say", [{"note", %{"option" => "string"}}])
+      ]
+
+      {1, _} =
+        Arca.Repo.update_all(
+          from(e in Arca.Schemas.Entry,
+            where: e.athanor_id == ^ctx.athanor_id and e.name == "run-probe"
+          ),
+          set: [functions: Jason.encode!(functions)]
+        )
+
+      {view, _html} = mount_athanor(conn, @page)
+      keyed = "Arguments as a JSON object keyed by name."
+
+      says = fn ->
+        view
+        |> element("#run-form textarea")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("placeholder")
+      end
+
+      assert says.() == ["This function takes no arguments."]
+
+      for {name, hint} <- [
+            {"api#order", keyed <> " Required: what, count. Optional: note."},
+            {"api#say", keyed <> " Optional: note."}
+          ] do
+        view
+        |> form("#run-form", %{"function" => name, "args" => "{"})
+        |> render_change()
+
+        assert says.() == [hint]
+        # What was typed stays.
+        assert view |> element("#run-form textarea") |> render() =~ ">{</textarea>"
+      end
     end
 
     test "a refresh whose read fails keeps the entry, its functions and Run", %{

@@ -1524,7 +1524,7 @@ defmodule Opus.BrowserTest do
       assert {app, lock, package, icon} == {"export const a = 1", "{}", "{}", "<svg/>"}
 
       # The entry as the endpoint serves it at the same address, the nonce
-      # apart: no head is put before the tincture's own.
+      # apart: no doctype is put before the tincture's own.
       served =
         Plug.Test.conn(:get, "/")
         |> Sanctum.ClientIp.put_ingress(:loopback)
@@ -1541,7 +1541,7 @@ defmodule Opus.BrowserTest do
       assert without_nonce(handed) == without_nonce(served.resp_body)
       assert handed =~ ~s(<base href="#{root}/dist/">)
       assert [_once] = :binary.matches(handed, Compendium.tincture_sdk())
-      assert String.starts_with?(handed, "<html><head>\n<base href=")
+      assert String.starts_with?(handed, "\n<base href=")
     end
 
     test "another publisher's tincture is refused as source refuses it, and nothing is put",

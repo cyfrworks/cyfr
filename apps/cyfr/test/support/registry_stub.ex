@@ -142,6 +142,25 @@ defmodule Cyfr.Test.RegistryStub do
             })
           )
 
+        # A release's own entry, as `stand/4` left it.
+        ["v1", "entries", "alice", "r", name, version]
+        when is_map_key(state.standings, {name, version}) ->
+          {status, reason} = state.standings[{name, version}]
+
+          conn
+          |> Plug.Conn.put_resp_content_type("application/json")
+          |> Plug.Conn.send_resp(
+            200,
+            Jason.encode!(%{
+              "kind" => "r",
+              "namespace_slug" => "alice",
+              "name" => name,
+              "version" => version,
+              "status" => status,
+              "status_reason" => reason
+            })
+          )
+
         ["v2", "alice", "r", name, "manifests", ref] when state.manifest_status == 200 ->
           case manifest(state, name, ref) do
             nil ->
@@ -268,6 +287,7 @@ defmodule Cyfr.Test.RegistryStub do
       # names newest eligible (none: 404).
       manifests: %{},
       latest: nil,
+      standings: %{},
       manifest_status: 200,
       blobs: blobs,
       requests: []
@@ -276,6 +296,14 @@ defmodule Cyfr.Test.RegistryStub do
 
   @doc "The push tokens the stub takes a push under, as `Authorization` values."
   def allow(agent, credentials), do: Agent.update(agent, &%{&1 | allowed: credentials})
+
+  @doc "Makes a release under `alice/r/` stand as `status`, for `reason`, in the REST index."
+  def stand(agent, name, version, {_status, _reason} = standing),
+    do:
+      Agent.update(
+        agent,
+        &%{&1 | standings: Map.put(&1.standings, {name, version}, standing)}
+      )
 
   @doc "The requests the registry saw since the last call, oldest first."
   def requests(agent),

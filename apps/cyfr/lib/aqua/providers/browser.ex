@@ -41,9 +41,9 @@ defmodule Aqua.Providers.Browser do
   the name `page`, and are put into the window (`Opus.Browser.put/3`).
   The entry is handed with the `<base>` and the SDK a tincture's entry is
   served with (`Compendium.tincture_head_tags/3`); a plain page's entry
-  is first given a head (`Compendium.plain_entry/1`), and a tincture's is
-  handed as it was written. A tincture's put carries the reference it was
-  given, which the window's calls are announced with.
+  is first given a doctype (`Compendium.plain_entry/1`). A tincture's put
+  carries the reference it was given, which the window's calls are
+  announced with.
 
   `screenshot` keeps the image as a draft of the turn's attempt, under a
   message id of its own that has not been sent, in the turn's thread,
@@ -619,7 +619,7 @@ defmodule Aqua.Providers.Browser do
   end
 
   # A page Aqua wrote: its files held to the path rules and the served
-  # types, its entry an html file among them, first given a head.
+  # types, its entry an html file among them, first given a doctype.
   defp plain(ctx, name, entry, files) do
     with :ok <- page_name(name),
          {:ok, files} <- plain_files(files),

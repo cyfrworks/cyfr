@@ -3409,10 +3409,13 @@ defmodule PrismWeb.AquaPanelLive do
     assigns = assign(assigns, head: head, tells: tells)
 
     ~H"""
-    <span id="aqua-panel-external-name" class="contents" title={@external.label}><span class={[
-      "aqua-head-name min-w-0 flex-1 truncate text-heading font-bold",
-      if(@tells == "", do: "leading-5", else: "leading-4")
-    ]}>{@head}</span><span
+    <span id="aqua-panel-external-name" class="contents" title={@external.label}><span
+      data-pair={@external.kind == "pair"}
+      class={[
+        "aqua-head-name min-w-0 flex-1 truncate text-heading font-bold",
+        if(@tells == "", do: "leading-5", else: "leading-4")
+      ]}
+    >{@head}</span><span
       :if={@tells != ""}
       id="aqua-panel-external-tells"
       class="order-last line-clamp-2 basis-full break-words text-label text-text-secondary"
