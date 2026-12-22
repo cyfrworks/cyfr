@@ -2188,7 +2188,7 @@ defmodule Aqua.Providers.Thread do
     do: {:conflict, "#{program} no longer needs an answer, so yours was not sent."}
 
   defp translate({:unconfirmed, program}, _id),
-    do: {:unavailable, "#{program} may not have received your answer."}
+    do: {:conflict, "#{program} may not have received your answer."}
 
   defp translate(:expired, _id),
     do: {:conflict, "This question was not answered in time, so your answer was not sent."}
@@ -2200,11 +2200,10 @@ defmodule Aqua.Providers.Thread do
     do: {:invalid_argument, "That is not an answer this question takes."}
 
   defp translate(:not_sent, _id),
-    do: {:unavailable, "Your answer was not sent. Press it again."}
+    do: {:conflict, "Your answer was not sent. Press it again."}
 
   defp translate({:not_received, program}, _id),
-    do:
-      {:unavailable, "#{program} may not have received your answer, and its question has ended."}
+    do: {:conflict, "#{program} may not have received your answer, and its question has ended."}
 
   defp translate(:unfit, _id),
     do:

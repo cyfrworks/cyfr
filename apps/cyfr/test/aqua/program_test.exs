@@ -4021,7 +4021,7 @@ defmodule Aqua.ProgramTest do
 
       assert press(ctx, thread, asked, "allow_once") ==
                {:error,
-                {:unavailable,
+                {:conflict,
                  "Claude Code may not have received your answer, and its question has ended."}}
 
       assert %{"t" => "reply"} = sent()
@@ -4063,7 +4063,7 @@ defmodule Aqua.ProgramTest do
       [_first, steered] = inputs(ctx, turn)
 
       assert press(ctx, thread, asked, "allow_once") ==
-               {:error, {:unavailable, "Your answer was not sent. Press it again."}}
+               {:error, {:conflict, "Your answer was not sent. Press it again."}}
 
       say(fake, row, %{"t" => "accepted", "id" => steered.id})
       refute_receive {:session, "send", _wire, _fields}, 500
@@ -4235,7 +4235,7 @@ defmodule Aqua.ProgramTest do
       :ok = :sys.suspend(pid)
 
       assert pressed(ctx, thread, asked) ==
-               {:error, {:unavailable, "Claude Code may not have received your answer."}}
+               {:error, {:conflict, "Claude Code may not have received your answer."}}
 
       # And so it may: the attendant, back, writes what it was handed.
       :ok = :sys.resume(pid)
