@@ -367,6 +367,7 @@ defmodule Aqua.Avatar.Drawing do
       rest ->
         {child, attrs, ended, rest} = open(rest)
         if sentence = @refused[local(child)], do: refuse(sentence)
+        if inward?(attrs), do: refuse(@effects[local(child)] || @plain)
         Enum.each(attrs, fn {attr, value} -> harmful(attr, value) end)
         if length(stack) > @max_depth, do: refuse("Ungroup the shapes in {file}.")
         pass(rest, if(ended, do: stack, else: [child | stack]))
@@ -480,6 +481,11 @@ defmodule Aqua.Avatar.Drawing do
       true -> :ok
     end
   end
+
+  # Whether an `href` names something in this same file, as a gradient names
+  # the one it takes its colours from: no link, and refused as what it is on.
+  defp inward?(attrs),
+    do: Enum.any?(attrs, fn {name, value} -> local(name) == "href" and value =~ ~r/\A\s*#/ end)
 
   defp reaches?(value), do: value =~ ~r/url\s*\(|@import|javascript:/i
 

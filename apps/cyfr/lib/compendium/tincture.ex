@@ -332,8 +332,9 @@ defmodule Compendium.Tincture do
   @doc """
   `html` with `<base href="href">` and the SDK, inline under `nonce`,
   after its first `<head>` start tag, one with attributes too; nothing
-  else of it moves. A document with no `<head>` tag is answered as it is,
-  with neither.
+  else of it moves. A document that writes no `<head>` tag, which HTML
+  allows, is first given one (`plain_entry/1`), so every entry page has
+  `window.cyfr` before a script of its own runs.
   """
   @spec head_tags(binary(), String.t(), String.t()) :: binary()
   def head_tags(html, href, nonce) do
@@ -341,6 +342,8 @@ defmodule Compendium.Tincture do
 
     injection =
       "\n<base href=\"#{escaped_href}\">\n<script nonce=\"#{nonce}\">#{@sdk_source}</script>"
+
+    html = if html =~ @head_re, do: html, else: plain_entry(html)
 
     # The tags follow the head tag through a function, never a replacement
     # string: a string's `\\` and `\\N` are escapes, and the SDK's source
@@ -352,8 +355,7 @@ defmodule Compendium.Tincture do
   A plain page's entry, `document` after `<!doctype html><head></head>`,
   so `head_tags/3` finds a head whatever the document's own markup: a
   head of its own, a body alone or no tag at all. Nothing of `document`
-  is read. A tincture's entry is never passed through it: a tincture is
-  served as it was written.
+  is read.
   """
   @spec plain_entry(binary()) :: binary()
   def plain_entry(document) when is_binary(document), do: @plain_head <> document

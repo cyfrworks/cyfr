@@ -12499,7 +12499,7 @@ type EntryPullAnswer struct {
 	Size           Field[Int]                   `json:"size,omitzero"`
 	Kind           Field[EntryPullAnswerKind]   `json:"kind,omitzero"`
 	Source         Field[EntryPullAnswerSource] `json:"source,omitzero"`
-	// That the cached manifest may be stale
+	// That its cached manifest may be stale, or that its publisher deprecated or yanked it, with their reason
 	Warning            Field[string]   `json:"warning,omitzero"`
 	PulledDependencies Field[[]string] `json:"pulled_dependencies,omitzero"`
 	// Missing dependencies that could not be fetched

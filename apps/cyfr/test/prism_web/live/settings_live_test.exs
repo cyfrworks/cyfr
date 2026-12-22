@@ -3242,8 +3242,20 @@ defmodule PrismWeb.SettingsLiveTest do
       assert has_element?(
                view,
                ~s([data-kid="#{passkey_kid}"] [data-test="session-scope"]),
-               "Signing out ends that sign-in here. Signing in again brings it back."
+               "Signing out ends a sign-in here. Signing in again brings it back."
              )
+
+      # Each is seen to be a button, with what it ends said before it.
+      for {kid, said, press} <- [
+            {passkey_kid, "session-scope", "session-end"},
+            {device_kid, "pairing-scope", "pairing-remove"}
+          ] do
+        row = ~s([data-test="device"][data-kid="#{kid}"])
+        assert has_element?(view, ~s(#{row} button.border[data-test="#{press}"]))
+
+        assert view |> element(row) |> render() =~
+                 ~r/data-test="#{said}".*data-test="#{press}"/s
+      end
 
       assert has_element?(
                view,

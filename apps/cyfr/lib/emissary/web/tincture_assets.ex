@@ -269,7 +269,7 @@ defmodule Emissary.Web.TinctureAssets do
 
   # A page of the version, its files served under `files`: the policy
   # under a fresh nonce, and — for the entry — the `<base>` and the SDK
-  # under that nonce. A page with no `<head>` is served without them.
+  # under that nonce.
   defp document(conn, ctx, tincture, file, files, base) do
     case Arca.get(Sanctum.Context.actor(ctx), tincture.segments ++ file) do
       {:ok, content} ->

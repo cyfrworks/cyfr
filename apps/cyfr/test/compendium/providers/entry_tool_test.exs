@@ -515,8 +515,8 @@ defmodule Compendium.Providers.EntryToolTest do
           )
       end
 
-      held.("pull", "registry_stale", pull.("#{unreachable}/alice/r/barometer:1.0.0"))
-      held.("pull", "with_dependencies_stale", pull.("#{unreachable}/alice/r/forecast:1.0.0"))
+      held.("pull", "registry_warned", pull.("#{unreachable}/alice/r/barometer:1.0.0"))
+      held.("pull", "with_dependencies_warned", pull.("#{unreachable}/alice/r/forecast:1.0.0"))
     end
   end
 

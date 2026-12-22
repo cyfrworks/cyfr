@@ -135,9 +135,11 @@ defmodule Compendium.TinctureTest do
       end
     end
 
-    test "without a head given first, a body alone or no tag at all gets neither" do
-      for document <- ["<body>only a body</body>", "no tags at all"],
-          do: assert(Compendium.tincture_head_tags(document, @base, @nonce) == document)
+    test "an entry that writes no head is given one, and is whole after it" do
+      for document <- ["<body>only a body</body>", "no tags at all", "<header>a header</header>"] do
+        assert Compendium.tincture_head_tags(document, @base, @nonce) ==
+                 "<!doctype html><head>" <> injected() <> "</head>" <> document
+      end
     end
   end
 

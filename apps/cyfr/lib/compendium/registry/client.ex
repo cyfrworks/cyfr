@@ -344,9 +344,8 @@ defmodule Compendium.Registry.Client do
   @doc """
   Call `POST /v1/entries/{namespace}/{kind}/{name}/{version}/deprecate`.
 
-  Marks an entry's version as deprecated. Pinned pulls still succeed with
-  a warning header; non-pinned resolution demotes deprecated versions
-  behind active ones. Reason is required and surfaced on pull.
+  Marks an entry's version as deprecated. Pulls still succeed, and
+  `entry.pull`'s answer warns of it with the reason, which is required.
 
   Auth: push token for `{namespace}` (the entry's owning namespace). Token
   namespace must match the URL's or server returns 403 NAMESPACE_MISMATCH.

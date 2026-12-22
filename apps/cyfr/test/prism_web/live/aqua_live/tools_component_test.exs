@@ -409,6 +409,11 @@ defmodule PrismWeb.AquaLive.ToolsComponentTest do
                "MCP servers"
              )
 
+      # An underlined link ends at its last letter, not at a space after it.
+      assert view
+             |> element(~s(#aqua-may-use [data-test="aqua-no-servers"] a[href$="/mcp-servers"]))
+             |> render() =~ ">MCP servers</a>"
+
       Cyfr.Test.Sandbox.end_views()
 
       offering_server!(ctx, "docs", ~w(search fetch two__parts))

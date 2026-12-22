@@ -609,6 +609,13 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
               <p :if={row.key.sessions == []} class="text-note text-text-muted">
                 Not signed in here now.
               </p>
+              <p
+                :if={row.key.sessions != []}
+                class="max-w-prose-line text-note text-text-muted"
+                data-test="session-scope"
+              >
+                Signing out ends a sign-in here. Signing in again brings it back.
+              </p>
               <ul class="space-y-2">
                 <li
                   :for={session <- row.key.sessions}
@@ -633,9 +640,9 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
                     </span>
                     <.button
                       :if={not (@shell and session.current)}
-                      variant="ghost"
+                      variant="secondary"
                       size="sm"
-                      class="-ml-3 shrink-0 @2xl:-mr-3 @2xl:ml-0"
+                      class="shrink-0"
                       phx-click="session_end"
                       phx-value-id={session.session_id}
                       data-test="session-end"
@@ -649,13 +656,6 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
                   />
                 </li>
               </ul>
-              <p
-                :if={row.key.sessions != []}
-                class="max-w-prose-line text-note text-text-muted"
-                data-test="session-scope"
-              >
-                Signing out ends that sign-in here. Signing in again brings it back.
-              </p>
             </div>
 
             <.client :for={client <- row.clients} client={client} answer={@answer} />
@@ -722,9 +722,9 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
         <.button
           :if={@client.standing == "removed"}
           type="button"
-          variant="ghost"
+          variant="secondary"
           size="sm"
-          class="-ml-3 shrink-0 @2xl:-mr-3 @2xl:ml-0"
+          class="shrink-0"
           phx-click="pairing_allow_again"
           phx-value-client={@client.client_id}
           data-test="pairing-allow-again"
@@ -734,9 +734,9 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
         <.button
           :if={@client.standing != "removed"}
           type="button"
-          variant="ghost"
+          variant="secondary"
           size="sm"
-          class="-ml-3 shrink-0 @2xl:-mr-3 @2xl:ml-0"
+          class="shrink-0"
           phx-click="pairing_remove"
           phx-value-client={@client.client_id}
           data-test="pairing-remove"

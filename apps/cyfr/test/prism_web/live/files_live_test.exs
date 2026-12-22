@@ -624,6 +624,10 @@ defmodule PrismWeb.FilesLiveTest do
 
     assert actions |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim())) ==
              ~w(Download Rename Move Delete)
+
+    # An underlined link ends at its last letter: no space is underlined after it.
+    download = page |> LazyHTML.query("#files-entries td[data-row-actions] a")
+    assert LazyHTML.text(download) == "Download"
   end
 
   test "the download route knows no folder the page does not show", %{conn: conn, route: route} do

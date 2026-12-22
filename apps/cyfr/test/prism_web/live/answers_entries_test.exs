@@ -87,7 +87,7 @@ defmodule PrismWeb.AnswersEntriesTest do
 
   describe "a pull's receipt" do
     test "names the entry each least answer landed, and lists nothing it does not carry" do
-      for entry <- ~w(shipped registry registry_stale with_dependencies with_dependencies_stale) do
+      for entry <- ~w(shipped registry registry_warned with_dependencies with_dependencies_warned) do
         answer = least(Compendium.Provider, "entry", "pull", entry)
 
         assert PrismWeb.PullReceipt.read(answer) == %{
@@ -95,7 +95,7 @@ defmodule PrismWeb.AnswersEntriesTest do
                  pulled: [],
                  failed: [],
                  optional_missing: [],
-                 # A stale pull's note is the warning it carries.
+                 # A pull's note is the warning it carries.
                  note: Map.get(answer, :warning)
                },
                entry

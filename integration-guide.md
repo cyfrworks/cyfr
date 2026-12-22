@@ -979,7 +979,7 @@ A run reaches what its reagent's manifest declares, and at each guarded call wit
 
 ### The vault (`vault` tool)
 
-A vault entry holds credential material — sealed at rest, never returned by any API. Material flows one way: `create` and `rotate` accept field values; nothing ever returns them.
+A vault entry holds credential material — sealed at rest, never returned by any API. Material flows one way: `create` and `rotate` accept field values; nothing ever returns them. An API key may use `list` and `status` alone: every other action takes a person signed in to CYFR, and refuses a key.
 
 | Action | Key args | What it does |
 |--------|----------|--------------|

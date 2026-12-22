@@ -1184,9 +1184,7 @@ defmodule PrismWeb.FilesLive do
                     :if={entry.kind == :file}
                     href={download_href(@athanor_route, child(@path, entry.name))}
                     class="mr-2 text-note text-text-primary underline hover:text-text-secondary"
-                  >
-                    Download
-                  </a>
+                  >Download</a>
                   <button
                     :if={in_data?(@path) and not Map.get(entry, :held, false)}
                     type="button"
@@ -1308,9 +1306,7 @@ defmodule PrismWeb.FilesLive do
                 <a
                   href={download_href(@athanor_route, @open.path)}
                   class="rounded-md px-2 py-1 text-note text-text-primary underline hover:text-text-secondary"
-                >
-                  Download
-                </a>
+                >Download</a>
                 <.button
                   :if={@open.encoding == "utf8" and !@editing and writable?(@listing)}
                   variant="ghost"

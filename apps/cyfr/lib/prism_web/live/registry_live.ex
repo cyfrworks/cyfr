@@ -838,7 +838,7 @@ defmodule PrismWeb.RegistryLive do
         <div class="min-w-0 flex-[1_1_20rem]">
           <h2 class="text-heading font-semibold text-text-primary">My Registry</h2>
           <p class="text-note text-text-secondary mt-1">
-            Entries you've published to the registry. Deprecate marks a version as deprecated at the registry, with your reason; people can still install it, and nothing warns them when they do. Yank takes a version out of search, so that only someone who names that version can still install it.
+            Entries you've published to the registry. Deprecate marks a version as deprecated at the registry, with your reason; people can still install it, and are shown your reason when they do. Yank takes a version out of search, so that only someone who names that version can still install it.
           </p>
         </div>
         <div class="flex gap-2">
@@ -961,70 +961,57 @@ defmodule PrismWeb.RegistryLive do
         </div>
 
         <.card :if={@entries != []}>
-          <table class="min-w-full">
-            <thead>
-              <tr class="text-left text-label text-text-muted border-b border-border-default">
-                <th class="px-3 py-2">Namespace</th>
-                <th class="px-3 py-2">Kind</th>
-                <th class="px-3 py-2">Name</th>
-                <th class="px-3 py-2">Version</th>
-                <th class="px-3 py-2">Status</th>
-                <th class="px-3 py-2 text-right">Manage</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-border-default">
-              <tr :for={c <- @entries} class="text-note">
-                <td class="px-3 py-2 font-mono text-text-secondary">{c._namespace}</td>
-                <td class="px-3 py-2 text-text-secondary">{kind_word(c[:kind])}</td>
-                <td class="px-3 py-2 text-text-primary">{c[:name]}</td>
-                <td class="px-3 py-2 font-mono text-text-secondary">{c[:version]}</td>
-                <td class="px-3 py-2">
-                  <span class={badge_class(c)}>
-                    {String.upcase(status(c))}
-                  </span>
-                  <p :if={reason = c[:status_reason]} class="text-label text-text-muted mt-0.5">
-                    {reason}
-                  </p>
-                </td>
-                <td class="px-3 py-2">
-                  <div
-                    :if={status(c) not in ["yanked", "taken_down"]}
-                    class="flex gap-2 justify-end"
-                  >
-                    <button
-                      :if={status(c) != "deprecated"}
-                      type="button"
-                      phx-click="open-deprecate"
-                      phx-value-reference={reference_of(c)}
-                      class={button_class("secondary", "sm")}
-                    >
-                      Deprecate
-                    </button>
-                    <button
-                      type="button"
-                      phx-click="open-yank"
-                      phx-value-reference={reference_of(c)}
-                      class={button_class("danger", "sm")}
-                    >
-                      Yank
-                    </button>
-                  </div>
-                  <button
-                    :if={status(c) == "taken_down" and !@in_app}
-                    type="button"
-                    phx-click="open-appeal"
-                    phx-value-id={c[:id]}
-                    class="text-label text-text-primary underline hover:text-text-secondary whitespace-nowrap"
-                  >
-                    Appeal this takedown →
-                  </button>
-                  <span :if={status(c) == "yanked"} class="text-label text-text-muted">
-                    —
-                  </span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+          <.table id="registry-entries" rows={@entries}>
+            <:col :let={c} label="Namespace">
+              <span class="font-mono text-text-secondary">{c._namespace}</span>
+            </:col>
+            <:col :let={c} label="Kind">{kind_word(c[:kind])}</:col>
+            <:col :let={c} label="Name">{c[:name]}</:col>
+            <:col :let={c} label="Version">
+              <span class="font-mono text-text-secondary">{c[:version]}</span>
+            </:col>
+            <:col :let={c} label="Status">
+              <span class={badge_class(c)}>
+                {String.upcase(status(c))}
+              </span>
+              <p :if={reason = c[:status_reason]} class="text-label text-text-muted mt-0.5">
+                {reason}
+              </p>
+            </:col>
+            <:col :let={c} label="Manage">
+              <div :if={status(c) not in ["yanked", "taken_down"]} class="flex flex-wrap gap-2">
+                <button
+                  :if={status(c) != "deprecated"}
+                  type="button"
+                  phx-click="open-deprecate"
+                  phx-value-reference={reference_of(c)}
+                  class={button_class("secondary", "sm")}
+                >
+                  Deprecate
+                </button>
+                <button
+                  type="button"
+                  phx-click="open-yank"
+                  phx-value-reference={reference_of(c)}
+                  class={button_class("danger", "sm")}
+                >
+                  Yank
+                </button>
+              </div>
+              <button
+                :if={status(c) == "taken_down" and !@in_app}
+                type="button"
+                phx-click="open-appeal"
+                phx-value-id={c[:id]}
+                class="text-label text-text-primary underline hover:text-text-secondary whitespace-nowrap"
+              >
+                Appeal this takedown →
+              </button>
+              <span :if={status(c) == "yanked"} class="text-label text-text-muted">
+                —
+              </span>
+            </:col>
+          </.table>
         </.card>
 
         <div :if={@held} id="registry-held" class="mt-6">
@@ -1349,7 +1336,7 @@ defmodule PrismWeb.RegistryLive do
               Deprecate {named(@deprecate_pending)}?
             </h3>
             <p class="text-note text-text-secondary mt-1">
-              People can still install it, and nobody is warned.
+              People can still install it, and are shown your reason.
             </p>
           </div>
           <div

@@ -451,15 +451,16 @@ defmodule Emissary.Web.TinctureAssetsTest do
       assert_raise ArgumentError, fn -> serve(ctx, t, ["dist", "index.html"], base: hostile) end
     end
 
-    test "a page with no head is served unchanged, SDK and all left out",
+    test "a page that writes no head has the SDK before its own scripts",
          %{ctx: ctx, tincture: t, base: base} do
-      html = "<html><body>no head here</body></html>"
+      html = "<title>Orders</title><script>cyfr.ready()</script>"
       page!(base, "index.html", html)
 
       conn = serve(ctx, t, ["index.html"])
 
       assert conn.status == 200
-      assert conn.resp_body == html
+      assert [before, ""] = String.split(conn.resp_body, html)
+      assert before =~ Compendium.tincture_sdk()
     end
 
     test "the page is text/html with one charset, compressed when accepted",

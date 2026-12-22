@@ -556,9 +556,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
             :if={@athanor}
             navigate={PrismWeb.Focus.path(@athanor, "/mcp-servers")}
             class="text-text-primary underline hover:text-text-secondary"
-          >
-            MCP servers
-          </.link>
+          >MCP servers</.link>
           shows here with its tools, resources and prompts, off until you switch them on.
         </p>
         <div
@@ -819,9 +817,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
                 )
               }
               class="text-text-primary underline hover:text-text-secondary"
-            >
-              MCP servers
-            </.link>
+            >MCP servers</.link>
           </p>
           {render_slot(@inner_block)}
           <ul :if={@group.entries != []} class="divide-y divide-border-default">

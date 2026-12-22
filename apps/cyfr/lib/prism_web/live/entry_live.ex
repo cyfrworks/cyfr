@@ -284,6 +284,28 @@ defmodule PrismWeb.EntryLive do
   # The functions a JSON caller can run: those with a JSON form.
   defp runnable(entry), do: Enum.filter(listed(entry), &(&1["json"] == true))
 
+  # The function the run form stands at: the one chosen, else the first.
+  defp composed(entry, name) do
+    runnable = runnable(entry)
+    Enum.find(runnable, hd(runnable), &(&1["name"] == name))
+  end
+
+  # What the arguments' box says while it is empty: the function's own
+  # parameters, those a call must give apart from those it may leave out.
+  defp arguments_hint(function) do
+    required = function["schema"]["args"]["required"]
+    names = Enum.map(function["params"], & &1["name"])
+    {required, optional} = Enum.split_with(names, &(&1 in required))
+
+    parts =
+      for {word, [_ | _] = names} <- [{"Required", required}, {"Optional", optional}],
+          do: "#{word}: #{Enum.join(names, ", ")}."
+
+    if parts == [],
+      do: "This function takes no arguments.",
+      else: Enum.join(["Arguments as a JSON object keyed by name." | parts], " ")
+  end
+
   # The run form names a function and its arguments, a JSON object keyed
   # by parameter name; an empty box runs the function with none. The
   # arguments are read strictly, as text first entering CYFR
@@ -298,6 +320,9 @@ defmodule PrismWeb.EntryLive do
   @impl true
   def handle_event("execute", _params, %{assigns: %{running: true}} = socket),
     do: {:noreply, socket}
+
+  def handle_event("compose", %{"function" => function, "args" => args}, socket),
+    do: {:noreply, assign(socket, function: function, args: args)}
 
   def handle_event("execute", %{"function" => function, "args" => args}, socket) do
     socket = assign(socket, function: function, args: args)
@@ -565,7 +590,7 @@ defmodule PrismWeb.EntryLive do
         <!-- Run -->
         <.card :if={runnable(@entry) != []}>
           <h3 class="text-note font-medium text-text-secondary mb-3">Run</h3>
-          <form id="run-form" phx-submit="execute" class="space-y-3">
+          <form id="run-form" phx-change="compose" phx-submit="execute" class="space-y-3">
             <label class="block text-note text-text-secondary">
               Function
               <select
@@ -584,7 +609,9 @@ defmodule PrismWeb.EntryLive do
             <textarea
               name="args"
               rows="4"
-              placeholder="Arguments as a JSON object keyed by parameter name (optional), such as {&quot;city&quot;: &quot;Lisbon&quot;}"
+              phx-debounce="blur"
+              aria-label="Arguments"
+              placeholder={arguments_hint(composed(@entry, @function))}
               class={["w-full font-mono", field_class()]}
             >{@args}</textarea>
             <.button type="submit" disabled={@running}>
@@ -935,7 +962,7 @@ defmodule PrismWeb.EntryLive do
         data-test="function"
         data-name={function["name"]}
       >
-        <p class="font-mono text-note text-text-primary break-all">{signature(function)}</p>
+        <p class="font-mono text-note text-text-primary wrap-anywhere">{signature(function)}</p>
         <p
           :if={function["docs"] not in [nil, ""]}
           class="text-note text-text-secondary whitespace-pre-wrap"
