@@ -864,6 +864,22 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert output!(view, session) == "two\r\n"
   end
 
+  # The frame stands above the list, out of sight of a row further down: the
+  # address the browser is sent to ends at it. A test's own page drops an
+  # address's end, so it is read from what the page sends.
+  test "Open terminal brings the browser to the frame it opened",
+       %{conn: conn, athanor: athanor} do
+    controller!()
+    driven_row!(athanor)
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+    page = view.pid
+    1 = :erlang.trace(page, true, [:send])
+    session = open!(view, "claude")
+    assert_received {:trace, ^page, :send, %{event: "live_patch", payload: %{to: to}}, _browser}
+    assert %{fragment: "terminal", query: "terminal=" <> ^session} = URI.parse(to)
+    assert has_element?(view, "#terminal")
+  end
+
   test "a reload or a second tab attaches to the running screen, and leaving ends nothing",
        %{conn: conn, athanor: athanor, user: user} do
     fake = controller!()
@@ -1093,8 +1109,10 @@ defmodule PrismWeb.ProgramsLiveTest do
     settings!(view, "aqua-browser")
     view |> element(~s([data-test="reset-folder"])) |> render_click()
     card = ask_card(view)
-    assert card.title == "Empty aqua-browser's folder?"
-    assert card.sentence == "Its sign-in and everything it kept there are lost."
+    assert card.title == "Reset aqua-browser's folder?"
+
+    assert card.sentence ==
+             "The program installed there, its sign-in and everything it kept are removed."
   end
 
   test "S26 resetting the shipped OpenCode warns that the program goes too",
@@ -1116,9 +1134,10 @@ defmodule PrismWeb.ProgramsLiveTest do
     view |> element(~s([data-test="reset-folder"])) |> render_click()
 
     assert ask_card(view) == %{
-             title: "Empty opencode's folder?",
-             sentence: "You will have to install it and sign in again.",
-             label: "Empty"
+             title: "Reset opencode's folder?",
+             sentence:
+               "The program installed there, its sign-in and everything it kept are removed.",
+             label: "Reset"
            }
   end
 
@@ -1173,7 +1192,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     answered(view)
     assert_receive {:control, "home", %{"op" => "reset", "home_id" => ^home}, _fields}, 2_000
 
-    assert said(view, "info") == "Emptied claude's folder."
+    assert said(view, "info") == "Reset claude's folder."
     assert answered_in(view) == "claude"
     assert notices(view) == %{}
     assert :sys.get_state(view.pid).socket.assigns.expanded_name == "codex"
@@ -1190,9 +1209,10 @@ defmodule PrismWeb.ProgramsLiveTest do
     view |> element(~s([data-test="reset-folder"])) |> render_click()
 
     assert ask_card(view) == %{
-             title: "Empty claude's folder?",
-             sentence: "Its sign-in and everything it kept there are lost.",
-             label: "Empty"
+             title: "Reset claude's folder?",
+             sentence:
+               "The program installed there, its sign-in and everything it kept are removed.",
+             label: "Reset"
            }
 
     refute_received {:control, "home", %{"op" => "reset", "home_id" => ^home}, _fields}
@@ -1200,7 +1220,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     answered(view)
 
     assert_receive {:control, "home", %{"op" => "reset", "home_id" => ^home}, _fields}, 2_000
-    assert said(view, "info") == "Emptied claude's folder."
+    assert said(view, "info") == "Reset claude's folder."
     assert render(view) =~ "Reset folder"
     refute render(view) =~ "Reset home"
   end
@@ -1500,7 +1520,12 @@ defmodule PrismWeb.ProgramsLiveTest do
         "status" => &status(&1["id"], %{"version" => "2.1.353"})
       })
 
-      assert has_element?(view, ~s([data-test="set-up-did"]), "Update complete. Version 2.1.353.")
+      assert has_element?(
+               view,
+               ~s([data-test="set-up-did"]),
+               "Update complete. Version 2.1.353, with its Agent SDK."
+             )
+
       assert Opus.Brain.known(person(user, athanor), row.id, row.epoch).checked == nil
       refute has_element?(view, ~s(tr[data-trouble="claude-code"]))
       refute has_element?(view, "#set-up-check", "Not now.")
@@ -1575,7 +1600,8 @@ defmodule PrismWeb.ProgramsLiveTest do
     end
 
     # A program that needs an update, its own version old or what its driver
-    # needs of its vendor not there, has Update alone, and one that runs by a
+    # needs of its vendor not there, has Update alone and names no version as
+    # the fault, which may be current, and one that runs by a
     # command of the person's own says what to change, in the row and window.
     test "a program that needs an update offers it alone, and one CYFR cannot update says what to change",
          %{conn: conn, athanor: athanor} do
@@ -1586,7 +1612,8 @@ defmodule PrismWeb.ProgramsLiveTest do
         "In Programs, change the command to cyfr-claude-code claude, then choose Update."
 
       for {offers, buttons, says} <- [
-            {[:update], ["Update"], "Version 2.1.353 needs an update before CYFR can use it."},
+            {[:update], ["Update"],
+             "CYFR needs Claude Code's Agent SDK too. Update fetches both."},
             {[], [], own}
           ] do
         stands!(ctx(athanor), row, program: :outdated, version: "2.1.353", offers: offers)
@@ -1865,6 +1892,52 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert has_element?(view, "#set-up-check", "Please sign in again")
     end
 
+    # Aqua is on another program here, so the check is of the model the crew
+    # member that works on this one is on, never the program's own default. It
+    # is called by the name its list gives it from the page's first visit.
+    test "Check asks the model of the crew member on the program, by its name",
+         %{conn: conn, athanor: athanor, user: user} do
+      fake = controller!()
+      row = brain_row!(athanor, "opencode")
+
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(person(user, athanor), %{
+          "action" => "create",
+          "name" => "letters",
+          "program" => "opencode",
+          "model" => "opencode/iceman-free"
+        })
+
+      caller = self()
+
+      says = %{
+        "status" => &status(&1["id"], %{"account" => "not_needed"}),
+        "models" =>
+          &%{
+            "t" => "models",
+            "id" => &1["id"],
+            "models" => [
+              %{"id" => "opencode/iceman-free", "name" => "Iceman Free", "efforts" => []}
+            ],
+            "access" => []
+          },
+        "check" => fn asked ->
+          send(caller, {:checked_on, asked["model"]})
+          %{"t" => "refused", "reason" => "Free usage limit reached.", "id" => asked["id"]}
+        end
+      }
+
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      check = ~s(tr[data-name="opencode"] button[data-test="check"])
+      drives!(fake, row, fn -> has_element?(view, check <> ":not([disabled])") end, says)
+      view |> element(check) |> render_click()
+      line = "Check failed just now (Iceman Free): Free usage limit reached."
+      drives!(fake, row, fn -> has_element?(view, "#set-up-check", line) end, says)
+      assert_received {:checked_on, "opencode/iceman-free"}
+      assert has_element?(view, ~s(tr[data-trouble="opencode"]), line)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # An install runs on when its window closes: the row says it runs, and
     # why it was refused.
     test "Set up closed while it installs leaves Installing… on the row, then its refusal",
@@ -1982,7 +2055,10 @@ defmodule PrismWeb.ProgramsLiveTest do
       id = updating!(fake, row)
       say(fake, row, updated(id, "unchanged", "2.1.337", "2.1.337"))
       upgraded(view)
-      assert cell(view, "claude-code", "update-line") == "Update complete. Version 2.1.337."
+
+      assert cell(view, "claude-code", "update-line") ==
+               "Update complete. Version 2.1.337, with its Agent SDK."
+
       assert cell(view, "claude-code", "version") == "2.1.337"
       assert has_element?(view, button)
       assert has_element?(view, ~s([data-test="reset-folder"]))
@@ -2190,9 +2266,10 @@ defmodule PrismWeb.ProgramsLiveTest do
       view |> element(~s([data-test="reset-folder"])) |> render_click()
 
       assert ask_card(view) == %{
-               title: "Empty claude-code's folder?",
-               sentence: "Its sign-in and everything it kept there are lost.",
-               label: "Empty"
+               title: "Reset claude-code's folder?",
+               sentence:
+                 "The program installed there, its sign-in and everything it kept are removed.",
+               label: "Reset"
              }
 
       answer_ask(view)
@@ -2202,7 +2279,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       send(held, :go)
       answered(view)
 
-      assert said(view, "info") == "Emptied claude-code's folder."
+      assert said(view, "info") == "Reset claude-code's folder."
       assert cell(view, "claude-code", "version") == "—"
       assert cell(view, "claude-code", "state") == "Not checked"
     end

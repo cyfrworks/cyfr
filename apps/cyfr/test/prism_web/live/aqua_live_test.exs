@@ -2015,8 +2015,9 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert Enum.sort([said.(view) | held.(view)]) == Enum.sort(all)
       assert header.(view) == before
-      # Ask Aqua keeps its place, disabled while Aqua cannot answer.
-      assert has_element?(view, "#aqua-ask[disabled]")
+      # Ask Aqua keeps its place, and a failed check does not turn it off:
+      # a turn is asked of the program whatever its check said.
+      assert has_element?(view, "#aqua-ask:not([disabled])", "Ask Aqua")
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -2245,6 +2246,31 @@ defmodule PrismWeb.AquaLiveTest do
 
       run_on!(view, %{"model" => "opus"})
       settled(fn -> has_element?(view, @pill, "Ready") end, "ready on the model chosen")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Set up's other way leads to the key rows, whose list the address opens.
+    test "Use an API key instead goes to the key rows", %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = aqua_on_opencode!(ctx)
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+      render_click(view, "set_up", %{"program" => "opencode"})
+      view |> element(~s(#set-up-window [data-test="set-up-key"])) |> render_click()
+      {to, _flash} = assert_redirect(view)
+      assert to =~ ~r{/aqua#aqua-keys$}
+    end
+
+    # Nothing is known of a program after CYFR started: a model in use is
+    # called by the name its list gives it on that visit as on every other.
+    test "a model in use is called by its name from the first visit", %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = aqua_on_opencode!(ctx)
+      put = %{"action" => "update", "name" => "opencode", "model" => "opus"}
+      {:ok, _} = Cyfr.Test.AquaTool.call(ctx, put)
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+      assert words(view, "#aqua-card-opencode [data-test=runs-on]") == ["OpenCode · Opus"]
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -3644,7 +3670,9 @@ defmodule PrismWeb.AquaLiveTest do
         name = unquote(name)
         row = brain_row!(ctx, name)
         program = "#aqua-program-" <> name
-        failed = "Check failed just now (Default model): Please sign in again"
+        # The shipped Claude Code member names a model, which its check asks.
+        asks = %{"opencode" => "Default model", "claude-code" => "Opus"}[name]
+        failed = "Check failed just now (#{asks}): Please sign in again"
         :ok = member!(ctx, name)
         member = ~s(#aqua-card-#{name} [data-test="member-state"])
         refused = &%{"t" => "refused", "id" => &1["id"], "reason" => "Please sign in again"}
@@ -3659,8 +3687,7 @@ defmodule PrismWeb.AquaLiveTest do
           %{"check" => refused}
         )
 
-        # The shipped Claude Code member names a model, which no check asks.
-        assert has_element?(view, member, "Check failed") == (name == "opencode")
+        assert has_element?(view, member, "Check failed")
         send(view.pid, {:set_up, :close})
         # Signed out since, as the program says when it is asked.
         Opus.Brain.forget_account(%{

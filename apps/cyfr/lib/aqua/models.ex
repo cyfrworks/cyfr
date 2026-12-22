@@ -306,18 +306,39 @@ defmodule Aqua.Models do
 
   @doc """
   The model a check of the program row named `program` asks: the one the
-  crew member `member`, or Aqua for nil, is on now where it runs on that
-  program, and nil, the program's own default, anywhere else.
+  crew member `member` is on now where it runs on that program; for nil, the
+  one of whoever the program works for, Aqua where it runs on it and else the
+  first of the crew that does; and nil, the program's own default, where
+  nobody does.
   """
   @spec selected_model(Context.t(), String.t(), String.t() | nil) :: String.t() | nil
   def selected_model(%Context{} = ctx, program, member \\ nil) when is_binary(program) do
-    name = member || Prima.AgentRef.soul_name()
+    works? = fn agent ->
+      agent.program == program and not agent.disabled and member in [nil, agent.name]
+    end
 
     with {:ok, agents, _refused} <- Aqua.Files.Agent.list(ctx),
-         %{program: ^program, model: model} <- Enum.find(agents, &(&1.name == name)) do
+         %{model: model} <- Enum.find(agents, works?) do
       model
     else
-      _on_another -> nil
+      _nobody -> nil
+    end
+  end
+
+  @doc """
+  Whether Aqua or a crew member that is on runs on the program row named
+  `program` with a model of its choosing, which a page calls by the name the
+  program's own list gives it.
+  """
+  @spec model_named?(Context.t(), String.t()) :: boolean()
+  def model_named?(%Context{} = ctx, program) when is_binary(program) do
+    with {:ok, agents, _refused} <- Aqua.Files.Agent.list(ctx) do
+      Enum.any?(
+        agents,
+        &(&1.program == program and not &1.disabled and &1.model not in [nil, ""])
+      )
+    else
+      _unread -> false
     end
   end
 

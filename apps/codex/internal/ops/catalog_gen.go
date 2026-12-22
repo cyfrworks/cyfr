@@ -418,7 +418,7 @@ var Destroys = map[string]Destroy{
 	"key.revoke":              {Arg: "name", Person: false, Title: "Revoke the API key", Sentence: "Whatever uses it stops working, for good.", Labels: map[string]string{}},
 	"notes.forget":            {Arg: "name", Person: true, Title: "Forget the note", Sentence: "", Labels: map[string]string{"forgot": "Forgot"}},
 	"oauth.delete_client":     {Arg: "provider", Person: true, Title: "Remove the {name} sign-in app", Sentence: "Accounts connected through it soon stop working, until you set another.", Labels: map[string]string{"client_id": "Its client id", "provider": "Provider", "stored": "Its stored details"}},
-	"programs.reset_home":     {Arg: "name", Person: true, Title: "Empty {name}'s folder", Sentence: "Its sign-in and everything it kept there are lost.", Labels: map[string]string{"consequences": "What goes", "emptied": "Emptied"}},
+	"programs.reset_home":     {Arg: "name", Person: true, Title: "Reset {name}'s folder", Sentence: "The program installed there, its sign-in and everything it kept are removed.", Labels: map[string]string{"emptied": "Reset"}},
 	"registry.members_remove": {Arg: "target_personal_slug", Person: true, Title: "Remove the member", Sentence: "The push tokens they made stop working.", Labels: map[string]string{"namespace": "Namespace", "removed": "Removed member"}},
 	"registry.tokens_revoke":  {Arg: "token_id", Person: true, Title: "Revoke the push token", Sentence: "Whatever publishes with it stops working.", Labels: map[string]string{"namespace": "Namespace", "revoked": "Revoked token"}},
 	"schedule.delete":         {Arg: "schedule_id", Person: false, Title: "Delete the schedule", Sentence: "", Labels: map[string]string{"name": "Schedule", "schedule": "Schedule", "schedule_id": "Id"}},

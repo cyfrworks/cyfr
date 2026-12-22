@@ -81,7 +81,7 @@ defmodule PrismWeb.ProgramsLive do
   a reload or a second tab attaches to the same running screen, and
   leaving ends nothing. An expanded row lists its running sessions, each
   to show again or close, kept current from the person's own
-  `Cyfr.Bus.programs/2` topic. Show's address ends in `#terminal`, the
+  `Cyfr.Bus.programs/2` topic. Each one's address ends in `#terminal`, the
   element the frame stands in, so the browser moves to it, and the frame's
   heading carries the second the session started in its line's own words
   (`PrismWeb.TerminalComponent.opened/1`). No address starts, closes or changes
@@ -467,7 +467,7 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   def handle_event("show_terminal", %{"session" => session}, socket),
-    do: {:noreply, push_patch(socket, to: terminal_path(socket, session) <> "#terminal")}
+    do: {:noreply, push_patch(socket, to: terminal_path(socket, session))}
 
   # The ask and what follows are the owner's words (`programs.reset_home`'s
   # declaration and answer): the page writes none of its own. The card
@@ -482,14 +482,14 @@ defmodule PrismWeb.ProgramsLive do
          SystemLayer.ask(socket, %{
            title: PrismWeb.Ops.asked("programs.reset_home", name).title,
            sentence: sentence,
-           label: "Empty",
+           label: "Reset",
            event: "reset_home",
            params: %{"name" => name, "id" => id}
          })}
 
       {:error, reason} ->
         {:noreply,
-         row_refused(socket, name, "Failed to empty the folder: #{error_message(reason)}")}
+         row_refused(socket, name, "Failed to reset the folder: #{error_message(reason)}")}
     end
   end
 
@@ -497,7 +497,7 @@ defmodule PrismWeb.ProgramsLive do
     {:noreply,
      socket
      |> assign(:acting, {:reset_home, name})
-     |> call("Emptying the folder…", {:reset_home, name}, "programs.reset_home", %{
+     |> call("Resetting the folder…", {:reset_home, name}, "programs.reset_home", %{
        "name" => name,
        "id" => id
      })}
@@ -928,18 +928,18 @@ defmodule PrismWeb.ProgramsLive do
   defp answered(socket, {:restart, name}, {:error, reason}),
     do: row_refused(socket, name, "Restart failed: #{error_message(reason)}")
 
-  # A folder emptied answers in the row whose Reset folder was pressed,
+  # A folder reset answers in the row whose Reset folder was pressed,
   # which the call carries, whatever row is open by then.
   # The row is named as the person knows it, never by its id.
   defp answered(socket, {:reset_home, name}, {:ok, %{emptied: _whose}}),
-    do: row_said(socket, name, ["Emptied #{name}'s folder."])
+    do: row_said(socket, name, ["Reset #{name}'s folder."])
 
   defp answered(socket, {:reset_home, name}, {:error, reason}),
     do: row_refused(socket, name, "Reset failed: #{error_message(reason)}")
 
   # An Update's one line, on its own row.
   defp answered(socket, {:upgrade, id}, {:ok, %{change: _change} = did}) do
-    update_line(socket, id, SetUpComponent.did_words(did))
+    update_line(socket, id, SetUpComponent.did_words(socket.assigns.context, did))
   end
 
   defp answered(socket, {:upgrade, id}, {:error, reason}),
@@ -1421,13 +1421,18 @@ defmodule PrismWeb.ProgramsLive do
     _unbalanced -> :error
   end
 
+  # The address of a terminal shown, whose end brings the browser to its frame:
+  # it stands above the list, out of sight of a row further down.
   defp terminal_path(socket, session) do
     query =
       if socket.assigns.from_aqua,
         do: %{"terminal" => session, "from" => "aqua"},
         else: %{"terminal" => session}
 
-    PrismWeb.Focus.path(socket.assigns.athanor_route, "/programs?" <> URI.encode_query(query))
+    PrismWeb.Focus.path(
+      socket.assigns.athanor_route,
+      "/programs?" <> URI.encode_query(query) <> "#terminal"
+    )
   end
 
   # The frame for `session`: the one shown before is detached, and this
@@ -1518,7 +1523,16 @@ defmodule PrismWeb.ProgramsLive do
     start_async(
       socket,
       {:look, {name, tag}},
-      fn -> run_to_end(ctx.instance, fn -> SetUpComponent.status(ctx, name) end) end,
+      fn ->
+        run_to_end(ctx.instance, fn ->
+          answer = SetUpComponent.status(ctx, name)
+
+          if SetUpComponent.unnamed?(ctx, name),
+            do: Aqua.program_listing(ctx, %{"program" => name})
+
+          answer
+        end)
+      end,
       supervisor: Prism.TaskSupervisor
     )
   end

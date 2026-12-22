@@ -34,8 +34,8 @@ defmodule PrismWeb.SetUpComponent do
   is not on it, `{:set_up, :install_refused, name, sentence}`. Closing early decides
   nothing else: the page's row shows the next step as its button
   (`row_button/1`), and its state in the words every page gives it
-  (`state_words/2`). "Use an API key instead" goes to the page's `keys`
-  address, or to the key rows on the page itself when it names none.
+  (`state_words/2`). "Use an API key instead" goes to `keys`, the address of
+  the key rows on Aqua's page.
 
   A sign-in is the program's and the person's: the window draws its terminal
   and reads nothing of it, names no page and takes no code.
@@ -62,7 +62,6 @@ defmodule PrismWeb.SetUpComponent do
      |> assign(:program, nil)
      |> assign(:facts, %{})
      |> assign(:terminal, nil)
-     |> assign(:keys, nil)
      |> fresh()}
   end
 
@@ -286,8 +285,8 @@ defmodule PrismWeb.SetUpComponent do
   @doc """
   The one check either page asks of the program of the row named `name`, the
   one the press was drawn for (`shown`, its id and epoch) and none made since
-  under its name: a message, on the model of the crew member `member` pressed, or of Aqua
-  (`Aqua.selected_model/3`), off the page's process.
+  under its name: a message, on the model of the crew member `member` pressed, or of
+  whoever the program works for (`Aqua.selected_model/3`), off the page's process.
   """
   @spec checked_on(
           Sanctum.Context.t(),
@@ -315,6 +314,20 @@ defmodule PrismWeb.SetUpComponent do
          row = Enum.find(programs, &(&1[:name] == name)),
          {:ok, args} <- shown_args(name, row && {row.id, row.epoch}),
          do: PrismWeb.Ops.call_tool(ctx, "programs.status", args)
+  end
+
+  @doc """
+  Whether somebody runs on a model of the program named `name` whose name is
+  not known, its list never read: each page asks for that list once the
+  program said it can be used, so a model is called by its name on every
+  visit and not by its id on the first.
+  """
+  @spec unnamed?(Sanctum.Context.t(), String.t()) :: boolean()
+  def unnamed?(ctx, name) do
+    known = Aqua.known_program(ctx, %{"program" => name})
+
+    match?(%{listing: nil, program: :available}, known) and known.account != :signed_out and
+      Aqua.model_named?(ctx, name)
   end
 
   # The program's row by the id and epoch a step names it with; one that does
@@ -364,8 +377,9 @@ defmodule PrismWeb.SetUpComponent do
     case result do
       {:ok, did} ->
         moved(name)
-        send(self(), {:set_up, :did, name, did_words(did)})
-        assign(socket, :install, {:done, did})
+        words = did_words(socket.assigns.context, did)
+        send(self(), {:set_up, :did, name, words})
+        assign(socket, :install, {:done, words})
 
       {:error, reason} ->
         assign(socket,
@@ -377,7 +391,7 @@ defmodule PrismWeb.SetUpComponent do
 
   defp installed(socket, name, {:ok, did}) do
     moved(name)
-    send(self(), {:set_up, :did, name, did_words(did)})
+    send(self(), {:set_up, :did, name, did_words(socket.assigns.context, did)})
     socket
   end
 
@@ -660,6 +674,13 @@ defmodule PrismWeb.SetUpComponent do
     end
   end
 
+  # A program CYFR runs with more of its vendor's needs an update for want of
+  # either, and the version it names may be current.
+  defp beside(%{shipped: %{title: title, beside: beside}}) when is_binary(beside),
+    do: "CYFR needs #{title}'s #{beside} too. Update fetches both."
+
+  defp beside(_alone), do: nil
+
   # A program that needs an update and is offered none runs by a command of
   # the person's own, which CYFR updates nothing of: what to change.
   defp own_command(%{program: :outdated, shipped: %{command: command}} = known) do
@@ -849,15 +870,23 @@ defmodule PrismWeb.SetUpComponent do
   @doc """
   What an update or an install did (`programs.upgrade`), in the words the
   window and the Programs page give it: the versions before and after, and
-  whether it changed anything.
+  whether it changed anything. One that left the version as it was says what
+  else it fetched, where CYFR runs the program with more of its vendor's.
   """
-  @spec did_words(map()) :: String.t()
-  def did_words(%{change: change} = did) do
+  @spec did_words(Sanctum.Context.t(), map()) :: String.t()
+  def did_words(ctx, %{change: change} = did) do
     case to_string(change) do
       "installed" -> "Installed #{did.after}"
-      "unchanged" -> "Update complete. Version #{did.after}."
+      "unchanged" -> "Update complete. Version #{did.after}#{fetched_too(ctx, did.name)}."
       "changed" -> "Updated from #{did.before} to #{did.after}"
       "unknown" -> "It ended well, and names no version CYFR reads."
+    end
+  end
+
+  defp fetched_too(ctx, name) do
+    case Aqua.known_program(ctx, %{"program" => name}).shipped do
+      %{beside: beside} when is_binary(beside) -> ", with its #{beside}"
+      _alone -> ""
     end
   end
 
@@ -982,7 +1011,7 @@ defmodule PrismWeb.SetUpComponent do
       |> assign(:row, assigns.facts[:shown])
       |> assign(:installed?, installed?(assigns))
       |> assign(:version, assigns.facts[:version])
-      |> assign(:did, with({:done, did} <- assigns.install, do: did_words(did), else: (_ -> nil)))
+      |> assign(:did, with({:done, words} <- assigns.install, do: words, else: (_ -> nil)))
       # The free way on from a program that did not say how it stands.
       |> assign(:asks_again?, match?({:ask, _}, failure(assigns.facts)))
       |> assign(:signed_in?, said_signed_in?(assigns.facts))
@@ -1129,7 +1158,7 @@ defmodule PrismWeb.SetUpComponent do
                   class="[grid-area:1/1] text-label text-text-secondary"
                   data-test="set-up-outdated"
                 >
-                  {own_command(@facts) ||
+                  {own_command(@facts) || beside(@facts) ||
                     "Version #{@version} needs an update before CYFR can use it."}
                 </p>
                 <p
@@ -1361,22 +1390,12 @@ defmodule PrismWeb.SetUpComponent do
               </button>
               ·
               <.link
-                :if={@keys}
                 navigate={@keys}
                 data-test="set-up-key"
                 class="min-h-8 text-text-primary underline hover:text-text-secondary"
               >
                 Use an API key instead
               </.link>
-              <button
-                :if={!@keys}
-                type="button"
-                phx-click={JS.push("close", target: @myself) |> JS.focus_first(to: "#aqua-keys")}
-                data-test="set-up-key"
-                class="min-h-8 text-text-primary underline hover:text-text-secondary"
-              >
-                Use an API key instead
-              </button>
             </p>
             <button
               type="button"

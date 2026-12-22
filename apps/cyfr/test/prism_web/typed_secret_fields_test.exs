@@ -430,7 +430,7 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       Cyfr.Test.ScriptedBackends.hold(fake, "home", 30_000)
       render_click(view, "reset_home", %{"name" => "second", "id" => row.id})
       assert_receive {:held, "home", service}, 5_000
-      assert has_element?(view, ~s([data-test="programs-working"]), "Emptying the folder…")
+      assert has_element?(view, ~s([data-test="programs-working"]), "Resetting the folder…")
       service
     end
 
@@ -475,9 +475,9 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       wait_until(fn -> not has_element?(view, "form[id^=edit-program-]") end)
 
       # What still runs is still said, and answers in its own row.
-      assert has_element?(view, ~s([data-test="programs-working"]), "Emptying the folder…")
+      assert has_element?(view, ~s([data-test="programs-working"]), "Resetting the folder…")
       send(service, :go)
-      assert render_async(view, 5_000) =~ "Emptied second&#39;s folder."
+      assert render_async(view, 5_000) =~ "Reset second&#39;s folder."
       refute has_element?(view, ~s([data-test="programs-working"]))
       refute resubmitted?(view)
     end

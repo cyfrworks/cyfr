@@ -382,9 +382,10 @@ defmodule Opus.Programs.Operations do
           destroys: "name",
           describe: {__MODULE__, :described_reset_home},
           words: %{
-            title: "Empty {name}'s folder",
-            sentence: "Its sign-in and everything it kept there are lost.",
-            labels: [{"consequences", "What goes"}, {"emptied", "Emptied"}]
+            title: "Reset {name}'s folder",
+            sentence:
+              "The program installed there, its sign-in and everything it kept are removed.",
+            labels: [{"emptied", "Reset"}]
           }
         ),
         Operation.new(
@@ -1810,30 +1811,9 @@ defmodule Opus.Programs.Operations do
   # A call that names the row it was drawn for resets that row's home
   # alone, the home being the row's by its id. Its answer names the
   # folder it emptied, by the program and the row the reset acted on.
-  @doc """
-  What emptying a program's folder takes beyond what the sentence says:
-  the program itself, for a row whose program runs from that folder
-  (`Opus.Programs.Definition.in_folder?/1`), which must be installed
-  again. Nothing more for any other row.
-  """
-  @spec described_reset_home(Context.t(), map()) :: {:ok, map()} | {:error, term()}
-  def described_reset_home(%Context{} = ctx, args) do
-    with {:ok, name} <- name_arg(args),
-         {:ok, row} <- program_row(ctx, name) do
-      if Definition.in_folder?(row),
-        do:
-          {:ok,
-           %{
-             details: %{
-               "consequences" =>
-                 "#{program_title(row)} itself, which runs from this folder, and must be installed again"
-             },
-             takes: %{},
-             sentence: "You will have to install it and sign in again."
-           }},
-        else: {:ok, %{details: %{}, takes: %{}}}
-    end
-  end
+  @doc "What a folder reset takes beyond what its sentence says: nothing."
+  @spec described_reset_home(Context.t(), map()) :: {:ok, map()}
+  def described_reset_home(_ctx, _args), do: {:ok, %{details: %{}, takes: %{}}}
 
   @doc "What a folder reset emptied, read from its answer."
   @spec described_reset_home(Context.t(), map(), map()) :: {:ok, map()}

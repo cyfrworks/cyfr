@@ -2577,7 +2577,7 @@ defmodule PrismWeb.ThreadPaneLive do
             phx-click="ask_delete"
             phx-value-thread={@thread.id}
             data-menu-act
-            title="Its posts, files and turns are removed"
+            title="Its posts, attached files and turns are removed"
             class="rounded-md px-1.5 py-0.5 text-text-secondary hover:bg-surface-base hover:text-text-primary"
           >
             Delete
