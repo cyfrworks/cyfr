@@ -4,7 +4,7 @@
 <div id="page-layer" class="pointer-events-none absolute inset-0 flex flex-col">
   <% overlay? = assigns[:overlay] != false %>
   <div class="pointer-events-auto">
-    <.flash_group flash={@flash} />
+    <.flash_group flash={@flash} updated?={@updated?} />
   </div>
   <!-- The command palette (⌘⇧K, Settings' Search row). The companion JS hook listens for the shortcut and
        pushes toggle/close into this component. -->
