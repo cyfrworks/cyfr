@@ -2093,7 +2093,7 @@ defmodule Aqua.Harness.Program do
   # write went. A write refused before it was made leaves the question as it
   # was; one whose answer was lost is never written again.
   defp write_reply(%{replies: [replying | rest]} = state) do
-    id = "rpl_" <> Ecto.UUID.generate()
+    id = Prima.UUID7.generate_id("rpl")
     command = Map.merge(%{"t" => "reply", "id" => id}, replying.command)
     state = %{state | replies: rest}
 

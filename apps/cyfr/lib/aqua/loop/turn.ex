@@ -281,7 +281,7 @@ defmodule Aqua.Loop.Turn do
   defp asking(_ctx, _thread_id, []), do: []
 
   defp asking(ctx, thread_id, rows) do
-    case Arca.TurnStorage.members_asking(Sanctum.Context.actor(ctx), thread_id) do
+    case Tape.members_asking(ctx, thread_id) do
       {:ok, asking} -> Enum.map(rows, &Map.put(&1, :asks_person?, &1.addressee in asking))
       {:error, _unread} -> rows
     end

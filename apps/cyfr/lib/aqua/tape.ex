@@ -1315,6 +1315,15 @@ defmodule Aqua.Tape do
   def pending_requests(%Context{} = ctx, thread_id),
     do: Threads.pending_requests(Sanctum.Context.actor(ctx), thread_id: thread_id)
 
+  @doc """
+  The crew members of the room `thread_id` whose program waits on its
+  person for a question it asked (`Arca.TurnStorage.members_asking/2`), by
+  name: what the room's open requests say of each, never the question.
+  """
+  @spec members_asking(Context.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
+  def members_asking(%Context{} = ctx, thread_id),
+    do: TurnStorage.members_asking(Sanctum.Context.actor(ctx), thread_id)
+
   # ---------------------------------------------------------------------------
   # Reads
   # ---------------------------------------------------------------------------
