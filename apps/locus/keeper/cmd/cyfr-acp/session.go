@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -708,14 +709,25 @@ func (d *driver) has(stop <-chan struct{}, session string) (bool, left) {
 // person's takes it.
 const relayServer = "cyfr"
 
-// serverFor is the name CYFR's server takes beside the servers `listed`:
-// one no listed server has, and that no listed server's name begins with
-// followed by `_`, since a program that names a tool by its server and the
-// tool joined with `_` could then spell a tool of theirs as one of CYFR's.
+// openCodeUnnamed are the characters OpenCode replaces with `_` in a tool's
+// name: all but letters, digits, `_` and `-` (its MCP servers page, Names).
+var openCodeUnnamed = regexp.MustCompile(`[^A-Za-z0-9_-]`)
+
+// openCodeName is a server's or a tool's name as OpenCode spells it in the
+// name of a tool, `<server>_<tool>`.
+func openCodeName(name string) string { return openCodeUnnamed.ReplaceAllString(name, "_") }
+
+// serverFor is the name CYFR's server takes beside the servers `listed`,
+// compared as OpenCode spells a tool's name, its server's and the tool's
+// joined with `_` (openCodeName): one no listed server's spelling equals,
+// and none begins with followed by `_` or is the start of, so that no tool
+// of a person's server is spelled as one of CYFR's.
 func serverFor(listed []string) string {
 	taken := func(name string) bool {
+		ours := openCodeName(name)
 		for _, other := range listed {
-			if other == name || strings.HasPrefix(other, name+"_") {
+			theirs := openCodeName(other)
+			if theirs == ours || strings.HasPrefix(theirs, ours+"_") || strings.HasPrefix(ours, theirs+"_") {
 				return true
 			}
 		}

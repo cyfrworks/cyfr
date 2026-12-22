@@ -6,13 +6,16 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
@@ -976,8 +979,11 @@ func (d *driver) ended(t *nativeTurn, p *prompt, m rpc) error {
 	return d.c.Emit(idle)
 }
 
+// Ended is the program's own end: its process group is ended before the
+// driver lets go of it, so no process it started outlives the driver.
 func (d *driver) Ended() error {
 	status := d.h.Status
+	d.h.Stop()
 	d.h = nil
 	if status == 0 {
 		status = 1
@@ -1036,39 +1042,33 @@ func (d *driver) Close() {
 // leave ends the native turn under way and lets go of the session: the turn
 // is cancelled, with the questions it asked, and its prompts' answers
 // awaited, then the session is closed where the program closes one, each
-// within leaveWait. One writer writes every line in its order, so the
-// question's answer is never overtaken by the close, nor lost to the
+// within leaveWait. One writer writes every line in its order, however
+// many, so no question's answer is overtaken by the close, nor lost to the
 // program's end: a program that reads nothing holds the writer, never the
 // bounds.
 func (d *driver) leave() {
 	if d.session == "" || d.signedOut {
 		return
 	}
-	h, lines, written := d.h, make(chan []byte, 16), make(chan struct{})
-	go func() {
-		defer close(written)
-		for line := range lines {
-			h.WriteUnchecked(line)
-		}
-	}()
+	lines, written := &outbox{ready: make(chan struct{}, 1)}, make(chan struct{})
+	go lines.write(d.h, written)
 	defer func() {
-		close(lines)
+		lines.close()
 		select {
 		case <-written:
 		case <-time.After(d.leaveWait):
 		}
 	}()
 	if d.turn != nil && len(d.prompts) > 0 {
-		lines <- notification("session/cancel", map[string]any{"sessionId": d.session})
+		lines.put(notification("session/cancel", map[string]any{"sessionId": d.session}))
 		if d.question != nil {
-			lines <- cancelledLine(*d.question)
+			lines.put(cancelledLine(*d.question))
 		}
-		// ACP's answer to each question of a cancelled turn; nothing of one
-		// is replayed.
-		for _, held := range d.questions {
-			if len(lines) < cap(lines)-1 {
-				lines <- cancelledLine(rpc{ID: held.id, Method: held.method})
-			}
+		// ACP's answer to each question of a cancelled turn, in the order
+		// they were asked; nothing of one is replayed.
+		held := slices.SortedFunc(maps.Values(d.questions), func(a, b *waiting) int { return cmp.Compare(a.seq, b.seq) })
+		for _, q := range held {
+			lines.put(cancelledLine(rpc{ID: q.id, Method: q.method}))
 		}
 		d.questions = nil
 		if !d.awaited(lines, func(key string) bool {
@@ -1081,7 +1081,7 @@ func (d *driver) leave() {
 	if offered(d.caps.Session.Close) {
 		d.requests++
 		last := strconv.Itoa(d.requests)
-		lines <- request(d.requests, "session/close", map[string]any{"sessionId": d.session})
+		lines.put(request(d.requests, "session/close", map[string]any{"sessionId": d.session}))
 		d.awaited(lines, func(key string) bool { return key == last })
 	}
 }
@@ -1089,8 +1089,8 @@ func (d *driver) leave() {
 // awaited reads what the program writes until `done` takes an answer of its
 // as the last awaited, and says so; it says no once the program ends or
 // leaveWait passes. A question it asks meanwhile is cancelled as the turn
-// is, but for one past what the writer holds.
-func (d *driver) awaited(lines chan<- []byte, done func(key string) bool) bool {
+// is.
+func (d *driver) awaited(lines *outbox, done func(key string) bool) bool {
 	deadline := time.After(d.leaveWait)
 	for {
 		select {
@@ -1102,13 +1102,68 @@ func (d *driver) awaited(lines chan<- []byte, done func(key string) bool) bool {
 			switch {
 			case m.Method == "" && len(m.ID) > 0 && done(idKey(m.ID)):
 				return true
-			case asksPerson(m.Method) && len(m.ID) > 0 && len(lines) < cap(lines)-1:
-				lines <- cancelledLine(m)
+			case asksPerson(m.Method) && len(m.ID) > 0:
+				lines.put(cancelledLine(m))
 			}
 		case <-d.h.Done:
 			return false
 		case <-deadline:
 			return false
+		}
+	}
+}
+
+// outbox is the lines of a session's leaving, in order, for its one writer:
+// it takes every line put, however many, and never holds the one who puts.
+type outbox struct {
+	mu     sync.Mutex
+	lines  [][]byte
+	closed bool
+	ready  chan struct{}
+}
+
+func (o *outbox) put(line []byte) {
+	o.mu.Lock()
+	o.lines = append(o.lines, line)
+	o.mu.Unlock()
+	o.wake()
+}
+
+// close says nothing more is put; the writer ends once it has written the
+// rest.
+func (o *outbox) close() {
+	o.mu.Lock()
+	o.closed = true
+	o.mu.Unlock()
+	o.wake()
+}
+
+func (o *outbox) wake() {
+	select {
+	case o.ready <- struct{}{}:
+	default:
+	}
+}
+
+// write writes each line to the program as it is put, and closes `written`
+// once the outbox is closed and empty.
+func (o *outbox) write(h *brainwire.Process, written chan<- struct{}) {
+	defer close(written)
+	for range o.ready {
+		for {
+			o.mu.Lock()
+			lines, closed := o.lines, o.closed
+			o.lines = nil
+			o.mu.Unlock()
+			for _, line := range lines {
+				h.WriteUnchecked(line)
+			}
+			if len(lines) == 0 {
+				if closed {
+					return
+				}
+				break
+			}
 		}
 	}
 }

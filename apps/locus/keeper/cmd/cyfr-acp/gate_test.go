@@ -51,6 +51,7 @@ func TestACallOfCYFRsIsNoOwnRowWhateverTheGateDid(t *testing.T) {
 				var wire bytes.Buffer
 				d := newDriver(c.p, nil, brainwire.NewConn("test", &wire, io.Discard))
 				d.h, d.session, d.server, d.turn = &brainwire.Process{}, "ses", "cyfr", &nativeTurn{work: "trn_1"}
+				d.tools = []brainwire.Tool{{Name: "files"}}
 				update := func(u string) {
 					t.Helper()
 					line := `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses","update":` + strings.ReplaceAll(u, "\n", `\n`) + `}}`

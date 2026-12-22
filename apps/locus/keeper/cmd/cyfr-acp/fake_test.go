@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 	"github.com/cyfr/locus/keeper/internal/toolsock"
@@ -87,7 +89,12 @@ import (
 //	          by a form of ACP's address mode, `deepform` by a form with a
 //	          field no schema type of ACP's has; `withdraw` withdraws the
 //	          question by ACP's `$/cancel_request`, and `giveup` ends the
-//	          turn while it waits; `many` offers seventeen options
+//	          turn while it waits; `many` offers seventeen options; `by id`
+//	          names the call by its id alone; `twenty` asks twenty at once;
+//	          `typed ids` asks under the number 7, withdraws the string "7"
+//	          and asks again; `limited form SCHEMA` asks a form of one field,
+//	          `count`, of that schema. FAKE_CHILD makes it start a process
+//	          of its own, write its pid there and die as it asks
 //	ourcall   asks leave for a call of CYFR's own server, the session's
 //	          first, and says what it was answered; `theircall NAME` for a
 //	          call of the server NAME
@@ -451,6 +458,35 @@ func fakeACP() int {
 				method, params = "elicitation/create", map[string]any{"sessionId": state.session, "mode": "form", "message": "Which database?",
 					"toolCallId": "call_write", "requestedSchema": json.RawMessage(fakeForm)}
 			}
+			switch {
+			case strings.Contains(words, "by id"):
+				// As ACP's own example: the call by its id alone, its title
+				// given by the update before.
+				params["toolCall"] = map[string]any{"toolCallId": "call_write"}
+			case strings.Contains(words, "twenty"):
+				for i := range 20 {
+					write(map[string]any{"jsonrpc": "2.0", "id": fmt.Sprintf("q%d", i), "method": method, "params": params})
+				}
+				return
+			case strings.Contains(words, "typed ids"):
+				// The number 7 waits; the string "7" is withdrawn, which it
+				// is not; then "q8" is asked.
+				write(map[string]any{"jsonrpc": "2.0", "id": 7, "method": method, "params": params})
+				write(map[string]any{"jsonrpc": "2.0", "method": "$/cancel_request", "params": map[string]any{"requestId": "7"}})
+				write(map[string]any{"jsonrpc": "2.0", "id": "q8", "method": method, "params": params})
+				return
+			case strings.HasPrefix(words, "limited form "):
+				params["requestedSchema"] = json.RawMessage(`{"type":"object","properties":{"count":` + strings.TrimPrefix(words, "limited form ") + `}}`)
+			}
+			if path := os.Getenv("FAKE_CHILD"); path != "" {
+				// It starts a process of its own and dies while it asks.
+				write(map[string]any{"jsonrpc": "2.0", "id": "q2", "method": method, "params": params})
+				child := exec.Command("sleep", "5")
+				if child.Start() == nil {
+					_ = os.WriteFile(path, []byte(strconv.Itoa(child.Process.Pid)), 0o600)
+				}
+				os.Exit(5)
+			}
 			id := "q2"
 			ch := make(chan json.RawMessage, 1)
 			answersMu.Lock()
@@ -491,7 +527,16 @@ func fakeACP() int {
 			call := map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call_mcp", "name": "call_mcp_tool", "title": "MCP Tool files", "kind": "execute",
 				"status": "pending", "rawInput": map[string]any{"ServerName": server, "ToolName": "files", "Arguments": map[string]any{"path": "a"}}}
 			if oc {
-				call = map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call_mcp", "name": server + "_files", "title": server + "_files", "kind": "other",
+				// OpenCode's name for a server's tool (its MCP servers page,
+				// Names): every character but a letter, a digit, `_` and `-`
+				// made `_`.
+				spelled := strings.Map(func(r rune) rune {
+					if r < 128 && (unicode.IsLetter(r) || unicode.IsDigit(r)) || r == '_' || r == '-' {
+						return r
+					}
+					return '_'
+				}, server) + "_files"
+				call = map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call_mcp", "name": spelled, "title": spelled, "kind": "other",
 					"status": "pending", "rawInput": map[string]any{"path": "a"}}
 			}
 			update(call)

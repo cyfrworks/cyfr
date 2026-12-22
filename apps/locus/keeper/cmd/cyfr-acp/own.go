@@ -45,6 +45,7 @@ type toolCall struct {
 	Name      string          `json:"name"`
 	Status    string          `json:"status"`
 	Kind      string          `json:"kind"`
+	Title     string          `json:"title"`
 	Input     json.RawMessage `json:"rawInput"`
 	Content   json.RawMessage `json:"content"`
 	Locations []struct {
@@ -56,8 +57,11 @@ type toolCall struct {
 // its start and end carry, with the tool's name and ACP kind as last given
 // and what it runs.
 type ownCall struct {
-	id, name, kind, runs string
-	seen                 int
+	// title is the program's own words for the call, as last given, which a
+	// permission that names the call by its id alone is asked in (never
+	// shown as what ran: it may carry a folder's path).
+	id, name, kind, runs, title string
+	seen                        int
 	// started is a call shown from its start, ours one that is CYFR's
 	// (cyfrs), never shown, and named one some update of which says what tool
 	// it is: its name, or a kind that says one, which is any but other.
@@ -132,6 +136,9 @@ func (d *driver) ownUpdate(u toolCall) error {
 	}
 	if u.Kind != "" {
 		call.kind = u.Kind
+	}
+	if u.Title != "" {
+		call.title = u.Title
 	}
 	_, says := ownKinds[u.Kind]
 	call.named = call.named || u.Name != "" || says
