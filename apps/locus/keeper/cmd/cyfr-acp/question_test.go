@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -254,10 +255,36 @@ func TestAQuestionTheWireCannotCarryEndsAsked(t *testing.T) {
 	}
 }
 
+// theirsAsked says each call of a server named in `names` is the person's
+// to answer: a question goes out for it, naming the tool as `own` would.
+func theirsAsked(t *testing.T, s *wireSession, names []string, shown func(name string) string) {
+	t.Helper()
+	for _, name := range names {
+		postText(s, "stp_theirs", "trn_1", "theircall "+name)
+		var q map[string]any
+		for _, e := range s.until("question") {
+			q = e
+		}
+		if q["kind"] != "permission" || q["about"].(map[string]any)["name"] != shown(name) {
+			t.Fatalf("%q: a person's server's call is the person's to answer: %v", name, q)
+		}
+		reply(s, "stp_r", q["question"].(string), map[string]any{"outcome": "chosen", "choice": "deny"})
+		s.until("idle")
+	}
+}
+
+// near are names a person's server may have that come close to `server`:
+// longer, shorter, and differing by a dot, a dash, an underscore or case.
+func near(server string) []string {
+	swap := func(from, to string) string { return strings.Replace(server, from, to, 1) }
+	return []string{server + "0", server + "-x", server + ".x", server + "_x", server[:len(server)-1],
+		swap("-", "."), swap("-", "_"), swap("-", ""), strings.ToUpper(server), strings.ToUpper(server[:1]) + server[1:]}
+}
+
 // The one question the driver settles: Antigravity's prompt for a call of
 // the server this process named, by the program's own allow-once option. A
-// person's server of CYFR's name, or of a name that begins with this one's,
-// is the person's to answer.
+// person's server of CYFR's name, or of a name near this one's, is the
+// person's to answer.
 func TestOnlyCYFRsOwnServerIsSettled(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
@@ -268,34 +295,157 @@ func TestOnlyCYFRsOwnServerIsSettled(t *testing.T) {
 	if len(ofType(got, "question")) != 0 || !strings.Contains(said, `"optionId":"allow"`) || named(map[string]any{"mcpServers": []any{map[string]any{"name": server}}}) != server {
 		t.Fatalf("the call of CYFR's server is let through by the program's allow-once option: %v", got)
 	}
-	for _, name := range []string{"cyfr-tools", server + "0", strings.TrimSuffix(server, server[len(server)-1:])} {
-		postText(s, "stp_theirs", "trn_1", "theircall "+name)
-		var q map[string]any
-		for _, e := range s.until("question") {
-			q = e
-		}
-		if q["kind"] != "permission" || q["about"].(map[string]any)["name"] != "mcp:"+name+"/files" {
-			t.Fatalf("%s: a person's server's call is the person's to answer: %v", name, q)
-		}
-		reply(s, "stp_r", q["question"].(string), map[string]any{"outcome": "chosen", "choice": "deny"})
-		s.until("idle")
-	}
+	theirsAsked(t, s, append([]string{"cyfr-tools"}, near(server)...), func(name string) string { return "mcp:" + name + "/files" })
 }
 
-// OpenCode names a call of CYFR's server by the name it took in the
-// session, which the driver chose beside the person's own: that prompt is
-// settled, and one for a server of the person's is theirs.
+// OpenCode spells a tool `<server>_<tool>`, each character but a letter, a
+// digit, `_` and `-` made `_` (its MCP servers page, Names). Beside a
+// person's server `cyfr.demo`, whose tool OpenCode spells `cyfr_demo_files`,
+// CYFR's server takes a name no spelling of the person's can match; its
+// tool's call, spelled exactly, is settled, and every other is the person's
+// to answer, a server of a near name or a tool of CYFR's server that is not
+// one of the start's among them.
 func TestOnlyCYFRsOwnServerIsSettledOnOpenCode(t *testing.T) {
+	t.Setenv("FAKE_SERVERS", "cyfr.demo")
 	s := startOpenCode(t, "")
 	freshOpenCode(s, map[string]any{})
 	postText(s, "stp_ours", "trn_1", "ourcall")
-	if got := s.until("idle"); len(ofType(got, "question")) != 0 || !strings.Contains(saidOf(got), `"optionId":"allow"`) {
-		t.Fatalf("the call of CYFR's server is let through by the program's allow-once option: %v", got)
+	got := s.until("idle")
+	said := saidOf(got)
+	server := said[strings.LastIndex(said, " ")+1:]
+	if len(ofType(got, "question")) != 0 || !strings.Contains(said, `"optionId":"allow"`) || server != "cyfr-2" {
+		t.Fatalf("the call of CYFR's server, which is not cyfr beside cyfr.demo, is let through by the program's allow-once option: %v", got)
 	}
-	postText(s, "stp_theirs", "trn_1", "theircall mine")
-	q := s.until("question")
-	if last := q[len(q)-1]; last["about"].(map[string]any)["name"] != "mine_files" {
-		t.Fatalf("a person's server's call is the person's to answer: %v", last)
+	spelled := func(name string) string {
+		return regexp.MustCompile(`[^A-Za-z0-9_-]`).ReplaceAllString(name, "_") + "_files"
+	}
+	theirsAsked(t, s, append([]string{"cyfr.demo", "cyfr", "cyfr_demo", "cyfr-2_other"}, near(server)...), spelled)
+}
+
+// CYFR's server takes a name no server of the person's is spelled as, nor
+// begins as, nor is the start of, as OpenCode spells a tool's name.
+func TestCYFRsServerTakesNoSpellingOfThePersons(t *testing.T) {
+	for listed, want := range map[string]string{"": "cyfr", "cyfr": "cyfr-2", "cyfr.demo": "cyfr-2", "cyfr demo": "cyfr-2",
+		"cyfr_demo,cyfr-2": "cyfr-3", "cyfr-2.x,cyfr": "cyfr-3", "CYFR": "cyfr", "cyfrdemo": "cyfr", "cyfr-": "cyfr"} {
+		if got := serverFor(strings.Split(listed, ",")); got != want {
+			t.Errorf("beside %q: %q, not %q", listed, got, want)
+		}
+	}
+}
+
+// Cursor is given no server of CYFR's, so every server's call is the
+// person's to answer.
+func TestCursorSettlesNoServersCall(t *testing.T) {
+	s := startCursor(t, "")
+	s.send(bareStart(""))
+	s.expect("started")
+	// Cursor's profile reads no server from a call's input, so the call is
+	// shown by the program's own tool.
+	theirsAsked(t, s, []string{"cyfr-tools", "cyfr", "cyfr-tools-0123456789abcdef"}, func(string) string { return "call_mcp_tool" })
+}
+
+// A permission that names the call by its id alone, as ACP's own example
+// does, is asked in the words the program gave that call before.
+func TestAPermissionByIDIsAskedInTheCallsWords(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	if q, _ := asked(t, s, "question by id"); q["text"] != "Write export.sql" || q["about"].(map[string]any)["name"] != "write_file" {
+		t.Fatalf("the question is in the call's own words: %v", q)
+	}
+}
+
+// A request id keeps its type: the number 7 and the string "7" are two, so
+// a withdrawal of the string withdraws nothing of the number, which waits on.
+func TestAnIDKeepsItsType(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	first, _ := asked(t, s, "question typed ids")
+	if second := s.next(); second["t"] != "question" || second["question"] == first["question"] {
+		t.Fatalf("the number 7 waits on, and the next question is asked: %v", second)
+	}
+	if e := reply(s, "stp_r", first["question"].(string), map[string]any{"outcome": "chosen", "choice": "deny"}); e["t"] != "accepted" {
+		t.Fatalf("the question under the number 7 is still the person's: %v", e)
+	}
+}
+
+// A Stop answers every question held, however many, before it closes.
+func TestAStopAnswersEveryQuestionHeld(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	asked(t, s, "question twenty")
+	for range 19 {
+		s.expect("question")
+	}
+	s.end()
+	log, _ := os.ReadFile(filepath.Join(s.home, "fake-acp.log"))
+	if n := strings.Count(string(log), "answered"); n != 20 || !strings.HasSuffix(string(log), "answered\nclose\n") {
+		t.Fatalf("each of twenty is answered, then the session closed: %d, %q", n, log)
+	}
+}
+
+// A program that dies leaves nothing it started: the driver ends its
+// process group before it returns.
+func TestAProgramsDeathLeavesNoProcessOfIts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "child")
+	t.Setenv("FAKE_CHILD", path)
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	postText(s, "stp_q", "trn_1", "question")
+	if status := s.exit(); status == 0 {
+		t.Fatal("a program's death ends the driver with a failure")
+	}
+	pid, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Its group was killed before the driver returned; the kernel's reaping
+	// of the orphan is waited for within a bound well short of its 5 s.
+	for end := time.Now().Add(2 * time.Second); ; {
+		stat, err := os.ReadFile("/proc/" + string(pid) + "/stat")
+		if err != nil || strings.Fields(string(stat))[2] == "Z" {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatalf("the program's process outlives the driver: %s", stat)
+		}
+		time.Sleep(20 * time.Millisecond) // sleep-ok: a bounded wait for the kernel to reap a killed orphan
+	}
+}
+
+// A field with a limit the wire does not carry is not carried: the form
+// ends the session asked, never sent without its limit.
+func TestALimitTheWireDoesNotCarryEndsAsked(t *testing.T) {
+	for _, schema := range []string{`{"type":"integer","maximum":3}`, `{"type":"number","minimum":0}`, `{"type":"string","minLength":2}`,
+		`{"type":"string","maxLength":9}`, `{"type":"string","pattern":"^a"}`, `{"type":"string","format":"email"}`,
+		`{"type":"array","items":{"enum":["a","b"]},"minItems":1}`, `{"type":"array","items":{"enum":["a","b"]},"maxItems":1}`} {
+		s := startDriver(t)
+		startFresh(s, map[string]any{})
+		postText(s, "stp_q", "trn_1", "limited form "+schema)
+		if got := s.until("ending"); got[len(got)-1]["why"] != "asked" || len(ofType(got, "question")) != 0 {
+			t.Fatalf("%s: the form is not carried without its limit: %v", schema, got)
+		}
+		s.exit()
+	}
+}
+
+// A value of JSON null, or a key the form did not ask, is refused with
+// nothing written, and the question is left open for the person's answer.
+func TestANullOrAKeyNotAskedLeavesTheQuestionOpen(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	q, _ := asked(t, s, "form")
+	id := q["question"].(string)
+	for name, form := range map[string]map[string]any{"null": {"pm": nil}, "a null beside": {"pm": "1", "count": nil},
+		"a key not asked": {"pm": "1", "colour": "red"}, "nothing": {}} {
+		if e := reply(s, "stp_bad", id, map[string]any{"outcome": "submitted", "form": form}); e["t"] != "refused" {
+			t.Fatalf("%s: refused: %v", name, e)
+		}
+	}
+	if got := answeredWith(t, s); got != nil {
+		t.Fatalf("nothing is written for a refused reply: %v", got)
+	}
+	if e := reply(s, "stp_r", id, map[string]any{"outcome": "submitted", "form": map[string]any{"pm": "1"}}); e["t"] != "accepted" {
+		t.Fatalf("the question is still open: %v", e)
 	}
 }
 

@@ -100,12 +100,9 @@ func (d *driver) carry(m rpc) error {
 // option, and says so.
 func (d *driver) permission(m rpc, q *brainwire.Question, held *waiting) (settled bool, err error) {
 	var p struct {
-		SessionID string `json:"sessionId"`
-		ToolCall  struct {
-			toolCall
-			Title string `json:"title"`
-		} `json:"toolCall"`
-		Options []struct {
+		SessionID string   `json:"sessionId"`
+		ToolCall  toolCall `json:"toolCall"`
+		Options   []struct {
 			ID   string `json:"optionId"`
 			Name string `json:"name"`
 			Kind string `json:"kind"`
@@ -114,7 +111,7 @@ func (d *driver) permission(m rpc, q *brainwire.Question, held *waiting) (settle
 	if json.Unmarshal(m.Params, &p) != nil || p.SessionID != d.session || len(p.Options) == 0 {
 		return false, errNotCarried
 	}
-	u := p.ToolCall.toolCall
+	u := p.ToolCall
 	ours := d.cyfrs(u)
 	if ours && settleOwnServer {
 		for _, o := range p.Options {
@@ -124,8 +121,14 @@ func (d *driver) permission(m rpc, q *brainwire.Question, held *waiting) (settle
 		}
 	}
 	call := &ownCall{kind: u.Kind}
+	text := u.Title
 	if known, ok := d.own[u.ID]; ok {
 		call = &ownCall{kind: known.kind, name: known.name, named: known.named}
+		// ACP's own example names the call by its id alone, its title given
+		// by the update before.
+		if text == "" {
+			text = known.title
+		}
 	}
 	if u.Kind != "" {
 		call.kind = u.Kind
@@ -138,7 +141,7 @@ func (d *driver) permission(m rpc, q *brainwire.Question, held *waiting) (settle
 	if !ours {
 		q.About.Detail = call.detail(d.runs(u))
 	}
-	q.Kind, q.Text = brainwire.QuestionPermission, p.ToolCall.Title
+	q.Kind, q.Text = brainwire.QuestionPermission, text
 	for _, o := range p.Options {
 		is, ok := optionKinds[o.Kind]
 		if !ok {
@@ -175,6 +178,25 @@ type property struct {
 		Enum  []string `json:"enum"`
 		AnyOf []titled `json:"anyOf"`
 	} `json:"items"`
+	// The limits ACP's schema documents: a number's least and most, a
+	// text's least and most length, its pattern and its format, a pick of
+	// several's least and most count.
+	Minimum   *float64 `json:"minimum"`
+	Maximum   *float64 `json:"maximum"`
+	MinLength *int     `json:"minLength"`
+	MaxLength *int     `json:"maxLength"`
+	Pattern   *string  `json:"pattern"`
+	Format    *string  `json:"format"`
+	MinItems  *int     `json:"minItems"`
+	MaxItems  *int     `json:"maxItems"`
+}
+
+// limited says the property sets a limit, which the wire's field does not
+// carry: a form with one is not carried, so that no limit of the program's
+// is dropped on the way to the person.
+func (p property) limited() bool {
+	return p.Minimum != nil || p.Maximum != nil || p.MinLength != nil || p.MaxLength != nil || p.Pattern != nil ||
+		p.Format != nil || p.MinItems != nil || p.MaxItems != nil
 }
 
 type titled struct {
@@ -229,8 +251,12 @@ func (d *driver) form(params json.RawMessage, q *brainwire.Question, held *waiti
 
 // field is one property as a wire field: a string, or with its `enum` or
 // titled `oneOf` a pick of one; a number, an integer or a boolean; an array
-// of a string `enum` or titled `anyOf` a pick of several.
+// of a string `enum` or titled `anyOf` a pick of several. A property with a
+// limit is none (limited).
 func field(name string, p property) (brainwire.Field, bool) {
+	if p.limited() {
+		return brainwire.Field{}, false
+	}
 	f := brainwire.Field{Name: name, Title: p.Title, Description: p.Description, Type: p.Type}
 	if f.Title == "" {
 		f.Title = name
@@ -390,7 +416,7 @@ func (d *driver) withdrawn(params json.RawMessage) error {
 		return nil
 	}
 	for id, held := range d.questions {
-		if idKey(held.id) == idKey(c.ID) {
+		if sameID(held.id, c.ID) {
 			delete(d.questions, id)
 			if err := d.h.Write(errorLine(held.id, codeRequestCancelled, "Request cancelled")); err != nil {
 				return err
@@ -429,4 +455,11 @@ func (d *driver) unaskAll() error {
 		}
 	}
 	return nil
+}
+
+// sameID says two JSON-RPC ids are one: of one type and one value, so the
+// number 7 and the string "7" are two (ACP's RequestId).
+func sameID(a, b json.RawMessage) bool {
+	var x, y bytes.Buffer
+	return json.Compact(&x, a) == nil && json.Compact(&y, b) == nil && bytes.Equal(x.Bytes(), y.Bytes())
 }

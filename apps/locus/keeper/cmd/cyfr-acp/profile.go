@@ -7,7 +7,6 @@ package main
 
 import (
 	"encoding/json"
-	"strings"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
@@ -217,9 +216,16 @@ var opencode = &profile{
   }
 }
 `}},
+	// A call of CYFR's is one whose name is, exactly, the name OpenCode
+	// spells for one of the start's tools on CYFR's server (openCodeName);
+	// any other, a person's server's whatever its name, is not.
 	mcpCall: func(d *driver, name string, _ json.RawMessage) (string, string, bool) {
-		tool, ours := strings.CutPrefix(name, d.server+"_")
-		return d.server, tool, ours && d.server != ""
+		for _, t := range d.tools {
+			if d.server != "" && name == openCodeName(d.server)+"_"+openCodeName(t.Name) {
+				return d.server, t.Name, true
+			}
+		}
+		return "", "", false
 	},
 	command: "command",
 	counts: map[string][]string{"input_tokens": {"inputTokens"}, "output_tokens": {"outputTokens", "thoughtTokens"},
