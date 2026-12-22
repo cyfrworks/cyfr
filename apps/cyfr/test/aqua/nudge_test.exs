@@ -516,6 +516,82 @@ defmodule Aqua.NudgeTest do
     assert state(ctx, workspace.id) == "needs_you"
   end
 
+  test "a permission card nobody answers: no line joins its turn as the card's wait runs out",
+       %{ctx: ctx, daily: daily} do
+    # Between two of the loop's reads of the card, a second apart, so the
+    # turn is still open for a while past the deadline.
+    Prima.Test.Env.put_app_env(:cyfr, :ask_wait_ms, 3_500)
+    {:ok, soul} = Arca.get(actor(ctx), Aqua.Files.Path.soul_file())
+    held = String.replace(soul, "title: Aqua\n", "title: Aqua\ntools_mode: manual\n")
+    refute held == soul
+    :ok = Arca.put(actor(ctx), Aqua.Files.Path.soul_file(), held)
+
+    keep = %{"action" => "keep", "name" => "kept", "content" => "remember this"}
+    script!([call("k1", "notes", keep), reply("Kept.")])
+    {workspace, opening} = open!(ctx, daily)
+
+    card = fn ->
+      Arca.Repo.one(from(q in Arca.Schemas.Question, where: q.athanor_id == ^ctx.athanor_id))
+    end
+
+    wait_until(fn -> match?(%{state: "open"}, card.()) end, 20_000, "the card")
+    :ok = aged!(ctx)
+
+    wait_until(
+      fn ->
+        assert tick(ctx) == %{}
+        match?({:ok, %{status: status}} when status != "running", Tape.turn(ctx, opening))
+      end,
+      20_000,
+      "the turn to stop unanswered"
+    )
+
+    assert %{state: "left"} = card.()
+    assert nudges(ctx, workspace.id) == []
+    assert length(sent()) == 1
+  end
+
+  test "Aqua's own wait until a time it named is not cut short by a nudge, however long; one whose " <>
+         "time is long past is",
+       %{ctx: ctx, daily: daily} do
+    until = DateTime.utc_now() |> DateTime.add(3_600, :second) |> DateTime.to_iso8601()
+
+    script!([
+      call("w1", "aqua", %{"action" => "wait", "until" => until}),
+      reply("Checked.")
+    ])
+
+    {workspace, opening} = open!(ctx, daily)
+
+    waiting = fn ->
+      Arca.Repo.one(
+        from(s in TurnStep,
+          where: s.turn_id == ^opening and s.tool == "aqua" and s.action == "wait",
+          where: s.dispatch_state == "dispatched"
+        )
+      )
+    end
+
+    wait_until(fn -> waiting.() != nil end, 20_000, "Aqua's wait")
+
+    for _period <- 1..3 do
+      :ok = aged!(ctx)
+      assert tick(ctx) == %{}
+    end
+
+    assert nudges(ctx, workspace.id) == []
+    assert %{message_id: call} = waiting.()
+    assert length(sent()) == 1
+
+    {:ok, row} = Tape.message(ctx, call)
+    due = Jason.encode!(put_in(Tape.payload(row), ["arguments", "until"], past()))
+    from(m in Message, where: m.id == ^call) |> Arca.Repo.update_all(set: [payload: due])
+
+    assert %{"joined" => 1} = tick(ctx)
+    await_status(ctx, opening, "completed")
+    assert List.last(sent()) =~ Nudge.nudge_line()
+  end
+
   defp unread(ctx, thread_id) do
     {:ok, thread} = Threads.get(actor(ctx), thread_id)
     {:ok, unread} = Threads.unread(actor(ctx), thread)

@@ -25,9 +25,10 @@ defmodule Aqua.Nudge do
   its own thread's next turns or the request its crew member works on; any
   other work there still is. What has happened is a post, a step
   starting or ending, a turn accepted or ended and a wait on the person
-  ended; Aqua's own silence is
-  silence, and a page's own calls, reads,
-  read marks, this process's reads, a delivery's receipt and output
+  ended, by their answer, at its deadline or with what asked; a turn that
+  waits until a time it named (`aqua.wait`) is not silent before that
+  time. Aqua's own silence is silence, and a page's own calls, reads, read
+  marks, this process's reads, a delivery's receipt and output
   streamed and not recorded are no activity
   (`Arca.TurnStorage.nudge/3`). It goes to the thread alone, never through
   the daily thread.

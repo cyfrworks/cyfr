@@ -2350,9 +2350,9 @@ defmodule Arca.TurnStorage do
 
   # Whether nothing has happened in the workspace thread or a crew thread
   # under it for `seconds`, by the database's clock: no post, no step
-  # starting or ending, no turn accepted or ended and no wait on its person
-  # ended there since. A
-  # nudge, a page's call and its result, a page's steps and a turn a
+  # starting or ending, no turn accepted or ended, no wait on its person
+  # ended there since and no turn's own wait for a time still to come then
+  # (`waits_past?/3`). A nudge, a page's call and its result, a page's steps and a turn a
   # page's call opened in any of them are no activity
   # of the thread's, as they are no work of it (`room_turns/2`), and
   # neither is what is read, a read mark, the timer's own reads, a
@@ -2394,7 +2394,34 @@ defmodule Arca.TurnStorage do
         from(t in subquery(turns), where: t.accepted_at > ^since or t.ended_at > ^since)
       ],
       &Arca.Repo.exists?/1
-    ) or Arca.Questions.answered_since?(actor, open_ids(athanor_id, workspace), since)
+    ) or waits_past?(athanor_id, turns, since) or
+      Arca.Questions.wait_ended_since?(actor, open_ids(athanor_id, workspace), since, except)
+  end
+
+  # Whether a running turn of `turns` is in a wait it called for
+  # (`aqua.wait`) until a time after `since`, as its call's row names it: a
+  # turn waiting as it said it would is not silent before that time.
+  # arca:db-raise-ok inside the caller's transaction
+  defp waits_past?(athanor_id, turns, since) do
+    from(s in TurnStep,
+      join: t in subquery(from(t in turns, where: t.status == "running")),
+      on: t.id == s.turn_id,
+      join: m in Message,
+      on: m.id == s.message_id and m.athanor_id == s.athanor_id,
+      where: s.athanor_id == ^athanor_id,
+      where: s.tool == "aqua" and s.action == "wait" and s.dispatch_state == "dispatched",
+      where: is_nil(s.purpose) or s.purpose != "page",
+      select: m.payload
+    )
+    |> Arca.Repo.all()
+    |> Enum.any?(fn payload ->
+      with %{"arguments" => %{"until" => until}} when is_binary(until) <- decode(payload),
+           {:ok, due, _offset} <- DateTime.from_iso8601(until) do
+        DateTime.after?(due, since)
+      else
+        _no_time -> false
+      end
+    end)
   end
 
   @doc """

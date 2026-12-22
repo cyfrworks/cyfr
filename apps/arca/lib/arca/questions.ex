@@ -21,7 +21,7 @@ defmodule Arca.Questions do
   the transaction that removes its releases, which may hold no person;
   so are `purge_runs!/2` and `purge_turns!/2`, steps of a purge,
   `close_turn!/2`, a step of a turn's end, `waiting_turns!/2` and
-  `answered_since?/3`, the nudge's reads of a room's turns, `by_step/3`, a
+  `wait_ended_since?/4`, the nudge's reads of a room's turns, `by_step/3`, a
   step's ask's read, and `entry_uses/2`, the vault's.
 
   ## A question's life
@@ -986,20 +986,28 @@ defmodule Arca.Questions do
   end
 
   @doc """
-  Whether a question of the turns `turn_ids`, as `waiting_turns!/2` reads
-  them, that had waited was answered after `since`, by its person or by
-  the standing answer they gave. An in-transaction helper.
+  Whether the wait of a question of the turns `turn_ids`, as
+  `waiting_turns!/2` reads them, ended after `since`: answered, by its
+  person or by the standing answer they gave, ended with what asked it, or
+  past its deadline on the database's clock. Of the turn `except` only an
+  answer counts. An in-transaction helper.
   """
-  @spec answered_since?(Prima.Actor.t(), [String.t()], DateTime.t()) :: boolean()
+  @spec wait_ended_since?(Prima.Actor.t(), [String.t()], DateTime.t(), String.t()) :: boolean()
   # arca:db-raise-ok inside the caller's transaction
-  def answered_since?(actor, turn_ids, %DateTime{} = since)
-      when athanor(actor) and is_list(turn_ids) do
+  def wait_ended_since?(actor, turn_ids, %DateTime{} = since, except)
+      when athanor(actor) and is_list(turn_ids) and is_binary(except) do
     Arca.Repo.Errors.bound!(actor)
+    now = Arca.ServerMetaStorage.now!()
 
     actor
     |> of_turns(turn_ids)
-    |> where([q], q.state in ^@answers and q.decided_at > ^since)
-    |> where([q], q.decided_at > q.opened_at)
+    |> where([q, e], q.state in ^@answers or coalesce(q.turn_id, e.turn_id) != ^except)
+    |> where(
+      [q],
+      (q.state in ^["ended" | @answers] and q.decided_at > ^since and
+         q.decided_at > q.opened_at) or
+        (q.state in ^@waiting and q.deadline > ^since and q.deadline <= ^now)
+    )
     |> Arca.Repo.exists?()
   end
 

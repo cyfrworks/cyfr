@@ -253,7 +253,7 @@ defmodule Arca.NudgeStorageTest do
           {Message, [:inserted_at, :resolved_at]},
           {Turn, [:accepted_at, :ended_at]},
           {TurnStep, [:started_at, :ended_at]},
-          {Question, [:opened_at, :decided_at]}
+          {Question, [:opened_at, :decided_at, :deadline]}
         ],
         [key] = schema.__schema__(:primary_key),
         field <- fields,
@@ -379,6 +379,44 @@ defmodule Arca.NudgeStorageTest do
 
   defp allowed!(actor, _turn, card) do
     {:ok, _} = Arca.Questions.answer(actor, card.ref, "allowed", nil, verify: fn -> :ok end)
+  end
+
+  # A card's deadline comes with no answer: the database's clock reads past
+  # it.
+  defp run_out!(_actor, card) do
+    from(q in Question, where: q.ref == ^card.ref)
+    |> Arca.Repo.update_all(set: [deadline: DateTime.add(DateTime.utc_now(), -1, :second)])
+  end
+
+  # The run that asked by `card` ends, which closes the card.
+  defp run_ended!(actor, card) do
+    {:ok, [_]} =
+      Arca.Repo.transaction(fn -> Arca.Questions.close_run!(actor, card.execution_id) end)
+  end
+
+  # `turn` calls `aqua.wait` until `until`, and its handler waits.
+  defp waits_until!(actor, turn, until) do
+    {:ok, step} =
+      TurnStorage.put_step(actor, turn.id, %{
+        kind: "tool",
+        purpose: "chat",
+        tool: "aqua",
+        action: "wait",
+        idempotency_key: "call:wait",
+        fence: turn.fence,
+        call: %{
+          kind: "tool_call",
+          content: "aqua.wait",
+          payload: %{
+            "tool" => "aqua",
+            "action" => "wait",
+            "arguments" => %{"until" => DateTime.to_iso8601(until)}
+          }
+        }
+      })
+
+    {:ok, _} = TurnStorage.dispatch_step(actor, step.id, Map.put(@grant, :fence, turn.fence))
+    step
   end
 
   # The nudge as the tick sends it, bound to the work the thread's view
@@ -599,6 +637,106 @@ defmodule Arca.NudgeStorageTest do
         :ok = aged!(actor)
         assert {:ok, %{joined: false}} = nudge(actor, workspace, held)
       end
+    end
+
+    test "a permission card's wait that ends with no answer ends as an answered one does: the silence is measured from there",
+         %{actor: actor, daily: daily, held: held} do
+      for {what, card, ended} <- [
+            {"a step's, at its deadline", &card_of_step!/2, [&run_out!/2]},
+            {"a run's, at its deadline", &card_of_run!/2, [&run_out!/2]},
+            {"a run's, left as its run ends", &card_of_run!/2, [&run_out!/2, &run_ended!/2]},
+            {"a run's, ended with its run", &card_of_run!/2, [&run_ended!/2]}
+          ],
+          {whose, member} <- [{"Aqua's turn", nil}, {"a crew member's turn", "reviewer"}] do
+        workspace = at_rest!(actor, daily)
+
+        thread =
+          if member do
+            asked!(actor, workspace)
+            {:ok, child} = Threads.crew_thread(actor, workspace.id, member)
+            child
+          else
+            workspace
+          end
+
+        asked = card.(actor, running!(actor, thread))
+        :ok = aged!(actor)
+        assert {:error, :nothing_in_flight} = nudge(actor, workspace, held)
+
+        for ends <- ended, do: ends.(actor, asked)
+        assert {what, whose, nudge(actor, workspace, held)} == {what, whose, {:error, :not_quiet}}
+
+        :ok = aged!(actor)
+        joined? = is_nil(member)
+        assert {:ok, %{joined: ^joined?}} = nudge(actor, workspace, held)
+      end
+    end
+
+    test "a card of the turn that carried the nudge whose wait ends with no answer earns no other",
+         %{actor: actor, daily: daily, held: held} do
+      workspace = at_rest!(actor, daily)
+      turn = running!(actor, workspace)
+      :ok = aged!(actor)
+      assert {:ok, %{joined: true}} = nudge(actor, workspace, held)
+      {:ok, _} = TurnStorage.drain_steer(actor, turn.id, %{fence: turn.fence})
+      answered!(actor, turn, model_step!(actor, turn, "answer"))
+
+      run_out!(actor, card_of_run!(actor, turn))
+      :ok = aged!(actor)
+      assert {:error, :answered} = nudge(actor, workspace, held)
+    end
+
+    test "a turn that waits until a time it named is not silent before that time, Aqua's own or a crew member's; from it the silence is measured",
+         %{actor: actor, daily: daily, held: held} do
+      for member <- [nil, "reviewer"] do
+        workspace = at_rest!(actor, daily)
+
+        thread =
+          if member do
+            asked!(actor, workspace)
+            {:ok, child} = Threads.crew_thread(actor, workspace.id, member)
+            child
+          else
+            workspace
+          end
+
+        turn = running!(actor, thread)
+        step = waits_until!(actor, turn, DateTime.add(DateTime.utc_now(), 3_600, :second))
+
+        for _period <- 1..3 do
+          :ok = aged!(actor)
+          assert {:error, :not_quiet} = nudge(actor, workspace, held)
+        end
+
+        # Its time has come and the turn says nothing: silent once the
+        # quiet period has passed from there.
+        due!(step, 60)
+        assert {:error, :not_quiet} = nudge(actor, workspace, held)
+        due!(step, @quiet + 60)
+        joined? = is_nil(member)
+        assert {:ok, %{joined: ^joined?}} = nudge(actor, workspace, held)
+      end
+    end
+
+    test "a wait whose turn ended holds nothing: other work gone silent is nudged",
+         %{actor: actor, daily: daily, held: held} do
+      workspace = at_rest!(actor, daily)
+      turn = running!(actor, workspace)
+      waits_until!(actor, turn, DateTime.add(DateTime.utc_now(), 3_600, :second))
+      cancel!(actor, turn)
+      asked!(actor, workspace)
+      :ok = aged!(actor)
+      assert {:ok, %{joined: false}} = nudge(actor, workspace, held)
+    end
+
+    # The time a wait's step named, moved to `ago` seconds past.
+    defp due!(step, ago) do
+      until = DateTime.utc_now() |> DateTime.add(-ago, :second) |> DateTime.to_iso8601()
+
+      from(m in Message, where: m.id == ^step.message_id)
+      |> Arca.Repo.update_all(
+        set: [payload: Jason.encode!(%{"arguments" => %{"until" => until}})]
+      )
     end
 
     test "the person's answer to a question of the turn that carried the nudge starts a new stretch",
