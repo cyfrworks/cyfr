@@ -3528,16 +3528,12 @@ defmodule Aqua.ProgramTest do
          %{ctx: ctx, thread: thread, row: row, fake: fake, user: user} do
       actor = Sanctum.Context.actor(ctx)
       :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.threads(actor, user.user_id))
-      :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, thread.id))
       id = thread.id
 
       %{turn: turn, loop: loop, input: input, row: asked} =
         asking!(ctx, thread, row, fake, permission())
 
-      # The question's own announcement follows its row, from the one
-      # process that commits both.
-      through_question!()
-      assert_receive %Cyfr.Bus.ThreadListed{kind: :daily, id: ^id}
+      assert_receive %Cyfr.Bus.ThreadListed{kind: :daily, id: ^id, waits_on_you: true}
       flush_listed(id)
       :ok = Tape.reply(ctx, thread.id, asked.id, %{outcome: "chosen", choice: "allow_once"})
       assert %{"t" => "reply", "id" => reply_id} = sent()
@@ -3548,21 +3544,10 @@ defmodule Aqua.ProgramTest do
       say(fake, row, %{"t" => "accepted", "id" => reply_id})
       committed!(ctx, thread, 6)
       assert question_row!(ctx, thread).status == "answered"
-      assert_receive %Cyfr.Bus.ThreadListed{kind: :daily, id: ^id}
+      assert_receive %Cyfr.Bus.ThreadListed{kind: :daily, id: ^id, waits_on_you: false}
 
       say(fake, row, idle(turn, [input.id]))
       assert :completed = Task.await(loop, 30_000)
-    end
-
-    # The bus's messages in the order they came, up to the question's row.
-    defp through_question! do
-      receive do
-        %Cyfr.Bus.ThreadEvent{kind: :message, data: %{kind: "question", status: "pending"}} -> :ok
-        %Cyfr.Bus.ThreadEvent{} -> through_question!()
-        %Cyfr.Bus.ThreadListed{} -> through_question!()
-      after
-        10_000 -> flunk("the question's row was never told")
-      end
     end
 
     defp flush_listed(id) do
