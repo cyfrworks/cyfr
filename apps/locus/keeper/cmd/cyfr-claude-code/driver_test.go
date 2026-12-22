@@ -980,15 +980,43 @@ func TestAReplyWithANullOrAKeyNotAskedIsRefusedAndTheQuestionStaysOpen(t *testin
 	}
 }
 
-// A limit a form's field has that the wire does not carry is never dropped:
-// the question ends the turn asked.
-func TestAFieldsLimitTheWireDoesNotCarryEndsTheTurnAsked(t *testing.T) {
+// Each limit MCP documents for a form's field goes out on the wire beside its
+// type: a number's least and most, a text's least and most length and its
+// format, a multi-pick's least and most count.
+func TestAFormsFieldsCarryTheLimitsTheirServerDocuments(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
-	postText(s, "stp_post", "ask bounded")
-	got := s.until("ending")
-	if got[len(got)-1]["why"] != "asked" || strings.Contains(s.output(), `"t":"question"`) {
-		t.Fatalf("the question is not carried and the turn ends asked: %v", got)
+	q := questionOf(t, s, "ask bounded")
+	want := []any{
+		map[string]any{"name": "count", "title": "count", "type": "integer", "minimum": 1.0, "maximum": 3.0},
+		map[string]any{"name": "share", "title": "share", "type": "number", "minimum": 0.5, "maximum": 2.5},
+		map[string]any{"name": "name", "title": "name", "type": "string", "min_length": 2.0, "max_length": 40.0},
+		map[string]any{"name": "mail", "title": "mail", "type": "string", "format": "email"},
+		map[string]any{"name": "site", "title": "site", "type": "string", "format": "uri"},
+		map[string]any{"name": "day", "title": "day", "type": "string", "format": "date"},
+		map[string]any{"name": "at", "title": "at", "type": "string", "format": "date-time"},
+		map[string]any{"name": "sizes", "title": "sizes", "type": "enums", "min_items": 1.0, "max_items": 2.0,
+			"options": []any{map[string]any{"value": "s", "label": "s"}, map[string]any{"value": "l", "label": "l"}}},
+	}
+	if got := q["form"].(map[string]any)["fields"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("each limit is carried beside its type:\n%v\nnot\n%v", got, want)
+	}
+}
+
+// A limit the wire does not carry is never dropped: a pattern, a step, an
+// exclusive bound, another format, a count that is no whole number. The
+// question ends the turn asked.
+func TestAFieldsLimitTheWireDoesNotCarryEndsTheTurnAsked(t *testing.T) {
+	for _, words := range []string{"ask patterned", "ask stepped", "ask above", "ask host", "ask half picks"} {
+		t.Run(words, func(t *testing.T) {
+			s := startDriver(t)
+			startFresh(s, map[string]any{})
+			postText(s, "stp_post", words)
+			got := s.until("ending")
+			if got[len(got)-1]["why"] != "asked" || strings.Contains(s.output(), `"t":"question"`) {
+				t.Fatalf("the question is not carried and the turn ends asked: %v", got)
+			}
+		})
 	}
 }
 

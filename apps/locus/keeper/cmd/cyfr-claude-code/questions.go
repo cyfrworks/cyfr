@@ -42,7 +42,8 @@ import (
 //     outcomes, so it can be declined.
 //
 // What none of these shapes carries (a form of URL mode, a schema of other
-// types, a question past the wire's bounds) ends the turn `asked`.
+// types, a limit the wire does not carry, a question past the wire's bounds)
+// ends the turn `asked`.
 
 // rejected is the message a Reject gives Claude: the documentation's own.
 const rejected = "User declined"
@@ -193,7 +194,7 @@ func elicitation(a asking, q *brainwire.Question, held *question) bool {
 	form := &brainwire.Form{}
 	for _, key := range orderedKeys(whole["properties"]) {
 		var p property
-		if json.Unmarshal(schema.Properties[key], &p) != nil {
+		if json.Unmarshal(schema.Properties[key], &p) != nil || !carried(schema.Properties[key]) {
 			return false
 		}
 		f, ok := p.field(key)
@@ -214,13 +215,14 @@ func elicitation(a asking, q *brainwire.Question, held *question) bool {
 type property struct {
 	// Limits are what MCP's schema documents beyond a field's type: a
 	// number's least and most, a text's least and most length and its format,
-	// a multi-pick's least and most count.
-	Minimum   json.RawMessage `json:"minimum"`
-	Maximum   json.RawMessage `json:"maximum"`
-	MinLength json.RawMessage `json:"minLength"`
-	MaxLength json.RawMessage `json:"maxLength"`
-	MinItems  json.RawMessage `json:"minItems"`
-	MaxItems  json.RawMessage `json:"maxItems"`
+	// a multi-pick's least and most count. A count that is no whole number
+	// does not read.
+	Minimum   *float64 `json:"minimum"`
+	Maximum   *float64 `json:"maximum"`
+	MinLength *int64   `json:"minLength"`
+	MaxLength *int64   `json:"maxLength"`
+	MinItems  *int64   `json:"minItems"`
+	MaxItems  *int64   `json:"maxItems"`
 
 	Type        string   `json:"type"`
 	Title       string   `json:"title"`
@@ -241,16 +243,43 @@ type choice struct {
 	Title string `json:"title"`
 }
 
-func (p property) field(key string) (brainwire.Field, bool) {
-	f := brainwire.Field{Name: key, Title: cmpOr(p.Title, key), Description: p.Description}
-	// A limit the wire does not carry is never dropped: the question is not
-	// carried, and ends the turn asked.
-	for _, limit := range []json.RawMessage{p.Minimum, p.Maximum, p.MinLength, p.MaxLength, p.MinItems, p.MaxItems} {
-		if limit != nil {
-			return f, false
+// documented are the members of a property, and of its items, that the wire
+// carries or that are no limit (`default`, a value it starts with): any other
+// is a limit of a kind the wire does not carry, such as a pattern or a step.
+var documented = map[string]bool{"type": true, "title": true, "description": true, "format": true, "enum": true, "enumNames": true,
+	"oneOf": true, "items": true, "anyOf": true, "minimum": true, "maximum": true, "minLength": true, "maxLength": true,
+	"minItems": true, "maxItems": true, "default": true}
+
+// formats are the formats the wire carries; `password` is a secret.
+var formats = map[string]bool{"email": true, "uri": true, "date": true, "date-time": true}
+
+// carried says whether every member of a property, and of its items, is one
+// the wire carries or no limit.
+func carried(raw json.RawMessage) bool {
+	var members map[string]json.RawMessage
+	if json.Unmarshal(raw, &members) != nil {
+		return false
+	}
+	for name, value := range members {
+		if !documented[name] || name == "items" && !carried(value) {
+			return false
 		}
 	}
-	if p.Format != "" && p.Format != "password" {
+	return true
+}
+
+func (p property) field(key string) (brainwire.Field, bool) {
+	f := brainwire.Field{Name: key, Title: cmpOr(p.Title, key), Description: p.Description,
+		Minimum: p.Minimum, Maximum: p.Maximum, MinLength: p.MinLength, MaxLength: p.MaxLength, MinItems: p.MinItems, MaxItems: p.MaxItems}
+	// A limit the wire does not carry is never dropped: the question is not
+	// carried, and ends the turn asked. One beside a type the wire does not
+	// take it with is refused by the wire the same way (Conn.Ask).
+	switch {
+	case p.Format == "password":
+		f.Secret = true
+	case formats[p.Format]:
+		f.Format = p.Format
+	case p.Format != "":
 		return f, false
 	}
 	options := func(values, names []string, given []choice) []brainwire.FieldOption {
@@ -271,7 +300,7 @@ func (p property) field(key string) (brainwire.Field, bool) {
 	case p.Type == "string" && (len(p.Enum) > 0 || len(p.OneOf) > 0):
 		f.Type, f.Options = "enum", options(p.Enum, p.EnumNames, p.OneOf)
 	case p.Type == "string":
-		f.Type, f.Secret = "string", p.Format == "password"
+		f.Type = "string"
 	case p.Type == "number" || p.Type == "integer" || p.Type == "boolean":
 		f.Type = p.Type
 	case p.Type == "array" && p.Items != nil && (len(p.Items.Enum) > 0 || len(p.Items.AnyOf) > 0):

@@ -114,8 +114,21 @@ var questions = map[string]object{
 			`"pick":{"type":"string","enum":["a","b"],"enumNames":["A","B"]},"one":{"type":"string","oneOf":[{"const":"c","title":"C"}]},"many":{"type":"array","items":{"type":"string","enum":["x","y"]}}},"required":["name"]}`)}},
 	"ask by address": {"via": "elicitation", "request": object{"serverName": "s", "message": "Sign in there", "mode": "url", "url": "https://example.invalid/"}},
 	"ask nested":     {"via": "elicitation", "request": object{"serverName": "s", "message": "More", "mode": "form", "requestedSchema": object{"type": "object", "properties": object{"deep": object{"type": "object"}}}}},
-	"ask bounded": {"via": "elicitation", "request": object{"serverName": "s", "message": "How many?", "mode": "form", "requestedSchema": object{"type": "object",
-		"properties": object{"count": object{"type": "integer", "maximum": 3}}}}},
+	"ask bounded": {"via": "elicitation", "request": object{"serverName": "s", "message": "Within bounds", "mode": "form", "requestedSchema": json.RawMessage(
+		`{"type":"object","properties":{"count":{"type":"integer","minimum":1,"maximum":3},"share":{"type":"number","minimum":0.5,"maximum":2.5},` +
+			`"name":{"type":"string","minLength":2,"maxLength":40},"mail":{"type":"string","format":"email"},"site":{"type":"string","format":"uri"},` +
+			`"day":{"type":"string","format":"date"},"at":{"type":"string","format":"date-time"},` +
+			`"sizes":{"type":"array","items":{"type":"string","enum":["s","l"]},"minItems":1,"maxItems":2}}}`)}},
+	"ask patterned": {"via": "elicitation", "request": object{"serverName": "s", "message": "Code", "mode": "form", "requestedSchema": object{"type": "object",
+		"properties": object{"code": object{"type": "string", "pattern": "^[A-Z]+$"}}}}},
+	"ask stepped": {"via": "elicitation", "request": object{"serverName": "s", "message": "Step", "mode": "form", "requestedSchema": object{"type": "object",
+		"properties": object{"n": object{"type": "integer", "multipleOf": 2}}}}},
+	"ask above": {"via": "elicitation", "request": object{"serverName": "s", "message": "Above", "mode": "form", "requestedSchema": object{"type": "object",
+		"properties": object{"n": object{"type": "number", "exclusiveMinimum": 0}}}}},
+	"ask host": {"via": "elicitation", "request": object{"serverName": "s", "message": "Host", "mode": "form", "requestedSchema": object{"type": "object",
+		"properties": object{"h": object{"type": "string", "format": "hostname"}}}}},
+	"ask half picks": {"via": "elicitation", "request": object{"serverName": "s", "message": "Picks", "mode": "form", "requestedSchema": object{"type": "object",
+		"properties": object{"p": object{"type": "array", "items": object{"type": "string", "enum": []any{"a"}}, "maxItems": 1.5}}}}},
 	"ask modes": {"via": "tool", "tool": "Bash", "input": object{"command": "touch new.txt"}, "context": object{"displayName": "Bash", "suggestions": []any{
 		object{"type": "setMode", "mode": "acceptEdits", "destination": "localSettings"},
 		object{"type": "addDirectories", "directories": []any{"/tmp/test"}, "destination": "localSettings"},
@@ -436,7 +449,7 @@ func (f *fake) turn(uuid, words string) {
 			f.ran(nil, "toolu_"+name, "their server ran")
 		}
 		f.reply(uuids, "their servers ran")
-	case "ask permission", "ask outside", "ask suppressed", "ask questions", "ask form", "ask by address", "ask nested", "ask at length", "ask bounded", "ask modes":
+	case "ask permission", "ask outside", "ask suppressed", "ask questions", "ask form", "ask by address", "ask nested", "ask at length", "ask bounded", "ask modes", "ask patterned", "ask stepped", "ask above", "ask host", "ask half picks":
 		if words == "ask permission" {
 			f.assistant(nil, "msg_asking", use("toolu_asking", "Bash", object{"command": "touch new.txt"}))
 		}
