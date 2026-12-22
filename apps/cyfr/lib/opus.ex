@@ -622,9 +622,10 @@ defmodule Opus do
   defdelegate descendants_settled(instance, settled), to: Dispatch, as: :settled
 
   @doc """
-  Announce, after a turn's end committed, the step questions its one
-  terminal write closed in `athanor_id` (`Arca.TurnStorage.finish/4`'s
-  `closed_questions`), as a run's end announces its own
+  Announce, after a turn's end or pause committed, the step questions that
+  write closed in `athanor_id` (`Arca.TurnStorage.finish/4`'s and
+  `Arca.TurnStorage.pause_uncertain/3`'s `closed_questions`), as a
+  run's end announces its own
   (`Opus.Record.questions_ended/3`): a left one opens again as a left
   card, an ended one is withdrawn from its recipient's screens.
   """

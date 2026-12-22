@@ -29,9 +29,9 @@ defmodule Cyfr.Providers.Attention do
   the item it settles without a read. `removed` names the item that
   stopped waiting by its `id` and how it left by its `outcome`, every
   other field nil: `expired` for an end whose time ran out, `withdrawn`
-  for a voided confirmation, a question its run's end withdrew, a
-  withdrawn offer or a deleted schedule, and `resolved` for every other
-  end. A waiting item's `outcome` is nil. An item whose record left
+  for a voided confirmation, a question its run's end or its turn's
+  end or pause withdrew, a withdrawn offer or a deleted schedule, and
+  `resolved` for every other end. A waiting item's `outcome` is nil. An item whose record left
   untold leaves at the next refresh, which the delivery contract
   (`Compendium.Canvas.catalog/1`) makes within five minutes: an item is
   keyed by its `id`.

@@ -890,10 +890,13 @@ defmodule Aqua.Tape do
   `uncertain`, its siblings settled and the turn paused `uncertain`, in one
   transaction (`TurnStorage.pause_uncertain/3`).
   `attrs`: `:step_id`, `:generation`, `:reason`, `:content`. The aborted
-  row is broadcast after commit.
+  row is broadcast after commit, and the step questions the pause closed
+  are announced, as a turn's end does its own (`finish/4`).
   """
   @spec pause_uncertain(Context.t(), turn(), map()) ::
-          {:ok, %{turn: turn(), aborted: row(), ended_questions: [row()]}} | {:error, term()}
+          {:ok,
+           %{turn: turn(), aborted: row(), closed_questions: [map()], ended_questions: [row()]}}
+          | {:error, term()}
   def pause_uncertain(%Context{} = ctx, turn, attrs) when is_map(attrs) do
     with {:ok, %{aborted: aborted} = paused} <-
            TurnStorage.pause_uncertain(
@@ -901,6 +904,7 @@ defmodule Aqua.Tape do
              turn.id,
              attrs |> Map.put_new(:fence, turn.fence) |> standing(:retiring)
            ) do
+      Opus.questions_closed(ctx.instance, turn.athanor_id, paused.closed_questions)
       announce_lists(ctx, turn.thread_id, nil)
       broadcast(ctx, turn.thread_id, :message, aborted)
       Enum.each(paused.ended_questions, &broadcast(ctx, turn.thread_id, :message, &1))
@@ -908,7 +912,11 @@ defmodule Aqua.Tape do
     end
   end
 
-  @doc "Set down a running turn a dead runner left with an unacknowledged uncertainty (`TurnStorage.pause_recovered/3`)."
+  @doc """
+  Set down a running turn a dead runner left with an unacknowledged
+  uncertainty (`TurnStorage.pause_recovered/3`), the step questions it
+  closed announced as `pause_uncertain/3` does.
+  """
   @spec pause_recovered(Context.t(), turn(), String.t()) :: {:ok, turn()} | {:error, term()}
   def pause_recovered(%Context{} = ctx, turn, content) when is_binary(content) do
     with {:ok, paused} <-
@@ -917,6 +925,7 @@ defmodule Aqua.Tape do
              turn.id,
              standing(%{content: content, fence: turn.fence}, {:current, ctx.instance})
            ) do
+      Opus.questions_closed(ctx.instance, paused.athanor_id, paused.closed_questions)
       announce_lists(ctx, turn.thread_id, nil)
       Enum.each(paused.ended_questions, &broadcast(ctx, turn.thread_id, :message, &1))
       {:ok, paused}

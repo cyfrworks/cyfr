@@ -3063,8 +3063,8 @@ defmodule Arca.TurnStorage do
 
   # The one terminal write of a turn whose row the caller's transaction has
   # taken and whose standing it judged: the turn's open runs ended
-  # (`Arca.Execution.end_turn_runs!/2`), its open step questions closed
-  # (`Arca.Questions.close_turn!/2`), the turn ended, its reply recorded
+  # (`Arca.Execution.end_turn_runs!/2`), its waits on its person ended
+  # (`waits_ended!/3`), the turn ended, its reply recorded
   # (`:reply`; `:silent` when the room it would answer is going), and the
   # thread's claim given up before the commit, so the thread is free the
   # moment the end is visible. Answers the ended turn, the runs ended,
@@ -3088,8 +3088,7 @@ defmodule Arca.TurnStorage do
 
     in_athanor = Prima.Actor.in_athanor(actor.instance, athanor_id)
     settled = Arca.Execution.end_turn_runs!(in_athanor, turn.id)
-    closed = Arca.Questions.close_turn!(in_athanor, turn.id)
-    asked = questions_ended!(actor, turn)
+    {closed, asked} = waits_ended!(actor, turn, "ended")
     line = end_line!(actor, turn, Map.get(attrs, :line))
 
     {1, _} =
@@ -3411,11 +3410,21 @@ defmodule Arca.TurnStorage do
   step that was dispatched or uncertain at that moment; the turn is
   `paused` and its boundary moved to that row. `:fence` is required, and
   the turn's standing on its stamp alone (the moduledoc's "The turn's
-  standing"). Answers the turn, the aborted row and the question rows its
-  session's end moved (`ended_questions`).
+  standing"). A paused turn waits on nothing of its person's but their next
+  line, so its waits end as at its end: its open step questions are closed
+  (`closed_questions`, for the caller to announce after the commit) and
+  its program's are stopped with their session (`ended_questions`, their
+  rows). Answers these with the turn and the aborted row.
   """
   @spec pause_uncertain(Prima.Actor.t(), String.t(), map()) ::
-          {:ok, %{turn: map(), aborted: map(), ended_questions: [map()]}} | {:error, term()}
+          {:ok,
+           %{
+             turn: map(),
+             aborted: map(),
+             closed_questions: [Arca.Questions.closed()],
+             ended_questions: [map()]
+           }}
+          | {:error, term()}
   def pause_uncertain(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
     Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.pause_uncertain", fn ->
@@ -3440,7 +3449,7 @@ defmodule Arca.TurnStorage do
           cancel_dispatched!(athanor_id, turn, step.id, now)
           _skipped = skip_proposed!(actor, athanor_id, turn, content)
           aborted = aborted_row!(actor, athanor_id, turn, content)
-          ended = questions_ended!(actor, turn, "stopped")
+          {closed, asked} = waits_ended!(actor, turn, "stopped")
 
           {1, _} =
             from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^turn_id)
@@ -3450,7 +3459,13 @@ defmodule Arca.TurnStorage do
 
           settled!(actor, turn.thread_id)
           note_job!(actor, turn.thread_id)
-          %{turn: turn!(athanor_id, turn_id), aborted: aborted, ended_questions: ended}
+
+          %{
+            turn: turn!(athanor_id, turn_id),
+            aborted: aborted,
+            closed_questions: closed,
+            ended_questions: asked
+          }
         end)
       end)
     end)
@@ -3467,7 +3482,8 @@ defmodule Arca.TurnStorage do
   `uncertain` step is not yet covered — a covering `turn_aborted` row
   appended and the boundary moved to it. `attrs`: `:fence` (the one the
   caller read), the turn's standing (required, verified), `:content`.
-  Answers the turn, naming the question rows its session's end moved
+  Its waits on its person end as `pause_uncertain/3`'s do. Answers the
+  turn, with what was closed (`closed_questions`) and the rows moved
   (`ended_questions`).
   """
   @spec pause_recovered(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
@@ -3511,7 +3527,7 @@ defmodule Arca.TurnStorage do
                 do: aborted_row!(actor, athanor_id, turn, content).seq,
                 else: turn.window_upto_seq
 
-            ended = questions_ended!(actor, turn, "stopped")
+            {closed, asked} = waits_ended!(actor, turn, "stopped")
 
             {1, _} =
               from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^turn_id)
@@ -3526,7 +3542,10 @@ defmodule Arca.TurnStorage do
 
             settled!(actor, turn.thread_id)
             note_job!(actor, turn.thread_id)
-            athanor_id |> turn!(turn_id) |> Map.put(:ended_questions, ended)
+
+            athanor_id
+            |> turn!(turn_id)
+            |> Map.merge(%{closed_questions: closed, ended_questions: asked})
           end)
         end)
       end)
@@ -5935,12 +5954,28 @@ defmodule Arca.TurnStorage do
     |> Arca.Repo.all()
   end
 
+  # Every wait of the turn on its person ended, as it ends or is paused:
+  # its open step questions closed (`Arca.Questions.close_turn!/2`), since
+  # the calls that asked never run now, whatever the answer, and its
+  # program's questions ended as `status`. Answers both, for the caller
+  # to announce after the commit. A takeover ends the program's alone: its
+  # step still waits, and asks by the question it asked.
+  # arca:db-raise-ok inside the caller's transaction
+  defp waits_ended!(%Prima.Actor{} = actor, %Turn{} = turn, status) do
+    closed =
+      actor.instance
+      |> Prima.Actor.in_athanor(turn.athanor_id)
+      |> Arca.Questions.close_turn!(turn.id)
+
+    {closed, questions_ended!(actor, turn, status)}
+  end
+
   # Every question of the turn still pending ended: `ended` at its work's
   # end, `stopped` where its session alone ended and the work goes on (a
   # takeover, a pause): none can be answered any more. Answers the rows it moved,
   # which the caller tells the thread's viewers after the commit.
   # arca:db-raise-ok inside the caller's transaction
-  defp questions_ended!(actor, %Turn{} = turn, status \\ "ended"),
+  defp questions_ended!(actor, %Turn{} = turn, status),
     do: question_ended!(actor, turn, nil, status, nil)
 
   # Whether a pending row is the question named: every one for nil, one

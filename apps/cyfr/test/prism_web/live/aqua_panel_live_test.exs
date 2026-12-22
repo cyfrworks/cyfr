@@ -1337,6 +1337,27 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "a permission card stops reading Needs you on an open page as its turn is paused, a " <>
+         "job's and today's, whether or not its deadline has come",
+       %{conn: conn, me: me} do
+    actor = Sanctum.Context.actor(me)
+    work = workspace!(me, "Trip")
+    panel = child!(settled_desktop!(conn), "aqua-panel")
+
+    for {thread, row} <- [{work, work.id}, {today!(me), "daily"}] do
+      turn = Arca.Test.Room.start!(actor, Arca.Test.Room.person_turn!(actor, thread))
+      Arca.Test.Room.card_of_step!(actor, turn)
+      late = Arca.Test.Room.card_of_step!(actor, turn, %{step_id: "stp_2"})
+      wait_until(fn -> says(panel, row) =~ "Needs you" end)
+
+      Arca.Test.Room.run_out!(actor, late)
+      Arca.Test.Room.pause!(actor, turn)
+      wait_until(fn -> not (says(panel, row) =~ "Needs you") end)
+    end
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   defp crew_turn!(actor, room, member) do
     {_request, turn} = Arca.Test.Room.ask!(actor, room, member)
     Arca.Test.Room.start!(actor, turn)
