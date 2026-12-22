@@ -5141,7 +5141,7 @@ defmodule PrismWeb.ShellLive do
            (`keynav`). --%>
       <div id="shell-page" phx-hook="ShellPage" data-frame={shown_frame_id(@frames)} hidden></div>
 
-      <.flash_group flash={@flash} place={:desk} />
+      <.flash_group flash={@flash} updated?={@updated?} place={:desk} />
 
       <%!-- The desktop's own layer: its prompts above every frame, and the
            outcomes of the confirmations its own changes asked for. The

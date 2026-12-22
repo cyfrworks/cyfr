@@ -176,7 +176,7 @@ defmodule PrismWeb.InviteLive do
     assigns = assign(assigns, :refusal, Prima.Refusal.message(:invitation_invalid))
 
     ~H"""
-    <.flash_group flash={@flash} />
+    <.flash_group flash={@flash} updated?={@updated?} />
     <div class="min-h-screen flex items-center justify-center bg-surface-base px-4 py-8">
       <div class="max-w-md w-full space-y-6">
         <div class="text-center space-y-3">

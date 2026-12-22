@@ -8,6 +8,7 @@ import IframeBridge from "./hooks/iframe_bridge"
 import CommandPalette from "./hooks/command_palette"
 import ShellPage from "./hooks/shell_page"
 import {copy} from "./clipboard"
+import {reload} from "./reload"
 import Door from "./hooks/door"
 import PageLoadingIndicator from "./hooks/page_loading_indicator"
 import Thread from "./hooks/thread"
@@ -123,6 +124,9 @@ window.liveSocket = liveSocket
 window.addEventListener("phx:clipboard", (e) => {
   copy(e)
 })
+
+// The press of Reload, on a page whose CYFR was updated under it.
+document.addEventListener("click", (e) => reload(e))
 
 // An element drawn with JS.dispatch("phx:reveal") is brought into view as
 // it arrives, in every box that scrolls it, by the least scroll that

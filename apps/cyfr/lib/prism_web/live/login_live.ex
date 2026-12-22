@@ -593,7 +593,7 @@ defmodule PrismWeb.LoginLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <.flash_group flash={@flash} />
+    <.flash_group flash={@flash} updated?={@updated?} />
     <div
       class="min-h-screen flex items-center justify-center bg-surface-base px-4 py-8"
       data-account-directory={Sanctum.directory_url()}

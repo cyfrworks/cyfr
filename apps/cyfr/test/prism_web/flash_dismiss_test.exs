@@ -25,8 +25,8 @@ defmodule PrismWeb.FlashDismissTest do
     @impl true
     def render(assigns),
       do: ~H"""
-      <.flash_group flash={@flash} place={:desk} />
-      <.flash_group flash={@flash} />
+      <.flash_group flash={@flash} updated?={@updated?} place={:desk} />
+      <.flash_group flash={@flash} updated?={@updated?} />
       """
   end
 
@@ -38,7 +38,7 @@ defmodule PrismWeb.FlashDismissTest do
     def mount(_params, _session, socket), do: {:ok, socket, layout: false}
 
     @impl true
-    def render(assigns), do: ~H"<.flash_group flash={@flash} />"
+    def render(assigns), do: ~H"<.flash_group flash={@flash} updated?={@updated?} />"
 
     @impl true
     def handle_event("put", %{"message" => message} = params, socket),

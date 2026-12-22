@@ -11,7 +11,13 @@ config :sanctum, :caller_memo_ttl_ms, 0
 config :cyfr, CyfrWeb.Endpoint,
   http: [ip: {127, 0, 0, 1}, port: 4002],
   secret_key_base: "test-secret-key-base-minimum-64-characters-long-for-testing-only",
-  server: false
+  server: false,
+  # The script and the styling a page loads, as a release's asset digest
+  # lists them, so a page that says it holds another is told of the update.
+  cache_static_manifest_latest: %{
+    "assets/app.css" => "assets/app-suite.css",
+    "assets/app.js" => "assets/app-suite.js"
+  }
 
 # The transports' retry backoff base and one directory request's bound,
 # compiled in (`Compendium.Transport.Retry`, `Sanctum.Directory.Client`):

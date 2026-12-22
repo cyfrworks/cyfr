@@ -129,16 +129,26 @@ defmodule PrismWeb.CoreComponents do
   and a message's long words wrap within it. It is never taller than the
   screen below its place either: a long receipt scrolls inside it.
 
+  Over a page's group stands the word that the CYFR was updated
+  (`updated_bar/1`), while the page still runs the script or the styling
+  of the release before.
+
   `place` says whose group it is, as one document shows both: a page's
   (`:page`, its flashes `flash-<kind>`) stands under Settings' header, the
   desktop's (`:desk`, `desk-flash-<kind>`) above the dock, so an error of
   each is read one beneath the other and neither covers the bar.
   """
   attr :flash, :map, required: true
+
+  attr :updated?, :boolean,
+    required: true,
+    doc: "`on_mount(:flash, ...)`'s; the page's group says it"
+
   attr :place, :atom, default: :page, values: [:page, :desk]
 
   def flash_group(assigns) do
     ~H"""
+    <.updated_bar :if={@updated? and @place == :page} />
     <div
       id={"#{@place}-flashes"}
       class={[
@@ -181,6 +191,35 @@ defmodule PrismWeb.CoreComponents do
     """
   end
 
+  # Says that the CYFR was updated under this page, and loads the page
+  # afresh at a press. It stands over everything until then, so it takes a
+  # room of its own at the screen's top and what stands there moves down.
+  #
+  # The page that shows it runs the script and the styling of an earlier
+  # release, so it asks nothing new of either: its rules come with it, its
+  # classes are ones every page has long used, and Reload is a link to the
+  # page's own address, which needs no script. The page's script, where it
+  # knows the link (`js/reload.js`), reloads in its place, which keeps the
+  # address's fragment too. In the hand the canvas already starts where the
+  # head over it ends on the screen (`--head-tall`), so it moves with that.
+  defp updated_bar(assigns) do
+    ~H"""
+    <style>
+      :is(.canvas-shell, .aqua-strip, .aqua-strip-people, .aqua-panel, .aqua-panel-error, .settings-overlay, #page-flashes) { margin-top: 3rem; }
+      @media (width < 1024px) { :root:has(#aqua-panel-root[data-showing]) .canvas-shell { margin-top: 0; } }
+      #page-flashes { max-height: calc(100dvh - 7.5rem); }
+    </style>
+    <div
+      id="page-updated"
+      role="status"
+      class="fixed top-0 right-0 z-[99999] flex h-12 w-full items-center justify-center gap-3 border-b border-border-default bg-surface-raised px-4 text-note font-medium text-text-primary"
+      data-test="updated"
+    >
+      CYFR was updated. <a href="" data-reload class={button_class("primary", "sm")}>Reload</a>
+    </div>
+    """
+  end
+
   defp dismiss(kind, message),
     do: JS.push("flash:dismiss", value: %{key: kind, shown: flash_token(message)})
 
@@ -199,12 +238,24 @@ defmodule PrismWeb.CoreComponents do
   @flash_kinds ~w(info warning error)
 
   @doc """
-  Every console LiveView's dismissal of a flash (`flash/1`): the flash of
-  `key` is cleared only while the message the dismissal names is still
-  the one it holds.
+  What every console LiveView's `flash_group/1` needs. The dismissal of a
+  flash (`flash/1`): the flash of `key` is cleared only while the message
+  the dismissal names is still the one it holds. And `updated?`: whether
+  the page that joins loaded another script or styling than this release
+  serves (the `phx-track-static` elements of `PrismWeb.Layouts`), which a
+  page left open across an update did. Development serves its assets under
+  one name whatever they hold, so no page there is told.
   """
-  def on_mount(:flash, _params, _session, socket),
-    do: {:cont, Phoenix.LiveView.attach_hook(socket, :flash_dismiss, :handle_event, &dismiss/3)}
+  def on_mount(:flash, _params, _session, socket) do
+    {:cont,
+     socket
+     |> Phoenix.Component.assign(:updated?, updated?(socket))
+     |> Phoenix.LiveView.attach_hook(:flash_dismiss, :handle_event, &dismiss/3)}
+  end
+
+  # A nested view is told nothing of the document it is in, and draws none.
+  defp updated?(%{parent_pid: nil} = socket), do: Phoenix.LiveView.static_changed?(socket)
+  defp updated?(_nested), do: false
 
   defp dismiss("flash:dismiss", %{"key" => key, "shown" => shown}, socket)
        when key in @flash_kinds do
