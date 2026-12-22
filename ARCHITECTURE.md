@@ -267,7 +267,7 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 
 Prism is one screen: tinctures in frames, over them CYFR's own system layer.
 
-- **The system layer** alone presents what is asked of the person, drawing every line, confirmation, frame's request, reagent's question and page's yes or no (`PrismWeb.SystemLayer`).
+- **The system layer** alone presents what CYFR asks of the person, drawing every line, confirmation, frame's request, reagent's question and page's yes or no (`PrismWeb.SystemLayer`). A program's own question is its person's alone to answer, in its thread, and authorises nothing of CYFR's.
 - **A frame performs nothing itself.** Prism opens every frame in the sandbox Compendium's tincture rules derive, reaching data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). An app's ask runs as the person once they approve its exact preview. A canvas asks for nothing; its thread is its credential row's, never the frame's, and its card acts run unasked as the person, under their session's origin, held to its declared acts and published cards, reaching Aqua in the server's voice; a shared thread's canvas is that thread's copy, reading its cards, state and tells alone. A frame's state is kept by key for what the frame is bound to, its thread or its tincture, and a write lands only at the revision its writer read; CYFR's fixed rules decide every write (`Arca.FrameState`). Aqua's playground page reaches no data or shell. A frame's page reaches CYFR alone; its tincture reaches the outside only through a reagent it names.
 - **The layout** is the person's, stored by Arca, changed only through the gate's `layout` operation.
 
@@ -300,7 +300,7 @@ People talk in a hub's shared threads (§8), each from their own athanor there; 
 
 ## 10. Answers
 
-Work runs unattended on what its manifest declares and what its person answered always; a person is asked about each guarded call no answer covers, and about what a reagent asks. A program's own question is its person's alone to answer, and its answer authorises nothing of CYFR's. An answer says what a caller may reach through a reagent, never who may start it: a run keeps its principal, and its card goes to the person it is answered by, whatever started it. A standing answer adds no reach beyond the manifest and never stands in for a fresh confirmation.
+Work runs unattended on what its manifest declares and what its person answered always; a person is asked about each guarded call no answer covers, and about what a reagent asks. An answer says what a caller may reach through a reagent, never who may start it: a run keeps its principal, and its card goes to the person it is answered by, whatever started it. A standing answer adds no reach beyond the manifest and never stands in for a fresh confirmation.
 
 ## 11. Memory
 
