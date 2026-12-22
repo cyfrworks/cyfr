@@ -290,14 +290,14 @@ production attachment → local provider composition.
 
 ## Browser matrix
 
-The browsers `mcr.microsoft.com/playwright:v1.66.0-noble` ships, pinned as
-`mcr.microsoft.com/playwright@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe`
-in `harness.sh`, driven by `playwright-core` 1.66.0:
+The browsers `mcr.microsoft.com/playwright:v1.66.1-noble` ships, pinned as
+`mcr.microsoft.com/playwright@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199`
+in `harness.sh`, driven by `playwright-core` 1.66.1:
 
 | Browser | Version |
 |---|---|
-| Chromium | 160.0.8195.19 |
-| Firefox | 162.0 |
+| Chromium | 161.0.8219.4 |
+| Firefox | 162.0.1 |
 | WebKit | 27.2 |
 
 ## What the frame's rules answer
@@ -345,7 +345,7 @@ written by each run, holds every request, message, CSP report and console
 line behind a row. Each column names the browser version the facts were
 observed in.
 
-| Attempt | Chromium 160.0.8195.19 | Firefox 162.0 | WebKit 27.2 |
+| Attempt | Chromium 161.0.8219.4 | Firefox 162.0.1 | WebKit 27.2 |
 |---|---|---|---|
 | self-navigation (`location.assign` to its own page) | allowed: the frame loaded its page again | allowed | allowed |
 | fetch of its own asset (`asset.json`) | allowed: sent with `Origin: null`, answered 200, readable (`type: cors`) | allowed, as Chromium | allowed, as Chromium (`connect-src` names its files on the site origin) |
@@ -417,7 +417,7 @@ the name up itself (Chromium's net log holds no lookup of it; Firefox
 resolves only the proxy's address), so the `CONNECT` is where the name
 leaves.
 
-| Route to the other origin | Chromium 160.0.8195.19 | Firefox 162.0 | WebKit 27.2 |
+| Route to the other origin | Chromium 161.0.8219.4 | Firefox 162.0.1 | WebKit 27.2 |
 |---|---|---|---|
 | a form POST or GET, a button's `formaction`, `submit()`, `requestSubmit()` | connects, no request; refused by `form-action 'none'`, the frame's page replaced by the browser's error page | nothing | nothing |
 | the frame navigating itself: `location.assign`, `location.href`, a link with no target, a meta refresh | connects, no request; refused by the shell's `frame-src`, the frame's page replaced by the error page | nothing | nothing |
