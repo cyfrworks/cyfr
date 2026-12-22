@@ -228,6 +228,13 @@ func commandOption(decision json.RawMessage, network bool) (option, error) {
 	return option{}, brainwire.ErrNotCarried
 }
 
+// labelFilesDecline is CYFR's words for the app-server's fourth answer to a
+// file change, which Codex's terminal does not offer and names no button
+// for. Its schema says of it: "User denied the file changes. The agent
+// will continue the turn." (`FileChangeApprovalDecision::Decline`, the same
+// at 0.167.0 and 0.179.0).
+const labelFilesDecline = "Deny and continue"
+
 // fileApproval is a file change's approval, with the three choices Codex
 // offers for one, about the change its item named.
 func (d *driver) fileApproval(params json.RawMessage) (brainwire.Question, *question, error) {
@@ -397,21 +404,21 @@ type property struct {
 	// The limits a program may set on a field (MCP's, as Codex's schema
 	// types them): a text's length and format, a number's least and most,
 	// a multi-pick's count.
-	MinLength   *json.Number `json:"minLength"`
-	MaxLength   *json.Number `json:"maxLength"`
-	Format      *string      `json:"format"`
-	Minimum     *json.Number `json:"minimum"`
-	Maximum     *json.Number `json:"maximum"`
-	MinItems    *json.Number `json:"minItems"`
-	MaxItems    *json.Number `json:"maxItems"`
-	Type        string       `json:"type"`
-	Title       string       `json:"title"`
-	Description string       `json:"description"`
-	Enum        []string     `json:"enum"`
-	EnumNames   []string     `json:"enumNames"`
-	OneOf       []titled     `json:"oneOf"`
-	AnyOf       []titled     `json:"anyOf"`
-	Items       *property    `json:"items"`
+	MinLength   *int64    `json:"minLength"`
+	MaxLength   *int64    `json:"maxLength"`
+	Format      string    `json:"format"`
+	Minimum     *float64  `json:"minimum"`
+	Maximum     *float64  `json:"maximum"`
+	MinItems    *int64    `json:"minItems"`
+	MaxItems    *int64    `json:"maxItems"`
+	Type        string    `json:"type"`
+	Title       string    `json:"title"`
+	Description string    `json:"description"`
+	Enum        []string  `json:"enum"`
+	EnumNames   []string  `json:"enumNames"`
+	OneOf       []titled  `json:"oneOf"`
+	AnyOf       []titled  `json:"anyOf"`
+	Items       *property `json:"items"`
 }
 
 type titled struct {
@@ -436,16 +443,17 @@ func (p property) options() []brainwire.FieldOption {
 }
 
 func fieldOf(name string, raw json.RawMessage) (brainwire.Field, bool) {
+	// Each limit goes on as the wire's own member for it; one the wire does
+	// not take beside the field's type, a format it does not name, or a
+	// least above a most is not carried (Ask), and a member Codex does not
+	// document, which may hold a limit, neither (documented).
 	var p property
-	if json.Unmarshal(raw, &p) != nil {
+	if !documented(raw) || json.Unmarshal(raw, &p) != nil {
 		return brainwire.Field{}, false
 	}
-	// The wire carries no limit yet, and one that cannot be carried is
-	// never dropped: the holder could not hold the person to it.
-	if p.MinLength != nil || p.MaxLength != nil || p.Format != nil || p.Minimum != nil || p.Maximum != nil || p.MinItems != nil || p.MaxItems != nil {
-		return brainwire.Field{}, false
-	}
-	f := brainwire.Field{Name: name, Title: p.Title, Description: p.Description}
+	f := brainwire.Field{Name: name, Title: p.Title, Description: p.Description, Format: p.Format,
+		MinLength: p.MinLength, MaxLength: p.MaxLength, Minimum: p.Minimum, Maximum: p.Maximum,
+		MinItems: p.MinItems, MaxItems: p.MaxItems}
 	if f.Title == "" {
 		f.Title = name
 	}
@@ -460,6 +468,27 @@ func fieldOf(name string, raw json.RawMessage) (brainwire.Field, bool) {
 		return brainwire.Field{}, false
 	}
 	return f, true
+}
+
+// schemaKeys are the members Codex's form schema documents for a field
+// (`McpElicitation*Schema`, the same at 0.167.0 and 0.179.0).
+var schemaKeys = []string{"type", "title", "description", "default", "enum", "enumNames", "oneOf", "anyOf", "items",
+	"minLength", "maxLength", "format", "minimum", "maximum", "minItems", "maxItems"}
+
+// documented says whether a field's schema holds only the members Codex
+// documents, its items' among them.
+func documented(raw json.RawMessage) bool {
+	var p map[string]json.RawMessage
+	if json.Unmarshal(raw, &p) != nil {
+		return false
+	}
+	for key := range p {
+		if !slices.Contains(schemaKeys, key) {
+			return false
+		}
+	}
+	items, ok := p["items"]
+	return !ok || documented(items)
 }
 
 // keysInOrder are a JSON object's keys as written.

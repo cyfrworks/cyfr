@@ -991,7 +991,13 @@ func questionOf(kind, thread, turn string) (string, map[string]any) {
 	case "form", "withdrawn":
 		return "mcpServer/elicitation/request", form(fields)
 	case "limited form":
-		return "mcpServer/elicitation/request", form(`{"type": "object", "properties": {"count": {"type": "integer", "maximum": 3}}}`)
+		return "mcpServer/elicitation/request", form(`{"type": "object", "properties": {"count": {"type": "integer", "minimum": 1, "maximum": 3}, "mail": {"type": "string", "format": "email", "minLength": 3, "maxLength": 64}, "share": {"type": "number", "minimum": 0.5}, "tags": {"type": "array", "minItems": 1, "maxItems": 2, "items": {"type": "string", "enum": ["a", "b"]}}}}`)
+	case "patterned form":
+		return "mcpServer/elicitation/request", form(`{"type": "object", "properties": {"code": {"type": "string", "pattern": "^[0-9]+$"}}}`)
+	case "misplaced limit":
+		return "mcpServer/elicitation/request", form(`{"type": "object", "properties": {"name": {"type": "string", "minimum": 1}}}`)
+	case "odd format":
+		return "mcpServer/elicitation/request", form(`{"type": "object", "properties": {"host": {"type": "string", "format": "hostname"}}}`)
 	case "unbound form":
 		params := form(fields)
 		params["turnId"] = nil

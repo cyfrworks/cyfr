@@ -86,7 +86,7 @@ func TestEachOfCodexsQuestionsIsCarriedWithItsOwnChoices(t *testing.T) {
 		{"file", "Would you like to make the following edits?",
 			map[string]any{"name": "fileChange", "kind": "edit", "detail": "notes.md"}, false,
 			[][3]any{{"0", "Yes, proceed", "allow_once"}, {"1", "Yes, and don't ask again for these files", "allow_always"},
-				{"2", labelFilesDecline, "reject_once"}, {"3", "No, and tell Codex what to do differently", "reject_once"}},
+				{"2", "Deny and continue", "reject_once"}, {"3", "No, and tell Codex what to do differently", "reject_once"}},
 			"2", `{"decision":"decline"}`},
 		{"tool once", "Allow the mine MCP server to run tool \"ask\"?",
 			map[string]any{"name": "mcpToolCall", "kind": "other"}, true,
@@ -262,11 +262,12 @@ func TestAQuestionEndsWithItsWork(t *testing.T) {
 
 // What the wire cannot carry ends the driver `asked`, answered by nobody:
 // Codex's experimental question, a form by address, a form of a field no
-// program documents or one with a limit the wire does not carry, a form
+// program documents or one with a member Codex does not document, a limit
+// beside a type the wire takes none of or a format it does not name, a form
 // tied to no work, an approval with no offered choices or one this driver
 // has no words for, and a request it does not know.
 func TestWhatTheWireCannotCarryEndsAsked(t *testing.T) {
-	for _, kind := range []string{"input", "url", "odd form", "limited form", "late form", "undecided", "new decision", "item/aNewKind/ask"} {
+	for _, kind := range []string{"input", "url", "odd form", "patterned form", "misplaced limit", "odd format", "late form", "undecided", "new decision", "item/aNewKind/ask"} {
 		t.Run(kind, func(t *testing.T) {
 			s := startDriver(t)
 			startFresh(s, map[string]any{})
@@ -391,5 +392,22 @@ func TestWhatCodexStartedDiesWithIt(t *testing.T) {
 			t.Fatalf("Codex's child outlived the driver: %s", stat)
 		}
 		time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded wait for a kill already sent to land
+	}
+}
+
+// Each limit Codex's form schema documents for a field reaches the person
+// as the wire's own member, beside its type: a number's least and most, a
+// text's length and format, a multi-pick's count.
+func TestAFormCarriesEachLimitItsProgramDocuments(t *testing.T) {
+	_, q := asking(t, "limited form")
+	want := []any{
+		map[string]any{"name": "count", "title": "count", "type": "integer", "minimum": float64(1), "maximum": float64(3)},
+		map[string]any{"name": "mail", "title": "mail", "type": "string", "format": "email", "min_length": float64(3), "max_length": float64(64)},
+		map[string]any{"name": "share", "title": "share", "type": "number", "minimum": 0.5},
+		map[string]any{"name": "tags", "title": "tags", "type": "enums", "min_items": float64(1), "max_items": float64(2), "options": []any{
+			map[string]any{"value": "a", "label": "a"}, map[string]any{"value": "b", "label": "b"}}},
+	}
+	if got := q["form"].(map[string]any)["fields"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("each limit as its own member: %v", got)
 	}
 }
