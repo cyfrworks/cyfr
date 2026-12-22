@@ -246,7 +246,11 @@ defmodule Sanctum.Providers.Question do
              description:
                "The person whose visit of a shared tincture ran; null for any other run"
            ),
-           Arg.new("shared", :boolean, required: true)
+           Arg.new("shared", :boolean, required: true),
+           text.("thread",
+             nullable: true,
+             description: "The title of the thread whose turn asks; null for a run no turn started"
+           )
          ]},
         required: true
       ),

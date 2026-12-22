@@ -15691,6 +15691,8 @@ type QuestionPendingAnswerQuestionsItemPreview struct {
 	// The person whose visit of a shared tincture ran; null for any other run
 	Visitor *string `json:"visitor"`
 	Shared  bool    `json:"shared"`
+	// The title of the thread whose turn asks; null for a run no turn started
+	Thread *string `json:"thread"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.

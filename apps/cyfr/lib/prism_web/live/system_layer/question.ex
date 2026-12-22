@@ -26,7 +26,9 @@ defmodule PrismWeb.SystemLayer.Question do
       drawn apart from CYFR's, so a summary that reads like CYFR speaking
       is still seen as the reagent's.
 
-  Every part is plain escaped text. Under it, Details, closed as each
+  Every part is plain escaped text. Under it, for a turn's question, the
+  title of the thread it asks from, as the card was handed it. Then
+  Details, closed as each
   card opens and left as the person sets it while the card is shown, and
   beside it the time the question still waits, which the browser counts
   down each second from the deadline. Opened, Details shows the exact
@@ -564,6 +566,13 @@ defmodule PrismWeb.SystemLayer.Question do
       data-line={@line && elem(@line, 0)}
       data-state={@subject.state}
     >
+      <p
+        :if={@subject.thread}
+        class="mb-3 text-note text-text-secondary [overflow-wrap:anywhere]"
+        data-test="question-thread"
+      >
+        In the thread <span class="font-semibold text-text-primary">{@subject.thread}</span>
+      </p>
       <%!-- The strongest words the layer has: the value leaves CYFR's
         hands for the reagent's. --%>
       <p

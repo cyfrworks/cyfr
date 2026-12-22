@@ -19,6 +19,7 @@ defmodule Aqua.ToolsModeTest do
 
   use ExUnit.Case, async: false
 
+  import Phoenix.LiveViewTest, only: [render_component: 2]
   import Prima.Test.Wait, only: [wait_until: 3]
 
   alias Aqua.Loop.Binding.Call
@@ -313,6 +314,66 @@ defmodule Aqua.ToolsModeTest do
     assert :ok = Aqua.Runner.stop_cancelled(ctx.instance, [ended])
     assert {:error, :not_found} = Arca.Questions.get(actor, card)
     assert_receive {:question, :withdrawn, ^card}
+  end
+
+  test "a turn's card names the thread it asks from, without opening Details: two jobs' cards " <>
+         "differ by it, a crew member's names the work it is for, and a rename is read",
+       %{ctx: ctx} do
+    actor = Sanctum.Context.actor(ctx)
+
+    [board, letters] =
+      for title <- ["Kanban board", "Thank-you letters"] do
+        {:ok, thread} =
+          Arca.Repo.locking_transaction(fn ->
+            Arca.ThreadStorage.insert_thread!(actor, %{
+              kind: "workspace",
+              title: title,
+              workspace_state: "open"
+            })
+          end)
+
+        thread
+      end
+
+    {:ok, member} = Tape.crew_thread(ctx, letters.id, "planner")
+
+    refs =
+      for thread <- [board, letters, member] do
+        turn = running!(ctx, thread)
+        {:pending, ref} = ask!(ctx, turn, "stp_1")
+        ref
+      end
+
+    assert Enum.map(refs, &thread_line(ctx, &1)) == [
+             "In the thread Kanban board",
+             "In the thread Thank-you letters",
+             "In the thread Thank-you letters"
+           ]
+
+    {:ok, _} = Arca.ThreadStorage.update(actor, board.id, %{title: "Launch board"})
+    assert thread_line(ctx, hd(refs)) == "In the thread Launch board"
+  end
+
+  # The card's line that names its thread, as `question.pending` answers
+  # the question, outside its Details.
+  defp thread_line(ctx, ref) do
+    {:ok, %{questions: [entry]}} =
+      PrismWeb.Ops.call_tool(ctx, "question.pending", %{"ref" => ref})
+
+    {:ok, prompt} = PrismWeb.SystemLayer.Prompt.question(entry)
+
+    card =
+      (&PrismWeb.SystemLayer.Question.card/1)
+      |> render_component(prompt: prompt)
+      |> LazyHTML.from_fragment()
+
+    assert Enum.empty?(LazyHTML.query(card, "details [data-test=question-thread]"))
+
+    card
+    |> LazyHTML.query("[data-test=question-thread]")
+    |> LazyHTML.text()
+    |> String.split()
+    |> Enum.join(" ")
   end
 
   # The `tool notes.keep` question of the turn's step `step_id`, asked as
