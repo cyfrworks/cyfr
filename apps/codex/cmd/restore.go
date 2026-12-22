@@ -472,7 +472,7 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 	return r.run()
 }
 
-// confirmRestore asks a person at a terminal (destroyTerminal, the rule of
+// confirmRestore asks a person at a terminal (personAtTerminal, the rule of
 // every call that destroys) for the name of CYFR's folder before snap
 // replaces what that folder holds, as destroyAsk asks for the name of what
 // goes: anything else typed, or the end of the input, changes nothing.
@@ -482,7 +482,7 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 // The answer is one line read by ask, never by stdinLines, whose reader goes
 // on and would take from sudo the password it asks for before the start.
 func confirmRestore(ctx context.Context, snap *snapshotFiles, out io.Writer) error {
-	if !destroyTerminal() {
+	if !personAtTerminal() {
 		return nil
 	}
 	e, err := openEngine(".")

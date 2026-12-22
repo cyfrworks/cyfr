@@ -53,7 +53,9 @@
 #   press_update       with B the newest, one press closes the app, which
 #                      opens again at B, a new process, and writes down that
 #                      it said the app is now B; no docker was called, and on
-#                      Linux, through the update service, no sudo either
+#                      Linux, through the update service, no sudo either; its
+#                      record says Closing after Installing, and on Linux the
+#                      command cyfr was there throughout
 #   press_terminal     (Linux) where the update service's socket does not
 #                      answer (stopped for the row) and sudo would ask for a
 #                      password, the press begins no update and the app shows
@@ -74,8 +76,8 @@
 #   outsider     an account outside the sudo group is refused at the socket,
 #                and its cyfr update says so and takes the sudo road
 #   bound        A back, an install of B hung past the request's bound
-#                with the screen (a stand-in unit) stopped: the request
-#                ends with no answer and the screen runs again
+#                with the screen (a stand-in unit) running: the request
+#                ends with no answer and the screen ran on
 #   held         a request for B verified and held open while the package
 #                is removed, then told go: nothing is installed
 #   removed      the package removed, its socket, units and requests are
@@ -637,9 +639,9 @@ service_checks() {
   local screen_run
   screen_run=$(systemctl show --property InvocationID --value cyfr-screen)
   said=$(request "$(id -un)" "$B")
-  if [ "$said" = "closed" ] && within 30 systemctl is-active --quiet cyfr-screen &&
-    [ "$(systemctl show --property InvocationID --value cyfr-screen)" != "$screen_run" ] && [ "$(release_of)" = "$A" ]; then
-    pass bound "the bound ended the hung install with no answer, and the screen it stopped runs again"
+  if [ "$said" = "closed" ] && systemctl is-active --quiet cyfr-screen &&
+    [ "$(systemctl show --property InvocationID --value cyfr-screen)" = "$screen_run" ] && [ "$(release_of)" = "$A" ]; then
+    pass bound "the bound ended the hung install with no answer, and the screen ran on"
   else
     fail bound "the service answered '$said', the screen is $(systemctl is-active cyfr-screen), the app's cyfr answers '$(release_of)'"
   fi
@@ -711,6 +713,16 @@ record_ends() { [ "$(tail -n 1 "$RECORD" 2>/dev/null | tr -d '\r')" = "$1" ]; }
 # told_as FROM TO SENTENCE: whether the app that asked to go FROM a release TO
 # another said SENTENCE to the person, as it wrote down.
 told_as() { [ "$(tr -d '\r\n' <"$ASKED" 2>/dev/null)" = "{\"from\":\"$1\",\"to\":\"$2\",\"said\":\"$3\"}" ]; }
+# closed_last: whether the record says the app closes, and says so after it
+# says it installs. A Windows installer replaces no open app, so there the
+# order is the other.
+closed_last() {
+  local closing installing
+  closing=$(grep -nF "Closing the CYFR app..." "$RECORD" | head -1 | cut -d: -f1)
+  installing=$(grep -nF "Installing the CYFR app" "$RECORD" | head -1 | cut -d: -f1)
+  [ -n "$closing" ] && [ -n "$installing" ] || return 1
+  if [ "$OS" = windows ]; then [ "$closing" -lt "$installing" ]; else [ "$closing" -gt "$installing" ]; fi
+}
 card_shows() { grep -qF "CYFR: an update's card shows" "$LOGS/app-press.log"; }
 
 # The update by the app's own control, from A again.
@@ -750,17 +762,30 @@ pressed() {
   # B the newest, which the app reads as it opens.
   quit_all
   echo "$B" >"$dir/latest"
+  local watch=
+  if [ "$OS" = linux ]; then
+    : >"$LOGS/cyfr-gone"
+    while :; do
+      [ -x /usr/bin/cyfr ] || echo gone >>"$LOGS/cyfr-gone"
+      sleep 0.05 # sleep-ok: the gap between two looks at the command, until the row ends
+    done &
+    watch=$!
+  fi
   step=opened
   if open_app && before=$(first_pid) &&
     step=closed && press_until not_alive "$before" &&
     step=reopened && within 120 running && within 60 answers && [ "$(release_of)" = "$B" ] &&
     step=record && within 60 record_ends "The CYFR app is release $B." &&
     step=told && within 60 told_as "$A" "$B" "The app is now $B." &&
+    step=closed_last && closed_last &&
+    step=command_kept && { [ "$OS" != linux ] || { kill -0 "$watch" 2>/dev/null && [ ! -s "$LOGS/cyfr-gone" ]; }; } &&
     step=docker && [ ! -s "$docker" ] &&
     step=sudo && { [ "$OS" != linux ] || [ ! -s "$LOGS/sudo-runs" ]; }; then
     after=$(first_pid)
+    [ -z "$watch" ] || kill "$watch"
     pass press_update "the app at $A ($before) closed and opened again at $B ($after), saying it is now $B; no docker call"
   else
+    [ -z "$watch" ] || kill "$watch"
     fail press_update "not $step: the app $(alive "${before:-none}" && echo 'still runs' || echo 'is gone'), its cyfr answers '$(release_of)', docker heard '$(cat "$docker")'; the windows: $(windows_said | tr '\n' ';'); the record: $(tail -8 "$RECORD" 2>/dev/null | tr '\n' ';'), $(cat "$ASKED" 2>/dev/null)"
     return
   fi

@@ -50,12 +50,12 @@ func newProgramScenario(t *testing.T, current, latest string) *programScenario {
 	if err := errors.Join(os.WriteFile(s.self, []byte("old cyfr"), 0755), os.Chmod(s.self, 0755)); err != nil {
 		t.Fatal(err)
 	}
-	// The stand-in machine, at no terminal, with no CYFR app installed,
+	// The stand-in machine, a person at its terminal, with no CYFR app installed,
 	// its PATH one folder holding only a curl and an sh that record any
 	// run.
 	s.machine = standInMachine(t)
 	s.machine.installed, s.machine.app = nil, ""
-	askTerminal = func() bool { return false }
+	askTerminal, personAtTerminal = func() bool { return false }, func() bool { return true }
 	for _, name := range []string{"curl", "sh"} {
 		standInLink(t, filepath.Join(os.Getenv("PATH"), name))
 	}

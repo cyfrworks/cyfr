@@ -15,9 +15,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// onPseudoTerminal makes standard input and output a real terminal for
-// the test, what the command writes to it read and dropped.
-func onPseudoTerminal(t *testing.T) {
+// openTerminal opens a real terminal for the test: ptmx is the person's
+// side of it, pts a program's.
+func openTerminal(t *testing.T) (ptmx, pts *os.File) {
 	t.Helper()
 	ptmx, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
 	if err != nil {
@@ -31,18 +31,26 @@ func onPseudoTerminal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("naming the pseudo-terminal: %v", err)
 	}
-	pts, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|syscall.O_NOCTTY, 0)
+	pts, err = os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|syscall.O_NOCTTY, 0)
 	if err != nil {
 		t.Fatalf("opening the terminal's side: %v", err)
 	}
-	go func() { _, _ = io.Copy(io.Discard, ptmx) }()
-	stdin, stdout := os.Stdin, os.Stdout
-	os.Stdin, os.Stdout = pts, pts
 	t.Cleanup(func() {
-		os.Stdin, os.Stdout = stdin, stdout
 		pts.Close()
 		ptmx.Close()
 	})
+	return ptmx, pts
+}
+
+// onPseudoTerminal makes standard input and output a real terminal for
+// the test, what the command writes to it read and dropped.
+func onPseudoTerminal(t *testing.T) {
+	t.Helper()
+	ptmx, pts := openTerminal(t)
+	go func() { _, _ = io.Copy(io.Discard, ptmx) }()
+	stdin, stdout := os.Stdin, os.Stdout
+	os.Stdin, os.Stdout = pts, pts
+	t.Cleanup(func() { os.Stdin, os.Stdout = stdin, stdout })
 }
 
 // The one rule: asked when standard input is a terminal and nothing said

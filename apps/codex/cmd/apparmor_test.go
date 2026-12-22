@@ -54,8 +54,8 @@ func notLoaded(again string) string {
 // loaded, until t ends.
 func appArmorOn(t *testing.T, loaded ...string) {
 	t.Helper()
-	saved := machine
-	t.Cleanup(func() { machine = saved })
+	saved, savedPerson := machine, personAtTerminal
+	t.Cleanup(func() { machine, personAtTerminal = saved, savedPerson })
 	machine.system = func() string { return "linux" }
 	machine.supported = func() bool { return true }
 	machine.appArmor = func() bool { return true }
@@ -82,7 +82,7 @@ func TestAppArmorLeavesAMachineAlone(t *testing.T) {
 		"this profile is there": func(s *standIn) { s.loaded = []string{olderName, apparmor.ProfileName} },
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := standInMachine(t)
+			s := standInPerson(t)
 			s.appArmor = true
 			set(s)
 			out, err := ensure(t)
@@ -105,7 +105,7 @@ func TestAppArmorLoadsThroughOneSudo(t *testing.T) {
 			if err := os.WriteFile("cyfr-locus.apparmor", []byte(olderAppArmor), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			s := standInMachine(t)
+			s := standInPerson(t)
 			s.appArmor, s.loaded = true, loaded
 			askInput = strings.NewReader("")
 			out, err := ensure(t)
@@ -130,7 +130,7 @@ func TestAppArmorLoadsThroughOneSudo(t *testing.T) {
 // A load root refuses, a profile the parser rejects among them, is said to
 // the person, and nothing starts.
 func TestAppArmorSaysALoadThatFailed(t *testing.T) {
-	s := standInMachine(t)
+	s := standInPerson(t)
 	s.appArmor, s.applyErr = true, fs.ErrPermission
 	out, err := ensure(t)
 	if want := "Loading the AppArmor profile " + name + " failed, so nothing was changed. Fix what is shown above, then run `cyfr up` again"; err == nil || err.Error() != want {
@@ -143,7 +143,7 @@ func TestAppArmorSaysALoadThatFailed(t *testing.T) {
 // never asked for a password.
 func TestAppArmorStoppedLoadsNothing(t *testing.T) {
 	t.Run("an interrupt at sudo's prompt", func(t *testing.T) {
-		s := standInMachine(t)
+		s := standInPerson(t)
 		s.appArmor = true
 		ctx := interruptAtSudo(t, &machine.authenticate)
 		var out bytes.Buffer
@@ -154,7 +154,7 @@ func TestAppArmorStoppedLoadsNothing(t *testing.T) {
 		}
 	})
 	t.Run("outside the groups", func(t *testing.T) {
-		s := standInMachine(t)
+		s := standInPerson(t)
 		s.appArmor, s.administrator = true, nil
 		out, err := ensure(t)
 		if err == nil || err.Error() != "Nothing was changed. Run `cyfr up` again once they have" {
@@ -172,9 +172,9 @@ func TestAppArmorStoppedLoadsNothing(t *testing.T) {
 // With no terminal, nothing is asked or run: the refusal is one sentence
 // naming the one command that loads the profile, an older one held or not.
 func TestAppArmorRefusesWhereItCannotAsk(t *testing.T) {
-	s := standInMachine(t)
+	s := standInPerson(t)
 	s.appArmor, s.loaded = true, []string{olderName}
-	askTerminal = func() bool { return false }
+	personAtTerminal = func() bool { return false }
 	out, err := ensure(t)
 	if want := notLoaded("cyfr up"); err == nil || err.Error() != want {
 		t.Fatalf("answered %v, want %q", err, want)
@@ -240,7 +240,7 @@ func TestTheLoadCommandIsTheKeepers(t *testing.T) {
 func TestInitLoadsBeforeItWritesAnything(t *testing.T) {
 	dir := newInitProject(t)
 	useFakeEngine(t)
-	s := standInMachine(t)
+	s := standInPerson(t)
 	s.appArmor = true
 	ctx := interruptAtSudo(t, &machine.authenticate)
 	before, _ := os.ReadDir(dir)
@@ -277,7 +277,7 @@ func TestTheKeysAddedNameTheProfileOnlyWhereEnvNamesNone(t *testing.T) {
 func TestUpLoadsTheProfileBeforeAnythingStarts(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	appArmorOn(t, olderName)
-	askTerminal = func() bool { return false }
+	personAtTerminal = func() bool { return false }
 	err := runUp(context.Background(), &bytes.Buffer{}, false)
 	if want := notLoaded("cyfr up"); err == nil || err.Error() != want {
 		t.Fatalf("cyfr up answered %v, want %q", err, want)
@@ -296,7 +296,7 @@ func TestUpdateLoadsBeforeItStops(t *testing.T) {
 	appArmorOn(t, olderName)
 	machine.groups = func(context.Context, string) []string { return []string{"sudo"} }
 	machine.terminal = func() bool { return true }
-	askTerminal = func() bool { return true }
+	personAtTerminal = func() bool { return true }
 	ctx := interruptAtSudo(t, &machine.authenticate)
 	env, _ := os.ReadFile(".env")
 	_, err := runCommand(t, ctx, "update", "--continue-as", testVersion, "--version", testVersion, "--yes")
@@ -338,7 +338,7 @@ func TestUpdateNamesItsProfileAndRetiresTheOld(t *testing.T) {
 func TestRestoreLoadsTheProfileBeforeItStarts(t *testing.T) {
 	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 	appArmorOn(t)
-	askTerminal = func() bool { return false }
+	personAtTerminal = func() bool { return false }
 	_, err := r.restore(true)
 	want := notLoaded("cyfr up") + "\nEvery part is back and the restore " + testDeclared + " is declared, and the stack is left stopped"
 	if err == nil || err.Error() != want {
@@ -354,7 +354,7 @@ func TestRestoreLoadsTheProfileBeforeItStarts(t *testing.T) {
 func TestAccessLoadsTheProfileBeforeItSwitches(t *testing.T) {
 	s := newAccessProject(t)
 	appArmorOn(t)
-	askTerminal = func() bool { return false }
+	personAtTerminal = func() bool { return false }
 	_, err := runCommand(t, t.Context(), "access", "browser", "domain", "--domain", "cyfr.example.com", "--acme-email", "ops@example.com", "--yes")
 	if want := notLoaded("cyfr access browser --acme-email=ops@example.com --domain=cyfr.example.com --yes domain"); err == nil || err.Error() != want {
 		t.Fatalf("cyfr access answered %v, want %q", err, want)
@@ -437,9 +437,9 @@ func TestTheProfilesHeaderNamesCommandsThatExist(t *testing.T) {
 // started, which is so, and never that nothing was changed.
 func TestSetupStoppedByTheAppArmorProfileSaysNothingWasStarted(t *testing.T) {
 	useFakeEngine(t)
-	s := standInMachine(t)
+	s := standInPerson(t)
 	s.reachable, s.appArmor = true, true
-	askTerminal = func() bool { return false }
+	personAtTerminal = func() bool { return false }
 	t.Chdir(t.TempDir())
 	dir := filepath.Join(t.TempDir(), "cyfr")
 	err := setupProject(t.Context(), dir, func(string) {})
@@ -469,7 +469,7 @@ func TestTheProbeNamesTheAppArmorProfileThisMachineLacks(t *testing.T) {
 		"an older profile held only": {func(s *standIn) { s.loaded = []string{olderName} }, true, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := standInMachine(t)
+			s := standInPerson(t)
 			s.appArmor, s.reachable, s.refused = true, c.answers, noDaemon
 			c.set(s)
 			askInput = noInput{t}
@@ -497,7 +497,7 @@ func TestTheProbeNamesTheAppArmorProfileThisMachineLacks(t *testing.T) {
 // What the probe says of the profile reaches the page: the app's answer to
 // the page's own question, over HTTP, through setup's work's message.
 func TestTheAppsAnswerCarriesTheProfileToThePage(t *testing.T) {
-	s := standInMachine(t)
+	s := standInPerson(t)
 	s.appArmor, s.reachable = true, true
 	workHere(t)
 	svc := newDesktopService(t.Context(), t.TempDir(), t.TempDir(), func(desktop.Message) {})

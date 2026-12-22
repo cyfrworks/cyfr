@@ -65,7 +65,7 @@ var updateCmd = &cobra.Command{
 	Short:       "Update this cyfr to the newest release, then CYFR to it",
 	Long: `Update this program to the newest release, then CYFR, in CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names, to the program's release, in one command.
 
-The program: when the newest release is newer than this one, cyfr update installs it. The newest is the newest published release that is not a pre-release and, while none is published, the newest pre-release. A Homebrew cask install is updated through brew. Where the CYFR app is installed, whichever cyfr runs this, the app is updated by its own installer: its installer for this machine is downloaded and verified against the release's checksums.txt signed by the release workflow for that tag, then the elevation it needs is asked for, then the running app is closed (on the box's own screen, the screen's service is stopped), then the system's installer replaces it (apt for the DEB, the whole signed app for macOS, Windows Installer for the MSI), then the release its own cyfr answers is checked, and the app is opened again as it was. A cyfr installed any other way replaces its own file, once the release's archive for this platform verifies the same way; both downloads verify before anything changes. A refusal at any step leaves the app working at its release and CYFR untouched. It then goes on as the new program, which, where this machine's screen shows the CYFR in its folder ('cyfr access screen on'), writes the folder's files that show it again as this release writes them, with no sudo, and says so; the screen takes them at its next start. --version names the exact release to install instead, a pre-release or an older release included; a Homebrew install takes only its tap's release. A development build is not replaced. Where no CYFR is set up on this computer the update stops here.
+The program: when the newest release is newer than this one, cyfr update installs it. The newest is the newest published release that is not a pre-release and, while none is published, the newest pre-release. A Homebrew cask install is updated through brew. Where the CYFR app is installed, whichever cyfr runs this, the app is updated by its own installer: its installer for this machine is downloaded and verified against the release's checksums.txt signed by the release workflow for that tag, then the elevation it needs is asked for, then the system's installer replaces it (apt for the DEB, which waits up to 15 minutes for another program that is installing software, the whole signed app for macOS, Windows Installer for the MSI), the running app closed as late as that installer allows, then the release its own cyfr answers is checked, and the app is opened again as it was (the box's own screen restarts on it). A cyfr installed any other way replaces its own file, once the release's archive for this platform verifies the same way; both downloads verify before anything changes. A refusal at any step leaves the app working at its release and CYFR untouched. It then goes on as the new program, which, where this machine's screen shows the CYFR in its folder ('cyfr access screen on'), writes the folder's files that show it again as this release writes them, with no sudo, and says so; the screen takes them at its next start. --version names the exact release to install instead, a pre-release or an older release included; a Homebrew install takes only its tap's release. A development build is not replaced. Where no CYFR is set up on this computer the update stops here. Where one is, with no terminal to confirm its update on and no --yes, a cyfr older than the newest release is not replaced either: nothing changes, and the update says so.
 
 CYFR: first, at a terminal or with --yes, where .env names at CYFR_LOCUS_KVM or CYFR_LOCUS_TUN a device this machine does not have, cyfr update empties both and says so, before anything else and whatever it is then answered or refused, since every start of the stack refuses such a line; taking the devices away removes nothing. Then, after steps 1 and 2 below, cyfr update shows what changes and asks to make the change (--yes makes it without asking; with no terminal and no --yes it shows the change and makes none; answered no, it changes nothing more than the program step did, which it names, and exits 0). A CYFR whose docker-compose.yml names this release already is not switched again, with no stop and no snapshot: its devices are written to .env as step 6 writes them, said first as step 2 says them, and where that first gives the Locus services both devices the update shows it and asks first, as it asks of a change; its stack is started as 'cyfr up' starts it and waited for whole, as step 6 waits, so an update run again after one whose services did not come up waits again; and a CYFR on a newer release than this cyfr, by its compose file's tags or by the release its cyfr reports (steps 3 and 4), is refused before the snapshot, since its database may not run under older code. A CYFR whose database another schema built is refused before the question and before the stack's lock, so the refusal changes nothing (step 2): a release runs only on a database its own schema built, the schema fingerprint its manifest carries, and there is no upgrade path between schemas. The change is one ceremony that changes nothing until the old stack is stopped and a snapshot of it is taken:
 
@@ -918,15 +918,15 @@ func (u *updater) offer(yes bool, confirmed string) (bool, error) {
 		// --yes answers the update, never the loss of a person's own
 		// compose file: that is asked at a terminal or refused.
 		fmt.Fprint(u.out, edits)
-		if !askTerminal() {
+		if !personAtTerminal() {
 			return true, fmt.Errorf("%s: docker-compose.yml is not the file release %s shipped, and there is no terminal to ask on whether to replace it; --yes does not answer this question. Run 'cyfr update' at a terminal", upperFirst(u.unchanged(nothingChanged)), u.leaving)
 		}
 		question = fmt.Sprintf("Replace docker-compose.yml with release %s's and update %s?%s (yes/no)", u.version, what, stops)
 	} else if yes {
 		return false, nil
 	}
-	if !askTerminal() {
-		return true, fmt.Errorf("%s: there is no terminal to confirm the update on. Run it again with --yes to make it, or at a terminal", upperFirst(u.unchanged(nothingChanged)))
+	if !personAtTerminal() {
+		return true, unconfirmed(u.unchanged(nothingChanged))
 	}
 	// The question ends with an interrupt as the steps before the stop do,
 	// and exits as an interrupted question does.
@@ -943,6 +943,12 @@ func (u *updater) offer(yes bool, confirmed string) (bool, error) {
 		return true, nil
 	}
 	return false, nil
+}
+
+// unconfirmed is the refusal of an update nobody can be asked about, which
+// changed what changed says.
+func unconfirmed(changed string) error {
+	return fmt.Errorf("%s: there is no terminal to confirm the update on. Run it again with --yes to make it, or at a terminal", upperFirst(changed))
 }
 
 // composeEditsShown bounds the differing lines composeEdits shows.
@@ -3535,12 +3541,12 @@ func restoreCommand(snapshot string) string {
 	return command
 }
 
-// report prints the update's outcome: how to go back, what this computer's
-// update leaves to do on others, and that CYFR runs.
+// report prints the update's outcome: how to go back and what that costs,
+// what this computer's update leaves to do on others, and that CYFR runs.
 func (u *updater) report() {
 	fmt.Fprintf(u.out, "\nUpdated to release %s.\n", u.version)
-	fmt.Fprintf(u.out, "To go back to release %s, restore the copy taken before this update:\n  %s\n", u.oldRelease, restoreCommand(u.snapshot))
-	fmt.Fprintln(u.out, "If you use the CYFR app on another computer, update it there too, from the menu at its lower left.")
+	fmt.Fprintf(u.out, "To go back to release %s, restore the copy taken before this update. That undoes everything done since, and everyone signs in and enters their Vault's credentials again:\n  %s\n", u.oldRelease, restoreCommand(u.snapshot))
+	fmt.Fprintln(u.out, "Where the CYFR app on another computer is behind, press Update app at its lower left.")
 	fmt.Fprintf(u.out, runningOn, u.version)
 }
 

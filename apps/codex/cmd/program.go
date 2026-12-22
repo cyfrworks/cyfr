@@ -109,7 +109,8 @@ func (h handedOver) Error() string {
 // anywhere else, replaces itself as it always has, so the command a person
 // types is never left at the old release in front of the new app. Both
 // downloads are verified before anything changes; a Homebrew cask install
-// is Homebrew's to change, the app with it.
+// is Homebrew's to change, the app with it. Nothing is replaced where the
+// CYFR here is to be updated too and nobody can be asked about it.
 func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, error) {
 	current := version.Version
 	if o.version != "" && !release.IsVersion(o.version) {
@@ -155,6 +156,13 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 	}
 	if none != 0 || err != nil {
 		return false, err
+	}
+	// A CYFR to update here is asked about by the new program (offer), so
+	// where nobody can be asked nothing is replaced first.
+	if !o.yes && !personAtTerminal() && folderHoldsCYFR() {
+		if folder, err := cyfrFolder(); err != nil || folderRelease(folder) != target {
+			return false, unconfirmed("nothing changed")
+		}
 	}
 	if current != target && !inApp {
 		if release.IsNewer(current, target) {
@@ -434,7 +442,11 @@ func (c caskRoad) fetch(ctx context.Context, out io.Writer, _, target string) (*
 // elevate takes nothing: Homebrew asks for what it needs itself.
 func (caskRoad) elevate(io.Writer, string, bool) (func(), error) { return func() {}, nil }
 
-func (caskRoad) replace(out io.Writer, s *staged, _ bool) error {
+// replace closes the app first: Homebrew replaces it as it goes.
+func (caskRoad) replace(out io.Writer, s *staged, _ bool, closeApp func() error) error {
+	if err := closeApp(); err != nil {
+		return err
+	}
 	if err := brew(out, brewUpgradeWithin, "upgrade", "--cask", "cyfr"); err != nil {
 		return fmt.Errorf("brew upgrade --cask cyfr failed (%w)", err)
 	}
@@ -451,7 +463,7 @@ func (caskRoad) replace(out io.Writer, s *staged, _ bool) error {
 // finish keeps nothing: Homebrew's upgrade is its own.
 func (caskRoad) finish(io.Writer, *staged, bool) error { return nil }
 
-func (caskRoad) closesTheBox() ([]string, []string) { return nil, nil }
+func (caskRoad) restartsTheBox() []string { return nil }
 
 // brew runs brew with args to its end within its bound, its output this
 // update's.

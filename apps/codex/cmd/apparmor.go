@@ -90,7 +90,7 @@ func offerAppArmor(ctx context.Context, out io.Writer, again string) (bool, erro
 	if !appArmorNeeded() {
 		return false, nil
 	}
-	if !askTerminal() {
+	if !personAtTerminal() {
 		return false, fmt.Errorf("%s, so nothing was started. Run `%s`, then run `%s` again", appArmorLacking, loadAppArmor, again)
 	}
 	fmt.Fprintln(out, appArmorLacking+".")

@@ -19,20 +19,29 @@ import (
 )
 
 // The DEB's road installs the verified copy through apt as one root
-// command bounded by appReplaceWithin, reinstalling a release dpkg left part
-// way and allowing an older release only where --version asks for one.
+// command bounded by appReplaceWithin, waiting for another installer that
+// holds the package lock, reinstalling a release dpkg left part way and
+// allowing an older release only where --version asks for one. The app is
+// closed once apt is done, and not where it failed.
 func TestTheDebRoadInstallsThroughApt(t *testing.T) {
 	for _, c := range []struct {
 		older bool
 		apt   string
 	}{
-		{false, "apt-get install -y --reinstall \"$d/cyfr-desktop.deb\""},
-		{true, "apt-get install -y --reinstall --allow-downgrades \"$d/cyfr-desktop.deb\""},
+		{false, "apt-get install -y -o DPkg::Lock::Timeout=900 --reinstall \"$d/cyfr-desktop.deb\""},
+		{true, "apt-get install -y -o DPkg::Lock::Timeout=900 --reinstall --allow-downgrades \"$d/cyfr-desktop.deb\""},
 	} {
 		m := standInMachine(t)
 		var out bytes.Buffer
-		if err := (debRoad{}).replace(&out, &staged{file: "/tmp/cyfr-update-1/the.deb", sum: "abc"}, c.older); err != nil {
-			t.Fatal(err)
+		closed := 0
+		closeApp := func() error {
+			if closed++; len(m.applied) != 1 {
+				t.Error("the app was closed before apt installed the new one")
+			}
+			return nil
+		}
+		if err := (debRoad{}).replace(&out, &staged{file: "/tmp/cyfr-update-1/the.deb", sum: "abc"}, c.older, closeApp); err != nil || closed != 1 {
+			t.Fatalf("the road answered %v, the app closed %d times", err, closed)
 		}
 		if len(m.applied) != 1 || len(m.applied[0]) != 1 {
 			t.Fatalf("the road ran as root %q, want one command", m.applied)
@@ -50,7 +59,10 @@ func TestTheDebRoadInstallsThroughApt(t *testing.T) {
 func TestTheDebRoadSaysWhatItsInstallerAnswered(t *testing.T) {
 	m := standInMachine(t)
 	m.applyErr = exec.Command("/bin/sh", "-c", "exit 100").Run()
-	err := (debRoad{}).replace(&bytes.Buffer{}, &staged{file: "f", sum: "s"}, false)
+	err := (debRoad{}).replace(&bytes.Buffer{}, &staged{file: "f", sum: "s"}, false, func() error {
+		t.Error("the app was closed for an install that failed")
+		return nil
+	})
 	if err == nil || err.Error() != "apt could not install the CYFR app's package (exit status 100)" || errors.Is(err, errOverran) {
 		t.Errorf("apt's refusal answered %v", err)
 	}

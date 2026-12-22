@@ -893,8 +893,8 @@ func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 	}
 }
 
-// The update ends on the command that goes back, the app's update on other
-// computers and, as its last line, the release that runs. The stop's
+// The update ends on the command that goes back and what that costs, what is
+// left to do where the app on another computer is behind, and, as its last line, the release that runs. The stop's
 // timings are said once, as each service stopped, and not again.
 func TestUpdateEndsOnTheWayBackAndTheRunningRelease(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
@@ -903,9 +903,9 @@ func TestUpdateEndsOnTheWayBackAndTheRunningRelease(t *testing.T) {
 		t.Fatalf("update: %v\n%s", err, out)
 	}
 	_, end, done := strings.Cut(out, "\nUpdated to release 0.9.0.\n")
-	want := "To go back to release 0.8.0, restore the copy taken before this update:\n" +
+	want := "To go back to release 0.8.0, restore the copy taken before this update. That undoes everything done since, and everyone signs in and enters their Vault's credentials again:\n" +
 		"  CYFR_FOLDER=" + s.project + " cyfr restore " + s.snapshotDir() + "\n" +
-		"If you use the CYFR app on another computer, update it there too, from the menu at its lower left.\n" +
+		"Where the CYFR app on another computer is behind, press Update app at its lower left.\n" +
 		"CYFR is running on release 0.9.0.\n"
 	if !done || end != want {
 		t.Errorf("after \"Updated to release 0.9.0.\" the update ended on %q, want %q", end, want)
@@ -3134,9 +3134,10 @@ func TestUpRefusesWhileAnUpdateHoldsTheLock(t *testing.T) {
 // with no terminal when terminal is false, for the test.
 func askWith(t *testing.T, terminal bool, answer io.Reader) {
 	t.Helper()
-	savedTerminal, savedInput := askTerminal, askInput
-	t.Cleanup(func() { askTerminal, askInput = savedTerminal, savedInput })
+	savedTerminal, savedPerson, savedInput := askTerminal, personAtTerminal, askInput
+	t.Cleanup(func() { askTerminal, personAtTerminal, askInput = savedTerminal, savedPerson, savedInput })
 	askTerminal = func() bool { return terminal }
+	personAtTerminal = askTerminal
 	askInput = answer
 }
 

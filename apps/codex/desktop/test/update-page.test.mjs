@@ -56,6 +56,16 @@ test("a line says one sentence, takes no keyboard, and leaves by itself", () => 
   assert.deepEqual(p.presses(), ["/update/close"])
 })
 
+test("a line nobody is there to read stays, closed by hand, and leaves by itself once somebody is", () => {
+  const p = opened()
+  p.show({card: {kind: "line", stays: true, says: ["The app is now 0.0.2."]}, seq: 1})
+  assert.deepEqual([p.says(), p.drawn(), p.later.length], [["The app is now 0.0.2."], ["close"], 0])
+  p.show({card: {kind: "line", says: ["The app is now 0.0.2."]}, seq: 2})
+  assert.deepEqual([p.says(), p.drawn(), p.later.length], [["The app is now 0.0.2."], [], 1])
+  p.later[0].f()
+  assert.deepEqual(p.presses(), ["/update/close"])
+})
+
 test("the question says what a person must know, its yes names it by its number, and the keyboard is on Not now", () => {
   const p = opened()
   p.show({control, card: {kind: "question", title: "Update CYFR to 0.0.2?", says: ["a", "b"], details: "the whole", offer: 7}, seq: 1})
@@ -100,7 +110,7 @@ test("a command to run in a terminal is shown whole and copied", async () => {
 
 test("with no card nothing shows, and a line's leaving goes with it", () => {
   const p = opened()
-  p.show({card: {kind: "line", says: ["The app is up to date."]}, seq: 1})
+  p.show({card: {kind: "line", says: ["The app is up to date at 0.0.2."]}, seq: 1})
   p.show({seq: 2})
   assert.deepEqual([p.$("card").hidden, p.later.length], [true, 0])
 })

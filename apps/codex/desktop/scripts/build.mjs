@@ -164,7 +164,9 @@ const target = signing?.phase === "app" ? "dir" : {linux: "deb", darwin: "dmg", 
 // linked onto PATH after it and the app's update service's socket enabled
 // at every configure (a reinstall after a removal is told the release
 // before it). Its removal stops the socket and every request it accepted
-// before the units go with the package.
+// before the units go with the package. An upgrade runs the old package's
+// removal script too, once the new files are in place: it then removes
+// nothing, so cyfr stays on PATH throughout, the running app's profile with it.
 const template = (name) => readFileSync(path.join(root, "node_modules", "app-builder-lib", "templates", "linux", name), "utf8")
 const systemd = "[ -d /run/systemd/system ]"
 writeFileSync(path.join(stage, "after-install.tpl"), template("after-install.tpl") +
@@ -172,7 +174,8 @@ writeFileSync(path.join(stage, "after-install.tpl"), template("after-install.tpl
   `if ${systemd}; then systemctl daemon-reload; systemctl enable --now cyfr-update.socket || true; fi\n`)
 writeFileSync(path.join(stage, "before-remove.sh"), "#!/bin/sh\n" +
   `if [ "$1" = remove ] && ${systemd}; then systemctl disable --now cyfr-update.socket || true; systemctl stop 'cyfr-update@*.service' || true; fi\n`)
-writeFileSync(path.join(stage, "after-remove.tpl"), template("after-remove.tpl") +
+writeFileSync(path.join(stage, "after-remove.tpl"), template("after-remove.tpl")
+  .replace(/^#!.*\n/, (shebang) => shebang + 'case "$1" in remove | purge) ;; *) exit 0 ;; esac\n') +
   "\nif [ \"$(readlink /usr/bin/cyfr)\" = '/opt/${sanitizedProductName}/resources/cyfr' ]; then rm -f /usr/bin/cyfr; fi\n" +
   `if ${systemd}; then systemctl daemon-reload; fi\n`)
 // The units are staged root's alone to change, whatever the checkout's

@@ -85,8 +85,10 @@ func standInMachine(t *testing.T) *standIn {
 	// otherwise, so `cyfr access screen on` fetches nothing.
 	s := &standIn{supported: true, arch: "amd64", system: "linux", administrator: []string{"sudo"},
 		installed: []string{appPackage}, app: version.Version}
-	saved, savedTerminal, savedInput, savedSg := machine, askTerminal, askInput, sgProgram
-	t.Cleanup(func() { machine, askTerminal, askInput, sgProgram = saved, savedTerminal, savedInput, savedSg })
+	saved, savedTerminal, savedPerson, savedInput, savedSg := machine, askTerminal, personAtTerminal, askInput, sgProgram
+	t.Cleanup(func() {
+		machine, askTerminal, personAtTerminal, askInput, sgProgram = saved, savedTerminal, savedPerson, savedInput, savedSg
+	})
 	// No test reaches the real sg, which would run this test binary again.
 	sgProgram = "/bin/false"
 	askTerminal = func() bool { return true }
@@ -152,6 +154,14 @@ func standInMachine(t *testing.T) *standIn {
 		return run(commands)
 	}
 	machine.forget = func() { s.forgotten++ }
+	return s
+}
+
+// standInPerson is standInMachine with a person at its terminal.
+func standInPerson(t *testing.T) *standIn {
+	t.Helper()
+	s := standInMachine(t)
+	personAtTerminal = func() bool { return true }
 	return s
 }
 

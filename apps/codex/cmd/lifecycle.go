@@ -25,6 +25,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1244,14 +1245,16 @@ func startsWith(svc *yaml.Node, profiles []string) bool {
 	return false
 }
 
-// ask prompts on out and reads a line from r: def answers an empty line,
+// ask prompts on out (askedAt) and reads a line from r: def answers an empty line,
 // and the end of the input with nothing on its line is no answer, "";
 // ctx's error once ctx ends before a line arrives. Main's handler catches
 // Ctrl-C, so a read of the terminal never ends on it, nor can it be
 // cancelled: the read runs in a goroutine of its own, which the process's
 // exit ends, and the question ends with ctx.
 func ask(ctx context.Context, r *bufio.Reader, out io.Writer, question, def string) (string, error) {
-	askQuestion(out, question, def)
+	at, done := askedAt(out)
+	askQuestion(at, question, def)
+	done()
 	answered := make(chan string, 1)
 	go func() { answered <- readAnswer(r, def) }()
 	select {
@@ -1261,6 +1264,31 @@ func ask(ctx context.Context, r *bufio.Reader, out io.Writer, question, def stri
 		fmt.Fprintln(out)
 		return "", ctx.Err()
 	}
+}
+
+// askedAt is where a question to the person at the terminal is written: out,
+// or the terminal itself where out is a file, in which the person would not
+// see it. A pipe is written as it is: what reads it (tee) shows the question
+// after the text it is about, which the terminal itself would show too soon.
+// done lets go of it.
+func askedAt(out io.Writer) (at io.Writer, done func()) {
+	stay := func() {}
+	f, ok := out.(*os.File)
+	if !ok {
+		return out, stay
+	}
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return out, stay
+	}
+	name := "/dev/tty"
+	if runtime.GOOS == "windows" {
+		name = "CONOUT$"
+	}
+	terminal, err := os.OpenFile(name, os.O_RDWR, 0)
+	if err != nil {
+		return out, stay
+	}
+	return terminal, func() { terminal.Close() }
 }
 
 func askQuestion(out io.Writer, question, def string) {
