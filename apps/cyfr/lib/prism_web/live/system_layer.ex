@@ -3388,10 +3388,9 @@ defmodule PrismWeb.SystemLayer do
           :if={@shown}
           class={
             [
-              "relative scroll-pb-20 space-y-4 overflow-y-auto rounded-2xl bg-surface-raised px-5 pt-4 shadow-xl sm:px-7",
-              "max-desk:scroll-pb-[calc(var(--card-foot)+4rem)]",
+              "relative scroll-pb-[calc(var(--card-foot)+4rem)] space-y-4 overflow-y-auto rounded-2xl bg-surface-raised px-5 pt-4 shadow-xl sm:px-7",
               # How tall the card's foot is, which a question's answers stand
-              # on in the hand: its button, and the line of what waits.
+              # on: its button, and the line of what waits.
               if(@next == [], do: "[--card-foot:4.5rem]", else: "[--card-foot:6.75rem]"),
               # A question leaves Aqua room over its edge, above and, the card
               # being centred, below.
