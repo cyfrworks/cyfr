@@ -723,14 +723,19 @@ defmodule Aqua.Tape do
   Commit what a harness said with its position (`Arca.TurnStorage.commit_events/3`):
   `scope` is `%{thread: id, agent: agent, turn: %{id: id, fence: n} | nil}`.
   The rows it wrote are broadcast after the commit, in the order they were
-  written, then the thread's place in its person's list.
+  written, then the thread's place in its person's list when the harness
+  said something or a program's question came or ended, since whether a
+  room waits on its person reads its threads' questions.
   """
   @spec commit_events(Context.t(), map(), map()) :: {:ok, map()} | {:error, term()}
   def commit_events(%Context{} = ctx, %{thread: thread_id} = scope, commit) when is_map(commit) do
     with {:ok, committed} <-
            TurnStorage.commit_events(Sanctum.Context.actor(ctx), scope, commit) do
       Enum.each(committed.rows, &broadcast(ctx, thread_id, :message, &1))
-      if committed.said != [], do: announce_lists(ctx, thread_id, nil)
+
+      if committed.said != [] or Enum.any?(committed.rows, &(&1.kind == "question")),
+        do: announce_lists(ctx, thread_id, nil)
+
       {:ok, committed}
     end
   end

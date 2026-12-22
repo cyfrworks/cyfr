@@ -2050,10 +2050,13 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_info(%ThreadEvent{}, socket), do: {:noreply, socket}
 
   # A daily or a workspace thread moved, was read or left: the list is read
-  # again.
+  # again, and for a daily one whether today waits on its person, which a
+  # crew member's question there changes without a post of the room's.
   def handle_info(%ThreadListed{kind: kind}, %{assigns: %{phase: :ready}} = socket)
-      when kind in [:daily, :workspace],
-      do: {:noreply, read_list(socket)}
+      when kind in [:daily, :workspace] do
+    socket = read_list(socket)
+    {:noreply, if(kind == :daily, do: read_waits(socket), else: socket)}
+  end
 
   # A thread deleted: today's is made again by the next open, and the
   # thread shown, or the room of the crew member's thread shown, leaves

@@ -61,6 +61,7 @@ defmodule Arca.WorkspaceSettleRosterTest do
               {"Arca.TurnStorage", "append_turn_row/3"},
               {"Arca.TurnStorage", "cancel_open!/4"},
               {"Arca.TurnStorage", "end_call/4"},
+              {"Arca.TurnStorage", "end_questions/3"},
               {"Arca.TurnStorage", "finish/4"},
               {"Arca.TurnStorage", "nudge/3"},
               {"Arca.TurnStorage", "open_workspace/2"},

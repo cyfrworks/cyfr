@@ -3523,6 +3523,40 @@ defmodule Aqua.ProgramTest do
       refute_received {:session, "send", _wire, _fields}
     end
 
+    test "its thread's place in its person's list is told again as it comes and as it ends, " <>
+           "so a room shows at once whether one of its threads waits on its person",
+         %{ctx: ctx, thread: thread, row: row, fake: fake, user: user} do
+      actor = Sanctum.Context.actor(ctx)
+      :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.threads(actor, user.user_id))
+      id = thread.id
+
+      %{turn: turn, loop: loop, input: input, row: asked} =
+        asking!(ctx, thread, row, fake, permission())
+
+      flush_listed(id)
+      :ok = Tape.reply(ctx, thread.id, asked.id, %{outcome: "chosen", choice: "allow_once"})
+      assert %{"t" => "reply", "id" => reply_id} = sent()
+      refute_received %Cyfr.Bus.ThreadListed{id: ^id}
+
+      # The reply the program took is all the batch holds: no words, only
+      # the question ended.
+      say(fake, row, %{"t" => "accepted", "id" => reply_id})
+      committed!(ctx, thread, 6)
+      assert question_row!(ctx, thread).status == "answered"
+      assert_receive %Cyfr.Bus.ThreadListed{kind: :daily, id: ^id}
+
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    defp flush_listed(id) do
+      receive do
+        %Cyfr.Bus.ThreadListed{id: ^id} -> flush_listed(id)
+      after
+        0 -> :ok
+      end
+    end
+
     test "a form's values go to the program alone, and a decline only where the program " <>
            "documents one",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
