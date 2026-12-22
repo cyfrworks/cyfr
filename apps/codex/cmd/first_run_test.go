@@ -161,7 +161,10 @@ func (r releaseFiles) Write(bool) error {
 // error.
 func firstUp(t *testing.T, terminal bool, answers ...string) (string, error) {
 	t.Helper()
+	savedPerson := personAtTerminal
+	t.Cleanup(func() { personAtTerminal = savedPerson })
 	askTerminal = func() bool { return terminal }
+	personAtTerminal = askTerminal
 	askInput = typed(t, answers...)
 	return runCommand(t, t.Context(), "up", "--no-pull")
 }
@@ -235,7 +238,7 @@ func TestAFirstRunThatWritesNothingLeavesNoFolder(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			useFakeEngine(t)
-			s := standInMachine(t)
+			s := standInPerson(t)
 			c.set(s)
 			absent := filepath.Join(t.TempDir(), c.folder)
 			t.Setenv(folderVar, absent)

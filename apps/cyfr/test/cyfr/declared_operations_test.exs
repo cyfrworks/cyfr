@@ -112,7 +112,8 @@ defmodule Cyfr.DeclaredOperationsTest do
       "programs.remove_disk" =>
         {"Remove the disk of", "Their files and their programs' sign-ins are gone for good."},
       "programs.reset_home" =>
-        {"Empty {name}'s folder", "Its sign-in and everything it kept there are lost."},
+        {"Reset {name}'s folder",
+         "The program installed there, its sign-in and everything it kept are removed."},
       "registry.members_remove" =>
         {"Remove the member", "The push tokens they made stop working."},
       "registry.tokens_revoke" =>

@@ -5986,6 +5986,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert pair.with.user_id == newcomer.user_id
       external!(panel, pair)
       assert has_element?(panel, "#aqua-panel-external-name", name)
+      # One word, which a narrow header never parts.
+      assert has_element?(panel, "#aqua-panel-external-name > .aqua-head-name[data-pair]")
       assert says(panel, pair.id) == name
 
       assert has_element?(

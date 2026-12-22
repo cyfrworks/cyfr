@@ -4,6 +4,7 @@
 package desktop
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	_ "embed"
@@ -67,9 +68,22 @@ const (
 	StepCheck = "check"
 )
 
-// ClosingApp is the line an app's update says as it closes the app: the
-// control says Restarting from there.
-const ClosingApp = "Closing the CYFR app..."
+// InstallingApp begins the line an app's update says as it installs the app
+// it fetched, and ClosingApp is the line it says as it closes the one open:
+// the control says Installing and Restarting from there (stageOf).
+const (
+	InstallingApp = "Installing the CYFR app"
+	ClosingApp    = "Closing the CYFR app..."
+)
+
+// ClosingSeen is how long the app stays open once its update has said
+// ClosingApp: the read of the record that finds it, one more where the
+// control had not said Installing yet (stageOn), and one in which Restarting
+// stands.
+const ClosingSeen = 3 * recordPoll
+
+// recordPoll is how often a run's record is read (runsPoll).
+const recordPoll = time.Second
 
 // AppIs ends the record of an app's update that installed release and closed
 // and opened the app again.
@@ -125,7 +139,10 @@ const (
 // whose yes names it. Step is what a failed card's Try again presses, "" for
 // none, or a restart's Restart.
 type UpdateCard struct {
-	Kind    string   `json:"kind"`
+	Kind string `json:"kind"`
+	// Stays is a line that does not leave yet, since nobody is at the app
+	// to read it (cardNow).
+	Stays   bool     `json:"stays,omitempty"`
 	Title   string   `json:"title,omitempty"`
 	Says    []string `json:"says"`
 	Command string   `json:"command,omitempty"`
@@ -146,16 +163,12 @@ type updateRead struct {
 // outcome is.
 const maxRecordShown = 64 << 10
 
-// The app looks for a newer release as it opens and once in each lookEvery
-// it stays open. It asks the clock each lookTick, since a timer of a day
-// does not count the hours a computer sleeps, and a look that failed is made
-// again at the next one. runsPoll is how often a run's record and an
-// update's locks are read. Variables so tests shorten them.
+// The app looks for a newer release as it opens and at each lookTick it
+// stays open. runsPoll is how often a run's record and an update's locks are
+// read. Variables so tests shorten them.
 var (
-	lookEvery = 24 * time.Hour
-	lookTick  = time.Hour
-	runsPoll  = time.Second
-	clock     = time.Now
+	lookTick = time.Hour
+	runsPoll = recordPoll
 )
 
 // updating is the updates' state, under s.mu.
@@ -177,10 +190,10 @@ type updating struct {
 	// app, the one before it, runs, "" for none: a restart is all it wants.
 	installed string
 	// working is the step of a press being worked out, and run the step of
-	// the run this cyfr started and waits for, each "" for none. closing is
-	// whether that run said ClosingApp.
+	// the run this cyfr started and waits for, each "" for none. stage is
+	// how far the control says the app's own update is, one of stages.
 	working, run string
-	closing      bool
+	stage        int
 	// card is the card shown, and plan what a question's yes starts;
 	// questions numbers them. generation counts the CYFRs opened and the
 	// locks, either of which drops a question and its working out.
@@ -211,6 +224,7 @@ func (s *Service) BeginUpdates() {
 	_, untold := s.askedFor()
 	s.update.ctx, s.update.stop = context.WithCancel(context.Background())
 	s.update.begun, s.update.untold = true, untold
+	s.update.stage = stageOf(s.UpdateRecord)
 	s.showUpdate()
 	if untold {
 		s.work(s.sayHowItWent)
@@ -253,16 +267,8 @@ func pause(ctx context.Context, d time.Duration) bool {
 // looks looks for a newer release until the service ends. It finds and
 // shows, and installs nothing: every install begins with a press.
 func (s *Service) looks(ctx context.Context) {
-	var next time.Time
 	for {
-		// Round drops the monotonic reading, which stands still while the
-		// computer sleeps.
-		if now := clock().Round(0); !now.Before(next) {
-			next = now.Add(lookEvery)
-			if _, err := s.look(ctx); err != nil {
-				next = now.Add(lookTick)
-			}
-		}
+		_, _ = s.look(ctx)
 		if !pause(ctx, lookTick) {
 			return
 		}
@@ -290,12 +296,46 @@ func (s *Service) readsWent() bool {
 	return s.Box != "" || s.who != nil && s.who.rec.Identifier == s.update.whose
 }
 
-// cardNow is the card shown now, under s.mu.
+// cardNow is the card shown now, under s.mu. A line stays while nobody is
+// signed in, as at the app's opening after its update, so whoever then
+// unlocks the app reads it.
 func (s *Service) cardNow() *UpdateCard {
-	if s.update.card == nil && s.readsWent() {
-		return s.update.went
+	card := s.update.card
+	if card == nil && s.readsWent() {
+		card = s.update.went
 	}
-	return s.update.card
+	if card != nil && card.Kind == cardLine && s.Box == "" && s.who == nil {
+		stays := *card
+		stays.Stays = true
+		return &stays
+	}
+	return card
+}
+
+// stages are what the control says of the app's own update, in their order.
+var stages = [...]string{"Downloading", "Installing", "Restarting"}
+
+// stageOf is the furthest of stages the update whose record is at path has
+// reached, by every line of it. An installer that closes the app first says
+// so before it says that it installs.
+func stageOf(path string) int {
+	record, _ := os.ReadFile(path)
+	switch {
+	case bytes.Contains(record, []byte(ClosingApp+"\n")):
+		return 2
+	case bytes.Contains(record, []byte(InstallingApp)):
+		return 1
+	}
+	return 0
+}
+
+// stageOn moves the control one stage on where the update's record is
+// further, under s.mu, so it says each in turn and none twice.
+func (s *Service) stageOn(reached int) {
+	if s.update.stage < reached {
+		s.update.stage++
+	}
+	s.showUpdate()
 }
 
 // updateControl is the control now, under s.mu: what runs, then what
@@ -306,9 +346,11 @@ func (s *Service) updateControl() *UpdateControl {
 	switch {
 	case u.run == StepStack:
 		return &UpdateControl{Step: StepStack, Label: "Updating", Busy: true}
-	case u.untold, u.run == StepApp && u.closing, u.installed != "" && (u.run == StepApp || u.working == StepApp):
+	case u.installed != "" && (u.run == StepApp || u.working == StepApp):
 		return &UpdateControl{Step: StepApp, Label: "Restarting", Busy: true}
-	case u.run == StepApp, u.working == StepApp:
+	case u.untold, u.run == StepApp:
+		return &UpdateControl{Step: StepApp, Label: stages[u.stage], Busy: true}
+	case u.working == StepApp:
 		return &UpdateControl{Step: StepApp, Label: "Downloading", Busy: true}
 	case u.working != "":
 		return &UpdateControl{Step: u.working, Label: "Checking", Busy: true}
@@ -455,7 +497,7 @@ func (s *Service) Press(step string) {
 // answerPress works out a press: the card it shows, a question's with its
 // plan; or, with no card, the plan to start at once; or neither, where the
 // control says it all. A press on the app's update looks first, since the
-// release the control shows may be a day old, and goes to the newest; one on
+// release the control shows may be an hour old, and goes to the newest; one on
 // the restart an installed update wants goes to that release, looking for none.
 func (s *Service) answerPress(ctx context.Context, step, home string) (*UpdateCard, *UpdatePlan) {
 	target := ""
@@ -483,7 +525,7 @@ func (s *Service) answerPress(ctx context.Context, step, home string) (*UpdateCa
 		s.mu.Unlock()
 		return nil, nil
 	case step != StepStack && target == "":
-		return lineCard("The app is up to date."), nil
+		return lineCard("The app is up to date at " + s.Release + "."), nil
 	case step == StepStack && project == "":
 		return lineCard("Open the CYFR on this computer to update it."), nil
 	}
@@ -555,7 +597,7 @@ func (s *Service) startUpdate(plan UpdatePlan) {
 		s.showCard(&UpdateCard{Kind: cardFailed, Says: []string{"The update could not be started. Nothing was changed."}, Details: err.Error(), Step: plan.Step}, nil)
 		return
 	}
-	s.update.run, s.update.closing = plan.Step, false
+	s.update.run, s.update.stage = plan.Step, 0
 	if plan.Step == StepStack {
 		s.forgetCYFRs()
 		if s.who != nil {
@@ -580,10 +622,9 @@ func (s *Service) follow(ctx context.Context, step string, ended <-chan struct{}
 		case <-ctx.Done():
 			return
 		case <-time.After(runsPoll):
-			closing := strings.Contains(readRecord(s.UpdateRecord), ClosingApp+"\n")
+			reached := stageOf(s.UpdateRecord)
 			s.mu.Lock()
-			s.update.closing = closing
-			s.showUpdate()
+			s.stageOn(reached)
 			s.mu.Unlock()
 			continue
 		case <-ended:
@@ -642,11 +683,11 @@ func (s *Service) keepAsked(a asked) error {
 // unlocked to read it.
 func (s *Service) sayHowItWent(ctx context.Context) {
 	for held := true; held; {
-		if !s.UpdateRuns("") {
-			s.mu.Lock()
-			held = s.boxHeld()
-			s.mu.Unlock()
-		}
+		runs, reached := s.UpdateRuns(""), stageOf(s.UpdateRecord)
+		s.mu.Lock()
+		held = runs || s.boxHeld()
+		s.stageOn(reached)
+		s.mu.Unlock()
 		if held && !pause(ctx, runsPoll) {
 			return
 		}

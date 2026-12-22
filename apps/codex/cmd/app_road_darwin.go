@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/cyfr/codex/internal/desktop"
 )
 
 // systemAppRoad is macOS's for an app installed from its DMG: the whole
@@ -82,7 +84,9 @@ func (r macRoad) elevate(_ io.Writer, again string, _ bool) (func(), error) {
 	return func() {}, nil
 }
 
-func (r macRoad) replace(out io.Writer, s *staged, _ bool) error {
+// replace closes the app once the new one is copied and its signature
+// checked, just before the two are swapped.
+func (r macRoad) replace(out io.Writer, s *staged, _ bool, closeApp func() error) error {
 	installed := filepath.Join(r.apps, "CYFR.app")
 	// What a crash left of an update before this one: no other update runs
 	// (lockUpdate).
@@ -97,7 +101,7 @@ func (r macRoad) replace(out io.Writer, s *staged, _ bool) error {
 	if err := os.Mkdir(mount, 0o700); err != nil {
 		return err
 	}
-	fmt.Fprintln(out, "Copying the new CYFR app from its disk image...")
+	fmt.Fprintln(out, desktop.InstallingApp+" from its disk image...")
 	if err := runWithin(hdiutilWithin, exec.Command("hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount, s.file)); err != nil {
 		return fmt.Errorf("the disk image could not be opened (%w); nothing was replaced", err)
 	}
@@ -109,6 +113,9 @@ func (r macRoad) replace(out io.Writer, s *staged, _ bool) error {
 	}
 	if err := sameSigner(staging, installed); err != nil {
 		return fmt.Errorf("the new app's signature was refused (%w); nothing was replaced", err)
+	}
+	if err := closeApp(); err != nil {
+		return err
 	}
 	if err := unix.RenamexNp(staging, installed, unix.RENAME_SWAP); err != nil {
 		return fmt.Errorf("the new app could not take the old one's place (%w); nothing was replaced", err)
@@ -134,7 +141,7 @@ func (r macRoad) finish(_ io.Writer, s *staged, confirmed bool) error {
 	return os.RemoveAll(s.kept)
 }
 
-func (macRoad) closesTheBox() ([]string, []string) { return nil, nil }
+func (macRoad) restartsTheBox() []string { return nil }
 
 // sameSigner checks the app at path: its signature verifies, strictly and
 // to its nested code, and its team is the installed app's, so an update

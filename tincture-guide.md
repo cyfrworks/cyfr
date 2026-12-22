@@ -523,7 +523,7 @@ A version serves a file only of one of these types; publishing a version that se
 
 ## The Cyfr SDK
 
-The SDK is injected into the entry page's `<head>` under the page's nonce (on a canvas's page, loaded from CYFR's own path), so `window.cyfr` exists before the page's own scripts run. Do not load it yourself.
+CYFR puts a `<base>` naming the entry's own directory and then the SDK, under the page's nonce, first in the entry page's head (on a canvas's page, the SDK is loaded from CYFR's own path), so `window.cyfr` exists before the page's own scripts run, whether or not the page writes a `<head>` tag. Do not load it yourself. A `<base>` of the page's own is ignored, and so are attributes on its `<head>` tag; those on its `<html>` tag are kept.
 
 <!-- tincture:sdk -->
 | Call | Carried by |

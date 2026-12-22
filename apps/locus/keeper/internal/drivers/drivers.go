@@ -27,6 +27,7 @@ type Driver struct {
 	SignIn  string `json:"sign_in"`
 	Works   bool   `json:"works"`
 	Packs   bool   `json:"packs"`
+	Beside  string `json:"beside"`
 	Tools   Tools  `json:"tools"`
 }
 

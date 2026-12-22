@@ -510,6 +510,8 @@
     font-size: var(--text-read);
     line-height: 1.2;
   }
+  /* A direct message is named by an @name, one word whatever it holds. */
+  .aqua-head-name[data-pair] { display: block; white-space: nowrap; }
   .aqua-panel { z-index: 71; inset: 0; width: auto; border-right: 0; box-shadow: none; }
   /* At the canvas the panel is laid out as it is over the messages, and of it
    * stand only the head, the band, the menu and what an act of the menu

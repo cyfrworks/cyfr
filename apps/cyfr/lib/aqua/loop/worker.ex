@@ -93,6 +93,18 @@ defmodule Aqua.Loop.Worker do
     end
   end
 
+  @doc "Let go of a stopped worker: neither its exit nor a result it had sent reaches its owner."
+  @spec forget(Handle.t()) :: :ok
+  def forget(%Handle{ref: ref, owner: owner}) when owner == self() do
+    Process.demonitor(ref, [:flush])
+
+    receive do
+      {^ref, _result} -> :ok
+    after
+      0 -> :ok
+    end
+  end
+
   @impl true
   def init(_opts), do: {:ok, %{children: %{}, refs: %{}, stopping: MapSet.new()}}
 

@@ -227,9 +227,14 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
               data-test={way.test <> "copy-qr"}
               data-qr-copy
             />
-            <.button variant="secondary" data-test={way.test <> "save-qr"} data-qr-save>
-              Save QR code
-            </.button>
+            <.copy_button
+              label="Save QR code"
+              icon={nil}
+              variant="secondary"
+              size="md"
+              data-test={way.test <> "save-qr"}
+              data-qr-save
+            />
           </div>
         </div>
       </div>

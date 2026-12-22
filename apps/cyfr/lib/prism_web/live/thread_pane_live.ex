@@ -2598,7 +2598,7 @@ defmodule PrismWeb.ThreadPaneLive do
             phx-click="ask_delete"
             phx-value-thread={@thread.id}
             data-menu-act
-            title="Its posts, files and turns are removed"
+            title="Its posts, attached files and turns are removed"
             class="rounded-md px-1.5 py-0.5 text-text-secondary hover:bg-surface-base hover:text-text-primary"
           >
             Delete
@@ -3059,7 +3059,8 @@ defmodule PrismWeb.ThreadPaneLive do
   allowing one the primary button, or its form's fields, with Decline
   where the program documents one and none of its options is a reject.
   Pressed only where the pane draws it (`answerable`). Once it ended, one
-  line says how. A value typed in a form is never drawn back.
+  line says how, and that what was rejected was not done. A value typed
+  in a form is never drawn back.
   """
   def program_question(assigns) do
     payload = Threads.payload(assigns.msg)
@@ -3071,6 +3072,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:waits?, assigns.msg.status == "pending")
       |> assign(:declines?, declines?(payload))
       |> assign(:primary, primary(payload["options"]))
+      |> assign(:rejected?, assigns.msg.status == "answered" and rejected?(payload))
 
     ~H"""
     <div
@@ -3095,7 +3097,9 @@ defmodule PrismWeb.ThreadPaneLive do
       <%= cond do %>
         <% not @waits? -> %>
           <p class="text-label text-text-secondary" data-test="question-ended">
-            {question_ended(@msg.status, @program, @q["said"])}
+            {if @rejected?,
+              do: "You chose #{@q["said"]}, so it was not done.",
+              else: question_ended(@msg.status, @program, @q["said"])}
           </p>
         <% @q["kind"] == "form" -> %>
           <form
@@ -3341,10 +3345,17 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp primary(_none), do: nil
 
+  # Whether the option picked rejects what was asked. A program may end its
+  # turn there without a word (Antigravity does), so the card says it.
+  defp rejected?(question),
+    do: Enum.any?(question["options"] || [], &(&1["label"] == question["said"] and reject?(&1)))
+
+  defp reject?(option), do: option["is"] in ~w(reject_once reject_always)
+
   # Decline is drawn only where the program documents one and none of its
   # own options already rejects.
   defp declines?(%{"decline" => true} = question),
-    do: not Enum.any?(question["options"] || [], &(&1["is"] in ~w(reject_once reject_always)))
+    do: not Enum.any?(question["options"] || [], &reject?/1)
 
   defp declines?(_question), do: false
 

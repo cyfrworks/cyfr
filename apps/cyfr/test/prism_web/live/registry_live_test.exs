@@ -314,6 +314,11 @@ defmodule PrismWeb.RegistryLiveTest do
     html = render(view)
     assert html =~ "acme-widget"
     refute html =~ "zeta-widget"
+
+    # On a phone a row stacks its cells, each under its column's label, so
+    # its acts are read with no sideways scroll.
+    assert has_element?(view, ~s(#registry-page td[data-label="Status"]), "ACTIVE")
+    assert has_element?(view, ~s(#registry-page td[data-label="Manage"] button), "Deprecate")
   end
 
   test "an appeal is a request the person's passkey signs, with no sign-in method asked",
@@ -693,7 +698,7 @@ defmodule PrismWeb.RegistryLiveTest do
       assert String.trim(text_of(view, "#deprecate-modal h3")) ==
                "Deprecate #{user.namespace}.held 1.0.0?"
 
-      assert said =~ "People can still install it, and nobody is warned."
+      assert said =~ "People can still install it, and are shown your reason."
       assert said =~ "Deprecate marks a version as deprecated at the registry, with your reason;"
 
       render_submit(view, "deprecate", %{"reference" => reference, "reason" => "  "})

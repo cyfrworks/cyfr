@@ -41,6 +41,9 @@ const LOADING = /\bphx-[a-z-]+-loading\b/
 // A field the person types or chooses in.
 const FIELD = "input, select, textarea, [contenteditable]"
 
+// A program's terminal as xterm.js draws it.
+const TERMINAL = ".xterm"
+
 const HoldStill = {
   mounted() {
     this.held = null
@@ -125,8 +128,14 @@ const HoldStill = {
   },
 
   // Never one in a window over the page (a <dialog>): the scroll does not
-  // move it, so moving the scroll could not hold it.
+  // move it, so moving the scroll could not hold it. In a terminal it is the
+  // terminal: xterm moves its own field with the program's cursor.
   at() {
+    const node = this.node()
+    return node?.closest(TERMINAL) || node
+  },
+
+  node() {
     if (this.lost?.isConnected) return this.lost
     const doc = this.el.ownerDocument
     const focused = doc.activeElement

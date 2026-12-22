@@ -1965,7 +1965,7 @@ defmodule Aqua.Runner do
   defp local_holder(state, id), do: get_in(state.held, [id, :pid])
 
   defp retire_turn(state, id) do
-    if match?(%{turn_id: ^id}, state.live), do: Process.demonitor(state.live.task.ref, [:flush])
+    if match?(%{turn_id: ^id}, state.live), do: Aqua.Loop.Worker.forget(state.live.task)
 
     if held = state.held[id], do: Process.demonitor(held.ref, [:flush])
 

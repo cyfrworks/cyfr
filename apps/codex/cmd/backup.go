@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -36,7 +38,7 @@ var backupCmd = &cobra.Command{
 	GroupID:     "server",
 	Long: `Take a snapshot of CYFR into backups/<UTC timestamp>/ in CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names, the one cyfr update takes before it changes anything, which 'cyfr restore ~/cyfr/backups/<timestamp>' puts back, the snapshot named by its full path.
 
-The snapshot holds the database, the local storage root (on S3 storage, the host's state in data/host, which the storage root holds otherwise; on a hosting machine, CYFR_ENTERPRISE=on, every CYFR's folder under it, each its database, storage and secrets with its keyring, and on S3 storage data/cyfrs, in place of one database and keyring), the folders programs keep and every person's /work with each program's sign-in (the Locus service's homes volume, whole), the relay region the link runs on when the link has ever started, the managed scaffold files CYFR's folder holds (the guides, the WIT definitions, the seccomp profiles and the shipped Aqua files), the keyring, .env and docker-compose.yml, then snapshot.json, written last. A snapshot holds the keyring, the database and every program's sign-in: keep it as you keep the data. Storage on S3 is not in it.
+The snapshot holds the database, the local storage root (on S3 storage, the host's state in data/host, which the storage root holds otherwise; on a hosting machine, CYFR_ENTERPRISE=on, every CYFR's folder under it, each its database, storage and secrets with its keyring, and on S3 storage data/cyfrs, in place of one database and keyring), the folders programs keep and every person's /work with each program's sign-in (the Locus service's homes volume, whole), the relay region the link runs on when the link has ever started, the managed scaffold files CYFR's folder holds (the guides, the WIT definitions, the seccomp profiles and the shipped Aqua files), the keyring, .env and docker-compose.yml, then snapshot.json, written last. A snapshot holds the keyring, the database and every program's sign-in: keep it as you keep the data. Storage on S3 is not in it. It stays until you remove it: no update removes one.
 
 It takes the stack's lock first, and refuses before anything stops a snapshot the disk that holds backups/ has not the room for, saying what it needs and what is free. A running CYFR is stopped for the snapshot, as cyfr update stops it, and started again afterwards, also when the snapshot fails; a stopped one stays stopped. A backup killed while it holds CYFR stopped leaves the start to the next cyfr command that takes the lock, which says so.`,
 	Example: "  cyfr backup",
@@ -241,7 +243,94 @@ type snapshotManifest struct {
 	// absent from it when the update created it; a backup's, the managed
 	// files the directory holds.
 	Scaffold []string `json:"scaffold"`
-	Complete bool     `json:"complete"`
+	// TakenBy is the command that took the snapshot, update or backup
+	// (updater.command). A cyfr before 0.6.0-alpha.24 wrote none.
+	TakenBy  string `json:"taken_by"`
+	Complete bool   `json:"complete"`
+}
+
+// notARecord is a snapshot.json that is no snapshot's.
+type notARecord struct{ error }
+
+// readRecord reads the record of the snapshot at dir, snapshot.json: one
+// object, which holds each of its fields once at most, by its exact name, and
+// nothing else (notARecord), so no reader can take another meaning from it.
+func readRecord(dir string) (snapshotManifest, error) {
+	var m snapshotManifest
+	data, err := os.ReadFile(filepath.Join(dir, "snapshot.json"))
+	if err != nil {
+		return m, err
+	}
+	fields := map[string]any{}
+	record := reflect.ValueOf(&m).Elem()
+	for i := range record.NumField() {
+		fields[record.Type().Field(i).Tag.Get("json")] = record.Field(i).Addr().Interface()
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if open, err := decoder.Token(); err != nil || open != json.Delim('{') {
+		return m, notARecord{errors.New("it is not one object")}
+	}
+	for decoder.More() {
+		name, err := decoder.Token()
+		if err != nil {
+			return m, notARecord{err}
+		}
+		field, ok := fields[name.(string)]
+		if !ok {
+			return m, notARecord{fmt.Errorf("%q is no field of it, or stands in it twice", name)}
+		}
+		delete(fields, name.(string))
+		if err := decoder.Decode(field); err != nil {
+			return m, notARecord{err}
+		}
+	}
+	if _, err := decoder.Token(); err != nil {
+		return m, notARecord{err}
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return m, notARecord{errors.New("it goes on after the record")}
+	}
+	return m, nil
+}
+
+// copiesHeld says how many copies the folder backups holds, each a folder
+// with a snapshot's record, and how much room they take; "" for none.
+func copiesHeld(backups string) string {
+	entries, _ := os.ReadDir(backups)
+	var copies int
+	var size uint64
+	for _, entry := range entries {
+		dir := filepath.Join(backups, entry.Name())
+		if !entry.IsDir() {
+			continue
+		}
+		if _, err := readRecord(dir); err == nil {
+			copies++
+			size += folderBytes(dir)
+		}
+	}
+	switch copies {
+	case 0:
+		return ""
+	case 1:
+		return fmt.Sprintf("%s holds 1 copy (%s). No update removes it, so remove it once you do not need it.", backups, sizeWords(size))
+	}
+	return fmt.Sprintf("%s holds %d copies (%s). No update removes them, so remove the ones you do not need.", backups, copies, sizeWords(size))
+}
+
+// folderBytes is the size of the files under dir, those that read.
+func folderBytes(dir string) uint64 {
+	var total uint64
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return nil
+		}
+		if info, err := d.Info(); err == nil {
+			total += uint64(info.Size())
+		}
+		return nil
+	})
+	return total
 }
 
 // taken is when the snapshot was taken, as every sentence of cyfr restore
@@ -357,6 +446,7 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 		Parts:          parts,
 		StorageAdapter: c.storage,
 		Scaffold:       managed,
+		TakenBy:        u.command,
 		Complete:       true,
 	}, "", "  ")
 	if err != nil {

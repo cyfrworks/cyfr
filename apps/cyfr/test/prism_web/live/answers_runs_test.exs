@@ -119,7 +119,7 @@ defmodule PrismWeb.AnswersRunsTest do
         shown(view, "info", "Restarted gh: ready")
 
         pressed(view, "reset_home", %{"name" => "gh", "id" => "prg_1"})
-        shown(view, "info", "Emptied gh's folder.")
+        shown(view, "info", "Reset gh's folder.")
 
         # The line beside a brain's row: the list the page reads again
         # after the call is the least one, so no row draws it.
@@ -341,7 +341,8 @@ defmodule PrismWeb.AnswersRunsTest do
             context: ctx,
             program: Opus.Programs.Definition.brain(program),
             facts: facts,
-            terminal: nil
+            terminal: nil,
+            keys: "/aqua#aqua-keys"
           },
           socket
         )
@@ -471,7 +472,8 @@ defmodule PrismWeb.AnswersRunsTest do
             context: assigns(aqua(conn, athanor)).context,
             program: Opus.Programs.Definition.brain("opencode"),
             facts: PrismWeb.SetUpComponent.facts(:ready, nil, nil),
-            terminal: nil
+            terminal: nil,
+            keys: "/aqua#aqua-keys"
           },
           socket
         )

@@ -1975,10 +1975,10 @@ defmodule Aqua.Providers.Thread do
   defp may_keep([]), do: nil
 
   defp may_keep([title]),
-    do: "#{title} may keep copies. Empty folder in Programs clears its local files."
+    do: "#{title} may keep copies. Reset folder in Programs clears its local files."
 
   defp may_keep(titles),
-    do: "#{and_list(titles)} may keep copies. Empty folder in Programs clears their local files."
+    do: "#{and_list(titles)} may keep copies. Reset folder in Programs clears their local files."
 
   defp and_list(names),
     do: Enum.join(Enum.drop(names, -1), ", ") <> " and " <> List.last(names)

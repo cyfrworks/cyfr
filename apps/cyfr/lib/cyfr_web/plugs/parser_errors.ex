@@ -10,9 +10,9 @@ defmodule CyfrWeb.Plugs.ParserErrors do
 
   - `:refuse` — `{media_types, reason}`: media types, each
     `"type/subtype"` or `"type/*"`, refused 415 before the parsers run, on
-    every request whose body `Plug.Parsers` would read (a POST, PUT, PATCH
-    or DELETE whose body is unfetched), by the first `content-type` header
-    as `Plug.Parsers` reads it. Nothing of a refused body is read. Under
+    every request whose body `Plug.Parsers` would read (a QUERY, POST, PUT,
+    PATCH or DELETE whose body is unfetched), by the first `content-type`
+    header as `Plug.Parsers` reads it. Nothing of a refused body is read. Under
     the JSON-RPC prefix the refusal is answered through `renderer.halt/4`
     (`:parse_error`, -32700); elsewhere through the `:errors` renderer
     with `reason`, a `Prima.Refusal` reason. Either answer carries
@@ -41,9 +41,9 @@ defmodule CyfrWeb.Plugs.ParserErrors do
 
   # The methods whose body `Plug.Parsers` reads, its own roster, which it
   # does not export; a refusal answers exactly the requests the parsers
-  # would otherwise read the body of. A narrower meaning than the methods
-  # a destination may name (`Prima.Destination.methods/0`).
-  @body_methods ~w(POST PUT PATCH DELETE)
+  # would otherwise read the body of. Not the methods a destination may
+  # name (`Prima.Destination.methods/0`), which have no QUERY.
+  @body_methods ~w(QUERY POST PUT PATCH DELETE)
 
   @default_errors CyfrWeb.ApiError
 

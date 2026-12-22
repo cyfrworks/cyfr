@@ -6,7 +6,7 @@ import {readFileSync} from "node:fs"
 import {createRequire} from "node:module"
 import {afterEach, test} from "node:test"
 
-import InvitationQr, {canCopyImage, side} from "../../js/hooks/invitation_qr.js"
+import InvitationQr, {canCopyImage, FILE_NAME, side} from "../../js/hooks/invitation_qr.js"
 
 // A browser as `canCopyImage` reads it.
 function browser({secure = true, item = true, supports, write = true} = {}) {
@@ -83,7 +83,8 @@ test("Copy QR code says on itself that the picture was copied, or that it could 
   ]) {
     const label = {textContent: "Copy QR code"}
     let answered
-    const said = new Promise((resolve) => { answered = resolve })
+    // The answer, or a second gone without one.
+    const said = new Promise((resolve) => { answered = resolve; setTimeout(resolve, 1000) })
     const copy = {
       closest: (selector) => (["[data-qr-copy]", "[data-copy]"].includes(selector) ? copy : null),
       querySelector: (selector) => (selector === "[data-copy-label]" ? label : null),
@@ -105,6 +106,45 @@ test("Copy QR code says on itself that the picture was copied, or that it could 
       assert.equal(label.textContent, words)
     } finally {
       Object.defineProperty(globalThis, "navigator", held)
+    }
+  }
+})
+
+test("Save QR code says on itself that the download started, or that the picture could not be made", async () => {
+  for (const [event, words] of [["onload", "Download started"], ["onerror", "Could not save"]]) {
+    const saved = []
+    const label = {textContent: "Save QR code"}
+    let answered
+    // The answer, or a second gone without one.
+    const said = new Promise((resolve) => { answered = resolve; setTimeout(resolve, 1000) })
+    const save = {
+      closest: (selector) => (["[data-qr-save]", "[data-copy]"].includes(selector) ? save : null),
+      querySelector: (selector) => (selector === "[data-copy-label]" ? label : null),
+      setAttribute: () => answered(),
+      removeAttribute() {}
+    }
+    const link = {click: () => saved.push(link.download)}
+    const canvas = {
+      getContext: () => ({fillRect() {}, drawImage() {}}),
+      toBlob: (made) => made(new Blob(["png"]))
+    }
+    const document = {createElement: (name) => (name === "canvas" ? canvas : link)}
+    // A picture that draws, or fails to, as soon as it is given its source.
+    globalThis.window = {
+      document,
+      XMLSerializer: class { serializeToString() { return "<svg/>" } },
+      Image: class { set src(_url) { this[event]() } }
+    }
+    globalThis.document = document
+    const svg = {viewBox: {baseVal: {width: 21}}}
+    const hook = Object.assign(Object.create(InvitationQr), {el: {querySelector: () => svg}})
+    try {
+      hook.clicked({target: save})
+      await said
+      assert.equal(label.textContent, words)
+      assert.deepEqual(saved, words === "Download started" ? [FILE_NAME] : [])
+    } finally {
+      delete globalThis.document
     }
   }
 })

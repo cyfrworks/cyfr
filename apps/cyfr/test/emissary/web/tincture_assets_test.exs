@@ -397,7 +397,7 @@ defmodule Emissary.Web.TinctureAssetsTest do
       refute csp_nonce(second) == nonce
     end
 
-    test "the embedded SDK is served whole, once, into the first head",
+    test "the embedded SDK is served whole, once, before the page's own tags",
          %{ctx: ctx, base: base} do
       assert byte_size(@sdk) > 1_000, "the SDK at priv/static/sdk/cyfr.js is missing or empty"
       assert @sdk =~ "window.cyfr"
@@ -409,19 +409,19 @@ defmodule Emissary.Web.TinctureAssetsTest do
       assert conn.status == 200
       assert [_once] = :binary.matches(conn.resp_body, @sdk)
 
-      # The injection follows the first head tag and nothing else moves.
+      # The page is whole after it.
       [before_sdk, after_sdk] = String.split(conn.resp_body, @sdk)
-      assert String.starts_with?(before_sdk, "<html><head>\n<base href=")
-      assert String.ends_with?(after_sdk, "</script></head><body><head></head></body></html>")
+      assert String.starts_with?(before_sdk, "\n<base href=")
+      assert after_sdk == "</script><html><head></head><body><head></head></body></html>"
     end
 
-    test "a head with attributes is injected after its opening tag",
+    test "the page's doctype stays first, so it is not drawn in quirks mode",
          %{ctx: ctx, tincture: t, base: base} do
-      page!(base, "index.html", ~s(<html><head lang="en"><meta charset="utf-8"></head></html>))
+      page!(base, "index.html", ~s(<!doctype html>\n<html><head lang="en"></head></html>))
       conn = serve(ctx, t, ["index.html"], base: "/t/@home/local/app/")
 
       assert conn.resp_body =~
-               ~r{\A<html><head lang="en">\n<base href="/t/@home/local/app/">\n<script nonce=}
+               ~r{\A<!doctype html>\n<base href="/t/@home/local/app/">\n<script nonce=}
     end
 
     test "the base names the entry's own directory, escaped", %{ctx: ctx, base: base} do
@@ -451,15 +451,16 @@ defmodule Emissary.Web.TinctureAssetsTest do
       assert_raise ArgumentError, fn -> serve(ctx, t, ["dist", "index.html"], base: hostile) end
     end
 
-    test "a page with no head is served unchanged, SDK and all left out",
+    test "a page that writes no head has the SDK before its own scripts",
          %{ctx: ctx, tincture: t, base: base} do
-      html = "<html><body>no head here</body></html>"
+      html = "<title>Orders</title><script>cyfr.ready()</script>"
       page!(base, "index.html", html)
 
       conn = serve(ctx, t, ["index.html"])
 
       assert conn.status == 200
-      assert conn.resp_body == html
+      assert [before, ""] = String.split(conn.resp_body, html)
+      assert before =~ Compendium.tincture_sdk()
     end
 
     test "the page is text/html with one charset, compressed when accepted",

@@ -1832,13 +1832,17 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       >
         <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <%!-- Names a member the crew holds, never one it lacks. --%>
-          <p :if={@holder} data-test="aqua-runs-on" class="min-w-0 text-read text-text-secondary">
-            <.face
-              src={@faces.seat[@holder["name"]]}
-              class="-my-2 mr-1 inline-block h-9 w-9 align-middle"
-            /> Aqua runs on
-            <b class="font-semibold text-text-primary">{member_title(@crew, @holder["name"])}</b>
-            · {runs_on_once(@holder, @known, member_title(@crew, @holder["name"]))}
+          <p
+            :if={@holder}
+            data-test="aqua-runs-on"
+            class="flex min-w-0 items-center gap-2 text-read text-text-secondary"
+          >
+            <.face src={@faces.seat[@holder["name"]]} class="-my-2 h-9 w-9" />
+            <span class="min-w-0">
+              Aqua runs on
+              <b class="font-semibold text-text-primary">{member_title(@crew, @holder["name"])}</b>
+              · {runs_on_once(@holder, @known, member_title(@crew, @holder["name"]))}
+            </span>
           </p>
           <p :if={not @named} data-test="aqua-runs-on-none" class="text-read text-text-secondary">
             Aqua runs on no crew member yet.
@@ -2204,11 +2208,13 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         >
           {member_words(@agent, @standing, @down)}
         </span>
-        <span class="flex items-center justify-self-end gap-1">
+        <%!-- On a phone what Aqua runs on stands under the member's state, and
+              its name has the row to itself but for Edit. --%>
+        <span class="contents @md:flex @md:items-center @md:justify-self-end @md:gap-1">
           <span
             :if={@aqua?}
             data-test="aqua-runs-here"
-            class="rounded-md bg-surface-overlay px-2 py-1 text-label font-medium text-text-secondary"
+            class="order-last col-span-2 justify-self-start @md:order-none rounded-md bg-surface-overlay px-2 py-1 text-label font-medium text-text-secondary"
           >
             Aqua runs on {@agent["title"] || @agent["name"]}
           </span>

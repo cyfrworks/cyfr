@@ -340,11 +340,11 @@ defmodule CyfrWeb.Plugs.ParserErrorsTest do
     end
   end
 
-  test "the body methods are the ones Plug.Parsers reads a body of, among every method a destination names" do
+  test "the body methods are the ones Plug.Parsers reads a body of, among QUERY and every method a destination names" do
     parsers = Plug.Parsers.init(parsers: [:json], json_decoder: Jason, pass: ["*/*"])
 
     read =
-      for method <- Prima.Destination.methods(),
+      for method <- ["QUERY" | Prima.Destination.methods()],
           conn =
             conn(method, "/", ~s({"a":1}))
             |> put_req_header("content-type", "application/json")

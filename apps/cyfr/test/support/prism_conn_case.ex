@@ -298,6 +298,20 @@ defmodule PrismWeb.ConnCase do
     do: athanor_path(suffix, Sanctum.Tenancy.Athanors.route_slug(athanor))
 
   @doc """
+  `conn` as the browser that shows `view` joins again after that page's
+  connection dropped: what the page still drawn names is what `app.js` sends
+  with the join (`signingIn/1`). The page itself is ended.
+  """
+  @spec dropped!(Plug.Conn.t(), Phoenix.LiveViewTest.View.t()) :: Plug.Conn.t()
+  def dropped!(conn, view) do
+    drawn = view |> Phoenix.LiveViewTest.render() |> LazyHTML.from_fragment()
+    named = drawn |> LazyHTML.query("[data-signing-in]") |> LazyHTML.attribute("data-signing-in")
+    GenServer.stop(view.pid, :normal)
+    params = for session <- named, into: %{}, do: {"_signing_in", session}
+    Phoenix.LiveViewTest.put_connect_params(conn, params)
+  end
+
+  @doc """
   Mount `suffix` under the athanor in focus (the seated one by default); returns
   `{view, html}` where `html` is the settled page — rendered after the
   paint-then-load views' `:load` message has been served.

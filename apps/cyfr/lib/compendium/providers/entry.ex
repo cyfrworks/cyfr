@@ -662,10 +662,15 @@ defmodule Compendium.Providers.Entry do
           text("source", enum: [Compendium.Source.oci()])
         ]
 
-    stale = [
-      {"", "the registry confirmed its manifest", []},
-      {"stale", "the registry unreachable, a cached manifest answered",
-       [text("warning", description: "That the cached manifest may be stale")]}
+    warned = [
+      {"", "with nothing to warn of", []},
+      {"warned", "with what to know before relying on it",
+       [
+         text("warning",
+           description:
+             "That its cached manifest may be stale, or that its publisher deprecated or yanked it, with their reason"
+         )
+       ]}
     ]
 
     [
@@ -675,7 +680,7 @@ defmodule Compendium.Providers.Entry do
     ] ++
       variants(
         {"registry", "From the registry, its manifest declaring no dependencies", registry},
-        [stale]
+        [warned]
       ) ++
       variants(
         {"with_dependencies", "From the registry, with what its manifest's dependencies took",
@@ -687,7 +692,7 @@ defmodule Compendium.Providers.Entry do
              ),
              strings("optional_missing")
            ]},
-        [stale]
+        [warned]
       )
   end
 
@@ -1834,12 +1839,44 @@ defmodule Compendium.Providers.Entry do
     with {:ok, ref} <- oci_reference(reference),
          :ok <- Compendium.RegistryHost.validate_host(ref.registry),
          {:ok, result} <- Compendium.OCI.Client.pull(ctx, reference) do
+      result = with_standing(result)
+
       if result[:warning],
         do: Logger.warning("[Compendium.Providers.Entry] #{result.warning}")
 
       maybe_auto_pull_oci_deps(ctx, result)
     end
   end
+
+  # What the registry says of the pulled release: one its publisher
+  # deprecated or yanked is pulled all the same, and the answer warns of it,
+  # their reason last. A status the registry does not answer leaves the pull
+  # as it landed.
+  defp with_standing(result) do
+    {:ok, ref} = Prima.EntryRef.parse(result.entry_ref)
+
+    case Compendium.Registry.Client.get_entry(ref.kind, ref.namespace, ref.name, ref.version) do
+      {:ok, %{"status" => status} = entry} when status in ["deprecated", "yanked"] ->
+        standing = standing("#{result.entry_ref} is #{status}.", entry["status_reason"])
+        Map.update(result, :warning, standing, &"#{&1}. #{standing}")
+
+      {:ok, _standing} ->
+        result
+
+      {:error, reason} ->
+        Logger.warning(
+          "[Compendium.Providers.Entry] #{result.entry_ref}: its status was not read: " <>
+            Prima.Refusal.log_text(reason)
+        )
+
+        result
+    end
+  end
+
+  defp standing(sentence, reason) when is_binary(reason) and reason != "",
+    do: Prima.Refusal.said(sentence <> " Its publisher", reason)
+
+  defp standing(sentence, _none), do: sentence
 
   defp oci_reference(reference) do
     case Compendium.OCI.Reference.parse(reference) do

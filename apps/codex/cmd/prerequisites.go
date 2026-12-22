@@ -100,8 +100,9 @@ type machineSeams struct {
 	// devices is whether this machine has both devices a person's
 	// computer of their own needs (vmDevices, hasDevices).
 	devices func() bool
-	// apply runs the commands as root through one sudo.
-	apply func(commands []string) error
+	// apply runs the commands as root through one sudo, what they say
+	// going to out.
+	apply func(out io.Writer, commands []string) error
 	// applyInput runs the commands as root through one sudo, input on
 	// their stdin.
 	applyInput func(commands []string, input []byte) error
@@ -254,9 +255,10 @@ var machine = machineSeams{
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		return cmd.Run()
 	},
-	apply: func(commands []string) error {
+	apply: func(out io.Writer, commands []string) error {
 		cmd := asRoot(commands)
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, out, out
+		cmd.WaitDelay = boundGrace
 		return cmd.Run()
 	},
 	applyInput: func(commands []string, input []byte) error {
@@ -590,7 +592,7 @@ func installRequirements(ctx context.Context, out io.Writer, account string, com
 		}
 		return fmt.Errorf("Installing the requirements failed: %s. Fix what is shown above, then run `%s` again", inPlace(account), again)
 	}
-	if machine.apply(commands) != nil {
+	if machine.apply(out, commands) != nil {
 		return failed()
 	}
 	if profile && machine.applyInput(appArmorCommands(apparmor.ProfileName), apparmor.Profile) != nil {

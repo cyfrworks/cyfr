@@ -5,10 +5,10 @@
 // picture to copy or save (`PrismWeb.SettingsLive.InvitationLinks`): its
 // SVG drawn on a canvas as a PNG, here, with no service asked. **Copy QR
 // code** shows only where the browser can put a picture on the clipboard,
-// and answers as every Copy button does (`clipboard.js`); **Save QR code**
-// downloads the picture.
+// and **Save QR code** downloads it; each answers where it was pressed, as
+// every Copy button does (`clipboard.js`).
 
-import {answer} from "../clipboard.js"
+import {answer, SAVE} from "../clipboard.js"
 
 // The picture's side is near this many pixels, a whole number of them a
 // module (`side`): enough for a phone's camera to read off a screen, and
@@ -87,18 +87,18 @@ const InvitationQr = {
       const item = () => new window.ClipboardItem({"image/png": pngOf(svg)})
       answer(event.target, () => navigator.clipboard.write([item()]))
     } else if (event.target.closest("[data-qr-save]")) {
-      pngOf(svg)
-        .then((blob) => {
-          const url = URL.createObjectURL(blob)
-          const link = document.createElement("a")
-          link.href = url
-          link.download = FILE_NAME
-          link.click()
-          setTimeout(() => URL.revokeObjectURL(url), 0)
-        })
-        .catch(() => {})
+      answer(event.target, () => pngOf(svg).then(download), SAVE)
     }
   },
+}
+
+function download(blob) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement("a")
+  link.href = url
+  link.download = FILE_NAME
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 
 export default InvitationQr

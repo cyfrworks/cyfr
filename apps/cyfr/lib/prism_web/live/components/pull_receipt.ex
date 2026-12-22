@@ -92,7 +92,7 @@ defmodule PrismWeb.PullReceipt do
         )}.
       </p>
       <p :if={@receipt.note} data-test="pull-receipt-note" class="text-status-warning">
-        {@receipt.note}
+        <PrismWeb.CoreComponents.said_line id="pull-receipt-note" line={@receipt.note} />
       </p>
     </div>
     """

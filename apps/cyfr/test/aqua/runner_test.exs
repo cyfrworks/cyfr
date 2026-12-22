@@ -1145,6 +1145,42 @@ defmodule Aqua.RunnerTest do
     assert {:ok, %{status: "completed"}} = Tape.turn(ctx, fresh)
   end
 
+  test "a stop whose turn ends as it is given logs nothing unexpected", %{
+    ctx: ctx,
+    thread: thread
+  } do
+    script!([{:hold, self()}, reply("done")])
+    {:ok, %{turn_id: id}} = Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
+    pids = running!(thread)
+    gone = Process.monitor(pids.loop)
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        # The reply is held until this stop is in the runner's mailbox, so the
+        # stop always stands there before the loop's own answer.
+        :ok = :sys.suspend(pids.runner)
+        stop = Task.async(fn -> Runner.stop_turn(ctx, thread.id) end)
+
+        wait_until(
+          fn ->
+            {:messages, waiting} = Process.info(pids.runner, :messages)
+            Enum.any?(waiting, &match?({:"$gen_call", _from, {:stop, _ctx}}, &1))
+          end,
+          30_000
+        )
+
+        send(pids.call, :continue)
+        assert_receive {:DOWN, ^gone, :process, _pid, _reason}, 30_000
+        :ok = :sys.resume(pids.runner)
+
+        assert :ok = Task.await(stop, 10_000)
+        assert %{running: false} = Runner.state(Instances.a(), thread.id, ctx.athanor_id)
+      end)
+
+    assert {:ok, %{status: "completed"}} = Tape.turn(ctx, id)
+    refute log =~ "unexpected message"
+  end
+
   test "a step that does more than read runs at once, and does not pause the turn",
        %{ctx: ctx, thread: thread} do
     script!([keep("c1", "first"), reply("kept it")])

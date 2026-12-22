@@ -11,9 +11,9 @@ defmodule Compendium.TinctureTest do
   and a stream that declares
   a shape refused at the registry in any other tincture, which registers
   nothing; the connect-domain grammar, which is the shared manifest
-  contract's; the head a plain page is given before the SDK and the
-  `<base>`, and a tincture version's files as the endpoint reads them,
-  its entry never given one.
+  contract's; where the SDK and the `<base>` stand in an entry page, the
+  doctype a plain page is given, and a tincture version's files as the
+  endpoint reads them, its entry never given one.
   """
 
   # The registry's case points the storage root at a directory of its own
@@ -121,23 +121,60 @@ defmodule Compendium.TinctureTest do
       do:
         "\n<base href=\"#{@base}\">\n<script nonce=\"#{@nonce}\">#{Compendium.tincture_sdk()}</script>"
 
-    test "a plain entry given a head gets the SDK and the <base>, with a head of its own, a body alone or no tag at all" do
-      for document <- [
-            "<html><head><title>Mine</title></head><body>x</body></html>",
-            "<body>only a body</body>",
-            "no tags at all"
+    test "stands straight after the doctype a page leads with, or first, and the page is whole around it" do
+      for {lead, page} <- [
+            {"<!doctype html>", "<html><head><title>Mine</title></head><body>x</body></html>"},
+            {"<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\">\n",
+             "<HTML><HEAD></HEAD></HTML>"},
+            {" \n<!-- > a licence --><!--><!---><?xml version=\"1.0\"?><!doctype html>",
+             "<p>x</p>"},
+            {"\uFEFF<!doctype html>", "<head></head>"},
+            {"\uFEFF", "<head></head>"},
+            {"<!doctype html>", ""},
+            {"", ""},
+            {"", "<html><head></head><body><!doctype html></body></html>"},
+            {"", "<!-- never closed <!doctype html>"},
+            {"", "<body>only a body</body>"},
+            {"", "no tags at all"}
           ] do
-        handed = Compendium.tincture_head_tags(Compendium.plain_entry(document), @base, @nonce)
+        lead = String.trim_trailing(lead, "\n")
 
-        # The tags follow the head put first, and the document is whole after it.
-        assert handed == "<!doctype html><head>" <> injected() <> "</head>" <> document, document
-        assert [_once] = :binary.matches(handed, Compendium.tincture_sdk())
+        assert Compendium.tincture_head_tags(lead <> page, @base, @nonce) ==
+                 lead <> injected() <> page
       end
     end
 
-    test "without a head given first, a body alone or no tag at all gets neither" do
-      for document <- ["<body>only a body</body>", "no tags at all"],
-          do: assert(Compendium.tincture_head_tags(document, @base, @nonce) == document)
+    test "is CYFR's before anything of the page's, whatever the page writes" do
+      for page <- [
+            "<!doctype html><!-- <head> --><title>Mine</title>",
+            ~s(<!doctype html><html lang="en"><!-- <head> --><head><title>Mine</title></head></html>),
+            ~s(<!doctype html><script>const page = "<head>"</script><title>Mine</title>),
+            ~s(<!doctype html><head data-note="one > two"><base href="/mine/"><title>Mine</title></head>),
+            "<!doctype html><HTML><HEAD><TITLE>Mine</TITLE></HEAD><BODY>x</BODY></HTML>",
+            "<title>Mine</title><p>a fragment</p>"
+          ] do
+        head =
+          page
+          |> Compendium.tincture_head_tags(@base, @nonce)
+          |> LazyHTML.from_document()
+          |> LazyHTML.query("head")
+
+        assert [{"head", _attrs, children}] = LazyHTML.to_tree(head), page
+
+        assert [{"base", [{"href", @base}], []}, {"script", [{"nonce", @nonce}], [sdk]} | own] =
+                 Enum.filter(children, &is_tuple/1) |> Enum.reject(&(elem(&1, 0) == :comment)),
+               page
+
+        assert sdk == Compendium.tincture_sdk()
+        assert {"title", [], ["Mine"]} in own, page
+      end
+    end
+
+    test "a plain page's entry leads with a doctype, whatever Aqua wrote" do
+      for document <- ["<html><head></head></html>", "<body>only a body</body>", "no tags at all"] do
+        assert Compendium.tincture_head_tags(Compendium.plain_entry(document), @base, @nonce) ==
+                 "<!doctype html>" <> injected() <> document
+      end
     end
   end
 
@@ -174,7 +211,7 @@ defmodule Compendium.TinctureTest do
       unit
     end
 
-    test "are read as the endpoint reads them, the entry as it was written, never given a head",
+    test "are read as the endpoint reads them, the entry as it was written, never given a doctype",
          %{ctx: ctx} do
       entry = "<p>no head of its own</p>"
       version!(ctx, "plain", [{"index.html", entry}, {"app.js", "1"}, {"src/notes.txt", "n"}])

@@ -82,7 +82,9 @@ defmodule Opus.Programs.Terminal do
   and as a screen leaves its own that runs on, what was known of that program's
   account is forgotten (`Opus.Brain.forget_account/1`) and announced so
   (`Cyfr.Bus.Program`, `account`), on which each page asks the program once:
-  only its next answer says how it stands.
+  only its next answer says how it stands. A sign-in whose program exited
+  with status 0 ended well, which is known with its time from then until
+  another begins (`Opus.Brain.forget_finished/1`).
 
   An operator's close of its opening also stops it (`quiesce/1`), with no
   ending said: what attaches to it is that opening's, ended by the same
@@ -257,6 +259,7 @@ defmodule Opus.Programs.Terminal do
        written: 0,
        printed_at: nil,
        ended: nil,
+       finished: nil,
        waiters: %{},
        settle: nil,
        idle: nil,
@@ -527,14 +530,14 @@ defmodule Opus.Programs.Terminal do
     {:stop, :normal, %{state | opening: nil}}
   end
 
-  def handle_info({:read, %Output{} = output, running, ended_by}, state) do
+  def handle_info({:read, %Output{} = output, running, ended_by, exit_code}, state) do
     if state.reader, do: send(state.reader, :taken)
     state = output(state, output)
 
     cond do
       running -> {:noreply, state}
       ended_by != nil -> finish(state, {:ended_by, ended_by})
-      true -> finish(state, :exited)
+      true -> finish(%{state | finished: finished(state, exit_code)}, :exited)
     end
   end
 
@@ -679,6 +682,7 @@ defmodule Opus.Programs.Terminal do
     GenServer.reply(from, {:ok, state.id})
     terminal = self()
     grant = state.grant
+    if state.sign_in, do: Opus.Brain.forget_finished(state.owner)
     reader = spawn_link(fn -> read(terminal, grant, session, 0, 0) end)
 
     state = %{state | session: session, opening: nil, reader: reader} |> idle()
@@ -958,12 +962,16 @@ defmodule Opus.Programs.Terminal do
     state
   end
 
+  # When a sign-in ended well: its program exited with status 0.
+  defp finished(%{sign_in: true}, 0), do: DateTime.utc_now()
+  defp finished(_state, _exit_code), do: nil
+
   # Each attached process is handed what is held for it, whatever it
   # owes, and then the end: the last thing a program printed is shown.
   defp ended(state, reason) do
     # Before anyone hears of the end, and so asks the program.
     heard? = state.session != nil or state.sign_in
-    if heard? and state.account, do: Opus.Brain.forget_account(state.owner)
+    if heard? and state.account, do: Opus.Brain.forget_account(state.owner, state.finished)
     if heard?, do: announce(state, :ended, reason: reason, account: state.account)
 
     for {pid, subscriber} <- state.subscribers do
@@ -996,10 +1004,10 @@ defmodule Opus.Programs.Terminal do
   # asked again each second for a minute.
   defp read(terminal, grant, session, after_seq, failures) do
     case Session.output(grant, session, after_seq, @recv_wait_ms) do
-      {:ok, %{chunks: chunks, running: running, ended_by: ended_by}} ->
+      {:ok, %{chunks: chunks, running: running, ended_by: ended_by, exit_code: exit_code}} ->
         output = Output.new(IO.iodata_to_binary(Enum.map(chunks, & &1.bytes)))
         last = if chunks == [], do: after_seq, else: List.last(chunks).seq
-        send(terminal, {:read, output, running, ended_by})
+        send(terminal, {:read, output, running, ended_by, exit_code})
 
         if running, do: read_on(terminal, grant, session, last)
 

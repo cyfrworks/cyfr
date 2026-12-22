@@ -21,7 +21,7 @@ defmodule Compendium.Tincture do
   serves.
 
   The SDK a tincture's page calls CYFR through (`sdk/0`), the tags that
-  hand it to an entry page (`head_tags/3`) and the head a plain page is
+  hand it to an entry page (`head_tags/3`) and the doctype a plain page is
   given first (`plain_entry/1`) are here too, so every page CYFR hands
   over, the endpoint's and the one Aqua's browser shows, carries the same
   bytes.
@@ -35,12 +35,7 @@ defmodule Compendium.Tincture do
   # reads from disk for this; mix recompiles the module if the file changes.
   @sdk_source File.read!(@sdk_path)
 
-  # The `<head>` start tag an entry page's injected tags follow.
-  @head_re ~r/(<head(?:\s[^>]*)?>)/
-
-  # What a plain page's entry is prefixed with, so the tags always have a
-  # head tag to follow.
-  @plain_head "<!doctype html><head></head>"
+  @bom "\uFEFF"
 
   @reserved_files [Compendium.EntryPath.manifest_name()]
 
@@ -331,32 +326,63 @@ defmodule Compendium.Tincture do
 
   @doc """
   `html` with `<base href="href">` and the SDK, inline under `nonce`,
-  after its first `<head>` start tag, one with attributes too; nothing
-  else of it moves. A document with no `<head>` tag is answered as it is,
-  with neither.
+  straight after the doctype it leads with, or first where it leads with
+  none; nothing else of it moves, and no other markup of it is read. Before
+  any `<html>` or `<head>` tag the two make the HTML parser open the
+  document's head for them, so every entry page has `window.cyfr` and
+  CYFR's `<base>` before anything of its own, whatever it writes: its
+  `<html>` tag then adds its attributes to the element already open, its
+  `<head>` tag is passed over, its attributes with it, and its head's
+  children follow in the same head.
   """
   @spec head_tags(binary(), String.t(), String.t()) :: binary()
   def head_tags(html, href, nonce) do
     escaped_href = href |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
+    {lead, page} = lead(html)
 
-    injection =
-      "\n<base href=\"#{escaped_href}\">\n<script nonce=\"#{nonce}\">#{@sdk_source}</script>"
+    lead <>
+      "\n<base href=\"#{escaped_href}\">\n<script nonce=\"#{nonce}\">#{@sdk_source}</script>" <>
+      page
+  end
 
-    # The tags follow the head tag through a function, never a replacement
-    # string: a string's `\\` and `\\N` are escapes, and the SDK's source
-    # holds backslashes that must reach the page as they are.
-    Regex.replace(@head_re, html, &(&1 <> injection), global: false)
+  # What CYFR's tags stand after: a byte-order mark, which only counts as
+  # one at the start, and the doctype, without which the page is drawn in
+  # quirks mode when a tag comes before it.
+  defp lead(html) do
+    marked = if match?(@bom <> _, html), do: byte_size(@bom), else: 0
+    page = binary_part(html, marked, byte_size(html) - marked)
+    page = past_doctype(page) || page
+    at = byte_size(html) - byte_size(page)
+    {binary_part(html, 0, at), page}
+  end
+
+  # The page after its doctype, nil for one that leads with none. Only white
+  # space, comments and a `<?xml …?>` may stand before a doctype.
+  defp past_doctype(<<c, rest::binary>>) when c in ~c" \t\n\f\r", do: past_doctype(rest)
+  defp past_doctype("<!-->" <> rest), do: past_doctype(rest)
+  defp past_doctype("<!--->" <> rest), do: past_doctype(rest)
+  defp past_doctype("<!--" <> rest), do: rest |> past(["-->", "--!>"]) |> past_doctype()
+  defp past_doctype("<?" <> rest), do: rest |> past(">") |> past_doctype()
+
+  defp past_doctype(<<"<!", word::binary-size(7), rest::binary>>),
+    do: if(String.downcase(word, :ascii) == "doctype", do: past(rest, ">"))
+
+  defp past_doctype(_page), do: nil
+
+  defp past(html, mark) do
+    case :binary.match(html, mark) do
+      {at, size} -> binary_part(html, at + size, byte_size(html) - at - size)
+      :nomatch -> nil
+    end
   end
 
   @doc """
-  A plain page's entry, `document` after `<!doctype html><head></head>`,
-  so `head_tags/3` finds a head whatever the document's own markup: a
-  head of its own, a body alone or no tag at all. Nothing of `document`
-  is read. A tincture's entry is never passed through it: a tincture is
-  served as it was written.
+  A plain page's entry: `document` after `<!doctype html>`, so a page Aqua
+  wrote without one is not drawn in quirks mode. Nothing of `document` is
+  read, and a doctype of its own is passed over.
   """
   @spec plain_entry(binary()) :: binary()
-  def plain_entry(document) when is_binary(document), do: @plain_head <> document
+  def plain_entry(document) when is_binary(document), do: "<!doctype html>" <> document
 
   @doc """
   The type a file of a version is served as, the file named by its

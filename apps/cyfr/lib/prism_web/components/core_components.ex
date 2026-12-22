@@ -1003,11 +1003,13 @@ defmodule PrismWeb.CoreComponents do
   it reads "Copied" for a moment, or "Could not copy", and a reader hears
   the same from its status element. Every Copy button is this one. One with
   no `text` copies what its page's own script writes, which answers the same
-  (`InvitationQr`).
+  (`InvitationQr`), and one with no `icon` saves it as a file, which answers
+  "Download started".
   """
   attr :text, :string, default: nil
   attr :what, :string, default: nil
   attr :label, :string, default: "Copy"
+  attr :icon, :any, default: "copy"
   attr :variant, :string, default: "ghost"
   attr :size, :string, default: "sm"
   attr :class, :string, default: ""
@@ -1026,7 +1028,7 @@ defmodule PrismWeb.CoreComponents do
       phx-mounted={JS.ignore_attributes(["data-copied"])}
       {@rest}
     >
-      <.icon name="copy" class="h-[18px] w-[18px]" /><span data-copy-label>{@label}</span><span
+      <.icon :if={@icon} name={@icon} class="h-[18px] w-[18px]" /><span data-copy-label>{@label}</span><span
         data-copy-said
         role="status"
         aria-live="polite"
@@ -1172,15 +1174,18 @@ defmodule PrismWeb.CoreComponents do
   @doc """
   A sentence with one instant in it, `{before, at, after}`, the instant in
   the clock form of `local_time/1`: its hour and minute in the person's
-  own zone, with its date only when that is not the person's today.
+  own zone, with its date only when that is not the person's today; words with
+  no instant in them as they are.
   """
   attr :words, :any, required: true
 
-  def timed(assigns) do
+  def timed(%{words: {_before, _at, _after}} = assigns) do
     ~H"""
     {elem(@words, 0)}<.local_time at={elem(@words, 1)} clock />{elem(@words, 2)}
     """
   end
+
+  def timed(assigns), do: ~H"{@words}"
 
   @doc """
   How long ago, or how far ahead, `at` is (`PrismWeb.DisplayHelpers.relative_time/1`):
