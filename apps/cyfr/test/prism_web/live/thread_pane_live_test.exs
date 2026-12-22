@@ -5504,6 +5504,12 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert thread_id == plans.id
       assert [_line] = share_lines(here, plans)
 
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(pane, "#aqua-panel-pane-flash-info", "Shared.") end,
+        2_000,
+        "the thread the sheet was opened from said the share was made"
+      )
+
       # Made once: no layer made it again, so none was refused as shared.
       render(desktop)
       assert [_share] = tincture_shares(here)

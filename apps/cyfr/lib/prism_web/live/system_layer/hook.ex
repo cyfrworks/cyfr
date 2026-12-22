@@ -19,7 +19,8 @@ defmodule PrismWeb.SystemLayer.Hook do
     * the default — every other report is the view's held asks'
       (`PrismWeb.SystemLayer.reported/2`): a change it asked for that was
       confirmed is repeated by the view's `c:system_layer_repeat/4`, and a
-      change that ended lets its secret go. A report the view holds
+      change that ended lets its secret go; a share its sheet made is said
+      (`PrismWeb.SystemLayer.Share.made/1`). A report the view holds
       nothing under, the layer's refusal of a malformed prompt (`id`
       nil) among them, changes nothing and is said nowhere.
 
@@ -110,6 +111,9 @@ defmodule PrismWeb.SystemLayer.Hook do
       do: view.system_layer_report(id, outcome, socket),
       else: :pass
   end
+
+  defp reported(socket, {:system_layer, "share-" <> _digest, :confirmed}),
+    do: SystemLayer.Share.made(socket)
 
   defp reported(socket, report) do
     case SystemLayer.reported(socket, report) do

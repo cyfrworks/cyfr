@@ -1352,9 +1352,13 @@ defmodule PrismWeb.ThreadPaneLive do
 
   def handle_info(%ThreadListed{}, socket), do: {:noreply, socket}
 
-  # The host's layer reporting how a yes or no of the pane's ended: its
-  # yes reached the pane as its act's event, so the report says nothing
-  # more.
+  # The host's layer reporting that the sheet this pane opened made its
+  # share.
+  def handle_info({:system_layer, "share-" <> _digest, :confirmed}, socket),
+    do: {:noreply, PrismWeb.SystemLayer.Share.made(socket)}
+
+  # And how a yes or no of the pane's ended: its yes reached the pane as
+  # its act's event, so the report says nothing more.
   def handle_info({:system_layer, _id, _outcome}, socket), do: {:noreply, socket}
 
   # The yes of an ask of the pane's, as it named its act.

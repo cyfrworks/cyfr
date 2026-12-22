@@ -770,6 +770,24 @@ defmodule PrismWeb.CanvasChromeTest do
     control(view, window, "share") |> render_click()
 
     assert render(view) =~ ~s(data-kind="share")
+
+    # Made once confirmed, and said on the page it was asked from.
+    view
+    |> form(~s([data-kind="share"] form), %{"audience" => "everyone"})
+    |> render_submit()
+
+    refute render(view) =~ "Shared."
+
+    {:ok, [%{ref: ref, operation: "share.create"}]} =
+      Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), user.user_id)
+
+    Sanctum.TestContext.prove!(%{ctx | user_id: user.user_id}, ref)
+
+    Prima.Test.Wait.wait_until(
+      fn -> render(view) =~ "Shared." end,
+      2_000,
+      "the desktop said the share was made"
+    )
   end
 
   # R52: the chord tiles a window, and with none open walks the threads.
