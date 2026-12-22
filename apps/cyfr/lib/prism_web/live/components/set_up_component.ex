@@ -964,7 +964,7 @@ defmodule PrismWeb.SetUpComponent do
   @doc """
   Asked as a page mounts: one the browser mounts again because its
   connection dropped names the sign-in its window was showing
-  (`signingIn/1` in `app.js`), and is told it (`{:set_up, :returned, session}`,
+  (`assets/js/join_params.js`), and is told it (`{:set_up, :returned, session}`,
   answered with `shown_again/2`). A page that shows none names none.
   """
   @spec returning(Phoenix.LiveView.Socket.t()) :: :ok
