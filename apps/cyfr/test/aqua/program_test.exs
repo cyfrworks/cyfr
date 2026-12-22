@@ -4286,6 +4286,8 @@ defmodule Aqua.ProgramTest do
       actor = Sanctum.Context.actor(ctx)
       %{turn: turn, loop: loop, row: asked} = asking!(ctx, thread, row, fake, permission())
       attendant = attendant_of(ctx, turn)
+      quiet!(loop.pid)
+      :erlang.suspend_process(loop.pid)
       _idle = :sys.get_state(attendant)
       Process.exit(attendant, :kill)
       kill!(loop, turn)
