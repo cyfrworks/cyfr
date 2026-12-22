@@ -83,7 +83,8 @@ test("Copy QR code says on itself that the picture was copied, or that it could 
   ]) {
     const label = {textContent: "Copy QR code"}
     let answered
-    const said = new Promise((resolve) => { answered = resolve })
+    // The answer, or a second gone without one.
+    const said = new Promise((resolve) => { answered = resolve; setTimeout(resolve, 1000) })
     const copy = {
       closest: (selector) => (["[data-qr-copy]", "[data-copy]"].includes(selector) ? copy : null),
       querySelector: (selector) => (selector === "[data-copy-label]" ? label : null),
@@ -114,7 +115,8 @@ test("Save QR code says on itself that the picture was saved, or that it could n
     const saved = []
     const label = {textContent: "Save QR code"}
     let answered
-    const said = new Promise((resolve) => { answered = resolve })
+    // The answer, or a second gone without one.
+    const said = new Promise((resolve) => { answered = resolve; setTimeout(resolve, 1000) })
     const save = {
       closest: (selector) => (["[data-qr-save]", "[data-copy]"].includes(selector) ? save : null),
       querySelector: (selector) => (selector === "[data-copy-label]" ? label : null),

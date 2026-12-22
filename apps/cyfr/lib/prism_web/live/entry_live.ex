@@ -966,9 +966,8 @@ defmodule PrismWeb.EntryLive do
         <p
           :if={function["docs"] not in [nil, ""]}
           class="text-note text-text-secondary whitespace-pre-wrap"
-        >
-          {function["docs"]}
-        </p>
+          phx-no-format
+        >{function["docs"]}</p>
         <p
           :if={function["json"] != true}
           class="text-label text-text-muted"

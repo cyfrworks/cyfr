@@ -549,6 +549,8 @@ defmodule PrismWeb.EntryLiveTest do
 
       assert has_element?(view, ~s([data-test="function"][data-name="api#run"]))
       assert html =~ "api#run(trap: option&lt;bool&gt;) -&gt;"
+      # A signature wraps between its words before it breaks inside one.
+      assert has_element?(view, ~s([data-test="function"] p.wrap-anywhere), "api#run(")
       assert has_element?(view, ~s(#run-form select[name="function"] option[value="api#run"]))
       assert has_element?(view, ~s([data-glossary="reagent"]))
       assert has_element?(view, ~s([data-glossary="reference"]))

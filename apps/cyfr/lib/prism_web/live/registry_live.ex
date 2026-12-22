@@ -965,7 +965,9 @@ defmodule PrismWeb.RegistryLive do
             <:col :let={c} label="Namespace">
               <span class="font-mono text-text-secondary">{c._namespace}</span>
             </:col>
-            <:col :let={c} label="Kind">{kind_word(c[:kind])}</:col>
+            <:col :let={c} label="Kind">
+              <span class="whitespace-nowrap">{kind_word(c[:kind])}</span>
+            </:col>
             <:col :let={c} label="Name">{c[:name]}</:col>
             <:col :let={c} label="Version">
               <span class="font-mono text-text-secondary">{c[:version]}</span>
@@ -979,7 +981,7 @@ defmodule PrismWeb.RegistryLive do
               </p>
             </:col>
             <:col :let={c} label="Manage">
-              <div :if={status(c) not in ["yanked", "taken_down"]} class="flex flex-wrap gap-2">
+              <div :if={status(c) not in ["yanked", "taken_down"]} class="flex gap-2">
                 <button
                   :if={status(c) != "deprecated"}
                   type="button"
