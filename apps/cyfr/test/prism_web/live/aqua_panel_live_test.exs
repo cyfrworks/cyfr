@@ -1278,6 +1278,70 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "a permission card of a job, its own or a crew member's, reads Needs you on the job's row " <>
+         "at once, and one of today's on Today's; each stops as it is answered",
+       %{conn: conn, me: me} do
+    actor = Sanctum.Context.actor(me)
+    work = workspace!(me, "Trip")
+    today = today!(me)
+    member = Cyfr.Test.SeedBundle.seat_member()
+    {panel, _html} = open_panel(settled_desktop!(conn))
+    pick_own!(panel, work)
+    on_thread!(child!(panel, "aqua-panel-pane"), work.id)
+    # Begun once the thread is open: its runner, starting, ends a turn no
+    # loop runs.
+    own = at_work!(me, work)
+    [crews, todays] = for room <- [work, today], do: crew_turn!(actor, room, member)
+
+    for {turn, row} <- [{own, work.id}, {crews, work.id}, {todays, "daily"}],
+        card <- [&Arca.Test.Room.card_of_step!/2, &Arca.Test.Room.card_of_run!/2] do
+      refute says(panel, row) =~ "Needs you"
+      asked = card.(actor, turn)
+      wait_until(fn -> says(panel, row) =~ "Needs you" end)
+      assert has_element?(panel, "#aqua-panel-waits") == (row == work.id)
+
+      Arca.Test.Room.allowed!(actor, asked)
+      wait_until(fn -> not (says(panel, row) =~ "Needs you") end)
+      refute has_element?(panel, "#aqua-panel-waits")
+    end
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "a permission card an earlier day still waits on reads Needs you on that day's row and " <>
+         "its chip, and never on today's",
+       %{conn: conn, me: me} do
+    actor = Sanctum.Context.actor(me)
+    today = today!(me)
+    {:ok, old} = Threads.daily(actor, Date.add(today.day, -1))
+    {panel, _html} = open_panel(settled_desktop!(conn))
+    show!(panel, old.id)
+    on_thread!(child!(panel, "aqua-panel-pane"), old.id)
+    turn = Arca.Test.Room.start!(actor, Arca.Test.Room.person_turn!(actor, old))
+
+    card = Arca.Test.Room.card_of_step!(actor, turn)
+    wait_until(fn -> has_element?(panel, "#aqua-panel-waits", "Needs you") end)
+    assert says(panel, old.id) =~ "Needs you"
+    refute says(panel, "daily") =~ "Needs you"
+
+    # Today's own thread before them, whose chip borrows nothing.
+    pick_own!(panel, :today)
+    on_thread!(child!(panel, "aqua-panel-pane"), today.id)
+    refute has_element?(panel, "#aqua-panel-waits")
+
+    show!(panel, old.id)
+    wait_until(fn -> has_element?(panel, "#aqua-panel-waits", "Needs you") end)
+    Arca.Test.Room.allowed!(actor, card)
+    wait_until(fn -> not has_element?(panel, "#aqua-panel-waits") end)
+    refute says(panel, old.id) =~ "Needs you"
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  defp crew_turn!(actor, room, member) do
+    {_request, turn} = Arca.Test.Room.ask!(actor, room, member)
+    Arca.Test.Room.start!(actor, turn)
+  end
+
   test "in the hand Needs you stands under the head on both sides; pressed over the messages it turns to the canvas, where the card is and it leads nowhere",
        %{conn: conn, me: me} do
     _card = daily_asks!(me, "Call Ana?")
@@ -3271,6 +3335,51 @@ defmodule PrismWeb.AquaPanelLiveTest do
     refute_receive %Cyfr.Bus.Cards{kind: :reset}, 200
 
     Cyfr.Test.Sandbox.end_views()
+  end
+
+  # Midnight as the person's day reads it, written and told to nobody.
+  defp midnight!(me) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, user} = Sanctum.Tenancy.Users.get(instance, me.user_id)
+    {:ok, _user} = Sanctum.Tenancy.Users.put_prefs(instance, user, %{"time_zone" => @east})
+    Aqua.today(me)
+  end
+
+  # `panel` past midnight: today's row says the new day and nothing of the
+  # wait the day before still holds.
+  defp new_day_waits_on_nobody!(panel, day) do
+    wait_until(fn -> says_today?(panel, day) end, 2_000, "the new day")
+    # Its own look, which finds the day already turned, answered too.
+    send(panel.pid, :day)
+    _ = render(panel)
+    refute says(panel, "daily") =~ "Needs you"
+  end
+
+  for {how, screens, turned} <- [
+        {"as another screen's look at the clock tells it", 2, :told},
+        {"as another thread is announced before its own look", 1, :announced},
+        {"by its own look", 1, :looked}
+      ] do
+    test "a screen whose day turns #{how} leaves the wait of the day before with that day",
+         %{conn: conn, me: me} do
+      actor = Sanctum.Context.actor(me)
+      conn = put_connect_params(conn, %{"time_zone" => @west})
+      panels = for _ <- 1..unquote(screens), do: child!(settled_desktop!(conn), "aqua-panel")
+      work = workspace!(me, "Trip")
+      turn = Arca.Test.Room.start!(actor, Arca.Test.Room.person_turn!(actor, today!(me)))
+      _card = Arca.Test.Room.card_of_step!(actor, turn)
+      for panel <- panels, do: wait_until(fn -> says(panel, "daily") =~ "Needs you" end)
+
+      day = midnight!(me)
+
+      case unquote(turned) do
+        :announced -> Aqua.ThreadList.changed(me, work.id)
+        _look -> send(hd(panels).pid, :day)
+      end
+
+      for panel <- panels, do: new_day_waits_on_nobody!(panel, day)
+      Cyfr.Test.Sandbox.end_views()
+    end
   end
 
   defp person_prefs(instance, user_id) do

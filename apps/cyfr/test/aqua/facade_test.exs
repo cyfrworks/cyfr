@@ -60,10 +60,6 @@ defmodule Aqua.FacadeTest do
     program_listing: 2,
     providers: 1,
     put_reading: 3,
-    # Whether a program's question waits on its person in a room or a
-    # member's thread under it: the panel's Needs you, read beside
-    # `cards_counts/2` through the root, its one door to the assistant.
-    question_waits?: 2,
     request?: 1,
     roster: 1,
     scroll_view: 3,

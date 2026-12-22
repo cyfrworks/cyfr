@@ -61,7 +61,6 @@ defmodule Arca.WorkspaceSettleRosterTest do
               {"Arca.TurnStorage", "append_turn_row/3"},
               {"Arca.TurnStorage", "cancel_open!/4"},
               {"Arca.TurnStorage", "end_call/4"},
-              {"Arca.TurnStorage", "end_questions/3"},
               {"Arca.TurnStorage", "finish/4"},
               {"Arca.TurnStorage", "nudge/3"},
               {"Arca.TurnStorage", "open_workspace/2"},
@@ -152,6 +151,8 @@ defmodule Arca.WorkspaceSettleRosterTest do
       "a step closed with its result row, of the turn, whose kind is set here and names no addressee",
     {"Arca.TurnStorage", "commit_events/3"} =>
       "a step's events and the turn's rows, each of the turn, with no status or addressee",
+    {"Arca.TurnStorage", "end_questions/3"} =>
+      "a program's questions ended: the state holds no question, each is read as its thread is",
     {"Arca.TurnStorage", "dispatch_step/3"} => "a step dispatched: no turn's status",
     {"Arca.TurnStorage", "put_step/3"} => "a step proposed: no turn's status",
     {"Arca.TurnStorage", "update_step/3"} => "a step's own columns: no turn's status",

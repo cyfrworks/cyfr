@@ -20,8 +20,8 @@ defmodule Arca.Questions do
   the athanor only: they are steps of an entry leaving the athanor, in
   the transaction that removes its releases, which may hold no person;
   so are `purge_runs!/2` and `purge_turns!/2`, steps of a purge,
-  `close_turn!/2`, a step of a turn's end, `waiting_turns!/2` and
-  `wait_ended_since?/4`, the nudge's reads of a room's turns, `by_step/3`, a
+  `close_turn!/2`, a step of a turn's end, `waiting_turns/2` and
+  `wait_ended_since?/4`, the reads of a room's turns, `by_step/3`, a
   step's ask's read, and `entry_uses/2`, the vault's.
 
   ## A question's life
@@ -51,6 +51,13 @@ defmodule Arca.Questions do
   restore ends every open one and deletes every standing allow itself
   (`Arca.SecurityTransitions`).
 
+  An open question of a turn, its step's own or a run's it started, is a
+  wait on its person, which its thread reads as needing them for as long
+  as it waits (`waiting_turns/2`, `Arca.TurnStorage`'s "Workspace
+  threads"): the write that opens one and the write that answers or closes
+  one tells the thread's readers after its commit
+  (`Arca.TurnStorage.wait_moved!/2`).
+
   ## Standing answers
 
   An answer's identity is the athanor, person, publisher, kind, name,
@@ -73,7 +80,16 @@ defmodule Arca.Questions do
   import Ecto.Query
 
   alias Arca.QueryHelpers
-  alias Arca.Schemas.{Execution, ExecutionAttempt, Question, QuestionAnswer, Thread, Turn}
+
+  alias Arca.Schemas.{
+    Athanor,
+    Execution,
+    ExecutionAttempt,
+    Question,
+    QuestionAnswer,
+    Thread,
+    Turn
+  }
 
   @answers ~w(allowed denied)
   # The states a question waits in for its answer.
@@ -157,6 +173,7 @@ defmodule Arca.Questions do
              :ok <- key_free(actor.athanor_id, changeset.changes) do
           insert(changeset)
         end
+        |> moved(actor)
         |> Arca.Repo.committed()
       end)
     end)
@@ -165,6 +182,32 @@ defmodule Arca.Questions do
 
   def admit(actor, question) when athanor(actor) and is_map(question), do: {:error, :no_person}
   def admit(%Prima.Actor{}, question) when is_map(question), do: {:error, :no_athanor}
+
+  # The question just written, its thread told where it waits.
+  defp moved({:ok, %Question{state: "open"} = row}, actor) do
+    turns_told!(actor, [row])
+    {:ok, row}
+  end
+
+  defp moved(answer, _actor), do: answer
+
+  # The readers of the threads of the turns these questions are of, told
+  # that a wait there began or ended: a step's question names its turn, a
+  # run's the run that carries it; one no turn started tells nobody.
+  # arca:db-raise-ok inside the caller's transaction
+  defp turns_told!(actor, questions) do
+    runs = for %{execution_id: id} when is_binary(id) <- questions, do: id
+
+    of_runs =
+      from(e in Execution, where: e.id in ^runs and not is_nil(e.turn_id), select: e.turn_id)
+      |> QueryHelpers.where_tenant(actor)
+      |> Arca.Repo.all()
+
+    for(%{turn_id: id} when is_binary(id) <- questions, do: id)
+    |> Enum.concat(of_runs)
+    |> Enum.uniq()
+    |> Enum.each(&Arca.TurnStorage.wait_moved!(actor, &1))
+  end
 
   defp decided_at(%{state: state} = attrs, _now) when state in @waiting, do: attrs
   defp decided_at(attrs, now), do: Map.put(attrs, :decided_at, now)
@@ -425,6 +468,7 @@ defmodule Arca.Questions do
              {:ok, covered} <- stand(actor, standing, ref),
              :ok <- verify.(),
              :ok <- purged_run_goes(actor, question) do
+          if question.state == "open", do: turns_told!(actor, [question])
           {:ok, {answered, covered}}
         end
         |> Arca.Repo.committed()
@@ -735,6 +779,8 @@ defmodule Arca.Questions do
       |> where([q], q.ref in ^refs and q.execution_id in ^(runs -- standing))
       |> Arca.Repo.delete_all()
 
+    turns_told!(actor, Enum.filter(covered, &(&1.state == "open")))
+
     covered
     |> Enum.map(&%{ref: &1.ref, user_id: &1.user_id, deadline: &1.deadline, state: state})
     |> Enum.sort_by(& &1.ref)
@@ -977,6 +1023,7 @@ defmodule Arca.Questions do
     |> QueryHelpers.where_tenant(actor)
     |> where([q], q.execution_id == ^execution_id and q.state == "open")
     |> close_open!()
+    |> tap(&if(&1 != [], do: turns_told!(actor, [%{execution_id: execution_id}])))
   end
 
   @doc """
@@ -995,31 +1042,32 @@ defmodule Arca.Questions do
     |> QueryHelpers.where_tenant(actor)
     |> where([q], q.turn_id == ^turn_id and q.state == "open")
     |> close_open!()
+    |> tap(&if(&1 != [], do: turns_told!(actor, [%{turn_id: turn_id}])))
   end
 
   @doc """
-  Which of the turns `turn_ids` wait on a person's answer: each with a
-  question still open, its step's own or a run's the turn started, whose
-  deadline is to come on the database's clock. A `left` one stopped what
-  asked it, so nothing waits on it. An in-transaction helper.
+  The turns that wait on their person's answer at `now`, the database's
+  clock, by id: each with a question still open, its step's own or a run's
+  the turn started, addressed to the athanor's person, whose deadline is
+  to come. A `left` one stopped what asked it, so nothing waits on it. A
+  query, for the store's one reading of a turn's wait
+  (`Arca.TurnStorage.read_now/2`).
   """
-  @spec waiting_turns!(Prima.Actor.t(), [String.t()]) :: [String.t()]
-  # arca:db-raise-ok inside the caller's transaction
-  def waiting_turns!(actor, turn_ids) when athanor(actor) and is_list(turn_ids) do
-    Arca.Repo.Errors.bound!(actor)
-    now = Arca.ServerMetaStorage.now!()
-
-    actor
-    |> of_turns(turn_ids)
-    |> where([q], q.state == "open" and q.deadline > ^now)
-    |> select([q, e], coalesce(q.turn_id, e.turn_id))
-    |> distinct(true)
-    |> Arca.Repo.all()
+  @spec waiting_turns(Prima.Actor.t(), DateTime.t()) :: Ecto.Query.t()
+  def waiting_turns(actor, %DateTime{} = now) when athanor(actor) do
+    from(q in QueryHelpers.where_tenant(Question, actor),
+      join: a in Athanor,
+      on: a.id == q.athanor_id and a.owner_user_id == q.user_id,
+      left_join: e in Execution,
+      on: e.id == q.execution_id and e.athanor_id == q.athanor_id,
+      where: q.state == "open" and q.deadline > ^now,
+      select: coalesce(q.turn_id, e.turn_id)
+    )
   end
 
   @doc """
   Whether the wait of a question of the turns `turn_ids`, as
-  `waiting_turns!/2` reads them, ended after `since`: answered, by its
+  `waiting_turns/2` reads them, ended after `since`: answered, by its
   person or by the standing answer they gave, ended with what asked it, or
   past its deadline on the database's clock. Of the turn `except` only an
   answer counts. An in-transaction helper.

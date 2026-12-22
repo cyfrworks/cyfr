@@ -143,6 +143,24 @@ defmodule Aqua.ProgramTest do
 
   defp quiet?(wait, messages), do: wait in @quiet and messages == []
 
+  # The loop stopped where it waits, reading nothing, for the test to kill
+  # or to let go on. It may wake between the look and the stop, so it is
+  # looked at again once stopped.
+  defp hold_loop!(pid) do
+    quiet!(pid)
+    true = :erlang.suspend_process(pid)
+
+    [current_function: {_, wait, _}, messages: messages] =
+      Process.info(pid, [:current_function, :messages])
+
+    if quiet?(wait, messages) do
+      :ok
+    else
+      true = :erlang.resume_process(pid)
+      hold_loop!(pid)
+    end
+  end
+
   # The runner's word to a turn's loop that its thread moved (`Aqua.Runner`),
   # which a loop this test runs by itself has no runner to give: each post
   # of a turn tells that turn's loop on this boot.
@@ -1407,8 +1425,7 @@ defmodule Aqua.ProgramTest do
         # suspension ends with this test's process. The attendant takes the
         # idle, tells it and reads that nothing waits, and only then is held.
         attendant = waited_on!(ctx, turn, loop)
-        quiet!(loop.pid)
-        true = :erlang.suspend_process(loop.pid)
+        hold_loop!(loop.pid)
         say(fake, row, idle(turn, [input.id]))
         committed!(ctx, thread, 5)
         hold!(attendant)
@@ -3528,16 +3545,12 @@ defmodule Aqua.ProgramTest do
          %{ctx: ctx, thread: thread, row: row, fake: fake, user: user} do
       actor = Sanctum.Context.actor(ctx)
       :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.threads(actor, user.user_id))
-      :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, thread.id))
       id = thread.id
 
       %{turn: turn, loop: loop, input: input, row: asked} =
         asking!(ctx, thread, row, fake, permission())
 
-      # The question's own announcement follows its row, from the one
-      # process that commits both.
-      through_question!()
-      assert_receive %Cyfr.Bus.ThreadListed{kind: :daily, id: ^id}
+      assert_receive %Cyfr.Bus.ThreadListed{kind: :daily, id: ^id, waits_on_you: true}
       flush_listed(id)
       :ok = Tape.reply(ctx, thread.id, asked.id, %{outcome: "chosen", choice: "allow_once"})
       assert %{"t" => "reply", "id" => reply_id} = sent()
@@ -3548,21 +3561,10 @@ defmodule Aqua.ProgramTest do
       say(fake, row, %{"t" => "accepted", "id" => reply_id})
       committed!(ctx, thread, 6)
       assert question_row!(ctx, thread).status == "answered"
-      assert_receive %Cyfr.Bus.ThreadListed{kind: :daily, id: ^id}
+      assert_receive %Cyfr.Bus.ThreadListed{kind: :daily, id: ^id, waits_on_you: false}
 
       say(fake, row, idle(turn, [input.id]))
       assert :completed = Task.await(loop, 30_000)
-    end
-
-    # The bus's messages in the order they came, up to the question's row.
-    defp through_question! do
-      receive do
-        %Cyfr.Bus.ThreadEvent{kind: :message, data: %{kind: "question", status: "pending"}} -> :ok
-        %Cyfr.Bus.ThreadEvent{} -> through_question!()
-        %Cyfr.Bus.ThreadListed{} -> through_question!()
-      after
-        10_000 -> flunk("the question's row was never told")
-      end
     end
 
     defp flush_listed(id) do
@@ -3847,7 +3849,8 @@ defmodule Aqua.ProgramTest do
       %{row: asked} = lost = lost_under_a_question!(ctx, thread, row, fake)
 
       assert question_row!(ctx, thread).status == "stopped"
-      assert TurnStorage.question_waits?(Sanctum.Context.actor(ctx), thread.id) == {:ok, false}
+      {:ok, room} = Arca.ThreadStorage.get(Sanctum.Context.actor(ctx), thread.id)
+      refute room.asks
 
       assert Tape.reply(ctx, thread.id, asked.id, %{outcome: "chosen", choice: "allow_once"}) ==
                {:error, :ended}
@@ -3920,14 +3923,7 @@ defmodule Aqua.ProgramTest do
         actor = Sanctum.Context.actor(ctx)
         %{turn: turn, loop: loop, row: asked} = asking!(ctx, thread, row, fake, permission())
 
-        [{attendant, _}] =
-          Registry.lookup(Aqua.Harness.Attending, {:program_turn, ctx.instance.id, turn.id})
-
-        # Killed between its reads, never inside one: a process killed in a
-        # query takes the test's one connection with it.
-        _idle = :sys.get_state(attendant)
-        Process.exit(attendant, :kill)
-        kill!(loop, turn)
+        kill_with_attendant!(ctx, loop, turn)
         :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, thread.id))
         id = asked.id
         {:ok, held} = TurnStorage.get(actor, turn.id)
@@ -4278,12 +4274,7 @@ defmodule Aqua.ProgramTest do
     test "CYFR stopping and starting with a question open: its row reads its program stopped",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       %{turn: turn, loop: loop, row: asked} = asking!(ctx, thread, row, fake, permission())
-      attendant = attendant_of(ctx, turn)
-      quiet!(loop.pid)
-      :erlang.suspend_process(loop.pid)
-      _idle = :sys.get_state(attendant)
-      Process.exit(attendant, :kill)
-      kill!(loop, turn)
+      kill_with_attendant!(ctx, loop, turn)
       assert_receive {:session, "close", _wire, _fields}, 10_000
 
       assert {:ok, [{:adopt, _taken}]} =
@@ -4299,10 +4290,7 @@ defmodule Aqua.ProgramTest do
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       actor = Sanctum.Context.actor(ctx)
       %{turn: turn, loop: loop, row: asked} = asking!(ctx, thread, row, fake, permission())
-      attendant = attendant_of(ctx, turn)
-      _idle = :sys.get_state(attendant)
-      Process.exit(attendant, :kill)
-      kill!(loop, turn)
+      kill_with_attendant!(ctx, loop, turn)
       :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, thread.id))
       {:ok, held} = TurnStorage.get(actor, turn.id)
 
@@ -4497,12 +4485,7 @@ defmodule Aqua.ProgramTest do
 
       # The server stops at once: neither the attendant nor its loop runs
       # another line, so nothing gives the held post back.
-      attendant = attendant!(ctx, turn)
-      _ = :sys.get_state(attendant)
-      quiet!(loop.pid)
-      :erlang.suspend_process(loop.pid)
-      Process.exit(attendant, :kill)
-      kill!(loop, turn)
+      kill_with_attendant!(ctx, loop, turn)
       assert_receive {:session, "close", _wire, _fields}, 10_000
 
       assert {:ok, [{:adopt, _taken}]} =
@@ -4539,12 +4522,7 @@ defmodule Aqua.ProgramTest do
       say(fake, row, %{"t" => "later", "id" => steered.id})
       committed!(ctx, thread, 6)
 
-      attendant = attendant!(ctx, turn)
-      _ = :sys.get_state(attendant)
-      quiet!(loop.pid)
-      :erlang.suspend_process(loop.pid)
-      Process.exit(attendant, :kill)
-      kill!(loop, turn)
+      kill_with_attendant!(ctx, loop, turn)
       assert_receive {:session, "close", _wire, _fields}, 10_000
 
       assert {:ok, [{:adopt, _taken}]} =
@@ -5135,12 +5113,7 @@ defmodule Aqua.ProgramTest do
       say(fake, row, accepted(input))
       committed!(ctx, thread, 4)
 
-      attendant = attendant!(ctx, turn)
-      _ = :sys.get_state(attendant)
-      quiet!(loop.pid)
-      :erlang.suspend_process(loop.pid)
-      Process.exit(attendant, :kill)
-      kill!(loop, turn)
+      kill_with_attendant!(ctx, loop, turn)
       assert_receive {:session, "close", _wire, _fields}, 10_000
       turn
     end
@@ -6538,8 +6511,7 @@ defmodule Aqua.ProgramTest do
       committed!(ctx, thread, 4)
 
       # The loop is held while it waits, holding no connection, and dies there.
-      quiet!(loop.pid)
-      :erlang.suspend_process(loop.pid)
+      hold_loop!(loop.pid)
       on_exit(fn -> Process.exit(loop.pid, :kill) end)
       Task.shutdown(loop, :brutal_kill)
 
@@ -7448,8 +7420,7 @@ defmodule Aqua.ProgramTest do
 
       # The harness reads what it is owed when the loop says the rows moved;
       # the loop is held meanwhile, so only that read fails.
-      quiet!(loop.pid)
-      true = :erlang.suspend_process(loop.pid)
+      hold_loop!(loop.pid)
       _ = :sys.get_state(attendant)
       fail_read_once!(attendant)
       :ok = Aqua.Harness.Program.moved(attendant)
@@ -7475,8 +7446,7 @@ defmodule Aqua.ProgramTest do
       turn = accept!(ctx, thread, row, "work on it")
       %{loop: loop} = working!(ctx, thread, row, fake, turn)
       attendant = waited_on!(ctx, turn, loop)
-      quiet!(loop.pid)
-      true = :erlang.suspend_process(loop.pid)
+      hold_loop!(loop.pid)
       say(fake, row, ask(turn, "ask-1", "program", %{"action" => "list"}))
       committed!(ctx, thread, 5)
       _ = :sys.get_state(attendant)
@@ -7527,8 +7497,7 @@ defmodule Aqua.ProgramTest do
           "the loop to wait again"
         )
 
-        quiet!(loop.pid)
-        true = :erlang.suspend_process(loop.pid)
+        hold_loop!(loop.pid)
 
         error = %{
           "t" => "error",
@@ -7619,8 +7588,6 @@ defmodule Aqua.ProgramTest do
       turn = accept!(ctx, thread, row, "work on it")
       %{loop: loop, input: input} = working!(ctx, thread, row, fake, turn)
       Scripted.hold(fake, "close", 30_000)
-      quiet!(loop.pid)
-      :erlang.suspend_process(loop.pid)
       kill!(loop, turn)
       assert_receive {:held, "close", service}, 10_000
 
@@ -7796,8 +7763,7 @@ defmodule Aqua.ProgramTest do
       # The loop is held where it waits on its harness, which takes the
       # work and tells it so; the fence moves before the loop hears it.
       loop_waits!(loop)
-      quiet!(loop.pid)
-      true = :erlang.suspend_process(loop.pid)
+      hold_loop!(loop.pid)
       say(fake, row, %{"t" => "accepted", "id" => work["id"]})
       committed!(ctx, thread, 3)
       {:ok, held} = Tape.turn(ctx, turn.id)
@@ -8160,8 +8126,7 @@ defmodule Aqua.ProgramTest do
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       turn = accept!(ctx, thread, row, "work on it")
       %{loop: loop} = working!(ctx, thread, row, fake, turn)
-      quiet!(loop.pid)
-      true = :erlang.suspend_process(loop.pid)
+      hold_loop!(loop.pid)
       say(fake, row, ask(turn, "ask-1", "program", %{"action" => "list"}))
       committed!(ctx, thread, 5)
       kill!(loop, turn)
@@ -8270,8 +8235,7 @@ defmodule Aqua.ProgramTest do
 
       # The program asks, and the loop is held before it runs the ask: the
       # test closes it as the loop's worker does.
-      quiet!(loop.pid)
-      true = :erlang.suspend_process(loop.pid)
+      hold_loop!(loop.pid)
       say(fake, row, ask(turn, "ask-1", "program", %{"action" => "list"}))
       key = TurnStorage.brain_ask_key(turn.id, "ask-1")
 
@@ -8330,8 +8294,7 @@ defmodule Aqua.ProgramTest do
       # The program asks, and the ask's call answers while the loop is held:
       # the test closes it as the loop's worker does, and the loop has said
       # nothing of the answer.
-      quiet!(loop.pid)
-      true = :erlang.suspend_process(loop.pid)
+      hold_loop!(loop.pid)
       say(fake, row, ask(turn, "ask-1", "program", %{"action" => "list"}))
       key = TurnStorage.brain_ask_key(turn.id, "ask-1")
 
@@ -8440,7 +8403,6 @@ defmodule Aqua.ProgramTest do
 
       send(model, :continue)
       terminal = held!(session)
-      quiet!(loop.pid)
       kill!(loop, turn)
       given_back!()
 
@@ -9063,8 +9025,7 @@ defmodule Aqua.ProgramTest do
 
       # The loop is held before its harness's done reaches it, and finishes
       # only once the harness waits out the retry's delay of a later round.
-      quiet!(loop.pid)
-      true = :erlang.suspend_process(loop.pid)
+      hold_loop!(loop.pid)
       send(player, :continue)
       in_function!(harness, {Aqua.Harness.Api, :rest, 1}, "the harness to be done")
 
@@ -9087,7 +9048,6 @@ defmodule Aqua.ProgramTest do
       turn = api_turn!(ctx, thread, "work on it", [{:probe, self()}, answer("Never.")])
       loop = run(ctx, turn)
       assert_receive {:scripted_probe, _model, _child}, 30_000
-      quiet!(loop.pid)
       kill!(loop, turn)
       StoreRefusal.refuse_update!("turn_steps", [{"error", "not reproducible"}])
 
@@ -11025,7 +10985,11 @@ defmodule Aqua.ProgramTest do
   # holder's exit apart from the test's own word of it, and until it has,
   # the turn's holder is the dead pid (`Aqua.Loop.holder/2`), which a
   # recovery planned in between finds holding the turn.
+  #
+  # It is killed only where it waits: one the test holds is held there
+  # already (`hold_loop!/1`).
   defp kill!(loop, turn) do
+    if Process.info(loop.pid, :status) != {:status, :suspended}, do: hold_loop!(loop.pid)
     Task.shutdown(loop, :brutal_kill)
 
     Prima.Test.Wait.wait_until(
@@ -11033,6 +10997,17 @@ defmodule Aqua.ProgramTest do
       5_000,
       "the killed loop to let its turn go"
     )
+  end
+
+  # The turn's loop and its harness's attendant dead at once, as CYFR's own
+  # end leaves them: the loop is held first, so it hears nothing of the
+  # attendant's death, and each dies between its reads.
+  defp kill_with_attendant!(ctx, loop, turn) do
+    attendant = attendant!(ctx, turn)
+    hold_loop!(loop.pid)
+    _idle = :sys.get_state(attendant)
+    Process.exit(attendant, :kill)
+    kill!(loop, turn)
   end
 
   # The turn reaches `status`, and its loop lets it go. The loop writes the

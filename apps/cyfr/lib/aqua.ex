@@ -350,16 +350,6 @@ defmodule Aqua do
   defdelegate cards_counts(ctx, thread_id), to: Aqua.Providers.Card, as: :counts
 
   @doc """
-  Whether a program's question waits on its person in the room
-  `thread_id` or a crew member's thread under it
-  (`Arca.TurnStorage.question_waits?/2`); false when it cannot be read.
-  """
-  @spec question_waits?(Context.t(), String.t()) :: boolean()
-  def question_waits?(%Context{} = ctx, thread_id) do
-    match?({:ok, true}, Arca.TurnStorage.question_waits?(Sanctum.Context.actor(ctx), thread_id))
-  end
-
-  @doc """
   The title of each card of `thread_id`'s own, by the `seq` its key names
   (`Prima.Card.key/1`): what a screen names a card by where a line names
   it by its key. nil when the cards cannot be read.

@@ -99,7 +99,7 @@ defmodule Aqua.Providers.Workspace do
   @refs_max 20
   @ask_max 32 * 1024
   # What Aqua reports of its work; `stopped` and `error` are the host's. A
-  # thread waits on its person only through a card that asks.
+  # thread waits on its person through a card or a turn that asks.
   @outcomes ~w(done)
 
   @impl true
@@ -986,7 +986,7 @@ defmodule Aqua.Providers.Workspace do
   listed until it is archived, and one archived is found in their list
   of threads (`Aqua.threads/2`). `working` is whether a turn is running
   there now (`Arca.ThreadStorage.running/1`). `waits_on_you` is whether it needs the
-  person: Aqua reported it needs them.
+  person, as its state says (`needs_you`).
   """
   @spec records(Context.t()) :: {:ok, [entry()]} | {:error, term()}
   def records(%Context{} = ctx) do
@@ -1028,8 +1028,8 @@ defmodule Aqua.Providers.Workspace do
     end
   end
 
-  # It needs the person while a card of it waits on them, which its state
-  # says (`needs_you`).
+  # It needs the person while a card of it or a turn's question waits on
+  # them, which its state says (`needs_you`).
   defp record_of(actor, thread, running) do
     with {:ok, unread} <- Arca.ThreadStorage.unread(actor, thread) do
       {:ok,

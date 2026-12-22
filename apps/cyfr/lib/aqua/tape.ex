@@ -725,8 +725,8 @@ defmodule Aqua.Tape do
   `scope` is `%{thread: id, agent: agent, turn: %{id: id, fence: n} | nil}`.
   The rows it wrote are broadcast after the commit, in the order they were
   written, then the thread's place in its person's list when the harness
-  said something or a program's question came or ended, since whether a
-  room waits on its person reads its threads' questions.
+  said something. A program's question that came or ended is told to the
+  list by the store's own write.
   """
   @spec commit_events(Context.t(), map(), map()) :: {:ok, map()} | {:error, term()}
   def commit_events(%Context{} = ctx, %{thread: thread_id} = scope, commit) when is_map(commit) do
@@ -734,8 +734,7 @@ defmodule Aqua.Tape do
            TurnStorage.commit_events(Sanctum.Context.actor(ctx), scope, commit) do
       Enum.each(committed.rows, &broadcast(ctx, thread_id, :message, &1))
 
-      if committed.said != [] or Enum.any?(committed.rows, &(&1.kind == "question")),
-        do: announce_lists(ctx, thread_id, nil)
+      if committed.said != [], do: announce_lists(ctx, thread_id, nil)
 
       {:ok, committed}
     end
@@ -744,14 +743,12 @@ defmodule Aqua.Tape do
   @doc """
   The open turn's pending questions ended under its fence
   (`Arca.TurnStorage.end_questions/3`), each row it moved told to the
-  thread's viewers, then the thread's place in its person's list, since
-  whether a room waits on its person reads its threads' questions.
+  thread's viewers; the store's own write tells the person's list.
   """
   @spec end_questions(Context.t(), turn(), map()) :: {:ok, [row()]} | {:error, term()}
   def end_questions(%Context{} = ctx, turn, attrs) do
     with {:ok, rows} <- TurnStorage.end_questions(Sanctum.Context.actor(ctx), turn.id, attrs) do
       Enum.each(rows, &broadcast(ctx, turn.thread_id, :message, &1))
-      if rows != [], do: announce_lists(ctx, turn.thread_id, nil)
       {:ok, rows}
     end
   end
@@ -1337,9 +1334,9 @@ defmodule Aqua.Tape do
     do: Threads.pending_requests(Sanctum.Context.actor(ctx), thread_id: thread_id)
 
   @doc """
-  The crew members of the room `thread_id` whose program waits on its
-  person for a question it asked (`Arca.TurnStorage.members_asking/2`), by
-  name: what the room's open requests say of each, never the question.
+  The crew members of the room `thread_id` whose turn waits on its person's
+  answer (`Arca.TurnStorage.members_asking/2`), by name: what the room's
+  open requests say of each, never the question.
   """
   @spec members_asking(Context.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
   def members_asking(%Context{} = ctx, thread_id),

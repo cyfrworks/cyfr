@@ -151,7 +151,10 @@ defmodule Arca.ThreadStorage do
   order and limit; `nil` matches every thread. `:counted`, `true` for the
   threads alone that hold something a list counts, chosen the same way:
   a post the person has not seen (`unread/2`), a turn running there
-  (`running/1`), or work that waits on them.
+  (`running/1`), or work that waits on them. Each daily and workspace
+  thread says whether a turn there waits on its person's answer now
+  (`asks`, `Arca.TurnStorage.read_now/2`), for which a workspace thread's
+  state reads `needs_you`.
   """
   @spec list(Prima.Actor.t(), keyword()) ::
           [map()] | {:error, :no_athanor | :database_error | :instance_closed}
@@ -195,6 +198,7 @@ defmodule Arca.ThreadStorage do
       |> limited(Keyword.get(opts, :limit, 200))
       |> QueryHelpers.where_tenant(actor)
       |> Repo.all()
+      |> then(&Arca.TurnStorage.read_now(actor, &1))
     end)
     |> Arca.Data.project()
   end
@@ -253,6 +257,7 @@ defmodule Arca.ThreadStorage do
       as: :thread,
       where:
         exists(unseen) or c.workspace_state == "needs_you" or
+          c.id in subquery(Arca.TurnStorage.rooms_asking(actor)) or
           c.id in subquery(running_rooms(actor))
     )
   end
@@ -287,12 +292,22 @@ defmodule Arca.ThreadStorage do
     )
   end
 
-  @doc "One thread of the context's athanor."
+  @doc """
+  One thread of the context's athanor, as `list/2` answers it: a daily or
+  a workspace thread with whether a turn there waits on its person's
+  answer now (`asks`), for which a workspace thread's state reads
+  `needs_you`.
+  """
   @spec get(Prima.Actor.t(), String.t()) ::
           {:ok, map()} | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
   def get(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
-    Arca.Repo.Errors.on_file(actor, "ThreadStorage.get", fn -> thread_row(actor, id) end)
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.get", fn ->
+      with {:ok, thread} <- thread_row(actor, id) do
+        [read] = Arca.TurnStorage.read_now(actor, [thread])
+        {:ok, read}
+      end
+    end)
     |> Arca.Data.project()
   end
 

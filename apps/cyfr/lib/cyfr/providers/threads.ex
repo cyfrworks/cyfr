@@ -13,8 +13,8 @@ defmodule Cyfr.Providers.Threads do
   An item is the thread's id, its title (a daily thread's is its date),
   its tags (a workspace thread's, none for a daily thread), its person by the name a reader outside CYFR may see
   (`Sanctum.Tenancy.Users.public_name/1`), its last activity, whether it
-  waits on its person (a workspace thread with a card that waits on
-  them), how many of its posts the person has not seen
+  waits on its person (a workspace thread with a card that waits on them,
+  and either kind while a turn there waits on their answer), how many of its posts the person has not seen
   (`Arca.ThreadStorage.unread/2`, past its read mark) and whether it is
   archived (`Arca.ThreadStorage.archived?/1`). Never a message, an id of
   a person or an address.
@@ -78,8 +78,8 @@ defmodule Cyfr.Providers.Threads do
 
   @doc """
   A thread of the athanor as the list shows it, under its person's
-  public `name`: a workspace thread with a card that waits on the person
-  (`needs_you`) waits on them.
+  public `name`, `thread` as `Arca.ThreadStorage` reads it: one that
+  `asks`, or a workspace thread whose state is `needs_you`, waits on them.
   """
   @spec item(Prima.Actor.t(), String.t() | nil, map()) ::
           {:ok, ThreadListed.t()} | {:error, term()}
@@ -92,7 +92,7 @@ defmodule Cyfr.Providers.Threads do
          tags: thread.tags || [],
          people: [name],
          last_activity: thread.last_message_at || thread.inserted_at,
-         waits_on_you: thread.kind == "workspace" and thread.workspace_state == "needs_you",
+         waits_on_you: thread.asks == true or thread.workspace_state == "needs_you",
          unread: unread,
          archived: Threads.archived?(thread)
        )}

@@ -24,7 +24,9 @@ defmodule Arca.Schemas.Thread do
   work, with its `workspace_state` (`workspace_states/0`), the room's
   state as the one rule reads it from its turns and rows, kept here only
   for readers outside a transaction and written by that rule alone
-  (`Arca.TurnStorage`'s "Workspace threads"), and the daily thread's
+  (`Arca.TurnStorage`'s "Workspace threads"), over which `asks`, no
+  column, says whether a turn there waits on its person's answer as the
+  thread is read (`Arca.TurnStorage.read_now/2`), and the daily thread's
   post it was `opened_from`, kept and read by nothing. `waits_since` is
   a column nothing writes or reads any more. A crew thread is a child
   thread a crew member (`agent`) works in under the room thread
@@ -138,6 +140,7 @@ defmodule Arca.Schemas.Thread do
     field :day, :date
     field :opened_from, :string
     field :workspace_state, :string
+    field :asks, :boolean, virtual: true
     field :waits_since, :utc_datetime_usec
     field :arrangement, :string
     field :canvas, :string

@@ -15,7 +15,7 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
   the link (`PrismWeb.QR`), no service asked and no picture stored, and
   **Copy link**, **Copy QR code** and **Save QR code**. Where this CYFR has
   both the CYFR app's link and a browser address, the box offers one of
-  two, "For the CYFR app" first and "For a browser or phone", and the
+  two, "For a browser or phone" first and "For the CYFR app", and the
   link, its code, its buttons and the sentence saying what to do with it
   are the chosen one's: the same invitation and code, used once either
   way. The page's script
@@ -249,11 +249,12 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
     """
   end
 
-  # The ways an invitation is opened: the CYFR app's link first and a
-  # browser's beside it, a choice of two, where this CYFR has both; else
+  # The ways an invitation is opened: a browser's link first, since the
+  # person invited seldom has the app yet, and the CYFR app's beside it, a
+  # choice of two, where this CYFR has both; else
   # the one link it has. One invitation and one code either way.
   defp ways(%{link: "cyfr://" <> _ = link, browser: browser}) when is_binary(browser),
-    do: [app_way(link), browser_way(browser, "invitation-browser-")]
+    do: [browser_way(browser, "invitation-browser-"), app_way(link)]
 
   defp ways(%{link: "cyfr://" <> _ = link}), do: [app_way(link)]
   defp ways(%{link: link}), do: [browser_way(link, "invitation-")]
