@@ -2184,6 +2184,15 @@ defmodule Aqua.Providers.Thread do
   defp translate(:ended, _id),
     do: {:conflict, "This question has ended, so your answer was not sent."}
 
+  defp translate({:gone, program}, _id),
+    do: {:conflict, "#{program} no longer needs an answer, so yours was not sent."}
+
+  defp translate({:unconfirmed, program}, _id),
+    do: {:unavailable, "#{program} may not have received your answer."}
+
+  defp translate(:expired, _id),
+    do: {:conflict, "This question was not answered in time, so your answer was not sent."}
+
   defp translate(:gone, _id),
     do: {:conflict, "The program no longer needs an answer, so yours was not sent."}
 

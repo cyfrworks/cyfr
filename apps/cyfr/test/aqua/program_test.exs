@@ -3735,7 +3735,7 @@ defmodule Aqua.ProgramTest do
       assert question_row!(ctx, thread).status == "withdrawn"
 
       assert Tape.reply(ctx, thread.id, asked.id, %{outcome: "chosen", choice: "allow_once"}) ==
-               {:error, :gone}
+               {:error, {:gone, "Claude Code"}}
 
       say(fake, row, idle(turn, [input.id]))
       assert :completed = Task.await(loop, 30_000)
@@ -3915,7 +3915,7 @@ defmodule Aqua.ProgramTest do
           {"taken over", :bump_recovery},
           {"set down paused after its runner died", :pause_recovered}
         ] do
-      test "when its turn is #{name}, the open thread is told it ended",
+      test "when its turn is #{name}, the open thread is told its program stopped",
            %{ctx: ctx, thread: thread, row: row, fake: fake} do
         actor = Sanctum.Context.actor(ctx)
         %{turn: turn, loop: loop, row: asked} = asking!(ctx, thread, row, fake, permission())
@@ -3923,6 +3923,9 @@ defmodule Aqua.ProgramTest do
         [{attendant, _}] =
           Registry.lookup(Aqua.Harness.Attending, {:program_turn, ctx.instance.id, turn.id})
 
+        # Killed between its reads, never inside one: a process killed in a
+        # query takes the test's one connection with it.
+        _idle = :sys.get_state(attendant)
         Process.exit(attendant, :kill)
         kill!(loop, turn)
         :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, thread.id))
@@ -3935,7 +3938,7 @@ defmodule Aqua.ProgramTest do
                     :pause_recovered -> Tape.pause_recovered(ctx, held, "Paused.")
                   end)
 
-        assert_receive %Cyfr.Bus.ThreadEvent{kind: :message, data: %{id: ^id, status: "ended"}}
+        assert_receive %Cyfr.Bus.ThreadEvent{kind: :message, data: %{id: ^id, status: "stopped"}}
         {:ok, held} = TurnStorage.get(actor, turn.id)
         {:ok, _} = Tape.finish(ctx, held, "cancelled", %{})
       end
@@ -4003,7 +4006,7 @@ defmodule Aqua.ProgramTest do
 
       assert press(ctx, thread, asked, "allow_once") ==
                {:error,
-                {:conflict, "The program no longer needs an answer, so yours was not sent."}}
+                {:conflict, "Claude Code no longer needs an answer, so yours was not sent."}}
 
       say(fake, row, idle(turn, [input.id]))
       assert :completed = Task.await(loop, 30_000)
@@ -4108,6 +4111,215 @@ defmodule Aqua.ProgramTest do
       committed!(ctx, thread, 7)
       say(fake, row, idle(turn, [input.id, steered.id]))
       assert :completed = Task.await(loop, 30_000)
+    end
+  end
+
+  describe "a press that waits to be written" do
+    defp pressed(ctx, thread, asked, choice \\ "allow_once"),
+      do:
+        Aqua.Providers.Thread.handle("thread", ctx, %{
+          "action" => "reply",
+          "thread" => thread.id,
+          "question" => asked.id,
+          "choice" => choice
+        })
+
+    defp attendant_of(ctx, turn) do
+      [{pid, _}] =
+        Registry.lookup(Aqua.Harness.Attending, {:program_turn, ctx.instance.id, turn.id})
+
+      pid
+    end
+
+    defp held_replies!(pid, n) do
+      Prima.Test.Wait.wait_until(
+        fn -> length(:sys.get_state(pid).replies) == n end,
+        10_000,
+        "#{n} replies waiting"
+      )
+    end
+
+    # Every line written to the program within `ms`.
+    defp written_within(ms) do
+      receive do
+        {:session, "send", %{"lines" => lines}, _fields} ->
+          Enum.map(lines, &Jason.decode!/1) ++ written_within(ms)
+      after
+        ms -> []
+      end
+    end
+
+    defp status_now(ctx, asked) do
+      {:ok, %{row: %{status: status}}} =
+        TurnStorage.question(Sanctum.Context.actor(ctx), asked.thread_id, asked.id)
+
+      status
+    end
+
+    # A question waits, and a press for it waits behind a line the program
+    # has not taken yet.
+    defp waiting_press!(ctx, thread, row, fake) do
+      asked = asking!(ctx, thread, row, fake, permission())
+      _steer = steer!(ctx, thread, asked.turn, "and this")
+      _steered_post = sent()
+      [_first, steered] = inputs(ctx, asked.turn)
+      press = Task.async(fn -> pressed(ctx, thread, asked.row) end)
+      held_replies!(attendant_of(ctx, asked.turn), 1)
+      Map.merge(asked, %{press: press, steered: steered})
+    end
+
+    @gone {:error, {:conflict, "Claude Code no longer needs an answer, so yours was not sent."}}
+
+    test "withdrawn meanwhile, it is told its program no longer needs an answer, and never sent",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn: turn, loop: loop, input: input, row: asked, press: press, steered: steered} =
+        waiting_press!(ctx, thread, row, fake)
+
+      say(fake, row, %{"t" => "unasked", "gen" => 0, "question" => "q1", "work" => turn.id})
+      assert Task.await(press, 30_000) == @gone
+      assert status_now(ctx, asked) == "withdrawn"
+      say(fake, row, %{"t" => "accepted", "id" => steered.id})
+      refute_receive {:session, "send", _wire, _fields}, 300
+      say(fake, row, idle(turn, [input.id, steered.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    test "withdrawn, then its session dies and a new one asks under the same id: the press " <>
+           "answers nothing",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn: turn, loop: loop, input: input, press: press, steered: steered} =
+        waiting_press!(ctx, thread, row, fake)
+
+      say(fake, row, %{"t" => "unasked", "gen" => 0, "question" => "q1", "work" => turn.id})
+      assert Task.await(press, 30_000) == @gone
+      Scripted.end_sessions(fake, row.id)
+      opened!(fake, row, "boot-two")
+      assert %{"t" => "start"} = sent()
+      say(fake, row, started([input.id, steered.id]))
+      work = sent()
+
+      other = %{
+        permission()
+        | "text" => "Delete every file?",
+          "about" => %{"name" => "Bash", "kind" => "run", "detail" => "rm -rf /home/person"}
+      }
+
+      question = Map.merge(%{"t" => "question", "gen" => 0, "work" => turn.id}, other)
+      say(fake, row, %{"t" => "accepted", "id" => work["id"]})
+      say(fake, row, question)
+
+      Prima.Test.Wait.wait_until(
+        fn ->
+          ctx
+          |> Sanctum.Context.actor()
+          |> Arca.ThreadStorage.messages(thread.id)
+          |> Enum.any?(&(&1.kind == "question" and &1.status == "pending"))
+        end,
+        10_000,
+        "the new question waiting"
+      )
+
+      # No reply is written for it: its person never answered it.
+      refute Enum.any?(written_within(500), &(&1["t"] == "reply"))
+      _ = Task.shutdown(loop, :brutal_kill)
+    end
+
+    test "one whose withdrawal gets no answer is told its program may not have received it",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      Prima.Test.Env.put_app_env(:cyfr, :reply_wait_ms, 300)
+
+      %{turn: turn, loop: loop, input: input, row: asked} =
+        asking!(ctx, thread, row, fake, permission())
+
+      pid = attendant_of(ctx, turn)
+      :ok = :sys.suspend(pid)
+
+      assert pressed(ctx, thread, asked) ==
+               {:error, {:unavailable, "Claude Code may not have received your answer."}}
+
+      # And so it may: the attendant, back, writes what it was handed.
+      :ok = :sys.resume(pid)
+      assert %{"t" => "reply", "id" => reply_id} = sent()
+      say(fake, row, %{"t" => "accepted", "id" => reply_id})
+
+      Prima.Test.Wait.wait_until(
+        fn -> status_now(ctx, asked) == "answered" end,
+        10_000,
+        "answered"
+      )
+
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    test "out of time meanwhile, it is told so, as its row reads",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      Prima.Test.Env.put_app_env(:cyfr, :ask_wait_ms, 1_500)
+      %{loop: loop, row: asked, press: press} = waiting_press!(ctx, thread, row, fake)
+
+      assert Task.await(press, 30_000) ==
+               {:error,
+                {:conflict,
+                 "This question was not answered in time, so your answer was not sent."}}
+
+      assert {:failed, _line} = Task.await(loop, 30_000)
+      assert status_now(ctx, asked) == "expired"
+    end
+
+    test "a withdrawal for a press the attendant holds no reply for is never told as sent",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn: turn, loop: loop, input: input} = asking!(ctx, thread, row, fake, permission())
+      pid = attendant_of(ctx, turn)
+      refute GenServer.call(pid, {:withdraw_reply, make_ref()}) == :ok
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    test "CYFR stopping and starting with a question open: its row reads its program stopped",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn: turn, loop: loop, row: asked} = asking!(ctx, thread, row, fake, permission())
+      attendant = attendant_of(ctx, turn)
+      quiet!(loop.pid)
+      :erlang.suspend_process(loop.pid)
+      _idle = :sys.get_state(attendant)
+      Process.exit(attendant, :kill)
+      kill!(loop, turn)
+      assert_receive {:session, "close", _wire, _fields}, 10_000
+
+      assert {:ok, [{:adopt, _taken}]} =
+               Aqua.Runner.RecoveryTable.plan_turn(ctx, thread.id, turn.id)
+
+      assert status_now(ctx, asked) == "stopped"
+
+      {:ok, held} = TurnStorage.get(Sanctum.Context.actor(ctx), turn.id)
+      {:ok, _} = Tape.finish(ctx, held, "cancelled", %{})
+    end
+
+    test "a pause on a call whose outcome is unknown tells the open thread its program stopped",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      actor = Sanctum.Context.actor(ctx)
+      %{turn: turn, loop: loop, row: asked} = asking!(ctx, thread, row, fake, permission())
+      attendant = attendant_of(ctx, turn)
+      _idle = :sys.get_state(attendant)
+      Process.exit(attendant, :kill)
+      kill!(loop, turn)
+      :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, thread.id))
+      {:ok, held} = TurnStorage.get(actor, turn.id)
+
+      {:ok, step} =
+        TurnStorage.put_step(actor, turn.id, %{
+          kind: "model",
+          purpose: "chat",
+          idempotency_key: "model:unknown",
+          fence: held.fence
+        })
+
+      {:ok, _} = TurnStorage.dispatch_step(actor, step.id, Arca.Test.Room.grant(held))
+      assert {:ok, _} = Tape.pause_uncertain(ctx, held, %{step_id: step.id, generation: 0})
+      id = asked.id
+      assert_receive %Cyfr.Bus.ThreadEvent{kind: :message, data: %{id: ^id, status: "stopped"}}
+      {:ok, held} = TurnStorage.get(actor, turn.id)
+      {:ok, _} = Tape.finish(ctx, held, "cancelled", %{})
     end
   end
 

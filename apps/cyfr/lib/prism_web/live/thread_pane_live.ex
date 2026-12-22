@@ -3099,6 +3099,7 @@ defmodule PrismWeb.ThreadPaneLive do
               <button
                 type="submit"
                 disabled={not @answerable or @sending}
+                phx-disable-with="Sending…"
                 class={button_class("primary", "sm")}
               >
                 Send
@@ -3125,6 +3126,7 @@ defmodule PrismWeb.ThreadPaneLive do
               phx-value-question={@msg.id}
               phx-value-choice={option["id"]}
               disabled={not @answerable or @sending}
+              phx-disable-with="Sending…"
               class={
                 button_class(if(option["id"] == @primary, do: "primary", else: "secondary"), "sm")
               }
@@ -3191,15 +3193,20 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp question_field(%{field: %{"type" => "boolean"}} = assigns) do
     ~H"""
-    <label class="flex items-center gap-2 text-read">
-      <input
-        type="checkbox"
-        name={"picked[#{@field["place"]}]"}
-        value="true"
-        disabled={@disabled}
-      />
-      {@field["title"]}
-    </label>
+    <div class="flex flex-col gap-1">
+      <label class="flex items-center gap-2 text-read">
+        <input
+          type="checkbox"
+          name={"picked[#{@field["place"]}]"}
+          value="true"
+          disabled={@disabled}
+        />
+        {@field["title"]}
+      </label>
+      <p :if={@field["description"]} class="text-note text-text-secondary">
+        {@field["description"]}
+      </p>
+    </div>
     """
   end
 
@@ -3218,10 +3225,14 @@ defmodule PrismWeb.ThreadPaneLive do
         min={@field["minimum"]}
         max={@field["maximum"]}
         step={step(@field)}
-        minlength={@field["min_length"]}
-        maxlength={@field["max_length"]}
         disabled={@disabled}
       />
+      <span :if={length_words(@field)} class="text-note text-text-secondary">
+        {length_words(@field)}
+      </span>
+      <span :if={@field["format"] == "date-time"} class="text-note text-text-secondary">
+        In this screen's time zone.
+      </span>
     </label>
     """
   end
@@ -3238,6 +3249,21 @@ defmodule PrismWeb.ThreadPaneLive do
     do: "Choose at least #{least}."
 
   defp picks(_field), do: nil
+
+  # How long a text may be, where its program says, in characters as the
+  # holder counts them: a browser's own box limit counts otherwise (an
+  # emoji is two there), so the box sets none.
+  defp length_words(%{"min_length" => least, "max_length" => most})
+       when is_integer(least) and is_integer(most),
+       do: if(least == most, do: "#{most} characters.", else: "#{least} to #{most} characters.")
+
+  defp length_words(%{"max_length" => most}) when is_integer(most),
+    do: "Up to #{most} characters."
+
+  defp length_words(%{"min_length" => least}) when is_integer(least),
+    do: "At least #{least} characters."
+
+  defp length_words(_field), do: nil
 
   defp step(%{"type" => "integer"}), do: "1"
   defp step(%{"type" => "number"}), do: "any"
@@ -3272,13 +3298,18 @@ defmodule PrismWeb.ThreadPaneLive do
 
   # What a form asked, sent back with it: each field's name and type, in
   # the program's order, by which its answer is read (`question_args/2`).
-  defp asked(fields), do: Jason.encode!(for field <- fields, do: [field["name"], field["type"]])
+  defp asked(fields), do: Jason.encode!(for field <- fields, do: [field["name"], read_as(field)])
+
+  # A date and time is read as one: completed before it is sent.
+  defp read_as(%{"type" => "string", "format" => "date-time"}), do: "date-time"
+  defp read_as(%{"type" => type}), do: type
 
   defp typed_as(%{"secret" => true}), do: "password"
   defp typed_as(%{"type" => type}) when type in ~w(number integer), do: "number"
   defp typed_as(%{"format" => "email"}), do: "email"
   defp typed_as(%{"format" => "uri"}), do: "url"
   defp typed_as(%{"format" => "date"}), do: "date"
+  defp typed_as(%{"format" => "date-time"}), do: "datetime-local"
   defp typed_as(_field), do: "text"
 
   # The one primary button: the program's first option that allows, in its
@@ -4419,7 +4450,7 @@ defmodule PrismWeb.ThreadPaneLive do
   defp answered_question(socket, _row), do: socket
 
   defp answer_question(socket, row_id, params, typed) do
-    case question_args(params, typed) do
+    case question_args(params, typed, socket.assigns.time_zone) do
       {:ok, answer} ->
         args = Map.merge(%{"thread" => socket.assigns.thread.id, "question" => row_id}, answer)
         socket = assign(socket, :answering, MapSet.put(socket.assigns.answering, row_id))
@@ -4443,35 +4474,48 @@ defmodule PrismWeb.ThreadPaneLive do
   # An answer as the operation takes it, from what the question's buttons
   # and form sent: a choice, a decline, or the form's values by field, each
   # what was picked or `typed` at its place and read as its type says.
-  defp question_args(%{"choice" => choice}, _typed) when is_binary(choice) and choice != "",
-    do: {:ok, %{"choice" => choice}}
+  defp question_args(%{"choice" => choice}, _typed, _zone)
+       when is_binary(choice) and choice != "",
+       do: {:ok, %{"choice" => choice}}
 
-  defp question_args(%{"decline" => "true"}, _typed), do: {:ok, %{"decline" => true}}
+  defp question_args(%{"decline" => "true"}, _typed, _zone), do: {:ok, %{"decline" => true}}
 
-  defp question_args(%{"asked" => asked} = params, typed) when is_binary(asked) do
+  defp question_args(%{"asked" => asked} = params, typed, zone) when is_binary(asked) do
     picked = Map.get(params, "picked", %{})
 
     with {:ok, fields} when is_list(fields) <- Jason.decode(asked),
-         form when form != %{} <- question_form(Enum.with_index(fields), picked, typed) do
+         form when form != %{} <- question_form(Enum.with_index(fields), picked, typed, zone) do
       {:ok, %{"form" => Jason.encode!(form)}}
     else
       _nothing_filled_or_no_form -> :error
     end
   end
 
-  defp question_args(_params, _typed), do: :error
+  defp question_args(_params, _typed, _zone), do: :error
 
-  defp question_form(fields, picked, typed) do
+  defp question_form(fields, picked, typed, zone) do
     for {[name, type], at} <- fields,
         # Taken from a list, since a no is an answer and `for` drops a false.
-        value <- [question_value(type, picked["#{at}"], blank(typed["#{at}"]))],
+        value <- [question_value(type, picked["#{at}"], blank(typed["#{at}"]), zone)],
         value != nil,
         into: %{},
         do: {name, value}
   end
 
+  # A date and time as the box gives it, completed with its seconds and
+  # this screen's own offset (`Cyfr.Day.stamp/2`); any other as its type
+  # reads it.
+  defp question_value("date-time", _picked, typed, zone) when is_binary(typed),
+    do: Cyfr.Day.stamp(typed, zone)
+
+  defp question_value("date-time", picked, typed, _zone),
+    do: question_value("string", picked, typed)
+
+  defp question_value(type, picked, typed, _zone), do: question_value(type, picked, typed)
+
   defp question_value("boolean", picked, _typed), do: picked == "true"
-  defp question_value("enum", picked, typed), do: typed || blank(picked)
+  # A picked option goes as it is, an empty value among them.
+  defp question_value("enum", picked, typed), do: typed || picked
 
   defp question_value("enums", picked, typed) do
     case List.wrap(picked) ++ List.wrap(typed) do

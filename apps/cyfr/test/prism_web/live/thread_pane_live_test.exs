@@ -4496,6 +4496,52 @@ defmodule PrismWeb.ThreadPaneLiveTest do
                ["Approve"]
     end
 
+    test "a form draws a yes or no's explanation, a date and time to pick on this screen's " <>
+           "clock, a text's length in words, and Send that reads as sending" do
+      doc =
+        drawn(
+          %{
+            question: "f4",
+            kind: "form",
+            decline: true,
+            form: %{
+              "fields" => [
+                %{
+                  "name" => "share",
+                  "title" => "Share it",
+                  "type" => "boolean",
+                  "description" => "Your address book is uploaded to example.com."
+                },
+                %{
+                  "name" => "when",
+                  "title" => "When?",
+                  "type" => "string",
+                  "format" => "date-time"
+                },
+                %{
+                  "name" => "name",
+                  "title" => "Name",
+                  "type" => "string",
+                  "min_length" => 2,
+                  "max_length" => 20
+                }
+              ]
+            }
+          },
+          "pending"
+        )
+
+      words = doc |> LazyHTML.text() |> String.replace(~r/\s+/, " ")
+      assert words =~ "Share it Your address book is uploaded to example.com."
+      assert words =~ "In this screen's time zone."
+      assert words =~ "2 to 20 characters."
+      one = &(LazyHTML.query(doc, &1) |> Enum.count())
+      assert one.(~s(input[type="datetime-local"])) == 1
+      # The holder counts characters; a browser's box would count otherwise.
+      assert one.("input[maxlength], input[minlength]") == 0
+      assert one.(~s(button[type="submit"][phx-disable-with="Sending…"])) == 1
+    end
+
     test "a form's fields keep the bounds their program documents, as the browser takes them" do
       doc =
         drawn(
@@ -4546,7 +4592,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       assert one.("0", ~s([type="number"][min="1"][max="3"][step="1"])) == 1
       assert one.("1", ~s([type="number"][min="0.5"][step="any"])) == 1
-      assert one.("2", ~s([type="email"][minlength="6"][maxlength="64"])) == 1
+      # A text's length is said under it, counted as the holder counts it.
+      assert one.("2", ~s([type="email"])) == 1
+      assert one.("2", "[minlength], [maxlength]") == 0
       assert one.("3", ~s([type="date"])) == 1
       assert one.("4", ~s([type="url"])) == 1
       # Each shows what is typed.
@@ -4602,22 +4650,22 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert LazyHTML.query(doc, own_at.("4")) |> Enum.count() == 1
     end
 
-    test "the thread shows it, and shows it ended once its work ended",
+    test "the thread shows it, and shows that its program stopped when its work was taken over",
          %{conn: conn, athanor: athanor, here: here, thread: thread} do
       %{row: row} = asked!(here, thread, @permission)
-      # The pane's runner takes the turn up, and with nothing to run it on
-      # ends it, and its question with it.
+      # The pane's runner takes the turn over from the runner that left it,
+      # whose program's session, and its question, are gone with it.
       pane = open_pane(conn, athanor, thread)
       at = ~s([id$="-msg-#{row.id}"])
 
       Prima.Test.Wait.wait_until(
-        fn -> has_element?(pane, at <> ~s([data-question="ended"])) end,
+        fn -> has_element?(pane, at <> ~s([data-question="stopped"])) end,
         5_000,
-        "the question ended with its work"
+        "the question stopped with the session that asked it"
       )
 
       assert has_element?(pane, at, "Claude Code asks")
-      assert has_element?(pane, at, "The work ended before this was answered.")
+      assert has_element?(pane, at, "Claude Code stopped before this was answered.")
       Cyfr.Test.Sandbox.end_views()
     end
   end

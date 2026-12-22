@@ -3177,7 +3177,7 @@ defmodule Arca.TurnStorage do
           spend_recovery!(turn)
           # The runner that held it, and its program's session, are gone with
           # every question that session asked.
-          ended = questions_ended!(athanor_id, turn)
+          ended = questions_ended!(athanor_id, turn, "stopped")
           _grant = standing!(actor, turn, attrs, :required)
 
           thread = thread!(athanor_id, turn.thread_id)
@@ -3283,7 +3283,7 @@ defmodule Arca.TurnStorage do
           cancel_dispatched!(athanor_id, turn, step.id, now)
           _skipped = skip_proposed!(actor, athanor_id, turn, content)
           aborted = aborted_row!(actor, athanor_id, turn, content)
-          ended = questions_ended!(athanor_id, turn)
+          ended = questions_ended!(athanor_id, turn, "stopped")
 
           {1, _} =
             from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^turn_id)
@@ -3354,7 +3354,7 @@ defmodule Arca.TurnStorage do
                 do: aborted_row!(actor, athanor_id, turn, content).seq,
                 else: turn.window_upto_seq
 
-            ended = questions_ended!(athanor_id, turn)
+            ended = questions_ended!(athanor_id, turn, "stopped")
 
             {1, _} =
               from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^turn_id)
@@ -5802,12 +5802,13 @@ defmodule Arca.TurnStorage do
     |> Arca.Repo.all()
   end
 
-  # Every question of the turn still pending ended, its work's end or its
-  # session's: none can be answered any more. Answers the rows it moved,
+  # Every question of the turn still pending ended: `ended` at its work's
+  # end, `stopped` where its session alone ended and the work goes on (a
+  # takeover, a pause): none can be answered any more. Answers the rows it moved,
   # which the caller tells the thread's viewers after the commit.
   # arca:db-raise-ok inside the caller's transaction
-  defp questions_ended!(athanor_id, %Turn{} = turn),
-    do: question_ended!(athanor_id, turn, nil, "ended", nil)
+  defp questions_ended!(athanor_id, %Turn{} = turn, status \\ "ended"),
+    do: question_ended!(athanor_id, turn, nil, status, nil)
 
   # Whether a pending row is the question named: every one for nil, one
   # by its id, or one by its id asked by the boot named.

@@ -844,12 +844,16 @@ defmodule PrismWeb.CoreComponents do
 
   `as` is how it is drawn: `password`, hidden as it is typed; `lines`, a
   text area; or, for what a person checks by eye, `text`, `number`,
-  `email`, `url` or `date`, each the browser's own kind with the bounds it
+  `email`, `url`, `date` or `datetime-local`, each the browser's own kind with the bounds it
   is given. It looks as `input/1` or `textarea/1` does, with `class` added.
   """
   attr :id, :string, required: true
   attr :field, :string, required: true
-  attr :as, :string, default: "password", values: ~w(password text number email url date lines)
+
+  attr :as, :string,
+    default: "password",
+    values: ~w(password text number email url date datetime-local lines)
+
   attr :shown, :string, default: nil
   attr :class, :string, default: ""
 

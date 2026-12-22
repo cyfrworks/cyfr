@@ -774,18 +774,25 @@ defmodule Aqua.Tape do
   The person's reply to the program's question row `row_id` of the thread
   `thread_id`, handed to the program that asked it: `:ok` once written to
   its session, or why not, in one of `:answered` (it ended already),
-  `:ended` (its work or its session ended first), `:gone` (it was asked by
-  a session that no longer runs, or the program withdrew it),
+  `:ended` (its work or its session ended first), `:expired` (its wait
+  ran out), `{:gone, program}` (the program withdrew it, or it was asked
+  by a session that no longer runs), `{:unconfirmed, program}` (its wait
+  ran out and its withdrawal got no answer, so the program may have it),
+  `{:not_received, program}` (its write lost its answer), `:not_sent`,
   `:not_offered` (a reply it does not allow), `:unfit` (a form's values
   past what its fields take, refused where the session is held, the
-  question left open) and `:not_found`. Its row
-  ends once its program took the reply (`Aqua.Harness.Program`).
+  question left open), an admission's refusal and `:not_found`, each
+  `program` its row's. Its row ends once its program took the reply
+  (`Aqua.Harness.Program`); a reply waiting to be written ends with its
+  question, never written to another.
   """
   @spec reply(Context.t(), String.t(), String.t(), map()) :: :ok | {:error, term()}
   def reply(%Context{} = ctx, thread_id, row_id, reply) do
     case TurnStorage.question(Sanctum.Context.actor(ctx), thread_id, row_id) do
-      {:ok, %{row: %{status: "pending"}, turn: %{status: "running"} = turn}} ->
-        Aqua.Harness.Program.reply(ctx.instance, turn.id, row_id, reply)
+      {:ok, %{row: %{status: "pending"} = row, turn: %{status: "running"} = turn}} ->
+        ctx.instance
+        |> Aqua.Harness.Program.reply(turn.id, row_id, reply)
+        |> named(row)
 
       {:ok, %{row: %{status: "pending"}}} ->
         {:error, :ended}
@@ -793,16 +800,25 @@ defmodule Aqua.Tape do
       {:ok, %{row: %{status: status}}} when status in ~w(answered submitted declined) ->
         {:error, :answered}
 
-      {:ok, %{row: %{status: "withdrawn"}}} ->
-        {:error, :gone}
+      {:ok, %{row: %{status: "withdrawn"} = row}} ->
+        named({:error, :gone}, row)
 
-      {:ok, %{row: %{status: _ended_or_expired}}} ->
+      {:ok, %{row: %{status: "expired"}}} ->
+        {:error, :expired}
+
+      {:ok, %{row: %{status: _ended_or_stopped}}} ->
         {:error, :ended}
 
       {:error, _reason} = refused ->
         refused
     end
   end
+
+  # A refusal that names the program as its row does.
+  defp named({:error, reason}, row) when reason in [:gone, :unconfirmed],
+    do: {:error, {reason, payload(row)["program"] || "The program"}}
+
+  defp named(answer, _row), do: answer
 
   @doc "Reconcile a program turn's deliveries with a resumed transcript (`Arca.TurnStorage.reconcile_brain/3`)."
   @spec reconcile_brain(Context.t(), turn(), map()) :: {:ok, map()} | {:error, term()}

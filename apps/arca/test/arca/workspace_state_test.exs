@@ -610,6 +610,57 @@ defmodule Arca.WorkspaceStateTest do
       assert TurnStorage.members_asking(a, w.id) == {:ok, []}
     end
 
+    test "ends by the process that asked it: an id another process asked again is its own",
+         %{actor: a, t: t} do
+      first = question!(a, t)
+
+      position = fn boot, seq, hello ->
+        {:session,
+         %{
+           generation: 0,
+           row_id: "prg_q",
+           epoch: 1,
+           boot: boot,
+           seq: seq,
+           hello: hello,
+           silence_ms: 60_000
+         }}
+      end
+
+      scope = %{thread: t.thread_id, agent: t.agent, turn: %{id: t.id, fence: t.fence}}
+
+      again = %{
+        question: "q1",
+        kind: "choice",
+        text: "Which one?",
+        decline: false,
+        options: [%{"id" => "a", "label" => "A", "is" => "other"}],
+        gen: 0,
+        boot: "boot-2",
+        work: t.id,
+        program: "Claude Code",
+        wait_ms: 60_000
+      }
+
+      {:ok, %{rows: [second]}} =
+        TurnStorage.commit_events(a, scope, %{
+          events: [{:question, again}],
+          position: position.("boot-2", 1, true)
+        })
+
+      {:ok, %{rows: [moved]}} =
+        TurnStorage.commit_events(a, scope, %{
+          events: [{:unasked, "q1"}],
+          position: position.("boot-2", 2, false)
+        })
+
+      assert moved.id == second.id
+      assert {:ok, %{row: %{status: "pending"}}} = TurnStorage.question(a, t.thread_id, first.id)
+
+      assert {:ok, %{row: %{status: "withdrawn"}}} =
+               TurnStorage.question(a, t.thread_id, second.id)
+    end
+
     test "is read by its own athanor alone, even by its id",
          %{actor: a, w: w, t: t} do
       asked = question!(a, t)
@@ -620,10 +671,10 @@ defmodule Arca.WorkspaceStateTest do
       assert TurnStorage.question(another, w.id, asked.id) == {:error, :not_found}
     end
 
-    test "a pause on a call whose outcome is unknown ends it, naming the row it moved",
+    test "a pause on a call whose outcome is unknown stops it, naming the row it moved",
          %{actor: a, t: t} do
       asked = question!(a, t)
-      assert {:ok, %{ended_questions: [%{id: id, status: "ended"}]}} = pause(a, t)
+      assert {:ok, %{ended_questions: [%{id: id, status: "stopped"}]}} = pause(a, t)
       assert id == asked.id
     end
   end

@@ -165,8 +165,11 @@ defmodule Aqua.Harness.Program do
 
   require Prima.TestSeam
 
-  # A person's press waits this long for its reply to be written.
-  @reply_wait_ms 30_000
+  # A person's press waits this long for its reply to be written, and its
+  # withdrawal the rest of the press's whole wait, well inside the browser's
+  # own 30 seconds, so the person is told while the page still stands.
+  @reply_wait_ms 8_000
+  @withdraw_wait_ms 2_000
   # All the engine reads of this harness (`Aqua.Harness`): a post written
   # while it works is delivered, never a reason to skip a call, and its
   # brain acts with tools of its own.
@@ -2016,9 +2019,12 @@ defmodule Aqua.Harness.Program do
 
   # Past the wait, the reply is withdrawn before its person is told it
   # was not sent; one already written is told as sent.
+  # A withdrawal that gets no answer may have met a reply already written:
+  # it is told as possibly received, never as not sent.
   defp withdraw_reply(pid, ref) do
-    GenServer.call(pid, {:withdraw_reply, ref}, 5_000)
+    GenServer.call(pid, {:withdraw_reply, ref}, @withdraw_wait_ms)
   catch
+    :exit, {:timeout, _call} -> {:error, :unconfirmed}
     :exit, _gone -> {:error, :gone}
   end
 
@@ -2075,8 +2081,35 @@ defmodule Aqua.Harness.Program do
           questions
       end)
 
+    ended =
+      for %{kind: "question", status: status} = row <- rows,
+          status != "pending",
+          do: {Tape.payload(row)["question"], status}
+
+    state =
+      Enum.reduce(ended, state, fn {question, status}, state ->
+        replies_ended(state, &(&1 == question), unsent(status))
+      end)
+
     arm_question(%{state | questions: questions})
   end
+
+  # A reply waits only while its question does: one whose question ended
+  # is answered there, as its row reads, and never written to another
+  # question, whatever id a later session reuses. `which` picks the
+  # replies by their question's id.
+  defp replies_ended(state, which, reason) do
+    {ended, waiting} = Enum.split_with(state.replies, &which.(&1.command["question"]))
+    Enum.each(ended, &GenServer.reply(&1.from, {:error, reason}))
+    told = Map.new(ended, &{&1.ref, {:error, reason}})
+    %{state | replies: waiting, replied: Map.merge(state.replied, told)}
+  end
+
+  # Why a reply was not sent, as its question's row ended.
+  defp unsent("withdrawn"), do: :gone
+  defp unsent("expired"), do: :expired
+  defp unsent(status) when status in ~w(answered submitted declined), do: :answered
+  defp unsent(_ended_or_stopped), do: :ended
 
   defp waiting(row, payload) do
     {:ok, deadline, _offset} = DateTime.from_iso8601(payload["deadline_at"])
@@ -2208,6 +2241,8 @@ defmodule Aqua.Harness.Program do
             boot: state.boot
           })
 
+        state = replies_ended(state, fn _any -> true end, :expired)
+
         fail(
           shut(%{state | questions: %{}}),
           lost(work, {:not_answered, program_title(work.program.driver, work)})
@@ -2223,13 +2258,11 @@ defmodule Aqua.Harness.Program do
   defp questions_ended(state, status \\ "ended")
 
   defp questions_ended(%{questions: questions} = state, _status) when map_size(questions) == 0,
-    do: state
+    do: replies_ended(state, fn _any -> true end, :ended)
 
   defp questions_ended(%{work: work} = state, status) do
     _ended = Tape.end_questions(work.guest, work.turn, %{fence: work.turn.fence, status: status})
     if state.asking, do: Process.cancel_timer(state.asking)
-    Enum.each(state.replies, &GenServer.reply(&1.from, {:error, :ended}))
-    ended = Map.new(state.replies, &{&1.ref, {:error, :ended}})
-    %{state | questions: %{}, asking: nil, replies: [], replied: Map.merge(state.replied, ended)}
+    replies_ended(%{state | questions: %{}, asking: nil}, fn _any -> true end, :ended)
   end
 end

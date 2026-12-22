@@ -783,6 +783,28 @@ defmodule PrismWeb.TypedSecretFramesTest do
              }
     end
 
+    test "reaches the operation with a date and time completed, and a picked option whatever " <>
+           "its value",
+         %{conn: conn, ctx: ctx} do
+      fields =
+        for(n <- 1..5, do: field("when#{n}", "string", %{"format" => "date-time"})) ++
+          [field("none", "enum", %{"options" => [%{"value" => "", "label" => "None"}]})]
+
+      typed = [
+        "2026-12-25 10:00",
+        "2026-12-25T10:00",
+        "2026-12-25T10:00Z",
+        "2026-12-25T10:00:00",
+        "2026-12-25T10:00:00Z"
+      ]
+
+      send_form!(conn, ctx, fields, typed, [{"picked[5]", ""}])
+      assert_receive {:replied, %{"form" => form}}
+      # This screen reported no zone: its clock is read as UTC.
+      completed = for n <- 1..5, into: %{}, do: {"when#{n}", "2026-12-25T10:00:00Z"}
+      assert Jason.decode!(form) == Map.put(completed, "none", "")
+    end
+
     test "with as many boxes as a form may have fields arrives whole", %{conn: conn, ctx: ctx} do
       fields = for n <- 1..16, do: field("f#{n}", "string")
       typed = for n <- 1..16, do: "v#{n}"
