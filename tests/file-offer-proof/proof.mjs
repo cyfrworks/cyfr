@@ -779,9 +779,14 @@ async function checkAvatar({ page, person }) {
   await press(`${picker}-tab-palette`);
   await page.waitForSelector(`${picker}-arcane`);
   light.after = await chosenLight(first);
+  const pressed = [
+    "a colour offered", "a colour typed", "a part picked", "a light offered", "a light typed",
+    "the part's colour offered", "the part's colour typed", "the part as drawn",
+    "a file added", "the file's part removed", "Shuffle", "Start over",
+  ].every((what) => steps.some((s) => s.what === what && s.changed));
   const lit = light.lit && light.opened === first && light.picked === other.colour && light.after === first;
 
-  row("avatar", slot !== null && added !== null && gone && lit && steps.length >= 12 && steps.every((s) => s.changed),
+  row("avatar", slot !== null && added !== null && gone && lit && pressed && steps.every((s) => s.changed),
     "on Aqua's page every control of a crew member's picker changes the face its row shows, as pressed in the browser: a colour offered and one typed, a light offered and one typed, a part, that part's colours, a file added and removed, Shuffle, and Start over, which gives back the first face; with no light chosen the light's row shows its first colour as chosen and the face is lit in it, before another is chosen and after Start over",
     { steps, light });
 }

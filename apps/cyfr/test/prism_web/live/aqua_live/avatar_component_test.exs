@@ -58,11 +58,29 @@ defmodule PrismWeb.AquaLive.AvatarComponentTest do
     view |> element(@dom <> button) |> render_click()
   end
 
+  # The set `solo`: one character, one pair of eyes, one coat, one light and
+  # the parts `more`.
+  defp solo!(ctx, more) do
+    coat = %{name: "grey", title: "Grey", colours: %{coat: "#888888"}}
+
+    record =
+      AvatarSet.record(%{
+        palette: %{title: "Coat", main: "coat", choices: [coat]},
+        arcane: %{title: "Light", swatches: ["#00cc99"]}
+      })
+
+    pack!(
+      ctx,
+      "solo",
+      [{"set.json", record}, {"head/cub.svg", @part}, {"eyes/open.svg", @part}] ++ more
+    )
+  end
+
   # `presses` of Shuffle, each a known one: the page's own process draws them
   # from the seed given here. Answers the avatar each left.
-  defp shuffle!(view, ctx, presses) do
+  defp shuffle!(view, ctx, presses, seed \\ 7) do
     :sys.replace_state(view.pid, fn state ->
-      :rand.seed(:exsss, 7)
+      :rand.seed(:exsss, seed)
       state
     end)
 
@@ -204,30 +222,42 @@ defmodule PrismWeb.AquaLive.AvatarComponentTest do
     assert avatar(ctx) == last
   end
 
-  test "Shuffle passes over parts too large to draw together, and says when there is no other face",
+  test "Shuffle passes over parts too large to draw together",
        %{view: view, ctx: ctx} do
     big = ~s(<svg viewBox="0 0 9 9"><path d="M0 0L#{String.duplicate("9 9 ", 2_000)}"/></svg>)
     pack!(ctx, "mine", for(slot <- ["hat", "mark", "side"], do: {slot <> "/big.svg", big}))
-
-    one = %{
-      title: "Coat",
-      main: "coat",
-      choices: [%{name: "grey", title: "Grey", colours: %{coat: "#888888"}}]
-    }
-
-    alone = AvatarSet.record(%{palette: one, arcane: %{title: "Light", swatches: ["#00cc99"]}})
-    pack!(ctx, "solo", [{"set.json", alone}, {"head/cub.svg", @part}, {"eyes/open.svg", @part}])
-
     picker!(view)
     worn = shuffle!(view, ctx, 24)
     for avatar <- worn, do: assert(shown(ctx, avatar) != nil)
     assert Enum.any?(worn, &("mine:big" in Map.values(&1)))
+  end
 
+  test "a set with nothing to choose between has no Shuffle", %{view: view, ctx: ctx} do
+    solo!(ctx, [])
+    picker!(view)
+    assert has_element?(view, @dom <> "-shuffle")
     view |> element(@dom <> "-set") |> render_change(%{"set" => "solo"})
+    assert has_element?(view, @dom <> "-tab-palette")
+    refute has_element?(view, @dom <> "-shuffle")
+  end
+
+  test "a Shuffle that found no other face says so and writes nothing, and the next press finds one",
+       %{view: view, ctx: ctx} do
+    other = String.replace(@part, "336699", "112233")
+    same = for n <- 1..12, do: {"hat/same-#{n}.svg", @part}
+    solo!(ctx, [{"hat/other.svg", other} | same])
+    picker!(view)
+    view |> element(@dom <> "-set") |> render_change(%{"set" => "solo"})
+    tab!(view, "hat")
+    wear!(view, "solo:same-1")
     before = avatar(ctx)
-    shuffle!(view, ctx, 1)
+
+    # A seed whose first press draws the same hat ten times, and its next not.
+    assert shuffle!(view, ctx, 1, 4) == [before]
     assert has_element?(view, @notice, "Press Shuffle again: it found no new face.")
-    assert avatar(ctx) == before
+    view |> element(@dom <> "-shuffle") |> render_click()
+    assert %{"hat" => "solo:other"} = avatar(ctx)
+    refute has_element?(view, @notice)
   end
 
   test "a slot whose part is gone shows None as chosen, and the next choice leaves nothing of it in the file",

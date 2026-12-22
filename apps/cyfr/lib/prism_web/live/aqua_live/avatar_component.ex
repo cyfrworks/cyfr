@@ -215,6 +215,14 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
     })
   end
 
+  # Whether there is anything to shuffle: two of a part, a coat or a light.
+  defp choice?(%{slots: slots, palette: palette, arcane: arcane}) do
+    Enum.any?(
+      [palette.choices, arcane.swatches | Enum.map(slots, & &1.offers)],
+      &match?([_, _ | _], &1)
+    )
+  end
+
   # Whether an avatar draws, and as another picture than the one shown:
   # parts together can be too large, and a colour can be on none of them.
   defp new_face?(%{assigns: %{context: ctx, agent: agent, wardrobe: shown}}, avatar) do
@@ -296,7 +304,7 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
         <div class="flex flex-col items-start gap-1.5">
           <p class="text-note font-medium text-text-primary">Avatar</p>
           <button
-            :if={@open and @wardrobe != nil}
+            :if={@open and @wardrobe != nil and choice?(@wardrobe)}
             id={@dom <> "-shuffle"}
             type="button"
             phx-click="shuffle"
