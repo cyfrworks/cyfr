@@ -854,7 +854,7 @@ defmodule PrismWeb.CoreComponents do
 
   attr :rest, :global,
     default: %{autocomplete: "off", spellcheck: "false"},
-    include: ~w(required placeholder rows)
+    include: ~w(required placeholder rows disabled)
 
   def secret_field(assigns) do
     assigns = assign(assigns, :name, CyfrWeb.TypedSecrets.name(assigns.field))

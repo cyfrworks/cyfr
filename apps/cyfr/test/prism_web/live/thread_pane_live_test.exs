@@ -4457,7 +4457,14 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert texts(doc, "p") |> Enum.take(2) == ["Claude Code asks", "A few answers"]
       assert LazyHTML.query(doc, ~s(input[type="radio"][value="red"])) |> Enum.count() == 1
       assert LazyHTML.query(doc, ~s(input[name="other[colour]"])) |> Enum.count() == 1
-      assert LazyHTML.query(doc, ~s(input[type="password"][name="f[token]"])) |> Enum.count() == 1
+      # The secret is the secret field, its value a typed secret's: no
+      # plain control is named for it.
+      secret = CyfrWeb.TypedSecrets.name("token")
+
+      assert LazyHTML.query(doc, ~s(input[type="password"][name="#{secret}"])) |> Enum.count() ==
+               1
+
+      assert LazyHTML.query(doc, ~s(input[name="f[token]"])) |> Enum.count() == 0
       assert texts(doc, "button") == ["Send", "Decline"]
 
       # A form whose program gave no words beyond its fields says each
@@ -4474,6 +4481,55 @@ defmodule PrismWeb.ThreadPaneLiveTest do
                "button"
              ) ==
                ["Approve"]
+    end
+
+    test "a form's fields keep the bounds their program documents, as the browser takes them" do
+      doc =
+        drawn(
+          %{
+            question: "f3",
+            kind: "form",
+            decline: false,
+            form: %{
+              "fields" => [
+                %{
+                  "name" => "n",
+                  "title" => "How many?",
+                  "type" => "integer",
+                  "minimum" => 1,
+                  "maximum" => 3
+                },
+                %{"name" => "r", "title" => "Rate", "type" => "number", "minimum" => 0.5},
+                %{
+                  "name" => "e",
+                  "title" => "Email",
+                  "type" => "string",
+                  "format" => "email",
+                  "max_length" => 64
+                },
+                %{"name" => "d", "title" => "When?", "type" => "string", "format" => "date"},
+                %{
+                  "name" => "s",
+                  "title" => "Sizes",
+                  "type" => "enums",
+                  "options" => [
+                    %{"value" => "s", "label" => "S"},
+                    %{"value" => "l", "label" => "L"}
+                  ],
+                  "max_items" => 1
+                }
+              ]
+            }
+          },
+          "pending"
+        )
+
+      one = &(LazyHTML.query(doc, &1) |> Enum.count())
+      assert one.(~s(input[name="f[n]"][type="number"][min="1"][max="3"][step="1"])) == 1
+      assert one.(~s(input[name="f[r]"][type="number"][min="0.5"][step="any"])) == 1
+      assert one.(~s(input[name="f[e]"][type="email"][maxlength="64"])) == 1
+      assert one.(~s(input[name="f[d]"][type="date"])) == 1
+      assert "Choose up to 1." in texts(doc, "fieldset p")
     end
 
     test "a program's own field for a person's own words stands beside the pick its name pairs " <>

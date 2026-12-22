@@ -194,6 +194,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
   alias Arca.ThreadStorage, as: Threads
   alias Cyfr.Bus.{ThreadEvent, ThreadListed}
+  alias CyfrWeb.TypedSecrets
   alias Phoenix.LiveView.JS
   alias Sanctum.Tenancy.Users
 
@@ -1047,26 +1048,16 @@ defmodule PrismWeb.ThreadPaneLive do
   # The person's answer to a program's question, sent once: what they
   # chose, the form they filled, or Decline. The form's values pass from
   # this event to the operation and are kept nowhere here.
+  # A secret field's value comes as a typed secret does
+  # (`CyfrWeb.TypedSecrets`), opened here for the reply alone.
   def handle_event("answer_question", %{"question" => row_id} = params, socket)
       when is_binary(row_id) do
-    case question_args(params) do
-      {:ok, answer} ->
-        args = Map.merge(%{"thread" => socket.assigns.thread.id, "question" => row_id}, answer)
-        socket = assign(socket, :answering, MapSet.put(socket.assigns.answering, row_id))
+    case TypedSecrets.open(socket, params, &answer_question(socket, row_id, typed(params, &1))) do
+      {:error, {:not_arrived, _field}} ->
+        {:noreply, put_flash(socket, :error, TypedSecrets.not_arrived())}
 
-        case PrismWeb.Ops.call_tool(socket.assigns.context, "thread.reply", args) do
-          {:ok, _replied} ->
-            {:noreply, socket}
-
-          {:error, reason} ->
-            {:noreply,
-             socket
-             |> assign(:answering, MapSet.delete(socket.assigns.answering, row_id))
-             |> put_flash(:error, error_message(reason))}
-        end
-
-      :error ->
-        {:noreply, put_flash(socket, :error, "Choose or fill in an answer first.")}
+      answered ->
+        answered
     end
   end
 
@@ -3160,8 +3151,10 @@ defmodule PrismWeb.ThreadPaneLive do
   attr :id, :string, required: true
   attr :disabled, :boolean, default: false
 
-  # One field of a program's form, by its type; a secret's is a password
-  # field, and no field takes a value back from the server.
+  # One field of a program's form, by its type, with the bounds its program
+  # documents as the browser keeps them; a secret's is the secret field,
+  # whose value travels as a typed secret does, and no field takes a value
+  # back from the server.
   defp question_field(%{field: %{"type" => type}} = assigns) when type in ~w(enum enums) do
     ~H"""
     <fieldset class="flex flex-col gap-1">
@@ -3186,6 +3179,7 @@ defmodule PrismWeb.ThreadPaneLive do
         class={field_class()}
       />
       <.question_field :if={@own} field={@own} id={@id} disabled={@disabled} />
+      <p :if={picks(@field)} class="text-note text-text-secondary">{picks(@field)}</p>
       <input type="hidden" name={"t[#{@field["name"]}]"} value={@field["type"]} />
     </fieldset>
     """
@@ -3208,10 +3202,24 @@ defmodule PrismWeb.ThreadPaneLive do
       <span :if={@field["description"]} class="text-note text-text-secondary">
         {@field["description"]}
       </span>
+      <.secret_field
+        :if={@field["secret"] == true}
+        id={"#{@id}-secret-#{@field["name"]}"}
+        field={@field["name"]}
+        required={@field["required"] == true}
+        disabled={@disabled}
+        class={field_class()}
+      />
       <input
+        :if={@field["secret"] != true}
         type={question_input(@field)}
         name={"f[#{@field["name"]}]"}
         required={@field["required"] == true}
+        min={@field["minimum"]}
+        max={@field["maximum"]}
+        step={step(@field)}
+        minlength={@field["min_length"]}
+        maxlength={@field["max_length"]}
         autocomplete="off"
         disabled={@disabled}
         class={field_class()}
@@ -3220,6 +3228,23 @@ defmodule PrismWeb.ThreadPaneLive do
     </label>
     """
   end
+
+  # How many of an `enums` it takes, where its program says.
+  defp picks(%{"type" => "enums", "min_items" => least, "max_items" => most})
+       when is_integer(least) and is_integer(most),
+       do: if(least == most, do: "Choose #{most}.", else: "Choose #{least} to #{most}.")
+
+  defp picks(%{"type" => "enums", "max_items" => most}) when is_integer(most),
+    do: "Choose up to #{most}."
+
+  defp picks(%{"type" => "enums", "min_items" => least}) when is_integer(least),
+    do: "Choose at least #{least}."
+
+  defp picks(_field), do: nil
+
+  defp step(%{"type" => "integer"}), do: "1"
+  defp step(%{"type" => "number"}), do: "any"
+  defp step(_field), do: nil
 
   # A form's fields in the program's order, each pick with the program's
   # own field for a person's own words beside it where the field's name
@@ -3245,8 +3270,10 @@ defmodule PrismWeb.ThreadPaneLive do
     Enum.find(picks, &(name in [&1 <> "_other", &1 <> "_custom"]))
   end
 
-  defp question_input(%{"secret" => true}), do: "password"
   defp question_input(%{"type" => type}) when type in ~w(number integer), do: "number"
+  defp question_input(%{"format" => "email"}), do: "email"
+  defp question_input(%{"format" => "uri"}), do: "url"
+  defp question_input(%{"format" => "date"}), do: "date"
   defp question_input(_field), do: "text"
 
   # The one primary button: the program's first option that allows, in its
@@ -4381,6 +4408,35 @@ defmodule PrismWeb.ThreadPaneLive do
     do: assign(socket, :answering, MapSet.delete(socket.assigns.answering, id))
 
   defp answered_question(socket, _row), do: socket
+
+  defp answer_question(socket, row_id, params) do
+    case question_args(params) do
+      {:ok, answer} ->
+        args = Map.merge(%{"thread" => socket.assigns.thread.id, "question" => row_id}, answer)
+        socket = assign(socket, :answering, MapSet.put(socket.assigns.answering, row_id))
+
+        case PrismWeb.Ops.call_tool(socket.assigns.context, "thread.reply", args) do
+          {:ok, _replied} ->
+            {:noreply, socket}
+
+          {:error, reason} ->
+            {:noreply,
+             socket
+             |> assign(:answering, MapSet.delete(socket.assigns.answering, row_id))
+             |> put_flash(:error, error_message(reason))}
+        end
+
+      :error ->
+        {:noreply, put_flash(socket, :error, "Choose or fill in an answer first.")}
+    end
+  end
+
+  # The values a secret field sent, opened, in the form's values: an empty
+  # one is no value.
+  defp typed(params, typed) when typed == %{}, do: params
+
+  defp typed(params, typed),
+    do: Map.update(params, "f", typed, &Map.merge(&1, typed))
 
   # An answer as the operation takes it, from what the question's buttons
   # and form sent: a choice, a decline, or the form's values by field,
