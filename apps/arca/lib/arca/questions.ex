@@ -20,8 +20,9 @@ defmodule Arca.Questions do
   the athanor only: they are steps of an entry leaving the athanor, in
   the transaction that removes its releases, which may hold no person;
   so are `purge_runs!/2` and `purge_turns!/2`, steps of a purge,
-  `close_turn!/2`, a step of a turn's end, `by_step/3`, a step's ask's
-  read, and `entry_uses/2`, the vault's.
+  `close_turn!/2`, a step of a turn's end, `waiting_turns!/2` and
+  `answered_since?/3`, the nudge's reads of a room's turns, `by_step/3`, a
+  step's ask's read, and `entry_uses/2`, the vault's.
 
   ## A question's life
 
@@ -962,6 +963,54 @@ defmodule Arca.Questions do
     |> QueryHelpers.where_tenant(actor)
     |> where([q], q.turn_id == ^turn_id and q.state == "open")
     |> close_open!()
+  end
+
+  @doc """
+  Which of the turns `turn_ids` wait on a person's answer: each with a
+  question still open, its step's own or a run's the turn started, whose
+  deadline is to come on the database's clock. A `left` one stopped what
+  asked it, so nothing waits on it. An in-transaction helper.
+  """
+  @spec waiting_turns!(Prima.Actor.t(), [String.t()]) :: [String.t()]
+  # arca:db-raise-ok inside the caller's transaction
+  def waiting_turns!(actor, turn_ids) when athanor(actor) and is_list(turn_ids) do
+    Arca.Repo.Errors.bound!(actor)
+    now = Arca.ServerMetaStorage.now!()
+
+    actor
+    |> of_turns(turn_ids)
+    |> where([q], q.state == "open" and q.deadline > ^now)
+    |> select([q, e], coalesce(q.turn_id, e.turn_id))
+    |> distinct(true)
+    |> Arca.Repo.all()
+  end
+
+  @doc """
+  Whether a question of the turns `turn_ids`, as `waiting_turns!/2` reads
+  them, that had waited was answered after `since`, by its person or by
+  the standing answer they gave. An in-transaction helper.
+  """
+  @spec answered_since?(Prima.Actor.t(), [String.t()], DateTime.t()) :: boolean()
+  # arca:db-raise-ok inside the caller's transaction
+  def answered_since?(actor, turn_ids, %DateTime{} = since)
+      when athanor(actor) and is_list(turn_ids) do
+    Arca.Repo.Errors.bound!(actor)
+
+    actor
+    |> of_turns(turn_ids)
+    |> where([q], q.state in ^@answers and q.decided_at > ^since)
+    |> where([q], q.decided_at > q.opened_at)
+    |> Arca.Repo.exists?()
+  end
+
+  # A turn's questions: its steps' own, and those of the runs it started,
+  # each of which carries the turn.
+  defp of_turns(actor, turn_ids) do
+    from(q in QueryHelpers.where_tenant(Question, actor),
+      left_join: e in Execution,
+      on: e.id == q.execution_id and e.athanor_id == q.athanor_id,
+      where: q.turn_id in ^turn_ids or e.turn_id in ^turn_ids
+    )
   end
 
   # arca:db-raise-ok inside the caller's transaction

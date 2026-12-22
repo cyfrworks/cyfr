@@ -13,7 +13,7 @@ defmodule Arca.NudgeStorageTest do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Arca.Schemas.{Message, Thread, Turn, TurnStep}
+  alias Arca.Schemas.{Execution, Message, Question, Thread, Turn, TurnStep}
   alias Arca.ThreadStorage, as: Threads
   alias Arca.TurnStorage
 
@@ -250,18 +250,135 @@ defmodule Arca.NudgeStorageTest do
   # period, in the order it happened: the period passes without a wait.
   defp aged!(actor) do
     for {schema, fields} <- [
-          {Message, [:inserted_at]},
+          {Message, [:inserted_at, :resolved_at]},
           {Turn, [:accepted_at, :ended_at]},
-          {TurnStep, [:started_at, :ended_at]}
+          {TurnStep, [:started_at, :ended_at]},
+          {Question, [:opened_at, :decided_at]}
         ],
+        [key] = schema.__schema__(:primary_key),
         field <- fields,
         %{^field => %DateTime{} = at} = row <-
           Arca.Repo.all(from(r in schema, where: r.athanor_id == ^actor.athanor_id)) do
       earlier = DateTime.add(at, -(@quiet + 60), :second)
-      from(r in schema, where: r.id == ^row.id) |> Arca.Repo.update_all(set: [{field, earlier}])
+
+      from(r in schema, where: field(r, ^key) == ^Map.fetch!(row, key))
+      |> Arca.Repo.update_all(set: [{field, earlier}])
     end
 
     :ok
+  end
+
+  # `turn`'s program asks its person, as its attendant's batch commits it.
+  defp program_asks!(actor, turn),
+    do: from_program!(actor, turn, 1, {:question, program_question(turn)})
+
+  # The program took its person's reply.
+  defp program_answered!(actor, turn, _asked),
+    do:
+      from_program!(actor, turn, 2, {:replied, %{question: "q1", status: "answered", said: "A"}})
+
+  defp from_program!(actor, turn, seq, event) do
+    scope = %{thread: turn.thread_id, agent: turn.agent, turn: %{id: turn.id, fence: turn.fence}}
+
+    {:ok, %{rows: [row]}} =
+      TurnStorage.commit_events(actor, scope, %{
+        events: [event],
+        position:
+          {:session,
+           %{
+             generation: 0,
+             row_id: "prg_q",
+             epoch: 1,
+             boot: "boot-1",
+             seq: seq,
+             hello: seq == 1,
+             silence_ms: 60_000
+           }}
+      })
+
+    row
+  end
+
+  defp program_question(turn) do
+    %{
+      question: "q1",
+      kind: "choice",
+      text: "Which one?",
+      decline: false,
+      options: [%{"id" => "a", "label" => "A", "is" => "other"}],
+      gen: 0,
+      boot: "boot-1",
+      work: turn.id,
+      program: "Claude Code",
+      wait_ms: 24 * 60 * 60 * 1_000
+    }
+  end
+
+  # A permission card of `turn`'s step.
+  defp card_of_step!(actor, turn),
+    do: permission!(actor, %{turn_id: turn.id, step_id: "stp_1"})
+
+  # A permission card of a run `turn` started.
+  defp card_of_run!(actor, turn) do
+    id = Prima.UUID7.generate_id("exec")
+
+    {:ok, %{attempt: attempt}} =
+      Arca.Execution.admit(
+        actor.instance,
+        %{
+          id: id,
+          root_execution_id: id,
+          reference: "r:acme.tables:1.0.0",
+          user_id: actor.user_id,
+          athanor_id: actor.athanor_id,
+          function: "api#run",
+          origin: :interactive
+        },
+        boot_id: "node@test",
+        lease_until: DateTime.add(DateTime.utc_now(), 120, :second),
+        grant: Arca.Test.Actor.grant(actor.athanor_id),
+        verify: &Arca.Test.Actor.admits/1
+      )
+
+    from(e in Execution, where: e.id == ^id) |> Arca.Repo.update_all(set: [turn_id: turn.id])
+
+    permission!(actor, %{
+      execution_id: id,
+      attempt_id: attempt.attempt,
+      root_execution_id: id,
+      ask_no: 1,
+      release_digest: Prima.Digest.sha256("release")
+    })
+  end
+
+  defp permission!(actor, asked_by) do
+    {:ok, row} =
+      Arca.Questions.admit(
+        actor,
+        Map.merge(
+          %{
+            ref: "q_#{System.unique_integer([:positive])}",
+            request_digest: String.duplicate("a", 64),
+            reagent_ref: "r:acme.tables:1.0.0",
+            user_id: actor.user_id,
+            line: "tool notes.keep",
+            title: "tool",
+            summary: "Aqua asks to call notes.keep",
+            operation: "notes.keep",
+            masked: false,
+            caller: "person",
+            deadline: DateTime.add(DateTime.utc_now(), 24 * 60 * 60, :second),
+            state: "open"
+          },
+          asked_by
+        )
+      )
+
+    row
+  end
+
+  defp allowed!(actor, _turn, card) do
+    {:ok, _} = Arca.Questions.answer(actor, card.ref, "allowed", nil, verify: fn -> :ok end)
   end
 
   # The nudge as the tick sends it, bound to the work the thread's view
@@ -434,6 +551,78 @@ defmodule Arca.NudgeStorageTest do
 
       :ok = aged!(actor)
       assert {:error, :nothing_in_flight} = nudge(actor, crews, held)
+    end
+
+    # What a turn may ask its person, and their answer to it.
+    @asks [
+      program: {:program_asks!, :program_answered!},
+      card_of_a_step: {:card_of_step!, :allowed!},
+      card_of_a_run: {:card_of_run!, :allowed!}
+    ]
+
+    for {what, {ask, answer}} <- @asks do
+      test "a turn waiting on its person's answer (#{what}) is not nudged, however long; from the answer the silence is measured again",
+           %{actor: actor, daily: daily, held: held} do
+        workspace = at_rest!(actor, daily)
+        turn = running!(actor, workspace)
+        asked = unquote(ask)(actor, turn)
+
+        for _period <- 1..3 do
+          :ok = aged!(actor)
+
+          assert {:ok, %{due?: false, work: nil}} =
+                   TurnStorage.nudge_view(actor, workspace.id, @quiet, @most)
+
+          assert {:error, :nothing_in_flight} = nudge(actor, workspace, held)
+        end
+
+        unquote(answer)(actor, turn, asked)
+        assert {:error, :not_quiet} = nudge(actor, workspace, held)
+        :ok = aged!(actor)
+        assert {:ok, %{joined: true}} = nudge(actor, workspace, held)
+      end
+
+      test "a crew member's turn waiting on its person (#{what}), with Aqua holding none, opens no turn; another member's silence does",
+           %{actor: actor, daily: daily, held: held} do
+        workspace = at_rest!(actor, daily)
+        # Aqua asked the reviewer, whose turn on it now asks the person.
+        asked!(actor, workspace)
+        {:ok, child} = Threads.crew_thread(actor, workspace.id, "reviewer")
+        unquote(ask)(actor, running!(actor, child))
+        :ok = aged!(actor)
+        assert {:error, :nothing_in_flight} = nudge(actor, workspace, held)
+        assert {:ok, []} = TurnStorage.open_turns(actor, workspace.id)
+
+        # The planner's turn is free to run, and silent.
+        {:ok, other} = Threads.crew_thread(actor, workspace.id, "planner")
+        running!(actor, other)
+        :ok = aged!(actor)
+        assert {:ok, %{joined: false}} = nudge(actor, workspace, held)
+      end
+    end
+
+    test "the person's answer to a question of the turn that carried the nudge starts a new stretch",
+         %{actor: actor, daily: daily, held: held} do
+      for {ask, answer} <- [
+            {&program_asks!/2, &program_answered!/3},
+            {&card_of_run!/2, &allowed!/3}
+          ] do
+        workspace = at_rest!(actor, daily)
+        turn = running!(actor, workspace)
+        :ok = aged!(actor)
+        assert {:ok, %{joined: true}} = nudge(actor, workspace, held)
+        {:ok, _} = TurnStorage.drain_steer(actor, turn.id, %{fence: turn.fence})
+        answered!(actor, turn, model_step!(actor, turn, "answer"))
+        :ok = aged!(actor)
+        assert {:error, :answered} = nudge(actor, workspace, held)
+
+        asked = ask.(actor, turn)
+        :ok = aged!(actor)
+        assert {:error, :nothing_in_flight} = nudge(actor, workspace, held)
+        answer.(actor, turn, asked)
+        :ok = aged!(actor)
+        assert {:ok, %{joined: true}} = nudge(actor, workspace, held)
+      end
     end
 
     test "a nudge is answered by the model round that carried it, not by one that opened before it",

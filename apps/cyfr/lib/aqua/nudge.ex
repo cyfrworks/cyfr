@@ -19,9 +19,13 @@ defmodule Aqua.Nudge do
   or queued, a request its crew member has not answered, an opening
   waiting for its turn. With none, silence means nothing: a thread whose
   last turn ended is not nudged, reported done or not, nor is one with
-  only an open task card, or one that only waits on its person, a paused
-  turn's among them. What has happened is a post, a step
-  starting or ending and a turn accepted or ended; Aqua's own silence is
+  only an open task card. A turn that waits on its person is not stuck: one
+  paused, or one waiting for their answer to its program's question or to a
+  permission card, is not in flight, and neither is what waits behind it,
+  its own thread's next turns or the request its crew member works on; any
+  other work there still is. What has happened is a post, a step
+  starting or ending, a turn accepted or ended and a wait on the person
+  ended; Aqua's own silence is
   silence, and a page's own calls, reads,
   read marks, this process's reads, a delivery's receipt and output
   streamed and not recorded are no activity
