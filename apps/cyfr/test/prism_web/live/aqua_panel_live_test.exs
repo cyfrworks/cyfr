@@ -3337,6 +3337,51 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # Midnight as the person's day reads it, written and told to nobody.
+  defp midnight!(me) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, user} = Sanctum.Tenancy.Users.get(instance, me.user_id)
+    {:ok, _user} = Sanctum.Tenancy.Users.put_prefs(instance, user, %{"time_zone" => @east})
+    Aqua.today(me)
+  end
+
+  # `panel` past midnight: today's row says the new day and nothing of the
+  # wait the day before still holds.
+  defp new_day_waits_on_nobody!(panel, day) do
+    wait_until(fn -> says_today?(panel, day) end, 2_000, "the new day")
+    # Its own look, which finds the day already turned, answered too.
+    send(panel.pid, :day)
+    _ = render(panel)
+    refute says(panel, "daily") =~ "Needs you"
+  end
+
+  for {how, screens, turned} <- [
+        {"as another screen's look at the clock tells it", 2, :told},
+        {"as another thread is announced before its own look", 1, :announced},
+        {"by its own look", 1, :looked}
+      ] do
+    test "a screen whose day turns #{how} leaves the wait of the day before with that day",
+         %{conn: conn, me: me} do
+      actor = Sanctum.Context.actor(me)
+      conn = put_connect_params(conn, %{"time_zone" => @west})
+      panels = for _ <- 1..unquote(screens), do: child!(settled_desktop!(conn), "aqua-panel")
+      work = workspace!(me, "Trip")
+      turn = Arca.Test.Room.start!(actor, Arca.Test.Room.person_turn!(actor, today!(me)))
+      _card = Arca.Test.Room.card_of_step!(actor, turn)
+      for panel <- panels, do: wait_until(fn -> says(panel, "daily") =~ "Needs you" end)
+
+      day = midnight!(me)
+
+      case unquote(turned) do
+        :announced -> Aqua.ThreadList.changed(me, work.id)
+        _look -> send(hd(panels).pid, :day)
+      end
+
+      for panel <- panels, do: new_day_waits_on_nobody!(panel, day)
+      Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
   defp person_prefs(instance, user_id) do
     with {:ok, user} <- Sanctum.Tenancy.Users.get(instance, user_id),
          do: {:ok, Sanctum.Tenancy.Users.prefs(user)}

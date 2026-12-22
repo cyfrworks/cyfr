@@ -3847,7 +3847,8 @@ defmodule Aqua.ProgramTest do
       %{row: asked} = lost = lost_under_a_question!(ctx, thread, row, fake)
 
       assert question_row!(ctx, thread).status == "stopped"
-      assert TurnStorage.question_waits?(Sanctum.Context.actor(ctx), thread.id) == {:ok, false}
+      {:ok, room} = Arca.ThreadStorage.get(Sanctum.Context.actor(ctx), thread.id)
+      refute room.asks
 
       assert Tape.reply(ctx, thread.id, asked.id, %{outcome: "chosen", choice: "allow_once"}) ==
                {:error, :ended}

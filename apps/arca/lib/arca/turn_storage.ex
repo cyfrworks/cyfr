@@ -5844,22 +5844,6 @@ defmodule Arca.TurnStorage do
   def question(%Prima.Actor{}, _thread_id, _row_id), do: {:error, :no_athanor}
 
   @doc """
-  Whether a turn of the room `room_id` (a daily or a workspace thread) or
-  of a crew member's thread under it waits on its person's answer, to its
-  program's question or to a permission card: what a room shows as needing
-  its person beside a waiting card.
-  """
-  @spec question_waits?(Prima.Actor.t(), String.t()) :: {:ok, boolean()} | {:error, term()}
-  def question_waits?(%Prima.Actor{athanor_id: athanor_id} = actor, room_id)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(room_id) do
-    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.question_waits?", fn ->
-      {:ok, asking(actor, room_id) != []}
-    end)
-  end
-
-  def question_waits?(%Prima.Actor{}, _room_id), do: {:error, :no_athanor}
-
-  @doc """
   The crew members of the room `room_id` a turn of whose thread waits on
   its person's answer, to its program's question or to a permission card,
   by name: what the room's open requests say of each, never the question.

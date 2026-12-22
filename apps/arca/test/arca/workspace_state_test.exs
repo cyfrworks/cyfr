@@ -713,12 +713,12 @@ defmodule Arca.WorkspaceStateTest do
 
           card = unquote(card)(a, turn)
           assert {state(a, w), rule(a, w)} == {"needs_you", "needs_you"}
-          assert TurnStorage.question_waits?(a, w.id) == {:ok, true}
+          assert thread(a, w).asks
           assert TurnStorage.members_asking(a, w.id) == {:ok, asking}
 
           allowed!(a, card)
           assert {state(a, w), rule(a, w)} == {"open", "open"}
-          assert TurnStorage.question_waits?(a, w.id) == {:ok, false}
+          refute thread(a, w).asks
           assert TurnStorage.members_asking(a, w.id) == {:ok, []}
         end
       end
@@ -758,7 +758,7 @@ defmodule Arca.WorkspaceStateTest do
       run_out!(a, card_of_step!(a, c))
       # On the clock alone: nothing was written since.
       assert {state(a, w), rule(a, w)} == {"open", "open"}
-      assert TurnStorage.question_waits?(a, w.id) == {:ok, false}
+      refute thread(a, w).asks
       {:ok, _} = finish(a, c, "failed", %{error: "asked"})
       assert state(a, w) == "open"
     end
@@ -776,7 +776,7 @@ defmodule Arca.WorkspaceStateTest do
          %{actor: a, w: w, t: t} do
       card_of_step!(a, t, %{state: "left"})
       assert {state(a, w), rule(a, w)} == {"open", "open"}
-      assert TurnStorage.question_waits?(a, w.id) == {:ok, false}
+      refute thread(a, w).asks
     end
 
     test "a page's call's turn waits on it as any other, whose thread reads Needs you",
@@ -796,7 +796,7 @@ defmodule Arca.WorkspaceStateTest do
          %{actor: a, w: w, t: t} do
       card_of_step!(a, t, %{user_id: "local|local|somebody-else"})
       assert {state(a, w), rule(a, w)} == {"open", "open"}
-      assert TurnStorage.question_waits?(a, w.id) == {:ok, false}
+      refute thread(a, w).asks
     end
 
     test "one deleted with its run while it waits leaves the thread reading nothing of it",
@@ -829,6 +829,23 @@ defmodule Arca.WorkspaceStateTest do
       assert counted.() == []
     end
 
+    test "one an earlier day's paused turn still holds keeps that day in the list of what waits",
+         %{actor: a, daily: d} do
+      {:ok, earlier} = Arca.ThreadStorage.daily(a, Date.add(d.day, -1))
+      turn = start!(a, person_turn!(a, earlier))
+      card = card_of_step!(a, turn)
+      # Paused, it runs no more, and nothing there is unread.
+      pause!(a, turn)
+      {:ok, running} = Arca.ThreadStorage.running(a)
+      refute earlier.id in running
+      listed = fn -> Arca.ThreadStorage.list(a, kind: "daily", counted: true) end
+      assert [%{id: id, asks: true}] = listed.()
+      assert id == earlier.id
+
+      allowed!(a, card)
+      assert listed.() == []
+    end
+
     test "the person's list is told as the wait begins and as it ends, of a daily thread's too",
          %{actor: a, daily: d, w: w, t: t} do
       handler = {__MODULE__, make_ref()}
@@ -841,18 +858,18 @@ defmodule Arca.WorkspaceStateTest do
         id = room.id
         card = card_of_step!(a, turn)
         assert_received {:told, ^id}
-        assert TurnStorage.question_waits?(a, id) == {:ok, true}
+        assert thread(a, room).asks
 
         allowed!(a, card)
         assert_received {:told, ^id}
-        assert TurnStorage.question_waits?(a, id) == {:ok, false}
+        refute thread(a, room).asks
 
         # Ended with its turn, which moves no daily thread's state.
         card_of_step!(a, turn, %{step_id: "stp_2"})
         assert_received {:told, ^id}
         finish!(a, turn)
         assert_received {:told, ^id}
-        assert TurnStorage.question_waits?(a, id) == {:ok, false}
+        refute thread(a, room).asks
       end
     end
   end
