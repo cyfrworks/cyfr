@@ -119,8 +119,10 @@ type oneOff struct {
 	stop <-chan struct{}
 	init initialized
 	caps agentCapabilities
-	// update, where it is set, reads each session update, and prompting is
-	// the session whose prompt a call awaits.
+	// options are the config options of its session, as the program last
+	// answered or told of them. update, where it is set, reads each session
+	// update, and prompting is the session whose prompt a call awaits.
+	options   []configOption
 	update    func(params json.RawMessage)
 	prompting string
 	closed    bool
@@ -210,10 +212,8 @@ func (o *oneOff) call(method string, params any) (rpc, error) {
 					cancel()
 				}
 				o.p.WriteUnchecked(cancelledLine(m))
-			case m.Method != "" && len(m.ID) > 0:
-				o.p.WriteUnchecked(refuseLine(m.ID, m.Method))
-			case m.Method == "session/update" && o.update != nil:
-				o.update(m.Params)
+			default:
+				o.heard(m)
 			}
 		case <-o.p.Done:
 			return rpc{}, errors.New("it ended before it answered")
@@ -226,6 +226,57 @@ func (o *oneOff) call(method string, params any) (rpc, error) {
 		case <-o.stop:
 			cancel()
 			return rpc{}, brainwire.ErrUnanswered
+		}
+	}
+}
+
+// heard takes a line of the program's that answers nothing and asks the
+// person nothing: a session update is read, a request refused.
+func (o *oneOff) heard(m rpc) {
+	switch {
+	case m.Method != "" && len(m.ID) > 0:
+		o.p.WriteUnchecked(refuseLine(m.ID, m.Method))
+	case m.Method == "session/update":
+		var n struct {
+			Update json.RawMessage `json:"update"`
+		}
+		_ = json.Unmarshal(m.Params, &n)
+		if options := changedOptions(n.Update); options != nil {
+			o.options = options
+		}
+		if o.update != nil {
+			o.update(m.Params)
+		}
+	}
+}
+
+// offering is the session's option of `category` that lists `value`, awaited
+// for `wait` (offerWait), or nil.
+func (o *oneOff) offering(category, value string, wait time.Duration) *configOption {
+	deadline := time.After(wait)
+	for {
+		if on := offering(o.options, category, value); on != nil {
+			return on
+		}
+		select {
+		case line := <-o.p.Lines:
+			var m rpc
+			switch {
+			case line == nil:
+				return nil
+			case json.Unmarshal(line, &m) != nil:
+			case asksPerson(m.Method) && len(m.ID) > 0:
+				o.p.WriteUnchecked(cancelledLine(m))
+				return nil
+			default:
+				o.heard(m)
+			}
+		case <-o.p.Done:
+			return nil
+		case <-deadline:
+			return nil
+		case <-o.stop:
+			return nil
 		}
 	}
 }
@@ -343,6 +394,7 @@ func (d *driver) fresh(o *oneOff, cwd, what string) (sessionAnswer, left) {
 	case json.Unmarshal(m.Result, &made) != nil || !brainwire.IsID(made.SessionID):
 		return made, unproven(fmt.Sprintf("%s did not %s: it opened a session it did not name.", d.p.title, what))
 	}
+	o.options = made.Options
 	return made, left{}
 }
 
@@ -394,36 +446,43 @@ func (d *driver) sessionModels(stop <-chan struct{}) ([]brainwire.Model, left) {
 	if ended != (left{}) {
 		return nil, ended
 	}
-	efforts, err := o.selectEach(made)
+	efforts, err := o.selectEach(made.SessionID)
 	if !d.discard(o, made.SessionID, cwd) {
 		return nil, unproven(d.p.title + " did not show the session it listed its models in as removed, so an empty one may still be there.")
 	}
 	if errors.Is(err, errAsked) {
 		return nil, plainly(fmt.Sprintf("%s did not %s: %v.", d.p.title, what, err))
 	}
-	return listedModels(made.Options, efforts), left{}
+	return listedModels(o.options, efforts), left{}
 }
 
-// selectEach selects each model the session offers in turn and reads the
-// efforts it then offers. A model whose selection the program refuses, or
-// does not answer, is listed with none, as are those after one unanswered.
-func (o *oneOff) selectEach(made sessionAnswer) (map[string][]string, error) {
+// selectEach selects each model the session offers in turn, one it tells of
+// meanwhile among them, and reads the efforts it then offers. A model whose
+// selection the program refuses, or does not answer, is listed with none, as
+// are those after one unanswered.
+func (o *oneOff) selectEach(session string) (map[string][]string, error) {
 	efforts := map[string][]string{}
-	model := option(made.Options, "model")
-	if model == nil {
-		return efforts, nil
-	}
-	for _, c := range model.choices() {
-		m, err := o.call("session/set_config_option", optionParams(made.SessionID, model.ID, c.value))
+	for {
+		model := option(o.options, "model")
+		if model == nil {
+			return efforts, nil
+		}
+		left := slices.DeleteFunc(model.choices(), func(c choice) bool { _, asked := efforts[c.value]; return asked })
+		if len(left) == 0 {
+			return efforts, nil
+		}
+		asked := left[0].value
+		efforts[asked] = nil
+		m, err := o.call("session/set_config_option", optionParams(session, model.ID, asked))
 		if err != nil {
 			return efforts, err
 		}
 		var selected sessionAnswer
-		if m.Error == nil && json.Unmarshal(m.Result, &selected) == nil {
-			efforts[c.value] = selectedEfforts(selected.Options)
+		if m.Error == nil && json.Unmarshal(m.Result, &selected) == nil && selected.Options != nil {
+			o.options = selected.Options
+			efforts[asked] = selectedEfforts(selected.Options)
 		}
 	}
-	return efforts, nil
 }
 
 func optionParams(session, id, value string) map[string]any {
@@ -512,8 +571,8 @@ func (d *driver) checked(stop <-chan struct{}, model string) left {
 func (d *driver) asked(o *oneOff, made sessionAnswer, model string) left {
 	const what = "answer CYFR's check"
 	set := func(category, value string) left {
-		on := option(made.Options, category)
-		if on == nil || !on.offers(value) {
+		on := o.offering(category, value, d.offerWait)
+		if on == nil {
 			return plainly(fmt.Sprintf("%s does not offer the %s of CYFR's check, so it was not sent.", d.p.title, category))
 		}
 		m, err := o.call("session/set_config_option", optionParams(made.SessionID, on.ID, value))
@@ -522,9 +581,12 @@ func (d *driver) asked(o *oneOff, made sessionAnswer, model string) left {
 			return plainly(fmt.Sprintf("%s did not %s: %v.", d.p.title, what, err))
 		case m.Error != nil:
 			return plainly(brainwire.Reason(fmt.Sprintf("%s refused the %s of CYFR's check", d.p.title, category), []byte(m.Error.Message)))
-		case json.Unmarshal(m.Result, &made) != nil || current(made.Options, category) != value:
+		}
+		var set sessionAnswer
+		if json.Unmarshal(m.Result, &set) != nil || current(set.Options, category) != value {
 			return plainly(fmt.Sprintf("%s did not take the %s of CYFR's check, so it was not sent.", d.p.title, category))
 		}
+		o.options = set.Options
 		return left{}
 	}
 	if ended := set("mode", d.p.checks.mode); ended != (left{}) {
@@ -535,7 +597,7 @@ func (d *driver) asked(o *oneOff, made sessionAnswer, model string) left {
 			return ended
 		}
 	}
-	model = current(made.Options, "model")
+	model = current(o.options, "model")
 	var said strings.Builder
 	ran, moved := false, false
 	o.update = func(params json.RawMessage) {
@@ -544,7 +606,6 @@ func (d *driver) asked(o *oneOff, made sessionAnswer, model string) left {
 			Update  struct {
 				Kind    string          `json:"sessionUpdate"`
 				Content json.RawMessage `json:"content"`
-				Options []configOption  `json:"configOptions"`
 			} `json:"update"`
 		}
 		if json.Unmarshal(params, &n) != nil || n.Session != made.SessionID {
@@ -556,7 +617,7 @@ func (d *driver) asked(o *oneOff, made sessionAnswer, model string) left {
 		case "tool_call", "tool_call_update":
 			ran = true
 		case "config_option_update":
-			moved = moved || current(n.Update.Options, "model") != model || current(n.Update.Options, "mode") != d.p.checks.mode
+			moved = moved || current(o.options, "model") != model || current(o.options, "mode") != d.p.checks.mode
 		}
 	}
 	o.prompting = made.SessionID

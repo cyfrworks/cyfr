@@ -39,9 +39,9 @@ func destroying(t *testing.T) map[string]ops.Destroy {
 func onDestroyTerminal(t *testing.T, interactive bool) *terminal {
 	t.Helper()
 	term := onTerminal(t, interactive)
-	saved := destroyTerminal
-	destroyTerminal = func() bool { return term.interactive }
-	t.Cleanup(func() { destroyTerminal = saved })
+	saved := personAtTerminal
+	personAtTerminal = func() bool { return term.interactive }
+	t.Cleanup(func() { personAtTerminal = saved })
 	return term
 }
 

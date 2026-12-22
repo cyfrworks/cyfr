@@ -39,7 +39,8 @@ function show(r) {
   clearTimeout(leaving)
   if (!c) return
   const question = c.kind === "question"
-  $("card").className = c.kind + (c.kind === "line" || question ? "" : " closes")
+  const leaves = c.kind === "line" && !c.stays
+  $("card").className = c.kind + (leaves || question ? "" : " closes")
   $("title").hidden = !c.title
   $("title").textContent = c.title || ""
   $("says").replaceChildren(...c.says.map((said) => {
@@ -54,13 +55,13 @@ function show(r) {
   $("yes").textContent = question ? "Update" : c.kind === "restart" ? "Restart" : "Try again"
   $("yes").href = question ? "/update/start?offer=" + c.offer : "/update/press?step=" + c.step
   $("no").hidden = !question
-  $("close").hidden = c.kind === "line" || question
+  $("close").hidden = leaves || question
   $("more").hidden = !c.details
   $("details").textContent = c.details || ""
   open(false)
   if (question) $("no").focus()
   else if (c.command) $("copy").focus()
-  if (c.kind === "line") leaving = setTimeout(() => press("/update/close"), LINE_MS)
+  if (leaves) leaving = setTimeout(() => press("/update/close"), LINE_MS)
   size()
 }
 function open(whole) {

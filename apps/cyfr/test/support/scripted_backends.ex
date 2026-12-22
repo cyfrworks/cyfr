@@ -330,14 +330,15 @@ defmodule Cyfr.Test.ScriptedBackends do
 
   @doc """
   End every terminal of `server`'s owner, as its program ending of itself,
-  and leave what its driver is asked running.
+  with `exit_code` where it is given, and leave what its driver is asked
+  running.
   """
-  def end_terminals(%{agent: agent}, server) do
+  def end_terminals(%{agent: agent}, server, exit_code \\ nil) do
     Agent.update(agent, fn st ->
       sessions =
         Map.new(st.sessions, fn {id, s} ->
           ends? = elem(s.owner, 1) == server and s.mode != :run
-          {id, if(ends?, do: %{s | running: false}, else: s)}
+          {id, if(ends?, do: %{s | running: false, exit_code: exit_code}, else: s)}
         end)
 
       %{st | sessions: sessions}

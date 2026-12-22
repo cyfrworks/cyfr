@@ -643,6 +643,7 @@ snapshot_readings() {
   snapshot="$(sed -nE 's/^Taking a snapshot into (.*)\.\.\.$/\1/p' "$PROOF/logs/update.log" | tail -n 1)"
   [ -n "$snapshot" ] && [ -f "$snapshot/snapshot.json" ] || fail "the update names no snapshot that holds a snapshot.json: '$snapshot'"
   [ "$(jget "$(cat "$snapshot/snapshot.json")" complete)" = true ] || fail "the snapshot $snapshot does not say complete"
+  [ "$(jget "$(cat "$snapshot/snapshot.json")" taken_by)" = update ] || fail "the snapshot $snapshot does not say an update took it"
   why="$(snapshot_parts "$snapshot")" || fail "$why"
   python3 -I -c 'import json, sys; sys.exit("homes" not in json.load(open(sys.argv[1]))["parts"])' "$snapshot/snapshot.json" ||
     fail "the snapshot $snapshot lists no part homes, the folders programs keep"

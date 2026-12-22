@@ -1433,7 +1433,7 @@ defmodule Aqua.Providers.ThreadTest do
       # its removal owed (its row disabled, say, so it is not asked), then
       # refused.
       one =
-        "It cannot be brought back. OpenCode may keep copies. Empty folder in Programs clears " <>
+        "It cannot be brought back. OpenCode may keep copies. Reset folder in Programs clears " <>
           "its local files."
 
       worked_on!(thread, opencode)
@@ -1447,7 +1447,7 @@ defmodule Aqua.Providers.ThreadTest do
       worked_on!(thread, claude)
 
       both =
-        "It cannot be brought back. Claude Code and OpenCode may keep copies. Empty folder in " <>
+        "It cannot be brought back. Claude Code and OpenCode may keep copies. Reset folder in " <>
           "Programs clears their local files."
 
       assert sentence(ctx, thread) == both
@@ -1504,7 +1504,7 @@ defmodule Aqua.Providers.ThreadTest do
 
       assert sentence(ctx, target) ==
                "Work running in #{reader.title} stops, and it cannot be brought back. Claude Code " <>
-                 "may keep copies. Empty folder in Programs clears its local files."
+                 "may keep copies. Reset folder in Programs clears its local files."
     end
 
     defp program_row!(ctx, name, %{command: command}) do

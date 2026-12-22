@@ -83,6 +83,15 @@ function appearance() {
   return {locale: navigator.language || locale, time_zone: timeZone, safe_areas: safeAreas(), scheme: scheme()}
 }
 
+// The sign-in the Set up window of the page `view` shows
+// (PrismWeb.SetUpComponent.returning/1): a page that joins again after its
+// connection dropped is still drawn as it was, and one opened anew, or the
+// socket itself, which has no view, names none.
+function signingIn(view) {
+  const session = view?.querySelector("[data-signing-in]")?.dataset.signingIn
+  return session ? {_signing_in: session} : {}
+}
+
 function scheme() {
   return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"
 }
@@ -103,7 +112,7 @@ function safeAreas() {
 let liveSocket = new LiveSocket("/live", Socket, {
   // `_path`, the page's address at each join, tells the desktop whether a
   // Dashboard page is drawn over it (PrismWeb.ShellLive).
-  params: () => ({_csrf_token: csrfToken, _path: window.location.pathname, ...appearance()}),
+  params: (view) => ({_csrf_token: csrfToken, _path: window.location.pathname, ...appearance(), ...signingIn(view)}),
   hooks: Hooks
 })
 

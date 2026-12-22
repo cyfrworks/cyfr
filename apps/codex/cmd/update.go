@@ -65,7 +65,7 @@ var updateCmd = &cobra.Command{
 	Short:       "Update this cyfr to the newest release, then CYFR to it",
 	Long: `Update this program to the newest release, then CYFR, in CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names, to the program's release, in one command.
 
-The program: when the newest release is newer than this one, cyfr update installs it. The newest is the newest published release that is not a pre-release and, while none is published, the newest pre-release. A Homebrew cask install is updated through brew. Where the CYFR app is installed, whichever cyfr runs this, the app is updated by its own installer: its installer for this machine is downloaded and verified against the release's checksums.txt signed by the release workflow for that tag, then the elevation it needs is asked for, then the running app is closed (on the box's own screen, the screen's service is stopped), then the system's installer replaces it (apt for the DEB, the whole signed app for macOS, Windows Installer for the MSI), then the release its own cyfr answers is checked, and the app is opened again as it was. A cyfr installed any other way replaces its own file, once the release's archive for this platform verifies the same way; both downloads verify before anything changes. A refusal at any step leaves the app working at its release and CYFR untouched. It then goes on as the new program, which, where this machine's screen shows the CYFR in its folder ('cyfr access screen on'), writes the folder's files that show it again as this release writes them, with no sudo, and says so; the screen takes them at its next start. --version names the exact release to install instead, a pre-release or an older release included; a Homebrew install takes only its tap's release. A development build is not replaced. Where no CYFR is set up on this computer the update stops here.
+The program: when the newest release is newer than this one, cyfr update installs it. The newest is the newest published release that is not a pre-release and, while none is published, the newest pre-release. A Homebrew cask install is updated through brew. Where the CYFR app is installed, whichever cyfr runs this, the app is updated by its own installer: its installer for this machine is downloaded and verified against the release's checksums.txt signed by the release workflow for that tag, then the elevation it needs is asked for, then the system's installer replaces it (apt for the DEB, which waits up to 15 minutes for another program that is installing software, the whole signed app for macOS, Windows Installer for the MSI), the running app closed as late as that installer allows, then the release its own cyfr answers is checked, and the app is opened again as it was (the box's own screen restarts on it). A cyfr installed any other way replaces its own file, once the release's archive for this platform verifies the same way; both downloads verify before anything changes. A refusal at any step leaves the app working at its release and CYFR untouched. It then goes on as the new program, which, where this machine's screen shows the CYFR in its folder ('cyfr access screen on'), writes the folder's files that show it again as this release writes them, with no sudo, and says so; the screen takes them at its next start. --version names the exact release to install instead, a pre-release or an older release included; a Homebrew install takes only its tap's release. A development build is not replaced. Where no CYFR is set up on this computer the update stops here. Where one is, with no terminal to confirm its update on and no --yes, nothing is replaced either, neither the program, the app nor the screen's files, wherever the update of that CYFR would have to ask: nothing changes, and the update says so.
 
 CYFR: first, at a terminal or with --yes, where .env names at CYFR_LOCUS_KVM or CYFR_LOCUS_TUN a device this machine does not have, cyfr update empties both and says so, before anything else and whatever it is then answered or refused, since every start of the stack refuses such a line; taking the devices away removes nothing. Then, after steps 1 and 2 below, cyfr update shows what changes and asks to make the change (--yes makes it without asking; with no terminal and no --yes it shows the change and makes none; answered no, it changes nothing more than the program step did, which it names, and exits 0). A CYFR whose docker-compose.yml names this release already is not switched again, with no stop and no snapshot: its devices are written to .env as step 6 writes them, said first as step 2 says them, and where that first gives the Locus services both devices the update shows it and asks first, as it asks of a change; its stack is started as 'cyfr up' starts it and waited for whole, as step 6 waits, so an update run again after one whose services did not come up waits again; and a CYFR on a newer release than this cyfr, by its compose file's tags or by the release its cyfr reports (steps 3 and 4), is refused before the snapshot, since its database may not run under older code. A CYFR whose database another schema built is refused before the question and before the stack's lock, so the refusal changes nothing (step 2): a release runs only on a database its own schema built, the schema fingerprint its manifest carries, and there is no upgrade path between schemas. The change is one ceremony that changes nothing until the old stack is stopped and a snapshot of it is taken:
 
@@ -74,7 +74,7 @@ CYFR: first, at a terminal or with --yes, where .env names at CYFR_LOCUS_KVM or 
 3. While the stack still runs: read its configuration, naming the storage root it snapshots, fetch and verify the release's scaffold files (guides, WIT definitions, the seccomp profiles, the shipped Aqua prompts, its .env.example and its docker-compose.yml) without writing them, pull every image the release's docker-compose.yml manages by the manifest's digest, then read the database's live slots through the running cyfr, refusing a running cyfr on a newer release than this one and refusing while a server outside this stack holds a live slot, whatever its release. A restore that has not finished (CYFR_RESTORE_INCOMPLETE in .env) refuses, and so does a snapshot the disk that holds backups/ has not the room for, saying what it needs and what is free. Then, on Ubuntu 26.04 with AppArmor on, where the kernel has not loaded the AppArmor profile built into this cyfr, by its name, which carries its content, offer it as 'cyfr up' does, before anything is changed: refused, or interrupted at sudo's password prompt, the stack runs on as it was.
 4. Cancel a tailnet join that waits for approval, then stop every service, timing each, and re-read the roster offline until no slot is live (at most one lease); one still live, or an image on a newer release than this one, restarts the old stack and refuses.
 5. Snapshot the database, the local storage root, the folders programs keep and every person's /work with each program's sign-in (the Locus service's homes volume, whole), every scaffold file the release manages as it stands, the keyring, .env and docker-compose.yml as it stands into backups/<UTC timestamp>/, snapshot.json last.
-6. Write the release's scaffold files and change .env by the .env.example the release this CYFR ran shipped and this release's, both read from the releases' verified scaffolds (the install's own .env.example is the one the first run (cyfr up) laid down, which no update replaces): remove each setting the old one shipped that the new one no longer declares, the names said (a setting the old .env.example never shipped is yours and stays); set each line that holds the old one's shipped value, where the new one ships another, to the new value, the names and values said; and name, leaving them as you set them, the lines that name as a host a service of the old release's docker-compose.yml that this release's does not run, in any form (a URL, a host and port, a list of them or of id=URL items), by key, line in .env as the update leaves it and the service named, never the value, with the edit that puts in that service's place the host this release's shipped value for the name names (set or commented in its .env.example), in the line or in its URL, keeping the rest of the line, or the advice to name a service it runs, and that CYFR cannot reach that host until each such line is changed and 'cyfr up' is run. A setting assigned more than once is yours: none of its lines changes, and it is named with its lines. No other value you set changes, and a CYFR on no release version changes none. Then write the release's docker-compose.yml in place of the project's, its managed image lines pinned to <image>:<version>@<digest> (Caddy and Tailscale keep their tags), and say once that the file it replaced, with any edits of yours, is the snapshot's compose part; a failure of any puts the scaffold files and .env back from the snapshot and starts the old stack again under its own file. Then name the release's AppArmor profile in .env (CYFR_LOCUS_APPARMOR) and write there the devices a person's computer of their own runs through as this machine had them when the update began, the ones its offer showed (CYFR_LOCUS_KVM and CYFR_LOCUS_TUN: /dev/kvm and /dev/net/tun where it has both, both empty where it lacks either), which the snapshot holds as it stood, and start the stack as every cyfr start runs, waiting for cyfr's health, then, under the head that start read, for every service of the stack it started, within one deadline 150 s on: healthy where it has a health check, running where it has none. A failure from here leaves the stack stopped and prints the services that did not come up with 'docker compose logs <service>', the refusal a service's boot logged, its '[Name] FATAL:' line, the snapshot and the restore command; old code never starts over migrated data. Once the stack is up, the profile .env named before is taken off the machine, through the sudo login the offer asked for, or its removal command is printed.
+6. Write the release's scaffold files and change .env by the .env.example the release this CYFR ran shipped and this release's, both read from the releases' verified scaffolds (the install's own .env.example is the one the first run (cyfr up) laid down, which no update replaces): remove each setting the old one shipped that the new one no longer declares, the names said (a setting the old .env.example never shipped is yours and stays); set each line that holds the old one's shipped value, where the new one ships another, to the new value, the names and values said; and name, leaving them as you set them, the lines that name as a host a service of the old release's docker-compose.yml that this release's does not run, in any form (a URL, a host and port, a list of them or of id=URL items), by key, line in .env as the update leaves it and the service named, never the value, with the edit that puts in that service's place the host this release's shipped value for the name names (set or commented in its .env.example), in the line or in its URL, keeping the rest of the line, or the advice to name a service it runs, and that CYFR cannot reach that host until each such line is changed and 'cyfr up' is run. A setting assigned more than once is yours: none of its lines changes, and it is named with its lines. No other value you set changes, and a CYFR on no release version changes none. Then write the release's docker-compose.yml in place of the project's, its managed image lines pinned to <image>:<version>@<digest> (Caddy and Tailscale keep their tags), and say once that the file it replaced, with any edits of yours, is the snapshot's compose part; a failure of any puts the scaffold files and .env back from the snapshot and starts the old stack again under its own file. Then name the release's AppArmor profile in .env (CYFR_LOCUS_APPARMOR) and write there the devices a person's computer of their own runs through as this machine had them when the update began, the ones its offer showed (CYFR_LOCUS_KVM and CYFR_LOCUS_TUN: /dev/kvm and /dev/net/tun where it has both, both empty where it lacks either), which the snapshot holds as it stood, and start the stack as every cyfr start runs, waiting for cyfr's health, then, under the head that start read, for every service of the stack it started, within one deadline 150 s on: healthy where it has a health check, running where it has none. A failure from here leaves the stack stopped and prints the services that did not come up with 'docker compose logs <service>', the refusal a service's boot logged, its '[Name] FATAL:' line, the snapshot and the restore command; old code never starts over migrated data. Once the stack is up, the profile .env named before is taken off the machine, through the sudo login the offer asked for, or its removal command is printed. The last lines say how to go back, and how many copies backups/ holds and how much room they take: an update removes none of them, nor any image.
 
 The update holds the stack's lock from before its first docker call to its end, after finishing a change an interrupted command left; every docker call it makes runs under that lock. Exit status 3: the update is done and the new release started, but on this machine only, because the tailnet machine is not ready to serve it (not the one .env names, not joined, or HTTPS off); the message says what to do. An interrupt before the stop changes nothing. From the stop until the switch, the running step finishes and the update ends as that step's failure would; an update killed in that time leaves the start of the old stack to the next cyfr command that takes the lock, which says so. Once the switch begins, the switch and the start run to their end, so the stack is never left half-switched; an interrupt then is reported, not acted on.`,
 	GroupID: "server",
@@ -281,8 +281,9 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) erro
 		return fmt.Errorf("The cyfr at %s is %s, not release %s that cyfr update installed; your CYFR was not touched. Run 'cyfr update' again", self, version.Version, o.continueAs)
 	}
 	// This program's own files in the folder for the machine's screen,
-	// whatever release wrote them; an offer reads and writes nothing.
-	if !o.offer && folderHoldsCYFR() {
+	// whatever release wrote them; an offer reads and writes nothing, and
+	// an update nobody can be asked about, which its offer refuses, none.
+	if !o.offer && folderHoldsCYFR() && unasked(ctx, o, version.Version) == nil {
 		updateScreenFiles(out)
 	}
 	// Where the folder holds no CYFR, the root's step did not enter it
@@ -326,19 +327,10 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 	if !release.IsVersion(v) {
 		return errors.New("This cyfr is a development build, which has no signed release to install; run 'cyfr update' with a released cyfr")
 	}
-	if err := u.fetchManifest(); err != nil {
+	if err := u.plan(); err != nil {
 		return err
 	}
-	enterprise, err := enterpriseMachine(".env", u.unchanged(nothingWasChanged))
-	if err != nil {
-		return err
-	}
-	u.hosting = enterprise
-	plan, err := planCompose("docker-compose.yml", u.manifest, u.version, enterprise, u.unchanged(nothingWasChanged))
-	if err != nil {
-		return err
-	}
-	u.compose = plan
+	plan := u.compose
 	if _, err := exec.LookPath("docker"); err != nil {
 		return fmt.Errorf("cyfr update needs docker on PATH to update the stack; %s", u.unchanged(nothingWasChanged))
 	}
@@ -349,7 +341,7 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 		// Only an update gives the Locus services the devices first, and it
 		// asks first, as an offered update does; the CYFR app's confirmed
 		// change is made only as its offer read it.
-		on, _ := u.devicesTurn()
+		on := u.changes()
 		if on || o.confirmed != "" {
 			if done, err := u.offer(o.yes, o.confirmed); done || err != nil {
 				return err
@@ -385,6 +377,74 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 	}
 	u.engine, u.head = e, head
 	return u.run()
+}
+
+// plan reads and verifies the release's manifest and plans the compose file
+// against it (planCompose), which changes nothing.
+func (u *updater) plan() error {
+	if err := u.fetchManifest(); err != nil {
+		return err
+	}
+	enterprise, err := enterpriseMachine(".env", u.unchanged(nothingWasChanged))
+	if err != nil {
+		return err
+	}
+	u.hosting = enterprise
+	u.compose, err = planCompose("docker-compose.yml", u.manifest, u.version, enterprise, u.unchanged(nothingWasChanged))
+	return err
+}
+
+// changes is whether the update planned changes this CYFR: it goes to the
+// release, or, on it already, first gives the Locus services both devices.
+func (u *updater) changes() bool {
+	on, _ := u.devicesTurn()
+	return on || !u.compose.onRelease()
+}
+
+// unasked is the refusal of an update to release v whose question nobody can
+// be asked, decided before the update replaces anything at all: this program,
+// the app and what shows CYFR on this machine's screen as much as CYFR. It is
+// the update's own plan and its own question's test (refuseUnasked), read
+// through and shown nowhere: nil where it asks nothing, or a person is there or
+// has confirmed it in the CYFR app. Without --yes a plan that cannot be made
+// refuses too; with it, the update says that itself.
+func unasked(ctx context.Context, o updateOptions, v string) error {
+	if o.confirmed != "" || personAtTerminal() || !folderHoldsCYFR() || !release.IsVersion(v) {
+		return nil
+	}
+	u := &updater{ctx: ctx, command: "update", version: v, out: io.Discard, errOut: io.Discard, devices: machineDevices()}
+	switch err := u.plan(); {
+	case err != nil && o.yes:
+		return nil
+	case err != nil:
+		return err
+	case !u.changes():
+		return nil
+	}
+	edits := ""
+	if o.yes {
+		// --yes leaves the question of a compose file the person changed.
+		var none string
+		var err error
+		if _, edits, none, err = u.change(); err != nil || none != "" {
+			return nil
+		}
+	}
+	return u.refuseUnasked(o.yes, edits)
+}
+
+// refuseUnasked refuses the change where it has to be asked and nobody can
+// be: edits, a compose file the person changed (composeEdits), is asked
+// whatever yes says, since --yes answers the update, never the loss of a
+// person's own file.
+func (u *updater) refuseUnasked(yes bool, edits string) error {
+	switch {
+	case personAtTerminal() || yes && edits == "":
+		return nil
+	case edits != "":
+		return fmt.Errorf("%s: docker-compose.yml is not the file release %s shipped, and there is no terminal to ask on whether to replace it; --yes does not answer this question. Run 'cyfr update' at a terminal", upperFirst(u.unchanged(nothingChanged)), u.leaving)
+	}
+	return fmt.Errorf("%s: there is no terminal to confirm the update on. Run it again with --yes to make it, or at a terminal", upperFirst(u.unchanged(nothingChanged)))
 }
 
 // upOnRelease is the update of a home whose compose file names this
@@ -915,18 +975,14 @@ func (u *updater) offer(yes bool, confirmed string) (bool, error) {
 	}
 	question := fmt.Sprintf("Update %s?%s (yes/no)", what, stops)
 	if edits != "" {
-		// --yes answers the update, never the loss of a person's own
-		// compose file: that is asked at a terminal or refused.
 		fmt.Fprint(u.out, edits)
-		if !askTerminal() {
-			return true, fmt.Errorf("%s: docker-compose.yml is not the file release %s shipped, and there is no terminal to ask on whether to replace it; --yes does not answer this question. Run 'cyfr update' at a terminal", upperFirst(u.unchanged(nothingChanged)), u.leaving)
-		}
 		question = fmt.Sprintf("Replace docker-compose.yml with release %s's and update %s?%s (yes/no)", u.version, what, stops)
-	} else if yes {
-		return false, nil
 	}
-	if !askTerminal() {
-		return true, fmt.Errorf("%s: there is no terminal to confirm the update on. Run it again with --yes to make it, or at a terminal", upperFirst(u.unchanged(nothingChanged)))
+	if err := u.refuseUnasked(yes, edits); err != nil {
+		return true, err
+	}
+	if yes && edits == "" {
+		return false, nil
 	}
 	// The question ends with an interrupt as the steps before the stop do,
 	// and exits as an interrupted question does.
@@ -3535,12 +3591,21 @@ func restoreCommand(snapshot string) string {
 	return command
 }
 
-// report prints the update's outcome: how to go back, what this computer's
-// update leaves to do on others, and that CYFR runs.
+// report prints the update's outcome: how to go back and what that costs, what
+// backups/ holds, what this computer's update leaves to do on others, and
+// that CYFR runs.
 func (u *updater) report() {
 	fmt.Fprintf(u.out, "\nUpdated to release %s.\n", u.version)
-	fmt.Fprintf(u.out, "To go back to release %s, restore the copy taken before this update:\n  %s\n", u.oldRelease, restoreCommand(u.snapshot))
-	fmt.Fprintln(u.out, "If you use the CYFR app on another computer, update it there too, from the menu at its lower left.")
+	undoes := "That undoes everything done since"
+	if u.config.storage == "s3" {
+		// s3OutsideSnapshot: the bucket is no part of the copy.
+		undoes = "That undoes what was done on this computer since, while newer objects stay in your bucket"
+	}
+	fmt.Fprintf(u.out, "To go back to release %s, restore the copy this update took. %s, and everyone signs in and enters their Vault's credentials again:\n  %s\n", u.oldRelease, undoes, restoreCommand(u.snapshot))
+	if held := copiesHeld(filepath.Dir(u.snapshot)); held != "" {
+		fmt.Fprintln(u.out, held)
+	}
+	fmt.Fprintln(u.out, "Where the CYFR app on another computer is behind, press Update app at the bottom of its window.")
 	fmt.Fprintf(u.out, runningOn, u.version)
 }
 

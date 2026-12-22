@@ -251,12 +251,12 @@ func newClient() *mcp.Client {
 // clientAt is the client for the home at address, holding the API key
 // --token names, else CYFR_TOKEN. Nothing stored sends a credential, and
 // the command line signs no one in: a person acts on the screen.
-// destroyTerminal is the one rule for whether a destroying call is asked
-// about: standard input is a terminal and nothing said otherwise
-// (--no-interactive, CYFR_NO_INTERACTIVE). Output piped elsewhere is still
-// a person at a terminal, asked there; input piped in is a script, which
-// runs unasked. Tests stand in for it.
-var destroyTerminal = func() bool {
+// personAtTerminal is the one rule for whether a call that destroys, and an
+// update, is asked about: standard input is a terminal and nothing said
+// otherwise (--no-interactive, CYFR_NO_INTERACTIVE). Output piped elsewhere
+// is still a person at a terminal, asked there (askedAt); input piped in is
+// a script. Tests stand in for it.
+var personAtTerminal = func() bool {
 	return !flagNoInteractive && os.Getenv("CYFR_NO_INTERACTIVE") == "" &&
 		term.IsTerminal(int(os.Stdin.Fd()))
 }
@@ -278,7 +278,7 @@ func clientAt(address string) *mcp.Client {
 	// here, for every command alike.
 	client.Destroy = (&destroyAsk{
 		out:         os.Stderr,
-		interactive: destroyTerminal,
+		interactive: personAtTerminal,
 		lines:       confirmationInput,
 	}).around
 

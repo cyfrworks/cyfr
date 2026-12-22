@@ -37,7 +37,7 @@ defmodule PrismWeb.AquaLive do
   The page is one column. Its header says what Aqua is in one sentence
   and how it stands in one pill, read once for the whole page
   (`AgentsComponent.aqua_state/4`): Ready, Not set up, or, for an Aqua
-  that is set up and cannot answer now, why (Checking…, Check failed,
+  that is set up and may not answer now, why (Checking…, Check failed,
   Needs sign-in), its program's or provider's words standing in the row of
   what it runs on. Until Aqua is set up the set-up stands
   under it as three steps, each with an anchor that does not move:
@@ -305,6 +305,8 @@ defmodule PrismWeb.AquaLive do
 
       if is_binary(user_id) and user_id != "",
         do: Cyfr.Bus.subscribe(actor, Cyfr.Bus.programs(actor, user_id))
+
+      SetUpComponent.returning(socket)
 
       # Paint first, load after: five tool reads and a registry walk stand
       # between the mount and the roster, and the frame shows its spinner
@@ -788,6 +790,9 @@ defmodule PrismWeb.AquaLive do
     socket = assign(socket, terminal_refused: nil, terminal_row: shown)
     {:noreply, ask(socket, [{:terminal, name, what}])}
   end
+
+  def handle_info({:set_up, :returned, session}, socket),
+    do: {:noreply, SetUpComponent.shown_again(socket, session)}
 
   def handle_info({:set_up, :detach}, socket),
     do: {:noreply, socket |> terminal_unwanted() |> set_up_detached() |> next()}
@@ -1520,9 +1525,9 @@ defmodule PrismWeb.AquaLive do
 
   # Until Aqua is set up the page offers a program's models, and only a list
   # of this view authorizes one: a program that can be run is asked for its
-  # list once it said how it stands. So is one whose check failed that never
-  # listed: whether a member is on another model than that default, its list
-  # says.
+  # list once it said how it stands. So is one that never listed whose check
+  # failed, since whether a member is on another model than that default its
+  # list says, or whose models are in use (`SetUpComponent.unnamed?/2`).
   defp list_unlisted(%{assigns: %{agents_read: read} = assigns} = socket, name) do
     {standing, _asks, known} = rows_known(assigns)
 
@@ -1532,6 +1537,7 @@ defmodule PrismWeb.AquaLive do
          down = crew_down(read, assigns.providers, assigns),
          true <-
            (listing == nil and match?(%{ready: false}, checked)) or
+             SetUpComponent.unnamed?(assigns.context, name) or
              not set_up?(AgentsComponent.aqua_state(read, known, assigns.providers, down)) do
       ask(socket, [{:list, name}])
     else
@@ -1824,7 +1830,7 @@ defmodule PrismWeb.AquaLive do
       |> assign(:rows, assigns.programs || [])
 
     ~H"""
-    <div id="aqua-programs" class="@container">
+    <div id="aqua-programs" phx-hook="LocalTimes" class="@container">
       <p
         :if={match?({:error, _}, @providers)}
         data-test="keys-unavailable"
@@ -1861,7 +1867,7 @@ defmodule PrismWeb.AquaLive do
               ]}
               data-test="program-state"
             >
-              {state_words(program, @known)}
+              <.timed words={state_words(program, @known)} />
             </span>
             <%!-- A button's height whether or not the row has one now: a
                   row whose check passed offers none, and keeps its height. --%>
@@ -2618,12 +2624,13 @@ defmodule PrismWeb.AquaLive do
           />
           <%!-- The panel's own open, and Settings' own close: the two
                 presses a person would make, in one. Once Aqua is set up it
-                stands in every state, disabled while Aqua cannot answer,
-                so no state moves the header. --%>
+                stands in every state, so no state moves the header, disabled
+                while Aqua cannot answer. A failed check is no such state: a
+                turn is asked of the program whatever its check said. --%>
           <.button
             :if={@set?}
             id="aqua-ask"
-            disabled={not (@ready or @aqua_state == :checking)}
+            disabled={not (@ready or @aqua_state in [:checking, :check_failed])}
             phx-click={
               Phoenix.LiveView.JS.push("open", target: "#aqua-panel-root")
               |> Phoenix.LiveView.JS.push("show_canvas", target: "#shell-page")
@@ -2910,6 +2917,7 @@ defmodule PrismWeb.AquaLive do
         facts={@set_up_facts}
         row_shown={(@set_up_program && @row_room[@set_up_program.name]) || []}
         terminal={@terminal}
+        keys={PrismWeb.Focus.path(@athanor_route, "/aqua#aqua-keys")}
       />
 
       <.live_component

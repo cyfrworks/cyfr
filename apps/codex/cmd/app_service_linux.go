@@ -7,6 +7,7 @@ package cmd
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -41,11 +42,12 @@ import (
 // update does (fetchInstaller), refusing one that does not verify, and
 // answers verified. A refusal is the update's answer; a release root
 // cannot download is answered unreachable, which the caller takes the
-// sudo road for. Once the caller has
-// closed the app it sends go, and root installs the file it fetched with
-// apt, stopping the box's screen for the install where it runs and
-// starting it again whatever apt answered. A caller gone before go
-// installs nothing; one gone after it changes nothing of the install.
+// sudo road for. Told go, root installs the file it fetched with apt, which
+// waits for another program that installs software (aptLockWait), and, on
+// the box, once that is done starts its screen again on the new app; on a
+// desktop the caller closes the app and opens it again. A caller gone
+// before go installs nothing; one gone after it changes nothing of the
+// install.
 const (
 	// appUpdateServiceArg is cyfr-update@.service's ExecStart argument,
 	// read before the command line (appUpdateService).
@@ -54,25 +56,19 @@ const (
 	// the request stands; every other line is the install's progress.
 	serviceMark = "\x1e"
 	// askWithin bounds the wait for the request's first line and goWithin
-	// the wait for go: the caller closes the app between the two
-	// (appQuitWithin, the box's screen stopped).
+	// the wait for go.
 	askWithin = 30 * time.Second
 	goWithin  = 2 * time.Minute
 	// maxRequest bounds both lines of a request together.
 	maxRequest = 256
-	// screenName is the box's screen's unit, which the service alone may
-	// stop and start.
+	// screenName is the box's screen's unit, which the service may start
+	// again.
 	screenName = "cyfr-screen"
 	// The programs the service runs, by their paths alone.
 	systemctlProgram = "/usr/bin/systemctl"
 	aptProgram       = "/usr/bin/apt-get"
 	dpkgDebProgram   = "/usr/bin/dpkg-deb"
 	dpkgQueryProgram = "/usr/bin/dpkg-query"
-	// appUpdateEndedArg is cyfr-update@.service's ExecStopPost argument.
-	appUpdateEndedArg = "--serve-app-update-ended"
-	// screenStopped is there while a request has stopped the box's screen
-	// and not started it again.
-	screenStopped = "/run/cyfr-update.screen-stopped"
 )
 
 // serviceWait bounds the caller's whole wait on one request: the unit's
@@ -87,25 +83,23 @@ const (
 	answerUnreachable = "unreachable"
 	answerInstalled   = "installed"
 	answerFailed      = "failed"
+	// answerHeld is an install apt gave up waiting to begin
+	// (errInstallerHeld).
+	answerHeld = "held"
 	// answerUnstarted is an install that succeeded with the box's screen
 	// not started again.
 	answerUnstarted = "unstarted"
 )
 
 // appUpdateService runs the service when args are its unit's ExecStart,
-// or its ExecStopPost (appUpdateEndedArg), answering its status and true;
-// any other command line is cyfr's own.
+// answering its status and true; any other command line is cyfr's own.
 func appUpdateService(args []string) (int, bool) {
-	if len(args) != 2 || (args[1] != appUpdateServiceArg && args[1] != appUpdateEndedArg) {
+	if len(args) != 2 || args[1] != appUpdateServiceArg {
 		return 0, false
 	}
 	if os.Geteuid() != 0 {
 		fmt.Fprintln(os.Stderr, "This is the CYFR app's update service, which systemd starts as root; run cyfr update instead")
 		return 64, true
-	}
-	if args[1] == appUpdateEndedArg {
-		screenBack(rootHost)
-		return 0, true
 	}
 	// A write to a caller that hung up must not end the install.
 	signal.Ignore(syscall.SIGPIPE)
@@ -140,9 +134,6 @@ type serviceHost struct {
 	screenRuns func() (bool, error)
 	// run runs one of the service's fixed commands, its output to out.
 	run func(out io.Writer, name string, args ...string) error
-	// stopped is the file that says this request stopped the box's screen
-	// (screenStopped).
-	stopped string
 }
 
 // rootEnv is the environment of every command root runs.
@@ -190,7 +181,6 @@ var rootHost = serviceHost{
 		c.Stdout, c.Stderr = out, out
 		return c.Run()
 	},
-	stopped: screenStopped,
 }
 
 // debVersion is release version v as the app's DEB names it: electron-
@@ -219,14 +209,28 @@ func (u *unheld) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// screenBack starts the box's screen again where a request stopped it and
-// did not start it: the unit's ExecStopPost runs it on every way the
-// request ends, its bound's kill included.
-func screenBack(host serviceHost) {
-	if err := os.Remove(host.stopped); err == nil {
-		_ = host.run(io.Discard, systemctlProgram, "start", "--no-block", screenName)
-	}
+// aptGaveUp is what apt's last line says where it could not take dpkg's
+// lock, or its own, for another program that holds it.
+const aptGaveUp = "is another process using it?"
+
+// aptSaid passes on what apt prints and keeps its end, where it says why it
+// failed.
+type aptSaid struct {
+	out io.Writer
+	end []byte
 }
+
+// maxAptEnd bounds what aptSaid keeps.
+const maxAptEnd = 4 << 10
+
+func (a *aptSaid) Write(p []byte) (int, error) {
+	a.end = append(a.end, p...)
+	a.end = a.end[max(0, len(a.end)-maxAptEnd):]
+	return a.out.Write(p)
+}
+
+// held is whether apt gave up for another program that held its lock.
+func (a *aptSaid) held() bool { return bytes.Contains(a.end, []byte(aptGaveUp)) }
 
 // serveUpdate answers one request on conn as the package whose cyfr is
 // release own.
@@ -301,39 +305,24 @@ func serveUpdate(ctx context.Context, conn net.Conn, own string, host serviceHos
 		answer(answerFailed, fmt.Sprintf("CYFR's update service could not tell whether this machine's screen runs (%v); nothing was replaced", err))
 		return
 	}
+	fmt.Fprintln(out, installingWithApt)
+	said := &aptSaid{out: out}
+	if err := host.run(said, aptProgram, "install", "-y", "-o", aptWaits, deb); err != nil {
+		what := answerFailed
+		if said.held() {
+			what = answerHeld
+		}
+		answer(what, fmt.Sprintf("apt could not install the CYFR app's package (%v)", err))
+		return
+	}
 	if screen {
-		// Written before the stop: however the request ends from here,
-		// the unit's stop step starts the screen again (screenBack).
-		if err := os.WriteFile(host.stopped, nil, 0o600); err != nil {
-			answer(answerFailed, fmt.Sprintf("CYFR's update service could not note that it stops the screen (%v); nothing was replaced", err))
+		sayClosing(out, true)
+		if err := host.run(out, systemctlProgram, "restart", screenName); err != nil {
+			answer(answerUnstarted, string(screenNotRestarted(err)))
 			return
 		}
-		defer screenBack(host)
-		fmt.Fprintln(out, "Stopping this machine's screen, so its launcher does not start the old CYFR app again while it is replaced...")
-		if err := host.run(out, systemctlProgram, "stop", screenName); err != nil {
-			answer(answerFailed, fmt.Sprintf("The screen could not be stopped (%v); nothing was replaced", err))
-			return
-		}
 	}
-	fmt.Fprintln(out, "Installing the CYFR app's package with apt...")
-	installed := host.run(out, aptProgram, "install", "-y", deb)
-	unstarted := ""
-	if screen {
-		_ = os.Remove(host.stopped)
-		if err := host.run(out, systemctlProgram, "start", screenName); err != nil {
-			unstarted = fmt.Sprintf("the screen could not be started again (%v): start it with 'sudo systemctl start %s'", err, screenName)
-		}
-	}
-	switch {
-	case installed != nil && unstarted != "":
-		answer(answerFailed, fmt.Sprintf("apt could not install the CYFR app's package (%v), and %s", installed, unstarted))
-	case installed != nil:
-		answer(answerFailed, fmt.Sprintf("apt could not install the CYFR app's package (%v)", installed))
-	case unstarted != "":
-		answer(answerUnstarted, unstarted)
-	default:
-		answer(answerInstalled, target)
-	}
+	answer(answerInstalled, target)
 }
 
 // writerFunc is a function as an io.Writer.
@@ -351,7 +340,7 @@ var dialAppUpdate = func() (net.Conn, error) { return net.Dial("unix", appUpdate
 
 // serviceRoad updates the cyfr-desktop package through the update service,
 // and takes the DEB's sudo road (debRoad), saying why, before anything
-// closes, only where the service cannot be used: absent, refusing this
+// is replaced, only where the service cannot be used: absent, refusing this
 // account, unable to download the release, or ending without an answer,
 // and for a release that is not newer than the installed app, which the
 // service never installs. Its refusal of the release is the update's.
@@ -392,7 +381,7 @@ func (r *serviceRoad) fetch(ctx context.Context, out io.Writer, before, target s
 	}
 	if !stop() {
 		served.remove()
-		return nil, errors.New("cyfr update was interrupted before the CYFR app was closed; nothing was changed and CYFR runs as it did")
+		return nil, errors.New("cyfr update was interrupted before the CYFR app was replaced; nothing was changed and CYFR runs as it did")
 	}
 	switch {
 	case err == nil && what == answerVerified:
@@ -469,9 +458,9 @@ var serviceAnswers = func() string {
 	return ""
 }
 
-func (r *serviceRoad) replace(out io.Writer, s *staged, older bool) error {
+func (r *serviceRoad) replace(out io.Writer, s *staged, older bool, closeApp func() error) error {
 	if r.sudo {
-		return debRoad{}.replace(out, s, older)
+		return debRoad{}.replace(out, s, older, closeApp)
 	}
 	if _, err := io.WriteString(s.service, "go\n"); err != nil {
 		return fmt.Errorf("CYFR's update service could not be told to install (%v); nothing was replaced", err)
@@ -481,22 +470,24 @@ func (r *serviceRoad) replace(out io.Writer, s *staged, older bool) error {
 	case err != nil:
 		return fmt.Errorf("CYFR's update service ended without saying whether it installed the CYFR app (%v)", err)
 	case what == answerUnstarted:
-		return screenUnstarted(said)
+		return notClosed(said)
+	case what == answerHeld:
+		return fmt.Errorf("%s: %w", said, errInstallerHeld)
 	case what != answerInstalled:
 		return errors.New(said)
 	}
-	return nil
+	return closeApp()
 }
 
 func (r *serviceRoad) finish(out io.Writer, s *staged, confirmed bool) error {
 	return debRoad{}.finish(out, s, confirmed)
 }
 
-// closesTheBox is the sudo road's commands where it took the sudo road;
-// the service stops and starts the box's screen itself.
-func (r *serviceRoad) closesTheBox() ([]string, []string) {
+// restartsTheBox is the sudo road's command where it took the sudo road;
+// the service starts the box's screen again itself.
+func (r *serviceRoad) restartsTheBox() []string {
 	if r.sudo {
-		return debRoad{}.closesTheBox()
+		return debRoad{}.restartsTheBox()
 	}
-	return []string{}, []string{}
+	return []string{}
 }

@@ -184,8 +184,8 @@ func TestInitSaysWhatIsInPlaceAfterTheOneStepFails(t *testing.T) {
 			s.appArmor = true
 			fail := errors.New("exit status 100")
 			apply, applyInput := machine.apply, machine.applyInput
-			machine.apply = func(commands []string) error {
-				_ = apply(commands)
+			machine.apply = func(out io.Writer, commands []string) error {
+				_ = apply(out, commands)
 				if c.docker {
 					s.installed, s.running, s.member = append(s.installed, dockerPackages...), true, []string{dockerGroup}
 				}

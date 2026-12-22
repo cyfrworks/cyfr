@@ -4426,6 +4426,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       for {status, said, line} <- [
             {"answered", "Approve and remember", "You chose Approve and remember."},
+            # A program may end its turn at a reject without a word.
+            {"answered", "Reject", "You chose Reject, so it was not done."},
             {"declined", nil, "You declined."},
             {"withdrawn", nil, "Claude Code no longer needs an answer."},
             {"ended", nil, "The work ended before this was answered."},

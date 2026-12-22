@@ -122,6 +122,10 @@ defmodule Aqua do
   @spec selected_model(Context.t(), String.t(), String.t() | nil) :: String.t() | nil
   defdelegate selected_model(ctx, program, member \\ nil), to: Models
 
+  @doc "Whether anyone on a program is on a model they chose. See `Aqua.Models.model_named?/2`."
+  @spec model_named?(Context.t(), String.t()) :: boolean()
+  defdelegate model_named?(ctx, program), to: Models
+
   @doc "Whether a program's last check asked this model. See `Aqua.Models.checked_for?/2`."
   @spec checked_for?(Models.known(), String.t() | nil) :: boolean()
   defdelegate checked_for?(known, model), to: Models

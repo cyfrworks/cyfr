@@ -22,6 +22,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/cyfr/codex/internal/desktop"
 	"github.com/cyfr/codex/internal/release"
 )
 
@@ -61,7 +62,11 @@ func (msiRoad) fetch(ctx context.Context, out io.Writer, before, target string) 
 // elevate takes nothing: the MSI installs for this account alone.
 func (msiRoad) elevate(io.Writer, string, bool) (func(), error) { return func() {}, nil }
 
-func (msiRoad) replace(out io.Writer, s *staged, _ bool) error {
+// replace closes the app first: Windows Installer replaces no file in use.
+func (msiRoad) replace(out io.Writer, s *staged, _ bool, closeApp func() error) error {
+	if err := closeApp(); err != nil {
+		return err
+	}
 	carried, err := appCyfr()
 	if err != nil {
 		return fmt.Errorf("cyfr update could not tell where the app's cyfr is (%v); nothing was replaced", err)
@@ -83,7 +88,7 @@ func (msiRoad) replace(out io.Writer, s *staged, _ bool) error {
 		}
 		s.kept = aside
 	}
-	fmt.Fprintln(out, "Installing the CYFR app with Windows Installer...")
+	fmt.Fprintln(out, desktop.InstallingApp+" with Windows Installer...")
 	log := filepath.Join(s.dir, "msiexec.log")
 	err = runWithin(appReplaceWithin, exec.Command(msiexecProgram, "/i", s.file, "/qn", "/norestart", "/l*v", log))
 	var exit *exec.ExitError
@@ -117,7 +122,7 @@ func (msiRoad) finish(_ io.Writer, s *staged, confirmed bool) error {
 	return nil
 }
 
-func (msiRoad) closesTheBox() ([]string, []string) { return nil, nil }
+func (msiRoad) restartsTheBox() []string { return nil }
 
 // msiRebootNeeded is Windows Installer's status for an install that is
 // done and wants a restart to finish removing what it replaced; whether

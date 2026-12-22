@@ -1130,7 +1130,7 @@ defmodule Opus.Programs.TerminalTest do
       end
 
       {:messages, messages} = Process.info(pid, :messages)
-      assert Enum.count(messages, &match?({:read, _output, _running, _ended_by}, &1)) == 1
+      assert Enum.count(messages, &match?({:read, _output, _running, _ended_by, _exit}, &1)) == 1
       assert {:message_queue_len, 0} = Process.info(reader, :message_queue_len)
 
       :sys.resume(pid)
@@ -1413,7 +1413,7 @@ defmodule Opus.Programs.TerminalTest do
           # A state missing what the callback reads, so it raises holding
           # the output; called through `apply/3`, as a process would.
           apply(Opus.Programs.Terminal, :handle_info, [
-            {:read, output, true, nil},
+            {:read, output, true, nil, nil},
             %{tail: output}
           ])
         catch

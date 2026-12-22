@@ -36,6 +36,8 @@ type serviceStandIn struct {
 	screen   bool
 	fetchErr error
 	aptErr   error
+	// aptSays is what apt prints.
+	aptSays string
 	// installed is called once apt succeeds: the installed app is then
 	// the release it installed.
 	installed func(target string)
@@ -44,10 +46,8 @@ type serviceStandIn struct {
 	name, version string
 	// removing is the app's package being removed.
 	removing bool
-	// startErr is the screen's start refused.
-	startErr error
-
-	stopped string
+	// restartErr is the screen's restart refused.
+	restartErr error
 
 	mu      sync.Mutex
 	fetched []string
@@ -57,7 +57,7 @@ type serviceStandIn struct {
 }
 
 func newServiceStandIn(t *testing.T, own string) *serviceStandIn {
-	return &serviceStandIn{t: t, own: own, done: make(chan struct{}), stopped: filepath.Join(t.TempDir(), "screen-stopped")}
+	return &serviceStandIn{t: t, own: own, done: make(chan struct{})}
 }
 
 // buildDeb writes a DEB of package name at version to file, as dpkg-deb
@@ -112,18 +112,15 @@ func (f *serviceStandIn) host() serviceHost {
 		identity:   rootHost.identity,
 		installed:  func() (bool, error) { return !f.removing, nil },
 		screenRuns: func() (bool, error) { return f.screen, nil },
-		stopped:    f.stopped,
 		run: func(out io.Writer, name string, args ...string) error {
 			f.mu.Lock()
 			f.ran = append(f.ran, append([]string{name}, args...))
 			f.mu.Unlock()
-			if name == systemctlProgram && args[0] == "start" {
-				return f.startErr
+			if name == systemctlProgram {
+				return f.restartErr
 			}
 			if name == aptProgram {
-				if _, err := os.Stat(f.stopped); f.screen && err != nil {
-					f.t.Error("apt ran with the screen stopped and nothing noting it")
-				}
+				io.WriteString(out, f.aptSays)
 				if f.aptErr != nil {
 					return f.aptErr
 				}
@@ -210,10 +207,14 @@ func TestTheUpdateServiceInstallsOnlyANewerRelease(t *testing.T) {
 }
 
 // What the caller sends reaches no command: once told go, root runs apt
-// with fixed arguments on a file of its own fetch, named by root, and
-// stops and starts the box's screen around it where it runs, starting it
-// again when apt fails.
+// with fixed arguments on a file of its own fetch, named by root, waiting for
+// another installer that holds the package lock, and starts the box's screen
+// again where it runs once apt is done, and never where apt failed.
 func TestTheUpdateServiceRunsOnlyItsFixedCommands(t *testing.T) {
+	shortClosing(t)
+	apt := func(deb string) []string {
+		return []string{aptProgram, "install", "-y", "-o", "DPkg::Lock::Timeout=900", deb}
+	}
 	for _, c := range []struct {
 		name   string
 		screen bool
@@ -222,13 +223,13 @@ func TestTheUpdateServiceRunsOnlyItsFixedCommands(t *testing.T) {
 		answer string
 	}{
 		{"on a desktop", false, nil, func(deb string) [][]string {
-			return [][]string{{aptProgram, "install", "-y", deb}}
+			return [][]string{apt(deb)}
 		}, answerInstalled + " 1.1.0"},
 		{"on the box", true, nil, func(deb string) [][]string {
-			return [][]string{{systemctlProgram, "stop", "cyfr-screen"}, {aptProgram, "install", "-y", deb}, {systemctlProgram, "start", "cyfr-screen"}}
+			return [][]string{apt(deb), {systemctlProgram, "restart", "cyfr-screen"}}
 		}, answerInstalled + " 1.1.0"},
 		{"on the box, apt failing", true, errors.New("exit status 100"), func(deb string) [][]string {
-			return [][]string{{systemctlProgram, "stop", "cyfr-screen"}, {aptProgram, "install", "-y", deb}, {systemctlProgram, "start", "cyfr-screen"}}
+			return [][]string{apt(deb)}
 		}, answerFailed + " apt could not install the CYFR app's package (exit status 100)"},
 	} {
 		f := newServiceStandIn(t, "1.0.0")
@@ -264,9 +265,9 @@ func TestTheUpdateServiceInstallsNothingWithoutGo(t *testing.T) {
 }
 
 // A caller that leaves once it said go, as the box's own screen does when
-// the service stops it, changes nothing of the install: the screen is
-// started again.
+// the service starts it again, changes nothing of the install.
 func TestTheUpdateServiceFinishesWhenTheCallerLeaves(t *testing.T) {
+	shortClosing(t)
 	f := newServiceStandIn(t, "1.0.0")
 	f.screen = true
 	conn, _ := f.dial()
@@ -287,8 +288,8 @@ func TestTheUpdateServiceFinishesWhenTheCallerLeaves(t *testing.T) {
 		t.Fatal(err)
 	}
 	conn.Close()
-	if ran := f.served(); len(ran) != 3 || ran[2][1] != "start" {
-		t.Errorf("root ran %q once its caller left, want the screen stopped, the install and the screen started", ran)
+	if ran := f.served(); len(ran) != 2 || ran[1][1] != "restart" {
+		t.Errorf("root ran %q once its caller left, want the install and the screen's restart", ran)
 	}
 }
 
@@ -365,8 +366,7 @@ func TestTheUpdateServiceUnitsAreTheCodes(t *testing.T) {
 	}
 	service := read("cyfr-update@.service")
 	carried, _ := installedAppCyfr()
-	for k, v := range map[string]string{"Service.ExecStart": carried + " " + appUpdateServiceArg, "Service.StandardInput": "socket", "Service.StandardOutput": "journal", "Service.KillSignal": "SIGKILL", "Service.ProtectHome": "yes", "Service.PrivateTmp": "yes", "Unit.CollectMode": "inactive-or-failed",
-		"Service.ExecStopPost": "-" + carried + " " + appUpdateEndedArg} {
+	for k, v := range map[string]string{"Service.ExecStart": carried + " " + appUpdateServiceArg, "Service.StandardInput": "socket", "Service.StandardOutput": "journal", "Service.KillSignal": "SIGKILL", "Service.ProtectHome": "yes", "Service.PrivateTmp": "yes", "Unit.CollectMode": "inactive-or-failed"} {
 		if service[k] != v {
 			t.Errorf("cyfr-update@.service has %s=%q, want %q", k, service[k], v)
 		}
@@ -464,10 +464,11 @@ func TestAServiceRefusalIsTheUpdatesAnswer(t *testing.T) {
 }
 
 // An update through the service asks no password and runs nothing as root
-// through sudo: on a desktop the app is closed and opened again around
-// the install, and on the box the service stops and starts its screen,
-// which the update leaves alone.
+// through sudo: on a desktop the app is closed and opened again once the
+// install is done, and on the box the service starts its screen again, which
+// the update leaves alone.
 func TestAnUpdateThroughTheServiceAsksNoPassword(t *testing.T) {
+	shortClosing(t)
 	for _, box := range []bool{false, true} {
 		m := standInMachine(t)
 		m.app = "1.0.0"
@@ -497,7 +498,7 @@ func TestAnUpdateThroughTheServiceAsksNoPassword(t *testing.T) {
 		if m.authenticated != 0 || len(m.applied) != 0 || !slices.Equal(steps, wantSteps) {
 			t.Errorf("box %v: asked a password %d times, ran %q through sudo, and took %q, want %q", box, m.authenticated, m.applied, steps, wantSteps)
 		}
-		if len(f.ran) != map[bool]int{false: 1, true: 3}[box] {
+		if len(f.ran) != map[bool]int{false: 1, true: 2}[box] {
 			t.Errorf("box %v: the service ran %q", box, f.ran)
 		}
 	}
@@ -525,7 +526,10 @@ func TestTheServiceRoadSaysAnUnansweredInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.remove()
-	err = r.replace(&out, s, false)
+	err = r.replace(&out, s, false, func() error {
+		t.Error("the app was closed for an install nobody answered for")
+		return nil
+	})
 	if err == nil || err.Error() != "CYFR's update service ended without saying whether it installed the CYFR app (it closed the connection)" ||
 		!strings.Contains(out.String(), "Installing the CYFR app's package with apt...\n") {
 		t.Errorf("an unanswered install answered %v: %q", err, out.String())
@@ -555,7 +559,7 @@ func TestTheUpdateServiceInstallsWhatTheBytesAre(t *testing.T) {
 }
 
 // A request whose go comes once the app's package is being removed
-// installs nothing and stops no screen.
+// installs nothing and restarts no screen.
 func TestTheUpdateServiceRefusesGoOnceThePackageIsBeingRemoved(t *testing.T) {
 	f := newServiceStandIn(t, "1.0.0")
 	f.screen, f.removing = true, true
@@ -566,9 +570,10 @@ func TestTheUpdateServiceRefusesGoOnceThePackageIsBeingRemoved(t *testing.T) {
 }
 
 // After go nothing waits on the caller: one that holds the connection and
-// reads nothing more neither stalls the install nor keeps the box's screen
-// down, and the request ends while the caller still holds on.
+// reads nothing more neither stalls the install nor the restart of the box's
+// screen, and the request ends while the caller still holds on.
 func TestTheUpdateServiceNeverWaitsOnItsCaller(t *testing.T) {
+	shortClosing(t)
 	f := newServiceStandIn(t, "1.0.0")
 	f.screen = true
 	host := f.host()
@@ -608,37 +613,49 @@ func TestTheUpdateServiceNeverWaitsOnItsCaller(t *testing.T) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.ran) != 3 || f.ran[2][1] != "start" {
-		t.Errorf("root ran %q, want the screen stopped, the install and the screen started", f.ran)
+	if len(f.ran) != 2 || f.ran[1][1] != "restart" {
+		t.Errorf("root ran %q, want the install and the screen's restart", f.ran)
 	}
 }
 
-// However a request ends once it stopped the box's screen, the screen
-// starts again: the unit's stop step (screenBack) starts it where the
-// request left it stopped, as when the bound killed the request, and
-// leaves alone a screen the request started itself or never stopped.
-func TestTheBoxsScreenStartsAgainHoweverTheRequestEnds(t *testing.T) {
-	f := newServiceStandIn(t, "1.0.0")
-	if err := os.WriteFile(f.stopped, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	screenBack(f.host())
-	if want := [][]string{{systemctlProgram, "start", "--no-block", "cyfr-screen"}}; !slices.EqualFunc(f.ran, want, slices.Equal[[]string]) {
-		t.Errorf("the stop step after a request killed with the screen stopped ran %q, want %q", f.ran, want)
-	}
-	if _, err := os.Stat(f.stopped); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the note of the stopped screen is left (%v)", err)
-	}
-	f.ran = nil
-	screenBack(f.host())
-	if len(f.ran) != 0 {
-		t.Errorf("the stop step with no screen stopped ran %q", f.ran)
-	}
-	g := newServiceStandIn(t, "1.0.0")
-	g.screen = true
-	g.ask("1.1.0\ngo\n")
-	if _, err := os.Stat(g.stopped); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("a request that started the screen again left the note for the stop step (%v)", err)
+// Another program that installs software, the machine's own unattended
+// upgrade say, holds the package lock longer than apt waits: the update says
+// so, in the app too, and replaces and closes nothing. A lock apt waited for
+// and got is no such refusal, whatever apt then fails for.
+func TestAnInstallHeldByAnotherInstallerSaysSo(t *testing.T) {
+	shortClosing(t)
+	const waits = "Waiting for cache lock: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 4242 (unattended-upgr)...\n"
+	const gaveUp = "E: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), is another process using it?\n"
+	for _, c := range []struct {
+		name, apt, whole, why string
+	}{
+		{"held to the end", waits + gaveUp, "apt could not install the CYFR app's package (exit status 100): another program on this computer is still installing software; the CYFR app is release 1.0.0; your CYFR was not touched. Run 'cyfr update' again",
+			"Another program on this computer is installing software. Try again once it has finished."},
+		{"held for a while", waits + "E: Sub-process /usr/bin/dpkg returned an error code (1)\n", "apt could not install the CYFR app's package (exit status 100); the CYFR app is release 1.0.0; your CYFR was not touched. Run 'cyfr update' again",
+			"The update did not install. The app is still 1.0.0."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := standInMachine(t)
+			m.app = "1.0.0"
+			f := newServiceStandIn(t, "1.0.0")
+			f.aptSays, f.aptErr = c.apt, errors.New("exit status 100")
+			saved, savedQuit := dialAppUpdate, quitApp
+			t.Cleanup(func() { dialAppUpdate, quitApp = saved, savedQuit })
+			dialAppUpdate = f.dial
+			quitApp = func() (bool, error) {
+				t.Error("the app was closed for an install that never ran")
+				return false, nil
+			}
+			machine.screenService = func() (bool, bool, error) { return false, false, nil }
+			err := updateApp(context.Background(), io.Discard, &serviceRoad{}, "1.0.0", "1.1.0", "cyfr update")
+			f.served()
+			if err == nil || err.Error() != c.whole {
+				t.Errorf("the update answered %v, want %q", err, c.whole)
+			}
+			if why, _ := windowRefusal(err, "1.1.0"); why != c.why {
+				t.Errorf("the app says %q, want %q", why, c.why)
+			}
+		})
 	}
 }
 
@@ -647,10 +664,11 @@ func TestTheBoxsScreenStartsAgainHoweverTheRequestEnds(t *testing.T) {
 // at the new release, how to start the screen, and to run cyfr update
 // again.
 func TestAScreenThatDoesNotStartAgainStopsTheUpdate(t *testing.T) {
+	shortClosing(t)
 	m := standInMachine(t)
 	m.app = "1.0.0"
 	f := newServiceStandIn(t, "1.0.0")
-	f.screen, f.startErr = true, errors.New("exit status 1")
+	f.screen, f.restartErr = true, errors.New("exit status 1")
 	f.installed = func(target string) { m.app = target }
 	saved, savedScreen := dialAppUpdate, machine.screenService
 	t.Cleanup(func() { dialAppUpdate, machine.screenService = saved, savedScreen })
@@ -692,7 +710,7 @@ func TestTheWaitOnTheServiceEnds(t *testing.T) {
 	cancel()
 	select {
 	case err := <-finished:
-		if err == nil || err.Error() != "cyfr update was interrupted before the CYFR app was closed; nothing was changed and CYFR runs as it did" || r.sudo {
+		if err == nil || err.Error() != "cyfr update was interrupted before the CYFR app was replaced; nothing was changed and CYFR runs as it did" || r.sudo {
 			t.Errorf("a cancelled wait answered %v, took the sudo road %v", err, r.sudo)
 		}
 	case <-time.After(2 * time.Second):

@@ -159,20 +159,16 @@ func readSnapshot(dir string) (*snapshotFiles, error) {
 	refuse := func(format string, args ...any) error {
 		return fmt.Errorf("%s cannot be restored: %s; nothing was changed", dir, fmt.Sprintf(format, args...))
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "snapshot.json"))
-	if errors.Is(err, fs.ErrNotExist) {
+	m, err := readRecord(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		return nil, refuse("it has no snapshot.json, so it is an incomplete snapshot (update writes snapshot.json last)")
-	}
-	if err != nil {
+	case errors.As(err, new(notARecord)):
+		return nil, refuse("snapshot.json is not a snapshot's (%v)", err)
+	case err != nil:
 		return nil, refuse("snapshot.json does not read (%v)", err)
 	}
-	s := &snapshotFiles{dir: dir, parts: map[string]bool{}}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&s.manifest); err != nil {
-		return nil, refuse("snapshot.json is not a snapshot's (%v)", err)
-	}
-	m := s.manifest
+	s := &snapshotFiles{dir: dir, manifest: m, parts: map[string]bool{}}
 	switch {
 	case !m.Complete:
 		return nil, refuse("snapshot.json does not say complete")
@@ -472,7 +468,7 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 	return r.run()
 }
 
-// confirmRestore asks a person at a terminal (destroyTerminal, the rule of
+// confirmRestore asks a person at a terminal (personAtTerminal, the rule of
 // every call that destroys) for the name of CYFR's folder before snap
 // replaces what that folder holds, as destroyAsk asks for the name of what
 // goes: anything else typed, or the end of the input, changes nothing.
@@ -482,7 +478,7 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 // The answer is one line read by ask, never by stdinLines, whose reader goes
 // on and would take from sudo the password it asks for before the start.
 func confirmRestore(ctx context.Context, snap *snapshotFiles, out io.Writer) error {
-	if !destroyTerminal() {
+	if !personAtTerminal() {
 		return nil
 	}
 	e, err := openEngine(".")

@@ -23,9 +23,9 @@ import (
 // with no terminal, a script, whose input nothing may read.
 func askedOf(t *testing.T, terminal bool, typed io.Reader) {
 	t.Helper()
-	savedTerminal, savedInput := destroyTerminal, askInput
-	t.Cleanup(func() { destroyTerminal, askInput = savedTerminal, savedInput })
-	destroyTerminal = func() bool { return terminal }
+	savedTerminal, savedInput := personAtTerminal, askInput
+	t.Cleanup(func() { personAtTerminal, askInput = savedTerminal, savedInput })
+	personAtTerminal = func() bool { return terminal }
 	askInput = typed
 }
 
