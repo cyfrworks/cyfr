@@ -1098,6 +1098,9 @@ defmodule PrismWeb.SetUpComponent do
   end
 
   # What step 3 does, once the program is there and says whether it can.
+  # One just installed or updated is asked that next.
+  defp check_words(%{install: {:done, _words}, asked?: true}), do: nil
+
   defp check_words(%{unchecked?: true, program: %{title: title}}),
     do: "Check is unavailable for #{title}."
 

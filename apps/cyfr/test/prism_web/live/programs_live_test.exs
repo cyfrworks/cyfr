@@ -1515,10 +1515,18 @@ defmodule PrismWeb.ProgramsLiveTest do
       view |> element(~s(tr[data-name="claude-code"] [data-test="update"])) |> render_click()
       id = updating!(fake, row)
       say(fake, row, updated(id, "unchanged", "2.1.353", "2.1.353"))
+      assert %{"t" => "status", "id" => id} = commanded!(fake, row)
+      did = ~s([data-test="set-up-did"])
+      assert eventually(fn -> has_element?(view, did, "Update complete.") end)
+      # Whether it has a check is not said before the program says it.
+      refute has_element?(view, "#set-up-check", "Check is unavailable")
+      say(fake, row, status(id, %{"version" => "2.1.353"}))
 
       drives!(fake, row, fn -> cell(view, "claude-code", "state") == "Ready" end, %{
         "status" => &status(&1["id"], %{"version" => "2.1.353"})
       })
+
+      assert has_element?(view, "#set-up-check", "one short message")
 
       assert has_element?(
                view,
