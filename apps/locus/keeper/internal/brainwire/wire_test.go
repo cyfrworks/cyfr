@@ -26,6 +26,7 @@ type wireVectors struct {
 	QuestionKinds []string            `json:"question_kinds"`
 	OptionKinds   []string            `json:"option_kinds"`
 	FieldTypes    []string            `json:"field_types"`
+	Formats       []string            `json:"formats"`
 	Outcomes      []string            `json:"outcomes"`
 	VersionWait   int64               `json:"version_wait_ms"`
 	UpdateWait    int64               `json:"update_wait_ms"`
@@ -170,7 +171,7 @@ func TestTheWiresBoundsAndVocabulariesAreTheVectors(t *testing.T) {
 		t.Fatal("the configuration, counts, accountings, stops, phases, accounts, error types, media types, native events, endings and kinds are the vectors'")
 	}
 	if v.MaxQuestion != MaxQuestionBytes || v.MaxOptions != MaxOptions || !reflect.DeepEqual(questionKinds, v.QuestionKinds) ||
-		!reflect.DeepEqual(optionKinds, v.OptionKinds) || !reflect.DeepEqual(fieldTypes, v.FieldTypes) || !reflect.DeepEqual(outcomes, v.Outcomes) {
+		!reflect.DeepEqual(optionKinds, v.OptionKinds) || !reflect.DeepEqual(fieldTypes, v.FieldTypes) || !reflect.DeepEqual(formats, v.Formats) || !reflect.DeepEqual(outcomes, v.Outcomes) {
 		t.Fatal("a question's bounds, kinds, option kinds, field types and a reply's outcomes are the vectors'")
 	}
 	if v.UUID.Prefix != uuidPrefix {

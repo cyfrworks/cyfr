@@ -2067,17 +2067,17 @@ defmodule Aqua.Harness.Program do
     end
   end
 
+  # A form's values are checked against its fields where the session is
+  # held (`Opus.Brain`), the one place they are: one that does not fit is
+  # refused there, nothing written and the question left open.
   defp replying(question, %{fields: fields}, %{outcome: "submitted", form: form})
-       when fields != %{} and is_map(form) do
-    if Enum.all?(Map.keys(form), &is_map_key(fields, &1)),
-      do:
-        {:ok,
-         %{
-           command: %{"question" => question, "outcome" => "submitted", "form" => form},
-           replied: %{question: question, status: "submitted"}
-         }},
-      else: {:error, :not_offered}
-  end
+       when fields != %{} and is_map(form),
+       do:
+         {:ok,
+          %{
+            command: %{"question" => question, "outcome" => "submitted", "form" => form},
+            replied: %{question: question, status: "submitted"}
+          }}
 
   defp replying(question, %{decline: true}, %{outcome: "declined"}),
     do:

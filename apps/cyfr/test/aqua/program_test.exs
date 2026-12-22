@@ -3557,6 +3557,94 @@ defmodule Aqua.ProgramTest do
       end
     end
 
+    test "a form's values that do not fit its fields are refused at thread.reply, nothing " <>
+           "written and the question left open",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      options = &Enum.map(&1, fn value -> %{"value" => value, "label" => value} end)
+
+      form = %{
+        "question" => "f2",
+        "kind" => "form",
+        "decline" => true,
+        "form" => %{
+          "fields" => [
+            %{
+              "name" => "email",
+              "title" => "Your email",
+              "type" => "string",
+              "required" => true,
+              "format" => "email",
+              "max_length" => 64
+            },
+            %{
+              "name" => "n",
+              "title" => "How many?",
+              "type" => "integer",
+              "minimum" => 1,
+              "maximum" => 3
+            },
+            %{
+              "name" => "pick",
+              "title" => "Which?",
+              "type" => "enum",
+              "options" => options.(~w(a b))
+            },
+            %{
+              "name" => "picks",
+              "title" => "Which ones?",
+              "type" => "enums",
+              "options" => options.(~w(a b c)),
+              "max_items" => 2
+            }
+          ]
+        }
+      }
+
+      %{turn: turn, loop: loop, input: input, row: asked} = asking!(ctx, thread, row, fake, form)
+
+      reply = fn values ->
+        Aqua.Providers.Thread.handle("thread", ctx, %{
+          "action" => "reply",
+          "thread" => thread.id,
+          "question" => asked.id,
+          "form" => Jason.encode!(values)
+        })
+      end
+
+      unfit =
+        {:error,
+         {:invalid_argument,
+          "This answer does not fit what was asked. Check each field and send it again."}}
+
+      good = %{"email" => "ana@example.com"}
+
+      for {case, values} <- [
+            {"an empty object for a required field", %{"email" => %{}}},
+            {"the required field left out", %{"n" => 2}},
+            {"a choice not offered", Map.put(good, "pick", "z")},
+            {"a wrong type", Map.put(good, "n", "2")},
+            {"a JSON null", %{"email" => nil}},
+            {"a key not asked", Map.put(good, "x", "y")},
+            {"4 where the most is 3", Map.put(good, "n", 4)},
+            {"an email that is none", %{"email" => "ana at example"}},
+            {"more picks than it takes", Map.put(good, "picks", ~w(a b c))}
+          ] do
+        assert reply.(values) == unfit, case
+        refute_received {:session, "send", _wire, _fields}, case
+        assert question_row!(ctx, thread).status == "pending", case
+      end
+
+      fits = Map.merge(good, %{"n" => 3, "pick" => "b", "picks" => ~w(a c)})
+      assert reply.(fits) == {:ok, %{replied: true}}
+      assert %{"t" => "reply", "id" => reply_id, "form" => ^fits} = sent()
+      say(fake, row, %{"t" => "accepted", "id" => reply_id})
+      committed!(ctx, thread, 6)
+      assert question_row!(ctx, thread).status == "submitted"
+
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
     test "a form's values go to the program alone, and a decline only where the program " <>
            "documents one",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do

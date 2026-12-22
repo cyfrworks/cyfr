@@ -63,6 +63,17 @@ type Field struct {
 	Secret      bool          `json:"secret,omitempty"`
 	Options     []FieldOption `json:"options,omitempty"`
 	Other       bool          `json:"other,omitempty"`
+	// The limits the program documents for the value, each beside its type
+	// alone (the wire's `form`): a number's least and most, a string's
+	// least and most length in characters and its Format (one of email,
+	// uri, date, date-time), an enums' least and most picks. Absent is none.
+	Minimum   *float64 `json:"minimum,omitempty"`
+	Maximum   *float64 `json:"maximum,omitempty"`
+	MinLength *int64   `json:"min_length,omitempty"`
+	MaxLength *int64   `json:"max_length,omitempty"`
+	Format    string   `json:"format,omitempty"`
+	MinItems  *int64   `json:"min_items,omitempty"`
+	MaxItems  *int64   `json:"max_items,omitempty"`
 }
 
 // FieldOption is one option of an enum or enums field.
