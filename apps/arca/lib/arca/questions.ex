@@ -359,8 +359,7 @@ defmodule Arca.Questions do
   """
   @spec thread_titles(Prima.Actor.t(), [String.t()]) ::
           {:ok, %{String.t() => String.t()}} | {:error, term()}
-  def thread_titles(%Prima.Actor{athanor_id: athanor_id} = actor, refs)
-      when person(actor) and is_list(refs) do
+  def thread_titles(actor, refs) when person(actor) and is_list(refs) do
     Arca.Repo.Errors.on_file(actor, "Arca.Questions.thread_titles", fn ->
       titles =
         from(q in Question,
@@ -372,7 +371,7 @@ defmodule Arca.Questions do
           on: c.id == t.thread_id and c.athanor_id == q.athanor_id,
           left_join: r in Thread,
           on: r.id == c.parent_id and r.athanor_id == q.athanor_id,
-          where: q.athanor_id == ^athanor_id and q.ref in ^refs,
+          where: q.athanor_id == ^actor.athanor_id and q.ref in ^refs,
           select: {q.ref, coalesce(r.title, c.title)}
         )
         |> Arca.Repo.all()
