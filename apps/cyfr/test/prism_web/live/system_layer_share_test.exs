@@ -545,6 +545,20 @@ defmodule PrismWeb.SystemLayerShareTest do
       )
     end
 
+    test "a share made before is said in plain words on the sheet, and asks no confirmation",
+         %{ctx: ctx, view: view, threads: threads} do
+      entry = key!(ctx)
+      _made = Arca.Test.Shares.share!(Sanctum.Context.actor(ctx), entry.id)
+      show!(view, Share.prompt(%{id: entry.id, name: entry.name}, threads, :setup))
+      wait_until(fn -> has_element?(view, @sheet) end, 3_000, "the sheet")
+      view |> form(@sheet, %{"audience" => "everyone"}) |> render_submit()
+
+      said = view |> element("#system-layer-dialog [role=alert]") |> render()
+      words = said |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.split()
+      assert Enum.join(words, " ") == "Not done: It is already shared with everyone on this CYFR."
+      assert {:ok, []} = pending(ctx)
+    end
+
     test "while a share's proof waits, the audience and both caps cannot be changed",
          %{ctx: ctx, view: view, threads: threads} do
       owner_sheet!(ctx, view, threads)

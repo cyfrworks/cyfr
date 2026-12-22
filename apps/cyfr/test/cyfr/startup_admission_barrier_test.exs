@@ -159,8 +159,8 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Aqua.RunnerTree => {:rest_for_one, {10, 60}}
   }
 
-  # The askers of fresh confirmations (`PrismWeb.SystemLayer.Askers`), a
-  # registry the console's views register in, start with the web tier,
+  # The askers of fresh confirmations (`PrismWeb.SystemLayer.Askers`), which
+  # know the console's views that asked, start with the web tier,
   # before the endpoint that serves those views.
   @web [
     Emissary.Web.TaskSupervisor,

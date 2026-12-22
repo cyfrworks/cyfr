@@ -416,7 +416,7 @@ defmodule Sanctum.Providers.ShareTest do
       assert {:ok, %{share: share}} = TestContext.confirming(terry.ctx, &call(&1, create))
       assert {share.tincture, share.entry_id} == {reference, nil}
 
-      assert {:error, {:conflict, "already_shared: the entry or tincture " <> _}} =
+      assert {:error, {:conflict, "It is already shared with everyone on this CYFR."}} =
                TestContext.confirming(terry.ctx, &call(&1, create))
 
       assert [_one] = stored(terry)
@@ -424,6 +424,28 @@ defmodule Sanctum.Providers.ShareTest do
       link = Sanctum.Shares.link(terry.ctx.instance, share.id)
       assert {:ok, %{shares: [listed]}} = call(terry.ctx, %{"action" => "list"})
       assert {listed.id, listed.tincture, listed.link} == {share.id, reference, link}
+    end
+  end
+
+  describe "a share its audience already has" do
+    test "a second share with a thread, or one moved to it, is refused in a sentence",
+         %{terry: terry, traders: traders, entry: entry} do
+      share!(terry, entry, %{"audience" => "thread", "thread_id" => traders.id})
+      everyone = share!(terry, entry, %{"audience" => "everyone"})
+      said = {:error, {:conflict, "It is already shared with that thread."}}
+      to = %{"audience" => "thread", "thread_id" => traders.id}
+
+      again = Map.merge(to, %{"action" => "create", "entry_id" => entry.id})
+      assert call(terry.ctx, again) == said
+
+      moved =
+        Map.merge(to, %{
+          "action" => "set_audience",
+          "share_id" => everyone.id,
+          "expected" => %{"audience" => "everyone"}
+        })
+
+      assert TestContext.confirming(terry.ctx, &call(&1, moved)) == said
     end
   end
 

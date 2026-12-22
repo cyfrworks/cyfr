@@ -89,8 +89,7 @@ defmodule PrismWeb.SettingsLive.SetupLive do
   # A share the setup's sheet made: the setup's keys are read again.
   @impl PrismWeb.SystemLayer.Hook
   def system_layer_report("share-" <> _entry_id, :confirmed, socket),
-    do:
-      {:noreply, socket |> setup_still_open() |> load_setup_keys() |> put_flash(:info, "Shared.")}
+    do: {:noreply, socket |> setup_still_open() |> load_setup_keys() |> Share.made()}
 
   def system_layer_report("share-" <> _entry_id, _outcome, socket), do: {:noreply, socket}
   def system_layer_report(_prompt_id, _outcome, _socket), do: :pass

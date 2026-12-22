@@ -29,6 +29,7 @@ import Canvas from "./canvas/index"
 import SystemLayer, {LocalTimes, Menu} from "./system_layer/index"
 import Walkthrough from "./system_layer/walkthrough"
 import {completeUnlock} from "./device_unlock"
+import {pageSecret} from "./page_secret"
 
 // A protected device's unlock page posts the ticket its fragment carries,
 // and nothing else on it starts.
@@ -112,7 +113,7 @@ function safeAreas() {
 let liveSocket = new LiveSocket("/live", Socket, {
   // `_path`, the page's address at each join, tells the desktop whether a
   // Dashboard page is drawn over it (PrismWeb.ShellLive).
-  params: (view) => ({_csrf_token: csrfToken, _path: window.location.pathname, ...appearance(), ...signingIn(view)}),
+  params: (view) => ({_csrf_token: csrfToken, _path: window.location.pathname, ...pageSecret(view), ...appearance(), ...signingIn(view)}),
   hooks: Hooks
 })
 

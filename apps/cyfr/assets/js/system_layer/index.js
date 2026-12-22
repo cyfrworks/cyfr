@@ -36,6 +36,11 @@ import {shownTime} from "../local_time.js"
  * shows the record, or keeps it put away, the listening one puts its own
  * away, whichever drew it first.
  *
+ * A prompt that comes while the person types in a field of the page waits
+ * until they pause (`TYPING_MS`), send the form or leave the field: opened
+ * between two letters it would take the rest of their words, and the Enter
+ * after them, from the field, and keep neither.
+ *
  * A prompt's buttons and choices (`HELD`) hold as it is drawn, as the next
  * prompt in the queue takes its place, and as what it offers to press
  * changes (the root's `data-acts`), until `HOLD_MS` have passed
@@ -123,6 +128,10 @@ const HELD = "button, a[href]"
 
 // What counts as a press on a prompt while its buttons hold.
 const PRESSES = ["pointerdown", "keydown", "click"]
+
+// How long after a letter typed in the page a prompt that comes waits for
+// the next one.
+const TYPING_MS = 1000
 
 // Every layer's root on the page, by its hook.
 const layers = new Set()
@@ -296,6 +305,16 @@ export default {
       }
     }
 
+    this.typed = null
+    this.onInput = (event) => {
+      // Typing names what it did; a pick from a list or a tick does not.
+      if (event.inputType) this.typed = {field: event.target, at: this.clock()}
+    }
+    this.onSubmit = () => {
+      this.typed = null
+    }
+    globalThis.document.addEventListener("input", this.onInput, true)
+    globalThis.document.addEventListener("submit", this.onSubmit, true)
     this.dialog.addEventListener("cancel", this.onCancel)
     this.dialog.addEventListener("close", this.onClose)
     this.dialog.addEventListener("keydown", this.onKeydown)
@@ -346,6 +365,7 @@ export default {
     layers.delete(this)
     this.stopCountdown()
     this.stopHold()
+    clearTimeout(this.typingTimer)
     this.stopWatchingMoves()
     this.layer = {...initial, attempt: this.layer ? this.layer.attempt + 1 : 0}
     this.cover(false)
@@ -353,6 +373,8 @@ export default {
     this.dialog.removeEventListener("close", this.onClose)
     this.dialog.removeEventListener("keydown", this.onKeydown)
     for (const type of PRESSES) this.dialog.removeEventListener(type, this.onPress, true)
+    globalThis.document.removeEventListener("input", this.onInput, true)
+    globalThis.document.removeEventListener("submit", this.onSubmit, true)
     globalThis.document.removeEventListener("fullscreenchange", this.onEscalated)
     globalThis.document.removeEventListener("pointerlockchange", this.onEscalated)
     globalThis.removeEventListener("cyfr:bring-back", this.onBringBack)
@@ -525,14 +547,28 @@ export default {
     if (this.handing) return
     writeAway(globalThis, this.el.id, awayRefs(this.el))
     const twice = this.drawnTwice()
+    const open = this.el.dataset.open === "true" && !twice
+    if (open && this.layer.phase === "hidden" && this.awaitsTyping()) return
     this.dispatch({
       type: "sync",
-      open: this.el.dataset.open === "true" && !twice,
+      open,
       promptId: this.el.dataset.promptId || null,
       acts: this.el.dataset.acts || null
     })
     if (twice) this.pushEventTo(this.el, "put_away", {id: this.el.dataset.promptId})
     for (const layer of layers) if (layer !== this && layer.drawnTwice()) layer.sync()
+  },
+
+  // Whether the person is typing in the field that has the keyboard, and
+  // then the prompt is looked at again once they may have paused.
+  awaitsTyping() {
+    clearTimeout(this.typingTimer)
+    if (!this.typed || this.typed.field !== globalThis.document.activeElement) return false
+    const left = TYPING_MS - (this.clock() - this.typed.at)
+    if (left <= 0) return false
+    this.typingTimer = setTimeout(() => this.sync(), left)
+    if (typeof this.typingTimer?.unref === "function") this.typingTimer.unref()
+    return true
   },
 
   // Whether this listening layer draws a record another layer of the page

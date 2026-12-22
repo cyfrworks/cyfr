@@ -73,7 +73,8 @@ defmodule PrismWeb.EntryLiveTest do
   # offers none.
   test "a tincture's page's Share control opens the sheet with that tincture", %{
     conn: conn,
-    ctx: ctx
+    ctx: ctx,
+    user: user
   } do
     tincture!(ctx, "atlas")
     publish!(ctx, "plain")
@@ -99,6 +100,16 @@ defmodule PrismWeb.EntryLiveTest do
              sheet <> ~s( [data-test="share-warning"]),
              "Whoever visits it runs it as you"
            )
+
+    # Made once confirmed, and said on this page.
+    view |> form(sheet, %{"audience" => "everyone"}) |> render_submit()
+    refute render(view) =~ "Shared."
+
+    {:ok, [%{ref: ref, operation: "share.create"}]} =
+      Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), user.user_id)
+
+    Sanctum.TestContext.prove!(%{ctx | user_id: user.user_id}, ref)
+    wait_until(fn -> render(view) =~ "Shared." end, @answered_ms, "the share made is said")
   end
 
   # A tincture of the athanor, `t:local.<name>`, as the registry holds one

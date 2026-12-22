@@ -17,6 +17,12 @@
   border-radius: 1.125rem;
   pointer-events: none;
 }
+/* A target the page cuts goes on past the ring's end, which is left open. */
+.walkthrough-ring[data-cut] {
+  border-bottom: 0;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
 .walkthrough-card {
   position: fixed;
   z-index: 74;

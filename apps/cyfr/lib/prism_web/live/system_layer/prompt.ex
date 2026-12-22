@@ -75,8 +75,9 @@ defmodule PrismWeb.SystemLayer.Prompt do
       own `summary` and `operation`, the run's `caller` (a caller's text,
       `Prima.Question.Caller`), the `deadline` it waits until, and whether
       a credential was `masked`, the `visitor`'s name when the run is a
-      visit of a shared tincture (else nil) and whether the tincture is
-      `shared`; and `caller_name`, the name the person reads for the
+      visit of a shared tincture (else nil), whether the tincture is
+      `shared`, and the title of the `thread` whose turn asks (nil for a
+      run no turn started); and `caller_name`, the name the person reads for the
       schedule, webhook or API key that started the run (else nil).
       While it is held the layer keeps the
       card's choice on it as `choice` (`PrismWeb.SystemLayer.Question`),
@@ -116,6 +117,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
     :deadline,
     :masked,
     :visitor,
+    :thread,
     :shared
   ]
   @question_ref ~r/\A[A-Za-z0-9_-]{1,64}\z/
@@ -366,6 +368,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
            deadline: %DateTime{},
            masked: masked,
            visitor: visitor,
+           thread: thread,
            shared: shared,
            caller_name: caller_name
          } = subject
@@ -373,6 +376,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
        when map_size(subject) == length(@question_fields) + 4 and is_binary(ref) and
               state in ["open", "left"] and is_list(entries) and is_boolean(masked) and
               (is_nil(visitor) or is_binary(visitor)) and is_boolean(shared) and
+              (is_nil(thread) or is_binary(thread)) and
               (is_nil(caller_name) or is_binary(caller_name)) do
     named = Map.take(subject, [:publisher, :name, :title, :caller])
 

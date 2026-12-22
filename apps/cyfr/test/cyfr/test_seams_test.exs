@@ -58,6 +58,7 @@ defmodule Cyfr.TestSeamsTest do
       :brain_cleanup_enabled,
       :ask_wait_ms,
       :reply_wait_ms,
+      :asker_comes_back_ms,
       :egress_resolver,
       :program_harness,
       :program_idle_ms,

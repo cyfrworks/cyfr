@@ -113,8 +113,8 @@ defmodule PrismWeb.SystemLayerDocumentTest do
     wait_until(
       fn ->
         prompt_text(page, SystemLayer.layer_id()) =~
-          "Confirmed, but the page that asked to add the credential left-behind was closed, " <>
-            "so nothing was changed. Ask for it again."
+          "Nothing was changed: the page that asked to add the credential left-behind was " <>
+            "closed or lost its connection. Ask for it again."
       end,
       2_000,
       "the desktop page saying nothing was saved"

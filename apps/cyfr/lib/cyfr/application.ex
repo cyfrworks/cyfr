@@ -570,11 +570,12 @@ defmodule Cyfr.Application do
         shutdown: 30_000
       ),
       # The console's sockets and views by the opening they serve
-      # (`CyfrWeb.LiveInstances`), and the live processes that asked for a
+      # (`CyfrWeb.LiveInstances`), and the pages that asked for a
       # fresh confirmation, by its record (`PrismWeb.SystemLayer`'s
-      # askers), before the endpoint whose views register in them.
+      # askers), before the endpoint whose views they know. 5 s: a stop
+      # holds no work in flight.
       CyfrWeb.LiveInstances,
-      {Registry, keys: :duplicate, name: PrismWeb.SystemLayer.Askers},
+      Supervisor.child_spec(PrismWeb.SystemLayer.Askers, shutdown: 5_000),
       # The secrets typed into the console's forms, held for the pages that
       # open them, before the endpoint whose sockets hold them. 5 s: its
       # stop, which holds no work in flight.

@@ -2917,6 +2917,48 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # The runner is held, so the stop waits on it as it waits on a program
+  # that takes its time to end.
+  test "a press of Stop is seen at once, while the stop still waits, and the pane goes on " <>
+         "drawing what the thread announces",
+       %{conn: conn, athanor: athanor, here: here, thread: thread, user: user} do
+    stop = ~s(button[phx-click="stop"])
+
+    event = fn kind, data ->
+      %Cyfr.Bus.ThreadEvent{
+        athanor_id: thread.athanor_id,
+        thread_id: thread.id,
+        kind: kind,
+        data: data
+      }
+    end
+
+    pane = open_pane(conn, athanor, thread)
+    send(pane.pid, event.(:turn_starting, user.user_id))
+    assert has_element?(pane, stop, "Stop")
+    assert render(pane) =~ "Thinking…"
+
+    {:ok, runner} = Aqua.Runner.ensure(here.instance, thread.id, athanor.id)
+    :ok = :sys.suspend(runner, 5_000)
+
+    try do
+      pane |> element(stop) |> render_click()
+      assert has_element?(pane, stop <> "[disabled]", "Cancelling…")
+
+      send(pane.pid, event.(:turn_finished, nil))
+      refute render(pane) =~ "Thinking…"
+      refute has_element?(pane, stop)
+    after
+      :sys.resume(runner, 5_000)
+    end
+
+    render_async(pane, 10_000)
+    send(pane.pid, event.(:turn_starting, user.user_id))
+    assert has_element?(pane, stop <> ":not([disabled])", "Stop")
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "a daily thread says its date with nothing posted in it, alone and under the days before it",
        %{
          conn: conn,
@@ -5463,6 +5505,12 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       assert thread_id == plans.id
       assert [_line] = share_lines(here, plans)
+
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(pane, "#aqua-panel-pane-flash-info", "Shared.") end,
+        2_000,
+        "the thread the sheet was opened from said the share was made"
+      )
 
       # Made once: no layer made it again, so none was refused as shared.
       render(desktop)

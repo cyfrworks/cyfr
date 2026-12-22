@@ -1661,7 +1661,9 @@ defmodule PrismWeb.AquaLive do
   # (`SetUpComponent.create/2`), made again once confirmed.
   @impl PrismWeb.SystemLayer.Hook
   def system_layer_repeat({:set_up_create, name} = tag, tool, args, socket),
-    do: {:noreply, socket |> SetUpComponent.create(tag, tool, args) |> created(name)}
+    do:
+      {:noreply,
+       socket |> assign(:set_up, name) |> SetUpComponent.create(tag, tool, args) |> created(name)}
 
   # The row Set up added is asked for its list once its install ends
   # (`{:set_up, :moved, name}`), never as it first stands: its program is

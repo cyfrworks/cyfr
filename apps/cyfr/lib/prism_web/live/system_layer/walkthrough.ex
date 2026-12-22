@@ -138,14 +138,35 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
     }
   ]
 
-  # Aqua's page: what is left of the first tour, and that page's own.
+  # Aqua's page: what is left of the first tour, and that page's own. What
+  # Aqua runs on comes last, so that who has yet to set it up is left at it.
   @aqua [
+    %{
+      place: "/aqua",
+      target: "#aqua-crew",
+      title: "The crew",
+      words: "Helpers Aqua hands jobs to, each with its own model and what it is good at."
+    },
+    %{
+      place: "/aqua",
+      target: "#aqua-remembers",
+      title: "What Aqua remembers",
+      words:
+        "What you tell it about yourself, which you can edit, and the notes it keeps, which you can read or forget."
+    },
+    %{
+      # The part's own address, which opens it.
+      place: PrismWeb.Nav.address("aqua_tools"),
+      target: "#aqua-permissions",
+      title: "Tool Permissions",
+      words: "Choose what Aqua and its crew may use, and whether Aqua asks first."
+    },
     %{
       place: "/aqua",
       target: "#aqua-step-connect",
       # Said away from the page, whose own turns are said on it.
       title: "Aqua is ready",
-      words: "Next is its own page: what it runs on, its crew and what it may use.",
+      words: "Its page shows what it runs on, where you can change it.",
       waits: %{
         title: "Aqua's own page",
         words: "If Aqua can't answer yet, its own page says why."
@@ -185,26 +206,6 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
             "It runs on the crew member named here, whose program or key answers you. With more than one, you can change it here."
         }
       ]
-    },
-    %{
-      place: "/aqua",
-      target: "#aqua-crew",
-      title: "The crew",
-      words: "Helpers Aqua hands jobs to, each with its own model and what it is good at."
-    },
-    %{
-      place: "/aqua",
-      target: "#aqua-remembers",
-      title: "What Aqua remembers",
-      words:
-        "What you tell it about yourself, which you can edit, and the notes it keeps, which you can read or forget."
-    },
-    %{
-      # The part's own address, which opens it.
-      place: PrismWeb.Nav.address("aqua_tools"),
-      target: "#aqua-permissions",
-      title: "Tool Permissions",
-      words: "Choose what Aqua and its crew may use, and whether Aqua asks first."
     }
   ]
 

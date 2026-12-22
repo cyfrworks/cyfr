@@ -73,7 +73,7 @@ defmodule Arca.Questions do
   import Ecto.Query
 
   alias Arca.QueryHelpers
-  alias Arca.Schemas.{Execution, ExecutionAttempt, Question, QuestionAnswer}
+  alias Arca.Schemas.{Execution, ExecutionAttempt, Question, QuestionAnswer, Thread, Turn}
 
   @answers ~w(allowed denied)
   # The states a question waits in for its answer.
@@ -351,6 +351,38 @@ defmodule Arca.Questions do
 
   def list_open(actor, _user_id) when athanor(actor), do: {:error, :no_person}
   def list_open(%Prima.Actor{}, _user_id), do: {:error, :no_athanor}
+
+  @doc """
+  The title of the thread each of the actor's waiting questions `refs` is
+  asked from, `%{ref => title}`: the thread of the turn that asks, or that
+  the asking run belongs to, and for a crew member's turn the room its
+  thread is under. A question no turn asked has none.
+  """
+  @spec thread_titles(Prima.Actor.t(), [String.t()]) ::
+          {:ok, %{String.t() => String.t()}} | {:error, term()}
+  def thread_titles(actor, refs) when person(actor) and is_list(refs) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Questions.thread_titles", fn ->
+      titles =
+        from(q in Question,
+          left_join: e in Execution,
+          on: e.id == q.execution_id and e.athanor_id == q.athanor_id,
+          join: t in Turn,
+          on: t.id == coalesce(q.turn_id, e.turn_id) and t.athanor_id == q.athanor_id,
+          join: c in Thread,
+          on: c.id == t.thread_id and c.athanor_id == q.athanor_id,
+          left_join: r in Thread,
+          on: r.id == c.parent_id and r.athanor_id == q.athanor_id,
+          where: q.athanor_id == ^actor.athanor_id and q.ref in ^refs,
+          select: {q.ref, coalesce(r.title, c.title)}
+        )
+        |> Arca.Repo.all()
+
+      {:ok, Map.new(titles)}
+    end)
+  end
+
+  def thread_titles(actor, _refs) when athanor(actor), do: {:error, :no_person}
+  def thread_titles(%Prima.Actor{}, _refs), do: {:error, :no_athanor}
 
   @doc """
   Answer the question `ref` with `answer` (`"allowed"` or `"denied"`),
