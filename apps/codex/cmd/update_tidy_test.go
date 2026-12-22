@@ -69,7 +69,11 @@ func (s *updateScenario) updated() string {
 // wrote it.
 func (s *updateScenario) copyAt(name, takenBy string) string {
 	s.t.Helper()
-	record := map[string]any{"version": "0.7.0", "taken_at": "2026-09-01T00:00:00Z", "parts": []string{"database", "storage"},
+	at, err := time.Parse(snapshotFolder, name)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	record := map[string]any{"version": "0.7.0", "taken_at": at.Format(time.RFC3339), "parts": []string{"database", "storage"},
 		"storage_adapter": "local", "scaffold": []string{}, "complete": true}
 	if takenBy != "" {
 		record["taken_by"] = takenBy
@@ -121,7 +125,7 @@ func TestTheFirstUpdateMarksItsCopyAndLeavesTheOlderOnes(t *testing.T) {
 	want := "Updated to release 0.9.0.\n" +
 		"To go back to release 0.8.0, restore the copy this update took, the one copy it keeps. That undoes everything done since, and everyone signs in and enters their Vault's credentials again:\n" +
 		"  CYFR_FOLDER=" + s.project + " cyfr restore " + s.snapshotDir() + "\n" +
-		backups + " holds 2 older copies (2 MiB) that do not say who took them, so they stay. Remove the ones you do not need.\n" +
+		backups + " holds 2 older copies (2 MiB) that may be yours, so they stay. Remove the ones you do not need.\n" +
 		"Where the CYFR app on another computer is behind, press Update app at its lower left.\n" +
 		"CYFR is running on release 0.9.0.\n"
 	if end := s.updated(); end != want {
@@ -134,7 +138,7 @@ func TestTheFirstUpdateMarksItsCopyAndLeavesTheOlderOnes(t *testing.T) {
 }
 
 // A later update removes the copy the one before it took, by that copy's own
-// record alone, and nothing else in backups/: its own copy, a person's
+// record, and nothing else in backups/: its own copy, a person's
 // `cyfr backup`, a copy that does not say who took it, an incomplete one, a
 // record that is no copy's, a link, a file.
 func TestAnUpdateRemovesOnlyTheCopiesEarlierUpdatesTook(t *testing.T) {
@@ -158,7 +162,7 @@ func TestAnUpdateRemovesOnlyTheCopiesEarlierUpdatesTook(t *testing.T) {
 	s.edit("backups/mine/snapshot.json", `{"taken_by":"update","mine":true}`)
 	s.edit("backups/notes.txt", "what I keep here")
 	s.edit("backups/20261016T120000Z.log", "lines")
-	elsewhere := s.copyAt("elsewhere", "update")
+	elsewhere := s.copyAt("20260904T000000Z", "update")
 	outside := filepath.Join(t.TempDir(), "elsewhere")
 	if err := os.Rename(elsewhere, outside); err != nil {
 		t.Fatal(err)
@@ -180,7 +184,7 @@ func TestAnUpdateRemovesOnlyTheCopiesEarlierUpdatesTook(t *testing.T) {
 		"Removed the copy an earlier update took (1 MiB).\n" +
 		"To go back to release 0.9.0, restore the copy this update took, the one copy it keeps. That undoes everything done since, and everyone signs in and enters their Vault's credentials again:\n" +
 		"  CYFR_FOLDER=" + s.project + " cyfr restore " + filepath.Join(backups, "20261017T120000Z") + "\n" +
-		backups + " holds an older copy (1 MiB) that does not say who took it, so it stays. Remove it if you do not need it.\n" +
+		backups + " holds an older copy (1 MiB) that may be yours, so it stays. Remove it if you do not need it.\n" +
 		"Where the CYFR app on another computer is behind, press Update app at its lower left.\n" +
 		"CYFR is running on release 0.10.0.\n"
 	if end != want {
@@ -193,6 +197,37 @@ func TestAnUpdateRemovesOnlyTheCopiesEarlierUpdatesTook(t *testing.T) {
 	kept(t, linked, treeOf(t, outside))
 	if _, err := readSnapshot(filepath.Join(backups, "20261017T120000Z")); err != nil {
 		t.Errorf("cyfr restore refuses the copy to go back with: %v", err)
+	}
+}
+
+// A copy an update took that somebody renamed or duplicated in backups/ is
+// theirs: it stays as it is, counted among the copies the update tells of
+// and leaves, and only the one under the name the update gave it goes.
+func TestAnUpdateLeavesACopySomebodyRenamedOrDuplicated(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	backups := filepath.Join(s.project, "backups")
+	if err := os.Rename(s.copyAt("20260901T000000Z", "update"), filepath.Join(backups, "before the move")); err != nil {
+		t.Fatal(err)
+	}
+	original := s.copyAt("20260902T000000Z", "update")
+	// Under a name an update gives, but not the one it gave this copy.
+	if err := os.CopyFS(filepath.Join(backups, "20260903T000000Z"), os.DirFS(original)); err != nil {
+		t.Fatal(err)
+	}
+	before := treeOf(t, backups)
+	maps.DeleteFunc(before, func(path, _ string) bool { return path == backups || strings.HasPrefix(path, original) })
+	end := s.updated()
+	kept(t, before, treeOf(t, backups))
+	if exists(original) {
+		t.Errorf("the copy under the name its update gave it stays: %v", s.in())
+	}
+	for _, line := range []string{
+		"\nRemoved the copy an earlier update took (1 MiB).\n",
+		"\n" + backups + " holds 2 older copies (2 MiB) that may be yours, so they stay. Remove the ones you do not need.\n",
+	} {
+		if !strings.Contains(end, line) {
+			t.Errorf("the update's end lacks %q:\n%s", line, end)
+		}
 	}
 }
 

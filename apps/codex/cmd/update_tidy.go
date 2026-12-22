@@ -19,12 +19,12 @@ import (
 )
 
 // leftovers is what a finished update removed of what the updates before it
-// kept (tidy), what of that it could not remove, and the copies in backups/
-// whose record does not say who took them, which it leaves.
+// kept (tidy), what of that it could not remove, and the older copies in
+// backups/ it leaves because they may be a person's.
 type leftovers struct {
-	copies, images, unmarked             int
-	copyBytes, imageBytes, unmarkedBytes uint64
-	failed                               []string
+	copies, images, stay             int
+	copyBytes, imageBytes, stayBytes uint64
+	failed                           []string
 }
 
 // tidy removes what the updates before this one kept: their copies and
@@ -39,9 +39,11 @@ func (u *updater) tidy() leftovers {
 }
 
 // tidyCopies removes each copy in backups/ whose own record says an update
-// took it (snapshotManifest.TakenBy), but this update's. The record alone
-// decides: a copy a person took, one whose record does not say who took it
-// and everything that holds no copy's record stay.
+// took it (snapshotManifest.TakenBy) and that stands under the name that
+// update gave it, but this update's. One somebody renamed or duplicated is
+// theirs, whatever its record says: it stays, as do a copy a person took, one
+// whose record does not say who took it and everything that holds no copy's
+// record.
 func (u *updater) tidyCopies(l *leftovers) {
 	backups := filepath.Dir(u.snapshot)
 	entries, err := os.ReadDir(backups)
@@ -58,8 +60,8 @@ func (u *updater) tidyCopies(l *leftovers) {
 		if err != nil {
 			continue
 		}
-		switch record.TakenBy {
-		case takenByUpdate:
+		switch {
+		case record.TakenBy == takenByUpdate && record.folderName() == entry.Name():
 			size := folderBytes(dir)
 			if err := removeCopy(dir, record); err != nil {
 				l.failed = append(l.failed, fmt.Sprintf("The copy %s, which an earlier update took, could not be removed (%v).", dir, err))
@@ -67,9 +69,9 @@ func (u *updater) tidyCopies(l *leftovers) {
 			}
 			l.copies++
 			l.copyBytes += size
-		case "":
-			l.unmarked++
-			l.unmarkedBytes += folderBytes(dir)
+		case record.TakenBy == takenByUpdate, record.TakenBy == "":
+			l.stay++
+			l.stayBytes += folderBytes(dir)
 		}
 	}
 }
@@ -237,14 +239,14 @@ func (l leftovers) removed() string {
 	return "Removed " + strings.Join(parts, " and ") + "."
 }
 
-// left says which copies in the folder backups the update leaves because
-// their record does not say who took them, "" for none.
+// left says which older copies in the folder backups the update leaves
+// because they may be a person's, "" for none.
 func (l leftovers) left(backups string) string {
-	switch l.unmarked {
+	switch l.stay {
 	case 0:
 		return ""
 	case 1:
-		return fmt.Sprintf("%s holds an older copy (%s) that does not say who took it, so it stays. Remove it if you do not need it.", backups, sizeWords(l.unmarkedBytes))
+		return fmt.Sprintf("%s holds an older copy (%s) that may be yours, so it stays. Remove it if you do not need it.", backups, sizeWords(l.stayBytes))
 	}
-	return fmt.Sprintf("%s holds %d older copies (%s) that do not say who took them, so they stay. Remove the ones you do not need.", backups, l.unmarked, sizeWords(l.unmarkedBytes))
+	return fmt.Sprintf("%s holds %d older copies (%s) that may be yours, so they stay. Remove the ones you do not need.", backups, l.stay, sizeWords(l.stayBytes))
 }

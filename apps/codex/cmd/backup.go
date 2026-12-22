@@ -37,7 +37,7 @@ var backupCmd = &cobra.Command{
 	GroupID:     "server",
 	Long: `Take a snapshot of CYFR into backups/<UTC timestamp>/ in CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names, the one cyfr update takes before it changes anything, which 'cyfr restore ~/cyfr/backups/<timestamp>' puts back, the snapshot named by its full path.
 
-The snapshot holds the database, the local storage root (on S3 storage, the host's state in data/host, which the storage root holds otherwise; on a hosting machine, CYFR_ENTERPRISE=on, every CYFR's folder under it, each its database, storage and secrets with its keyring, and on S3 storage data/cyfrs, in place of one database and keyring), the folders programs keep and every person's /work with each program's sign-in (the Locus service's homes volume, whole), the relay region the link runs on when the link has ever started, the managed scaffold files CYFR's folder holds (the guides, the WIT definitions, the seccomp profiles and the shipped Aqua files), the keyring, .env and docker-compose.yml, then snapshot.json, written last. A snapshot holds the keyring, the database and every program's sign-in: keep it as you keep the data. Storage on S3 is not in it. It stays until you remove it: cyfr update removes only the copies earlier updates took.
+The snapshot holds the database, the local storage root (on S3 storage, the host's state in data/host, which the storage root holds otherwise; on a hosting machine, CYFR_ENTERPRISE=on, every CYFR's folder under it, each its database, storage and secrets with its keyring, and on S3 storage data/cyfrs, in place of one database and keyring), the folders programs keep and every person's /work with each program's sign-in (the Locus service's homes volume, whole), the relay region the link runs on when the link has ever started, the managed scaffold files CYFR's folder holds (the guides, the WIT definitions, the seccomp profiles and the shipped Aqua files), the keyring, .env and docker-compose.yml, then snapshot.json, written last. A snapshot holds the keyring, the database and every program's sign-in: keep it as you keep the data. Storage on S3 is not in it. It stays until you remove it: cyfr update removes only the copies earlier updates took, under the names they gave them.
 
 It takes the stack's lock first, and refuses before anything stops a snapshot the disk that holds backups/ has not the room for, saying what it needs and what is free. A running CYFR is stopped for the snapshot, as cyfr update stops it, and started again afterwards, also when the snapshot fails; a stopped one stays stopped. A backup killed while it holds CYFR stopped leaves the start to the next cyfr command that takes the lock, which says so.`,
 	Example: "  cyfr backup",
@@ -243,7 +243,8 @@ type snapshotManifest struct {
 	// files the directory holds.
 	Scaffold []string `json:"scaffold"`
 	// TakenBy is the command that took the snapshot: takenByUpdate for an
-	// update's own, which the next update removes (tidyCopies), and backup
+	// update's own, which the next update removes where it stands under its
+	// folderName still (tidyCopies), and backup
 	// for a person's. A cyfr before 0.6.0-alpha.24 wrote none.
 	TakenBy  string `json:"taken_by"`
 	Complete bool   `json:"complete"`
@@ -303,6 +304,15 @@ func (m snapshotManifest) taken() string {
 	return localTime(at)
 }
 
+// folderName is the name takeSnapshot gave the snapshot's folder.
+func (m snapshotManifest) folderName() string {
+	at, _ := time.Parse(time.RFC3339, m.TakenAt)
+	return at.UTC().Format(snapshotFolder)
+}
+
+// snapshotFolder is how a snapshot's folder is named, by when it was taken.
+const snapshotFolder = "20060102T150405Z"
+
 // takeSnapshot copies the stopped CYFR of release into
 // backups/<UTC timestamp>/: the database, the local storage root or, on
 // S3 storage, the host's state and a hosting machine's CYFRs (readFolder),
@@ -331,7 +341,7 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	if err := writeNewFile(filepath.Join("backups", ".gitignore"), []byte(backupsIgnore)); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	dir := filepath.Join("backups", now.Format("20060102T150405Z"))
+	dir := filepath.Join("backups", now.Format(snapshotFolder))
 	if err := os.Mkdir(dir, 0700); err != nil {
 		return err
 	}
