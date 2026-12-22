@@ -28,10 +28,13 @@ defmodule PrismWeb.SystemLayer.Hook do
   back as `{:system_layer_ask, event, params}`, the event and params the
   view named as it asked, and runs as that event (`handle_event/3`).
 
-  Only a view's mount can read which app its page is drawn in, and a
-  component's cannot. The hook reads it before the layer mounts and keeps
-  it for the view's process (`older_app?/0`), so the layer knows it before
-  it draws its first card.
+  A page that lost its connection and came back takes up the changes it
+  still waits on (`PrismWeb.SystemLayer.returned/1`) as it mounts.
+
+  Only a view's mount can read which app and tab its page is drawn in,
+  and a component's cannot. The hook reads both before the layer mounts
+  and keeps them for the view's process (`older_app?/0`, `tab/0`), so the
+  layer knows them before it draws its first card.
 
   The hook is mounted after `CyfrWeb.ContextGuard`, so the guard's
   freshness rule has run on the view's context before a report can
@@ -45,6 +48,7 @@ defmodule PrismWeb.SystemLayer.Hook do
   alias PrismWeb.SystemLayer
 
   @older_app {__MODULE__, :older_app}
+  @tab {__MODULE__, :tab}
 
   @doc """
   A report on a prompt the view placed and follows itself: `{:noreply,
@@ -74,6 +78,8 @@ defmodule PrismWeb.SystemLayer.Hook do
         DeviceUnlockController.older_app?(LiveView.get_connect_info(socket, :user_agent))
 
     Process.put(@older_app, older)
+    Process.put(@tab, tab(LiveView.connected?(socket) && LiveView.get_connect_params(socket)))
+    socket = if LiveView.connected?(socket), do: SystemLayer.returned(socket), else: socket
     {:cont, LiveView.attach_hook(socket, __MODULE__, :handle_info, &on_info/2)}
   end
 
@@ -83,6 +89,17 @@ defmodule PrismWeb.SystemLayer.Hook do
   """
   @spec older_app?() :: boolean()
   def older_app?, do: Process.get(@older_app, false)
+
+  @doc """
+  The browser tab the page of the view this process runs is in, by the id
+  the tab keeps across its reconnects and its loads (`assets/js/app.js`);
+  nil for a page that is not connected or named none.
+  """
+  @spec tab() :: String.t() | nil
+  def tab, do: Process.get(@tab)
+
+  defp tab(%{"tab" => tab}) when is_binary(tab) and byte_size(tab) in 1..64, do: tab
+  defp tab(_none), do: nil
 
   defp on_info({:system_layer, id, outcome} = report, socket) do
     case SystemLayer.relayed(socket, report) do
@@ -103,6 +120,9 @@ defmodule PrismWeb.SystemLayer.Hook do
       {:reply, _reply, socket} -> {:halt, socket}
     end
   end
+
+  defp on_info({:system_layer_taken, ref, page}, socket),
+    do: {:halt, SystemLayer.taken(socket, ref, page)}
 
   defp on_info(_message, socket), do: {:cont, socket}
 

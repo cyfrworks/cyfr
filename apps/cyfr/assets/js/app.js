@@ -100,10 +100,24 @@ function safeAreas() {
   return areas
 }
 
+// This tab, the same across its reconnects and its loads: what a page asked
+// for and still waits on comes back to it (`PrismWeb.SystemLayer.Askers`).
+// Storage that refuses leaves an id for this load alone.
+const tab = (() => {
+  const fresh = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("")
+  try {
+    const kept = sessionStorage.getItem("cyfr:tab") || fresh
+    sessionStorage.setItem("cyfr:tab", kept)
+    return kept
+  } catch {
+    return fresh
+  }
+})()
+
 let liveSocket = new LiveSocket("/live", Socket, {
   // `_path`, the page's address at each join, tells the desktop whether a
   // Dashboard page is drawn over it (PrismWeb.ShellLive).
-  params: () => ({_csrf_token: csrfToken, _path: window.location.pathname, ...appearance()}),
+  params: () => ({_csrf_token: csrfToken, _path: window.location.pathname, tab, ...appearance()}),
   hooks: Hooks
 })
 

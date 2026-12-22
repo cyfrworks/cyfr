@@ -840,8 +840,10 @@ defmodule PrismWeb.ProgramsLive do
   # The person confirmed a change the page asked for: it is made again,
   # once, naming the confirmation.
   @impl PrismWeb.SystemLayer.Hook
-  def system_layer_repeat({:set_up_create, _name} = tag, tool, args, socket),
-    do: {:noreply, socket |> SetUpComponent.create(tag, tool, args) |> created()}
+  def system_layer_repeat({:set_up_create, name} = tag, tool, args, socket),
+    do:
+      {:noreply,
+       socket |> assign(:set_up, name) |> SetUpComponent.create(tag, tool, args) |> created()}
 
   def system_layer_repeat(answer, tool, args, socket),
     do: {:noreply, call(socket, working(answer), answer, tool, args)}
