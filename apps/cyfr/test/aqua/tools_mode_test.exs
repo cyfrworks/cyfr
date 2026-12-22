@@ -345,13 +345,13 @@ defmodule Aqua.ToolsModeTest do
       end
 
     assert Enum.map(refs, &thread_line(ctx, &1)) == [
-             "In the thread Kanban board",
-             "In the thread Thank-you letters",
-             "In the thread Thank-you letters"
+             "In the thread “Kanban board”",
+             "In the thread “Thank-you letters”",
+             "In the thread “Thank-you letters”"
            ]
 
     {:ok, _} = Arca.ThreadStorage.update(actor, board.id, %{title: "Launch board"})
-    assert thread_line(ctx, hd(refs)) == "In the thread Launch board"
+    assert thread_line(ctx, hd(refs)) == "In the thread “Launch board”"
   end
 
   # The card's line that names its thread, as `question.pending` answers

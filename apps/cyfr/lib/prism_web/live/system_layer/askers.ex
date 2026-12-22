@@ -7,12 +7,14 @@ defmodule PrismWeb.SystemLayer.Askers do
   confirmation, each by its record's ref, and what each needs to make its
   change (`PrismWeb.SystemLayer`).
 
-  A page that loses its connection comes back as a new process, or is
-  loaded again whole, as a phone does with a tab behind another, so its ask
+  A page that loses its connection comes back as a new process, so its ask
   outlives the process here: while the page is away it is kept, and the
   same page, its `page` term equal, takes it back as it connects
-  (`take_back/1`). A page the person left, by a press to another page, is
-  gone, and its ask with it, as is one held with no page.
+  (`take_back/1`). An ask is never taken from a process that still lives:
+  a page back before the loss of its old connection is noticed is handed
+  the ask once that process has ended of it. A page the person left, by a
+  press to another page, is gone, and its ask with it, as is one held with
+  no page; a page loaded again is another page.
 
   An ask holds its request's secret. It is kept in this process alone,
   handed to nobody but the page that asked, and let go at the latest as
@@ -21,7 +23,7 @@ defmodule PrismWeb.SystemLayer.Askers do
 
   use GenServer
 
-  @typedoc "Which page of which person in which tab, the same as it connects or loads again; `nil` for an ask that ends with its process."
+  @typedoc "Which page of which person, the same as it connects again; `nil` for an ask that ends with its process."
   @type page :: term() | nil
 
   @doc false
@@ -48,9 +50,10 @@ defmodule PrismWeb.SystemLayer.Askers do
   def stands(ref), do: GenServer.call(__MODULE__, {:stands, ref})
 
   @doc """
-  The asks of `page`, the calling process's from now on: `{ref, ask}`
-  each. A process that held one still, its connection lost and not yet
-  noticed, is told (`{:system_layer_taken, ref, page}`) and makes nothing of it.
+  The asks of `page` whose process is gone, the calling process's from now
+  on: `{ref, ask}` each. For one whose process still lives the caller is
+  told (`{:system_layer_away, page}`) if that process ends with its
+  connection, and calls again.
   """
   @spec take_back(page()) :: [{String.t(), term()}]
   def take_back(page), do: GenServer.call(__MODULE__, {:take_back, page})
@@ -60,7 +63,7 @@ defmodule PrismWeb.SystemLayer.Askers do
 
   @impl true
   def handle_call({:hold, ref, page, ask, until}, {pid, _tag}, asks),
-    do: {:reply, :ok, put(asks, ref, %{pid: pid, page: page, ask: ask, until: until})}
+    do: {:reply, :ok, put(asks, ref, %{pid: pid, page: page, ask: ask, until: until, next: nil})}
 
   def handle_call({:let_go, ref}, {pid, _tag}, asks) do
     case asks do
@@ -82,14 +85,13 @@ defmodule PrismWeb.SystemLayer.Askers do
 
   def handle_call({:take_back, page}, {pid, _tag}, asks) do
     mine = for {ref, %{page: ^page} = held} <- asks, page != nil, held.pid != pid, do: {ref, held}
+    {away, here} = Enum.split_with(mine, fn {_ref, held} -> held.pid == nil end)
+    asks = Enum.reduce(away, asks, fn {ref, held}, asks -> put(asks, ref, %{held | pid: pid}) end)
 
     asks =
-      Enum.reduce(mine, asks, fn {ref, held}, asks ->
-        if held.pid, do: send(held.pid, {:system_layer_taken, ref, page})
-        put(asks, ref, %{held | pid: pid})
-      end)
+      Enum.reduce(here, asks, fn {ref, held}, asks -> %{asks | ref => %{held | next: pid}} end)
 
-    {:reply, for({ref, held} <- mine, do: {ref, held.ask}), asks}
+    {:reply, for({ref, held} <- away, do: {ref, held.ask}), asks}
   end
 
   # A connection lost ends its page's process as `:closed`; a page left ends
@@ -100,7 +102,8 @@ defmodule PrismWeb.SystemLayer.Askers do
     case Enum.find(asks, fn {_ref, held} -> held.monitor == monitor end) do
       {ref, %{page: page} = held} when page != nil and reason == {:shutdown, :closed} ->
         Process.send_after(self(), {:ended, ref, monitor}, max(held.until - now(), 0))
-        {:noreply, Map.put(asks, ref, %{held | pid: nil})}
+        if held.next, do: send(held.next, {:system_layer_away, page})
+        {:noreply, Map.put(asks, ref, %{held | pid: nil, next: nil})}
 
       {ref, _held} ->
         {:noreply, Map.delete(asks, ref)}

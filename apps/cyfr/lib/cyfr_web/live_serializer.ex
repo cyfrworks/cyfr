@@ -7,7 +7,10 @@ defmodule CyfrWeb.LiveSerializer do
   Phoenix's own for its 2.0 protocol, with every secret a person typed
   taken out of a form's event before the message leaves the socket's
   process (`CyfrWeb.TypedSecrets`, which owns what is marked, held and
-  dropped).
+  dropped), and the secret a page joins by (`page_secret`) replaced by its
+  digest. The page is known by the digest, and joining as it takes the
+  secret, so what a log, a trace or a crashed join's report says of it
+  opens nothing.
 
   It runs on the raw frame, ahead of the page, its telemetry and its
   logger. It is the socket's only protocol, so a client cannot choose one
@@ -46,6 +49,16 @@ defmodule CyfrWeb.LiveSerializer do
         else: &TypedSecrets.hold(socket(), topic, &1)
 
     %{message | payload: %{payload | "value" => pairs(form, swap)}}
+  end
+
+  defp kept(
+         %Message{
+           event: "phx_join",
+           payload: %{"params" => %{"page_secret" => secret} = params} = payload
+         } = message
+       ) do
+    digest = if is_binary(secret), do: Base.encode64(:crypto.hash(:sha256, secret))
+    %{message | payload: %{payload | "params" => %{params | "page_secret" => digest}}}
   end
 
   defp kept(message), do: message

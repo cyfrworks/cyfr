@@ -19,6 +19,10 @@ defmodule PrismWeb.TypedSecretFramesTest do
   A program's form in a thread is one of them, whose every value is held
   so, a secret or not: its controls are read from the form as the thread
   draws it, so one a person types into that is no typed secret is found.
+
+  The secret a page joins by (`assets/js/page_secret.js`) is sent and
+  looked for the same way: by it alone a page whose connection dropped is
+  handed back the change it asked for.
   """
 
   use PrismWeb.ConnCase, async: false
@@ -272,20 +276,28 @@ defmodule PrismWeb.TypedSecretFramesTest do
       |> LazyHTML.from_fragment()
       |> LazyHTML.query("[data-phx-session]")
 
-    joined!(conn, pane, %{})
+    {browser, join} = connect!(conn, pane, %{})
+    joined!(browser, join)
   end
 
   defp browse!(conn, path) do
+    {browser, join} = opened!(conn, path)
+    joined!(browser, join)
+  end
+
+  # The page at `path` as it was answered, its socket open, and the join
+  # that is to be sent for it.
+  defp opened!(conn, path) do
     conn = get(conn, athanor_path(path))
 
     main =
       conn |> html_response(200) |> LazyHTML.from_document() |> LazyHTML.query("[data-phx-main]")
 
     address = Sanctum.private_address(Arca.Test.SuiteBoot.instance())
-    joined!(conn, main, %{"url" => address <> athanor_path(path)})
+    connect!(conn, main, %{"url" => address <> athanor_path(path)})
   end
 
-  defp joined!(conn, main, at) do
+  defp connect!(conn, main, at) do
     [id] = LazyHTML.attribute(main, "id")
     [session] = LazyHTML.attribute(main, "data-phx-session")
     [static] = LazyHTML.attribute(main, "data-phx-static")
@@ -310,18 +322,12 @@ defmodule PrismWeb.TypedSecretFramesTest do
 
     {:ok, state} = module.init(state)
     browser = %{module: module, topic: "lv:" <> id, state: state, page: nil}
+    join = %{"params" => %{"_mounts" => 0}, "session" => session, "static" => static}
+    {browser, Map.merge(at, join)}
+  end
 
-    browser =
-      frame!(
-        browser,
-        "phx_join",
-        Map.merge(at, %{
-          "params" => %{"_mounts" => 0},
-          "session" => session,
-          "static" => static
-        })
-      )
-
+  defp joined!(browser, join) do
+    browser = frame!(browser, "phx_join", join)
     {%{channels: channels}, _socket} = browser.state
     {page, _monitor, _status} = Map.fetch!(channels, browser.topic)
     on_exit(fn -> Process.exit(page, :kill) end)
@@ -336,7 +342,7 @@ defmodule PrismWeb.TypedSecretFramesTest do
     state =
       case browser.module.handle_in({frame, opcode: :text}, browser.state) do
         {:ok, state} -> state
-        {:reply, :ok, _reply, state} -> state
+        {:reply, _status, _reply, state} -> state
       end
 
     %{browser | state: state}
@@ -696,6 +702,67 @@ defmodule PrismWeb.TypedSecretFramesTest do
 
     assert holds?(held, @planted)
     refute holds?(held, secret)
+  end
+
+  describe "the secret a page joins by" do
+    defp joining({browser, join}, secret) do
+      params = %{"page_secret" => secret, "note" => @planted}
+      {browser, Map.update!(join, "params", &Map.merge(&1, params))}
+    end
+
+    # What the page asked for waits, its connection is lost, and what the
+    # page is known by, read where the server keeps it, joins as it.
+    test "reaches no page, report or log, and what the server keeps in its place opens nothing",
+         %{conn: conn, ctx: ctx} do
+      secret = secret()
+      {browser, join} = conn |> opened!("/api-keys") |> joining(secret)
+      actor = Sanctum.Context.actor(ctx)
+      name = "asked-#{System.unique_integer([:positive])}"
+
+      log =
+        capture_log([level: :debug], fn ->
+          asking = joined!(browser, join)
+          create = %{"type" => "form", "event" => "create", "value" => "name=#{name}"}
+          asking = frame!(asking, "event", create)
+          _ = :sys.get_state(asking.page)
+          {:dictionary, kept} = Process.info(asking.page, :dictionary)
+          refute holds?([:erlang.term_to_binary({kept, :sys.get_state(asking.page)})], secret)
+          refute holds?([:erlang.term_to_binary(:sys.get_state(SystemLayer.Askers))], secret)
+          GenServer.stop(asking.page, {:shutdown, :closed})
+        end)
+
+      refute log =~ secret
+      refute holds?(metadata(:start) ++ metadata(:stop), secret)
+      refute holds?(spans(), secret)
+
+      assert {:ok, [%{ref: ref}]} = Arca.PendingConfirmations.list_open(actor, ctx.user_id)
+      Sanctum.TestContext.prove!(ctx, ref)
+      made? = fn -> Enum.any?(elem(Sanctum.ApiKey.list(ctx), 1), &(&1.name == name)) end
+
+      kept = Base.encode64(:crypto.hash(:sha256, secret))
+      assert holds?([:erlang.term_to_binary(:sys.get_state(SystemLayer.Askers))], kept)
+      {browser, join} = conn |> opened!("/api-keys") |> joining(kept)
+      joined!(browser, join)
+      refute made?.()
+
+      {browser, join} = conn |> opened!("/api-keys") |> joining(secret)
+      joined!(browser, join)
+      wait_until(made?, 2_000, "the key made by the page that joined with it")
+    end
+
+    test "is in no report of a join that crashed", %{conn: conn} do
+      secret = secret()
+      {browser, join} = conn |> opened!("/api-keys") |> joining(secret)
+      :ok = Supervisor.terminate_child(Cyfr.WebSupervisor, SystemLayer.Askers)
+      on_exit(fn -> Supervisor.restart_child(Cyfr.WebSupervisor, SystemLayer.Askers) end)
+
+      log = capture_log([level: :debug], fn -> frame!(browser, "phx_join", join) end)
+
+      assert log =~ "Last message"
+      assert log =~ @planted
+      refute log =~ secret
+      refute holds?(spans(), secret)
+    end
   end
 
   describe "a program's form, filled and sent" do

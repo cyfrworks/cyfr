@@ -279,8 +279,8 @@ defmodule PrismWeb.SystemLayer do
   record a page asked for (a session's, through the screen) confirmed, or
   finds one confirmed as it opens, whose page the person left, or did not
   come back within `@comes_back_ms`, cancels it and says, in front, that
-  the page that asked was closed, so nothing was changed: nothing else
-  could repeat it.
+  nothing was changed, since the page that asked was closed or lost its
+  connection: nothing else could repeat it.
 
   ## A question
 
@@ -705,26 +705,27 @@ defmodule PrismWeb.SystemLayer do
   end
 
   @doc """
-  The page's connection was lost and it came back as another process,
-  which holds the ask of `ref` now, `page` as `Askers` names it: this one
-  makes nothing of it.
+  The process this page had before its connection was lost has ended of it
+  only now, after the page came back: `page`, the page's asks or its
+  layer's as `Askers` names them, are taken up as `returned/1` does.
   """
-  @spec taken(Phoenix.LiveView.Socket.t(), String.t(), Askers.page()) ::
-          Phoenix.LiveView.Socket.t()
-  def taken(socket, ref, page) do
-    with {:layer, id} <- elem(page, tuple_size(page) - 1),
-         do: send_update(__MODULE__, id: id, taken: ref)
+  @spec away(Phoenix.LiveView.Socket.t(), Askers.page()) :: Phoenix.LiveView.Socket.t()
+  def away(socket, page) do
+    case elem(page, tuple_size(page) - 1) do
+      :page ->
+        returned(socket)
 
-    asks = Map.delete(asks(socket), Prompt.confirmation_id(ref))
-    Phoenix.Component.assign(socket, @asks, asks)
+      {:layer, id} ->
+        send_update(__MODULE__, id: id, away: true)
+        socket
+    end
   end
 
-  # This page of this person, as `Askers` knows it again: the view shown in
-  # its tab, whether the tab connected again or loaded again. `part` is the
-  # page's own asks or the layer's that holds them.
+  # This page of this person, as `Askers` knows it when it connects again.
+  # `part` is the page's own asks or the layer's that holds them.
   defp page(%{assigns: %{context: %Context{} = ctx}} = socket, part) do
-    if tab = PrismWeb.SystemLayer.Hook.tab(),
-      do: {ctx.instance, ctx.user_id, ctx.athanor_id, socket.view, tab, part}
+    if mark = PrismWeb.SystemLayer.Hook.page_mark(),
+      do: {ctx.instance, ctx.user_id, ctx.athanor_id, socket.view, mark, part}
   end
 
   defp page(_no_person, _part), do: nil
@@ -940,9 +941,9 @@ defmodule PrismWeb.SystemLayer do
     {:ok, socket}
   end
 
-  def update(%{taken: ref}, socket) do
-    held = Map.delete(socket.assigns.held, ref)
-    {:ok, socket |> assign(:held, held) |> drop_panel(ref)}
+  def update(%{away: true}, socket) do
+    {:noreply, socket} = CyfrWeb.ContextGuard.guard(socket, &{:noreply, take_back(&1)})
+    {:ok, socket}
   end
 
   def update(%{look: ref}, socket) do
@@ -977,7 +978,7 @@ defmodule PrismWeb.SystemLayer do
     {:noreply, socket} =
       CyfrWeb.ContextGuard.guard(
         socket,
-        &{:noreply, &1 |> take_back() |> listen() |> read_checklist()}
+        &{:noreply, &1 |> come_back() |> listen() |> read_checklist()}
       )
 
     {:ok, socket}
@@ -2471,34 +2472,33 @@ defmodule PrismWeb.SystemLayer do
   # once, as it comes back: each card where it stood, before the read of
   # what waits would draw its record as another client's. One confirmed
   # meanwhile is made once the page has read what it needs (`confirmed`).
-  defp take_back(%{assigns: %{back: true}} = socket), do: socket
+  defp come_back(%{assigns: %{back: true}} = socket), do: socket
+
+  defp come_back(socket),
+    do: if(connected?(socket), do: socket |> assign(:back, true) |> take_back(), else: socket)
 
   defp take_back(socket) do
-    if connected?(socket) do
-      socket
-      |> page({:layer, socket.assigns.id})
-      |> Askers.take_back()
-      |> Enum.reduce(assign(socket, :back, true), fn {ref, asked}, socket ->
-        case pending_entry(socket, ref) do
-          {:error, :not_pending} ->
-            Askers.let_go(ref)
-            socket
+    socket
+    |> page({:layer, socket.assigns.id})
+    |> Askers.take_back()
+    |> Enum.reduce(socket, fn {ref, asked}, socket ->
+      case pending_entry(socket, ref) do
+        {:error, :not_pending} ->
+          Askers.let_go(ref)
+          socket
 
-          read ->
-            entry = with({:ok, entry} <- read, do: entry, else: (_unread -> asked.entry))
+        read ->
+          entry = with({:ok, entry} <- read, do: entry, else: (_unread -> asked.entry))
 
-            if confirmed?(entry),
-              do: send_update(__MODULE__, id: socket.assigns.id, confirmed: ref)
+          if confirmed?(entry),
+            do: send_update(__MODULE__, id: socket.assigns.id, confirmed: ref)
 
-            socket
-            |> hold(asked.held, asked.prompt, entry)
-            |> reenabling(asked)
-            |> draw(asked.prompt)
-        end
-      end)
-    else
-      socket
-    end
+          socket
+          |> hold(asked.held, asked.prompt, entry)
+          |> reenabling(asked)
+          |> draw(asked.prompt)
+      end
+    end)
   end
 
   defp reenabling(socket, %{
@@ -4366,8 +4366,8 @@ defmodule PrismWeb.SystemLayer do
 
   defp status(%{status: {:ended, :left}} = panel),
     do:
-      "Confirmed, but the page that asked to #{asked_to(panel.entry)} was closed, " <>
-        "so nothing was changed. Ask for it again."
+      "Nothing was changed: the page that asked to #{asked_to(panel.entry)} was closed or " <>
+        "lost its connection. Ask for it again."
 
   defp status(%{status: {:refused, :asked_again}}),
     do: "The request changed, so it was asked for again. Nothing was changed."
