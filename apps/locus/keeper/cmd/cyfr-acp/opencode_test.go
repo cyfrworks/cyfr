@@ -496,8 +496,8 @@ func TestOpenCodesInstructionsAreTheAssistantsOwnBlock(t *testing.T) {
 // said nothing, failed, ended at a limit, asked the person or never ended
 // did not pass; nor does a model it does not have, or a session whose
 // removal is not shown. Settings it tells of late are awaited as long as the
-// check has time: past that it did not answer in time where it told of none,
-// and does not offer what it told of its settings without.
+// check has time, past which it did not answer in time; one missing from
+// those it told of is not offered, said well before the check's time ends.
 func TestOpenCodesCheckIsOneAnswerWithNoToolAndNothingKept(t *testing.T) {
 	for _, c := range []struct {
 		name, env, value, model string
@@ -528,7 +528,7 @@ func TestOpenCodesCheckIsOneAnswerWithNoToolAndNothingKept(t *testing.T) {
 			}
 			t.Setenv("TMPDIR", t.TempDir())
 			s := startOpenCode(t, "")
-			if c.value == "slow" || c.reason != "" {
+			if c.value == "slow" || c.value == "never" {
 				s.d.checkWait = 3 * time.Second
 			}
 			s.expect("hello")
