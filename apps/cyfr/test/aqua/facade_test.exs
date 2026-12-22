@@ -41,6 +41,8 @@ defmodule Aqua.FacadeTest do
     first_pack: 0,
     known_program: 2,
     mark_read: 3,
+    # Whether a program's list is asked for the name of a model in use.
+    model_named?: 2,
     model_status: 2,
     models: 1,
     models: 2,

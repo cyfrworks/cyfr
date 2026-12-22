@@ -504,6 +504,7 @@ func TestOpenCodesCheckIsOneAnswerWithNoToolAndNothingKept(t *testing.T) {
 	}{
 		{"the default", "", "", "", "ready", nil},
 		{"a model", "", "", "probe/think", "ready", nil},
+		{"its folder read late", "FAKE_LATE", "1", "probe/think", "ready", nil},
 		{"a model it lacks", "", "", "probe/none", "refused", nil},
 		{"a tool ran", "FAKE_CHECK", "tool", "", "refused", nil},
 		{"another model", "FAKE_CHECK", "model", "", "refused", nil},
@@ -554,6 +555,21 @@ func TestOpenCodesCheckIsOneAnswerWithNoToolAndNothingKept(t *testing.T) {
 				t.Fatalf("no folder is left: %v", left)
 			}
 		})
+	}
+}
+
+// OpenCode may answer a session before it has read the folder's own models:
+// a crew member's model it tells of after is started on, and listed.
+func TestOpenCodesModelToldAfterItsSessionIsStartedOnAndListed(t *testing.T) {
+	t.Setenv("FAKE_LATE", "1")
+	s := startOpenCode(t, "")
+	freshOpenCode(s, map[string]any{"model": "probe/think", "effort": "high"})
+	s.end()
+	l := startOpenCode(t, "")
+	l.expect("hello")
+	l.send(map[string]any{"t": "models", "id": "mdl_1"})
+	if models := l.expect("models")["models"].([]any); len(models) != 2 || fmt.Sprint(models[1].(map[string]any)["efforts"]) != "[low high]" {
+		t.Fatalf("the listing has the model told of after: %v", models)
 	}
 }
 

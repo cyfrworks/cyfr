@@ -3806,6 +3806,42 @@ defmodule Opus.BrainTest do
       assert %{account: :signed_in, unanswered: nil} = Brain.known(ctx, row.id, row.epoch)
     end
 
+    # When a sign-in ended well is known until the program says it needs one,
+    # to whatever it is asked.
+    test "a sign-in that ended well is known until the program says it is signed out",
+         %{fake: fake, ctx: ctx, row: row} do
+      finished = fn -> Brain.known(ctx, row.id, row.epoch).sign_in_finished end
+      status = fn -> Task.async(fn -> Brain.status(ctx, row.id, row.epoch) end) end
+      at = DateTime.utc_now()
+
+      owner = %{
+        instance: ctx.instance,
+        athanor_id: ctx.athanor_id,
+        server_id: row.id,
+        epoch: row.epoch
+      }
+
+      for {asks, says} <- [
+            {status, &account_of(&1, "signed_out")},
+            {fn -> Task.async(fn -> Brain.models(ctx, row.id) end) end,
+             &%{"t" => "refused", "id" => &1, "reason" => "Sign in", "account" => "signed_out"}}
+          ] do
+        Brain.forget_account(owner, at)
+        task = status.()
+        %{"id" => id} = once_driver!(fake, row)
+        say(fake, row, account_of(id, "unknown"))
+        assert {:ok, %{account: :unknown}} = Task.await(task, 10_000)
+        # Leaving its own terminal since says nothing of that sign-in.
+        Brain.forget_account(owner)
+        assert finished.() == at
+        task = asks.()
+        %{"id" => id} = once_driver!(fake, row)
+        say(fake, row, says.(id))
+        _ = Task.await(task, 10_000)
+        assert finished.() == nil
+      end
+    end
+
     # The end of a sign-in on the row's terminal, as its owner says it.
     defp signs_in!(ctx, row) do
       :ok =

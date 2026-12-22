@@ -280,6 +280,19 @@ test("one in a window over the page is not held: the scroll cannot move it", () 
   assert.equal(p.el.scrollTop, 64)
 })
 
+test("a terminal typed in is held itself, not the field xterm moves with its program's cursor", () => {
+  const p = page()
+  const terminal = p.node("terminal", 400)
+  const inTerminal = {field: true, closest: (selector) => (selector === ".xterm" ? terminal : null)}
+  const above = p.node("rows above the cursor", 0)
+  p.focus(p.node("xterm's field", 20, inTerminal))
+  p.patch(() => (above.h = 300))
+  assert.equal(p.el.scrollTop, 0)
+  const was = p.at(terminal)
+  p.patch(() => (p.rows.reason.h = 128))
+  assert.equal(p.at(terminal), was)
+})
+
 test("once gone, the page hears nothing", () => {
   const p = page({top: 64})
   p.point(p.rows.model)
