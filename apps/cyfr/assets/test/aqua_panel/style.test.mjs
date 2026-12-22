@@ -179,3 +179,13 @@ test("in the hand the head's name breaks between words alone, and a word longer 
   assert.match(name[1], /-webkit-line-clamp:\s*2;/)
   assert.doesNotMatch(name[1], /overflow-wrap:\s*anywhere|word-break:\s*break-all/)
 })
+
+test("in the hand a floating line's words end at a whole line with the mark, inside the height the line is given", () => {
+  const hand = CSS.slice(CSS.lastIndexOf("@media (width < theme(--breakpoint-desk))"))
+  const words = hand.match(/\.aqua-afloat \.text-read \{([^}]*)\}/)
+  assert.ok(words, "the hand's rule for a floating line's words")
+  assert.match(words[1], /-webkit-line-clamp:\s*2;/)
+  // The line's own padding, its name, the gap and two lines, in pixels.
+  const given = hand.match(/#aqua-panel-afloat-writing \{ max-height: (\d+)rem;/)
+  assert.ok(Number(given[1]) * 16 >= 28 + 20 + 6 + 2 * 26, `${given[1]}rem cuts the second line`)
+})

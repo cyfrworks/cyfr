@@ -277,7 +277,7 @@ test("under Settings only a part of Settings is before the person", () => {
   frame(GOING_MS + 100)
   assert.equal(ring.style.visibility, "hidden")
   assert.equal(el.dataset.away, "true")
-  assert.equal(page.foot(), "226px")
+  assert.equal(page.foot(), "240px")
 })
 
 // A page of Settings beside its list, `rows` the box of what the step
@@ -305,7 +305,7 @@ test("a list that leaves the card no room is read and pressed above it: the page
     const {card, ring, hook} = step()
     for (let n = 0; n < 4; n += 1) frame()
     const top = parseInt(card.style.top)
-    assert.equal(page.foot(), "226px", `${width}: the page gave the card its foot`)
+    assert.equal(page.foot(), "240px", `${width}: the page gave the card its foot`)
     assert.equal(page.room(), "")
     assert.ok(main.getBoundingClientRect().bottom <= top, `${width}: the card lies over the page`)
     assert.ok(parseInt(ring.style.top) + parseInt(ring.style.height) <= top, `${width}: the card lies over the ring`)
@@ -339,7 +339,7 @@ test("over Settings a card beside its target takes nothing of the page's end", (
   frame()
   assert.equal(tip.dataset.side, "below")
   assert.equal(page.foot(), "")
-  assert.equal(page.room(), "226px")
+  assert.equal(page.room(), "240px")
 })
 
 test("an offer nobody answered is drawn only where what it points at is", () => {
@@ -388,6 +388,55 @@ test("a target is brought below its scroller's top padding, clear of what stands
   it.rect = box(400, 30, 600, 80)
   frame()
   assert.equal(within.scrollTop, 1400 - 64 + 30 - 64, "one inside the padding is brought below it")
+})
+
+// The privacy note between the card and the message box: a tip there would
+// point at the note.
+test("the card's tip is drawn only where the ring is what it touches", () => {
+  const ring = box(3, 745, 384, 90)
+  const noted = cardPlace({ring, keep: box(3, 677, 384, 158), ...CARD, view: HAND, hand: true})
+  assert.equal(noted.side, "above")
+  assert.equal(noted.tip, null)
+  assert.equal(typeof cardPlace({ring, ...CARD, view: HAND, hand: true}).tip, "number")
+
+  globalThis.window.innerWidth = 390
+  globalThis.window.innerHeight = 844
+  page.on.set("#it", element(box(0, 750, 390, 80)))
+  page.on.set("#note", element(box(0, 680, 390, 70)))
+  const {tip} = step({keep: '["#note"]'})
+  frame()
+  assert.equal(tip.dataset.side, undefined)
+  page.on.delete("#note")
+  frame()
+  assert.equal(tip.dataset.side, "above")
+})
+
+test("the ring is left open where its page cuts the target, and closed where it ends in sight", () => {
+  const within = element(box(240, 0, 1200, 900), {scrolls: true})
+  const it = element(box(400, 100, 600, 1400), {parentElement: within})
+  page.on.set("#it", it)
+  const at = step()
+  frame()
+  assert.equal(at.ring.dataset.cut, "true")
+  // The server's answer to the same step leaves it so.
+  redrawn(at)
+  assert.equal(at.ring.dataset.cut, "true")
+  it.rect = box(400, 100, 600, 300)
+  frame()
+  assert.equal(at.ring.dataset.cut, undefined)
+})
+
+// Moved further it would cut the page's own words over it and show no end.
+test("a target too tall to be seen whole is left where it begins in sight, and brought up from the foot", () => {
+  const within = element(box(240, 0, 1200, 900), {scrolls: true})
+  const it = element(box(400, 300, 600, 1400), {parentElement: within})
+  page.on.set("#it", it)
+  step()
+  frame()
+  assert.equal(within.scrollTop, 0)
+  it.rect = box(400, 700, 600, 1400)
+  frame()
+  assert.equal(within.scrollTop, 700 - 24)
 })
 
 test("a press goes to the step's place, one thing after another, and a page opened again goes nowhere", () => {

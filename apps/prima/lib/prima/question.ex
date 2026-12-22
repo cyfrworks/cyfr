@@ -172,8 +172,9 @@ defmodule Prima.Question.Preview do
   `caller` (its text, `Prima.Question.Caller`); the `deadline`;
   whether a credential was `masked` in the summary or the operation; the
   `visitor`, the name of the person whose visit of a shared tincture ran
-  (nil for any other run); and whether the tincture the run is of is
-  `shared` now. It carries no sentence: the words are the surface's, as
+  (nil for any other run); whether the tincture the run is of is
+  `shared` now; and the title of the `thread` whose turn, or a run of it,
+  asks (nil for any other run). It carries no sentence: the words are the surface's, as
   `Prima.Confirmation.Preview`'s are.
   """
 
@@ -191,7 +192,8 @@ defmodule Prima.Question.Preview do
     :deadline,
     :masked,
     :visitor,
-    :shared
+    :shared,
+    :thread
   ]
 
   @enforce_keys @fields
@@ -209,7 +211,8 @@ defmodule Prima.Question.Preview do
           deadline: DateTime.t(),
           masked: boolean(),
           visitor: String.t() | nil,
-          shared: boolean()
+          shared: boolean(),
+          thread: String.t() | nil
         }
 
   @doc "The preview's JSON map, its deadline in RFC 3339, UTC."

@@ -5201,7 +5201,7 @@ async function stepWalkthrough(page, name) {
   // What Aqua reads of shared threads is told beside the message box until
   // it is dismissed: the person of this proof has not.
   const told = seen[1].kept.length > 0;
-  const held = told && seen.every((step, i) => step.round && step.whole && step.kept.every(Boolean) && (step.beside || (step.corner && [3, 6, 9].includes(i))));
+  const held = told && seen.every((step, i) => step.round && step.whole && step.kept.every(Boolean) && (step.beside || (step.corner && [3, 8, 9].includes(i))));
   note("walkthrough", name, held && live && across && left && stands && (name !== "chromium" || (inSettings && tabs)),
     { steps: seen, over_settings_in_its_dialog: inSettings, tab_by_the_folded_part: tabs, page_beside_is_live_and_reload_resumes: live, back_and_reload_across_the_jump: across, escape: { on: own.title, card_gone: left, settings_stands: stands } });
 }

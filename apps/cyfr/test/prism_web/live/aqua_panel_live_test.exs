@@ -3452,6 +3452,26 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "the panel's header follows a thread Aqua renames while it is shown", %{conn: conn, me: me} do
+    workspace = workspace!(me, "Moon report")
+    panel = child!(desktop!(conn), "aqua-panel")
+    show!(panel, workspace.id)
+    assert has_element?(panel, "#aqua-panel-day-name", "Moon report")
+
+    {:ok, _} =
+      Threads.update(Sanctum.Context.actor(me), workspace.id, %{title: "Moon landing sites"})
+
+    Aqua.ThreadList.changed(me, workspace.id)
+
+    wait_until(
+      fn -> has_element?(panel, "#aqua-panel-day-name", "Moon landing sites") end,
+      5_000,
+      "the header to take the new title"
+    )
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "a canvas's aqua setting opens the thread its ref names: an earlier day's or a crew member's, and a workspace thread's with its canvas shown",
        %{conn: conn, mine: mine, me: me} do
     actor = Sanctum.Context.actor(me)

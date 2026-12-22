@@ -713,7 +713,8 @@ defmodule Sanctum.Questions do
   the module doc says, and `[]` for every other line. A preview names
   the person visiting when the question is a visit's, and says whether
   the tincture the run is of is shared now: an "always" on its line
-  lets every visit through too.
+  lets every visit through too. A question a turn asks, or a run of one,
+  names the thread the turn works for, by its title as it is now.
   """
   @spec pending(Context.t(), String.t() | nil) :: {:ok, [map()]} | {:error, term()}
   def pending(%Context{} = ctx, ref \\ nil) when is_nil(ref) or is_binary(ref) do
@@ -728,13 +729,14 @@ defmodule Sanctum.Questions do
 
   defp shown(ctx, rows) do
     with {:ok, shared} <- shared_tinctures(ctx),
-         {:ok, callers} <- caller_names(ctx, rows) do
+         {:ok, callers} <- caller_names(ctx, rows),
+         {:ok, threads} <- Store.thread_titles(Context.actor(ctx), Enum.map(rows, & &1.ref)) do
       visitors = visitor_names(ctx, rows)
 
       shown(
         ctx,
         rows,
-        &preview(&1, Map.get(visitors, &1.visitor_id), shared),
+        &preview(&1, Map.get(visitors, &1.visitor_id), shared, Map.get(threads, &1.ref)),
         &Map.get(callers, &1.caller)
       )
     end
@@ -2080,7 +2082,7 @@ defmodule Sanctum.Questions do
     end
   end
 
-  defp preview(row, visitor, shared) do
+  defp preview(row, visitor, shared, thread) do
     {:ok, asker} = Prima.EntryRef.parse(row.reagent_ref)
 
     %Preview{
@@ -2095,7 +2097,8 @@ defmodule Sanctum.Questions do
       deadline: row.deadline,
       masked: row.masked,
       visitor: visitor,
-      shared: shared?(row.caller, shared)
+      shared: shared?(row.caller, shared),
+      thread: thread
     }
   end
 

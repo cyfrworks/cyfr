@@ -4670,8 +4670,11 @@ defmodule PrismWeb.ShellLive do
   defp emoji_from_hint(_), do: nil
 
   # Every prompt the shell shows is its own: the fallback's notice,
-  # a credential entry, a frame's request.
+  # a credential entry, a frame's request. A share's sheet is followed by
+  # nothing here: the hook says it was made.
   @impl PrismWeb.SystemLayer.Hook
+  def system_layer_report("share-" <> _digest, _outcome, _socket), do: :pass
+
   def system_layer_report(id, outcome, socket) when is_binary(id),
     do: {:noreply, closed(socket, id, outcome)}
 

@@ -162,6 +162,79 @@ async function shown(dataset = openPrompt()) {
   await flush()
 }
 
+// A card that opened between two letters took the rest of a message, and
+// the Enter that would have sent it, from the box it was typed in.
+describe("a prompt that comes while the person types in the page", () => {
+  const TYPING_MS = 1000
+  const box = {name: "message"}
+  const type = (inputType = "insertText") => {
+    doc.activeElement = box
+    const event = Object.assign(new Event("input"), {inputType})
+    Object.defineProperty(event, "target", {value: box})
+    doc.dispatchEvent(event)
+  }
+  const comes = async () => {
+    hook.el.dataset = openPrompt()
+    hook.updated()
+    await flush()
+  }
+  let now
+
+  beforeEach(() => {
+    Object.assign(doc, {fullscreenElement: null, pointerLockElement: null})
+    now = 0
+    mock.timers.enable({apis: ["setTimeout"]})
+    mount({open: "false"}, {clock: () => now})
+  })
+  afterEach(() => mock.timers.reset())
+  const pass = async (ms) => {
+    now += ms
+    mock.timers.tick(ms)
+    await flush()
+  }
+
+  test("waits for the pause after the last letter, however long the typing goes on", async () => {
+    type()
+    await comes()
+    for (let i = 0; i < 5; i++) {
+      await pass(TYPING_MS - 1)
+      assert.deepEqual([dialog.open, doc.activeElement], [false, box])
+      type()
+    }
+    await pass(TYPING_MS)
+    assert.equal(dialog.open, true)
+  })
+
+  test("comes at once when the form was sent", async () => {
+    type()
+    doc.dispatchEvent(new Event("submit"))
+    await comes()
+    assert.equal(dialog.open, true)
+  })
+
+  test("comes at once when the person has left the field", async () => {
+    type()
+    doc.activeElement = null
+    await comes()
+    assert.equal(dialog.open, true)
+  })
+
+  test("comes at once after a pick from a list, which is no typing", async () => {
+    type(null)
+    await comes()
+    assert.equal(dialog.open, true)
+  })
+
+  test("one answered elsewhere while it waited never shows", async () => {
+    type()
+    await comes()
+    hook.el.dataset = {open: "false"}
+    hook.updated()
+    await pass(TYPING_MS)
+    assert.equal(dialog.open, false)
+  })
+})
+
 // Walk 20, D31: a share's sheet and the page's card of the same record both
 // stood on the screen, each with its own Confirm.
 describe("one record drawn by two layers of a page", () => {

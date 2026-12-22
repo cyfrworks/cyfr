@@ -703,7 +703,7 @@ defmodule PrismWeb.VaultLive do
     # The share made is marked where it stands among the person's shares.
     case Enum.reject(socket.assigns.shares, &MapSet.member?(before, &1.id)) do
       [%{id: id} | _] -> {:noreply, assign(socket, :made, id)}
-      [] -> {:noreply, put_flash(socket, :info, "Shared.")}
+      [] -> {:noreply, Share.made(socket)}
     end
   end
 

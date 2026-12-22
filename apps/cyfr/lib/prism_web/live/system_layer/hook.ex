@@ -19,7 +19,8 @@ defmodule PrismWeb.SystemLayer.Hook do
     * the default — every other report is the view's held asks'
       (`PrismWeb.SystemLayer.reported/2`): a change it asked for that was
       confirmed is repeated by the view's `c:system_layer_repeat/4`, and a
-      change that ended lets its secret go. A report the view holds
+      change that ended lets its secret go; a share its sheet made is said
+      (`PrismWeb.SystemLayer.Share.made/1`). A report the view holds
       nothing under, the layer's refusal of a malformed prompt (`id`
       nil) among them, changes nothing and is said nowhere.
 
@@ -27,10 +28,14 @@ defmodule PrismWeb.SystemLayer.Hook do
   back as `{:system_layer_ask, event, params}`, the event and params the
   view named as it asked, and runs as that event (`handle_event/3`).
 
-  Only a view's mount can read which app its page is drawn in, and a
-  component's cannot. The hook reads it before the layer mounts and keeps
-  it for the view's process (`older_app?/0`), so the layer knows it before
-  it draws its first card.
+  A page that lost its connection and came back takes up the changes it
+  still waits on (`PrismWeb.SystemLayer.returned/1`) as it mounts.
+
+  Only a view's mount can read which app its page is drawn in and what
+  its page is known by, and a component's cannot. The hook reads both
+  before the layer mounts and keeps them for the view's process
+  (`older_app?/0`, `page_mark/0`), so the layer knows them before it draws
+  its first card.
 
   The hook is mounted after `CyfrWeb.ContextGuard`, so the guard's
   freshness rule has run on the view's context before a report can
@@ -44,6 +49,7 @@ defmodule PrismWeb.SystemLayer.Hook do
   alias PrismWeb.SystemLayer
 
   @older_app {__MODULE__, :older_app}
+  @page_mark {__MODULE__, :page_mark}
 
   @doc """
   A report on a prompt the view placed and follows itself: `{:noreply,
@@ -73,6 +79,9 @@ defmodule PrismWeb.SystemLayer.Hook do
         DeviceUnlockController.older_app?(LiveView.get_connect_info(socket, :user_agent))
 
     Process.put(@older_app, older)
+    mark = LiveView.connected?(socket) && LiveView.get_connect_params(socket)["page_secret"]
+    Process.put(@page_mark, if(is_binary(mark), do: mark))
+    socket = if LiveView.connected?(socket), do: SystemLayer.returned(socket), else: socket
     {:cont, LiveView.attach_hook(socket, __MODULE__, :handle_info, &on_info/2)}
   end
 
@@ -82,6 +91,15 @@ defmodule PrismWeb.SystemLayer.Hook do
   """
   @spec older_app?() :: boolean()
   def older_app?, do: Process.get(@older_app, false)
+
+  @doc """
+  What the page of the view this process runs is known by across its
+  reconnects: the digest `CyfrWeb.LiveSerializer` makes of the secret the
+  page keeps in its memory (`assets/js/page_secret.js`), from which nobody
+  can join as that page; nil for a page that is not connected or sent none.
+  """
+  @spec page_mark() :: String.t() | nil
+  def page_mark, do: Process.get(@page_mark)
 
   defp on_info({:system_layer, id, outcome} = report, socket) do
     case SystemLayer.relayed(socket, report) do
@@ -103,6 +121,9 @@ defmodule PrismWeb.SystemLayer.Hook do
     end
   end
 
+  defp on_info({:system_layer_away, page}, socket),
+    do: {:halt, SystemLayer.away(socket, page)}
+
   defp on_info(_message, socket), do: {:cont, socket}
 
   defp own(%Socket{view: view} = socket, id, outcome) do
@@ -110,6 +131,9 @@ defmodule PrismWeb.SystemLayer.Hook do
       do: view.system_layer_report(id, outcome, socket),
       else: :pass
   end
+
+  defp reported(socket, {:system_layer, "share-" <> _digest, :confirmed}),
+    do: SystemLayer.Share.made(socket)
 
   defp reported(socket, report) do
     case SystemLayer.reported(socket, report) do

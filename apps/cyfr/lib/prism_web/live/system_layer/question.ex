@@ -26,10 +26,13 @@ defmodule PrismWeb.SystemLayer.Question do
       drawn apart from CYFR's, so a summary that reads like CYFR speaking
       is still seen as the reagent's.
 
-  Every part is plain escaped text. Under it, Details, closed as each
-  card opens and left as the person sets it while the card is shown, and
-  beside it the time the question still waits, which the browser counts
-  down each second from the deadline. Opened, Details shows the exact
+  Every part is plain escaped text. Under it, for a turn's question, the
+  title of the thread it asks from, which Aqua may have worded: a quoted
+  name in the line's own plain weight, cut short, the whole of it in its
+  tooltip, so it is not read as CYFR's own words. Then Details, closed as
+  each card opens and left as the person sets it while the card is shown,
+  and beside it the time the question still waits, which the browser
+  counts down each second from the deadline. Opened, Details shows the exact
   operation of this one call, as plain escaped text with its line breaks
   kept, set apart by its own border, in a region of a fixed height that
   scrolls on its own, so no length of text moves the frame or the
@@ -95,6 +98,7 @@ defmodule PrismWeb.SystemLayer.Question do
   use Phoenix.Component
 
   import PrismWeb.CoreComponents, only: [button_class: 1, local_time: 1]
+  import PrismWeb.DisplayHelpers, only: [truncate: 2]
   import PrismWeb.Drawings, only: [icon: 1]
 
   alias Phoenix.LiveView.JS
@@ -564,6 +568,14 @@ defmodule PrismWeb.SystemLayer.Question do
       data-line={@line && elem(@line, 0)}
       data-state={@subject.state}
     >
+      <p
+        :if={@subject.thread}
+        class="mb-3 text-note text-text-secondary [overflow-wrap:anywhere]"
+        data-test="question-thread"
+      >
+        In the thread
+        <span title={@subject.thread}>“<bdi>{truncate(@subject.thread, 48)}</bdi>”</span>
+      </p>
       <%!-- The strongest words the layer has: the value leaves CYFR's
         hands for the reagent's. --%>
       <p

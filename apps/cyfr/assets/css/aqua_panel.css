@@ -538,5 +538,12 @@
    * cut, as on the desk. */
   .aqua-afloat { left: 0; top: calc(var(--hand-head, 0px) + 8px); bottom: auto; width: 100vw; max-height: 12.5rem; }
   #aqua-panel-afloat-lines > *,
-  #aqua-panel-afloat-writing { max-height: 6rem; overflow: hidden; }
+  #aqua-panel-afloat-writing { max-height: 7rem; overflow: hidden; }
+  .aqua-afloat .text-read {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+  .aqua-afloat .prose > :first-child { margin-top: 0; }
 }

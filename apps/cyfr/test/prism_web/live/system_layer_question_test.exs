@@ -402,6 +402,21 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end_views()
     end
 
+    # The foot sticks to the end of what scrolls (`sticky bottom-0` within the
+    # card's own scroller), so nothing the card shows pushes its no away.
+    test "keeps Don't allow in view whatever it shows, in a foot the rest scrolls under", setup do
+      view = screen!(setup)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
+      shows!(view, Prompt.question_id(ref))
+
+      foot = ~s([data-kind="question"].overflow-y-auto > .sticky.bottom-0)
+      html = render(view)
+      assert [_no] = find(html, foot <> ~s( [data-test="prompt-dismiss"]))
+      assert [_no] = find(html, ~s([data-test="prompt-dismiss"]))
+      assert find(html, foot <> " details") == []
+      end_views()
+    end
+
     test "takes focus on its sentence, then Tab to the cross, Details, its operation and the groups",
          setup do
       view = screen!(setup)

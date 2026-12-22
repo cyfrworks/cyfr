@@ -118,10 +118,11 @@ defmodule PrismWeb.WalkthroughTest do
              {:strip, "#open-settings"}
            ]
 
-    assert hd(page).unset.title == "Let's set up Aqua"
+    # Setting Aqua up is where it ends, so Done leaves them at it.
+    assert List.last(page).unset.title == "Let's set up Aqua"
 
     assert Enum.map(page, & &1.place) ==
-             ["/aqua", "/aqua", "/aqua", "/aqua#aqua-permissions"]
+             ["/aqua", "/aqua", "/aqua#aqua-permissions", "/aqua"]
 
     # Aqua's page's own are those same steps, so the first goes on there
     # under its one count.
@@ -145,18 +146,21 @@ defmodule PrismWeb.WalkthroughTest do
 
     assert root.("data-place") == ["strip"]
     press(view, "next")
-    assert has_element?(view, "#walkthrough-title", "Let's set up Aqua")
+    assert has_element?(view, "#walkthrough-title", "The crew")
     assert has_element?(view, ".walkthrough-count", "7 of 10")
     assert root.("data-page") == [athanor_path("/aqua")]
 
-    for {title, n} <- [{"The crew", 8}, {"What Aqua remembers", 9}, {"Tool Permissions", 10}] do
+    # A folded part's step leads to its own address, which opens it.
+    for {title, n, page} <- [
+          {"What Aqua remembers", 8, "/aqua"},
+          {"Tool Permissions", 9, "/aqua#aqua-permissions"},
+          {"Let's set up Aqua", 10, "/aqua"}
+        ] do
       press(view, "next")
       assert has_element?(view, "#walkthrough-title", title)
       assert has_element?(view, ".walkthrough-count", "#{n} of 10")
+      assert root.("data-page") == [athanor_path(page)]
     end
-
-    # The last leads to the part's own address, which opens it.
-    assert root.("data-page") == [athanor_path("/aqua#aqua-permissions")]
   end
 
   test "each card has Back, Skip and Next, the first no Back, and the last Back and Done", %{
@@ -209,7 +213,7 @@ defmodule PrismWeb.WalkthroughTest do
       for {%{waits: waits} = step, n} <- Enum.with_index(Walkthrough.steps("first")),
           do: {n, step, step[:unset] || waits}
 
-    assert for({n, _step, _unset} <- promising, do: n) == [0, 1, 4, 6]
+    assert for({n, _step, _unset} <- promising, do: n) == [0, 1, 4, 9]
 
     for {n, step, unset} <- promising do
       refute unset.title <> unset.words =~ ~r/\bask\b/i, "#{step.title}: invites a message"
@@ -329,14 +333,14 @@ defmodule PrismWeb.WalkthroughTest do
     Cyfr.Test.ScriptedBackends.stands!(actor, row, account: account)
   end
 
-  # Card 7 away from Aqua's page: the step is not come to again, so what
+  # The last card away from Aqua's page: the step is not come to again, so what
   # its card says is read as the browser says its target left the screen.
   test "back on the main screen, the card of Aqua's page says how Aqua stands by then", %{
     conn: conn,
     user: user
   } do
-    step = Enum.at(Walkthrough.steps("first"), 6)
-    keep!(user, %{"walkthrough" => 6})
+    step = List.last(Walkthrough.steps("first"))
+    keep!(user, %{"walkthrough" => 9})
     view = desktop!(conn)
     assert shows?(view, step.unset)
 
@@ -354,7 +358,7 @@ defmodule PrismWeb.WalkthroughTest do
 
     # No press, so nothing moved and the step kept is the same.
     assert has_element?(view, ~s(#walkthrough[data-moves="0"]))
-    assert kept(user) == 6
+    assert kept(user) == 9
 
     # And opened anew, it says so from the start.
     known!(ctx, :signed_in)

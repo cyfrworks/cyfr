@@ -63,6 +63,7 @@ defmodule PrismWeb do
       SetupLive,
       SharedAttachmentController,
       ShellLive,
+      SystemLayer.Askers,
       TipsLive,
       VaultLive,
       WebhooksLive

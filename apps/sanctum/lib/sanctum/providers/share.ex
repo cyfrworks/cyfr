@@ -467,6 +467,7 @@ defmodule Sanctum.Providers.Share do
 
     case Shares.create(ctx, params) do
       {:ok, share} -> {:ok, %{share: share}}
+      {:error, :already_shared} -> {:error, already_shared(params.audience)}
       {:error, reason} -> {:error, fmt(reason)}
     end
   end
@@ -491,6 +492,9 @@ defmodule Sanctum.Providers.Share do
       case Shares.set_audience(ctx, params) do
         {:ok, change} ->
           {:ok, Map.merge(%{status: "updated", share_id: id}, change_answer(change))}
+
+        {:error, :already_shared} ->
+          {:error, already_shared(params.audience)}
 
         {:error, reason} ->
           {:error, fmt(reason)}
@@ -658,6 +662,13 @@ defmodule Sanctum.Providers.Share do
         "expected_required: #{action} names the audience it was decided against, " <>
           "as expected"}}
 
+  # A second share of one source to one audience, as the person who made
+  # the first reads it.
+  defp already_shared("everyone"),
+    do: {:conflict, "It is already shared with everyone on this CYFR."}
+
+  defp already_shared("thread"), do: {:conflict, "It is already shared with that thread."}
+
   # The confirmation signal, whose id the surface confirms, and the typed
   # refusals the gate's vocabulary renders pass as they are.
   defp fmt({:confirmation_required, payload} = signal)
@@ -715,9 +726,6 @@ defmodule Sanctum.Providers.Share do
     do:
       {:invalid_argument,
        "not_member: a thread audience names an active shared thread you sit in"}
-
-  defp fmt(:already_shared),
-    do: {:conflict, "already_shared: the entry or tincture is already shared with that audience"}
 
   defp fmt(:invalid_caps),
     do:

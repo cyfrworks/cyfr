@@ -135,7 +135,7 @@ defmodule PrismWeb.SystemLayer.Share do
       </fieldset>
       <fieldset class="space-y-2" data-test="share-caps" disabled={@sharing}>
         <legend class="text-note font-semibold">Daily caps</legend>
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-2 items-end gap-3">
           <label class="block text-label text-text-secondary">
             Each person, per day
             <input
@@ -390,6 +390,10 @@ defmodule PrismWeb.SystemLayer.Share do
     pair = <<byte_size(source)::32, source::binary, thread::binary>>
     "share-" <> Prima.Digest.sha256_hex(pair)
   end
+
+  @doc "What the page a sheet was opened from says once its share is made."
+  @spec made(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
+  def made(socket), do: Phoenix.LiveView.put_flash(socket, :info, "Shared.")
 
   @doc """
   Whether `preset` is one a share prompt of `source` may carry: the

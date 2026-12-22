@@ -163,6 +163,7 @@ defmodule Sanctum.QuestionsTest do
         ctx.instance,
         Map.merge(lineage, %{
           id: id,
+          turn_id: Keyword.get(opts, :turn_id),
           root_execution_id: root,
           reference: Keyword.get(opts, :reference, @reagent),
           user_id: ctx.user_id,
@@ -1515,12 +1516,48 @@ defmodule Sanctum.QuestionsTest do
                "deadline" => DateTime.to_iso8601(row(person.ctx, ref).deadline),
                "masked" => false,
                "visitor" => nil,
-               "shared" => false
+               "shared" => false,
+               "thread" => nil
              }
 
       assert {:ok, %{questions: [%{ref: ^ref}]}} = call(person.ctx, "pending", %{"ref" => ref})
       assert {:ok, %{questions: []}} = call(person.ctx, "pending", %{"ref" => "q_other"})
       _ = run
+    end
+
+    # What a reagent asks in a turn's run is asked from the turn's thread,
+    # by a run under that run too; a run no turn started is asked from none.
+    test "pending names the thread whose turn started the asking run, and none for another run",
+         person do
+      actor = Context.actor(person.ctx)
+
+      {:ok, thread} =
+        Arca.Repo.locking_transaction(fn ->
+          Arca.ThreadStorage.insert_thread!(actor, %{
+            kind: "workspace",
+            title: "Grandmother's birthday",
+            workspace_state: "open"
+          })
+        end)
+
+      {:ok, %{turn: turn}} =
+        Arca.TurnStorage.accept_message(actor, thread.id, %{
+          message: %{author: person.ctx.user_id, sent_by: "person", content: "plan it"},
+          turn: %{agent: "aqua", requested_by: person.ctx.user_id, origin: :interactive}
+        })
+
+      root = run!(person, turn_id: turn.id, caller: "agent:aqua")
+      under = run!(person, parent: root, caller: "agent:aqua")
+      own = run!(person)
+
+      threads =
+        for run <- [root, under, own] do
+          assert {:pending, ref} = Questions.ask(asking(person.ctx), run, 1, request())
+          assert {:ok, %{questions: [entry]}} = call(person.ctx, "pending", %{"ref" => ref})
+          entry.preview["thread"]
+        end
+
+      assert threads == ["Grandmother's birthday", "Grandmother's birthday", nil]
     end
 
     # A card names the schedule, webhook or key that started a run by the

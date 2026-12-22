@@ -438,11 +438,6 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp stop_ends(_ctx, _thread), do: false
 
-  # Whether the pane's Stop ends something: a turn of the thread running,
-  # paused or queued, or what the stop ends under a workspace thread.
-  defp stoppable?(%{running: running, paused: paused, queued: queued, stop_ends: stop_ends}),
-    do: running or paused or queued > 0 or stop_ends
-
   # Everything the pane knows of one thread — its rows, the runner's live
   # state and the subscription that keeps them current — replacing what it
   # knew of the last: the tape, the cards, the draft, its files among it,
@@ -1007,20 +1002,27 @@ defmodule PrismWeb.ThreadPaneLive do
     end
   end
 
-  def handle_event("stop", _params, socket) do
-    case socket.assigns.thread do
-      nil ->
-        {:noreply, socket}
+  # The stop answers once everything it ends has ended, seconds for a
+  # program, so it runs off the event and to its end: the press is seen at
+  # once, and the pane goes on drawing what the thread announces.
+  def handle_event(
+        "stop",
+        _params,
+        %{assigns: %{thread: %{id: id}, cancel_requested: false}} = socket
+      ) do
+    ctx = socket.assigns.context
+    tag = CyfrWeb.ContextGuard.capture(ctx)
+    stop = fn -> PrismWeb.Ops.call_tool(ctx, "thread.stop", %{"thread" => id}) end
 
-      thread ->
-        {:noreply,
-         run(
-           socket,
-           &PrismWeb.Ops.call_tool(&1, "thread.stop", %{"thread" => thread.id}),
-           cancel_requested: true
-         )}
-    end
+    {:noreply,
+     socket
+     |> assign(:cancel_requested, true)
+     |> start_async(:stop, fn -> {tag, id, PrismWeb.Ops.run_to_end(ctx.instance, stop)} end,
+       supervisor: Prism.TaskSupervisor
+     )}
   end
+
+  def handle_event("stop", _params, socket), do: {:noreply, socket}
 
   # The person's word to go on without the session its program did not
   # answer for: nothing is sent, and the thread's next turn starts anew.
@@ -1304,7 +1306,7 @@ defmodule PrismWeb.ThreadPaneLive do
   # The thread shown as the person's list announces it, read again: a
   # workspace thread's state and whether work remains in it on every
   # announcement, a daily thread when archived or taken out of the
-  # archive by new work. A Stop asked is done asking once it ends nothing.
+  # archive by new work.
   def handle_info(
         %ThreadListed{kind: kind, id: id, archived: archived},
         %{assigns: %{thread: %{id: id, archived_at: at} = thread}} = socket
@@ -1316,8 +1318,6 @@ defmodule PrismWeb.ThreadPaneLive do
       socket
       |> assign(:thread, thread)
       |> assign(:stop_ends, stop_ends(socket.assigns.context, thread))
-
-    socket = update(socket, :cancel_requested, &(&1 and stoppable?(socket.assigns)))
 
     if kind == :workspace, do: {:noreply, reread_works(socket, [id])}, else: {:noreply, socket}
   end
@@ -1352,9 +1352,13 @@ defmodule PrismWeb.ThreadPaneLive do
 
   def handle_info(%ThreadListed{}, socket), do: {:noreply, socket}
 
-  # The host's layer reporting how a yes or no of the pane's ended: its
-  # yes reached the pane as its act's event, so the report says nothing
-  # more.
+  # The host's layer reporting that the sheet this pane opened made its
+  # share.
+  def handle_info({:system_layer, "share-" <> _digest, :confirmed}, socket),
+    do: {:noreply, PrismWeb.SystemLayer.Share.made(socket)}
+
+  # And how a yes or no of the pane's ended: its yes reached the pane as
+  # its act's event, so the report says nothing more.
   def handle_info({:system_layer, _id, _outcome}, socket), do: {:noreply, socket}
 
   # The yes of an ask of the pane's, as it named its act.
@@ -2052,11 +2056,10 @@ defmodule PrismWeb.ThreadPaneLive do
   defp label(%{"title" => title}) when is_binary(title), do: title
   defp label(_room), do: ""
 
-  # A thread verb for the current member, through the tool surface;
-  # `assigns` are applied when it answers.
-  defp run(socket, fun, assigns \\ []) do
+  # A thread verb for the current member, through the tool surface.
+  defp run(socket, fun) do
     case fun.(socket.assigns.context) do
-      {:ok, _} -> assign(socket, assigns)
+      {:ok, _} -> socket
       {:error, reason} -> put_flash(socket, :error, "Could not do that: #{error_message(reason)}")
     end
   end
@@ -2458,6 +2461,24 @@ defmodule PrismWeb.ThreadPaneLive do
   # ============================================================================
   # Render
   # ============================================================================
+
+  @impl true
+  def handle_async(:stop, {:ok, {tag, id, answer}}, socket),
+    do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, stopped(&1, id, answer)})
+
+  # Only the server stopping ends it (`PrismWeb.Ops.run_to_end/2`).
+  def handle_async(:stop, {:exit, _reason}, socket), do: {:noreply, socket}
+
+  # What the stop ended the thread has announced; the pane may show
+  # another thread by now, whose own Stop this answer says nothing of.
+  defp stopped(socket, id, answer) do
+    socket =
+      if match?(%{id: ^id}, socket.assigns.thread),
+        do: assign(socket, :cancel_requested, false),
+        else: socket
+
+    run(socket, fn _ctx -> answer end)
+  end
 
   @impl true
   def render(assigns) do
@@ -3567,6 +3588,7 @@ defmodule PrismWeb.ThreadPaneLive do
       phx-click="stop"
       title="Stop this turn; what waits behind it is dropped"
       class={button_class("danger", "sm")}
+      disabled={@cancel_requested}
     >
       {if @cancel_requested, do: "Cancelling…", else: "Stop"}
     </button>

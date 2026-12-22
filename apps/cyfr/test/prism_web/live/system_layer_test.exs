@@ -352,7 +352,7 @@ defmodule PrismWeb.SystemLayerTest do
   # (`PrismWeb.SystemLayer`'s askers): the test process stands for it.
   defp asking!(id) do
     ref = Prima.Confirmation.ref(id)
-    {:ok, _owner} = Registry.register(PrismWeb.SystemLayer.Askers, ref, nil)
+    :ok = PrismWeb.SystemLayer.Askers.hold(ref)
     ref
   end
 
@@ -1277,8 +1277,8 @@ defmodule PrismWeb.SystemLayerTest do
       wait_until(
         fn ->
           render(other) =~
-            "Confirmed, but the page that asked to add the credential #{name} was closed, " <>
-              "so nothing was changed. Ask for it again."
+            "Nothing was changed: the page that asked to add the credential #{name} was closed " <>
+              "or lost its connection. Ask for it again."
         end,
         2_000,
         "the other page saying nothing was changed"
@@ -1315,7 +1315,7 @@ defmodule PrismWeb.SystemLayerTest do
       |> render_submit()
 
       wait_until(fn -> state_of(ctx, ref) == "consumed" end, 2_000, "the change made")
-      refute render(other) =~ "was closed, so nothing was changed"
+      refute render(other) =~ "Nothing was changed"
     end
 
     # The review's D (round 2): another page that handles the proof only
@@ -1356,7 +1356,7 @@ defmodule PrismWeb.SystemLayerTest do
         "the other page's card for the record gone"
       )
 
-      refute render(other) =~ "was closed, so nothing was changed"
+      refute render(other) =~ "Nothing was changed"
       assert state_of(ctx, ref) == "consumed"
       {:ok, entries} = Sanctum.Vault.list(ctx)
       assert Enum.any?(entries, &(&1.name == name))
@@ -1749,7 +1749,7 @@ defmodule PrismWeb.SystemLayerTest do
         "the other page's card for the record gone"
       )
 
-      refute render(other) =~ "was closed, so nothing was changed"
+      refute render(other) =~ "Nothing was changed"
     end
 
     test "a held request cancelled where the page never heard of it: the next ask is refused " <>
@@ -2523,7 +2523,7 @@ defmodule PrismWeb.SystemLayerTest do
         )
 
       assert open_prompt(view) == Prompt.confirmation_id(ref)
-      assert render(view) =~ "was closed, so nothing was changed. Ask for it again."
+      assert render(view) =~ "was closed or lost its connection. Ask for it again."
       {:ok, row} = Arca.PendingConfirmations.get(Context.actor(other), ref)
       assert row.state == "cancelled"
       end_views()
@@ -3515,6 +3515,348 @@ defmodule PrismWeb.SystemLayerTest do
     defp api_keys(local) do
       {:ok, keys} = Sanctum.ApiKey.list(local)
       keys
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # A page whose connection was lost
+  # ---------------------------------------------------------------------------
+
+  describe "a page that lost its connection while its change waits" do
+    # A phone drops the page behind the passkey's tab, and takes it up again
+    # as another process once that tab closes. The page is the same by what
+    # it joins with, which `CyfrWeb.LiveSerializer` makes of its secret.
+    setup %{conn: conn} do
+      user = test_user()
+      conn = log_in_user(conn, user)
+      ctx = person_context(user, seated_athanor())
+      # Not a wait of these tests, which end or bring back each page: the
+      # time a page still away has.
+      Prima.Test.Env.put_app_env(:cyfr, :asker_comes_back_ms, 60_000)
+      %{conn: conn, ctx: ctx}
+    end
+
+    defp page!(conn, page, path) do
+      {view, _html} =
+        conn
+        |> Phoenix.LiveViewTest.put_connect_params(%{"page_secret" => page})
+        |> mount_athanor(path)
+
+      view
+    end
+
+    defp ends!(view, how) do
+      Process.flag(:trap_exit, true)
+      watched = Process.monitor(view.pid)
+      GenServer.stop(view.pid, {:shutdown, how})
+      assert_receive {:DOWN, ^watched, :process, _, _}, 2_000
+    end
+
+    defp key_asked_on!(view) do
+      name = "away-key-#{System.unique_integer([:positive])}"
+      render_submit(view, "create", %{"name" => name})
+      name
+    end
+
+    defp asked_ref!(ctx) do
+      {:ok, [%{ref: ref}]} =
+        Arca.PendingConfirmations.list_open(Context.actor(ctx), ctx.user_id)
+
+      ref
+    end
+
+    defp record!(ctx, ref) do
+      {:ok, row} = Arca.PendingConfirmations.get(Context.actor(ctx), ref)
+      row.state
+    end
+
+    defp keys_named(ctx, name) do
+      {:ok, keys} = Sanctum.ApiKey.list(ctx)
+      Enum.count(keys, &(&1.name == name))
+    end
+
+    @nothing_changed "was closed or lost its connection. Ask for it again."
+
+    test "confirmed while it was away, it makes the change as it comes back, once, and no " <>
+           "other page takes it for gone",
+         %{conn: conn, ctx: ctx} do
+      other = page!(conn, "page-b", "/webhooks")
+      asking = page!(conn, "page-a", "/api-keys")
+      name = key_asked_on!(asking)
+      ref = asked_ref!(ctx)
+
+      ends!(asking, :closed)
+      Sanctum.TestContext.prove!(ctx, ref)
+      render(other)
+      assert record!(ctx, ref) == "confirmed"
+
+      back = page!(conn, "page-a", "/api-keys")
+
+      wait_until(fn -> keys_named(ctx, name) == 1 end, 2_000, "the key made by the page back")
+      assert :sys.get_state(back.pid).socket.assigns.new_key
+      assert record!(ctx, ref) == "consumed"
+      refute render(other) =~ @nothing_changed
+      end_views()
+    end
+
+    test "back before the confirmation, its card stands as it was left, and the change is made " <>
+           "once confirmed",
+         %{conn: conn, ctx: ctx} do
+      asking = page!(conn, "page-a", "/api-keys")
+      name = key_asked_on!(asking)
+      ref = asked_ref!(ctx)
+      ends!(asking, :closed)
+
+      back = page!(conn, "page-a", "/api-keys")
+
+      wait_until(
+        fn -> has_element?(back, ~s([data-ref="#{ref}"][data-own="true"])) end,
+        2_000,
+        "the card its own again"
+      )
+
+      assert keys_named(ctx, name) == 0
+      Sanctum.TestContext.prove!(ctx, ref)
+      wait_until(fn -> keys_named(ctx, name) == 1 end, 2_000, "the key made")
+      end_views()
+    end
+
+    # The lost connection is noticed late: the page is back while its old
+    # process still lives, which nothing is taken from.
+    test "back while its old process lives, it is handed the change once that process is gone",
+         %{conn: conn, ctx: ctx} do
+      old = page!(conn, "page-a", "/api-keys")
+      name = key_asked_on!(old)
+      ref = asked_ref!(ctx)
+      back = page!(conn, "page-a", "/api-keys")
+      render(back)
+      refute has_element?(back, ~s([data-ref="#{ref}"][data-own="true"]))
+      assert has_element?(old, ~s([data-ref="#{ref}"][data-own="true"]))
+
+      ends!(old, :closed)
+      own? = fn -> has_element?(back, ~s([data-ref="#{ref}"][data-own="true"])) end
+      wait_until(own?, 2_000, "the card its own again")
+      Sanctum.TestContext.prove!(ctx, ref)
+      wait_until(fn -> keys_named(ctx, name) == 1 end, 2_000, "the key made")
+      assert :sys.get_state(back.pid).socket.assigns.new_key
+      end_views()
+    end
+
+    test "confirmed while the page that asked stands, the change is that page's, whatever " <>
+           "joined as it",
+         %{conn: conn, ctx: ctx} do
+      asking = page!(conn, "page-a", "/api-keys")
+      name = key_asked_on!(asking)
+      second = page!(conn, "page-a", "/api-keys")
+      Sanctum.TestContext.prove!(ctx, asked_ref!(ctx))
+
+      wait_until(fn -> keys_named(ctx, name) == 1 end, 2_000, "the key made")
+      new_key = &:sys.get_state(&1.pid).socket.assigns.new_key
+      wait_until(fn -> new_key.(asking) != nil end, 2_000, "it shown where it was asked")
+      refute new_key.(second)
+      end_views()
+    end
+
+    # What a page is known by is its person's and their athanor's: the same
+    # page of another is not it.
+    test "neither another person nor another athanor is handed its change",
+         %{conn: conn, ctx: ctx} do
+      asking = page!(conn, "page-a", "/api-keys")
+      _name = key_asked_on!(asking)
+      id = PrismWeb.SystemLayer.Prompt.confirmation_id(asked_ref!(ctx))
+      view = :sys.get_state(asking.pid).socket.view
+      ends!(asking, :closed)
+      Process.put({PrismWeb.SystemLayer.Hook, :page_mark}, "page-a")
+
+      handed = fn context ->
+        %Phoenix.LiveView.Socket{view: view}
+        |> Phoenix.Component.assign(:context, context)
+        |> PrismWeb.SystemLayer.returned()
+        |> then(&Map.keys(&1.assigns[:system_layer_asks] || %{}))
+      end
+
+      assert handed.(%{ctx | user_id: test_user().user_id}) == []
+      assert handed.(%{ctx | athanor_id: "ath_another"}) == []
+      assert handed.(ctx) == [id]
+      end_views()
+    end
+
+    # The form that held a typed secret is gone with its page's process, so
+    # its change waits for nobody: the page is told as soon as it is back.
+    test "a change that carries a typed secret is never handed to the page that comes back, " <>
+           "which is told what is so",
+         %{conn: conn, ctx: ctx} do
+      asking = page!(conn, "page-a", "/vault")
+      told_and_unmade!(conn, ctx, asking, typed_on!(asking))
+    end
+
+    defp typed_on!(asking) do
+      name = "typed-#{System.unique_integer([:positive])}"
+      render_click(asking, "show_add", %{"mode" => "fields"})
+
+      render_submit(
+        asking,
+        "create",
+        Map.merge(
+          %{
+            "form" => "create",
+            "kind" => "api_key",
+            "name" => name,
+            "destination_hosts" => "api.example.com"
+          },
+          sent_secrets(asking, %{"value" => "sk-typed"})
+        )
+      )
+
+      name
+    end
+
+    # The server may hold a lost connection open for a minute: a secret typed
+    # there and confirmed meanwhile is made by nobody.
+    for back <- [:before, :after] do
+      test "one confirmed before its lost connection is noticed is told of once it is, by a page " <>
+             "back #{back} the confirmation",
+           %{conn: conn, ctx: ctx} do
+        Prima.Test.Env.put_app_env(:cyfr, :asker_comes_back_ms, 50)
+        asking = page!(conn, "page-a", "/vault")
+        name = typed_on!(asking)
+        ref = asked_ref!(ctx)
+        early = if unquote(back) == :before, do: page!(conn, "page-a", "/vault")
+        Sanctum.TestContext.prove!(ctx, ref)
+        back = early || page!(conn, "page-a", "/vault")
+
+        # sleep-ok: several looks pass while the old connection stands, and change nothing
+        Process.sleep(250)
+        refute render(back) =~ @nothing_changed
+        assert record!(ctx, ref) == "confirmed"
+
+        ends!(asking, :closed)
+        wait_until(fn -> render(back) =~ @nothing_changed end, 2_000, "the page saying so")
+        assert record!(ctx, ref) == "cancelled"
+        {:ok, entries} = Sanctum.Vault.list(ctx)
+        refute Enum.any?(entries, &(&1.name == name))
+        end_views()
+      end
+    end
+
+    test "nor is one typed into the layer's own card", %{conn: conn, ctx: ctx} do
+      asking = page!(conn, "page-a", "/vault")
+      name = "typed-#{System.unique_integer([:positive])}"
+      send_layer(asking, credential("c1", name))
+
+      asking
+      |> layer()
+      |> render_submit(
+        "enter_credential",
+        Map.merge(
+          %{"prompt_id" => "c1", "destination_hosts" => "api.example.com"},
+          sent_secrets(asking, %{"secret" => "sk-typed"})
+        )
+      )
+
+      told_and_unmade!(conn, ctx, asking, name)
+    end
+
+    # The page dropped, back, and its change confirmed after: the sentence,
+    # and nothing in the vault.
+    defp told_and_unmade!(conn, ctx, asking, name) do
+      ref = asked_ref!(ctx)
+      ends!(asking, :closed)
+      back = page!(conn, "page-a", "/vault")
+      Sanctum.TestContext.prove!(ctx, ref)
+
+      wait_until(fn -> render(back) =~ @nothing_changed end, 2_000, "the page saying so")
+      assert record!(ctx, ref) == "cancelled"
+      {:ok, entries} = Sanctum.Vault.list(ctx)
+      refute Enum.any?(entries, &(&1.name == name))
+      end_views()
+    end
+
+    test "another page of the person never takes its change", %{conn: conn, ctx: ctx} do
+      asking = page!(conn, "page-a", "/api-keys")
+      name = key_asked_on!(asking)
+      ref = asked_ref!(ctx)
+      ends!(asking, :closed)
+      Sanctum.TestContext.prove!(ctx, ref)
+
+      another = page!(conn, "page-b", "/api-keys")
+      render(another)
+      assert keys_named(ctx, name) == 0
+      assert record!(ctx, ref) == "confirmed"
+      end_views()
+    end
+
+    test "not back in its time, it is gone: the record is cancelled and the person is told where " <>
+           "they are",
+         %{conn: conn, ctx: ctx} do
+      Prima.Test.Env.put_app_env(:cyfr, :asker_comes_back_ms, 100)
+      other = page!(conn, "page-b", "/webhooks")
+      asking = page!(conn, "page-a", "/api-keys")
+      name = key_asked_on!(asking)
+      ref = asked_ref!(ctx)
+      ends!(asking, :closed)
+      Sanctum.TestContext.prove!(ctx, ref)
+
+      wait_until(fn -> render(other) =~ @nothing_changed end, 2_000, "the other page saying so")
+      assert record!(ctx, ref) == "cancelled"
+
+      # Back after all, it finds its change over and makes nothing.
+      back = page!(conn, "page-a", "/api-keys")
+      render(back)
+      assert keys_named(ctx, name) == 0
+      end_views()
+    end
+
+    # A press to another page is no lost connection. The sentence is the one
+    # word the person gets, so it is drawn though they had put the card away.
+    test "left for another page, it is told of there, in front, though its card was put away",
+         %{conn: conn, ctx: ctx} do
+      asking = page!(conn, "page-a", "/api-keys")
+      _name = key_asked_on!(asking)
+      ref = asked_ref!(ctx)
+      ends!(asking, :left)
+
+      now = page!(conn, "page-a", "/webhooks")
+      wait_until(fn -> has_element?(now, ~s([data-ref="#{ref}"])) end, 2_000, "its card")
+      now |> element(~s([data-test="prompt-close"])) |> render_click()
+      refute has_element?(now, ~s([data-ref="#{ref}"]))
+
+      Sanctum.TestContext.prove!(ctx, ref)
+      wait_until(fn -> render(now) =~ @nothing_changed end, 2_000, "the page saying so")
+      assert record!(ctx, ref) == "cancelled"
+      end_views()
+    end
+
+    # The sheet's change is the layer's own, which comes back with its page.
+    test "a share its sheet asked for is made as the page comes back, and said",
+         %{conn: conn, ctx: ctx} do
+      entry = Arca.Test.Shares.entry!(Context.actor(ctx))
+      asking = page!(conn, "page-a", "/api-keys")
+
+      PrismWeb.SystemLayer.Share.prompt(%{id: entry.id, name: "market key"}, [])
+      |> then(&send_layer(asking, &1))
+
+      asking
+      |> form("#system-layer-share", %{"audience" => "everyone"})
+      |> render_submit()
+
+      ref = asked_ref!(ctx)
+      ends!(asking, :closed)
+      Sanctum.TestContext.prove!(ctx, ref)
+
+      back = page!(conn, "page-a", "/api-keys")
+      wait_until(fn -> render(back) =~ "Shared." end, 2_000, "the share said")
+      assert {:ok, [%{audience: "everyone"}]} = Sanctum.Shares.list(ctx)
+      end_views()
+    end
+
+    defp send_layer(view, prompt) do
+      Phoenix.LiveView.send_update(view.pid, PrismWeb.SystemLayer,
+        id: PrismWeb.SystemLayer.layer_id(),
+        prompt: prompt
+      )
+
+      render(view)
     end
   end
 

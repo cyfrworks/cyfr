@@ -19,8 +19,9 @@
  * over it; only a target that leaves no room beside it, the canvas or a
  * long list, has the card in the corner at its foot (`cardPlace`). A page
  * of Settings then ends above the card (`--walkthrough-foot`), so each row
- * of the list can be read and pressed; beside its target the card gives the
- * page as much more to scroll (`--walkthrough-room`).
+ * of the list can be read and pressed, the ring open where the page cuts the
+ * target (`data-cut`), which goes on there; beside its target the card gives
+ * the page as much more to scroll (`--walkthrough-room`).
  *
  * A step a press came to is gone to, by the presses the pages have: a
  * page of Settings is opened; Settings is closed for anything else, and
@@ -67,7 +68,7 @@ export const REVEAL_MS = 3000
 // drawing takes them off (`beforeUpdate`).
 const OWN = {
   "#walkthrough": ["data-away", "data-met"],
-  "#walkthrough-ring": ["style"],
+  "#walkthrough-ring": ["style", "data-cut"],
   "#walkthrough-card": ["style"],
   "#walkthrough-tip": ["style", "data-side"]
 }
@@ -82,7 +83,9 @@ const cut = (a, b) => box(Math.max(a.left, b.left), Math.max(a.top, b.top), Math
  * it has (what the screen shows, above the dock): `{left, top, side, tip}`,
  * `side` the side of the ring it is at and `tip` where along that edge its
  * tip points, both absent for a card in the corner. `keep` is the box the
- * card stays off, the ring and what is beside it; `clear` one it keeps off
+ * card stays off, the ring and what is beside it: with something of it
+ * between the card and the ring, `tip` is null, since a tip there would point
+ * at that; `clear` one it keeps off
  * at the ring's left (the strip, or Settings' list). In the hand it is above or
  * below only. With no ring, or no room on any side, the corner, on the
  * screen whole: where Settings' list is all there is, over it.
@@ -100,10 +103,10 @@ export function cardPlace({ring, keep = ring, width, height, view, clear = null,
   const across = pointed((ring.left + Math.min(ring.right, ring.left + width)) / 2, along, width)
 
   const sides = [
-    {side: "right", left: Math.max(keep.right, clear?.right ?? 0) + GAP, top: beside, tip: down},
-    {side: "left", left: keep.left - GAP - width, top: beside, tip: down},
-    {side: "below", left: along, top: keep.bottom + GAP, tip: across},
-    {side: "above", left: along, top: keep.top - GAP - height, tip: across}
+    {side: "right", left: Math.max(keep.right, clear?.right ?? 0) + GAP, top: beside, tip: keep.right > ring.right ? null : down},
+    {side: "left", left: keep.left - GAP - width, top: beside, tip: keep.left < ring.left ? null : down},
+    {side: "below", left: along, top: keep.bottom + GAP, tip: keep.bottom > ring.bottom ? null : across},
+    {side: "above", left: along, top: keep.top - GAP - height, tip: keep.top < ring.top ? null : across}
   ]
   const fits = ({left, top}) =>
     left >= view.left + 8 && top >= view.top + 8 && left + width <= view.right - 8 && top + height <= view.bottom - 8
@@ -275,6 +278,7 @@ const Walkthrough = {
     // turns on the room it took.
     let ring = null
     let whole = null
+    let open = false
     let keep
 
     if (target) {
@@ -294,6 +298,7 @@ const Walkthrough = {
         const inner = box(view.left + 3, view.top + 3, view.right - 3, view.bottom - 3)
         ring = cut(cut(round, seen), inner)
         whole = cut(cut(round, uncut), inner)
+        open = within !== null && at.bottom > seen.bottom
         keep = JSON.parse(this.el.dataset.keep).map(find).filter(shows).reduce((all, el) => both(all, el.getBoundingClientRect()), whole)
       }
     }
@@ -306,9 +311,9 @@ const Walkthrough = {
     // Measured with the way there it now shows, or no longer does.
     const {width, height} = card.getBoundingClientRect()
 
-    this.draw(this.el.querySelector("#walkthrough-ring"), ring && {
-      left: ring.left, top: ring.top, width: ring.width, height: ring.height
-    })
+    const drawn = this.el.querySelector("#walkthrough-ring")
+    this.draw(drawn, ring && {left: ring.left, top: ring.top, width: ring.width, height: ring.height})
+    if (open !== (drawn.dataset.cut !== undefined)) open ? (drawn.dataset.cut = "true") : delete drawn.dataset.cut
     const side = over ? find(LIST) : hand ? null : find(STRIP)
     const floor = shows(dock) ? Math.min(view.bottom, dock.getBoundingClientRect().top + 8) : view.bottom
     const place = cardPlace({
@@ -319,11 +324,12 @@ const Walkthrough = {
     const shown = ring !== null || !offer
     this.draw(card, shown ? {left: place.left, top: place.top} : null)
     const tip = this.el.querySelector("#walkthrough-tip")
-    if (tip.dataset.side !== place.side) place.side ? (tip.dataset.side = place.side) : delete tip.dataset.side
-    const tall = place.side === "right" || place.side === "left"
-    this.write(tip, "top", tall && place.side ? `${Math.round(place.tip)}px` : "")
-    this.write(tip, "left", !tall && place.side ? `${Math.round(place.tip)}px` : "")
-    this.room(over && shown ? Math.ceil(height + EDGE) : 0, !place.side)
+    const points = typeof place.tip === "number" ? place.side : undefined
+    if (tip.dataset.side !== points) points ? (tip.dataset.side = points) : delete tip.dataset.side
+    const tall = points === "right" || points === "left"
+    this.write(tip, "top", tall ? `${Math.round(place.tip)}px` : "")
+    this.write(tip, "left", points && !tall ? `${Math.round(place.tip)}px` : "")
+    this.room(over && shown ? Math.ceil(height + EDGE + GAP) : 0, !place.side)
     if (now > this.until) this.going = null
     if (shown && !this.going && (ring || now > this.until || this.focusing === "card")) this.focus(card)
   },
@@ -331,13 +337,18 @@ const Walkthrough = {
   // Brought in sight as it comes to be pointed at: the strip's and the
   // canvas's always are. Its scroller's own top padding is room kept for
   // what stands over the page's top (Settings' close), which the ring is
-  // kept clear of.
+  // kept clear of. One too tall to be seen whole stays where it begins in the
+  // upper half of what is seen: moved further, it would cut what stands
+  // over it and show no more of itself worth that.
   reveal(el, within, seen) {
     if (!within) return
     const at = el.getBoundingClientRect()
     const kept = parseFloat(getComputedStyle(within).paddingTop) || 0
-    if (at.top >= seen.top + Math.max(RING, kept) && at.bottom <= seen.bottom - RING) return
-    within.scrollTop += at.top - seen.top - Math.max(24, kept)
+    const room = Math.max(24, kept)
+    const tall = at.height > seen.height - room - RING
+    const begins = at.top >= seen.top + Math.max(RING, kept)
+    if (begins && (tall ? at.top < seen.top + seen.height / 2 : at.bottom <= seen.bottom - RING)) return
+    within.scrollTop += at.top - seen.top - room
   },
 
   focus(card) {
