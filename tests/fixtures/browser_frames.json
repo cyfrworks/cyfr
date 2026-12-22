@@ -37,7 +37,7 @@
     "document": "<p id=\"x\">plain</p><img src=\"pic.png\"><script>addEventListener('load', () => { document.title = typeof window.cyfr + ' ' + document.images[0].naturalWidth })</script>",
     "href": "/t/ath_browser/local/plain/",
     "nonce": "n0",
-    "entry": "<!doctype html><head>\n<base href=\"/t/ath_browser/local/plain/\">\n<script nonce=\"n0\">{sdk}</script></head><p id=\"x\">plain</p><img src=\"pic.png\"><script>addEventListener('load', () => { document.title = typeof window.cyfr + ' ' + document.images[0].naturalWidth })</script>"
+    "entry": "<!doctype html>\n<base href=\"/t/ath_browser/local/plain/\">\n<script nonce=\"n0\">{sdk}</script><p id=\"x\">plain</p><img src=\"pic.png\"><script>addEventListener('load', () => { document.title = typeof window.cyfr + ' ' + document.images[0].naturalWidth })</script>"
   },
   "encode": [
     {

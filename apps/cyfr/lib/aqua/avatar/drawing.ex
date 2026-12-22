@@ -484,8 +484,11 @@ defmodule Aqua.Avatar.Drawing do
 
   # Whether an `href` names something in this same file, as a gradient names
   # the one it takes its colours from: no link, and refused as what it is on.
+  # Its `#`, and white space before it, may be written as the character's
+  # number.
+  @inward ~r/\A(?:\s|&#(?:0*(?:9|10|13|32)|x0*(?:9|[aA]|[dD]|20));)*(?:#|&#(?:0*35|x0*23);)/
   defp inward?(attrs),
-    do: Enum.any?(attrs, fn {name, value} -> local(name) == "href" and value =~ ~r/\A\s*#/ end)
+    do: Enum.any?(attrs, fn {name, value} -> local(name) == "href" and value =~ @inward end)
 
   defp reaches?(value), do: value =~ ~r/url\s*\(|@import|javascript:/i
 

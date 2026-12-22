@@ -110,8 +110,8 @@ test("Copy QR code says on itself that the picture was copied, or that it could 
   }
 })
 
-test("Save QR code says on itself that the picture was saved, or that it could not be", async () => {
-  for (const [event, words] of [["onload", "Saved"], ["onerror", "Could not save"]]) {
+test("Save QR code says on itself that the download started, or that the picture could not be made", async () => {
+  for (const [event, words] of [["onload", "Download started"], ["onerror", "Could not save"]]) {
     const saved = []
     const label = {textContent: "Save QR code"}
     let answered
@@ -142,7 +142,7 @@ test("Save QR code says on itself that the picture was saved, or that it could n
       hook.clicked({target: save})
       await said
       assert.equal(label.textContent, words)
-      assert.deepEqual(saved, words === "Saved" ? [FILE_NAME] : [])
+      assert.deepEqual(saved, words === "Download started" ? [FILE_NAME] : [])
     } finally {
       delete globalThis.document
     }

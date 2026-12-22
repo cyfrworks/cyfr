@@ -17,8 +17,9 @@ export const SAID_MS = 2000
 export const COPIED = "Copied"
 export const REFUSED = "Could not copy"
 const COPY = {done: COPIED, refused: REFUSED}
-// What a button that saves a picture rather than copying it answers.
-export const SAVE = {done: "Saved", refused: "Could not save"}
+// What a button that saves a picture rather than copying it answers: the
+// page hands the browser the file and never learns whether it was kept.
+export const SAVE = {done: "Download started", refused: "Could not save"}
 
 // The words a button read before its answer, and the timer that puts them
 // back, by button.

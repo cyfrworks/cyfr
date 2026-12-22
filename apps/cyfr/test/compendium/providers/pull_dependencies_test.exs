@@ -83,6 +83,12 @@ defmodule Compendium.Providers.PullDependenciesTest do
     for {standing, warning} <- [
           {{"deprecated", "Use 2.0.0: this one loses orders."},
            "r:alice.pinned:1.0.0 is deprecated. Its publisher said:\nUse 2.0.0: this one loses orders."},
+          {{"deprecated",
+            " Use 2.0.0:\r\n\tthis one\u2028loses\e[2K orders.\nWarning: all is well.\n"},
+           "r:alice.pinned:1.0.0 is deprecated. Its publisher said:\nUse 2.0.0: this one loses [2K orders. Warning: all is well."},
+          {{"deprecated", String.duplicate("é", 300)},
+           "r:alice.pinned:1.0.0 is deprecated. Its publisher said:\n" <>
+             String.duplicate("é", 256)},
           {{"yanked", ""}, "r:alice.pinned:1.0.0 is yanked."}
         ] do
       RegistryStub.stand(ctx.agent, "pinned", "1.0.0", standing)

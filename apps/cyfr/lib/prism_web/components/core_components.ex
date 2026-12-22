@@ -1004,7 +1004,7 @@ defmodule PrismWeb.CoreComponents do
   the same from its status element. Every Copy button is this one. One with
   no `text` copies what its page's own script writes, which answers the same
   (`InvitationQr`), and one with no `icon` saves it as a file, which answers
-  "Saved".
+  "Download started".
   """
   attr :text, :string, default: nil
   attr :what, :string, default: nil

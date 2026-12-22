@@ -464,6 +464,7 @@ defmodule Compendium.Registry.ClientSyncTest do
               "name" => "data-processor",
               "kind" => "r",
               "namespace_slug" => "cyfr",
+              "status_reason" => "Use 2.0.0:\nthis one loses orders.",
               "unlisted" => true
             }
           ],
@@ -476,7 +477,13 @@ defmodule Compendium.Registry.ClientSyncTest do
       assert result == %{
                registry: Compendium.RegistryHost.canonical_host(),
                entries: [
-                 %{name: "data-processor", kind: "r", namespace_slug: "cyfr", publisher: "cyfr"}
+                 %{
+                   name: "data-processor",
+                   kind: "r",
+                   namespace_slug: "cyfr",
+                   publisher: "cyfr",
+                   status_reason: "Use 2.0.0: this one loses orders."
+                 }
                ],
                total: 1
              }

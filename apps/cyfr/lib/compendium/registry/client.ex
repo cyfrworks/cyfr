@@ -120,7 +120,7 @@ defmodule Compendium.Registry.Client do
       {:ok, 200, _headers, body} ->
         case Jason.decode(body) do
           {:ok, entry} when is_map(entry) ->
-            {:ok, entry}
+            {:ok, one_line_reason(entry)}
 
           {:ok, unexpected} ->
             {:error, Errors.parse_error("get_entry", unexpected)}
@@ -620,7 +620,26 @@ defmodule Compendium.Registry.Client do
     end
   end
 
+  # A publisher's reason as every answer carries it: another party's words
+  # (`Prima.Sanitizer.foreign/2`) on one line, no longer than the registry
+  # takes one.
+  @reason_max 256
+  defp one_line_reason(%{"status_reason" => reason} = entry) when is_binary(reason) do
+    line =
+      reason
+      |> Prima.Sanitizer.foreign()
+      |> String.replace(~r/[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/u, " ")
+      |> String.trim()
+      |> String.slice(0, @reason_max)
+
+    %{entry | "status_reason" => line}
+  end
+
+  defp one_line_reason(entry), do: entry
+
   defp entry_row(entry) do
+    entry = one_line_reason(entry)
+
     row =
       for field <- @entry_fields, Map.has_key?(entry, Atom.to_string(field)), into: %{} do
         {field, Map.fetch!(entry, Atom.to_string(field))}

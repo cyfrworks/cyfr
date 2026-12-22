@@ -82,7 +82,7 @@ defmodule Compendium do
   @spec tincture_head_tags(binary(), String.t(), String.t()) :: binary()
   defdelegate tincture_head_tags(html, href, nonce), to: Tincture, as: :head_tags
 
-  @doc "A plain page's entry given a head first (`Compendium.Tincture.plain_entry/1`)."
+  @doc "A plain page's entry given a doctype first (`Compendium.Tincture.plain_entry/1`)."
   @spec plain_entry(binary()) :: binary()
   defdelegate plain_entry(document), to: Tincture
 
