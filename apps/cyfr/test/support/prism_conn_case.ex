@@ -298,6 +298,22 @@ defmodule PrismWeb.ConnCase do
     do: athanor_path(suffix, Sanctum.Tenancy.Athanors.route_slug(athanor))
 
   @doc """
+  The page `view`, just mounted, as one the browser mounted again after its
+  connection dropped: the page's own `mount/3` runs on the connect
+  parameters of that mount, which LiveViewTest's client never sends (it
+  counts every mount the first), and the page is told what it said there.
+  """
+  @spec returned!(Phoenix.LiveViewTest.View.t()) :: :ok
+  def returned!(%{module: page, pid: pid}) do
+    %{socket: socket} = :sys.get_state(pid)
+    again = %{lifecycle: %Phoenix.LiveView.Lifecycle{}, connect_params: %{"_mounts" => 1}}
+    {:ok, _again} = page.mount(%{}, %{}, %{socket | private: Map.merge(socket.private, again)})
+    ExUnit.Assertions.assert_received({:set_up, :returned})
+    send(pid, {:set_up, :returned})
+    :ok
+  end
+
+  @doc """
   Mount `suffix` under the athanor in focus (the seated one by default); returns
   `{view, html}` where `html` is the settled page — rendered after the
   paint-then-load views' `:load` message has been served.

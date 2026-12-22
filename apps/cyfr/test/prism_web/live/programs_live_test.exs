@@ -2751,6 +2751,38 @@ defmodule PrismWeb.ProgramsLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A browser whose connection dropped mounts the page again: the login it
+    # was showing still runs, beside one its person left before it.
+    test "a page whose connection dropped shows its sign-in again",
+         %{conn: conn, athanor: athanor} do
+      _fake = controller!()
+
+      for name <- ~w(claude-code openai-codex),
+          do: stands!(ctx(athanor), brain_row!(athanor, name), account: :signed_out)
+
+      screen = ~s(#set-up-window [id$="-screen"][data-session])
+
+      sign_in! = fn name ->
+        {view, _html} = mount_athanor(conn, "/programs", athanor)
+        view |> element(~s(tr[data-name="#{name}"] [data-test="sign-in"])) |> render_click()
+        assert eventually(fn -> has_element?(view, screen) end)
+        %{session: session} = :sys.get_state(view.pid).socket.assigns.terminal
+        GenServer.stop(view.pid, :normal)
+        session
+      end
+
+      left = sign_in!.("claude-code")
+      session = sign_in!.("openai-codex")
+      refute session == left
+
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      render(view)
+      refute has_element?(view, "#set-up-window")
+      returned!(view)
+      assert eventually(fn -> has_element?(view, screen <> ~s([data-session="#{session}"])) end)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # Close ends the login whenever it is pressed: one still opening is
     # ended as it comes, and Sign in pressed again meanwhile shows the only
     # one.

@@ -204,6 +204,7 @@ defmodule PrismWeb.ProgramsLive do
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.program_rows(actor))
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.programs(actor, ctx.user_id))
       send(self(), :memory)
+      SetUpComponent.returning(socket)
     end
 
     socket =
@@ -685,6 +686,9 @@ defmodule PrismWeb.ProgramsLive do
     socket = assign(socket, terminal_refused: nil, terminal_row: shown)
     {:noreply, set_up_terminal(socket, name, what)}
   end
+
+  def handle_info({:set_up, :returned}, socket),
+    do: {:noreply, SetUpComponent.shown_again(socket)}
 
   def handle_info({:set_up, :detach}, socket),
     do: {:noreply, socket |> terminal_unwanted() |> set_up_detached()}

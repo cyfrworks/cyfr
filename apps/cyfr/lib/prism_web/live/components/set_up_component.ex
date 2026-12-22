@@ -262,7 +262,9 @@ defmodule PrismWeb.SetUpComponent do
     end)
   end
 
-  # The step the pressed row started the window on (`start/1`).
+  # The step the pressed row started the window on (`start/1`), or the
+  # sign-in that runs and is shown already (`shown_again/1`).
+  defp started(socket, :signing_in), do: assign(socket, :shown, :sign_in)
   defp started(socket, {:sign_in, row}), do: terminal(socket, :sign_in, row)
   defp started(socket, {:check, row}), do: check(socket, row || socket.assigns.facts[:shown])
   defp started(socket, {step, row}) when step in [:install, :update], do: install(socket, row)
@@ -934,6 +936,43 @@ defmodule PrismWeb.SetUpComponent do
     do: TerminalComponent.close(socket, session)
 
   def unshown(socket, _attached_or_refused), do: socket
+
+  @doc """
+  Asked as a page mounts: one the browser mounts again because its
+  connection dropped is told so (`{:set_up, :returned}`, answered with
+  `shown_again/1`), and one opened anew is not.
+  """
+  @spec returning(Phoenix.LiveView.Socket.t()) :: :ok
+  def returning(socket) do
+    if match?(%{"_mounts" => mounts} when mounts > 0, get_connect_params(socket)),
+      do: send(self(), {:set_up, :returned})
+
+    :ok
+  end
+
+  @doc """
+  The page that returned (`returning/1`), its window open again on the
+  sign-in its person still has running, the latest of several: a sign-in outlives its page, and
+  the person may be at the vendor's page for a code to write there.
+  """
+  @spec shown_again(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
+  def shown_again(%{assigns: %{context: ctx, set_up: nil, terminal: nil}} = socket) do
+    signing_in? =
+      &(&1[:sign_in] == true and &1[:opening] != true and
+          Opus.Programs.Definition.brain(&1.name) != nil)
+
+    with {:ok, running} <- Opus.Programs.running(ctx),
+         %{name: name, session: session} <-
+           running |> Enum.filter(signing_in?) |> List.last() do
+      socket
+      |> assign(set_up: name, set_up_start: :signing_in)
+      |> TerminalComponent.show(shown_terminal(name, :sign_in, session))
+    else
+      _none_or_unread -> socket
+    end
+  end
+
+  def shown_again(socket), do: socket
 
   @doc "That terminal's `session` as the page shows it (`TerminalComponent.show/2`)."
   @spec shown_terminal(String.t(), :own | :sign_in, String.t()) :: map()

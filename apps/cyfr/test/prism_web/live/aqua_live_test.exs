@@ -3466,6 +3466,42 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A browser whose connection dropped mounts the page again, while the
+    # person is away on the vendor's page for a code.
+    test "a page whose connection dropped shows its sign-in again",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      pane = ~s(#set-up-window [data-test="set-up-own-terminal"])
+      row = brain_row!(ctx, "claude-code")
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, {:signed_out, @signed_out}}])
+
+      view
+      |> element(~s(#aqua-program-claude-code [data-test="sign-in"]))
+      |> render_click()
+
+      session = sign_in_terminal!(view)
+      GenServer.stop(view.pid, :normal)
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, {:signed_out, @signed_out}}])
+      refute has_element?(view, "#set-up-window")
+      returned!(view)
+      assert sign_in_terminal!(view) == session
+      assert logins(ctx) == [session]
+      assert words(view, pane <> " h3") == ["Sign in to Claude Code"]
+
+      view |> element(~s([data-test="set-up-sign-in-close"]), "Close") |> render_click()
+      said? = fn -> has_element?(view, "#set-up-sign-in", "Not signed in yet") and idle?(view) end
+
+      drives!(fake, row, said?, %{
+        "status" => &answered("status", &1["id"], {:signed_out, @signed_out}, row)
+      })
+
+      assert logins(ctx) == []
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # OpenCode signed in to one provider signs in to another: what it said
     # before the login says nothing of it, so its terminal stays until it ends.
     test "a program that already has a key keeps its sign-in's terminal until the login ends",

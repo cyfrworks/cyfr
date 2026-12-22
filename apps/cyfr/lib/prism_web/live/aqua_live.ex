@@ -306,6 +306,8 @@ defmodule PrismWeb.AquaLive do
       if is_binary(user_id) and user_id != "",
         do: Cyfr.Bus.subscribe(actor, Cyfr.Bus.programs(actor, user_id))
 
+      SetUpComponent.returning(socket)
+
       # Paint first, load after: five tool reads and a registry walk stand
       # between the mount and the roster, and the frame shows its spinner
       # while they run.
@@ -788,6 +790,9 @@ defmodule PrismWeb.AquaLive do
     socket = assign(socket, terminal_refused: nil, terminal_row: shown)
     {:noreply, ask(socket, [{:terminal, name, what}])}
   end
+
+  def handle_info({:set_up, :returned}, socket),
+    do: {:noreply, SetUpComponent.shown_again(socket)}
 
   def handle_info({:set_up, :detach}, socket),
     do: {:noreply, socket |> terminal_unwanted() |> set_up_detached() |> next()}
