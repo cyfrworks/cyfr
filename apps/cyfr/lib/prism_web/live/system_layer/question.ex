@@ -789,21 +789,28 @@ defmodule PrismWeb.SystemLayer.Question do
   @doc """
   The choices `offered` names (`offered/1`, as the layer draws them), each
   sending `question_answer` with its name, under the question "Allow
-  this?", in a group named for the caller that started the run.
+  this?", in a group named for the caller that started the run. Their row
+  stays above the card's foot while the rest scrolls: the group and what
+  holds it draw no box, so the row sticks within the whole card.
   """
   def choices(assigns) do
     ~H"""
-    <div :if={@offered != []} class="space-y-3" data-test="question-choices">
-      <p class="text-read font-semibold" data-test="question-ask">Allow this?</p>
+    <div :if={@offered != []} class="contents" data-test="question-choices">
+      <p class="mb-3 text-read font-semibold" data-test="question-ask">Allow this?</p>
 
-      <fieldset class="min-w-0 border-0 p-0" data-test="question-caller-row">
+      <fieldset class="contents" data-test="question-caller-row">
         <legend class="mb-2 text-note text-text-secondary [overflow-wrap:anywhere]">
           <.group_name
             caller={@prompt.subject.caller}
             caller_name={caller_name(@prompt.subject)}
           />
         </legend>
-        <div class="grid grid-cols-2 gap-2 sm:flex sm:flex-nowrap">
+        <div class={[
+          "grid grid-cols-2 gap-2 sm:flex sm:flex-nowrap",
+          "sticky bottom-(--card-foot) z-10 bg-surface-raised pb-2 last:mb-2",
+          "before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-2",
+          "before:bg-linear-to-t before:from-surface-raised before:to-transparent"
+        ]}>
           <.option
             :for={name <- @offered}
             prompt={@prompt}
@@ -816,7 +823,7 @@ defmodule PrismWeb.SystemLayer.Question do
         </div>
         <p
           :if={always_offered?(@offered)}
-          class="mt-2 text-label text-text-secondary [overflow-wrap:anywhere]"
+          class="mb-4 text-label text-text-secondary [overflow-wrap:anywhere]"
           data-test="question-always-covers"
         >
           {always_words(@prompt)}
