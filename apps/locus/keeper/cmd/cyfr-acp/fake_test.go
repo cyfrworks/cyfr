@@ -108,7 +108,8 @@ import (
 // settings as they were, and FAKE_UNDOES one that choosing an effort undoes;
 // FAKE_DRIFTS says its mode changed once a session is made; FAKE_LATE answers
 // session/new with what it has before it read any folder, and tells of the
-// rest after, as OpenCode 2.6.6 does on a slow start;
+// rest that long after, as OpenCode 2.6.6 does on a slow start, or `never`,
+// or tells of its settings `without` the rest;
 // FAKE_NO_RESUME and FAKE_NO_LOAD change
 // initialize's answer, and FAKE_SYSTEM_PROMPT advertises ACP's own place for
 // instructions; FAKE_VERSION is the version it names to `--version`;
@@ -1029,10 +1030,14 @@ func fakeACP() int {
 					answer(m.ID, result)
 					continue
 				}
-				state.unread = os.Getenv("FAKE_LATE") != ""
+				late := os.Getenv("FAKE_LATE")
+				state.unread = late != ""
 				answer(m.ID, sessionResult())
-				if state.unread {
-					state.unread = false
+				if state.unread && late != "never" {
+					if wait, err := time.ParseDuration(late); err == nil {
+						time.Sleep(wait)
+						state.unread = false
+					}
 					update(map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": []any{}})
 					update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": options()})
 				}
