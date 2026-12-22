@@ -3926,6 +3926,152 @@ defmodule Aqua.ProgramTest do
     end
   end
 
+  describe "a reply to a program's question that was not taken" do
+    defp press(ctx, thread, asked, choice),
+      do:
+        Aqua.Providers.Thread.handle("thread", ctx, %{
+          "action" => "reply",
+          "thread" => thread.id,
+          "question" => asked.id,
+          "choice" => choice
+        })
+
+    defp attendant(ctx, turn) do
+      [{pid, _}] =
+        Registry.lookup(Aqua.Harness.Attending, {:program_turn, ctx.instance.id, turn.id})
+
+      pid
+    end
+
+    defp queued!(pid, n) do
+      Prima.Test.Wait.wait_until(
+        fn -> length(:sys.get_state(pid).replies) == n end,
+        10_000,
+        "#{n} replies waiting to be written"
+      )
+    end
+
+    test "a second press while the first is written and not yet taken is told it was answered",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn: turn, loop: loop, input: input, row: asked} =
+        asking!(ctx, thread, row, fake, permission())
+
+      assert {:ok, %{replied: true}} = press(ctx, thread, asked, "allow_once")
+      assert %{"t" => "reply", "id" => reply_id} = sent()
+      second = Task.async(fn -> press(ctx, thread, asked, "reject_once") end)
+      queued!(attendant(ctx, turn), 1)
+      say(fake, row, %{"t" => "accepted", "id" => reply_id})
+
+      assert Task.await(second, 30_000) ==
+               {:error, {:conflict, "This question was already answered."}}
+
+      refute_receive {:session, "send", _wire, _fields}, 300
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    test "one whose write lost its answer is told its program may not have received it",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn: turn, loop: loop, input: first, row: asked} =
+        asking!(ctx, thread, row, fake, permission())
+
+      Scripted.set(fake, :reset_send, true)
+
+      assert press(ctx, thread, asked, "allow_once") ==
+               {:error,
+                {:unavailable,
+                 "Claude Code may not have received your answer, and its question has ended."}}
+
+      assert %{"t" => "reply"} = sent()
+      opened!(fake, row, "boot-two")
+      assert question_row!(ctx, thread).status == "ended"
+      assert %{"t" => "start"} = sent()
+      resumed!(fake, row, ctx, turn, loop, first)
+    end
+
+    test "one the admission refuses reads the admission's own sentence",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn: turn, loop: loop, row: asked} = asking!(ctx, thread, row, fake, permission())
+      # Another holder took the turn's fence: its writes are no longer this one's.
+      import Ecto.Query, only: [from: 2]
+
+      Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
+        inc: [fence: 1]
+      )
+
+      assert {:error, reason} = press(ctx, thread, asked, "allow_once")
+      assert reason == {:harness, "Claude Code", {:not_admitted, :working}}
+
+      assert PrismWeb.Ops.error_message(reason) ==
+               "Claude Code may not go on with this work any more."
+
+      refute_receive {:session, "send", %{"lines" => _}, _fields}, 300
+      kill!(loop, turn)
+    end
+
+    test "one still waiting past its wait is withdrawn, told it was not sent, and never sent",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      Prima.Test.Env.put_app_env(:cyfr, :reply_wait_ms, 300)
+
+      %{turn: turn, loop: loop, input: input, row: asked} =
+        asking!(ctx, thread, row, fake, permission())
+
+      _steer = steer!(ctx, thread, turn, "and this")
+      _steered_post = sent()
+      [_first, steered] = inputs(ctx, turn)
+
+      assert press(ctx, thread, asked, "allow_once") ==
+               {:error, {:unavailable, "Your answer was not sent. Press it again."}}
+
+      say(fake, row, %{"t" => "accepted", "id" => steered.id})
+      refute_receive {:session, "send", _wire, _fields}, 500
+      assert question_row!(ctx, thread).status == "pending"
+
+      assert {:ok, %{replied: true}} = press(ctx, thread, asked, "allow_once")
+      assert %{"t" => "reply", "id" => reply_id} = sent()
+      say(fake, row, %{"t" => "accepted", "id" => reply_id})
+      committed!(ctx, thread, 7)
+      say(fake, row, idle(turn, [input.id, steered.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    test "one written as its wait ran out is told it was sent",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      Prima.Test.Env.put_app_env(:cyfr, :reply_wait_ms, 300)
+
+      %{turn: turn, loop: loop, input: input, row: asked} =
+        asking!(ctx, thread, row, fake, permission())
+
+      _steer = steer!(ctx, thread, turn, "and this")
+      _steered_post = sent()
+      [_first, steered] = inputs(ctx, turn)
+      pid = attendant(ctx, turn)
+      pressed = Task.async(fn -> press(ctx, thread, asked, "allow_once") end)
+      queued!(pid, 1)
+
+      # The steer is taken and the press's wait runs out while the attendant
+      # reads neither: it writes the reply before it is asked to withdraw it.
+      :ok = :sys.suspend(pid)
+      say(fake, row, %{"t" => "accepted", "id" => steered.id})
+
+      Prima.Test.Wait.wait_until(
+        fn ->
+          match?({:message_queue_len, n} when n >= 2, Process.info(pid, :message_queue_len))
+        end,
+        10_000,
+        "the steer's answer and the withdrawal both waiting"
+      )
+
+      :ok = :sys.resume(pid)
+      assert Task.await(pressed, 30_000) == {:ok, %{replied: true}}
+      assert %{"t" => "reply", "id" => reply_id} = sent()
+      say(fake, row, %{"t" => "accepted", "id" => reply_id})
+      committed!(ctx, thread, 7)
+      say(fake, row, idle(turn, [input.id, steered.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+  end
+
   describe "a post the program takes only between its native turns" do
     test "a steer answered later is written again, the same command under the same id, once " <>
            "the native turn's idle comes, and an ask's answer owed meanwhile is written at once",

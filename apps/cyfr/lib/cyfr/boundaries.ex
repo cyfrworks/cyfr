@@ -2633,6 +2633,11 @@ defmodule Cyfr.Boundaries do
     # only a test build reads it (`Prima.TestSeam.value/2`), and a test sets
     # it so the real timer ends a question in it.
     ask_wait_ms: :seam,
+    # How long a person's press waits for its reply to be written
+    # (`Aqua.Harness.Program`), 30 seconds in every release; only a test
+    # build reads it (`Prima.TestSeam.value/2`), and a test sets it so a
+    # press outlasts it.
+    reply_wait_ms: :seam,
     # The harness a program row's turn runs on (`Aqua.Harness.of/1`), the
     # program's in every release; only a test build reads it
     # (`Prima.TestSeam.value/2`), and a test stands a harness of its own

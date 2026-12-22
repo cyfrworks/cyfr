@@ -2190,6 +2190,13 @@ defmodule Aqua.Providers.Thread do
   defp translate(:not_offered, _id),
     do: {:invalid_argument, "That is not an answer this question takes."}
 
+  defp translate(:not_sent, _id),
+    do: {:unavailable, "Your answer was not sent. Press it again."}
+
+  defp translate({:not_received, program}, _id),
+    do:
+      {:unavailable, "#{program} may not have received your answer, and its question has ended."}
+
   defp translate(:unfit, _id),
     do:
       {:invalid_argument,
