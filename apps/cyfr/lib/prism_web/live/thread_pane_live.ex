@@ -3297,6 +3297,10 @@ defmodule PrismWeb.ThreadPaneLive do
   defp question_ended("declined", _program, _said), do: "You declined."
   defp question_ended("withdrawn", program, _said), do: "#{program} no longer needs an answer."
   defp question_ended("expired", _program, _said), do: "Not answered in time."
+
+  defp question_ended("stopped", program, _said),
+    do: "#{program} stopped before this was answered."
+
   defp question_ended(_ended, _program, _said), do: "The work ended before this was answered."
 
   attr :dom, :string, required: true

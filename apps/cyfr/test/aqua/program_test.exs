@@ -3830,7 +3830,7 @@ defmodule Aqua.ProgramTest do
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       %{row: asked} = lost = lost_under_a_question!(ctx, thread, row, fake)
 
-      assert question_row!(ctx, thread).status == "ended"
+      assert question_row!(ctx, thread).status == "stopped"
       assert TurnStorage.question_waits?(Sanctum.Context.actor(ctx), thread.id) == {:ok, false}
 
       assert Tape.reply(ctx, thread.id, asked.id, %{outcome: "chosen", choice: "allow_once"}) ==
@@ -3867,9 +3867,9 @@ defmodule Aqua.ProgramTest do
       say(fake, row, %{"t" => "accepted", "id" => reply_id})
 
       Prima.Test.Wait.wait_until(
-        fn -> Enum.map(questions_of(ctx, thread), & &1.status) == ["ended", "answered"] end,
+        fn -> Enum.map(questions_of(ctx, thread), & &1.status) == ["stopped", "answered"] end,
         10_000,
-        "the new one answered, the old one ended"
+        "the new one answered, the old one stopped"
       )
 
       assert Tape.payload(Enum.find(questions_of(ctx, thread), &(&1.id == old.id)))["said"] == nil
@@ -3889,7 +3889,7 @@ defmodule Aqua.ProgramTest do
       room = thread.id
       Scripted.end_sessions(fake, row.id)
       opened!(fake, row, "boot-two")
-      assert_receive %Cyfr.Bus.ThreadEvent{kind: :message, data: %{id: ^id, status: "ended"}}
+      assert_receive %Cyfr.Bus.ThreadEvent{kind: :message, data: %{id: ^id, status: "stopped"}}
       assert_receive %Cyfr.Bus.ThreadListed{id: ^room}
       assert %{"t" => "start"} = sent()
       resumed!(fake, row, ctx, turn, loop, first)
@@ -3943,7 +3943,7 @@ defmodule Aqua.ProgramTest do
       pid
     end
 
-    defp queued!(pid, n) do
+    defp replies_waiting!(pid, n) do
       Prima.Test.Wait.wait_until(
         fn -> length(:sys.get_state(pid).replies) == n end,
         10_000,
@@ -3959,7 +3959,7 @@ defmodule Aqua.ProgramTest do
       assert {:ok, %{replied: true}} = press(ctx, thread, asked, "allow_once")
       assert %{"t" => "reply", "id" => reply_id} = sent()
       second = Task.async(fn -> press(ctx, thread, asked, "reject_once") end)
-      queued!(attendant(ctx, turn), 1)
+      replies_waiting!(attendant(ctx, turn), 1)
       say(fake, row, %{"t" => "accepted", "id" => reply_id})
 
       assert Task.await(second, 30_000) ==
@@ -3984,7 +3984,7 @@ defmodule Aqua.ProgramTest do
 
       assert %{"t" => "reply"} = sent()
       opened!(fake, row, "boot-two")
-      assert question_row!(ctx, thread).status == "ended"
+      assert question_row!(ctx, thread).status == "stopped"
       assert %{"t" => "start"} = sent()
       resumed!(fake, row, ctx, turn, loop, first)
     end
@@ -4047,7 +4047,7 @@ defmodule Aqua.ProgramTest do
       [_first, steered] = inputs(ctx, turn)
       pid = attendant(ctx, turn)
       pressed = Task.async(fn -> press(ctx, thread, asked, "allow_once") end)
-      queued!(pid, 1)
+      replies_waiting!(pid, 1)
 
       # The steer is taken and the press's wait runs out while the attendant
       # reads neither: it writes the reply before it is asked to withdraw it.

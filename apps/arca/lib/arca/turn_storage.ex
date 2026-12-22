@@ -5622,13 +5622,13 @@ defmodule Arca.TurnStorage do
     end)
   end
 
-  @question_states ~w(pending answered submitted declined withdrawn ended expired)
+  @question_states ~w(pending answered submitted declined withdrawn ended stopped expired)
 
   @doc """
   The open turn's pending questions ended, held to its fence
-  (`attrs.fence`): every one as `ended` when its program's session ended
-  while the turn goes on, since a question dies with the session that asked
-  it; or, with `:question`, that one as `expired`, its wait past, asked by
+  (`attrs.fence`): every one as `ended`, or as `stopped` with `status:
+  "stopped"`, its program's session alone ended while the turn goes on,
+  since a question dies with the session that asked it; or, with `:question`, that one as `expired`, its wait past, asked by
   the driver process `:boot` where that is given. Answers
   the rows it moved; `{:error, :superseded}` for a fence another process
   moved.
@@ -5644,7 +5644,7 @@ defmodule Arca.TurnStorage do
         moved =
           case Map.get(attrs, :question) do
             nil ->
-              question_ended!(athanor_id, turn, nil, "ended", nil)
+              question_ended!(athanor_id, turn, nil, ended_as(attrs), nil)
 
             question ->
               question_ended!(athanor_id, turn, {question, attrs[:boot]}, "expired", nil)
@@ -5658,6 +5658,11 @@ defmodule Arca.TurnStorage do
   end
 
   def end_questions(%Prima.Actor{}, _turn_id, _attrs), do: {:error, :no_athanor}
+
+  # Every pending question ends `ended`, or `stopped` where its session
+  # alone ended and the work goes on.
+  defp ended_as(%{status: "stopped"}), do: "stopped"
+  defp ended_as(_attrs), do: "ended"
 
   @doc """
   The thread `thread_id`'s question row `row_id` and its turn, read for a
@@ -5734,8 +5739,8 @@ defmodule Arca.TurnStorage do
   A program's question's states, as its row's `status` holds them:
   `pending` until it ends once, by its person's reply the program took
   (`answered`, `submitted`, `declined`), by its program (`withdrawn`), by
-  the end of its work or of its program's session (`ended`), or past its
-  wait (`expired`).
+  the end of its work (`ended`), by its program's session ending while
+  the work goes on (`stopped`), or past its wait (`expired`).
   """
   @spec question_states() :: [String.t()]
   def question_states, do: @question_states

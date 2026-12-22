@@ -86,7 +86,7 @@ defmodule Arca.Schemas.Message do
   # (`Arca.TurnStorage.end_call/4`).
   @kinds ~w(text error system tool_call tool_result compaction turn_aborted
              opening pointer report page_call page_result nudge card question)
-  @statuses ~w(pending error expired answered proposed submitted declined withdrawn ended)
+  @statuses ~w(pending error expired answered proposed submitted declined withdrawn ended stopped)
 
   @doc """
   The statuses of a request to a crew member, from `pending` to

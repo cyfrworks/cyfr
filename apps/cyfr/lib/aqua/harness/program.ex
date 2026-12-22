@@ -1782,7 +1782,7 @@ defmodule Aqua.Harness.Program do
     do: fail(shut(state), memory(work, cause))
 
   defp not_written(state, _step, :uncertain) do
-    state = shut(state)
+    state = state |> questions_ended("stopped") |> shut()
     if state.phase == :over, do: state, else: open_session(%{state | recovering?: true})
   end
 
@@ -1881,7 +1881,7 @@ defmodule Aqua.Harness.Program do
 
   defp session_lost(state, reason) do
     %{state | brain: nil, boot: nil, outstanding: nil}
-    |> questions_ended()
+    |> questions_ended("stopped")
     |> release()
     |> withdraw()
     |> session_ended()
@@ -2155,11 +2155,13 @@ defmodule Aqua.Harness.Program do
 
   # Why a reply was not written, as its person is told it: the holder
   # dropped its question when a reply to it was written, so a second
-  # press finds it answered; one whose write lost its answer may have
+  # press finds it answered; one that does not fit what was asked is told
+  # so; one whose write lost its answer may have
   # reached the program, whose session closes with the question; an
   # admission's refusal is the admission's own; any other refusal wrote
   # nothing, and the question waits for a press again.
   defp unwritten(_state, :not_this_work), do: :answered
+  defp unwritten(_state, refused) when refused in [:unfit, :not_offered], do: refused
 
   defp unwritten(%{work: work}, :uncertain),
     do: {:not_received, program_title(work.program.driver, work)}
@@ -2216,10 +2218,15 @@ defmodule Aqua.Harness.Program do
   # The session's questions died with it, wherever it ended: closed here
   # (`shut/1`) or lost (`session_lost/2`). A reply still waiting to be
   # written for one is told the question ended; nothing of it was sent.
-  defp questions_ended(%{questions: questions} = state) when map_size(questions) == 0, do: state
+  # A session that ends while the work goes on stops its questions; one
+  # closed with the work (Stop, the turn's end) ends them.
+  defp questions_ended(state, status \\ "ended")
 
-  defp questions_ended(%{work: work} = state) do
-    _ended = Tape.end_questions(work.guest, work.turn, %{fence: work.turn.fence})
+  defp questions_ended(%{questions: questions} = state, _status) when map_size(questions) == 0,
+    do: state
+
+  defp questions_ended(%{work: work} = state, status) do
+    _ended = Tape.end_questions(work.guest, work.turn, %{fence: work.turn.fence, status: status})
     if state.asking, do: Process.cancel_timer(state.asking)
     Enum.each(state.replies, &GenServer.reply(&1.from, {:error, :ended}))
     ended = Map.new(state.replies, &{&1.ref, {:error, :ended}})

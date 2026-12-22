@@ -4424,6 +4424,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
             {"declined", nil, "You declined."},
             {"withdrawn", nil, "Claude Code no longer needs an answer."},
             {"ended", nil, "The work ended before this was answered."},
+            {"stopped", nil, "Claude Code stopped before this was answered."},
             {"expired", nil, "Not answered in time."}
           ] do
         ended = drawn(@permission, status, said)
