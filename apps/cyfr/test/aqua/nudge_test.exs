@@ -3,11 +3,11 @@
 
 defmodule Aqua.NudgeTest do
   @moduledoc """
-  The tick that nudges a quiet workspace thread and tells its person, on
-  their daily thread, of one that waits on them (`Aqua.Nudge`), through
-  the runner and a scripted model: what a nudge's turn reads, that its
-  own work earns no second nudge, and that a wait's line lands with no
-  turn and no model call and is handed to no later turn. The tick is off
+  The tick that nudges a workspace thread whose work is in flight and
+  silent (`Aqua.Nudge`), through the runner and a scripted model: what a
+  nudge's turn reads, that its own work earns no second nudge, and that a
+  thread with nothing in flight, its answer given or its person waited on,
+  gets no line, no turn and no model call. The tick is off
   in the suite (`:nudge_enabled`), so each case ticks by hand, and a quiet
   period is made by moving the rows' stamps back, never by waiting.
   Storage's own rules and races are `Arca.NudgeStorageTest`'s.
@@ -112,6 +112,23 @@ defmodule Aqua.NudgeTest do
     {elem(Threads.get(actor(ctx), id), 1), turn_id}
   end
 
+  # Aqua's request of a crew member that has not answered: the work in
+  # flight a nudge is for, with no turn of Aqua's open.
+  defp asked!(ctx, workspace) do
+    {:ok, %{message: request}} =
+      TurnStorage.accept_message(actor(ctx), workspace.id, %{
+        message: %{
+          author: "aqua",
+          sent_by: "aqua",
+          addressee: "reviewer",
+          status: "pending",
+          content: "check the dates"
+        }
+      })
+
+    request
+  end
+
   # Everything the athanor's rows say happened, moved back `seconds`, past
   # the quiet period unless named, in the order it happened.
   defp aged!(ctx, seconds \\ Nudge.quiet_seconds() + 60) do
@@ -155,7 +172,7 @@ defmodule Aqua.NudgeTest do
         do: Jason.encode!(input["args"]["request"]["messages"])
   end
 
-  test "a workspace thread whose turn ended with nothing said is nudged after the quiet period, " <>
+  test "a workspace thread whose crew member was asked and went silent is nudged after the quiet period, " <>
          "and the turn that answers it, tool calls and all, earns no other",
        %{ctx: ctx, daily: daily} do
     script!([
@@ -167,7 +184,7 @@ defmodule Aqua.NudgeTest do
 
     {workspace, opening} = open!(ctx, daily)
     await_status(ctx, opening, "completed")
-    assert state(ctx, workspace.id) == "open"
+    asked!(ctx, workspace)
 
     assert tick(ctx) == %{}
     assert nudges(ctx, workspace.id) == []
@@ -177,12 +194,10 @@ defmodule Aqua.NudgeTest do
     assert [%{sent_by: "system", turn_id: turn_id, content: line}] = nudges(ctx, workspace.id)
     assert line == Nudge.nudge_line()
 
-    # The line asks where the work stands and what comes next, and offers
-    # done only of a job whose tasks are all done: a small model took
-    # "report it done" for work still open.
-    assert line =~ "Say where it stands and what you will do next: go on with what is open"
-    assert line =~ "Report it done only when all its tasks are done."
-    refute line =~ "report it done,"
+    # The line asks Aqua to check on what it waits for, and offers no
+    # report of done: a small model took one for work still open.
+    assert line =~ "Check on what you are waiting for"
+    refute line =~ ~r/done/i
     await_status(ctx, turn_id, "completed")
 
     assert List.last(sent()) =~ "A line from the server, not the person"
@@ -278,6 +293,7 @@ defmodule Aqua.NudgeTest do
     script!([reply("On it."), reply("The older work's authority was used.")])
     {workspace, first} = open!(ctx, daily)
     await_status(ctx, first, "completed")
+    asked!(ctx, workspace)
     :ok = aged!(ctx)
 
     # The tick has read the work and waits at the thread's runner while
@@ -333,6 +349,7 @@ defmodule Aqua.NudgeTest do
     script!(for n <- 1..20, do: reply("Noted #{n}."))
     {workspace, opening} = open!(ctx, daily)
     await_status(ctx, opening, "completed")
+    asked!(ctx, workspace)
     page = Arca.Test.Cards.frame!(actor(ctx), workspace.id, ctx.user_id)
 
     Enum.reduce(1..6, 0, fn n, base ->
@@ -363,58 +380,62 @@ defmodule Aqua.NudgeTest do
     assert length(nudges(ctx, workspace.id)) == Nudge.most_nudges()
   end
 
-  test "a job reported done with a task card open reads open and is nudged, once a quiet " <>
-         "stretch and three times at most since the person last wrote",
+  test "a finished answer Aqua never reported done is not written again: no line, no turn, no model " <>
+         "call, however long the thread is left open",
+       %{ctx: ctx, daily: daily} do
+    script!([reply("The recipe: one onion, two eggs."), reply("The recipe again.")])
+    {workspace, opening} = open!(ctx, daily)
+    await_status(ctx, opening, "completed")
+    assert_left_alone(ctx, workspace)
+  end
+
+  test "a workspace thread left open after its answer to the person's post spends nothing more of " <>
+         "their model, and never reads failed",
+       %{ctx: ctx, daily: daily} do
+    script!([reply("On it."), reply("The board is ready."), {:error, "the free limit is spent"}])
+    {workspace, opening} = open!(ctx, daily)
+    await_status(ctx, opening, "completed")
+
+    {:ok, %{turn_id: posted}} =
+      Aqua.Runner.send_message(ctx, workspace.id, "Make me a board.", :no_chat, [])
+
+    await_status(ctx, posted, "completed")
+    assert_left_alone(ctx, workspace)
+  end
+
+  test "a job reported done with a task card open reads open and is not nudged: nothing is in flight",
        %{ctx: ctx, daily: daily} do
     report = %{"action" => "report", "outcome" => "done", "summary" => "Set up."}
     task = %{"action" => "put", "cards" => [%{"title" => "Book the stay", "kind" => "task"}]}
 
-    script!(
-      [call("c1", "card", task), call("r1", "workspace", report), reply("Reported.")] ++
-        for(n <- 1..20, do: reply("Still booking #{n}."))
-    )
+    script!([
+      call("c1", "card", task),
+      call("r1", "workspace", report),
+      reply("Reported."),
+      reply("Still booking.")
+    ])
 
     {workspace, opening} = open!(ctx, daily)
     await_status(ctx, opening, "completed")
     assert [%{payload: %{"outcome" => "done"}}] = reports(ctx, workspace.id)
+    assert_left_alone(ctx, workspace)
+  end
+
+  # The thread reads `open` with nothing in flight: each quiet period lands
+  # no line, opens no turn and calls no model.
+  defp assert_left_alone(ctx, workspace) do
     assert state(ctx, workspace.id) == "open"
+    spent = length(sent())
+    before = rows(ctx, workspace.id) |> Enum.map(& &1.id)
 
-    # Quiet past the period: nudged, and its turn earns no other.
-    :ok = aged!(ctx)
-    assert %{"opened" => 1} = tick(ctx)
-    assert [%{turn_id: nudged}] = nudges(ctx, workspace.id)
-    await_status(ctx, nudged, "completed")
-    assert state(ctx, workspace.id) == "open"
-    :ok = aged!(ctx)
-    assert tick(ctx) == %{}
-
-    # Activity that is no person's (a page saving itself) earns the next,
-    # up to the ceiling and no further.
-    page = Arca.Test.Cards.frame!(actor(ctx), workspace.id, ctx.user_id)
-
-    Enum.reduce(1..4, 0, fn n, base ->
-      {:ok, %{revision: saved}} =
-        Arca.FrameState.put(actor(ctx), {:frame, page.id}, workspace.id, %{
-          key: "clock",
-          value: n,
-          base: base,
-          send: true
-        })
-
-      from(f in Arca.Schemas.FrameState, where: f.scope == ^workspace.id and f.key == "")
-      |> Arca.Repo.update_all(set: [sent_at: past()])
-
-      assert {:ok, %{"applied" => 1}} = Crew.drain(Instances.a(), ctx.athanor_id)
-      notices = Enum.filter(rows(ctx, workspace.id), &is_map(Tape.payload(&1)["nudge"]))
-      await_status(ctx, List.last(notices).turn_id, "completed")
-
+    for _period <- 1..4 do
       :ok = aged!(ctx)
-      _ticked = tick(ctx)
-      for %{turn_id: id} <- nudges(ctx, workspace.id), do: await_status(ctx, id, "completed")
-      saved
-    end)
+      assert tick(ctx) == %{}
+    end
 
-    assert length(nudges(ctx, workspace.id)) == Nudge.most_nudges()
+    assert Enum.map(rows(ctx, workspace.id), & &1.id) == before
+    assert {:ok, []} = Tape.open_turns(ctx, workspace.id)
+    assert length(sent()) == spent
     assert state(ctx, workspace.id) == "open"
   end
 
@@ -430,6 +451,7 @@ defmodule Aqua.NudgeTest do
     script!([reply("On it."), reply("Going on.")])
     {workspace, opening} = open!(ctx, daily)
     await_status(ctx, opening, "completed")
+    asked!(ctx, workspace)
     :ok = aged!(ctx)
 
     {:ok, other} =
@@ -494,6 +516,82 @@ defmodule Aqua.NudgeTest do
     assert state(ctx, workspace.id) == "needs_you"
   end
 
+  test "a permission card nobody answers: no line joins its turn as the card's wait runs out",
+       %{ctx: ctx, daily: daily} do
+    # Between two of the loop's reads of the card, a second apart, so the
+    # turn is still open for a while past the deadline.
+    Prima.Test.Env.put_app_env(:cyfr, :ask_wait_ms, 3_500)
+    {:ok, soul} = Arca.get(actor(ctx), Aqua.Files.Path.soul_file())
+    held = String.replace(soul, "title: Aqua\n", "title: Aqua\ntools_mode: manual\n")
+    refute held == soul
+    :ok = Arca.put(actor(ctx), Aqua.Files.Path.soul_file(), held)
+
+    keep = %{"action" => "keep", "name" => "kept", "content" => "remember this"}
+    script!([call("k1", "notes", keep), reply("Kept.")])
+    {workspace, opening} = open!(ctx, daily)
+
+    card = fn ->
+      Arca.Repo.one(from(q in Arca.Schemas.Question, where: q.athanor_id == ^ctx.athanor_id))
+    end
+
+    wait_until(fn -> match?(%{state: "open"}, card.()) end, 20_000, "the card")
+    :ok = aged!(ctx)
+
+    wait_until(
+      fn ->
+        assert tick(ctx) == %{}
+        match?({:ok, %{status: status}} when status != "running", Tape.turn(ctx, opening))
+      end,
+      20_000,
+      "the turn to stop unanswered"
+    )
+
+    assert %{state: "left"} = card.()
+    assert nudges(ctx, workspace.id) == []
+    assert length(sent()) == 1
+  end
+
+  test "Aqua's own wait until a time it named is not cut short by a nudge, however long; one whose " <>
+         "time is long past is",
+       %{ctx: ctx, daily: daily} do
+    until = DateTime.utc_now() |> DateTime.add(3_600, :second) |> DateTime.to_iso8601()
+
+    script!([
+      call("w1", "aqua", %{"action" => "wait", "until" => until}),
+      reply("Checked.")
+    ])
+
+    {workspace, opening} = open!(ctx, daily)
+
+    waiting = fn ->
+      Arca.Repo.one(
+        from(s in TurnStep,
+          where: s.turn_id == ^opening and s.tool == "aqua" and s.action == "wait",
+          where: s.dispatch_state == "dispatched"
+        )
+      )
+    end
+
+    wait_until(fn -> waiting.() != nil end, 20_000, "Aqua's wait")
+
+    for _period <- 1..3 do
+      :ok = aged!(ctx)
+      assert tick(ctx) == %{}
+    end
+
+    assert nudges(ctx, workspace.id) == []
+    assert %{message_id: call} = waiting.()
+    assert length(sent()) == 1
+
+    {:ok, row} = Tape.message(ctx, call)
+    due = Jason.encode!(put_in(Tape.payload(row), ["arguments", "until"], past()))
+    from(m in Message, where: m.id == ^call) |> Arca.Repo.update_all(set: [payload: due])
+
+    assert %{"joined" => 1} = tick(ctx)
+    await_status(ctx, opening, "completed")
+    assert List.last(sent()) =~ Nudge.nudge_line()
+  end
+
   defp unread(ctx, thread_id) do
     {:ok, thread} = Threads.get(actor(ctx), thread_id)
     {:ok, unread} = Threads.unread(actor(ctx), thread)
@@ -553,7 +651,7 @@ defmodule Aqua.NudgeTest do
     assert {:ok, %{"applied" => 1}} = Crew.drain(Instances.a(), ctx.athanor_id)
     opening = Enum.find(rows(ctx, workspace.id), &(&1.kind == "opening"))
     await_status(ctx, opening.turn_id, "completed")
-    assert state(ctx, workspace.id) == "open"
+    asked!(ctx, workspace)
     :ok = aged!(ctx)
     assert %{"opened" => 1} = tick(ctx)
     [%{turn_id: continuation}] = nudges(ctx, workspace.id)
