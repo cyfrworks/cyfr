@@ -1046,13 +1046,12 @@ defmodule PrismWeb.ThreadPaneLive do
   def handle_event("start_afresh", _params, socket), do: {:noreply, socket}
 
   # The person's answer to a program's question, sent once: what they
-  # chose, the form they filled, or Decline. The form's values pass from
-  # this event to the operation and are kept nowhere here.
-  # A secret field's value comes as a typed secret does
-  # (`CyfrWeb.TypedSecrets`), opened here for the reply alone.
+  # chose, the form they filled, or Decline. What they typed in a form
+  # comes as a typed secret does (`CyfrWeb.TypedSecrets`), opened here for
+  # the reply alone.
   def handle_event("answer_question", %{"question" => row_id} = params, socket)
       when is_binary(row_id) do
-    case TypedSecrets.open(socket, params, &answer_question(socket, row_id, typed(params, &1))) do
+    case TypedSecrets.open(socket, params, &answer_question(socket, row_id, params, &1)) do
       {:error, {:not_arrived, _field}} ->
         {:noreply, put_flash(socket, :error, TypedSecrets.not_arrived())}
 
@@ -3084,13 +3083,16 @@ defmodule PrismWeb.ThreadPaneLive do
             class="flex flex-col gap-2"
           >
             <input type="hidden" name="question" value={@msg.id} />
-            <div :for={{field, own} <- form_fields(@q["form"]["fields"])} class="flex flex-col gap-1">
-              <.question_field
-                field={field}
-                own={own}
-                id={@id}
-                disabled={not @answerable or @sending}
-              />
+            <input type="hidden" name="asked" value={asked(@q["form"]["fields"])} />
+            <%!-- What the person typed is in their browser alone, so no
+                  later draw of the row reaches it. --%>
+            <div id={@id <> "-fields"} phx-update="ignore" class="flex flex-col gap-2">
+              <div
+                :for={{field, own} <- form_fields(@q["form"]["fields"])}
+                class="flex flex-col gap-1"
+              >
+                <.question_field field={field} own={own} id={@id} disabled={not @answerable} />
+              </div>
             </div>
             <div class="flex flex-wrap gap-2">
               <button
@@ -3152,9 +3154,11 @@ defmodule PrismWeb.ThreadPaneLive do
   attr :disabled, :boolean, default: false
 
   # One field of a program's form, by its type, with the bounds its program
-  # documents as the browser keeps them; a secret's is the secret field,
-  # whose value travels as a typed secret does, and no field takes a value
-  # back from the server.
+  # documents as the browser keeps them. Each control is named by the
+  # field's place in the form, since its own name is its program's and may
+  # hold anything. Every value a person types is a `secret_field/1`'s,
+  # hidden as it is typed only where its program marks it secret; a pick
+  # among what the row offers is a plain control.
   defp question_field(%{field: %{"type" => type}} = assigns) when type in ~w(enum enums) do
     ~H"""
     <fieldset class="flex flex-col gap-1">
@@ -3163,24 +3167,23 @@ defmodule PrismWeb.ThreadPaneLive do
       <label :for={option <- @field["options"]} class="flex items-center gap-2 text-read">
         <input
           type={if @field["type"] == "enum", do: "radio", else: "checkbox"}
-          name={"f[#{@field["name"]}]" <> if(@field["type"] == "enums", do: "[]", else: "")}
+          name={"picked[#{@field["place"]}]" <> if(@field["type"] == "enums", do: "[]", else: "")}
           value={option["value"]}
           disabled={@disabled}
         />
         {option["label"]}
       </label>
-      <input
+      <.secret_field
         :if={@field["other"]}
-        type="text"
-        name={"other[#{@field["name"]}]"}
+        id={"#{@id}-field-#{@field["place"]}"}
+        field={@field["place"]}
+        as="text"
         placeholder="Or your own answer"
         aria-label={"Your own answer to #{@field["title"]}"}
         disabled={@disabled}
-        class={field_class()}
       />
       <.question_field :if={@own} field={@own} id={@id} disabled={@disabled} />
       <p :if={picks(@field)} class="text-note text-text-secondary">{picks(@field)}</p>
-      <input type="hidden" name={"t[#{@field["name"]}]"} value={@field["type"]} />
     </fieldset>
     """
   end
@@ -3188,9 +3191,13 @@ defmodule PrismWeb.ThreadPaneLive do
   defp question_field(%{field: %{"type" => "boolean"}} = assigns) do
     ~H"""
     <label class="flex items-center gap-2 text-read">
-      <input type="checkbox" name={"f[#{@field["name"]}]"} value="true" disabled={@disabled} />
+      <input
+        type="checkbox"
+        name={"picked[#{@field["place"]}]"}
+        value="true"
+        disabled={@disabled}
+      />
       {@field["title"]}
-      <input type="hidden" name={"t[#{@field["name"]}]"} value="boolean" />
     </label>
     """
   end
@@ -3203,28 +3210,17 @@ defmodule PrismWeb.ThreadPaneLive do
         {@field["description"]}
       </span>
       <.secret_field
-        :if={@field["secret"] == true}
-        id={"#{@id}-secret-#{@field["name"]}"}
-        field={@field["name"]}
-        required={@field["required"] == true}
-        disabled={@disabled}
-        class={field_class()}
-      />
-      <input
-        :if={@field["secret"] != true}
-        type={question_input(@field)}
-        name={"f[#{@field["name"]}]"}
+        id={"#{@id}-field-#{@field["place"]}"}
+        field={@field["place"]}
+        as={typed_as(@field)}
         required={@field["required"] == true}
         min={@field["minimum"]}
         max={@field["maximum"]}
         step={step(@field)}
         minlength={@field["min_length"]}
         maxlength={@field["max_length"]}
-        autocomplete="off"
         disabled={@disabled}
-        class={field_class()}
       />
-      <input type="hidden" name={"t[#{@field["name"]}]"} value={@field["type"]} />
     </label>
     """
   end
@@ -3249,8 +3245,11 @@ defmodule PrismWeb.ThreadPaneLive do
   # A form's fields in the program's order, each pick with the program's
   # own field for a person's own words beside it where the field's name
   # pairs the two (`q1_other`, `q1_custom`, as programs on ACP name them);
-  # any other field is drawn as the program gave it.
+  # any other field is drawn as the program gave it. Each carries its
+  # place in the form (`asked/1`).
   defp form_fields(fields) do
+    fields = for {field, at} <- Enum.with_index(fields), do: Map.put(field, "place", "#{at}")
+
     picks = for %{"type" => type, "name" => name} <- fields, type in ~w(enum enums), do: name
 
     own =
@@ -3270,11 +3269,16 @@ defmodule PrismWeb.ThreadPaneLive do
     Enum.find(picks, &(name in [&1 <> "_other", &1 <> "_custom"]))
   end
 
-  defp question_input(%{"type" => type}) when type in ~w(number integer), do: "number"
-  defp question_input(%{"format" => "email"}), do: "email"
-  defp question_input(%{"format" => "uri"}), do: "url"
-  defp question_input(%{"format" => "date"}), do: "date"
-  defp question_input(_field), do: "text"
+  # What a form asked, sent back with it: each field's name and type, in
+  # the program's order, by which its answer is read (`question_args/2`).
+  defp asked(fields), do: Jason.encode!(for field <- fields, do: [field["name"], field["type"]])
+
+  defp typed_as(%{"secret" => true}), do: "password"
+  defp typed_as(%{"type" => type}) when type in ~w(number integer), do: "number"
+  defp typed_as(%{"format" => "email"}), do: "email"
+  defp typed_as(%{"format" => "uri"}), do: "url"
+  defp typed_as(%{"format" => "date"}), do: "date"
+  defp typed_as(_field), do: "text"
 
   # The one primary button: the program's first option that allows, in its
   # order; every other option is the secondary kind.
@@ -4409,8 +4413,8 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp answered_question(socket, _row), do: socket
 
-  defp answer_question(socket, row_id, params) do
-    case question_args(params) do
+  defp answer_question(socket, row_id, params, typed) do
+    case question_args(params, typed) do
       {:ok, answer} ->
         args = Map.merge(%{"thread" => socket.assigns.thread.id, "question" => row_id}, answer)
         socket = assign(socket, :answering, MapSet.put(socket.assigns.answering, row_id))
@@ -4431,64 +4435,65 @@ defmodule PrismWeb.ThreadPaneLive do
     end
   end
 
-  # The values a secret field sent, opened, in the form's values: an empty
-  # one is no value.
-  defp typed(params, typed) when typed == %{}, do: params
-
-  defp typed(params, typed),
-    do: Map.update(params, "f", typed, &Map.merge(&1, typed))
-
   # An answer as the operation takes it, from what the question's buttons
-  # and form sent: a choice, a decline, or the form's values by field,
-  # each read as its field's type says.
-  defp question_args(%{"choice" => choice}) when is_binary(choice) and choice != "",
+  # and form sent: a choice, a decline, or the form's values by field, each
+  # what was picked or `typed` at its place and read as its type says.
+  defp question_args(%{"choice" => choice}, _typed) when is_binary(choice) and choice != "",
     do: {:ok, %{"choice" => choice}}
 
-  defp question_args(%{"decline" => "true"}), do: {:ok, %{"decline" => true}}
+  defp question_args(%{"decline" => "true"}, _typed), do: {:ok, %{"decline" => true}}
 
-  defp question_args(%{"t" => types} = params) when is_map(types) do
-    values = Map.get(params, "f", %{})
-    other = Map.get(params, "other", %{})
+  defp question_args(%{"asked" => asked} = params, typed) when is_binary(asked) do
+    picked = Map.get(params, "picked", %{})
 
-    form =
-      for {name, type} <- types,
-          value = question_value(type, values[name], other[name]),
-          value != nil,
-          into: %{},
-          do: {name, value}
-
-    if form == %{}, do: :error, else: {:ok, %{"form" => Jason.encode!(form)}}
-  end
-
-  defp question_args(_params), do: :error
-
-  defp question_value("boolean", value, _other), do: value == "true"
-  defp question_value("enums", values, other), do: with_other(List.wrap(values), other)
-
-  defp question_value("enum", value, other) when other in [nil, ""], do: blank(value)
-  defp question_value("enum", _value, other), do: other
-
-  defp question_value("number", value, _other) when is_binary(value) and value != "" do
-    case Float.parse(value) do
-      {number, ""} -> number
-      _not_a_number -> nil
+    with {:ok, fields} when is_list(fields) <- Jason.decode(asked),
+         form when form != %{} <- question_form(Enum.with_index(fields), picked, typed) do
+      {:ok, %{"form" => Jason.encode!(form)}}
+    else
+      _nothing_filled_or_no_form -> :error
     end
   end
 
-  defp question_value("integer", value, _other) when is_binary(value) and value != "" do
-    case Integer.parse(value) do
-      {number, ""} -> number
-      _not_a_number -> nil
+  defp question_args(_params, _typed), do: :error
+
+  defp question_form(fields, picked, typed) do
+    for {[name, type], at} <- fields,
+        # Taken from a list, since a no is an answer and `for` drops a false.
+        value <- [question_value(type, picked["#{at}"], blank(typed["#{at}"]))],
+        value != nil,
+        into: %{},
+        do: {name, value}
+  end
+
+  defp question_value("boolean", picked, _typed), do: picked == "true"
+  defp question_value("enum", picked, typed), do: typed || blank(picked)
+
+  defp question_value("enums", picked, typed) do
+    case List.wrap(picked) ++ List.wrap(typed) do
+      [] -> nil
+      values -> values
     end
   end
 
-  defp question_value("string", value, _other), do: blank(value)
-  defp question_value(_type, _value, _other), do: nil
+  # A number that does not read goes as it was typed, for the program's
+  # holder to refuse: never as a field left empty.
+  defp question_value("number", _picked, typed) when is_binary(typed) do
+    # A browser takes ".5" for a number, and `Float.parse/1` does not.
+    case Float.parse(String.replace(typed, ~r/^(-?)\./, "\\g{1}0.")) do
+      {number, ""} -> number
+      _not_a_number -> typed
+    end
+  end
 
-  defp with_other(values, other) when other in [nil, ""],
-    do: if(values == [], do: nil, else: values)
+  defp question_value("integer", _picked, typed) when is_binary(typed) do
+    case Integer.parse(typed) do
+      {number, ""} -> number
+      _not_a_number -> typed
+    end
+  end
 
-  defp with_other(values, other), do: values ++ [other]
+  defp question_value("string", _picked, typed), do: typed
+  defp question_value(_type, _picked, _typed), do: nil
 
   defp blank(value) when value in [nil, ""], do: nil
   defp blank(value), do: value

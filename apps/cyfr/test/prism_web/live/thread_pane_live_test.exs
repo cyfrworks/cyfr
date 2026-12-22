@@ -4456,15 +4456,22 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       doc = drawn(form, "pending")
       assert texts(doc, "p") |> Enum.take(2) == ["Claude Code asks", "A few answers"]
       assert LazyHTML.query(doc, ~s(input[type="radio"][value="red"])) |> Enum.count() == 1
-      assert LazyHTML.query(doc, ~s(input[name="other[colour]"])) |> Enum.count() == 1
-      # The secret is the secret field, its value a typed secret's: no
-      # plain control is named for it.
-      secret = CyfrWeb.TypedSecrets.name("token")
+      # The person's own words show as they are typed and the secret does
+      # not; both are typed secrets, each named by its field's place.
+      own = CyfrWeb.TypedSecrets.name("0")
+      secret = CyfrWeb.TypedSecrets.name("1")
+      assert LazyHTML.query(doc, ~s(input[type="text"][name="#{own}"])) |> Enum.count() == 1
 
-      assert LazyHTML.query(doc, ~s(input[type="password"][name="#{secret}"])) |> Enum.count() ==
-               1
+      assert LazyHTML.query(doc, ~s(input[type="password"])) |> LazyHTML.attribute("name") ==
+               [secret]
 
-      assert LazyHTML.query(doc, ~s(input[name="f[token]"])) |> Enum.count() == 0
+      # What was typed or picked stands in the browser alone, where the
+      # rows drawn again leave it.
+      control = ~s{input:not([type="hidden"])}
+      kept = LazyHTML.query(doc, ~s{[phx-update="ignore"] } <> control)
+      assert Enum.count(kept) == 3
+      assert doc |> LazyHTML.query(control) |> Enum.count() == 3
+
       assert texts(doc, "button") == ["Send", "Decline"]
 
       # A form whose program gave no words beyond its fields says each
@@ -4505,9 +4512,11 @@ defmodule PrismWeb.ThreadPaneLiveTest do
                   "title" => "Email",
                   "type" => "string",
                   "format" => "email",
+                  "min_length" => 6,
                   "max_length" => 64
                 },
                 %{"name" => "d", "title" => "When?", "type" => "string", "format" => "date"},
+                %{"name" => "u", "title" => "Where?", "type" => "string", "format" => "uri"},
                 %{
                   "name" => "s",
                   "title" => "Sizes",
@@ -4524,11 +4533,18 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           "pending"
         )
 
-      one = &(LazyHTML.query(doc, &1) |> Enum.count())
-      assert one.(~s(input[name="f[n]"][type="number"][min="1"][max="3"][step="1"])) == 1
-      assert one.(~s(input[name="f[r]"][type="number"][min="0.5"][step="any"])) == 1
-      assert one.(~s(input[name="f[e]"][type="email"][maxlength="64"])) == 1
-      assert one.(~s(input[name="f[d]"][type="date"])) == 1
+      one = fn place, bounds ->
+        name = CyfrWeb.TypedSecrets.name(place)
+        doc |> LazyHTML.query(~s(input[name="#{name}"]) <> bounds) |> Enum.count()
+      end
+
+      assert one.("0", ~s([type="number"][min="1"][max="3"][step="1"])) == 1
+      assert one.("1", ~s([type="number"][min="0.5"][step="any"])) == 1
+      assert one.("2", ~s([type="email"][minlength="6"][maxlength="64"])) == 1
+      assert one.("3", ~s([type="date"])) == 1
+      assert one.("4", ~s([type="url"])) == 1
+      # Each shows what is typed.
+      assert LazyHTML.query(doc, ~s(input[type="password"])) |> Enum.count() == 0
       assert "Choose up to 1." in texts(doc, "fieldset p")
     end
 
@@ -4565,16 +4581,19 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           "pending"
         )
 
-      beside = fn pick, name ->
+      # Each control is named by its field's place in the program's order.
+      own_at = &~s(input[name="#{CyfrWeb.TypedSecrets.name(&1)}"])
+
+      beside = fn pick, own ->
         doc
-        |> LazyHTML.query(~s{fieldset:has(input[name="t[#{pick}]"]) input[name="f[#{name}]"]})
+        |> LazyHTML.query(~s{fieldset:has(input[name="picked[#{pick}]"]) #{own_at.(own)}})
         |> Enum.count()
       end
 
-      assert beside.("q1", "q1_other") == 1
-      assert beside.("q2", "q2_custom") == 1
-      assert LazyHTML.query(doc, ~s(fieldset input[name="f[q3_other]"])) |> Enum.count() == 0
-      assert LazyHTML.query(doc, ~s(input[name="f[q3_other]"])) |> Enum.count() == 1
+      assert beside.("0", "1") == 1
+      assert beside.("2", "3") == 1
+      assert LazyHTML.query(doc, "fieldset " <> own_at.("4")) |> Enum.count() == 0
+      assert LazyHTML.query(doc, own_at.("4")) |> Enum.count() == 1
     end
 
     test "the thread shows it, and shows it ended once its work ended",
