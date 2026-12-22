@@ -249,7 +249,8 @@ defmodule Sanctum.Providers.Question do
            Arg.new("shared", :boolean, required: true),
            text.("thread",
              nullable: true,
-             description: "The title of the thread whose turn asks; null for a run no turn started"
+             description:
+               "The title of the thread whose turn asks; null for a run no turn started"
            )
          ]},
         required: true
