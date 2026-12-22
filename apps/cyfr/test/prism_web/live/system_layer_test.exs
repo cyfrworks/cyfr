@@ -3687,6 +3687,10 @@ defmodule PrismWeb.SystemLayerTest do
            "which is told what is so",
          %{conn: conn, ctx: ctx} do
       asking = page!(conn, "page-a", "/vault")
+      told_and_unmade!(conn, ctx, asking, typed_on!(asking))
+    end
+
+    defp typed_on!(asking) do
       name = "typed-#{System.unique_integer([:positive])}"
       render_click(asking, "show_add", %{"mode" => "fields"})
 
@@ -3704,7 +3708,35 @@ defmodule PrismWeb.SystemLayerTest do
         )
       )
 
-      told_and_unmade!(conn, ctx, asking, name)
+      name
+    end
+
+    # The server may hold a lost connection open for a minute: a secret typed
+    # there and confirmed meanwhile is made by nobody.
+    for back <- [:before, :after] do
+      test "one confirmed before its lost connection is noticed is told of once it is, by a page " <>
+             "back #{back} the confirmation",
+           %{conn: conn, ctx: ctx} do
+        Prima.Test.Env.put_app_env(:cyfr, :asker_comes_back_ms, 50)
+        asking = page!(conn, "page-a", "/vault")
+        name = typed_on!(asking)
+        ref = asked_ref!(ctx)
+        early = if unquote(back) == :before, do: page!(conn, "page-a", "/vault")
+        Sanctum.TestContext.prove!(ctx, ref)
+        back = early || page!(conn, "page-a", "/vault")
+
+        # Looked at more than once while the old connection stands, and left.
+        Process.sleep(250)
+        refute render(back) =~ @nothing_changed
+        assert record!(ctx, ref) == "confirmed"
+
+        ends!(asking, :closed)
+        wait_until(fn -> render(back) =~ @nothing_changed end, 2_000, "the page saying so")
+        assert record!(ctx, ref) == "cancelled"
+        {:ok, entries} = Sanctum.Vault.list(ctx)
+        refute Enum.any?(entries, &(&1.name == name))
+        end_views()
+      end
     end
 
     test "nor is one typed into the layer's own card", %{conn: conn, ctx: ctx} do

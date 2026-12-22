@@ -278,7 +278,8 @@ defmodule PrismWeb.SystemLayer do
   not, since the form went with the old process. A page that hears a
   record a page asked for (a session's, through the screen) confirmed, or
   finds one confirmed as it opens, whose page the person left, or did not
-  come back within `@comes_back_ms`, cancels it and says, in front, that
+  come back within `@comes_back_ms`, or ended later without making it
+  (looked at again each `@comes_back_ms`), cancels it and says, in front, that
   nothing was changed, since the page that asked was closed or lost its
   connection: nothing else could repeat it.
 
@@ -1329,8 +1330,7 @@ defmodule PrismWeb.SystemLayer do
   defp fact(socket, ref, %{own: false} = panel, :confirmed) do
     case asker(panel.entry) do
       :gone -> follow_left(socket, ref, panel)
-      :away -> socket |> set_status(ref, :confirmed) |> look_again(ref)
-      :here -> set_status(socket, ref, :confirmed)
+      _here_or_away -> socket |> set_status(ref, :confirmed) |> look_again(ref)
     end
   end
 
@@ -1387,8 +1387,7 @@ defmodule PrismWeb.SystemLayer do
   defp left_confirmed(socket, %{ref: ref} = entry) do
     case asker(entry) do
       :gone -> if cancelled_left?(socket, ref), do: drawn_left(socket, entry), else: socket
-      :away -> look_again(socket, ref)
-      :here -> socket
+      _here_or_away -> look_again(socket, ref)
     end
   end
 
@@ -1417,17 +1416,20 @@ defmodule PrismWeb.SystemLayer do
     socket
   end
 
-  # Its time is over: a page still away is taken for gone.
+  # Its time is over: a page still away is taken for gone. One that stands
+  # may be a connection lost that this server has not noticed yet, whose
+  # change nobody makes, so it is looked at again for as long as it stands.
   defp looked(socket, ref) do
     with {:ok, entry} <- pending_entry(socket, ref),
-         true <- confirmed?(entry) and asker(entry) != :here,
-         true <- cancelled_left?(socket, ref) do
-      case Map.get(socket.assigns.panels, ref) do
-        nil -> drawn_left(socket, entry)
-        panel -> said_left(socket, ref, panel)
+         true <- confirmed?(entry) do
+      cond do
+        asker(entry) == :here -> look_again(socket, ref)
+        not cancelled_left?(socket, ref) -> socket
+        panel = Map.get(socket.assigns.panels, ref) -> said_left(socket, ref, panel)
+        true -> drawn_left(socket, entry)
       end
     else
-      _made_or_held -> socket
+      _ended -> socket
     end
   end
 
