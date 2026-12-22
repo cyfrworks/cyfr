@@ -480,7 +480,7 @@ func (s *Service) Press(step string) {
 // answerPress works out a press: the card it shows, a question's with its
 // plan; or, with no card, the plan to start at once; or neither, where the
 // control says it all. A press on the app's update looks first, since the
-// release the control shows may be a day old, and goes to the newest; one on
+// release the control shows may be an hour old, and goes to the newest; one on
 // the restart an installed update wants goes to that release, looking for none.
 func (s *Service) answerPress(ctx context.Context, step, home string) (*UpdateCard, *UpdatePlan) {
 	target := ""
