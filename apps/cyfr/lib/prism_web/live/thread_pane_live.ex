@@ -3086,8 +3086,13 @@ defmodule PrismWeb.ThreadPaneLive do
             class="flex flex-col gap-2"
           >
             <input type="hidden" name="question" value={@msg.id} />
-            <div :for={field <- @q["form"]["fields"]} class="flex flex-col gap-1">
-              <.question_field field={field} id={@id} disabled={not @answerable or @sending} />
+            <div :for={{field, own} <- form_fields(@q["form"]["fields"])} class="flex flex-col gap-1">
+              <.question_field
+                field={field}
+                own={own}
+                id={@id}
+                disabled={not @answerable or @sending}
+              />
             </div>
             <div class="flex flex-wrap gap-2">
               <button
@@ -3147,6 +3152,7 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   attr :field, :map, required: true
+  attr :own, :map, default: nil
   attr :id, :string, required: true
   attr :disabled, :boolean, default: false
 
@@ -3175,6 +3181,7 @@ defmodule PrismWeb.ThreadPaneLive do
         disabled={@disabled}
         class={field_class()}
       />
+      <.question_field :if={@own} field={@own} id={@id} disabled={@disabled} />
       <input type="hidden" name={"t[#{@field["name"]}]"} value={@field["type"]} />
     </fieldset>
     """
@@ -3208,6 +3215,30 @@ defmodule PrismWeb.ThreadPaneLive do
       <input type="hidden" name={"t[#{@field["name"]}]"} value={@field["type"]} />
     </label>
     """
+  end
+
+  # A form's fields in the program's order, each pick with the program's
+  # own field for a person's own words beside it where the field's name
+  # pairs the two (`q1_other`, `q1_custom`, as programs on ACP name them);
+  # any other field is drawn as the program gave it.
+  defp form_fields(fields) do
+    picks = for %{"type" => type, "name" => name} <- fields, type in ~w(enum enums), do: name
+
+    own =
+      for %{"type" => "string", "name" => name} = field <- fields,
+          pick = own_words_of(name, picks),
+          into: %{},
+          do: {pick, field}
+
+    paired = MapSet.new(Map.values(own), & &1["name"])
+
+    for field <- fields,
+        not MapSet.member?(paired, field["name"]),
+        do: {field, own[field["name"]]}
+  end
+
+  defp own_words_of(name, picks) do
+    Enum.find(picks, &(name in [&1 <> "_other", &1 <> "_custom"]))
   end
 
   defp question_input(%{"secret" => true}), do: "password"

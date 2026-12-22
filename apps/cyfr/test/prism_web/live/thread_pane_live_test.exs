@@ -4459,6 +4459,51 @@ defmodule PrismWeb.ThreadPaneLiveTest do
                ["Approve"]
     end
 
+    test "a program's own field for a person's own words stands beside the pick its name pairs " <>
+           "it with, and any other as the program gave it" do
+      pick = fn name ->
+        %{
+          "name" => name,
+          "title" => "Pick #{name}",
+          "type" => "enum",
+          "options" => [%{"value" => "npm", "label" => "npm"}]
+        }
+      end
+
+      own = &%{"name" => &1, "title" => "Other #{&1}", "type" => "string"}
+
+      doc =
+        drawn(
+          %{
+            question: "f2",
+            kind: "form",
+            text: "The agent has 2 questions.",
+            decline: true,
+            form: %{
+              "fields" => [
+                pick.("q1"),
+                own.("q1_other"),
+                pick.("q2"),
+                own.("q2_custom"),
+                own.("q3_other")
+              ]
+            }
+          },
+          "pending"
+        )
+
+      beside = fn pick, name ->
+        doc
+        |> LazyHTML.query(~s{fieldset:has(input[name="t[#{pick}]"]) input[name="f[#{name}]"]})
+        |> Enum.count()
+      end
+
+      assert beside.("q1", "q1_other") == 1
+      assert beside.("q2", "q2_custom") == 1
+      assert LazyHTML.query(doc, ~s(fieldset input[name="f[q3_other]"])) |> Enum.count() == 0
+      assert LazyHTML.query(doc, ~s(input[name="f[q3_other]"])) |> Enum.count() == 1
+    end
+
     test "the thread shows it, and shows it ended once its work ended",
          %{conn: conn, athanor: athanor, here: here, thread: thread} do
       %{row: row} = asked!(here, thread, @permission)
