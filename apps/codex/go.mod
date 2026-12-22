@@ -9,7 +9,7 @@ ignore ./desktop/node_modules
 require (
 	charm.land/huh/v2 v2.0.3
 	github.com/boombuler/barcode v1.2.0
-	github.com/coder/websocket v1.8.16
+	github.com/coder/websocket v1.8.17
 	github.com/digitorus/timestamp v0.0.0-20260914073129-b4b58b92aa51
 	github.com/ebitengine/purego v0.11.3
 	github.com/google/certificate-transparency-go v1.5.0
