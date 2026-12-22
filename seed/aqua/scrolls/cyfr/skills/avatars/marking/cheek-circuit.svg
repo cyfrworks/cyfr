@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas">
+  <g stroke-linecap="round" stroke-linejoin="round" fill="none" data-from="48">
+    <path d="M106 294 H138 L164 320 H186 M102 334 H124 L146 356 M406 294 H374 L348 320 H326 M410 334 H388 L366 356" stroke="var(--line, #775927)" stroke-width="21" /><path d="M106 294 H138 L164 320 H186 M102 334 H124 L146 356 M406 294 H374 L348 320 H326 M410 334 H388 L366 356" stroke="var(--glow, #55d5ef)" stroke-width="10" />
+    <g fill="var(--glow, #55d5ef)" stroke="var(--line, #775927)" stroke-width="6"><circle cx="190" cy="320" r="13" /><circle cx="322" cy="320" r="13" /><circle cx="150" cy="360" r="12" /><circle cx="362" cy="360" r="12" /></g>
+  </g>
+  <g stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="var(--glow, #55d5ef)" stroke-width="22" data-below="48">
+    <path d="M108 300 H136 L160 322 H184 M404 300 H376 L352 322 H328 M106 350 H140 M406 350 H372" />
+  </g>
+</svg>

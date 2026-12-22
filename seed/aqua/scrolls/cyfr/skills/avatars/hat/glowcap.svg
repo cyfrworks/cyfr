@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#a5432f">
+  <g stroke-linecap="round" stroke-linejoin="round" stroke="var(--main, #3d1712)" stroke-width="11">
+    <path d="M66 150 C66 66 148 12 256 12 C364 12 446 66 446 150 C446 176 420 186 396 188 Q256 206 116 188 C92 186 66 176 66 150 Z" fill="var(--main, #a5432f)" />
+    <path d="M94 128 C104 70 164 36 236 32 C182 52 142 86 130 140 C116 146 98 142 94 128 Z" fill="var(--main, #c96a4d)" stroke="none" />
+    <path d="M66 150 C80 168 150 176 256 176 C362 176 432 168 446 150 C446 176 420 186 396 188 Q256 206 116 188 C92 186 66 176 66 150 Z" fill="var(--main, #742a1e)" />
+    <g stroke-width="8" fill="var(--glow, #55d5ef)">
+      <ellipse cx="252" cy="82" rx="40" ry="32" />
+      <ellipse cx="150" cy="120" rx="25" ry="22" />
+      <ellipse cx="360" cy="112" rx="30" ry="26" />
+    </g>
+    <g data-from="48" stroke="none" fill="var(--glow-core, #c4f0f9)">
+      <ellipse cx="244" cy="74" rx="18" ry="11" />
+      <ellipse cx="146" cy="114" rx="10" ry="7" />
+      <ellipse cx="354" cy="104" rx="13" ry="8" />
+    </g>
+    <circle cx="312" cy="42" r="11" stroke-width="6" fill="var(--glow, #55d5ef)" data-from="48" />
+  </g>
+</svg>

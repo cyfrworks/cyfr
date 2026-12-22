@@ -9,8 +9,9 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
 
   Each press writes the whole avatar as it then stands through
   `aqua.update`, so the first choice keeps the rest of what the member's
-  name had picked; a part put on starts as it was drawn; Start over takes
-  the avatar off the file again. Add your own hands the file to the packs'
+  name had picked; a part put on starts as it was drawn; Shuffle puts on a
+  face at random from what is offered, written as those same choices made by
+  hand; Start over takes the avatar off the file again. Add your own hands the file to the packs'
   owner (`Aqua.add_avatar_part/5`), which adds it in one edit or refuses it
   in one sentence, and puts the part on. Remove deletes the part's file as
   Files does. Nothing here reads a drawing: every picture is an image's
@@ -20,6 +21,9 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
   use PrismWeb, :live_component
 
   import PrismWeb.AquaLive.Section
+
+  # How many faces a Shuffle tries before it says it found no new one.
+  @shuffles 10
 
   @impl true
   def mount(socket) do
@@ -140,6 +144,20 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
     end)
   end
 
+  def handle_event("shuffle", _params, %{assigns: %{wardrobe: %{} = shown}} = socket) do
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      found =
+        fn -> shuffled(shown) end
+        |> Stream.repeatedly()
+        |> Stream.take(@shuffles)
+        |> Enum.find(&new_face?(socket, &1))
+
+      if found,
+        do: {:noreply, written(socket, found)},
+        else: {:noreply, say(socket, :error, "Press Shuffle again: it found no new face.")}
+    end)
+  end
+
   def handle_event("start_over", _params, socket),
     do: CyfrWeb.ContextGuard.guard(socket, &{:noreply, written(&1, nil)})
 
@@ -180,6 +198,30 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
   defp wearing(worn, slot, ref) do
     bare = Map.drop(worn, [slot, slot <> ".main", slot <> ".accent"])
     if ref == "", do: bare, else: Map.put(bare, slot, ref)
+  end
+
+  # A part in every slot that has one, as it was drawn, and the set's own
+  # colours, said as the presses for them would write it.
+  defp shuffled(wardrobe) do
+    parts =
+      for %{slot: slot, offers: [_ | _] = offers} <- wardrobe.slots,
+          into: %{},
+          do: {slot, Enum.random(offers).ref}
+
+    Map.merge(parts, %{
+      "set" => wardrobe.set,
+      "palette" => Enum.random(wardrobe.palette.choices).name,
+      "arcane" => Enum.random(wardrobe.arcane.swatches)
+    })
+  end
+
+  # Whether an avatar draws, and as another picture than the one shown:
+  # parts together can be too large, and a colour can be on none of them.
+  defp new_face?(%{assigns: %{context: ctx, agent: agent, wardrobe: shown}}, avatar) do
+    case Aqua.wardrobe(ctx, agent["name"], avatar) do
+      {:ok, %{picture: picture}} -> picture not in [nil, shown.picture]
+      {:error, _reason} -> false
+    end
   end
 
   defp written(socket, avatar) do
@@ -251,7 +293,19 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
           src={(@open && @wardrobe && @wardrobe.picture) || @face}
           class={if @open, do: "h-20 w-20 md:h-24 md:w-24", else: "h-12 w-12"}
         />
-        <p class="text-note font-medium text-text-primary">Avatar</p>
+        <div class="flex flex-col items-start gap-1.5">
+          <p class="text-note font-medium text-text-primary">Avatar</p>
+          <button
+            :if={@open and @wardrobe != nil}
+            id={@dom <> "-shuffle"}
+            type="button"
+            phx-click="shuffle"
+            phx-target={@myself}
+            class={button_class("secondary", "sm")}
+          >
+            Shuffle
+          </button>
+        </div>
         <span class="ml-auto flex shrink-0 items-center gap-1">
           <button
             :if={@open and @agent["avatar"] != nil}

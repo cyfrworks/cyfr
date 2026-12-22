@@ -1,13 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#d1a34d">
-  <g stroke-linecap="round" stroke-linejoin="round">
-    <path d="M120 268 C108 304 116 338 134 366" fill="none" stroke="var(--main, #452e12)" stroke-width="13" />
-    <path d="M120 268 C108 304 116 338 134 366" fill="none" stroke="var(--main, #d1a34d)" stroke-width="5.5" />
-    <rect x="112" y="242" width="22" height="28" rx="9" fill="var(--main, #d1a34d)" stroke="var(--main, #452e12)" stroke-width="8" />
-    <circle cx="165" cy="255" r="41" fill="var(--main, #d1a34d)" stroke="var(--main, #452e12)" stroke-width="10.5" />
-    <circle cx="165" cy="255" r="28" stroke="var(--main, #452e12)" stroke-width="7.5" fill="var(--glow, #55d5ef)" fill-opacity="0.34" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#f2c65a" data-accent="#e9e2d0">
+  <g stroke-linecap="round" stroke-linejoin="round" stroke="var(--main, #3a2208)" stroke-width="11">
+    <path d="M390 290 C424 312 430 352 414 392" fill="none" stroke-width="18" />
+    <path d="M390 290 C424 312 430 352 414 392" fill="none" stroke="var(--main, #ffe08a)" stroke-width="13" data-below="48" />
+    <g fill="var(--main, #f2c65a)" stroke-width="5" data-from="48"><circle cx="407" cy="305" r="8" /><circle cx="418" cy="324" r="8" /><circle cx="422" cy="345" r="8" /><circle cx="421" cy="368" r="8" /></g>
+    <path d="M404 404 V418 C388 424 380 436 380 448 C380 466 394 476 412 476 C430 476 444 466 444 448 C444 436 436 424 420 418 V404 Z" fill="var(--glow, #55d5ef)" stroke-width="10" />
+    <rect x="399" y="388" width="26" height="18" rx="5" fill="var(--accent, #e9e2d0)" stroke-width="8" />
+    <circle cx="347" cy="255" r="54" fill="var(--main, #f2c65a)" /><circle cx="347" cy="255" r="35" fill="var(--glow, #55d5ef)" stroke-width="8" data-from="48" /><circle cx="347" cy="255" r="31" fill="var(--glow, #55d5ef)" stroke="none" data-below="48" />
+    <circle cx="390" cy="292" r="12" fill="var(--accent, #e9e2d0)" stroke-width="8" />
     <g fill="none" data-from="48">
-      <path d="M147 244 A22 22 0 0 1 174 236" stroke-width="6.5" stroke="var(--glow-core, #c4f0f9)" />
-      <circle cx="122" cy="256" r="4.5" fill="var(--glow, #55d5ef)" />
+      <path d="M304 240 A46 46 0 0 1 340 210" stroke="var(--main, #fdeebb)" stroke-width="7" />
+      <path d="M328 250 A20 20 0 0 1 345 235" stroke="var(--glow-core, #c4f0f9)" stroke-width="8" />
+      <path d="M396 448 A16 16 0 0 1 402 438" stroke="var(--glow-core, #c4f0f9)" stroke-width="7" />
     </g>
   </g>
 </svg>

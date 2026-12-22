@@ -45,7 +45,7 @@ defmodule Aqua.AvatarTest do
   the one door a part comes in by, what a member wears, what it costs, and
   whose parts are offered to whom (`Aqua.Avatar`). The examples wear the
   tests' own set (`Cyfr.Test.AvatarSet`); the shipped one is held to its
-  own record alone.
+  own record and offered whole, and no drawing of it is named here.
   """
 
   use ExUnit.Case, async: false
@@ -137,6 +137,14 @@ defmodule Aqua.AvatarTest do
     assert {:ok, _} = Packs.bring_in(ctx, archive, name <> ".tar.gz", agreed)
   end
 
+  # The next release's set as the boot after an update brings it: `change`
+  # made to the seed's folder of parts, then the packs settled against it.
+  defp release!(ctx, change) do
+    seed = Application.fetch_env!(:arca, :seed_path)
+    change.(Path.join(seed, "aqua/scrolls/cyfr/skills/avatars"))
+    assert :ok = Packs.settle(ctx)
+  end
+
   defp svg("data:image/svg+xml;base64," <> encoded), do: Base.decode64!(encoded)
 
   defp face(ctx, name, size \\ 128),
@@ -222,6 +230,79 @@ defmodule Aqua.AvatarTest do
 
     # Whatever a name picks fits, with room left for a part of a person's own.
     assert Enum.sum(largest) + Drawing.max_bytes() <= 20 * 1024
+  end
+
+  test "the set that ships is offered whole, each part under a title of its own, and its largest parts fit a face together",
+       %{ctx: ctx} do
+    release!(ctx, fn folder ->
+      File.rm_rf!(folder)
+      File.cp_r!(@shipped, folder)
+    end)
+
+    slots = wardrobe(ctx).slots
+
+    for %{slot: slot, offers: offers} <- slots do
+      files =
+        for f <- File.ls!(Path.join(@shipped, slot)), do: "cyfr:" <> Path.rootname(f, ".svg")
+
+      assert Enum.map(offers, & &1.ref) == Enum.sort(files)
+      titles = Enum.map(offers, & &1.title)
+      assert Enum.uniq(titles) == titles
+      for title <- titles, do: assert(title =~ ~r/\A[A-Z][a-z]*( [a-z]+)*\z/)
+    end
+
+    size = fn slot, "cyfr:" <> name ->
+      File.stat!(Path.join([@shipped, slot, name <> ".svg"])).size
+    end
+
+    worn =
+      Map.new(slots, fn %{slot: slot, offers: offers} ->
+        {slot, offers |> Enum.map(& &1.ref) |> Enum.max_by(&size.(slot, &1))}
+      end)
+
+    assert wardrobe(ctx, worn).picture != nil
+  end
+
+  test "a release that drops, adds and redraws parts is what a CYFR already set up offers, and a member goes without a part that is gone",
+       %{ctx: ctx} do
+    hood = %{"hat" => "cyfr:hood", "hat.main" => "#010203"}
+    worn = Map.merge(hood, %{"eyes" => "cyfr:shut", "side" => "cyfr:lamp", "palette" => "red"})
+    member!(ctx, "web", worn)
+    # A part of the person's own under a name the release will take.
+    own!(ctx, "hat", "crown")
+    member!(ctx, "tom", %{"hat" => "mine:crown", "eyes" => "cyfr:open", "palette" => "red"})
+    tom = face(ctx, "tom")
+    assert face(ctx, "web") =~ "#010203"
+
+    release!(ctx, fn folder ->
+      for gone <- ["hat/hood.svg", "eyes/shut.svg"], do: File.rm!(Path.join(folder, gone))
+      File.write!(Path.join(folder, "hat/crown.svg"), String.replace(@square, "336699", "abcdef"))
+      File.write!(Path.join(folder, "side/lamp.svg"), String.replace(@square, "336699", "fedcba"))
+    end)
+
+    # The bare slot stays bare, the one never empty has the part left, and
+    # the rest is worn as it was, redrawn where the release redrew it.
+    face = face(ctx, "web")
+    refute face =~ "#010203"
+    assert face =~ ~s(fill="#cc4444") and face =~ ~s(cx="35") and face =~ ~s(fill="#fedcba")
+
+    assert wardrobe(ctx, worn).worn == %{
+             "set" => "cyfr",
+             "palette" => "red",
+             "head" => "cyfr:cub",
+             "eyes" => "cyfr:open",
+             "side" => "cyfr:lamp"
+           }
+
+    # The file still says it, and is changed as any other.
+    assert {:ok, _} = aqua(ctx, "update", %{"name" => "web", "title" => "Web"})
+    assert {:ok, %{title: "Web", avatar: ^worn}} = AquaAgent.get(ctx, "web")
+
+    # Two of one name are two parts, and the person's is the one worn.
+    assert refs(ctx, "hat") == ["cyfr:cap", "cyfr:crown", "mine:crown"]
+    assert face(ctx, "tom") == tom
+    member!(ctx, "ann", %{"hat" => "cyfr:crown"})
+    assert face(ctx, "ann") =~ "#abcdef"
   end
 
   test "a member with no avatar wears what its name picks, the same each time and unlike another's",

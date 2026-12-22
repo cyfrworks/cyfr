@@ -689,8 +689,8 @@ async function checkLongWords({ page }) {
 // picker has, each pressed as a person presses it, since a browser and not
 // the server decides what a press of a button or a colour field sends: a
 // colour offered and one typed, a part, a colour of that part's, a file
-// added and taken away again, and Start over. After each the row's face is
-// read back out of the image the page shows. The light's row, with none
+// added and taken away again, Shuffle, and Start over. After each the row's
+// face is read back out of the image the page shows. The light's row, with none
 // chosen, shows its first colour as chosen, which is the one the face is lit
 // in, and does again after another was chosen and Start over.
 async function checkAvatar({ page, person }) {
@@ -774,14 +774,15 @@ async function checkAvatar({ page, person }) {
     await page.locator('#system-layer [data-test="ask-act"]').click();
   }, (now) => !now.includes("#0fedcb"));
   const gone = !(await page.locator(`${picker} button[phx-value-ref="mine:my-own"]`).count());
+  await change("Shuffle", () => press(`${picker}-shuffle`));
   await change("Start over", () => press(`${picker}-start-over`), (now) => now === plain);
   await press(`${picker}-tab-palette`);
   await page.waitForSelector(`${picker}-arcane`);
   light.after = await chosenLight(first);
   const lit = light.lit && light.opened === first && light.picked === other.colour && light.after === first;
 
-  row("avatar", slot !== null && added !== null && gone && lit && steps.length >= 11 && steps.every((s) => s.changed),
-    "on Aqua's page every control of a crew member's picker changes the face its row shows, as pressed in the browser: a colour offered and one typed, a light offered and one typed, a part, that part's colours, a file added and removed, and Start over, which gives back the first face; with no light chosen the light's row shows its first colour as chosen and the face is lit in it, before another is chosen and after Start over",
+  row("avatar", slot !== null && added !== null && gone && lit && steps.length >= 12 && steps.every((s) => s.changed),
+    "on Aqua's page every control of a crew member's picker changes the face its row shows, as pressed in the browser: a colour offered and one typed, a light offered and one typed, a part, that part's colours, a file added and removed, Shuffle, and Start over, which gives back the first face; with no light chosen the light's row shows its first colour as chosen and the face is lit in it, before another is chosen and after Start over",
     { steps, light });
 }
 
