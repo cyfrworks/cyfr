@@ -1149,21 +1149,25 @@ defmodule Aqua.RunnerTest do
     ctx: ctx,
     thread: thread
   } do
-    script!([{:probe, self()}, reply("done")])
+    script!([{:hold, self()}, reply("done")])
     {:ok, %{turn_id: id}} = Runner.send_message(ctx, thread.id, "@aqua go", :no_chat, [])
     pids = running!(thread)
     gone = Process.monitor(pids.loop)
 
     log =
       ExUnit.CaptureLog.capture_log(fn ->
-        # The stop is in the runner's mailbox before the loop's own answer.
+        # The reply is held until this stop is in the runner's mailbox, so the
+        # stop always stands there before the loop's own answer.
         :ok = :sys.suspend(pids.runner)
         stop = Task.async(fn -> Runner.stop_turn(ctx, thread.id) end)
 
-        wait_until(fn ->
-          {:messages, waiting} = Process.info(pids.runner, :messages)
-          Enum.any?(waiting, &match?({:"$gen_call", _from, _stop}, &1))
-        end)
+        wait_until(
+          fn ->
+            {:messages, waiting} = Process.info(pids.runner, :messages)
+            Enum.any?(waiting, &match?({:"$gen_call", _from, {:stop, _ctx}}, &1))
+          end,
+          30_000
+        )
 
         send(pids.call, :continue)
         assert_receive {:DOWN, ^gone, :process, _pid, _reason}, 30_000
