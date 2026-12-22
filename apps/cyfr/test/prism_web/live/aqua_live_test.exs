@@ -1123,7 +1123,7 @@ defmodule PrismWeb.AquaLiveTest do
         # Others of its models may be run on, so it is asked for them.
         assert has_element?(view, "#aqua-connections", "OpenCode connected")
 
-        assert walkthrough_at(view) == {"Aqua can't answer right now", "aqua-runs-on"}
+        assert walkthrough_at(view) == {"Aqua's last check failed", "aqua-runs-on"}
         lists!(fake, row, fn -> idle?(view) end)
         Cyfr.Test.Sandbox.end_views()
 
@@ -2950,7 +2950,7 @@ defmodule PrismWeb.AquaLiveTest do
 
         # The walkthrough's set-up step points at that reason, and names the
         # button beside it.
-        assert walkthrough_at(view) == {"Aqua can't answer right now", "aqua-runs-on"}
+        assert walkthrough_at(view) == {"Aqua's last check failed", "aqua-runs-on"}
         assert has_element?(view, "#aqua-runs-on button", "Check")
       end
 
@@ -9959,6 +9959,7 @@ defmodule PrismWeb.AquaLiveTest do
         %{
           "ready" => :answers,
           "waits" => :waits,
+          "check-failed" => :check_failed,
           "checking" => :waits,
           "not-set-up" => :unset
         },

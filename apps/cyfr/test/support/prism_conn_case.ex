@@ -299,8 +299,8 @@ defmodule PrismWeb.ConnCase do
 
   @doc """
   `conn` as the browser that shows `view` joins again after that page's
-  connection dropped: what the page still drawn names is what `app.js` sends
-  with the join (`signingIn/1`). The page itself is ended.
+  connection dropped: what the page still drawn names is what the browser
+  sends with the join (`assets/js/join_params.js`). The page itself is ended.
   """
   @spec dropped!(Plug.Conn.t(), Phoenix.LiveViewTest.View.t()) :: Plug.Conn.t()
   def dropped!(conn, view) do

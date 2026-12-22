@@ -2366,12 +2366,13 @@ defmodule PrismWeb.AquaLive do
 
   @doc """
   How Aqua of `ctx`'s athanor stands, as the pill of its page would read it
-  now: `:answers` (Ready), `:waits`, set up and not answering, or `:unset`.
+  now: `:answers` (Ready), `:check_failed`, whose turns are asked all the
+  same, `:waits`, set up and not answering, or `:unset`.
   It is read from what is known of the crew, the keys and the programs: no
   program is asked and no brain is run. A crew that cannot be read is
   `:waits`, since nothing says it is not set up.
   """
-  @spec stands(Sanctum.Context.t()) :: :answers | :waits | :unset
+  @spec stands(Sanctum.Context.t()) :: :answers | :check_failed | :waits | :unset
   def stands(ctx) do
     case AgentsComponent.read(ctx) do
       nil ->
@@ -2385,6 +2386,7 @@ defmodule PrismWeb.AquaLive do
 
         cond do
           state in @ready -> :answers
+          state == :check_failed -> :check_failed
           set_up?(state) -> :waits
           true -> :unset
         end
@@ -2599,6 +2601,7 @@ defmodule PrismWeb.AquaLive do
                   cond do
                     @ready -> "ready"
                     @aqua_state == :checking -> "checking"
+                    @aqua_state == :check_failed -> "check-failed"
                     @set? -> "waits"
                     true -> "not-set-up"
                   end
