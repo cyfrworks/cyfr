@@ -296,7 +296,7 @@ defmodule PrismWeb.AquaLive.AvatarComponentTest do
     picker!(view, "hat")
     wear!(view, "cyfr:cap")
     swatch!(view, "#225588")
-    assert has_element?(view, @dom, "Choose an SVG with simple shapes.")
+    assert has_element?(view, @dom <> "-add", "Add your own")
     add!(view, "My Crown.svg", @part)
 
     # The cap's colour was the cap's.

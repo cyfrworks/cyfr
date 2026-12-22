@@ -446,9 +446,6 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
               </label>
             </form>
           </div>
-          <p :if={@wardrobe.add_to} class="text-label text-text-muted">
-            Choose an SVG with simple shapes.
-          </p>
           <p
             :if={is_nil(@wardrobe.add_to) and Aqua.first_pack() in @wardrobe.sets}
             class="text-label text-text-muted"
