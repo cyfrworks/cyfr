@@ -20,7 +20,8 @@ defmodule Arca.WorkspaceStateTest do
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
     Arca.Test.Actor.athanor!()
-    actor = Arca.Test.Actor.local()
+    # The athanor's own person, whose answers its cards wait for.
+    actor = %{Arca.Test.Actor.local() | user_id: Arca.Test.Actor.owner_id()}
     {:ok, daily} = Arca.Test.Days.thread(actor)
     {workspace, turn} = open!(actor, daily)
     {:ok, actor: actor, daily: daily, w: workspace, t: turn}
@@ -755,7 +756,9 @@ defmodule Arca.WorkspaceStateTest do
       {_, c} = ask!(a, w)
       c = start!(a, c)
       run_out!(a, card_of_step!(a, c))
-      assert rule(a, w) == "open"
+      # On the clock alone: nothing was written since.
+      assert {state(a, w), rule(a, w)} == {"open", "open"}
+      assert TurnStorage.question_waits?(a, w.id) == {:ok, false}
       {:ok, _} = finish(a, c, "failed", %{error: "asked"})
       assert state(a, w) == "open"
     end
@@ -776,6 +779,56 @@ defmodule Arca.WorkspaceStateTest do
       assert TurnStorage.question_waits?(a, w.id) == {:ok, false}
     end
 
+    test "a page's call's turn waits on it as any other, whose thread reads Needs you",
+         %{actor: a, w: w, t: t} do
+      finish!(a, t)
+      before = state(a, w)
+
+      call = start!(a, page_call!(a, w, "aqua"))
+      card = card_of_step!(a, call)
+      assert {state(a, w), rule(a, w)} == {"needs_you", "needs_you"}
+
+      allowed!(a, card)
+      assert state(a, w) == before
+    end
+
+    test "one addressed to somebody else is no wait of the thread's person",
+         %{actor: a, w: w, t: t} do
+      card_of_step!(a, t, %{user_id: "local|local|somebody-else"})
+      assert {state(a, w), rule(a, w)} == {"open", "open"}
+      assert TurnStorage.question_waits?(a, w.id) == {:ok, false}
+    end
+
+    test "one deleted with its run while it waits leaves the thread reading nothing of it",
+         %{actor: a, w: w, t: t} do
+      card = card_of_run!(a, t)
+      assert state(a, w) == "needs_you"
+
+      {:ok, 1} =
+        Arca.Execution.delete_ids(a.instance, [card.execution_id], athanor_id: a.athanor_id)
+
+      assert {state(a, w), rule(a, w)} == {"open", "open"}
+    end
+
+    test "one in a daily thread is that day's alone, and its list holds it while it waits",
+         %{actor: a, daily: d} do
+      {:ok, earlier} = Arca.ThreadStorage.daily(a, Date.add(d.day, -1))
+      turn = start!(a, person_turn!(a, earlier))
+
+      counted = fn ->
+        for %{id: id, asks: true} <- Arca.ThreadStorage.list(a, kind: "daily", counted: true),
+            do: id
+      end
+
+      assert counted.() == []
+      card = card_of_step!(a, turn)
+      assert counted.() == [earlier.id]
+      assert {:ok, %{asks: false}} = Arca.ThreadStorage.get(a, d.id)
+
+      allowed!(a, card)
+      assert counted.() == []
+    end
+
     test "the person's list is told as the wait begins and as it ends, of a daily thread's too",
          %{actor: a, daily: d, w: w, t: t} do
       handler = {__MODULE__, make_ref()}
@@ -791,6 +844,13 @@ defmodule Arca.WorkspaceStateTest do
         assert TurnStorage.question_waits?(a, id) == {:ok, true}
 
         allowed!(a, card)
+        assert_received {:told, ^id}
+        assert TurnStorage.question_waits?(a, id) == {:ok, false}
+
+        # Ended with its turn, which moves no daily thread's state.
+        card_of_step!(a, turn, %{step_id: "stp_2"})
+        assert_received {:told, ^id}
+        finish!(a, turn)
         assert_received {:told, ^id}
         assert TurnStorage.question_waits?(a, id) == {:ok, false}
       end

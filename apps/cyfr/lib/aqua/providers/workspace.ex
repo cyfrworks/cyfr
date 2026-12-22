@@ -99,7 +99,7 @@ defmodule Aqua.Providers.Workspace do
   @refs_max 20
   @ask_max 32 * 1024
   # What Aqua reports of its work; `stopped` and `error` are the host's. A
-  # thread waits on its person only through a card that asks.
+  # thread waits on its person through a card or a turn that asks.
   @outcomes ~w(done)
 
   @impl true

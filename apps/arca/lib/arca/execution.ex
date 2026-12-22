@@ -1047,9 +1047,7 @@ defmodule Arca.Execution do
     and last each reservation they were on, each written once
     (`Arca.BudgetReservations.settle!/3`);
   - `end_owned/7` and `fail_open/6`: the run's row, its attempt, then this
-    settlement, after which they take nothing; where a question of a run
-    closed, its turn's thread's state is written too
-    (`Arca.Questions.close_run!/2`);
+    settlement, after which they take nothing;
   - `Arca.TurnStorage`'s end of a turn: the turn, then its open runs'
     rows and attempts, its roots' before their descendants'
     (`end_turn_runs!/2`); then their charge rows, and last the

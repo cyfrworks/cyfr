@@ -1308,6 +1308,35 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "a permission card an earlier day still waits on reads Needs you on that day's row and " <>
+         "its chip, and never on today's",
+       %{conn: conn, me: me} do
+    actor = Sanctum.Context.actor(me)
+    today = today!(me)
+    {:ok, old} = Threads.daily(actor, Date.add(today.day, -1))
+    {panel, _html} = open_panel(settled_desktop!(conn))
+    show!(panel, old.id)
+    on_thread!(child!(panel, "aqua-panel-pane"), old.id)
+    turn = Arca.Test.Room.start!(actor, Arca.Test.Room.person_turn!(actor, old))
+
+    card = Arca.Test.Room.card_of_step!(actor, turn)
+    wait_until(fn -> has_element?(panel, "#aqua-panel-waits", "Needs you") end)
+    assert says(panel, old.id) =~ "Needs you"
+    refute says(panel, "daily") =~ "Needs you"
+
+    # Today's own thread before them, whose chip borrows nothing.
+    pick_own!(panel, :today)
+    on_thread!(child!(panel, "aqua-panel-pane"), today.id)
+    refute has_element?(panel, "#aqua-panel-waits")
+
+    show!(panel, old.id)
+    wait_until(fn -> has_element?(panel, "#aqua-panel-waits", "Needs you") end)
+    Arca.Test.Room.allowed!(actor, card)
+    wait_until(fn -> not has_element?(panel, "#aqua-panel-waits") end)
+    refute says(panel, old.id) =~ "Needs you"
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   defp crew_turn!(actor, room, member) do
     {_request, turn} = Arca.Test.Room.ask!(actor, room, member)
     Arca.Test.Room.start!(actor, turn)

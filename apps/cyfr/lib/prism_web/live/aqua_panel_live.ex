@@ -294,7 +294,7 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:pane, nil)
       # The offers the pane holds, by thread, handed to the next pane mounted.
       |> assign(:offers, %{})
-      |> assign(:daily_waits, false)
+      |> assign(daily_cards: false, today_asks: false)
       # Whether a turn runs in today's thread.
       |> assign(:cooking, false)
       |> assign(:screen, "daily")
@@ -682,19 +682,21 @@ defmodule PrismWeb.AquaPanelLive do
   defp before_person?(%{shown: shown, hand: hand, covered: covered}),
     do: shown and hand != nil and not covered
 
-  # Whether a card of the daily thread waits on the person, read through
+  # Whether a card of the daily canvas waits on the person, read through
   # a daily thread, since any one reads every day's cards: the one the
   # panel holds, today's or the one shown, or else the newest before
-  # today; with none, or unread, what was held stands.
-  defp read_waits(%{assigns: assigns} = socket) do
+  # today; with none, or unread, what was held stands. And whether a turn
+  # of today's own thread waits on their answer: an earlier day's is that
+  # day's (`read_beneath/1`).
+  defp read_waits(%{assigns: %{today: today} = assigns} = socket) do
     daily =
       assigns.today || if(daily?(assigns.thread), do: assigns.thread) ||
         earlier_daily(socket)
 
     case daily && Aqua.cards_counts(socket.assigns.context, daily.id) do
       %{waiting: waiting} ->
-        asks? = Aqua.question_waits?(socket.assigns.context, daily.id)
-        assign(socket, :daily_waits, waiting > 0 or asks?)
+        asks? = today != nil and Aqua.question_waits?(assigns.context, today.id)
+        assign(socket, daily_cards: waiting > 0, today_asks: asks?)
 
       _unread ->
         socket
@@ -3275,7 +3277,7 @@ defmodule PrismWeb.AquaPanelLive do
       state: nil,
       working: assigns.cooking,
       unread: assigns.unread,
-      waits_on_you: assigns.daily_waits,
+      waits_on_you: assigns.daily_cards or assigns.today_asks,
       archived: false,
       with: nil
     }
@@ -3429,21 +3431,33 @@ defmodule PrismWeb.AquaPanelLive do
   defp chat?(%{external: %{}, to: to}), do: to == "chat"
   defp chat?(%{open: open, screen: screen}), do: not open and shared?(screen)
 
-  # Whether a card on the canvas of the thread shown waits on the person:
-  # a job listed, or one archived, which the strip's foot counts
-  # (`read_beneath/1`) while it waits.
+  # Whether a card on the canvas of the thread shown, or a turn of its
+  # room, waits on the person: a job listed, or an earlier day or a job
+  # archived, which the strip's foot counts (`read_beneath/1`) while it
+  # waits.
   defp waits?(%{external: nil} = assigns) do
     case canvas_of(assigns) do
-      "daily" ->
-        assigns.daily_waits
-
-      id ->
-        works((assigns.threads || []) ++ assigns.beneath)
-        |> Enum.any?(&(&1.id == id and &1.waits_on_you))
+      "daily" -> assigns.daily_cards or day_asks?(assigns)
+      id -> waits_in?((assigns.threads || []) ++ assigns.beneath, id)
     end
   end
 
   defp waits?(_assigns), do: false
+
+  # Whether a turn of the day shown, or of its crew member's thread shown,
+  # waits on the person: today's with no other day before them.
+  defp day_asks?(%{today: today} = assigns) do
+    case day_of(assigns.thread) do
+      id when is_nil(id) or (today != nil and id == today.id) -> assigns.today_asks
+      id -> waits_in?(assigns.beneath, id)
+    end
+  end
+
+  defp day_of(%{kind: "daily", id: id}), do: id
+  defp day_of(%{kind: "crew", parent_id: room}), do: room
+  defp day_of(_thread), do: nil
+
+  defp waits_in?(threads, id), do: Enum.any?(threads, &(&1.id == id and &1.waits_on_you))
 
   # The canvas the thread shown lives in, known before the shell shows it; a
   # crew member's, or none, is the one on screen.

@@ -27,7 +27,8 @@ defmodule Arca.NudgeStorageTest do
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
     Arca.Test.Actor.athanor!()
-    actor = Arca.Test.Actor.local()
+    # The athanor's own person, whose answers its cards wait for.
+    actor = %{Arca.Test.Actor.local() | user_id: Arca.Test.Actor.owner_id()}
     {:ok, daily} = Arca.Test.Days.thread(actor)
 
     {:ok, claim} =
