@@ -39,9 +39,9 @@ defmodule Arca.Schemas.Message do
   A model's call's result, a `tool_result`, is `proposed` when it offers
   the person a pack or a share, which the thread shows them as a card.
 
-  A `nudge` is the server's line to a quiet workspace thread's Aqua
-  (`Aqua.Nudge`), sent by `system` and written in the server's voice:
-  the ask to say where its work stands. It is no post: it counts as
+  A `nudge` is the server's line to the Aqua of a workspace thread whose
+  work in flight went silent (`Aqua.Nudge`), sent by `system` and written
+  in the server's voice: the ask to check on it. It is no post: it counts as
   nothing unread and reopens nothing. It is answered once a model step of
   its turn carried it, and that step's id is its `resolved_by`; for a
   program brain, once the program's own end of its turn named the

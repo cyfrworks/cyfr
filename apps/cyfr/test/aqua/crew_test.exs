@@ -3745,7 +3745,7 @@ defmodule Aqua.CrewTest do
     end
 
     test "a workspace thread's batch opens Aqua's turn there; a thread whose work was done is " <>
-           "open again, and after a turn with no report the nudge takes it after its quiet period",
+           "open again, and after a turn with no report nothing is in flight, so no nudge comes",
          %{ctx: ctx, room: room} do
       script!([
         call("r1", "workspace", %{"action" => "report", "outcome" => "done", "summary" => "Done."}),
@@ -3776,7 +3776,7 @@ defmodule Aqua.CrewTest do
 
       :ok = nudge_aged!(ctx, workspace)
       _ticked = Aqua.Nudge.tick(Instances.a())
-      assert [_nudge] = Enum.filter(rows(ctx, workspace.id), &(&1.kind == "nudge"))
+      refute Enum.any?(rows(ctx, workspace.id), &(&1.kind == "nudge"))
 
       # The admission: no line sent as the server's own in any thread of
       # Aqua's, and no person's post in a crew thread.

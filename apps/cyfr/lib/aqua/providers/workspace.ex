@@ -1096,9 +1096,6 @@ defmodule Aqua.Providers.Workspace do
   defp refusal(:reported),
     do: {:conflict, "this turn has reported its work already"}
 
-  defp refusal({:workspace_state, state}),
-    do: {:conflict, "this workspace thread is #{state}, so there is nothing to report"}
-
   defp refusal(:superseded), do: {:conflict, "The turn's owner changed. Retry the operation."}
 
   defp refusal(:not_open),

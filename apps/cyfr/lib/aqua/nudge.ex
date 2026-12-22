@@ -3,19 +3,24 @@
 
 defmodule Aqua.Nudge do
   @moduledoc """
-  The nudge of a quiet workspace thread, on the server's own clock, after
-  the quiet period (`quiet_seconds/0`, fifteen minutes). Nothing of it
-  reaches a daily thread: a thread that waits on its person says so in
+  The nudge of a workspace thread whose work is in flight and silent, on
+  the server's own clock, after the quiet period (`quiet_seconds/0`,
+  fifteen minutes): Aqua is told to check on what it waits for. Nothing
+  of it reaches a daily thread: a thread that waits on its person says so in
   the person's list and in the thread itself.
 
   ## The nudge
 
-  A workspace thread that reads working and in which nothing has happened
+  A workspace thread in which work is in flight and nothing has happened
   for the quiet period, in it or in a crew thread under it, gets one line
-  of the server's for its own Aqua: nothing has happened here, the work is
-  not finished, say where it stands and what comes next: go on with what
-  is open or say what it waits for, and report it done only when all its
-  tasks are done. What has happened is a post, a step
+  of the server's for its own Aqua: nothing new has come, work is still
+  running, check on what you are waiting for and say where it stands. In
+  flight is work that can run there: a turn that has not reported, running
+  or queued, a request its crew member has not answered, an opening
+  waiting for its turn. With none, silence means nothing: a thread whose
+  last turn ended is not nudged, reported done or not, nor is one with
+  only an open task card, or one that only waits on its person, a paused
+  turn's among them. What has happened is a post, a step
   starting or ending and a turn accepted or ended; Aqua's own silence is
   silence, and a page's own calls, reads,
   read marks, this process's reads, a delivery's receipt and output
@@ -26,11 +31,12 @@ defmodule Aqua.Nudge do
   The line joins the turn that holds the thread when that turn is Aqua's
   and asks a model, whatever waits behind it, read at its next model
   round from storage on whichever member runs it, a steer that keeps that
-  turn's own person, origin and brain options; with no turn open there
-  it opens one, bound to the thread's current work: the newest turn of
-  Aqua's there, whose person, origin and brain options it keeps, beside
-  the chat of the room's newest work (`Arca.TurnStorage.workspace_cause/2`), the
-  person's standing asked again (`Sanctum.Tenancy.continuation/5`). While an
+  turn's own person, origin and brain options; with no turn open there,
+  when what is in flight is its crew's, it opens one, bound to the
+  thread's current work: the newest turn of Aqua's there, whose person,
+  origin and brain options it keeps, beside the chat of the room's newest
+  work (`Arca.TurnStorage.workspace_cause/2`), the person's standing asked
+  again (`Sanctum.Tenancy.continuation/5`). While an
   opening waits for its turn, or a turn is queued with nothing holding
   the thread, that is the work and no nudge opens a turn. The tick binds
   to the turn it read, and the acceptance refuses a binding the thread's
@@ -52,8 +58,8 @@ defmodule Aqua.Nudge do
 
   ## The tick
 
-  Every minute this process reads the CYFR's workspace threads that read
-  working or needs you, a page at a time
+  Every minute this process reads the CYFR's workspace threads that may
+  have work in flight, a page at a time
   (`Arca.TurnStorage.nudge_candidates/2`), and works each page's
   athanors in turn under each one's job claim (`Arca.JobClaims`, kind
   `aqua_nudge`, keyed by the athanor), renewed before each acceptance and
@@ -81,7 +87,7 @@ defmodule Aqua.Nudge do
   alias Arca.TurnStorage
   alias Cyfr.Instances.Gate
 
-  # The quiet period of a working thread before its nudge.
+  # The silence of work in flight before its nudge.
   @quiet_seconds 15 * 60
   # The most nudges a thread gets with no post of a person's between them.
   @most_nudges 3
@@ -89,12 +95,10 @@ defmodule Aqua.Nudge do
   @lease_ms 30_000
   @page 100
 
-  @nudge "Nothing has happened in this workspace thread for #{div(@quiet_seconds, 60)} minutes, " <>
-           "and its work is not finished. Say where it stands and what you will do next: " <>
-           "go on with what is open, or post what you are waiting for. Report it done only " <>
-           "when all its tasks are done."
+  @nudge "No news in this thread for #{div(@quiet_seconds, 60)} minutes, and work here is " <>
+           "still running. Check on what you are waiting for, and say where it stands."
 
-  @doc "The quiet period, in seconds, a working thread waits before its nudge."
+  @doc "The silence, in seconds, of work in flight before its nudge."
   @spec quiet_seconds() :: pos_integer()
   def quiet_seconds, do: @quiet_seconds
 
