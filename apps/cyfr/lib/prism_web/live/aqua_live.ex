@@ -791,8 +791,8 @@ defmodule PrismWeb.AquaLive do
     {:noreply, ask(socket, [{:terminal, name, what}])}
   end
 
-  def handle_info({:set_up, :returned}, socket),
-    do: {:noreply, SetUpComponent.shown_again(socket)}
+  def handle_info({:set_up, :returned, session}, socket),
+    do: {:noreply, SetUpComponent.shown_again(socket, session)}
 
   def handle_info({:set_up, :detach}, socket),
     do: {:noreply, socket |> terminal_unwanted() |> set_up_detached() |> next()}

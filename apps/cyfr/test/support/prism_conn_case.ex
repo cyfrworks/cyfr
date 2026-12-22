@@ -298,19 +298,17 @@ defmodule PrismWeb.ConnCase do
     do: athanor_path(suffix, Sanctum.Tenancy.Athanors.route_slug(athanor))
 
   @doc """
-  The page `view`, just mounted, as one the browser mounted again after its
-  connection dropped: the page's own `mount/3` runs on the connect
-  parameters of that mount, which LiveViewTest's client never sends (it
-  counts every mount the first), and the page is told what it said there.
+  `conn` as the browser that shows `view` joins again after that page's
+  connection dropped: what the page still drawn names is what `app.js` sends
+  with the join (`signingIn/1`). The page itself is ended.
   """
-  @spec returned!(Phoenix.LiveViewTest.View.t()) :: :ok
-  def returned!(%{module: page, pid: pid}) do
-    %{socket: socket} = :sys.get_state(pid)
-    again = %{lifecycle: %Phoenix.LiveView.Lifecycle{}, connect_params: %{"_mounts" => 1}}
-    {:ok, _again} = page.mount(%{}, %{}, %{socket | private: Map.merge(socket.private, again)})
-    ExUnit.Assertions.assert_received({:set_up, :returned})
-    send(pid, {:set_up, :returned})
-    :ok
+  @spec dropped!(Plug.Conn.t(), Phoenix.LiveViewTest.View.t()) :: Plug.Conn.t()
+  def dropped!(conn, view) do
+    drawn = view |> Phoenix.LiveViewTest.render() |> LazyHTML.from_fragment()
+    named = drawn |> LazyHTML.query("[data-signing-in]") |> LazyHTML.attribute("data-signing-in")
+    GenServer.stop(view.pid, :normal)
+    params = for session <- named, into: %{}, do: {"_signing_in", session}
+    Phoenix.LiveViewTest.put_connect_params(conn, params)
   end
 
   @doc """

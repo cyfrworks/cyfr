@@ -687,8 +687,8 @@ defmodule PrismWeb.ProgramsLive do
     {:noreply, set_up_terminal(socket, name, what)}
   end
 
-  def handle_info({:set_up, :returned}, socket),
-    do: {:noreply, SetUpComponent.shown_again(socket)}
+  def handle_info({:set_up, :returned, session}, socket),
+    do: {:noreply, SetUpComponent.shown_again(socket, session)}
 
   def handle_info({:set_up, :detach}, socket),
     do: {:noreply, socket |> terminal_unwanted() |> set_up_detached()}
@@ -2082,23 +2082,20 @@ defmodule PrismWeb.ProgramsLive do
                         program={program}
                         known={known(server)}
                         disabled={@working != nil}
-                      />
-                      <%!-- A program whose install failed, or found
-                            missing, is not there: its row offers its
-                            install alone. --%>
-                      <.button
-                        :if={server[:enabled] != false and !not_there?(server)}
-                        variant="ghost"
-                        size="sm"
-                        phx-click="open"
-                        phx-value-name={server[:name]}
-                        phx-value-id={server[:id]}
-                        phx-value-epoch={server[:epoch]}
-                        disabled={@working != nil}
-                        data-test="row-terminal"
                       >
-                        Open terminal
-                      </.button>
+                        <:terminal :let={variant}>
+                          <.open_terminal
+                            server={server}
+                            variant={variant}
+                            disabled={@working != nil}
+                          />
+                        </:terminal>
+                      </SetUpComponent.row_button>
+                      <.open_terminal
+                        :if={!brain_program(server)}
+                        server={server}
+                        disabled={@working != nil}
+                      />
                       <.button
                         variant="ghost"
                         size="sm"
@@ -2213,6 +2210,30 @@ defmodule PrismWeb.ProgramsLive do
   # in the place of an empty list. An edit's form is its row's.
   defp choosing?(assigns),
     do: !assigns.editing and (assigns.show_add in ~w(add program) or none?(assigns))
+
+  attr :server, :map, required: true
+  attr :variant, :string, default: "ghost"
+  attr :disabled, :boolean, required: true
+
+  # A row's own terminal. A program whose install failed, or found missing, is
+  # not there: its row offers its install alone.
+  defp open_terminal(assigns) do
+    ~H"""
+    <.button
+      :if={@server[:enabled] != false and !not_there?(@server)}
+      variant={@variant}
+      size="sm"
+      phx-click="open"
+      phx-value-name={@server[:name]}
+      phx-value-id={@server[:id]}
+      phx-value-epoch={@server[:epoch]}
+      disabled={@disabled}
+      data-test="row-terminal"
+    >
+      Open terminal
+    </.button>
+    """
+  end
 
   # What Set up reads of its program from this page (`SetUpComponent.facts/3`):
   # its row as the list read it, a brain's that stands, none, or one that

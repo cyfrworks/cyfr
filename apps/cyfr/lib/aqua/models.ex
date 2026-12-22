@@ -306,15 +306,16 @@ defmodule Aqua.Models do
 
   @doc """
   The model a check of the program row named `program` asks: the one the
-  crew member `member` is on now where it runs on that program; for nil, the
-  one of whoever the program works for, Aqua where it runs on it and else the
-  first of the crew that does; and nil, the program's own default, where
+  crew member `member` is on now, turned off or not, where it runs on that
+  program; for nil, the one of whoever the program works for, Aqua where it
+  runs on it and else the first of the crew that is on and does; and nil, the program's own default, where
   nobody does.
   """
   @spec selected_model(Context.t(), String.t(), String.t() | nil) :: String.t() | nil
   def selected_model(%Context{} = ctx, program, member \\ nil) when is_binary(program) do
     works? = fn agent ->
-      agent.program == program and not agent.disabled and member in [nil, agent.name]
+      agent.program == program and
+        if(member, do: agent.name == member, else: not agent.disabled)
     end
 
     with {:ok, agents, _refused} <- Aqua.Files.Agent.list(ctx),

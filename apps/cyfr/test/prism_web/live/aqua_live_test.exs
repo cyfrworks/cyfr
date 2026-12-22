@@ -2322,6 +2322,33 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A member that is turned off is checked on its own model as any other.
+    test "Check on a member that is turned off asks that member's model",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = aqua_on_opencode!(ctx)
+      member = %{"name" => "letters", "program" => "opencode", "model" => "haiku"}
+
+      for args <- [
+            Map.put(member, "action", "create"),
+            %{"action" => "update", "name" => "letters", "disabled" => true}
+          ],
+          do: {:ok, _} = Cyfr.Test.AquaTool.call(ctx, args)
+
+      key = Arca.Cache.Keys.brain_known(Sanctum.Context.actor(ctx), row.id, row.epoch, :checked)
+      failed = %{at: DateTime.utc_now(), ready: false, reason: "No.", model: "haiku"}
+      :ok = Arca.Cache.put(key, failed, :timer.minutes(10))
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+      view |> element(~s(#aqua-card-letters [data-test="check-failed-again"])) |> render_click()
+      hello!(fake, row)
+      {_session, %{"id" => id} = asked} = sent!("check")
+      assert asked["model"] == "haiku"
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => "No."})
+      drives!(fake, row, fn -> idle?(view) and not checking?(view) end, %{})
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # A result it answered names its model too, by its own word where the
     # program's list has no name for it.
     test "a check that was answered says when, and by which model", %{conn: conn, ctx: ctx} do
@@ -3481,12 +3508,7 @@ defmodule PrismWeb.AquaLiveTest do
       |> render_click()
 
       session = sign_in_terminal!(view)
-      GenServer.stop(view.pid, :normal)
-
-      {view, _html} = mount_athanor(conn, "/aqua")
-      loaded!(view, fake, [{row, {:signed_out, @signed_out}}])
-      refute has_element?(view, "#set-up-window")
-      returned!(view)
+      {view, _html} = conn |> dropped!(view) |> mount_athanor("/aqua")
       assert sign_in_terminal!(view) == session
       assert logins(ctx) == [session]
       assert words(view, pane <> " h3") == ["Sign in to Claude Code"]

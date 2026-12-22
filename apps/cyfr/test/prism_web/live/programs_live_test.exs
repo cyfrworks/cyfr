@@ -2558,10 +2558,8 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert DateTime.compare(finished, said_from) != :lt
       assert DateTime.diff(DateTime.utc_now(), finished) < 60
 
-      for button <- ~w(sign-in check ask set-up),
-          do: refute(has_element?(view, at <> ~s([data-test="#{button}"])), button)
-
-      assert has_element?(view, at <> ~s{[data-test="row-terminal"]:not([disabled])})
+      # Its terminal first, and Sign in, the way back to Set up, beside it.
+      assert row_buttons(view, "cursor") == ["Open terminal", "Sign in", "Settings"]
       refute has_element?(view, ~s(#set-up-window [data-test="terminal-ended"]))
       assert has_element?(view, "#set-up-sign-in", "Sign-in finished at")
       close = view |> element(~s(#set-up-window [data-test="set-up-close"])) |> render()
@@ -2626,6 +2624,37 @@ defmodule PrismWeb.ProgramsLiveTest do
         Cyfr.Test.Sandbox.end_views()
         {:ok, _gone} = Arca.ProgramStorage.delete(ctx(athanor), row.name, row)
       end
+    end
+
+    # OpenCode signs in to many providers: one login of its own that ended
+    # well leaves Sign in where it was, for another.
+    test "OpenCode's row keeps its Sign in after one that ended well",
+         %{conn: conn, athanor: athanor} do
+      fake = controller!()
+      row = brain_row!(athanor, "opencode")
+      stands!(ctx(athanor), row, account: :unknown)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      before = row_buttons(view, "opencode")
+      assert before == ["Check", "Sign in", "Open terminal", "Settings"]
+      view |> element(~s(tr[data-name="opencode"] [data-test="sign-in"])) |> render_click()
+      assert eventually(fn -> has_element?(view, sign_in_screen()) end)
+      Scripted.end_terminals(fake, row.id, 0)
+      assert %{"t" => "status", "id" => id} = commanded!(fake, row)
+      say(fake, row, status(id, %{"account" => "unknown"}))
+      stands = "No sign-in needed"
+      assert eventually(fn -> settled?(view) and cell(view, "opencode", "state") == stands end)
+      assert row_buttons(view, "opencode") == before
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # What a row can be pressed for, in the order it is drawn.
+    defp row_buttons(view, name) do
+      for button <-
+            view
+            |> render()
+            |> LazyHTML.from_fragment()
+            |> LazyHTML.query(~s{tr[data-name="#{name}"] button:not([disabled])}),
+          do: button |> LazyHTML.text() |> String.trim()
     end
 
     # A page on which Cursor's own login was opened and ended well.
@@ -2880,35 +2909,65 @@ defmodule PrismWeb.ProgramsLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # A browser whose connection dropped mounts the page again: the login it
-    # was showing still runs, beside one its person left before it.
-    test "a page whose connection dropped shows its sign-in again",
+    # A browser whose connection dropped mounts the page again and names the
+    # login its window was showing: that one alone is shown again, whatever
+    # else its person has running, and in a row they named as in CYFR's own.
+    test "a page whose connection dropped shows the sign-in it was showing, and no other",
          %{conn: conn, athanor: athanor} do
       _fake = controller!()
 
-      for name <- ~w(claude-code openai-codex),
-          do: stands!(ctx(athanor), brain_row!(athanor, name), account: :signed_out)
+      for {name, called} <- [{"claude-code", "my-claude"}, {"openai-codex", nil}],
+          do: stands!(ctx(athanor), brain_row!(athanor, name, called), account: :signed_out)
 
-      screen = ~s(#set-up-window [id$="-screen"][data-session])
+      {bystander, _html} = mount_athanor(conn, "/programs", athanor)
 
-      sign_in! = fn name ->
-        {view, _html} = mount_athanor(conn, "/programs", athanor)
-        view |> element(~s(tr[data-name="#{name}"] [data-test="sign-in"])) |> render_click()
-        assert eventually(fn -> has_element?(view, screen) end)
-        %{session: session} = :sys.get_state(view.pid).socket.assigns.terminal
-        GenServer.stop(view.pid, :normal)
-        session
+      signing_in =
+        for {name, title} <- [
+              {"my-claude", "Claude Code (my-claude)"},
+              {"openai-codex", "OpenAI Codex"}
+            ] do
+          {view, _html} = mount_athanor(conn, "/programs", athanor)
+          view |> element(~s(tr[data-name="#{name}"] [data-test="sign-in"])) |> render_click()
+          assert eventually(fn -> has_element?(view, sign_in_screen()) end)
+          {title, view, :sys.get_state(view.pid).socket.assigns.terminal.session}
+        end
+
+      for {title, view, session} <- signing_in do
+        {view, _html} = conn |> dropped!(view) |> mount_athanor("/programs", athanor)
+        again = sign_in_screen() <> ~s([data-session="#{session}"])
+        assert eventually(fn -> has_element?(view, again) end), title
+        assert view |> element("#set-up-window h3") |> render() =~ "Sign in to #{title}"
       end
 
-      left = sign_in!.("claude-code")
-      session = sign_in!.("openai-codex")
-      refute session == left
+      {bystander, _html} = conn |> dropped!(bystander) |> mount_athanor("/programs", athanor)
+      _ = :sys.get_state(bystander.pid)
+      refute has_element?(bystander, "#set-up-window")
+      Cyfr.Test.Sandbox.end_views()
+    end
 
-      {view, _html} = mount_athanor(conn, "/programs", athanor)
-      render(view)
-      refute has_element?(view, "#set-up-window")
-      returned!(view)
-      assert eventually(fn -> has_element?(view, screen <> ~s([data-session="#{session}"])) end)
+    # What a page names is the browser's word: it shows no terminal that is
+    # another person's, is no sign-in, or is gone.
+    test "a page that names a session that is no running sign-in of its person's shows none",
+         %{conn: conn, athanor: athanor, user: user} do
+      _fake = controller!()
+      [mine, theirs] = for name <- ~w(claude-code openai-codex), do: brain_row!(athanor, name)
+      for row <- [mine, theirs], do: stands!(ctx(athanor), row, account: :signed_out)
+      size = %{rows: 24, cols: 80}
+      sign_in = Map.put(size, :args, [Opus.Programs.Definition.sign_in_word()])
+      %{user: %{id: id}} = Cyfr.Test.ShareFixtures.person!("another at a sign-in")
+      other = person(%{user_id: id}, athanor)
+      {:ok, another_persons} = Opus.Programs.start(other, theirs.id, sign_in)
+
+      {:ok, its_own} =
+        Opus.Programs.start(person(user, athanor), mine.id, Map.put(size, :args, []))
+
+      for session <- [another_persons, its_own, "trm_gone"] do
+        named = put_connect_params(conn, %{"_signing_in" => session})
+        {view, _html} = mount_athanor(named, "/programs", athanor)
+        assert %{set_up: nil, terminal: nil} = :sys.get_state(view.pid).socket.assigns
+        refute has_element?(view, "#set-up-window")
+      end
+
       Cyfr.Test.Sandbox.end_views()
     end
 

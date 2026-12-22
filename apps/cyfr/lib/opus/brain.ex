@@ -424,8 +424,7 @@ defmodule Opus.Brain do
           plan: String.t() | nil,
           connections: [String.t()],
           offers: [:install | :update | :check] | nil,
-          unanswered: %{at: DateTime.t(), reason: String.t() | nil} | nil,
-          sign_in_finished: DateTime.t() | nil
+          unanswered: %{at: DateTime.t(), reason: String.t() | nil} | nil
         }
 
   @typedoc "What is known of a program (moduledoc, \"What is known of a program\")."

@@ -265,7 +265,7 @@ defmodule PrismWeb.SetUpComponent do
   end
 
   # The step the pressed row started the window on (`start/1`), or the
-  # sign-in that runs and is shown already (`shown_again/1`).
+  # sign-in that runs and is shown already (`shown_again/2`).
   defp started(socket, :signing_in), do: assign(socket, :shown, :sign_in)
   defp started(socket, {:sign_in, row}), do: terminal(socket, :sign_in, row)
   defp started(socket, {:check, row}), do: check(socket, row || socket.assigns.facts[:shown])
@@ -766,13 +766,15 @@ defmodule PrismWeb.SetUpComponent do
   attr :program, :map, required: true
   attr :known, :map, required: true
   attr :disabled, :boolean, default: false
+  slot :terminal
 
   @doc """
   A program row's buttons: its next step as its last status offers it
   (`next_step/2`), and beside it the free way in, Sign in, of any program
-  that is there and not known to be signed in or to need none, or whose own
-  sign-in has not ended well where it cannot tell, whatever a check of it
-  said. Set up, Install, Update, Sign in and Check open the window through
+  that is there and not known to be signed in or to need none, whatever a
+  check of it said. Where Sign in would stand first with nothing offered before
+  it, the page's own way to the program's `terminal` does, drawn as the next
+  step (its argument, a button's variant). Set up, Install, Update, Sign in and Check open the window through
   the page's `set_up` event, each but the first on that step started, of the
   row this one was drawn for (`start/1`). Check alone sends the program a
   message, one, and stands where nothing else is left to do. Refresh, of one
@@ -799,6 +801,7 @@ defmodule PrismWeb.SetUpComponent do
       |> assign(:state, state(program, shown))
       |> assign(:disabled, assigns.disabled or checking?)
       |> then(&assign(&1, :sign_in?, &1.next != :sign_in and may_sign_in?(program, shown)))
+      |> then(&assign(&1, :terminal_next?, &1.sign_in? and &1.next == nil))
 
     ~H"""
     <button
@@ -815,6 +818,7 @@ defmodule PrismWeb.SetUpComponent do
     >
       {next_words(@next, @state)}
     </button>
+    {if @terminal_next?, do: render_slot(@terminal, "secondary")}
     <button
       :if={@sign_in?}
       type="button"
@@ -829,13 +833,13 @@ defmodule PrismWeb.SetUpComponent do
     >
       {next_words(:sign_in, @state)}
     </button>
+    {if not @terminal_next?, do: render_slot(@terminal, "ghost")}
     """
   end
 
   # A program that is there and whose account is not known to do.
   defp may_sign_in?(program, known) do
     state(program, known) in ~w(key signed_out unknown not_checked) and
-      sign_in_finished(known[program.name]) == nil and
       match?(%{program: :available}, known[program.name])
   end
 
@@ -959,32 +963,36 @@ defmodule PrismWeb.SetUpComponent do
 
   @doc """
   Asked as a page mounts: one the browser mounts again because its
-  connection dropped is told so (`{:set_up, :returned}`, answered with
-  `shown_again/1`), and one opened anew is not.
+  connection dropped names the sign-in its window was showing
+  (`signingIn/1` in `app.js`), and is told it (`{:set_up, :returned, session}`,
+  answered with `shown_again/2`). A page that shows none names none.
   """
   @spec returning(Phoenix.LiveView.Socket.t()) :: :ok
   def returning(socket) do
-    if match?(%{"_mounts" => mounts} when mounts > 0, get_connect_params(socket)),
-      do: send(self(), {:set_up, :returned})
+    case get_connect_params(socket) do
+      %{"_signing_in" => session} when is_binary(session) ->
+        send(self(), {:set_up, :returned, session})
+
+      _none ->
+        :ok
+    end
 
     :ok
   end
 
   @doc """
   The page that returned (`returning/1`), its window open again on the
-  sign-in its person still has running, the latest of several: a sign-in
-  outlives its page, and the person may be at the vendor's page for a code
-  to write there.
+  sign-in `session` it was showing: a sign-in outlives its page, and the
+  person may be at the vendor's page for a code to write there. The browser's
+  word only picks among the sign-ins its person has running here, each with
+  the row it is of; any other session shows nothing.
   """
-  @spec shown_again(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
-  def shown_again(%{assigns: %{context: ctx, set_up: nil, terminal: nil}} = socket) do
-    signing_in? =
-      &(&1[:sign_in] == true and &1[:opening] != true and
-          Opus.Programs.Definition.brain(&1.name) != nil)
+  @spec shown_again(Phoenix.LiveView.Socket.t(), String.t()) :: Phoenix.LiveView.Socket.t()
+  def shown_again(%{assigns: %{context: ctx, set_up: nil, terminal: nil}} = socket, session) do
+    shown? = &(&1.session == session and &1[:sign_in] == true and &1[:opening] != true)
 
     with {:ok, running} <- Opus.Programs.running(ctx),
-         %{name: name, session: session} <-
-           running |> Enum.filter(signing_in?) |> List.last() do
+         %{name: name} <- Enum.find(running, shown?) do
       socket
       |> assign(set_up: name, set_up_start: :signing_in)
       |> TerminalComponent.show(shown_terminal(name, :sign_in, session))
@@ -993,7 +1001,7 @@ defmodule PrismWeb.SetUpComponent do
     end
   end
 
-  def shown_again(socket), do: socket
+  def shown_again(socket, _session), do: socket
 
   @doc "That terminal's `session` as the page shows it (`TerminalComponent.show/2`)."
   @spec shown_terminal(String.t(), :own | :sign_in, String.t()) :: map()
@@ -1181,7 +1189,13 @@ defmodule PrismWeb.SetUpComponent do
     assigns = view(assigns)
 
     ~H"""
-    <div id={@id} phx-hook="LocalTimes">
+    <div
+      id={@id}
+      phx-hook="LocalTimes"
+      data-signing-in={
+        @shown == :sign_in and @own_terminal and @terminal_running? and @terminal.session
+      }
+    >
       <.modal
         id={@id <> "-window"}
         show
