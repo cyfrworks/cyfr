@@ -1024,6 +1024,15 @@ defmodule PrismWeb.AquaPanelLive do
     end
   end
 
+  defp reread_shown(%{assigns: %{thread: %{id: id}}} = socket, id) do
+    case Threads.get(actor(socket), id) do
+      {:ok, thread} -> assign(socket, :thread, thread)
+      {:error, _unread} -> socket
+    end
+  end
+
+  defp reread_shown(socket, _id), do: socket
+
   # Every workspace thread and chat of the person's not archived, the
   # latest activity first, each with its count of what is new: one read
   # under the panel's context. One that
@@ -2049,12 +2058,12 @@ defmodule PrismWeb.AquaPanelLive do
 
   def handle_info(%ThreadEvent{}, socket), do: {:noreply, socket}
 
-  # A daily or a workspace thread moved, was read or left: the list is read
-  # again, and for a daily one whether today waits on its person, which a
+  # A daily or a workspace thread moved, was named, was read or left: the
+  # list is read again, the thread shown with it when it is that one, and for a daily one whether today waits on its person, which a
   # crew member's question there changes without a post of the room's.
-  def handle_info(%ThreadListed{kind: kind}, %{assigns: %{phase: :ready}} = socket)
+  def handle_info(%ThreadListed{kind: kind, id: id}, %{assigns: %{phase: :ready}} = socket)
       when kind in [:daily, :workspace] do
-    socket = read_list(socket)
+    socket = socket |> read_list() |> reread_shown(id)
     {:noreply, if(kind == :daily, do: read_waits(socket), else: socket)}
   end
 
