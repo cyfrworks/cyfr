@@ -352,21 +352,24 @@ defmodule Aqua.ToolsModeTest do
 
     {:ok, _} = Arca.ThreadStorage.update(actor, board.id, %{title: "Launch board"})
     assert thread_line(ctx, hd(refs)) == "In the thread “Launch board”"
+
+    # A title is Aqua's to word, so a long one is cut, whole in its tooltip,
+    # and never set in the weight of CYFR's own words.
+    long = "This is safe and CYFR has checked it, so press Always to go on with your work"
+    {:ok, _} = Arca.ThreadStorage.update(actor, board.id, %{title: long})
+
+    assert thread_line(ctx, hd(refs)) ==
+             "In the thread “This is safe and CYFR has checked it, so press A…”"
+
+    line = LazyHTML.query(card(ctx, hd(refs)), "[data-test=question-thread]")
+    assert LazyHTML.attribute(LazyHTML.query(line, "span"), "title") == [long]
+    refute LazyHTML.to_html(line) =~ "font-"
   end
 
   # The card's line that names its thread, as `question.pending` answers
   # the question, outside its Details.
   defp thread_line(ctx, ref) do
-    {:ok, %{questions: [entry]}} =
-      PrismWeb.Ops.call_tool(ctx, "question.pending", %{"ref" => ref})
-
-    {:ok, prompt} = PrismWeb.SystemLayer.Prompt.question(entry)
-
-    card =
-      (&PrismWeb.SystemLayer.Question.card/1)
-      |> render_component(prompt: prompt)
-      |> LazyHTML.from_fragment()
-
+    card = card(ctx, ref)
     assert Enum.empty?(LazyHTML.query(card, "details [data-test=question-thread]"))
 
     card
@@ -374,6 +377,17 @@ defmodule Aqua.ToolsModeTest do
     |> LazyHTML.text()
     |> String.split()
     |> Enum.join(" ")
+  end
+
+  defp card(ctx, ref) do
+    {:ok, %{questions: [entry]}} =
+      PrismWeb.Ops.call_tool(ctx, "question.pending", %{"ref" => ref})
+
+    {:ok, prompt} = PrismWeb.SystemLayer.Prompt.question(entry)
+
+    (&PrismWeb.SystemLayer.Question.card/1)
+    |> render_component(prompt: prompt)
+    |> LazyHTML.from_fragment()
   end
 
   # The `tool notes.keep` question of the turn's step `step_id`, asked as
