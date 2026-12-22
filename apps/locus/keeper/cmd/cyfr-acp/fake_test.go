@@ -891,7 +891,12 @@ func fakeACP() int {
 			switch {
 			case m.Method == "" && len(m.ID) > 0:
 				if strings.HasPrefix(idKey(m.ID), "q") {
-					_ = os.WriteFile(filepath.Join(home, "fake-question.json"), line, 0o600)
+					// Written whole and renamed into place: the test reads it
+					// while this runs, and must never see it half written.
+					kept := filepath.Join(home, "fake-question.json")
+					if os.WriteFile(kept+".new", line, 0o600) == nil {
+						_ = os.Rename(kept+".new", kept)
+					}
 					logLine("answered")
 				}
 				answersMu.Lock()
