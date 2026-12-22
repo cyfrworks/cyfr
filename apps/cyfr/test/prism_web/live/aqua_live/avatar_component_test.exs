@@ -58,12 +58,51 @@ defmodule PrismWeb.AquaLive.AvatarComponentTest do
     view |> element(@dom <> button) |> render_click()
   end
 
+  # The set `solo`: one character, one pair of eyes, one coat, one light and
+  # the parts `more`.
+  defp solo!(ctx, more) do
+    coat = %{name: "grey", title: "Grey", colours: %{coat: "#888888"}}
+
+    record =
+      AvatarSet.record(%{
+        palette: %{title: "Coat", main: "coat", choices: [coat]},
+        arcane: %{title: "Light", swatches: ["#00cc99"]}
+      })
+
+    pack!(
+      ctx,
+      "solo",
+      [{"set.json", record}, {"head/cub.svg", @part}, {"eyes/open.svg", @part}] ++ more
+    )
+  end
+
+  # `presses` of Shuffle, each a known one: the page's own process draws them
+  # from the seed given here. Answers the avatar each left.
+  defp shuffle!(view, ctx, presses, seed \\ 7) do
+    :sys.replace_state(view.pid, fn state ->
+      :rand.seed(:exsss, seed)
+      state
+    end)
+
+    for _press <- 1..presses do
+      view |> element(@dom <> "-shuffle", "Shuffle") |> render_click()
+      avatar(ctx)
+    end
+  end
+
+  defp shown(ctx, avatar) do
+    {:ok, %{picture: picture}} = Aqua.wardrobe(ctx, "web", avatar)
+    picture
+  end
+
   defp avatar(ctx) do
     {:ok, %{avatar: avatar}} = Aqua.Files.Agent.get(ctx, "web")
     avatar
   end
 
   defp face(ctx, size \\ 48), do: Aqua.faces(ctx, size, ["web"])["web"]
+
+  defp row_face(ctx), do: ~s(#aqua-card-web img[src="#{face(ctx)}"])
 
   defp add!(view, filename, bytes) do
     view
@@ -75,7 +114,7 @@ defmodule PrismWeb.AquaLive.AvatarComponentTest do
 
   test "a row wears its member's face, an image and nothing else, and the picker opens only when pressed",
        %{view: view, ctx: ctx} do
-    assert has_element?(view, ~s(#aqua-card-web img[src="#{face(ctx)}"]))
+    assert has_element?(view, row_face(ctx))
 
     view |> element("#aqua-card-web-edit") |> render_click()
     refute has_element?(view, @dom <> "-tab-palette")
@@ -117,7 +156,7 @@ defmodule PrismWeb.AquaLive.AvatarComponentTest do
 
     assert %{"hat" => "cyfr:cap", "hat.main" => "#abcdef", "palette" => "red"} = avatar(ctx)
     assert has_element?(view, @dom <> ~s(-main-own input[type="color"][value="#abcdef"]))
-    assert has_element?(view, ~s(#aqua-card-web img[src="#{face(ctx)}"]))
+    assert has_element?(view, row_face(ctx))
 
     # As it was drawn again, and then nothing in the slot.
     view |> element(@dom <> ~s(-main button), "As drawn") |> render_click()
@@ -128,6 +167,114 @@ defmodule PrismWeb.AquaLive.AvatarComponentTest do
     view |> element(@dom <> "-start-over") |> render_click()
     assert avatar(ctx) == nil
     refute has_element?(view, @dom <> "-start-over")
+  end
+
+  test "Shuffle puts on another face at each press, a part offered in every slot, written as the same choices made by hand",
+       %{view: view, ctx: ctx} do
+    pack!(ctx, "mine", [{"hat/crown.svg", @part}])
+    refute has_element?(view, @dom <> "-shuffle")
+    picker!(view, "hat")
+    wear!(view, "cyfr:cap")
+    swatch!(view, "#225588")
+
+    worn = [avatar(ctx) | shuffle!(view, ctx, 24)]
+    faces = for avatar <- worn, do: shown(ctx, avatar)
+    for [was, now] <- Enum.chunk_every(faces, 2, 1, :discard), do: assert(now != was)
+    assert has_element?(view, row_face(ctx))
+
+    # Everything offered comes up, the person's own part too, and nothing else:
+    # a recolour stays behind with the part it was given to.
+    {:ok, offered} = Aqua.wardrobe(ctx, "web", nil)
+
+    choices =
+      Map.merge(
+        Map.new(offered.slots, &{&1.slot, Enum.map(&1.offers, fn offer -> offer.ref end)}),
+        %{"set" => ["cyfr"], "palette" => ["grey", "red"], "arcane" => offered.arcane.swatches}
+      )
+
+    assert "mine:crown" in choices["hat"]
+
+    for avatar <- tl(worn), do: assert(Map.keys(avatar) == Map.keys(choices))
+
+    for {key, values} <- choices do
+      assert worn |> tl() |> Enum.map(& &1[key]) |> Enum.uniq() |> Enum.sort() ==
+               Enum.sort(values)
+    end
+
+    # The controls show what was put on, and by hand it is the same avatar.
+    last = avatar(ctx)
+
+    for {slot, ref} <- Map.take(last, ~w(head eyes mark hat side)) do
+      tab!(view, slot)
+      assert has_element?(view, part(ref) <> ~s([aria-pressed="true"]))
+    end
+
+    view |> element(@dom <> "-start-over") |> render_click()
+
+    for {slot, ref} <- Map.take(last, ~w(head eyes mark hat side)) do
+      tab!(view, slot)
+      wear!(view, ref)
+    end
+
+    tab!(view, "palette")
+    swatch!(view, String.capitalize(last["palette"]), "palette")
+    swatch!(view, last["arcane"], "arcane")
+    assert avatar(ctx) == last
+  end
+
+  test "Shuffle passes over parts too large to draw together",
+       %{view: view, ctx: ctx} do
+    big = ~s(<svg viewBox="0 0 9 9"><path d="M0 0L#{String.duplicate("9 9 ", 2_000)}"/></svg>)
+    pack!(ctx, "mine", for(slot <- ["hat", "mark", "side"], do: {slot <> "/big.svg", big}))
+    picker!(view)
+    worn = shuffle!(view, ctx, 24)
+    for avatar <- worn, do: assert(shown(ctx, avatar) != nil)
+    assert Enum.any?(worn, &("mine:big" in Map.values(&1)))
+  end
+
+  test "a set with nothing to choose between has no Shuffle", %{view: view, ctx: ctx} do
+    solo!(ctx, [])
+    picker!(view)
+    assert has_element?(view, @dom <> "-shuffle")
+    view |> element(@dom <> "-set") |> render_change(%{"set" => "solo"})
+    assert has_element?(view, @dom <> "-tab-palette")
+    refute has_element?(view, @dom <> "-shuffle")
+  end
+
+  test "a Shuffle that found no other face says so and writes nothing, and the next press finds one",
+       %{view: view, ctx: ctx} do
+    other = String.replace(@part, "336699", "112233")
+    same = for n <- 1..12, do: {"hat/same-#{n}.svg", @part}
+    solo!(ctx, [{"hat/other.svg", other} | same])
+    picker!(view)
+    view |> element(@dom <> "-set") |> render_change(%{"set" => "solo"})
+    tab!(view, "hat")
+    wear!(view, "solo:same-1")
+    before = avatar(ctx)
+
+    # A seed whose first press draws the same hat ten times, and its next not.
+    assert shuffle!(view, ctx, 1, 4) == [before]
+    assert has_element?(view, @notice, "Press Shuffle again: it found no new face.")
+    view |> element(@dom <> "-shuffle") |> render_click()
+    assert %{"hat" => "solo:other"} = avatar(ctx)
+    refute has_element?(view, @notice)
+  end
+
+  test "a slot whose part is gone shows None as chosen, and the next choice leaves nothing of it in the file",
+       %{view: view, ctx: ctx} do
+    gone = %{"palette" => "red", "hat" => "cyfr:gone", "hat.main" => "#010203"}
+    aqua!(ctx, "update", %{"name" => "web", "avatar" => gone})
+    Prima.Test.Wait.wait_until(fn -> has_element?(view, row_face(ctx)) end, 3_000, "its face")
+    picker!(view, "hat")
+
+    assert has_element?(view, @dom <> ~s(-none[aria-pressed="true"]))
+    refute has_element?(view, @dom <> ~s( button[phx-value-ref*=":"][aria-pressed="true"]))
+    refute has_element?(view, @dom <> "-main")
+
+    tab!(view, "mark")
+    wear!(view, "cyfr:wires")
+    assert %{"mark" => "cyfr:wires", "palette" => "red"} = avatar(ctx)
+    refute Enum.any?(avatar(ctx), fn {key, _value} -> key =~ "hat" end)
   end
 
   test "the one light of the face has a row beside the coat's, which shows the colour it has until one is chosen",
@@ -179,7 +326,7 @@ defmodule PrismWeb.AquaLive.AvatarComponentTest do
     picker!(view, "hat")
     wear!(view, "cyfr:cap")
     swatch!(view, "#225588")
-    assert has_element?(view, @dom, "Choose an SVG with simple shapes.")
+    assert has_element?(view, @dom <> "-add", "Add your own")
     add!(view, "My Crown.svg", @part)
 
     # The cap's colour was the cap's.
