@@ -93,10 +93,6 @@ func TestBackupTakesTheUpdatesSnapshotAndStartsTheStackAgain(t *testing.T) {
 	if err != nil || json.Unmarshal(data, &snapshot) != nil {
 		t.Fatalf("snapshot.json: %s (error %v)", data, err)
 	}
-	_, _, contents, err := contentsOf(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
 	want := map[string]any{
 		"version":         "0.8.0",
 		"taken_at":        "2026-10-16T12:00:00Z",
@@ -104,8 +100,6 @@ func TestBackupTakesTheUpdatesSnapshotAndStartsTheStackAgain(t *testing.T) {
 		"storage_adapter": "local",
 		"scaffold":        []any{"aqua/aqua.md", "configuration-guide.md", "keeper.seccomp.json", "wit/cyfr/a.wit"},
 		"taken_by":        "backup",
-		"installation":    s.installation("scenarioscenario"),
-		"contents":        contents,
 		"complete":        true,
 	}
 	if !reflect.DeepEqual(snapshot, want) {

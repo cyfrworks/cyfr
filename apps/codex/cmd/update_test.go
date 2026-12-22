@@ -158,16 +158,7 @@ case "$1" in
   rm) answer rm ;;
   image)
     # An image named in image.absent is not on this machine.
-    if [ -f "$d/image.absent" ] && grep -qxF -- "${@: -1}" "$d/image.absent"; then exit 1; fi
-    case "$2 $*" in
-      # As Docker's own command, which hides an image without a tag unless
-      # all are asked for.
-      "ls "*) [ ! -f "$d/image-ls.out" ] || case "$*" in *" --all "*) put "$d/image-ls.out" ;; *) grep -v " <none> " "$d/image-ls.out" ;; esac ;;
-      "inspect "*'{{.Size}}'*) echo 536870912 ;;
-      "rm "*) if [ -f "$d/image-rm-$3.err" ]; then put "$d/image-rm-$3.err" >&2; exit 1; fi ;;
-    esac ;;
-  # The engine's own ID, which info.out stands another in for.
-  info) if [ -f "$d/info.out" ]; then put "$d/info.out"; else echo 3f0e4f5a-engine; fi ;;
+    if [ -f "$d/image.absent" ] && grep -qxF -- "${@: -1}" "$d/image.absent"; then exit 1; fi ;;
   exec) answer schema ;;
   pull)
     if [ -f "$d/pull.fail" ] && [[ "$2" == *"$(cat "$d/pull.fail")"* ]]; then exit 1; fi
@@ -697,16 +688,12 @@ func startedAndUp() []string {
 	return append(started("update"), profiles+"config --services", profiles+"ps --format json")
 }
 
-// engineID is the read of the Docker engine's own ID (installationOf).
-const engineID = "info --format {{.ID}}"
-
-// The happy path runs the seven steps in their order: the configuration, the
+// The happy path runs the six steps in their order: the configuration, the
 // release's scaffold fetched and the pulls by digest of its compose file's
 // images, the roster through the running cyfr, each service stopped in
 // order, the offline re-read until no slot is live, the snapshot
 // (snapshot.json last, 0700 and 0600), the release's compose file written
-// pinned, and the start that waits for cyfr's health, then every service's, and the
-// look for what the updates before it kept.
+// pinned, and the start that waits for cyfr's health, then every service's.
 func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.answer("eval.live", "1")
@@ -717,7 +704,7 @@ func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 	want := append(s.offerReads(),
 		"ENGINE lock update",
 		"ENGINE resume",
-		profiles+"config --format json", engineID)
+		profiles+"config --format json")
 	want = append(append(want, s.placeReads()...),
 		"SCAFFOLD FETCH "+testVersion,
 		"pull ghcr.io/cyfrworks/cyfr@"+digestCyfr,
@@ -844,10 +831,6 @@ func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 	if err != nil || json.Unmarshal(data, &snapshot) != nil {
 		t.Fatalf("snapshot.json: %s (error %v)", data, err)
 	}
-	_, _, contents, err := contentsOf(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
 	wantSnapshot := map[string]any{
 		"version":         "0.8.0",
 		"taken_at":        "2026-10-16T12:00:00Z",
@@ -855,8 +838,6 @@ func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 		"storage_adapter": "local",
 		"scaffold":        []any{"keeper.seccomp.json", "configuration-guide.md", "wit/cyfr/added.wit"},
 		"taken_by":        "update",
-		"installation":    s.installation("scenarioscenario"),
-		"contents":        contents,
 		"complete":        true,
 	}
 	if !reflect.DeepEqual(snapshot, wantSnapshot) {
@@ -923,8 +904,9 @@ func TestUpdateEndsOnTheWayBackAndTheRunningRelease(t *testing.T) {
 		t.Fatalf("update: %v\n%s", err, out)
 	}
 	_, end, done := strings.Cut(out, "\nUpdated to release 0.9.0.\n")
-	want := "To go back to release 0.8.0, restore the copy this update took, the one copy it keeps. That undoes everything done since, and everyone signs in and enters their Vault's credentials again:\n" +
+	want := "To go back to release 0.8.0, restore the copy this update took. That undoes everything done since, and everyone signs in and enters their Vault's credentials again:\n" +
 		"  CYFR_FOLDER=" + s.project + " cyfr restore " + s.snapshotDir() + "\n" +
+		filepath.Dir(s.snapshotDir()) + " holds 1 copy (1 MiB). No update removes it, so remove it once you do not need it.\n" +
 		"Where the CYFR app on another computer is behind, press Update app at the bottom of its window.\n" +
 		"CYFR is running on release 0.9.0.\n"
 	if !done || end != want {
@@ -1343,7 +1325,7 @@ func TestUpdateRefusesAFailedPull(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "docker pull ghcr.io/cyfrworks/cyfr-locus@"+digestLocus+" failed") {
 		t.Fatalf("update answered %v\n%s", err, out)
 	}
-	want := append(append(s.offerReads(), "ENGINE lock update", "ENGINE resume", profiles+"config --format json", engineID), s.placeReads()...)
+	want := append(append(s.offerReads(), "ENGINE lock update", "ENGINE resume", profiles+"config --format json"), s.placeReads()...)
 	want = append(want, "SCAFFOLD FETCH "+testVersion, "pull ghcr.io/cyfrworks/cyfr@"+digestCyfr, "pull ghcr.io/cyfrworks/cyfr-locus@"+digestLocus)
 	if got := s.namedLog(); !slices.Equal(got, want) {
 		t.Errorf("docker ran\n%s", strings.Join(got, "\n"))

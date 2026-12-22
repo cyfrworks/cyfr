@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -416,29 +415,6 @@ func EnvValues(text []byte) (map[string]string, error) {
 		return nil, redactorFor(text, nil).err(err)
 	}
 	return d.values(), nil
-}
-
-// ComposeValue is value, one of a compose file's, as compose reads it with
-// the variables env, a .env file's bytes, assigns and no other: one that
-// takes a variable env does not assign is refused, since what started
-// compose may have given it.
-func ComposeValue(env []byte, value string) (string, error) {
-	d, err := readDotenv(env, func(string) (string, bool) { return "", false })
-	if err != nil {
-		return "", redactorFor(env, nil).err(err)
-	}
-	values, unassigned := d.values(), ""
-	read, err := substitute(value, func(name string) (string, bool) {
-		v, ok := values[name]
-		if !ok {
-			unassigned = name
-		}
-		return v, ok
-	})
-	if err == nil && unassigned != "" {
-		err = fmt.Errorf("access: .env does not assign %s", unassigned)
-	}
-	return read, err
 }
 
 // CheckEnvFile answers the refusal the engine makes of the .env file at

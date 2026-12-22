@@ -74,8 +74,7 @@ CYFR: first, at a terminal or with --yes, where .env names at CYFR_LOCUS_KVM or 
 3. While the stack still runs: read its configuration, naming the storage root it snapshots, fetch and verify the release's scaffold files (guides, WIT definitions, the seccomp profiles, the shipped Aqua prompts, its .env.example and its docker-compose.yml) without writing them, pull every image the release's docker-compose.yml manages by the manifest's digest, then read the database's live slots through the running cyfr, refusing a running cyfr on a newer release than this one and refusing while a server outside this stack holds a live slot, whatever its release. A restore that has not finished (CYFR_RESTORE_INCOMPLETE in .env) refuses, and so does a snapshot the disk that holds backups/ has not the room for, saying what it needs and what is free. Then, on Ubuntu 26.04 with AppArmor on, where the kernel has not loaded the AppArmor profile built into this cyfr, by its name, which carries its content, offer it as 'cyfr up' does, before anything is changed: refused, or interrupted at sudo's password prompt, the stack runs on as it was.
 4. Cancel a tailnet join that waits for approval, then stop every service, timing each, and re-read the roster offline until no slot is live (at most one lease); one still live, or an image on a newer release than this one, restarts the old stack and refuses.
 5. Snapshot the database, the local storage root, the folders programs keep and every person's /work with each program's sign-in (the Locus service's homes volume, whole), every scaffold file the release manages as it stands, the keyring, .env and docker-compose.yml as it stands into backups/<UTC timestamp>/, snapshot.json last.
-6. Write the release's scaffold files and change .env by the .env.example the release this CYFR ran shipped and this release's, both read from the releases' verified scaffolds (the install's own .env.example is the one the first run (cyfr up) laid down, which no update replaces): remove each setting the old one shipped that the new one no longer declares, the names said (a setting the old .env.example never shipped is yours and stays); set each line that holds the old one's shipped value, where the new one ships another, to the new value, the names and values said; and name, leaving them as you set them, the lines that name as a host a service of the old release's docker-compose.yml that this release's does not run, in any form (a URL, a host and port, a list of them or of id=URL items), by key, line in .env as the update leaves it and the service named, never the value, with the edit that puts in that service's place the host this release's shipped value for the name names (set or commented in its .env.example), in the line or in its URL, keeping the rest of the line, or the advice to name a service it runs, and that CYFR cannot reach that host until each such line is changed and 'cyfr up' is run. A setting assigned more than once is yours: none of its lines changes, and it is named with its lines. No other value you set changes, and a CYFR on no release version changes none. Then write the release's docker-compose.yml in place of the project's, its managed image lines pinned to <image>:<version>@<digest> (Caddy and Tailscale keep their tags), and say once that the file it replaced, with any edits of yours, is the snapshot's compose part; a failure of any puts the scaffold files and .env back from the snapshot and starts the old stack again under its own file. Then name the release's AppArmor profile in .env (CYFR_LOCUS_APPARMOR) and write there the devices a person's computer of their own runs through as this machine had them when the update began, the ones its offer showed (CYFR_LOCUS_KVM and CYFR_LOCUS_TUN: /dev/kvm and /dev/net/tun where it has both, both empty where it lacks either), which the snapshot holds as it stood, and start the stack as every cyfr start runs, waiting for cyfr's health, then, under the head that start read, for every service of the stack it started, within one deadline 150 s on: healthy where it has a health check, running where it has none. A failure from here leaves the stack stopped and prints the services that did not come up with 'docker compose logs <service>', the refusal a service's boot logged, its '[Name] FATAL:' line, the snapshot and the restore command; old code never starts over migrated data. Once the stack is up, the profile .env named before is taken off the machine, through the sudo login the offer asked for, or its removal command is printed.
-7. Once every service of the new release is up, remove the copies this CYFR's earlier updates took: each folder in backups/, but this update's own, that stands under the name an update gave it and whose snapshot.json is whole and says that an update took it (taken_by), in this CYFR's installation (installation: its folder, its id and the Docker engine it runs on), with exactly what the folder holds (contents). Then remove each of CYFR's images (ghcr.io/cyfrworks/cyfr, cyfr-enterprise and cyfr-locus) that a copy just removed names, read with that copy's own .env, unless the stack that runs or this update's copy names it too, never by force, so an image a container uses or that has another name stays; another CYFR on this machine that is stopped may have to download its images again. A copy 'cyfr backup' took, another CYFR's, one a cyfr before 0.6.0-alpha.24 took, one you renamed, duplicated or changed and anything else in backups/ stay. The last lines say what was removed, what stays and what could not be checked or removed, which fails nothing. An update that fails or is interrupted before removes nothing, and an interrupt during the removal ends it.
+6. Write the release's scaffold files and change .env by the .env.example the release this CYFR ran shipped and this release's, both read from the releases' verified scaffolds (the install's own .env.example is the one the first run (cyfr up) laid down, which no update replaces): remove each setting the old one shipped that the new one no longer declares, the names said (a setting the old .env.example never shipped is yours and stays); set each line that holds the old one's shipped value, where the new one ships another, to the new value, the names and values said; and name, leaving them as you set them, the lines that name as a host a service of the old release's docker-compose.yml that this release's does not run, in any form (a URL, a host and port, a list of them or of id=URL items), by key, line in .env as the update leaves it and the service named, never the value, with the edit that puts in that service's place the host this release's shipped value for the name names (set or commented in its .env.example), in the line or in its URL, keeping the rest of the line, or the advice to name a service it runs, and that CYFR cannot reach that host until each such line is changed and 'cyfr up' is run. A setting assigned more than once is yours: none of its lines changes, and it is named with its lines. No other value you set changes, and a CYFR on no release version changes none. Then write the release's docker-compose.yml in place of the project's, its managed image lines pinned to <image>:<version>@<digest> (Caddy and Tailscale keep their tags), and say once that the file it replaced, with any edits of yours, is the snapshot's compose part; a failure of any puts the scaffold files and .env back from the snapshot and starts the old stack again under its own file. Then name the release's AppArmor profile in .env (CYFR_LOCUS_APPARMOR) and write there the devices a person's computer of their own runs through as this machine had them when the update began, the ones its offer showed (CYFR_LOCUS_KVM and CYFR_LOCUS_TUN: /dev/kvm and /dev/net/tun where it has both, both empty where it lacks either), which the snapshot holds as it stood, and start the stack as every cyfr start runs, waiting for cyfr's health, then, under the head that start read, for every service of the stack it started, within one deadline 150 s on: healthy where it has a health check, running where it has none. A failure from here leaves the stack stopped and prints the services that did not come up with 'docker compose logs <service>', the refusal a service's boot logged, its '[Name] FATAL:' line, the snapshot and the restore command; old code never starts over migrated data. Once the stack is up, the profile .env named before is taken off the machine, through the sudo login the offer asked for, or its removal command is printed. The last lines say how to go back, and how many copies backups/ holds and how much room they take: an update removes none of them, nor any image.
 
 The update holds the stack's lock from before its first docker call to its end, after finishing a change an interrupted command left; every docker call it makes runs under that lock. Exit status 3: the update is done and the new release started, but on this machine only, because the tailnet machine is not ready to serve it (not the one .env names, not joined, or HTTPS off); the message says what to do. An interrupt before the stop changes nothing. From the stop until the switch, the running step finishes and the update ends as that step's failure would; an update killed in that time leaves the start of the old stack to the next cyfr command that takes the lock, which says so. Once the switch begins, the switch and the start run to their end, so the stack is never left half-switched; an interrupt then is reported, not acted on.`,
 	GroupID: "server",
@@ -734,12 +733,7 @@ func (u *updater) run() error {
 	if u.signalled() {
 		fmt.Fprintln(u.out, "An interrupt arrived during the switch; the switch and the start ran to their end, so the stack is not left half-switched.")
 	}
-	// An interrupted update removes nothing, one whose release runs either.
-	var old leftovers
-	if !u.signalled() {
-		old = u.tidy()
-	}
-	u.report(old)
+	u.report()
 	return u.servedLocally
 }
 
@@ -1801,8 +1795,6 @@ type stackConfig struct {
 	// kept is the Locus service's kept-homes mount, nil where the
 	// configuration runs no Locus service (snapshot_homes.go).
 	kept *keptHomes
-	// installation is this CYFR's installation (installationOf).
-	installation string
 }
 
 // storageMount is one bind making up the storage root: rel is where it
@@ -2079,31 +2071,8 @@ func (u *updater) readConfig() error {
 	if project, err := os.Getwd(); err == nil {
 		c.state = stateIn(c.mounts, resolvedOr(filepath.Join(project, ".cyfr")))
 	}
-	c.installation = u.installationOf(ctx, cmp.Or(env(instanceIDVar), env(secretKeyBaseVar)))
 	u.config = c
 	return nil
-}
-
-// installationOf names this CYFR's installation for good, as its snapshots
-// record it: the SHA-256 of the Docker engine it runs on, by the ID the
-// engine made for itself, its folder's path with every link resolved, and
-// identity, the CYFR's own id, or on a hosting machine, which has none, the
-// key its first run made. Two CYFRs share none: one engine runs one CYFR in a
-// folder, a copy of the folder lies elsewhere or on another engine, and one
-// set up anew in the same folder has another id. "" where any of the three
-// cannot be read.
-func (u *updater) installationOf(ctx context.Context, identity string) string {
-	res, err := u.engine.Docker().Run(ctx, access.Call{Args: []string{"info", "--format", "{{.ID}}"}, Deadline: callDeadline(ctx)})
-	engine := strings.TrimSpace(string(res.Stdout))
-	folder, folderErr := filepath.Abs(".")
-	if folderErr == nil {
-		folder, folderErr = filepath.EvalSymlinks(folder)
-	}
-	if err != nil || res.ExitCode != 0 || engine == "" || folderErr != nil || identity == "" {
-		return ""
-	}
-	sum := sha256.Sum256(fmt.Appendf(nil, "%q %q %q", engine, folder, identity))
-	return hex.EncodeToString(sum[:])
 }
 
 // keyringVar is the setting holding the keys to a CYFR's data, which the
@@ -3622,30 +3591,20 @@ func restoreCommand(snapshot string) string {
 	return command
 }
 
-// report prints the update's outcome: what it removed of the updates before
-// it (old), how to go back and what that costs, the older copies it leaves,
-// what this computer's update leaves to do on others, and that CYFR runs.
-func (u *updater) report(old leftovers) {
-	say := func(line string) {
-		if line != "" {
-			fmt.Fprintln(u.out, line)
-		}
-	}
-	say("\nUpdated to release " + u.version + ".")
-	say(old.removed())
-	for _, line := range old.failed {
-		say(line)
-	}
-	if old.stopped {
-		say("It was interrupted, so what it had still to remove stays.")
-	}
+// report prints the update's outcome: how to go back and what that costs, what
+// backups/ holds, what this computer's update leaves to do on others, and
+// that CYFR runs.
+func (u *updater) report() {
+	fmt.Fprintf(u.out, "\nUpdated to release %s.\n", u.version)
 	undoes := "That undoes everything done since"
 	if u.config.storage == "s3" {
 		// s3OutsideSnapshot: the bucket is no part of the copy.
 		undoes = "That undoes what was done on this computer since, while newer objects stay in your bucket"
 	}
-	fmt.Fprintf(u.out, "To go back to release %s, restore the copy this update took, the one copy it keeps. %s, and everyone signs in and enters their Vault's credentials again:\n  %s\n", u.oldRelease, undoes, restoreCommand(u.snapshot))
-	say(old.left(filepath.Dir(u.snapshot)))
+	fmt.Fprintf(u.out, "To go back to release %s, restore the copy this update took. %s, and everyone signs in and enters their Vault's credentials again:\n  %s\n", u.oldRelease, undoes, restoreCommand(u.snapshot))
+	if held := copiesHeld(filepath.Dir(u.snapshot)); held != "" {
+		fmt.Fprintln(u.out, held)
+	}
 	fmt.Fprintln(u.out, "Where the CYFR app on another computer is behind, press Update app at the bottom of its window.")
 	fmt.Fprintf(u.out, runningOn, u.version)
 }
