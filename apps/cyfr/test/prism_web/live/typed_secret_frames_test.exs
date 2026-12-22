@@ -15,6 +15,10 @@ defmodule PrismWeb.TypedSecretFramesTest do
   Beside it each frame carries `@planted` in a field that is no secret,
   which the same searches must find, so a search that reads nothing
   fails.
+
+  A program's form in a thread is one of them, whose every value is held
+  so, a secret or not: its controls are read from the form as the thread
+  draws it, so one a person types into that is no typed secret is found.
   """
 
   use PrismWeb.ConnCase, async: false
@@ -133,6 +137,29 @@ defmodule PrismWeb.TypedSecretFramesTest do
       page: "/programs",
       event: "open",
       with: %{"name" => "claude", "note" => @planted}
+    },
+    %{
+      field: "whole form",
+      page: :thread,
+      event: "answer_question",
+      owner: "thread.reply",
+      provider: Aqua.Providers.Thread,
+      asks: [
+        %{"name" => "who", "title" => "Who?", "type" => "string"},
+        %{"name" => "pin", "title" => "PIN", "type" => "string", "secret" => true},
+        %{"name" => "many", "title" => "How many?", "type" => "number", "maximum" => 5},
+        %{"name" => "mail", "title" => "Email", "type" => "string", "format" => "email"},
+        %{"name" => "at", "title" => "Where?", "type" => "string", "format" => "uri"},
+        %{"name" => "on", "title" => "When?", "type" => "string", "format" => "date"},
+        %{
+          "name" => "colour",
+          "title" => "Colour?",
+          "type" => "enum",
+          "options" => [%{"value" => "red", "label" => "Red"}],
+          "other" => true
+        }
+      ],
+      with: %{"note" => @planted}
     }
   ]
 
@@ -229,13 +256,36 @@ defmodule PrismWeb.TypedSecretFramesTest do
 
   # The page at `path` as a browser has it: its address answered over
   # HTTP, then joined on the console's socket, whose process is the
-  # test's, under the options the endpoint mounts it with.
+  # test's, under the options the endpoint mounts it with. A thread's pane
+  # has no address: it is drawn on its own, as the panel draws it.
+  defp browse!(conn, {:pane, thread}) do
+    conn = get(conn, athanor_path("/vault"))
+
+    session =
+      view_session(%{"athanor_id" => seated_athanor().id, "thread_id" => thread.id})
+
+    pane =
+      conn
+      |> PrismWeb.Layouts.desktop_conn()
+      |> Phoenix.Component.live_render(PrismWeb.ThreadPaneLive, session: session)
+      |> Phoenix.HTML.safe_to_string()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("[data-phx-session]")
+
+    joined!(conn, pane, %{})
+  end
+
   defp browse!(conn, path) do
     conn = get(conn, athanor_path(path))
 
     main =
       conn |> html_response(200) |> LazyHTML.from_document() |> LazyHTML.query("[data-phx-main]")
 
+    address = Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+    joined!(conn, main, %{"url" => address <> athanor_path(path)})
+  end
+
+  defp joined!(conn, main, at) do
     [id] = LazyHTML.attribute(main, "id")
     [session] = LazyHTML.attribute(main, "data-phx-session")
     [static] = LazyHTML.attribute(main, "data-phx-static")
@@ -262,12 +312,15 @@ defmodule PrismWeb.TypedSecretFramesTest do
     browser = %{module: module, topic: "lv:" <> id, state: state, page: nil}
 
     browser =
-      frame!(browser, "phx_join", %{
-        "url" => address <> athanor_path(path),
-        "params" => %{"_mounts" => 0},
-        "session" => session,
-        "static" => static
-      })
+      frame!(
+        browser,
+        "phx_join",
+        Map.merge(at, %{
+          "params" => %{"_mounts" => 0},
+          "session" => session,
+          "static" => static
+        })
+      )
 
     {%{channels: channels}, _socket} = browser.state
     {page, _monitor, _status} = Map.fetch!(channels, browser.topic)
@@ -314,7 +367,39 @@ defmodule PrismWeb.TypedSecretFramesTest do
     cid
   end
 
+  # A program's form as the thread draws it, waiting on its person.
+  defp question(fields) do
+    payload = %{"kind" => "form", "program" => "Claude Code", "form" => %{"fields" => fields}}
+
+    render_component(&PrismWeb.ThreadPaneLive.program_question/1,
+      id: "q",
+      msg: %{id: "msg_q", status: "pending", payload: Jason.encode!(payload)},
+      answerable: true
+    )
+    |> LazyHTML.from_fragment()
+  end
+
+  # Its controls a person types into, by name, in the order drawn; and what
+  # it sends beside them untouched.
+  defp boxes(drawn) do
+    drawn
+    |> LazyHTML.query("input, textarea")
+    |> Enum.reject(&(hd(LazyHTML.attribute(&1, "type")) in ~w(hidden radio checkbox)))
+    |> Enum.map(&hd(LazyHTML.attribute(&1, "name")))
+  end
+
+  defp beside(drawn) do
+    for control <- LazyHTML.query(drawn, ~s(input[type="hidden"])), into: %{} do
+      {hd(LazyHTML.attribute(control, "name")), hd(LazyHTML.attribute(control, "value"))}
+    end
+  end
+
   # The form on the page, as a person has it before they type.
+  defp at_form!(conn, ctx, %{asks: fields} = form) do
+    {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
+    {browse!(conn, {:pane, thread}), Map.merge(beside(question(fields)), form.with)}
+  end
+
   defp at_form!(conn, ctx, form) do
     entry = form[:entry] && entry!(ctx, form.entry)
     if form[:shipped], do: shipped!(ctx, form.shipped)
@@ -442,6 +527,10 @@ defmodule PrismWeb.TypedSecretFramesTest do
 
   defp secret, do: "sk-typed-#{System.unique_integer([:positive])}-canary"
 
+  # A program's form, the secret typed in every box of it.
+  defp typed(%{asks: fields}, secret),
+    do: Map.new(boxes(question(fields)), &{&1, secret})
+
   defp typed(form, secret),
     do: %{TypedSecrets.name(form.field) => (form[:as] || "") <> secret}
 
@@ -524,7 +613,7 @@ defmodule PrismWeb.TypedSecretFramesTest do
 
       # Nothing opened it, so what the reports hold is a live token, good on
       # this socket alone and for no longer than the page would have had.
-      assert held() == 1
+      assert held() == map_size(typed(form, secret))
 
       assert log =~ "FunctionClauseError"
       assert log =~ "Last message"
@@ -541,7 +630,9 @@ defmodule PrismWeb.TypedSecretFramesTest do
 
         log =
           capture_log([level: :debug], fn ->
-            Cyfr.Test.LeastAnswers.serve(Sanctum.Provider, %{operation => &failing/1}, fn ->
+            provider = form[:provider] || Sanctum.Provider
+
+            Cyfr.Test.LeastAnswers.serve(provider, %{operation => &failing/1}, fn ->
               form!(browser, form, form.event, Map.merge(beside, typed(form, secret)), %{})
               ended!(browser.page)
             end)
@@ -605,5 +696,143 @@ defmodule PrismWeb.TypedSecretFramesTest do
 
     assert holds?(held, @planted)
     refute holds?(held, secret)
+  end
+
+  describe "a program's form, filled and sent" do
+    # Sent as the thread draws it: `typed` in its boxes, in the order they
+    # stand, and `picked` on its options. What `answer` says is the
+    # operation's own answer; answered are the arguments it was called with.
+    defp send_form!(conn, ctx, fields, typed, picked, answer \\ {:ok, %{"replied" => true}}) do
+      test = self()
+      {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
+      browser = browse!(conn, {:pane, thread})
+      drawn = question(fields)
+      names = boxes(drawn)
+      assert length(names) == length(typed)
+      pairs = Map.to_list(beside(drawn)) ++ Enum.zip(names, typed) ++ picked
+
+      reply = fn args ->
+        send(test, {:replied, args})
+        answer
+      end
+
+      Cyfr.Test.LeastAnswers.serve(Aqua.Providers.Thread, %{"thread.reply" => reply}, fn ->
+        form!(browser, %{}, "answer_question", pairs, %{})
+        _ = :sys.get_state(browser.page)
+      end)
+
+      {browser, thread}
+    end
+
+    defp field(name, type, more \\ %{}),
+      do: Map.merge(%{"name" => name, "title" => "T", "type" => type}, more)
+
+    test "leaves nothing typed in what the socket hands to the page" do
+      form = Enum.find(@forms, &(&1.event == "answer_question"))
+      typed = typed(form, "typed-canary")
+      # One for each of its fields, a pick's for the person's own words.
+      assert map_size(typed) == length(form.asks)
+      value = URI.encode_query(Map.put(typed, "note", @planted))
+      payload = %{"type" => "form", "event" => form.event, "value" => value}
+      frame = Jason.encode!(["1", "2", "lv:phx-a", "event", payload])
+      message = CyfrWeb.LiveSerializer.decode!(frame, opcode: :text)
+      assert inspect(message) =~ @planted
+      refute inspect(message, limit: :infinity, printable_limit: :infinity) =~ "typed-canary"
+    end
+
+    test "reaches the operation as each field's own value, by the name its program gave it, " <>
+           "whatever the name holds",
+         %{conn: conn, ctx: ctx} do
+      red = %{"options" => [%{"value" => "red", "label" => "Red"}]}
+
+      fields = [
+        field("user[name]", "string"),
+        field("a.b c", "integer"),
+        field("rate[]", "number"),
+        field("half", "number"),
+        field("[", "boolean"),
+        field("colour[0]", "enum", red),
+        field("size&more=1", "enums", Map.put(red, "other", true)),
+        field("pin]", "string", %{"secret" => true}),
+        field("left", "string"),
+        field("no", "boolean")
+      ]
+
+      # The boxes stand in the fields' order: a pick has one where it
+      # takes the person's own words.
+      typed = ["Ada & Co [x]=y", "3", "0.5", "-.5", "blue + green", "00%41", ""]
+      picked = [{"picked[4]", "true"}, {"picked[5]", "red"}, {"picked[6][]", "red"}]
+      {_browser, thread} = send_form!(conn, ctx, fields, typed, picked)
+
+      assert_receive {:replied, %{"form" => form} = args}
+      id = thread.id
+
+      assert %{"action" => "reply", "thread" => ^id, "question" => "msg_q"} = args
+      refute is_map_key(args, "choice") or is_map_key(args, "decline")
+
+      assert Jason.decode!(form) == %{
+               "user[name]" => "Ada & Co [x]=y",
+               "a.b c" => 3,
+               "rate[]" => 0.5,
+               "half" => -0.5,
+               "[" => true,
+               "colour[0]" => "red",
+               "size&more=1" => ["red", "blue + green"],
+               "pin]" => "00%41",
+               "no" => false
+             }
+    end
+
+    test "with as many boxes as a form may have fields arrives whole", %{conn: conn, ctx: ctx} do
+      fields = for n <- 1..16, do: field("f#{n}", "string")
+      typed = for n <- 1..16, do: "v#{n}"
+      send_form!(conn, ctx, fields, typed, [])
+      assert_receive {:replied, %{"form" => form}}
+      assert Jason.decode!(form) == Map.new(1..16, &{"f#{&1}", "v#{&1}"})
+    end
+
+    test "that does not fit is refused in the operation's own words, a number that does not " <>
+           "read among it, and what was typed is not on the page",
+         %{conn: conn, ctx: ctx} do
+      said = "This answer does not fit what was asked. Check each field and send it again."
+      refusal = {:error, {:invalid_argument, said}}
+      fields = [field("n", "integer"), field("who", "string")]
+      {browser, _} = send_form!(conn, ctx, fields, ["1e2", "who-canary"], [], refusal)
+
+      # The number goes as it was typed, never as a field left empty.
+      assert_receive {:replied, %{"form" => form}}
+      assert Jason.decode!(form) == %{"n" => "1e2", "who" => "who-canary"}
+
+      state = :sys.get_state(browser.page)
+      assert state.socket.assigns.flash["error"] == said
+      refute holds?([:erlang.term_to_binary(state)], "who-canary")
+    end
+
+    test "whose value did not arrive sends nothing and says so", %{conn: conn, ctx: ctx} do
+      {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
+      browser = browse!(conn, {:pane, thread})
+      test = self()
+      drawn = question([field("a", "string"), field("b", "string")])
+      [first, second] = boxes(drawn)
+      pairs = Map.merge(beside(drawn), %{first => "one", second => "two"})
+
+      Cyfr.Test.LeastAnswers.serve(
+        Aqua.Providers.Thread,
+        %{"thread.reply" => fn args -> send(test, {:replied, args}) end},
+        fn ->
+          # The page waits until one of the two values held for it is gone.
+          :sys.suspend(browser.page)
+          form!(browser, %{}, "answer_question", Map.to_list(pairs), %{})
+          assert held() == 2
+          :ets.match_delete(TypedSecrets, {{self(), :_, :_}, "two", :_})
+          :sys.resume(browser.page)
+          _ = :sys.get_state(browser.page)
+        end
+      )
+
+      flash = :sys.get_state(browser.page).socket.assigns.flash
+      assert flash["error"] == TypedSecrets.not_arrived()
+      refute_received {:replied, _args}
+    end
   end
 end
