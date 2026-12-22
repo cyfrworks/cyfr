@@ -253,7 +253,7 @@ func updateApp(ctx context.Context, out io.Writer, road appRoad, before, target,
 		}
 		sayClosing(out, writesTheRecord(out))
 		if box {
-			if err := applyWithin(appQuitWithin, restart); err != nil {
+			if err := applyWithin(out, appQuitWithin, restart); err != nil {
 				return screenNotRestarted(err)
 			}
 			return nil
@@ -342,12 +342,13 @@ func refusedReplacement(replaced error, answered, after, target string) error {
 // elevate took, in a transient system unit bounded by within
 // (systemd-run): at the bound systemd kills every process the unit's
 // control group holds, whatever root started (KillSignal=SIGKILL), and
-// systemd-run returns only once the unit has stopped. A terminal's ^C
+// systemd-run returns only once the unit has stopped. What they say goes to
+// out, in English, by which apt's refusals are told (aptSaid). A terminal's ^C
 // does not reach the unit. A run that failed at or past its bound is
 // errOverran, never its own status.
-func applyWithin(within time.Duration, commands []string) error {
+func applyWithin(out io.Writer, within time.Duration, commands []string) error {
 	start := time.Now()
-	err := machine.apply([]string{boundedRoot(within, commands)})
+	err := machine.apply(out, []string{boundedRoot(within, commands)})
 	if err != nil && time.Since(start) >= within {
 		return fmt.Errorf("%w %v", errOverran, within)
 	}
@@ -357,7 +358,7 @@ func applyWithin(within time.Duration, commands []string) error {
 // boundedRoot is commands, each run only once those before it succeeded,
 // as one transient unit of at most within (applyWithin).
 func boundedRoot(within time.Duration, commands []string) string {
-	return shellQuote([]string{"systemd-run", "--wait", "--pipe", "--collect", "--quiet",
+	return shellQuote([]string{"systemd-run", "--wait", "--pipe", "--collect", "--quiet", "--setenv=LC_ALL=C",
 		"-p", fmt.Sprintf("RuntimeMaxSec=%d", int(within.Seconds())), "-p", "KillSignal=SIGKILL", "-p", fmt.Sprintf("TimeoutStopSec=%d", int(boundGrace.Seconds())),
 		"--", "/bin/sh", "-c", strings.Join(commands, " && ")})
 }

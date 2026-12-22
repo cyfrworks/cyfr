@@ -40,6 +40,7 @@ import (
 	"github.com/cyfr/codex/internal/scaffold"
 	"github.com/cyfr/codex/internal/version"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 	"gopkg.in/yaml.v3"
 )
 
@@ -1267,17 +1268,14 @@ func ask(ctx context.Context, r *bufio.Reader, out io.Writer, question, def stri
 }
 
 // askedAt is where a question to the person at the terminal is written: out,
-// or the terminal itself where out is a file, in which the person would not
-// see it. A pipe is written as it is: what reads it (tee) shows the question
-// after the text it is about, which the terminal itself would show too soon.
-// done lets go of it.
+// and where out is no terminal the terminal itself too, since whether what
+// reads a pipe shows it (tee) or hides it (a redirect after it) cannot be
+// told. One that shows it does so after the text it is about, which may come
+// after the terminal's own. done lets go of the terminal.
 func askedAt(out io.Writer) (at io.Writer, done func()) {
 	stay := func() {}
 	f, ok := out.(*os.File)
-	if !ok {
-		return out, stay
-	}
-	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+	if !ok || term.IsTerminal(int(f.Fd())) {
 		return out, stay
 	}
 	name := "/dev/tty"
@@ -1288,7 +1286,7 @@ func askedAt(out io.Writer) (at io.Writer, done func()) {
 	if err != nil {
 		return out, stay
 	}
-	return terminal, func() { terminal.Close() }
+	return io.MultiWriter(terminal, out), func() { terminal.Close() }
 }
 
 func askQuestion(out io.Writer, question, def string) {

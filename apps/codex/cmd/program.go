@@ -110,7 +110,7 @@ func (h handedOver) Error() string {
 // types is never left at the old release in front of the new app. Both
 // downloads are verified before anything changes; a Homebrew cask install
 // is Homebrew's to change, the app with it. Nothing is replaced where the
-// CYFR here is to be updated too and nobody can be asked about it.
+// CYFR here is to be updated too and nobody can be asked about it (unasked).
 func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, error) {
 	current := version.Version
 	if o.version != "" && !release.IsVersion(o.version) {
@@ -157,12 +157,8 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 	if none != 0 || err != nil {
 		return false, err
 	}
-	// A CYFR to update here is asked about by the new program (offer), so
-	// where nobody can be asked nothing is replaced first.
-	if !o.yes && !personAtTerminal() && folderHoldsCYFR() {
-		if folder, err := cyfrFolder(); err != nil || folderRelease(folder) != target {
-			return false, unconfirmed("nothing changed")
-		}
+	if err := unasked(ctx, o, target); err != nil {
+		return false, err
 	}
 	if current != target && !inApp {
 		if release.IsNewer(current, target) {

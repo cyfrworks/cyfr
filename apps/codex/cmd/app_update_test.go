@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -271,46 +272,69 @@ func TestUpdateBringsTheAppAndAStandaloneCyfr(t *testing.T) {
 	}
 }
 
-// The CYFR here is asked about by the new release's program, so where nobody
-// can be asked, and no --yes says so, nothing is fetched or replaced first:
-// neither the app nor the program. Where that CYFR is on the release already
-// there is nothing to ask, and with a person there or --yes the update goes on.
+// Whether nobody can be asked is decided before anything is replaced, by what
+// the update would ask: a CYFR here that is to be updated, which its folder's
+// release alone does not tell, or first given this machine's devices, or whose
+// docker-compose.yml somebody changed, whatever --yes says of that. This
+// program, the app and what shows CYFR on this machine's screen all stay.
+// Where nothing is asked, or a person is there, they are replaced.
 func TestUpdateReplacesNothingWhereNobodyCanBeAskedAboutTheCYFR(t *testing.T) {
-	compose := func(v string) string {
-		return "services:\n  cyfr:\n    image: " + release.RepoCyfr + ":" + v + "\n"
-	}
+	const unconfirmed = "Nothing changed: there is no terminal to confirm the update on. Run it again with --yes to make it, or at a terminal"
+	older := func(t *testing.T) []byte { return shippedCompose(t) }
+	onIt := func(t *testing.T) []byte { return switched(shippedCompose(t)) }
 	for _, c := range []struct {
-		name, on     string
-		person, yes  bool
-		replacesAnew bool
+		name        string
+		compose     func(t *testing.T) []byte
+		devices     bool
+		person, yes bool
+		says        string
 	}{
-		{"a script", "1.0.0", false, false, false},
-		{"a script with --yes", "1.0.0", false, true, true},
-		{"a person", "1.0.0", true, false, true},
-		{"a script, the CYFR on the release", "1.1.0", false, false, true},
+		{name: "a script", compose: older, says: unconfirmed},
+		{name: "a script with --yes", compose: older, yes: true},
+		{name: "a person", compose: older, person: true},
+		{name: "a script, the CYFR on the release", compose: onIt},
+		{name: "a script, an image of the release missing its digest", says: unconfirmed,
+			compose: func(t *testing.T) []byte { return bytes.ReplaceAll(onIt(t), []byte("@"+digestLocus), nil) }},
+		{name: "a script, the devices new to a CYFR on the release", compose: onIt, devices: true, says: unconfirmed},
+		{name: "a script with --yes, the file edited", yes: true,
+			compose: func(t *testing.T) []byte { return append(older(t), "\nx-mine: 1\n"...) },
+			says:    "Nothing changed: docker-compose.yml is not the file release 0.8.0 shipped, and there is no terminal to ask on whether to replace it; --yes does not answer this question. Run 'cyfr update' at a terminal"},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			a := newAppScenario(t, "1.0.0", "1.1.0", "1.0.0")
-			if err := os.WriteFile("docker-compose.yml", []byte(compose(c.on)), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			personAtTerminal = func() bool { return c.person }
-			_, err := a.run(updateOptions{yes: c.yes})
-			if c.replacesAnew {
-				if err != nil || len(a.handed) != 1 || read(t, a.self) != "new cyfr 1.1.0" || a.machine.app != "1.1.0" {
-					t.Fatalf("cyfr update answered %v, handed over %v, the program %q, the app %s", err, a.handed, read(t, a.self), a.machine.app)
+		for _, current := range []string{"0.8.0", testVersion} {
+			t.Run(c.name+", from "+current, func(t *testing.T) {
+				a := newAppScenario(t, current, testVersion, current)
+				s := newUpdateScenario(t, c.compose(t), nil)
+				version.Version = current
+				devicesHere(t, c.devices)
+				askWith(t, c.person, strings.NewReader("no\n"))
+				savedUnit := readScreenUnit
+				t.Cleanup(func() { readScreenUnit = savedUnit })
+				readScreenUnit = func() ([]byte, error) {
+					return []byte("[Service]\nUser=alice\nWorkingDirectory=" + s.project + "\n"), nil
 				}
-				return
-			}
-			if want := "Nothing changed: there is no terminal to confirm the update on. Run it again with --yes to make it, or at a terminal"; err == nil || err.Error() != want {
-				t.Fatalf("cyfr update answered %v, want %q", err, want)
-			}
-			a.steps()
-			a.untouched()
-			if got := read(t, a.self); got != "old cyfr" {
-				t.Errorf("the program holds %q, want the old one", got)
-			}
-		})
+				launcher := filepath.Join(screenDir, "launcher.sh")
+				s.edit(launcher, "an earlier launcher")
+				out, err := a.run(updateOptions{yes: c.yes})
+				replaced := current != testVersion && read(t, a.self) != "old cyfr" && a.machine.app == testVersion && len(a.handed) == 1
+				if current == testVersion {
+					replaced = read(t, launcher) != "an earlier launcher"
+				}
+				if c.says == "" {
+					if err != nil || !replaced {
+						t.Errorf("cyfr update answered %v, handed over %v, the program %q, the app %s\n%s", err, a.handed, read(t, a.self), a.machine.app, out)
+					}
+					return
+				}
+				if err == nil || err.Error() != c.says {
+					t.Errorf("cyfr update answered %v, want %q\n%s", err, c.says, out)
+				}
+				if replaced || read(t, a.self) != "old cyfr" || a.machine.app != current || len(a.handed) != 0 || read(t, launcher) != "an earlier launcher" {
+					t.Errorf("the program is %q, the app %s, the screen's launcher %q, handed over %v", read(t, a.self), a.machine.app, read(t, launcher), a.handed)
+				}
+				s.composeUnchanged()
+				s.nothingStopped()
+			})
+		}
 	}
 }
 
@@ -475,7 +499,7 @@ func TestUpdateOnTheBoxRestartsItsScreenAfterTheInstaller(t *testing.T) {
 			}
 			a.steps(c.steps...)
 			for _, commands := range a.machine.applied {
-				if len(commands) != 1 || !strings.HasPrefix(commands[0], "'systemd-run' '--wait' '--pipe' '--collect' '--quiet' '-p' 'RuntimeMaxSec=30' '-p' 'KillSignal=SIGKILL' '-p' 'TimeoutStopSec=10' '--' '/bin/sh' '-c' ") {
+				if len(commands) != 1 || !strings.HasPrefix(commands[0], "'systemd-run' '--wait' '--pipe' '--collect' '--quiet' '--setenv=LC_ALL=C' '-p' 'RuntimeMaxSec=30' '-p' 'KillSignal=SIGKILL' '-p' 'TimeoutStopSec=10' '--' '/bin/sh' '-c' ") {
 					t.Errorf("a root command was not one bounded unit: %q", commands)
 				}
 			}
@@ -488,7 +512,7 @@ func TestUpdateOnTheBoxRestartsItsScreenAfterTheInstaller(t *testing.T) {
 // answers restartErr.
 func (a *appScenario) boxStandIn(restartErr error) {
 	machine.screenService = func() (bool, bool, error) { return true, true, nil }
-	machine.apply = func(commands []string) error {
+	machine.apply = func(_ io.Writer, commands []string) error {
 		a.machine.applied = append(a.machine.applied, commands)
 		if strings.Contains(commands[0], "restart the screen") {
 			a.log = append(a.log, "root: restart the screen")

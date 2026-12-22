@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -166,7 +167,7 @@ func newUninstallScenario(t *testing.T) *uninstallScenario {
 	caskInstalled = func() bool { return false }
 	usrLocalLink = s.link
 	screenInstalled = func() bool { return false }
-	machine.apply = func(commands []string) error {
+	machine.apply = func(_ io.Writer, commands []string) error {
 		if len(commands) != 1 {
 			t.Fatalf("sudo was handed %d commands at once: %q", len(commands), commands)
 		}

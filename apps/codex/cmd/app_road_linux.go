@@ -83,8 +83,13 @@ func (debRoad) replace(out io.Writer, s *staged, older bool, closeApp func() err
 	if err != nil {
 		return fmt.Errorf("cyfr update could not tell which account runs it (%v); nothing was replaced", err)
 	}
-	if err := applyWithin(appReplaceWithin, []string{stageApp(s.file, s.sum, account.Username, options...)}); err != nil {
-		return fmt.Errorf("apt could not install the CYFR app's package (%w)", err)
+	said := &aptSaid{out: out}
+	if err := applyWithin(said, appReplaceWithin, []string{stageApp(s.file, s.sum, account.Username, options...)}); err != nil {
+		err = fmt.Errorf("apt could not install the CYFR app's package (%w)", err)
+		if said.held() {
+			return fmt.Errorf("%w: %w", err, errInstallerHeld)
+		}
+		return err
 	}
 	return closeApp()
 }

@@ -602,20 +602,20 @@ func (r *uninstallRun) run(ctx context.Context) error {
 	r.done("the stack's containers")
 	if p.screen {
 		for _, c := range screenOffCommands {
-			if err := machine.apply([]string{c}); err != nil {
+			if err := machine.apply(r.out, []string{c}); err != nil {
 				return r.failed("giving the screen back ("+c+")", err)
 			}
 		}
 		r.done("the screen service")
 	}
 	if p.app {
-		if err := machine.apply([]string{appRemoval}); err != nil {
+		if err := machine.apply(r.out, []string{appRemoval}); err != nil {
 			return r.failed("removing the CYFR app ("+appRemoval+")", err)
 		}
 		r.done("the CYFR app")
 	}
 	if p.link {
-		if err := machine.apply([]string{linkRemoval()}); err != nil {
+		if err := machine.apply(r.out, []string{linkRemoval()}); err != nil {
 			return r.failed("removing the link "+usrLocalLink, err)
 		}
 		r.done("the link " + usrLocalLink)

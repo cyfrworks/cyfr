@@ -20,10 +20,10 @@ import (
 // started on, as a command whose output goes elsewhere does.
 const askedChild = "CYFR_TEST_ASKED_CHILD"
 
-// A person whose command's output goes through a pipe that shows it
-// (`| tee log`) or into a file is at the terminal still: the question stands
-// there, after the text it is about where that is shown too, and their
-// answer is read.
+// A person whose command's output goes into a file, or through a pipe, whether
+// that shows it (`| tee log`) or hides it (`| cat > log`), is at the terminal
+// still: the question stands there, last, after the text it is about where
+// that is shown too, and their answer is read.
 func TestAQuestionStandsAtTheTerminalWhereTheOutputGoesElsewhere(t *testing.T) {
 	const text, question = "What it changes.\n", "Update this CYFR? (yes/no)"
 	if os.Getenv(askedChild) != "" {
@@ -38,9 +38,11 @@ func TestAQuestionStandsAtTheTerminalWhereTheOutputGoesElsewhere(t *testing.T) {
 		}
 		return
 	}
-	for _, c := range []struct{ to, line, shown, log string }{
-		{"tee", `"$0" "$@" 2>&1 | tee "$LOG"`, "What it changes.\r\n" + question + " [no]: ", text + question + " [no]: "},
-		{"a file", `exec "$0" "$@" > "$LOG" 2>&1`, question + " [no]: ", text},
+	const asked = question + " [no]: "
+	for _, c := range []struct{ to, line, last string }{
+		{"a pipe that shows it", `"$0" "$@" 2>&1 | tee "$LOG"`, "What it changes.\r\n" + asked},
+		{"a pipe that hides it", `"$0" "$@" 2>&1 | cat > "$LOG"`, asked},
+		{"a file", `exec "$0" "$@" > "$LOG" 2>&1`, asked},
 	} {
 		t.Run(c.to, func(t *testing.T) {
 			ptmx, pts := openTerminal(t)
@@ -56,7 +58,7 @@ func TestAQuestionStandsAtTheTerminalWhereTheOutputGoesElsewhere(t *testing.T) {
 			seen := make(chan string, 1)
 			go func() {
 				shown, buf := "", make([]byte, 4096)
-				for !strings.Contains(shown, "[no]: ") {
+				for !strings.HasSuffix(shown, c.last) {
 					n, err := ptmx.Read(buf)
 					if shown += string(buf[:n]); err != nil {
 						break
@@ -67,11 +69,11 @@ func TestAQuestionStandsAtTheTerminalWhereTheOutputGoesElsewhere(t *testing.T) {
 			}()
 			select {
 			case shown := <-seen:
-				if shown != c.shown {
-					t.Errorf("the terminal shows %q, want %q", shown, c.shown)
+				if !strings.HasSuffix(shown, c.last) {
+					t.Errorf("the terminal shows %q, want %q last", shown, c.last)
 				}
 			case <-time.After(10 * time.Second):
-				t.Errorf("no question at the terminal within 10 s")
+				t.Errorf("no question last at the terminal within 10 s")
 			}
 			if _, err := io.WriteString(ptmx, "yes\n"); err != nil {
 				t.Fatal(err)
@@ -79,7 +81,7 @@ func TestAQuestionStandsAtTheTerminalWhereTheOutputGoesElsewhere(t *testing.T) {
 			if err := command.Wait(); err != nil {
 				t.Errorf("the command answered %v: %s", err, read(t, log))
 			}
-			if got := read(t, answered); got != "yes" || !strings.HasPrefix(read(t, log), c.log) {
+			if got := read(t, answered); got != "yes" || !strings.HasPrefix(read(t, log), text+asked) {
 				t.Errorf("the answer read is %q, and the output elsewhere %q", got, read(t, log))
 			}
 		})

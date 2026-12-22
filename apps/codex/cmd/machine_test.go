@@ -149,7 +149,7 @@ func standInMachine(t *testing.T) *standIn {
 		s.input = append(s.input, input)
 		return run(commands)
 	}
-	machine.apply = func(commands []string) error {
+	machine.apply = func(_ io.Writer, commands []string) error {
 		s.input = append(s.input, nil)
 		return run(commands)
 	}

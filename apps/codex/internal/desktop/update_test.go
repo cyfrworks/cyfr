@@ -199,6 +199,40 @@ func TestTheUpdatesReadTakesTheReadTokenAlone(t *testing.T) {
 	}
 }
 
+// The app's own update goes through Downloading, Installing and Restarting,
+// each shown in turn, whatever the installer writes between two reads and in
+// whichever order: one that closes the app before it installs, and one that
+// says much more than the end of a record holds.
+func TestTheControlSaysEachStageOfTheAppsUpdateInTurn(t *testing.T) {
+	long := strings.Repeat("Processing triggers for shared-mime-info ...\n", 2*maxRecordShown/44)
+	for name, says := range map[string][]string{
+		"both lines between two reads": {InstallingApp + "...\n" + ClosingApp + "\n"},
+		"the app closed first":         {ClosingApp + "\n" + InstallingApp + " with Windows Installer...\n"},
+		"no line of its installing":    {ClosingApp + "\n"},
+		"much said while it installs":  {InstallingApp + "...\n", long, ClosingApp + "\n"},
+		"much said once it closes":     {InstallingApp + "...\n" + ClosingApp + "\n" + long},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newApp(t, t.TempDir(), offline())
+			u := newUpdating(t, a)
+			u.newest = "0.0.2"
+			a.BeginUpdates()
+			a.shown(t, labelled("Update app"))
+			a.Press(StepApp)
+			first := a.shown(t, labelled("Downloading"))
+			within(t, func() bool { return len(u.runs()) == 1 })
+			for _, line := range says {
+				u.says(t, line)
+				time.Sleep(5 * runsPoll) // sleep-ok: the reads that must take the control no step back
+			}
+			// Each change the pages were given is counted, seen here or not.
+			if last := a.shown(t, labelled("Restarting")); last.Seq != first.Seq+2 {
+				t.Errorf("from Downloading to Restarting the control changed %d times, want once to Installing and once more", last.Seq-first.Seq)
+			}
+		})
+	}
+}
+
 // One press on Update app downloads and restarts, asking nothing more: its
 // run starts once, its output a record made anew for this account alone, and
 // the control says how far it is. A run that ends with this app still open
@@ -235,7 +269,7 @@ func TestOnePressUpdatesTheAppAndTheControlSaysHowFarItIs(t *testing.T) {
 	if c := a.shown(t, labelled("Installing")).Control; !c.Busy || c.Step != StepApp {
 		t.Fatalf("the control is %+v", c)
 	}
-	// A long wait for another installer pushes that line out of what is read.
+	// A long wait for another installer pushes that line far back.
 	u.says(t, strings.Repeat("Waiting for cache lock: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 4242 (unattended-upgr)...\n", 900))
 	time.Sleep(5 * runsPoll) // sleep-ok: another label is what must not come in this while
 	a.shown(t, labelled("Installing"))
@@ -611,7 +645,7 @@ func TestTheAppSaysOnceAtItsNextOpeningHowItsUpdateWent(t *testing.T) {
 			}
 			u.runsLock.Store(true)
 			u.BeginUpdates()
-			if got := u.shown(t, func(r updateRead) bool { return r.Control != nil }).Control; got.Label != updateStage(c.record) || !got.Busy {
+			if got := u.shown(t, func(r updateRead) bool { return r.Control != nil }).Control; got.Label != stages[stageOf(u.UpdateRecord)] || !got.Busy {
 				t.Fatalf("while the update holds its lock the control is %+v", got)
 			}
 			u.runsLock.Store(false)

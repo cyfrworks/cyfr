@@ -121,7 +121,7 @@ func retireAppArmor(out io.Writer, old string) {
 	if loaded, _ := machine.appArmorLoaded(old); !loaded {
 		return
 	}
-	if unlockSudo(out, "") != nil || machine.apply([]string{"apparmor_parser -R " + apparmor.Target(old), "rm " + apparmor.Target(old)}) != nil {
+	if unlockSudo(out, "") != nil || machine.apply(out, []string{"apparmor_parser -R " + apparmor.Target(old), "rm " + apparmor.Target(old)}) != nil {
 		fmt.Fprintf(out, "This machine still holds the AppArmor profile %s, which this CYFR no longer runs under; this command removes it:\n  %s\n", old, appArmorRemoval(old))
 	}
 }

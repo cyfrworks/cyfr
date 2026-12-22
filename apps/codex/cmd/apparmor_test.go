@@ -320,7 +320,7 @@ func TestUpdateNamesItsProfileAndRetiresTheOld(t *testing.T) {
 	appArmorOn(t, olderName, name)
 	var applied [][]string
 	machine.passwordless = func() bool { return true }
-	machine.apply = func(commands []string) error { applied = append(applied, commands); return nil }
+	machine.apply = func(_ io.Writer, commands []string) error { applied = append(applied, commands); return nil }
 	out, err := s.run(context.Background())
 	if err != nil {
 		t.Fatalf("update answered %v\n%s", err, out)

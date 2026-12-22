@@ -229,6 +229,9 @@ func (a *aptSaid) Write(p []byte) (int, error) {
 	return a.out.Write(p)
 }
 
+// held is whether apt gave up for another program that held its lock.
+func (a *aptSaid) held() bool { return bytes.Contains(a.end, []byte(aptGaveUp)) }
+
 // serveUpdate answers one request on conn as the package whose cyfr is
 // release own.
 func serveUpdate(ctx context.Context, conn net.Conn, own string, host serviceHost) {
@@ -306,7 +309,7 @@ func serveUpdate(ctx context.Context, conn net.Conn, own string, host serviceHos
 	said := &aptSaid{out: out}
 	if err := host.run(said, aptProgram, "install", "-y", "-o", aptWaits, deb); err != nil {
 		what := answerFailed
-		if bytes.Contains(said.end, []byte(aptGaveUp)) {
+		if said.held() {
 			what = answerHeld
 		}
 		answer(what, fmt.Sprintf("apt could not install the CYFR app's package (%v)", err))
