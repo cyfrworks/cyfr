@@ -658,6 +658,9 @@ func (d *driver) messageID(id string) string {
 
 func (d *driver) Ended() error {
 	status := d.h.Status
+	// What the harness started in its group ends with it, before the driver
+	// lets go of it.
+	d.h.Stop()
 	d.h = nil
 	if status == 0 {
 		status = 1

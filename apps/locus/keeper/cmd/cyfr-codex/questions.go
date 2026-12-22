@@ -39,8 +39,10 @@ type question struct {
 	thread, turn, work string
 	answers            []any
 	form               bool
-	decline            any
-	declineAllowed     bool
+	// fields are a form's fields by name.
+	fields         []string
+	decline        any
+	declineAllowed bool
 }
 
 // asked carries Codex's request `m`, which asks the person something, as a
@@ -57,12 +59,18 @@ func (d *driver) asked(m rpc) error {
 		d.questionsAsked++
 		q.ID = fmt.Sprintf("question-%d", d.questionsAsked)
 		q.Gen = int64(d.gen)
-		q.Work = d.workOf(where.TurnID)
-		if where.ThreadID != d.session {
-			// A sub-agent's turn is the session's turn under way.
-			q.Work = d.workOf(d.active)
+		// A sub-agent's turn, and a form Codex could tie to no turn (its
+		// `turnId` may be null), are the session's turn under way.
+		if where.ThreadID != d.session || where.TurnID == "" {
+			where.ThreadID, where.TurnID = d.session, d.active
 		}
-		err = d.c.Ask(q)
+		q.Work = d.workOf(where.TurnID)
+		// A question of no work could never be answered.
+		if q.Work == "" {
+			err = brainwire.ErrNotCarried
+		} else {
+			err = d.c.Ask(q)
+		}
 	}
 	if errors.Is(err, brainwire.ErrNotCarried) {
 		return brainwire.Fail(1, brainwire.WhyAsked, "OpenAI Codex asked the person something CYFR cannot carry: "+m.Method)
@@ -149,9 +157,12 @@ func commandApproval(params json.RawMessage) (brainwire.Question, *question, err
 	}
 	var options []option
 	for _, decision := range *raw.Available {
-		o, ok := commandOption(decision, p.Network != nil)
-		if !ok {
-			return brainwire.Question{}, nil, brainwire.ErrNotCarried
+		o, err := commandOption(decision, p.Network != nil)
+		if errors.Is(err, errUnoffered) {
+			continue
+		}
+		if err != nil {
+			return brainwire.Question{}, nil, err
 		}
 		options = append(options, o)
 	}
@@ -159,30 +170,35 @@ func commandApproval(params json.RawMessage) (brainwire.Question, *question, err
 	return permission(words(title, p.Reason), about, options)
 }
 
+// errUnoffered is a decision Codex's own approval screen does not offer: a
+// rule whose prefix spans lines.
+var errUnoffered = errors.New("a decision Codex does not offer")
+
 // commandOption is one of a command's decisions, worded and placed by what
 // it is documented to do: once, for the session, a rule kept for later
 // commands, a rule for a host, or a refusal that goes on or stops the turn.
-func commandOption(decision json.RawMessage, network bool) (option, bool) {
+// One this driver cannot word faithfully is not carried.
+func commandOption(decision json.RawMessage, network bool) (option, error) {
 	answer := map[string]any{"decision": decision}
 	var plain string
 	if json.Unmarshal(decision, &plain) == nil {
 		switch plain {
 		case "accept":
 			if network {
-				return option{labelOnce, brainwire.AllowOnce, answer}, true
+				return option{labelOnce, brainwire.AllowOnce, answer}, nil
 			}
-			return option{labelProceed, brainwire.AllowOnce, answer}, true
+			return option{labelProceed, brainwire.AllowOnce, answer}, nil
 		case "acceptForSession":
 			if network {
-				return option{labelHostForNow, brainwire.AllowAlways, answer}, true
+				return option{labelHostForNow, brainwire.AllowAlways, answer}, nil
 			}
-			return option{labelCommandForNow, brainwire.AllowAlways, answer}, true
+			return option{labelCommandForNow, brainwire.AllowAlways, answer}, nil
 		case "decline":
-			return option{labelDeclineCommand, brainwire.RejectOnce, answer}, true
+			return option{labelDeclineCommand, brainwire.RejectOnce, answer}, nil
 		case "cancel":
-			return option{labelCancel, brainwire.RejectOnce, answer}, true
+			return option{labelCancel, brainwire.RejectOnce, answer}, nil
 		}
-		return option{}, false
+		return option{}, brainwire.ErrNotCarried
 	}
 	var amended struct {
 		Execpolicy *struct {
@@ -195,18 +211,21 @@ func commandOption(decision json.RawMessage, network bool) (option, bool) {
 		} `json:"applyNetworkPolicyAmendment"`
 	}
 	if json.Unmarshal(decision, &amended) != nil {
-		return option{}, false
+		return option{}, brainwire.ErrNotCarried
 	}
 	switch {
 	case amended.Execpolicy != nil && len(amended.Execpolicy.Amendment) > 0:
-		prefix := strings.Join(amended.Execpolicy.Amendment, " ")
-		return option{fmt.Sprintf(labelPrefix, prefix), brainwire.AllowAlways, answer}, true
+		prefix, err := commandWords(amended.Execpolicy.Amendment)
+		if err != nil {
+			return option{}, err
+		}
+		return option{fmt.Sprintf(labelPrefix, prefix), brainwire.AllowAlways, answer}, nil
 	case amended.Network != nil && amended.Network.Amendment.Action == "allow":
-		return option{labelHostAllow, brainwire.AllowAlways, answer}, true
+		return option{labelHostAllow, brainwire.AllowAlways, answer}, nil
 	case amended.Network != nil && amended.Network.Amendment.Action == "deny":
-		return option{labelHostBlock, brainwire.RejectAlways, answer}, true
+		return option{labelHostBlock, brainwire.RejectAlways, answer}, nil
 	}
-	return option{}, false
+	return option{}, brainwire.ErrNotCarried
 }
 
 // fileApproval is a file change's approval, with the three choices Codex
@@ -224,6 +243,7 @@ func (d *driver) fileApproval(params json.RawMessage) (brainwire.Question, *ques
 	return permission(words(titleEdits, p.Reason), about, []option{
 		{labelProceed, brainwire.AllowOnce, decide("accept")},
 		{labelFiles, brainwire.AllowAlways, decide("acceptForSession")},
+		{labelFilesDecline, brainwire.RejectOnce, decide("decline")},
 		{labelCancel, brainwire.RejectOnce, decide("cancel")},
 	})
 }
@@ -282,7 +302,7 @@ func elicitation(params json.RawMessage) (brainwire.Question, *question, error) 
 		Schema  json.RawMessage `json:"requestedSchema"`
 		Meta    struct {
 			Kind    string          `json:"codex_approval_kind"`
-			Persist []string        `json:"persist"`
+			Persist json.RawMessage `json:"persist"`
 			Params  json.RawMessage `json:"tool_params"`
 		} `json:"_meta"`
 		Server string `json:"serverName"`
@@ -291,14 +311,38 @@ func elicitation(params json.RawMessage) (brainwire.Question, *question, error) 
 		return brainwire.Question{}, nil, brainwire.ErrNotCarried
 	}
 	if p.Meta.Kind == "mcp_tool_call" {
-		return toolApproval(p.Message, p.Server, p.Meta.Persist, p.Meta.Params)
+		persist, ok := persisted(p.Meta.Persist)
+		if !ok {
+			return brainwire.Question{}, nil, brainwire.ErrNotCarried
+		}
+		return toolApproval(p.Message, p.Server, persist, p.Meta.Params)
 	}
 	form, err := formOf(p.Schema)
 	if err != nil {
 		return brainwire.Question{}, nil, err
 	}
 	q := brainwire.Question{Kind: brainwire.QuestionForm, Text: p.Message, Decline: true, Form: form}
-	return q, &question{form: true, decline: elicit("decline", nil, nil), declineAllowed: true}, nil
+	held := &question{form: true, decline: elicit("decline", nil, nil), declineAllowed: true}
+	for _, f := range form.Fields {
+		held.fields = append(held.fields, f.Name)
+	}
+	return q, held, nil
+}
+
+// persisted are the lasting choices an MCP tool's approval offers, as Codex
+// writes them: a list, or one string for a single choice, or none.
+func persisted(raw json.RawMessage) ([]string, bool) {
+	var one string
+	var many []string
+	switch {
+	case len(raw) == 0 || string(raw) == "null":
+		return nil, true
+	case json.Unmarshal(raw, &one) == nil:
+		return []string{one}, true
+	case json.Unmarshal(raw, &many) == nil:
+		return many, true
+	}
+	return nil, false
 }
 
 // toolApproval is Codex's own approval of an MCP server's tool, its choices
@@ -350,14 +394,24 @@ func formOf(schema json.RawMessage) (*brainwire.Form, error) {
 }
 
 type property struct {
-	Type        string    `json:"type"`
-	Title       string    `json:"title"`
-	Description string    `json:"description"`
-	Enum        []string  `json:"enum"`
-	EnumNames   []string  `json:"enumNames"`
-	OneOf       []titled  `json:"oneOf"`
-	AnyOf       []titled  `json:"anyOf"`
-	Items       *property `json:"items"`
+	// The limits a program may set on a field (MCP's, as Codex's schema
+	// types them): a text's length and format, a number's least and most,
+	// a multi-pick's count.
+	MinLength   *json.Number `json:"minLength"`
+	MaxLength   *json.Number `json:"maxLength"`
+	Format      *string      `json:"format"`
+	Minimum     *json.Number `json:"minimum"`
+	Maximum     *json.Number `json:"maximum"`
+	MinItems    *json.Number `json:"minItems"`
+	MaxItems    *json.Number `json:"maxItems"`
+	Type        string       `json:"type"`
+	Title       string       `json:"title"`
+	Description string       `json:"description"`
+	Enum        []string     `json:"enum"`
+	EnumNames   []string     `json:"enumNames"`
+	OneOf       []titled     `json:"oneOf"`
+	AnyOf       []titled     `json:"anyOf"`
+	Items       *property    `json:"items"`
 }
 
 type titled struct {
@@ -384,6 +438,11 @@ func (p property) options() []brainwire.FieldOption {
 func fieldOf(name string, raw json.RawMessage) (brainwire.Field, bool) {
 	var p property
 	if json.Unmarshal(raw, &p) != nil {
+		return brainwire.Field{}, false
+	}
+	// The wire carries no limit yet, and one that cannot be carried is
+	// never dropped: the holder could not hold the person to it.
+	if p.MinLength != nil || p.MaxLength != nil || p.Format != nil || p.Minimum != nil || p.Maximum != nil || p.MinItems != nil || p.MaxItems != nil {
 		return brainwire.Field{}, false
 	}
 	f := brainwire.Field{Name: name, Title: p.Title, Description: p.Description}
@@ -424,6 +483,18 @@ func keysInOrder(object json.RawMessage) ([]string, error) {
 	return keys, nil
 }
 
+// fits says whether a form's values are of its own fields, none of them
+// null: the holder holds each to its field, and what it was not given to
+// hold reaches no program.
+func (q *question) fits(values map[string]json.RawMessage) bool {
+	for name, value := range values {
+		if !slices.Contains(q.fields, name) || string(bytes.TrimSpace(value)) == "null" {
+			return false
+		}
+	}
+	return true
+}
+
 // reply answers a question with the person's reply, by the answer its
 // option, its form or its decline writes: once, then the question is no
 // longer the driver's. The form's values go to Codex and nowhere else.
@@ -436,7 +507,7 @@ func (d *driver) reply(r brainwire.Reply) error {
 	switch n, err := strconv.Atoi(r.Choice); {
 	case r.Outcome == brainwire.Chosen && err == nil && n >= 0 && n < len(q.answers) && r.Choice == strconv.Itoa(n):
 		answer = q.answers[n]
-	case r.Outcome == brainwire.Submitted && q.form && r.Form != nil:
+	case r.Outcome == brainwire.Submitted && q.form && r.Form != nil && q.fits(r.Form):
 		answer = elicit("accept", r.Form, nil)
 	case r.Outcome == brainwire.Declined && q.declineAllowed:
 		answer = q.decline
@@ -473,4 +544,131 @@ func (d *driver) settled(over func(*question) bool) error {
 		}
 	}
 	return nil
+}
+
+// commandWords is a command as Codex's own approval screen writes it, as
+// its terminal renders an amendment's prefix (`strip_bash_lc_and_escape`,
+// tui/src/exec_command.rs, the same at 0.167.0 and 0.179.0): a script run
+// by bash, zsh or sh with `-c` or `-lc` is the script itself, and any other
+// command is its words joined as the `shlex` crate 1.3.0 quotes them. One
+// whose rendering spans lines Codex does not offer, and a PowerShell
+// command or a word with a NUL, whose rendering this driver does not
+// share, cannot be shown faithfully.
+func commandWords(command []string) (string, error) {
+	var words string
+	if len(command) == 3 && (command[1] == "-c" || command[1] == "-lc") {
+		switch shellName(command[0]) {
+		case "bash", "zsh", "sh":
+			words = command[2]
+		}
+	}
+	if words == "" {
+		if len(command) > 0 && (shellName(command[0]) == "pwsh" || shellName(command[0]) == "powershell") {
+			return "", brainwire.ErrNotCarried
+		}
+		quoted := make([]string, len(command))
+		for n, word := range command {
+			if strings.ContainsRune(word, 0) {
+				return "", brainwire.ErrNotCarried
+			}
+			quoted[n] = shellQuote(word)
+		}
+		words = strings.Join(quoted, " ")
+	}
+	if strings.ContainsAny(words, "\n\r") {
+		return "", errUnoffered
+	}
+	return words, nil
+}
+
+// shellName is a shell's name as Codex detects one: its path whole, or its
+// last part without its extension.
+func shellName(path string) string {
+	switch path {
+	case "zsh", "sh", "cmd", "bash", "pwsh", "powershell":
+		return path
+	}
+	base := path[strings.LastIndex(path, "/")+1:]
+	if dot := strings.LastIndex(base, "."); dot > 0 {
+		base = base[:dot]
+	}
+	if base == path {
+		return ""
+	}
+	return shellName(base)
+}
+
+// shellQuote quotes one word as shlex 1.3.0 does: whole runs of it as they
+// are, in single quotes or in double quotes, the first that fits each.
+func shellQuote(word string) string {
+	if word == "" {
+		return "''"
+	}
+	var out strings.Builder
+	rest := []byte(word)
+	for len(rest) > 0 {
+		n, how := quoting(rest)
+		chunk := rest[:n]
+		rest = rest[n:]
+		if how == 'u' && out.Len() == 0 && len(rest) == 0 {
+			return word
+		}
+		switch how {
+		case 'u':
+			out.Write(chunk)
+		case 's':
+			out.WriteByte('\'')
+			out.Write(chunk)
+			out.WriteByte('\'')
+		default:
+			out.WriteByte('"')
+			for _, c := range chunk {
+				if c == '$' || c == '`' || c == '"' || c == '\\' {
+					out.WriteByte('\\')
+				}
+				out.WriteByte(c)
+			}
+			out.WriteByte('"')
+		}
+	}
+	return out.String()
+}
+
+// quoting is the length of the longest prefix of `b` one way of quoting
+// takes, and that way: 'u' unquoted, 's' single, 'd' double quotes.
+func quoting(b []byte) (int, byte) {
+	const unquoted, single, double = 1, 2, 4
+	ok := unquoted | single | double
+	i := 0
+	if b[0] == '^' {
+		ok, i = single, 1
+	}
+	for ; i < len(b); i++ {
+		c, now := b[i], ok
+		if c >= 0x80 || !bareOK(c) {
+			now &^= unquoted
+		}
+		if c < 0x80 && (c == '\'' || c == '^' || c == '\\') {
+			now &^= single
+		}
+		if c < 0x80 && (c == '`' || c == '$' || c == '!' || c == '^') {
+			now &^= double
+		}
+		if now == 0 {
+			break
+		}
+		ok = now
+	}
+	switch {
+	case ok&unquoted != 0:
+		return i, 'u'
+	case ok&single != 0:
+		return i, 's'
+	}
+	return i, 'd'
+}
+
+// bareOK says whether an ASCII byte is written unquoted.
+func bareOK(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || strings.IndexByte("+-./:@]_", c) >= 0
 }
