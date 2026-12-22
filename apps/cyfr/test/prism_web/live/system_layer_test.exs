@@ -3725,7 +3725,7 @@ defmodule PrismWeb.SystemLayerTest do
         Sanctum.TestContext.prove!(ctx, ref)
         back = early || page!(conn, "page-a", "/vault")
 
-        # Looked at more than once while the old connection stands, and left.
+        # sleep-ok: several looks pass while the old connection stands, and change nothing
         Process.sleep(250)
         refute render(back) =~ @nothing_changed
         assert record!(ctx, ref) == "confirmed"
