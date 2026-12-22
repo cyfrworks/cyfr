@@ -25,13 +25,17 @@ const (
 	labelPrefix         = "Yes, and don't ask again for commands that start with `%s`"
 	labelHostAllow      = "Yes, and allow this host in the future"
 	labelHostBlock      = "No, and block this host in the future"
-	labelFiles          = "Yes, and don't ask again for these files"
-	labelGrantTurn      = "Yes, grant these permissions for this turn"
-	labelGrantStrict    = "Yes, grant for this turn with strict auto review"
-	labelGrantSession   = "Yes, grant these permissions for this session"
-	labelNoGrant        = "No, continue without permissions"
-	labelAllow          = "Allow"
-	labelAllowSession   = "Allow for this session"
-	labelAllowAlways    = "Allow and don't ask me again"
-	labelToolCancel     = "Cancel"
+	// labelFilesDecline is the app-server's own word for its fourth answer to
+	// a file change, which its terminal does not offer: its schema's
+	// (`FileChangeApprovalDecision::Decline`, the same at both versions).
+	labelFilesDecline = "User denied the file changes. The agent will continue the turn."
+	labelFiles        = "Yes, and don't ask again for these files"
+	labelGrantTurn    = "Yes, grant these permissions for this turn"
+	labelGrantStrict  = "Yes, grant for this turn with strict auto review"
+	labelGrantSession = "Yes, grant these permissions for this session"
+	labelNoGrant      = "No, continue without permissions"
+	labelAllow        = "Allow"
+	labelAllowSession = "Allow for this session"
+	labelAllowAlways  = "Allow and don't ask me again"
+	labelToolCancel   = "Cancel"
 )

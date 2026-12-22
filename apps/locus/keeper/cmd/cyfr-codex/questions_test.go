@@ -7,13 +7,18 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
 
 // asking starts a session whose turn asks the question of kind `kind`, and
@@ -81,7 +86,15 @@ func TestEachOfCodexsQuestionsIsCarriedWithItsOwnChoices(t *testing.T) {
 		{"file", "Would you like to make the following edits?",
 			map[string]any{"name": "fileChange", "kind": "edit", "detail": "notes.md"}, false,
 			[][3]any{{"0", "Yes, proceed", "allow_once"}, {"1", "Yes, and don't ask again for these files", "allow_always"},
-				{"2", "No, and tell Codex what to do differently", "reject_once"}},
+				{"2", labelFilesDecline, "reject_once"}, {"3", "No, and tell Codex what to do differently", "reject_once"}},
+			"2", `{"decision":"decline"}`},
+		{"tool once", "Allow the mine MCP server to run tool \"ask\"?",
+			map[string]any{"name": "mcpToolCall", "kind": "other"}, true,
+			[][3]any{{"0", "Allow", "allow_once"}, {"1", "Allow for this session", "allow_always"}, {"2", "Cancel", "reject_once"}},
+			"1", `{"_meta":{"persist":"session"},"action":"accept","content":{}}`},
+		{"multi-line prefix", "Would you like to run the following command?\nTo make the file",
+			map[string]any{"name": "commandExecution", "kind": "run", "detail": "/bin/bash -lc 'touch out.txt'"}, false,
+			[][3]any{{"0", "Yes, proceed", "allow_once"}, {"1", "No, and tell Codex what to do differently", "reject_once"}},
 			"0", `{"decision":"accept"}`},
 		{"permissions", "Would you like to grant these permissions?\nTo reach the web\nnetwork: {\"enabled\":true}", nil, false,
 			[][3]any{{"0", "Yes, grant these permissions for this turn", "allow_once"}, {"1", "Yes, grant for this turn with strict auto review", "allow_once"},
@@ -200,10 +213,15 @@ func TestAReplyIsTakenOnceAndOnlyAsTheQuestionTakesIt(t *testing.T) {
 	if e := replied(s, q, "chosen", map[string]any{"choice": "0"}); e["t"] != "accepted" {
 		t.Fatalf("an answer it takes is taken: %v", e)
 	}
+	// Codex goes on with the turn once it has its answer: a second reply is
+	// read once that turn is over, so nothing of it comes between.
+	s.until("idle")
 	if e := replied(s, q, "chosen", map[string]any{"choice": "0"}); e["t"] != "refused" {
 		t.Fatalf("once: %v", e)
 	}
-	s.until("idle")
+	if got := answered(s.home); len(got) != 1 {
+		t.Fatalf("Codex was answered once: %v", got)
+	}
 }
 
 // A question Codex withdraws, or settles itself, is unasked as it does,
@@ -244,10 +262,11 @@ func TestAQuestionEndsWithItsWork(t *testing.T) {
 
 // What the wire cannot carry ends the driver `asked`, answered by nobody:
 // Codex's experimental question, a form by address, a form of a field no
-// program documents, an approval with no offered choices or one this
-// driver has no words for, and a request it does not know.
+// program documents or one with a limit the wire does not carry, a form
+// tied to no work, an approval with no offered choices or one this driver
+// has no words for, and a request it does not know.
 func TestWhatTheWireCannotCarryEndsAsked(t *testing.T) {
-	for _, kind := range []string{"input", "url", "odd form", "undecided", "new decision", "item/aNewKind/ask"} {
+	for _, kind := range []string{"input", "url", "odd form", "limited form", "late form", "undecided", "new decision", "item/aNewKind/ask"} {
 		t.Run(kind, func(t *testing.T) {
 			s := startDriver(t)
 			startFresh(s, map[string]any{})
@@ -274,5 +293,103 @@ func TestCodexAllowsCyfrsServerAloneBeforeAnyCall(t *testing.T) {
 	servers := sent(s, "stp_post", "trn_1")["thread"].(map[string]any)["config"].(map[string]any)["mcp_servers"].(map[string]any)
 	if len(servers) != 1 || fmt.Sprint(servers["cyfr"].(map[string]any)["default_tools_approval_mode"]) != "approve" {
 		t.Fatalf("CYFR's server alone, allowed: %v", servers)
+	}
+}
+
+// A lasting rule's prefix reads as Codex's own approval screen writes the
+// prefix it would save: a shell's script as it is, any other command's
+// words quoted as the shlex crate 1.3.0 quotes them (its own test pairs),
+// so two different rules never read alike. One that spans lines Codex
+// does not offer; one this driver cannot render the same is not carried.
+func TestALastingRulesPrefixReadsAsCodexWouldSaveIt(t *testing.T) {
+	for word, quoted := range map[string]string{
+		"": "''", "foobar": "foobar", "foo bar": "'foo bar'", `"foo bar'"`: `"\"foo bar'\""`, "'foo bar'": `"'foo bar'"`,
+		`"`: `'"'`, `"'`: `"\"'"`, "hello!world": "'hello!world'", "'hello!world": `"'hello"'!world'`, "'hello!": `"'hello"'!'`,
+		"hello ^ world": "'hello ''^ world'", "hello^": "hello'^'", "!world'": `'!world'"'"`, "{a, b}": "'{a, b}'", "\n": "'\n'",
+		"^": "'^'", "foo^bar": "foo'^bar'", "\nx^": "'\nx''^'", "\n^x": "'\n''^x'", "\n ^x": "'\n ''^x'", "{a,b}": "'{a,b}'",
+		"a,b": "'a,b'", "a..b": "a..b", "'$": `"'"'$'`, `"^`: `'"''^'`, "a'b$c": `"a'b"'$c'`, "naïve": "'naïve'",
+	} {
+		word, quoted = strings.ReplaceAll(word, "\\n", "\n"), strings.ReplaceAll(quoted, "\\n", "\n")
+		if got := shellQuote(word); got != quoted {
+			t.Errorf("%q is quoted %s, not %s", word, quoted, got)
+		}
+	}
+	for _, c := range []struct {
+		command []string
+		words   string
+		err     error
+	}{
+		{[]string{"cat", "two words"}, "cat 'two words'", nil},
+		{[]string{"cat", "two", "words"}, "cat two words", nil},
+		{[]string{"bash", "-lc", "echo hi && ls"}, "echo hi && ls", nil},
+		{[]string{"/bin/zsh", "-c", "make test"}, "make test", nil},
+		{[]string{"/usr/bin/sh.exe", "-lc", "x"}, "x", nil},
+		{[]string{"bash", "-x", "y"}, "bash -x y", nil},
+		{[]string{"bash", "-lc", "echo a\necho b"}, "", errUnoffered},
+		{[]string{"printf", "a\nb"}, "", errUnoffered},
+		{[]string{"pwsh", "-Command", "Get-Item"}, "", brainwire.ErrNotCarried},
+		{[]string{"echo", "a\x00b"}, "", brainwire.ErrNotCarried},
+	} {
+		if words, err := commandWords(c.command); words != c.words || !errors.Is(err, c.err) {
+			t.Errorf("%q reads %q (%v), not %q (%v)", c.command, words, err, c.words, c.err)
+		}
+	}
+}
+
+// A form's reply is refused, with nothing written and the question still
+// open, where it names a field the form did not ask or gives one a null.
+func TestAFormsReplyIsOfItsOwnFieldsAlone(t *testing.T) {
+	s, q := asking(t, "form")
+	for _, bad := range []map[string]any{{"name": "A", "unasked": 1}, {"name": nil}, {"name": "A", "colour": nil}} {
+		if e := replied(s, q, "submitted", map[string]any{"form": bad}); e["t"] != "refused" {
+			t.Fatalf("%v is refused: %v", bad, e)
+		}
+	}
+	if len(answered(s.home)) != 0 {
+		t.Fatal("nothing reached Codex")
+	}
+	if e := replied(s, q, "submitted", map[string]any{"form": map[string]any{"name": "A"}}); e["t"] != "accepted" {
+		t.Fatalf("the question is still open for a reply that fits: %v", e)
+	}
+	s.until("idle")
+}
+
+// A form Codex ties to no turn during the session's turn is that turn's.
+func TestAFormOfNoTurnDuringATurnIsThatTurns(t *testing.T) {
+	_, q := asking(t, "unbound form")
+	if q["work"] != "trn_1" {
+		t.Fatalf("the form is the turn under way's: %v", q)
+	}
+}
+
+// When Codex dies, the driver ends what it started with it before it lets
+// go: no process of its group outlives the driver.
+func TestWhatCodexStartedDiesWithIt(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "child")
+	t.Setenv("FAKE_CHILD_PID", pidFile)
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	work(s, "stp_work", "trn_1")
+	s.send(map[string]any{"t": "post", "id": "stp_post", "work": "trn_1", "content": []any{map[string]any{"type": "text", "text": "asks form"}}})
+	if status := s.exit(); status != 5 {
+		t.Fatalf("the driver ends with Codex's status: %d", status)
+	}
+	held, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := strconv.Atoi(string(held))
+	// The kill is sent before the driver returns; it lands within moments,
+	// and the child it ends is gone or a zombie. One the driver let go of
+	// sleeps its thirty seconds.
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err != nil || strings.Fields(string(stat))[2] == "Z" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Codex's child outlived the driver: %s", stat)
+		}
+		time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded wait for a kill already sent to land
 	}
 }

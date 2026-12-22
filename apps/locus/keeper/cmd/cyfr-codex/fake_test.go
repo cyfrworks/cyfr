@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -340,6 +341,21 @@ func fakeCodex() int {
 			reply(turn, said)
 		case strings.HasPrefix(words, "asks "):
 			kind := strings.TrimPrefix(words, "asks ")
+			if pid := os.Getenv("FAKE_CHILD_PID"); pid != "" {
+				// It starts a program of its own, in its own group, and dies.
+				child := exec.Command("/bin/sleep", "30")
+				_ = child.Start()
+				_ = os.WriteFile(pid, []byte(fmt.Sprint(child.Process.Pid)), 0o600)
+				os.Exit(5)
+			}
+			if kind == "late form" {
+				// A form once its turn is over, tied to no turn.
+				complete(turn, "completed", nil)
+				time.Sleep(100 * time.Millisecond) // sleep-ok: the turn's end is read before the form, the order under test
+				method, params := questionOf("unbound form", thread.id, turn)
+				ask(method, params)
+				return
+			}
 			if kind == "file" {
 				patch := map[string]any{"type": "fileChange", "id": "patch_q", "status": "inProgress",
 					"changes": []any{map[string]any{"path": "notes.md", "kind": map[string]any{"type": "add"}, "diff": "x\n"}}}
@@ -949,7 +965,7 @@ func questionOf(kind, thread, turn string) (string, map[string]any) {
 		return with(map[string]any{"serverName": "mine", "environmentId": nil, "mode": "form", "_meta": nil,
 			"message": "Which colour shall the label be?", "requestedSchema": read(schema)})
 	}
-	const fields = `{"type": "object", "properties": {"agree": {"type": "boolean"}, "colour": {"type": "string", "enum": ["blue", "green"], "enumNames": ["Blue", "Green"]}, "count": {"type": "integer"}, "mail": {"type": "string", "title": "Mail", "description": "Where to write", "format": "email"}, "name": {"type": "string", "title": "Your name"}, "size": {"type": "string", "oneOf": [{"const": "s", "title": "Small"}, {"const": "l", "title": "Large"}]}, "tags": {"type": "array", "items": {"type": "string", "enum": ["a", "b"]}}}, "required": ["name"]}`
+	const fields = `{"type": "object", "properties": {"agree": {"type": "boolean"}, "colour": {"type": "string", "enum": ["blue", "green"], "enumNames": ["Blue", "Green"]}, "count": {"type": "integer"}, "mail": {"type": "string", "title": "Mail", "description": "Where to write"}, "name": {"type": "string", "title": "Your name"}, "size": {"type": "string", "oneOf": [{"const": "s", "title": "Small"}, {"const": "l", "title": "Large"}]}, "tags": {"type": "array", "items": {"type": "string", "enum": ["a", "b"]}}}, "required": ["name"]}`
 	switch kind {
 	case "command":
 		return "item/commandExecution/requestApproval", command(`["accept", {"acceptWithExecpolicyAmendment": {"execpolicy_amendment": ["touch", "out.txt"]}}, "cancel"]`)
@@ -974,6 +990,19 @@ func questionOf(kind, thread, turn string) (string, map[string]any) {
 			"message": "Allow the mine MCP server to run tool \"ask\"?", "requestedSchema": read(`{"type": "object", "properties": {}}`)})
 	case "form", "withdrawn":
 		return "mcpServer/elicitation/request", form(fields)
+	case "limited form":
+		return "mcpServer/elicitation/request", form(`{"type": "object", "properties": {"count": {"type": "integer", "maximum": 3}}}`)
+	case "unbound form":
+		params := form(fields)
+		params["turnId"] = nil
+		return "mcpServer/elicitation/request", params
+	case "tool once":
+		params := map[string]any{"threadId": thread, "turnId": turn, "serverName": "mine", "environmentId": nil, "mode": "form",
+			"_meta":   read(`{"codex_approval_kind": "mcp_tool_call", "persist": "session", "tool_name": "ask", "tool_params": {}}`),
+			"message": "Allow the mine MCP server to run tool \"ask\"?", "requestedSchema": read(`{"type": "object", "properties": {}}`)}
+		return "mcpServer/elicitation/request", params
+	case "multi-line prefix":
+		return "item/commandExecution/requestApproval", command(`["accept", {"acceptWithExecpolicyAmendment": {"execpolicy_amendment": ["bash", "-lc", "echo a\necho b"]}}, "cancel"]`)
 	case "odd form":
 		return "mcpServer/elicitation/request", form(`{"type": "object", "properties": {"where": {"type": "object"}}}`)
 	case "url":
