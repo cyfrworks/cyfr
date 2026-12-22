@@ -252,7 +252,7 @@ func screenOn(ctx context.Context, out io.Writer) error {
 	if _, err := writeScreenFiles(dir, account); err != nil {
 		return fmt.Errorf("cyfr access screen on could not write %s (%v)", screenDir, err)
 	}
-	if machine.apply(commands) != nil {
+	if machine.apply(out, commands) != nil {
 		return errors.New("Showing CYFR on this screen failed. Fix what is shown above, then run `cyfr access screen on` again")
 	}
 	return nil
@@ -431,7 +431,7 @@ func screenOff(ctx context.Context, out io.Writer) error {
 	if err := rootStep(ctx, out, "These commands give this machine's screen back to its login prompt, as root:", screenOffCommands, "cyfr access screen off", "Interrupted; nothing was run as root, so nothing was changed."); err != nil {
 		return err
 	}
-	if machine.apply(screenOffCommands) != nil {
+	if machine.apply(out, screenOffCommands) != nil {
 		return errors.New("Giving the screen back failed. Fix what is shown above, then run `cyfr access screen off` again")
 	}
 	return nil

@@ -22,7 +22,7 @@ import (
 // or for the value shown in its place (the name a person gave, where the
 // call sends the id read for it: mcp.Client.CallToolShowing), typed;
 // anything else typed, or the end of input, runs nothing. With no
-// terminal (destroyTerminal) it runs the call unasked and prints what went
+// terminal (personAtTerminal) it runs the call unasked and prints what went
 // (destroyed). An act only a signed-in person makes (ops.Destroy.Person)
 // is asked nothing anywhere: the command line carries an API key, so the
 // gate refuses it, and its refusal is the answer.

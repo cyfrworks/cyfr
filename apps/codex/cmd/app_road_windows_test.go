@@ -77,7 +77,7 @@ func TestTheMsiRoadStepsAsideForTheInstaller(t *testing.T) {
 			selfExecutable = func() (string, error) { return carried, nil }
 			appCyfr = func() (string, error) { return carried, nil }
 			s := &staged{target: "1.1.0", dir: dir, file: filepath.Join(dir, "the.msi")}
-			err := (msiRoad{}).replace(&bytes.Buffer{}, s, false)
+			err := (msiRoad{}).replace(&bytes.Buffer{}, s, false, func() error { return nil })
 			if (c.says == "") != (err == nil) || (err != nil && err.Error() != c.says) {
 				t.Errorf("the road answered %v, want %q", err, c.says)
 			}
@@ -149,14 +149,14 @@ func TestTheMsiRoadWaitsForTheAppToEnd(t *testing.T) {
 
 	app, carried, ran, ended := bundle(3)
 	appQuitWithin = 20 * time.Second
-	err = (msiRoad{}).replace(&bytes.Buffer{}, &staged{target: "1.1.0", dir: t.TempDir()}, false)
+	err = (msiRoad{}).replace(&bytes.Buffer{}, &staged{target: "1.1.0", dir: t.TempDir()}, false, func() error { return nil })
 	if err != nil || !ended() || read(t, app) != "new" || !exists(ran) {
 		t.Errorf("an app ending: the road answered %v, the app ended: %v, the installer ran: %v and replaced it: %v", err, ended(), exists(ran), read(t, app) == "new")
 	}
 
 	_, carried, ran, ended = bundle(30)
 	appQuitWithin = 300 * time.Millisecond
-	err = (msiRoad{}).replace(&bytes.Buffer{}, &staged{target: "1.1.0", dir: t.TempDir()}, false)
+	err = (msiRoad{}).replace(&bytes.Buffer{}, &staged{target: "1.1.0", dir: t.TempDir()}, false, func() error { return nil })
 	asides, _ := filepath.Glob(carried + msiAside + "*")
 	if want := "the CYFR app was still running 300ms after it was closed; nothing was replaced"; err == nil || err.Error() != want || ended() || exists(ran) || read(t, carried) != "the app's cyfr" || len(asides) != 0 {
 		t.Errorf("an app running past the bound: the road answered %v (want %q), the app ended: %v, the installer ran: %v, the cyfr stepped aside: %v", err, want, ended(), exists(ran), asides)

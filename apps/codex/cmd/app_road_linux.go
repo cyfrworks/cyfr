@@ -11,6 +11,10 @@ import (
 	"fmt"
 	"io"
 	"os/user"
+	"strconv"
+	"time"
+
+	"github.com/cyfr/codex/internal/desktop"
 )
 
 // systemAppRoad is Linux's: the system's package tool installs the
@@ -55,25 +59,42 @@ func (debRoad) elevate(out io.Writer, again string, ask bool) (func(), error) {
 	return machine.forget, nil
 }
 
-func (debRoad) replace(out io.Writer, s *staged, older bool) error {
-	options := []string{"--reinstall"}
+// aptLockWait is how long apt waits for another program that installs
+// software on this machine, its own unattended upgrade say, shorter than
+// appReplaceWithin so that apt ends the wait itself and says why; apt says
+// whose lock it waits for meanwhile.
+const aptLockWait = 15 * time.Minute
+
+// installingWithApt is what the DEB's roads say as apt installs it.
+const installingWithApt = desktop.InstallingApp + "'s package with apt..."
+
+// aptWaits is apt-get's option for aptLockWait.
+var aptWaits = "DPkg::Lock::Timeout=" + strconv.Itoa(int(aptLockWait.Seconds()))
+
+// replace closes the app once apt has installed the package: the app before
+// runs on from the files it has open, so it is gone only for its restart.
+func (debRoad) replace(out io.Writer, s *staged, older bool, closeApp func() error) error {
+	options := []string{"-o", aptWaits, "--reinstall"}
 	if older {
 		options = append(options, "--allow-downgrades")
 	}
-	fmt.Fprintln(out, "Installing the CYFR app's package with apt...")
+	fmt.Fprintln(out, installingWithApt)
 	account, err := user.Current()
 	if err != nil {
 		return fmt.Errorf("cyfr update could not tell which account runs it (%v); nothing was replaced", err)
 	}
-	if err := applyWithin(appReplaceWithin, []string{stageApp(s.file, s.sum, account.Username, options...)}); err != nil {
-		return fmt.Errorf("apt could not install the CYFR app's package (%w)", err)
+	said := &aptSaid{out: out}
+	if err := applyWithin(said, appReplaceWithin, []string{stageApp(s.file, s.sum, account.Username, options...)}); err != nil {
+		err = fmt.Errorf("apt could not install the CYFR app's package (%w)", err)
+		if said.held() {
+			return fmt.Errorf("%w: %w", err, errInstallerHeld)
+		}
+		return err
 	}
-	return nil
+	return closeApp()
 }
 
 // finish keeps nothing: dpkg's own transaction is the package's going back.
 func (debRoad) finish(io.Writer, *staged, bool) error { return nil }
 
-func (debRoad) closesTheBox() ([]string, []string) {
-	return []string{"systemctl stop cyfr-screen"}, []string{"systemctl start cyfr-screen"}
-}
+func (debRoad) restartsTheBox() []string { return []string{"systemctl restart cyfr-screen"} }

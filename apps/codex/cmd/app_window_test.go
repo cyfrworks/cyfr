@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cyfr/codex/internal/desktop"
 	"github.com/cyfr/codex/internal/release"
@@ -262,6 +263,7 @@ func must(path string, err error) string {
 // its output.
 func theRecord(t *testing.T) *os.File {
 	t.Helper()
+	shortClosing(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -285,11 +287,23 @@ func TestTheAppsUpdateFromTheAppUpdatesTheAppAlone(t *testing.T) {
 	a.theAppsOwn()
 	a.road.ran = true
 	record := theRecord(t)
+	// The app polls its record: the line that it closes stands two polls long
+	// before it does, so the control has said Restarting.
+	closingSeen = 80 * time.Millisecond
+	quit := quitApp
+	quitApp = func() (bool, error) {
+		info, err := record.Stat()
+		if err != nil || time.Since(info.ModTime()) < closingSeen-10*time.Millisecond {
+			t.Errorf("the app was closed %v after its record was last written (%v), want %v at least", time.Since(info.ModTime()), err, closingSeen)
+		}
+		return quit()
+	}
 	if err := runUpdate(a.ctx, record, record, updateOptions{version: "1.1.0", again: typedUpdate(updateOptions{version: "1.1.0"})}); err != nil {
 		t.Fatalf("cyfr update answered %v:\n%s", err, read(t, record.Name()))
 	}
-	a.steps("fetch 1.1.0", "elevate cyfr update --version=1.1.0", "quit", "replace installer 1.1.0", "finish", "reopen")
-	if said := read(t, record.Name()); !strings.HasSuffix(said, "\nThe CYFR app is release 1.1.0.\n") || !strings.Contains(said, "\n"+desktop.ClosingApp+"\n") {
+	a.steps("fetch 1.1.0", "elevate cyfr update --version=1.1.0", "replace installer 1.1.0", "quit", "finish", "reopen")
+	// The app reads its steps there: it installs, then it closes.
+	if said := read(t, record.Name()); !strings.HasSuffix(said, "\n"+desktop.InstallingApp+"...\n"+desktop.ClosingApp+"\nThe CYFR app is release 1.1.0.\n") {
 		t.Fatalf("the update said %q", said)
 	}
 	if a.handed != nil {
@@ -396,19 +410,23 @@ func TestARefusedUpdateOfTheAppSaysOneSentenceAndReplacesNothing(t *testing.T) {
 		"a password": {func(a *appScenario) { a.road.elevateErr = sudoNeedsATerminal("cyfr update") }, []string{"fetch 1.1.0", again},
 			"sudo needs your password", "This computer needs your password to update the app. Run this in a terminal:", "cyfr update --version 1.1.0", "1.0.0"},
 		"its installer": {func(a *appScenario) { a.road.ran, a.road.replaceErr = true, errors.New("exit status 100") },
-			[]string{"fetch 1.1.0", again, "quit", "replace installer 1.1.0", "go back", "reopen"},
+			[]string{"fetch 1.1.0", again, "replace installer 1.1.0", "go back"},
 			"exit status 100", "The update did not install. The app is still 1.0.0.", "", "1.0.0"},
+		"its installer, held": {func(a *appScenario) {
+			a.road.ran, a.road.replaceErr = true, fmt.Errorf("apt could not install the CYFR app's package (exit status 100): %w", errInstallerHeld)
+		}, []string{"fetch 1.1.0", again, "replace installer 1.1.0", "go back"},
+			"another program on this computer is still installing software; the CYFR app is release 1.0.0", "Another program on this computer is installing software. Try again once it has finished.", "", "1.0.0"},
 		"its installer, the app installed": {func(a *appScenario) {
 			a.road.ran, a.road.replaceErr, a.road.backTo = true, errors.New("exit status 100"), "1.1.0"
-		}, []string{"fetch 1.1.0", again, "quit", "replace installer 1.1.0", "go back", "reopen"},
+		}, []string{"fetch 1.1.0", again, "replace installer 1.1.0", "go back"},
 			"exit status 100", "The update is installed, but the app could not be closed or opened again.", "", "1.1.0"},
 		"the app's opening": {func(a *appScenario) {
 			a.road.ran = true
 			reopenApp = func() error { return errors.New("resource temporarily unavailable") }
-		}, []string{"fetch 1.1.0", again, "quit", "replace installer 1.1.0", "finish"},
+		}, []string{"fetch 1.1.0", again, "replace installer 1.1.0", "quit", "finish"},
 			"resource temporarily unavailable", "The update is installed, but the app could not be closed or opened again.", "", "1.1.0"},
 		"a release that does not read": {func(a *appScenario) { a.road.ran, a.road.becomes, a.road.backTo = true, "", "" },
-			[]string{"fetch 1.1.0", again, "quit", "replace installer 1.1.0", "go back", "reopen"},
+			[]string{"fetch 1.1.0", again, "replace installer 1.1.0", "quit", "go back", "reopen"},
 			"answered no release", "The update did not install, and which release the app is now could not be read.", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {

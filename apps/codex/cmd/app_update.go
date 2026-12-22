@@ -64,8 +64,8 @@ type appRoad interface {
 	// refuses a target its installer would not install over before, the
 	// installed app's release ("" for none it answers).
 	fetch(ctx context.Context, out io.Writer, before, target string) (*staged, error)
-	// elevate takes, before the app closes, what replace needs to run as
-	// someone else, and refuses where it cannot, answering what lets it go
+	// elevate takes, before anything is replaced, what replace needs to run
+	// as someone else, and refuses where it cannot, answering what lets it go
 	// once the update is done; again is the command to run once a refusal
 	// is mended. ask is whether a password may be asked for at this
 	// program's terminal: false answers, asking nothing, as a run with no
@@ -73,11 +73,14 @@ type appRoad interface {
 	elevate(out io.Writer, again string, ask bool) (release func(), err error)
 	// replace installs what fetch verified over the installed app, older
 	// when that is a release before the installed one, and runs to its
-	// end within its bound, whatever this cyfr is asked meanwhile. A
-	// replacement that failed leaves the installed app as it was or as the
-	// installer's own undoing left it; it never answers success unless
-	// its installer did.
-	replace(out io.Writer, s *staged, older bool) error
+	// end within its bound, whatever this cyfr is asked meanwhile. It calls
+	// closeApp once, as late as its installer lets it: the app stays open
+	// until then, and an installer that fails before then never closes it.
+	// What closeApp answers it answers, a notClosed. It says that it
+	// installs on a line that begins with desktop.InstallingApp, which the
+	// app reads. A replacement that failed leaves the installed app as it was or as the installer's own
+	// undoing left it; it never answers success unless its installer did.
+	replace(out io.Writer, s *staged, older bool, closeApp func() error) error
 	// finish ends the replacement once the transaction has read the
 	// installed app's release: confirmed, it removes what was kept to go
 	// back to; not, it puts back what it kept. It is the one step that
@@ -85,12 +88,21 @@ type appRoad interface {
 	// the last step that can refuse. An error confirmed is what was left
 	// behind; unconfirmed, that the app could not be put back.
 	finish(out io.Writer, s *staged, confirmed bool) error
-	// closesTheBox is the root commands that stop the box's screen and
-	// start it again, through the same elevation, where the road has one;
-	// empty where the road's replace stops and starts it itself; nil
-	// elsewhere.
-	closesTheBox() (stop, start []string)
+	// restartsTheBox is the root commands that start the box's screen again,
+	// and the app with it, through the same elevation, where the road has
+	// one; empty where the road's replace does it itself; nil elsewhere.
+	restartsTheBox() []string
 }
+
+// notClosed is a replacement whose app could not be closed, or whose box's
+// screen could not be started again, saying why.
+type notClosed string
+
+func (n notClosed) Error() string { return string(n) }
+
+// errInstallerHeld is an installer that waited for another one on this
+// computer to finish and gave up, having replaced nothing.
+var errInstallerHeld = errors.New("another program on this computer is still installing software")
 
 // staged is release target's installer fetch verified: file, its sha256
 // sum, in dir, the folder of its own fetch made; a road whose installer
@@ -153,13 +165,13 @@ func fetchInstaller(ctx context.Context, out io.Writer, target, goos, goarch str
 }
 
 // notFetched is a refusal while the app's installer was fetched and checked,
-// before the app was closed or anything replaced.
+// before anything was replaced.
 type notFetched struct{ error }
 
 func (n notFetched) Unwrap() error { return n.error }
 
 // notElevated is a refusal of what the installer needs to run as someone
-// else (appRoad.elevate), before the app was closed.
+// else (appRoad.elevate), before anything was replaced.
 type notElevated struct{ error }
 
 func (n notElevated) Unwrap() error { return n.error }
@@ -179,18 +191,20 @@ func appIs(answered string) string {
 	return "the CYFR app is release " + answered
 }
 
+// closingSeen is how long an update the app started says that it closes the
+// app before it does, so the control that reads the record says Restarting
+// first (desktop.ClosingSeen); a variable so tests shorten it.
+var closingSeen = desktop.ClosingSeen
+
 // updateApp brings the installed CYFR app to release target through road,
-// in the order whose every refusal leaves a
-// working app: the installer is verified, then the elevation is taken,
-// then the running app is closed, then the installer replaces it, then
-// the release the app's own cyfr answers is read, and the app is opened
-// again as it was. A refusal before the close changes nothing; the close
-// is never made for a replacement that cannot follow. On the box's own
-// screen (the screen service active) the app's launcher would start the
-// old app again the moment it ended, so the service is stopped first,
-// as root, and started again once the installer is done, whatever it
-// answered: the screen comes back locked. Elsewhere the app this account
-// runs is asked to end (quitApp) and, when it ran, is opened again.
+// in the order whose every refusal leaves a working app: the installer is
+// verified, then the elevation is taken, then the installer replaces the
+// app, which is closed as late in that as the installer lets it be
+// (appRoad.replace), then the release the app's own cyfr answers is read,
+// and the app is opened again as it was. On the box's own screen (the
+// screen service active) the app is closed and opened by that service's
+// restart, as root: the screen comes back locked. Elsewhere the app this
+// account runs is asked to end (quitApp) and, when it ran, is opened again.
 // Anything but release target answered after the installer is a refusal:
 // the CYFR the folder holds is not touched. again is the command the
 // person runs to try again.
@@ -210,7 +224,7 @@ func updateApp(ctx context.Context, out io.Writer, road appRoad, before, target,
 	}
 	defer s.remove()
 	if ctx.Err() != nil {
-		return errors.New("cyfr update was interrupted before the CYFR app was closed; nothing was changed and CYFR runs as it did")
+		return errors.New("cyfr update was interrupted before the CYFR app was replaced; nothing was changed and CYFR runs as it did")
 	}
 	let, err := road.elevate(out, again, true)
 	if err != nil {
@@ -218,15 +232,14 @@ func updateApp(ctx context.Context, out io.Writer, road appRoad, before, target,
 	}
 	defer let()
 	if ctx.Err() != nil {
-		return errors.New("cyfr update was interrupted before the CYFR app was closed; nothing was changed and CYFR runs as it did")
+		return errors.New("cyfr update was interrupted before the CYFR app was replaced; nothing was changed and CYFR runs as it did")
 	}
 
-	// Whether the box's screen runs decides how the app is closed and
-	// whether its screen is started again: a read with no answer replaces
-	// nothing.
-	stop, start := road.closesTheBox()
+	// Whether the box's screen runs decides how the app is closed: a read
+	// with no answer replaces nothing.
+	restart := road.restartsTheBox()
 	box := false
-	if stop != nil {
+	if restart != nil {
 		_, active, err := machine.screenService()
 		if err != nil {
 			return fmt.Errorf("cyfr update could not tell whether this machine's screen runs (%v); nothing was changed and CYFR runs as it did. Run '%s' again", err, again)
@@ -234,31 +247,35 @@ func updateApp(ctx context.Context, out io.Writer, road appRoad, before, target,
 		box = active
 	}
 	ran := false
-	if box && len(stop) > 0 {
-		fmt.Fprintln(out, "Stopping this machine's screen, so its launcher does not start the old CYFR app again while it is replaced...")
-		if err := applyWithin(appQuitWithin, stop); err != nil {
-			// A stop that failed may have stopped it: it is started again.
-			_ = applyWithin(appQuitWithin, start)
-			return fmt.Errorf("The screen could not be stopped (%v); nothing was replaced and the CYFR app is as it was", err)
+	closeApp := func() error {
+		if box && len(restart) == 0 {
+			return nil
 		}
-	} else if !box {
-		fmt.Fprintln(out, desktop.ClosingApp)
+		sayClosing(out, writesTheRecord(out))
+		if box {
+			if err := applyWithin(out, appQuitWithin, restart); err != nil {
+				return screenNotRestarted(err)
+			}
+			return nil
+		}
 		r, err := quitApp()
-		if err != nil {
-			return fmt.Errorf("The CYFR app could not be closed (%v); nothing was replaced. If CYFR is closed, open it again: it is release %s", err, before)
-		}
 		ran = r
+		if err != nil {
+			return notClosed(fmt.Sprintf("the CYFR app could not be closed (%v)", err))
+		}
+		return nil
 	}
 
-	// The app opened again as it was, or why it could not be: a road's
-	// replacement that installed the app with the box's screen not started
-	// again says so in its place.
-	var reopen string
-	replaced := road.replace(out, s, older)
-	if unstarted := screenUnstarted(""); errors.As(replaced, &unstarted) {
-		replaced, reopen = nil, string(unstarted)
-	}
+	replaced := road.replace(out, s, older, closeApp)
 	answered := machine.appRelease()
+	// left is what the person still does to have the app open at target.
+	left := ""
+	if unclosed := notClosed(""); errors.As(replaced, &unclosed) && answered == target {
+		replaced, left = nil, string(unclosed)
+		if !box {
+			left += ": close CYFR and open it again"
+		}
+	}
 	confirmed := replaced == nil && answered == target
 	finished := road.finish(out, s, confirmed)
 	after := answered
@@ -268,67 +285,70 @@ func updateApp(ctx context.Context, out io.Writer, road appRoad, before, target,
 	// The app is opened again as it was, whatever came before; one that
 	// is not stops the update before the stack, whose next run finishes
 	// it.
-	if box && len(start) > 0 {
-		if err := applyWithin(appQuitWithin, start); err != nil {
-			reopen = fmt.Sprintf("the screen could not be started again (%v): start it with 'sudo systemctl start cyfr-screen'", err)
-		}
-	} else if ran {
+	if ran && left == "" {
 		switch err := reopenApp(); {
 		case errors.Is(err, errNoDisplayToReopen):
-			reopen = "the CYFR app was closed and cannot be opened from a session with no display: open CYFR on this computer's desktop"
+			left = "the CYFR app was closed and cannot be opened from a session with no display: open CYFR on this computer's desktop"
 		case err != nil:
-			reopen = fmt.Sprintf("the CYFR app could not be opened again (%v): open CYFR", err)
+			left = fmt.Sprintf("the CYFR app could not be opened again (%v): open CYFR", err)
 		}
 	}
 	switch {
 	case !confirmed && finished != nil:
-		return fmt.Errorf("%s, and the CYFR app before it could not be put back (%v); your CYFR was not touched. Install release %s from %s/tag/%s", refusedReplacement(replaced, answered, after, target), finished, target, releasesPage, target)
-	case !confirmed && reopen != "":
-		return fmt.Errorf("%s; %s, and your CYFR was not touched. Then run '%s' again", refusedReplacement(replaced, answered, after, target), reopen, again)
+		return fmt.Errorf("%w, and the CYFR app before it could not be put back (%v); your CYFR was not touched. Install release %s from %s/tag/%s", refusedReplacement(replaced, answered, after, target), finished, target, releasesPage, target)
+	case !confirmed && left != "":
+		return fmt.Errorf("%w; %s, and your CYFR was not touched. Then run '%s' again", refusedReplacement(replaced, answered, after, target), left, again)
 	case !confirmed:
-		return fmt.Errorf("%s; your CYFR was not touched. Run '%s' again", refusedReplacement(replaced, answered, after, target), again)
+		return fmt.Errorf("%w; your CYFR was not touched. Run '%s' again", refusedReplacement(replaced, answered, after, target), again)
 	case finished != nil:
 		fmt.Fprintf(out, "What was kept of the CYFR app before this one could not be removed (%v); the next update removes it.\n", finished)
 	}
-	if reopen != "" {
-		return fmt.Errorf("The CYFR app is release %s, but %s, then run '%s' again to update CYFR here; your CYFR was not touched", target, reopen, again)
+	if left != "" {
+		return fmt.Errorf("The CYFR app is release %s, but %s, then run '%s' again to update CYFR here; your CYFR was not touched", target, left, again)
 	}
 	fmt.Fprintln(out, desktop.AppIs(target))
 	return nil
 }
 
-// screenUnstarted is a replacement that installed the app with the box's
-// screen not started again, saying how to start it: the update stops
-// before the stack, as one whose screen does not start again through sudo
-// does (updateApp).
-type screenUnstarted string
+// sayClosing says the app is about to close and, where the app itself reads
+// what is said, gives it the time to show so.
+func sayClosing(out io.Writer, read bool) {
+	fmt.Fprintln(out, desktop.ClosingApp)
+	if read {
+		time.Sleep(closingSeen) // sleep-ok: the app's own poll of the record, which it answers to nobody
+	}
+}
 
-func (s screenUnstarted) Error() string { return string(s) }
+// screenNotRestarted is a box's screen that did not start again for why.
+func screenNotRestarted(why error) notClosed {
+	return notClosed(fmt.Sprintf("the screen could not be started again (%v): start it with 'sudo systemctl start cyfr-screen'", why))
+}
 
 // refusedReplacement says why a replacement is refused and which release
 // the app is now, once what was kept went back (after): its installer's
 // failure, or the installed app's own cyfr answering another than target.
-func refusedReplacement(replaced error, answered, after, target string) string {
+func refusedReplacement(replaced error, answered, after, target string) error {
 	if replaced != nil {
-		return fmt.Sprintf("%v; %s", replaced, appIs(after))
+		return fmt.Errorf("%w; %s", replaced, appIs(after))
 	}
 	said := "the installed app's own cyfr answered no release"
 	if answered != "" {
 		said = "the installed app's own cyfr answered " + answered
 	}
-	return fmt.Sprintf("The installer finished, but %s, not %s; %s", said, target, appIs(after))
+	return fmt.Errorf("The installer finished, but %s, not %s; %s", said, target, appIs(after))
 }
 
 // applyWithin runs commands as root through one sudo, whose login
 // elevate took, in a transient system unit bounded by within
 // (systemd-run): at the bound systemd kills every process the unit's
 // control group holds, whatever root started (KillSignal=SIGKILL), and
-// systemd-run returns only once the unit has stopped. A terminal's ^C
+// systemd-run returns only once the unit has stopped. What they say goes to
+// out, in English, by which apt's refusals are told (aptSaid). A terminal's ^C
 // does not reach the unit. A run that failed at or past its bound is
 // errOverran, never its own status.
-func applyWithin(within time.Duration, commands []string) error {
+func applyWithin(out io.Writer, within time.Duration, commands []string) error {
 	start := time.Now()
-	err := machine.apply([]string{boundedRoot(within, commands)})
+	err := machine.apply(out, []string{boundedRoot(within, commands)})
 	if err != nil && time.Since(start) >= within {
 		return fmt.Errorf("%w %v", errOverran, within)
 	}
@@ -338,7 +358,7 @@ func applyWithin(within time.Duration, commands []string) error {
 // boundedRoot is commands, each run only once those before it succeeded,
 // as one transient unit of at most within (applyWithin).
 func boundedRoot(within time.Duration, commands []string) string {
-	return shellQuote([]string{"systemd-run", "--wait", "--pipe", "--collect", "--quiet",
+	return shellQuote([]string{"systemd-run", "--wait", "--pipe", "--collect", "--quiet", "--setenv=LC_ALL=C",
 		"-p", fmt.Sprintf("RuntimeMaxSec=%d", int(within.Seconds())), "-p", "KillSignal=SIGKILL", "-p", fmt.Sprintf("TimeoutStopSec=%d", int(boundGrace.Seconds())),
 		"--", "/bin/sh", "-c", strings.Join(commands, " && ")})
 }

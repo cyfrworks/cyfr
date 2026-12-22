@@ -9,6 +9,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/user"
@@ -19,27 +21,36 @@ import (
 )
 
 // The DEB's road installs the verified copy through apt as one root
-// command bounded by appReplaceWithin, reinstalling a release dpkg left part
-// way and allowing an older release only where --version asks for one.
+// command bounded by appReplaceWithin, waiting for another installer that
+// holds the package lock, reinstalling a release dpkg left part way and
+// allowing an older release only where --version asks for one. The app is
+// closed once apt is done, and not where it failed.
 func TestTheDebRoadInstallsThroughApt(t *testing.T) {
 	for _, c := range []struct {
 		older bool
 		apt   string
 	}{
-		{false, "apt-get install -y --reinstall \"$d/cyfr-desktop.deb\""},
-		{true, "apt-get install -y --reinstall --allow-downgrades \"$d/cyfr-desktop.deb\""},
+		{false, "apt-get install -y -o DPkg::Lock::Timeout=900 --reinstall \"$d/cyfr-desktop.deb\""},
+		{true, "apt-get install -y -o DPkg::Lock::Timeout=900 --reinstall --allow-downgrades \"$d/cyfr-desktop.deb\""},
 	} {
 		m := standInMachine(t)
 		var out bytes.Buffer
-		if err := (debRoad{}).replace(&out, &staged{file: "/tmp/cyfr-update-1/the.deb", sum: "abc"}, c.older); err != nil {
-			t.Fatal(err)
+		closed := 0
+		closeApp := func() error {
+			if closed++; len(m.applied) != 1 {
+				t.Error("the app was closed before apt installed the new one")
+			}
+			return nil
+		}
+		if err := (debRoad{}).replace(&out, &staged{file: "/tmp/cyfr-update-1/the.deb", sum: "abc"}, c.older, closeApp); err != nil || closed != 1 {
+			t.Fatalf("the road answered %v, the app closed %d times", err, closed)
 		}
 		if len(m.applied) != 1 || len(m.applied[0]) != 1 {
 			t.Fatalf("the road ran as root %q, want one command", m.applied)
 		}
 		ran := m.applied[0][0]
 		account, _ := user.Current()
-		if !strings.HasPrefix(ran, "'systemd-run' '--wait' '--pipe' '--collect' '--quiet' '-p' 'RuntimeMaxSec=1200' '-p' 'KillSignal=SIGKILL' '-p' 'TimeoutStopSec=10' '--' '/bin/sh' '-c' '( ") || !strings.Contains(ran, c.apt) ||
+		if !strings.HasPrefix(ran, "'systemd-run' '--wait' '--pipe' '--collect' '--quiet' '--setenv=LC_ALL=C' '-p' 'RuntimeMaxSec=1200' '-p' 'KillSignal=SIGKILL' '-p' 'TimeoutStopSec=10' '--' '/bin/sh' '-c' '( ") || !strings.Contains(ran, c.apt) ||
 			!strings.Contains(ran, "runuser -u '\\''"+account.Username+"'\\'' -- cat -- '\\''/tmp/cyfr-update-1/the.deb'\\''") || !strings.Contains(ran, "sha256sum --check --strict --quiet") {
 			t.Errorf("the road ran as root %q, want the bounded check and %q", ran, c.apt)
 		}
@@ -50,9 +61,35 @@ func TestTheDebRoadInstallsThroughApt(t *testing.T) {
 func TestTheDebRoadSaysWhatItsInstallerAnswered(t *testing.T) {
 	m := standInMachine(t)
 	m.applyErr = exec.Command("/bin/sh", "-c", "exit 100").Run()
-	err := (debRoad{}).replace(&bytes.Buffer{}, &staged{file: "f", sum: "s"}, false)
+	err := (debRoad{}).replace(&bytes.Buffer{}, &staged{file: "f", sum: "s"}, false, func() error {
+		t.Error("the app was closed for an install that failed")
+		return nil
+	})
 	if err == nil || err.Error() != "apt could not install the CYFR app's package (exit status 100)" || errors.Is(err, errOverran) {
 		t.Errorf("apt's refusal answered %v", err)
+	}
+}
+
+// An install apt gave up, since another program held its lock for the whole of
+// apt's wait, is told in the same words whichever way root is reached: the app
+// is as it was, and Try again is the way on.
+func TestTheDebRoadTellsOfAnotherInstallerHoldingTheLock(t *testing.T) {
+	standInMachine(t)
+	machine.apply = func(out io.Writer, _ []string) error {
+		fmt.Fprintln(out, "E: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), "+aptGaveUp)
+		return errors.New("exit status 100")
+	}
+	var said bytes.Buffer
+	err := (debRoad{}).replace(&said, &staged{file: "f", sum: "s"}, false, func() error {
+		t.Error("the app was closed for an install that failed")
+		return nil
+	})
+	why, _ := windowRefusal(err, "1.1.0")
+	if want := "Another program on this computer is installing software. Try again once it has finished."; why != want {
+		t.Errorf("the app says %q, want %q (%v)", why, want, err)
+	}
+	if !strings.Contains(said.String(), "dpkg frontend lock") {
+		t.Errorf("the record holds %q, want what apt said", said.String())
 	}
 }
 
@@ -76,13 +113,13 @@ func TestApplyWithinEndsWhatRootStartedAtItsBound(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "finished")
 	saved := machine.apply
 	t.Cleanup(func() { machine.apply = saved })
-	machine.apply = func(commands []string) error {
+	machine.apply = func(out io.Writer, commands []string) error {
 		c := run(commands[0])
-		c.Stdout, c.Stderr = os.Stderr, os.Stderr
+		c.Stdout, c.Stderr = out, out
 		return c.Run()
 	}
 	start := time.Now()
-	err := applyWithin(time.Second, []string{"(trap '' TERM; /bin/sleep 3; printf finished > " + shellQuote([]string{marker}) + ") & wait"})
+	err := applyWithin(os.Stderr, time.Second, []string{"(trap '' TERM; /bin/sleep 3; printf finished > " + shellQuote([]string{marker}) + ") & wait"})
 	if !errors.Is(err, errOverran) {
 		t.Fatalf("applyWithin answered %v, want errOverran", err)
 	}

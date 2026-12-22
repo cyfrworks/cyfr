@@ -25,6 +25,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,6 +40,7 @@ import (
 	"github.com/cyfr/codex/internal/scaffold"
 	"github.com/cyfr/codex/internal/version"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 	"gopkg.in/yaml.v3"
 )
 
@@ -1244,14 +1246,16 @@ func startsWith(svc *yaml.Node, profiles []string) bool {
 	return false
 }
 
-// ask prompts on out and reads a line from r: def answers an empty line,
+// ask prompts on out (askedAt) and reads a line from r: def answers an empty line,
 // and the end of the input with nothing on its line is no answer, "";
 // ctx's error once ctx ends before a line arrives. Main's handler catches
 // Ctrl-C, so a read of the terminal never ends on it, nor can it be
 // cancelled: the read runs in a goroutine of its own, which the process's
 // exit ends, and the question ends with ctx.
 func ask(ctx context.Context, r *bufio.Reader, out io.Writer, question, def string) (string, error) {
-	askQuestion(out, question, def)
+	at, done := askedAt(out)
+	askQuestion(at, question, def)
+	done()
 	answered := make(chan string, 1)
 	go func() { answered <- readAnswer(r, def) }()
 	select {
@@ -1261,6 +1265,28 @@ func ask(ctx context.Context, r *bufio.Reader, out io.Writer, question, def stri
 		fmt.Fprintln(out)
 		return "", ctx.Err()
 	}
+}
+
+// askedAt is where a question to the person at the terminal is written: out,
+// and where out is no terminal the terminal itself too, since whether what
+// reads a pipe shows it (tee) or hides it (a redirect after it) cannot be
+// told. One that shows it does so after the text it is about, which may come
+// after the terminal's own. done lets go of the terminal.
+func askedAt(out io.Writer) (at io.Writer, done func()) {
+	stay := func() {}
+	f, ok := out.(*os.File)
+	if !ok || term.IsTerminal(int(f.Fd())) {
+		return out, stay
+	}
+	name := "/dev/tty"
+	if runtime.GOOS == "windows" {
+		name = "CONOUT$"
+	}
+	terminal, err := os.OpenFile(name, os.O_RDWR, 0)
+	if err != nil {
+		return out, stay
+	}
+	return io.MultiWriter(terminal, out), func() { terminal.Close() }
 }
 
 func askQuestion(out io.Writer, question, def string) {

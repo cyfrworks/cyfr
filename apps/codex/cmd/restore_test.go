@@ -2120,6 +2120,8 @@ func ownerFailedSwitchSnapshot(t *testing.T) *restoreScenario {
 		}
 	}
 	s.answer("mark.out", testMarked)
+	// The restore is a script's, which is asked nothing.
+	askedOf(t, false, strings.NewReader(""))
 	return &restoreScenario{updateScenario: s, dir: s.snapshotDir()}
 }
 

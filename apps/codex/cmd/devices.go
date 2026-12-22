@@ -171,7 +171,7 @@ func strayDevices(values, have map[string]string) []string {
 // It answers whether it emptied any.
 // A failed write refuses ending on closing (unchanged).
 func emptyStrayDevices(out io.Writer, o updateOptions, have map[string]string, closing string) (bool, error) {
-	if o.offer || o.confirmed != "" || !(o.yes || askTerminal()) || !access.HasComposeFile(".") {
+	if o.offer || o.confirmed != "" || !(o.yes || personAtTerminal()) || !access.HasComposeFile(".") {
 		return false, nil
 	}
 	values, err := access.ReadEnvValues(".env")

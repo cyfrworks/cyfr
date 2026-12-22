@@ -24,15 +24,9 @@ import (
 	"github.com/cyfr/codex/internal/shell"
 )
 
-// skew is how far on the tests' clock is. The clock and the paces are set
-// once for the whole run, since a service's work may still read them as its
-// test ends.
-var skew atomic.Int64
-
-func init() {
-	clock = func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }
-	runsPoll, lookTick = 5*time.Millisecond, 10*time.Millisecond
-}
+// The paces are set once for the whole run, since a service's work may still
+// read them as its test ends.
+func init() { runsPoll, lookTick = 5*time.Millisecond, 10*time.Millisecond }
 
 // updatingApp is an app over the updates' stand-ins: what the newest release
 // is (newest, or lookErr), whether this computer's own CYFR is behind, what
@@ -205,6 +199,40 @@ func TestTheUpdatesReadTakesTheReadTokenAlone(t *testing.T) {
 	}
 }
 
+// The app's own update goes through Downloading, Installing and Restarting,
+// each shown in turn, whatever the installer writes between two reads and in
+// whichever order: one that closes the app before it installs, and one that
+// says much more than the end of a record holds.
+func TestTheControlSaysEachStageOfTheAppsUpdateInTurn(t *testing.T) {
+	long := strings.Repeat("Processing triggers for shared-mime-info ...\n", 2*maxRecordShown/44)
+	for name, says := range map[string][]string{
+		"both lines between two reads": {InstallingApp + "...\n" + ClosingApp + "\n"},
+		"the app closed first":         {ClosingApp + "\n" + InstallingApp + " with Windows Installer...\n"},
+		"no line of its installing":    {ClosingApp + "\n"},
+		"much said while it installs":  {InstallingApp + "...\n", long, ClosingApp + "\n"},
+		"much said once it closes":     {InstallingApp + "...\n" + ClosingApp + "\n" + long},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newApp(t, t.TempDir(), offline())
+			u := newUpdating(t, a)
+			u.newest = "0.0.2"
+			a.BeginUpdates()
+			a.shown(t, labelled("Update app"))
+			a.Press(StepApp)
+			first := a.shown(t, labelled("Downloading"))
+			within(t, func() bool { return len(u.runs()) == 1 })
+			for _, line := range says {
+				u.says(t, line)
+				time.Sleep(5 * runsPoll) // sleep-ok: the reads that must take the control no step back
+			}
+			// Each change the pages were given is counted, seen here or not.
+			if last := a.shown(t, labelled("Restarting")); last.Seq != first.Seq+2 {
+				t.Errorf("from Downloading to Restarting the control changed %d times, want once to Installing and once more", last.Seq-first.Seq)
+			}
+		})
+	}
+}
+
 // One press on Update app downloads and restarts, asking nothing more: its
 // run starts once, its output a record made anew for this account alone, and
 // the control says how far it is. A run that ends with this app still open
@@ -237,7 +265,15 @@ func TestOnePressUpdatesTheAppAndTheControlSaysHowFarItIs(t *testing.T) {
 	if info, _ := os.Stat(a.UpdateRecord); runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("the record's mode is %v", info.Mode())
 	}
-	u.says(t, "Downloading the CYFR app...\n"+ClosingApp+"\n")
+	u.says(t, "Downloading the CYFR app...\n"+InstallingApp+"'s package with apt...\n")
+	if c := a.shown(t, labelled("Installing")).Control; !c.Busy || c.Step != StepApp {
+		t.Fatalf("the control is %+v", c)
+	}
+	// A long wait for another installer pushes that line far back.
+	u.says(t, strings.Repeat("Waiting for cache lock: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 4242 (unattended-upgr)...\n", 900))
+	time.Sleep(5 * runsPoll) // sleep-ok: another label is what must not come in this while
+	a.shown(t, labelled("Installing"))
+	u.says(t, ClosingApp+"\n")
 	a.shown(t, labelled("Restarting"))
 	u.says(t, "The CYFR app of release 0.0.2 did not verify (x); nothing was changed\nError: The download did not pass its check, so it was not installed.\n")
 	u.ends <- errors.New("exit status 1")
@@ -342,44 +378,34 @@ func TestTheAppsUpdateAndTheCYFRsAreNeverOnePress(t *testing.T) {
 	}
 }
 
-// The app looks for a newer release as it opens and once in each day it stays
-// open, whatever the clock's hours between, and again at the next tick after
-// a look that failed; a look installs nothing. Told not to look by itself it
-// never does, and still looks as the person asks.
-func TestTheAppLooksForAReleaseOnceADayAndNeverWhereItIsToldNotTo(t *testing.T) {
+// The app looks for a newer release as it opens and again and again while it
+// stays open, after a look that failed too, so one left open across a release
+// shows it; a look installs nothing. Told not to look by itself it never
+// does, and still looks as the person asks.
+func TestAnAppLeftOpenShowsAReleaseAndNeverLooksWhereItIsToldNotTo(t *testing.T) {
 	looked := func(u *updatingApp) int { u.mu.Lock(); defer u.mu.Unlock(); return u.looked }
-	t.Cleanup(func() { skew.Store(0) })
 
 	u := newUpdating(t, newApp(t, t.TempDir(), offline()))
 	u.lookErr = errors.New("dial tcp: no such host")
 	u.BeginUpdates()
-	within(t, func() bool { return looked(u) == 1 })
-	skew.Store(int64(10 * lookTick))
 	within(t, func() bool { return looked(u) >= 2 })
 	u.mu.Lock()
 	u.lookErr = nil
 	u.mu.Unlock()
-	skew.Store(int64(time.Hour))
-	n := 0
-	within(t, func() bool { n = looked(u); return n >= 3 })
-	skew.Store(int64(20 * time.Hour))
-	time.Sleep(5 * lookTick) // sleep-ok: a look made too early is what must not happen in this while
-	if got := looked(u); got != n {
-		t.Fatalf("looked %d times more within the day", got-n)
-	}
+	n := looked(u)
+	within(t, func() bool { return looked(u) >= n+2 })
+	u.shown(t, labelled(""))
 	u.mu.Lock()
 	u.newest = "0.0.2"
 	u.mu.Unlock()
-	skew.Store(int64(26 * time.Hour))
 	u.shown(t, labelled("Update app"))
-	if got := looked(u); got != n+1 || len(u.runs()) != 0 || len(u.asked) != 0 {
-		t.Fatalf("looked %d times the next day, and started %+v, worked out %q", got-n, u.runs(), u.asked)
+	if len(u.runs()) != 0 || len(u.asked) != 0 {
+		t.Fatalf("a look started %+v, worked out %q", u.runs(), u.asked)
 	}
 
 	off := newUpdating(t, newApp(t, t.TempDir(), offline()))
 	off.LooksItself, off.newest = false, "0.0.2"
 	off.BeginUpdates()
-	skew.Store(int64(80 * time.Hour))
 	time.Sleep(5 * lookTick) // sleep-ok: a look made at all is what must not happen in this while
 	if got := looked(off); got != 0 {
 		t.Fatalf("told not to look, it looked %d times", got)
@@ -391,7 +417,8 @@ func TestTheAppLooksForAReleaseOnceADayAndNeverWhereItIsToldNotTo(t *testing.T) 
 	}
 }
 
-// Check for updates says the app is up to date where it is, why where the
+// Check for updates says the app is up to date, and at which release, why
+// where the
 // newest release cannot be read, and shows this computer's own CYFR's update
 // where that has one its folder alone does not say.
 func TestCheckForUpdatesAlwaysAnswers(t *testing.T) {
@@ -401,7 +428,7 @@ func TestCheckForUpdatesAlwaysAnswers(t *testing.T) {
 	u := newUpdating(t, a)
 	a.BeginUpdates()
 	a.Press(StepCheck)
-	if c := a.shown(t, carded(cardLine)); !slices.Equal(c.Card.Says, []string{"The app is up to date."}) || c.Control != nil {
+	if c := a.shown(t, carded(cardLine)); !slices.Equal(c.Card.Says, []string{"The app is up to date at 0.0.1."}) || c.Control != nil {
 		t.Fatalf("the card is %+v beside %+v", c.Card, c.Control)
 	}
 	u.mu.Lock()
@@ -618,7 +645,9 @@ func TestTheAppSaysOnceAtItsNextOpeningHowItsUpdateWent(t *testing.T) {
 			}
 			u.runsLock.Store(true)
 			u.BeginUpdates()
-			u.shown(t, labelled("Restarting"))
+			if got := u.shown(t, func(r updateRead) bool { return r.Control != nil }).Control; got.Label != stages[stageOf(u.UpdateRecord)] || !got.Busy {
+				t.Fatalf("while the update holds its lock the control is %+v", got)
+			}
 			u.runsLock.Store(false)
 			got := u.shown(t, func(r updateRead) bool { return r.Card != nil || r.Control == nil || !r.Control.Busy })
 			if !reflect.DeepEqual(got.Card, c.want) {
@@ -633,6 +662,31 @@ func TestTheAppSaysOnceAtItsNextOpeningHowItsUpdateWent(t *testing.T) {
 				t.Fatalf("opened once more it says %+v, %+v", got.Control, got.Card)
 			}
 		})
+	}
+}
+
+// The app opens after its update with nobody signed in, asking for its
+// passphrase, say: what it says of the update stays until somebody has
+// unlocked it, and leaves by itself from then on.
+func TestWhatTheAppIsNowStaysUntilSomebodyUnlocksIt(t *testing.T) {
+	a := newApp(t, t.TempDir(), offline())
+	newUpdating(t, a)
+	a.Release = "0.0.2"
+	a.locks(t)
+	if err := errors.Join(a.keepAsked(asked{From: "0.0.1", To: "0.0.2"}), os.WriteFile(a.UpdateRecord, []byte(AppIs("0.0.2")+"\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	a.BeginUpdates()
+	want := lineCard("The app is now 0.0.2.")
+	want.Stays = true
+	if got := a.shown(t, carded(cardLine)).Card; !reflect.DeepEqual(got, want) {
+		t.Fatalf("locked, the card is %+v, want %+v", got, want)
+	}
+	a.unlocks(t)
+	want.Stays = false
+	got := a.shown(t, func(r updateRead) bool { return r.Card == nil || !r.Card.Stays }).Card
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("unlocked, the card is %+v, want %+v", got, want)
 	}
 }
 
@@ -672,8 +726,12 @@ func TestTheAppOpenedWhileItsUpdateInstalledOffersTheRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	u.runsLock.Store(true)
+	a.LooksItself = false
 	a.BeginUpdates()
 	a.shown(t, labelled("Restarting"))
+	if _, err := a.look(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	u.runsLock.Store(false)
 	got := a.shown(t, func(r updateRead) bool { return r.Card != nil })
 	if want := (&UpdateCard{Kind: cardRestart, Says: []string{"Restart the app to finish the update to 0.0.2."}, Step: StepApp}); !reflect.DeepEqual(got.Card, want) {
@@ -685,7 +743,6 @@ func TestTheAppOpenedWhileItsUpdateInstalledOffersTheRestart(t *testing.T) {
 	if _, untold := a.askedFor(); !untold {
 		t.Fatal("the app opened next would say nothing")
 	}
-	within(t, func() bool { u.mu.Lock(); defer u.mu.Unlock(); return u.looked == 1 })
 	a.CloseCard()
 	a.shown(t, labelled("Restart app"))
 	a.Press(StepApp)
@@ -860,7 +917,7 @@ func TestABoxUpdatesOnlyWhileUnlocked(t *testing.T) {
 	u.newest = "0.0.2"
 	b.openBox(t, localAddress)
 	b.BeginUpdates()
-	within(t, func() bool { u.mu.Lock(); defer u.mu.Unlock(); return u.looked == 1 })
+	within(t, func() bool { u.mu.Lock(); defer u.mu.Unlock(); return u.looked >= 1 })
 	if got := b.shown(t, func(updateRead) bool { return true }); got.Control != nil {
 		t.Fatalf("a locked box shows %+v", got.Control)
 	}

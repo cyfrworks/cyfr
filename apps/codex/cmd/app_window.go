@@ -216,9 +216,11 @@ func (installedRoad) fetch(context.Context, io.Writer, string, string) (*staged,
 	return &staged{}, nil
 }
 func (installedRoad) elevate(io.Writer, string, bool) (func(), error) { return func() {}, nil }
-func (installedRoad) replace(io.Writer, *staged, bool) error          { return nil }
-func (installedRoad) finish(io.Writer, *staged, bool) error           { return nil }
-func (installedRoad) closesTheBox() ([]string, []string)              { return nil, nil }
+func (installedRoad) replace(_ io.Writer, _ *staged, _ bool, closeApp func() error) error {
+	return closeApp()
+}
+func (installedRoad) finish(io.Writer, *staged, bool) error { return nil }
+func (installedRoad) restartsTheBox() []string              { return nil }
 
 // windowRefusal is why the app's own update to target was refused with err,
 // in one sentence for the person, and the command they have to run instead
@@ -237,6 +239,8 @@ func windowRefusal(err error, target string) (why, command string) {
 	case errors.As(err, &unelevated):
 		hand := byHand(target, "", unelevated)
 		return hand.Refused + strings.Join(hand.Says, " "), hand.Terminal
+	case errors.Is(err, errInstallerHeld):
+		return "Another program on this computer is installing software. Try again once it has finished.", ""
 	}
 	switch app := machine.appRelease(); app {
 	case target:

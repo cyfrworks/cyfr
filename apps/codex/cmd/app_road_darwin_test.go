@@ -120,8 +120,16 @@ func TestTheMacRoadSwapsTheWholeApp(t *testing.T) {
 	r, _ := macRoadOn(t, "1.0.0")
 	writeFile(t, filepath.Join(r.apps, macStaging(1), "Contents", "Info.plist"), "a crash's leftover")
 	s := macDMG(t, macApp(t, t.TempDir(), "1.1.0"), "1.1.0")
-	if err := r.replace(&bytes.Buffer{}, s, false); err != nil {
+	// The app is open until the new one is copied and checked.
+	closedAt := ""
+	if err := r.replace(&bytes.Buffer{}, s, false, func() error {
+		closedAt = machine.appRelease() + " " + strings.Join(macApps(t, r), " ")
+		return nil
+	}); err != nil {
 		t.Fatal(err)
+	}
+	if want := "1.0.0 " + macStaging(os.Getpid()) + " CYFR.app"; closedAt != want {
+		t.Errorf("the app was closed with %q in place, want %q", closedAt, want)
 	}
 	if got := machine.appRelease(); got != "1.1.0" {
 		t.Errorf("the installed app answers %q after the swap, want 1.1.0", got)
@@ -142,7 +150,7 @@ func TestTheMacRoadSwapsTheWholeApp(t *testing.T) {
 func TestTheMacRoadPutsTheAppBackOrReplacesNothing(t *testing.T) {
 	r, _ := macRoadOn(t, "1.0.0")
 	s := macDMG(t, macApp(t, t.TempDir(), "1.1.0"), "1.1.0")
-	if err := r.replace(&bytes.Buffer{}, s, false); err != nil {
+	if err := r.replace(&bytes.Buffer{}, s, false, func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.finish(&bytes.Buffer{}, s, false); err != nil {
@@ -153,7 +161,10 @@ func TestTheMacRoadPutsTheAppBackOrReplacesNothing(t *testing.T) {
 	changed := macApp(t, t.TempDir(), "1.1.0")
 	writeFile(t, filepath.Join(changed, "Contents", "Resources", "cyfr"), "#!/bin/sh\necho 'cyfr version 6.6.6'\n")
 	s = macDMG(t, changed, "1.1.0")
-	if err := r.replace(&bytes.Buffer{}, s, false); err == nil || !strings.Contains(err.Error(), "the new app's signature was refused") {
+	if err := r.replace(&bytes.Buffer{}, s, false, func() error {
+		t.Error("the app was closed for an app that did not verify")
+		return nil
+	}); err == nil || !strings.Contains(err.Error(), "the new app's signature was refused") {
 		t.Errorf("a new app changed after signing answered %v", err)
 	}
 	if err := r.finish(&bytes.Buffer{}, s, false); err != nil {
