@@ -18,6 +18,8 @@ type Question struct {
 	ID   string
 	// Kind is QuestionPermission, QuestionChoice or QuestionForm.
 	Kind string
+	// Text is the program's words: a permission's and a choice's always, a
+	// form's only where the program gives some beyond its fields' titles.
 	Text string
 	// Decline says the program documents a way to decline or cancel the
 	// question beside its options.
@@ -77,7 +79,7 @@ var ErrNotCarried = errors.New("a question the wire cannot carry")
 // one the wire does not take.
 func (q Question) Event() (*Event, error) {
 	e := NewEvent("question").Set("gen", q.Gen).SetOptional("work", q.Work).Set("question", q.ID).
-		Set("kind", q.Kind).Set("text", q.Text).Set("decline", q.Decline)
+		Set("kind", q.Kind).SetOptional("text", q.Text).Set("decline", q.Decline)
 	if q.Options != nil {
 		e.Set("options", q.Options)
 	}

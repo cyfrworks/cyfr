@@ -167,7 +167,7 @@ defmodule Opus.Brain.Wire do
       {~w(t gen ask name arguments), ~w(work),
        %{"gen" => :count, "work" => :id, "ask" => :id, "name" => :string, "arguments" => :object}},
     "question" =>
-      {~w(t gen question kind text decline), ~w(work options form about),
+      {~w(t gen question kind decline), ~w(work text options form about),
        %{
          "gen" => :count,
          "work" => :id,
@@ -507,13 +507,19 @@ defmodule Opus.Brain.Wire do
     end
   end
 
-  # A question carries options beside a permission or a choice, a form
-  # beside a form alone, and what it is about beside a permission alone.
+  # A question carries words and options beside a permission or a choice,
+  # a form beside a form alone, with words only where the program gives
+  # some beyond its fields, and what it is about beside a permission alone.
   defp one_measure?(%{"t" => "question", "kind" => kind} = question) do
     case kind do
-      "permission" -> is_map_key(question, "options") and not is_map_key(question, "form")
-      "choice" -> is_map_key(question, "options") and not has_any?(question, ~w(form about))
-      "form" -> is_map_key(question, "form") and not has_any?(question, ~w(options about))
+      "permission" ->
+        has_all?(question, ~w(text options)) and not is_map_key(question, "form")
+
+      "choice" ->
+        has_all?(question, ~w(text options)) and not has_any?(question, ~w(form about))
+
+      "form" ->
+        is_map_key(question, "form") and not has_any?(question, ~w(options about))
     end
   end
 
@@ -529,6 +535,7 @@ defmodule Opus.Brain.Wire do
   defp one_measure?(_message), do: true
 
   defp has_any?(message, keys), do: Enum.any?(keys, &Map.has_key?(message, &1))
+  defp has_all?(message, keys), do: Enum.all?(keys, &Map.has_key?(message, &1))
 
   defp named?(event),
     do: Map.has_key?(event, "version") == event["program"] in ~w(outdated available)

@@ -237,7 +237,7 @@ var Events = map[string]Spec{
 		map[string]fieldType{"gen": tCount, "work": tID, "call": tID, "name": tString, "kind": tKind, "phase": tPhase, "detail": tDetail}},
 	"ask": {[]string{"t", "gen", "ask", "name", "arguments"}, []string{"work"},
 		map[string]fieldType{"gen": tCount, "work": tID, "ask": tID, "name": tString, "arguments": tObject}},
-	"question": {[]string{"t", "gen", "question", "kind", "text", "decline"}, []string{"work", "options", "form", "about"},
+	"question": {[]string{"t", "gen", "question", "kind", "decline"}, []string{"work", "text", "options", "form", "about"},
 		map[string]fieldType{"gen": tCount, "work": tID, "question": tID, "kind": tQuestionKind, "text": tText, "decline": tBoolean,
 			"options": tOptions, "form": tForm, "about": tAbout}},
 	"unasked": {[]string{"t", "gen", "question"}, []string{"work"},
@@ -460,16 +460,17 @@ func messageOK(t string, members map[string]json.RawMessage, s Spec) bool {
 	return true
 }
 
-// questionOK says whether a question's members stand together: options
-// beside a permission or a choice, a form beside a form alone, and what it
+// questionOK says whether a question's members stand together: words and
+// options beside a permission or a choice, a form beside a form alone, its
+// words only where the program gives some beyond its fields, and what it
 // is about beside a permission alone.
 func questionOK(members map[string]json.RawMessage) bool {
 	has := func(name string) bool { _, ok := members[name]; return ok }
 	switch Str(members, "kind") {
 	case QuestionPermission:
-		return has("options") && !has("form")
+		return has("text") && has("options") && !has("form")
 	case QuestionChoice:
-		return has("options") && !has("form") && !has("about")
+		return has("text") && has("options") && !has("form") && !has("about")
 	case QuestionForm:
 		return has("form") && !has("options") && !has("about")
 	}

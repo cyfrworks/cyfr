@@ -3563,7 +3563,6 @@ defmodule Aqua.ProgramTest do
       form = %{
         "question" => "f1",
         "kind" => "form",
-        "text" => "Which colour, and your token?",
         "decline" => true,
         "form" => %{
           "fields" => [
@@ -3580,6 +3579,9 @@ defmodule Aqua.ProgramTest do
       }
 
       %{turn: turn, loop: loop, input: input, row: asked} = asking!(ctx, thread, row, fake, form)
+      # Its program gave no words beyond its fields: the row holds none.
+      assert asked.content == ""
+      refute Map.has_key?(Tape.payload(asked), "text")
       values = %{"colour" => "teal", "token" => "tok-secret-4f2"}
       assert :ok = Tape.reply(ctx, thread.id, asked.id, %{outcome: "submitted", form: values})
 

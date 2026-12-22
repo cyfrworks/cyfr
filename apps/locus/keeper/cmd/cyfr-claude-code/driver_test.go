@@ -757,10 +757,11 @@ func TestAPermissionIsTheSDKsOwnOptionsAndWaitsForItsPerson(t *testing.T) {
 	}
 }
 
-// AskUserQuestion is one form, a field per question in its words, a single
-// pick and a multi-select each with the person's own words beside the
-// options; the answers go back keyed by the question, as the SDK documents,
-// and declining denies the call.
+// AskUserQuestion is one form with no words above its fields, a field per
+// question, its words said once as the title and its short header not
+// passed on, a single pick and a multi-select each with the person's own
+// words beside the options; the answers go back keyed by the question, as
+// the SDK documents, and declining denies the call.
 func TestClaudesQuestionsAreOneFormAndTheirAnswersGoBackKeyedByTheQuestion(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
@@ -773,10 +774,10 @@ func TestClaudesQuestionsAreOneFormAndTheirAnswersGoBackKeyedByTheQuestion(t *te
 		return out
 	}
 	want := map[string]any{"fields": []any{
-		map[string]any{"name": "q1", "title": "Which colour?", "type": "enum", "description": "Colour", "required": true, "options": options("Red", "Blue"), "other": true},
-		map[string]any{"name": "q2", "title": "Which sizes?", "type": "enums", "description": "Sizes", "required": true, "options": options("S", "L"), "other": true},
+		map[string]any{"name": "q1", "title": "Which colour?", "type": "enum", "required": true, "options": options("Red", "Blue"), "other": true},
+		map[string]any{"name": "q2", "title": "Which sizes?", "type": "enums", "required": true, "options": options("S", "L"), "other": true},
 	}}
-	if q["kind"] != "form" || q["text"] != "Which colour?\nWhich sizes?" || q["decline"] != true || !reflect.DeepEqual(q["form"], want) {
+	if q["kind"] != "form" || q["text"] != nil || q["decline"] != true || !reflect.DeepEqual(q["form"], want) {
 		t.Fatalf("the questions are one form: %v", q)
 	}
 	given := replied(t, s, q, map[string]any{"outcome": "submitted", "form": map[string]any{"q1": "Teal, my own", "q2": []any{"S", "L"}}})
