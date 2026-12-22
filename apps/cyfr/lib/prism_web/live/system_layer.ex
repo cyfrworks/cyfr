@@ -3215,7 +3215,7 @@ defmodule PrismWeb.SystemLayer do
           :if={@shown}
           class={
             [
-              "relative space-y-4 overflow-y-auto rounded-2xl bg-surface-raised px-5 pt-4 pb-6 shadow-xl sm:px-7",
+              "relative scroll-pb-20 space-y-4 overflow-y-auto rounded-2xl bg-surface-raised px-5 pt-4 shadow-xl sm:px-7",
               # A question leaves Aqua room over its edge, above and, the card
               # being centred, below.
               if(@shown.kind == :question,
@@ -3325,18 +3325,29 @@ defmodule PrismWeb.SystemLayer do
             myself={@myself}
           />
 
-          <.footer
-            prompt={@shown}
-            no={@no}
-            act={@act}
-            panel={@panel}
-            myself={@myself}
-            id={@id}
-          />
+          <%!-- The card's foot stays while the rest scrolls under it, so its
+              no is in view however much the card shows. --%>
+          <div
+            class={[
+              "sticky bottom-0 space-y-4 bg-surface-raised pt-1 pb-6",
+              "before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4",
+              "before:bg-linear-to-t before:from-surface-raised before:to-transparent"
+            ]}
+            data-test="prompt-foot"
+          >
+            <.footer
+              prompt={@shown}
+              no={@no}
+              act={@act}
+              panel={@panel}
+              myself={@myself}
+              id={@id}
+            />
 
-          <p :if={@next != []} class="text-label text-text-secondary">
-            {waiting(@next)}
-          </p>
+            <p :if={@next != []} class="text-label text-text-secondary">
+              {waiting(@next)}
+            </p>
+          </div>
         </div>
       </dialog>
 
@@ -3871,7 +3882,7 @@ defmodule PrismWeb.SystemLayer do
   # The card's one footer: on the left its no, on the right its one act.
   defp footer(assigns) do
     ~H"""
-    <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+    <div class="flex flex-wrap items-center justify-between gap-2">
       <button
         type="button"
         phx-click={@no.event}
