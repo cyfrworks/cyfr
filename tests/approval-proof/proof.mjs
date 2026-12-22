@@ -16,7 +16,8 @@
 //                      manifest's need; the tincture's run asks its
 //                      credential line, the card offers both entries with
 //                      the default suggested and none checked, and no
-//                      allow until she checks one; "This time only" with
+//                      allow until she checks one, then every answer in
+//                      view on a phone; "This time only" with
 //                      OpenAI Home, which she checks, lets that call use
 //                      it, inside its destination alone
 //   answer_scope       the same run's next call asks again, its card again
@@ -110,6 +111,8 @@ const CARD = {
   callerRow: '[data-test="question-caller-row"]',
   callerRowName: "legend",
   dismiss: 'button[data-test="prompt-dismiss"]',
+  scroller: '[data-kind="question"]',
+  details: 'details[data-test="question-details"]',
   once: "allow_once",
   always: "allow_always_this_caller",
 };
@@ -754,6 +757,46 @@ async function answerCard(page, ref, choice) {
   }, { timeoutMs: 30_000, stepMs: 100, what: "the card answered and gone" }).then(() => true).catch(() => false);
 }
 
+// The answers of the open card a phone does not show whole and pressable
+// before a scroll, at each size a phone holds, Details closed and then open:
+// each by its size, Details and words, so none is an empty list. The page's
+// own viewport and a closed Details are put back.
+const PHONES = [{ width: 390, height: 667 }, { width: 360, height: 640 }];
+async function hiddenInHand(page) {
+  const summary = page.locator(`${CARD.dialog} ${CARD.details} > summary`);
+  const hidden = [];
+  for (const open of [false, true]) {
+    if (open) await summary.click();
+    for (const phone of PHONES) {
+      await page.setViewportSize(phone);
+      const seen = await page.evaluate(async (c) => {
+        const card = document.querySelector(`${c.dialog} ${c.scroller}`);
+        card.scrollTop = 0;
+        await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)));
+        const edge = card.getBoundingClientRect();
+        return {
+          opened: card.querySelector(c.details).open,
+          answers: [...card.querySelectorAll(`${c.choice}, ${c.dismiss}`)].map((button) => {
+            const at = button.getBoundingClientRect();
+            const middle = at.left + at.width / 2;
+            return {
+              answer: button.textContent.trim(),
+              whole: at.top >= edge.top && at.bottom <= edge.bottom &&
+                [at.top + 2, at.bottom - 2].every((y) => button.contains(document.elementFromPoint(middle, y))),
+            };
+          }),
+        };
+      }, CARD);
+      const where = `${phone.width}x${phone.height}, Details ${open ? "open" : "closed"}`;
+      if (seen.opened !== open || seen.answers.length !== 3) hidden.push(`${where}: not the card expected`);
+      hidden.push(...seen.answers.filter((a) => !a.whole).map((a) => `${where}: ${a.answer}`));
+    }
+  }
+  await page.setViewportSize(viewport);
+  await summary.click();
+  return hidden;
+}
+
 // The card a step expects: the question `ref`'s credential line of the
 // reagent `kind`, open, asked by the tincture or by her (`caller` null),
 // offering `entries` in their order, and both choices in the caller's
@@ -1014,6 +1057,7 @@ async function main() {
     const cardA1Html = await page.content();
     const homeChecked = await checkEntry(page, HOME);
     const cardA1Checked = shownCard(await readCard(page));
+    const hiddenA1 = await hiddenInHand(page);
     const answeredA1 = await answerCard(page, refA1, CARD.once);
     const decidedA1 = await decisionOf(a1);
     // Its use admits a request inside OpenAI Home's destination, read by the
@@ -1035,7 +1079,8 @@ async function main() {
     const choicesState = await stateHolds();
     record.account_choices = {
       published, passkey, vault: { work: madeWork, home: madeHome }, ids, sent, admitted, asked: askedA1,
-      card: cardA1, home_checked: homeChecked, card_checked: cardA1Checked, answered: answeredA1,
+      card: cardA1, home_checked: homeChecked, card_checked: cardA1Checked,
+      hidden_in_hand: hiddenA1, answered: answeredA1,
       decided: decidedA1, uses: usedA1,
       roots: ROOT, state: choicesState.compared,
     };
@@ -1053,6 +1098,7 @@ async function main() {
         same(cardA1Checked, cardExpected(refA1, "openai", NAME, [
           offered(HOME, { checked: true }), offered(WORK, { suggested: true }),
         ])) &&
+        same(hiddenA1, []) &&
         answeredA1 && same(decidedA1, allowedWith(HOME)) &&
         same(usedA1, [
           admittedBy(usesA1[0], openaiFields),
@@ -1064,7 +1110,8 @@ async function main() {
         "OpenAI Work suggested, none checked and no allow until she checks one; \"This time only\" with OpenAI " +
         "Home, which she checks, allows that call, whose use is admitted inside its destination and refused " +
         "outside it; the whole state is the model",
-      { admitted, asked: askedA1, card: cardA1, card_checked: cardA1Checked, decided: decidedA1, uses: usedA1,
+      { admitted, asked: askedA1, card: cardA1, card_checked: cardA1Checked, hidden_in_hand: hiddenA1,
+        decided: decidedA1, uses: usedA1,
         state: choicesState.compared })) {
       return;
     }

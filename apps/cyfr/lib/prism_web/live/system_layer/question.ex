@@ -789,21 +789,38 @@ defmodule PrismWeb.SystemLayer.Question do
   @doc """
   The choices `offered` names (`offered/1`, as the layer draws them), each
   sending `question_answer` with its name, under the question "Allow
-  this?", in a group named for the caller that started the run.
+  this?", in a group named for the caller that started the run. In the
+  hand their row stays above the card's foot while the rest scrolls: the
+  group and what holds it draw no box there, so the row sticks within the
+  whole card.
   """
   def choices(assigns) do
     ~H"""
-    <div :if={@offered != []} class="space-y-3" data-test="question-choices">
+    <div
+      :if={@offered != []}
+      class="space-y-3 max-desk:contents"
+      data-test="question-choices"
+    >
       <p class="text-read font-semibold" data-test="question-ask">Allow this?</p>
 
-      <fieldset class="min-w-0 border-0 p-0" data-test="question-caller-row">
+      <fieldset
+        class="min-w-0 border-0 p-0 max-desk:contents"
+        data-test="question-caller-row"
+      >
         <legend class="mb-2 text-note text-text-secondary [overflow-wrap:anywhere]">
           <.group_name
             caller={@prompt.subject.caller}
             caller_name={caller_name(@prompt.subject)}
           />
         </legend>
-        <div class="grid grid-cols-2 gap-2 sm:flex sm:flex-nowrap">
+        <div class={[
+          "grid grid-cols-2 gap-2 sm:flex sm:flex-nowrap",
+          "max-desk:sticky max-desk:bottom-(--card-foot) max-desk:z-10 max-desk:bg-surface-raised",
+          "max-desk:pb-2 max-desk:last:mb-2",
+          "max-desk:before:pointer-events-none max-desk:before:absolute max-desk:before:inset-x-0",
+          "max-desk:before:bottom-full max-desk:before:h-2 max-desk:before:bg-linear-to-t",
+          "max-desk:before:from-surface-raised max-desk:before:to-transparent"
+        ]}>
           <.option
             :for={name <- @offered}
             prompt={@prompt}
@@ -816,7 +833,7 @@ defmodule PrismWeb.SystemLayer.Question do
         </div>
         <p
           :if={always_offered?(@offered)}
-          class="mt-2 text-label text-text-secondary [overflow-wrap:anywhere]"
+          class="mt-2 text-label text-text-secondary [overflow-wrap:anywhere] max-desk:mt-0 max-desk:mb-4"
           data-test="question-always-covers"
         >
           {always_words(@prompt)}
