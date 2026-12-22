@@ -276,8 +276,8 @@ defmodule Aqua.Loop.Turn do
 
   defp requests(_ctx, _thread), do: []
 
-  # A request whose member waits on its person for a question its program
-  # asked says so: Aqua is told whom it waits for, never the question.
+  # A request whose member waits on its person's answer, to its program's
+  # question or to a permission card, says so: Aqua is told whom it waits for, never the question.
   defp asking(_ctx, _thread_id, []), do: []
 
   defp asking(ctx, thread_id, rows) do

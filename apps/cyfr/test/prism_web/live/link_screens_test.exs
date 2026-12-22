@@ -122,8 +122,8 @@ defmodule PrismWeb.LinkScreensTest do
       assert %{tunnel_key: nil, thread_id: nil, name: "ada"} = invitation_of(code)
     end
 
-    test "with a browser address beside the link, the box offers the CYFR app's and a " <>
-           "browser's, the app's first, each its own link, code and buttons, one code",
+    test "with a browser address beside the link, the box offers a browser's and the CYFR " <>
+           "app's, the browser's first and chosen, each its own link, code and buttons, one code",
          %{conn: conn} do
       link!(@link)
       Cyfr.Test.SanctumValues.browser!({:tailnet, "https://cyfr.tail1234.ts.net"})
@@ -133,7 +133,7 @@ defmodule PrismWeb.LinkScreensTest do
       {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
       view |> form("#invitation-form", %{"name" => ""}) |> render_submit()
 
-      assert [{"app", "true", "For the CYFR app"}, {"browser", "false", "For a browser or phone"}] =
+      assert [{"browser", "true", "For a browser or phone"}, {"app", "false", "For the CYFR app"}] =
                view
                |> element(~s([data-test="invitation-ways"][role="radiogroup"]))
                |> render()
@@ -150,10 +150,10 @@ defmodule PrismWeb.LinkScreensTest do
       assert String.starts_with?(browser, "https://cyfr.tail1234.ts.net/invite#")
       assert List.last(String.split(app, "#")) == List.last(String.split(browser, "#"))
 
-      # The app's panel shows; the browser's is hidden until chosen, and
-      # holds its own code, sentence and buttons.
-      refute has_element?(view, ~s([data-qr-panel][data-way="app"].hidden))
-      assert has_element?(view, ~s([data-qr-panel][data-way="browser"].hidden))
+      # The browser's panel shows, with its own code, sentence and buttons;
+      # the app's is hidden until chosen.
+      refute has_element?(view, ~s([data-qr-panel][data-way="browser"].hidden))
+      assert has_element?(view, ~s([data-qr-panel][data-way="app"].hidden))
       assert has_element?(view, ~s([data-test="invitation-browser-qr"] svg))
 
       assert view |> element(~s([data-test="invitation-browser-how"])) |> render() |> words() ==
@@ -172,16 +172,16 @@ defmodule PrismWeb.LinkScreensTest do
       # Choosing shows that one's panel and checks its radio, the other's hidden.
       [choose] =
         view
-        |> element(~s([data-test="invitation-way"][data-way="browser"]))
+        |> element(~s([data-test="invitation-way"][data-way="app"]))
         |> render()
         |> LazyHTML.from_fragment()
         |> LazyHTML.attribute("phx-click")
 
       [show] = Regex.run(~r/\["show",\{[^}]*\}/, choose)
-      assert show =~ ~r/"to":"#invitation-new-[^"]+-browser"/
+      assert show =~ ~r/"to":"#invitation-new-[^"]+-app"/
       # Its panel keeps its layout, the code beside its text: a flex row.
       assert show =~ ~s("display":"flex")
-      assert choose =~ ~r/\["hide",\{"to":"#invitation-new-[^"]+-app"/
+      assert choose =~ ~r/\["hide",\{"to":"#invitation-new-[^"]+-browser"/
     end
 
     test "Settings tells the inviter when nobody has the @name yet", %{conn: conn} do

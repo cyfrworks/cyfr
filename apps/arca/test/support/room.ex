@@ -12,6 +12,7 @@ defmodule Arca.Test.Room do
   not land.
   """
 
+  import Ecto.Query, only: [from: 2]
   import ExUnit.Assertions
 
   alias Arca.ThreadStorage, as: Threads
@@ -288,6 +289,101 @@ defmodule Arca.Test.Room do
   def stop(actor, thread_id),
     do: TurnStorage.stop_work(actor, thread_id, Map.put(@grant, :error, "stopped"))
 
+  @doc "A permission card of a step of `turn`'s that waits on its person: its row."
+  @spec card_of_step!(Prima.Actor.t(), map(), map()) :: map()
+  def card_of_step!(actor, turn, attrs \\ %{}),
+    do: permission!(actor, %{turn_id: turn.id, step_id: "stp_1"}, attrs)
+
+  @doc "A permission card of a run `turn` started that waits on its person: its row."
+  @spec card_of_run!(Prima.Actor.t(), map(), map()) :: map()
+  def card_of_run!(actor, turn, attrs \\ %{}) do
+    id = Prima.UUID7.generate_id("exec")
+
+    {:ok, %{attempt: attempt}} =
+      Arca.Execution.admit(
+        actor.instance,
+        %{
+          id: id,
+          root_execution_id: id,
+          reference: "r:acme.tables:1.0.0",
+          user_id: actor.user_id,
+          athanor_id: actor.athanor_id,
+          function: "api#run",
+          origin: :interactive
+        },
+        boot_id: "node@test",
+        lease_until: DateTime.add(DateTime.utc_now(), 120, :second),
+        grant: Arca.Test.Actor.grant(actor.athanor_id),
+        verify: &Arca.Test.Actor.admits/1
+      )
+
+    from(e in Arca.Schemas.Execution, where: e.id == ^id)
+    |> Arca.Repo.update_all(set: [turn_id: turn.id])
+
+    permission!(
+      actor,
+      %{
+        execution_id: id,
+        attempt_id: attempt.attempt,
+        root_execution_id: id,
+        ask_no: 1,
+        release_digest: Prima.Digest.sha256("release")
+      },
+      attrs
+    )
+  end
+
+  defp permission!(actor, asked_by, attrs) do
+    {:ok, row} =
+      Arca.Questions.admit(
+        actor,
+        %{
+          ref: Prima.UUID7.generate_id("q"),
+          request_digest: String.duplicate("a", 64),
+          reagent_ref: "r:acme.tables:1.0.0",
+          user_id: actor.user_id,
+          line: "tool notes.keep",
+          title: "tool",
+          summary: "Aqua asks to call notes.keep",
+          operation: "notes.keep",
+          masked: false,
+          caller: "person",
+          deadline: DateTime.add(DateTime.utc_now(), 24 * 60 * 60, :second),
+          state: "open"
+        }
+        |> Map.merge(asked_by)
+        |> Map.merge(attrs)
+      )
+
+    row
+  end
+
+  @doc "The person allows a permission card."
+  @spec allowed!(Prima.Actor.t(), map()) :: map()
+  def allowed!(actor, card) do
+    {:ok, row} = Arca.Questions.answer(actor, card.ref, "allowed", nil, verify: fn -> :ok end)
+    row
+  end
+
+  @doc "A card's deadline comes with no answer: the database's clock reads past it."
+  @spec run_out!(Prima.Actor.t(), map()) :: :ok
+  def run_out!(_actor, card) do
+    {1, _} =
+      from(q in Arca.Schemas.Question, where: q.ref == ^card.ref)
+      |> Arca.Repo.update_all(set: [deadline: DateTime.add(DateTime.utc_now(), -1, :second)])
+
+    :ok
+  end
+
+  @doc "The run that asked by `card` ends, which closes the card: what closed."
+  @spec run_ended!(Prima.Actor.t(), map()) :: [map()]
+  def run_ended!(actor, card) do
+    {:ok, [_] = closed} =
+      Arca.Repo.transaction(fn -> Arca.Questions.close_run!(actor, card.execution_id) end)
+
+    closed
+  end
+
   @doc "`turn` as its row stands now."
   @spec turn(Prima.Actor.t(), map()) :: map()
   def turn(actor, %{id: id}) do
@@ -312,8 +408,6 @@ defmodule Arca.Test.Room do
   """
   @spec reports(Prima.Actor.t()) :: [map()]
   def reports(%Prima.Actor{athanor_id: athanor_id}) do
-    import Ecto.Query, only: [from: 2]
-
     from(m in Arca.Schemas.Message,
       join: t in Arca.Schemas.Thread,
       on: t.id == m.thread_id and t.athanor_id == m.athanor_id,

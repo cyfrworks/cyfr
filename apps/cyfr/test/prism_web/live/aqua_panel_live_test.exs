@@ -1278,6 +1278,41 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "a permission card of a job, its own or a crew member's, reads Needs you on the job's row " <>
+         "at once, and one of today's on Today's; each stops as it is answered",
+       %{conn: conn, me: me} do
+    actor = Sanctum.Context.actor(me)
+    work = workspace!(me, "Trip")
+    today = today!(me)
+    member = Cyfr.Test.SeedBundle.seat_member()
+    {panel, _html} = open_panel(settled_desktop!(conn))
+    pick_own!(panel, work)
+    on_thread!(child!(panel, "aqua-panel-pane"), work.id)
+    # Begun once the thread is open: its runner, starting, ends a turn no
+    # loop runs.
+    own = at_work!(me, work)
+    [crews, todays] = for room <- [work, today], do: crew_turn!(actor, room, member)
+
+    for {turn, row} <- [{own, work.id}, {crews, work.id}, {todays, "daily"}],
+        card <- [&Arca.Test.Room.card_of_step!/2, &Arca.Test.Room.card_of_run!/2] do
+      refute says(panel, row) =~ "Needs you"
+      asked = card.(actor, turn)
+      wait_until(fn -> says(panel, row) =~ "Needs you" end)
+      assert has_element?(panel, "#aqua-panel-waits") == (row == work.id)
+
+      Arca.Test.Room.allowed!(actor, asked)
+      wait_until(fn -> not (says(panel, row) =~ "Needs you") end)
+      refute has_element?(panel, "#aqua-panel-waits")
+    end
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  defp crew_turn!(actor, room, member) do
+    {_request, turn} = Arca.Test.Room.ask!(actor, room, member)
+    Arca.Test.Room.start!(actor, turn)
+  end
+
   test "in the hand Needs you stands under the head on both sides; pressed over the messages it turns to the canvas, where the card is and it leads nowhere",
        %{conn: conn, me: me} do
     _card = daily_asks!(me, "Call Ana?")

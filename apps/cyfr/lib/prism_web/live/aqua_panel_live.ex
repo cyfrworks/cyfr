@@ -118,9 +118,9 @@ defmodule PrismWeb.AquaPanelLive do
 
   Under the head a band says what the thread says of itself, a chip for
   each thing, and takes no room with nothing to say. What it says today is
-  Needs you, while a card on the canvas of the thread shown waits on the
-  person: a daily thread's, a workspace thread's, or its room's for a crew
-  member's. A press shows that canvas (`waits`).
+  Needs you, while a card on the canvas of the thread shown, a program's
+  question or a permission card of its work waits on the person: a daily
+  thread's, a workspace thread's, or its room's for a crew member's. A press shows that canvas (`waits`).
 
   On a thread of the person's athanor the panel is the thread, open as
   `PrismWeb.ThreadPaneLive`, which draws a daily thread as one timeline
@@ -2051,7 +2051,8 @@ defmodule PrismWeb.AquaPanelLive do
 
   # A daily or a workspace thread moved, was read or left: the list is read
   # again, and for a daily one whether today waits on its person, which a
-  # crew member's question there changes without a post of the room's.
+  # crew member's question there and a permission card change without a post
+  # of the room's.
   def handle_info(%ThreadListed{kind: kind}, %{assigns: %{phase: :ready}} = socket)
       when kind in [:daily, :workspace] do
     socket = read_list(socket)

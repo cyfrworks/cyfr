@@ -51,6 +51,13 @@ defmodule Arca.Questions do
   restore ends every open one and deletes every standing allow itself
   (`Arca.SecurityTransitions`).
 
+  An open question of a turn, its step's own or a run's it started, is a
+  wait on its person, which its thread reads as needing them
+  (`Arca.TurnStorage`'s "Workspace threads"): the write that opens one and
+  the write that answers or closes one asks that again in its own
+  transaction (`Arca.TurnStorage.card_moved!/2`), but a turn's end, which
+  asks it itself.
+
   ## Standing answers
 
   An answer's identity is the athanor, person, publisher, kind, name,
@@ -157,6 +164,7 @@ defmodule Arca.Questions do
              :ok <- key_free(actor.athanor_id, changeset.changes) do
           insert(changeset)
         end
+        |> moved(actor)
         |> Arca.Repo.committed()
       end)
     end)
@@ -165,6 +173,32 @@ defmodule Arca.Questions do
 
   def admit(actor, question) when athanor(actor) and is_map(question), do: {:error, :no_person}
   def admit(%Prima.Actor{}, question) when is_map(question), do: {:error, :no_athanor}
+
+  # The question just written, its thread told where it waits.
+  defp moved({:ok, %Question{state: "open"} = row}, actor) do
+    turns_told!(actor, [row])
+    {:ok, row}
+  end
+
+  defp moved(answer, _actor), do: answer
+
+  # The threads of the turns these questions are of read again whether they
+  # wait on their person: a step's question names its turn, a run's the run
+  # that carries it; one no turn started tells nobody.
+  # arca:db-raise-ok inside the caller's transaction
+  defp turns_told!(actor, questions) do
+    runs = for %{execution_id: id} when is_binary(id) <- questions, do: id
+
+    of_runs =
+      from(e in Execution, where: e.id in ^runs and not is_nil(e.turn_id), select: e.turn_id)
+      |> QueryHelpers.where_tenant(actor)
+      |> Arca.Repo.all()
+
+    for(%{turn_id: id} when is_binary(id) <- questions, do: id)
+    |> Enum.concat(of_runs)
+    |> Enum.uniq()
+    |> Enum.each(&Arca.TurnStorage.card_moved!(actor, &1))
+  end
 
   defp decided_at(%{state: state} = attrs, _now) when state in @waiting, do: attrs
   defp decided_at(attrs, now), do: Map.put(attrs, :decided_at, now)
@@ -393,6 +427,7 @@ defmodule Arca.Questions do
              {:ok, covered} <- stand(actor, standing, ref),
              :ok <- verify.(),
              :ok <- purged_run_goes(actor, question) do
+          if question.state == "open", do: turns_told!(actor, [question])
           {:ok, {answered, covered}}
         end
         |> Arca.Repo.committed()
@@ -703,6 +738,8 @@ defmodule Arca.Questions do
       |> where([q], q.ref in ^refs and q.execution_id in ^(runs -- standing))
       |> Arca.Repo.delete_all()
 
+    turns_told!(actor, Enum.filter(covered, &(&1.state == "open")))
+
     covered
     |> Enum.map(&%{ref: &1.ref, user_id: &1.user_id, deadline: &1.deadline, state: state})
     |> Enum.sort_by(& &1.ref)
@@ -945,6 +982,7 @@ defmodule Arca.Questions do
     |> QueryHelpers.where_tenant(actor)
     |> where([q], q.execution_id == ^execution_id and q.state == "open")
     |> close_open!()
+    |> tap(&if(&1 != [], do: turns_told!(actor, [%{execution_id: execution_id}])))
   end
 
   @doc """

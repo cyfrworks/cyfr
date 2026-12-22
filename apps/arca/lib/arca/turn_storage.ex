@@ -79,8 +79,10 @@ defmodule Arca.TurnStorage do
   there or in a crew thread (a post, a steer, an opening's delivery, a
   request, an answer); a turn's start, pause, recovery's pause, resume,
   report, skip and end; the person's stop (`stop_work/3`); a refused
-  opening (`refuse_opening/4`); a nudge; and a write of a card's rows
-  (`Arca.Cards`). The rule alone writes `workspace_state`, a copy kept
+  opening (`refuse_opening/4`); a nudge; a write of a card's rows
+  (`Arca.Cards`); and a question to the person that begins or ends its
+  wait, a program's (`commit_events/3`, `end_questions/3`) or a permission
+  card (`Arca.Questions`, `card_moved!/2`). The rule alone writes `workspace_state`, a copy kept
   for readers outside a transaction that no write or guard reads.
 
   Each turn records how it ended the room's work on its own row
@@ -103,8 +105,10 @@ defmodule Arca.TurnStorage do
   or opening; Aqua's opening and a page's call are none. In order, the
   thread reads:
 
-    1. `needs_you` while a card of it is visible and waiting, whatever
-       work runs;
+    1. `needs_you` while a card of it is visible and waiting, or a turn of
+       its work waits on the person's answer, to its program's question or
+       to a permission card of its own or of a run it started (`asking/2`),
+       whatever other work runs;
     2. `open` while work can run: a running turn that has not reported
        inside the window, a queued turn whose thread holds no paused
        turn, a request still waiting for its crew member's answer whose
@@ -1336,8 +1340,9 @@ defmodule Arca.TurnStorage do
 
   # The one rule of a workspace thread's state, which every write that may
   # move it asks under the room's locks: it waits on its person while a
-  # card of it is visible and waiting (`waiting_card?/2`), whatever work
-  # runs; otherwise it is the table over the room's one read (`room!/4`,
+  # card of it is visible and waiting (`waiting_card?/2`) or a turn of its
+  # work waits on their answer (`asking/2`), whatever other work runs;
+  # otherwise it is the table over the room's one read (`room!/4`,
   # `room_state/1`), where a `done` stands only while no task card of the
   # thread is open (`reported/3`).
   # arca:db-raise-ok inside the caller's transaction
@@ -1345,10 +1350,9 @@ defmodule Arca.TurnStorage do
          %Prima.Actor{athanor_id: athanor_id} = actor,
          %Thread{kind: "workspace"} = workspace
        ) do
-    if waiting_card?(athanor_id, workspace.id) or
-         waiting_question?(athanor_id, room_threads(athanor_id, workspace.id)),
-       do: "needs_you",
-       else: reported(room_state(room!(athanor_id, workspace)), actor, workspace)
+    if waiting_card?(athanor_id, workspace.id) or asking(actor, workspace.id) != [],
+      do: "needs_you",
+      else: reported(room_state(room!(athanor_id, workspace)), actor, workspace)
   end
 
   # A thread reported done with a task card still open, as its canvas
@@ -1535,17 +1539,23 @@ defmodule Arca.TurnStorage do
     |> Arca.Repo.exists?()
   end
 
-  # A program's question waits on its person in one of the room's
-  # threads, its own or a crew member's.
+  # The turns of the room `room_id`, its own and its crew members', that
+  # wait on their person's answer, by id: to a program's question, or to a
+  # permission card of the turn's own or of a run it started
+  # (`Arca.Questions.waiting_turns!/2`). The one reading of that wait: the
+  # state's, the nudge's and what a room says of its members.
   # arca:db-raise-ok inside the caller's transaction
-  defp waiting_question?(athanor_id, threads),
-    do: Arca.Repo.exists?(waiting_questions(athanor_id, threads))
+  defp asking(%Prima.Actor{athanor_id: athanor_id} = actor, room_id) do
+    questions =
+      from(m in Message,
+        where: m.athanor_id == ^athanor_id,
+        where: m.thread_id in subquery(room_threads(athanor_id, room_id)),
+        where: m.kind == "question" and m.status == "pending",
+        select: m.turn_id
+      )
 
-  defp waiting_questions(athanor_id, threads) do
-    from(m in Message,
-      where: m.athanor_id == ^athanor_id and m.thread_id in subquery(threads),
-      where: m.kind == "question" and m.status == "pending"
-    )
+    Arca.Repo.all(questions) ++
+      Arca.Questions.waiting_turns!(actor, open_ids(athanor_id, room_id))
   end
 
   @doc false
@@ -1587,7 +1597,7 @@ defmodule Arca.TurnStorage do
     Arca.Repo.Errors.bound!(actor)
 
     Arca.Repo.all(
-      from(t in open_work(athanor_id, room),
+      from(t in open_work(athanor_id, room.id),
         where: t.athanor_id == ^athanor_id,
         select: %{id: t.id, thread_id: t.thread_id}
       )
@@ -1634,14 +1644,14 @@ defmodule Arca.TurnStorage do
   # which reads Done once a running turn reported.
   # arca:db-raise-ok inside the caller's transaction
   defp work!(athanor_id, %Thread{} = room) do
-    turns = from(t in open_work(athanor_id, room), where: t.athanor_id == ^athanor_id)
+    turns = from(t in open_work(athanor_id, room.id), where: t.athanor_id == ^athanor_id)
     Arca.Repo.exists?(turns) or Arca.Repo.exists?(waiting(athanor_id, room.id))
   end
 
   # The open turns that are a room's work (`work!/2`), each reader
   # scoping them to its athanor.
-  defp open_work(athanor_id, %Thread{} = room) do
-    from(t in room_turns(athanor_id, room_threads(athanor_id, room.id)),
+  defp open_work(athanor_id, room_id) do
+    from(t in room_turns(athanor_id, room_threads(athanor_id, room_id)),
       where: t.status in ^@open
     )
   end
@@ -1830,6 +1840,32 @@ defmodule Arca.TurnStorage do
       nil ->
         :ok
     end
+  end
+
+  @doc false
+  # A permission card of the turn `turn_id`, or of a run it started, began
+  # or ended its wait (`Arca.Questions`): the state of the workspace thread
+  # the turn works in asked again, or, where its room is a daily thread,
+  # which has none, its person's list told, which reads whether one waits
+  # there (`question_waits?/2`). An in-transaction helper.
+  @spec card_moved!(Prima.Actor.t(), String.t()) :: :ok
+  # arca:db-raise-ok inside the caller's transaction
+  def card_moved!(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) do
+    Arca.Repo.Errors.bound!(actor)
+
+    from(c in Thread,
+      join: t in Turn,
+      on: t.thread_id == c.id and t.athanor_id == c.athanor_id,
+      where: c.athanor_id == ^athanor_id and t.id == ^turn_id
+    )
+    |> Arca.Repo.all()
+    |> Enum.each(fn thread ->
+      case work_of(athanor_id, thread) do
+        %Thread{} = workspace -> settle_work!(actor, workspace)
+        nil -> moved(actor, thread.parent_id || thread.id)
+      end
+    end)
   end
 
   @doc false
@@ -2041,8 +2077,7 @@ defmodule Arca.TurnStorage do
   # makes its silence mean stuck: the room's work that can run
   # (`room!/4`'s `live?`), a turn, a request its crew member has not
   # answered or an opening waiting for its turn, without its person: a turn
-  # waiting on their answer, to its program's question or to a permission
-  # card of its own or of a run it started, holds its thread as a paused one
+  # waiting on their answer (`asking/2`) holds its thread as a paused one
   # does. The state never says it: a thread whose last turn ended with no
   # report reads `open` with nothing left to hear from. `except` is a turn
   # read as though it were not there.
@@ -2052,18 +2087,12 @@ defmodule Arca.TurnStorage do
          %Thread{} = workspace,
          except \\ nil
        ) do
-    questions = waiting_questions(athanor_id, room_threads(athanor_id, workspace.id))
-
-    asking =
-      Arca.Repo.all(from(m in questions, select: m.turn_id)) ++
-        Arca.Questions.waiting_turns!(actor, open_ids(athanor_id, workspace))
-
-    room!(athanor_id, workspace, except, asking).live?
+    room!(athanor_id, workspace, except, asking(actor, workspace.id)).live?
   end
 
   # arca:db-raise-ok inside the caller's transaction
-  defp open_ids(athanor_id, %Thread{} = room) do
-    from(t in open_work(athanor_id, room), where: t.athanor_id == ^athanor_id, select: t.id)
+  defp open_ids(athanor_id, room_id) do
+    from(t in open_work(athanor_id, room_id), where: t.athanor_id == ^athanor_id, select: t.id)
     |> Arca.Repo.all()
   end
 
@@ -2395,7 +2424,7 @@ defmodule Arca.TurnStorage do
       ],
       &Arca.Repo.exists?/1
     ) or waits_past?(athanor_id, turns, since) or
-      Arca.Questions.wait_ended_since?(actor, open_ids(athanor_id, workspace), since, except)
+      Arca.Questions.wait_ended_since?(actor, open_ids(athanor_id, workspace.id), since, except)
   end
 
   # Whether a running turn of `turns` is in a wait it called for
@@ -5750,24 +5779,25 @@ defmodule Arca.TurnStorage do
   def question(%Prima.Actor{}, _thread_id, _row_id), do: {:error, :no_athanor}
 
   @doc """
-  Whether a program's question waits on its person in the room `room_id`
-  (a daily or a workspace thread) or in a crew member's thread under it:
-  what a room shows as needing its person beside a waiting card.
+  Whether a turn of the room `room_id` (a daily or a workspace thread) or
+  of a crew member's thread under it waits on its person's answer, to its
+  program's question or to a permission card: what a room shows as needing
+  its person beside a waiting card.
   """
   @spec question_waits?(Prima.Actor.t(), String.t()) :: {:ok, boolean()} | {:error, term()}
   def question_waits?(%Prima.Actor{athanor_id: athanor_id} = actor, room_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(room_id) do
     Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.question_waits?", fn ->
-      {:ok, waiting_question?(athanor_id, room_threads(athanor_id, room_id))}
+      {:ok, asking(actor, room_id) != []}
     end)
   end
 
   def question_waits?(%Prima.Actor{}, _room_id), do: {:error, :no_athanor}
 
   @doc """
-  The crew members of the room `room_id` whose own thread holds a program's
-  question waiting on its person, by name: what the room's open requests
-  say of each, never the question.
+  The crew members of the room `room_id` a turn of whose thread waits on
+  its person's answer, to its program's question or to a permission card,
+  by name: what the room's open requests say of each, never the question.
   """
   @spec members_asking(Prima.Actor.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
   def members_asking(%Prima.Actor{athanor_id: athanor_id} = actor, room_id)
@@ -5775,10 +5805,10 @@ defmodule Arca.TurnStorage do
     Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.members_asking", fn ->
       {:ok,
        Arca.Repo.all(
-         from(m in Message,
+         from(t in Turn,
            join: c in Thread,
-           on: c.id == m.thread_id and c.athanor_id == m.athanor_id,
-           where: m.athanor_id == ^athanor_id and m.kind == "question" and m.status == "pending",
+           on: c.id == t.thread_id and c.athanor_id == t.athanor_id,
+           where: t.athanor_id == ^athanor_id and t.id in ^asking(actor, room_id),
            where: c.kind == "crew" and c.parent_id == ^room_id,
            distinct: true,
            select: c.agent

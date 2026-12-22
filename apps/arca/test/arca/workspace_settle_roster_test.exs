@@ -4,8 +4,8 @@
 defmodule Arca.WorkspaceSettleRosterTest do
   @moduledoc """
   Every public function of every module under `apps/arca/lib` and
-  `apps/cyfr/lib` that writes, bulk-writes or deletes a turn, a message or
-  a thread, the rows a workspace thread's one rule reads
+  `apps/cyfr/lib` that writes, bulk-writes or deletes a turn, a message, a
+  thread or a permission question, the rows a workspace thread's one rule reads
   (`Arca.TurnStorage`'s "Workspace threads"), runs the one settle in its
   own transaction, or is rostered below by why what it writes moves no
   room's state. The writers are found by what they write, never by the
@@ -21,8 +21,8 @@ defmodule Arca.WorkspaceSettleRosterTest do
       built by, and the functions of its own module that build a query;
       an argument the function was handed is read as its whole body;
     * a **writer** is a function with a write of `Arca.Schemas.Turn`,
-      `Message` or `Thread`, or of the table `turns`, `messages` or
-      `threads`, or a call of `Arca.ThreadStorage.insert_message!/4`, or a
+      `Message`, `Thread` or `Question`, or of the table `turns`,
+      `messages`, `threads` or `questions`, or a call of `Arca.ThreadStorage.insert_message!/4`, or a
       call of a writer of its own module, or of an in-transaction writer
       (a name ending in `!`) of another;
     * a **settler** is a function that calls `settle_work!/2`,
@@ -31,7 +31,7 @@ defmodule Arca.WorkspaceSettleRosterTest do
 
   A new public writer fails until it settles or is rostered; a rostered
   one that no longer writes, or no longer settles, fails too. A function
-  that writes one of the three while it names another is rostered here
+  that writes one of the four while it names another is rostered here
   too, by what it writes. An exemption holds whatever attributes its
   function is handed: each says why none of them is a column the rule
   reads.
@@ -44,14 +44,23 @@ defmodule Arca.WorkspaceSettleRosterTest do
 
   @writes ~w(insert insert! insert_all update update! update_all delete delete! delete_all
              insert_or_update insert_or_update!)a
-  @schemas ~w(Turn Message Thread)a
-  @tables ~w(turns messages threads)
+  @schemas ~w(Turn Message Thread Question)a
+  @tables ~w(turns messages threads questions)
   @settles ~w(settle_work! settled! ended_work!)a
 
   # The public writers that run the one settle in their own transaction.
   @settling MapSet.new([
               {"Arca.Cards", "put/3"},
               {"Arca.Cards", "send/3"},
+              {"Arca.Execution", "end_descendants!/2"},
+              {"Arca.Execution", "end_turn_runs!/2"},
+              {"Arca.Execution", "mark_failed_if_running/4"},
+              {"Arca.Execution", "record_end/6"},
+              {"Arca.Execution", "settle_descendants!/2"},
+              {"Arca.Questions", "admit/2"},
+              {"Arca.Questions", "answer/5"},
+              {"Arca.Questions", "close_run!/2"},
+              {"Arca.Questions", "put_standing/3"},
               {"Arca.SecurityTransitions", "restore/2"},
               {"Arca.ThreadStorage", "append/3"},
               {"Arca.ThreadStorage", "delete/4"},
@@ -60,6 +69,7 @@ defmodule Arca.WorkspaceSettleRosterTest do
               {"Arca.TurnStorage", "accept_message/3"},
               {"Arca.TurnStorage", "append_turn_row/3"},
               {"Arca.TurnStorage", "cancel_open!/4"},
+              {"Arca.TurnStorage", "card_moved!/2"},
               {"Arca.TurnStorage", "end_call/4"},
               {"Arca.TurnStorage", "end_questions/3"},
               {"Arca.TurnStorage", "finish/4"},
@@ -89,6 +99,8 @@ defmodule Arca.WorkspaceSettleRosterTest do
     {"Arca.Cards", "settle!/3"} =>
       "a card's own rows: an in-transaction helper of a card's put and send, which settle",
     {"Arca.Cards", "settle_daily!/1"} => "a daily thread's cards: a daily thread has no state",
+    {"Arca.Execution", "delete_ids/3"} =>
+      "ended runs deleted with their questions, which each run's end closed: none still waits",
     {"Arca.FrameState", "put/4"} =>
       "a frame's state rows, found by their thread: no turn, row or thread",
     {"Arca.FrameState", "read/4"} =>
@@ -97,6 +109,12 @@ defmodule Arca.WorkspaceSettleRosterTest do
       "a frame's state rows, found by their thread: no turn, row or thread",
     {"Arca.Outbox", "prune/3"} =>
       "outbox records deleted, their thread read to keep one it still owes: no turn, row or thread",
+    {"Arca.Questions", "close_turn!/2"} =>
+      "a turn's step questions closed: an in-transaction helper of the turn's end, which settles",
+    {"Arca.Questions", "purge_runs!/2"} =>
+      "the questions of runs a purge removes: an in-transaction helper of `Arca.Execution.delete_ids/3`",
+    {"Arca.Questions", "purge_turns!/2"} =>
+      "the questions of turns a deletion removes: an in-transaction helper of the deletion, which settles",
     {"Arca.SecurityTransitions", "deny_user/3"} =>
       "a person's seats in shared threads: " <> @shared,
     {"Arca.SecurityTransitions", "remove_user/3"} =>

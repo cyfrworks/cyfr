@@ -289,30 +289,49 @@ defmodule Aqua.LoopTest do
     turn = accept!(ctx, daily, "hello")
     assert :completed = Task.await(run(ctx, turn), 30_000)
 
-    for member <- ~w(planner builder) do
-      {:ok, _request} =
-        Tape.accept(ctx, daily.id, %{
-          message: %{
-            author: Prima.Author.agent(),
-            sent_by: "aqua",
-            addressee: member,
-            status: "pending",
-            content: "Do the #{member}'s part"
-          }
-        })
-    end
+    {_request, planning} = Arca.Test.Room.ask!(actor, daily, "planner")
+    {_request, _turn} = Arca.Test.Room.ask!(actor, daily, "builder")
 
     # The planner's program asks its person, in the planner's own thread.
-    {:ok, crew} = Threads.crew_thread(actor, daily.id, "planner")
+    planning = Arca.Test.Room.start!(actor, planning)
 
-    {:ok, _asked} =
-      Threads.append(actor, crew.id, %{
-        author: Prima.Author.agent(),
-        sent_by: "planner",
-        kind: "question",
-        content: "Run the secret migration?",
-        status: "pending"
-      })
+    {:ok, _} =
+      Tape.commit_events(
+        ctx,
+        %{
+          thread: planning.thread_id,
+          agent: planning.agent,
+          turn: %{id: planning.id, fence: planning.fence}
+        },
+        %{
+          events: [
+            {:question,
+             %{
+               question: "q1",
+               kind: "choice",
+               text: "Run the secret migration?",
+               decline: false,
+               options: [%{"id" => "a", "label" => "A", "is" => "other"}],
+               gen: 0,
+               boot: "boot-1",
+               work: planning.id,
+               program: "Claude Code",
+               wait_ms: 60_000
+             }}
+          ],
+          position:
+            {:session,
+             %{
+               generation: 0,
+               row_id: "prg_q",
+               epoch: 1,
+               boot: "boot-1",
+               seq: 1,
+               hello: true,
+               silence_ms: 60_000
+             }}
+        }
+      )
 
     {:ok, pinned} = Tape.turn(ctx, turn.id)
     {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned)

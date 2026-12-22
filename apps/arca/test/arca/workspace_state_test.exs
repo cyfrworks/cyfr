@@ -699,6 +699,107 @@ defmodule Arca.WorkspaceStateTest do
     read
   end
 
+  describe "a permission card waits on its person" do
+    @moved [:cyfr, :arca, :thread, :moved]
+
+    for {what, card} <- [{"a step's", :card_of_step!}, {"a run's", :card_of_run!}] do
+      test "in the room's own thread or a crew member's (#{what}), the room reads Needs you " <>
+             "until it is answered",
+           %{actor: a, w: w, t: t} do
+        for member <- [nil, "planner"] do
+          turn = if member, do: start!(a, elem(ask!(a, w, member), 1)), else: t
+          asking = if member, do: [member], else: []
+
+          card = unquote(card)(a, turn)
+          assert {state(a, w), rule(a, w)} == {"needs_you", "needs_you"}
+          assert TurnStorage.question_waits?(a, w.id) == {:ok, true}
+          assert TurnStorage.members_asking(a, w.id) == {:ok, asking}
+
+          allowed!(a, card)
+          assert {state(a, w), rule(a, w)} == {"open", "open"}
+          assert TurnStorage.question_waits?(a, w.id) == {:ok, false}
+          assert TurnStorage.members_asking(a, w.id) == {:ok, []}
+        end
+      end
+    end
+
+    test "the room reads what it would without it once its run ends, once a lasting answer " <>
+           "covers it, and past its deadline",
+         %{actor: a, w: w, t: t} do
+      run_ended!(a, card_of_run!(a, t))
+      assert {state(a, w), rule(a, w)} == {"open", "open"}
+
+      # Two wait, and an answer that lasts closes both.
+      for step <- ["stp_1", "stp_2"], do: card_of_step!(a, t, %{step_id: step})
+      assert state(a, w) == "needs_you"
+
+      {:ok, %{covered: [_, _]}} =
+        Arca.Questions.put_standing(
+          a,
+          %{
+            publisher: "acme",
+            kind: "r",
+            name: "tables",
+            line: "tool notes.keep",
+            declaration_digest: String.duplicate("b", 64),
+            caller: "person",
+            effect: "allow",
+            until: nil
+          },
+          verify: fn -> :ok end
+        )
+
+      assert {state(a, w), rule(a, w)} == {"open", "open"}
+
+      # A crew member's runs out, and its turn stops on it.
+      {_, c} = ask!(a, w)
+      c = start!(a, c)
+      run_out!(a, card_of_step!(a, c))
+      assert rule(a, w) == "open"
+      {:ok, _} = finish(a, c, "failed", %{error: "asked"})
+      assert state(a, w) == "open"
+    end
+
+    test "the room reads its report once the turn whose card waited ends",
+         %{actor: a, w: w, t: t} do
+      card_of_step!(a, t)
+      assert state(a, w) == "needs_you"
+      {:ok, _} = report(a, t)
+      finish!(a, t)
+      assert {state(a, w), rule(a, w)} == {"done", "done"}
+    end
+
+    test "one left for its person, which nothing waits on, never makes the room read it",
+         %{actor: a, w: w, t: t} do
+      card_of_step!(a, t, %{state: "left"})
+      assert {state(a, w), rule(a, w)} == {"open", "open"}
+      assert TurnStorage.question_waits?(a, w.id) == {:ok, false}
+    end
+
+    test "the person's list is told as the wait begins and as it ends, of a daily thread's too",
+         %{actor: a, daily: d, w: w, t: t} do
+      handler = {__MODULE__, make_ref()}
+      :ok = :telemetry.attach(handler, @moved, &__MODULE__.told/4, self())
+      on_exit(fn -> :telemetry.detach(handler) end)
+      today = start!(a, person_turn!(a, d))
+      crew = start!(a, elem(ask!(a, d), 1))
+
+      for {turn, room} <- [{t, w}, {today, d}, {crew, d}] do
+        id = room.id
+        card = card_of_step!(a, turn)
+        assert_received {:told, ^id}
+        assert TurnStorage.question_waits?(a, id) == {:ok, true}
+
+        allowed!(a, card)
+        assert_received {:told, ^id}
+        assert TurnStorage.question_waits?(a, id) == {:ok, false}
+      end
+    end
+  end
+
+  @doc false
+  def told(_event, _measurements, %{thread_id: id}, test), do: send(test, {:told, id})
+
   defp archived(a, w) do
     case Arca.ThreadStorage.archive(a, w.id) do
       {:ok, %{archived_at: %DateTime{}}} -> :archived

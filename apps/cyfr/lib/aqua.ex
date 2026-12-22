@@ -346,8 +346,9 @@ defmodule Aqua do
   defdelegate cards_counts(ctx, thread_id), to: Aqua.Providers.Card, as: :counts
 
   @doc """
-  Whether a program's question waits on its person in the room
-  `thread_id` or a crew member's thread under it
+  Whether a turn in the room `thread_id` or a crew member's thread under
+  it waits on its person's answer, to its program's question or to a
+  permission card
   (`Arca.TurnStorage.question_waits?/2`); false when it cannot be read.
   """
   @spec question_waits?(Context.t(), String.t()) :: boolean()

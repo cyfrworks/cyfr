@@ -13,7 +13,10 @@ defmodule Arca.NudgeStorageTest do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Arca.Schemas.{Execution, Message, Question, Thread, Turn, TurnStep}
+  import Arca.Test.Room,
+    only: [allowed!: 2, card_of_run!: 2, card_of_step!: 2, run_ended!: 2, run_out!: 2]
+
+  alias Arca.Schemas.{Message, Question, Thread, Turn, TurnStep}
   alias Arca.ThreadStorage, as: Threads
   alias Arca.TurnStorage
 
@@ -314,85 +317,7 @@ defmodule Arca.NudgeStorageTest do
     }
   end
 
-  # A permission card of `turn`'s step.
-  defp card_of_step!(actor, turn),
-    do: permission!(actor, %{turn_id: turn.id, step_id: "stp_1"})
-
-  # A permission card of a run `turn` started.
-  defp card_of_run!(actor, turn) do
-    id = Prima.UUID7.generate_id("exec")
-
-    {:ok, %{attempt: attempt}} =
-      Arca.Execution.admit(
-        actor.instance,
-        %{
-          id: id,
-          root_execution_id: id,
-          reference: "r:acme.tables:1.0.0",
-          user_id: actor.user_id,
-          athanor_id: actor.athanor_id,
-          function: "api#run",
-          origin: :interactive
-        },
-        boot_id: "node@test",
-        lease_until: DateTime.add(DateTime.utc_now(), 120, :second),
-        grant: Arca.Test.Actor.grant(actor.athanor_id),
-        verify: &Arca.Test.Actor.admits/1
-      )
-
-    from(e in Execution, where: e.id == ^id) |> Arca.Repo.update_all(set: [turn_id: turn.id])
-
-    permission!(actor, %{
-      execution_id: id,
-      attempt_id: attempt.attempt,
-      root_execution_id: id,
-      ask_no: 1,
-      release_digest: Prima.Digest.sha256("release")
-    })
-  end
-
-  defp permission!(actor, asked_by) do
-    {:ok, row} =
-      Arca.Questions.admit(
-        actor,
-        Map.merge(
-          %{
-            ref: "q_#{System.unique_integer([:positive])}",
-            request_digest: String.duplicate("a", 64),
-            reagent_ref: "r:acme.tables:1.0.0",
-            user_id: actor.user_id,
-            line: "tool notes.keep",
-            title: "tool",
-            summary: "Aqua asks to call notes.keep",
-            operation: "notes.keep",
-            masked: false,
-            caller: "person",
-            deadline: DateTime.add(DateTime.utc_now(), 24 * 60 * 60, :second),
-            state: "open"
-          },
-          asked_by
-        )
-      )
-
-    row
-  end
-
-  defp allowed!(actor, _turn, card) do
-    {:ok, _} = Arca.Questions.answer(actor, card.ref, "allowed", nil, verify: fn -> :ok end)
-  end
-
-  # A card's deadline comes with no answer: the database's clock reads past
-  # it.
-  defp run_out!(_actor, card) do
-    from(q in Question, where: q.ref == ^card.ref)
-    |> Arca.Repo.update_all(set: [deadline: DateTime.add(DateTime.utc_now(), -1, :second)])
-  end
-
-  # The run that asked by `card` ends, which closes the card.
-  defp run_ended!(actor, card) do
-    {:ok, [_]} =
-      Arca.Repo.transaction(fn -> Arca.Questions.close_run!(actor, card.execution_id) end)
-  end
+  defp allowed!(actor, _turn, card), do: allowed!(actor, card)
 
   # `turn` calls `aqua.wait` until `until`, and its handler waits.
   defp waits_until!(actor, turn, until) do
