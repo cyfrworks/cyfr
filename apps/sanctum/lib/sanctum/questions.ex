@@ -69,7 +69,7 @@ defmodule Sanctum.Questions do
   is answered by the question the step already has, as a run's number
   asked again is, so the card, the loop and the gate read one row. A
   step's question still open past its deadline answers `asked`: it can
-  no longer be answered, and its turn's end leaves it
+  no longer be answered, and its turn's end or pause leaves it
   (`Arca.Questions.close_turn!/2`).
 
   ## Standing answers

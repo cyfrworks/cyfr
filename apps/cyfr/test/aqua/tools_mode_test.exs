@@ -267,19 +267,7 @@ defmodule Aqua.ToolsModeTest do
          "it, one past its deadline is left, and its thread's deletion ends it, each said to " <>
          "the screens",
        %{ctx: ctx, thread: thread} do
-    import Ecto.Query, only: [from: 2]
-
-    test = self()
-    handler = {__MODULE__, test}
-
-    :telemetry.attach_many(
-      handler,
-      [[:cyfr, :sanctum, :question, :withdrawn], [:cyfr, :sanctum, :question, :opened]],
-      fn [_, _, _, stage], _m, meta, _ -> send(test, {:question, stage, meta.ref}) end,
-      nil
-    )
-
-    on_exit(fn -> :telemetry.detach(handler) end)
+    watched!([:withdrawn, :opened])
     actor = Sanctum.Context.actor(ctx)
 
     # A failed turn: its open card is ended; one whose deadline passed
@@ -288,11 +276,7 @@ defmodule Aqua.ToolsModeTest do
     {:pending, open} = ask!(ctx, failed, "stp_1")
     {:pending, late} = ask!(ctx, failed, "stp_2")
 
-    {1, _} =
-      Arca.Repo.update_all(
-        from(q in Arca.Schemas.Question, where: q.ref == ^late),
-        set: [deadline: DateTime.add(DateTime.utc_now(), -1, :second)]
-      )
+    past_deadline!(late)
 
     assert {:ok, %{closed_questions: closed}} =
              Tape.finish(ctx, failed, "failed", %{error: "the model failed"})
@@ -314,6 +298,94 @@ defmodule Aqua.ToolsModeTest do
     assert :ok = Aqua.Runner.stop_cancelled(ctx.instance, [ended])
     assert {:error, :not_found} = Arca.Questions.get(actor, card)
     assert_receive {:question, :withdrawn, ^card}
+  end
+
+  test "a turn paused with a card open takes the card from its person's screens, where nothing " <>
+         "answers it, and goes on asking again on a new card",
+       %{ctx: ctx, thread: thread} do
+    actor = Sanctum.Context.actor(ctx)
+    watched!([:withdrawn])
+    manual!(ctx)
+    start_supervised!({ScriptedWorker, ref: [@model, "r:local.http"], script: []})
+
+    # Two calls side by side, each on its card; the one allowed is lost,
+    # and the other's card is open as the turn is paused.
+    ScriptedWorker.script([
+      calls([
+        {"c1", "http", %{"action" => "get", "url" => "https://example.test/x"}},
+        {"c2", "notes", @list}
+      ]),
+      {:hold, self()}
+    ])
+
+    turn = accept!(ctx, thread, "fetch it, and list my notes")
+    task = run(ctx, turn)
+    get = card!(ctx, "tool http.get")
+    %{ref: ref} = card!(ctx, "tool notes.list")
+
+    # An always given before the pause stands through it.
+    assert {:ok, _} = Sanctum.Questions.answer(ctx, get.ref, always("allow"))
+    assert_receive {:scripted_probe, http, _}, 60_000
+    before = standing(ctx)
+    assert [%{line: "tool http.get", effect: "allow"}] = before
+    Process.exit(http, :kill)
+    assert {:paused, :uncertain} = Task.await(task, 60_000)
+
+    assert %{outcome: "skipped"} = step(ctx, turn, "list")
+    assert {:ok, %{asks: false}} = Arca.ThreadStorage.get(actor, thread.id)
+    assert_receive {:question, :withdrawn, ^ref}
+    assert Sanctum.Questions.pending(ctx) == {:ok, []}
+    refute ref in waiting(ctx)
+
+    for effect <- ["allow", "deny"], answer <- [once(effect), always(effect)] do
+      assert {:error, _ended} = Sanctum.Questions.answer(ctx, ref, answer)
+    end
+
+    assert {:ok, %{state: "ended"}} = Arca.Questions.get(actor, ref)
+    assert standing(ctx) == before
+
+    # The person's next line continues the turn, which asks anew.
+    {:ok, _} =
+      Tape.accept(ctx, thread.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "go on"},
+        steer_turn_id: turn.id
+      })
+
+    ScriptedWorker.script([calls([{"c3", "notes", @list}]), reply("done")])
+    task = continue(ctx, turn, :resume)
+    again = card!(ctx, "tool notes.list", [ref])
+    assert again.state == "open"
+    assert {:ok, %{asks: true}} = Arca.ThreadStorage.get(actor, thread.id)
+    assert {:ok, %{state: "allowed"}} = Sanctum.Questions.answer(ctx, again.ref, once("allow"))
+    assert :completed = Task.await(task, 60_000)
+    assert [%{outcome: "skipped"}, %{outcome: "ok"}] = steps(ctx, turn, "list")
+  end
+
+  test "a turn taken over after its loop died keeps its card: its call still waits, and that " <>
+         "card's answer runs it, once",
+       %{ctx: ctx, thread: thread} do
+    actor = Sanctum.Context.actor(ctx)
+    manual!(ctx)
+    script!([calls([{"c1", "notes", @keep}]), reply("kept")])
+    turn = accept!(ctx, thread, "keep a note")
+    task = run(ctx, turn)
+    %{ref: ref} = card!(ctx, "tool notes.keep")
+    kill_waiting!(ctx, task, turn)
+
+    assert {:ok, [{:adopt, _taken}]} =
+             Aqua.Runner.RecoveryTable.plan_turn(ctx, thread.id, turn.id)
+
+    assert {:ok, %{state: "open"}} = Arca.Questions.get(actor, ref)
+    assert {:ok, [%{ref: ^ref}]} = Sanctum.Questions.pending(ctx)
+    assert {:ok, %{asks: true}} = Arca.ThreadStorage.get(actor, thread.id)
+    assert %{dispatch_state: "proposed"} = step(ctx, turn, "keep")
+
+    task = continue(ctx, turn, :adopt)
+    assert {:ok, %{state: "allowed"}} = Sanctum.Questions.answer(ctx, ref, once("allow"))
+    assert :completed = Task.await(task, 60_000)
+    assert %{outcome: "ok"} = step(ctx, turn, "keep")
+    assert {:ok, %{content: "remember this"}} = Aqua.Notes.read(ctx, "kept")
+    assert questions(ctx) == [ref]
   end
 
   test "a turn's card names the thread it asks from, without opening Details: two jobs' cards " <>
@@ -448,6 +520,89 @@ defmodule Aqua.ToolsModeTest do
   end
 
   defp run(ctx, turn), do: Task.async(fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn.id) end)
+
+  defp continue(ctx, turn, mode),
+    do: Task.async(fn -> Aqua.Loop.run_nested(ctx: ctx, turn_id: turn.id, mode: mode) end)
+
+  # The loop's task and the worker that waits on its card killed as a
+  # server's stop kills them, each between its reads: killed in one, it
+  # would take the test's one shared connection with it.
+  defp kill_waiting!(ctx, %{pid: loop} = task, turn) do
+    wait_until(
+      fn ->
+        {:monitors, watched} = Process.info(loop, :monitors)
+
+        with [worker] <- for({:process, pid} <- watched, waits_in?(pid, Process, :sleep), do: pid),
+             true <- waits_in?(loop, Aqua.Loop, :awaiting) do
+          Enum.each([loop, worker], &:erlang.suspend_process/1)
+          held? = waits_in?(loop, Aqua.Loop, :awaiting) and waits_in?(worker, Process, :sleep)
+          unless held?, do: Enum.each([loop, worker], &:erlang.resume_process/1)
+          held?
+        else
+          _reading -> false
+        end
+      end,
+      10_000,
+      "the loop and its worker to wait on the card"
+    )
+
+    Task.shutdown(task, :brutal_kill)
+
+    wait_until(
+      fn -> Aqua.Loop.holder(ctx.instance, turn.id) == nil end,
+      5_000,
+      "the killed loop to let its turn go"
+    )
+  end
+
+  defp waits_in?(pid, module, function) do
+    match?({:current_function, {^module, ^function, _}}, Process.info(pid, :current_function))
+  end
+
+  # The question facts of `stages`, as the person's screens hear them.
+  defp watched!(stages) do
+    test = self()
+    handler = {__MODULE__, test}
+
+    :telemetry.attach_many(
+      handler,
+      for(stage <- stages, do: [:cyfr, :sanctum, :question, stage]),
+      fn [_, _, _, stage], _m, meta, _ -> send(test, {:question, stage, meta.ref}) end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+  end
+
+  defp past_deadline!(ref) do
+    import Ecto.Query, only: [from: 2]
+
+    {1, _} =
+      Arca.Repo.update_all(
+        from(q in Arca.Schemas.Question, where: q.ref == ^ref),
+        set: [deadline: DateTime.add(DateTime.utc_now(), -1, :second)]
+      )
+  end
+
+  # The person's lasting answers about the soul's tools.
+  defp standing(ctx) do
+    {:ok, rows} =
+      Arca.Questions.standing(
+        Sanctum.Context.actor(ctx),
+        ctx.user_id,
+        "local",
+        "agent",
+        "aqua"
+      )
+
+    rows
+  end
+
+  # What waits for the person, by the record each item names.
+  defp waiting(ctx) do
+    {:ok, items} = Cyfr.Providers.Attention.waiting(ctx, ctx.user_id)
+    Enum.map(items, & &1.id)
+  end
 
   defp script!(items), do: start_supervised!({ScriptedWorker, ref: @model, script: items})
 

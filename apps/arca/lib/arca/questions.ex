@@ -20,7 +20,7 @@ defmodule Arca.Questions do
   the athanor only: they are steps of an entry leaving the athanor, in
   the transaction that removes its releases, which may hold no person;
   so are `purge_runs!/2` and `purge_turns!/2`, steps of a purge,
-  `close_turn!/2`, a step of a turn's end, `waiting_turns/2` and
+  `close_turn!/2`, a step of a turn's end or pause, `waiting_turns/2` and
   `wait_ended_since?/4`, the reads of a room's turns, `by_step/3`, a
   step's ask's read, and `entry_uses/2`, the vault's.
 
@@ -42,9 +42,10 @@ defmodule Arca.Questions do
   `open` one's run goes on by it. The writes
   that end a run close that run's own open questions in their own
   transaction (`close_run!/2`), leaving those whose deadline has passed
-  and ending the rest, and answer which; a turn's one terminal write
-  closes the turn's open step questions so (`close_turn!/2`), so a
-  stopped or failed turn leaves no card open and drawn past its end; a
+  and ending the rest, and answer which; a turn's one terminal write and
+  the write that pauses it close the turn's open step questions so
+  (`close_turn!/2`), so no card stays open and drawn whose answer would
+  let nothing run; a
   run's purge (`purge_runs!/2`)
   and a thread's deletion (`purge_turns!/2`) delete the questions of what
   goes but the `left` ones, which go with their athanor; a declared
@@ -1028,7 +1029,7 @@ defmodule Arca.Questions do
 
   @doc """
   Close the open step questions of the turn `turn_id`, never another
-  turn's, inside the transaction of the turn's one terminal write
+  turn's, inside the transaction of the write that ends or pauses it
   (`Arca.TurnStorage`), and answer them (`t:closed/0`), by ref, as
   `close_run!/2` closes a run's: one whose deadline has passed is left,
   any other ended. A `left` one, asked of nobody watching, stays as it is.

@@ -1405,6 +1405,73 @@ defmodule PrismWeb.SystemLayerQuestionTest do
   describe "read again in place" do
     # The store alone holds a question's state: the layer reads it again
     # whenever it may have changed, and a card put away keeps its mark.
+    for {how, set_down} <- [
+          {"paused on a call whose outcome is unknown", :pause},
+          {"set down paused after its runner died", :recovered}
+        ] do
+      test "a turn's card leaves every screen as the turn is #{how}; past its deadline it is " <>
+             "read again as left",
+           setup do
+        views = [screen!(setup), screen!(setup)]
+        {turn, ref} = turn_card!(setup.ctx)
+        for view <- views, do: shows!(view, Prompt.question_id(ref))
+        set_down!(unquote(set_down), setup.ctx, turn)
+        for view <- views, do: shows!(view, nil, "no card")
+
+        {turn, late} = turn_card!(setup.ctx)
+        for view <- views, do: shows!(view, Prompt.question_id(late))
+        past_deadline(late)
+        set_down!(unquote(set_down), setup.ctx, turn)
+
+        for view <- views do
+          left = ~s([data-test="question"][data-state="left"])
+          wait_until(fn -> has_element?(view, left) end, 2_000, "the card read again as left")
+          refute Enum.any?(offered(view), &(&1 =~ "once"))
+        end
+
+        end_views()
+      end
+    end
+
+    # A turn of a new job's that runs, with its step's card open.
+    defp turn_card!(ctx) do
+      actor = Context.actor(ctx)
+      {:ok, daily} = Arca.Test.Days.thread(actor)
+      {_workspace, turn} = Arca.Test.Room.open!(actor, daily)
+
+      {:pending, ref} =
+        Sanctum.Questions.ask_step(
+          %{ctx | origin: :interactive},
+          %{
+            turn_id: turn.id,
+            step_id: "stp_1",
+            deadline: DateTime.add(DateTime.utc_now(), 600, :second)
+          },
+          %{
+            line: {:tool, "notes.list"},
+            summary: "Aqua asks to call notes.list",
+            operation: "notes.list",
+            masked: false,
+            request_digest: String.duplicate("a", 64)
+          }
+        )
+
+      {turn, ref}
+    end
+
+    defp set_down!(how, ctx, turn) do
+      step = Arca.Test.Room.dispatched!(Context.actor(ctx), turn)
+
+      {:ok, _} =
+        case how do
+          :pause ->
+            Aqua.Tape.pause_uncertain(ctx, turn, %{step_id: step.id, generation: 0})
+
+          :recovered ->
+            Aqua.Tape.pause_recovered(ctx, turn, "Paused.")
+        end
+    end
+
     test "a card put away stays away when its run ends past its deadline, read again as left",
          setup do
       import Ecto.Query

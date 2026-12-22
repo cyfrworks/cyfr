@@ -829,13 +829,21 @@ defmodule Arca.WorkspaceStateTest do
       assert counted.() == []
     end
 
-    test "one an earlier day's paused turn still holds keeps that day in the list of what waits",
+    test "one of an earlier day's turn that runs no more, its CYFR started again, keeps that " <>
+           "day in the list of what waits",
          %{actor: a, daily: d} do
+      import Ecto.Query, only: [from: 2]
       {:ok, earlier} = Arca.ThreadStorage.daily(a, Date.add(d.day, -1))
       turn = start!(a, person_turn!(a, earlier))
       card = card_of_step!(a, turn)
-      # Paused, it runs no more, and nothing there is unread.
-      pause!(a, turn)
+      # An ended opening of the file held it and none has taken it over, and
+      # nothing there is unread.
+      {1, _} =
+        Arca.Repo.update_all(
+          from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
+          set: [runner_id: "an-ended-opening"]
+        )
+
       {:ok, running} = Arca.ThreadStorage.running(a)
       refute earlier.id in running
       listed = fn -> Arca.ThreadStorage.list(a, kind: "daily", counted: true) end
@@ -844,6 +852,68 @@ defmodule Arca.WorkspaceStateTest do
 
       allowed!(a, card)
       assert listed.() == []
+    end
+
+    for {how, set_down} <- [
+          {"paused on a call whose outcome is unknown", :pause},
+          {"set down paused after its runner died", :recovered}
+        ] do
+      test "its turn #{how} ends it as the turn's end does: withdrawn before its deadline, " <>
+             "left past it, and no lasting answer written or removed",
+           %{actor: a, daily: d, w: w, t: t} do
+        handler = {__MODULE__, make_ref()}
+        :ok = :telemetry.attach(handler, @moved, &__MODULE__.told/4, self())
+        on_exit(fn -> :telemetry.detach(handler) end)
+        today = start!(a, person_turn!(a, d))
+
+        # An answer the person gave another line before stands through it.
+        {:ok, _} =
+          Arca.Questions.put_standing(
+            a,
+            %{
+              publisher: "acme",
+              kind: "r",
+              name: "tables",
+              line: "tool http.get",
+              declaration_digest: String.duplicate("b", 64),
+              caller: "person",
+              effect: "allow",
+              until: nil
+            },
+            verify: fn -> :ok end
+          )
+
+        standing = fn -> Arca.Questions.standing(a, a.user_id, "acme", "r", "tables") end
+        assert {:ok, [_]} = before = standing.()
+
+        for {turn, room} <- [{t, w}, {today, d}] do
+          id = room.id
+          open = card_of_step!(a, turn)
+          late = card_of_step!(a, turn, %{step_id: "stp_2"})
+          run_out!(a, late)
+          assert thread(a, room).asks
+          assert_received {:told, ^id}
+
+          assert {:ok, paused} = unquote(set_down)(a, turn)
+          closed = Map.new(paused.closed_questions, &{&1.ref, &1.state})
+          assert closed == %{open.ref => "ended", late.ref => "left"}
+          assert_received {:told, ^id}
+          refute thread(a, room).asks
+
+          assert {:ok, %{state: "ended"}} = Arca.Questions.get(a, open.ref)
+          assert {:ok, %{state: "left"}} = Arca.Questions.get(a, late.ref)
+
+          for answer <- ["allowed", "denied"],
+              do:
+                assert(
+                  Arca.Questions.answer(a, open.ref, answer, nil, verify: fn -> :ok end) ==
+                    {:error, :closed}
+                )
+        end
+
+        assert {state(a, w), rule(a, w)} == {"stopped", "stopped"}
+        assert standing.() == before
+      end
     end
 
     test "the person's list is told as the wait begins and as it ends, of a daily thread's too",

@@ -898,7 +898,7 @@ defmodule Opus.Record do
   the ended ones, one whose own deadline has passed is `:expired` and any
   other `:withdrawn` (`Sanctum.Questions.ended/4`). Shared by every write
   that ends a run (`Opus.Lapse`, `Opus.Dispatch.settled/2`) and a turn's
-  end (`Opus.questions_closed/3`).
+  end or pause (`Opus.questions_closed/3`).
   """
   @spec questions_ended(Prima.Instance.t(), String.t(), [map()] | map()) :: :ok
   def questions_ended(instance, athanor_id, ended)
