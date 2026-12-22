@@ -412,12 +412,38 @@ func TestAProgramsDeathLeavesNoProcessOfIts(t *testing.T) {
 	}
 }
 
-// A field with a limit the wire does not carry is not carried: the form
-// ends the session asked, never sent without its limit.
+// Each limit ACP documents for a field goes out with it, as the wire's
+// member beside the field's type: a number's least and most, a text's
+// least and most length and its format, a pick of several's least and most
+// count.
+func TestEachLimitGoesOutWithItsField(t *testing.T) {
+	for schema, want := range map[string]map[string]any{
+		`{"type":"integer","minimum":1,"maximum":3}`:                            {"type": "integer", "minimum": 1.0, "maximum": 3.0},
+		`{"type":"number","minimum":0.5}`:                                       {"type": "number", "minimum": 0.5},
+		`{"type":"string","minLength":2,"maxLength":9}`:                         {"type": "string", "min_length": 2.0, "max_length": 9.0},
+		`{"type":"string","format":"email"}`:                                    {"type": "string", "format": "email"},
+		`{"type":"string","format":"date-time"}`:                                {"type": "string", "format": "date-time"},
+		`{"type":"array","items":{"enum":["a","b"]},"minItems":1,"maxItems":2}`: {"type": "enums", "min_items": 1.0, "max_items": 2.0},
+	} {
+		s := startDriver(t)
+		startFresh(s, map[string]any{})
+		q, _ := asked(t, s, "limited form "+schema)
+		field := q["form"].(map[string]any)["fields"].([]any)[0].(map[string]any)
+		for k, v := range want {
+			if field[k] != v {
+				t.Fatalf("%s: the field carries its %s as %v: %v", schema, k, v, field)
+			}
+		}
+		s.end()
+	}
+}
+
+// A limit the wire does not carry, or one it cannot take, ends the session
+// asked, never sent without it: a pattern, a format ACP does not document,
+// a limit beside another type, a least above its most.
 func TestALimitTheWireDoesNotCarryEndsAsked(t *testing.T) {
-	for _, schema := range []string{`{"type":"integer","maximum":3}`, `{"type":"number","minimum":0}`, `{"type":"string","minLength":2}`,
-		`{"type":"string","maxLength":9}`, `{"type":"string","pattern":"^a"}`, `{"type":"string","format":"email"}`,
-		`{"type":"array","items":{"enum":["a","b"]},"minItems":1}`, `{"type":"array","items":{"enum":["a","b"]},"maxItems":1}`} {
+	for _, schema := range []string{`{"type":"string","pattern":"^a"}`, `{"type":"string","format":"ipv4"}`,
+		`{"type":"string","enum":["a","b"],"minLength":1}`, `{"type":"integer","minimum":4,"maximum":3}`} {
 		s := startDriver(t)
 		startFresh(s, map[string]any{})
 		postText(s, "stp_q", "trn_1", "limited form "+schema)

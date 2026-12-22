@@ -183,20 +183,24 @@ type property struct {
 	// several's least and most count.
 	Minimum   *float64 `json:"minimum"`
 	Maximum   *float64 `json:"maximum"`
-	MinLength *int     `json:"minLength"`
-	MaxLength *int     `json:"maxLength"`
+	MinLength *int64   `json:"minLength"`
+	MaxLength *int64   `json:"maxLength"`
 	Pattern   *string  `json:"pattern"`
 	Format    *string  `json:"format"`
-	MinItems  *int     `json:"minItems"`
-	MaxItems  *int     `json:"maxItems"`
+	MinItems  *int64   `json:"minItems"`
+	MaxItems  *int64   `json:"maxItems"`
 }
 
-// limited says the property sets a limit, which the wire's field does not
-// carry: a form with one is not carried, so that no limit of the program's
-// is dropped on the way to the person.
+// formats are the string formats ACP's schema documents, each one the
+// wire's field carries.
+var formats = map[string]bool{"email": true, "uri": true, "date": true, "date-time": true}
+
+// limited says the property sets a limit the wire's field does not carry, a
+// pattern or a format ACP does not document: a form with one is not
+// carried, so that no limit of the program's is dropped on the way to the
+// person.
 func (p property) limited() bool {
-	return p.Minimum != nil || p.Maximum != nil || p.MinLength != nil || p.MaxLength != nil || p.Pattern != nil ||
-		p.Format != nil || p.MinItems != nil || p.MaxItems != nil
+	return p.Pattern != nil || p.Format != nil && !formats[*p.Format]
 }
 
 type titled struct {
@@ -251,13 +255,21 @@ func (d *driver) form(params json.RawMessage, q *brainwire.Question, held *waiti
 
 // field is one property as a wire field: a string, or with its `enum` or
 // titled `oneOf` a pick of one; a number, an integer or a boolean; an array
-// of a string `enum` or titled `anyOf` a pick of several. A property with a
-// limit is none (limited).
+// of a string `enum` or titled `anyOf` a pick of several; each with the
+// limits ACP documents for it. A property with a limit the wire does not
+// carry is none (limited).
 func field(name string, p property) (brainwire.Field, bool) {
 	if p.limited() {
 		return brainwire.Field{}, false
 	}
-	f := brainwire.Field{Name: name, Title: p.Title, Description: p.Description, Type: p.Type}
+	// Each limit goes out beside its type, as the program set it; one beside
+	// another type, or a least above its most, is not a form the wire takes
+	// (Conn.Ask), and the session ends asked.
+	f := brainwire.Field{Name: name, Title: p.Title, Description: p.Description, Type: p.Type,
+		Minimum: p.Minimum, Maximum: p.Maximum, MinLength: p.MinLength, MaxLength: p.MaxLength, MinItems: p.MinItems, MaxItems: p.MaxItems}
+	if p.Format != nil {
+		f.Format = *p.Format
+	}
 	if f.Title == "" {
 		f.Title = name
 	}
