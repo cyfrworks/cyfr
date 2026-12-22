@@ -108,6 +108,8 @@ defmodule CyfrWeb.ContextGuardRosterTest do
       {1, [{"live/components/terminal_component.ex", :terminal_closed}]},
     # A thread with people, made in the panel; a person added in a thread.
     "live/aqua_panel_live.ex" => {1, [{"live/aqua_panel_live.ex", :create}]},
+    # A thread's Stop, which waits for its program to stop.
+    "live/thread_pane_live.ex" => {1, [{"live/thread_pane_live.ex", :stop}]},
     "live/shared_thread_live.ex" => {1, [{"live/shared_thread_live.ex", :add}]},
     # A refresh of the tinctures.
     "live/shell_live.ex" => {1, [{"live/shell_live.ex", :deliver}]},
