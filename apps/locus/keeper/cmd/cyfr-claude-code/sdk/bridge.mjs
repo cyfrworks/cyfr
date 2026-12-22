@@ -12,13 +12,23 @@
 //   {op: "forget", claude, session}         → forgot, or left (not confirmed)
 //   {op: "start", claude, session, resume, model?, effort?, mode, system?,
 //    packs, pending}                        → opened, gone or unopened, then:
-//     {op: "bind", name, command, args}     → bound
+//     {op: "bind", name, command, args, allow}   → bound
 //     {op: "post", uuid, content}           → message, for each of the SDK's
+//     {op: "answer", id, result}            → answered
+//     {op: "interrupt"}                     → the turn under way interrupted
 //     the end of its input: the native turn interrupted, the query closed
 //
-// `asked` says that Claude Code asked the person something. It is answered
-// nothing, and its turn is interrupted. `failed` says that a job did not end,
-// and in a session that Claude Code ended.
+// In a session, each question Claude Code puts to its person is handed on as
+// `question`, the SDK's own words for it under an id of the bridge's: a
+// permission (`canUseTool`, `AskUserQuestion` among its tools) or an MCP
+// server's form (`onElicitation`). It waits for an `answer` naming that id,
+// whose result is what the SDK documents its callback to return, given once;
+// `answered` says it was given, or `gone` that the question was no longer
+// waited on. `withdrawn` says Claude Code stopped waiting by itself.
+//
+// Elsewhere `asked` says that Claude Code asked the person something, which
+// is answered nothing. `failed` says that a job did not end, and in a session
+// that Claude Code ended.
 //
 // `claude` is the person's own Claude Code and the only one the SDK is given.
 // The bridge sets, reads and logs nothing of how it is signed in.
@@ -74,7 +84,7 @@ const user = (content, uuid) => ({ type: 'user', uuid, message: { role: 'user', 
 let running;
 
 // A query of the person's Claude Code, whose every question goes to `asked`
-// and is left without an answer.
+// and is left without an answer, unless `options` hand it on.
 function open(claude, posts, asked, options) {
   const unanswered = () => {
     asked();
@@ -229,15 +239,27 @@ async function heldOf({ claude, session, pending }) {
 async function start(job, commands) {
   const posts = new Posts();
   let query;
-  let asked = false;
   let busy = false;
+  let closing = false;
   const interrupt = () => query.interrupt().catch((error) => process.stderr.write(`bridge: ${words(error)}\n`));
-  query = open(job.claude, posts, () => {
-    if (asked) return;
-    asked = true;
-    say({ t: 'asked' });
-    interrupt();
-  }, {
+  // Each question waiting on its answer, by id: what settles its callback.
+  const waiting = new Map();
+  let questions = 0;
+  const ask = (question, signal) => new Promise((settle) => {
+    const id = `q${++questions}`;
+    waiting.set(id, settle);
+    signal.addEventListener('abort', () => {
+      if (!waiting.delete(id) || closing) return;
+      say({ t: 'withdrawn', id });
+    }, { once: true });
+    say({ t: 'question', id, ...question });
+  });
+  query = open(job.claude, posts, () => {}, {
+    canUseTool: (tool, input, options) => {
+      const { signal, ...context } = options;
+      return ask({ via: 'tool', tool, input, context }, signal);
+    },
+    onElicitation: (request, { signal }) => ask({ via: 'elicitation', request }, signal),
     ...(job.resume ? { resume: job.session } : { sessionId: job.session }),
     ...(job.model && { model: job.model }),
     ...(job.effort && { effort: job.effort }),
@@ -280,8 +302,16 @@ async function start(job, commands) {
       posts.push(user(command.content, command.uuid));
     } else if (command.op === 'bind') {
       bind(query, command).then(say, (error) => say({ t: 'bound', words: words(error) }));
+    } else if (command.op === 'answer') {
+      const settle = waiting.get(command.id);
+      waiting.delete(command.id);
+      settle?.(command.result);
+      say({ t: 'answered', id: command.id, gone: !settle });
+    } else if (command.op === 'interrupt') {
+      interrupt();
     }
   }
+  closing = true;
   if (busy) {
     interrupt();
     const settled = async () => {
@@ -292,12 +322,13 @@ async function start(job, commands) {
   await end(query, posts, ended);
 }
 
-// CYFR's server under the name the driver chose beside the person's own, and
-// its calls allowed, since CYFR's gate decides each: no other call is.
-async function bind(query, { name, command, args }) {
+// CYFR's server under the name the driver chose beside the person's own, and,
+// with `allow`, its calls allowed by that name alone, since CYFR's gate decides
+// each: no other call is.
+async function bind(query, { name, command, args, allow }) {
   const set = await query.setMcpServers({ [name]: { type: 'stdio', command, args, timeout: TOOL_WAIT_MS } });
   if (set.errors?.[name]) throw new Error(set.errors[name]);
-  await query.applyFlagSettings({ permissions: { allow: [`mcp__${name}__*`] } });
+  if (allow) await query.applyFlagSettings({ permissions: { allow: [`mcp__${name}__*`] } });
   for (;;) {
     const servers = (await query.mcpServerStatus()).filter((server) => server.name === name);
     if (servers.some((server) => server.status !== 'pending')) {

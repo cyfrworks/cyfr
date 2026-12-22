@@ -267,7 +267,7 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 
 Prism is one screen: tinctures in frames, over them CYFR's own system layer.
 
-- **The system layer** alone presents what is asked of the person, drawing every line, confirmation, frame's request, reagent's question and page's yes or no (`PrismWeb.SystemLayer`).
+- **The system layer** alone presents what CYFR asks of the person, drawing every line, confirmation, frame's request, reagent's question and page's yes or no (`PrismWeb.SystemLayer`). A program's own question is its person's alone to answer, in its thread, and authorises nothing of CYFR's.
 - **A frame performs nothing itself.** Prism opens every frame in the sandbox Compendium's tincture rules derive, reaching data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). An app's ask runs as the person once they approve its exact preview. A canvas asks for nothing; its thread is its credential row's, never the frame's, and its card acts run unasked as the person, under their session's origin, held to its declared acts and published cards, reaching Aqua in the server's voice; a shared thread's canvas is that thread's copy, reading its cards, state and tells alone. A frame's state is kept by key for what the frame is bound to, its thread or its tincture, and a write lands only at the revision its writer read; CYFR's fixed rules decide every write (`Arca.FrameState`). Aqua's playground page reaches no data or shell. A frame's page reaches CYFR alone; its tincture reaches the outside only through a reagent it names.
 - **The layout** is the person's, stored by Arca, changed only through the gate's `layout` operation.
 
@@ -297,8 +297,6 @@ Who a person is, which devices they connected and whether a change needs a fresh
 ### 9.4 Communication
 
 People talk in a hub's shared threads (§8), each from their own athanor there; there is no messaging protocol beside it and no directory of strangers: each sees, by name, only their own CYFR's people, and may pair with any.
-
-**Why.** Identity is a log the person's own keys extend, checked at each home that relies on it.
 
 ## 10. Answers
 

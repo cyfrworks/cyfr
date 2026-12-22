@@ -384,6 +384,7 @@ defmodule Aqua.Tape do
       announce_lists(ctx, turn.thread_id, {:ended, finished})
       if finished.line, do: broadcast(ctx, turn.thread_id, :message, finished.line)
       if finished.report, do: broadcast(ctx, turn.thread_id, :message, finished.report)
+      Enum.each(finished.ended_questions, &broadcast(ctx, turn.thread_id, :message, &1))
       broadcast(ctx, turn.thread_id, :turn_finished, %{status: status})
       if finished.asking_thread_id, do: wake_crew(ctx)
       end_fire(ctx, finished)
@@ -476,6 +477,7 @@ defmodule Aqua.Tape do
              standing(%{fence: turn.fence}, {:current, ctx.instance})
            ) do
       announce_lists(ctx, taken.thread_id, nil)
+      Enum.each(taken.ended_questions, &broadcast(ctx, taken.thread_id, :message, &1))
       {:ok, taken}
     end
   end
@@ -722,17 +724,101 @@ defmodule Aqua.Tape do
   Commit what a harness said with its position (`Arca.TurnStorage.commit_events/3`):
   `scope` is `%{thread: id, agent: agent, turn: %{id: id, fence: n} | nil}`.
   The rows it wrote are broadcast after the commit, in the order they were
-  written, then the thread's place in its person's list.
+  written, then the thread's place in its person's list when the harness
+  said something or a program's question came or ended, since whether a
+  room waits on its person reads its threads' questions.
   """
   @spec commit_events(Context.t(), map(), map()) :: {:ok, map()} | {:error, term()}
   def commit_events(%Context{} = ctx, %{thread: thread_id} = scope, commit) when is_map(commit) do
     with {:ok, committed} <-
            TurnStorage.commit_events(Sanctum.Context.actor(ctx), scope, commit) do
       Enum.each(committed.rows, &broadcast(ctx, thread_id, :message, &1))
-      if committed.said != [], do: announce_lists(ctx, thread_id, nil)
+
+      if committed.said != [] or Enum.any?(committed.rows, &(&1.kind == "question")),
+        do: announce_lists(ctx, thread_id, nil)
+
       {:ok, committed}
     end
   end
+
+  @doc """
+  The open turn's pending questions ended under its fence
+  (`Arca.TurnStorage.end_questions/3`), each row it moved told to the
+  thread's viewers, then the thread's place in its person's list, since
+  whether a room waits on its person reads its threads' questions.
+  """
+  @spec end_questions(Context.t(), turn(), map()) :: {:ok, [row()]} | {:error, term()}
+  def end_questions(%Context{} = ctx, turn, attrs) do
+    with {:ok, rows} <- TurnStorage.end_questions(Sanctum.Context.actor(ctx), turn.id, attrs) do
+      Enum.each(rows, &broadcast(ctx, turn.thread_id, :message, &1))
+      if rows != [], do: announce_lists(ctx, turn.thread_id, nil)
+      {:ok, rows}
+    end
+  end
+
+  @doc """
+  Tell the thread `thread_id`'s viewers that the program's questions
+  `rows` ended with their work, after the end committed.
+  """
+  @spec questions_ended(Prima.Instance.t(), String.t(), String.t(), [row()]) :: :ok
+  def questions_ended(%Prima.Instance{} = instance, athanor_id, thread_id, rows) do
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
+
+    Enum.each(rows, fn row ->
+      event = Cyfr.Bus.ThreadEvent.new(actor, thread_id, :message, row)
+      _ = Cyfr.Bus.broadcast(actor, Cyfr.Bus.thread(actor, thread_id), event)
+    end)
+  end
+
+  @doc """
+  The person's reply to the program's question row `row_id` of the thread
+  `thread_id`, handed to the program that asked it: `:ok` once written to
+  its session, or why not, in one of `:answered` (it ended already),
+  `:ended` (its work or its session ended first), `:expired` (its wait
+  ran out), `{:gone, program}` (the program withdrew it, or it was asked
+  by a session that no longer runs), `{:unconfirmed, program}` (its wait
+  ran out and its withdrawal got no answer, so the program may have it),
+  `{:not_received, program}` (its write lost its answer), `:not_sent`,
+  `:not_offered` (a reply it does not allow), `:unfit` (a form's values
+  past what its fields take, refused where the session is held, the
+  question left open), an admission's refusal and `:not_found`, each
+  `program` its row's. Its row ends once its program took the reply
+  (`Aqua.Harness.Program`); a reply waiting to be written ends with its
+  question, never written to another.
+  """
+  @spec reply(Context.t(), String.t(), String.t(), map()) :: :ok | {:error, term()}
+  def reply(%Context{} = ctx, thread_id, row_id, reply) do
+    case TurnStorage.question(Sanctum.Context.actor(ctx), thread_id, row_id) do
+      {:ok, %{row: %{status: "pending"} = row, turn: %{status: "running"} = turn}} ->
+        ctx.instance
+        |> Aqua.Harness.Program.reply(turn.id, row_id, reply)
+        |> named(row)
+
+      {:ok, %{row: %{status: "pending"}}} ->
+        {:error, :ended}
+
+      {:ok, %{row: %{status: status}}} when status in ~w(answered submitted declined) ->
+        {:error, :answered}
+
+      {:ok, %{row: %{status: "withdrawn"} = row}} ->
+        named({:error, :gone}, row)
+
+      {:ok, %{row: %{status: "expired"}}} ->
+        {:error, :expired}
+
+      {:ok, %{row: %{status: _ended_or_stopped}}} ->
+        {:error, :ended}
+
+      {:error, _reason} = refused ->
+        refused
+    end
+  end
+
+  # A refusal that names the program as its row does.
+  defp named({:error, reason}, row) when reason in [:gone, :unconfirmed],
+    do: {:error, {reason, payload(row)["program"] || "The program"}}
+
+  defp named(answer, _row), do: answer
 
   @doc "Reconcile a program turn's deliveries with a resumed transcript (`Arca.TurnStorage.reconcile_brain/3`)."
   @spec reconcile_brain(Context.t(), turn(), map()) :: {:ok, map()} | {:error, term()}
@@ -810,7 +896,7 @@ defmodule Aqua.Tape do
   row is broadcast after commit.
   """
   @spec pause_uncertain(Context.t(), turn(), map()) ::
-          {:ok, %{turn: turn(), aborted: row()}} | {:error, term()}
+          {:ok, %{turn: turn(), aborted: row(), ended_questions: [row()]}} | {:error, term()}
   def pause_uncertain(%Context{} = ctx, turn, attrs) when is_map(attrs) do
     with {:ok, %{aborted: aborted} = paused} <-
            TurnStorage.pause_uncertain(
@@ -820,6 +906,7 @@ defmodule Aqua.Tape do
            ) do
       announce_lists(ctx, turn.thread_id, nil)
       broadcast(ctx, turn.thread_id, :message, aborted)
+      Enum.each(paused.ended_questions, &broadcast(ctx, turn.thread_id, :message, &1))
       {:ok, paused}
     end
   end
@@ -834,6 +921,7 @@ defmodule Aqua.Tape do
              standing(%{content: content, fence: turn.fence}, {:current, ctx.instance})
            ) do
       announce_lists(ctx, turn.thread_id, nil)
+      Enum.each(paused.ended_questions, &broadcast(ctx, turn.thread_id, :message, &1))
       {:ok, paused}
     end
   end
@@ -1247,6 +1335,15 @@ defmodule Aqua.Tape do
   @spec pending_requests(Context.t(), String.t()) :: [row()] | {:error, term()}
   def pending_requests(%Context{} = ctx, thread_id),
     do: Threads.pending_requests(Sanctum.Context.actor(ctx), thread_id: thread_id)
+
+  @doc """
+  The crew members of the room `thread_id` whose program waits on its
+  person for a question it asked (`Arca.TurnStorage.members_asking/2`), by
+  name: what the room's open requests say of each, never the question.
+  """
+  @spec members_asking(Context.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
+  def members_asking(%Context{} = ctx, thread_id),
+    do: TurnStorage.members_asking(Sanctum.Context.actor(ctx), thread_id)
 
   # ---------------------------------------------------------------------------
   # Reads

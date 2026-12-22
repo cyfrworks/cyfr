@@ -4322,6 +4322,354 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     row
   end
 
+  describe "a program's question to its person" do
+    # A running turn of the thread whose program asks `question`, as its
+    # attendant's batch commits it.
+    defp asked!(here, thread, question) do
+      {:ok, %{turn: turn}} =
+        Aqua.Tape.accept(here, thread.id, %{
+          message: %{author: here.user_id, sent_by: "person", content: "run the tests"},
+          turn: %{agent: "aqua", requested_by: here.user_id, model: "scripted-small"}
+        })
+
+      {:ok, turn} =
+        Aqua.Tape.start_turn(here, turn, %{
+          grant: Cyfr.Test.AttemptFixtures.grant(here.athanor_id),
+          recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+        })
+
+      asked =
+        Map.merge(
+          %{gen: 0, boot: "boot-1", work: turn.id, program: "Claude Code", wait_ms: 60_000},
+          question
+        )
+
+      position =
+        {:session,
+         %{
+           generation: 0,
+           row_id: "prg_q",
+           epoch: 1,
+           boot: "boot-1",
+           seq: 1,
+           hello: true,
+           silence_ms: 60_000
+         }}
+
+      scope = %{thread: thread.id, agent: "aqua", turn: %{id: turn.id, fence: turn.fence}}
+
+      {:ok, %{rows: [row]}} =
+        Aqua.Tape.commit_events(here, scope, %{events: [{:question, asked}], position: position})
+
+      %{turn: turn, row: row}
+    end
+
+    @permission %{
+      question: "q1",
+      kind: "permission",
+      text: "Bash: Run npm test",
+      decline: true,
+      options: [
+        %{"id" => "approve", "label" => "Approve", "is" => "allow_once"},
+        %{"id" => "remember", "label" => "Approve and remember", "is" => "allow_always"},
+        %{"id" => "reject", "label" => "Reject", "is" => "reject_once"}
+      ],
+      about: %{"name" => "Bash", "kind" => "run", "detail" => "npm test"}
+    }
+
+    # The question's row as the pane draws it, in `status`.
+    defp drawn(question, status, said \\ nil) do
+      payload =
+        question
+        |> Map.new(fn {key, value} -> {to_string(key), value} end)
+        |> Map.merge(%{"program" => "Claude Code", "said" => said})
+
+      html =
+        render_component(&PrismWeb.ThreadPaneLive.program_question/1,
+          id: "q",
+          msg: %{id: "msg_q", status: status, payload: Jason.encode!(payload)},
+          answerable: true
+        )
+
+      LazyHTML.from_fragment(html)
+    end
+
+    defp texts(doc, selector),
+      do: doc |> LazyHTML.query(selector) |> Enum.map(&String.trim(LazyHTML.text(&1)))
+
+    test "waiting, it shows its program's words and its options as given, with no Decline " <>
+           "beside a reject of its own; ended, one line says how" do
+      waiting = drawn(@permission, "pending")
+
+      assert texts(waiting, "p") |> Enum.take(3) == [
+               "Claude Code asks",
+               "Bash: Run npm test",
+               "npm test"
+             ]
+
+      assert texts(waiting, "button") == ["Approve", "Approve and remember", "Reject"]
+
+      # The words are the program's alone, in a box that keeps every space:
+      # untrimmed, they hold nothing of the template's own spacing.
+      assert waiting |> LazyHTML.query("p") |> Enum.at(1) |> LazyHTML.text() ==
+               "Bash: Run npm test"
+
+      # One primary button, the program's first that allows; the rest are
+      # the secondary kind, an allowing one among them.
+      primary? = fn doc ->
+        doc
+        |> LazyHTML.query("button")
+        |> Enum.map(&(LazyHTML.attribute(&1, "class") |> hd() =~ "bg-accent-primary"))
+      end
+
+      assert primary?.(waiting) == [true, false, false]
+
+      for {status, said, line} <- [
+            {"answered", "Approve and remember", "You chose Approve and remember."},
+            {"declined", nil, "You declined."},
+            {"withdrawn", nil, "Claude Code no longer needs an answer."},
+            {"ended", nil, "The work ended before this was answered."},
+            {"stopped", nil, "Claude Code stopped before this was answered."},
+            {"expired", nil, "Not answered in time."}
+          ] do
+        ended = drawn(@permission, status, said)
+        assert texts(ended, ~s([data-test="question-ended"])) == [line], status
+        assert texts(ended, "button") == [], status
+      end
+    end
+
+    test "a form shows its fields, its secret one as a password, and Decline where its program " <>
+           "documents one" do
+      form = %{
+        question: "f1",
+        kind: "form",
+        text: "A few answers",
+        decline: true,
+        form: %{
+          "fields" => [
+            %{
+              "name" => "colour",
+              "title" => "Which colour?",
+              "type" => "enum",
+              "options" => [%{"value" => "red", "label" => "Red"}],
+              "other" => true
+            },
+            %{"name" => "token", "title" => "Token", "type" => "string", "secret" => true}
+          ]
+        }
+      }
+
+      doc = drawn(form, "pending")
+      assert texts(doc, "p") |> Enum.take(2) == ["Claude Code asks", "A few answers"]
+      assert LazyHTML.query(doc, ~s(input[type="radio"][value="red"])) |> Enum.count() == 1
+      # The person's own words show as they are typed and the secret does
+      # not; both are typed secrets, each named by its field's place.
+      own = CyfrWeb.TypedSecrets.name("0")
+      secret = CyfrWeb.TypedSecrets.name("1")
+      assert LazyHTML.query(doc, ~s(input[type="text"][name="#{own}"])) |> Enum.count() == 1
+
+      assert LazyHTML.query(doc, ~s(input[type="password"])) |> LazyHTML.attribute("name") ==
+               [secret]
+
+      # What was typed or picked stands in the browser alone, where the
+      # rows drawn again leave it.
+      control = ~s{input:not([type="hidden"])}
+      kept = LazyHTML.query(doc, ~s{[phx-update="ignore"] } <> control)
+      assert Enum.count(kept) == 3
+      assert doc |> LazyHTML.query(control) |> Enum.count() == 3
+
+      assert texts(doc, "button") == ["Send", "Decline"]
+
+      # A form whose program gave no words beyond its fields says each
+      # question once, as its field's title, with nothing above them.
+      bare = drawn(Map.delete(form, :text), "pending")
+      assert texts(bare, "p") == ["Claude Code asks"]
+      assert texts(bare, "legend") == ["Which colour?"]
+
+      assert texts(
+               drawn(
+                 %{@permission | decline: false, options: [hd(@permission.options)]},
+                 "pending"
+               ),
+               "button"
+             ) ==
+               ["Approve"]
+    end
+
+    test "a form draws a yes or no's explanation, a date and time to pick on this screen's " <>
+           "clock, a text's length in words, and Send that reads as sending" do
+      doc =
+        drawn(
+          %{
+            question: "f4",
+            kind: "form",
+            decline: true,
+            form: %{
+              "fields" => [
+                %{
+                  "name" => "share",
+                  "title" => "Share it",
+                  "type" => "boolean",
+                  "description" => "Your address book is uploaded to example.com."
+                },
+                %{
+                  "name" => "when",
+                  "title" => "When?",
+                  "type" => "string",
+                  "format" => "date-time"
+                },
+                %{
+                  "name" => "name",
+                  "title" => "Name",
+                  "type" => "string",
+                  "min_length" => 2,
+                  "max_length" => 20
+                }
+              ]
+            }
+          },
+          "pending"
+        )
+
+      words = doc |> LazyHTML.text() |> String.replace(~r/\s+/, " ")
+      assert words =~ "Share it Your address book is uploaded to example.com."
+      assert words =~ "In this screen's time zone."
+      assert words =~ "2 to 20 characters."
+      one = &(LazyHTML.query(doc, &1) |> Enum.count())
+      assert one.(~s(input[type="datetime-local"])) == 1
+      # The holder counts characters; a browser's box would count otherwise.
+      assert one.("input[maxlength], input[minlength]") == 0
+      assert one.(~s(button[type="submit"][phx-disable-with="Sending…"])) == 1
+    end
+
+    test "a form's fields keep the bounds their program documents, as the browser takes them" do
+      doc =
+        drawn(
+          %{
+            question: "f3",
+            kind: "form",
+            decline: false,
+            form: %{
+              "fields" => [
+                %{
+                  "name" => "n",
+                  "title" => "How many?",
+                  "type" => "integer",
+                  "minimum" => 1,
+                  "maximum" => 3
+                },
+                %{"name" => "r", "title" => "Rate", "type" => "number", "minimum" => 0.5},
+                %{
+                  "name" => "e",
+                  "title" => "Email",
+                  "type" => "string",
+                  "format" => "email",
+                  "min_length" => 6,
+                  "max_length" => 64
+                },
+                %{"name" => "d", "title" => "When?", "type" => "string", "format" => "date"},
+                %{"name" => "u", "title" => "Where?", "type" => "string", "format" => "uri"},
+                %{
+                  "name" => "s",
+                  "title" => "Sizes",
+                  "type" => "enums",
+                  "options" => [
+                    %{"value" => "s", "label" => "S"},
+                    %{"value" => "l", "label" => "L"}
+                  ],
+                  "max_items" => 1
+                }
+              ]
+            }
+          },
+          "pending"
+        )
+
+      one = fn place, bounds ->
+        name = CyfrWeb.TypedSecrets.name(place)
+        doc |> LazyHTML.query(~s(input[name="#{name}"]) <> bounds) |> Enum.count()
+      end
+
+      assert one.("0", ~s([type="number"][min="1"][max="3"][step="1"])) == 1
+      assert one.("1", ~s([type="number"][min="0.5"][step="any"])) == 1
+      # A text's length is said under it, counted as the holder counts it.
+      assert one.("2", ~s([type="email"])) == 1
+      assert one.("2", "[minlength], [maxlength]") == 0
+      assert one.("3", ~s([type="date"])) == 1
+      assert one.("4", ~s([type="url"])) == 1
+      # Each shows what is typed.
+      assert LazyHTML.query(doc, ~s(input[type="password"])) |> Enum.count() == 0
+      assert "Choose up to 1." in texts(doc, "fieldset p")
+    end
+
+    test "a program's own field for a person's own words stands beside the pick its name pairs " <>
+           "it with, and any other as the program gave it" do
+      pick = fn name ->
+        %{
+          "name" => name,
+          "title" => "Pick #{name}",
+          "type" => "enum",
+          "options" => [%{"value" => "npm", "label" => "npm"}]
+        }
+      end
+
+      own = &%{"name" => &1, "title" => "Other #{&1}", "type" => "string"}
+
+      doc =
+        drawn(
+          %{
+            question: "f2",
+            kind: "form",
+            text: "The agent has 2 questions.",
+            decline: true,
+            form: %{
+              "fields" => [
+                pick.("q1"),
+                own.("q1_other"),
+                pick.("q2"),
+                own.("q2_custom"),
+                own.("q3_other")
+              ]
+            }
+          },
+          "pending"
+        )
+
+      # Each control is named by its field's place in the program's order.
+      own_at = &~s(input[name="#{CyfrWeb.TypedSecrets.name(&1)}"])
+
+      beside = fn pick, own ->
+        doc
+        |> LazyHTML.query(~s{fieldset:has(input[name="picked[#{pick}]"]) #{own_at.(own)}})
+        |> Enum.count()
+      end
+
+      assert beside.("0", "1") == 1
+      assert beside.("2", "3") == 1
+      assert LazyHTML.query(doc, "fieldset " <> own_at.("4")) |> Enum.count() == 0
+      assert LazyHTML.query(doc, own_at.("4")) |> Enum.count() == 1
+    end
+
+    test "the thread shows it, and shows that its program stopped when its work was taken over",
+         %{conn: conn, athanor: athanor, here: here, thread: thread} do
+      %{row: row} = asked!(here, thread, @permission)
+      # The pane's runner takes the turn over from the runner that left it,
+      # whose program's session, and its question, are gone with it.
+      pane = open_pane(conn, athanor, thread)
+      at = ~s([id$="-msg-#{row.id}"])
+
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(pane, at <> ~s([data-question="stopped"])) end,
+        5_000,
+        "the question stopped with the session that asked it"
+      )
+
+      assert has_element?(pane, at, "Claude Code asks")
+      assert has_element?(pane, at, "Claude Code stopped before this was answered.")
+      Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
   describe "a thread whose program did not say whether it holds its session" do
     test "offers its person to start afresh, which lets the session go and sends nothing",
          %{conn: conn, athanor: athanor, here: here, thread: thread} do

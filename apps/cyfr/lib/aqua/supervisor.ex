@@ -51,7 +51,13 @@ defmodule Aqua.Supervisor do
         # The harnesses of turns on programs (`Aqua.Harness.Program`), one
         # per turn while a loop holds it, started on demand: before the
         # loops, so a loop stops before the harness it is told by. A
-        # harness's end ends the session it attends (`Opus.Brain`).
+        # harness's end ends the session it attends (`Opus.Brain`). Each is
+        # found by its turn for its program's questions to its person
+        # (`Aqua.Harness.Program.reply/4`); a turn may have two for a moment,
+        # one taking over from one that ends, so a key holds every one. A
+        # reply goes to the one that holds the question, and the other
+        # refuses it as gone.
+        {Registry, keys: :duplicate, name: Aqua.Harness.Attending},
         {DynamicSupervisor, name: Aqua.Harness.Sessions, strategy: :one_for_one},
         # The turns' slots, held in no row: 5 s, its terminate reporting
         # the holdings it drops.

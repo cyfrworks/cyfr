@@ -1227,6 +1227,57 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "a crew member's program asking its person in today's room reads Needs you at once, " <>
+         "with no post of the room's, and stops as the question ends",
+       %{conn: conn, me: me} do
+    actor = Sanctum.Context.actor(me)
+    today = today!(me)
+    {panel, _html} = open_panel(settled_desktop!(conn))
+    refute has_element?(panel, "#aqua-panel-waits")
+
+    member = Cyfr.Test.SeedBundle.seat_member()
+    {_request, turn} = Arca.Test.Room.ask!(actor, today, member)
+    turn = Arca.Test.Room.start!(actor, turn)
+    scope = %{thread: turn.thread_id, agent: turn.agent, turn: %{id: turn.id, fence: turn.fence}}
+
+    position =
+      {:session,
+       %{
+         generation: 0,
+         row_id: "prg_q",
+         epoch: 1,
+         boot: "boot-1",
+         seq: 1,
+         hello: true,
+         silence_ms: 60_000
+       }}
+
+    asked = %{
+      question: "q1",
+      kind: "choice",
+      text: "Which one?",
+      decline: false,
+      options: [%{"id" => "a", "label" => "A", "is" => "other"}],
+      gen: 0,
+      boot: "boot-1",
+      work: turn.id,
+      program: "Claude Code",
+      wait_ms: 60_000
+    }
+
+    {:ok, _} =
+      Aqua.Tape.commit_events(me, scope, %{events: [{:question, asked}], position: position})
+
+    wait_until(fn -> has_element?(panel, "#aqua-panel-waits", "Needs you") end)
+    assert says(panel, "daily") =~ "Needs you"
+
+    {:ok, current} = Aqua.Tape.turn(me, turn.id)
+    {:ok, _} = Aqua.Tape.finish(me, current, "cancelled", %{error: "stopped"})
+    wait_until(fn -> not has_element?(panel, "#aqua-panel-waits") end)
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "in the hand Needs you stands under the head on both sides; pressed over the messages it turns to the canvas, where the card is and it leads nowhere",
        %{conn: conn, me: me} do
     _card = daily_asks!(me, "Call Ana?")

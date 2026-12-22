@@ -20,8 +20,8 @@ import (
 // driver speaks it: JSON-RPC 2.0 messages without the `jsonrpc` member, one
 // per line. Every request the driver sends is one its schema holds as
 // stable (0.167.0 to 0.179.0), so `initialize` opts into no experimental
-// API. Of Codex's own requests it answers none that asks the person
-// something (asksThePerson), and refuses the rest.
+// API. Of Codex's own requests, one that asks the person something is
+// their question (asksThePerson, questions.go), and the rest are refused.
 
 // appServer is the harness's command line's own argument.
 const appServer = "app-server"

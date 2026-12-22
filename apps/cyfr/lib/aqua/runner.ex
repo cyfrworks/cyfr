@@ -732,6 +732,17 @@ defmodule Aqua.Runner do
       cancelled,
       &Opus.questions_closed(instance, &1.athanor_id, Map.get(&1, :closed_questions, []))
     )
+
+    # A program's questions to its person ended with the work: each
+    # thread's viewers are told.
+    Enum.each(cancelled, fn cancel ->
+      Aqua.Tape.questions_ended(
+        instance,
+        cancel.athanor_id,
+        cancel.thread_id,
+        Map.get(cancel, :ended_questions, [])
+      )
+    end)
   end
 
   @doc """

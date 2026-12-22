@@ -842,19 +842,24 @@ defmodule PrismWeb.CoreComponents do
   It stands in an element the page ignores, so a later draw leaves the
   text as the person has it.
 
-  `as` is how it is drawn: `password`, hidden as it is typed; `text`, for
-  what a person checks by eye; or `lines`, a text area. It looks as
-  `input/1` or `textarea/1` does, with `class` added.
+  `as` is how it is drawn: `password`, hidden as it is typed; `lines`, a
+  text area; or, for what a person checks by eye, `text`, `number`,
+  `email`, `url`, `date` or `datetime-local`, each the browser's own kind with the bounds it
+  is given. It looks as `input/1` or `textarea/1` does, with `class` added.
   """
   attr :id, :string, required: true
   attr :field, :string, required: true
-  attr :as, :string, default: "password", values: ~w(password text lines)
+
+  attr :as, :string,
+    default: "password",
+    values: ~w(password text number email url date datetime-local lines)
+
   attr :shown, :string, default: nil
   attr :class, :string, default: ""
 
   attr :rest, :global,
     default: %{autocomplete: "off", spellcheck: "false"},
-    include: ~w(required placeholder rows)
+    include: ~w(required placeholder rows disabled min max step minlength maxlength)
 
   def secret_field(assigns) do
     assigns = assign(assigns, :name, CyfrWeb.TypedSecrets.name(assigns.field))

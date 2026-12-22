@@ -692,8 +692,12 @@ defmodule PrismWeb.AquaPanelLive do
         earlier_daily(socket)
 
     case daily && Aqua.cards_counts(socket.assigns.context, daily.id) do
-      %{waiting: waiting} -> assign(socket, :daily_waits, waiting > 0)
-      _unread -> socket
+      %{waiting: waiting} ->
+        asks? = Aqua.question_waits?(socket.assigns.context, daily.id)
+        assign(socket, :daily_waits, waiting > 0 or asks?)
+
+      _unread ->
+        socket
     end
   end
 
@@ -2018,6 +2022,16 @@ defmodule PrismWeb.AquaPanelLive do
 
   def handle_info({:open, _tab, _ref}, socket), do: {:noreply, socket}
 
+  # A program's question of the followed thread came or ended: whether
+  # today waits on its person is read again, and the row floats as any.
+  def handle_info(
+        %ThreadEvent{thread_id: id, kind: :message, data: %{kind: "question"} = row},
+        %{assigns: %{followed: id}} = socket
+      ) do
+    socket = read_waits(socket)
+    {:noreply, if(socket.assigns.open, do: socket, else: afloat(socket, :message, row))}
+  end
+
   # The followed thread moved. Closed, the panel floats its text being
   # written and its new rows. Open, a workspace thread's steps are read
   # again while the steps tab is open.
@@ -2036,10 +2050,13 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_info(%ThreadEvent{}, socket), do: {:noreply, socket}
 
   # A daily or a workspace thread moved, was read or left: the list is read
-  # again.
+  # again, and for a daily one whether today waits on its person, which a
+  # crew member's question there changes without a post of the room's.
   def handle_info(%ThreadListed{kind: kind}, %{assigns: %{phase: :ready}} = socket)
-      when kind in [:daily, :workspace],
-      do: {:noreply, read_list(socket)}
+      when kind in [:daily, :workspace] do
+    socket = read_list(socket)
+    {:noreply, if(kind == :daily, do: read_waits(socket), else: socket)}
+  end
 
   # A thread deleted: today's is made again by the next open, and the
   # thread shown, or the room of the crew member's thread shown, leaves

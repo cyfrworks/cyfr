@@ -19,6 +19,12 @@ import (
 	"github.com/cyfr/locus/keeper/internal/toolsock"
 )
 
+// allowCYFRsServer settles Claude Code's own asking before a call of CYFR's
+// own tool server by its documented allow rule for that server's tools alone
+// (bind), since CYFR's gate asks the person for such a call itself. Without
+// it each such call is a question to the person like any other.
+const allowCYFRsServer = true
+
 const (
 	driverName = "cyfr-claude-code"
 	// The stops an idle names.
@@ -82,6 +88,12 @@ type driver struct {
 	// asked is a question Claude Code put to the person: the driver only
 	// waits for its turn's end.
 	asked bool
+	// waiting are the questions carried and not yet answered or withdrawn,
+	// by their wire id, questions counts them, and replies are the replies
+	// given to the program and not yet taken, by the bridge's id.
+	waiting   map[string]*question
+	questions int
+	replies   map[string]string
 	// admitted is the work the session was given last, "" for none: a post is
 	// of it or is refused.
 	admitted string
@@ -114,6 +126,8 @@ func newDriver(command []string, c *brainwire.Conn, home string) brainwire.Drive
 		inbox:      make(chan func() error),
 		closed:     make(chan struct{}),
 		posts:      map[string]post{},
+		waiting:    map[string]*question{},
+		replies:    map[string]string{},
 		own:        map[string]string{},
 	}
 }
@@ -160,6 +174,8 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 		return d.models(str("id"))
 	case "check":
 		return d.check(str("id"), str("model"))
+	case "reply":
+		return d.reply(brainwire.ReadReply(members))
 	case "forget":
 		return d.forget(str("id"), str("session"))
 	}
@@ -428,12 +444,16 @@ func (d *driver) Line(line []byte) error {
 			why = brainwire.WhyUncertain
 		}
 		return brainwire.Fail(1, why, "Claude Code did not open the session: "+r.Words)
-	case "asked":
-		if d.starting != nil {
-			return askedEnd()
+	case "question":
+		var a asking
+		if json.Unmarshal(line, &a) != nil {
+			return brainwire.Fail(1, brainwire.WhyUnreadable, "a question of the bridge's that does not read")
 		}
-		d.asked, d.due = true, time.Now().Add(askedWait)
-		return nil
+		return d.question(a)
+	case "answered":
+		return d.answered(r.ID, r.Gone)
+	case "withdrawn":
+		return d.withdrawn(r.ID)
 	case "failed":
 		return brainwire.Fail(1, brainwire.WhyEnded, r.Words)
 	case "message":
@@ -455,7 +475,8 @@ func (d *driver) opened(r *reply) error {
 		return brainwire.Fail(1, brainwire.WhyServersUnlisted, "Claude Code did not list its MCP servers, so no name for CYFR's could be chosen beside the person's own")
 	}
 	d.server = serverFor(r.Servers)
-	return d.h.Write(job(map[string]any{"op": "bind", "name": d.server, "command": stubBinary, "args": []string{"--socket", d.socketName}}))
+	return d.h.Write(job(map[string]any{"op": "bind", "name": d.server, "command": stubBinary, "args": []string{"--socket", d.socketName},
+		"allow": allowCYFRsServer}))
 }
 
 // bound says that the server set under CYFR's name is the one the driver

@@ -318,7 +318,12 @@ defmodule Aqua.Reader do
   def open_request(row, now) do
     asker = if row.sent_by == "person", do: "the person", else: row.sent_by
 
-    "#{row.id} to #{row.addressee}, asked by #{asker} #{age(row.inserted_at, now)} ago: " <>
+    waits =
+      if Map.get(row, :asks_person?),
+        do: " (#{row.addressee} is waiting for its person)",
+        else: ""
+
+    "#{row.id} to #{row.addressee}, asked by #{asker} #{age(row.inserted_at, now)} ago#{waits}: " <>
       first_line(row.content)
   end
 

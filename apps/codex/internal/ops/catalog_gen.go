@@ -286,6 +286,7 @@ const (
 	ThreadEvents            = "events"
 	ThreadGet               = "get"
 	ThreadList              = "list"
+	ThreadReply             = "reply"
 	ThreadSearch            = "search"
 	ThreadSend              = "send"
 	ThreadStartAfresh       = "start_afresh"
@@ -352,7 +353,7 @@ var Actions = map[string][]string{
 	"shared_thread": {"add", "archive", "attach", "create", "get", "leave", "list", "messages", "pair", "people", "people_here", "post", "remove", "rename", "tell_aqua", "unarchive"},
 	"state":         {"put"},
 	"system":        {"notify", "status"},
-	"thread":        {"aloud", "archive", "attach", "delete", "deletion", "discard", "events", "get", "list", "search", "send", "start_afresh", "stop", "tags", "today"},
+	"thread":        {"aloud", "archive", "attach", "delete", "deletion", "discard", "events", "get", "list", "reply", "search", "send", "start_afresh", "stop", "tags", "today"},
 	"tincture":      {"invoke_protected"},
 	"tools":         {"list"},
 	"vault":         {"authorize", "create", "delete", "list", "rebind", "rename", "revoke", "rotate", "set_default", "status"},
@@ -895,6 +896,8 @@ func ArgsFor(tool, action string) any {
 		return &ThreadGetArgs{}
 	case "thread.list":
 		return &ThreadListArgs{}
+	case "thread.reply":
+		return &ThreadReplyArgs{}
 	case "thread.search":
 		return &ThreadSearchArgs{}
 	case "thread.send":
@@ -1415,6 +1418,8 @@ func AnswerFor(tool, action string) any {
 		return &ThreadGetAnswer{}
 	case "thread.list":
 		return &ThreadListAnswer{}
+	case "thread.reply":
+		return &ThreadReplyAnswer{}
 	case "thread.search":
 		return &ThreadSearchAnswer{}
 	case "thread.send":
@@ -8269,6 +8274,40 @@ func (args *ThreadListArgs) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*args = ThreadListArgs(value)
+	return nil
+}
+
+// ThreadReplyArgs carries arguments for thread.reply.
+type ThreadReplyArgs struct {
+	// The thread whose program asked its person something in its work
+	Thread string `json:"thread"`
+	// The question's row in the thread, as the thread shows it
+	Question string `json:"question"`
+	// The id of one of the question's options, exactly as the program gave it
+	Choice Field[string] `json:"choice,omitzero"`
+	// A form's values as one JSON object, by field name: what the person typed, which no record of the call keeps
+	Form Field[string] `json:"form,omitzero"`
+	// Decline the question, where its program documents a way to
+	Decline Field[bool] `json:"decline,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ThreadReplyArgs) MarshalJSON() ([]byte, error) {
+	type fields ThreadReplyArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ThreadReply, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ThreadReplyArgs) UnmarshalJSON(data []byte) error {
+	type fields ThreadReplyArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ThreadReplyArgs(value)
 	return nil
 }
 
@@ -18924,6 +18963,22 @@ func (answer *ThreadListAnswerThreadsItem) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*answer = ThreadListAnswerThreadsItem(value)
+	return nil
+}
+
+// ThreadReplyAnswer is what thread.reply answers.
+type ThreadReplyAnswer struct {
+	Replied bool `json:"replied"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ThreadReplyAnswer) UnmarshalJSON(data []byte) error {
+	type fields ThreadReplyAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ThreadReplyAnswer(value)
 	return nil
 }
 

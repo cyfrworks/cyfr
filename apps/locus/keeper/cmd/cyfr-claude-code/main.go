@@ -27,9 +27,10 @@
 // A start's tools are one MCP stdio server, `cyfr-stub`, on the driver's own
 // socket (internal/toolsock), set under a name no server of the person's
 // takes (serverFor) and allowed by that name, since CYFR's gate decides its
-// calls. Nothing else is allowed: what Claude Code asks the person, for a tool
-// of its own, by a form or in a question, is answered nothing, its turn is
-// interrupted, and the driver ends `asked`. What it runs without asking is
+// calls (allowCYFRsServer). Nothing else is allowed: what Claude Code asks the
+// person, for a tool of its own, by a form or in a question, is carried to
+// them as a question and answered by their reply alone (questions.go); one
+// the wire cannot carry ends the turn `asked`. What it runs without asking is
 // shown by name. A subagent's messages are none of the member's: only the call
 // that started it is shown.
 //

@@ -188,6 +188,27 @@ defmodule Aqua.ReaderTest do
                 "\n\n[Files carried in: notes.txt]"}
   end
 
+  describe "an open request" do
+    test "names a member that waits on its person, and nothing of the question" do
+      now = ~U[2026-12-22 10:00:00Z]
+
+      row = %{
+        id: "msg_1",
+        sent_by: "aqua",
+        addressee: "planner",
+        inserted_at: ~U[2026-12-22 09:58:00Z],
+        content: "plan the week"
+      }
+
+      assert Reader.open_request(row, now) ==
+               "msg_1 to planner, asked by aqua 2m ago: plan the week"
+
+      assert Reader.open_request(Map.put(row, :asks_person?, true), now) ==
+               "msg_1 to planner, asked by aqua 2m ago (planner is waiting for its person): " <>
+                 "plan the week"
+    end
+  end
+
   describe "frames" do
     test "a thread's mark is its own, the same each time, and a removal joins no new one" do
       mark = Reader.mark(Instances.a(), "thr_a")

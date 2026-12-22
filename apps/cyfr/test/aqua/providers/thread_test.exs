@@ -239,7 +239,8 @@ defmodule Aqua.Providers.ThreadTest do
            "post is a chain's alone, and the two reads are the person's and a chain's" do
       actions = Tool.definition().annotations.actions
 
-      assert map_size(actions) == 16
+      assert map_size(actions) == 17
+      assert %{planes: [:external], consent: :interactive, kind: :write} = actions["reply"]
 
       for {name, spec} <- Map.drop(actions, ["post", "search", "events"]) do
         assert spec.planes == [:external], "#{name} is reachable in-chain"
@@ -2734,6 +2735,17 @@ defmodule Aqua.Providers.ThreadTest do
           turn: %{agent: "aqua", requested_by: person.user_id, model: "scripted-small"}
         })
 
+      # The work stands paused, so it is open until the stop and no loop
+      # runs it: a loop the stop kills mid-query would take this test's one
+      # shared connection with it.
+      {:ok, turn} =
+        Aqua.Tape.start_turn(person, turn, %{
+          grant: Cyfr.Test.AttemptFixtures.grant(person.athanor_id),
+          recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+        })
+
+      {:ok, %{status: "paused"}} = Aqua.Tape.pause_recovered(person, turn, "Paused.")
+
       assert call(person, args) ==
                {:error,
                 {:conflict, "Work is running in this thread. Stop it first, then start afresh."}}
@@ -2741,6 +2753,37 @@ defmodule Aqua.Providers.ThreadTest do
       {:ok, _} = call(person, %{"action" => "stop", "thread" => turn.thread_id})
       held("start_afresh", "afresh", call(person, args))
       assert {:ok, %{session: nil, generation: 1}} = Aqua.Tape.brain(person, thread.id)
+    end
+
+    # A program's question is its person's to answer: a key, a turn or a
+    # schedule calls nothing here, and what a form carries is kept by no
+    # record of the call.
+    test "a program's question is answered by its person alone, and no record keeps a form's " <>
+           "values",
+         %{ctx: ctx} do
+      person = person_ctx(ctx)
+      {:ok, thread} = Aqua.Day.current(person)
+
+      args = %{
+        "action" => "reply",
+        "thread" => thread.id,
+        "question" => "msg_none",
+        "choice" => "a"
+      }
+
+      assert {:error, %Prima.Refusal{stage: :admission}} =
+               Sanctum.Gate.call_external("thread", %{person | auth_method: :api_key}, args)
+
+      assert call(person, args) == {:error, {:not_found, "question", "msg_none"}}
+
+      assert call(person, Map.merge(args, %{"decline" => true})) ==
+               {:error,
+                {:invalid_argument, "An answer is one choice, a form's values, or a decline."}}
+
+      form = Jason.encode!(%{"token" => "tok-secret-4f2"})
+      logged = Sanctum.Catalog.logged_input("thread", Map.merge(args, %{"form" => form}))
+      refute inspect(logged) =~ "tok-secret-4f2"
+      assert logged["form"] == %{"not_kept_bytes" => byte_size(form)}
     end
 
     test "a crew member's thread, archived, answers it retired", %{ctx: ctx, thread: room} do

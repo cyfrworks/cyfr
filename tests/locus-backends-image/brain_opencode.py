@@ -48,6 +48,11 @@ exactly its members.
   turn's `idle`.
 - A second run session of the same home at once binds a socket of its
   own: each session's ask is answered in its own session.
+- Each question of OpenCode's in a turn, leave to read a file and its
+  question tool's questions as an ACP form, goes out as one `question` in
+  its words and options, and its person's `reply` is its answer, once: a
+  choice, a form filled, a decline. A question it withdraws is `unasked`,
+  and a Stop cancels a waiting one with the turn.
 - A new process, started resuming the session, holds it: the session's
   history, the start's tools and instructions, and `held` naming none.
 - A resume of a session no page of the store's listing has is `gone`, and a fresh start runs in the same driver.
@@ -73,6 +78,7 @@ import uuid
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from acp_questions import questions  # noqa: E402
 from harness import ROOT, Stack, ending, eventually, expect, owner_of, probe, require_docker  # noqa: E402
 
 with open(os.path.join(ROOT, "tests", "fixtures", "brain_wire.json"), encoding="utf-8") as _vectors:
@@ -325,6 +331,26 @@ def main():
             seen += driver.lines
             driver.close()
         eventually(lambda: not harnesses(stack), "the closed sessions' programs to end")
+
+        # ————— the program's own questions in a turn —————
+        d = Driver(c, "brain-asked")
+        d.expect("hello", "a process to be asked something says hello")
+        d.send({"t": "start", "gen": 6, "config": {}, "tools": [FILES]})
+        d.expect("started", "it starts")
+        d.send({"t": "work", "id": "stp_work_ask", "work": WORK})
+        d.expect("accepted", "its work is accepted")
+        where = probe_run(c, "home", 'printf %s "$HOME"') + "/x.env"
+        questions(d, 6, WORK, lambda key, script: probe_run(c, key, script), lambda: not harnesses(stack),
+                  {"kind": "permission", "text": where, "decline": False,
+                   "options": [{"id": "once", "label": "Allow once", "is": "allow_once"}, {"id": "always", "label": "Always allow", "is": "allow_always"},
+                               {"id": "reject", "label": "Reject", "is": "reject_once"}],
+                   "about": {"name": "read", "kind": "read", "detail": where}},
+                  {"kind": "form", "text": "Questions", "decline": True, "form": {"fields": [
+                      {"name": "q0", "title": "PM", "description": "Which package manager?", "type": "enum",
+                       "options": [{"value": "Bun", "label": "Bun"}, {"value": "npm", "label": "npm"}]},
+                      {"name": "q0_custom", "title": "PM (other)", "description": "Type your own answer", "type": "string"}]}},
+                  {"q0": "npm", "q0_custom": "FORM-VALUE-MINE"}, "FORM-VALUE-MINE")
+        seen += d.lines
 
         # ————— a new process resumes the session —————
         d = Driver(c, "brain-two")

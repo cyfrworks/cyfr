@@ -534,6 +534,151 @@ defmodule Arca.WorkspaceStateTest do
     end
   end
 
+  describe "a program's question waits on its person" do
+    # A program asks its person something in `turn`'s work, as its
+    # attendant's batch commits it.
+    defp question!(a, turn, question \\ "q1") do
+      scope = %{
+        thread: turn.thread_id,
+        agent: turn.agent,
+        turn: %{id: turn.id, fence: turn.fence}
+      }
+
+      asked = %{
+        question: question,
+        kind: "choice",
+        text: "Which one?",
+        decline: false,
+        options: [%{"id" => "a", "label" => "A", "is" => "other"}],
+        gen: 0,
+        boot: "boot-1",
+        work: turn.id,
+        program: "Claude Code",
+        wait_ms: 60_000
+      }
+
+      position =
+        {:session,
+         %{
+           generation: 0,
+           row_id: "prg_q",
+           epoch: 1,
+           boot: "boot-1",
+           seq: 1,
+           hello: true,
+           silence_ms: 60_000
+         }}
+
+      {:ok, %{rows: [row]}} =
+        TurnStorage.commit_events(a, scope, %{events: [{:question, asked}], position: position})
+
+      row
+    end
+
+    test "in the room's own thread or a crew member's, the room reads Needs you until it ends " <>
+           "with its work",
+         %{actor: a, w: w, t: t} do
+      assert state(a, w) == "open"
+      asked = question!(a, t)
+      assert asked.status == "pending"
+      assert {state(a, w), rule(a, w)} == {"needs_you", "needs_you"}
+      finish!(a, t)
+      assert {state(a, w), rule(a, w)} != {"needs_you", "needs_you"}
+
+      assert {:ok, %{row: %{status: "ended"}}} =
+               TurnStorage.question(a, w.id, asked.id)
+
+      {_, c} = ask!(a, w)
+      c = start!(a, c)
+      asked = question!(a, c, "q2")
+      assert {state(a, w), rule(a, w)} == {"needs_you", "needs_you"}
+      # The room's open request names its member as waiting on its person.
+      assert TurnStorage.members_asking(a, w.id) == {:ok, [c.agent]}
+
+      # The program withdraws it: the room goes back to its work.
+      scope = %{thread: c.thread_id, agent: c.agent, turn: %{id: c.id, fence: c.fence}}
+
+      position =
+        {:session,
+         %{generation: 0, row_id: "prg_q", epoch: 1, boot: "boot-1", seq: 2, silence_ms: 60_000}}
+
+      {:ok, %{rows: [withdrawn]}} =
+        TurnStorage.commit_events(a, scope, %{events: [{:unasked, "q2"}], position: position})
+
+      assert {withdrawn.id, withdrawn.status} == {asked.id, "withdrawn"}
+      assert {state(a, w), rule(a, w)} == {"open", "open"}
+      assert TurnStorage.members_asking(a, w.id) == {:ok, []}
+    end
+
+    test "ends by the process that asked it: an id another process asked again is its own",
+         %{actor: a, t: t} do
+      first = question!(a, t)
+
+      position = fn boot, seq, hello ->
+        {:session,
+         %{
+           generation: 0,
+           row_id: "prg_q",
+           epoch: 1,
+           boot: boot,
+           seq: seq,
+           hello: hello,
+           silence_ms: 60_000
+         }}
+      end
+
+      scope = %{thread: t.thread_id, agent: t.agent, turn: %{id: t.id, fence: t.fence}}
+
+      again = %{
+        question: "q1",
+        kind: "choice",
+        text: "Which one?",
+        decline: false,
+        options: [%{"id" => "a", "label" => "A", "is" => "other"}],
+        gen: 0,
+        boot: "boot-2",
+        work: t.id,
+        program: "Claude Code",
+        wait_ms: 60_000
+      }
+
+      {:ok, %{rows: [second]}} =
+        TurnStorage.commit_events(a, scope, %{
+          events: [{:question, again}],
+          position: position.("boot-2", 1, true)
+        })
+
+      {:ok, %{rows: [moved]}} =
+        TurnStorage.commit_events(a, scope, %{
+          events: [{:unasked, "q1"}],
+          position: position.("boot-2", 2, false)
+        })
+
+      assert moved.id == second.id
+      assert {:ok, %{row: %{status: "pending"}}} = TurnStorage.question(a, t.thread_id, first.id)
+
+      assert {:ok, %{row: %{status: "withdrawn"}}} =
+               TurnStorage.question(a, t.thread_id, second.id)
+    end
+
+    test "is read by its own athanor alone, even by its id",
+         %{actor: a, w: w, t: t} do
+      asked = question!(a, t)
+      assert {:ok, %{row: %{id: id}}} = TurnStorage.question(a, w.id, asked.id)
+      assert id == asked.id
+      Arca.Test.Actor.athanor!("ath_another")
+      another = Arca.Test.Actor.in_athanor("ath_another")
+      assert TurnStorage.question(another, w.id, asked.id) == {:error, :not_found}
+    end
+
+    test "a pause on a call whose outcome is unknown stops it, naming the row it moved",
+         %{actor: a, t: t} do
+      asked = question!(a, t)
+      assert {:ok, %{ended_questions: [%{id: id, status: "stopped"}]}} = pause(a, t)
+      assert id == asked.id
+    end
+  end
+
   # A declared restore of the server, marked by the platform first.
   defp restore!(a) do
     {:ok, _} = Arca.SecurityTransitions.mark_restore(Arca.Test.Actor.platform(), :none)

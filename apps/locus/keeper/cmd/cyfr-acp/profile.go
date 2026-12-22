@@ -7,7 +7,6 @@ package main
 
 import (
 	"encoding/json"
-	"strings"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
@@ -129,7 +128,9 @@ func programOf(p *profile) brainwire.Program {
 // the headless, changelog and saved-session pages of its CLI. Its instructions are
 // embedded context, since its system prompt has a private place alone. In
 // its `default` mode it asks the person before a call of any MCP tool,
-// CYFR's among them, unless their own settings allow it. It is offered no
+// CYFR's among them, unless their own settings allow it, and its request
+// names the server in the call's input (`ServerName`), CYFR's by the name
+// this process made. It is offered no
 // check: a main agent with `excludeDefaultComponents: true` and `tools: []`
 // was still given `manage_task` at 1.5.16 and 1.6.1, and the reading of MCP
 // resources beside a server of the person's. A removed session leaves its
@@ -215,9 +216,16 @@ var opencode = &profile{
   }
 }
 `}},
+	// A call of CYFR's is one whose name is, exactly, the name OpenCode
+	// spells for one of the start's tools on CYFR's server (openCodeName);
+	// any other, a person's server's whatever its name, is not.
 	mcpCall: func(d *driver, name string, _ json.RawMessage) (string, string, bool) {
-		tool, ours := strings.CutPrefix(name, d.server+"_")
-		return d.server, tool, ours && d.server != ""
+		for _, t := range d.tools {
+			if d.server != "" && name == openCodeName(d.server)+"_"+openCodeName(t.Name) {
+				return d.server, t.Name, true
+			}
+		}
+		return "", "", false
 	},
 	command: "command",
 	counts: map[string][]string{"input_tokens": {"inputTokens"}, "output_tokens": {"outputTokens", "thoughtTokens"},

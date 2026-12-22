@@ -56,6 +56,8 @@ defmodule Cyfr.TestSeamsTest do
       :cron_scheduler_enabled,
       :database_checks_enabled,
       :brain_cleanup_enabled,
+      :ask_wait_ms,
+      :reply_wait_ms,
       :egress_resolver,
       :program_harness,
       :program_idle_ms,

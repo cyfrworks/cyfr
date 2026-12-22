@@ -3423,6 +3423,906 @@ defmodule Aqua.ProgramTest do
     end
   end
 
+  describe "the program's own questions to its person" do
+    @options [
+      %{"id" => "allow_once", "label" => "Allow once", "is" => "allow_once"},
+      %{"id" => "allow_always", "label" => "Always allow", "is" => "allow_always"},
+      %{"id" => "reject_once", "label" => "Deny", "is" => "reject_once"}
+    ]
+
+    # The turn at work, its post taken: the program asks `question` in it,
+    # and the question's row in the thread is answered.
+    defp asking!(ctx, thread, row, fake, question) do
+      turn = accept!(ctx, thread, row, "run the tests")
+      loop = run(ctx, turn)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, turn)
+      say(fake, row, accepted(input))
+      say(fake, row, Map.merge(%{"t" => "question", "gen" => 0, "work" => turn.id}, question))
+      committed!(ctx, thread, 5)
+      %{turn: turn, loop: loop, input: input, row: question_row!(ctx, thread)}
+    end
+
+    defp question_row!(ctx, thread) do
+      [row] =
+        ctx
+        |> Sanctum.Context.actor()
+        |> Arca.ThreadStorage.messages(thread.id)
+        |> Enum.filter(&(&1.kind == "question"))
+
+      row
+    end
+
+    defp permission(question \\ "q1"),
+      do: %{
+        "question" => question,
+        "kind" => "permission",
+        "text" => "Run npm test?",
+        "decline" => false,
+        "options" => @options,
+        "about" => %{"name" => "Bash", "kind" => "run", "detail" => "npm test"}
+      }
+
+    test "waits in its thread as its program gave it, and its person's choice reaches the " <>
+           "program once, the row saying what they chose",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn: turn, loop: loop, input: input, row: asked} =
+        asking!(ctx, thread, row, fake, permission())
+
+      # In the program's words, its options exactly as given, and nothing
+      # written to the program for it.
+      assert asked.status == "pending"
+
+      assert %{
+               "question" => "q1",
+               "kind" => "permission",
+               "text" => "Run npm test?",
+               "options" => @options,
+               "about" => %{"name" => "Bash", "kind" => "run", "detail" => "npm test"},
+               "program" => "Claude Code",
+               "work" => work,
+               "deadline_at" => _deadline
+             } = Tape.payload(asked)
+
+      assert work == turn.id
+      refute_received {:session, "send", _wire, _fields}
+
+      # The program owes nothing while its person does: the clock waits.
+      assert {:ok, %{due_ms: nil}} =
+               TurnStorage.brain_silence(Sanctum.Context.actor(ctx), thread.id)
+
+      assert Tape.reply(ctx, thread.id, asked.id, %{outcome: "chosen", choice: "nope"}) ==
+               {:error, :not_offered}
+
+      assert :ok =
+               Tape.reply(ctx, thread.id, asked.id, %{outcome: "chosen", choice: "allow_always"})
+
+      assert %{
+               "t" => "reply",
+               "id" => reply_id,
+               "question" => "q1",
+               "outcome" => "chosen",
+               "choice" => "allow_always"
+             } = sent()
+
+      # Until the program took it, the question still waits.
+      assert question_row!(ctx, thread).status == "pending"
+      say(fake, row, %{"t" => "accepted", "id" => reply_id})
+      committed!(ctx, thread, 6)
+      answered = question_row!(ctx, thread)
+      assert answered.status == "answered"
+      assert Tape.payload(answered)["said"] == "Always allow"
+
+      # Answered once: a second reply reaches nothing.
+      assert Tape.reply(ctx, thread.id, asked.id, %{outcome: "chosen", choice: "allow_once"}) ==
+               {:error, :answered}
+
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+      refute_received {:session, "send", _wire, _fields}
+    end
+
+    test "its thread's place in its person's list is told again as it comes and as it ends, " <>
+           "so a room shows at once whether one of its threads waits on its person",
+         %{ctx: ctx, thread: thread, row: row, fake: fake, user: user} do
+      actor = Sanctum.Context.actor(ctx)
+      :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.threads(actor, user.user_id))
+      :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, thread.id))
+      id = thread.id
+
+      %{turn: turn, loop: loop, input: input, row: asked} =
+        asking!(ctx, thread, row, fake, permission())
+
+      # The question's own announcement follows its row, from the one
+      # process that commits both.
+      through_question!()
+      assert_receive %Cyfr.Bus.ThreadListed{kind: :daily, id: ^id}
+      flush_listed(id)
+      :ok = Tape.reply(ctx, thread.id, asked.id, %{outcome: "chosen", choice: "allow_once"})
+      assert %{"t" => "reply", "id" => reply_id} = sent()
+      refute_received %Cyfr.Bus.ThreadListed{id: ^id}
+
+      # The reply the program took is all the batch holds: no words, only
+      # the question ended.
+      say(fake, row, %{"t" => "accepted", "id" => reply_id})
+      committed!(ctx, thread, 6)
+      assert question_row!(ctx, thread).status == "answered"
+      assert_receive %Cyfr.Bus.ThreadListed{kind: :daily, id: ^id}
+
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    # The bus's messages in the order they came, up to the question's row.
+    defp through_question! do
+      receive do
+        %Cyfr.Bus.ThreadEvent{kind: :message, data: %{kind: "question", status: "pending"}} -> :ok
+        %Cyfr.Bus.ThreadEvent{} -> through_question!()
+        %Cyfr.Bus.ThreadListed{} -> through_question!()
+      after
+        10_000 -> flunk("the question's row was never told")
+      end
+    end
+
+    defp flush_listed(id) do
+      receive do
+        %Cyfr.Bus.ThreadListed{id: ^id} -> flush_listed(id)
+      after
+        0 -> :ok
+      end
+    end
+
+    test "a form's values that do not fit its fields are refused at thread.reply, nothing " <>
+           "written and the question left open",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      options = &Enum.map(&1, fn value -> %{"value" => value, "label" => value} end)
+
+      form = %{
+        "question" => "f2",
+        "kind" => "form",
+        "decline" => true,
+        "form" => %{
+          "fields" => [
+            %{
+              "name" => "email",
+              "title" => "Your email",
+              "type" => "string",
+              "required" => true,
+              "format" => "email",
+              "max_length" => 64
+            },
+            %{
+              "name" => "n",
+              "title" => "How many?",
+              "type" => "integer",
+              "minimum" => 1,
+              "maximum" => 3
+            },
+            %{
+              "name" => "pick",
+              "title" => "Which?",
+              "type" => "enum",
+              "options" => options.(~w(a b))
+            },
+            %{
+              "name" => "picks",
+              "title" => "Which ones?",
+              "type" => "enums",
+              "options" => options.(~w(a b c)),
+              "max_items" => 2
+            }
+          ]
+        }
+      }
+
+      %{turn: turn, loop: loop, input: input, row: asked} = asking!(ctx, thread, row, fake, form)
+
+      reply = fn values ->
+        Aqua.Providers.Thread.handle("thread", ctx, %{
+          "action" => "reply",
+          "thread" => thread.id,
+          "question" => asked.id,
+          "form" => Jason.encode!(values)
+        })
+      end
+
+      unfit =
+        {:error,
+         {:invalid_argument,
+          "This answer does not fit what was asked. Check each field and send it again."}}
+
+      good = %{"email" => "ana@example.com"}
+
+      for {case, values} <- [
+            {"an empty object for a required field", %{"email" => %{}}},
+            {"the required field left out", %{"n" => 2}},
+            {"a choice not offered", Map.put(good, "pick", "z")},
+            {"a wrong type", Map.put(good, "n", "2")},
+            {"a JSON null", %{"email" => nil}},
+            {"a key not asked", Map.put(good, "x", "y")},
+            {"4 where the most is 3", Map.put(good, "n", 4)},
+            {"an email that is none", %{"email" => "ana at example"}},
+            {"more picks than it takes", Map.put(good, "picks", ~w(a b c))}
+          ] do
+        assert reply.(values) == unfit, case
+        refute_received {:session, "send", _wire, _fields}, case
+        assert question_row!(ctx, thread).status == "pending", case
+      end
+
+      fits = Map.merge(good, %{"n" => 3, "pick" => "b", "picks" => ~w(a c)})
+      assert reply.(fits) == {:ok, %{replied: true}}
+      assert %{"t" => "reply", "id" => reply_id, "form" => ^fits} = sent()
+      say(fake, row, %{"t" => "accepted", "id" => reply_id})
+      committed!(ctx, thread, 6)
+      assert question_row!(ctx, thread).status == "submitted"
+
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    test "a form's values go to the program alone, and a decline only where the program " <>
+           "documents one",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      form = %{
+        "question" => "f1",
+        "kind" => "form",
+        "decline" => true,
+        "form" => %{
+          "fields" => [
+            %{
+              "name" => "colour",
+              "title" => "Colour",
+              "type" => "enum",
+              "options" => [%{"value" => "red", "label" => "Red"}],
+              "other" => true
+            },
+            %{"name" => "token", "title" => "Token", "type" => "string", "secret" => true}
+          ]
+        }
+      }
+
+      %{turn: turn, loop: loop, input: input, row: asked} = asking!(ctx, thread, row, fake, form)
+      # Its program gave no words beyond its fields: the row holds none.
+      assert asked.content == ""
+      refute Map.has_key?(Tape.payload(asked), "text")
+      values = %{"colour" => "teal", "token" => "tok-secret-4f2"}
+      assert :ok = Tape.reply(ctx, thread.id, asked.id, %{outcome: "submitted", form: values})
+
+      assert %{"t" => "reply", "id" => reply_id, "outcome" => "submitted", "form" => ^values} =
+               sent()
+
+      say(fake, row, %{"t" => "accepted", "id" => reply_id})
+      committed!(ctx, thread, 6)
+
+      # The row says it was sent and holds no value given, nor does any
+      # row of the thread.
+      assert question_row!(ctx, thread).status == "submitted"
+
+      for kept <- Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread.id) do
+        refute inspect(kept) =~ "tok-secret-4f2"
+        refute inspect(kept) =~ "teal"
+      end
+
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+
+      # A permission with a reject of its own takes no decline.
+      %{loop: loop, row: asked, turn: turn, input: input} =
+        asking_again!(ctx, thread, row, fake, permission("q2"))
+
+      assert Tape.reply(ctx, thread.id, asked.id, %{outcome: "declined"}) ==
+               {:error, :not_offered}
+
+      assert :ok =
+               Tape.reply(ctx, thread.id, asked.id, %{outcome: "chosen", choice: "reject_once"})
+
+      assert %{"t" => "reply", "id" => reply_id, "choice" => "reject_once"} = sent()
+      say(fake, row, %{"t" => "accepted", "id" => reply_id})
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+      assert Tape.payload(question_by(ctx, thread, "q2"))["said"] == "Deny"
+    end
+
+    test "a question its program withdraws, or that its work outlives, ends there and takes " <>
+           "no reply",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn: turn, loop: loop, input: input, row: asked} =
+        asking!(ctx, thread, row, fake, permission())
+
+      say(fake, row, %{"t" => "unasked", "gen" => 0, "work" => turn.id, "question" => "q1"})
+      committed!(ctx, thread, 6)
+      assert question_row!(ctx, thread).status == "withdrawn"
+
+      assert Tape.reply(ctx, thread.id, asked.id, %{outcome: "chosen", choice: "allow_once"}) ==
+               {:error, {:gone, "Claude Code"}}
+
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+
+      # A question still waiting as its work ends ends with it.
+      %{loop: loop, input: input, row: asked, turn: turn} =
+        asking_again!(ctx, thread, row, fake, permission("q2"))
+
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+      assert Tape.payload(asked)["question"] == "q2"
+      assert status_of(ctx, asked) == "ended"
+
+      assert Tape.reply(ctx, thread.id, asked.id, %{outcome: "chosen", choice: "allow_once"}) ==
+               {:error, :ended}
+
+      refute_received {:session, "send", %{"lines" => _reply}, _fields}
+    end
+
+    test "a question nobody answers within the wait ends the work with one sentence",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      Prima.Test.Env.put_app_env(:cyfr, :ask_wait_ms, 300)
+      %{loop: loop, row: asked} = asking!(ctx, thread, row, fake, permission())
+
+      line = "Claude Code's question went unanswered, so the work stopped."
+      assert {:failed, ^line} = Task.await(loop, 30_000)
+      assert status_of(ctx, asked) == "expired"
+      refute_received {:session, "send", %{"lines" => _reply}, _fields}
+    end
+
+    # A second turn of the same thread, after the first ended, asking again.
+    defp asking_again!(ctx, thread, row, fake, question) do
+      turn = accept!(ctx, thread, row, "and again")
+      loop = run(ctx, turn)
+      _post = resumed_to_post!(fake, row, "boot-#{question["question"]}")
+      [input] = inputs(ctx, turn)
+      say(fake, row, accepted(input))
+      say(fake, row, Map.merge(%{"t" => "question", "gen" => 0, "work" => turn.id}, question))
+
+      Prima.Test.Wait.wait_until(
+        fn ->
+          Enum.any?(
+            questions(ctx, thread),
+            &(Tape.payload(&1)["question"] == question["question"])
+          )
+        end,
+        10_000,
+        "the question's row"
+      )
+
+      asked =
+        Enum.find(questions(ctx, thread), &(Tape.payload(&1)["question"] == question["question"]))
+
+      %{turn: turn, loop: loop, input: input, row: asked}
+    end
+
+    defp question_by(ctx, thread, question),
+      do: Enum.find(questions(ctx, thread), &(Tape.payload(&1)["question"] == question))
+
+    defp questions(ctx, thread),
+      do:
+        ctx
+        |> Sanctum.Context.actor()
+        |> Arca.ThreadStorage.messages(thread.id)
+        |> Enum.filter(&(&1.kind == "question"))
+
+    defp status_of(ctx, asked) do
+      {:ok, %{row: %{status: status}}} =
+        TurnStorage.question(Sanctum.Context.actor(ctx), asked.thread_id, asked.id)
+
+      status
+    end
+  end
+
+  describe "a program's question dies with the session that asked it" do
+    # A question waits, the person steers, and that line's write loses its
+    # answer: the session is shut and the program resumed in a new one.
+    defp lost_under_a_question!(ctx, thread, row, fake) do
+      asked = asking!(ctx, thread, row, fake, permission())
+      Scripted.set(fake, :reset_send, true)
+      _steer = steer!(ctx, thread, asked.turn, "and this")
+      _steered_post = sent()
+      [_first, steered] = inputs(ctx, asked.turn)
+      opened!(fake, row, "boot-two")
+      assert %{"t" => "start"} = sent()
+      say(fake, row, started([asked.input.id, steered.id]))
+      work = sent()
+      say(fake, row, %{"t" => "accepted", "id" => work["id"]})
+      for _ <- 1..2, do: accept_next!(fake, row)
+      asked
+    end
+
+    defp went_on!(ctx, fake, row, %{turn: turn, loop: loop}) do
+      [_, _, n1, n2] = inputs(ctx, turn)
+      say(fake, row, idle(turn, [n1.id, n2.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    defp questions_of(ctx, thread),
+      do:
+        ctx
+        |> Sanctum.Context.actor()
+        |> Arca.ThreadStorage.messages(thread.id)
+        |> Enum.filter(&(&1.kind == "question"))
+
+    test "when another write's answer is lost: the row ends, the room waits on nobody, and " <>
+           "a press is told it ended",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{row: asked} = lost = lost_under_a_question!(ctx, thread, row, fake)
+
+      assert question_row!(ctx, thread).status == "stopped"
+      assert TurnStorage.question_waits?(Sanctum.Context.actor(ctx), thread.id) == {:ok, false}
+
+      assert Tape.reply(ctx, thread.id, asked.id, %{outcome: "chosen", choice: "allow_once"}) ==
+               {:error, :ended}
+
+      went_on!(ctx, fake, row, lost)
+    end
+
+    test "its wait does not end the work its program went on with in a new session",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      Prima.Test.Env.put_app_env(:cyfr, :ask_wait_ms, 1_000)
+      %{turn: turn, loop: loop} = lost = lost_under_a_question!(ctx, thread, row, fake)
+      say(fake, row, said(turn, "msg_1", "working on"))
+      # sleep-ok: past the ended question's wait, which must end nothing
+      Process.sleep(1_500)
+      assert Task.yield(loop, 0) == nil
+      went_on!(ctx, fake, row, lost)
+    end
+
+    test "a new session asking under the same id is answered alone",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn: turn} = lost = lost_under_a_question!(ctx, thread, row, fake)
+      say(fake, row, Map.merge(%{"t" => "question", "gen" => 0, "work" => turn.id}, permission()))
+
+      Prima.Test.Wait.wait_until(
+        fn -> length(questions_of(ctx, thread)) == 2 end,
+        10_000,
+        "asked again"
+      )
+
+      [old, new] = questions_of(ctx, thread)
+      :ok = Tape.reply(ctx, thread.id, new.id, %{outcome: "chosen", choice: "allow_once"})
+      %{"t" => "reply", "id" => reply_id} = sent()
+      say(fake, row, %{"t" => "accepted", "id" => reply_id})
+
+      Prima.Test.Wait.wait_until(
+        fn -> Enum.map(questions_of(ctx, thread), & &1.status) == ["stopped", "answered"] end,
+        10_000,
+        "the new one answered, the old one stopped"
+      )
+
+      assert Tape.payload(Enum.find(questions_of(ctx, thread), &(&1.id == old.id)))["said"] == nil
+      went_on!(ctx, fake, row, lost)
+    end
+
+    test "when its program dies at work, the open thread and its person's list are told",
+         %{ctx: ctx, thread: thread, row: row, fake: fake, user: user} do
+      actor = Sanctum.Context.actor(ctx)
+
+      %{turn: turn, loop: loop, input: first, row: asked} =
+        asking!(ctx, thread, row, fake, permission())
+
+      :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.threads(actor, user.user_id))
+      :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, thread.id))
+      id = asked.id
+      room = thread.id
+      Scripted.end_sessions(fake, row.id)
+      opened!(fake, row, "boot-two")
+      assert_receive %Cyfr.Bus.ThreadEvent{kind: :message, data: %{id: ^id, status: "stopped"}}
+      assert_receive %Cyfr.Bus.ThreadListed{id: ^room}
+      assert %{"t" => "start"} = sent()
+      resumed!(fake, row, ctx, turn, loop, first)
+    end
+
+    for {name, set_down} <- [
+          {"taken over", :bump_recovery},
+          {"set down paused after its runner died", :pause_recovered}
+        ] do
+      test "when its turn is #{name}, the open thread is told its program stopped",
+           %{ctx: ctx, thread: thread, row: row, fake: fake} do
+        actor = Sanctum.Context.actor(ctx)
+        %{turn: turn, loop: loop, row: asked} = asking!(ctx, thread, row, fake, permission())
+
+        [{attendant, _}] =
+          Registry.lookup(Aqua.Harness.Attending, {:program_turn, ctx.instance.id, turn.id})
+
+        # Killed between its reads, never inside one: a process killed in a
+        # query takes the test's one connection with it.
+        _idle = :sys.get_state(attendant)
+        Process.exit(attendant, :kill)
+        kill!(loop, turn)
+        :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, thread.id))
+        id = asked.id
+        {:ok, held} = TurnStorage.get(actor, turn.id)
+
+        assert {:ok, _} =
+                 (case unquote(set_down) do
+                    :bump_recovery -> Tape.bump_recovery(ctx, held)
+                    :pause_recovered -> Tape.pause_recovered(ctx, held, "Paused.")
+                  end)
+
+        assert_receive %Cyfr.Bus.ThreadEvent{kind: :message, data: %{id: ^id, status: "stopped"}}
+        {:ok, held} = TurnStorage.get(actor, turn.id)
+        {:ok, _} = Tape.finish(ctx, held, "cancelled", %{})
+      end
+    end
+  end
+
+  describe "a reply to a program's question that was not taken" do
+    defp press(ctx, thread, asked, choice),
+      do:
+        Aqua.Providers.Thread.handle("thread", ctx, %{
+          "action" => "reply",
+          "thread" => thread.id,
+          "question" => asked.id,
+          "choice" => choice
+        })
+
+    defp attendant(ctx, turn) do
+      [{pid, _}] =
+        Registry.lookup(Aqua.Harness.Attending, {:program_turn, ctx.instance.id, turn.id})
+
+      pid
+    end
+
+    defp replies_waiting!(pid, n) do
+      Prima.Test.Wait.wait_until(
+        fn -> length(:sys.get_state(pid).replies) == n end,
+        10_000,
+        "#{n} replies waiting to be written"
+      )
+    end
+
+    test "a second press while the first is written and not yet taken is told it was answered",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn: turn, loop: loop, input: input, row: asked} =
+        asking!(ctx, thread, row, fake, permission())
+
+      assert {:ok, %{replied: true}} = press(ctx, thread, asked, "allow_once")
+      assert %{"t" => "reply", "id" => reply_id} = sent()
+      second = Task.async(fn -> press(ctx, thread, asked, "reject_once") end)
+      replies_waiting!(attendant(ctx, turn), 1)
+      say(fake, row, %{"t" => "accepted", "id" => reply_id})
+
+      assert Task.await(second, 30_000) ==
+               {:error, {:conflict, "This question was already answered."}}
+
+      refute_receive {:session, "send", _wire, _fields}, 300
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    test "one its program refused ends its question, which no press answers after",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn: turn, loop: loop, input: input, row: asked} =
+        asking!(ctx, thread, row, fake, permission())
+
+      assert {:ok, %{replied: true}} = press(ctx, thread, asked, "allow_once")
+      assert %{"t" => "reply", "id" => reply_id} = sent()
+      say(fake, row, %{"t" => "refused", "id" => reply_id, "reason" => "no longer asked"})
+
+      Prima.Test.Wait.wait_until(
+        fn -> question_row!(ctx, thread).status == "withdrawn" end,
+        10_000,
+        "the refused reply's question withdrawn"
+      )
+
+      assert press(ctx, thread, asked, "allow_once") ==
+               {:error,
+                {:conflict, "Claude Code no longer needs an answer, so yours was not sent."}}
+
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    test "one whose write lost its answer is told its program may not have received it",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn: turn, loop: loop, input: first, row: asked} =
+        asking!(ctx, thread, row, fake, permission())
+
+      Scripted.set(fake, :reset_send, true)
+
+      assert press(ctx, thread, asked, "allow_once") ==
+               {:error,
+                {:conflict,
+                 "Claude Code may not have received your answer, and its question has ended."}}
+
+      assert %{"t" => "reply"} = sent()
+      opened!(fake, row, "boot-two")
+      assert question_row!(ctx, thread).status == "stopped"
+      assert %{"t" => "start"} = sent()
+      resumed!(fake, row, ctx, turn, loop, first)
+    end
+
+    test "one the admission refuses reads the admission's own sentence",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn: turn, loop: loop, row: asked} = asking!(ctx, thread, row, fake, permission())
+      # Another holder took the turn's fence: its writes are no longer this one's.
+      import Ecto.Query, only: [from: 2]
+
+      Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
+        inc: [fence: 1]
+      )
+
+      assert {:error, reason} = press(ctx, thread, asked, "allow_once")
+      assert reason == {:harness, "Claude Code", {:not_admitted, :working}}
+
+      assert PrismWeb.Ops.error_message(reason) ==
+               "Claude Code may not go on with this work any more."
+
+      refute_receive {:session, "send", %{"lines" => _}, _fields}, 300
+      kill!(loop, turn)
+    end
+
+    test "one still waiting past its wait is withdrawn, told it was not sent, and never sent",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      Prima.Test.Env.put_app_env(:cyfr, :reply_wait_ms, 300)
+
+      %{turn: turn, loop: loop, input: input, row: asked} =
+        asking!(ctx, thread, row, fake, permission())
+
+      _steer = steer!(ctx, thread, turn, "and this")
+      _steered_post = sent()
+      [_first, steered] = inputs(ctx, turn)
+
+      assert press(ctx, thread, asked, "allow_once") ==
+               {:error, {:conflict, "Your answer was not sent. Press it again."}}
+
+      say(fake, row, %{"t" => "accepted", "id" => steered.id})
+      refute_receive {:session, "send", _wire, _fields}, 500
+      assert question_row!(ctx, thread).status == "pending"
+
+      assert {:ok, %{replied: true}} = press(ctx, thread, asked, "allow_once")
+      assert %{"t" => "reply", "id" => reply_id} = sent()
+      say(fake, row, %{"t" => "accepted", "id" => reply_id})
+      committed!(ctx, thread, 7)
+      say(fake, row, idle(turn, [input.id, steered.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    test "one written as its wait ran out is told it was sent",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      Prima.Test.Env.put_app_env(:cyfr, :reply_wait_ms, 300)
+
+      %{turn: turn, loop: loop, input: input, row: asked} =
+        asking!(ctx, thread, row, fake, permission())
+
+      _steer = steer!(ctx, thread, turn, "and this")
+      _steered_post = sent()
+      [_first, steered] = inputs(ctx, turn)
+      pid = attendant(ctx, turn)
+      pressed = Task.async(fn -> press(ctx, thread, asked, "allow_once") end)
+      replies_waiting!(pid, 1)
+
+      # The steer is taken and the press's wait runs out while the attendant
+      # reads neither: it writes the reply before it is asked to withdraw it.
+      :ok = :sys.suspend(pid)
+      say(fake, row, %{"t" => "accepted", "id" => steered.id})
+
+      Prima.Test.Wait.wait_until(
+        fn ->
+          match?({:message_queue_len, n} when n >= 2, Process.info(pid, :message_queue_len))
+        end,
+        10_000,
+        "the steer's answer and the withdrawal both waiting"
+      )
+
+      :ok = :sys.resume(pid)
+      assert Task.await(pressed, 30_000) == {:ok, %{replied: true}}
+      assert %{"t" => "reply", "id" => reply_id} = sent()
+      say(fake, row, %{"t" => "accepted", "id" => reply_id})
+      committed!(ctx, thread, 7)
+      say(fake, row, idle(turn, [input.id, steered.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+  end
+
+  describe "a press that waits to be written" do
+    defp pressed(ctx, thread, asked, choice \\ "allow_once"),
+      do:
+        Aqua.Providers.Thread.handle("thread", ctx, %{
+          "action" => "reply",
+          "thread" => thread.id,
+          "question" => asked.id,
+          "choice" => choice
+        })
+
+    defp attendant_of(ctx, turn) do
+      [{pid, _}] =
+        Registry.lookup(Aqua.Harness.Attending, {:program_turn, ctx.instance.id, turn.id})
+
+      pid
+    end
+
+    defp held_replies!(pid, n) do
+      Prima.Test.Wait.wait_until(
+        fn -> length(:sys.get_state(pid).replies) == n end,
+        10_000,
+        "#{n} replies waiting"
+      )
+    end
+
+    # Every line written to the program within `ms`.
+    defp written_within(ms) do
+      receive do
+        {:session, "send", %{"lines" => lines}, _fields} ->
+          Enum.map(lines, &Jason.decode!/1) ++ written_within(ms)
+      after
+        ms -> []
+      end
+    end
+
+    defp status_now(ctx, asked) do
+      {:ok, %{row: %{status: status}}} =
+        TurnStorage.question(Sanctum.Context.actor(ctx), asked.thread_id, asked.id)
+
+      status
+    end
+
+    # A question waits, and a press for it waits behind a line the program
+    # has not taken yet.
+    defp waiting_press!(ctx, thread, row, fake) do
+      asked = asking!(ctx, thread, row, fake, permission())
+      _steer = steer!(ctx, thread, asked.turn, "and this")
+      _steered_post = sent()
+      [_first, steered] = inputs(ctx, asked.turn)
+      press = Task.async(fn -> pressed(ctx, thread, asked.row) end)
+      held_replies!(attendant_of(ctx, asked.turn), 1)
+      Map.merge(asked, %{press: press, steered: steered})
+    end
+
+    @gone {:error, {:conflict, "Claude Code no longer needs an answer, so yours was not sent."}}
+
+    test "withdrawn meanwhile, it is told its program no longer needs an answer, and never sent",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn: turn, loop: loop, input: input, row: asked, press: press, steered: steered} =
+        waiting_press!(ctx, thread, row, fake)
+
+      say(fake, row, %{"t" => "unasked", "gen" => 0, "question" => "q1", "work" => turn.id})
+      assert Task.await(press, 30_000) == @gone
+      assert status_now(ctx, asked) == "withdrawn"
+      say(fake, row, %{"t" => "accepted", "id" => steered.id})
+      refute_receive {:session, "send", _wire, _fields}, 300
+      say(fake, row, idle(turn, [input.id, steered.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    test "withdrawn, then its session dies and a new one asks under the same id: the press " <>
+           "answers nothing",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn: turn, loop: loop, input: input, press: press, steered: steered} =
+        waiting_press!(ctx, thread, row, fake)
+
+      say(fake, row, %{"t" => "unasked", "gen" => 0, "question" => "q1", "work" => turn.id})
+      assert Task.await(press, 30_000) == @gone
+      Scripted.end_sessions(fake, row.id)
+      opened!(fake, row, "boot-two")
+      assert %{"t" => "start"} = sent()
+      say(fake, row, started([input.id, steered.id]))
+      work = sent()
+
+      other = %{
+        permission()
+        | "text" => "Delete every file?",
+          "about" => %{"name" => "Bash", "kind" => "run", "detail" => "rm -rf /home/person"}
+      }
+
+      question = Map.merge(%{"t" => "question", "gen" => 0, "work" => turn.id}, other)
+      say(fake, row, %{"t" => "accepted", "id" => work["id"]})
+      say(fake, row, question)
+
+      Prima.Test.Wait.wait_until(
+        fn ->
+          ctx
+          |> Sanctum.Context.actor()
+          |> Arca.ThreadStorage.messages(thread.id)
+          |> Enum.any?(&(&1.kind == "question" and &1.status == "pending"))
+        end,
+        10_000,
+        "the new question waiting"
+      )
+
+      # No reply is written for it: its person never answered it.
+      refute Enum.any?(written_within(500), &(&1["t"] == "reply"))
+      _ = Task.shutdown(loop, :brutal_kill)
+    end
+
+    test "one whose withdrawal gets no answer is told its program may not have received it",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      Prima.Test.Env.put_app_env(:cyfr, :reply_wait_ms, 300)
+
+      %{turn: turn, loop: loop, input: input, row: asked} =
+        asking!(ctx, thread, row, fake, permission())
+
+      pid = attendant_of(ctx, turn)
+      :ok = :sys.suspend(pid)
+
+      assert pressed(ctx, thread, asked) ==
+               {:error, {:conflict, "Claude Code may not have received your answer."}}
+
+      # And so it may: the attendant, back, writes what it was handed.
+      :ok = :sys.resume(pid)
+      assert %{"t" => "reply", "id" => reply_id} = sent()
+      say(fake, row, %{"t" => "accepted", "id" => reply_id})
+
+      Prima.Test.Wait.wait_until(
+        fn -> status_now(ctx, asked) == "answered" end,
+        10_000,
+        "answered"
+      )
+
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    test "out of time meanwhile, it is told so, as its row reads",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      Prima.Test.Env.put_app_env(:cyfr, :ask_wait_ms, 1_500)
+      %{loop: loop, row: asked, press: press} = waiting_press!(ctx, thread, row, fake)
+
+      assert Task.await(press, 30_000) ==
+               {:error,
+                {:conflict,
+                 "This question was not answered in time, so your answer was not sent."}}
+
+      assert {:failed, _line} = Task.await(loop, 30_000)
+      assert status_now(ctx, asked) == "expired"
+    end
+
+    test "a withdrawal for a press the attendant holds no reply for is never told as sent",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn: turn, loop: loop, input: input} = asking!(ctx, thread, row, fake, permission())
+      pid = attendant_of(ctx, turn)
+      refute GenServer.call(pid, {:withdraw_reply, make_ref()}) == :ok
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    test "CYFR stopping and starting with a question open: its row reads its program stopped",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn: turn, loop: loop, row: asked} = asking!(ctx, thread, row, fake, permission())
+      attendant = attendant_of(ctx, turn)
+      quiet!(loop.pid)
+      :erlang.suspend_process(loop.pid)
+      _idle = :sys.get_state(attendant)
+      Process.exit(attendant, :kill)
+      kill!(loop, turn)
+      assert_receive {:session, "close", _wire, _fields}, 10_000
+
+      assert {:ok, [{:adopt, _taken}]} =
+               Aqua.Runner.RecoveryTable.plan_turn(ctx, thread.id, turn.id)
+
+      assert status_now(ctx, asked) == "stopped"
+
+      {:ok, held} = TurnStorage.get(Sanctum.Context.actor(ctx), turn.id)
+      {:ok, _} = Tape.finish(ctx, held, "cancelled", %{})
+    end
+
+    test "a pause on a call whose outcome is unknown tells the open thread its program stopped",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      actor = Sanctum.Context.actor(ctx)
+      %{turn: turn, loop: loop, row: asked} = asking!(ctx, thread, row, fake, permission())
+      attendant = attendant_of(ctx, turn)
+      _idle = :sys.get_state(attendant)
+      Process.exit(attendant, :kill)
+      kill!(loop, turn)
+      :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, thread.id))
+      {:ok, held} = TurnStorage.get(actor, turn.id)
+
+      {:ok, step} =
+        TurnStorage.put_step(actor, turn.id, %{
+          kind: "model",
+          purpose: "chat",
+          idempotency_key: "model:unknown",
+          fence: held.fence
+        })
+
+      {:ok, _} = TurnStorage.dispatch_step(actor, step.id, Arca.Test.Room.grant(held))
+      assert {:ok, _} = Tape.pause_uncertain(ctx, held, %{step_id: step.id, generation: 0})
+      id = asked.id
+      assert_receive %Cyfr.Bus.ThreadEvent{kind: :message, data: %{id: ^id, status: "stopped"}}
+      {:ok, held} = TurnStorage.get(actor, turn.id)
+      {:ok, _} = Tape.finish(ctx, held, "cancelled", %{})
+    end
+  end
+
   describe "a post the program takes only between its native turns" do
     test "a steer answered later is written again, the same command under the same id, once " <>
            "the native turn's idle comes, and an ask's answer owed meanwhile is written at once",

@@ -162,6 +162,14 @@ defmodule Aqua.Harness.Program do
   alias Aqua.{Reader, Tape}
 
   @sessions Aqua.Harness.Sessions
+
+  require Prima.TestSeam
+
+  # A person's press waits this long for its reply to be written, and its
+  # withdrawal the rest of the press's whole wait, well inside the browser's
+  # own 30 seconds, so the person is told while the page still stands.
+  @reply_wait_ms 8_000
+  @withdraw_wait_ms 2_000
   # All the engine reads of this harness (`Aqua.Harness`): a post written
   # while it works is delivered, never a reason to skip a call, and its
   # brain acts with tools of its own.
@@ -185,7 +193,16 @@ defmodule Aqua.Harness.Program do
   @starting [:opening, :starting, :started, :working]
   # The batch's effects that are events of the one writer
   # (`Arca.TurnStorage.commit_events/3`), by the event each is.
-  @written %{said: :text, asks: :ask, accepted: :took, refused: :refused, usage: :usage}
+  @written %{
+    said: :text,
+    asks: :ask,
+    accepted: :took,
+    refused: :refused,
+    usage: :usage,
+    questions: :question,
+    unasked: :unasked,
+    replied: :replied
+  }
   # A holder's refusals of a write after which it ends: its end follows.
   @ending [:ended, :not_written, :unavailable]
 
@@ -402,8 +419,20 @@ defmodule Aqua.Harness.Program do
       pending: [],
       timer: nil,
       streams: %{},
-      ordinal: 0
+      ordinal: 0,
+      # The program's questions to its person that wait, by the driver's id,
+      # each with its row and what a reply may say; the replies waiting to
+      # be written, in the order given; how each reply its caller stopped
+      # waiting on went, by its caller's ref; and the timer of the earliest
+      # question's wait.
+      questions: %{},
+      replies: [],
+      replied: %{},
+      asking: nil
     }
+
+    {:ok, _owner} =
+      Registry.register(Aqua.Harness.Attending, attending(work.ctx.instance, work.turn.id), nil)
 
     {:ok, state}
   end
@@ -413,6 +442,37 @@ defmodule Aqua.Harness.Program do
   def handle_call(:close, {caller, _tag}, state) do
     state = if caller == state.loop, do: %{state | loop: nil}, else: state
     {:stop, :normal, :ok, shut(state)}
+  end
+
+  # The person's reply to a question of this turn's program: written once,
+  # when nothing else written to the session waits on its answer, and
+  # answered as it was written, or why not. Its values are in this call and
+  # the command alone, never kept.
+  def handle_call({:reply, row_id, reply, ref}, from, state) do
+    case Enum.find(state.questions, fn {_id, asked} -> asked.row == row_id end) do
+      nil ->
+        {:reply, {:error, :gone}, state}
+
+      {question, asked} ->
+        case replying(question, asked, reply) do
+          {:ok, replying} ->
+            replying = Map.merge(replying, %{from: from, ref: ref})
+            {:noreply, deliver(%{state | replies: state.replies ++ [replying]})}
+
+          {:error, _not_offered} = refused ->
+            {:reply, refused, state}
+        end
+    end
+  end
+
+  # A caller that stopped waiting on its reply: one still waiting to be
+  # written is withdrawn, so nothing of it is sent later; one written is
+  # told it was sent, and one refused or ended is told so.
+  def handle_call({:withdraw_reply, ref}, _from, state) do
+    case Enum.split_with(state.replies, &(&1.ref == ref)) do
+      {[_withdrawn], rest} -> {:reply, {:error, :not_sent}, %{state | replies: rest}}
+      {[], _replies} -> {:reply, Map.get(state.replied, ref, {:error, :ended}), state}
+    end
   end
 
   # The loop's word that the turn's rows moved (`Aqua.Harness`): what is
@@ -448,6 +508,11 @@ defmodule Aqua.Harness.Program do
 
   # A timer cancelled or replaced since its message was sent.
   def handle_info({:timeout, _stale, :silence}, state), do: {:noreply, state}
+
+  def handle_info({:timeout, timer, :question}, %{asking: timer} = state),
+    do: {:noreply, unanswered(%{state | asking: nil})}
+
+  def handle_info({:timeout, _stale, :question}, state), do: {:noreply, state}
 
   # The wait of `open_session/1` is over: the service greeted, or long enough.
   def handle_info({:waited, wait}, %{phase: {:waiting, wait}} = state),
@@ -700,6 +765,7 @@ defmodule Aqua.Harness.Program do
     phase = if state.phase == :over, do: :over, else: :closed
 
     %{state | brain: nil, boot: nil, phase: phase, outstanding: nil}
+    |> questions_ended()
     |> release()
     |> withdraw()
     |> session_ended()
@@ -743,13 +809,19 @@ defmodule Aqua.Harness.Program do
       turn: %{id: turn.id, fence: turn.fence}
     }
 
+    written =
+      Enum.map(effects.written, fn
+        {:question, question} -> {:question, Map.put(question, :boot, boot)}
+        other -> other
+      end)
+
     case Tape.commit_events(work.guest, scope, %{
-           events: effects.written,
+           events: written,
            position: {:session, progress}
          }) do
       {:ok, committed} ->
         Opus.Brain.read_on(state.brain, boot, last)
-        state = %{state | boot: boot}
+        state = %{state | boot: boot} |> asking(committed.rows)
         state = Enum.reduce(committed.said, state, &tell(&2, {:text, &1}))
 
         state =
@@ -803,7 +875,17 @@ defmodule Aqua.Harness.Program do
     work_id = work.turn.id
 
     init = %{
-      commit: %{said: [], asks: [], accepted: [], refused: [], answered: [], usage: []},
+      commit: %{
+        said: [],
+        asks: [],
+        accepted: [],
+        refused: [],
+        answered: [],
+        usage: [],
+        questions: [],
+        unasked: [],
+        replied: []
+      },
       # What the batch writes, in the order of its lines (`put_commit/3`).
       written: [],
       hello?: false,
@@ -848,6 +930,14 @@ defmodule Aqua.Harness.Program do
 
   defp effect(%{"t" => "gone"}, acc, _work, _work_id, _outstanding), do: %{acc | gone?: true}
 
+  # A reply the program took ends its question as the person answered it.
+  defp effect(%{"t" => "accepted", "id" => id}, acc, _work, _work_id, %{
+         id: id,
+         deliver: "reply",
+         replied: replied
+       }),
+       do: put_commit(%{acc | accepted: acc.accepted ++ [id]}, :replied, replied)
+
   defp effect(%{"t" => "accepted", "id" => id}, acc, _work, _work_id, outstanding) do
     acc = %{acc | accepted: acc.accepted ++ [id]}
 
@@ -855,6 +945,14 @@ defmodule Aqua.Harness.Program do
       do: put_commit(acc, :accepted, id) |> busy(true),
       else: acc
   end
+
+  # A reply the program did not take: it no longer waits on that question.
+  defp effect(%{"t" => "refused", "id" => id} = event, acc, _work, _work_id, %{
+         id: id,
+         deliver: "reply",
+         replied: %{question: question}
+       }),
+       do: put_commit(%{acc | refused: acc.refused ++ [event]}, :unasked, question)
 
   # One the program may have taken all the same is not recorded as refused:
   # its step stays as a write whose answer was lost does (`on_answers/2`).
@@ -881,6 +979,18 @@ defmodule Aqua.Harness.Program do
   # asks shown for the work it is bound to, so it is refused by closing
   # the session (`foreign/1`).
   defp effect(%{"t" => "ask"}, acc, _work, _work_id, _outstanding), do: %{acc | foreign?: true}
+
+  # A question of the open work waits on its person as a row of the
+  # thread; one of other work, or of none, cannot be answered under this
+  # binding, and is refused as such an ask is.
+  defp effect(%{"t" => "question", "work" => work_id} = event, acc, work, work_id, _outstanding),
+    do: put_commit(acc, :questions, question(work, event))
+
+  defp effect(%{"t" => "question"}, acc, _work, _work_id, _outstanding),
+    do: %{acc | foreign?: true}
+
+  defp effect(%{"t" => "unasked", "question" => question}, acc, _work, _work_id, _outstanding),
+    do: put_commit(acc, :unasked, question)
 
   defp effect(%{"t" => "usage"} = event, acc, _work, _work_id, _outstanding),
     do: put_commit(acc, :usage, event)
@@ -1069,6 +1179,10 @@ defmodule Aqua.Harness.Program do
         match?(%{id: ^id}, state.outstanding) and refusal["why"] == "uncertain" ->
           fail(shut(state), lost(work, :uncertain))
 
+        # The program no longer waits on that question: its row says so.
+        match?(%{id: ^id, deliver: "reply"}, state.outstanding) ->
+          %{state | outstanding: nil}
+
         match?(%{id: ^id, deliver: "answer"}, state.outstanding) ->
           refused_answer(%{state | outstanding: nil}, effects, state.outstanding)
 
@@ -1252,6 +1366,10 @@ defmodule Aqua.Harness.Program do
   # holds every one behind it. While any is held a result is still
   # written, and every other post and prompt waits behind them. A read
   # that did not answer is never nothing owed.
+  # A reply goes first: the program waits on it.
+  defp deliver(%{phase: :ready, outstanding: nil, replies: [_ | _]} = state),
+    do: state |> write_reply() |> deliver()
+
   defp deliver(%{phase: :ready, outstanding: nil, later: [%{rested?: true} | _]} = state),
     do: write_later(state)
 
@@ -1667,7 +1785,7 @@ defmodule Aqua.Harness.Program do
     do: fail(shut(state), memory(work, cause))
 
   defp not_written(state, _step, :uncertain) do
-    state = shut(state)
+    state = state |> questions_ended("stopped") |> shut()
     if state.phase == :over, do: state, else: open_session(%{state | recovering?: true})
   end
 
@@ -1766,6 +1884,7 @@ defmodule Aqua.Harness.Program do
 
   defp session_lost(state, reason) do
     %{state | brain: nil, boot: nil, outstanding: nil}
+    |> questions_ended("stopped")
     |> release()
     |> withdraw()
     |> session_ended()
@@ -1796,7 +1915,8 @@ defmodule Aqua.Harness.Program do
   # question.
   defp ended(%{work: work} = state, {:exited, :asked}), do: fail(state, lost(work, asked(work)))
 
-  # One that dies at work is resumed, once for each death.
+  # One that dies at work is resumed, once for each death. Its questions
+  # died with it (`session_lost/2`): none can be answered any more.
   defp ended(state, _reason), do: open_session(%{state | phase: :closed, recovering?: true})
 
   # The clock ran out: over a start that was not taken, or over the
@@ -1857,4 +1977,292 @@ defmodule Aqua.Harness.Program do
   defp fail(state, finish), do: tell(%{state | phase: :over}, {:end, finish})
 
   defp reject_nil(map), do: map |> Enum.reject(fn {_key, value} -> is_nil(value) end) |> Map.new()
+
+  # ---------------------------------------------------------------------------
+  # The program's questions to its person
+
+  @doc """
+  Hand the person's reply to the question row `row_id` to the running turn
+  `turn_id`'s program, through its attendant on this node: `:ok` once it is
+  written to the session, `{:error, :gone}` when no attendant holds that
+  question any more (its turn or its session ended, it was answered, or
+  the program withdrew it), `{:error, :not_offered}` for a reply it does
+  not allow, and the write's refusal otherwise. `reply` is
+  `%{outcome: "chosen", choice: id}`, `%{outcome: "submitted", form: map}`
+  or `%{outcome: "declined"}`; a form's values are the person's, which
+  nothing here keeps.
+  """
+  @spec reply(Prima.Instance.t(), String.t(), String.t(), map()) :: :ok | {:error, term()}
+  def reply(%Prima.Instance{} = instance, turn_id, row_id, reply) do
+    Aqua.Harness.Attending
+    |> Registry.lookup(attending(instance, turn_id))
+    |> Enum.reduce_while({:error, :gone}, fn {pid, _value}, gone ->
+      case reply_to(pid, row_id, reply) do
+        {:error, :gone} -> {:cont, gone}
+        answered -> {:halt, answered}
+      end
+    end)
+  end
+
+  # The one attendant of the turn that holds the question answers; any
+  # other, or one that ends as it is asked, holds none.
+  defp reply_to(pid, row_id, reply) do
+    ref = make_ref()
+
+    try do
+      GenServer.call(pid, {:reply, row_id, reply, ref}, reply_wait_ms())
+    catch
+      :exit, {:timeout, _call} -> withdraw_reply(pid, ref)
+      :exit, _gone -> {:error, :gone}
+    end
+  end
+
+  # Past the wait, the reply is withdrawn before its person is told it
+  # was not sent; one already written is told as sent.
+  # A withdrawal that gets no answer may have met a reply already written:
+  # it is told as possibly received, never as not sent.
+  defp withdraw_reply(pid, ref) do
+    GenServer.call(pid, {:withdraw_reply, ref}, @withdraw_wait_ms)
+  catch
+    :exit, {:timeout, _call} -> {:error, :unconfirmed}
+    :exit, _gone -> {:error, :gone}
+  end
+
+  # How long a person's press waits for its reply to be written: while
+  # the program has not answered the line before it, the reply waits its
+  # turn. A test build shortens it.
+  defp reply_wait_ms do
+    Prima.TestSeam.value(@reply_wait_ms, fn ->
+      Application.get_env(:cyfr, :reply_wait_ms, @reply_wait_ms)
+    end)
+  end
+
+  defp attending(%Prima.Instance{id: id}, turn_id), do: {:program_turn, id, turn_id}
+
+  # A question as the batch commits it (`Arca.TurnStorage.commit_events/3`):
+  # the program's words and options or fields, the session and work that
+  # asked it, the program's name, and the wait it is given.
+  defp question(%{program: %{driver: driver}} = work, event) do
+    %{
+      question: event["question"],
+      kind: event["kind"],
+      text: event["text"],
+      decline: event["decline"],
+      options: event["options"],
+      form: event["form"],
+      about: event["about"],
+      gen: event["gen"],
+      work: event["work"],
+      program: program_title(driver, work),
+      wait_ms: Aqua.Loop.ask_wait_ms()
+    }
+  end
+
+  defp program_title(driver, work) do
+    case Prima.Drivers.named(driver) do
+      %{title: title} -> title
+      nil -> work.title
+    end
+  end
+
+  # The questions the batch's rows hold: one pending waits here, any other
+  # waits no more; and the wait of the earliest is armed.
+  defp asking(state, rows) do
+    questions =
+      Enum.reduce(rows, state.questions, fn
+        %{kind: "question", status: "pending"} = row, questions ->
+          payload = Tape.payload(row)
+          Map.put(questions, payload["question"], waiting(row, payload))
+
+        %{kind: "question"} = row, questions ->
+          Map.delete(questions, Tape.payload(row)["question"])
+
+        _row, questions ->
+          questions
+      end)
+
+    ended =
+      for %{kind: "question", status: status} = row <- rows,
+          status != "pending",
+          do: {Tape.payload(row)["question"], status}
+
+    state =
+      Enum.reduce(ended, state, fn {question, status}, state ->
+        replies_ended(state, &(&1 == question), unsent(status))
+      end)
+
+    arm_question(%{state | questions: questions})
+  end
+
+  # A reply waits only while its question does: one whose question ended
+  # is answered there, as its row reads, and never written to another
+  # question, whatever id a later session reuses. `which` picks the
+  # replies by their question's id.
+  defp replies_ended(state, which, reason) do
+    {ended, waiting} = Enum.split_with(state.replies, &which.(&1.command["question"]))
+    Enum.each(ended, &GenServer.reply(&1.from, {:error, reason}))
+    told = Map.new(ended, &{&1.ref, {:error, reason}})
+    %{state | replies: waiting, replied: Map.merge(state.replied, told)}
+  end
+
+  # Why a reply was not sent, as its question's row ended.
+  defp unsent("withdrawn"), do: :gone
+  defp unsent("expired"), do: :expired
+  defp unsent(status) when status in ~w(answered submitted declined), do: :answered
+  defp unsent(_ended_or_stopped), do: :ended
+
+  defp waiting(row, payload) do
+    {:ok, deadline, _offset} = DateTime.from_iso8601(payload["deadline_at"])
+
+    %{
+      row: row.id,
+      options: Map.new(payload["options"] || [], &{&1["id"], &1["label"]}),
+      fields: Map.new(get_in(payload, ["form", "fields"]) || [], &{&1["name"], &1}),
+      decline: payload["decline"] == true,
+      deadline: deadline
+    }
+  end
+
+  # A reply as its question allows it, with how its row ends once the
+  # program takes it.
+  defp replying(question, asked, %{outcome: "chosen", choice: choice}) do
+    case asked.options do
+      %{^choice => label} ->
+        {:ok,
+         %{
+           command: %{"question" => question, "outcome" => "chosen", "choice" => choice},
+           replied: %{question: question, status: "answered", said: label}
+         }}
+
+      _not_offered ->
+        {:error, :not_offered}
+    end
+  end
+
+  # A form's values are checked against its fields where the session is
+  # held (`Opus.Brain`), the one place they are: one that does not fit is
+  # refused there, nothing written and the question left open.
+  defp replying(question, %{fields: fields}, %{outcome: "submitted", form: form})
+       when fields != %{} and is_map(form),
+       do:
+         {:ok,
+          %{
+            command: %{"question" => question, "outcome" => "submitted", "form" => form},
+            replied: %{question: question, status: "submitted"}
+          }}
+
+  defp replying(question, %{decline: true}, %{outcome: "declined"}),
+    do:
+      {:ok,
+       %{
+         command: %{"question" => question, "outcome" => "declined"},
+         replied: %{question: question, status: "declined"}
+       }}
+
+  defp replying(_question, _asked, _reply), do: {:error, :not_offered}
+
+  # The first reply that waits, written once; its caller is told how the
+  # write went. A write refused before it was made leaves the question as it
+  # was; one whose answer was lost is never written again.
+  defp write_reply(%{replies: [replying | rest]} = state) do
+    id = Prima.UUID7.generate_id("rpl")
+    command = Map.merge(%{"t" => "reply", "id" => id}, replying.command)
+    state = %{state | replies: rest}
+
+    case write(state, command) do
+      :ok ->
+        GenServer.reply(replying.from, :ok)
+
+        %{
+          state
+          | outstanding: %{id: id, input?: false, deliver: "reply", replied: replying.replied},
+            replied: Map.put(state.replied, replying.ref, :ok)
+        }
+
+      {:error, reason} ->
+        refused = {:error, unwritten(state, reason)}
+        GenServer.reply(replying.from, refused)
+        %{state | replied: Map.put(state.replied, replying.ref, refused)}
+    end
+  end
+
+  # Why a reply was not written, as its person is told it: the holder
+  # dropped its question when a reply to it was written, so a second
+  # press finds it answered; one that does not fit what was asked is told
+  # so; one whose write lost its answer may have
+  # reached the program, whose session closes with the question; an
+  # admission's refusal is the admission's own; any other refusal wrote
+  # nothing, and the question waits for a press again.
+  defp unwritten(_state, :not_this_work), do: :answered
+  defp unwritten(_state, refused) when refused in [:unfit, :not_offered], do: refused
+
+  defp unwritten(%{work: work}, :uncertain),
+    do: {:not_received, program_title(work.program.driver, work)}
+
+  defp unwritten(%{work: work}, {:not_admitted, _reason}),
+    do: {:harness, program_title(work.program.driver, work), {:not_admitted, :working}}
+
+  defp unwritten(_state, _not_written), do: :not_sent
+
+  # The earliest question's wait, by the database's clock: past it, the
+  # question was not answered in time and the work ends.
+  defp arm_question(%{asking: timer} = state) do
+    if timer, do: Process.cancel_timer(timer)
+
+    case Enum.min_by(Map.values(state.questions), & &1.deadline, DateTime, fn -> nil end) do
+      nil ->
+        %{state | asking: nil}
+
+      %{deadline: deadline} ->
+        due = max(DateTime.diff(deadline, now(state), :millisecond), 0)
+        %{state | asking: :erlang.start_timer(due, self(), :question)}
+    end
+  end
+
+  defp now(%{work: work, thread_id: thread_id}) do
+    case Tape.brain(work.guest, thread_id) do
+      {:ok, %{now: now}} -> now
+      _unread -> DateTime.utc_now()
+    end
+  end
+
+  defp unanswered(%{work: work} = state) do
+    now = now(state)
+
+    case Enum.find(state.questions, fn {_id, q} -> DateTime.compare(q.deadline, now) != :gt end) do
+      nil ->
+        arm_question(state)
+
+      {question, _asked} ->
+        _expired =
+          Tape.end_questions(work.guest, work.turn, %{
+            fence: work.turn.fence,
+            question: question,
+            boot: state.boot
+          })
+
+        state = replies_ended(state, fn _any -> true end, :expired)
+
+        fail(
+          shut(%{state | questions: %{}}),
+          lost(work, {:not_answered, program_title(work.program.driver, work)})
+        )
+    end
+  end
+
+  # The session's questions died with it, wherever it ended: closed here
+  # (`shut/1`) or lost (`session_lost/2`). A reply still waiting to be
+  # written for one is told the question ended; nothing of it was sent.
+  # A session that ends while the work goes on stops its questions; one
+  # closed with the work (Stop, the turn's end) ends them.
+  defp questions_ended(state, status \\ "ended")
+
+  defp questions_ended(%{questions: questions} = state, _status) when map_size(questions) == 0,
+    do: replies_ended(state, fn _any -> true end, :ended)
+
+  defp questions_ended(%{work: work} = state, status) do
+    _ended = Tape.end_questions(work.guest, work.turn, %{fence: work.turn.fence, status: status})
+    if state.asking, do: Process.cancel_timer(state.asking)
+    replies_ended(%{state | questions: %{}, asking: nil}, fn _any -> true end, :ended)
+  end
 end

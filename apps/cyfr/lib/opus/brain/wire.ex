@@ -3,7 +3,7 @@
 
 defmodule Opus.Brain.Wire do
   @moduledoc """
-  The brain wire, version 16, the holder's side (`Opus.Brain`): one JSON
+  The brain wire, version 17, the holder's side (`Opus.Brain`): one JSON
   object per line over a brain driver's `run` session, commands from the
   holder and events from the driver. `tests/fixtures/brain_wire.json` binds
   this module and every driver's side (`apps/locus/keeper/internal/brainwire`,
@@ -21,12 +21,16 @@ defmodule Opus.Brain.Wire do
   read.
   """
 
-  @version 16
+  @version 17
   @max_line_bytes 1_048_576
   @max_id_bytes 256
   @max_list 1_000
   # What an own tool's `detail` holds at most: what its run does or did.
   @max_detail_bytes 2_048
+  # What a program's question's words hold at most, its options' and its
+  # fields' too; and how many options and fields one holds.
+  @max_question_bytes 8_192
+  @max_options 16
   # A program's version and its bound (the vector's `program_version`):
   # three dotted numbers, then only ASCII letters, digits, `.`, `+` and
   # `-`, so no address or credential rides in one.
@@ -72,7 +76,14 @@ defmodule Opus.Brain.Wire do
     "image" => ~w(image/jpeg image/png image/gif image/webp),
     "document" => ~w(application/pdf)
   }
-  @native ~w(text said own ask usage idle error)
+  @native ~w(text said own ask question unasked usage idle error)
+  # What a program's question is, what each of its options is, the types of
+  # a form's fields, and what a reply does.
+  @question_kinds ~w(permission choice form)
+  @option_kinds ~w(allow_once allow_always reject_once reject_always other)
+  @field_types ~w(string number integer boolean enum enums)
+  @formats ~w(email uri date date-time)
+  @outcomes ~w(chosen submitted declined)
   # What a driver's `ending` may say of its end, its own finding and never
   # the program's words (`endings/0`).
   @endings ~w(unanswered uncertain asked servers_unlisted refused outdated unsupported ended
@@ -100,7 +111,16 @@ defmodule Opus.Brain.Wire do
     "forget" => {~w(t id session), [], %{"id" => :id, "session" => :id}},
     "update" => {~w(t id), [], %{"id" => :id}},
     "check" => {~w(t id), ~w(model), %{"id" => :id, "model" => :id}},
-    "status" => {~w(t id), [], %{"id" => :id}}
+    "status" => {~w(t id), [], %{"id" => :id}},
+    "reply" =>
+      {~w(t id question outcome), ~w(choice form),
+       %{
+         "id" => :id,
+         "question" => :id,
+         "outcome" => :outcome,
+         "choice" => :id,
+         "form" => :object
+       }}
   }
 
   @events %{
@@ -147,6 +167,21 @@ defmodule Opus.Brain.Wire do
     "ask" =>
       {~w(t gen ask name arguments), ~w(work),
        %{"gen" => :count, "work" => :id, "ask" => :id, "name" => :string, "arguments" => :object}},
+    "question" =>
+      {~w(t gen question kind decline), ~w(work text options form about),
+       %{
+         "gen" => :count,
+         "work" => :id,
+         "question" => :id,
+         "kind" => :question_kind,
+         "text" => :text,
+         "decline" => :boolean,
+         "options" => :options,
+         "form" => :form,
+         "about" => :about
+       }},
+    "unasked" =>
+      {~w(t gen question), ~w(work), %{"gen" => :count, "work" => :id, "question" => :id}},
     "usage" =>
       {~w(t gen accounting), ~w(work result total models),
        %{
@@ -285,6 +320,59 @@ defmodule Opus.Brain.Wire do
   """
   @spec kinds() :: [String.t()]
   def kinds, do: @kinds
+
+  @doc "What a program's question is: a permission, a choice or a form."
+  @spec question_kinds() :: [String.t()]
+  def question_kinds, do: @question_kinds
+
+  @doc "What an option of a question is, as the program says it."
+  @spec option_kinds() :: [String.t()]
+  def option_kinds, do: @option_kinds
+
+  @doc "The types of a form's field: `enum` takes one of its options, `enums` several."
+  @spec field_types() :: [String.t()]
+  def field_types, do: @field_types
+
+  @doc "The formats a string field of a form may name, as the programs document them."
+  @spec formats() :: [String.t()]
+  def formats, do: @formats
+
+  @doc """
+  Whether `value` is a string of the form field's `format`: an `email` one
+  `@` with a dot after it and no space, a `uri` with a scheme, a `date` as
+  `2026-12-22`, a `date-time` as RFC 3339 with its offset; any string with
+  no format.
+  """
+  @spec format?(String.t() | nil, String.t()) :: boolean()
+  def format?(nil, value) when is_binary(value), do: true
+
+  def format?("email", value) when is_binary(value),
+    do: value =~ ~r/\A[^@\s]+@[^@\s]+\.[^@\s]+\z/u
+
+  def format?("uri", value) when is_binary(value) do
+    not (value =~ ~r/\s/u) and
+      match?({:ok, %URI{scheme: scheme}} when scheme not in [nil, ""], URI.new(value))
+  end
+
+  def format?("date", value) when is_binary(value),
+    do: value =~ ~r/\A\d{4}-\d{2}-\d{2}\z/ and match?({:ok, _date}, Date.from_iso8601(value))
+
+  def format?("date-time", value) when is_binary(value),
+    do: match?({:ok, _at, _offset}, DateTime.from_iso8601(value))
+
+  def format?(_format, _value), do: false
+
+  @doc "What a reply does: chooses an option, submits a form or declines."
+  @spec outcomes() :: [String.t()]
+  def outcomes, do: @outcomes
+
+  @doc "What a question's words, its options' and its fields' hold at most, in bytes."
+  @spec max_question_bytes() :: pos_integer()
+  def max_question_bytes, do: @max_question_bytes
+
+  @doc "How many options a question holds, and fields a form, at most."
+  @spec max_options() :: pos_integer()
+  def max_options, do: @max_options
 
   @doc """
   What a `status` says of the program's account, as the program's own
@@ -449,7 +537,35 @@ defmodule Opus.Brain.Wire do
     end
   end
 
+  # A question carries words and options beside a permission or a choice,
+  # a form beside a form alone, with words only where the program gives
+  # some beyond its fields, and what it is about beside a permission alone.
+  defp one_measure?(%{"t" => "question", "kind" => kind} = question) do
+    case kind do
+      "permission" ->
+        has_all?(question, ~w(text options)) and not is_map_key(question, "form")
+
+      "choice" ->
+        has_all?(question, ~w(text options)) and not has_any?(question, ~w(form about))
+
+      "form" ->
+        is_map_key(question, "form") and not has_any?(question, ~w(options about))
+    end
+  end
+
+  # A reply chooses with a choice, submits a form, or declines with neither.
+  defp one_measure?(%{"t" => "reply", "outcome" => outcome} = reply) do
+    case outcome do
+      "chosen" -> is_map_key(reply, "choice") and not is_map_key(reply, "form")
+      "submitted" -> is_map_key(reply, "form") and not is_map_key(reply, "choice")
+      "declined" -> not has_any?(reply, ~w(choice form))
+    end
+  end
+
   defp one_measure?(_message), do: true
+
+  defp has_any?(message, keys), do: Enum.any?(keys, &Map.has_key?(message, &1))
+  defp has_all?(message, keys), do: Enum.all?(keys, &Map.has_key?(message, &1))
 
   defp named?(event),
     do: Map.has_key?(event, "version") == event["program"] in ~w(outdated available)
@@ -481,6 +597,16 @@ defmodule Opus.Brain.Wire do
   defp of_type?(:signed_out, value), do: value == "signed_out"
   defp of_type?(:why, value), do: value in @endings
   defp of_type?(:refusal, value), do: value in @refusals
+
+  # A program's words for its person, bounded as a question's are.
+  defp of_type?(:text, value), do: is_binary(value) and byte_size(value) <= @max_question_bytes
+  defp of_type?(:question_kind, value), do: value in @question_kinds
+  defp of_type?(:outcome, value), do: value in @outcomes
+  defp of_type?(:options, value), do: bounded?(value, "id", &option?/1)
+  defp of_type?(:about, value), do: about?(value)
+
+  defp of_type?(:form, %{"fields" => fields} = form) when map_size(form) == 1,
+    do: bounded?(fields, "name", &field?/1)
 
   # A plan word, which an email or an address never is.
   defp of_type?(:plan, value),
@@ -534,4 +660,95 @@ defmodule Opus.Brain.Wire do
     do: id?(model) and of_type?(:counts, counts)
 
   defp model_counts?(_entry), do: false
+
+  # 1 to `@max_options` entries, each `entry?`, each naming its `key` once.
+  defp bounded?(entries, key, entry?) do
+    is_list(entries) and entries != [] and length(entries) <= @max_options and
+      Enum.all?(entries, &(is_map(&1) and entry?.(&1))) and
+      length(Enum.uniq_by(entries, & &1[key])) == length(entries)
+  end
+
+  # An option of a question: the program's id and words for it, and what it is.
+  defp option?(%{"id" => id, "label" => label, "is" => is} = option) when map_size(option) == 3,
+    do: id?(id) and of_type?(:text, label) and is in @option_kinds
+
+  defp option?(_option), do: false
+
+  # The program's own tool a permission is for, as `own` names one.
+  defp about?(%{"name" => name, "kind" => kind} = about) do
+    Enum.all?(Map.keys(about), &(&1 in ~w(name kind detail))) and is_binary(name) and
+      kind in @kinds and (not is_map_key(about, "detail") or of_type?(:detail, about["detail"]))
+  end
+
+  defp about?(_about), do: false
+
+  @field_members %{
+    "name" => :id,
+    "title" => :text,
+    "type" => :string,
+    "description" => :text,
+    "required" => :boolean,
+    "secret" => :boolean,
+    "other" => :boolean,
+    "min_length" => :count,
+    "max_length" => :count,
+    "min_items" => :count,
+    "max_items" => :count
+  }
+
+  # Each limit stands beside its type alone.
+  @limits_beside %{
+    "minimum" => ~w(number integer),
+    "maximum" => ~w(number integer),
+    "min_length" => ~w(string),
+    "max_length" => ~w(string),
+    "format" => ~w(string),
+    "min_items" => ~w(enums),
+    "max_items" => ~w(enums)
+  }
+
+  # A form's field: its name, its words, its type, and what may stand beside
+  # that type: options exactly beside a pick, a secret beside a string,
+  # words of the person's own beside a pick, and the limits its program
+  # documents beside the type each is for, each least at most its most.
+  defp field?(%{"name" => _, "title" => _, "type" => type} = field) do
+    pick? = type in ~w(enum enums)
+
+    type in @field_types and
+      Enum.all?(field, fn
+        {"options", _options} ->
+          true
+
+        {key, value} when key in ~w(minimum maximum) ->
+          type in @limits_beside[key] and is_number(value)
+
+        {"format", value} ->
+          type == "string" and value in @formats
+
+        {key, value} ->
+          is_map_key(@field_members, key) and of_type?(@field_members[key], value)
+      end) and
+      Enum.all?(~w(min_length max_length min_items max_items), fn key ->
+        not is_map_key(field, key) or type in @limits_beside[key]
+      end) and
+      Enum.all?(
+        [{"minimum", "maximum"}, {"min_length", "max_length"}, {"min_items", "max_items"}],
+        fn
+          {least, most} ->
+            not (is_map_key(field, least) and is_map_key(field, most)) or
+              field[least] <= field[most]
+        end
+      ) and
+      is_map_key(field, "options") == pick? and
+      (not is_map_key(field, "secret") or type == "string") and
+      (not is_map_key(field, "other") or pick?) and
+      (not pick? or bounded?(field["options"], "value", &field_option?/1))
+  end
+
+  defp field?(_field), do: false
+
+  defp field_option?(%{"value" => value, "label" => label} = option) when map_size(option) == 2,
+    do: of_type?(:text, value) and of_type?(:text, label)
+
+  defp field_option?(_option), do: false
 end

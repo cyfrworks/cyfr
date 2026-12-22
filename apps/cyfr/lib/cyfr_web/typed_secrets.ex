@@ -38,10 +38,11 @@ defmodule CyfrWeb.TypedSecrets do
   Until it is opened or 30 seconds pass, the time a page's browser
   waits for an event's answer before it loads the page again. That is so
   for a socket that has closed too: what it held stays, opened by nobody,
-  for what is left of its 30 seconds. One socket holds at most 16 values
-  and 1 MiB at once, the topics they were sent to counted with them, since
-  a sender chooses its frame's topic and is asked nothing before it. Past
-  either, nothing is held and the token opens nothing. The bound is each
+  for what is left of its 30 seconds. One socket holds at most 16 values,
+  as many as the longest form a program asks has fields, and 1 MiB at
+  once, the topics they were sent to counted with them, since a sender
+  chooses its frame's topic and is asked nothing before it. Past either,
+  nothing is held and the token opens nothing. The bound is each
   socket's, and the table has none of its own.
 
   A socket is known by its registration (`CyfrWeb.LiveInstances`). One that
@@ -55,7 +56,7 @@ defmodule CyfrWeb.TypedSecrets do
   which key to end and never a value, so its own crash report holds none;
   when it restarts, what was held is gone. Whatever the cause, a token
   that opens nothing is answered `{:error, {:not_arrived, field}}`, and
-  the page says so under that field (`not_arrived/0`).
+  the page says so (`not_arrived/0`).
   """
 
   use GenServer
@@ -94,7 +95,7 @@ defmodule CyfrWeb.TypedSecrets do
   def marked?(@field <> "[" <> _field), do: true
   def marked?(_name), do: false
 
-  @doc "What a page says under a field whose value did not reach it."
+  @doc "What a page says of a field whose value did not reach it."
   @spec not_arrived() :: String.t()
   def not_arrived, do: "What you typed did not arrive. Send it again."
 

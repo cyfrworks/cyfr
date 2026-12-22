@@ -39,8 +39,12 @@
 // to the model asked, in a thread Codex does not keep, read-only and never
 // asking (check.go), a `forget` its
 // own `thread/delete` (forget.go), and a `models` its own listing, each in
-// an app-server of its own. A request of Codex's that asks the person
-// something is answered by nobody and ends the driver `asked`. A close
+// an app-server of its own. What Codex asks its person in a turn is
+// their `question`, with Codex's own words and choices, and their `reply`
+// is Codex's answer, once (questions.go); one the wire cannot carry, or
+// that Codex marks experimental, ends the driver `asked`. The driver
+// settles one thing itself: Codex allows CYFR's own tool server by its
+// setting for that server (cyfrsToolsAllowed). A close
 // interrupts a native turn under way, waits for its end and leaves the
 // thread, then the harness's input closes, a TERM follows at 2 s and a kill
 // at 5 s (brainwire's Process.Stop). A start runs the thread in the access

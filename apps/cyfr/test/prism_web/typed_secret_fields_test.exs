@@ -40,6 +40,11 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       "an option its program declares, one of a list, a number or plain text",
     {"live/aqua_live/agents_component.ex", ~S|{"options[" <> option["name"] <> "]"}|} =>
       "the same option, passed to the control that draws it",
+    {"live/thread_pane_live.ex",
+     ~S|{"picked[#{@field["place"]}]" <> if(@field["type"] == "enums", do: "[]", else: "")}|} =>
+      "a pick among options the question's row already holds",
+    {"live/thread_pane_live.ex", ~S|{"picked[#{@field["place"]}]"}|} =>
+      "a pick, yes or no, of a question whose row already holds both",
     {"controllers/device_unlock_controller.ex", "_csrf_token"} =>
       "a request's own form, posted to a controller and no page's event",
     {"controllers/device_unlock_controller.ex", "ticket"} =>
