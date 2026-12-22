@@ -106,7 +106,9 @@ import (
 // FAKE_LOAD_OTHER a load; FAKE_LOAD_DATA is the data of a load's
 // not-found; FAKE_STUCK names an option it answers a choice of with its
 // settings as they were, and FAKE_UNDOES one that choosing an effort undoes;
-// FAKE_DRIFTS says its mode changed once a session is made;
+// FAKE_DRIFTS says its mode changed once a session is made; FAKE_LATE answers
+// session/new with what it has before it read any folder, and tells of the
+// rest after, as OpenCode 2.6.6 does on a slow start;
 // FAKE_NO_RESUME and FAKE_NO_LOAD change
 // initialize's answer, and FAKE_SYSTEM_PROMPT advertises ACP's own place for
 // instructions; FAKE_VERSION is the version it names to `--version`;
@@ -251,6 +253,7 @@ func fakeACP() int {
 		session, socket, server string
 		listed                  []string
 		opened                  map[string]any
+		unread                  bool
 		set                     []any
 		current                 map[string]string
 		active                  json.RawMessage
@@ -316,6 +319,9 @@ func fakeACP() int {
 		if oc {
 			model := option("model", "Model", "opencode/big-pickle", "probe/think")
 			modes := []string{"build", "plan"}
+			if state.unread {
+				return []any{option("model", "Model", "opencode/big-pickle"), option("mode", "Session Mode", modes...)}
+			}
 			if fakeToolless(state.opened) {
 				modes = append(modes, "cyfr-check")
 			}
@@ -1023,7 +1029,13 @@ func fakeACP() int {
 					answer(m.ID, result)
 					continue
 				}
+				state.unread = os.Getenv("FAKE_LATE") != ""
 				answer(m.ID, sessionResult())
+				if state.unread {
+					state.unread = false
+					update(map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": []any{}})
+					update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": options()})
+				}
 				if os.Getenv("FAKE_DRIFTS") != "" {
 					state.current["mode"] = "auto"
 					update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": options()})

@@ -104,6 +104,7 @@ func startDriverWith(t *testing.T, p *profile, home string, set ...func(*driver)
 	s := &wireSession{t: t, in: inW, events: make(chan map[string]any, 1024), done: make(chan int, 1), over: make(chan struct{}), stderr: &lockedBuffer{}, home: home}
 	c := brainwire.NewConn(p.name, outW, s.stderr)
 	s.d = newDriver(p, c.Runs(programOf(p), []string{os.Args[0]}, home), c)
+	s.d.offerWait = time.Second
 	s.d.socketName = fmt.Sprintf("cyfr-acp-test-%d-%d", os.Getpid(), sockets.Add(1))
 	for _, f := range set {
 		f(s.d)

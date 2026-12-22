@@ -40,6 +40,11 @@ const (
 	// listWait bounds the stub's listing of the tools once the session
 	// answered.
 	listWait = 30 * time.Second
+	// offerWait bounds how long a setting the session does not list is
+	// awaited: a program may answer a session before it has read the
+	// folder's own models and modes, and tells of them after, as ACP's
+	// `config_option_update` (OpenCode, on a slow start).
+	offerWait = 10 * time.Second
 	// leaveWait bounds each step of the way out of a session at a close: the
 	// turn's cancelling, then the session's own close.
 	leaveWait = 2 * time.Second
@@ -61,6 +66,7 @@ const (
 	stageLoad       = "load"
 	stageList       = "list"
 	stageConfig     = "config"
+	stageOffer      = "offer"
 	stageTools      = "tools"
 )
 
@@ -78,6 +84,8 @@ type starting struct {
 	// asked those the program was asked to set.
 	wanted []configStep
 	asked  map[string]bool
+	// lacks is the option awaited of a session that does not list it.
+	lacks configStep
 	// cursors are the pages of the program's sessions read.
 	cursors map[string]bool
 }
@@ -115,9 +123,9 @@ type driver struct {
 	// socketName is the tool socket's name, stub CYFR's MCP server, and
 	// server the name it takes in this start's session (session.go).
 	socketName, stub, server string
-	// answerWait, listWait, leaveWait and checkWait are the driver's bounds
-	// (the constants).
-	answerWait, listWait, leaveWait, checkWait time.Duration
+	// answerWait, listWait, offerWait, leaveWait and checkWait are the
+	// driver's bounds (the constants).
+	answerWait, listWait, offerWait, leaveWait, checkWait time.Duration
 
 	inbox chan func() error
 	// stopApart ends the command that runs beside the loop, nil for none.
@@ -175,7 +183,7 @@ type driver struct {
 
 func newDriver(p *profile, command []string, c *brainwire.Conn) *driver {
 	return &driver{p: p, harnessCommand: command, c: c, socketName: toolsock.Name, stub: defaultStub,
-		answerWait: answerWait, listWait: listWait, leaveWait: leaveWait, checkWait: checkWait,
+		answerWait: answerWait, listWait: listWait, offerWait: offerWait, leaveWait: leaveWait, checkWait: checkWait,
 		inbox: make(chan func() error), prompts: map[string]*prompt{}, own: map[string]*ownCall{}}
 }
 
@@ -200,14 +208,18 @@ func (d *driver) Deadline() <-chan time.Time {
 	return time.After(time.Until(d.starting.due))
 }
 
-// Expired ends a start the program did not answer in time, or whose stub
-// did not list CYFR's tools in time.
+// Expired ends a start the program did not answer in time, that wants a
+// setting the program did not come to offer in time, or whose stub did not
+// list CYFR's tools in time.
 func (d *driver) Expired() error {
 	s := d.starting
 	if s == nil || time.Now().Before(s.due) {
 		return nil
 	}
-	if s.stage == stageTools {
+	switch s.stage {
+	case stageOffer:
+		return d.unoffered(s.lacks)
+	case stageTools:
 		return brainwire.Fail(1, brainwire.WhyUnanswered, fmt.Sprintf("CYFR's tools did not reach %s: its server for them listed none within %s", d.p.title, d.listWait))
 	}
 	return brainwire.Fail(1, brainwire.WhyUnanswered, fmt.Sprintf("%s did not answer its start in time (%s)", d.p.title, d.answerWait))
@@ -639,9 +651,9 @@ func (d *driver) taken(answer sessionAnswer) {
 // configure asks for the first of the wanted options the session does not
 // have as it stands, so that one a later setting undid is seen, and goes on
 // only once the program's own settings show every one. Each is asked for
-// once, and only where its option lists it: an option the program does not
-// offer, a value it does not list and a setting it did not make each end the
-// start, which then waits for the tools' listing.
+// once, and only where its option lists it: one the program does not list
+// within offerWait and a setting it did not make each end the start, which
+// then waits for the tools' listing.
 func (d *driver) configure(s *starting) error {
 	for _, step := range s.wanted {
 		o := option(d.answer.Options, step.category)
@@ -649,7 +661,11 @@ func (d *driver) configure(s *starting) error {
 		case o != nil && o.Current == step.value:
 			continue
 		case o == nil || !o.offers(step.value):
-			return brainwire.Fail(2, brainwire.WhyUnfit, fmt.Sprintf("%s does not offer the crew member's %s, so nothing ran.", d.p.title, step.words))
+			if s.stage != stageOffer {
+				s.due = time.Now().Add(d.offerWait)
+			}
+			s.stage, s.request, s.lacks = stageOffer, "", step
+			return nil
 		case s.asked[step.category]:
 			return brainwire.Fail(2, brainwire.WhyUnfit, fmt.Sprintf("%s did not take the crew member's %s, so nothing ran.", d.p.title, step.words))
 		}
@@ -661,6 +677,10 @@ func (d *driver) configure(s *starting) error {
 		return d.started(s)
 	}
 	return nil
+}
+
+func (d *driver) unoffered(step configStep) error {
+	return brainwire.Fail(2, brainwire.WhyUnfit, fmt.Sprintf("%s does not offer the crew member's %s, so nothing ran.", d.p.title, step.words))
 }
 
 // started answers the start once the session answered and the stub listed
@@ -698,12 +718,11 @@ func (d *driver) update(params json.RawMessage) error {
 	if json.Unmarshal(params, &n) != nil || d.session == "" || n.SessionID != d.session {
 		return nil
 	}
-	var changed struct {
-		Update  string         `json:"sessionUpdate"`
-		Options []configOption `json:"configOptions"`
-	}
-	if json.Unmarshal(n.Update, &changed) == nil && changed.Update == "config_option_update" && changed.Options != nil {
-		d.taken(sessionAnswer{Options: changed.Options})
+	if options := changedOptions(n.Update); options != nil {
+		d.taken(sessionAnswer{Options: options})
+		if s := d.starting; s != nil && s.stage == stageOffer {
+			return d.configure(s)
+		}
 	}
 	if !d.running() || d.turn == nil {
 		return nil

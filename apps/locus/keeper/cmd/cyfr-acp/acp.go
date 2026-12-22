@@ -226,12 +226,34 @@ type sessionAnswer struct {
 	Options   []configOption `json:"configOptions"`
 }
 
+// changedOptions are a session's config options as a session/update tells of
+// their change, all of them, or nil for an update of anything else.
+func changedOptions(update json.RawMessage) []configOption {
+	var changed struct {
+		Update  string         `json:"sessionUpdate"`
+		Options []configOption `json:"configOptions"`
+	}
+	if json.Unmarshal(update, &changed) != nil || changed.Update != "config_option_update" {
+		return nil
+	}
+	return changed.Options
+}
+
 // option is the session's config option of `category`, or nil.
 func option(options []configOption, category string) *configOption {
 	for i := range options {
 		if options[i].Category == category {
 			return &options[i]
 		}
+	}
+	return nil
+}
+
+// offering is the session's option of `category` where it lists `value`, or
+// nil.
+func offering(options []configOption, category, value string) *configOption {
+	if o := option(options, category); o != nil && o.offers(value) {
+		return o
 	}
 	return nil
 }
