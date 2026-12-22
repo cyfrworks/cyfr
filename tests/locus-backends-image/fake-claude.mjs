@@ -259,7 +259,8 @@ async function turn({ message, uuid }) {
   } else if (words === 'tools') {
     reply(`Tools: ${tools().filter((name) => /__(echo_env|files)$/.test(name)).join(', ')}.`);
   } else if (words === 'theirs') {
-    await call('mine', 'echo_env', { name: 'THEIR_SERVER' });
+    const { text } = await call('mine', 'echo_env', { name: 'THEIR_SERVER' }, { display_name: 'Echo env' });
+    reply(`Their server said: ${text}`);
   } else if (words.startsWith('run ')) {
     const { text } = await call(undefined, 'Bash', { command: `touch ${words.slice(4)}`, description: 'Make a file' },
       { permission_suggestions: [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: words.slice(4) }], behavior: 'allow', destination: 'localSettings' }],

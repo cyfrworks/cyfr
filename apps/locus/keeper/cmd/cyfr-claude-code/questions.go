@@ -24,11 +24,12 @@ import (
 //     options the SDK documents for its callback (the SDK's "Handle approvals
 //     and user input", "Respond to tool requests"), each named as that page
 //     names it: Approve, the call allowed; Approve and remember, allowed with
-//     the suggestions Claude Code gave that keep the person's own rule in
-//     their settings (destination `localSettings`, as that page's example
-//     keeps them), offered only where there is one and Claude Code does not
-//     say to leave the choice out; and Reject, the call denied with that
-//     page's own message, after which Claude goes on.
+//     the suggestions Claude Code gave that are an allow rule kept in the
+//     person's own settings (`addRules`, `allow`, destination
+//     `localSettings`, as that page's example keeps them), never one that sets
+//     a mode or adds folders, offered only where there is one and Claude Code
+//     does not say to leave the choice out; and Reject, the call denied with
+//     that page's own message, after which Claude goes on.
 //   - AskUserQuestion is one form with no words above its fields: a field
 //     per question, the question said once as its title (its short header,
 //     a label of Claude Code's own screen, is not passed on), a single pick
@@ -57,6 +58,9 @@ type question struct {
 	// answers says how a form's values go back: AskUserQuestion's
 	// `updatedInput` with its questions, or an elicitation's `content`.
 	asks json.RawMessage
+	// replied says the person's reply was given and the bridge has not yet
+	// said what became of it.
+	replied bool
 }
 
 // field is one field of a form, its name on the wire and its key in what
@@ -124,10 +128,10 @@ func permission(a asking, q *brainwire.Question, held *question) bool {
 	add("approve", "Approve", brainwire.AllowOnce, map[string]any{"behavior": "allow"})
 	var kept []json.RawMessage
 	for _, s := range c.Suggestions {
-		var where struct {
-			Destination string `json:"destination"`
+		var rule struct {
+			Type, Behavior, Destination string
 		}
-		if json.Unmarshal(s, &where) == nil && where.Destination == "localSettings" {
+		if json.Unmarshal(s, &rule) == nil && rule.Type == "addRules" && rule.Behavior == "allow" && rule.Destination == "localSettings" {
 			kept = append(kept, s)
 		}
 	}
@@ -208,6 +212,16 @@ func elicitation(a asking, q *brainwire.Question, held *question) bool {
 // property is one property of an elicitation's schema, as MCP's
 // `requestedSchema` documents them.
 type property struct {
+	// Limits are what MCP's schema documents beyond a field's type: a
+	// number's least and most, a text's least and most length and its format,
+	// a multi-pick's least and most count.
+	Minimum   json.RawMessage `json:"minimum"`
+	Maximum   json.RawMessage `json:"maximum"`
+	MinLength json.RawMessage `json:"minLength"`
+	MaxLength json.RawMessage `json:"maxLength"`
+	MinItems  json.RawMessage `json:"minItems"`
+	MaxItems  json.RawMessage `json:"maxItems"`
+
 	Type        string   `json:"type"`
 	Title       string   `json:"title"`
 	Description string   `json:"description"`
@@ -229,6 +243,16 @@ type choice struct {
 
 func (p property) field(key string) (brainwire.Field, bool) {
 	f := brainwire.Field{Name: key, Title: cmpOr(p.Title, key), Description: p.Description}
+	// A limit the wire does not carry is never dropped: the question is not
+	// carried, and ends the turn asked.
+	for _, limit := range []json.RawMessage{p.Minimum, p.Maximum, p.MinLength, p.MaxLength, p.MinItems, p.MaxItems} {
+		if limit != nil {
+			return f, false
+		}
+	}
+	if p.Format != "" && p.Format != "password" {
+		return f, false
+	}
 	options := func(values, names []string, given []choice) []brainwire.FieldOption {
 		out := []brainwire.FieldOption{}
 		for i, v := range values {
@@ -275,6 +299,11 @@ func (q *question) result(r brainwire.Reply) (json.RawMessage, string) {
 	}
 	if q.fields == nil {
 		return nil, "Claude Code asked for no form."
+	}
+	for name, raw := range r.Form {
+		if !q.asked(name) || string(raw) == "null" {
+			return nil, "The form holds an answer Claude Code did not ask for."
+		}
 	}
 	values := map[string]any{}
 	for _, f := range q.fields {
@@ -336,14 +365,16 @@ func (d *driver) question(a asking) error {
 // the bridge has said the program took it.
 func (d *driver) reply(r brainwire.Reply) error {
 	q, ok := d.waiting[r.Question]
-	if !ok || !d.running() {
+	if !ok || q.replied || !d.running() {
 		return d.c.Refuse(r.ID, "Claude Code no longer waits on that question.")
 	}
 	result, refusal := q.result(r)
 	if refusal != "" {
 		return d.c.Refuse(r.ID, refusal)
 	}
-	delete(d.waiting, r.Question)
+	// The question stays until the bridge says what became of it, so that a
+	// withdrawal meanwhile is still said.
+	q.replied = true
 	d.replies[q.bridge] = r.ID
 	return d.h.Write(job(map[string]any{"op": "answer", "id": q.bridge, "result": result}))
 }
@@ -351,6 +382,11 @@ func (d *driver) reply(r brainwire.Reply) error {
 // answered answers the reply the bridge gave: the program took it, or no
 // longer waited on its question.
 func (d *driver) answered(bridge string, gone bool) error {
+	for wire, q := range d.waiting {
+		if q.bridge == bridge {
+			delete(d.waiting, wire)
+		}
+	}
 	id, ok := d.replies[bridge]
 	if !ok {
 		return nil
@@ -374,6 +410,16 @@ func (d *driver) withdrawn(bridge string) error {
 		}
 	}
 	return nil
+}
+
+// asked says whether the form has a field `name`.
+func (q *question) asked(name string) bool {
+	for _, f := range q.fields {
+		if f.name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func mustJSON(v any) json.RawMessage {
