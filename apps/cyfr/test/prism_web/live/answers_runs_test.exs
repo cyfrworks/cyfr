@@ -341,7 +341,8 @@ defmodule PrismWeb.AnswersRunsTest do
             context: ctx,
             program: Opus.Programs.Definition.brain(program),
             facts: facts,
-            terminal: nil
+            terminal: nil,
+            keys: "/aqua#aqua-keys"
           },
           socket
         )
@@ -471,7 +472,8 @@ defmodule PrismWeb.AnswersRunsTest do
             context: assigns(aqua(conn, athanor)).context,
             program: Opus.Programs.Definition.brain("opencode"),
             facts: PrismWeb.SetUpComponent.facts(:ready, nil, nil),
-            terminal: nil
+            terminal: nil,
+            keys: "/aqua#aqua-keys"
           },
           socket
         )
