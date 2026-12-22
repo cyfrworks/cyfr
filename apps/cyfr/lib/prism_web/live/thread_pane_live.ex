@@ -3058,12 +3058,13 @@ defmodule PrismWeb.ThreadPaneLive do
       data-question={@msg.status}
     >
       <p class="text-label font-medium text-text-primary">{@program} asks</p>
+      <%!-- The program's words as it wrote them: nothing of the template's own
+            spacing in a box that keeps every space. --%>
       <p
         :if={@q["text"] not in [nil, ""]}
         class="whitespace-pre-wrap break-words text-read text-text-primary"
-      >
-        {@q["text"]}
-      </p>
+        phx-no-format
+      >{@q["text"]}</p>
       <p
         :if={@q["about"]["detail"]}
         class="break-words font-mono text-label text-text-secondary"

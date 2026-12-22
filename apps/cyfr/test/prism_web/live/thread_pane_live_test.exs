@@ -4409,6 +4409,11 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       assert texts(waiting, "button") == ["Approve", "Approve and remember", "Reject"]
 
+      # The words are the program's alone, in a box that keeps every space:
+      # untrimmed, they hold nothing of the template's own spacing.
+      assert waiting |> LazyHTML.query("p") |> Enum.at(1) |> LazyHTML.text() ==
+               "Bash: Run npm test"
+
       # One primary button, the program's first that allows; the rest are
       # the secondary kind, an allowing one among them.
       primary? = fn doc ->
