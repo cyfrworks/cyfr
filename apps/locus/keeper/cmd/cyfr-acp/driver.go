@@ -40,7 +40,7 @@ const (
 	// listWait bounds the stub's listing of the tools once the session
 	// answered.
 	listWait = 30 * time.Second
-	// offerWait bounds how long a setting the session does not list is
+	// offerWait bounds how long a setting a start's session does not list is
 	// awaited: a program may answer a session before it has read the
 	// folder's own models and modes, and tells of them after, as ACP's
 	// `config_option_update` (OpenCode, on a slow start).

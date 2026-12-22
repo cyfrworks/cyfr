@@ -106,6 +106,11 @@ func (d *driver) printed(stop <-chan struct{}, wait time.Duration, words ...stri
 // is no turn: it was cancelled, and the command is refused.
 var errAsked = errors.New("it asked a question, which CYFR answers for no one")
 
+var (
+	errEnded     = errors.New("it ended before it answered")
+	errPastBound = errors.New("it wrote a line past its bound")
+)
+
 // oneOff is a program of a command's own, started for a few requests and
 // stopped after. Its errors are the driver's own sentences, never the
 // program's or the system's words, since a refusal carries them to the
@@ -120,9 +125,11 @@ type oneOff struct {
 	init initialized
 	caps agentCapabilities
 	// options are the config options of its session, as the program last
-	// answered or told of them. update, where it is set, reads each session
-	// update, and prompting is the session whose prompt a call awaits.
+	// answered or told of them, and told says it told of them since it made
+	// the session. update, where it is set, reads each session update, and
+	// prompting is the session whose prompt a call awaits.
 	options   []configOption
+	told      bool
 	update    func(params json.RawMessage)
 	prompting string
 	closed    bool
@@ -194,7 +201,7 @@ func (o *oneOff) call(method string, params any) (rpc, error) {
 		select {
 		case line := <-o.p.Lines:
 			if line == nil {
-				return rpc{}, errors.New("it wrote a line past its bound")
+				return rpc{}, errPastBound
 			}
 			var m rpc
 			if json.Unmarshal(line, &m) != nil {
@@ -216,7 +223,7 @@ func (o *oneOff) call(method string, params any) (rpc, error) {
 				o.heard(m)
 			}
 		case <-o.p.Done:
-			return rpc{}, errors.New("it ended before it answered")
+			return rpc{}, errEnded
 		case <-deadline:
 			if asked {
 				return rpc{}, errAsked
@@ -242,7 +249,7 @@ func (o *oneOff) heard(m rpc) {
 		}
 		_ = json.Unmarshal(m.Params, &n)
 		if options := changedOptions(n.Update); options != nil {
-			o.options = options
+			o.options, o.told = options, true
 		}
 		if o.update != nil {
 			o.update(m.Params)
@@ -251,32 +258,30 @@ func (o *oneOff) heard(m rpc) {
 }
 
 // offering is the session's option of `category` that lists `value`, awaited
-// for `wait` (offerWait), or nil.
-func (o *oneOff) offering(category, value string, wait time.Duration) *configOption {
-	deadline := time.After(wait)
+// until `stop`: a program may make a session before it has read its folder,
+// and tell of what it found there after (offerWait).
+func (o *oneOff) offering(category, value string) (*configOption, error) {
 	for {
 		if on := offering(o.options, category, value); on != nil {
-			return on
+			return on, nil
 		}
 		select {
 		case line := <-o.p.Lines:
 			var m rpc
 			switch {
 			case line == nil:
-				return nil
+				return nil, errPastBound
 			case json.Unmarshal(line, &m) != nil:
 			case asksPerson(m.Method) && len(m.ID) > 0:
 				o.p.WriteUnchecked(cancelledLine(m))
-				return nil
+				return nil, errAsked
 			default:
 				o.heard(m)
 			}
 		case <-o.p.Done:
-			return nil
-		case <-deadline:
-			return nil
+			return nil, errEnded
 		case <-o.stop:
-			return nil
+			return nil, brainwire.ErrUnanswered
 		}
 	}
 }
@@ -567,13 +572,19 @@ func (d *driver) checked(stop <-chan struct{}, model string) left {
 
 // asked asks the check's question in the session `made`: answered only by a
 // turn that ended well, said something, ran nothing, and was the model's
-// asked from its start to its end.
+// asked from its start to its end. A setting is awaited as long as the check
+// has time. One still missing then is not offered only where the program
+// told of its settings without it; one that told of none did not answer in
+// time.
 func (d *driver) asked(o *oneOff, made sessionAnswer, model string) left {
 	const what = "answer CYFR's check"
 	set := func(category, value string) left {
-		on := o.offering(category, value, d.offerWait)
-		if on == nil {
+		on, err := o.offering(category, value)
+		switch {
+		case errors.Is(err, brainwire.ErrUnanswered) && o.told:
 			return plainly(fmt.Sprintf("%s does not offer the %s of CYFR's check, so it was not sent.", d.p.title, category))
+		case err != nil:
+			return plainly(fmt.Sprintf("%s did not %s: %v.", d.p.title, what, err))
 		}
 		m, err := o.call("session/set_config_option", optionParams(made.SessionID, on.ID, value))
 		switch {
@@ -592,6 +603,9 @@ func (d *driver) asked(o *oneOff, made sessionAnswer, model string) left {
 	if ended := set("mode", d.p.checks.mode); ended != (left{}) {
 		return ended
 	}
+	// The mode is the check's folder's own, so a program that lists it has
+	// told of all it read there.
+	o.told = true
 	if model != "" {
 		if ended := set("model", model); ended != (left{}) {
 			return ended
