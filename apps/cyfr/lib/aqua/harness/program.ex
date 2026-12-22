@@ -745,6 +745,7 @@ defmodule Aqua.Harness.Program do
     phase = if state.phase == :over, do: :over, else: :closed
 
     %{state | brain: nil, boot: nil, phase: phase, outstanding: nil}
+    |> questions_ended()
     |> release()
     |> withdraw()
     |> session_ended()
@@ -1863,6 +1864,7 @@ defmodule Aqua.Harness.Program do
 
   defp session_lost(state, reason) do
     %{state | brain: nil, boot: nil, outstanding: nil}
+    |> questions_ended()
     |> release()
     |> withdraw()
     |> session_ended()
@@ -1894,10 +1896,8 @@ defmodule Aqua.Harness.Program do
   defp ended(%{work: work} = state, {:exited, :asked}), do: fail(state, lost(work, asked(work)))
 
   # One that dies at work is resumed, once for each death. Its questions
-  # died with it: none can be answered any more.
-  defp ended(state, _reason),
-    do:
-      state |> questions_ended() |> then(&open_session(%{&1 | phase: :closed, recovering?: true}))
+  # died with it (`session_lost/2`): none can be answered any more.
+  defp ended(state, _reason), do: open_session(%{state | phase: :closed, recovering?: true})
 
   # The clock ran out: over a start that was not taken, or over the
   # program's silence at work, by the database's clock.
@@ -2143,7 +2143,11 @@ defmodule Aqua.Harness.Program do
 
       {question, _asked} ->
         _expired =
-          Tape.end_questions(work.guest, work.turn, %{fence: work.turn.fence, question: question})
+          Tape.end_questions(work.guest, work.turn, %{
+            fence: work.turn.fence,
+            question: question,
+            boot: state.boot
+          })
 
         fail(
           shut(%{state | questions: %{}}),
@@ -2152,12 +2156,15 @@ defmodule Aqua.Harness.Program do
     end
   end
 
-  # The session's questions died with it while the turn goes on.
+  # The session's questions died with it, wherever it ended: closed here
+  # (`shut/1`) or lost (`session_lost/2`). A reply still waiting to be
+  # written for one is told the question ended; nothing of it was sent.
   defp questions_ended(%{questions: questions} = state) when map_size(questions) == 0, do: state
 
   defp questions_ended(%{work: work} = state) do
     _ended = Tape.end_questions(work.guest, work.turn, %{fence: work.turn.fence})
     if state.asking, do: Process.cancel_timer(state.asking)
-    %{state | questions: %{}, asking: nil}
+    Enum.each(state.replies, &GenServer.reply(&1.from, {:error, :ended}))
+    %{state | questions: %{}, asking: nil, replies: []}
   end
 end

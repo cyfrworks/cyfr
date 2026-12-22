@@ -609,6 +609,13 @@ defmodule Arca.WorkspaceStateTest do
       assert {state(a, w), rule(a, w)} == {"open", "open"}
       assert TurnStorage.members_asking(a, w.id) == {:ok, []}
     end
+
+    test "a pause on a call whose outcome is unknown ends it, naming the row it moved",
+         %{actor: a, t: t} do
+      asked = question!(a, t)
+      assert {:ok, %{ended_questions: [%{id: id, status: "ended"}]}} = pause(a, t)
+      assert id == asked.id
+    end
   end
 
   # A declared restore of the server, marked by the platform first.

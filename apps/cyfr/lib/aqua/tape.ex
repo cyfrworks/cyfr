@@ -477,6 +477,7 @@ defmodule Aqua.Tape do
              standing(%{fence: turn.fence}, {:current, ctx.instance})
            ) do
       announce_lists(ctx, taken.thread_id, nil)
+      Enum.each(taken.ended_questions, &broadcast(ctx, taken.thread_id, :message, &1))
       {:ok, taken}
     end
   end
@@ -743,12 +744,14 @@ defmodule Aqua.Tape do
   @doc """
   The open turn's pending questions ended under its fence
   (`Arca.TurnStorage.end_questions/3`), each row it moved told to the
-  thread's viewers.
+  thread's viewers, then the thread's place in its person's list, since
+  whether a room waits on its person reads its threads' questions.
   """
   @spec end_questions(Context.t(), turn(), map()) :: {:ok, [row()]} | {:error, term()}
   def end_questions(%Context{} = ctx, turn, attrs) do
     with {:ok, rows} <- TurnStorage.end_questions(Sanctum.Context.actor(ctx), turn.id, attrs) do
       Enum.each(rows, &broadcast(ctx, turn.thread_id, :message, &1))
+      if rows != [], do: announce_lists(ctx, turn.thread_id, nil)
       {:ok, rows}
     end
   end
@@ -877,7 +880,7 @@ defmodule Aqua.Tape do
   row is broadcast after commit.
   """
   @spec pause_uncertain(Context.t(), turn(), map()) ::
-          {:ok, %{turn: turn(), aborted: row()}} | {:error, term()}
+          {:ok, %{turn: turn(), aborted: row(), ended_questions: [row()]}} | {:error, term()}
   def pause_uncertain(%Context{} = ctx, turn, attrs) when is_map(attrs) do
     with {:ok, %{aborted: aborted} = paused} <-
            TurnStorage.pause_uncertain(
@@ -887,6 +890,7 @@ defmodule Aqua.Tape do
            ) do
       announce_lists(ctx, turn.thread_id, nil)
       broadcast(ctx, turn.thread_id, :message, aborted)
+      Enum.each(paused.ended_questions, &broadcast(ctx, turn.thread_id, :message, &1))
       {:ok, paused}
     end
   end
@@ -901,6 +905,7 @@ defmodule Aqua.Tape do
              standing(%{content: content, fence: turn.fence}, {:current, ctx.instance})
            ) do
       announce_lists(ctx, turn.thread_id, nil)
+      Enum.each(paused.ended_questions, &broadcast(ctx, turn.thread_id, :message, &1))
       {:ok, paused}
     end
   end

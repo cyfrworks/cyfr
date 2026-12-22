@@ -3157,7 +3157,9 @@ defmodule Arca.TurnStorage do
   turn is `running` again under this server, `recovery_attempts`
   counted. The claim and
   the count are the one transaction, so a runner that did not take the
-  claim cannot spend a recovery. Refused
+  claim cannot spend a recovery. The questions its program's session
+  asked end with that session, and the turn answered names the rows that
+  moved (`ended_questions`). Refused
   `{:error, :recovery_exhausted}` once the turn's stored limit is spent
   and `{:error, :not_open}` for a turn that is over.
   """
@@ -3175,7 +3177,7 @@ defmodule Arca.TurnStorage do
           spend_recovery!(turn)
           # The runner that held it, and its program's session, are gone with
           # every question that session asked.
-          _ended = questions_ended!(athanor_id, turn)
+          ended = questions_ended!(athanor_id, turn)
           _grant = standing!(actor, turn, attrs, :required)
 
           thread = thread!(athanor_id, turn.thread_id)
@@ -3200,7 +3202,7 @@ defmodule Arca.TurnStorage do
 
           # A paused turn taken over runs again: its room's state is asked.
           settled!(actor, turn.thread_id)
-          turn!(athanor_id, turn_id)
+          athanor_id |> turn!(turn_id) |> Map.put(:ended_questions, ended)
         end)
       end)
       |> Arca.Data.project()
@@ -3252,10 +3254,11 @@ defmodule Arca.TurnStorage do
   step that was dispatched or uncertain at that moment; the turn is
   `paused` and its boundary moved to that row. `:fence` is required, and
   the turn's standing on its stamp alone (the moduledoc's "The turn's
-  standing"). Answers the turn and the aborted row.
+  standing"). Answers the turn, the aborted row and the question rows its
+  session's end moved (`ended_questions`).
   """
   @spec pause_uncertain(Prima.Actor.t(), String.t(), map()) ::
-          {:ok, %{turn: map(), aborted: map()}} | {:error, term()}
+          {:ok, %{turn: map(), aborted: map(), ended_questions: [map()]}} | {:error, term()}
   def pause_uncertain(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
     Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.pause_uncertain", fn ->
@@ -3280,7 +3283,7 @@ defmodule Arca.TurnStorage do
           cancel_dispatched!(athanor_id, turn, step.id, now)
           _skipped = skip_proposed!(actor, athanor_id, turn, content)
           aborted = aborted_row!(actor, athanor_id, turn, content)
-          _ended = questions_ended!(athanor_id, turn)
+          ended = questions_ended!(athanor_id, turn)
 
           {1, _} =
             from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^turn_id)
@@ -3290,7 +3293,7 @@ defmodule Arca.TurnStorage do
 
           settled!(actor, turn.thread_id)
           note_job!(actor, turn.thread_id)
-          %{turn: turn!(athanor_id, turn_id), aborted: aborted}
+          %{turn: turn!(athanor_id, turn_id), aborted: aborted, ended_questions: ended}
         end)
       end)
     end)
@@ -3307,7 +3310,8 @@ defmodule Arca.TurnStorage do
   `uncertain` step is not yet covered — a covering `turn_aborted` row
   appended and the boundary moved to it. `attrs`: `:fence` (the one the
   caller read), the turn's standing (required, verified), `:content`.
-  Answers the turn.
+  Answers the turn, naming the question rows its session's end moved
+  (`ended_questions`).
   """
   @spec pause_recovered(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def pause_recovered(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
@@ -3350,7 +3354,7 @@ defmodule Arca.TurnStorage do
                 do: aborted_row!(actor, athanor_id, turn, content).seq,
                 else: turn.window_upto_seq
 
-            _ended = questions_ended!(athanor_id, turn)
+            ended = questions_ended!(athanor_id, turn)
 
             {1, _} =
               from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^turn_id)
@@ -3365,7 +3369,7 @@ defmodule Arca.TurnStorage do
 
             settled!(actor, turn.thread_id)
             note_job!(actor, turn.thread_id)
-            turn!(athanor_id, turn_id)
+            athanor_id |> turn!(turn_id) |> Map.put(:ended_questions, ended)
           end)
         end)
       end)
@@ -5533,7 +5537,9 @@ defmodule Arca.TurnStorage do
     session = Map.get(attrs, :session)
     keep_session!(athanor_id, thread, session)
 
-    written = if turn, do: written!(actor, athanor_id, thread, turn, nil, events), else: []
+    written =
+      if turn, do: written!(actor, athanor_id, thread, turn, nil, events, attrs.boot), else: []
+
     said = for {:text, row} <- written, do: row
     asks = for {:ask, ask} <- written, do: ask
 
@@ -5572,9 +5578,11 @@ defmodule Arca.TurnStorage do
   end
 
   # The rows the events write, a text's and an ask's call, in the order
-  # the events were given, which is the order of their seq.
+  # the events were given, which is the order of their seq. A question's
+  # end is its session's: `boot`, the driver process that says it, ends
+  # only a question it asked, since an id is unique in its boot alone.
   # arca:db-raise-ok inside the caller's transaction
-  defp written!(actor, athanor_id, thread, turn, step, events) do
+  defp written!(actor, athanor_id, thread, turn, step, events, boot \\ nil) do
     written =
       Enum.flat_map(events, fn
         {:text, text} ->
@@ -5587,12 +5595,14 @@ defmodule Arca.TurnStorage do
           [{:question, question!(actor, thread, turn, question)}]
 
         {:unasked, question} ->
-          for row <- question_ended!(athanor_id, turn, question, "withdrawn", nil),
+          for row <- question_ended!(athanor_id, turn, {question, boot}, "withdrawn", nil),
               do: {:question, row}
 
         {:replied, %{question: question, status: status} = replied}
         when status in ~w(answered submitted declined) ->
-          for row <- question_ended!(athanor_id, turn, question, status, Map.get(replied, :said)),
+          said = Map.get(replied, :said)
+
+          for row <- question_ended!(athanor_id, turn, {question, boot}, status, said),
               do: {:question, row}
 
         _other ->
@@ -5618,7 +5628,8 @@ defmodule Arca.TurnStorage do
   The open turn's pending questions ended, held to its fence
   (`attrs.fence`): every one as `ended` when its program's session ended
   while the turn goes on, since a question dies with the session that asked
-  it; or, with `:question`, that one as `expired`, its wait past. Answers
+  it; or, with `:question`, that one as `expired`, its wait past, asked by
+  the driver process `:boot` where that is given. Answers
   the rows it moved; `{:error, :superseded}` for a fence another process
   moved.
   """
@@ -5632,8 +5643,11 @@ defmodule Arca.TurnStorage do
 
         moved =
           case Map.get(attrs, :question) do
-            nil -> question_ended!(athanor_id, turn, nil, "ended", nil)
-            question -> question_ended!(athanor_id, turn, question, "expired", nil)
+            nil ->
+              question_ended!(athanor_id, turn, nil, "ended", nil)
+
+            question ->
+              question_ended!(athanor_id, turn, {question, attrs[:boot]}, "expired", nil)
           end
 
         if moved != [], do: settled!(actor, turn.thread_id)
@@ -5757,8 +5771,7 @@ defmodule Arca.TurnStorage do
   defp question_ended!(athanor_id, %Turn{} = turn, question, status, said) do
     now = DateTime.utc_now()
 
-    for row <- pending_questions(athanor_id, turn.id),
-        question in [nil, payload_of(row)["question"]] do
+    for row <- pending_questions(athanor_id, turn.id), asked?(question, payload_of(row)) do
       payload = if said, do: Map.put(payload_of(row), "said", said), else: payload_of(row)
 
       {1, [moved]} =
@@ -5790,6 +5803,16 @@ defmodule Arca.TurnStorage do
   # arca:db-raise-ok inside the caller's transaction
   defp questions_ended!(athanor_id, %Turn{} = turn),
     do: question_ended!(athanor_id, turn, nil, "ended", nil)
+
+  # Whether a pending row is the question named: every one for nil, one
+  # by its id, or one by its id asked by the boot named.
+  defp asked?(nil, _payload), do: true
+  defp asked?({question, nil}, payload), do: asked?(question, payload)
+
+  defp asked?({question, boot}, payload),
+    do: asked?(question, payload) and payload["boot"] == boot
+
+  defp asked?(question, payload), do: payload["question"] == question
 
   defp payload_of(%Message{payload: nil}), do: %{}
   defp payload_of(%Message{payload: json}), do: Jason.decode!(json)

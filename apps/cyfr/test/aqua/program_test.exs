@@ -3794,6 +3794,138 @@ defmodule Aqua.ProgramTest do
     end
   end
 
+  describe "a program's question dies with the session that asked it" do
+    # A question waits, the person steers, and that line's write loses its
+    # answer: the session is shut and the program resumed in a new one.
+    defp lost_under_a_question!(ctx, thread, row, fake) do
+      asked = asking!(ctx, thread, row, fake, permission())
+      Scripted.set(fake, :reset_send, true)
+      _steer = steer!(ctx, thread, asked.turn, "and this")
+      _steered_post = sent()
+      [_first, steered] = inputs(ctx, asked.turn)
+      opened!(fake, row, "boot-two")
+      assert %{"t" => "start"} = sent()
+      say(fake, row, started([asked.input.id, steered.id]))
+      work = sent()
+      say(fake, row, %{"t" => "accepted", "id" => work["id"]})
+      for _ <- 1..2, do: accept_next!(fake, row)
+      asked
+    end
+
+    defp went_on!(ctx, fake, row, %{turn: turn, loop: loop}) do
+      [_, _, n1, n2] = inputs(ctx, turn)
+      say(fake, row, idle(turn, [n1.id, n2.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    defp questions_of(ctx, thread),
+      do:
+        ctx
+        |> Sanctum.Context.actor()
+        |> Arca.ThreadStorage.messages(thread.id)
+        |> Enum.filter(&(&1.kind == "question"))
+
+    test "when another write's answer is lost: the row ends, the room waits on nobody, and " <>
+           "a press is told it ended",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{row: asked} = lost = lost_under_a_question!(ctx, thread, row, fake)
+
+      assert question_row!(ctx, thread).status == "ended"
+      assert TurnStorage.question_waits?(Sanctum.Context.actor(ctx), thread.id) == {:ok, false}
+
+      assert Tape.reply(ctx, thread.id, asked.id, %{outcome: "chosen", choice: "allow_once"}) ==
+               {:error, :ended}
+
+      went_on!(ctx, fake, row, lost)
+    end
+
+    test "its wait does not end the work its program went on with in a new session",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      Prima.Test.Env.put_app_env(:cyfr, :ask_wait_ms, 1_000)
+      %{turn: turn, loop: loop} = lost = lost_under_a_question!(ctx, thread, row, fake)
+      say(fake, row, said(turn, "msg_1", "working on"))
+      # sleep-ok: past the ended question's wait, which must end nothing
+      Process.sleep(1_500)
+      assert Task.yield(loop, 0) == nil
+      went_on!(ctx, fake, row, lost)
+    end
+
+    test "a new session asking under the same id is answered alone",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn: turn} = lost = lost_under_a_question!(ctx, thread, row, fake)
+      say(fake, row, Map.merge(%{"t" => "question", "gen" => 0, "work" => turn.id}, permission()))
+
+      Prima.Test.Wait.wait_until(
+        fn -> length(questions_of(ctx, thread)) == 2 end,
+        10_000,
+        "asked again"
+      )
+
+      [old, new] = questions_of(ctx, thread)
+      :ok = Tape.reply(ctx, thread.id, new.id, %{outcome: "chosen", choice: "allow_once"})
+      %{"t" => "reply", "id" => reply_id} = sent()
+      say(fake, row, %{"t" => "accepted", "id" => reply_id})
+
+      Prima.Test.Wait.wait_until(
+        fn -> Enum.map(questions_of(ctx, thread), & &1.status) == ["ended", "answered"] end,
+        10_000,
+        "the new one answered, the old one ended"
+      )
+
+      assert Tape.payload(Enum.find(questions_of(ctx, thread), &(&1.id == old.id)))["said"] == nil
+      went_on!(ctx, fake, row, lost)
+    end
+
+    test "when its program dies at work, the open thread and its person's list are told",
+         %{ctx: ctx, thread: thread, row: row, fake: fake, user: user} do
+      actor = Sanctum.Context.actor(ctx)
+
+      %{turn: turn, loop: loop, input: first, row: asked} =
+        asking!(ctx, thread, row, fake, permission())
+
+      :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.threads(actor, user.user_id))
+      :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, thread.id))
+      id = asked.id
+      room = thread.id
+      Scripted.end_sessions(fake, row.id)
+      opened!(fake, row, "boot-two")
+      assert_receive %Cyfr.Bus.ThreadEvent{kind: :message, data: %{id: ^id, status: "ended"}}
+      assert_receive %Cyfr.Bus.ThreadListed{id: ^room}
+      assert %{"t" => "start"} = sent()
+      resumed!(fake, row, ctx, turn, loop, first)
+    end
+
+    for {name, set_down} <- [
+          {"taken over", :bump_recovery},
+          {"set down paused after its runner died", :pause_recovered}
+        ] do
+      test "when its turn is #{name}, the open thread is told it ended",
+           %{ctx: ctx, thread: thread, row: row, fake: fake} do
+        actor = Sanctum.Context.actor(ctx)
+        %{turn: turn, loop: loop, row: asked} = asking!(ctx, thread, row, fake, permission())
+
+        [{attendant, _}] =
+          Registry.lookup(Aqua.Harness.Attending, {:program_turn, ctx.instance.id, turn.id})
+
+        Process.exit(attendant, :kill)
+        kill!(loop, turn)
+        :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, thread.id))
+        id = asked.id
+        {:ok, held} = TurnStorage.get(actor, turn.id)
+
+        assert {:ok, _} =
+                 (case unquote(set_down) do
+                    :bump_recovery -> Tape.bump_recovery(ctx, held)
+                    :pause_recovered -> Tape.pause_recovered(ctx, held, "Paused.")
+                  end)
+
+        assert_receive %Cyfr.Bus.ThreadEvent{kind: :message, data: %{id: ^id, status: "ended"}}
+        {:ok, held} = TurnStorage.get(actor, turn.id)
+        {:ok, _} = Tape.finish(ctx, held, "cancelled", %{})
+      end
+    end
+  end
+
   describe "a post the program takes only between its native turns" do
     test "a steer answered later is written again, the same command under the same id, once " <>
            "the native turn's idle comes, and an ask's answer owed meanwhile is written at once",
