@@ -1830,7 +1830,7 @@ defmodule PrismWeb.AquaLive do
       |> assign(:rows, assigns.programs || [])
 
     ~H"""
-    <div id="aqua-programs" class="@container">
+    <div id="aqua-programs" phx-hook="LocalTimes" class="@container">
       <p
         :if={match?({:error, _}, @providers)}
         data-test="keys-unavailable"
@@ -1867,7 +1867,7 @@ defmodule PrismWeb.AquaLive do
               ]}
               data-test="program-state"
             >
-              {state_words(program, @known)}
+              <.timed words={state_words(program, @known)} />
             </span>
             <%!-- A button's height whether or not the row has one now: a
                   row whose check passed offers none, and keeps its height. --%>

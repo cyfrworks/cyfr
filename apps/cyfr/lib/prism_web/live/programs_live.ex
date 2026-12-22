@@ -2038,7 +2038,7 @@ defmodule PrismWeb.ProgramsLive do
                       class={SetUpComponent.state_class(program, known(server))}
                       data-test="state"
                     >
-                      {SetUpComponent.state_words(program, known(server))}
+                      <.timed words={SetUpComponent.state_words(program, known(server))} />
                     </span>
                     <.badge :if={server[:enabled] == false} color="gray">disabled</.badge>
                     <.badge

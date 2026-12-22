@@ -1172,15 +1172,18 @@ defmodule PrismWeb.CoreComponents do
   @doc """
   A sentence with one instant in it, `{before, at, after}`, the instant in
   the clock form of `local_time/1`: its hour and minute in the person's
-  own zone, with its date only when that is not the person's today.
+  own zone, with its date only when that is not the person's today; words with
+  no instant in them as they are.
   """
   attr :words, :any, required: true
 
-  def timed(assigns) do
+  def timed(%{words: {_before, _at, _after}} = assigns) do
     ~H"""
     {elem(@words, 0)}<.local_time at={elem(@words, 1)} clock />{elem(@words, 2)}
     """
   end
+
+  def timed(assigns), do: ~H"{@words}"
 
   @doc """
   How long ago, or how far ahead, `at` is (`PrismWeb.DisplayHelpers.relative_time/1`):

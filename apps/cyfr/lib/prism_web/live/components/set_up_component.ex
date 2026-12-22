@@ -134,9 +134,10 @@ defmodule PrismWeb.SetUpComponent do
   def update(assigns, socket), do: {:ok, socket |> assign(assigns) |> held() |> remember()}
 
   # The window goes back to its steps once the login it shows has ended and
-  # the program reads signed in, and once the terminal it showed is shown no
-  # more: the person put an ended one's screen away, or a sign-in was ended
-  # elsewhere. One they closed here left its terminal then.
+  # the program reads signed in, or it ended well and the program cannot
+  # tell, and once the terminal it showed is shown no more: the person put an
+  # ended one's screen away, or a sign-in was ended elsewhere. One they closed
+  # here left its terminal then.
   defp returned(%{assigns: %{shown: :steps}} = socket, _before), do: socket
 
   defp returned(%{assigns: %{shown: shown, terminal: terminal, facts: facts}} = socket, before) do
@@ -144,7 +145,8 @@ defmodule PrismWeb.SetUpComponent do
     over? = match?(%{panel: "set-up", sign_in: true, ended: ended} when ended != nil, terminal)
 
     cond do
-      sign_in? and over? and facts[:asking] != true and said_signed_in?(facts) ->
+      sign_in? and over? and facts[:asking] != true and
+          (said_signed_in?(facts) or sign_in_finished(facts) != nil) ->
         send(self(), {:set_up, :detach})
         assign(socket, :shown, :steps)
 
@@ -445,6 +447,13 @@ defmodule PrismWeb.SetUpComponent do
   defp said_signed_in?(facts),
     do: facts[:account] in @runs and not match?({:ask, _reason}, failure(facts))
 
+  # When the own sign-in of a program that cannot tell its account last ended
+  # well, while its status answers.
+  defp sign_in_finished(%{account: :unknown} = facts),
+    do: if(not match?({:ask, _reason}, failure(facts)), do: facts[:sign_in_finished])
+
+  defp sign_in_finished(_said_or_unasked), do: nil
+
   # A press's refusal is said as such until a later check, but for the
   # check's own words, which are known and said as the row says them. A row
   # made since under the name has none known, and the refusal stands.
@@ -533,11 +542,12 @@ defmodule PrismWeb.SetUpComponent do
   A program row's state in the words every page gives it, nil for a row
   that stands as none of these (turned off, unfit, unread): Ready only
   once the program said signed in, its plan a label; Cannot tell where it has
-  no way to say; and one whose last status did not answer says No answer
-  instead. A check that failed is no word of the account: it is said under
-  the row, with its time (`trouble/1`).
+  no way to say, or when its own sign-in last ended well, a sentence with its
+  time (`PrismWeb.CoreComponents.timed/1` draws either); and one whose last
+  status did not answer says No answer instead. A check that failed is no word
+  of the account: it is said under the row, with its time (`trouble/1`).
   """
-  @spec state_words(map(), map()) :: String.t() | nil
+  @spec state_words(map(), map()) :: String.t() | {String.t(), DateTime.t(), String.t()} | nil
   def state_words(program, known) do
     known_of = known[program.name]
 
@@ -548,7 +558,7 @@ defmodule PrismWeb.SetUpComponent do
       {"signed_out", _any} -> "Needs sign-in"
       {"not_needed", _any} -> "No sign-in needed"
       {"unknown", _any} when program.sign_in == :optional -> "No sign-in needed"
-      {"unknown", _any} -> "Cannot tell"
+      {"unknown", _any} -> cannot_tell(known_of)
       {"checking", _any} -> "Checking…"
       {"installing", _any} -> "Installing…"
       {"install_failed", _any} -> "Install failed"
@@ -558,6 +568,13 @@ defmodule PrismWeb.SetUpComponent do
       {"unread_version", _any} -> "Cannot tell its version"
       {state, _any} when state in ["program_missing", "not_installed"] -> "Not installed"
       _other -> nil
+    end
+  end
+
+  defp cannot_tell(known) do
+    case sign_in_finished(known) do
+      nil -> "Cannot tell"
+      at -> {"Sign-in finished at ", at, ""}
     end
   end
 
@@ -753,13 +770,14 @@ defmodule PrismWeb.SetUpComponent do
   @doc """
   A program row's buttons: its next step as its last status offers it
   (`next_step/2`), and beside it the free way in, Sign in, of any program
-  that is there and not known to be signed in or to need none, whatever a
-  check of it said. Set up, Install, Update, Sign in and Check open the window
-  through the page's `set_up` event, each but the first on that step started,
-  of the row this one was drawn for (`start/1`). Check alone sends the program a message, one, and stands where
-  nothing else is left to do. Refresh, of one that did not say how it stands,
-  asks it (`ask_program`) and spends nothing. A program that cannot be run has
-  none: its row says what to do.
+  that is there and not known to be signed in or to need none, or whose own
+  sign-in has not ended well where it cannot tell, whatever a check of it
+  said. Set up, Install, Update, Sign in and Check open the window through
+  the page's `set_up` event, each but the first on that step started, of the
+  row this one was drawn for (`start/1`). Check alone sends the program a
+  message, one, and stands where nothing else is left to do. Refresh, of one
+  that did not say how it stands, asks it (`ask_program`) and spends nothing.
+  A program that cannot be run has none: its row says what to do.
   `disabled` while the page works; while it is asked or checked, the row
   keeps the button it stood with, disabled.
   """
@@ -817,6 +835,7 @@ defmodule PrismWeb.SetUpComponent do
   # A program that is there and whose account is not known to do.
   defp may_sign_in?(program, known) do
     state(program, known) in ~w(key signed_out unknown not_checked) and
+      sign_in_finished(known[program.name]) == nil and
       match?(%{program: :available}, known[program.name])
   end
 
@@ -826,6 +845,7 @@ defmodule PrismWeb.SetUpComponent do
   defp next_step(program, known) do
     known_of = known[program.name]
     offered = fn step -> if offers?(known_of, step), do: step end
+    finished? = sign_in_finished(known_of) != nil
 
     case {state(program, known), failure(known_of)} do
       {state, {what, _reason}} when state in @failing -> what
@@ -835,7 +855,7 @@ defmodule PrismWeb.SetUpComponent do
       {"outdated", _any} -> offered.(:update)
       {state, _any} when state in ["not_checked", "unread_version"] -> :ask
       {"signed_out", _any} -> :sign_in
-      {"unknown", _none} when program.sign_in != :optional -> :sign_in
+      {"unknown", _none} when program.sign_in != :optional and not finished? -> :sign_in
       {state, _none} when state in @failing -> offered.(:check)
       _none -> nil
     end
@@ -952,8 +972,9 @@ defmodule PrismWeb.SetUpComponent do
 
   @doc """
   The page that returned (`returning/1`), its window open again on the
-  sign-in its person still has running, the latest of several: a sign-in outlives its page, and
-  the person may be at the vendor's page for a code to write there.
+  sign-in its person still has running, the latest of several: a sign-in
+  outlives its page, and the person may be at the vendor's page for a code
+  to write there.
   """
   @spec shown_again(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
   def shown_again(%{assigns: %{context: ctx, set_up: nil, terminal: nil}} = socket) do
@@ -1111,7 +1132,10 @@ defmodule PrismWeb.SetUpComponent do
 
   # Nothing is left to do here: it answered, or it is ready and cannot be asked.
   defp finished?(%{checked: {:ready, _at}}), do: true
-  defp finished?(%{unchecked?: true, facts: facts}), do: said_signed_in?(facts)
+
+  defp finished?(%{unchecked?: true, facts: facts}),
+    do: said_signed_in?(facts) or sign_in_finished(facts) != nil
+
   defp finished?(_steps_left), do: false
 
   defp first_step(%{installed?: true}), do: nil
@@ -1157,7 +1181,7 @@ defmodule PrismWeb.SetUpComponent do
     assigns = view(assigns)
 
     ~H"""
-    <div id={@id}>
+    <div id={@id} phx-hook="LocalTimes">
       <.modal
         id={@id <> "-window"}
         show
@@ -1323,7 +1347,7 @@ defmodule PrismWeb.SetUpComponent do
               id="set-up-sign-in"
             >
               <:state :if={@signed_in?}>{@account_done}</:state>
-              <:state :if={@installed? and @account_words}>{@account_words}</:state>
+              <:state :if={@installed? and @account_words}><.timed words={@account_words} /></:state>
               <p :if={not @signed_in? and not @asks_again?} class="text-label text-text-secondary">
                 You sign in on {@program.title}'s own page, so your password stays with them.
               </p>
@@ -1333,7 +1357,12 @@ defmodule PrismWeb.SetUpComponent do
               >
                 <.refresh :if={@asks_again?} myself={@myself} />
                 <.said :if={@asks_again?} line={why(failure(@facts))} />
-                <.sign_in_button :if={not @asks_again?} myself={@myself} row={@row} variant="primary" />
+                <.sign_in_button
+                  :if={not @asks_again?}
+                  myself={@myself}
+                  row={@row}
+                  variant={if sign_in_finished(@facts), do: "secondary", else: "primary"}
+                />
               </div>
             </.step>
 
@@ -1498,13 +1527,16 @@ defmodule PrismWeb.SetUpComponent do
               class={
                 cond do
                   @signed_in? -> "text-status-success"
+                  is_tuple(@account_words) -> "text-text-secondary"
                   @account_words -> "text-status-warning"
                   true -> "text-text-secondary"
                 end
               }
               data-test="set-up-terminal-state"
             >
-              {@account_words || @account_done || if(@optional?, do: "No sign-in needed")}
+              <.timed words={
+                @account_words || @account_done || if(@optional?, do: "No sign-in needed")
+              } />
             </span>
             <div class="flex flex-wrap items-center gap-3">
               <button
@@ -1585,7 +1617,8 @@ defmodule PrismWeb.SetUpComponent do
   # What the window says of the sign-in of a program not known signed in:
   # its terminal is ended first once
   # it is closed, and the program is asked after it. Not signed in is the
-  # program's own answer alone, and one with no way to say cannot tell; one
+  # program's own answer alone, and one with no way to say cannot tell, or
+  # says when its sign-in last ended well; one
   # that did not answer reads as its row does (`state_words/2`), and of one
   # not asked nothing is said.
   defp account_words(%{signed_in?: false, facts: facts} = assigns) do
@@ -1593,7 +1626,7 @@ defmodule PrismWeb.SetUpComponent do
       closing?(assigns.terminal) or facts[:asking] == true -> "Checking…"
       match?({:ask, _}, failure(facts)) -> @no_answer
       facts[:account] == :signed_out -> "Not signed in yet"
-      facts[:account] == :unknown and not assigns.optional? -> "Cannot tell"
+      facts[:account] == :unknown and not assigns.optional? -> cannot_tell(facts)
       true -> nil
     end
   end

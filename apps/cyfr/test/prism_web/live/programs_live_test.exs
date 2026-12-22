@@ -2544,6 +2544,127 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert has_element?(view, offered <> ~s([data-test="sign-in"]), "Sign in")
     end
 
+    # Cursor has no way to say whether it is signed in, so its row says what
+    # CYFR saw: its own login ended well, and when. What it says is known in
+    # memory alone, and only of the last login there was.
+    test "Cursor's sign-in that ended well is said with its time, and its next step is its terminal",
+         %{conn: conn, athanor: athanor} do
+      fake = controller!()
+      {row, view, said_from} = cursor_signed_in!(conn, fake, athanor)
+      at = ~s(tr[data-name="cursor"] )
+      assert ["Sign-in finished at " <> _time] = [cell(view, "cursor", "state")]
+      clock = at <> ~s([data-test="state"] time[data-local="clock"])
+      [finished] = view |> element(clock) |> render() |> instants()
+      assert DateTime.compare(finished, said_from) != :lt
+      assert DateTime.diff(DateTime.utc_now(), finished) < 60
+
+      for button <- ~w(sign-in check ask set-up),
+          do: refute(has_element?(view, at <> ~s([data-test="#{button}"])), button)
+
+      assert has_element?(view, at <> ~s{[data-test="row-terminal"]:not([disabled])})
+      refute has_element?(view, ~s(#set-up-window [data-test="terminal-ended"]))
+      assert has_element?(view, "#set-up-sign-in", "Sign-in finished at")
+      close = view |> element(~s(#set-up-window [data-test="set-up-close"])) |> render()
+      assert close |> LazyHTML.from_fragment() |> LazyHTML.text() =~ ~r/\A\s*Done/
+
+      # Another sign-in began: the last one's end says nothing any more.
+      view |> element(~s(#set-up-window button[data-test="set-up-sign-in"])) |> render_click()
+      assert eventually(fn -> cell(view, "cursor", "state") == "Cannot tell" end)
+      assert eventually(fn -> has_element?(view, sign_in_screen()) end)
+      Scripted.end_terminals(fake, row.id, 1)
+      ended = ~s(#set-up-window [data-test="terminal-ended"])
+
+      drives!(
+        fake,
+        row,
+        fn -> has_element?(view, ended) and settled?(view) end,
+        cannot_tell()
+      )
+
+      # One that ended badly stays to be read, and claims nothing.
+      assert cell(view, "cursor", "state") == "Cannot tell"
+
+      assert view |> element(~s([data-test="set-up-terminal-state"])) |> render() =~
+               "Cannot tell"
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "Cursor's finished sign-in is forgotten with its folder, and with CYFR's restart",
+         %{conn: conn, athanor: athanor} do
+      reset = fn _row, view ->
+        send(view.pid, {:set_up, :close})
+        settings!(view, "cursor")
+        view |> element(~s([data-test="reset-folder"])) |> render_click()
+        answer_ask(view)
+        answered(view)
+        assert said(view, "info") == "Reset cursor's folder."
+      end
+
+      # What a restart leaves: the memory of what is known, empty.
+      restart = fn row, _view ->
+        key = Arca.Cache.Keys.brain_known(ctx(athanor), row.id, row.epoch, :standing)
+        Arca.Cache.invalidate(key)
+      end
+
+      fake = controller!()
+
+      for forgotten <- [reset, restart] do
+        {row, view, _from} = cursor_signed_in!(conn, fake, athanor)
+        forgotten.(row, view)
+        Cyfr.Test.Sandbox.end_views()
+        {view, _html} = mount_athanor(conn, "/programs", athanor)
+
+        drives!(
+          fake,
+          row,
+          fn -> cell(view, "cursor", "state") == "Cannot tell" and settled?(view) end,
+          cannot_tell()
+        )
+
+        assert has_element?(view, ~s(tr[data-name="cursor"] [data-test="sign-in"]), "Sign in")
+        Cyfr.Test.Sandbox.end_views()
+        {:ok, _gone} = Arca.ProgramStorage.delete(ctx(athanor), row.name, row)
+      end
+    end
+
+    # A page on which Cursor's own login was opened and ended well.
+    defp cursor_signed_in!(conn, fake, athanor) do
+      row = brain_row!(athanor, "cursor")
+      stands!(ctx(athanor), row, account: :unknown)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      assert cell(view, "cursor", "state") == "Cannot tell"
+      view |> element(~s(tr[data-name="cursor"] [data-test="sign-in"])) |> render_click()
+      assert eventually(fn -> has_element?(view, sign_in_screen()) end)
+      from = DateTime.utc_now()
+      Scripted.end_terminals(fake, row.id, 0)
+
+      drives!(
+        fake,
+        row,
+        fn -> has_element?(view, "#set-up-sign-in", "Sign-in finished") and settled?(view) end,
+        cannot_tell()
+      )
+
+      {row, view, from}
+    end
+
+    defp sign_in_screen, do: ~s(#set-up-window [id$="-screen"][data-session])
+    defp settled?(view), do: :sys.get_state(view.pid).socket.assigns.asks == []
+
+    # As Cursor's driver answers: it reads no account, and checks nothing.
+    defp cannot_tell do
+      says = %{"account" => "unknown", "offers" => ["update"]}
+      %{"status" => &status(&1["id"], says)}
+    end
+
+    defp instants(html) do
+      for at <- html |> LazyHTML.from_fragment() |> LazyHTML.attribute("datetime") do
+        {:ok, at, 0} = DateTime.from_iso8601(at)
+        at
+      end
+    end
+
     # OpenCode with a key signs in to another provider: the key the page read
     # before the login says nothing of it, so its ended screen stays while the
     # program is asked, and the steps come with what it then answers.

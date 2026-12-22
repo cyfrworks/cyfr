@@ -206,6 +206,11 @@ defmodule Opus.Brain do
   before that end: its holder drops that answer and asks once more, within
   its deadline, so whoever waits on it is given one from after it.
 
+  When its own sign-in last ended well, by its exit status, is known apart
+  (`sign_in_finished`), for a program that has no way to say its account: it
+  says nothing of the account itself. It stands until another sign-in
+  begins (`forget_finished/1`) or the program answers that it needs one.
+
   A listing that answered is known for the names a person reads, with the
   model the program takes when a start names none (`default`, nil where its
   driver named none).
@@ -354,6 +359,7 @@ defmodule Opus.Brain do
     connections: [],
     offers: nil,
     unanswered: nil,
+    sign_in_finished: nil,
     # The holder's own: when its account may last have changed (`login`), when
     # that was as the last status that ended was asked (`asked`) and as the
     # last list was (`listed`), and whether something changed how it stands
@@ -418,7 +424,8 @@ defmodule Opus.Brain do
           plan: String.t() | nil,
           connections: [String.t()],
           offers: [:install | :update | :check] | nil,
-          unanswered: %{at: DateTime.t(), reason: String.t() | nil} | nil
+          unanswered: %{at: DateTime.t(), reason: String.t() | nil} | nil,
+          sign_in_finished: DateTime.t() | nil
         }
 
   @typedoc "What is known of a program (moduledoc, \"What is known of a program\")."
@@ -430,6 +437,7 @@ defmodule Opus.Brain do
           connections: [String.t()],
           offers: [:install | :update | :check] | nil,
           unanswered: %{at: DateTime.t(), reason: String.t() | nil} | nil,
+          sign_in_finished: DateTime.t() | nil,
           asking: boolean(),
           unsaid: boolean(),
           shown: {String.t(), pos_integer()} | nil,
@@ -794,30 +802,54 @@ defmodule Opus.Brain do
     |> Arca.Cache.delete_match()
   end
 
+  @typedoc "The row a program's holder holds, at the epoch it was started under."
+  @type owner :: %{
+          required(:instance) => Prima.Instance.t(),
+          required(:athanor_id) => String.t(),
+          required(:server_id) => String.t(),
+          required(:epoch) => pos_integer(),
+          optional(atom()) => term()
+        }
+
   @doc """
   Forget whether the program of the row `owner` holds is signed in, at the
   owner's epoch: the person left a terminal of it, its sign-in's or its own,
   or that one ended (`Opus.Programs.Terminal`), and may have changed it
   there. Its status is known as not answered from then until one asked since
   answers (moduledoc, "What is known of a program"): a program that cannot
-  be asked after it is never read as it stood before.
+  be asked after it is never read as it stood before. `finished` is when that
+  terminal's own sign-in ended well, nil where it did not or was none.
   """
-  @spec forget_account(%{
-          required(:instance) => Prima.Instance.t(),
-          required(:athanor_id) => String.t(),
-          required(:server_id) => String.t(),
-          required(:epoch) => pos_integer(),
-          optional(atom()) => term()
-        }) :: :ok
-  def forget_account(owner) do
+  @spec forget_account(owner(), DateTime.t() | nil) :: :ok
+  def forget_account(owner, finished \\ nil) do
     # A status that read the account before is not kept (`keep_status/3`).
-    stands(owner, %{
+    forgotten = %{
       account: nil,
       plan: nil,
       connections: [],
       unanswered: %{at: DateTime.utc_now(), reason: nil},
       login: make_ref()
-    })
+    }
+
+    stands(
+      owner,
+      if(finished, do: Map.put(forgotten, :sign_in_finished, finished), else: forgotten)
+    )
+  end
+
+  @doc """
+  Forget when the own sign-in of the program of the row `owner` holds last
+  ended well: another began, or the program said it needs one (moduledoc,
+  "What is known of a program").
+  """
+  @spec forget_finished(owner()) :: :ok
+  def forget_finished(owner) do
+    if known_of(owner, :standing)[:sign_in_finished] do
+      stands(owner, %{sign_in_finished: nil})
+      changed(owner)
+    end
+
+    :ok
   end
 
   @doc """
@@ -1499,8 +1531,8 @@ defmodule Opus.Brain do
 
   # A start or a turn that ran of a program said signed out: that stands no
   # more, and each page asks. One request's own need of a sign-in is that
-  # request's alone (moduledoc).
-  defp contradicts(_owner, %{"account" => "signed_out"}), do: :ok
+  # request's alone (moduledoc), but for a sign-in that ended well before it.
+  defp contradicts(owner, %{"account" => "signed_out"}), do: forget_finished(owner)
   defp contradicts(owner, %{"t" => "started"}), do: signed_out_no_more(owner)
 
   defp contradicts(owner, %{"t" => "idle", "stop" => "end_turn"}),
@@ -1639,8 +1671,12 @@ defmodule Opus.Brain do
     standing = standing(answer)
 
     stands(owner, fn
-      %{login: ^login} -> Map.merge(standing, %{moved: false, asked: login})
-      _signed_in_since -> %{}
+      %{login: ^login} = known ->
+        finished = if standing.account != :signed_out, do: known.sign_in_finished
+        Map.merge(standing, %{moved: false, asked: login, sign_in_finished: finished})
+
+      _signed_in_since ->
+        %{}
     end)
 
     kept? = login(owner) == login
