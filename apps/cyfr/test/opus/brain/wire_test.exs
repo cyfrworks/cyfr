@@ -44,6 +44,7 @@ defmodule Opus.Brain.WireTest do
     assert v["question_kinds"] == Wire.question_kinds()
     assert v["option_kinds"] == Wire.option_kinds()
     assert v["field_types"] == Wire.field_types()
+    assert v["formats"] == Wire.formats()
     assert v["outcomes"] == Wire.outcomes()
     assert v["max_question_bytes"] == Wire.max_question_bytes()
     assert v["max_options"] == Wire.max_options()

@@ -3043,8 +3043,9 @@ defmodule PrismWeb.ThreadPaneLive do
 
   @doc """
   A program's own question to the thread's person (a `question` row): the
-  program's words, and while it waits, its options exactly as the program
-  gave them, in its order and words, or its form's fields, with Decline
+  program's words where it gave some, and while it waits, its options
+  exactly as the program gave them, in its order and words, its first
+  allowing one the primary button, or its form's fields, with Decline
   where the program documents one and none of its options is a reject.
   Pressed only where the pane draws it (`answerable`). Once it ended, one
   line says how. A value typed in a form is never drawn back.
@@ -3058,6 +3059,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:program, payload["program"] || "The program")
       |> assign(:waits?, assigns.msg.status == "pending")
       |> assign(:declines?, declines?(payload))
+      |> assign(:primary, primary(payload["options"]))
 
     ~H"""
     <div
@@ -3066,7 +3068,12 @@ defmodule PrismWeb.ThreadPaneLive do
       data-question={@msg.status}
     >
       <p class="text-label font-medium text-text-primary">{@program} asks</p>
-      <p class="whitespace-pre-wrap break-words text-read text-text-primary">{@q["text"]}</p>
+      <p
+        :if={@q["text"] not in [nil, ""]}
+        class="whitespace-pre-wrap break-words text-read text-text-primary"
+      >
+        {@q["text"]}
+      </p>
       <p
         :if={@q["about"]["detail"]}
         class="break-words font-mono text-label text-text-secondary"
@@ -3125,10 +3132,7 @@ defmodule PrismWeb.ThreadPaneLive do
               phx-value-choice={option["id"]}
               disabled={not @answerable or @sending}
               class={
-                button_class(
-                  if(option["is"] in ~w(allow_once allow_always), do: "primary", else: "secondary"),
-                  "sm"
-                )
+                button_class(if(option["id"] == @primary, do: "primary", else: "secondary"), "sm")
               }
               data-option={option["is"]}
             >
@@ -3244,6 +3248,14 @@ defmodule PrismWeb.ThreadPaneLive do
   defp question_input(%{"secret" => true}), do: "password"
   defp question_input(%{"type" => type}) when type in ~w(number integer), do: "number"
   defp question_input(_field), do: "text"
+
+  # The one primary button: the program's first option that allows, in its
+  # order; every other option is the secondary kind.
+  defp primary(options) when is_list(options) do
+    Enum.find_value(options, &(&1["is"] in ~w(allow_once allow_always) && &1["id"]))
+  end
+
+  defp primary(_none), do: nil
 
   # Decline is drawn only where the program documents one and none of its
   # own options already rejects.

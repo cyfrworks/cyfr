@@ -2190,6 +2190,11 @@ defmodule Aqua.Providers.Thread do
   defp translate(:not_offered, _id),
     do: {:invalid_argument, "That is not an answer this question takes."}
 
+  defp translate(:unfit, _id),
+    do:
+      {:invalid_argument,
+       "This answer does not fit what was asked. Check each field and send it again."}
+
   defp translate(:reply_unread, _id),
     do: {:invalid_argument, "An answer is one choice, a form's values, or a decline."}
 

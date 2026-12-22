@@ -82,6 +82,7 @@ defmodule Opus.Brain.Wire do
   @question_kinds ~w(permission choice form)
   @option_kinds ~w(allow_once allow_always reject_once reject_always other)
   @field_types ~w(string number integer boolean enum enums)
+  @formats ~w(email uri date date-time)
   @outcomes ~w(chosen submitted declined)
   # What a driver's `ending` may say of its end, its own finding and never
   # the program's words (`endings/0`).
@@ -167,7 +168,7 @@ defmodule Opus.Brain.Wire do
       {~w(t gen ask name arguments), ~w(work),
        %{"gen" => :count, "work" => :id, "ask" => :id, "name" => :string, "arguments" => :object}},
     "question" =>
-      {~w(t gen question kind text decline), ~w(work options form about),
+      {~w(t gen question kind decline), ~w(work text options form about),
        %{
          "gen" => :count,
          "work" => :id,
@@ -331,6 +332,35 @@ defmodule Opus.Brain.Wire do
   @doc "The types of a form's field: `enum` takes one of its options, `enums` several."
   @spec field_types() :: [String.t()]
   def field_types, do: @field_types
+
+  @doc "The formats a string field of a form may name, as the programs document them."
+  @spec formats() :: [String.t()]
+  def formats, do: @formats
+
+  @doc """
+  Whether `value` is a string of the form field's `format`: an `email` one
+  `@` with a dot after it and no space, a `uri` with a scheme, a `date` as
+  `2026-12-22`, a `date-time` as RFC 3339 with its offset; any string with
+  no format.
+  """
+  @spec format?(String.t() | nil, String.t()) :: boolean()
+  def format?(nil, value) when is_binary(value), do: true
+
+  def format?("email", value) when is_binary(value),
+    do: value =~ ~r/\A[^@\s]+@[^@\s]+\.[^@\s]+\z/u
+
+  def format?("uri", value) when is_binary(value) do
+    not (value =~ ~r/\s/u) and
+      match?({:ok, %URI{scheme: scheme}} when scheme not in [nil, ""], URI.new(value))
+  end
+
+  def format?("date", value) when is_binary(value),
+    do: value =~ ~r/\A\d{4}-\d{2}-\d{2}\z/ and match?({:ok, _date}, Date.from_iso8601(value))
+
+  def format?("date-time", value) when is_binary(value),
+    do: match?({:ok, _at, _offset}, DateTime.from_iso8601(value))
+
+  def format?(_format, _value), do: false
 
   @doc "What a reply does: chooses an option, submits a form or declines."
   @spec outcomes() :: [String.t()]
@@ -507,13 +537,19 @@ defmodule Opus.Brain.Wire do
     end
   end
 
-  # A question carries options beside a permission or a choice, a form
-  # beside a form alone, and what it is about beside a permission alone.
+  # A question carries words and options beside a permission or a choice,
+  # a form beside a form alone, with words only where the program gives
+  # some beyond its fields, and what it is about beside a permission alone.
   defp one_measure?(%{"t" => "question", "kind" => kind} = question) do
     case kind do
-      "permission" -> is_map_key(question, "options") and not is_map_key(question, "form")
-      "choice" -> is_map_key(question, "options") and not has_any?(question, ~w(form about))
-      "form" -> is_map_key(question, "form") and not has_any?(question, ~w(options about))
+      "permission" ->
+        has_all?(question, ~w(text options)) and not is_map_key(question, "form")
+
+      "choice" ->
+        has_all?(question, ~w(text options)) and not has_any?(question, ~w(form about))
+
+      "form" ->
+        is_map_key(question, "form") and not has_any?(question, ~w(options about))
     end
   end
 
@@ -529,6 +565,7 @@ defmodule Opus.Brain.Wire do
   defp one_measure?(_message), do: true
 
   defp has_any?(message, keys), do: Enum.any?(keys, &Map.has_key?(message, &1))
+  defp has_all?(message, keys), do: Enum.all?(keys, &Map.has_key?(message, &1))
 
   defp named?(event),
     do: Map.has_key?(event, "version") == event["program"] in ~w(outdated available)
@@ -651,20 +688,56 @@ defmodule Opus.Brain.Wire do
     "description" => :text,
     "required" => :boolean,
     "secret" => :boolean,
-    "other" => :boolean
+    "other" => :boolean,
+    "min_length" => :count,
+    "max_length" => :count,
+    "min_items" => :count,
+    "max_items" => :count
+  }
+
+  # Each limit stands beside its type alone.
+  @limits_beside %{
+    "minimum" => ~w(number integer),
+    "maximum" => ~w(number integer),
+    "min_length" => ~w(string),
+    "max_length" => ~w(string),
+    "format" => ~w(string),
+    "min_items" => ~w(enums),
+    "max_items" => ~w(enums)
   }
 
   # A form's field: its name, its words, its type, and what may stand beside
-  # that type: options exactly beside a pick, a secret beside a string, and
-  # words of the person's own beside a pick.
+  # that type: options exactly beside a pick, a secret beside a string,
+  # words of the person's own beside a pick, and the limits its program
+  # documents beside the type each is for, each least at most its most.
   defp field?(%{"name" => _, "title" => _, "type" => type} = field) do
     pick? = type in ~w(enum enums)
 
     type in @field_types and
       Enum.all?(field, fn
-        {"options", _options} -> true
-        {key, value} -> is_map_key(@field_members, key) and of_type?(@field_members[key], value)
+        {"options", _options} ->
+          true
+
+        {key, value} when key in ~w(minimum maximum) ->
+          type in @limits_beside[key] and is_number(value)
+
+        {"format", value} ->
+          type == "string" and value in @formats
+
+        {key, value} ->
+          is_map_key(@field_members, key) and of_type?(@field_members[key], value)
       end) and
+      Enum.all?(~w(min_length max_length min_items max_items), fn key ->
+        not is_map_key(field, key) or type in @limits_beside[key]
+      end) and
+      Enum.all?(
+        [{"minimum", "maximum"}, {"min_length", "max_length"}, {"min_items", "max_items"}],
+        fn
+          {least, most} ->
+            not (is_map_key(field, least) and is_map_key(field, most)) or
+              field[least] <= field[most]
+        end
+      ) and
       is_map_key(field, "options") == pick? and
       (not is_map_key(field, "secret") or type == "string") and
       (not is_map_key(field, "other") or pick?) and

@@ -18,6 +18,8 @@ type Question struct {
 	ID   string
 	// Kind is QuestionPermission, QuestionChoice or QuestionForm.
 	Kind string
+	// Text is the program's words: a permission's and a choice's always, a
+	// form's only where the program gives some beyond its fields' titles.
 	Text string
 	// Decline says the program documents a way to decline or cancel the
 	// question beside its options.
@@ -61,6 +63,17 @@ type Field struct {
 	Secret      bool          `json:"secret,omitempty"`
 	Options     []FieldOption `json:"options,omitempty"`
 	Other       bool          `json:"other,omitempty"`
+	// The limits the program documents for the value, each beside its type
+	// alone (the wire's `form`): a number's least and most, a string's
+	// least and most length in characters and its Format (one of email,
+	// uri, date, date-time), an enums' least and most picks. Absent is none.
+	Minimum   *float64 `json:"minimum,omitempty"`
+	Maximum   *float64 `json:"maximum,omitempty"`
+	MinLength *int64   `json:"min_length,omitempty"`
+	MaxLength *int64   `json:"max_length,omitempty"`
+	Format    string   `json:"format,omitempty"`
+	MinItems  *int64   `json:"min_items,omitempty"`
+	MaxItems  *int64   `json:"max_items,omitempty"`
 }
 
 // FieldOption is one option of an enum or enums field.
@@ -77,7 +90,7 @@ var ErrNotCarried = errors.New("a question the wire cannot carry")
 // one the wire does not take.
 func (q Question) Event() (*Event, error) {
 	e := NewEvent("question").Set("gen", q.Gen).SetOptional("work", q.Work).Set("question", q.ID).
-		Set("kind", q.Kind).Set("text", q.Text).Set("decline", q.Decline)
+		Set("kind", q.Kind).SetOptional("text", q.Text).Set("decline", q.Decline)
 	if q.Options != nil {
 		e.Set("options", q.Options)
 	}

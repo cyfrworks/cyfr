@@ -773,7 +773,9 @@ defmodule Aqua.Tape do
   its session, or why not, in one of `:answered` (it ended already),
   `:ended` (its work or its session ended first), `:gone` (it was asked by
   a session that no longer runs, or the program withdrew it),
-  `:not_offered` (a reply it does not allow) and `:not_found`. Its row
+  `:not_offered` (a reply it does not allow), `:unfit` (a form's values
+  past what its fields take, refused where the session is held, the
+  question left open) and `:not_found`. Its row
   ends once its program took the reply (`Aqua.Harness.Program`).
   """
   @spec reply(Context.t(), String.t(), String.t(), map()) :: :ok | {:error, term()}

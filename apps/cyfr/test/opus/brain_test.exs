@@ -1144,6 +1144,30 @@ defmodule Opus.BrainTest do
       assert_receive {Brain, ^ref, {:ended, :unreadable}}, 5_000
     end
 
+    # Its reply could be no work's, so it would wait for an answer that
+    # cannot reach it: the session ends, and the question with it.
+    test "a program's question for no work ends it rather than wait", %{
+      fake: fake,
+      row: row,
+      brain: {pid, ref}
+    } do
+      monitor = Process.monitor(pid)
+
+      say(fake, row, %{
+        "t" => "question",
+        "gen" => 0,
+        "question" => "q1",
+        "kind" => "choice",
+        "text" => "Which?",
+        "decline" => false,
+        "options" => [%{"id" => "a", "label" => "A", "is" => "other"}]
+      })
+
+      assert_receive {Brain, ^ref, {:ended, :unreadable}}, 5_000
+      assert_receive {:DOWN, ^monitor, :process, ^pid, _}, 5_000
+      assert running_sessions(fake, row) == []
+    end
+
     test "a later while no command is out ends it", %{fake: fake, row: row, brain: {_pid, ref}} do
       say(fake, row, %{"t" => "later", "id" => "stp_post"})
       assert_receive {Brain, ^ref, {:ended, :unreadable}}, 5_000

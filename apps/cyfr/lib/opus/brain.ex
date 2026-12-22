@@ -2566,7 +2566,12 @@ defmodule Opus.Brain do
 
   # A question the program asked its person waits here, with what a reply
   # to it may say, until one is written, the program withdraws it, or its
-  # work's native turn ends.
+  # work's native turn ends. One for no work could never be answered, since
+  # a reply is its work's alone: it ends the session, and with it the
+  # question, rather than wait.
+  defp answered(_state, %{"t" => "question"} = event) when not is_map_key(event, "work"),
+    do: {:error, :unreadable}
+
   defp answered(state, %{"t" => "question", "question" => question} = event),
     do: {:ok, %{state | questions: Map.put(state.questions, question, asked(event))}}
 
@@ -2648,7 +2653,11 @@ defmodule Opus.Brain do
   defp in_turn(state, binding, %{"t" => "reply", "question" => question} = reply) do
     case state.questions do
       %{^question => %{work: work} = asked} when work == binding.turn_id ->
-        if replies?(asked, reply), do: :ok, else: {:error, :not_offered}
+        cond do
+          replies?(asked, reply) -> :ok
+          reply["outcome"] == "submitted" -> {:error, :unfit}
+          true -> {:error, :not_offered}
+        end
 
       _not_shown_replied_or_another_work ->
         {:error, :not_this_work}
@@ -2681,13 +2690,25 @@ defmodule Opus.Brain do
 
   defp replies?(_asked, _reply), do: false
 
-  # A form's value as its field takes it: a string, a number, an integer,
-  # a boolean, one of its options (or the person's words where it takes
-  # them), or a list of its options for an `enums`.
+  # A form's value as its field takes it, within the limits its program
+  # documents: a string of its length and format, a number or an integer
+  # from its least to its most, a boolean, one of its options (or the
+  # person's words where it takes them), or a list of its options for an
+  # `enums`, as many as it allows. This is the one place a reply's values
+  # are checked.
   defp value?(nil, _value), do: false
-  defp value?(%{"type" => "string"}, value), do: is_binary(value)
-  defp value?(%{"type" => "number"}, value), do: is_number(value)
-  defp value?(%{"type" => "integer"}, value), do: is_integer(value)
+
+  defp value?(%{"type" => "string"} = field, value) when is_binary(value),
+    do:
+      within?(field, "min_length", "max_length", length(String.codepoints(value))) and
+        Wire.format?(field["format"], value)
+
+  defp value?(%{"type" => "number"} = field, value) when is_number(value),
+    do: within?(field, "minimum", "maximum", value)
+
+  defp value?(%{"type" => "integer"} = field, value) when is_integer(value),
+    do: within?(field, "minimum", "maximum", value)
+
   defp value?(%{"type" => "boolean"}, value), do: is_boolean(value)
 
   defp value?(%{"type" => "enum"} = field, value),
@@ -2696,12 +2717,16 @@ defmodule Opus.Brain do
   defp value?(%{"type" => "enums"} = field, values),
     do:
       is_list(values) and values != [] and
+        within?(field, "min_items", "max_items", length(values)) and
         Enum.all?(
           values,
           &(is_binary(&1) and (field["other"] == true or &1 in option_values(field)))
         )
 
   defp value?(_field, _value), do: false
+
+  defp within?(field, least, most, n),
+    do: (field[least] == nil or n >= field[least]) and (field[most] == nil or n <= field[most])
 
   defp option_values(field), do: Enum.map(field["options"] || [], & &1["value"])
 

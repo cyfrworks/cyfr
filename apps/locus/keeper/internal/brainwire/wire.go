@@ -191,6 +191,10 @@ var optionKinds = []string{AllowOnce, AllowAlways, RejectOnce, RejectAlways, Opt
 // one of its options, `enums` several.
 var fieldTypes = []string{"string", "number", "integer", "boolean", "enum", "enums"}
 
+// The formats a string field may name (the vector's `formats`), as the
+// programs document them.
+var formats = []string{"email", "uri", "date", "date-time"}
+
 // What a reply does (the vector's `outcomes`).
 const (
 	Chosen    = "chosen"
@@ -237,7 +241,7 @@ var Events = map[string]Spec{
 		map[string]fieldType{"gen": tCount, "work": tID, "call": tID, "name": tString, "kind": tKind, "phase": tPhase, "detail": tDetail}},
 	"ask": {[]string{"t", "gen", "ask", "name", "arguments"}, []string{"work"},
 		map[string]fieldType{"gen": tCount, "work": tID, "ask": tID, "name": tString, "arguments": tObject}},
-	"question": {[]string{"t", "gen", "question", "kind", "text", "decline"}, []string{"work", "options", "form", "about"},
+	"question": {[]string{"t", "gen", "question", "kind", "decline"}, []string{"work", "text", "options", "form", "about"},
 		map[string]fieldType{"gen": tCount, "work": tID, "question": tID, "kind": tQuestionKind, "text": tText, "decline": tBoolean,
 			"options": tOptions, "form": tForm, "about": tAbout}},
 	"unasked": {[]string{"t", "gen", "question"}, []string{"work"},
@@ -460,16 +464,17 @@ func messageOK(t string, members map[string]json.RawMessage, s Spec) bool {
 	return true
 }
 
-// questionOK says whether a question's members stand together: options
-// beside a permission or a choice, a form beside a form alone, and what it
+// questionOK says whether a question's members stand together: words and
+// options beside a permission or a choice, a form beside a form alone, its
+// words only where the program gives some beyond its fields, and what it
 // is about beside a permission alone.
 func questionOK(members map[string]json.RawMessage) bool {
 	has := func(name string) bool { _, ok := members[name]; return ok }
 	switch Str(members, "kind") {
 	case QuestionPermission:
-		return has("options") && !has("form")
+		return has("text") && has("options") && !has("form")
 	case QuestionChoice:
-		return has("options") && !has("form") && !has("about")
+		return has("text") && has("options") && !has("form") && !has("about")
 	case QuestionForm:
 		return has("form") && !has("options") && !has("about")
 	}
@@ -755,6 +760,13 @@ func textLines(text string) []string {
 
 func isString(raw json.RawMessage) bool { return len(raw) > 0 && raw[0] == '"' }
 
+// isNumber says whether a member is a JSON number: neither null nor any
+// other kind of value.
+func isNumber(raw json.RawMessage) bool {
+	raw = bytes.TrimSpace(raw)
+	return len(raw) > 0 && (raw[0] == '-' || (raw[0] >= '0' && raw[0] <= '9'))
+}
+
 // IsCount is a whole number from 0, written as JSON writes one.
 func IsCount(raw json.RawMessage) bool {
 	if len(raw) == 0 || len(raw) > 20 {
@@ -885,16 +897,16 @@ func aboutOK(raw json.RawMessage) bool {
 }
 
 // fieldOK is one field of a form: its name, the words it shows, its type,
-// and what may stand beside that type.
+// and what may stand beside that type, its limits among them.
 func fieldOK(raw json.RawMessage) bool {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(raw, &m) != nil || m == nil {
 		return false
 	}
 	known := map[string]fieldType{"name": tID, "title": tText, "type": tString, "description": tText, "required": tBoolean,
-		"secret": tBoolean, "other": tBoolean}
+		"secret": tBoolean, "other": tBoolean, "min_length": tCount, "max_length": tCount, "min_items": tCount, "max_items": tCount}
 	for name, value := range m {
-		if name == "options" {
+		if name == "options" || name == "minimum" || name == "maximum" || name == "format" {
 			continue
 		}
 		ft, ok := known[name]
@@ -912,13 +924,57 @@ func fieldOK(raw json.RawMessage) bool {
 	_, options := m["options"]
 	_, secret := m["secret"]
 	_, other := m["other"]
-	if options != pick || (secret && Str(m, "type") != "string") || (other && !pick) {
+	if options != pick || (secret && Str(m, "type") != "string") || (other && !pick) || !limitsOK(m) {
 		return false
 	}
 	return !options || boundedList(m["options"], MaxOptions, "value", func(raw json.RawMessage) bool {
 		o, ok := objectOf(raw, "value", "label")
 		return ok && ofType(tText, o["value"]) && ofType(tText, o["label"])
 	})
+}
+
+// limitsOK says whether a field's limits stand beside its type alone, each
+// least at most its most: a number's beside a number or an integer, a
+// length and a format beside a string, a count of picks beside an enums.
+func limitsOK(m map[string]json.RawMessage) bool {
+	typ := Str(m, "type")
+	beside := map[string]bool{
+		"minimum": typ == "number" || typ == "integer", "maximum": typ == "number" || typ == "integer",
+		"min_length": typ == "string", "max_length": typ == "string", "format": typ == "string",
+		"min_items": typ == "enums", "max_items": typ == "enums",
+	}
+	for name, ok := range beside {
+		if _, has := m[name]; has && !ok {
+			return false
+		}
+	}
+	if f, has := m["format"]; has && !OneOf(f, formats) {
+		return false
+	}
+	least, most := map[string]float64{}, map[string]float64{}
+	for _, pair := range [][2]string{{"minimum", "maximum"}, {"min_length", "max_length"}, {"min_items", "max_items"}} {
+		for i, name := range pair {
+			raw, has := m[name]
+			if !has {
+				continue
+			}
+			var n float64
+			if !isNumber(raw) || json.Unmarshal(raw, &n) != nil {
+				return false
+			}
+			if i == 0 {
+				least[pair[0]] = n
+			} else {
+				most[pair[0]] = n
+			}
+		}
+		l, hasL := least[pair[0]]
+		h, hasH := most[pair[0]]
+		if hasL && hasH && l > h {
+			return false
+		}
+	}
+	return true
 }
 
 func idNameOK(raw json.RawMessage) bool {

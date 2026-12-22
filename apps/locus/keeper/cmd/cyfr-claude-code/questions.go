@@ -29,9 +29,11 @@ import (
 //     keeps them), offered only where there is one and Claude Code does not
 //     say to leave the choice out; and Reject, the call denied with that
 //     page's own message, after which Claude goes on.
-//   - AskUserQuestion is one form, a field per question, its header the
-//     field's description, a single pick `enum` and a multi-select `enums`,
-//     each also taking the person's own words; its answers go back as the
+//   - AskUserQuestion is one form with no words above its fields: a field
+//     per question, the question said once as its title (its short header,
+//     a label of Claude Code's own screen, is not passed on), a single pick
+//     `enum` and a multi-select `enums`, each also taking the person's own
+//     words; its answers go back as the
 //     page's "Response format" says, keyed by the question, a multi-select's
 //     labels joined with ", ". Declining denies the call.
 //   - An MCP server's form (`onElicitation`, form mode) is a form, a field
@@ -152,9 +154,8 @@ func askUserQuestion(a asking, q *brainwire.Question, held *question) bool {
 		return false
 	}
 	form := &brainwire.Form{}
-	words := []string{}
 	for i, one := range input.Questions {
-		f := brainwire.Field{Name: fmt.Sprintf("q%d", i+1), Title: one.Question, Type: "enum", Description: one.Header, Required: true, Other: true}
+		f := brainwire.Field{Name: fmt.Sprintf("q%d", i+1), Title: one.Question, Type: "enum", Required: true, Other: true}
 		if one.MultiSelect {
 			f.Type = "enums"
 		}
@@ -163,9 +164,8 @@ func askUserQuestion(a asking, q *brainwire.Question, held *question) bool {
 		}
 		form.Fields = append(form.Fields, f)
 		held.fields = append(held.fields, field{name: f.Name, key: one.Question, enums: one.MultiSelect, required: true})
-		words = append(words, one.Question)
 	}
-	q.Kind, q.Text, q.Form, q.Decline = brainwire.QuestionForm, strings.Join(words, "\n"), form, true
+	q.Kind, q.Form, q.Decline = brainwire.QuestionForm, form, true
 	held.asks = whole["questions"]
 	held.results = map[string]json.RawMessage{"declined": mustJSON(map[string]any{"behavior": "deny", "message": rejected})}
 	return true

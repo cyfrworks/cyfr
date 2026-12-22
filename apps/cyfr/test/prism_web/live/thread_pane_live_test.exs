@@ -4409,6 +4409,16 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       assert texts(waiting, "button") == ["Approve", "Approve and remember", "Reject"]
 
+      # One primary button, the program's first that allows; the rest are
+      # the secondary kind, an allowing one among them.
+      primary? = fn doc ->
+        doc
+        |> LazyHTML.query("button")
+        |> Enum.map(&(LazyHTML.attribute(&1, "class") |> hd() =~ "bg-accent-primary"))
+      end
+
+      assert primary?.(waiting) == [true, false, false]
+
       for {status, said, line} <- [
             {"answered", "Approve and remember", "You chose Approve and remember."},
             {"declined", nil, "You declined."},
@@ -4444,10 +4454,17 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       }
 
       doc = drawn(form, "pending")
+      assert texts(doc, "p") |> Enum.take(2) == ["Claude Code asks", "A few answers"]
       assert LazyHTML.query(doc, ~s(input[type="radio"][value="red"])) |> Enum.count() == 1
       assert LazyHTML.query(doc, ~s(input[name="other[colour]"])) |> Enum.count() == 1
       assert LazyHTML.query(doc, ~s(input[type="password"][name="f[token]"])) |> Enum.count() == 1
       assert texts(doc, "button") == ["Send", "Decline"]
+
+      # A form whose program gave no words beyond its fields says each
+      # question once, as its field's title, with nothing above them.
+      bare = drawn(Map.delete(form, :text), "pending")
+      assert texts(bare, "p") == ["Claude Code asks"]
+      assert texts(bare, "legend") == ["Which colour?"]
 
       assert texts(
                drawn(
