@@ -610,6 +610,16 @@ defmodule Arca.WorkspaceStateTest do
       assert TurnStorage.members_asking(a, w.id) == {:ok, []}
     end
 
+    test "is read by its own athanor alone, even by its id",
+         %{actor: a, w: w, t: t} do
+      asked = question!(a, t)
+      assert {:ok, %{row: %{id: id}}} = TurnStorage.question(a, w.id, asked.id)
+      assert id == asked.id
+      Arca.Test.Actor.athanor!("ath_another")
+      another = Arca.Test.Actor.in_athanor("ath_another")
+      assert TurnStorage.question(another, w.id, asked.id) == {:error, :not_found}
+    end
+
     test "a pause on a call whose outcome is unknown ends it, naming the row it moved",
          %{actor: a, t: t} do
       asked = question!(a, t)

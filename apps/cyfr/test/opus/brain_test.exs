@@ -1102,6 +1102,110 @@ defmodule Opus.BrainTest do
     end
   end
 
+  describe "a program's question to its person" do
+    setup %{fake: fake, row: row, binding: binding} do
+      {:ok, brain: started!(fake, row, binding)}
+    end
+
+    # The driver asks `question` in `work`; the holder has read it.
+    defp asked!(fake, row, brain, work, question) do
+      say(
+        fake,
+        row,
+        Map.merge(%{"t" => "question", "gen" => 0, "question" => "q1", "work" => work}, question)
+      )
+
+      assert {boot, [{seq, %{"t" => "question"}}]} = batch(brain)
+      :ok = Brain.read_on(brain, boot, seq)
+    end
+
+    defp reply(members),
+      do:
+        Map.merge(
+          %{
+            "t" => "reply",
+            "id" => "rpl_#{System.unique_integer([:positive])}",
+            "question" => "q1"
+          },
+          members
+        )
+
+    @choice %{
+      "kind" => "choice",
+      "text" => "Which?",
+      "decline" => false,
+      "options" => [%{"id" => "a", "label" => "A", "is" => "other"}]
+    }
+
+    test "a reply is its work's alone: one under another work is refused, nothing written", %{
+      fake: fake,
+      row: row,
+      binding: binding,
+      brain: brain
+    } do
+      asked!(fake, row, brain, "trn_another", @choice)
+      chosen = %{"outcome" => "chosen", "choice" => "a"}
+      assert Brain.write(brain, binding, reply(chosen)) == {:error, :not_this_work}
+      refute_sent()
+
+      say(fake, row, %{"t" => "unasked", "gen" => 0, "question" => "q1", "work" => "trn_another"})
+      assert {boot, [{seq, %{"t" => "unasked"}}]} = batch(brain)
+      :ok = Brain.read_on(brain, boot, seq)
+      asked!(fake, row, brain, binding.turn_id, @choice)
+      assert Brain.write(brain, binding, reply(chosen)) == :ok
+      assert %{"t" => "reply", "choice" => "a"} = sent()
+    end
+
+    test "a form's values are held to its fields: a value that does not fit is refused, " <>
+           "nothing written",
+         %{fake: fake, row: row, binding: binding, brain: brain} do
+      asked!(fake, row, brain, binding.turn_id, %{
+        "kind" => "form",
+        "decline" => true,
+        "form" => %{
+          "fields" => [
+            %{
+              "name" => "n",
+              "title" => "How many?",
+              "type" => "integer",
+              "required" => true,
+              "maximum" => 3
+            },
+            %{"name" => "e", "title" => "Email", "type" => "string", "format" => "email"},
+            %{
+              "name" => "p",
+              "title" => "Which?",
+              "type" => "enum",
+              "options" => [%{"value" => "a", "label" => "A"}]
+            }
+          ]
+        }
+      })
+
+      for values <- [
+            %{},
+            %{"n" => "2"},
+            %{"n" => nil},
+            %{"n" => 4},
+            %{"n" => 2, "e" => "nobody"},
+            %{"n" => 2, "p" => "z"},
+            %{"n" => 2, "x" => "y"}
+          ] do
+        submitted = %{"outcome" => "submitted", "form" => values}
+
+        assert Brain.write(brain, binding, reply(submitted)) == {:error, :unfit},
+               inspect(values)
+
+        refute_sent()
+      end
+
+      fits = %{"n" => 3, "e" => "ana@example.com", "p" => "a"}
+      submitted = %{"outcome" => "submitted", "form" => fits}
+      assert Brain.write(brain, binding, reply(submitted)) == :ok
+      assert %{"t" => "reply", "form" => ^fits} = sent()
+    end
+  end
+
   describe "its end" do
     setup %{fake: fake, row: row, binding: binding} do
       {:ok, brain: started!(fake, row, binding)}

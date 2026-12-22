@@ -3986,6 +3986,29 @@ defmodule Aqua.ProgramTest do
       assert :completed = Task.await(loop, 30_000)
     end
 
+    test "one its program refused ends its question, which no press answers after",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn: turn, loop: loop, input: input, row: asked} =
+        asking!(ctx, thread, row, fake, permission())
+
+      assert {:ok, %{replied: true}} = press(ctx, thread, asked, "allow_once")
+      assert %{"t" => "reply", "id" => reply_id} = sent()
+      say(fake, row, %{"t" => "refused", "id" => reply_id, "reason" => "no longer asked"})
+
+      Prima.Test.Wait.wait_until(
+        fn -> question_row!(ctx, thread).status == "withdrawn" end,
+        10_000,
+        "the refused reply's question withdrawn"
+      )
+
+      assert press(ctx, thread, asked, "allow_once") ==
+               {:error,
+                {:conflict, "The program no longer needs an answer, so yours was not sent."}}
+
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
     test "one whose write lost its answer is told its program may not have received it",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       %{turn: turn, loop: loop, input: first, row: asked} =

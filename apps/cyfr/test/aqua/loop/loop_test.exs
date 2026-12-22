@@ -281,6 +281,48 @@ defmodule Aqua.LoopTest do
                "`card.read` lists them."
   end
 
+  test "a room's prompt says a member whose program asks its person waits for it, and never " <>
+         "the question",
+       %{ctx: ctx, thread: daily} do
+    actor = Sanctum.Context.actor(ctx)
+    script!([reply("one")])
+    turn = accept!(ctx, daily, "hello")
+    assert :completed = Task.await(run(ctx, turn), 30_000)
+
+    for member <- ~w(planner builder) do
+      {:ok, _request} =
+        Tape.accept(ctx, daily.id, %{
+          message: %{
+            author: Prima.Author.agent(),
+            sent_by: "aqua",
+            addressee: member,
+            status: "pending",
+            content: "Do the #{member}'s part"
+          }
+        })
+    end
+
+    # The planner's program asks its person, in the planner's own thread.
+    {:ok, crew} = Threads.crew_thread(actor, daily.id, "planner")
+
+    {:ok, _asked} =
+      Threads.append(actor, crew.id, %{
+        author: Prima.Author.agent(),
+        sent_by: "planner",
+        kind: "question",
+        content: "Run the secret migration?",
+        status: "pending"
+      })
+
+    {:ok, pinned} = Tape.turn(ctx, turn.id)
+    {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned)
+    prompt = Aqua.Prompt.system(spec.system, spec.facts)
+
+    assert prompt =~ ~r/to planner, asked by aqua [^\n]*\(planner is waiting for its person\)/
+    refute prompt =~ "builder is waiting"
+    refute prompt =~ "secret migration"
+  end
+
   test "a daily and a workspace thread's prompt lists the requests still waiting in it, and no other's",
        %{ctx: ctx, thread: daily} do
     workspace =
