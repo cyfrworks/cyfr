@@ -598,7 +598,7 @@ defmodule Opus.Brain.Wire do
   defp of_type?(:why, value), do: value in @endings
   defp of_type?(:refusal, value), do: value in @refusals
 
-  # A plan word, which an email or an address never is.
+  # A program's words for its person, bounded as a question's are.
   defp of_type?(:text, value), do: is_binary(value) and byte_size(value) <= @max_question_bytes
   defp of_type?(:question_kind, value), do: value in @question_kinds
   defp of_type?(:outcome, value), do: value in @outcomes
@@ -608,6 +608,7 @@ defmodule Opus.Brain.Wire do
   defp of_type?(:form, %{"fields" => fields} = form) when map_size(form) == 1,
     do: bounded?(fields, "name", &field?/1)
 
+  # A plan word, which an email or an address never is.
   defp of_type?(:plan, value),
     do: is_binary(value) and String.match?(value, ~r/\A[A-Za-z0-9 _-]{1,32}\z/)
 
