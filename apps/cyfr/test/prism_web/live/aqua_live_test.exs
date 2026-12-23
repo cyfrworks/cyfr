@@ -4480,12 +4480,11 @@ defmodule PrismWeb.AquaLiveTest do
       )
 
       assert has_element?(view, aqua, "Ready")
-      # On a phone it stands on a line of its own, never beside the member's
-      # name, which it would cut.
-      assert has_element?(
-               view,
-               row <> ~s( .contents > #aqua-default.order-last.col-span-2)
-             )
+      # On a phone each stands on a line of its own under the member's name:
+      # its state, what it runs on, then the mark.
+      assert has_element?(view, row <> ~s( [data-test="member-state"].order-1.col-span-2))
+      assert has_element?(view, row <> ~s( [data-test="runs-on"].order-2.col-span-2))
+      assert has_element?(view, row <> ~s( .contents > #aqua-default.order-3.col-span-2))
 
       socket = :sys.get_state(view.pid).socket
       tag = CyfrWeb.ContextGuard.capture(socket.assigns.context)

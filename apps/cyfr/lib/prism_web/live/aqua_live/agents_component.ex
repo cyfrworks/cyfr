@@ -1983,7 +1983,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       data-test="crew-row"
       data-made={@made}
       data-default={@default?}
-      class={["space-y-2 py-3", made_class(@made)]}
+      class={["py-3", made_class(@made)]}
     >
       <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @xl:grid-cols-[11rem_minmax(0,1fr)_minmax(0,8rem)_10.5rem]">
         <span class="flex min-w-0 items-center gap-2.5">
@@ -1995,25 +1995,29 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             {@agent["title"] || @agent["name"]}
           </span>
         </span>
-        <span class="hidden truncate text-label text-text-secondary @xl:block" data-test="runs-on">
+        <span
+          class="order-2 col-span-2 truncate text-label text-text-secondary @xl:order-none @xl:col-span-1"
+          data-test="runs-on"
+        >
           {runs_on(@agent, @known)}
         </span>
         <span
           class={[
-            "order-last col-span-2 text-label @xl:order-none @xl:col-span-1",
+            "order-1 col-span-2 text-label @xl:order-none @xl:col-span-1 @xl:text-center",
             state_class(member_state(@agent, @standing, @down))
           ]}
           data-test="member-state"
         >
           {member_words(@agent, @standing, @down)}
         </span>
-        <%!-- On a phone the mark or Make default stands under the member's
-              state, and its name has the row to itself but for Edit. --%>
-        <span class="contents @xl:flex @xl:items-center @xl:justify-self-end @xl:gap-1">
+        <%!-- On a phone the name has the row to itself but for Edit, and under
+              it stand the state, what the member runs on, and the mark or
+              Make default. --%>
+        <span class="contents @xl:flex @xl:items-center @xl:justify-self-center @xl:gap-1">
           <span
             :if={@default?}
             id="aqua-default"
-            class="order-last col-span-2 scroll-mt-20 justify-self-start rounded-md bg-surface-overlay px-2 py-1 text-label font-medium text-text-secondary @xl:order-none"
+            class="order-3 col-span-2 scroll-mt-20 justify-self-start rounded-md bg-surface-overlay px-2 py-1 text-label font-medium text-text-secondary @xl:order-none"
           >
             Default
           </span>
@@ -2026,7 +2030,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             aria-label={"Make #{title(@agent)} the default"}
             data-test="make-default"
             class={[
-              "order-last col-span-2 -ml-3.5 justify-self-start @xl:order-none @xl:ml-0",
+              "order-3 col-span-2 -ml-3.5 justify-self-start @xl:order-none @xl:ml-0",
               button_class("ghost", "sm")
             ]}
           >
@@ -2046,8 +2050,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         </span>
       </div>
 
-      <span class="block truncate text-label text-text-secondary @xl:hidden">{runs_on(@agent, @known)}</span>
-
       <.member_line
         myself={@myself}
         agent={@agent}
@@ -2061,11 +2063,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         known={@known}
         heard={@heard}
       />
-      <.notice said={@said[{:member, @agent["name"]}]} />
+      <div class="*:mt-2"><.notice said={@said[{:member, @agent["name"]}]} /></div>
 
       <div
         :if={@editing}
-        class="space-y-3 rounded-md border border-border-default bg-surface-base p-3"
+        class="mt-2 space-y-3 rounded-md border border-border-default bg-surface-base p-3"
       >
         <div class="flex flex-wrap items-center gap-2">
           <code class="text-label text-text-muted font-mono">{@agent["name"]}</code>
@@ -2319,7 +2321,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       |> then(&assign(&1, shown_line(&1)))
 
     ~H"""
-    <div class="flex flex-wrap items-center gap-2 text-label">
+    <%!-- Each brings its own room above, so a row with nothing to say
+          has none. --%>
+    <div class="flex flex-wrap items-center gap-x-2 text-label *:mt-2">
       <span :if={@refusal} data-test="default-refused" class="text-status-warning">
         {@refusal}
       </span>
