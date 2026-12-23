@@ -914,8 +914,8 @@ defmodule Opus.Programs.TerminalTest do
       unheard = fn ->
         known = Opus.Brain.known(ctx, row.id, row.epoch)
         assert %{account: nil, plan: nil, unanswered: %{reason: nil}} = known
-        # What a login does not change stands, and no check is said to fail.
-        assert %{program: :available, version: "1.0.0", checked: nil} = known
+        # What a login does not change stands.
+        assert %{program: :available, version: "1.0.0"} = known
         Scripted.stands!(ctx, row, account: :signed_in, plan: "max")
       end
 

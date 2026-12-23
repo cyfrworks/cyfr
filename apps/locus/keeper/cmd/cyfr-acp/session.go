@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -21,9 +20,8 @@ import (
 )
 
 // What a command asks of the program beside its running session: a listing
-// of its models, a check, a removal, the names of the person's servers.
-// Each runs a process of its own, beside the driver's loop (apart), and
-// leaves none.
+// of its models, a removal, the names of the person's servers. Each runs a
+// process of its own, beside the driver's loop (apart), and leaves none.
 
 // apart runs `work` beside the driver's loop and hands the loop what it
 // answers. Close stops it, and returns once it has ended its program.
@@ -109,7 +107,6 @@ var errAsked = errors.New("it asked a question, which CYFR answers for no one")
 var (
 	errEnded     = errors.New("it ended before it answered")
 	errPastBound = errors.New("it wrote a line past its bound")
-	errUnoffered = errors.New("it does not offer it")
 )
 
 // oneOff is a program of a command's own, started for a few requests and
@@ -126,14 +123,9 @@ type oneOff struct {
 	init initialized
 	caps agentCapabilities
 	// options are the config options of its session, as the program last
-	// answered or told of them, and told says it told of them since it made
-	// the session. update, where it is set, reads each session update, and
-	// prompting is the session whose prompt a call awaits.
-	options   []configOption
-	told      bool
-	update    func(params json.RawMessage)
-	prompting string
-	closed    bool
+	// answered or told of them.
+	options []configOption
+	closed  bool
 }
 
 // open starts the program for a session of the driver's own, one it can
@@ -182,17 +174,10 @@ func (o *oneOff) close() {
 }
 
 // call writes one request and reads to its answer, within a bound of its
-// own. A question of the program's is cancelled, and a prompt that asked it,
-// or that did not answer in time, with it: ACP stops a prompt by its own
-// cancel, never by the question's answer. A cancelled one is awaited no
-// longer than cleanupWait.
+// own. A question of the program's is cancelled, and the request that asked
+// it is then awaited no longer than cleanupWait.
 func (o *oneOff) call(method string, params any) (rpc, error) {
 	deadline := time.After(o.wait)
-	cancel := func() {
-		if o.prompting != "" {
-			o.p.WriteUnchecked(notification("session/cancel", map[string]any{"sessionId": o.prompting}))
-		}
-	}
 	o.n++
 	if err := o.p.Write(request(o.n, method, params)); err != nil {
 		return rpc{}, errors.New("it ended before it was asked")
@@ -217,7 +202,6 @@ func (o *oneOff) call(method string, params any) (rpc, error) {
 			case asksPerson(m.Method) && len(m.ID) > 0:
 				if !asked {
 					asked, deadline = true, time.After(min(o.wait, cleanupWait))
-					cancel()
 				}
 				o.p.WriteUnchecked(cancelledLine(m))
 			default:
@@ -229,10 +213,8 @@ func (o *oneOff) call(method string, params any) (rpc, error) {
 			if asked {
 				return rpc{}, errAsked
 			}
-			cancel()
 			return rpc{}, brainwire.ErrUnanswered
 		case <-o.stop:
-			cancel()
 			return rpc{}, brainwire.ErrUnanswered
 		}
 	}
@@ -250,46 +232,7 @@ func (o *oneOff) heard(m rpc) {
 		}
 		_ = json.Unmarshal(m.Params, &n)
 		if options := changedOptions(n.Update); options != nil {
-			o.options, o.told = options, true
-		}
-		if o.update != nil {
-			o.update(m.Params)
-		}
-	}
-}
-
-// offering is the session's option of `category` that lists `value`. A
-// program may make a session before it has read its folder, and tell of what
-// it found there after (offerWait): until it has told, the value is awaited
-// to `stop`, and from then for `wait` more, after which it is not offered.
-func (o *oneOff) offering(category, value string, wait time.Duration) (*configOption, error) {
-	var over <-chan time.Time
-	for {
-		if on := offering(o.options, category, value); on != nil {
-			return on, nil
-		}
-		if o.told && over == nil {
-			over = time.After(wait)
-		}
-		select {
-		case line := <-o.p.Lines:
-			var m rpc
-			switch {
-			case line == nil:
-				return nil, errPastBound
-			case json.Unmarshal(line, &m) != nil:
-			case asksPerson(m.Method) && len(m.ID) > 0:
-				o.p.WriteUnchecked(cancelledLine(m))
-				return nil, errAsked
-			default:
-				o.heard(m)
-			}
-		case <-o.p.Done:
-			return nil, errEnded
-		case <-over:
-			return nil, errUnoffered
-		case <-o.stop:
-			return nil, brainwire.ErrUnanswered
+			o.options = options
 		}
 	}
 }
@@ -361,6 +304,23 @@ const (
 	removalWait = 9 * time.Second
 )
 
+// within closes its channel once `wait` has passed or `stop` closes.
+func within(wait time.Duration, stop <-chan struct{}) (<-chan struct{}, func()) {
+	out, done := make(chan struct{}), make(chan struct{})
+	timer := time.NewTimer(wait)
+	go func() {
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			close(out)
+		case <-stop:
+			close(out)
+		case <-done:
+		}
+	}()
+	return out, func() { close(done) }
+}
+
 // discard removes a session a command made for itself in the folder `cwd`,
 // however the command ended, and says whether the program then shows it
 // gone: by the profile's own removal, once the program that made it has
@@ -372,7 +332,7 @@ func (d *driver) discard(o *oneOff, session, cwd string) bool {
 		defer over()
 		return d.p.forget(d, stop, session) == left{}
 	}
-	o.stop, o.wait, o.update = nil, cleanupWait, nil
+	o.stop, o.wait = nil, cleanupWait
 	if m, err := o.call("session/delete", map[string]any{"sessionId": session}); err != nil || !deletes(m) {
 		return false
 	}
@@ -500,162 +460,6 @@ func (o *oneOff) selectEach(session string) (map[string][]string, error) {
 
 func optionParams(session, id, value string) map[string]any {
 	return map[string]any{"sessionId": session, "configId": id, "value": value}
-}
-
-// ---------------------------------------------------------------------------
-// The check
-
-// checkMessage is the one short message a check sends.
-const checkMessage = "Reply with the single word OK."
-
-// checkWait bounds a check from its start to its answer: with the removal
-// after it (cleanupWait for the delete, twice that for its listing) and the
-// program's end (brainwire's Process.Stop, 5 s) it stays inside the wire's
-// check_wait_ms.
-const checkWait = 34 * time.Second
-
-// check asks one short question of `model`, the program's default when it
-// is "", in a disposable session in a folder of its own whose configuration
-// leaves its mode no tool.
-func (d *driver) check(id, model string) error {
-	if d.p.checks == nil {
-		return d.c.RefuseAs(id, brainwire.Unsupported, d.p.title+" has no documented way to answer CYFR's check with no tool to run and nothing kept.")
-	}
-	return d.apart(func(stop <-chan struct{}) func() error {
-		stop, over := within(d.checkWait, stop)
-		defer over()
-		ended := d.checked(stop, model)
-		return func() error { return d.answerWith(id, ended, brainwire.NewEvent("ready").Set("id", id)) }
-	})
-}
-
-// within closes its channel once `wait` has passed or `stop` closes.
-func within(wait time.Duration, stop <-chan struct{}) (<-chan struct{}, func()) {
-	out, done := make(chan struct{}), make(chan struct{})
-	timer := time.NewTimer(wait)
-	go func() {
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-			close(out)
-		case <-stop:
-			close(out)
-		case <-done:
-		}
-	}()
-	return out, func() { close(done) }
-}
-
-func (d *driver) checked(stop <-chan struct{}, model string) left {
-	const what = "answer CYFR's check"
-	folder, err := os.MkdirTemp("", "cyfr-check-")
-	if err != nil {
-		return plainly("A folder for CYFR's check could not be made.")
-	}
-	defer os.RemoveAll(folder)
-	for name, content := range d.p.checks.files {
-		path := filepath.Join(folder, name)
-		if errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte(content), 0o600)) != nil {
-			return plainly("A folder for CYFR's check could not be made.")
-		}
-	}
-	o, err := d.open(stop)
-	if err != nil {
-		return plainly(fmt.Sprintf("%s did not %s: %v.", d.p.title, what, err))
-	}
-	defer o.close()
-	if !d.removes(o.caps) {
-		return left{words: d.p.title + " has no documented way to remove the session of a check.", why: brainwire.Unsupported}
-	}
-	made, ended := d.fresh(o, folder, what)
-	if ended != (left{}) {
-		return ended
-	}
-	ended = d.asked(o, made, model)
-	if !d.discard(o, made.SessionID, folder) {
-		return unproven(d.p.title + " did not show the session of CYFR's check as removed, so it may still be there.")
-	}
-	return ended
-}
-
-// asked asks the check's question in the session `made`: answered only by a
-// turn that ended well, said something, ran nothing, and was the model's
-// asked from its start to its end.
-func (d *driver) asked(o *oneOff, made sessionAnswer, model string) left {
-	const what = "answer CYFR's check"
-	set := func(category, value string) left {
-		on, err := o.offering(category, value, d.offerWait)
-		switch {
-		case errors.Is(err, errUnoffered):
-			return plainly(fmt.Sprintf("%s does not offer the %s of CYFR's check, so it was not sent.", d.p.title, category))
-		case err != nil:
-			return plainly(fmt.Sprintf("%s did not %s: %v.", d.p.title, what, err))
-		}
-		m, err := o.call("session/set_config_option", optionParams(made.SessionID, on.ID, value))
-		switch {
-		case err != nil:
-			return plainly(fmt.Sprintf("%s did not %s: %v.", d.p.title, what, err))
-		case m.Error != nil:
-			return plainly(brainwire.Reason(fmt.Sprintf("%s refused the %s of CYFR's check", d.p.title, category), []byte(m.Error.Message)))
-		}
-		var set sessionAnswer
-		if json.Unmarshal(m.Result, &set) != nil || current(set.Options, category) != value {
-			return plainly(fmt.Sprintf("%s did not take the %s of CYFR's check, so it was not sent.", d.p.title, category))
-		}
-		o.options = set.Options
-		return left{}
-	}
-	if ended := set("mode", d.p.checks.mode); ended != (left{}) {
-		return ended
-	}
-	// The mode is the check's folder's own, so a program that lists it has
-	// told of all it read there.
-	o.told = true
-	if model != "" {
-		if ended := set("model", model); ended != (left{}) {
-			return ended
-		}
-	}
-	model = current(o.options, "model")
-	var said strings.Builder
-	ran, moved := false, false
-	o.update = func(params json.RawMessage) {
-		var n struct {
-			Session string `json:"sessionId"`
-			Update  struct {
-				Kind    string          `json:"sessionUpdate"`
-				Content json.RawMessage `json:"content"`
-			} `json:"update"`
-		}
-		if json.Unmarshal(params, &n) != nil || n.Session != made.SessionID {
-			return
-		}
-		switch n.Update.Kind {
-		case "agent_message_chunk":
-			said.WriteString(chunkText(n.Update.Content))
-		case "tool_call", "tool_call_update":
-			ran = true
-		case "config_option_update":
-			moved = moved || current(o.options, "model") != model || current(o.options, "mode") != d.p.checks.mode
-		}
-	}
-	o.prompting = made.SessionID
-	m, err := o.call("session/prompt", map[string]any{"sessionId": made.SessionID, "prompt": []any{textBlock(checkMessage)}})
-	o.prompting = ""
-	var result promptResult
-	switch {
-	case err != nil:
-		return plainly(fmt.Sprintf("%s did not %s: %v.", d.p.title, what, err))
-	case m.Error != nil:
-		return plainly(brainwire.Reason(errorSentence(d.p, m.Error, time.Now()), []byte(m.Error.Message)))
-	case ran:
-		return plainly(d.p.title + " tried to run a tool to answer CYFR's check, so its answer does not count.")
-	case moved:
-		return plainly(d.p.title + " answered CYFR's check with another model than the one asked.")
-	case json.Unmarshal(m.Result, &result) != nil || result.StopReason != "end_turn" || strings.TrimSpace(said.String()) == "":
-		return plainly(d.p.title + " ended CYFR's check with no answer.")
-	}
-	return left{}
 }
 
 // ---------------------------------------------------------------------------

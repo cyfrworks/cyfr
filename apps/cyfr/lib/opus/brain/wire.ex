@@ -3,7 +3,7 @@
 
 defmodule Opus.Brain.Wire do
   @moduledoc """
-  The brain wire, version 17, the holder's side (`Opus.Brain`): one JSON
+  The brain wire, version 18, the holder's side (`Opus.Brain`): one JSON
   object per line over a brain driver's `run` session, commands from the
   holder and events from the driver. `tests/fixtures/brain_wire.json` binds
   this module and every driver's side (`apps/locus/keeper/internal/brainwire`,
@@ -21,7 +21,7 @@ defmodule Opus.Brain.Wire do
   read.
   """
 
-  @version 17
+  @version 18
   @max_line_bytes 1_048_576
   @max_id_bytes 256
   @max_list 1_000
@@ -40,9 +40,7 @@ defmodule Opus.Brain.Wire do
   # (the vector's `version_wait_ms` and `update_wait_ms`).
   @version_wait_ms 60_000
   @update_wait_ms 600_000
-  # A driver's bounds on a check's one message and on a whole status (the
-  # vector's `check_wait_ms` and `status_wait_ms`).
-  @check_wait_ms 50_000
+  # A driver's bound on a whole status (the vector's `status_wait_ms`).
   @status_wait_ms 50_000
   @tool_name_bytes 1..128
   # A start's tools as the line writes them, at most three quarters of it:
@@ -66,7 +64,7 @@ defmodule Opus.Brain.Wire do
   # the driver does with it by a documented way; and what an `updated` did.
   @programs ~w(missing blocked outdated available unknown)
   @accounts ~w(signed_in key signed_out not_needed unknown)
-  @offers ~w(install update check)
+  @offers ~w(install update)
   @changes ~w(installed changed unchanged unknown)
   @error_types ~w(invalid_request authentication rate_limited usage_limited overloaded timed_out
                   provider_error unknown_model)
@@ -110,7 +108,6 @@ defmodule Opus.Brain.Wire do
     "models" => {~w(t id), [], %{"id" => :id}},
     "forget" => {~w(t id session), [], %{"id" => :id, "session" => :id}},
     "update" => {~w(t id), [], %{"id" => :id}},
-    "check" => {~w(t id), ~w(model), %{"id" => :id, "model" => :id}},
     "status" => {~w(t id), [], %{"id" => :id}},
     "reply" =>
       {~w(t id question outcome), ~w(choice form),
@@ -216,7 +213,6 @@ defmodule Opus.Brain.Wire do
     "updated" =>
       {~w(t id change), ~w(before after),
        %{"id" => :id, "change" => :change, "before" => :id, "after" => :id}},
-    "ready" => {~w(t id), [], %{"id" => :id}},
     "ending" => {~w(t why), [], %{"why" => :why}}
   }
 
@@ -273,10 +269,6 @@ defmodule Opus.Brain.Wire do
   @doc "How long a driver gives its program's updater to end, in milliseconds."
   @spec update_wait_ms() :: pos_integer()
   def update_wait_ms, do: @update_wait_ms
-
-  @doc "How long a driver gives its program to answer a check's message, in milliseconds."
-  @spec check_wait_ms() :: pos_integer()
-  def check_wait_ms, do: @check_wait_ms
 
   @doc "How long a driver gives a whole status, in milliseconds."
   @spec status_wait_ms() :: pos_integer()

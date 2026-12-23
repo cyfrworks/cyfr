@@ -118,25 +118,17 @@ defmodule Aqua do
   @spec known_program(Context.t(), map()) :: Aqua.Models.known()
   defdelegate known_program(ctx, agent), to: Models
 
-  @doc "The model a check of a program asks. See `Aqua.Models.selected_model/3`."
-  @spec selected_model(Context.t(), String.t(), String.t() | nil) :: String.t() | nil
-  defdelegate selected_model(ctx, program, member \\ nil), to: Models
-
   @doc "Whether anyone on a program is on a model they chose. See `Aqua.Models.model_named?/2`."
   @spec model_named?(Context.t(), String.t()) :: boolean()
   defdelegate model_named?(ctx, program), to: Models
-
-  @doc "Whether a program's last check asked this model. See `Aqua.Models.checked_for?/2`."
-  @spec checked_for?(Models.known(), String.t() | nil) :: boolean()
-  defdelegate checked_for?(known, model), to: Models
 
   @doc "What is known of a program nobody has asked."
   @spec nothing_known() :: Aqua.Models.known()
   defdelegate nothing_known(), to: Models
 
-  @doc "Watch the status, the check and the install of an agent's program that are out. See `Aqua.Models.watch_program/2`."
+  @doc "Watch the status and the update of an agent's program that are out. See `Aqua.Models.watch_program/2`."
   @spec watch_program(Context.t(), map()) :: %{
-          optional(:status | :check | :update) => {pid(), reference()}
+          optional(:status | :update) => {pid(), reference()}
         }
   defdelegate watch_program(ctx, agent), to: Models
 

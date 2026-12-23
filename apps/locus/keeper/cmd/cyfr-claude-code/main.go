@@ -21,8 +21,8 @@
 // makes in the image's Node (sdk/bridge.mjs). The one Claude Code the SDK is
 // given is the person's own, by its absolute path, in the row's home under the
 // person's own sign-in: neither the driver nor the bridge sets, reads or logs
-// a token, a key or a login. A bridge serves one session, and a listing, a
-// check and a removal beside it each have one of their own.
+// a token, a key or a login. A bridge serves one session, and a listing and
+// a removal beside it each have one of their own.
 //
 // A start's tools are one MCP stdio server, `cyfr-stub`, on the driver's own
 // socket (internal/toolsock), set under a name no server of the person's
@@ -83,6 +83,4 @@ var program = brainwire.Program{
 	// and the code it shows pasted into the terminal.
 	SignIn:  brainwire.SignIn{Words: []string{"auth", "login"}},
 	Account: account,
-	// Every version from the floor takes the options a check runs with.
-	Checks: func(*brainwire.Probe) bool { return true },
 }

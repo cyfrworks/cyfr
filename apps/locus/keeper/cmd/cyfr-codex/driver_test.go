@@ -1531,7 +1531,7 @@ func TestACloseDuringAStartLeavesNoHarness(t *testing.T) {
 	}
 	for _, command := range []map[string]any{
 		{"t": "start", "gen": 0, "config": map[string]any{}, "tools": []any{filesTool}},
-		{"t": "models", "id": "m1"}, {"t": "check", "id": "c1"}, {"t": "forget", "id": "f1", "session": "x"},
+		{"t": "models", "id": "m1"}, {"t": "forget", "id": "f1", "session": "x"},
 	} {
 		_ = os.Remove(silent + ".pid")
 		s := startDriverWith(t, home, []string{silent})

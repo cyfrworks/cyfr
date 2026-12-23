@@ -3,7 +3,7 @@
 
 // Settings' scroller (`#settings-main`, PrismWeb.Layouts), the one every
 // page of Settings scrolls in. What the person is at stays where it is on
-// their screen when the page changes by itself: a check that starts or
+// their screen when the page changes by itself: an ask that starts or
 // ends, an install on another screen, a list that arrives.
 //
 // What they are at is the focused field, or the control the keyboard
@@ -30,7 +30,7 @@
 //
 // Where the scroller cannot give way (at its top, with what stands above
 // shrinking), what stands above keeps its room instead: a program's row
-// keeps the room of its earlier reason while a check runs.
+// keeps the room of its earlier reason while it is asked again.
 //
 // It reads the page's layout and nothing else: no field's value or text is
 // kept or sent, and nothing is pushed to the server. Moving the scroll

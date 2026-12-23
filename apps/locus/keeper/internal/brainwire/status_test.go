@@ -118,14 +118,13 @@ func TestAStatusSaysWhatTheProgramSaysOfItsAccount(t *testing.T) {
 }
 
 // What the driver does with the program is offered by how it stands: one
-// that is missing is installed and never updated, one that cannot be run or
-// names no version is neither, and only one at its floor is checked. What
-// it does not offer it refuses, running nothing.
+// that is missing is installed and never updated, and one that cannot be run
+// or names no version is neither. What it does not offer it refuses,
+// running nothing.
 func TestAStatusOffersWhatTheDriverDoes(t *testing.T) {
 	p := program("standin", "exit 1", []string{"update"}, [3]int{2, 1, 318})
-	p.Checks = func(*Probe) bool { return true }
 	for version, offers := range map[string][]any{
-		"2.1.337": {"update", "check"}, "2.1.0": {"update"}, "none": {}, "blocked": {}, "": {"install"},
+		"2.1.337": {"update"}, "2.1.0": {"update"}, "none": {}, "blocked": {}, "": {"install"},
 	} {
 		home := scratchHome(t)
 		if version != "" {
@@ -134,17 +133,6 @@ func TestAStatusOffersWhatTheDriverDoes(t *testing.T) {
 		if version == "blocked" {
 			_ = os.Chmod(filepath.Join(home, ".local", "bin", "standin"), 0o644)
 		}
-		if got := asked(t, p, home, "status"); !reflect.DeepEqual(got["offers"], offers) {
-			t.Errorf("%q offers %v, not %v", version, got["offers"], offers)
-		}
-	}
-	// A driver whose check needs a later version than its floor offers it
-	// from there, an account that did not answer beside it or not.
-	p.Checks = func(probe *Probe) bool { return probe.AtLeast([3]int{2, 1, 340}) }
-	p.Account = saying(Account{}, ErrUnanswered)
-	for version, offers := range map[string][]any{"2.1.337": {"update"}, "2.1.340": {"update", "check"}} {
-		home := scratchHome(t)
-		put(t, home, ".local/bin/standin", version)
 		if got := asked(t, p, home, "status"); !reflect.DeepEqual(got["offers"], offers) {
 			t.Errorf("%q offers %v, not %v", version, got["offers"], offers)
 		}
@@ -230,5 +218,22 @@ func TestAStatusEndsAtItsBoundAndLeavesNoProcess(t *testing.T) {
 	}
 	if alive(t, home) {
 		t.Fatal("the account read's group ended with the driver")
+	}
+}
+
+// A listing of a program that is gone, or cannot be run, says so of the
+// program beside its words.
+func TestAListingOfAProgramThatIsNotThereSaysHowItStands(t *testing.T) {
+	home := scratchHome(t)
+	p := program("standin", "", nil, [3]int{1, 0, 0})
+	if got := serveLive(t, p, []string{"standin"}, home).ask(`{"t":"models","id":"m1"}`); got["program"] != "missing" || got["reason"] != "Stand-in is not installed." {
+		t.Fatalf("a missing program: %v", got)
+	}
+	putScript(t, home, "exit 1")
+	if err := os.Chmod(filepath.Join(home, ".local", "bin", "standin"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := serveLive(t, p, []string{"standin"}, home).ask(`{"t":"models","id":"m2"}`); got["program"] != "blocked" || got["reason"] != "Stand-in is in its folder and cannot be run." {
+		t.Fatalf("a program that cannot be run: %v", got)
 	}
 }

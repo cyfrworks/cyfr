@@ -1481,80 +1481,13 @@ func TestModelsAreListedWithOrWithoutAStart(t *testing.T) {
 	}
 }
 
-// A check is ready only on a success with words in it, from the model asked
-// for, run with no tool and no server and calling none; each other outcome is
-// refused in the driver's words, the program's own after them for an error.
-func TestACheckIsReadyOnlyOnItsModelsOwnAnswerWithNoTool(t *testing.T) {
-	result := func(but object) object {
-		r := checked(nil)["result"].(object)
-		for name, value := range but {
-			r[name] = value
-		}
-		return object{"result": r}
-	}
-	another := object{"model": "claude-fake-haiku-1", "tools": []any{}, "mcp_servers": []any{}}
-	for name, c := range map[string]struct {
-		outcome object
-		want    string
-	}{
-		"its answer":              {nil, ""},
-		"the model as it is run":  {object{"expected": "claude-fake-opus-1[1m]"}, ""},
-		"another model":           {object{"expected": "claude-fake-haiku-1"}, "Claude Code answered CYFR's check with another model than the one asked for."},
-		"written by another":      {object{"expected": "claude-fake-haiku-1", "init": another}, "Claude Code answered CYFR's check with another model than the one asked for."},
-		"no words":                {result(object{"result": " \n"}), "Claude Code answered CYFR's check with nothing."},
-		"no result":               {object{"result": nil}, "Claude Code ended CYFR's check without a result."},
-		"a tool it could run":     {object{"init": object{"model": "claude-fake-opus-1", "tools": []any{"Bash"}}}, "Claude Code ran CYFR's check with tools it was started without, so the check does not count."},
-		"a server":                {object{"init": object{"model": "claude-fake-opus-1", "mcp_servers": []any{object{"name": "mine"}}}}, "Claude Code ran CYFR's check with tools it was started without, so the check does not count."},
-		"a tool it called":        {object{"called": []any{"Bash"}}, "Claude Code ran CYFR's check with tools it was started without, so the check does not count."},
-		"an error in its answer":  {result(object{"is_error": true, "api_error_status": 529, "result": "PROGRAM-WORDS"}), "Claude Code reported its provider overloaded: PROGRAM-WORDS"},
-		"an error of its message": {object{"error": "authentication_failed"}, errorSentence("authentication") + ": OK"},
-		"an end that failed":      {result(object{"subtype": "error_max_turns", "result": "", "errors": []any{"PROGRAM-WORDS"}}), "Claude Code reported an error of its provider: PROGRAM-WORDS"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			line, _ := json.Marshal(checked(c.outcome))
-			t.Setenv("FAKE_REPLY", string(line))
-			s := startDriver(t)
-			s.expect("hello")
-			s.send(map[string]any{"t": "check", "id": "c1", "model": "fake-opus"})
-			e := s.next()
-			if want := (map[string]any{"t": "ready", "id": "c1"}); c.want == "" && !reflect.DeepEqual(e, want) {
-				t.Fatalf("the check is ready: %v", e)
-			}
-			if want := (map[string]any{"t": "refused", "id": "c1", "reason": c.want}); c.want != "" && !reflect.DeepEqual(e, want) {
-				t.Fatalf("the check is refused %q: %v", c.want, e)
-			}
-			if job := s.jobs()[0]; job["op"] != "check" || job["model"] != "fake-opus" || job["prompt"] != checkPrompt {
-				t.Fatalf("the model asked for is the one the check names: %v", job)
-			}
-		})
-	}
-}
-
-// A check is of the model it names, and of the program's default when it
-// names none: the bridge answers for no other.
-func TestACheckIsOfTheModelItNames(t *testing.T) {
-	for _, model := range []string{"fake-opus", "fake-haiku", ""} {
-		t.Run(model, func(t *testing.T) {
-			t.Setenv("FAKE_CHECK_MODEL", model)
-			s := startDriver(t)
-			s.expect("hello")
-			command := map[string]any{"t": "check", "id": "c1"}
-			if model != "" {
-				command["model"] = model
-			}
-			s.send(command)
-			s.expect("ready")
-		})
-	}
-}
-
-// A listing, a check or a removal whose bridge asks the person, says nothing
+// A listing or a removal whose bridge asks the person, says nothing
 // in time, ends or is killed has no answer, and is refused: a removal as
 // uncertain once it may have been asked for, and plainly when it was not.
 func TestAJobThatIsNotAnsweredIsRefused(t *testing.T) {
-	wasCheck, wasAnswer := checkWait, answerWait
-	checkWait, answerWait = 300*time.Millisecond, 300*time.Millisecond
-	t.Cleanup(func() { checkWait, answerWait = wasCheck, wasAnswer })
+	was := answerWait
+	answerWait = 300 * time.Millisecond
+	t.Cleanup(func() { answerWait = was })
 	for reply, uncertain := range map[string]any{
 		`{"t":"asked"}`: "uncertain", "silence": "uncertain", "end": "uncertain", "killed": "uncertain", `{"t":"left"}`: "uncertain",
 		`{"t":"failed","words":"PROGRAM-WORDS"}`: nil,
@@ -1563,11 +1496,9 @@ func TestAJobThatIsNotAnsweredIsRefused(t *testing.T) {
 			t.Setenv("FAKE_REPLY", reply)
 			s := startDriver(t)
 			s.expect("hello")
-			for _, command := range []map[string]any{{"t": "models", "id": "j"}, {"t": "check", "id": "j"}} {
-				s.send(command)
-				if e := s.expect("refused"); e["id"] != "j" || e["why"] != nil {
-					t.Fatalf("%s: refused plainly: %v", command["t"], e)
-				}
+			s.send(map[string]any{"t": "models", "id": "j"})
+			if e := s.expect("refused"); e["id"] != "j" || e["why"] != nil {
+				t.Fatalf("a listing is refused plainly: %v", e)
 			}
 			s.send(map[string]any{"t": "forget", "id": "f", "session": "0b0c3b1e-2f43-4c5e-9d8a-1f6e2a7c9b30"})
 			if e := s.expect("refused"); e["id"] != "f" || e["why"] != uncertain {
@@ -1629,7 +1560,7 @@ func TestTheBridgeIsGivenThePersonsOwnClaudeCodeAlone(t *testing.T) {
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
 	s := startDriverWith(t, home, []string{"claude"})
 	s.expect("hello")
-	for _, command := range []map[string]any{{"t": "models", "id": "j"}, {"t": "check", "id": "j"}, {"t": "forget", "id": "j", "session": "x"}, {"t": "start", "gen": 0, "config": map[string]any{}}} {
+	for _, command := range []map[string]any{{"t": "models", "id": "j"}, {"t": "forget", "id": "j", "session": "x"}, {"t": "start", "gen": 0, "config": map[string]any{}}} {
 		s.send(command)
 		s.next()
 	}
@@ -1641,7 +1572,7 @@ func TestTheBridgeIsGivenThePersonsOwnClaudeCodeAlone(t *testing.T) {
 	more := startDriverWith(t, home, []string{"claude", "--dangerously-skip-permissions"})
 	more.expect("hello")
 	more.send(map[string]any{"t": "start", "gen": 0, "config": map[string]any{}})
-	if status := more.exit(); status != 1 || more.why() != "unrunnable" || len(more.jobs()) != 4 {
+	if status := more.exit(); status != 1 || more.why() != "unrunnable" || len(more.jobs()) != 3 {
 		t.Fatalf("a command of more than its path runs nothing: %d %s", status, more.output())
 	}
 }

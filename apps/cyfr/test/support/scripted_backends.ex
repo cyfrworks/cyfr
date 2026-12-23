@@ -470,7 +470,7 @@ defmodule Cyfr.Test.ScriptedBackends do
   @doc """
   Sets what is known of how `row`'s program stands, as its last status left
   it (`t:Opus.Brain.standing/0`): `known` over a program there, whose driver
-  runs its updater and its check.
+  runs its updater.
   """
   @spec stands!(Sanctum.Context.t() | Prima.Actor.t(), map(), Enumerable.t()) :: :ok
   def stands!(%Sanctum.Context{} = ctx, row, known),
@@ -516,8 +516,7 @@ defmodule Cyfr.Test.ScriptedBackends do
   # What a driver does with a program that stands so.
   defp offers(program) do
     case to_string(program) do
-      "available" -> ["update", "check"]
-      "outdated" -> ["update"]
+      program when program in ["available", "outdated"] -> ["update"]
       "missing" -> ["install"]
       _blocked_or_unknown -> []
     end

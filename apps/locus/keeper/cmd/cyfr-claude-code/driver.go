@@ -37,12 +37,10 @@ const (
 // answerWait bounds Claude Code's answer to a start, CYFR's tools reaching
 // it included, and to a listing or a removal: a session opens within a
 // second (measured), and a program's first start may fetch what it needs.
-// checkWait bounds a check's answer, which with its end is within the
-// wire's check_wait_ms, and askedWait the end of a turn stopped for a
-// question. Vars, so a test can shorten them.
+// askedWait bounds the end of a turn stopped for a question. Vars, so a test
+// can shorten them.
 var (
 	answerWait = 150 * time.Second
-	checkWait  = 40 * time.Second
 	askedWait  = 3 * time.Second
 )
 
@@ -67,7 +65,7 @@ type driver struct {
 
 	inbox chan func() error
 	sock  *toolsock.Server
-	// aside is the bridge of a listing, a check or a removal, and closed
+	// aside is the bridge of a listing or a removal, and closed
 	// says the driver takes no more of one's answer.
 	aside  *aside
 	closed chan struct{}
@@ -172,8 +170,6 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 		return d.answer(str("id"), str("ask"), str("content"), isError)
 	case "models":
 		return d.models(str("id"))
-	case "check":
-		return d.check(str("id"), str("model"))
 	case "reply":
 		return d.reply(brainwire.ReadReply(members))
 	case "forget":
@@ -322,24 +318,6 @@ func (d *driver) emitModels(id string, listing []listedModel) error {
 		models = brainwire.AppendModel(models, m.Value, m.DisplayName, m.Efforts)
 	}
 	return d.c.Emit(brainwire.NewEvent("models").Set("id", id).Set("models", models).Set("access", accessChoices))
-}
-
-func (d *driver) check(id, model string) error {
-	return d.ask(map[string]any{"op": "check", "model": model, "prompt": checkPrompt}, checkWait, func(r *reply, err error) error {
-		failed := "Claude Code did not answer CYFR's check"
-		switch {
-		case err != nil:
-			return d.c.Refuse(id, brainwire.Reason(failed, []byte(err.Error())))
-		case r.T == "asked":
-			return d.c.Refuse(id, "Claude Code asked something instead of answering CYFR's check, so the check was stopped.")
-		case r.T != "checked":
-			return d.c.Refuse(id, brainwire.Reason(failed, []byte(r.Words)))
-		}
-		if reason := r.failing(); reason != "" {
-			return d.c.Refuse(id, reason)
-		}
-		return d.c.Emit(brainwire.NewEvent("ready").Set("id", id))
-	})
 }
 
 // forget asks for the SDK's own removal of the session, and says it is

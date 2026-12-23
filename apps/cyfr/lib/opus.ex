@@ -358,9 +358,22 @@ defmodule Opus do
   def run_services,
     do: for(%{service: :runtime, name: name} <- Opus.Memory.endpoints([]), do: name)
 
-  @doc "The most a check of a program takes. See `Opus.Brain.check_bound_ms/0`."
-  @spec check_bound_ms() :: pos_integer()
-  defdelegate check_bound_ms(), to: Opus.Brain
+  @doc "How a program stands, by what is known of it. See `Opus.Programs.Standing.state/1`."
+  @spec program_state(Opus.Brain.known()) :: String.t()
+  defdelegate program_state(known), to: Opus.Programs.Standing, as: :state
+
+  @doc "That state in the words every page gives it. See `Opus.Programs.Standing.words/2`."
+  @spec program_words(Opus.Brain.known(), :required | :optional) ::
+          String.t() | {String.t(), DateTime.t(), String.t()}
+  defdelegate program_words(known, sign_in), to: Opus.Programs.Standing, as: :words
+
+  @doc "Why a program did not answer its last status. See `Opus.Programs.Standing.unanswered/1`."
+  @spec program_unanswered(Opus.Brain.known()) :: String.t() | nil
+  defdelegate program_unanswered(known), to: Opus.Programs.Standing, as: :unanswered
+
+  @doc "The most a status or a list of a program takes. See `Opus.Brain.ask_bound_ms/0`."
+  @spec ask_bound_ms() :: pos_integer()
+  defdelegate ask_bound_ms(), to: Opus.Brain
 
   @typedoc """
   A child admitted for the runner that runs its parent: what

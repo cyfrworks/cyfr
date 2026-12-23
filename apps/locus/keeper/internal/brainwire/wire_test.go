@@ -30,7 +30,6 @@ type wireVectors struct {
 	Outcomes      []string            `json:"outcomes"`
 	VersionWait   int64               `json:"version_wait_ms"`
 	UpdateWait    int64               `json:"update_wait_ms"`
-	CheckWait     int64               `json:"check_wait_ms"`
 	SignInWord    string              `json:"sign_in_word"`
 	Config        map[string]string   `json:"config"`
 	Counts        []string            `json:"counts"`
@@ -155,8 +154,8 @@ func TestTheWiresBoundsAndVocabulariesAreTheVectors(t *testing.T) {
 		v.MaxDetail != MaxDetailBytes || v.VersionWait != VersionWait.Milliseconds() || v.UpdateWait != UpdateWait.Milliseconds() {
 		t.Fatalf("the vectors' version and bounds are %d, %d, %d, %d, %d, %d, %d", v.Version, v.MaxLineBytes, v.MaxIDBytes, v.MaxList, v.MaxDetail, v.VersionWait, v.UpdateWait)
 	}
-	if v.CheckWait != CheckWait.Milliseconds() || v.StatusWait != StatusWait.Milliseconds() || v.SignInWord != SignInWord {
-		t.Fatalf("a check's and a status's bounds and a sign-in's word are the vectors': %d, %d, %q", v.CheckWait, v.StatusWait, v.SignInWord)
+	if v.StatusWait != StatusWait.Milliseconds() || v.SignInWord != SignInWord {
+		t.Fatalf("a status's bound and a sign-in's word are the vectors': %d, %q", v.StatusWait, v.SignInWord)
 	}
 	config := map[string]string{}
 	for name, ft := range configTypes {
@@ -350,10 +349,10 @@ func TestACallIsTheHarnesssIdOrOneDerivedFromIt(t *testing.T) {
 // where it says why it stopped, are kept; a program that said nothing
 // leaves the kind alone, ended.
 func TestAReasonIsTheKindAndTheProgramsLastWordsWithinTheBound(t *testing.T) {
-	if got := Reason("Stand-in did not answer CYFR's check", []byte("  \n")); got != "Stand-in did not answer CYFR's check." {
+	if got := Reason("Stand-in did not answer CYFR's listing", []byte("  \n")); got != "Stand-in did not answer CYFR's listing." {
 		t.Fatalf("no words, the kind alone: %q", got)
 	}
-	if got := Reason("Stand-in did not answer CYFR's check", []byte("starting\nquota exhausted\n")); got != "Stand-in did not answer CYFR's check: starting\nquota exhausted" {
+	if got := Reason("Stand-in did not answer CYFR's listing", []byte("starting\nquota exhausted\n")); got != "Stand-in did not answer CYFR's listing: starting\nquota exhausted" {
 		t.Fatalf("the kind, then the words: %q", got)
 	}
 	words := strings.Repeat("é é\n", MaxDetailBytes) + "Resets at 12:35 AM"
@@ -402,7 +401,7 @@ func TestAReasonKeepsACredentialWholeOrLeavesItOut(t *testing.T) {
 // holder masks by its head, a line long enough that the bound falls just
 // past the head, keeps its head before its value or loses both.
 func TestACutNeverKeepsACredentialsValueWithoutItsHead(t *testing.T) {
-	const kind = "Stand-in did not answer CYFR's check"
+	const kind = "Stand-in did not answer CYFR's listing"
 	for _, carrier := range []string{"Cookie: ", "Set-Cookie: ", "Authorization: ", "Proxy-Authorization: ", "Bearer "} {
 		value := "SAMPLE-ONLY-123"
 		if strings.Contains(carrier, "Cookie") {

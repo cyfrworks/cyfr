@@ -108,8 +108,7 @@ import (
 // settings as they were, and FAKE_UNDOES one that choosing an effort undoes;
 // FAKE_DRIFTS says its mode changed once a session is made; FAKE_LATE answers
 // session/new with what it has before it read any folder, and tells of the
-// rest that long after, as OpenCode 2.6.6 does on a slow start, or `never`,
-// or tells of its settings `without` the rest;
+// rest after, as OpenCode 2.6.6 does on a slow start;
 // FAKE_NO_RESUME and FAKE_NO_LOAD change
 // initialize's answer, and FAKE_SYSTEM_PROMPT advertises ACP's own place for
 // instructions; FAKE_VERSION is the version it names to `--version`;
@@ -136,9 +135,7 @@ import (
 // that ends with an empty one, session/delete answered {} whether it had the
 // session or not, the model's efforts offered only once it is selected, a
 // second prompt mid-turn refused, usage whose counts it leaves out when they
-// are none, and each tool call named. A check's question is answered only in
-// a session whose mode has no tool, by the configuration in its own folder,
-// with no title asked for and no server given. Its turns add:
+// are none, and each tool call named. Its turns add:
 //
 //	execute   calls CYFR's `files` from inside its own tool `execute`
 //	retry     says it retries its provider twice, then replies
@@ -148,13 +145,8 @@ import (
 //	          a person who denies `execute`
 //
 // FAKE_DELETE refuses a delete (`refuse`), answers one {} and keeps the
-// session (`keeps`), or never answers one (`silent`). FAKE_CHECK changes how
-// the check's turn ends: `tool` runs one, `model` moves to another model,
-// `empty` says nothing, `error` fails, `stop` ends at a limit, `question`
-// asks the person and waits, whatever it is answered, until it is cancelled,
-// and `slow` never ends. The check is answered only on the model
-// FAKE_CHECK_MODEL names. FAKE_SILENT_SELECT never answers a
-// model's selection.
+// session (`keeps`), or never answers one (`silent`).
+// FAKE_SILENT_SELECT never answers a model's selection.
 //
 // Run with OpenCode's own words for its configuration (`debug config
 // --standalone`) it prints the servers FAKE_SERVERS names, a comma between
@@ -319,14 +311,10 @@ func fakeACP() int {
 		}
 		if oc {
 			model := option("model", "Model", "opencode/big-pickle", "probe/think")
-			modes := []string{"build", "plan"}
+			mode := option("mode", "Session Mode", "build", "plan")
 			if state.unread {
-				return []any{option("model", "Model", "opencode/big-pickle"), option("mode", "Session Mode", modes...)}
+				return []any{option("model", "Model", "opencode/big-pickle"), mode}
 			}
-			if fakeToolless(state.opened) {
-				modes = append(modes, "cyfr-check")
-			}
-			mode := option("mode", "Session Mode", modes...)
 			if state.current["model"] != "probe/think" {
 				return []any{model, mode}
 			}
@@ -413,18 +401,6 @@ func fakeACP() int {
 	}
 
 	runTurn := func(words string, params map[string]any) {
-		if words == checkMessage {
-			fakeCheck(oc, state.opened, state.current, finish, func(code int, message string) {
-				state.Lock()
-				id := state.active
-				state.active = nil
-				state.Unlock()
-				failWith(id, code, message)
-			}, update, func() {
-				ask("k1", "session/request_permission", map[string]any{"sessionId": state.session, "options": []any{}})
-			})
-			return
-		}
 		switch {
 		// An error's words are its own, whatever they name.
 		case strings.HasPrefix(words, "rpcerr:"):
@@ -1030,14 +1006,10 @@ func fakeACP() int {
 					answer(m.ID, result)
 					continue
 				}
-				late := os.Getenv("FAKE_LATE")
-				state.unread = late != ""
+				state.unread = os.Getenv("FAKE_LATE") != ""
 				answer(m.ID, sessionResult())
-				if state.unread && late != "never" {
-					if wait, err := time.ParseDuration(late); err == nil {
-						time.Sleep(wait)
-						state.unread = false
-					}
+				if state.unread {
+					state.unread = false
 					update(map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": []any{}})
 					update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": options()})
 				}
@@ -1319,69 +1291,6 @@ func fakeServer(params map[string]any) string {
 func fakeCall(server, id, arguments string) map[string]any {
 	return map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "name": "call_mcp_tool", "status": "in_progress", "kind": "execute",
 		"title": "MCP Tool files", "rawInput": json.RawMessage(fmt.Sprintf(`{"Arguments":%s,"ServerName":%q,"ToolName":"files"}`, arguments, server))}
-}
-
-// fakeToolless says the session's own folder configures a mode with no tool
-// at all, and no title: what makes the check's question safe to answer.
-func fakeToolless(opened map[string]any) bool {
-	cwd, _ := opened["cwd"].(string)
-	held, err := os.ReadFile(filepath.Join(cwd, ".opencode", "opencode.json"))
-	var config struct {
-		Agents map[string]struct {
-			Mode        string `json:"mode"`
-			Disabled    bool   `json:"disabled"`
-			Permissions []struct{ Action, Resource, Effect string }
-		} `json:"agents"`
-	}
-	if err != nil || json.Unmarshal(held, &config) != nil {
-		return false
-	}
-	check := config.Agents["cyfr-check"]
-	return config.Agents["title"].Disabled && check.Mode == "primary" && len(check.Permissions) == 1 &&
-		check.Permissions[0] == struct{ Action, Resource, Effect string }{"*", "*", "deny"}
-}
-
-// fakeCheck answers the check's question, only in a session that has no tool
-// and no server and is in the mode that says so.
-func fakeCheck(oc bool, opened map[string]any, current map[string]string, finish func(map[string]any), fail func(int, string), update func(map[string]any), ask func()) {
-	servers, _ := opened["mcpServers"].([]any)
-	if !oc || current["mode"] != "cyfr-check" || !fakeToolless(opened) || len(servers) != 0 {
-		fail(-32603, "HARNESS-WORDS this check could run a tool")
-		return
-	}
-	if want := os.Getenv("FAKE_CHECK_MODEL"); current["model"] != want {
-		fail(-32603, fmt.Sprintf("HARNESS-WORDS the check is of %q, not %q", want, current["model"]))
-		return
-	}
-	say := func(text string) {
-		update(map[string]any{"sessionUpdate": "agent_message_chunk", "messageId": "msg_check", "content": map[string]any{"type": "text", "text": text}})
-	}
-	switch os.Getenv("FAKE_CHECK") {
-	case "tool":
-		update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call_check", "name": "shell", "kind": "execute", "status": "completed"})
-	case "model":
-		update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{
-			map[string]any{"id": "model", "category": "model", "currentValue": "another/model", "options": []any{}},
-			map[string]any{"id": "mode", "category": "mode", "currentValue": "cyfr-check", "options": []any{}}}})
-	case "empty":
-		say(" \n")
-		finish(map[string]any{"stopReason": "end_turn"})
-		return
-	case "error":
-		fail(-32603, "HARNESS-WORDS the provider is down")
-		return
-	case "stop":
-		say("OK")
-		finish(map[string]any{"stopReason": "max_tokens"})
-		return
-	case "question":
-		ask()
-		return
-	case "slow":
-		return
-	}
-	say("OK")
-	finish(map[string]any{"stopReason": "end_turn"})
 }
 
 // fakeServers prints OpenCode's configuration documents (`debug config`),

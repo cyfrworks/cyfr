@@ -60,10 +60,6 @@ type Program struct {
 	Account func(*Probe) (Account, error)
 	// SignIn is the vendor's own login, run on a terminal (signin.go).
 	SignIn SignIn
-	// Checks says whether the driver answers a `check` of the program as it
-	// stands, from its version or what it advertises, with no message sent;
-	// one that cannot say is not offered. Nil for a driver that offers none.
-	Checks func(*Probe) bool
 }
 
 const (
@@ -366,8 +362,8 @@ func (k *kept) bytes() []byte {
 }
 
 // aside is what the driver runs of its program apart from the loop, the
-// version read, a status, a check or the updater, while the loop goes on reading the wire:
-// `ended` closes once it has ended, the close of `cancel` kills its
+// version read, a status or the updater, while the loop goes on reading the
+// wire: `ended` closes once it has ended, the close of `cancel` kills its
 // process group, and `then` is what the loop does after, told whether it
 // was stopped.
 type aside struct {
@@ -396,7 +392,7 @@ func (c *Conn) asideEnded() error {
 // stopAside kills the aside's process group, when one runs, and waits for
 // its end: the driver's input ended, a TERM or a hangup came, or the driver ends. An update is still
 // answered, refused, as the driver's last line; a command that waited on
-// the version read, a status or a check is not.
+// the version read or a status is not.
 func (c *Conn) stopAside() {
 	if a := c.aside; a != nil {
 		c.aside = nil

@@ -242,48 +242,6 @@ defmodule Opus.Programs.UpgradeTest do
     refute_ran()
   end
 
-  test "a check while another model's is out says so by the program's title, whatever the row's " <>
-         "name",
-       %{fake: fake, ctx: ctx} do
-    row = row!(ctx, "cursor")
-
-    check = fn model ->
-      Sanctum.Gate.call_external("programs", ctx, %{
-        "action" => "test",
-        "name" => row.name,
-        "model" => model
-      })
-    end
-
-    task = Task.async(fn -> check.("opus") end)
-    assert %{"t" => "check", "id" => id, "model" => "opus"} = driver!(fake, row)
-
-    assert check.("haiku") ==
-             {:error,
-              {:conflict,
-               "Claude Code is being checked on another model. Try again once that is over."}}
-
-    say(fake, row, %{"t" => "ready", "id" => id})
-    assert {:ok, %{name: "cursor", status: "ready"}} = Task.await(task, 10_000)
-  end
-
-  test "a check that names the row it was shown sends nothing to one changed or made since",
-       %{ctx: ctx} do
-    row = row!(ctx, "claude-code")
-    args = %{"action" => "test", "name" => row.name}
-    changed = "This program changed since this page showed it, so open the page again."
-
-    for shown <- [
-          %{"id" => row.id, "epoch" => row.epoch + 1},
-          %{"id" => "prg_another", "epoch" => row.epoch},
-          %{"id" => "prg_another"},
-          %{"epoch" => row.epoch + 1}
-        ] do
-      press = fn -> Sanctum.Gate.call_external("programs", ctx, Map.merge(args, shown)) end
-      assert runs_nothing(press) == {:error, {:conflict, changed}}
-    end
-  end
-
   test "a row changed since the page showed it is refused in the binding's words, and nothing " <>
          "runs",
        %{ctx: ctx} do
@@ -336,7 +294,7 @@ defmodule Opus.Programs.UpgradeTest do
                     account: :signed_in,
                     plan: nil,
                     connections: [],
-                    offers: [:update, :check]
+                    offers: [:update]
                   },
                   stands
                 )}

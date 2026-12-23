@@ -22,9 +22,6 @@
 //   does not start starts no thread, and one under the person's name is
 //   refused. `thread/read` answers whose thread it is, and
 //   `thread/turns/list` its turns, one a page.
-// - A thread that is not kept (`ephemeral`) starts only read-only, never
-//   asking and with every switch for something that runs off, keeps in the
-//   folder the model it was given, and its turn answers `OK`.
 // - `turn/start` is a turn, by the words of its last text item (a new
 //   thread's context rides before it): `hello` runs its own
 //   command (a `commandExecution` item) and replies naming the turn's
@@ -108,7 +105,7 @@ const waiting = new Map();
 let thread = null;
 
 const threadFile = (id) => path.join(threads, `${id}.json`);
-const save = () => thread.ephemeral || fs.writeFileSync(threadFile(thread.id), JSON.stringify(thread));
+const save = () => fs.writeFileSync(threadFile(thread.id), JSON.stringify(thread));
 const rollout = (id) => path.join(sessions, `rollout-2026-11-18T10-00-00-${id}.jsonl`);
 let active = null;
 let steered = null;
@@ -148,7 +145,7 @@ function skillsOf(roots) {
 // A user message Codex records under the client's id: shown as an item of
 // the turn, and kept in the thread's rollout.
 function userMessage(turnId, clientId, text) {
-  if (!clientId || thread.ephemeral) return;
+  if (!clientId) return;
   const item = { type: 'userMessage', id: `um_${crypto.randomUUID()}`, clientId, content: [{ type: 'text', text, text_elements: [] }] };
   notify('item/started', { threadId: thread.id, turnId, item });
   fs.appendFileSync(rollout(thread.id), JSON.stringify({ type: 'event_msg', payload: { type: 'item_completed', thread_id: thread.id, turn_id: turnId, item: { type: 'UserMessage', id: item.id, client_id: clientId } } }) + '\n');
@@ -181,16 +178,6 @@ async function startServer(params) {
   await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'codex-mcp-client', version: '0.179.0' } });
   send({ method: 'notifications/initialized' });
   server = { name, child, ask, tools: (await ask('tools/list', {})).result.tools };
-}
-
-// Whether a thread to be thrown away is read-only, never asks, and has every
-// switch of Codex's for something that runs off, the person's own server
-// among it.
-function narrowed({ config = {}, sandbox, approvalPolicy }) {
-  const off = ['shell_tool', 'view_image', 'image_generation', 'apps', 'plugins', 'hooks', 'goals', 'sleep_tool', 'tool_suggest', 'memories', 'multi_agent', 'multi_agent_v2'];
-  return off.every((name) => config.features?.[name] === false) && config.agents?.enabled === false && config.web_search === 'disabled'
-    && config.notify?.length === 0 && config.mcp_servers?.[PERSONS]?.enabled === false && config.tools?.update_plan?.enabled === false
-    && config.tools?.experimental_request_user_input?.enabled === false && sandbox === 'read-only' && approvalPolicy === 'never';
 }
 
 // A request of the fake's to the driver, answered by a line with its id.
@@ -233,9 +220,7 @@ async function turn(turnId, params) {
   notify('turn/started', { threadId: thread.id, turn: { id: turnId, items: [], status: 'inProgress', error: null } });
   userMessage(turnId, params.clientUserMessageId, words);
   const base = { threadId: thread.id, turnId };
-  if (thread.ephemeral) {
-    reply(turnId, 'OK');
-  } else if (words === 'skills') {
+  if (words === 'skills') {
     reply(turnId, `Skills: ${Object.keys(thread.skills).join(', ') || 'none'}.`);
   } else if (words.startsWith('use ')) {
     const name = words.slice(4).trim();
@@ -326,20 +311,14 @@ async function read(line) {
       return ok({ data: MODELS, nextCursor: null });
     case 'thread/start': {
       const p = message.params;
-      if (p.ephemeral && !narrowed(p)) return fail('fake-openai-codex starts no thread to be thrown away that is not read-only with its switches off');
-      if (p.ephemeral) {
-        fs.mkdirSync(path.join(home, 'fake-checked'), { recursive: true });
-        fs.writeFileSync(path.join(home, 'fake-checked', p.model || 'none'), '');
-      }
       try { await startServer(p); } catch (error) { return failed(error); }
-      thread = { id: crypto.randomUUID(), ephemeral: p.ephemeral === true, model: p.model, approvalPolicy: p.approvalPolicy, sandbox: p.sandbox,
+      thread = { id: crypto.randomUUID(), model: p.model, approvalPolicy: p.approvalPolicy, sandbox: p.sandbox,
         developerInstructions: p.developerInstructions || '', skills: skillsOf(extraRoots),
         total: { totalTokens: 0, inputTokens: 0, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 } };
       save();
-      if (thread.ephemeral) return ok({ thread: { id: thread.id, ephemeral: true, turns: [] }, model: p.model || 'fake-sol' });
       fs.writeFileSync(rollout(thread.id), JSON.stringify({ type: 'session_meta', payload: { id: thread.id } }) + '\n');
       fs.writeFileSync(path.join(snapshots, `${thread.id}.1.sh`), 'declare -x FAKE_SNAPSHOT=FAKE-FOLDER-CANARY\n');
-      ok({ thread: { id: thread.id, ephemeral: false, status: { type: 'idle' }, turns: [] }, model: p.model || 'fake-sol', approvalPolicy: p.approvalPolicy });
+      ok({ thread: { id: thread.id, status: { type: 'idle' }, turns: [] }, model: p.model || 'fake-sol', approvalPolicy: p.approvalPolicy });
       return notify('thread/started', { thread: { id: thread.id } });
     }
     case 'thread/resume': {

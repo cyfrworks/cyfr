@@ -136,8 +136,7 @@ func program(word, install string, update []string, floor [3]int) Program {
 }
 
 // spawning is a driver whose start runs its program, as every driver's
-// does through Spawn, whose listing answers an empty one, and whose check is
-// ready.
+// does through Spawn, and whose listing answers an empty one.
 type spawning struct {
 	c       *Conn
 	command []string
@@ -157,8 +156,6 @@ func (d *spawning) Command(t string, members map[string]json.RawMessage) error {
 		return d.c.Emit(NewEvent("started").Set("session", "s").Set("fresh", true).Set("held", []string{}).SetOptional("version", d.c.Version()))
 	case "models":
 		return d.c.Emit(NewEvent("models").Set("id", Str(members, "id")).Set("models", []Model{}).Set("access", []Choice{}))
-	case "check":
-		return d.c.Emit(NewEvent("ready").Set("id", Str(members, "id")))
 	}
 	return nil
 }

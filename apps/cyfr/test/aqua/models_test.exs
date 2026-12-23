@@ -215,12 +215,9 @@ defmodule Aqua.ModelsTest do
              %{nothing | shipped: shipped, shown: {row.id, row.epoch}}
 
     listing = %{models: [%{id: "opus", name: "Opus", efforts: []}], access: [], default: nil}
-    checked = %{at: ~U[2026-12-09 10:00:00Z], ready: false, reason: nil}
     Cyfr.Test.ScriptedBackends.stands!(ctx, row, version: "2.1.337", account: :signed_out)
 
-    for {what, value} <- [listing: listing, checked: checked] do
-      :ok = Arca.Cache.put(Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, what), value)
-    end
+    :ok = Arca.Cache.put(Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :listing), listing)
 
     assert Aqua.known_program(ctx, agent) ==
              Map.merge(nothing, %{
@@ -228,11 +225,10 @@ defmodule Aqua.ModelsTest do
                program: :available,
                version: "2.1.337",
                account: :signed_out,
-               offers: [:update, :check],
+               offers: [:update],
                shipped: shipped,
                unsaid: false,
-               listing: listing,
-               checked: checked
+               listing: listing
              })
 
     assert Aqua.known_program(ctx, %{"brain_ref" => "r:local.openai"}) == nothing

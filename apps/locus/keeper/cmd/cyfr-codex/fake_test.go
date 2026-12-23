@@ -18,7 +18,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/toolsock"
@@ -92,10 +91,6 @@ import (
 // The person's own MCP servers are FAKE_SERVERS' names, and a thread takes
 // one server more, of its own configuration, whose tools it lists on the
 // socket the stub would; with FAKE_BINDING it says something else of it.
-// A thread that is not kept (`ephemeral`) is a check's, taken only
-// read-only, never asking and with every switch off (narrowed), whose turn
-// answers OK or as FAKE_CHECK says. The model each names is kept in
-// `$HOME/checked`, a line each, "-" for one that names none.
 const fakeEnv = "CYFR_FAKE_CODEX"
 
 const stderrCanary = "FAKE-STDERR-CANARY Codex writes this to its stderr"
@@ -165,7 +160,6 @@ func fakeCodex() int {
 		sync.Mutex
 		id, model, instructions, policy, sandbox string
 		server, socket                           string
-		ephemeral                                bool
 		tools                                    []string
 		rollout                                  *os.File
 		active                                   string
@@ -313,32 +307,6 @@ func fakeCodex() int {
 	// runTurn runs a turn of `words`, `params` its `turn/start`'s.
 	runTurn := func(turn, words string, params map[string]any) {
 		switch {
-		case thread.ephemeral:
-			said := "OK"
-			switch os.Getenv("FAKE_CHECK") {
-			case "command":
-				ran := map[string]any{"type": "commandExecution", "id": "cmd_c", "command": "true", "status": "completed"}
-				notify("item/completed", map[string]any{"threadId": thread.id, "turnId": turn, "item": ran})
-			case "agent":
-				notify("turn/started", map[string]any{"threadId": fakeChildThread, "turn": map[string]any{"id": "turn_child"}})
-			case "rerouted":
-				notify("model/rerouted", map[string]any{"threadId": thread.id, "turnId": turn, "fromModel": thread.model, "toModel": "fake-mini", "reason": "highRiskCyberActivity"})
-			case "asks":
-				ask("item/commandExecution/requestApproval", map[string]any{"threadId": thread.id, "turnId": turn, "itemId": "cmd_2"})
-			case "silent":
-				select {}
-			case "killed":
-				_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
-			case "empty":
-				said = " "
-			case "cut":
-				complete(turn, "interrupted", nil)
-				return
-			case "fail":
-				complete(turn, "failed", map[string]any{"message": "You\u2019ve hit your usage limit. Try again later.", "codexErrorInfo": "usageLimitExceeded"})
-				return
-			}
-			reply(turn, said)
 		case strings.HasPrefix(words, "asks "):
 			kind := strings.TrimPrefix(words, "asks ")
 			if pid := os.Getenv("FAKE_CHILD_PID"); pid != "" {
@@ -753,28 +721,15 @@ func fakeCodex() int {
 				}
 				ok(map[string]any{"data": []any{map[string]any{"id": "turn", "items": items}}, "nextCursor": next})
 			case m.Method == "thread/start" || m.Method == "thread/resume":
-				thread.ephemeral = m.Params["ephemeral"] == true
-				if thread.ephemeral && !narrowed(m.Params) {
-					fail(-32600, "fake-codex starts no thread to be thrown away that is not read-only with its switches off")
-					continue
-				}
-				if thread.ephemeral {
-					if log, err := os.OpenFile(filepath.Join(os.Getenv("HOME"), "checked"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
-						fmt.Fprintln(log, cmp.Or(str("model"), "-"))
-						log.Close()
-					}
-				}
 				if _, given := m.Params["dynamicTools"]; given {
 					fail(-32600, "thread/start.dynamicTools requires experimentalApi capability")
 					continue
 				}
 				thread.server, thread.socket, thread.tools = "", "", nil
-				if !thread.ephemeral {
-					var why string
-					if thread.server, thread.socket, why = serverGiven(m.Params); why != "" {
-						fail(-32603, "error creating thread: Fatal error: Failed to initialize session: "+why)
-						continue
-					}
+				var why string
+				if thread.server, thread.socket, why = serverGiven(m.Params); why != "" {
+					fail(-32603, "error creating thread: Fatal error: Failed to initialize session: "+why)
+					continue
 				}
 				if thread.server != "" {
 					var listing toolsock.Listing
@@ -798,18 +753,10 @@ func fakeCodex() int {
 				if m.Method == "thread/start" {
 					thread.id = newFakeThreadID()
 					path := filepath.Join(sessions, "rollout-2026-11-18T10-00-00-"+thread.id+".jsonl")
-					if thread.ephemeral {
-						path = os.DevNull
-						if os.Getenv("FAKE_CHECK") == "another model" {
-							thread.model = "fake-mini"
-						}
-					}
 					thread.rollout, _ = os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 					record(map[string]any{"type": "session_meta", "payload": map[string]any{"id": thread.id,
 						"originator": cmp.Or(os.Getenv("FAKE_ORIGINATOR"), "cyfr")}})
-					if !thread.ephemeral {
-						_ = os.WriteFile(filepath.Join(snapshots, thread.id+".1.sh"), []byte("declare -x SECRET=FAKE-FOLDER-CANARY\n"), 0o600)
-					}
+					_ = os.WriteFile(filepath.Join(snapshots, thread.id+".1.sh"), []byte("declare -x SECRET=FAKE-FOLDER-CANARY\n"), 0o600)
 				} else {
 					id := str("threadId")
 					if os.Getenv("FAKE_RESUME_FAIL") != "" {
@@ -834,7 +781,7 @@ func fakeCodex() int {
 					thread.rollout, _ = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
 				}
 				thread.steered = make(chan string, 4)
-				ok(map[string]any{"thread": map[string]any{"id": thread.id, "ephemeral": thread.ephemeral && os.Getenv("FAKE_CHECK") != "kept", "turns": []any{}}, "model": thread.model, "approvalPolicy": thread.policy})
+				ok(map[string]any{"thread": map[string]any{"id": thread.id, "turns": []any{}}, "model": thread.model, "approvalPolicy": thread.policy})
 				if m.Method == "thread/resume" && os.Getenv("FAKE_NO_REPEAT") == "" {
 					// A resume sends the thread's last total again, naming the
 					// turn before it, as Codex 0.169.0 does.
@@ -1039,31 +986,6 @@ func serverGiven(params map[string]any) (name, socket, why string) {
 		return name, fmt.Sprint(args[1]), ""
 	}
 	return "", "", ""
-}
-
-// narrowed says whether a thread is read-only, never asks, and has every
-// switch of Codex's for something that runs off, the person's own servers
-// among it.
-func narrowed(params map[string]any) bool {
-	config, _ := params["config"].(map[string]any)
-	features, _ := config["features"].(map[string]any)
-	for _, name := range []string{"shell_tool", "view_image", "image_generation", "apps", "plugins", "hooks", "goals", "sleep_tool", "tool_suggest",
-		"memories", "multi_agent", "multi_agent_v2"} {
-		if features[name] != false {
-			return false
-		}
-	}
-	off := func(v any) bool { m, _ := v.(map[string]any); return m["enabled"] == false }
-	servers, _ := config["mcp_servers"].(map[string]any)
-	for _, name := range strings.Fields(os.Getenv("FAKE_SERVERS")) {
-		if !off(servers[name]) {
-			return false
-		}
-	}
-	tools, _ := config["tools"].(map[string]any)
-	notify, given := config["notify"].([]any)
-	return off(config["agents"]) && off(tools["update_plan"]) && off(tools["experimental_request_user_input"]) && given && len(notify) == 0 &&
-		config["web_search"] == "disabled" && params["sandbox"] == "read-only" && params["approvalPolicy"] == "never"
 }
 
 // fakeChildThread is the sub-agent's thread the fake's lines name. The

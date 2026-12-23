@@ -2869,7 +2869,6 @@ defmodule Opus.ProgramsTest do
       known = %{
         standing: standing,
         listing: listing,
-        checked: %{at: ~U[2026-12-09 10:00:00Z], ready: true, reason: nil},
         install: %{at: ~U[2026-12-09 09:00:00Z], reason: "Claude Code's installer failed."}
       }
 

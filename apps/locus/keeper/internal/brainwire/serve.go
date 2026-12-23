@@ -115,10 +115,9 @@ type Conn struct {
 	// Boot is this driver process's, fresh for each.
 	Boot string
 	// UpdateWait bounds the program's updater, UpdateWait when zero, and
-	// VersionWait its naming of its version, VersionWait when zero; so do
-	// StatusWait and CheckWait (status.go) theirs.
-	UpdateWait, VersionWait time.Duration
-	StatusWait, CheckWait   time.Duration
+	// VersionWait its naming of its version, VersionWait when zero; so does
+	// StatusWait (status.go) a status.
+	UpdateWait, VersionWait, StatusWait time.Duration
 
 	// The program the row's command runs (Runs), and what the driver read
 	// of it: none for a driver bound to no program, which reads nothing.
@@ -354,7 +353,7 @@ func (c *Conn) checked(d Driver, t string, members map[string]json.RawMessage) e
 		return c.refuseStanding(Str(members, "id"), refusal.words, refusal.program, refusal.version)
 	}
 	// A driver says itself what a forget of a program not there leaves.
-	if t == "models" || t == "check" {
+	if t == "models" {
 		switch p := c.program; c.stands {
 		case Missing:
 			return c.refuseStanding(Str(members, "id"), p.Title+" is not installed.", Missing, "")

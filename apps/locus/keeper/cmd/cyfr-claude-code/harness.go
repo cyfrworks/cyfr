@@ -43,9 +43,6 @@ func job(members map[string]any) []byte {
 	return line
 }
 
-// checkPrompt is the one short message a check sends.
-const checkPrompt = "Reply with the single word OK."
-
 // maxResultChars is what Claude Code takes from one tool call: a longer
 // result it saves to a file and hands its model the file's name (its
 // documentation of MCP output limits).
@@ -72,13 +69,6 @@ type reply struct {
 	// A question's, an answer's.
 	ID   string `json:"id"`
 	Gone bool   `json:"gone"`
-	// A check's outcome: the model asked for as the listing resolves it, what
-	// Claude Code said it ran with, the tools it called and its result.
-	Expected string      `json:"expected"`
-	Init     *sdkMessage `json:"init"`
-	Called   []string    `json:"called"`
-	Error    string      `json:"error"`
-	Result   *sdkMessage `json:"result"`
 }
 
 // listedModel is a ModelInfo, as far as the driver reads it.
@@ -130,47 +120,6 @@ type sdkMessage struct {
 
 // main is a message of the main session, not of a subagent's.
 func (m *sdkMessage) main() bool { return m.ParentToolUseID == "" }
-
-// failing is why a check's outcome is no answer, or "": it ran with a tool or
-// a server, called one, answered from another model, or ended in anything but
-// a success with words in it.
-func (r *reply) failing() string {
-	switch {
-	case r.Result == nil || r.Init == nil:
-		return "Claude Code ended CYFR's check without a result."
-	case len(r.Init.Tools) > 0 || len(r.Init.Servers) > 0 || len(r.Called) > 0:
-		return "Claude Code ran CYFR's check with tools it was started without, so the check does not count."
-	case r.Error != "" || r.Result.IsError || r.Result.Subtype != "success":
-		kind := statusKinds[r.Result.APIErrorStatus]
-		if kind == "" {
-			kind = errorKind(r.Error)
-		}
-		return brainwire.Reason(errorSentence(kind), []byte(strings.Join(append([]string{r.Result.Result}, r.Result.Errors...), "\n")))
-	case r.Expected != "" && family(r.Init.Model) != family(r.Expected) || !r.answeredBy(r.Init.Model):
-		return "Claude Code answered CYFR's check with another model than the one asked for."
-	case strings.TrimSpace(r.Result.Result) == "":
-		return "Claude Code answered CYFR's check with nothing."
-	}
-	return ""
-}
-
-// answeredBy says whether the result counts words written by `model`.
-func (r *reply) answeredBy(model string) bool {
-	entries, _ := usageOf(r.Result.ModelUsage)
-	for name, counts := range entries {
-		if family(name) == family(model) && counts["output_tokens"] > 0 {
-			return true
-		}
-	}
-	return false
-}
-
-// family is a model's name without the context window Claude Code writes
-// after it (`[1m]`).
-func family(model string) string {
-	name, _, _ := strings.Cut(model, "[")
-	return name
-}
 
 // cyfrServer is the name CYFR's server takes unless a server of the person's
 // own holds it (serverFor).

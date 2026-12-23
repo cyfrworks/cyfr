@@ -191,7 +191,7 @@ func TestAStatusSaysWhatClaudesAuthStatusSays(t *testing.T) {
 		t.Run(fmt.Sprint(c.account, c.status), func(t *testing.T) {
 			s := claudeStandIn(t, c.says, c.status)
 			s.send(map[string]any{"t": "status", "id": "s1"})
-			if e := s.expect("status"); fmt.Sprint(e["offers"]) != "[update check]" || e["program"] != "available" || e["version"] != "2.1.353" || e["account"] != c.account || e["plan"] != nil {
+			if e := s.expect("status"); fmt.Sprint(e["offers"]) != "[update]" || e["program"] != "available" || e["version"] != "2.1.353" || e["account"] != c.account || e["plan"] != nil {
 				t.Fatalf("%q and %d: %v, not %v", c.says, c.status, e, c.account)
 			}
 			if got := asked(t, s); got != "[--version]\n[auth][status]\n" {

@@ -31,10 +31,6 @@
 //   `session/delete` removes a session from the store and answers {},
 //   whether it held it or not, and `session/list` lists them, of one folder
 //   or of all, a page of two at a time.
-// - The check's question is answered only in a session of no server, in the
-//   mode `cyfr-check` its own folder's configuration denies every tool and
-//   on `probe/plain`, the model the proof asks for and no session's own, and
-//   asks no title in; in any other it fails.
 // - A prompt is a turn, by the words of its last text block: `hello` runs
 //   its own `read` and replies naming the session, the request that opened
 //   it in this process, its config, the tools its servers offered, the
@@ -114,19 +110,7 @@ process.stderr.write('FAKE-STDERR-CANARY OpenCode writes this to its stderr\n');
 
 const MODELS = [['opencode/big-pickle', 'opencode/Big Pickle'], ['probe/think', 'probe/Think'], ['probe/plain', 'probe/Plain']];
 const EFFORTS = { 'probe/think': [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['default', 'Default']], 'probe/plain': [['default', 'Default']] };
-// The modes: its own, and the one a session's own folder configures with no
-// tool at all.
 const MODES = [['build', 'Build'], ['plan', 'Plan']];
-function toolless(cwd) {
-  try {
-    const { agents } = JSON.parse(fs.readFileSync(path.join(cwd, '.opencode', 'opencode.json'), 'utf8'));
-    const rules = agents['cyfr-check'].permissions;
-    return agents.title.disabled === true && rules.length === 1 && rules[0].action === '*' && rules[0].resource === '*' && rules[0].effect === 'deny';
-  } catch {
-    return false;
-  }
-}
-const modes = () => (session && toolless(session.cwd) ? [...MODES, ['cyfr-check', 'cyfr-check']] : MODES);
 const current = { model: 'opencode/big-pickle', effort: 'default', mode: 'build' };
 
 const out = (message) => process.stdout.write(JSON.stringify(message) + '\n');
@@ -143,7 +127,7 @@ function options() {
     options: choices.map(([value, label]) => ({ value, name: label })) });
   const list = [option('model', 'Model', 'model', MODELS)];
   if (EFFORTS[current.model]) list.push(option('effort', 'Effort', 'thought_level', EFFORTS[current.model]));
-  list.push(option('mode', 'Session Mode', 'mode', modes()));
+  list.push(option('mode', 'Session Mode', 'mode', MODES));
   return list;
 }
 
@@ -272,12 +256,6 @@ function toolCall(id, name, kind, rawInput) {
 }
 
 async function turn(words, texts, earlier) {
-  if (words === 'Reply with the single word OK.') {
-    if (current.mode === 'cyfr-check' && current.model === 'probe/plain' && servers.size === 0 && toolless(session.cwd)) return reply('OK');
-    const id = active;
-    active = null;
-    return fail(id, -32603, 'Internal error: this check could run a tool, or is of another model', { service: 'session' });
-  }
   if (await asks(words)) return undefined;
   if (words.includes('hello')) {
     const end = toolCall(`call_${crypto.randomInt(2 ** 47)}`, 'read', 'read', { path: path.join(home, 'notes.md') });
@@ -361,7 +339,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       return answer(message.id, page.length ? { sessions: page, nextCursor: String(at + 2) } : { sessions: page });
     }
     case 'session/set_config_option': {
-      const choices = { model: MODELS, effort: EFFORTS[current.model] || [], mode: modes() }[p.configId];
+      const choices = { model: MODELS, effort: EFFORTS[current.model] || [], mode: MODES }[p.configId];
       if (!session || p.sessionId !== session.id || !choices?.some(([value]) => value === p.value)) return fail(message.id, -32602, `Invalid params: ${p.configId} not found: ${p.value}`);
       current[p.configId] = p.value;
       if (p.configId === 'model') current.effort = 'default';

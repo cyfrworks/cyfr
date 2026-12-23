@@ -162,8 +162,6 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 		return d.answer(str("id"), str("ask"), str("content"), isError)
 	case "models":
 		return d.models(str("id"))
-	case "check":
-		return d.check(str("id"), str("model"))
 	case "reply":
 		return d.reply(brainwire.ReadReply(members))
 	case "forget":

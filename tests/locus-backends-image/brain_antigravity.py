@@ -23,7 +23,7 @@ exactly its members.
 - `status` is answered from the program's own documented commands, run one
   at a time and gone after: that it is there, its version, its login by
   the exit of `agy login --status` and never its words, and that its driver
-  offers nothing: a `check` is unsupported.
+  offers nothing.
 - A start makes a session with CYFR's server, its model and effort set as
   the session's config options, its first prompt led by the start's
   instructions as embedded context, and `started` names the new session once the stub has
@@ -242,9 +242,6 @@ def main():
                "the listing is the session's models with their levels, and the driver's one access by its mode's name", listed)
         eventually(lambda: not harnesses(stack), "the listing's program to end")
         expect(not home_has(c, f"{CLI}/*/????????-*.db"), "the listing's session is removed")
-        d.send({"t": "check", "id": "chk_1", "model": LISTED[0][0]})
-        expect(d.expect("refused", "a check is refused").get("why") == "unsupported",
-               "a check has no documented way to run with no tool")
 
         # ————— a start, a work and a post —————
         d.send({"t": "start", "gen": 4, "config": {"model": "gemini-3.8-flash", "effort": "medium", "access": "full-access"},

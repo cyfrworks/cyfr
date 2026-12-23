@@ -489,86 +489,10 @@ func TestOpenCodesInstructionsAreTheAssistantsOwnBlock(t *testing.T) {
 	}
 }
 
-// OpenCode's check: one question in a disposable session in a folder of its
-// own, on the model asked, in a mode with no tool (the stand-in answers no
-// other, and none on another model than the one asked), the session shown
-// gone before the answer. A turn that ran a tool, moved to another model,
-// said nothing, failed, ended at a limit, asked the person or never ended
-// did not pass; nor does a model it does not have, or a session whose
-// removal is not shown. Settings it tells of late are awaited as long as the
-// check has time, past which it did not answer in time; one missing from
-// those it told of is not offered, said well before the check's time ends.
-func TestOpenCodesCheckIsOneAnswerWithNoToolAndNothingKept(t *testing.T) {
-	for _, c := range []struct {
-		name, env, value, model string
-		answer                  string
-		why                     any
-		reason                  string
-	}{
-		{"the default", "", "", "", "ready", nil, ""},
-		{"a model", "", "", "probe/think", "ready", nil, ""},
-		{"its folder read late", "FAKE_LATE", "2s", "probe/think", "ready", nil, ""},
-		{"its folder never read", "FAKE_LATE", "never", "probe/think", "refused", nil, "OpenCode did not answer CYFR's check: it did not answer in time."},
-		{"its settings without the mode", "FAKE_LATE", "without", "", "refused", nil, "OpenCode does not offer the mode of CYFR's check, so it was not sent."},
-		{"a model it lacks", "", "", "probe/none", "refused", nil, "OpenCode does not offer the model of CYFR's check, so it was not sent."},
-		{"a tool ran", "FAKE_CHECK", "tool", "", "refused", nil, ""},
-		{"another model", "FAKE_CHECK", "model", "", "refused", nil, ""},
-		{"nothing said", "FAKE_CHECK", "empty", "", "refused", nil, ""},
-		{"a failure", "FAKE_CHECK", "error", "", "refused", nil, ""},
-		{"a limit", "FAKE_CHECK", "stop", "", "refused", nil, ""},
-		{"a question", "FAKE_CHECK", "question", "", "refused", nil, ""},
-		{"no answer", "FAKE_CHECK", "slow", "", "refused", nil, ""},
-		{"kept", "FAKE_DELETE", "keeps", "", "refused", "uncertain", ""},
-		{"removal refused", "FAKE_DELETE", "refuse", "", "refused", "uncertain", ""},
-		{"listing unread", "FAKE_LISTING", "error", "", "refused", "uncertain", ""},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			if c.env != "" {
-				t.Setenv(c.env, c.value)
-			}
-			t.Setenv("TMPDIR", t.TempDir())
-			s := startOpenCode(t, "")
-			if c.value == "slow" || c.value == "never" {
-				s.d.checkWait = 3 * time.Second
-			}
-			s.expect("hello")
-			command := map[string]any{"t": "check", "id": "chk_1"}
-			t.Setenv("FAKE_CHECK_MODEL", "opencode/big-pickle")
-			if c.model != "" {
-				command["model"] = c.model
-				t.Setenv("FAKE_CHECK_MODEL", c.model)
-			}
-			began := time.Now()
-			s.send(command)
-			if e := s.next(); e["t"] != c.answer || e["id"] != "chk_1" || e["why"] != c.why || e["account"] != nil {
-				t.Fatalf("%s: %v, not %s %v", c.name, e, c.answer, c.why)
-			} else if c.reason != "" && e["reason"] != c.reason {
-				t.Fatalf("%s: the person reads %v, not %q", c.name, e["reason"], c.reason)
-			}
-			if kept := fakeSessions(s.home); c.why == nil && len(kept) != 0 {
-				t.Fatalf("no session is left: %v", kept)
-			}
-			log, _ := os.ReadFile(filepath.Join(s.home, "fake-acp.log"))
-			if stopped := c.value == "question" || c.value == "slow"; stopped != strings.Contains(string(log), "\ncancel\ndelete ") {
-				t.Fatalf("a prompt that did not end is cancelled before its session is removed: %q", log)
-			}
-			if c.value == "question" && time.Since(began) > 15*time.Second {
-				t.Fatalf("a question ends the check at once: %s", time.Since(began))
-			}
-			if strings.Contains(string(log), "set model=probe/none") {
-				t.Fatalf("a model it lacks is never asked for: %q", log)
-			}
-			if left, _ := os.ReadDir(os.Getenv("TMPDIR")); len(left) != 0 {
-				t.Fatalf("no folder is left: %v", left)
-			}
-		})
-	}
-}
-
 // OpenCode may answer a session before it has read the folder's own models:
 // a crew member's model it tells of after is started on, and listed.
 func TestOpenCodesModelToldAfterItsSessionIsStartedOnAndListed(t *testing.T) {
-	t.Setenv("FAKE_LATE", "0s")
+	t.Setenv("FAKE_LATE", "1")
 	s := startOpenCode(t, "")
 	freshOpenCode(s, map[string]any{"model": "probe/think", "effort": "high"})
 	s.end()
@@ -577,30 +501,6 @@ func TestOpenCodesModelToldAfterItsSessionIsStartedOnAndListed(t *testing.T) {
 	l.send(map[string]any{"t": "models", "id": "mdl_1"})
 	if models := l.expect("models")["models"].([]any); len(models) != 2 || fmt.Sprint(models[1].(map[string]any)["efforts"]) != "[low high]" {
 		t.Fatalf("the listing has the model told of after: %v", models)
-	}
-}
-
-// The stand-in answers the check in no session that could run a tool: a
-// driver that left out its folder's configuration, its mode or gave a server
-// would be refused, which is what makes the check above one.
-func TestTheStandInsCheckNeedsEachOption(t *testing.T) {
-	whole := opencode.checks.files[".opencode/opencode.json"]
-	for name, files := range map[string]map[string]string{
-		"no configuration": {},
-		"tools allowed":    {".opencode/opencode.json": strings.Replace(whole, "deny", "allow", 1)},
-		"a title asked":    {".opencode/opencode.json": strings.Replace(whole, `"disabled": true`, `"disabled": false`, 1)},
-	} {
-		t.Run(name, func(t *testing.T) {
-			p := *opencode
-			p.checks = &checking{mode: "cyfr-check", files: files}
-			s := startOpenCode(t, "")
-			s.end()
-			c := startDriverWith(t, &p, s.home, func(d *driver) { d.checkWait = 3 * time.Second })
-			t.Setenv("FAKE_CHECK_MODEL", "opencode/big-pickle")
-			c.expect("hello")
-			c.send(map[string]any{"t": "check", "id": "chk_1"})
-			c.expect("refused")
-		})
 	}
 }
 

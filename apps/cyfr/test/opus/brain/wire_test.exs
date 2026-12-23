@@ -29,7 +29,6 @@ defmodule Opus.Brain.WireTest do
     assert v["max_detail_bytes"] == Wire.max_detail_bytes()
     assert v["version_wait_ms"] == Wire.version_wait_ms()
     assert v["update_wait_ms"] == Wire.update_wait_ms()
-    assert v["check_wait_ms"] == Wire.check_wait_ms()
     assert v["status_wait_ms"] == Wire.status_wait_ms()
     assert v["sign_in_word"] == Opus.Programs.Definition.sign_in_word()
 

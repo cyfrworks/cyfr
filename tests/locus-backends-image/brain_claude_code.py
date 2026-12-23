@@ -16,12 +16,11 @@ Every line the driver writes is read against the wire's vectors
 exactly its members.
 
 - Without the SDK the program is there and needs an update: nothing is
-  listed, checked or started. The update fetches it at the pin's version,
+  listed or started. The update fetches it at the pin's version,
   whatever registry the person's npm is set to, and leaves nothing beside it.
-- `status` is answered from the program's own documented commands, `models`
-  from a query that sends nothing and keeps nothing, and `check` from one
-  prompt of the model asked for and no other, run with no tool, server or hook, which
-  leaves no session. No process of any is left.
+- `status` is answered from the program's own documented commands, and `models`
+  from a query that sends nothing and keeps nothing. No process of either is
+  left.
 - A start carries its model, effort, instructions and packs, a post is
   streamed and said whole, its usage each model's, and `idle` names it.
 - CYFR's tools are one server beside the person's own, named as none of
@@ -241,11 +240,10 @@ def main():
             needs = {"program": "outdated", "version": "2.1.353"}
             stands = d.ask("status")
             expect(stands == {"t": "status", "id": "status_1", **needs, "offers": ["update"]}, "without it the program needs an update", stands)
-            for asked in ("models", "check"):
-                refused = d.ask(asked)
-                expect(refused == {"t": "refused", "id": f"{asked}_1", **needs, "reason":
-                                   "Claude Code needs an update; choose Update on the Programs page."},
-                       f"without it no {asked}", refused)
+            refused = d.ask("models")
+            expect(refused == {"t": "refused", "id": "models_1", **needs, "reason":
+                               "Claude Code needs an update; choose Update on the Programs page."},
+                   "without it no listing", refused)
             expect(folder(c, "ls -A .claude .local/share 2>/dev/null; true", owner=owner, home=home) == "", "and nothing of it ran")
             every = "find . -mindepth 1 -not -path './.local/share/cyfr/claude-code*' | sort"
             before = folder(c, f"mkdir -p .local/share/cyfr && {every}", owner=owner, home=home)
@@ -265,23 +263,19 @@ def main():
         plant(c, ".claude.json", json.dumps(THEIRS))
         plant(c, SIGN_IN, '{"FAKE-SIGNIN-CANARY":"the sign-in a person made"}')
 
-        # ————— a status, a listing and a check —————
+        # ————— a status and a listing —————
         d = Driver(c, "brain-one")
         expect(d.hello["v"] == VECTORS["version"] and d.hello["driver"] == "cyfr-claude-code" and len(d.hello["boot"]) == 32,
                "hello names the wire's version, the driver and a boot of its own", d.hello)
         stands = d.ask("status")
         expect(stands == {"t": "status", "id": "status_1", "program": "available", "version": "2.1.353",
-                          "account": "signed_in", "offers": ["update", "check"]},
+                          "account": "signed_in", "offers": ["update"]},
                "it is there, at the version it names, signed in by its own auth status", stands)
         listed = d.ask("models")
         expect([(m["id"], m["efforts"]) for m in listed.get("models", [])] == LISTED
                and listed.get("access") == [{"id": "default", "name": "Default mode"}],
                "the listing is Claude Code's, each model with the efforts it takes, and the driver's one access", listed)
-        for model in ({"model": "fake-haiku"}, {}):
-            plant(c, "check-model", model.get("model", ""))
-            checked = d.ask("check", **model)
-            expect(checked == {"t": "ready", "id": "check_1"}, f"a check of {model or 'the default'} is ready", checked)
-        expect(folder(c, "ls -A .claude") == ".credentials.json", "none of them left a session or anything else")
+        expect(folder(c, "ls -A .claude") == ".credentials.json", "neither left a session or anything else")
         eventually(lambda: not programs(stack), "what each ran to end")
 
         # ————— a start, a work and a post —————
@@ -444,8 +438,6 @@ def main():
         turn, _ = theirs.turn("stp_other", "say hello")
         expect([e["type"] for e in turn if e["t"] == "error"] == ["authentication"] and turn[-1]["stop"] == "error",
                "without a sign-in of its own its turn is refused", turn)
-        refused = theirs.ask("check")
-        expect(refused["t"] == "refused", "and so is its check", refused)
         _, said = d.turn("stp_post_5", "say hello")
         expect(said and f"session {other}" in said[0], "the first's session goes on, signed in", said)
         seen += d.lines + theirs.lines

@@ -249,15 +249,6 @@ func option(options []configOption, category string) *configOption {
 	return nil
 }
 
-// offering is the session's option of `category` where it lists `value`, or
-// nil.
-func offering(options []configOption, category, value string) *configOption {
-	if o := option(options, category); o != nil && o.offers(value) {
-		return o
-	}
-	return nil
-}
-
 // offers says the value is one the option lists, the only ones a client may
 // ask for.
 func (o *configOption) offers(value string) bool {
