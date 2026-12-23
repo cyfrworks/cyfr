@@ -126,10 +126,10 @@ container starts:
   of its origin reading them, and the cache the page filled is not: the
   stopped browser's home is as large as before any page.
 - A window put away and made again of the tabs it was told with, in order
-  and the same one in front, holds the sign-in made in it, and a link that
-  opens a tab opens one beside it: while Chrome
+  and the same one in front, holds the sign-in made in it: while Chrome
   runs on, and when Chrome was told to end right after a sign-in. Made
-  again without its files, a put page says it is not loaded. A fifth
+  again without its files, a put page says it is not loaded. A link that
+  opens a new tab opens it beside the page it is on. A fifth
   thread's window stands in the place of one put away, whose memory is
   measured; and of two athanors' windows of one name, each put away tells
   its own athanor's addresses alone.
