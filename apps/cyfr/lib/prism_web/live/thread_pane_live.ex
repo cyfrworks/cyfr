@@ -2698,9 +2698,11 @@ defmodule PrismWeb.ThreadPaneLive do
             Try again
           </button>
         </p>
+        <%!-- Whom the thread is with: Aqua, and what it runs on beside it, but
+              in a crew member's own thread. --%>
         <div class="aqua-panel-menu-row" title="Aqua or the crew member this thread is on">
-          <span>Aqua or crew member</span>
-          <span class="truncate">
+          <span :if={crew?(@thread)}>Aqua or crew member</span>
+          <span class="truncate" data-test="menu-with">
             {if @roster == [],
               do: "No assistant here",
               else: assistant_label(current_assistant(@assistant, @roster))}

@@ -4958,6 +4958,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert render(pane) =~ "Reading the plan."
       refute has_element?(pane, ~s([id$="-composer"]))
       refute has_element?(pane, "textarea")
+      # Its menu says whom the thread is on.
+      assert has_element?(pane, ~s([id$="-menu"]), "Aqua or crew member")
 
       # A line that still reaches the pane, from a page drawn before, is
       # refused where every send is taken, and writes nothing.

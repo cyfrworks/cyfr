@@ -670,7 +670,22 @@ defmodule PrismWeb.AquaLiveTest do
                Prima.Refusal.message({:aqua_runs_on, :disabled, "explorer"})
              ]
 
-      assert has_element?(view, ~s(#aqua-crew [data-test="crew-attention"]))
+      # Another turned off says so and nothing more, and needs no one.
+      other = "#aqua-card-opencode"
+      assert has_element?(view, other <> " .text-status-warning")
+      assert has_element?(view, line, "2 need attention")
+
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(ctx, %{
+          "action" => "update",
+          "name" => "opencode",
+          "disabled" => true
+        })
+
+      send_update_agents(view, load: true)
+      assert has_element?(view, other <> ~s( [data-test="member-state"]), "Disabled")
+      refute has_element?(view, other <> " .text-status-warning")
+      assert has_element?(view, line, "1 needs attention")
       Cyfr.Test.Sandbox.end_views()
     end
 
