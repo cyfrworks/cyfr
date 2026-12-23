@@ -39,10 +39,10 @@ other console error, fails the run.
 
 `writing.mjs` proves the hook of an answer being written
 (`apps/cyfr/assets/js/hooks/writing_content.js`), which is sent what was
-written since and parses only the end of the text again. Its page stands in
-for LiveView: it draws the element with the text the server holds, sends the
-hook each piece as `aqua:written` and answers `draw_answers` by drawing
-again. After every piece the element must hold exactly what
+written since and draws only the blocks from the first that changed. Its
+page stands in for LiveView: it draws the element as markup with the text
+the server holds, sends the hook each piece as `aqua:written` and answers
+`draw_answers` with the whole text as a piece that begins at 0. After every piece the element must hold exactly what
 `markdown_content.js` makes of the text so far:
 
 - texts of every kind of block a later line can still change (headings,
@@ -52,8 +52,9 @@ again. After every piece the element must hold exactly what
 - 4,000 random texts put together from the marks of Markdown and HTML, the
   same ones every run;
 - a missed piece and a repeated one;
-- text selected in the part before the one being written, which stays
-  selected.
+- text selected in a part that did not change, which stays selected, also
+  as the answer is sent whole again;
+- a link's address and title, against those written out in the proof.
 
 It also measures an update of answers of 3, 10, 30 and 60 KB, the whole
 text parsed and one piece added. The times are recorded and never checked.

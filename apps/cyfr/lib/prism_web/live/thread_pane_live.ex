@@ -1296,7 +1296,7 @@ defmodule PrismWeb.ThreadPaneLive do
   # An answer being written did not follow what the browser holds of it
   # (`WritingContent`).
   def handle_event("draw_answers", _params, socket),
-    do: {:noreply, draw_answers(socket, socket.assigns.partials)}
+    do: {:noreply, resend_answers(socket, socket.assigns.dom, socket.private.partials)}
 
   def handle_event("validate_upload", _params, socket), do: {:noreply, socket}
 
@@ -1315,7 +1315,7 @@ defmodule PrismWeb.ThreadPaneLive do
       ) do
     data = if kind in @row_events, do: files_kept(data, socket.assigns.context), else: data
 
-    before = socket.assigns.partials
+    before = socket.private.partials
     {turn, partials} = streamed({socket.assigns.live_turn_id, before}, kind, data)
 
     {:noreply,
@@ -1680,12 +1680,13 @@ defmodule PrismWeb.ThreadPaneLive do
 
   def streamed(held, _kind, _data), do: held
 
-  # The running turn's text and calls as the pane holds them. The page reads
-  # what it shows of them, never `partials`, so a piece of an answer draws
-  # nothing again.
+  # The running turn's text and calls as the pane holds them. The text is
+  # private to the process, since every change of an assign draws the page
+  # again: a piece of an answer is sent alone (`move_answers/4`).
   defp hold(socket, partials) do
-    assign(socket,
-      partials: partials,
+    socket
+    |> put_private(:partials, partials)
+    |> assign(
       writing?: Aqua.stream_texts(partials) != [],
       calls: running_calls(partials)
     )
@@ -1693,15 +1694,24 @@ defmodule PrismWeb.ThreadPaneLive do
 
   @doc """
   Draw every answer `partials` holds whole, in place of those drawn, in
-  the stream `:answers` that `writing/1` shows: as a page joins or turns to
-  the thread, and when its browser asks (`draw_answers`) because a piece
-  did not follow what it holds. The pane and the panel's floating lines
+  the stream `:answers` that `writing/1` shows, as a page joins or turns to
+  the thread. The pane and the panel's floating lines
   (`PrismWeb.AquaPanelLive`) both draw by it.
   """
   @spec draw_answers(Phoenix.LiveView.Socket.t(), map()) ::
           Phoenix.LiveView.Socket.t()
   def draw_answers(socket, partials),
     do: stream(socket, :answers, Aqua.stream_texts(partials), reset: true)
+
+  @doc """
+  Send every answer drawn under `dom` its whole text, as `partials` holds
+  it, as a piece that begins at 0: when the browser asks (`draw_answers`)
+  because a piece did not follow what it holds.
+  """
+  @spec resend_answers(Phoenix.LiveView.Socket.t(), String.t(), map()) ::
+          Phoenix.LiveView.Socket.t()
+  def resend_answers(socket, dom, partials),
+    do: Enum.reduce(Aqua.stream_texts(partials), socket, &push_written(&2, dom, &1, 0))
 
   @doc """
   Move the answers drawn under `dom` as an event moved the text held from
@@ -1730,20 +1740,23 @@ defmodule PrismWeb.ThreadPaneLive do
           socket
 
         %{^step_id => %{text: held}} ->
-          at = byte_size(held)
-          piece = binary_part(text, at, size - at)
-
-          push_event(socket, "aqua:written", %{
-            id: written_id(dom, answer),
-            at: at,
-            size: size,
-            text: piece
-          })
+          push_written(socket, dom, answer, byte_size(held))
 
         _new ->
           stream_insert(socket, :answers, answer)
       end
     end)
+  end
+
+  defp push_written(socket, dom, %{text: text} = answer, at) do
+    size = byte_size(text)
+
+    push_event(socket, "aqua:written", %{
+      id: written_id(dom, answer),
+      at: at,
+      size: size,
+      text: binary_part(text, at, size - at)
+    })
   end
 
   @doc "The id of an answer's row in the stream `:answers` drawn under `dom`."
@@ -3060,11 +3073,14 @@ defmodule PrismWeb.ThreadPaneLive do
           </li>
         </ul>
 
+        <%!-- Here only while something is written: an empty box at the
+              thread's foot would keep the gap above it. --%>
         <.writing
+          :if={@writing?}
           id={@dom <> "-writing"}
           dom={@dom}
           answers={@streams.answers}
-          class="space-y-4 [&:not(:has(*))]:hidden"
+          class="space-y-4"
         />
 
         <%!-- The turn's, with nothing of it written yet and no step of it
@@ -3820,7 +3836,7 @@ defmodule PrismWeb.ThreadPaneLive do
   @doc """
   The running turn's text as it is being written (`streamed/3`), a line
   for each step that streams, until the row its step writes replaces it.
-  Each is drawn once with the text it has then (`draw_answers/2`), and
+  Each is drawn with the text it has then (`draw_answers/2`), and
   grows in the browser by the pieces it is sent (`move_answers/4`).
   """
   def writing(assigns) do

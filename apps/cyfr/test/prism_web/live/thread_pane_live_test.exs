@@ -6136,16 +6136,20 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       end
 
       told.(:delta, answer.(1, "The answer "))
-      told.(:delta, answer.(2, "is 42."))
-      told.(:tool_activity, listed(turn.id, 1, [ran("Read a file", :running)]))
 
-      # Drawn with the text it began with, it is sent what it grew by alone.
+      # Drawn with the text it began with, it is sent what it grew by, and
+      # nothing else of the page is sent.
       streaming = ~s([id$="-streaming-msg_1"])
       assert has_element?(pane, streaming <> ~s([data-raw-content="The answer "][data-size="11"]))
-      assert_push_event(pane, "aqua:written", %{id: id, at: 11, size: 17, text: "is 42."} = piece)
-      assert map_size(piece) == 4
-      assert String.ends_with?(id, "-streaming-msg_1")
-      assert has_element?(pane, "#" <> id)
+
+      assert [%{e: [["aqua:written", %{id: id} = piece]]} = update] =
+               updates_sent(pane, fn -> told.(:delta, answer.(2, "is 42.")) end)
+
+      assert map_size(update) == 1
+      assert piece == %{id: id, at: 11, size: 17, text: "is 42."}
+      assert has_element?(pane, streaming <> "#" <> id)
+
+      told.(:tool_activity, listed(turn.id, 1, [ran("Read a file", :running)]))
       assert has_element?(pane, @rows, "Read a file")
       refute has_element?(pane, "details")
 
@@ -6155,6 +6159,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       answered = ~s([id$="-msg-#{row.id}"][data-raw-content="The answer is 42."])
       Prima.Test.Wait.wait_until(fn -> not has_element?(pane, streaming) end)
       assert has_element?(pane, answered)
+      # And no empty box below it, whose gap would move it up.
+      refute has_element?(pane, ~s([id$="-writing"]))
       assert has_element?(pane, @rows, "Read a file")
 
       turn_status!(turn, "completed")
@@ -6168,7 +6174,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       refute has_element?(again, @rows)
     end
 
-    test "an answer being written is drawn whole, as the model wrote it, when the browser asks " <>
+    test "an answer being written is sent whole, as the model wrote it, when the browser asks " <>
            "because a piece did not follow what it holds",
          %{conn: conn, athanor: athanor, thread: thread, user: user} do
       pane = open_pane(conn, athanor, thread)
@@ -6193,12 +6199,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert_push_event(pane, "aqua:written", %{at: 17, size: 23, text: " more "})
 
       # Its last space with it: the next piece follows.
-      whole =
-        ~s([id$="-streaming-msg_half"][data-raw-content="Half a thought é more "][data-size="23"])
-
-      refute has_element?(pane, whole)
       render_hook(pane, "draw_answers", %{})
-      assert has_element?(pane, whole)
+      assert_push_event(pane, "aqua:written", %{at: 0, size: 23, text: "Half a thought é more "})
     end
   end
 

@@ -308,7 +308,7 @@ defmodule PrismWeb.AquaPanelLive do
       |> stream(:afloat, [])
       |> assign(:afloat_works, %{})
       |> assign(:afloat_titles, %{})
-      |> assign(:writing, {nil, Aqua.stream_new()})
+      |> put_private(:writing, {nil, Aqua.stream_new()})
       |> stream_configure(:answers, dom_id: &ThreadPaneLive.answer_id("aqua-panel-afloat", &1))
       |> stream(:answers, [])
       # The crew's faces, read as a crew member's line floats.
@@ -578,7 +578,9 @@ defmodule PrismWeb.AquaPanelLive do
         if new?, do: catch_up(socket, today), else: socket
 
       {:error, :not_found} ->
-        assign(socket, day: day, today: nil, unread: 0, cooking: false, today_asks: false)
+        socket
+        |> assign(day: day, today: nil, unread: 0, cooking: false, today_asks: false)
+        |> follow()
 
       {:error, _unread} ->
         socket
@@ -800,7 +802,9 @@ defmodule PrismWeb.AquaPanelLive do
   # After each render the panel follows one thread's events (`follows/1`):
   # open, a workspace thread's steps are read again on them; closed, its
   # new lines float (`afloat/3`). Another thread's stop being followed,
-  # and nothing of it is being written here.
+  # and nothing of it is being written here. What floats of it is taken
+  # away by a render, so where a closed panel's thread changes this is
+  # called before the render too.
   defp follow(%{assigns: %{phase: :ready, followed: before} = assigns} = socket) do
     actor = actor(socket)
 
@@ -905,7 +909,7 @@ defmodule PrismWeb.AquaPanelLive do
 
   defp write_nothing(socket) do
     none = Aqua.stream_new()
-    socket |> assign(:writing, {nil, none}) |> ThreadPaneLive.draw_answers(none)
+    socket |> put_private(:writing, {nil, none}) |> ThreadPaneLive.draw_answers(none)
   end
 
   # A line posted to the chat on screen while the panel is closed floats
@@ -1797,8 +1801,8 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_event("start_group", _params, socket), do: {:noreply, socket}
 
   # As the pane's: a floating answer did not follow what the browser holds.
-  def handle_event("draw_answers", _params, %{assigns: %{writing: {_turn, held}}} = socket),
-    do: {:noreply, ThreadPaneLive.draw_answers(socket, held)}
+  def handle_event("draw_answers", _params, %{private: %{writing: {_turn, held}}} = socket),
+    do: {:noreply, ThreadPaneLive.resend_answers(socket, "aqua-panel-afloat", held)}
 
   def handle_event("dismiss_notice", _params, socket),
     do: {:noreply, assign(socket, :notice, nil)}
@@ -1999,6 +2003,7 @@ defmodule PrismWeb.AquaPanelLive do
       |> reveal(subject)
       |> drop_other_pick(subject)
       |> left_chat(subject)
+      |> follow()
 
     case socket.assigns do
       %{phase: :ready, open: open, menu: menu} = assigns when open or menu ->
@@ -2060,12 +2065,12 @@ defmodule PrismWeb.AquaPanelLive do
         %ThreadEvent{thread_id: id, kind: kind, data: data},
         %{assigns: %{followed: id, open: false}} = socket
       ) do
-    {_turn, before} = socket.assigns.writing
-    {_turn, now} = writing = ThreadPaneLive.streamed(socket.assigns.writing, kind, data)
+    {_turn, before} = socket.private.writing
+    {_turn, now} = writing = ThreadPaneLive.streamed(socket.private.writing, kind, data)
 
     {:noreply,
      socket
-     |> assign(:writing, writing)
+     |> put_private(:writing, writing)
      |> ThreadPaneLive.move_answers("aqua-panel-afloat", before, now)
      |> afloat(kind, data)}
   end

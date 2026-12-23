@@ -4,15 +4,16 @@
 // The hook of an answer being written
 // (apps/cyfr/assets/js/hooks/writing_content.js) in Chromium, beside the
 // markdown hook that draws the finished one. The page stands in for
-// LiveView: it draws the element with the text the server holds, sends the
-// hook each piece as `aqua:written`, and answers `draw_answers` by drawing
-// again. Checked: after every piece the element holds what the markdown
-// hook makes of the text so far, for texts of every kind of block cut
-// everywhere and for random ones; a page that opens or comes back in the
-// middle, a missed piece and a repeated one end in the same; a selection in
-// a finished part stays; no markup offered runs. The time of an update is
-// measured and recorded, not checked. Writes writing.json to /out and exits
-// non-zero on a mismatch.
+// LiveView: it draws the element as markup with the text the server holds,
+// sends the hook each piece as `aqua:written`, and answers `draw_answers`
+// with the whole text as a piece that begins at 0. Checked: after every
+// piece the element holds what the markdown hook makes of the text so far,
+// for texts of every kind of block cut everywhere and for random ones; a
+// page that opens or comes back in the middle, a missed piece and a repeated
+// one end in the same; a link has the address and title its text says; a
+// selection in a part that did not change stays; no markup offered runs. The
+// time of an update is measured and recorded, not checked. Writes
+// writing.json to /out and exits non-zero on a mismatch.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { chromium } from "../browser/lib.mjs";
@@ -23,45 +24,48 @@ const SERVED = /^\/(js\/hooks|vendor)\/[\w.-]+\.(m?js)$/;
 
 const PAGE = `<!doctype html>
 <meta charset="utf-8">
-<div id="whole"></div>
-<div id="answer"></div>
+<div id="host"></div>
+<div id="page"></div>
 <script type="module">
   import MarkdownContent from "/js/hooks/markdown_content.js";
   import WritingContent from "/js/hooks/writing_content.js";
   const bytes = (text) => new TextEncoder().encode(text).length;
-  const whole = document.getElementById("whole");
-  const reader = Object.assign(Object.create(MarkdownContent), {el: whole});
+  const escaped = (text) => text.replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";");
+  const markup = (id, text) =>
+    '<div id="' + id + '" data-raw-content="' + escaped(text) + '" data-size="' + bytes(text) + '"></div>';
+  const host = document.getElementById("host");
   window.wholeOf = (text) => {
-    whole.innerHTML = "";
-    whole.setAttribute("data-raw-content", text.trim());
-    reader.mounted();
-    return whole.innerHTML;
+    host.innerHTML = markup("whole", text.trim());
+    const el = host.firstChild;
+    Object.assign(Object.create(MarkdownContent), {el}).mounted();
+    return el.innerHTML;
   };
 
   // The view's side of one answer: the text it holds, and what it sent.
-  const el = document.getElementById("answer");
-  let held, hook, heard;
+  const page = document.getElementById("page");
+  let el, held, hook, heard;
   window.asked = 0;
-  const draw = () => {
-    el.setAttribute("data-raw-content", held);
-    el.setAttribute("data-size", bytes(held));
+  window.back = () => {
+    const drawn = document.createElement("template");
+    drawn.innerHTML = markup("answer", held);
+    for (const {name, value} of drawn.content.firstChild.attributes) el.setAttribute(name, value);
+    hook.updated();
   };
   window.open_ = (text) => {
     held = text;
-    draw();
+    page.innerHTML = markup("answer", held);
+    el = page.firstChild;
     hook = Object.assign(Object.create(WritingContent), {
       el,
       handleEvent: (name, callback) => { if (name === "aqua:written") heard = callback; },
       pushEvent: (name) => {
         if (name !== "draw_answers") throw new Error("asked " + name);
         window.asked++;
-        draw();
-        hook.updated();
+        heard({id: el.id, at: 0, size: bytes(held), text: held});
       },
     });
     hook.mounted();
   };
-  window.back = () => { draw(); hook.updated(); };
   window.piece = (text, {lost = false, times = 1} = {}) => {
     const at = bytes(held);
     held += text;
@@ -171,10 +175,12 @@ try {
     const letters = await page.evaluate((t) => window.write([...t]), text);
     check(`${name}, letter by letter`, !letters, letters);
     // Opened, or come back to, at each letter, with the rest in one piece.
+    // Markup knows no half of a line's end.
     const middle = await page.evaluate((t) => {
       const letters = [...t];
       for (let n = 0; n <= letters.length; n++) {
         const [head, tail] = [letters.slice(0, n).join(""), letters.slice(n).join("")];
+        if (head.endsWith("\r")) continue;
         for (const way of ["opened", "back"]) {
           window.open_(way === "opened" ? head : head.slice(0, head.length / 2));
           if (way === "back") { window.piece(head.slice(head.length / 2), { lost: true }); window.back(); }
@@ -208,16 +214,36 @@ try {
   check("another answer's piece changes nothing", missed.last === missed.twice.is, missed);
 
   const selected = await page.evaluate(() => {
-    window.open_("First [n] part.\n\nSecond part.\n\nT");
+    window.open_("First part.\n\nSecond part.\n\nT");
     window.piece("he e");
     const range = document.createRange();
     range.selectNodeContents(document.querySelector("#answer p:nth-of-type(2)"));
     getSelection().removeAllRanges();
     getSelection().addRange(range);
-    for (const piece of ["nd", " of it.\n\n", "- a\n", "- b\n\nmore\n\n", "[n]: /notes\n\n", "end"]) window.piece(piece);
-    return { text: getSelection().toString(), link: document.querySelector("#answer a")?.getAttribute("href") };
+    for (const piece of ["nd", " of it.\n\n", "- a\n", "- b\n\nmore\n\n", "end"]) window.piece(piece);
+    const written = getSelection().toString();
+    window.piece(" twice", { times: 2 });
+    window.piece(" lost", { lost: true });
+    window.piece(" and on");
+    return { written, sentAgain: getSelection().toString(), end: document.querySelector("#answer").lastElementChild.textContent };
   });
-  check("text selected in the part before the one being written stays selected", selected.text === "Second part." && selected.link === "/notes", selected);
+  check("text selected in a part that did not change stays selected", selected.written === "Second part.", selected);
+  check("and as the answer is sent whole again", selected.sentAgain === "Second part." && selected.end === "end twice lost and on", selected);
+
+  // Said by hand, so not the two hooks' agreement alone.
+  const LINK = { href: "/a?q=1&sort=2", title: "Rock & Roll", text: "x & y" };
+  for (const [name, text] of [
+    ["a link", '[x & y](/a?q=1&amp;sort=2 "Rock &amp; Roll")'],
+    ["a link defined after it", '[x & y][r]\n\nmore\n\n[r]: /a?q=1&sort=2 "Rock & Roll"\n'],
+  ]) {
+    const link = await page.evaluate((t) => {
+      window.open_("");
+      for (const letter of t) window.piece(letter);
+      const a = document.querySelector("#answer a");
+      return a && { href: a.getAttribute("href"), title: a.title, text: a.textContent };
+    }, text);
+    check(`${name} has the address and title its text says`, JSON.stringify(link) === JSON.stringify(LINK), link);
+  }
 
   const ran = await page.evaluate(() => window.ran === true);
   check("nothing the texts offered ran", !ran);
@@ -227,19 +253,18 @@ try {
     for (const kb of [3, 10, 30, 60]) {
       const text = unit.repeat(Math.ceil((kb * 1024) / unit.length)).slice(0, kb * 1024);
       const [before, after] = await page.evaluate((t) => {
-        const answer = document.getElementById("answer");
         const median = (update) => {
           const times = Array.from({ length: 41 }, (_, n) => {
             const start = performance.now();
             update(n);
-            void answer.offsetHeight;
+            void document.body.offsetHeight;
             return performance.now() - start;
           });
           return times.sort((a, b) => a - b)[20];
         };
-        const whole = document.getElementById("whole");
+        document.getElementById("page").innerHTML = "";
         const parsedWhole = median((n) => window.wholeOf(`${t} w${n}`));
-        whole.innerHTML = "";
+        document.getElementById("host").innerHTML = "";
         window.open_(t);
         return [parsedWhole, median((n) => window.piece(` w${n}`))];
       }, text);
