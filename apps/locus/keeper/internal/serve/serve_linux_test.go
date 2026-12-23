@@ -72,6 +72,14 @@ func TestMain(m *testing.M) {
 		case "limits":
 			fmt.Println(coreLimit())
 			os.Exit(0)
+		case "page":
+			os.Exit(page(os.Args[2], os.Args[3]))
+		case "read":
+			os.Exit(readPage(os.Args[2]))
+		case "door":
+			os.Exit(door(os.Args[2]))
+		case "knock":
+			os.Exit(knock())
 		}
 	}
 	os.Exit(m.Run())

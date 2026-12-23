@@ -407,17 +407,22 @@ func bind(source string, writable bool) error {
 // one onto the space (apps/codex/internal/apparmor/cyfr-locus), made read
 // only by mount_setattr.
 func bindAt(source, target string, writable bool) error {
+	var set uint64
+	if !writable {
+		set = unix.MOUNT_ATTR_RDONLY
+	}
+	return bindWith(source, target, set)
+}
+
+// bindWith is bindAt with the attributes set, beside nosuid.
+func bindWith(source, target string, set uint64) error {
 	if err := os.MkdirAll(target, 0o755); err != nil {
 		return err
 	}
 	if err := mount(source, target, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
 		return err
 	}
-	set := uint64(unix.MOUNT_ATTR_NOSUID)
-	if !writable {
-		set |= unix.MOUNT_ATTR_RDONLY
-	}
-	return setAttr(target, set, true)
+	return setAttr(target, set|unix.MOUNT_ATTR_NOSUID, true)
 }
 
 // buildFiles builds the space's files under Root and pivots into them: the
@@ -425,7 +430,8 @@ func bindAt(source, target string, writable bool) error {
 // gives a space; a fresh /proc of the space's processes; a read-only sysfs
 // and, read-only, the cgroup tree whose root is the space's own group; its
 // own /dev with the container's few device nodes, its own terminals and
-// /dev/shm; its own /tmp, /var/tmp and /run; its home, writable, at its
+// /dev/shm; its own /tmp, /var/tmp and /run, the first two, and the sysfs,
+// those of its person's network where it shares them; its home, writable, at its
 // path, the only home it sees, and a kept home's work folder, writable, at
 // home.WorkPath: nothing else of the kept homes' root, so no other home,
 // no other disk and no record; given packs, its person's pack generation
@@ -439,9 +445,17 @@ func bindAt(source, target string, writable bool) error {
 func buildFiles(spec Spec) error {
 	own, work, packs, machine := spec.Home, spec.Work, spec.Packs, spec.Machine
 	covered := spec.KeptRoot != "" && !keptOut[strings.SplitN(strings.TrimPrefix(spec.KeptRoot, "/"), "/", 2)[0]]
+	sys := -1
 	steps := []func() error{
 		func() error { return mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, "") },
-		func() error { return mount("space", Root, "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "mode=0755,size=4m") },
+		func() (err error) {
+			if spec.Shared != "" {
+				if sys, err = unix.Open(sysMount, unix.O_PATH|unix.O_CLOEXEC, 0); err != nil {
+					return fmt.Errorf("the network's /sys: %w", err)
+				}
+			}
+			return mount("space", Root, "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "mode=0755,size=4m")
+		},
 		bindContainerRoot,
 		func() error {
 			if !covered {
@@ -460,7 +474,18 @@ func buildFiles(spec Spec) error {
 		},
 		func() error { return spaceProc(machine != "") },
 		func() error {
-			if err := mount("sysfs", Root+"/sys", "sysfs", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC|unix.MS_RDONLY, ""); err != nil {
+			if spec.FirstPID == 0 {
+				return nil
+			}
+			return os.WriteFile(Root+"/proc/sys/kernel/ns_last_pid", []byte(strconv.Itoa(spec.FirstPID)), 0)
+		},
+		func() error {
+			if sys >= 0 {
+				if err := bindAt("/proc/self/fd/"+strconv.Itoa(sys), Root+"/sys", false); err != nil {
+					return err
+				}
+				_ = unix.Close(sys)
+			} else if err := mount("sysfs", Root+"/sys", "sysfs", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC|unix.MS_RDONLY, ""); err != nil {
 				return err
 			}
 			if err := mount("cgroup2", Root+"/sys/fs/cgroup", "cgroup2", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
@@ -472,6 +497,12 @@ func buildFiles(spec Spec) error {
 			for _, t := range []struct{ dir, opts string }{
 				{"tmp", scratchOpts(spec.Memory)}, {"var/tmp", scratchOpts(spec.Memory)}, {"run", "mode=0755,size=16m"}, {"dev", "mode=0755,size=64k"},
 			} {
+				if from, ok := home.SharedAt(spec.Shared, t.dir); ok {
+					if err := bindWith(from, filepath.Join(Root, t.dir), unix.MOUNT_ATTR_NODEV); err != nil {
+						return err
+					}
+					continue
+				}
 				flags := uintptr(unix.MS_NOSUID | unix.MS_NODEV)
 				if t.dir == "dev" {
 					flags = unix.MS_NOSUID

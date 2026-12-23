@@ -462,6 +462,12 @@ func (s *server) startKeptSpawn(c *client, req *protocol.Request, reach string, 
 	}
 
 	s.madeIn(req.Place, sp)
+	if req.Shared && !e.listed {
+		if err := s.join(sp, whose); err != nil {
+			s.log.Error("spawn %s on kept uid %d: %v", req.ID, uid, err)
+			return sp, protocol.CodeExecFailed
+		}
+	}
 	if code, err := s.launch(sp, req, e); err != nil {
 		s.log.Error("spawn %s on kept uid %d: %v", req.ID, uid, err)
 		return sp, code
@@ -735,7 +741,11 @@ func (s *server) retireKept(sp *spawn, grace time.Duration, notify bool) {
 			}
 			// Its processes are gone, or past their group's kill: its route
 			// carries nothing more.
-			s.withdrawRoute(sp.id, &sp.route)
+			if sp.shared != nil {
+				s.part(sp)
+			} else {
+				s.withdrawRoute(sp.id, &sp.route)
+			}
 			// The relay ends as a pooled spawn's does (retire): at its
 			// reader's taking the last byte or closing, never cut here.
 			if sp.relay != nil {

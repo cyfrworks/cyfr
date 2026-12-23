@@ -18,7 +18,7 @@
 //	{"v":13,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
 //	{"v":13,"type":"drop","place":…}
 //	{"v":13,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
-//	{"v":13,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
+//	{"v":13,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
 //	{"v":13,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
 //	{"v":13,"type":"resize","spawn_id":…,"rows":…,"cols":…}
 //	{"v":13,"type":"release","spawn_id":…,"grace_ms":…}
@@ -192,19 +192,25 @@
 // IPC namespace cloned for it, whose only mapping is its uid and gid to
 // themselves, so the command keeps its uid, its home and its cgroup, holds
 // no capability in any of the five sets, runs with no_new_privs under a
-// filter that refuses every namespace and mount, and shares no abstract
-// socket or System V object with anything else. What the space reaches is
+// filter that refuses every namespace and mount, and shares no System V
+// object with anything else and no abstract socket outside its network.
+// What the space reaches is
 // its pool's (`--pool <name>:<first>-<last>:<reach>` on the keeper's command
 // line, package pool): a relay pool's space has its loopback down and no
 // route, so a descriptor it inherited is its only way out; a routed pool's
-// space has its own loopback, which no other space shares, and the one
-// route its island's guard makes for it (package guard), whose resolver
-// answers at 127.0.0.11:53 in the space itself.
+// space has its own loopback, which no other space shares but its person's
+// where the spawn is `shared`, and the one route its island's guard makes
+// for it (package guard), whose resolver answers at 127.0.0.11:53 in the
+// space itself.
 //
 // A spawn's `home_mode` is HomeScratch, today's home scrubbed at
 // retirement, or HomeKept, a home that outlives the spawn: absent reads as
 // HomeScratch. A kept spawn names its kept home by its id, `home`, and may
-// bound it by `home_max_bytes`; both are refused without HomeKept. A
+// bound it by `home_max_bytes`; both are refused without HomeKept, as is
+// `shared`: a kept spawn that carries it true is in one network with every
+// other such spawn of its person and sees their one /tmp and /var/tmp, from
+// the first of them to the last one's end, unless it names `hosts`, which
+// keep it in a network of its own. A
 // spawn's `pty` asks for a pseudo-terminal of its `rows` and `cols`,
 // exactly those two members, each 1..MaxPtySize; absent, the spawn has
 // none. The `home_make`, `home_measure`, `home_reset` and `home_retire`
@@ -784,6 +790,9 @@ type Request struct {
 	// HomeMaxBytes is set only on a HomeKept spawn.
 	HomeMode     string  `json:"home_mode,omitempty"`
 	HomeMaxBytes *uint64 `json:"home_max_bytes,omitempty"`
+	// Shared has a HomeKept spawn that names no hosts share its person's one
+	// network and temporary files.
+	Shared bool `json:"shared,omitempty"`
 	// Home is the id of the kept home a HomeKept spawn or a home request
 	// names (home.ValidID).
 	Home string `json:"home,omitempty"`
@@ -1172,8 +1181,8 @@ func validateAthanorMax(req *Request) error {
 }
 
 func validateSpawn(req *Request) error {
-	if !req.only("id", "place", "pool", "argv", "env", "rlimits", "control", "attach", "home_mode", "home", "home_max_bytes", "pty", "hosts", "packs") {
-		return errors.New("spawn carries only id, place, pool, argv, env, rlimits, control, attach, home_mode, home, home_max_bytes, pty, hosts and packs")
+	if !req.only("id", "place", "pool", "argv", "env", "rlimits", "control", "attach", "home_mode", "home", "home_max_bytes", "shared", "pty", "hosts", "packs") {
+		return errors.New("spawn carries only id, place, pool, argv, env, rlimits, control, attach, home_mode, home, home_max_bytes, shared, pty, hosts and packs")
 	}
 	if p := req.Packs; p != nil && (!athanorPattern.MatchString(p.Athanor) || !digestPattern.MatchString(p.Digest)) {
 		return errors.New("packs must name an athanor and a set digest")
@@ -1239,8 +1248,8 @@ func validateHome(req *Request) error {
 	}
 	switch mode {
 	case HomeScratch:
-		if req.present["home"] || req.present["home_max_bytes"] {
-			return errors.New("home and home_max_bytes need home_mode " + HomeKept)
+		if req.present["home"] || req.present["home_max_bytes"] || req.present["shared"] {
+			return errors.New("home, home_max_bytes and shared need home_mode " + HomeKept)
 		}
 		return nil
 	case HomeKept:
