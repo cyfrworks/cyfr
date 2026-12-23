@@ -281,7 +281,7 @@ defmodule PrismWeb.SetUpComponent do
   def unnamed?(ctx, name) do
     known = Aqua.known_program(ctx, %{"program" => name})
 
-    match?(%{listing: nil, program: :available}, known) and known.account != :signed_out and
+    match?(%{listing: nil, program: :available}, known) and not Aqua.signed_out?(known) and
       Aqua.model_named?(ctx, name)
   end
 

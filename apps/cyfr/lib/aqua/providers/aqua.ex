@@ -1950,6 +1950,7 @@ defmodule Aqua.Providers.Aqua do
       tools_mode: :automatic,
       prompt: nil,
       member: nil,
+      of_thread: false,
       holder: nil
     }
 

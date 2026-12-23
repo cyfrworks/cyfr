@@ -359,8 +359,13 @@ defmodule Arca.WorkspaceStorageTest do
     assert {:ok, %{tags: nil}} = Threads.get(actor, open!(actor, daily).id)
 
     {:ok, crew} = Threads.crew_thread(actor, workspace.id, "planner")
-    assert {:error, :not_a_workspace} = Threads.tag_workspace(actor, daily.id, ["moon"])
-    assert {:error, :not_a_workspace} = Threads.tag_workspace(actor, crew.id, ["moon"])
+
+    assert {:error, :not_a_workspace} =
+             Threads.change_workspace(actor, daily.id, %{tags: ["moon"]})
+
+    assert {:error, :not_a_workspace} =
+             Threads.change_workspace(actor, crew.id, %{tags: ["moon"]})
+
     refused_by_check!(daily.id, tags: ["moon"])
     refused_by_check!(crew.id, tags: ["moon"])
 

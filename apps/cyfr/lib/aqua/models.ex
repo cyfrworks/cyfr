@@ -299,6 +299,14 @@ defmodule Aqua.Models do
 
   def known_program(%Context{}, _agent), do: nothing_known()
 
+  @doc """
+  Whether a program, by what is known of it (`known_program/2`, nil where
+  nothing is), said it is signed out, the one thing that keeps an agent off
+  it: never one not yet asked, and never one that could not say.
+  """
+  @spec signed_out?(known() | nil) :: boolean()
+  def signed_out?(known), do: match?(%{account: :signed_out}, known)
+
   @doc "What `known_program/2` answers where nothing is known."
   @spec nothing_known() :: known()
   def nothing_known, do: Map.put(Opus.Brain.nothing_known(), :shipped, nil)

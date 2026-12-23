@@ -638,7 +638,7 @@ defmodule PrismWeb.AquaLive do
   def handle_info({:ask_programs, names}, socket) do
     items =
       Enum.flat_map(names, fn name ->
-        if known(socket, name).account == :signed_out,
+        if Aqua.signed_out?(known(socket, name)),
           do: [{:ask, name, :press}, {:list, name}],
           else: [{:list, name}]
       end)

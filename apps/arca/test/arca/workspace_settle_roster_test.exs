@@ -139,12 +139,12 @@ defmodule Arca.WorkspaceSettleRosterTest do
     {"Arca.ThreadStorage", "mark_read/3"} =>
       "the person's read mark: no turn and no row's kind, sender or status",
     {"Arca.ThreadStorage", "name_workspace/4"} =>
-      "a workspace thread's canvas, title and tags: no column the rule reads",
+      "a workspace thread's canvas, title, tags and crew member: no column the rule reads",
     {"Arca.ThreadStorage", "retire/2"} =>
       "an idle crew thread's retired_at, refused while work remains in it: no turn ends, " <>
         "and the rule reads no retirement",
-    {"Arca.ThreadStorage", "tag_workspace/3"} =>
-      "a workspace thread's tags, or a thread made with no turn: no column the rule reads",
+    {"Arca.ThreadStorage", "change_workspace/3"} =>
+      "a workspace thread's tags and crew member: no column the rule reads",
     {"Arca.TurnStorage", "carry/3"} => "a step carried by a brain's session: no turn's status",
     {"Arca.TurnStorage", "uncarry/3"} => "a step's carry released: no turn's status",
     {"Arca.TurnStorage", "close_step/4"} =>
