@@ -815,6 +815,24 @@ A schedule's `input` is the call it makes, `{"function": …, "args": {…}}`, r
 
 **Waking on news:** a function whose answer is a record with a field `news: option<string>` tells news (see the [Reagent Guide](reagent-guide.md)), and a schedule of one can wake a thread with it: `wake: true` at `create` or `update`, a tick on the Schedules page that stands on for such a function. A text other than the last the schedule told starts one turn, of Aqua or of the crew member whose turn asked for the schedule, in the workspace thread it was asked for in or else the person's daily thread; no news, the same news again and a failed run start none. Such a schedule is its person's: only they, signed in or through their turn, set `wake` or change what the schedule runs or when. `wake` of any other function is refused. Where a function that wakes answers an `err`, the fire counts as failed.
 
+The shipped `r:local.github-actions` tells such news of GitHub's checks. These arguments of `create` follow one workflow on a branch, every five minutes:
+
+```json
+{
+  "action": "create",
+  "name": "cpython-tests",
+  "cron_expression": "*/5 * * * *",
+  "reference": "r:local.github-actions:1.0.0",
+  "input": {
+    "function": "api#look",
+    "args": {"repository": "python/cpython", "follow": {"branch": "main"}, "workflow": "Tests"}
+  },
+  "wake": true
+}
+```
+
+`follow` is one of `{"branch": …}`, `{"pull-request": …}`, `{"commit": …}` and `{"run": …}`; without `workflow` every run counts, and `"use-key": true` sends the person's GitHub key, which a private repository needs.
+
 **What it may do:** the Schedules page asks, with the schedule, each line the reagent's manifest reaches: always for this schedule, one time, or left to the run, which stops at it. One time ends when the second run is due, so that run asks again; a schedule given another time asks again as well.
 
 **Changing, listing and deleting through the tool:** `update` names the `definition` the caller read (`get` and `list` answer it) and is refused when the schedule changed since, or when it names none; what it does not name it leaves as it stands. `list` answers a page, newest made first, with `more` (whether more remain) and `next_offset` (the `offset` to ask for next); `order: "next_run"` lists the active schedules that will run, soonest of all first. `delete` and the `feed` tool's `remove` answer what they took, by id and name; at a terminal the command line shows the act's sentence and asks for the schedule's name or the feed's binding typed before either destroys, and a script with no terminal runs unasked and prints what went.

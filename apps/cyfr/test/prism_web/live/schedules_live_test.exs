@@ -797,6 +797,50 @@ defmodule PrismWeb.SchedulesLiveTest do
     assert {:ok, %{maker: "aqua", thread_id: ^thread}} = schedule(ctx, params)
   end
 
+  # The shipped watcher of GitHub's checks, asked for as its own example asks.
+  test "a watch of a public repository's checks opens filled in, and is made to wake once allowed",
+       %{conn: conn, ctx: ctx} do
+    Cyfr.Test.SeedBundle.lay!(["github-actions"])
+    %{manifest: manifest} = unit = Cyfr.Test.SeedBundle.local_unit!("r", "github-actions")
+    segments = Compendium.EntryPath.version_dir("r", "local", unit.name, unit.version)
+    :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), segments)
+    {:ok, _} = Compendium.Registry.register_from_arca(ctx, segments)
+
+    [%{"args" => args}] =
+      Enum.filter(manifest["examples"]["api#look"], &is_map_key(&1["args"], "workflow"))
+
+    watch = %{
+      "name" => "checks",
+      "reference" => "#{unit.ref}:#{unit.version}",
+      "function" => "api#look",
+      "args" => Jason.encode!(args)
+    }
+
+    offer = watch |> offer() |> Map.put("wake", "true")
+    {view, _html} = mount_athanor(conn, "/schedules?" <> URI.encode_query(offer))
+    assert has_element?(view, "#schedule-wake[checked]")
+    line = ~s([data-line="http api.github.com"] select)
+    assert has_element?(view, line <> " option[value=always]")
+
+    [name] =
+      view |> element(line) |> render() |> LazyHTML.from_fragment() |> LazyHTML.attribute("name")
+
+    view |> form("#schedule-form", %{name => "always"}) |> render_submit()
+
+    assert {:ok, %{wake: true, input: input} = made} = schedule(ctx, watch)
+    assert Jason.decode!(input) == %{"function" => "api#look", "args" => args}
+    caller = "schedule:" <> made.id
+
+    assert {:ok, [%{line: "http api.github.com", caller: ^caller, effect: "allow", until: nil}]} =
+             Arca.Questions.standing(
+               Sanctum.Context.actor(ctx),
+               ctx.user_id,
+               "local",
+               "r",
+               unit.name
+             )
+  end
+
   describe "a line for Aqua" do
     test "the form takes a line in place of a reagent and a call, and the schedule holds it",
          %{view: view, ctx: ctx, params: params} do

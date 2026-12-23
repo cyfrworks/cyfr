@@ -66,7 +66,7 @@ References: `r:publisher.name:version`, the kind's letter first; `t:` names a ti
 
 ## On a Schedule
 
-A schedule runs one function with fixed arguments, and nobody watches the run. To follow something and speak only when there is something to say, write one function that looks once and answers a record with `news: option<string>` (alone, or as a result's `ok`), and set the schedule with `wake: true`: CYFR keeps the last text and wakes the thread only with another one.
+A schedule runs one function with fixed arguments, and nobody watches the run. To follow something and speak only when there is something to say, write one function that looks once and answers a record with `news: option<string>` (alone, or as a result's `ok`), and set the schedule with `wake: true`: CYFR keeps the last text and wakes the thread only with another one. `r:local.github-actions`, which CYFR ships, is one: it follows the checks of a pull request, a branch, a commit or a run on GitHub, so use it for those.
 
 - `news` says how things stand now, whole, or null while there is nothing to act on. No time and no moving count in it: the same standing gives the same text.
 - What went wrong is an `err`, never news.

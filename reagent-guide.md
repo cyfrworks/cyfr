@@ -1303,35 +1303,35 @@ A person puts any function of a reagent on a schedule (see the [Integration Guid
 
 **News.** A schedule can wake the thread it was set from, once for each piece of news its reagent finds. The function says so by its type alone: its answer is a record with a field `news: option<string>`, by itself or as the `ok` of a `result`.
 
+`r:local.github-actions`, which CYFR ships, is such a reagent: it follows GitHub Actions. Its function, shortened from the `wit/world.wit` in its folder:
+
 ```wit
+variant subject {
+    pull-request(u32),
+    branch(string),
+    commit(string),
+    run(u64),
+}
+
 record standing {
-    /// What to tell whoever waits, or null while there is nothing to say.
+    /// What to tell a person who waits, or null while there is nothing.
     news: option<string>,
     /// How things stand now, in one line.
     says: string,
+    runs: list<run>,
+    under-way: u32,
 }
 
-/// How the build of `branch` stands, and the news in it.
-look: async func(branch: string) -> result<standing, failure>;
+look: async func(repository: string, follow: subject, workflow: option<string>, use-key: option<bool>) -> result<standing, failure>;
 ```
+
+The [Integration Guide](integration-guide.md) shows a schedule of it.
 
 - **`news` says how things stand now, whole**, not the last event. A newer text takes the place of one that still waits to be told, so whoever reads it must be able to act on it alone.
 - **The same standing gives the same text.** The schedule keeps the last text it told and tells only another one: a time, a count that moves or an order that changes in it wakes the thread at every run.
 - **Null while there is nothing to act on.** A null wakes nobody and forgets nothing: the text told before it is not told again after it.
 - **An `err` is no news.** It is why there is no answer, and it fails the run on the schedule, where its person sees it.
 - At most 4,000 characters are told. Aqua reads them as text from outside, never as the person's word.
-
-```rust
-async fn look(branch: String) -> Result<Standing, Failure> {
-    let build = ci::newest(&branch).await?;
-    let news = match build.state {
-        State::UnderWay => None,
-        State::Passed => Some(format!("The build of {} on {branch} passed.", build.commit)),
-        State::Failed => Some(format!("The build of {} on {branch} failed: {}", build.commit, build.address)),
-    };
-    Ok(Standing { news, says: build.in_a_line() })
-}
-```
 
 **Remembering between runs.** A run starts with nothing of the one before. To say what is new, keep nothing: answer how things stand, and the schedule compares. For anything else keep a file under `data/`: all of the athanor's runs of the reagent share it, two of them may overlap, and there is no write that depends on what was read, so give each thing followed a file of its own and write it whole.
 
