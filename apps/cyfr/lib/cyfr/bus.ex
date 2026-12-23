@@ -97,7 +97,6 @@ defmodule Cyfr.Bus do
     Progress,
     Prompt,
     Request,
-    ScheduleCompleted,
     ScheduleTurnDue,
     ScheduleRun,
     Schedules,
@@ -739,7 +738,6 @@ defmodule Cyfr.Bus do
         "Aqua.Crew",
         "Aqua.PageCalls",
         "Aqua.RunnerRecovery",
-        "Aqua.ScheduleNotes",
         "Aqua.ScheduleTurns",
         "Cyfr.RetentionScheduler",
         "Cyfr.StandingWatch",
@@ -761,18 +759,6 @@ defmodule Cyfr.Bus do
       producers: ["Emissary.Web.HealthController"],
       consumers: ["Emissary.Web.HealthController"],
       reason: "a prober's round trip to itself; no tenant data crosses it"
-    },
-    %{
-      key: :schedule_completions,
-      scope: :global,
-      struct: ScheduleCompleted,
-      match: {:exact, "cyfr:schedule_completions"},
-      template: "cyfr:schedule_completions",
-      producers: ["Opus.Schedules.Scheduler"],
-      consumers: ["Aqua.ScheduleNotes"],
-      reason:
-        "a committed completion of any athanor's schedule; it only wakes the consumer, " <>
-          "which drains that athanor's notes"
     },
     %{
       key: :schedule_turns,
@@ -1204,10 +1190,6 @@ defmodule Cyfr.Bus do
   @doc "A health probe's round trip (`Cyfr.Bus.Ping`)."
   @spec health_check(term()) :: String.t()
   def health_check(nonce), do: "health_check:#{nonce}"
-
-  @doc "A committed schedule completion (`Cyfr.Bus.ScheduleCompleted`)."
-  @spec schedule_completions() :: String.t()
-  def schedule_completions, do: "cyfr:schedule_completions"
 
   @doc "A committed claim of a schedule's Aqua line (`Cyfr.Bus.ScheduleTurnDue`)."
   @spec schedule_turns() :: String.t()

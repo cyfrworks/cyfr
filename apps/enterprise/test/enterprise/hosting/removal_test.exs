@@ -149,20 +149,13 @@ defmodule Enterprise.Hosting.RemovalTest do
     athanor = "ath_outbox"
 
     record =
-      Prima.OutboxRecord.schedule_outcome(%{
-        occurrence: %{
-          id: "occ_removal",
-          athanor_id: athanor,
-          scheduled_for: ~U[2026-10-16 12:00:00.000000Z],
-          execution_id: "exec_removal",
-          note_revision_read: nil
-        },
-        schedule: %{
-          id: "sched_removal",
-          updated_at: ~U[2026-10-16 12:00:01.000001Z]
-        },
-        keep: {true, "nightly"},
-        output: %{"rows" => 1}
+      Prima.OutboxRecord.workspace_open(%{
+        athanor_id: athanor,
+        workspace_id: "thr_removal",
+        opening_id: "msg_opening",
+        inserted_at: ~U[2026-10-16 12:00:00.000000Z],
+        person_id: "usr_opener",
+        origin: :interactive
       })
 
     :ok =

@@ -423,8 +423,7 @@ defmodule Opus.Schedules.ProviderTest do
             "name" => "answers",
             "cron_expression" => "*/5 * * * *",
             "reference" => "r:local.test:1.0.0",
-            "input" => @call,
-            "metadata" => %{"by" => "test"}
+            "input" => @call
           })
         )
 
@@ -530,43 +529,17 @@ defmodule Opus.Schedules.ProviderTest do
       assert result.schedule_id != nil
     end
 
-    test "creates with input and metadata", %{ctx: ctx} do
+    test "creates with input", %{ctx: ctx} do
       args = %{
         "action" => "create",
         "name" => "test-with-input",
         "cron_expression" => "0 * * * *",
         "reference" => "r:local.test:1.0.0",
-        "input" => %{"function" => "api#run", "args" => %{"trap" => false}},
-        "metadata" => %{"env" => "test"}
+        "input" => %{"function" => "api#run", "args" => %{"trap" => false}}
       }
 
       assert {:ok, result} = Provider.handle("schedule", ctx, args)
       assert result.input == %{"function" => "api#run", "args" => %{"trap" => false}}
-      assert result.metadata == %{"env" => "test"}
-    end
-
-    # A caller that cannot send a null clears metadata with an empty object.
-    test "an update's empty metadata clears it, and its declaration takes no null", %{ctx: ctx} do
-      {:ok, %{schedule_id: id}} =
-        Provider.handle(
-          "schedule",
-          ctx,
-          Map.put(schedule_args("cleared-metadata"), "metadata", %{"keep_outcome" => true})
-        )
-
-      clear = %{
-        "action" => "update",
-        "schedule_id" => id,
-        "metadata" => %{},
-        "definition" => read!(ctx, id)
-      }
-
-      assert {:ok, _} = cast(clear)
-      assert {:ok, %{metadata: nil}} = Provider.handle("schedule", ctx, clear)
-      {:ok, row} = Arca.CronSchedule.get_by_id_or_name(Context.actor(ctx), id)
-      assert row.metadata == nil
-
-      assert {:error, _} = cast(%{clear | "metadata" => nil})
     end
 
     test "rejects invalid cron expression", %{ctx: ctx} do
@@ -1765,7 +1738,7 @@ defmodule Opus.Schedules.ProviderTest do
       {:ok, %{schedule_id: id}} = Provider.handle("schedule", ctx, schedule_args("compared"))
 
       for {first, second} <- [
-            {%{"metadata" => %{"note_name" => "A"}}, %{"metadata" => %{"note_name" => "B"}}},
+            {%{"missed_runs" => "catch_up", "catch_up_limit" => 2}, %{"missed_runs" => "skip"}},
             {%{"concurrency" => "allow"}, %{"concurrency" => "forbid"}}
           ] do
         read = read!(ctx, id)

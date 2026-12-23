@@ -4,7 +4,7 @@
 defmodule Arca.Schemas.ConsumerReceipt do
   @moduledoc """
   Ecto schema for the `consumer_receipts` table: what one consumer did with
-  one source revision (`applied`, `superseded`, `conflict` or `refused`),
+  one source revision (`applied`, `superseded` or `refused`),
   written in the transaction that applied it.
   """
 

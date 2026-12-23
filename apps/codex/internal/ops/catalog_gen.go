@@ -6710,8 +6710,6 @@ type ScheduleCreateArgs struct {
 	Wake Field[bool] `json:"wake,omitzero"`
 	// create, signed in: the turn of yours that asked for this schedule, whose thread and agent it is set for
 	AskedByTurn Field[string] `json:"asked_by_turn,omitzero"`
-	// Optional metadata (create/update); an empty object is none, and clears it at update. `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
-	Metadata Field[map[string]any] `json:"metadata,omitzero"`
 	// Whether a due occurrence runs while another of this schedule is still open (default forbid)
 	Concurrency Field[string] `json:"concurrency,omitzero"`
 	// What becomes of due times the server missed (create/update): skip them (default), or catch_up on up to catch_up_limit of them, oldest first
@@ -6916,15 +6914,13 @@ type ScheduleUpdateArgs struct {
 	Input Field[map[string]any] `json:"input,omitzero"`
 	// true wakes the thread the schedule was set from, or your daily thread, when its reagent finds news: the function answers a record with a field news, option<string>, and a text other than the last it told starts a turn there. Default false (create/update)
 	Wake Field[bool] `json:"wake,omitzero"`
-	// Optional metadata (create/update); an empty object is none, and clears it at update. `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
-	Metadata Field[map[string]any] `json:"metadata,omitzero"`
 	// Whether a due occurrence runs while another of this schedule is still open (default forbid)
 	Concurrency Field[string] `json:"concurrency,omitzero"`
 	// What becomes of due times the server missed (create/update): skip them (default), or catch_up on up to catch_up_limit of them, oldest first
 	MissedRuns Field[string] `json:"missed_runs,omitzero"`
 	// How many missed times one catch-up fires, 1 to 24 (create/update; required with catch_up, refused with skip; null is no limit)
 	CatchUpLimit Field[*int] `json:"catch_up_limit,omitzero"`
-	// The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, chat, metadata, overlapping runs or missed-run policy; a fire or a pause does not move it
+	// The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, chat, overlapping runs or missed-run policy; a fire or a pause does not move it
 	Definition string `json:"definition"`
 }
 
@@ -16670,7 +16666,6 @@ type ScheduleCreateAnswer struct {
 	// The schedule's definition as read
 	Definition   string                          `json:"definition"`
 	Input        json.RawMessage                 `json:"input"`
-	Metadata     json.RawMessage                 `json:"metadata"`
 	Status       ScheduleCreateAnswerStatus      `json:"status"`
 	Concurrency  ScheduleCreateAnswerConcurrency `json:"concurrency"`
 	MissedRuns   ScheduleCreateAnswerMissedRuns  `json:"missed_runs"`
@@ -16756,7 +16751,6 @@ type ScheduleGetAnswer struct {
 	// The schedule's definition as read
 	Definition   string                       `json:"definition"`
 	Input        json.RawMessage              `json:"input"`
-	Metadata     json.RawMessage              `json:"metadata"`
 	Status       ScheduleGetAnswerStatus      `json:"status"`
 	Concurrency  ScheduleGetAnswerConcurrency `json:"concurrency"`
 	MissedRuns   ScheduleGetAnswerMissedRuns  `json:"missed_runs"`
@@ -16842,7 +16836,6 @@ type ScheduleListAnswerSchedulesItem struct {
 	// The schedule's definition as read
 	Definition   string                                     `json:"definition"`
 	Input        json.RawMessage                            `json:"input"`
-	Metadata     json.RawMessage                            `json:"metadata"`
 	Status       ScheduleListAnswerSchedulesItemStatus      `json:"status"`
 	Concurrency  ScheduleListAnswerSchedulesItemConcurrency `json:"concurrency"`
 	MissedRuns   ScheduleListAnswerSchedulesItemMissedRuns  `json:"missed_runs"`
@@ -16910,7 +16903,6 @@ type SchedulePauseAnswer struct {
 	// The schedule's definition as read
 	Definition   string                         `json:"definition"`
 	Input        json.RawMessage                `json:"input"`
-	Metadata     json.RawMessage                `json:"metadata"`
 	Status       SchedulePauseAnswerStatus      `json:"status"`
 	Concurrency  SchedulePauseAnswerConcurrency `json:"concurrency"`
 	MissedRuns   SchedulePauseAnswerMissedRuns  `json:"missed_runs"`
@@ -16978,7 +16970,6 @@ type ScheduleReResolveAnswer struct {
 	// The schedule's definition as read
 	Definition   string                             `json:"definition"`
 	Input        json.RawMessage                    `json:"input"`
-	Metadata     json.RawMessage                    `json:"metadata"`
 	Status       ScheduleReResolveAnswerStatus      `json:"status"`
 	Concurrency  ScheduleReResolveAnswerConcurrency `json:"concurrency"`
 	MissedRuns   ScheduleReResolveAnswerMissedRuns  `json:"missed_runs"`
@@ -17046,7 +17037,6 @@ type ScheduleResumeAnswer struct {
 	// The schedule's definition as read
 	Definition   string                          `json:"definition"`
 	Input        json.RawMessage                 `json:"input"`
-	Metadata     json.RawMessage                 `json:"metadata"`
 	Status       ScheduleResumeAnswerStatus      `json:"status"`
 	Concurrency  ScheduleResumeAnswerConcurrency `json:"concurrency"`
 	MissedRuns   ScheduleResumeAnswerMissedRuns  `json:"missed_runs"`
@@ -17114,7 +17104,6 @@ type ScheduleUpdateAnswer struct {
 	// The schedule's definition as read
 	Definition   string                          `json:"definition"`
 	Input        json.RawMessage                 `json:"input"`
-	Metadata     json.RawMessage                 `json:"metadata"`
 	Status       ScheduleUpdateAnswerStatus      `json:"status"`
 	Concurrency  ScheduleUpdateAnswerConcurrency `json:"concurrency"`
 	MissedRuns   ScheduleUpdateAnswerMissedRuns  `json:"missed_runs"`

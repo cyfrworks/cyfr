@@ -127,8 +127,7 @@ defmodule Sanctum.Telemetry do
   capability never enters an athanor: `Sanctum.Context.focus/2` admits a
   seat alone, and a person's focus, an operator's included, builds no
   platform context and emits nothing here. An internal system context
-  that works in an athanor is built for its task or narrowed by
-  `Sanctum.Context.refocus/2` for `auth_method: :system`.
+  that works in an athanor is built for its task.
 
   Emits `[:cyfr, :sanctum, :platform_context]`.
   """

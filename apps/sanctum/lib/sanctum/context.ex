@@ -1042,36 +1042,6 @@ defmodule Sanctum.Context do
   end
 
   @doc """
-  Focuses the caller on another athanor for domain reads or writes after
-  checking its owner and archive status. Archived-athanor management uses
-  `Sanctum.Providers.Athanor`'s resolution, which permits get and unarchive.
-
-  A user context goes through `focus/2` whole: its owner, and an archived
-  athanor refused. A **system** context
-  (`auth_method: :system`) crosses tenants by design — recovery resolving
-  a stored agent from its owner's tree has no member to speak as — but an
-  archived athanor is still refused; the platform plane gets no door into
-  a closed furnace either.
-  """
-  @spec refocus(t(), String.t()) ::
-          {:ok, t()} | {:error, :not_found | :archived | :unavailable}
-  def refocus(%__MODULE__{auth_method: :system} = ctx, athanor_id)
-      when is_binary(athanor_id) do
-    case Sanctum.Tenancy.Athanors.get(ctx.instance, athanor_id) do
-      {:ok, %{status: "archived"}} -> {:error, :archived}
-      {:ok, _} -> {:ok, %{ctx | athanor_id: athanor_id, scope: :athanor}}
-      {:error, :not_found} -> {:error, :not_found}
-      {:error, _unreadable} -> {:error, :unavailable}
-    end
-  end
-
-  # No athanor is nothing to open — the spec's `:not_found`, not a clause
-  # error from a caller that read an id off a record that had none.
-  def refocus(%__MODULE__{}, nil), do: {:error, :not_found}
-
-  def refocus(%__MODULE__{} = ctx, athanor_id), do: focus(ctx, athanor_id)
-
-  @doc """
   Tuple form of the tenant presence-gate: `:ok | {:error, :missing_tenant}`.
 
   Use this at boundary entry points (plugs, controllers, API-key auth) that

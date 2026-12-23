@@ -48,8 +48,7 @@ defmodule Opus.Schedules.Provider do
       schedule that failed before it claimed any occurrence is told with
       no `occurrence_id`, a change that names no item.
 
-  Neither carries a schedule's input, metadata, pinned
-  reference, maker or feed columns.
+  Neither carries a schedule's input, pinned reference, maker or feed columns.
 
   ## A reagent's call
 
@@ -173,12 +172,6 @@ defmodule Opus.Schedules.Provider do
                       "news, option<string>, and a text other than the last it told starts a " <>
                       "turn there. Default false (create/update)"
 
-  @metadata_description "Optional metadata (create/update); an empty object is none, and " <>
-                          "clears it at update. `keep_outcome: true` files every completed " <>
-                          "run's output as a note in the schedule's athanor, named by " <>
-                          "`note_name` or, when unset, by the schedule's id; each run replaces " <>
-                          "the note before it."
-
   # What a person reads of a schedule's arguments on a card.
   @schedule_labels [
     {"name", "Name"},
@@ -188,7 +181,6 @@ defmodule Opus.Schedules.Provider do
     {"input", "Input"},
     {"wake", "Wakes on news"},
     {"asked_by_turn", "Asked by turn"},
-    {"metadata", "Metadata"},
     {"concurrency", "Overlapping runs"},
     {"missed_runs", "Missed runs"},
     {"catch_up_limit", "Catch up at most"}
@@ -257,9 +249,6 @@ defmodule Opus.Schedules.Provider do
               Arg.new("asked_by_turn", :string,
                 description:
                   "create, signed in: the turn of yours that asked for this schedule, whose thread and agent it is set for"
-              ),
-              Arg.new("metadata", {:map, Arg.new(nil, :json)},
-                description: @metadata_description
               ),
               Arg.new("concurrency", :string,
                 description:
@@ -358,9 +347,6 @@ defmodule Opus.Schedules.Provider do
               ),
               Arg.new("input", {:map, Arg.new(nil, :json)}, description: @input_description),
               Arg.new("wake", :boolean, description: @wake_description),
-              Arg.new("metadata", {:map, Arg.new(nil, :json)},
-                description: @metadata_description
-              ),
               Arg.new("concurrency", :string,
                 description:
                   "Whether a due occurrence runs while another of this schedule is still open (default forbid)",
@@ -379,7 +365,7 @@ defmodule Opus.Schedules.Provider do
               Arg.new("definition", :string,
                 required: true,
                 description:
-                  "The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, chat, metadata, overlapping runs or missed-run policy; a fire or a pause does not move it"
+                  "The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, chat, overlapping runs or missed-run policy; a fire or a pause does not move it"
               )
             ],
             kind: :write,
@@ -520,7 +506,6 @@ defmodule Opus.Schedules.Provider do
       text.("definition", description: "The schedule's definition as read"),
       # The caller's own, null when the stored value cannot be read.
       Prima.Arg.new("input", :json, required: true, nullable: true),
-      Prima.Arg.new("metadata", :json, required: true, nullable: true),
       text.("status", enum: Arca.CronSchedule.statuses() -- ["deleted"]),
       text.("concurrency", enum: ["forbid", "allow"]),
       text.("missed_runs", enum: ["skip", "catch_up"]),
@@ -556,7 +541,6 @@ defmodule Opus.Schedules.Provider do
         reference: @aqua_line,
         resolved_reference: @aqua_line,
         input: input_json,
-        metadata: metadata(args["metadata"]),
         concurrency: args["concurrency"] || "forbid"
       }
 
@@ -580,7 +564,6 @@ defmodule Opus.Schedules.Provider do
         reference: reference,
         resolved_reference: resolved_reference,
         input: input_json,
-        metadata: metadata(args["metadata"]),
         concurrency: args["concurrency"] || "forbid"
       }
 
@@ -651,11 +634,6 @@ defmodule Opus.Schedules.Provider do
         if args["name"], do: Map.put(update_attrs, :name, args["name"]), else: update_attrs
 
       with {:ok, update_attrs} <- target_update(ctx, writer, schedule, args, update_attrs, line) do
-        update_attrs =
-          if Map.has_key?(args, "metadata"),
-            do: Map.put(update_attrs, :metadata, metadata(args["metadata"])),
-            else: update_attrs
-
         case Arca.CronSchedule.update(Sanctum.Context.actor(ctx), schedule.id, update_attrs,
                by_person: writer.person?,
                definition: args["definition"],
@@ -1192,7 +1170,6 @@ defmodule Opus.Schedules.Provider do
       resolved_reference: schedule.resolved_reference,
       definition: Arca.CronSchedule.definition(schedule),
       input: decode_stored(schedule.input, nil, "input"),
-      metadata: decode_stored(schedule.metadata, nil, "metadata"),
       status: schedule.status,
       concurrency: schedule.concurrency,
       missed_runs: schedule.missed_runs,
@@ -1815,8 +1792,4 @@ defmodule Opus.Schedules.Provider do
   defp maybe_resolve_reference(_ctx, _args, update_attrs), do: {:ok, update_attrs}
 
   defp safe_encode(value), do: Prima.Json.safe_encode(value)
-
-  # Metadata as stored: an empty object, or none given, is none.
-  defp metadata(metadata) when metadata == %{} or is_nil(metadata), do: nil
-  defp metadata(metadata), do: safe_encode(metadata)
 end

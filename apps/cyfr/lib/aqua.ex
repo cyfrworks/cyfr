@@ -35,9 +35,8 @@ defmodule Aqua do
   - `Aqua.Models` — what a model can do, the model listing, an agent's
     brain options, whether each agent's brain is ready and what is known
     of its program.
-  - `Aqua.ScheduleNotes` — a schedule's outcome kept as a note when the
-    schedule asked for it; `Aqua.ScheduleTurns` — a schedule's line for
-    Aqua, each fire a turn of the daily thread current when it fires.
+  - `Aqua.ScheduleTurns` — a schedule's line for Aqua, each fire a turn
+    of the daily thread current when it fires.
   - `Aqua.Day` — the person's day, and the daily thread that holds it.
   - `Aqua.Providers.Workspace` — workspace threads, opened from a daily
     thread for one piece of work, which the soul works in turns of their

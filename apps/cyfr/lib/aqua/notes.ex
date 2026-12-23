@@ -44,13 +44,11 @@ defmodule Aqua.Notes do
   execution it came from, as frontmatter above the body. The reader is the
   one the agent files share, `Aqua.Files.Agent.parse_frontmatter/1`.
 
-  This module is the domain. Four callers read or write here:
+  This module is the domain. Three callers read or write here:
   `Aqua.Providers.Notes`, the door people and agents come through;
   `Aqua.Prompt`, which reads the pinned page and the index into every
-  turn; `Aqua.ScheduleNotes`, which keeps a schedule's outcome where no
-  person is at the keyboard, through the publication that writes its
-  receipt beside the note (`keep_fenced/6`); and `PrismWeb.AquaLive`,
-  which edits the pinned page on the Aqua page.
+  turn; and `PrismWeb.AquaLive`, which edits the pinned page on the Aqua
+  page.
   """
 
   require Logger
@@ -149,105 +147,12 @@ defmodule Aqua.Notes do
       when is_binary(content) do
     with :ok <- check_name(name),
          :ok <- refuse_pinned(name, "keep", "pin"),
-         {:ok, current} <- document(ctx, name) do
-      keep_over(ctx, name, content, revision(current), provenance, opts)
-    end
-  end
-
-  @doc """
-  The revision a filed note stands at — 0 for a name nothing holds — with
-  the note itself, or `nil` for none: what a writer that must not write
-  over a newer note reads before `keep_over/5`.
-  """
-  @spec current(Context.t(), String.t()) ::
-          {:ok, %{revision: non_neg_integer(), note: note() | nil}} | {:error, refusal()}
-  def current(%Context{} = ctx, name) do
-    with :ok <- check_name(name),
-         {:ok, doc} <- document(ctx, name) do
-      note =
-        case doc && content(ctx, doc) do
-          {:ok, binary} -> decode(ctx, name, binary)
-          _none_or_unreadable -> nil
-        end
-
-      {:ok, %{revision: revision(doc), note: note}}
-    end
-  end
-
-  @doc """
-  `keep/4` over the revision the writer read (`current/2`): while the note
-  still stands at `revision_read` it is replaced, and a note written since
-  is answered `{:conflict, _}` and left as it is. A pinned name is
-  refused, as in `keep/4`.
-  """
-  @spec keep_over(
-          Context.t(),
-          String.t(),
-          String.t(),
-          non_neg_integer(),
-          provenance(),
-          keyword()
-        ) ::
-          {:ok, %{kept: String.t(), athanor_id: String.t(), replaced: boolean()}}
-          | {:error, refusal() | {:declined, term()}}
-  def keep_over(%Context{} = ctx, name, content, revision_read, provenance \\ [], opts \\ [])
-      when is_binary(content) and is_integer(revision_read) and revision_read >= 0 do
-    with :ok <- check_name(name),
-         :ok <- refuse_pinned(name, "keep", "pin"),
+         {:ok, current} <- document(ctx, name),
          {:ok, _revision} <-
-           published(ctx, name, encode(ctx, content, provenance), revision_read, owner(opts)) do
+           published(ctx, name, encode(ctx, content, provenance), revision(current), owner(opts)) do
       # Keeping under a name that exists replaces what was there — said so
       # in the answer, so the tape can say so too, never silently.
-      {:ok, %{kept: name, athanor_id: Context.athanor!(ctx), replaced: revision_read > 0}}
-    end
-  end
-
-  @doc """
-  `keep_over/5` with the publication's two owner closures
-  (`Arca.FencedPublication.publish/4`, `ARCHITECTURE.md` §4.4): the bytes
-  are staged first, outside any transaction, and the note is then
-  published over `revision_read` in one transaction under this member's
-  live slot, where `verify:` is asked before the publication and `also:`
-  writes the caller's row beside it, handed the revision the note now
-  holds. A closure's refusal publishes nothing, writes neither, and is
-  answered `{:error, {:declined, reason}}`; the staged bytes of a refused
-  publication have their reservation ended.
-
-  Answers the revision the note now holds with `keep_over/5`'s answer, or
-  its refusals: a note written since it was read is `{:conflict, _}`.
-  """
-  @spec keep_fenced(
-          Context.t(),
-          String.t(),
-          String.t(),
-          non_neg_integer(),
-          provenance(),
-          keyword()
-        ) ::
-          {:ok,
-           %{
-             kept: String.t(),
-             athanor_id: String.t(),
-             replaced: boolean(),
-             revision: pos_integer()
-           }}
-          | {:error, refusal() | {:declined, term()}}
-  def keep_fenced(%Context{} = ctx, name, content, revision_read, provenance, closures)
-      when is_binary(content) and is_integer(revision_read) and revision_read >= 0 and
-             is_list(provenance) and is_list(closures) do
-    closures = Keyword.take(closures, [:verify, :also])
-
-    with :ok <- check_name(name),
-         :ok <- refuse_pinned(name, "keep", "pin"),
-         {:ok, revision} <-
-           published(ctx, name, encode(ctx, content, provenance), revision_read, closures) do
-      {:ok,
-       %{
-         kept: name,
-         athanor_id: Context.athanor!(ctx),
-         replaced: revision_read > 0,
-         revision: revision
-       }}
+      {:ok, %{kept: name, athanor_id: Context.athanor!(ctx), replaced: current != nil}}
     end
   end
 
@@ -441,35 +346,22 @@ defmodule Aqua.Notes do
   @doc """
   One note with its provenance. The pinned page reads before anything is
   written on it too: empty, at revision 0.
-
-  `:run` names the run the read is made in, as the host stamped it (never
-  a value a model wrote): a reagent run's root execution id, or
-  `{:turn, turn_id}` for a turn's read. A scheduled run's first read
-  of its schedule's note is recorded on the
-  occurrence with the revision it answered, 0 for no note
-  (`Aqua.ScheduleNotes.read_by_run/4`): the revision the run's outcome is
-  later published over. A read whose record cannot be written answers
-  unavailable, so a run never acts on a read its outcome cannot account
-  for.
   """
-  @spec read(Context.t(), String.t(), keyword()) ::
+  @spec read(Context.t(), String.t()) ::
           {:ok, note() | %{revision: non_neg_integer(), from_deleted_thread: boolean()}}
           | {:error, refusal()}
-  def read(%Context{} = ctx, name, opts \\ []) do
+  def read(%Context{} = ctx, name) do
     with :ok <- check_name(name) do
       case read_with_revision(ctx, name) do
         {:ok, note, revision} ->
-          with :ok <- read_by_run(ctx, name, revision, opts),
-               do:
-                 {:ok,
-                  Map.merge(note, %{
-                    revision: revision,
-                    from_deleted_thread: from_deleted_thread?(ctx, note)
-                  })}
+          {:ok,
+           Map.merge(note, %{
+             revision: revision,
+             from_deleted_thread: from_deleted_thread?(ctx, note)
+           })}
 
         :none ->
-          with :ok <- read_by_run(ctx, name, 0, opts),
-               do: unwritten(ctx, name)
+          unwritten(ctx, name)
 
         # A note the store could not give is said as such, never as
         # one that is not there.
@@ -513,8 +405,7 @@ defmodule Aqua.Notes do
   defp from_deleted_thread?(_ctx, _note), do: false
 
   # The note and the revision it was read at; `:none` where nothing holds
-  # the name; `:unreadable` where its store or its bytes could not answer,
-  # which records no read.
+  # the name; `:unreadable` where its store or its bytes could not answer.
   defp read_with_revision(ctx, name) do
     case document(ctx, name) do
       {:ok, nil} ->
@@ -528,19 +419,6 @@ defmodule Aqua.Notes do
 
       {:error, _} ->
         :unreadable
-    end
-  end
-
-  defp read_by_run(ctx, name, revision, opts) do
-    case Keyword.get(opts, :run) do
-      nil ->
-        :ok
-
-      run ->
-        case Aqua.ScheduleNotes.read_by_run(Context.actor(ctx), run, name, revision) do
-          :ok -> :ok
-          {:error, :unavailable} -> {:error, {:unavailable, "Notes"}}
-        end
     end
   end
 

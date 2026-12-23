@@ -738,7 +738,7 @@ defmodule Arca.FencedPublicationTest do
         send(test, {:also, revision})
 
         Arca.ConsumerReceipts.put!(actor, %{
-          consumer: "schedule_notes",
+          consumer: "crew_delivery",
           source_kind: "schedule_occurrence",
           source_id: source,
           source_revision: "r1",
@@ -750,7 +750,7 @@ defmodule Arca.FencedPublicationTest do
     end
 
     defp receipted(actor, source),
-      do: Arca.ConsumerReceipts.outcome(actor, "schedule_notes", source)
+      do: Arca.ConsumerReceipts.outcome(actor, "crew_delivery", source)
 
     test "verify: is asked in the transaction, and also: writes its row beside the publication, handed its revision",
          %{actor: actor, key: key} do

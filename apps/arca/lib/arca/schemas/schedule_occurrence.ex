@@ -8,9 +8,7 @@ defmodule Arca.Schemas.ScheduleOccurrence do
   reagent's execution (`execution_id`) or the turn an Aqua line's fire
   started (`turn_id`), and how it ended. `state` is `claimed` (taken, not
   yet started), `started` (its run was admitted), then `completed`,
-  `failed` or `uncertain`. `note_revision_read` is the revision of the
-  schedule's note as the run first read it, 0 for no note, and nil while
-  the run has read none. `once` says it was claimed as a one-time
+  `failed` or `uncertain`. `once` says it was claimed as a one-time
   schedule's one fire. Owned by the athanor through its schedule.
   """
 
@@ -33,7 +31,6 @@ defmodule Arca.Schemas.ScheduleOccurrence do
     field :claimed_by, :string
     field :claimed_at, :utc_datetime_usec
     field :ended_at, :utc_datetime_usec
-    field :note_revision_read, :integer
   end
 
   @fields [
@@ -48,8 +45,7 @@ defmodule Arca.Schemas.ScheduleOccurrence do
     :attempts,
     :claimed_by,
     :claimed_at,
-    :ended_at,
-    :note_revision_read
+    :ended_at
   ]
 
   def changeset(row, attrs) do

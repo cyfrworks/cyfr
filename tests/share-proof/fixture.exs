@@ -109,8 +109,7 @@
 #
 #   focus SESSION_TOKEN ATHANOR_ID
 #       The session's person focused on ATHANOR_ID
-#       (`Sanctum.Context.focus/2`) and refocused
-#       (`Sanctum.Context.refocus/2`): the decision each answers.
+#       (`Sanctum.Context.focus/2`): the decision it answers.
 
 require Ecto.Query
 
@@ -519,8 +518,7 @@ fn args ->
         answer.(%{
           platform_admin: admin.platform_admin,
           in_focus: admin.athanor_id,
-          focus: decision.(Sanctum.Context.focus(admin, athanor_id)),
-          refocus: decision.(Sanctum.Context.refocus(admin, athanor_id))
+          focus: decision.(Sanctum.Context.focus(admin, athanor_id))
         })
     end
   end)

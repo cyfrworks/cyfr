@@ -302,7 +302,7 @@ defmodule Arca.SchemaVocabularyTest do
     end
 
     test "lands every receipt outcome and refuses any other", ctx do
-      for outcome <- ~w(applied superseded conflict refused) do
+      for outcome <- ~w(applied superseded refused) do
         assert {1, _} = insert!("consumer_receipts", receipt(ctx, outcome))
       end
 
@@ -1190,7 +1190,7 @@ defmodule Arca.SchemaVocabularyTest do
 
   defp receipt(%{athanor: athanor}, outcome) do
     %{
-      consumer: "schedule_notes",
+      consumer: "crew_delivery",
       source_kind: "schedule_occurrence",
       source_id: id("occ"),
       source_revision: "2026-10-16T00:00:00.000000Z",

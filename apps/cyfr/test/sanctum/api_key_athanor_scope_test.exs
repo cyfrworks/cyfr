@@ -86,7 +86,6 @@ defmodule Sanctum.ApiKeyAthanorScopeTest do
     # The one tenancy refusal, the same as for an athanor that does not exist.
     assert Context.focus(key_ctx, b.id) == {:error, :not_found}
     assert Context.focus(key_ctx, b) == {:error, :not_found}
-    assert Context.refocus(key_ctx, b.id) == {:error, :not_found}
     assert Context.focus(key_ctx, Prima.UUID7.generate_id("ath")) == {:error, :not_found}
     # A key's context is its row's athanor whatever focus is asked for.
     assert {:ok, %{athanor_id: athanor_id}} =

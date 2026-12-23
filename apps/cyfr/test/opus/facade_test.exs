@@ -40,6 +40,9 @@ defmodule Opus.FacadeTest do
     end_turn_programs: 3,
     events_since: 4,
     feeds: 1,
+    # When a cron next fires after an instant, which the Schedules form ends
+    # a one-time answer by.
+    fires_after: 2,
     get: 2,
     list_by_request: 3,
     loads_packs?: 1,
@@ -63,12 +66,18 @@ defmodule Opus.FacadeTest do
     # The configured ids of the services for runs: the Settings page names
     # one that has not answered by its id only where there are several.
     run_services: 0,
+    # What a schedule's call would ask its person, which the Schedules form
+    # shows for an answer before it runs unattended.
+    schedule_asks: 4,
     # What a schedule's fire says, which Aqua sends and the schedule tool
     # bounds at every write: one wording for both.
     schedule_fire_text: 2,
     service: 0,
     start_root: 4,
     subscribe_events: 2,
+    # Whether a reagent's function answers news, which the Schedules form
+    # offers to wake a thread on.
+    tells_news?: 2,
     unsubscribe_events: 2
   ]
 

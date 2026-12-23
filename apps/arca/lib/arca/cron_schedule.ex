@@ -292,10 +292,9 @@ defmodule Arca.CronSchedule do
   A digest of which schedule a row is and of every field an update may
   write: its id, name, time (and whether it fires once), reference and
   the version it runs, input, the chat it was made beside, whether its
-  reagent's news wakes, metadata,
-  overlapping runs and missed-run policy. What the scheduler records of
-  its fires (the run times and counts, the last error) and its status
-  are not part of it, so a fire or a pause between a read and a write
+  reagent's news wakes, overlapping runs and missed-run policy. What the
+  scheduler records of its fires (the run times and counts, the last
+  error) and its status are not part of it, so a fire or a pause between a read and a write
   does not change it; a schedule made again under a deleted one's name
   has another id, so a read of the first never writes the second.
   """
@@ -311,7 +310,6 @@ defmodule Arca.CronSchedule do
       row.input,
       Map.get(row, :beside),
       Map.get(row, :wake, false),
-      row.metadata,
       row.concurrency,
       row.missed_runs,
       row.catch_up_limit

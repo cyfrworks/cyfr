@@ -197,8 +197,6 @@
 0.3	apps/cyfr/test/aqua/runner/recovery_table_test.exs
 8.7	apps/cyfr/test/aqua/runner_recovery_test.exs
 91.5	apps/cyfr/test/aqua/runner_test.exs
-0.1	apps/cyfr/test/aqua/schedule_notes_sandbox_test.exs
-2.3	apps/cyfr/test/aqua/schedule_notes_test.exs
 61.8	apps/cyfr/test/aqua/schedule_turns_test.exs
 30.9	apps/cyfr/test/aqua/seat_test.exs
 6.3	apps/cyfr/test/aqua/seed_contract_test.exs

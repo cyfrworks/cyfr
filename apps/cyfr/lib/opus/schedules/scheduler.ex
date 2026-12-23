@@ -94,7 +94,7 @@ defmodule Opus.Schedules.Scheduler do
       and nothing else is written, recorded, published or announced.
     * An end refused `:not_owner` found this opening's lease taken over,
       in the end's own transaction: it moved nothing and recorded no
-      outcome, the decision this scheduler opened is still closed with the
+      news, the decision this scheduler opened is still closed with the
       run's answer, nothing else is written, recorded, published or
       announced, and the occurrence is left to recovery.
 
@@ -159,16 +159,6 @@ defmodule Opus.Schedules.Scheduler do
   no completion — a stale owner emits no result — and neither does one
   whose runner task died: its decision reads as unknown.
 
-  A completed occurrence's outcome is recorded in the outbox in the
-  transaction that closes it (`complete/5`, `Prima.OutboxRecord`), the
-  durable fact `Aqua.ScheduleNotes` keeps a note from. It is then
-  announced on `Cyfr.Bus.schedule_completions/0`
-  (`Cyfr.Bus.ScheduleCompleted`) once: only when closing it moved the
-  occurrence row, the schedule's run was recorded, and the generation still
-  holds when checked again just before the publish. The announcement only
-  wakes the consumer; a lost one loses nothing. The row's stored metadata
-  says whether the outcome is kept (`keep_outcome/1`).
-
   ## A line for Aqua
 
   A schedule whose reference is Aqua's (`Arca.CronSchedule.aqua_line/0`)
@@ -226,7 +216,7 @@ defmodule Opus.Schedules.Scheduler do
   require Arca.Repo.Errors
 
   alias Arca.{CronSchedule, ScheduleOccurrences}
-  alias Cyfr.Bus.{FeedPublished, ScheduleCompleted, ScheduleTurnDue}
+  alias Cyfr.Bus.{FeedPublished, ScheduleTurnDue}
   alias Opus.Schedules.Changes
   alias Opus.Schedules.Cron
   alias Opus.Schedules.News
@@ -1876,7 +1866,7 @@ defmodule Opus.Schedules.Scheduler do
 
             {:error, :not_owner} ->
               # This opening's lease was taken over: the end moved nothing
-              # and recorded no outcome, this fire's decision is still
+              # and recorded no news, this fire's decision is still
               # closed, and the occurrence is left to recovery.
               Sanctum.Decisions.close(ctx, call_id, closed)
               left_to_recovery()
@@ -1899,15 +1889,6 @@ defmodule Opus.Schedules.Scheduler do
                   user_id: ctx.user_id
                 }
               )
-
-              completed = %{
-                schedule: schedule,
-                occurrence: occurrence,
-                execution_id: execution_id,
-                output: output
-              }
-
-              publish_completion(ctx, completed, finished, generation)
 
               Logger.debug(
                 "[Opus.Schedules.Scheduler] schedule #{schedule.id} completed (#{execution_id})"
@@ -2128,34 +2109,15 @@ defmodule Opus.Schedules.Scheduler do
   # started. `:stale` is logged once here, and its caller writes nothing
   # further.
   @doc false
-  # A completed run's end of its occurrence (`finish/3`, `claimed_by` this
-  # opening), with the outcome's record (`Prima.OutboxRecord`) written in
-  # the finish's own transaction (`Arca.ScheduleOccurrences.finish/6`'s
-  # `also:`): the output as the run answered it, the schedule's choice to
-  # keep it parsed from its metadata as the finish read it, the authority
-  # the run fired under and the note revision the occurrence recorded at
-  # the run's read. The note is never read here. The record's delivery is
-  # `Aqua.ScheduleNotes`'s; the completion broadcast after it only wakes it.
-  # The news of a schedule that wakes its thread is recorded there too
-  # (`record_news/4`).
-  #
-  # `schedule` is the row as this opening read it before the run. A read's
-  # revision is the revision of the note the schedule named when the run
-  # read it, and the occurrence holds no name beside it: so the record
-  # copies it only while the schedule row stands at that same revision
-  # (`updated_at`, the row's own stored value) when the finish reads it.
-  # A row written since — a changed destination among anything else — may
-  # name another note than the one read, and the record says `absent`,
-  # which publishes only over nothing or over this schedule's own earlier
-  # outcome, never over a note the run did not read.
+  # A completed run's end of its occurrence, `claimed_by` this opening. The
+  # news of a schedule that wakes its thread is recorded in the end's own
+  # transaction (`record_news/4`). `schedule` is the row as this opening
+  # read it before the run.
   @spec complete(Prima.Instance.t(), map(), map(), String.t(), term()) ::
           {:ok, 1} | {:error, :stale | :not_owner | :no_athanor | :database_error | term()}
   def complete(%Prima.Instance{} = instance, schedule, occurrence, execution_id, output) do
     end_occurrence(instance, occurrence, claimant(instance), execution_id, "completed", nil,
-      also: fn finished ->
-        with :ok <- record_outcome(instance, finished, schedule, output),
-             do: record_news(instance, finished, schedule, output)
-      end
+      also: &record_news(instance, &1, schedule, output)
     )
   end
 
@@ -2175,7 +2137,8 @@ defmodule Opus.Schedules.Scheduler do
 
     with {:ok, news} when is_binary(news) <- News.read(output),
          true <- CronSchedule.tell_news!(actor, schedule.id, news) do
-      # A record already there is this finish's own, as the outcome's is.
+      # A record already there is this finish's own: the occurrence moves
+      # once, so a second finish never reaches here.
       _ =
         Arca.Outbox.put!(
           actor,
@@ -2326,40 +2289,6 @@ defmodule Opus.Schedules.Scheduler do
       end
 
     emit_schedule_failed(schedule, context_of(instance, schedule), reason, occurrence)
-  end
-
-  defp record_outcome(instance, %{occurrence: occurrence} = finished, read_before, output) do
-    actor = Prima.Actor.in_athanor(instance, occurrence.athanor_id)
-
-    record =
-      Prima.OutboxRecord.schedule_outcome(%{
-        occurrence: bound_read(occurrence, read_before, finished.schedule),
-        schedule: finished.schedule,
-        keep: keep_outcome(finished.schedule.metadata),
-        output: output
-      })
-
-    # A record already there is this finish's own: the occurrence moves
-    # once, so a second finish never reaches here.
-    case Arca.Outbox.put!(actor, record) do
-      :ok -> :ok
-      {:error, :exists} -> :ok
-    end
-  end
-
-  # The run's read is bound when the schedule row's `updated_at` at the
-  # finish equals the stored value read before the run, and is otherwise
-  # `absent`, which only creates the note or replaces this schedule's own
-  # earlier outcome, so an unread note at a changed destination is a
-  # conflict. The limit: a schedule edited during its run, or overlapping
-  # runs of one that allows them, deliver as a conflict even where the run
-  # read the very note it would update.
-  defp bound_read(occurrence, %{updated_at: %DateTime{} = before}, %{
-         updated_at: %DateTime{} = now
-       }) do
-    if DateTime.compare(before, now) == :eq,
-      do: occurrence,
-      else: %{occurrence | note_revision_read: nil}
   end
 
   # An end answered `:stale` found the occurrence another opening's now,
@@ -2535,59 +2464,6 @@ defmodule Opus.Schedules.Scheduler do
         )
 
         refused
-    end
-  end
-
-  # The completion is announced only after both writes committed — the
-  # occurrence closed by THIS finish, its outcome recorded with it, and
-  # the run recorded — and only while the generation still holds, checked
-  # again immediately before the publish: an opening taken over announces
-  # nothing its successor might announce too. The announcement is a
-  # wake-up for the outcome's consumers; the record is the fact. A finish that ended no row answered `:stale` and never
-  # reaches here, since that closer's is the only word; the `moved > 0`
-  # guard is the shape this clause accepts, and anything else, a finish
-  # the store could not answer included, publishes nothing.
-  defp publish_completion(ctx, completed, {:ok, moved}, generation)
-       when is_integer(moved) and moved > 0 do
-    %{schedule: schedule} = completed
-
-    if still_ours?(generation) do
-      completion = ScheduleCompleted.new(Sanctum.Context.actor(ctx))
-
-      case Cyfr.Bus.broadcast_global(ctx.instance, Cyfr.Bus.schedule_completions(), completion) do
-        :ok ->
-          :ok
-
-        {:error, reason} ->
-          Logger.warning(
-            "[Opus.Schedules.Scheduler] completion of #{schedule.id} not announced: #{inspect(reason)}"
-          )
-      end
-    end
-
-    :ok
-  end
-
-  defp publish_completion(_ctx, _completed, _finished, _generation), do: :ok
-
-  @doc false
-  # Whether a schedule keeps its outcome, and under which note name, read
-  # from the row's stored metadata (`Prima.OutboxRecord.keep_pair/1`, the
-  # one reading of it). Absent, empty, not a map or not valid JSON is a
-  # run nobody asked to keep; invalid JSON is said in one line naming the
-  # column and its size, never its bytes.
-  @spec keep_outcome(term()) :: {boolean(), String.t() | nil}
-  def keep_outcome(metadata) do
-    case Prima.OutboxRecord.keep_pair(metadata) do
-      {:ok, pair} ->
-        pair
-
-      {:error, :invalid_json} ->
-        Logger.warning(
-          "[Opus.Schedules.Scheduler] stored metadata is not valid JSON (#{byte_size(metadata)} bytes)"
-        )
-
-        {false, nil}
     end
   end
 

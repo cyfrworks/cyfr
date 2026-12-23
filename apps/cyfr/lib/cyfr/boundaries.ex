@@ -2063,7 +2063,6 @@ defmodule Cyfr.Boundaries do
       for_scheduled: 3,
       internal: 2,
       key_bound?: 1,
-      refocus: 2,
       require_permission: 2,
       require_tenant!: 1,
       stamp_launch: 2
@@ -2682,7 +2681,6 @@ defmodule Cyfr.Boundaries do
     # to. Only a test build reads one (`Prima.TestSeam.value/2`), so a release runs
     # all of them whatever its configuration says.
     cron_scheduler_enabled: :seam,
-    schedule_notes_enabled: :seam,
     brain_cleanup_enabled: :seam,
     schedule_turns_enabled: :seam,
     crew_delivery_enabled: :seam,

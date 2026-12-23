@@ -11,7 +11,6 @@ defmodule Opus.Schedules.SchedulerTest do
 
   alias Arca.{CronSchedule, ScheduleOccurrences}
   alias Arca.Schemas.CronSchedule, as: ScheduleRow
-  alias Cyfr.Bus.ScheduleCompleted
   alias Opus.Schedules.{Cron, Scheduler}
   alias Cyfr.Test.ScriptedWorker
 
@@ -173,10 +172,6 @@ defmodule Opus.Schedules.SchedulerTest do
     )
 
     on_exit(fn -> :telemetry.detach(id) end)
-
-    # And the committed completion the bus carries, which must follow the
-    # same gates.
-    :ok = Cyfr.Bus.subscribe_global(instance(), Cyfr.Bus.schedule_completions())
   end
 
   # Every timer the scheduler armed while it worked through `fun` that is
@@ -422,7 +417,6 @@ defmodule Opus.Schedules.SchedulerTest do
                before
 
       refute_received {:schedule_outcome, _}
-      refute_received %ScheduleCompleted{}
 
       if unquote(event) == :completion do
         Arca.ControlPlane.record(instance(), :unclaimed)
@@ -462,107 +456,6 @@ defmodule Opus.Schedules.SchedulerTest do
       send(scheduler, :recover_occurrences)
       wait_until(fn -> match?([%{state: "completed"}], occurrences(ctx, schedule)) end)
       assert [_] = ScriptedWorker.calls()
-    end
-  end
-
-  describe "the committed completion" do
-    setup do
-      :ok = Cyfr.Bus.subscribe_global(instance(), Cyfr.Bus.schedule_completions())
-    end
-
-    test "is published once per completed occurrence, naming its athanor, after both writes",
-         %{ctx: ctx} do
-      script!([%{"ran" => true}])
-      schedule = due!(create_schedule(ctx, %{cron_expression: hourly_away()}))
-      scheduler!()
-
-      assert_receive %ScheduleCompleted{} = completion, 15_000
-
-      assert completion == %ScheduleCompleted{
-               instance: instance(),
-               kind: :completed,
-               athanor_id: ctx.athanor_id
-             }
-
-      # Both writes were committed before it was said.
-      assert [%{state: "completed", execution_id: execution_id}] = occurrences(ctx, schedule)
-
-      assert {:ok, %{run_count: 1, last_execution_id: ^execution_id}} =
-               CronSchedule.get_for_daemon(instance(), schedule.id)
-
-      # The run's task has ended and the scheduler heard it: all it said is here.
-      wait_until(fn -> :sys.get_state(Scheduler).tasks == %{} end)
-      refute_received %ScheduleCompleted{}
-    end
-
-    test "is not published when recovery closed the occurrence first", %{ctx: ctx} do
-      script!([{:probe, self()}, %{"ran" => true}])
-      schedule = due!(create_schedule(ctx, %{cron_expression: hourly_away()}))
-      scheduler = scheduler!()
-      assert_receive {:scripted_probe, worker, _execution_id}, 10_000
-      _ = :sys.get_state(scheduler)
-      task = running_task()
-      ref = Process.monitor(task)
-
-      # The occurrence is closed by another closer while the run is in
-      # flight: the run's own finish moves no row.
-      [%{id: occurrence_id, state: "started", claimed_by: claimed_by, execution_id: execution_id}] =
-        occurrences(ctx, schedule)
-
-      assert {:ok, 1} =
-               ScheduleOccurrences.finish(
-                 Sanctum.Context.actor(ctx),
-                 occurrence_id,
-                 claimed_by,
-                 execution_id,
-                 "uncertain"
-               )
-
-      send(worker, :continue)
-      assert_receive {:DOWN, ^ref, :process, ^task, _}, 10_000
-      _ = :sys.get_state(scheduler)
-
-      assert [%{state: "uncertain"}] = occurrences(ctx, schedule)
-      refute_received %ScheduleCompleted{}
-    end
-
-    test "is not published when the slot is lost after the writes and before the publish", %{
-      ctx: ctx
-    } do
-      script!([%{"ran" => true}])
-      schedule = due!(create_schedule(ctx, %{cron_expression: hourly_away()}))
-
-      # The run's telemetry fires in its own task, after the close and the
-      # run record committed and before the publish's recheck: the slot is
-      # lost exactly there.
-      handler = {__MODULE__, make_ref()}
-
-      :telemetry.attach(
-        handler,
-        [:cyfr, :schedules, :completed],
-        fn _event, _measurements, _metadata, _config ->
-          Arca.ControlPlane.record(instance(), :lost)
-        end,
-        nil
-      )
-
-      on_exit(fn ->
-        :telemetry.detach(handler)
-        Arca.ControlPlane.record(instance(), :unclaimed)
-      end)
-
-      Cyfr.Test.Sandbox.stop_work_on_exit()
-      scheduler!()
-
-      wait_until(fn -> match?([%{state: "completed"}], occurrences(ctx, schedule)) end)
-
-      wait_until(fn ->
-        match?({:ok, %{run_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
-      end)
-
-      # The run's task has ended and the scheduler heard it: all it said is here.
-      wait_until(fn -> :sys.get_state(Scheduler).tasks == %{} end)
-      refute_received %ScheduleCompleted{}
     end
   end
 

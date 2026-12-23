@@ -1440,7 +1440,7 @@ async function main() {
     };
     row("admin_focus",
       drawn && !listsAna && !intoAna(landed) && refusedVisit &&
-        same(decision, { platform_admin: true, in_focus: operator.athanor_id, focus: "not_found", refocus: "not_found" }) &&
+        same(decision, { platform_admin: true, in_focus: operator.athanor_id, focus: "not_found" }) &&
         !holdsKey(adminHtml) && focusedState.held,
       "no link on the administrator's page leads into Ana's athanor, a direct visit is refused, and the focus decision " +
         "refuses it; the whole state is the model",

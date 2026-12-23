@@ -96,7 +96,6 @@ defmodule Sanctum.ContextFocusTest do
         ] do
       answers = for id <- [b.id, archived.id, missing], do: Context.focus(caller, id)
       assert answers == List.duplicate({:error, :not_found}, 3)
-      assert Context.refocus(caller, archived.id) == {:error, :not_found}
     end
 
     # The owner is told the truth.
@@ -137,54 +136,6 @@ defmodule Sanctum.ContextFocusTest do
     # outsider's refusal.
     assert {:error, :unavailable} = Context.focus(c, b.id)
     assert {:error, :unavailable} = Context.focus(ctx.(ops, nil, true), b.id)
-
-    sys =
-      Sanctum.Context.internal(instance(),
-        user_id: "_test",
-        athanor_id: a.id,
-        scope: :athanor,
-        via: :system
-      )
-
-    assert {:error, :unavailable} = Context.refocus(sys, a.id)
-  end
-
-  test "refocus is focus for a person, and an archive-checked crossing for the system plane",
-       %{a: a, b: b, alice: alice, ctx: ctx} do
-    # A person's refocus IS focus: the owner in, anyone else out.
-    c = ctx.(alice, nil, false)
-    assert {:ok, %{athanor_id: id}} = Context.refocus(c, a.id)
-    assert id == a.id
-    assert {:error, :not_found} = Context.refocus(c, b.id)
-
-    # The system plane crosses tenants by design (recovery resolving a
-    # stored agent has no person to speak as) — but a closed furnace stays
-    # closed to it too.
-    sys =
-      Sanctum.Context.internal(instance(),
-        user_id: "_test",
-        athanor_id: a.id,
-        scope: :athanor,
-        via: :system
-      )
-
-    assert {:ok, %{athanor_id: bid, scope: :athanor} = crossed} = Context.refocus(sys, b.id)
-    assert bid == b.id
-
-    # The actor it projects keeps the system provenance and still reads one
-    # athanor: the two authorities Arca decides on are separate, and a
-    # crossing narrows the scope without giving up the system write.
-    assert Context.actor(crossed).system
-    assert Context.actor(crossed).scope == :athanor
-
-    Sanctum.TestContext.archive!(b.id)
-    assert {:error, :archived} = Context.refocus(sys, b.id)
-    assert {:error, :not_found} = Context.refocus(sys, "ath_nope")
-
-    # No athanor at all — an id read off a record that had none — is the
-    # spec's refusal, not a clause error.
-    assert {:error, :not_found} = Context.refocus(sys, nil)
-    assert {:error, :not_found} = Context.refocus(c, nil)
   end
 
   test "a platform administrator focuses no athanor but their own",
@@ -211,7 +162,6 @@ defmodule Sanctum.ContextFocusTest do
     for athanor <- [a, b] do
       assert {:error, :not_found} = Context.focus(admin, athanor)
       assert {:error, :not_found} = Context.focus(admin, athanor.id)
-      assert {:error, :not_found} = Context.refocus(admin, athanor.id)
     end
 
     # Their own athanor they focus as its person.

@@ -88,7 +88,6 @@ defmodule Arca.Schemas.CronSchedule do
     # row was created or last repointed.
     field :resolved_reference, :string
     field :input, :string
-    field :metadata, :string
     field :status, :string, default: "active"
     field :athanor_id, :string
     field :last_run_at, :utc_datetime_usec
@@ -151,7 +150,6 @@ defmodule Arca.Schemas.CronSchedule do
       :reference,
       :resolved_reference,
       :input,
-      :metadata,
       :status,
       :concurrency,
       :missed_runs,
@@ -238,7 +236,6 @@ defmodule Arca.Schemas.CronSchedule do
       :input,
       :beside,
       :wake,
-      :metadata,
       :status,
       :concurrency,
       :missed_runs,

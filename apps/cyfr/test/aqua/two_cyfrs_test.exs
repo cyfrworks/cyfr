@@ -461,8 +461,6 @@ defmodule Aqua.TwoCyfrsTest do
     # each here is the test's own, under a name of its own, started with A
     # and B open.
     @consumers [
-      {Aqua.ScheduleNotes, :two_cyfrs_notes, :schedule_notes_enabled,
-       &Bus.schedule_completions/0},
       {Aqua.ScheduleTurns, :two_cyfrs_turns, :schedule_turns_enabled, &Bus.schedule_turns/0},
       {Aqua.Crew, :two_cyfrs_crew, :crew_delivery_enabled, &Bus.crew_deliveries/0},
       {Aqua.PageCalls, :two_cyfrs_page_calls, nil, &Bus.page_calls/0}
