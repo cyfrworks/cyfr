@@ -49,7 +49,7 @@ defmodule PrismWeb.IdentityCard do
             data-test="identity-name-input"
           />
         </.form_field>
-        <.button type="submit" phx-disable-with="Checking…">Finish getting your @name</.button>
+        <.button type="submit">Finish getting your @name</.button>
       </form>
     </div>
     """

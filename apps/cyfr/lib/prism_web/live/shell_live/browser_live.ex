@@ -333,7 +333,11 @@ defmodule PrismWeb.ShellLive.BrowserLive do
         </button>
       </div>
 
-      <p :if={@stream == :starting} id="workspace-browser-starting" class="text-note text-text-muted">
+      <p
+        :if={@stream == :starting}
+        id="workspace-browser-starting"
+        class="waits text-note text-text-muted"
+      >
         Opening Aqua's browser…
       </p>
       <p

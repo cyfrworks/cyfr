@@ -501,7 +501,7 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
               class={["min-w-0 flex-1 font-mono", field_class()]}
               data-test="pairing-install-entry"
             />
-            <.button type="submit" phx-disable-with="Checking…" data-test="pairing-install-submit">
+            <.button type="submit" data-test="pairing-install-submit">
               Continue
             </.button>
           </div>

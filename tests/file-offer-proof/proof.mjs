@@ -141,9 +141,9 @@ async function openFiles(view, path = "") {
   await view.page.waitForSelector(".phx-connected", { timeout: 30_000 });
   await view.page.waitForFunction(() => {
     const offers = document.querySelector("#files-offers");
-    return offers && !/Loading\.\.\./.test(offers.textContent);
+    return offers && !/Loading…/.test(offers.textContent);
   }, null, { timeout: 30_000 });
-  await view.page.waitForFunction(() => !document.querySelector("#files-page")?.textContent.includes("Loading..."),
+  await view.page.waitForFunction(() => !document.querySelector("#files-page")?.textContent.includes("Loading…"),
     null, { timeout: 30_000 });
   view.marker = randomBytes(8).toString("hex");
   view.loads = 0;

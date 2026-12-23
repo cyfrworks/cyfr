@@ -1101,7 +1101,7 @@ defmodule PrismWeb.FilesLive do
             </form>
           </div>
 
-          <div :if={@loading} class="py-8 text-center text-read text-text-muted">Loading...</div>
+          <.live_loading :if={@loading} />
 
           <div
             :if={!@loading && @listing && entries(@listing, @path, @new_folders) == []}
@@ -1266,7 +1266,7 @@ defmodule PrismWeb.FilesLive do
                   aria-describedby={refused_at(@answer, :choice) && "files-upload-choice-refusal"}
                 />
               </label>
-              <.button type="submit" size="sm" phx-disable-with="Uploading…">Upload</.button>
+              <.button type="submit" size="sm">Upload</.button>
             </div>
             <.field_refusal :if={refused_at(@answer, :choice)} id="files-upload-choice-refusal">
               {refused_at(@answer, :choice)}
@@ -1348,7 +1348,7 @@ defmodule PrismWeb.FilesLive do
                 >{@open.content}</textarea>
               </.form_field>
               <div class="flex gap-2">
-                <.button type="submit" size="sm" phx-disable-with="Saving…">Save</.button>
+                <.button type="submit" size="sm">Save</.button>
                 <.button type="button" variant="ghost" size="sm" phx-click="cancel_edit">
                   Cancel
                 </.button>
@@ -1385,7 +1385,7 @@ defmodule PrismWeb.FilesLive do
           explain="Copies people sent you. Nothing lands here until you accept it."
         >
           <div class="space-y-3">
-            <p :if={is_nil(@offers)} class="text-read text-text-muted">Loading...</p>
+            <.live_loading :if={is_nil(@offers)} />
             <.field_refusal :if={@offers == :error}>Your offers could not be read.</.field_refusal>
             <p
               :if={is_map(@offers) and @offers.awaiting == [] and @offers.receipts == []}
@@ -1434,7 +1434,7 @@ defmodule PrismWeb.FilesLive do
                       class="font-mono"
                     />
                   </.form_field>
-                  <.button type="submit" size="sm" phx-disable-with="Accepting…">Accept</.button>
+                  <.button type="submit" size="sm">Accept</.button>
                 </form>
                 <.button
                   variant="ghost"

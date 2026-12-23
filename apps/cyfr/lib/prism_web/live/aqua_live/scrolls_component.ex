@@ -737,7 +737,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
             </div>
           </div>
 
-          <p :if={@offer_waiting} id="aqua-offer-waiting" class="text-label text-text-secondary">
+          <p :if={@offer_waiting} id="aqua-offer-waiting" class="waits text-label text-text-secondary">
             Fetching the offered pack from GitHub…
           </p>
 

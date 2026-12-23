@@ -1398,7 +1398,7 @@ defmodule PrismWeb.SchedulesLive do
             <span data-test="schedule-form-error">{@form_error}</span>
           </.field_refusal>
           <div class="flex flex-wrap items-center gap-2">
-            <.button type="submit" phx-disable-with="Working…">
+            <.button type="submit">
               {if @editing, do: "Save", else: "Create schedule"}
             </.button>
             <.button variant="ghost" type="button" phx-click="toggle_create">Cancel</.button>
@@ -1407,7 +1407,7 @@ defmodule PrismWeb.SchedulesLive do
       </.part>
 
       <.card>
-        <div :if={@loading} class="py-8 text-center text-read text-text-muted">Loading...</div>
+        <.live_loading :if={@loading} />
         <%!-- What runs next of all the schedules, whichever page holds it. A
              name of one long word breaks, as a row's does, so the line
              never runs wider than the page. --%>
