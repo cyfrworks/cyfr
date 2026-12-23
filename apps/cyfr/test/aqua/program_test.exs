@@ -21,11 +21,12 @@ defmodule Aqua.ProgramTest do
   results: an offered one runs, an ask of a tool the turn does not offer
   is refused, and one of other work writes no step and closes the
   session. A post and an answer owed together are
-  written one at a time, the answer first. A program lives for one turn:
-  its session closes as its loop returns, dies or is stopped, and the next
-  turn starts a process that resumes it, with that turn's instructions
-  and options; what moves by itself, the open requests, the turn's id and
-  the time, goes with each process's first post. A question is the
+  written one at a time, the answer first. A completed turn's program waits
+  for the thread's next, which goes on with it when it was started with the
+  same; it closes as its loop dies, or its turn ends any other way, and
+  the next turn then starts a process that resumes it, with that turn's
+  instructions and options; what moves by itself, the open requests, the
+  turn's id and the time, goes with each turn's first post. A question is the
   brain's reply: the turn ends at it, and the answer, the person's or the
   one Aqua hands a member, is the next post of the same session. A holder's end resumes the native session with the
   posts whose delivery its transcript says: one it holds is continued by
@@ -72,6 +73,8 @@ defmodule Aqua.ProgramTest do
   @root :crypto.strong_rand_bytes(32)
   @session "4b0c3b1e-2f43-4c5e-9d8a-1f6e2a7c9b30"
   @title "Aqua"
+  # What a completed turn's program is told: to wait for the next.
+  @rest ~s({"t":"rest"})
   # What a wait answers when a post ends it (`Aqua.Loop`).
   @early_answer "A message arrived, so this wait ended early. What it waited for goes on: " <>
                   "answer the message, and wait again if you still need to."
@@ -609,8 +612,7 @@ defmodule Aqua.ProgramTest do
       say(fake, row, idle(turn, [input.id]))
       assert :completed = Task.await(loop, 30_000)
       assert {:ok, %{session: @session}} = Tape.brain(ctx, thread.id)
-      assert_receive {:session, "close", _wire, _fields}, 10_000
-      assert running_sessions(fake, row) == []
+      assert [_waiting] = running_sessions(fake, row)
 
       # The member's own job, in its thread under another room, on the same row.
       {:ok, room} = Arca.Test.Days.thread(actor)
@@ -690,6 +692,8 @@ defmodule Aqua.ProgramTest do
       assert %{sent_by: "aqua", content: @question} =
                List.last(Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread.id))
 
+      waited_out!(ctx, fake, row)
+
       next = accept!(ctx, thread, row, "PostgreSQL")
       loop = run(ctx, next)
       opened!(fake, row, "boot-two")
@@ -763,6 +767,8 @@ defmodule Aqua.ProgramTest do
                )
 
       assert system =~ @handling
+
+      waited_out!(ctx, fake, row)
 
       # The person answers Aqua, and Aqua hands their words to the member.
       {:ok, %{turn_id: answered}} =
@@ -908,6 +914,8 @@ defmodule Aqua.ProgramTest do
 
       await_turn!(ctx, woken, "completed")
       assert {:ok, %{"applied" => 1}} = Aqua.Crew.drain(Instances.a(), ctx.athanor_id)
+      waited_out!(ctx, fake, row)
+
       # The person's one message is the turn's opening: none answered the question.
       assert ["export the notes"] =
                for(
@@ -1189,7 +1197,7 @@ defmodule Aqua.ProgramTest do
       assert :completed = Task.await(loop, 30_000)
       assert [carried] = inputs(ctx, turn)
       assert step_fields(carried) == input_fields("post", turn.message_id, "ok")
-      refute_receive {:session, "send", _wire, _fields}, 500
+      refute_sent(500)
     end
 
     test "an opening Aqua wrote opens Aqua's turn in the workspace thread, whose program is " <>
@@ -1236,6 +1244,8 @@ defmodule Aqua.ProgramTest do
       say(fake, row, accepted(input))
       say(fake, row, idle(first, [input.id]))
       assert :completed = Task.await(loop, 30_000)
+
+      waited_out!(ctx, fake, row)
 
       text = "Done: the tip calculator is built."
 
@@ -1294,6 +1304,8 @@ defmodule Aqua.ProgramTest do
       say(fake, row, idle(first, [input.id]))
       assert :completed = Task.await(loop, 30_000)
 
+      waited_out!(ctx, fake, row)
+
       _asked = on_api!(ctx, thread)
       person = Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)
       missed = @missed <> "#{person}: on the key\n\n[aqua]\nNoted."
@@ -1311,6 +1323,7 @@ defmodule Aqua.ProgramTest do
         say(fake, row, text(turn, "msg_" <> boot, "Answered."))
         say(fake, row, idle(turn, [handed.id]))
         assert :completed = Task.await(loop, 30_000)
+        waited_out!(ctx, fake, row)
       end
     end
 
@@ -1352,7 +1365,7 @@ defmodule Aqua.ProgramTest do
       say(fake, row, accepted(second))
       say(fake, row, idle(turn, [second.id]))
       assert :completed = Task.await(loop, 30_000)
-      refute_receive {:session, "send", _wire, _fields}, 500
+      refute_sent(500)
     end
   end
 
@@ -1502,7 +1515,7 @@ defmodule Aqua.ProgramTest do
 
         assert :completed = Task.await(loop, 15_000)
         assert system_lines(ctx, thread, turn) == []
-        refute_received {:session, "send", _wire, _fields}
+        refute_sent()
       end
     end
   end
@@ -1792,6 +1805,8 @@ defmodule Aqua.ProgramTest do
       say(fake, row, accepted(input))
       say(fake, row, idle(turn, [input.id]))
       assert :completed = Task.await(loop, 30_000)
+
+      waited_out!(ctx, fake, row)
 
       later = [canvas_act!(ctx, thread, card, "only on the later row")]
       canvas_message!(ctx, thread, later)
@@ -3182,7 +3197,7 @@ defmodule Aqua.ProgramTest do
                "0:answer:#{denial.id}"
              ]
 
-      refute_received {:session, "send", _wire, _fields}
+      refute_sent()
     end
 
     # The contract the program drivers rely on to keep a thread in the
@@ -3305,7 +3320,7 @@ defmodule Aqua.ProgramTest do
                input_fields("post", later.id, "ok")
              ]
 
-      refute_received {:session, "send", _wire, _fields}
+      refute_sent()
     end
 
     test "a post written while an ask's call runs is written at once, and the ask's answer " <>
@@ -3368,7 +3383,7 @@ defmodule Aqua.ProgramTest do
                input_fields("answer", result.id, "ok")
              ]
 
-      refute_received {:session, "send", _wire, _fields}
+      refute_sent()
     end
 
     test "asks made while a launch runs are recorded and dispatched by none, and are decided " <>
@@ -3469,7 +3484,7 @@ defmodule Aqua.ProgramTest do
       assert {:ok, %{content: "tidy"}} = Aqua.Notes.read(ctx, "todo")
       say(fake, row, idle(turn, [input.id]))
       assert :completed = Task.await(loop, 30_000)
-      refute_received {:session, "send", _wire, _fields}
+      refute_sent()
     end
   end
 
@@ -3570,7 +3585,7 @@ defmodule Aqua.ProgramTest do
 
       say(fake, row, idle(turn, [input.id]))
       assert :completed = Task.await(loop, 30_000)
-      refute_received {:session, "send", _wire, _fields}
+      refute_sent()
     end
 
     test "its thread's place in its person's list is told again as it comes and as it ends, " <>
@@ -3742,6 +3757,8 @@ defmodule Aqua.ProgramTest do
       say(fake, row, idle(turn, [input.id]))
       assert :completed = Task.await(loop, 30_000)
 
+      waited_out!(ctx, fake, row)
+
       # A permission with a reject of its own takes no decline.
       %{loop: loop, row: asked, turn: turn, input: input} =
         asking_again!(ctx, thread, row, fake, permission("q2"))
@@ -3775,6 +3792,8 @@ defmodule Aqua.ProgramTest do
       say(fake, row, idle(turn, [input.id]))
       assert :completed = Task.await(loop, 30_000)
 
+      waited_out!(ctx, fake, row)
+
       # A question still waiting as its work ends ends with it.
       %{loop: loop, input: input, row: asked, turn: turn} =
         asking_again!(ctx, thread, row, fake, permission("q2"))
@@ -3787,7 +3806,7 @@ defmodule Aqua.ProgramTest do
       assert Tape.reply(ctx, thread.id, asked.id, %{outcome: "chosen", choice: "allow_once"}) ==
                {:error, :ended}
 
-      refute_received {:session, "send", %{"lines" => _reply}, _fields}
+      refute_sent()
     end
 
     test "a question nobody answers within the wait ends the work with one sentence",
@@ -4395,7 +4414,7 @@ defmodule Aqua.ProgramTest do
              ]
 
       assert system_lines(ctx, thread, turn) == []
-      refute_received {:session, "send", _wire, _fields}
+      refute_sent()
     end
 
     test "every post answered later is held in the order answered and written in that order " <>
@@ -4448,7 +4467,7 @@ defmodule Aqua.ProgramTest do
                {"notice", noticed.message_id, "ok"}
              ]
 
-      refute_received {:session, "send", _wire, _fields}
+      refute_sent()
     end
 
     test "a driver that ends after later has taken nothing: the post waits, and the next start " <>
@@ -4583,7 +4602,7 @@ defmodule Aqua.ProgramTest do
       say(fake, row, %{idle(turn, [prompt["id"]]) | "gen" => 1})
       assert :completed = Task.await(adopting, 30_000)
       assert {:ok, %{status: "completed"}} = Tape.turn(ctx, turn.id)
-      refute_received {:session, "send", _wire, _fields}
+      refute_sent()
 
       # The held post's own step is what a fresh session holds nothing of
       # (`Arca.TurnStorage.reconcile_brain/3`): its record closes
@@ -4604,7 +4623,7 @@ defmodule Aqua.ProgramTest do
       say(fake, row, accepted(input))
       say(fake, row, idle(turn, [input.id]))
       assert :completed = Task.await(loop, 30_000)
-      assert_receive {:session, "close", _wire, _fields}, 10_000
+      waited_out!(ctx, fake, row)
 
       next = accept!(ctx, thread, row, "second")
       loop = run(ctx, next)
@@ -4615,6 +4634,115 @@ defmodule Aqua.ProgramTest do
       say(fake, row, %{"t" => "started", "session" => @session, "fresh" => false, "held" => []})
       _work = accept_next!(fake, row)
       handed!(fake, row, ctx, next, loop)
+    end
+  end
+
+  # A completed turn's program waits two minutes for the thread's next
+  # (`Opus.Brain`, "Waiting").
+  describe "a program that waits" do
+    # The thread's first turn, answered: its program waits.
+    defp waiting!(ctx, thread, row, fake) do
+      turn = accept!(ctx, thread, row, "first")
+      loop = run(ctx, turn)
+      started = started!(fake, row)
+      handed!(fake, row, ctx, turn, loop)
+      assert [{session, _waiting}] = running_sessions(fake, row)
+      Map.merge(started, %{turn: turn, session: session})
+    end
+
+    test "takes the next message with no start and no resume, admitted as any turn, its post " <>
+           "carrying what was said meanwhile and the turn's facts",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{session: session} = waiting!(ctx, thread, row, fake)
+      flush_opens()
+      _asked = on_api!(ctx, thread)
+      person = Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)
+
+      next = accept!(ctx, thread, row, "second")
+      loop = run(ctx, next)
+      work = sent()
+      step = start_step(ctx, next)
+      assert work == %{"t" => "work", "id" => step.id, "work" => next.id}
+      say(fake, row, %{"t" => "accepted", "id" => work["id"]})
+      post = sent()
+      [input] = inputs(ctx, next)
+      missed = @missed <> "#{person}: on the key\n\n[aqua]\nNoted."
+
+      assert post ==
+               posted(input, next, "second")
+               |> Map.put("context", [%{"type" => "text", "text" => missed}])
+               |> with_facts()
+
+      say(fake, row, accepted(input))
+      say(fake, row, usage(next, "result-1"))
+      say(fake, row, idle(next, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+
+      step = start_step(ctx, next)
+      assert %{dispatch_state: "closed", outcome: "ok"} = step
+      assert Jason.decode!(step.usage) == usage_of(1)
+      assert start_said(ctx, next) == "#{@title} went on"
+      assert [{^session, _waiting}] = running_sessions(fake, row)
+      refute_received {:session, "open", _wire, _fields}
+    end
+
+    for {how, meets} <- [
+          {"as the work is written", :written},
+          {"before it took the work", :taken}
+        ] do
+      test "that ends #{how} gives the message to a new one, once, and the person reads nothing " <>
+             "of it",
+           %{ctx: ctx, thread: thread, row: row, fake: fake} do
+        %{start: first, session: gone} = waiting!(ctx, thread, row, fake)
+        flush_opens()
+        if unquote(meets) == :written, do: Scripted.set(fake, :reset_send, true)
+        next = accept!(ctx, thread, row, "second")
+        loop = run(ctx, next)
+        assert %{"t" => "work"} = sent()
+
+        # A line after the work commits only once its write has returned.
+        if unquote(meets) == :taken do
+          say(fake, row, text(next, "msg_0", "by itself", :none))
+          committed!(ctx, thread, 6)
+          Scripted.end_sessions(fake, row.id, 1)
+        end
+
+        reopened!(fake, row, "boot-two", gone)
+        assert sent() == resume_of(first, %{"session" => @session})
+        say(fake, row, %{"t" => "started", "session" => @session, "fresh" => false, "held" => []})
+        _work = accept_next!(fake, row)
+        handed!(fake, row, ctx, next, loop)
+
+        assert [_one_delivery] = inputs(ctx, next)
+        assert system_lines(ctx, thread, next) == []
+        assert start_said(ctx, next) == "#{@title} went on"
+        refute_received {:session, "open", _wire, _fields}
+      end
+    end
+
+    test "that ends, and whose successor ends as it starts, ends the turn saying it could not " <>
+           "start",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{session: gone} = waiting!(ctx, thread, row, fake)
+      flush_opens()
+      next = accept!(ctx, thread, row, "second")
+      loop = run(ctx, next)
+      assert %{"t" => "work"} = sent()
+      Scripted.end_sessions(fake, row.id, 1)
+      reopened!(fake, row, "boot-two", gone)
+      assert %{"t" => "start"} = sent()
+      Scripted.end_sessions(fake, row.id, 1)
+      line = "#{@title} could not start."
+      assert {:failed, ^line} = Task.await(loop, 30_000)
+      refute_received {:session, "open", _wire, _fields}
+    end
+
+    defp flush_opens do
+      receive do
+        {:session, "open", _wire, _fields} -> flush_opens()
+      after
+        0 -> :ok
+      end
     end
   end
 
@@ -4698,7 +4826,7 @@ defmodule Aqua.ProgramTest do
                input_fields("post", steer.id, "ok")
              ]
 
-      refute_received {:session, "send", _wire, _fields}
+      refute_sent()
     end
 
     test "a turn's start says the program started for a new session and went on for a held " <>
@@ -4722,7 +4850,7 @@ defmodule Aqua.ProgramTest do
       assert start_said(ctx, turn) == "#{@title} started"
 
       # The next turn's process resumes the session.
-      assert running_sessions(fake, row) == []
+      waited_out!(ctx, fake, row)
       next = accept!(ctx, thread, row, "second")
       loop = run(ctx, next)
       opened!(fake, row, "boot-two")
@@ -4734,8 +4862,8 @@ defmodule Aqua.ProgramTest do
       assert start_said(ctx, next) == "#{@title} went on"
     end
 
-    test "a completed turn leaves no session, and the next one's process resumes and takes its " <>
-           "work, then its posts, one written before the work is taken among them",
+    test "once its program waits no more, the next turn's process resumes and takes its work, " <>
+           "then its posts, one written before the work is taken among them",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       turn = accept!(ctx, thread, row, "first")
       loop = run(ctx, turn)
@@ -4745,8 +4873,7 @@ defmodule Aqua.ProgramTest do
       say(fake, row, accepted(input))
       say(fake, row, idle(turn, [input.id]))
       assert :completed = Task.await(loop, 30_000)
-      assert running_sessions(fake, row) == []
-      assert_receive {:session, "close", _wire, _fields}, 10_000
+      waited_out!(ctx, fake, row)
 
       next = accept!(ctx, thread, row, "second")
       loop = run(ctx, next)
@@ -4785,9 +4912,9 @@ defmodule Aqua.ProgramTest do
                input_fields("post", steer.id, "ok")
              ]
 
-      assert running_sessions(fake, row) == []
+      assert [_waiting] = running_sessions(fake, row)
       refute_received {:session, "open", _wire, _fields}
-      refute_received {:session, "send", _wire, _fields}
+      refute_sent()
     end
 
     test "what the program is given first joins the turn before its start runs: the threads " <>
@@ -4865,7 +4992,7 @@ defmodule Aqua.ProgramTest do
       say(fake, row, accepted(input))
       say(fake, row, idle(turn, [input.id]))
       assert :completed = Task.await(loop, 30_000)
-      assert running_sessions(fake, row) == []
+      assert [_waiting] = running_sessions(fake, row)
 
       next = accept!(ctx, thread, row, "second")
       options!(next, %{"effort" => "high"})
@@ -4897,7 +5024,7 @@ defmodule Aqua.ProgramTest do
       say(fake, row, accepted(second))
       say(fake, row, idle(next, [second.id]))
       assert :completed = Task.await(loop, 30_000)
-      assert running_sessions(fake, row) == []
+      assert [_waiting] = running_sessions(fake, row)
       refute_received {:session, "open", _wire, _fields}
     end
 
@@ -5387,7 +5514,7 @@ defmodule Aqua.ProgramTest do
       assert Enum.count(steps, &(&1.kind != "input" and &1.action == "list")) == 1
       assert step_by_key(ctx, turn, key) == listed
       assert result_rows(ctx, turn) == [start_step(ctx, turn).result_message_id, result.id]
-      refute_received {:session, "send", _wire, _fields}
+      refute_sent()
     end
 
     test "an answer whose delivery is uncertain becomes one notice, a second restart sends no " <>
@@ -5486,7 +5613,7 @@ defmodule Aqua.ProgramTest do
       say(fake, row, idle(turn, [input.id]))
       assert :completed = Task.await(loop, 30_000)
 
-      assert running_sessions(fake, row) == []
+      waited_out!(ctx, fake, row)
 
       next = accept!(ctx, thread, row, "second")
       loop = run(ctx, next)
@@ -5596,6 +5723,8 @@ defmodule Aqua.ProgramTest do
       assert Enum.count(steps, &(&1.kind != "input" and &1.action == "list")) == 1
       assert step_by_key(ctx, turn, TurnStorage.brain_ask_key(turn.id, "ask-1")) == listed
 
+      waited_out!(ctx, fake, row)
+
       # The next turn resumes the session started anew, which took the
       # prompt that carried the thread so far: none of it is handed again.
       next = accept!(ctx, thread, row, "next")
@@ -5619,7 +5748,7 @@ defmodule Aqua.ProgramTest do
            "transcript owed first, and starts over on the new row needing no second place",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       %{first: first, other: other, kept: kept} = first_turn!(ctx, thread, row, fake)
-      assert running_sessions(fake, row) == []
+      assert [_waiting] = running_sessions(fake, row)
       moved = brain_row!(ctx, "claude-next")
 
       next = accept!(ctx, thread, moved, "second")
@@ -5727,6 +5856,8 @@ defmodule Aqua.ProgramTest do
       say(fake, row, accepted(input))
       say(fake, row, idle(earlier, [input.id]))
       assert :completed = Task.await(loop, 30_000)
+      waited_out!(ctx, fake, row)
+
       {:ok, before} = Tape.brain(ctx, thread.id)
       turn = accept!(ctx, thread, row, "go on")
       loop = run(ctx, turn)
@@ -5834,6 +5965,8 @@ defmodule Aqua.ProgramTest do
       say(fake, row, idle(earlier, [input.id]))
       assert :completed = Task.await(loop, 30_000)
 
+      waited_out!(ctx, fake, row)
+
       turn = accept!(ctx, thread, row, "second")
       loop = run(ctx, turn)
       post = resumed_to_post!(fake, row, "boot-two")
@@ -5864,6 +5997,8 @@ defmodule Aqua.ProgramTest do
       say(fake, row, accepted(input))
       say(fake, row, idle(earlier, [input.id]))
       assert :completed = Task.await(loop, 30_000)
+
+      waited_out!(ctx, fake, row)
 
       turn = accept!(ctx, thread, row, "go on")
       loop = run(ctx, turn)
@@ -5902,6 +6037,8 @@ defmodule Aqua.ProgramTest do
       say(fake, row, accepted(input))
       say(fake, row, idle(earlier, [input.id]))
       assert :completed = Task.await(loop, 30_000)
+
+      waited_out!(ctx, fake, row)
 
       for why <- ["unanswered", "refused"] do
         turn = accept!(ctx, thread, row, "go on")
@@ -6050,7 +6187,7 @@ defmodule Aqua.ProgramTest do
       say(fake, row, accepted(input))
       say(fake, row, idle(turn, [input.id]))
       assert :completed = Task.await(loop, 30_000)
-      assert running_sessions(fake, row) == []
+      waited_out!(ctx, fake, row)
       next = accept!(ctx, thread, row, "second")
       loop = run(ctx, next)
       opened!(fake, row, "boot-two")
@@ -6106,7 +6243,7 @@ defmodule Aqua.ProgramTest do
       say(fake, row, accepted(third))
       say(fake, row, idle(last, [third.id]))
       assert :completed = Task.await(loop, 30_000)
-      refute_received {:session, "send", _wire, _fields}
+      refute_sent()
     end
 
     test "a line lost unread ends the session, and the work resumes it naming its post, " <>
@@ -6140,7 +6277,7 @@ defmodule Aqua.ProgramTest do
                 %{"brain_message" => "msg_2"}}
              ]
 
-      refute_received {:session, "send", _wire, _fields}
+      refute_sent()
     end
 
     test "usage committed before the driver's death counts once after the resume, though the " <>
@@ -6303,7 +6440,7 @@ defmodule Aqua.ProgramTest do
              ]
 
       assert Jason.decode!(start_step(ctx, turn).usage) == usage_of(2)
-      refute_received {:session, "send", _wire, _fields}
+      refute_sent()
     end
   end
 
@@ -6529,7 +6666,7 @@ defmodule Aqua.ProgramTest do
       say(fake, row, accepted(post))
       say(fake, row, idle(next, [post.id]))
       assert :completed = Task.await(loop, 30_000)
-      refute_receive {:session, "send", _wire, _fields}, 500
+      refute_sent(500)
     end
 
     test "a loop that dies has the session it left closed by its attendant, its native session " <>
@@ -6574,6 +6711,8 @@ defmodule Aqua.ProgramTest do
       say(fake, row, idle(turn, [input.id]))
       assert :completed = Task.await(loop, 30_000)
 
+      waited_out!(ctx, fake, row)
+
       # All but a millisecond of the interval was spent when the turn ended.
       {:ok, %{progress: progress}} = Tape.brain(ctx, thread.id)
       spent = put_in(progress, ["clock", "left_ms"], 1)
@@ -6598,7 +6737,7 @@ defmodule Aqua.ProgramTest do
       assert :completed = Task.await(loop, 30_000)
     end
 
-    test "a completed turn's loop returns only once its session's place is back, the native " <>
+    test "a failed turn's loop returns only once its session's place is back, the native " <>
            "session and its sign-in kept",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       turn = accept!(ctx, thread, row, "first")
@@ -6610,13 +6749,21 @@ defmodule Aqua.ProgramTest do
       committed!(ctx, thread, 4)
 
       Scripted.hold(fake, "close", 30_000)
-      say(fake, row, idle(turn, [input.id]))
+
+      say(fake, row, %{
+        "t" => "error",
+        "gen" => 0,
+        "work" => turn.id,
+        "type" => "rate_limited",
+        "message" => "The provider's rate limit was reached."
+      })
+
       assert_receive {:held, "close", service}, 10_000
-      assert {:ok, %{status: "completed"}} = Tape.turn(ctx, turn.id)
+      assert {:ok, %{status: "failed"}} = Tape.turn(ctx, turn.id)
       assert Task.yield(loop, 500) == nil
 
       send(service, :go)
-      assert :completed = Task.await(loop, 30_000)
+      assert {:failed, _line} = Task.await(loop, 30_000)
       assert running_sessions(fake, row) == []
       assert {:ok, %{session: @session, generation: 0}} = Tape.brain(ctx, thread.id)
       assert owed(ctx) == []
@@ -6889,7 +7036,7 @@ defmodule Aqua.ProgramTest do
                input_fields("post", turn.message_id, "ok")
              ]
 
-      refute_received {:session, "send", _wire, _fields}
+      refute_sent()
     end
 
     # Codex's driver refuses a post while Codex is signed out, in its own
@@ -6970,7 +7117,7 @@ defmodule Aqua.ProgramTest do
                input_fields("post", next.message_id, "ok")
              ]
 
-      refute_received {:session, "send", _wire, _fields}
+      refute_sent()
     end
 
     test "a post cut off between its carry and its send is never sent again, and the next " <>
@@ -7044,7 +7191,7 @@ defmodule Aqua.ProgramTest do
       say(fake, row, accepted(second))
       say(fake, row, idle(next, [second.id]))
       assert :completed = Task.await(loop, 30_000)
-      refute_received {:session, "send", _wire, _fields}
+      refute_sent()
     end
 
     test "an attendant that ends while its turn waits on it ends the turn, saying so",
@@ -7827,7 +7974,7 @@ defmodule Aqua.ProgramTest do
       assert :completed = Task.await(resuming, 30_000)
 
       assert Enum.map(inputs(ctx, turn), & &1.message_id) == [turn.message_id, steer.id]
-      refute_received {:session, "send", _wire, _fields}
+      refute_sent()
     end
   end
 
@@ -7896,7 +8043,7 @@ defmodule Aqua.ProgramTest do
 
       say(fake, row, idle(turn, [again.id, steer_again.id]))
       assert :completed = Task.await(loop, 30_000)
-      refute_received {:session, "send", _wire, _fields}
+      refute_sent()
     end
 
     test "a post sent and not acknowledged is owed, though a later post waits behind it: the " <>
@@ -8044,6 +8191,8 @@ defmodule Aqua.ProgramTest do
 
       assert_receive {:DOWN, ^runner, :process, _pid, :normal}, 15_000
       refute_received {:session, "open", _wire, _fields}
+      # Its program is idle and is not kept: the turn is not completed.
+      assert running_sessions(fake, row) == []
       assert {:ok, %{status: "running"}} = Tape.turn(ctx, first)
       assert {:ok, %{status: "accepted"}} = Tape.turn(ctx, next)
       allow_end!()
@@ -8082,7 +8231,7 @@ defmodule Aqua.ProgramTest do
   end
 
   describe "through the runner" do
-    test "a post during the close opens the next turn and is answered",
+    test "a post as a completed turn lets its program go is answered by that program",
          %{ctx: ctx, thread: thread, fake: fake} do
       claude_code!(ctx)
       seat!(ctx, "claude-code")
@@ -8098,9 +8247,9 @@ defmodule Aqua.ProgramTest do
       say(fake, row, accepted(input))
       committed!(ctx, thread, 4)
 
-      Scripted.hold(fake, "close", 30_000)
+      Scripted.hold(fake, "send", 30_000)
       say(fake, row, idle(%{id: first}, [input.id]))
-      assert_receive {:held, "close", service}, 10_000
+      assert_receive {:held, "send", service}, 10_000
       assert {:ok, %{status: "completed"}} = Tape.turn(ctx, first)
 
       assert {:ok, %{admitted: :turn, turn_id: second}} =
@@ -8110,9 +8259,7 @@ defmodule Aqua.ProgramTest do
       refute_receive {:session, "open", _wire, _fields}, 500
 
       send(service, :go)
-      opened!(fake, row, "boot-two")
-      %{start: start} = begun!(fake, row)
-      assert start["session"] == @session
+      _work = accept_next!(fake, row)
       post = sent()
       [input] = inputs(ctx, %{id: second})
       assert post == with_facts(posted(input, %{id: second}, "second"))
@@ -8129,11 +8276,8 @@ defmodule Aqua.ProgramTest do
       assert [{_author, "aqua", "text", "answered", _payload}] =
                said_rows(ctx, thread, %{id: second})
 
-      Prima.Test.Wait.wait_until(
-        fn -> running_sessions(fake, row) == [] end,
-        10_000,
-        "the answered turn's session to close"
-      )
+      refute_received {:session, "open", _wire, _fields}
+      assert [_waiting] = running_sessions(fake, row)
     end
   end
 
@@ -8242,7 +8386,7 @@ defmodule Aqua.ProgramTest do
 
       {:ok, other, _facts} = Aqua.Harness.Program.open(work)
       refute_receive {:session, "open", _wire, _fields}, 1_000
-      :ok = Aqua.Harness.Program.stop(other)
+      :ok = Aqua.Harness.Program.stop(other, :ended)
 
       say(fake, row, idle(turn, [input.id]))
       assert :completed = Task.await(loop, 30_000)
@@ -11333,7 +11477,7 @@ defmodule Aqua.ProgramTest do
     say(fake, moved, %{idle(next, [second.id]) | "gen" => 1})
     assert :completed = Task.await(loop, 30_000)
     assert {:ok, %{session: ^session, generation: 1}} = Tape.brain(ctx, thread.id)
-    assert running_sessions(fake, moved) == []
+    assert [_waiting] = running_sessions(fake, moved)
   end
 
   defp loop_waits!(loop) do
@@ -11989,7 +12133,7 @@ defmodule Aqua.ProgramTest do
     say(fake, row, accepted(noticed))
     say(fake, row, idle(turn, [noticed.id]))
     assert :completed = Task.await(loop, 30_000)
-    assert running_sessions(fake, row) == []
+    assert [_waiting] = running_sessions(fake, row)
   end
 
   defp await_inputs!(ctx, turn, count) do
@@ -12077,7 +12221,36 @@ defmodule Aqua.ProgramTest do
 
   defp sent_line(timeout \\ 10_000) do
     assert_receive {:session, "send", %{"lines" => [line]}, _fields}, timeout
-    line
+    if line == @rest, do: sent_line(timeout), else: line
+  end
+
+  # Nothing is written to the driver in `ms`, but that a completed turn's
+  # program waits for the next.
+  defp refute_sent(ms \\ 0) do
+    receive do
+      {:session, "send", %{"lines" => [@rest]}, _fields} -> refute_sent(ms)
+      {:session, "send", wire, _fields} -> flunk("the driver was written #{inspect(wire)}")
+    after
+      ms -> :ok
+    end
+  end
+
+  # The program that waits for the thread's next turn is let go, as the
+  # row's sign-in lets it go, so the next turn starts a process of its own.
+  defp waited_out!(ctx, fake, row) do
+    assert [_waiting] = running_sessions(fake, row)
+
+    Opus.Brain.end_waiting(%{
+      instance: ctx.instance,
+      athanor_id: ctx.athanor_id,
+      server_id: row.id
+    })
+
+    Prima.Test.Wait.wait_until(
+      fn -> running_sessions(fake, row) == [] end,
+      10_000,
+      "the waiting program to end"
+    )
   end
 
   defp timeless(%{"context" => blocks} = command) do

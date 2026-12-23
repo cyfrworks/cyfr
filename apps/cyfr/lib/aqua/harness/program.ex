@@ -11,8 +11,10 @@ defmodule Aqua.Harness.Program do
   ## One lifetime
 
   It lives while a loop holds the turn. When the loop returns, at an end
-  or at a pause, the loop stops it (`stop/1`): it closes the session and
-  waits for the answer (`Opus.Brain.close/1`), ok being the place back,
+  or at a pause, the loop stops it (`stop/2`). A turn that completed with
+  nothing owed either way lets its program go to wait for the thread's next
+  turn (`Opus.Brain`, "Waiting"); at every other end it closes the session
+  and waits for the answer (`Opus.Brain.close/1`), ok being the place back,
   and what is unanswered Opus still owes. A start carries no word of a
   place: it opens at once, or after the wait of a box that is starting
   (`Opus.Programs.Box`, "Starting"), and is admitted or refused on what is
@@ -20,8 +22,8 @@ defmodule Aqua.Harness.Program do
   watches it, and Stop stops it once the turn's fence moved and before
   the work stops. A later turn's open of the thread's session ends this
   one's first (`Opus.Brain`), so no two drivers run one native session.
-  The native session stays in the program's folder, and the next turn's
-  process, or a paused turn's next loop, resumes it.
+  The native session stays in the program's folder, and a paused turn's
+  next loop, or a next turn that finds no program waiting, resumes it.
 
   A turn whose agent names a program row opens with the host's
   `program.start` of that row, which `open/1` answers for the loop to
@@ -33,7 +35,12 @@ defmodule Aqua.Harness.Program do
   told when the work is taken (`{:took, ...}`). A start
   the program says is
   signed out is given no post, and no new native session of it is kept.
-  The first post a process is written carries the turn's facts
+  A program that waited and was started with the same goes on with the turn
+  instead: its first command is the work, and it is a resumed session's in
+  all else. One that ends before it takes the work was handed nothing of the
+  turn, which then opens a process of its own, once, and its thread reads
+  nothing of it.
+  The first post a turn or a process is written carries the turn's facts
   (`Aqua.Prompt`), since its instructions hold nothing that moves by
   itself. The turn's loop decides and runs the steps this process
   proposes with its own code and never reads the session itself. Every
@@ -246,12 +253,14 @@ defmodule Aqua.Harness.Program do
   def moved(attendant) when is_pid(attendant), do: GenServer.cast(attendant, :moved)
 
   @doc """
-  The turn is held no longer, or is stopped: its session is closed, its
-  writes first, and this answers once Opus answered the close.
+  The turn is held no longer, or is stopped, its writes first. A turn that
+  completed leaves its program waiting for the thread's next
+  (`Opus.Brain.rest/1`); any other's session is closed, and this answers once
+  Opus answered the close.
   """
   @impl Aqua.Harness
-  def stop(attendant) when is_pid(attendant) do
-    GenServer.call(attendant, :close, :infinity)
+  def stop(attendant, how) when is_pid(attendant) and how in [:done, :ended] do
+    GenServer.call(attendant, {:stop, how}, :infinity)
   catch
     :exit, _ -> :ok
   end
@@ -416,6 +425,10 @@ defmodule Aqua.Harness.Program do
       facts?: false,
       how: :went_on,
       recovering?: false,
+      # Whether the session is of a program that waited (`open_now/1`), until
+      # it takes this turn's work; and whether one has failed this turn.
+      waited?: false,
+      afresh?: false,
       pending: [],
       timer: nil,
       streams: %{},
@@ -439,9 +452,9 @@ defmodule Aqua.Harness.Program do
 
   # The loop that closes it waits on it no more and is told nothing.
   @impl true
-  def handle_call(:close, {caller, _tag}, state) do
+  def handle_call({:stop, how}, {caller, _tag}, state) do
     state = if caller == state.loop, do: %{state | loop: nil}, else: state
-    {:stop, :normal, :ok, shut(state)}
+    {:stop, :normal, :ok, if(how == :done, do: leave(state), else: shut(state))}
   end
 
   # The person's reply to a question of this turn's program: written once,
@@ -582,10 +595,30 @@ defmodule Aqua.Harness.Program do
     timer = :erlang.start_timer(Opus.Brain.silence_ms(work.ctx.instance), self(), :silence)
     state = %{state | timer: timer}
 
-    case Opus.Brain.open(bound(work)) do
+    # A turn that goes on after its program ended goes on with the session's
+    # transcript, in a process of its own.
+    start = if not (state.recovering? or state.afresh?), do: delivered_as(work, start(work))
+
+    case Opus.Brain.open(bound(work), start) do
       {:ok, {holder, _handle} = brain} ->
         Process.monitor(holder)
         %{state | brain: brain, phase: :opening}
+
+      # The thread's program waited: it is told nothing again but what this
+      # turn's first post carries, as a resumed session is.
+      {:went_on, {holder, _handle} = brain} ->
+        Process.monitor(holder)
+
+        write_work(%{
+          state
+          | brain: brain,
+            pending: [],
+            fresh?: false,
+            missed?: true,
+            facts?: true,
+            how: :went_on,
+            waited?: true
+        })
 
       # A paused turn starts nothing: its loop says when it goes on.
       {:error, {:not_admitted, :paused}} ->
@@ -665,15 +698,14 @@ defmodule Aqua.Harness.Program do
   # every text in it read without the thread's mark, the engine's frames and
   # rule then given it. The one place a line passes before it leaves.
   defp write(%{brain: brain, work: work}, command),
+    do: Opus.Brain.write(brain, bound(work), delivered_as(work, command))
+
+  defp delivered_as(work, command),
     do:
-      Opus.Brain.write(
-        brain,
-        bound(work),
-        Reader.deliver(
-          work.ctx.instance,
-          command,
-          Reader.mark(work.ctx.instance, work.turn.thread_id)
-        )
+      Reader.deliver(
+        work.ctx.instance,
+        command,
+        Reader.mark(work.ctx.instance, work.turn.thread_id)
       )
 
   # The harness starts, resuming the thread's native session if it keeps
@@ -695,17 +727,21 @@ defmodule Aqua.Harness.Program do
   defp pending(work, _session), do: Tape.brain_pending(work.guest, work.turn)
 
   # Every start names the work's tools, and nothing else does.
-  defp write_start(%{work: work} = state, session, pending) do
-    command =
-      %{
+  defp start(work),
+    do:
+      reject_nil(%{
         "t" => "start",
         "gen" => work.generation,
         "config" => work.config,
         "system" => work.system,
-        "session" => session,
-        "pending" => if(pending != [], do: pending),
         "tools" => work.tools
-      }
+      })
+
+  defp write_start(%{work: work} = state, session, pending) do
+    command =
+      work
+      |> start()
+      |> Map.merge(%{"session" => session, "pending" => if(pending != [], do: pending)})
       |> reject_nil()
 
     case write(state, command) do
@@ -740,6 +776,13 @@ defmodule Aqua.Harness.Program do
     end
   end
 
+  # The program that waited ended as it was given the work: nothing of the
+  # turn reached it (a `work` is the driver's alone), so the turn opens as
+  # one that found none, once.
+  defp write_failed(%{waited?: true} = state, reason)
+       when not is_tuple(reason) or elem(reason, 0) != :not_admitted,
+       do: afresh(shut(state))
+
   # A start's write that may have reached the driver fails the start,
   # which is not made again; one refused before writing says why the work
   # ends.
@@ -756,12 +799,26 @@ defmodule Aqua.Harness.Program do
   defp write_failed(%{work: work} = state, _refused),
     do: fail(shut(state), refused(work, :work_refused))
 
+  defp afresh(state),
+    do: open_session(%{state | phase: :closed, waited?: false, afresh?: true})
+
   defp shut(%{brain: nil} = state), do: withdraw(state)
 
   # `:unanswered` is Opus's to close: nothing here holds the place.
   defp shut(%{brain: brain} = state) do
     _closed_or_owed = Opus.Brain.close(brain)
+    let_go(state)
+  end
 
+  # The turn completed: its program waits, unless something is owed either
+  # way still, or it cannot be told to.
+  defp leave(%{phase: :ready, outstanding: nil, later: [], replies: []} = state) do
+    if Opus.Brain.rest(state.brain) == :ok, do: let_go(state), else: shut(state)
+  end
+
+  defp leave(state), do: shut(state)
+
+  defp let_go(state) do
     phase = if state.phase == :over, do: :over, else: :closed
 
     %{state | brain: nil, boot: nil, phase: phase, outstanding: nil}
@@ -1217,7 +1274,10 @@ defmodule Aqua.Harness.Program do
     Enum.reduce(ids, state, fn id, state ->
       cond do
         state.phase == :working and id == work.start ->
-          tell(%{state | phase: :ready, recovering?: false}, {:took, [{work.start, state.how}]})
+          tell(
+            %{state | phase: :ready, recovering?: false, waited?: false},
+            {:took, [{work.start, state.how}]}
+          )
 
         match?(%{id: ^id}, state.outstanding) ->
           %{state | outstanding: nil}
@@ -1902,6 +1962,10 @@ defmodule Aqua.Harness.Program do
   end
 
   defp ended(%{phase: :over} = state, _reason), do: state
+
+  # The program that waited ended before it took the work (`write_failed/2`).
+  defp ended(%{waited?: true} = state, reason) when reason not in [:forgotten, :replaced],
+    do: afresh(state)
 
   # Memory ended the program, starting or at work: the turn ends lost,
   # saying so, and nothing opens it again into the same kill; the next

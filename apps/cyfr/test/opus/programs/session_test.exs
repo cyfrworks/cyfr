@@ -281,11 +281,11 @@ defmodule Opus.Programs.SessionTest do
              copies: fake |> Scripted.generations(athanor(ctx)) |> Map.keys() |> Enum.sort()
            } == %{
              moved: true,
-             unchanged: {:ok, %{session: session, resumed: true}},
+             unchanged: {:ok, %{session: session, resumed: true, packs: d0}},
              unchanged_holds: [d0],
              unchanged_puts: [],
              unchanged_opened: [d0],
-             changed: {:ok, %{session: session, resumed: true}},
+             changed: {:ok, %{session: session, resumed: true, packs: d0}},
              changed_holds: [d1],
              changed_puts: [],
              changed_opened: [d0],

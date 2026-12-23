@@ -45,7 +45,7 @@ defmodule Aqua.HarnessTest do
     end
 
     @impl true
-    def stop(handle) do
+    def stop(handle, _how) do
       monitor = Process.monitor(handle)
       send(handle, :stop)
 
