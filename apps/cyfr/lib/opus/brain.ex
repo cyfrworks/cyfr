@@ -123,7 +123,10 @@ defmodule Opus.Brain do
   thread is told nothing. It is in nobody's way: the person's terminal or a
   sign-in on its row, an update, its row's change, its session's forgetting,
   its person's standing lost and CYFR's close each end it at once
-  (`end_waiting/1`). One at work as its row's sign-in may have changed goes on
+  (`end_waiting/1`). It costs nobody a place either: the service is told that
+  it waits, and ends it, before any other start waits or is refused, when its
+  place or its memory is needed (`Prima.LocusBackends`, "A program that
+  waits"). One at work as its row's sign-in may have changed goes on
   with its turn and is not kept after it. An end while it waits is told to
   nobody: the thread's next turn opens another, and one that meets the end as
   it goes on opens another too (`Aqua.Harness.Program`).
@@ -2822,7 +2825,9 @@ defmodule Opus.Brain do
   defp option_values(field), do: Enum.map(field["options"] || [], & &1["value"])
 
   defp send_line(state, command, line) do
-    case Session.send(state.grant, state.session, [line], @write_ms) do
+    rests? = command["t"] == "rest"
+
+    case Session.send(state.grant, state.session, [line], @write_ms, rests?) do
       {:ok, :running} ->
         {:reply, :ok, written(state, command)}
 

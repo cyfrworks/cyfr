@@ -256,12 +256,20 @@ defmodule Opus.Programs.Session do
 
   @doc """
   Write `lines` to the session's process; `:ended` once it no longer runs.
-  The answer is awaited `timeout_ms` (default #{@send_timeout_ms}).
+  The answer is awaited `timeout_ms` (default #{@send_timeout_ms}). `rests?`
+  says that the program waits for its next work after them, and so may be
+  ended for other work (`Prima.LocusBackends`, "A program that waits").
   """
-  @spec send(grant(), String.t(), [String.t()], pos_integer()) ::
+  @spec send(grant(), String.t(), [String.t()], pos_integer(), boolean()) ::
           {:ok, written()} | {:error, refusal()}
-  def send(grant, session, lines, timeout_ms \\ @send_timeout_ms) when is_list(lines) do
-    message = Map.merge(base(:send, grant), %{session: session, lines: lines})
+  def send(grant, session, lines, timeout_ms \\ @send_timeout_ms, rests? \\ false)
+      when is_list(lines) and is_boolean(rests?) do
+    message =
+      Map.merge(base(:send, grant), %{
+        session: session,
+        lines: lines,
+        rests: if(rests?, do: true)
+      })
 
     with {:ok, answer} <- post(grant, message, timeout_ms),
          do: {:ok, written(answer)}

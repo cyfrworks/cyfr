@@ -4687,6 +4687,7 @@ defmodule Aqua.ProgramTest do
     end
 
     for {how, meets} <- [
+          {"to give its place to other work", :given_way},
           {"as the work is written", :written},
           {"before it took the work", :taken}
         ] do
@@ -4695,6 +4696,7 @@ defmodule Aqua.ProgramTest do
            %{ctx: ctx, thread: thread, row: row, fake: fake} do
         %{start: first, session: gone} = waiting!(ctx, thread, row, fake)
         flush_opens()
+        if unquote(meets) == :given_way, do: Scripted.give_way(fake, row.id)
         if unquote(meets) == :written, do: Scripted.set(fake, :reset_send, true)
         next = accept!(ctx, thread, row, "second")
         loop = run(ctx, next)

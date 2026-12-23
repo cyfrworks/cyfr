@@ -14,10 +14,10 @@ import (
 
 // Keeper is what the role asks of the keeper that runs its sessions: a
 // session's place, of kind program or terminal for its owner's athanor
-// (Place), the drop of a place no spawn named (Drop), its spawn in the pool
-// backends, naming the place (Spawn), and the role's other asks: the pool,
-// its report for the pool route, a kept home's make, measure, reset and
-// retirement, the homes list's pages, a person's packs and the removal of
+// (Place), the word that its program waits or works again (Rest), the drop
+// of a place no spawn named (Drop), its spawn in the pool backends, naming
+// the place (Spawn), and the role's other asks: the pool, its report for
+// the pool route, a kept home's make, measure, reset and retirement, the homes list's pages, a person's packs and the removal of
 // an athanor's disk (Ask). In the image it is the keeper itself, through
 // the role's client (Keepers); in the tests a scripted keeper, and the
 // keeper's own server for the root tests.
@@ -30,6 +30,8 @@ type Keeper interface {
 	// placed it, or its refusal (a *keeperclient.Refusal, whose Held says
 	// what held the pool for a place refused for room).
 	Place(ctx context.Context, req protocol.Request) error
+	// Rest says whether the program of the place id waits for its next work.
+	Rest(id string, rests bool)
 	// Drop frees a place no spawn named.
 	Drop(id string)
 	// Spawn asks for req's spawn and answers its handle at once.
@@ -76,6 +78,8 @@ func (k clientKeeper) Place(ctx context.Context, req protocol.Request) error {
 	_, err := k.c.Place(ctx, req)
 	return err
 }
+
+func (k clientKeeper) Rest(id string, rests bool) { k.c.Rest(id, rests) }
 
 func (k clientKeeper) Drop(id string) { k.c.Drop(id) }
 

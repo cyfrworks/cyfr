@@ -46,6 +46,7 @@ const (
 	causeHome  // its home reset, retired, over its cap or gone
 	causeRemoval
 	causeRelay // its relay lost or not attached
+	causeRoom  // its program waited, and other work needs its place
 	causeFault // its own goroutine's recovered panic
 )
 
@@ -79,7 +80,10 @@ type session struct {
 	released chan struct{} // closed once nothing of it is held
 	lastUse  time.Time
 	idle     Timer
-	crash    string // a crash's error, "" for none
+	// waits is since when its program waits for its next work, by the last
+	// send's word (writing); zero while it works.
+	waits time.Time
+	crash string // a crash's error, "" for none
 }
 
 // run is the session's goroutine: its preparation, then its spawn's events
@@ -211,6 +215,8 @@ func (s *session) handle(e keeperclient.Event) {
 		t.exited(s, e.Exit)
 	case keeperclient.EventRelayFault:
 		t.end(s, causeRelay, 0)
+	case keeperclient.EventGiveWay:
+		t.giveWay(s)
 	case keeperclient.EventReleased, keeperclient.EventChannelLost:
 		t.released(s)
 	}
