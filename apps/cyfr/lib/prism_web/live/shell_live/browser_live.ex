@@ -14,12 +14,14 @@ defmodule PrismWeb.ShellLive.BrowserLive do
   credential is minted for it, and the browser reaches the page only as
   what is drawn on a canvas element, so the page in Aqua's browser reads
   nothing of the thread beside it. It tells the shell that renders it
-  whether it has anything to show (`{:browser_shown, thread_id, shown?}`,
-  after the render that changes it): the window around it stands only
-  while it does.
+  whether it has anything to show (`{:browser_shown, thread_id, view}`,
+  its own pid while it has and nil otherwise, after the render that
+  changes it): the window around it stands only while it does.
 
   While the person's browser holds a window for this thread it offers to
-  show it; nothing comes before they ask. Asking is `browser.watch`
+  show it; nothing comes before they ask, which they do by its button or
+  by opening the window from the dock (the shell's `:browser_opened`).
+  Asking is `browser.watch`
   through the gate as the person, from this view's own process, which the
   watch then belongs to (`Opus.Browser.watch/4`): its bytes come here and
   go to this page's own socket alone, for the `BrowserScreen` hook
@@ -37,8 +39,9 @@ defmodule PrismWeb.ShellLive.BrowserLive do
   the person types and pastes is held out of the event by
   `CyfrWeb.TypedSecrets` and opened only to be handed to the browser.
 
-  The watch ends when the person closes it, when this view goes (the
-  screen shows another thread) or its context no longer stands, when the
+  The watch ends when its window is put away in the dock (the shell's
+  `:browser_put_away`), when this view goes (the screen shows another
+  thread) or its context no longer stands, when the
   browser setting goes off, when the browser stops, and when another page
   of the person's shows the same browser, which this page says, offering
   to take it back. While no window stands on the screen the page says so.
@@ -84,7 +87,7 @@ defmodule PrismWeb.ShellLive.BrowserLive do
     shown = shown?(socket.assigns)
 
     if shown != told and is_pid(socket.parent_pid) and connected?(socket) do
-      send(socket.parent_pid, {:browser_shown, socket.assigns.thread_id, shown})
+      send(socket.parent_pid, {:browser_shown, socket.assigns.thread_id, if(shown, do: self())})
       assign(socket, :told, shown)
     else
       socket
@@ -109,11 +112,7 @@ defmodule PrismWeb.ShellLive.BrowserLive do
   # ============================================================================
 
   @impl true
-  def handle_event("browser_watch", _params, %{assigns: %{stream: stream}} = socket)
-      when stream not in @open,
-      do: {:noreply, assign(socket, :stream, :starting)}
-
-  def handle_event("browser_watch", _params, socket), do: {:noreply, socket}
+  def handle_event("browser_watch", _params, socket), do: {:noreply, open(socket)}
 
   # How large the browser's screen stands on the page: it is watched at it.
   def handle_event("browser_view", size, %{assigns: %{stream: stream}} = socket)
@@ -155,8 +154,6 @@ defmodule PrismWeb.ShellLive.BrowserLive do
       else: {:noreply, socket}
   end
 
-  def handle_event("browser_close", _params, socket), do: {:noreply, stop(socket)}
-
   defp bytes(%{"screen" => typed}), do: Base.decode64(typed)
   defp bytes(_nothing_done), do: {:ok, nil}
 
@@ -165,6 +162,9 @@ defmodule PrismWeb.ShellLive.BrowserLive do
   # ============================================================================
 
   @impl true
+  def handle_info(:browser_opened, socket), do: {:noreply, open(socket)}
+  def handle_info(:browser_put_away, socket), do: {:noreply, stop(socket)}
+
   def handle_info({Opus.Browser, {holder, _ref} = watch, :watching}, socket) do
     socket = update(socket, :asked, &(&1 - 1))
 
@@ -175,7 +175,7 @@ defmodule PrismWeb.ShellLive.BrowserLive do
        |> assign(:watch, watch)
        |> assign(:monitor, Process.monitor(holder))}
     else
-      # The person closed it before it was admitted: it ends at once.
+      # Its window was put away before it was admitted: it ends at once.
       :ok = Opus.Browser.unwatch(watch)
       {:noreply, socket}
     end
@@ -237,6 +237,9 @@ defmodule PrismWeb.ShellLive.BrowserLive do
     {:noreply, socket}
   end
 
+  defp open(%{assigns: %{stream: stream}} = socket) when stream in @open, do: socket
+  defp open(socket), do: assign(socket, :stream, :starting)
+
   defp stop(%{assigns: %{watch: nil}} = socket), do: assign(socket, :stream, nil)
 
   defp stop(%{assigns: %{watch: watch}} = socket) do
@@ -294,31 +297,13 @@ defmodule PrismWeb.ShellLive.BrowserLive do
       data-stream={stream_name(@stream)}
       data-screen={screen_name(assigns)}
     >
-      <div :if={open?(@stream)} class="flex items-center gap-2">
-        <button
-          id="workspace-browser-close"
-          type="button"
-          phx-click="browser_close"
-          class={button_class("ghost", "sm")}
-        >
-          Close
+      <div :if={open?(@stream)} class="hidden gap-2 pointer-coarse:flex">
+        <button type="button" data-browser-act="keyboard" class={button_class("ghost", "sm")}>
+          Keyboard
         </button>
-        <span :if={@stream == :showing} class="hidden gap-2 pointer-coarse:flex">
-          <button type="button" data-browser-act="keyboard" class={button_class("ghost", "sm")}>
-            Keyboard
-          </button>
-          <button type="button" data-browser-act="paste" class={button_class("ghost", "sm")}>
-            Paste
-          </button>
-        </span>
-        <p
-          id="workspace-browser-said"
-          phx-update="ignore"
-          data-browser-said
-          role="status"
-          class="min-w-0 truncate text-label text-text-muted"
-        >
-        </p>
+        <button type="button" data-browser-act="paste" class={button_class("ghost", "sm")}>
+          Paste
+        </button>
       </div>
 
       <div :if={@stream == nil or match?({:ended, _}, @stream)} class="space-y-2">
@@ -394,6 +379,16 @@ defmodule PrismWeb.ShellLive.BrowserLive do
             </div>
           </div>
         </div>
+        <%!-- What the hook says stands over the screen, which so keeps its
+              size: nothing at all while there is nothing to say. --%>
+        <p
+          id="workspace-browser-said"
+          phx-update="ignore"
+          phx-no-format
+          data-browser-said
+          role="status"
+          class="pointer-events-none absolute bottom-2 left-2 max-w-[calc(100%-1rem)] rounded-lg bg-surface-raised px-3 py-2 text-label text-text-secondary shadow-lg empty:opacity-0"
+        ></p>
       </div>
     </div>
     """

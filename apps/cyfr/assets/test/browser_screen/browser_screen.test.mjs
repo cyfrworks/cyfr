@@ -319,7 +319,7 @@ test("the view hears how large the screen stands at once, and again once a chang
   env.pass(SETTLE_MS * 2)
   assert.equal(pushed.length, 2)
 
-  // Closed and opened again, it is said at once.
+  // Put away and opened again, it is said at once.
   stands("closed", 0, 0)
   stands("starting", 6000, 522)
   assert.deepEqual(pushed.slice(2), [["browser_view", {width: 4096, height: 522}]])
@@ -375,4 +375,7 @@ test("the Paste button pastes what the person copied, and says so when their bro
   await refused.show("a1")
   await refused.act("paste")
   assert.equal(refused.line.textContent, "This browser did not let the page read what you copied.")
+  // It stands over the screen, so it goes with their next press there.
+  refused.screen.handlers.pointerdown()
+  assert.equal(refused.line.textContent, "")
 })

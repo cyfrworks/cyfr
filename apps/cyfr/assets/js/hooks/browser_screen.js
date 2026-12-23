@@ -308,13 +308,13 @@ export const BrowserScreen = (env) => ({
     // A press on the screen gives it the keys. A phone's own keyboard comes
     // up only for the Keyboard button.
     this.onPress = () => {
-      this.pressed = env.now()
+      this.press()
       this.typing?.flush()
       this.area().inputMode = this.keys ? "text" : "none"
       this.area().focus({preventScroll: true})
     }
     screen.addEventListener("pointerdown", this.onPress, true)
-    this.onKey = () => (this.pressed = env.now())
+    this.onKey = () => this.press()
     screen.addEventListener("keydown", this.onKey, true)
     this.size = null
     this.settling = null
@@ -404,10 +404,16 @@ export const BrowserScreen = (env) => ({
     this.said("")
   },
 
+  // What was said of the press before goes with the next.
+  press() {
+    this.pressed = env.now()
+    this.said("")
+  },
+
   click(e) {
     const button = e.target.closest?.("[data-browser-act]")
     if (!button) return
-    this.pressed = env.now()
+    this.press()
     if (button.dataset.browserAct === "keyboard") this.keyboard()
     if (button.dataset.browserAct === "paste") this.pasteHere()
   },
@@ -426,7 +432,6 @@ export const BrowserScreen = (env) => ({
     try {
       const text = await env.readText()
       if (typing && this.typing === typing) typing.paste(text)
-      this.said("")
     } catch {
       this.said("This browser did not let the page read what you copied.")
     }
@@ -438,7 +443,6 @@ export const BrowserScreen = (env) => ({
     if (env.now() - this.pressed > COPY_MS) return
     try {
       await env.writeText(text)
-      this.said("")
     } catch {
       this.said("This browser did not let the page copy that.")
     }

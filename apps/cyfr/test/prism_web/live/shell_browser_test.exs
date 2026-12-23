@@ -15,6 +15,8 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
 
   alias Cyfr.Test.ScriptedDriver, as: Driver
 
+  @away_button ~s([data-canvas-frame="browser"] [data-canvas-action="minimise"])
+
   setup %{conn: conn} do
     test_path = Path.join(System.tmp_dir!(), "shell_browser_#{:rand.uniform(1_000_000)}")
     # Removed after the setting is restored: a turn the test left finishing
@@ -127,11 +129,11 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       assert has_element?(view, ~s(#{full}[data-canvas-shown="true"]))
     end
 
-    test "asked, the page has the screen's bytes in order, what the person does goes to the screen, and closing ends it",
+    test "asked, the page has the screen's bytes in order, what the person does goes to the screen, and putting its window away ends it",
          %{conn: conn, me: me, daily: daily, driver: driver} do
       work = open!(me, daily, "Look it up")
       browse!(me, work)
-      {_view, browser} = browser!(conn, work)
+      {view, browser} = browser!(conn, work)
       work_id = work.id
 
       show!(browser)
@@ -156,17 +158,54 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       :ok = Driver.screenack(driver, id, 0)
       assert_push_event(browser, "browser_taken", %{screen: ^on, n: 1}, 5_000)
 
-      browser |> element("#workspace-browser-close") |> render_click()
+      put_away(view)
       assert_receive {:driver, :screenend, _s, ^id}, 5_000
-      assert has_element?(browser, "#workspace-browser-watch")
       assert screen_of(browser) == nil
+    end
+
+    test "put away in the dock the browser shows nothing; opened from there it is live at once, with no more to press",
+         %{conn: conn, me: me, daily: daily, user: user} do
+      work = open!(me, daily, "Look it up")
+      browse!(me, work)
+      {view, browser} = browser!(conn, work)
+      assert has_element?(browser, "#workspace-browser-watch")
+      id = watch!(browser)
+      # The window's own button is the one control of it.
+      assert view |> controls() |> length() == 1
+      refute has_element?(browser, "#workspace-browser button:not([data-browser-act])")
+
+      put_away(view)
+      assert_receive {:driver, :screenend, _s, ^id}, 5_000
+
+      take_out(view)
+      assert has_element?(browser, "#workspace-browser[data-stream=starting]")
+      refute has_element?(browser, "#workspace-browser-watch")
+      again = watched!(browser)
+      assert again != id
+
+      # Put away on another page of theirs, it is put away here too, and
+      # opening it there is no asking of this one's.
+      other = log_in_user(Phoenix.ConnTest.build_conn(), user)
+      {second, _elsewhere} = browser!(other, work)
+      wait_until(fn -> has_element?(second, @away_button) end, 2_000, "the window there")
+      put_away(second)
+      assert_receive {:driver, :screenend, _s, ^again}, 5_000
+      take_out(second)
+
+      wait_until(
+        fn -> has_element?(view, ~s([data-canvas-frame="browser"][data-canvas-shown="true"])) end,
+        5_000,
+        "the window back on the first page"
+      )
+
+      assert has_element?(browser, "#workspace-browser-watch")
     end
 
     test "the browser is asked for at the size it stands on the page, and again when that changes, the page showing it all along",
          %{conn: conn, me: me, daily: daily, driver: driver} do
       work = open!(me, daily, "Look it up")
       browse!(me, work)
-      {_view, browser} = browser!(conn, work)
+      {view, browser} = browser!(conn, work)
 
       render_hook(browser, "browser_watch", %{})
       assert has_element?(browser, "#workspace-browser-starting")
@@ -200,7 +239,7 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       assert_push_event(browser, "browser_screen", %{screen: ^on, n: 1}, 5_000)
       assert has_element?(browser, "#workspace-browser[data-stream=showing]")
 
-      browser |> element("#workspace-browser-close") |> render_click()
+      put_away(view)
       assert_receive {:driver, :screenend, _s, ^last}, 5_000
 
       # A page that shows it no more asks for none.
@@ -373,14 +412,15 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
          %{conn: conn, me: me, daily: daily} do
       work = open!(me, daily, "Look it up")
       browse!(me, work)
-      {_view, browser} = browser!(conn, work)
+      {view, browser} = browser!(conn, work)
       old = watch!(browser)
       before = screen_of(browser)
 
-      browser |> element("#workspace-browser-close") |> render_click()
+      put_away(view)
       assert_receive {:driver, :screenend, _s, ^old}, 5_000
 
-      new = watch!(browser)
+      take_out(view)
+      new = watched!(browser)
       now = screen_of(browser)
       assert is_binary(now) and now != before
 
@@ -391,19 +431,20 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       assert_receive {:driver, :screen, _s, ^new, 0, "for this one"}, 5_000
     end
 
-    test "closing the screen leaves no monitor of the browser behind",
+    test "putting the browser away leaves no monitor of the browser behind",
          %{conn: conn, me: me, daily: daily} do
       work = open!(me, daily, "Stop monitoring")
       browse!(me, work)
-      {_view, browser} = browser!(conn, work)
+      {view, browser} = browser!(conn, work)
 
       for _ <- 1..3 do
         id = watch!(browser)
         %{watch: {holder, _ref}} = :sys.get_state(browser.pid).socket.assigns
         assert {:process, holder} in monitors(browser)
-        browser |> element("#workspace-browser-close") |> render_click()
+        put_away(view)
         assert_receive {:driver, :screenend, _s, ^id}, 5_000
         refute {:process, holder} in monitors(browser)
+        take_out(view)
       end
     end
 
@@ -429,10 +470,31 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
     end
   end
 
+  # The window's own button, and its item in the dock.
+  defp put_away(view), do: view |> element(@away_button) |> render_click()
+
+  defp take_out(view),
+    do: view |> element(~s(#canvas-dock [data-canvas-dock-app="browser"])) |> render_click()
+
+  defp controls(view) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(~s([data-canvas-frame="browser"] [role="toolbar"] button))
+    |> Enum.to_list()
+  end
+
   # The person asks to see the browser: the id of the screen the driver is
   # asked for, once the page is on it.
   defp watch!(browser) do
-    show!(browser)
+    render_hook(browser, "browser_watch", %{})
+    watched!(browser)
+  end
+
+  # And once they have asked, however they did.
+  defp watched!(browser) do
+    render(browser)
+    stands(browser, 620, 522)
     assert_receive {:driver, :req, _s, %{"op" => "screen", "id" => id}}, 5_000
     wait_until(fn -> screen_of(browser) != nil end, 2_000, "the page to be on the screen")
     id
