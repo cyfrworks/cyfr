@@ -135,29 +135,23 @@ defmodule CyfrWeb.ContextGuardRosterTest do
     "live/settings_live/canvases_component.ex" =>
       {1, [{"live/settings_live/canvases_component.ex", :canvas_pull}]},
     # The task that asks a program for its status or its list, one at a
-    # time, or opens a terminal for Set up; and the page's watched task, which is a Check's or a key's List
-    # its models: each answered to the page.
+    # time, or opens a terminal for Set up; and a key's List its models:
+    # each answered to the page.
     "live/aqua_live.ex" =>
       {2,
        [
          {"live/aqua_live.ex", :program_listing},
          {"live/aqua_live.ex", :program_status},
          {"live/aqua_live.ex", :set_up_terminal},
-         {"live/aqua_live.ex", :checked},
          {"live/aqua_live.ex", :list_models}
        ]},
     # An Aqua's offer's sheet, its archive fetched off the page's process,
     # answered to the Scrolls group.
     "live/aqua_live/scrolls_component.ex" =>
       {1, [{"live/aqua_live/scrolls_component.ex", :offered_sheet}]},
-    # Set up's steps: a program's install and its check, each answered to
-    # the window.
+    # Set up's install of a program, answered to the window.
     "live/components/set_up_component.ex" =>
-      {2,
-       [
-         {"live/components/set_up_component.ex", :install},
-         {"live/components/set_up_component.ex", :check}
-       ]},
+      {1, [{"live/components/set_up_component.ex", :install}]},
     # The system layer's listener on `prompt.changes`, whose facts
     # the layer takes in the focus it was opened for.
     "live/system_layer.ex" => {1, [{"live/system_layer.ex", :fact}]}
