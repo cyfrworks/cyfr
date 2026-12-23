@@ -1233,6 +1233,11 @@ LARGE_PAGE = f"""<title>large</title><style>body{{margin:0;background:#{GROUND};
 body>*{{position:absolute;left:20px;top:40px;width:200px;height:30px;box-sizing:border-box}}</style>
 <button onclick="window.open('','','width=900,height=800').document.write('<title>opened</title><body style=background:#{OPENED}>')">Sign in</button>
 <input aria-label=Field autofocus style="top:120px" oninput="document.title='holds '+value">"""
+# A page whose two buttons open windows of nearly one size, so that they stand a pixel apart.
+PAIR_PAGE = f"""<title>pair</title><style>body{{margin:0;background:#{GROUND};height:100vh}}
+body>*{{position:absolute;left:20px;width:200px;height:30px}}</style><script>function opens(width, colour) {{
+window.open('','_blank','width='+width+',height=240').document.write('<title>opened</title><body style=background:#'+colour+'>') }}</script>
+<button style="top:40px" onclick="opens(320,'{OPENED}')">First</button><button style="top:120px" onclick="opens(318,'{LISTED}')">Second</button>"""
 # A page that says how many pictures Chrome made of it in the last second.
 MOVING_PAGE = """<title>loading</title><script>let n=0;(function f(){n++;requestAnimationFrame(f)})();
 setInterval(()=>{document.title='drew '+n;n=0},1000)</script>"""
@@ -1529,14 +1534,23 @@ def whose_keyboard(stack, c):
     expect("error" not in p.hello(), "a session whose windows open and whose viewers change says hello")
     ids = iter(range(400, 1200))
     ok(p.put_html(next(ids), "thr_person", SIGN_IN_PAGE, "sign-in"), "a page that opens a sign-in window is put")
-    ok(p.put_html(next(ids), "thr_aqua", UNDER_PAGE, "under"), "a page Aqua uses is put")
 
     def held():
         return json.loads(titled(p, "thr_person", "holds ", ids, []))
 
-    # ————— a window a person opens is theirs at once, whatever Aqua did just before —————
+    # ————— the window asked for comes to the front, however late the window manager hears of Aqua's —————
+    manager = next(q["pid"] for q in stack.under_uid(home_uid(stack, BROWSER_HOME)) if q["cmd"].startswith("/usr/bin/fvwm "))
+    as_home(stack, BROWSER_HOME, f"kill -STOP {manager}", "the window manager is held")
+    ok(p.put_html(next(ids), "thr_aqua", UNDER_PAGE, "under"), "a page Aqua uses is put while the window manager is held")
+    time.sleep(0.5)  # Chrome asks for a new window several times, over some 200 ms
     s = Screen(p, next(ids), "thr_person")
+    as_home(stack, BROWSER_HOME, f"kill -CONT {manager}", "the window manager goes on")
     x, y = ground_of(s)
+    s.rest(0.5)
+    expect(s.shows(GROUND, 900_000), "the person's page is at the front and stays there, though Aqua's window was heard "
+           "of just before", s.covers(UNDER))
+
+    # ————— a window a person opens is theirs at once, whatever Aqua did just before —————
     ok(p.ask(next(ids), "thr_person", "key", {"key": "Escape"}), "Aqua presses a key in the window the person sees")
     s.click(x + 160, y + 55)
     s.until(lambda: s.shows(OPENED, 60_000), "the window the person's press opened, over the page")
@@ -1548,6 +1562,54 @@ def whose_keyboard(stack, c):
                "what a person types in a window they opened just after Aqua pressed in the page to be in that window alone")
     s.press(CTRL, "w")
     s.until(lambda: s.spot(OPENED) is None, "the opened window's end")
+
+    # ————— two windows a pixel apart come back with their page —————
+    ok(p.put_html(next(ids), "thr_person", PAIR_PAGE, "pair"), "a page that opens two windows is put")
+    x, y = ground_of(s)
+    for top, colour in ((55, OPENED), (135, LISTED)):
+        s.click(x + 40, y + top)
+        s.until(lambda: s.shows(colour, 60_000), "each window the person opens, over the page")
+    s.close()
+    s = Screen(p, next(ids), "thr_aqua")
+    s.until(lambda: s.shows(UNDER, 900_000), "another thread's window, over the page and both of its own")
+    s.close()
+    s = Screen(p, next(ids), "thr_person")
+    s.until(lambda: s.shows(GROUND, 600_000) and s.shows(LISTED, 60_000), "the page, and the window opened last over it")
+    for colour in (LISTED, OPENED):
+        left, top, *_ = s.until(lambda: s.shows(colour, 60_000), "each window, over the page in the order they opened")
+        s.click(left + 100, top + 150)
+        s.rest(0.3)
+        s.press(CTRL, "w")
+        s.until(lambda: s.spot(colour) is None, "that window's end")
+
+    # ————— a view that changes size as it opens still gets its window, and the keyboard with it —————
+    ok(p.put_html(next(ids), "thr_person", WIDGETS_PAGE, "widgets"), "a page with a field is put")
+    for what, holds, goes_on in (
+            ("the window manager lags", lambda: as_home(stack, BROWSER_HOME, f"kill -STOP {manager}", "it is held"),
+             lambda: as_home(stack, BROWSER_HOME, f"kill -CONT {manager}", "it goes on")),
+            ("Chrome's menu is open", lambda: s.press(ALT, "f"), lambda: s.press(ESCAPE))):
+        ok(p.put_html(next(ids), "thr_aqua", UNDER_PAGE, "under"), "the other thread's page is put afresh")
+        ground_of(s)
+        s.click(x + 400, y + 415)
+        s.rest(0.3)
+        full = s.covers(GROUND)
+        holds()
+        if what == "Chrome's menu is open":
+            s.until(lambda: s.covers(GROUND) < full - 1_000, "Chrome's menu, over the person's page")
+        s.close()
+        s = Screen(p, next(ids), "thr_aqua")
+        p.send({"t": "screensize", "id": s.id, "width": 1040, "height": 780})
+        s.rest(0.1)
+        goes_on()
+        s.until(lambda: (s.width, s.height) == (1040, 780) and s.shows(UNDER, 600_000),
+                f"the window asked for, at the view's new size, though {what} as it opened")
+        s.rest(0.5)
+        s.type("example")
+        eventually(lambda: '"Note" = "example"' in ok(p.ask(next(ids), "thr_aqua", "read"), "that page is read")["text"],
+                   "what the person types to be in the window they see")
+        s.close()
+        s = Screen(p, next(ids), "thr_person")
+    x, y = ground_of(s)
 
     # ————— a window that Aqua's own press opens never takes the keyboard —————
     ok(p.put_html(next(ids), "thr_person", SIGN_IN_PAGE, "sign-in"), "the page is put afresh")
@@ -1633,6 +1695,7 @@ def whose_keyboard(stack, c):
     answered = titled(p, "thr_person", "clip ", ids, [])
     expect(answered in ("unanswered", "NotAllowedError"), "and reads nothing of the person's clipboard", answered)
     s.press(ESCAPE)
+    s.rest(0.5)  # the key that closes Chrome's question also stops a page that has begun to load
 
     # ————— Chrome's own tools for developers, which reach every page's files —————
     ok(p.put_html(next(ids), "thr_person", WIDGETS_PAGE, "widgets"), "a page is put")
@@ -1673,9 +1736,8 @@ def sized(stack, c):
 
     def stands(s, what):
         """The opened window, whole on the screen under a title of its own."""
-        found = s.until(lambda: s.shows(OPENED, 90_000), what)
-        expect(found[0] <= 1 and found[2] >= s.width - 3 and found[1] > 40 and found[3] >= s.height - 3,
-               f"{what}: no larger than the screen, its title in reach", found)
+        s.until(lambda: (g := s.shows(OPENED, 90_000)) and g[0] <= 1 and g[2] >= s.width - 3 and g[1] > 40
+                and g[3] >= s.height - 3, f"{what}, no larger than the screen, its title in reach,")
 
     # ————— the page fills it, and a person's words go on where they were —————
     s = Screen(p, next(ids), "thr_person", (366, 650))
@@ -1705,8 +1767,9 @@ def sized(stack, c):
     sees(s, (500, 400), (500, 400))
     stands(s, "the window, once the screen is smaller than it")
     sees(s, (1280, 900), (1280, 900))
-    found = s.until(lambda: s.shows(OPENED, 90_000), "the window, once the screen is larger again")
-    expect(s.shows(GROUND, 600_000) and found[2] - found[0] < 502, "it stands over the page, which fills the screen", found)
+    found = s.until(lambda: s.shows(GROUND, 600_000) and s.shows(OPENED, 90_000),
+                    "the window over the page, which fills the screen, once that is larger again")
+    expect(found[2] - found[0] < 502, "the window is no larger than it was", found)
     s.press(CTRL, "w")
     s.until(lambda: s.spot(OPENED) is None, "the window's end")
 
@@ -2349,7 +2412,7 @@ def in_image(stack, c):
     # Programs of a person's own by the names of the screen's, first on their PATH, take no part in it: neither the
     # display, its window manager nor what that runs is found there.
     work = f"{disk_of(OWNER)}/work/.local/bin"
-    names = "Xtigervnc fvwm xkbcomp sh cat rm touch test find"
+    names = "Xtigervnc fvwm xkbcomp sh cat rm mv test find"
     as_home(stack, OFFLINE_HOME, f"mkdir -p {work} && for t in {names}; do printf '#!/usr/bin/bash\\necho $0 >> {disk_of(OWNER)}/ran"
                                  f"\\nexit 3\\n' > {work}/$t && chmod 0755 {work}/$t; done", "a person's own programs by those names")
     b = Host(stack, c, OFFLINE_HOME, program="offline-browser")

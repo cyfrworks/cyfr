@@ -193,13 +193,11 @@ func (b *browser) pressing(w *window) func() {
 // tab.
 func (b *browser) alone(ctx context.Context, target string) bool {
 	in := func(target string) int64 {
-		var held struct {
-			WindowID int64 `json:"windowId"`
-		}
-		if b.c.call(ctx, "", "Browser.getWindowForTarget", map[string]any{"targetId": target}, &held) != nil {
+		window, _, err := page{b, target}.stands(ctx)
+		if err != nil {
 			return 0
 		}
-		return held.WindowID
+		return window
 	}
 	own := in(target)
 	if own == 0 {
@@ -222,12 +220,34 @@ func (b *browser) alone(ctx context.Context, target string) bool {
 	return true
 }
 
+// bring brings the window or tab target to where it belongs on the screen.
 func (b *browser) bring(ctx context.Context, target string, how placing) <-chan error {
-	return b.screen.bring(ctx, how, func() error {
-		ctx, cancel := context.WithTimeout(ctx, opWait)
-		defer cancel()
-		return b.c.call(ctx, "", "Target.activateTarget", map[string]any{"targetId": target}, nil)
-	})
+	return b.screen.bring(ctx, how, page{b, target})
+}
+
+// page is a window or tab as the screen brings it.
+type page struct {
+	b      *browser
+	target string
+}
+
+func (p page) activate(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, opWait)
+	defer cancel()
+	return p.b.c.call(ctx, "", "Target.activateTarget", map[string]any{"targetId": p.target}, nil)
+}
+
+func (p page) stands(ctx context.Context) (int64, int, error) {
+	ctx, cancel := context.WithTimeout(ctx, opWait)
+	defer cancel()
+	var held struct {
+		WindowID int64 `json:"windowId"`
+		Bounds   struct {
+			Left int `json:"left"`
+		} `json:"bounds"`
+	}
+	err := p.b.c.call(ctx, "", "Browser.getWindowForTarget", map[string]any{"targetId": p.target}, &held)
+	return held.WindowID, held.Bounds.Left, err
 }
 
 // watch gives the screen the size a view of that size asks for (screenFor)
