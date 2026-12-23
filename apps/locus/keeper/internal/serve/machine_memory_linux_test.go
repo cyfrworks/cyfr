@@ -178,6 +178,34 @@ func TestAVMAtRestGivesWayToAnothersGrowth(t *testing.T) {
 	}
 }
 
+// A VM's VMM is slowed beyond what the VM holds itself and its part of what
+// no one holds, which follows both as they change.
+func TestAVMMIsSlowedBeyondItsVMsPartOfWhatNoOneHolds(t *testing.T) {
+	k := newVMKeeper(t)
+	k.s.ledger = admission.New(3000*mib, false)
+	k.disk(t, "ath_a", "vlt_a1")
+	k.disk(t, "ath_b", "vlt_b1")
+	k.session(t, "s1", "ath_a", "vlt_a1", nil)
+	k.session(t, "s2", "ath_b", "vlt_b1", nil)
+	vms := k.guest.booted()
+	for _, c := range []struct{ a, b uint64 }{{300, 600}, {1200, 600}, {300, 2700}} {
+		for i, holds := range []uint64{c.a, c.b} {
+			vms[i].mu.Lock()
+			vms[i].used = holds * mib
+			vms[i].mu.Unlock()
+		}
+		k.s.read()()
+		free := (3000 - c.a - c.b) / 3
+		for i, holds := range []uint64{c.a, c.b} {
+			vmEventually(t, "the VMM slowed beyond its VM's part", func() bool {
+				vms[i].mu.Lock()
+				defer vms[i].mu.Unlock()
+				return vms[i].slowed == (holds+free)*mib
+			})
+		}
+	}
+}
+
 // A guest that no longer asks would hold what its keeper has given others:
 // its VM ends, and its session is released.
 func TestAVMWhoseMemoryIsNoLongerFollowedEnds(t *testing.T) {

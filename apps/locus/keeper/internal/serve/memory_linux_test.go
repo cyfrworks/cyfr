@@ -515,6 +515,69 @@ func TestAKillForALimitAboveTheSpawnsIsTheMachines(t *testing.T) {
 	}
 }
 
+// A process that holds more than its group is slowed beyond is slowed and
+// not ended, the group's alarm tells of it at once, and it goes on where the
+// group may hold more.
+func TestAGroupPastItsHighIsSlowedAndToldOf(t *testing.T) {
+	k := boundedKeeper(t)
+	group, err := k.c.role.groups.Create(cgroup.Name(testPoolFirst), 256*mib, cgroup.CPUPeriod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		group.Kill(0)
+		if err := group.Remove(); err != nil {
+			t.Error(err)
+		}
+	})
+	file, err := os.CreateTemp("/dev/shm", "cyfr-slowed-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = file.Close()
+	t.Cleanup(func() { _ = os.Remove(file.Name()) })
+	if err := group.Slow(16 * mib); err != nil {
+		t.Fatal(err)
+	}
+	alarm, err := group.Alarm()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer alarm.Close()
+	quiet := time.Now()
+	if err := alarm.Wait(100 * time.Millisecond); err != nil || time.Since(quiet) < 100*time.Millisecond {
+		t.Fatalf("a group that did nothing is told of after %s: %v", time.Since(quiet), err)
+	}
+	told := make(chan error, 1)
+	go func() { told <- alarm.Wait(-1) }()
+	select {
+	case err := <-told:
+		t.Fatalf("a group that did nothing is told of: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	leader, _ := k.runIn(t, group, "exec head -c 50331648 /dev/zero > "+file.Name())
+	select {
+	case err := <-told:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("a group past what it is slowed beyond is not told of")
+	}
+	select {
+	case <-leader.done:
+		t.Fatal("a process past what its group is slowed beyond wrote 48 MiB of tmpfs as if it were not, or was ended")
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := group.Slow(256 * mib); err != nil {
+		t.Fatal(err)
+	}
+	k.awaitExit(t, leader)
+	if !leader.status.Exited() || leader.status.ExitStatus() != 0 {
+		t.Fatalf("slowed, then let hold more, it ended %v", leader.status)
+	}
+}
+
 // runIn starts a shell as root in the group and lets it run script once it
 // is there. It answers the leader and the directory of the cgroup it runs
 // in, as /proc names it.

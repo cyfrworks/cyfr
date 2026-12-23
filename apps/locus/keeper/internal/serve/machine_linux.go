@@ -125,6 +125,9 @@ type guestVM interface {
 	// (vm.Machine.Plug).
 	Plug(mib int) error
 	Plugged() (int, error)
+	// Slow and Alarm are the VMM's group's (cgroup.Group).
+	Slow(bytes uint64) error
+	Alarm() (*cgroup.Alarm, error)
 }
 
 // guestControl is a VM's control connection: the relay's Hello, then the
@@ -166,6 +169,10 @@ func (m machineOf) ConnectWithin(left time.Duration) (guestControl, error) {
 
 // Used reads the VMM's group, by the reader's seam.
 func (m machineOf) Used() (cgroup.Use, error) { return readUse(m.Group()) }
+
+func (m machineOf) Slow(bytes uint64) error { return m.Group().Slow(bytes) }
+
+func (m machineOf) Alarm() (*cgroup.Alarm, error) { return m.Group().Alarm() }
 
 type controlOf struct{ *vm.Control }
 

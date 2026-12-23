@@ -12,26 +12,32 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sys/unix"
-
+	"github.com/cyfr/locus/keeper/internal/cgroup"
 	"github.com/cyfr/locus/keeper/internal/vm"
 )
 
 // A person's VM holds what its host's keeper has let it: the first process
 // asks for more over vm.MemoryPort before its programs need it and gives
 // back what they no longer do, and holds the keeper's group to the answer.
-// The group's memory.high is an alarm: programs that pass it are slowed at
-// once and this process woken, which lifts it to what the machine may hold
-// and asks for more. So a program that takes memory faster than an answer
-// comes is slowed for that moment and not ended. Only where the host has no
-// room is what the machine may hold a memory.max, at which the kernel ends
-// the largest program.
+// The group's memory.high is an alarm, a little beyond what is held:
+// programs that pass it are slowed at once and this process woken, which
+// lifts it, as far as what the machine may hold, and asks for more. So a
+// program that takes memory faster than an answer comes is slowed for that
+// moment and not ended. Only where the host has no room, and no more than a
+// little file cache is left to give way, is what the machine may hold a
+// memory.max, at which the kernel ends the largest program.
+//
+// The file cache is no part of what a machine needs: on the host it is
+// memory that no one can take back, of files the disk gives again. So
+// nothing is asked for it, and the alarm, which it does not lift, is where
+// the kernel takes it back.
 //
 // What it may hold and what is plugged are apart: programs size themselves
 // by the memory they see, so the host shows them more than they may touch.
 const (
-	// alarmAhead is how far under what the machine may hold the alarm is:
-	// what a fast program takes while an ask is answered.
+	// alarmAhead is how far beyond what is held the alarm is, what a fast
+	// program takes while an ask is answered, and so the most file cache the
+	// group keeps.
 	alarmAhead = 192 << 20
 	// askAhead is the least an ask is beyond what is held, or a quarter of
 	// that where it is more, so a large program asks no oftener than a
@@ -69,10 +75,14 @@ type memory struct {
 	calm int
 }
 
-// held is one reading: MemTotal, MemFree and the keeper's group's own.
-type held struct{ total, free, group uint64 }
+// held is one reading: MemTotal, MemFree, the keeper's group's own, and the
+// file cache a drop could take (droppable).
+type held struct{ total, free, group, cache uint64 }
 
 func (h held) used() uint64 { return h.total - min(h.free, h.total) }
+
+// needs is what is held but for the file cache.
+func (h held) needs() uint64 { return h.used() - min(h.cache, h.used()) }
 
 // in is the group's part of machine bytes: all but what lies outside it.
 func (h held) in(machine uint64) uint64 {
@@ -87,26 +97,24 @@ type bounds struct{ high, max uint64 }
 // the host (0 for nothing), and whether a program waits for memory the host
 // has let it hold and not yet plugged. tick says a second has passed.
 func (m *memory) step(h held, tick bool) (b bounds, ask uint64, plugging bool) {
-	used := h.used()
+	needs := h.needs()
 	whole := h.total+m.reserved+askStep > m.ceiling
 	// Near its last free page the kernel slows everyone: programs are
 	// stopped well before what is plugged runs out.
 	plugged := h.total - min(h.total, 2*guestReserve+h.total/32)
-	short := used+alarmAhead > m.room && m.room < m.ceiling
+	short := needs+alarmAhead > m.room && m.room < m.ceiling
 	b.max = h.in(h.total - min(h.total, guestReserve))
 	switch {
-	case short && m.wall > 0:
+	case short && m.wall > 0 && h.cache <= cacheFloor:
 		b.high, b.max = unbounded, min(b.max, m.wall)
-	case m.room >= m.ceiling && whole:
-		b.high = unbounded
 	default:
-		top := m.room
+		top := needs + alarmAhead
 		if !whole {
 			top = min(top, plugged)
-			plugging = used+alarmAhead > plugged
+			plugging = needs+alarmAhead > plugged
 		}
-		if !short && !plugging && m.asked <= m.room {
-			top -= min(top, alarmAhead)
+		if m.room < m.ceiling {
+			top = min(top, m.room)
 		}
 		b.high = h.in(top)
 	}
@@ -117,9 +125,9 @@ func (m *memory) step(h held, tick bool) (b bounds, ask uint64, plugging bool) {
 		return b, 0, plugging
 	}
 	up := func(n uint64) uint64 { return min((n+askStep-1)/askStep*askStep, m.ceiling) }
-	switch least := up(used + askAhead); {
+	switch least := up(needs + askAhead); {
 	case short && (m.wall == 0 || tick):
-		m.asked = up(used + max(askAhead, used/4))
+		m.asked = up(needs + max(askAhead, needs/4))
 	case short || !tick:
 	case least+spare >= m.room:
 		m.calm = 0
@@ -171,7 +179,7 @@ func keepMemory(listener int, ceiling, reserved uint64) error {
 		return err
 	}
 	alarm := make(chan struct{}, 1)
-	go func() { failed <- watchAlarm(filepath.Join(keeperGroup, "memory.events.local"), alarm) }()
+	go func() { failed <- watchAlarm(alarm) }()
 	var set bounds
 	next := time.Now().Add(memoryTick)
 	tick := false
@@ -230,41 +238,36 @@ func bound(file string, n uint64) error {
 	return os.WriteFile(filepath.Join(keeperGroup, file), []byte(value), 0o644)
 }
 
-// alarmRest is the least time between two alarms: a group held at a wall
-// counts one for every page it is refused.
-const alarmRest = 5 * time.Millisecond
-
-// watchAlarm tells alarm of each change of the group's own event counts,
-// the group's passing of memory.high among them.
-func watchAlarm(events string, alarm chan<- struct{}) error {
-	fd, err := unix.Open(events, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+// watchAlarm tells alarm of each of the keeper's group's own memory events,
+// its passing of memory.high among them.
+func watchAlarm(alarm chan<- struct{}) error {
+	a, err := cgroup.OpenAlarm(keeperGroup)
 	if err != nil {
 		return err
 	}
-	defer unix.Close(fd)
-	buf := make([]byte, 512)
+	defer a.Close()
 	for {
-		// A read is what a next change is told from.
-		if _, err := unix.Pread(fd, buf, 0); err != nil {
-			return fmt.Errorf("the memory's events: %w", err)
-		}
-		if _, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLPRI}}, -1); err != nil {
-			if err == unix.EINTR {
-				continue
-			}
-			return fmt.Errorf("the memory's events: %w", err)
+		if err := a.Wait(-1); err != nil {
+			return err
 		}
 		select {
 		case alarm <- struct{}{}:
 		default:
 		}
-		time.Sleep(alarmRest) // a rest between alarms, not a wait for an event
 	}
 }
 
 // holds reads what the guest holds now.
 func holds() (held, error) {
-	info, err := meminfo("MemTotal", "MemFree")
+	stat, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return held{}, err
+	}
+	info, err := meminfoOf(stat, "MemTotal", "MemFree")
+	if err != nil {
+		return held{}, err
+	}
+	cache, err := droppable(stat)
 	if err != nil {
 		return held{}, err
 	}
@@ -276,7 +279,7 @@ func holds() (held, error) {
 	if err != nil {
 		return held{}, fmt.Errorf("the keeper's memory.current: %w", err)
 	}
-	return held{total: info["MemTotal"], free: info["MemFree"], group: group}, nil
+	return held{total: info["MemTotal"], free: info["MemFree"], group: group, cache: cache}, nil
 }
 
 // bootSized are what the kernel sizes once, by the memory it boots with,

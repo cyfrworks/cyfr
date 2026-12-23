@@ -51,6 +51,8 @@ type fakeVM struct {
 	how    vm.Ended
 	cause  cgroup.Cause
 	used   uint64
+	// slowed is what its VMM is slowed beyond (Slow), 0 before it is told.
+	slowed uint64
 	// cpu is its VMM's processor time, in microseconds, as its group's
 	// reading says.
 	cpu uint64
@@ -268,6 +270,25 @@ func (f *fakeVM) Used() (cgroup.Use, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return cgroup.Use{Bytes: f.used, CPUUsec: f.cpu}, nil
+}
+func (f *fakeVM) Slow(bytes uint64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.slowed = bytes
+	return nil
+}
+
+// Alarm is one that never tells of anything: a plain file's.
+func (f *fakeVM) Alarm() (*cgroup.Alarm, error) {
+	dir, err := os.MkdirTemp("", "cyfr-alarm-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	if err := os.WriteFile(filepath.Join(dir, "memory.events.local"), nil, 0o600); err != nil {
+		return nil, err
+	}
+	return cgroup.OpenAlarm(dir)
 }
 func (f *fakeVM) PID() int { return f.pid }
 

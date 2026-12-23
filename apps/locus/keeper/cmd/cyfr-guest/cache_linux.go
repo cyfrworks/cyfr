@@ -15,10 +15,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// A guest keeps in its page cache everything its sessions read or wrote, and
-// on the host that cache is the VMM's anonymous memory: the host's keeper
-// charges it to the person and cannot take it back, and a guest that may
-// hold more is never short of memory itself, so it never lets go. Each
+// A guest keeps in its page cache what its sessions read or wrote, and on
+// the host that cache is the VMM's anonymous memory: the host's keeper
+// charges it to the person and cannot take it back, and the guest lets go
+// only of what passes the alarm of its keeper's group (keepMemory). Each
 // second the first process writes the guest's dirty pages out and drops its
 // clean page cache where a drop could take more than cacheFloor; free-page
 // reporting (vm's boot arguments) then returns the freed pages to the host

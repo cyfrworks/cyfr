@@ -39,6 +39,9 @@ const (
 	memoryWait = time.Second
 	// askRest is the least time between two asks of one guest.
 	askRest = time.Millisecond
+	// slowEvery is how long the bound on a VM's files stands while its VMM's
+	// group tells of nothing.
+	slowEvery = time.Second
 )
 
 // machineCeiling is the most memory, in MiB, the guest of a VM made now may
@@ -91,6 +94,7 @@ func (s *server) tendMemory(m *machine) {
 		return
 	}
 	defer conn.Close()
+	go s.slowWrites(m)
 	failed := make(chan error, 1)
 	go func() {
 		lines := vm.NewMemoryLines(conn)
@@ -133,6 +137,47 @@ func (s *server) tendMemory(m *machine) {
 			return
 		case <-m.vm.Done():
 			return
+		}
+	}
+}
+
+// slowWrites has the kernel slow m's VMM while it holds more files than it
+// may beside its own memory (Ledger.Files), for the VM's life. What a guest
+// writes to its disk is the page cache of the disk's image on the host until
+// it is written out, and comes faster than a disk takes it. The kernel's own
+// limit on such pages goes by counts seconds old, so without this one they
+// fill the pool, where there is nothing to give back in time and the kernel
+// ends the largest VM.
+//
+// The bound follows what the VM holds itself, read again as soon as the VMM
+// passes it: the thread that writes the disk also gives back what the guest
+// frees, so a VM held to its own memory could not give any back.
+func (s *server) slowWrites(m *machine) {
+	alarm, err := m.vm.Alarm()
+	if err != nil {
+		s.memoryLost(m, err)
+		return
+	}
+	defer alarm.Close()
+	for {
+		// A reading that fails leaves the bound as it is.
+		if use, err := m.vm.Used(); err == nil {
+			s.mu.Lock()
+			files := s.ledger.Files(m.entry, use.Bytes)
+			s.mu.Unlock()
+			if err := m.vm.Slow(use.Bytes + files); err != nil {
+				s.memoryLost(m, err)
+				return
+			}
+		}
+		if err := alarm.Wait(slowEvery); err != nil {
+			s.memoryLost(m, err)
+			return
+		}
+		select {
+		case <-m.vm.Done():
+			return
+		default:
 		}
 	}
 }

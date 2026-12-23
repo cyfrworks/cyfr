@@ -863,3 +863,36 @@ func TestAnAskWaitsOnlyWhileIdleWorkIsLeaving(t *testing.T) {
 		t.Fatalf("a start's wait later: %+v, may hold %d, want %d", ev, m.Room(), before)
 	}
 }
+
+// What VMs hold and may hold of files beside it is never more than W
+// together, though what each may hold itself is; it is an equal part of what
+// no one holds, a place's on the host among what is held, and nothing where
+// all is held.
+func TestTheFilesOfAllVMsFitInWhatNoOneHolds(t *testing.T) {
+	work := uint64(1024 * mib)
+	l := New(work, false)
+	a, b := NewMachine("backends", "ath_a", nil), NewMachine("backends", "ath_b", nil)
+	spawned(t, l, inVM(a, "p1"), 0, 80*mib)
+	l.Spawned(a, at(0))
+	l.Read(a, 200*mib, false, 0, at(11))
+	spawned(t, l, inVM(b, "p2"), 11, 80*mib)
+	if rooms := a.Room() + b.Room(); rooms <= work {
+		t.Fatalf("two VMs may hold %d MiB of %d: nothing to fit", rooms/mib, work/mib)
+	}
+	for _, c := range []struct {
+		vm          *Entry
+		holds, want uint64
+	}{
+		{a, 100, 308}, {b, 324, 200}, {a, 400, 100}, {b, 624, 0}, {b, 900, 0}, {b, 24, 200},
+	} {
+		if got := l.Files(c.vm, c.holds*mib); got != c.want*mib {
+			t.Fatalf("a VM that holds %d MiB may hold %d MiB of files, want %d", c.holds, got/mib, c.want)
+		}
+	}
+	host := session("ath_c", "p3")
+	l.admit(host, at(12))
+	l.Read(host, 300*mib, false, 0, at(12))
+	if got := l.Files(a, 400*mib); got != 100*mib {
+		t.Fatalf("beside 300 MiB held on the host a VM may hold %d MiB of files, want 100", got/mib)
+	}
+}
