@@ -25,6 +25,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/cyfr/locus/keeper/guard"
+	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 	"github.com/cyfr/locus/keeper/internal/cgroup"
 	"github.com/cyfr/locus/keeper/internal/frame"
@@ -159,7 +160,18 @@ func (p *people) answer(t *testing.T, what string, match func(map[string]any) bo
 // placed places what req names, and handleSpawn then asks for it.
 func (p *people) placed(t *testing.T, req *protocol.Request) {
 	t.Helper()
+	p.ask(t, req)
+	p.given(t, req)
+}
+
+// ask asks for the place req names, and given waits until it has room.
+func (p *people) ask(t *testing.T, req *protocol.Request) {
+	t.Helper()
 	p.s.handle(p.c, parsed(t, `{"v":13,"type":"place","id":"`+req.Place+`","kind":"`+p.kind()+`","athanor":"`+p.athanorOf(req.Home)+`"}`))
+}
+
+func (p *people) given(t *testing.T, req *protocol.Request) {
+	t.Helper()
 	m := p.answer(t, "that "+req.Place+" is placed", func(m map[string]any) bool { return m["id"] == req.Place })
 	if m["type"] != protocol.TypePlaced {
 		t.Fatalf("place %s answered %v", req.Place, m)
@@ -488,6 +500,50 @@ func TestWhatIsSharedLastsUntilTheLastSessionEnds(t *testing.T) {
 	if got := p.losses(); got != 0 {
 		t.Errorf("the log calls the ordinary end of what is shared a loss %d times:\n%s", got, p.log)
 	}
+}
+
+// A session whose program waits shares as one at work does. Where the pool is
+// full its place goes to the person's own next start: the session still open
+// keeps the network and the files, and the one that starts is among them.
+// The last to end may be one that waits, and it leaves nothing.
+func TestASessionThatWaitsSharesUntilItGivesItsPlace(t *testing.T) {
+	p := twoPeople(t)
+	p.s.ledger = admission.New(2*admission.Allowance(admission.Session), false)
+	waits := func(place string) {
+		t.Helper()
+		p.s.handle(p.c, parsed(t, `{"v":13,"type":"rest","place":"`+place+`","rests":true}`))
+	}
+	a, b := p.open(t, "a", p.one), p.open(t, "b", p.two)
+	a.serve(t, 8123, "waiting")
+	a.do(t, "echo note > /tmp/note")
+	waits("a")
+	if got := b.reads(t, 8123) + b.file(t, "/tmp/note"); got != "waitingnote" {
+		t.Errorf("of a session that waits the other has %q", got)
+	}
+
+	// The two hold their starts' room again from now, however long that took.
+	p.s.mu.Lock()
+	for _, place := range []string{"a", "b"} {
+		p.s.ledger.Spawned(p.c.places[place].entry, now())
+	}
+	p.s.mu.Unlock()
+	next := p.request(t, "c", p.one)
+	p.ask(t, next)
+	if m := p.answer(t, "who gives way", func(m map[string]any) bool { return m["type"] == "give_way" || m["id"] == "c" }); m["place"] != "a" {
+		t.Fatalf("a start with no room beside one that waits: the role was sent %v", m)
+	}
+	b.serve(t, 8124, "working")
+	a.end(t)
+	p.given(t, next)
+	p.s.handleSpawn(p.c, next)
+	c := p.opened(t, "c")
+	if got := c.reads(t, 8124) + c.file(t, "/tmp/note") + c.reads(t, 8123); got != "workingnoteunreachable" {
+		t.Errorf("the start in its place has of the others %q", got)
+	}
+	b.end(t)
+	waits("c")
+	c.end(t)
+	p.nothingLeft(t)
 }
 
 // The process that holds the network ends by itself: every session in

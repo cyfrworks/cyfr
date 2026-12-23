@@ -22,6 +22,8 @@ home of its own, and a third whose row names its hosts:
 - /tmp and /var/tmp are mounted nosuid and nodev, as a session's own are.
 - The program that names hosts finds neither page nor file and is refused
   a public address its row does not name, as before.
+- A session whose program waits for its next work shares as before: the
+  other reads its page and its file, and it is not ended.
 - One session's end takes nothing from the other, which still reads
   its page and the file; after the last one's end nothing of either is
   left, and the next session finds an empty /tmp and a free port.
@@ -39,6 +41,7 @@ Prerequisites: harness.py's. Usage: tests/locus-backends-image/shared.py IMAGE
 import json
 import os
 import sys
+import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -93,6 +96,14 @@ def closed(c, owner):
     status, answer = c.close(owner, client.session)
     expect(status == 200, f"{owner['server']}'s session ends", answer)
     client.session = None
+
+
+def waits(c, owner):
+    """The session's program waits for its next work, as a brain's does after its answer."""
+    session = c.mcp(owner, "probe", key="k", home_id=owner["server"]).session
+    status, answer = c.send(owner, session, [json.dumps({"jsonrpc": "2.0", "method": "notifications/waits"})], rests=True)
+    expect(status == 200, f"{owner['server']}'s program waits", answer)
+    return session
 
 
 def greeted(stack, program, offline):
@@ -180,6 +191,14 @@ def walk(stack, program, offline):
                "and reaches the host its row names, and is refused another", reached)
         closed(c, NAMED)
 
+    session = waits(c, ONE)
+    # Past two of the keeper's readings, with which a VM's own keeper hears it.
+    time.sleep(3)
+    expect(page(c, OTHER) == "served by one" and temporary(c, OTHER) == ["first", "second", "first"],
+           "while the first's program waits, the other reads its page and the files")
+    status, answer = c.recv(ONE, session, max_wait_ms=0)
+    expect(status == 200 and answer["running"], "and it goes on", answer)
+
     closed(c, ONE)
     expect(temporary(c, OTHER) == ["first", "second", "first"], "the first session's end leaves the other the files")
     expect(page(c, OTHER) == NOTHING, "its own page is gone with it")
@@ -187,10 +206,11 @@ def walk(stack, program, offline):
     expect(page(c, ONE) == "served by the other" and temporary(c, ONE) == ["first", "second", "first"],
            "the first program's next session reads the other's page and the files")
     closed(c, OTHER)
+    waits(c, ONE)
     closed(c, ONE)
     expect(page(c, OTHER) == NOTHING and temporary(c, OTHER) == ["none", "none"]
            and say(c, OTHER, "ls -A /tmp /var/tmp | grep -v : | wc -w") == "0",
-           "once the last has ended the next session finds an empty /tmp and /var/tmp and no page")
+           "once the last, which waited, has ended the next session finds an empty /tmp and /var/tmp and no page")
     serve(c, OTHER, "again")
     closed(c, OTHER)
     return c
