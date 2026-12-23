@@ -18,13 +18,14 @@ defmodule PrismWeb.ShellLive.BrowserLive do
   its own pid while it has and nil otherwise, after the render that
   changes it): the window around it stands only while it does.
 
-  While the person's browser holds a window for this thread it offers to
-  show it; nothing comes before they ask, which they do by its button or
-  by opening the window from the dock (the shell's `:browser_opened`).
-  Asking is `browser.watch`
-  through the gate as the person, from this view's own process, which the
-  watch then belongs to (`Opus.Browser.watch/4`): its bytes come here and
-  go to this page's own socket alone, for the `BrowserScreen` hook
+  While this thread has a window in the person's browser, or kept the
+  tabs of one that closed, which showing it opens again, it offers to
+  show it (`Opus.Browser.window?/4`); nothing comes before they ask,
+  which they do by its button or by opening the window from the dock
+  (the shell's `:browser_opened`). Asking is `browser.watch` through the
+  gate as the person, from this view's own process, which the watch then
+  belongs to (`Opus.Browser.watch/4`): its bytes come here and go to
+  this page's own socket alone, for the `BrowserScreen` hook
   (`assets/js/hooks/browser_screen.js`), and what the person does there
   goes back the same way (`Opus.Browser.say/4`).
 
@@ -46,7 +47,10 @@ defmodule PrismWeb.ShellLive.BrowserLive do
   browser setting goes off, when the browser stops, and when another page
   of the person's shows the same browser, which this page says, offering
   to take it back. It ends with its thread, archived or deleted, whatever
-  else the browser shows. While no window stands on the screen the page says so.
+  else the browser shows. It shows this thread's window and no other: with
+  none left the watch ends and the page says so, holding nothing of the
+  browser, and asks for it again by itself once an action of Aqua's gave the
+  thread one.
   """
 
   use PrismWeb, :live_view
@@ -56,8 +60,8 @@ defmodule PrismWeb.ShellLive.BrowserLive do
 
   on_mount {CyfrWeb.ContextGuard, :protected}
 
-  # What the page shows while it has, or waits for, the browser's screen.
-  @open [:starting, :showing, :waiting]
+  # What the page shows while it has, or asked for, the browser's screen.
+  @open [:starting, :showing]
 
   @impl true
   def mount(_params, session, socket) do
@@ -97,16 +101,20 @@ defmodule PrismWeb.ShellLive.BrowserLive do
 
   defp shown?(assigns), do: assigns.window? or assigns.stream != nil
 
-  # Whether the person's browser holds a window for this thread now.
+  # Whether this thread has a window to show now.
   defp read_window(%{assigns: %{context: ctx, thread_id: id}} = socket) when is_binary(id),
     do:
       assign(
         socket,
         :window?,
-        id in Opus.Browser.windows(ctx.instance, ctx.athanor_id, ctx.user_id)
+        Opus.Browser.window?(ctx.instance, ctx.athanor_id, ctx.user_id, id)
       )
 
   defp read_window(socket), do: socket
+
+  # Whether one stands, which kept tabs are not: only asking opens those again.
+  defp stands?(%{context: ctx, thread_id: id}),
+    do: id in Opus.Browser.windows(ctx.instance, ctx.athanor_id, ctx.user_id)
 
   # ============================================================================
   # Events
@@ -203,9 +211,8 @@ defmodule PrismWeb.ShellLive.BrowserLive do
         {:noreply,
          push_event(socket, "browser_taken", %{screen: screen_name(socket.assigns), n: n})}
 
-  def handle_info({Opus.Browser, watch, shown}, %{assigns: %{watch: watch}} = socket)
-      when shown in [:showing, :waiting],
-      do: {:noreply, assign(socket, :stream, shown)}
+  def handle_info({Opus.Browser, watch, :showing}, %{assigns: %{watch: watch}} = socket),
+    do: {:noreply, assign(socket, :stream, :showing)}
 
   def handle_info({Opus.Browser, watch, {:ended, reason}}, %{assigns: %{watch: watch}} = socket),
     do: {:noreply, ended(socket, reason)}
@@ -219,8 +226,14 @@ defmodule PrismWeb.ShellLive.BrowserLive do
       ),
       do: {:noreply, ended(socket, :unavailable)}
 
-  def handle_info(%ThreadEvent{kind: kind}, socket) when kind in [:tool_activity, :turn_finished],
-    do: {:noreply, read_window(socket)}
+  def handle_info(%ThreadEvent{kind: kind}, socket)
+      when kind in [:tool_activity, :turn_finished] do
+    socket = read_window(socket)
+
+    if socket.assigns.stream == :waiting and stands?(socket.assigns),
+      do: {:noreply, open(socket)},
+      else: {:noreply, socket}
+  end
 
   def handle_info(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
@@ -252,13 +265,8 @@ defmodule PrismWeb.ShellLive.BrowserLive do
   # The watch is no more use: it ends, and the page offers to begin again.
   defp broken(socket), do: socket |> stop() |> assign(:stream, ended(:screen_ended))
 
-  # A watch that another page took, or that its screen ended, leaves the
-  # browser as it was; any other end leaves no window to offer.
-  defp ended(socket, reason) when reason in [:replaced, :screen_ended],
-    do: socket |> forget() |> assign(:stream, ended(reason)) |> read_window()
-
   defp ended(socket, reason),
-    do: socket |> forget() |> assign(:window?, false) |> assign(:stream, ended(reason))
+    do: socket |> forget() |> assign(:stream, ended(reason)) |> read_window()
 
   defp forget(%{assigns: %{monitor: monitor}} = socket) do
     if monitor, do: Process.demonitor(monitor, [:flush])
@@ -274,19 +282,21 @@ defmodule PrismWeb.ShellLive.BrowserLive do
 
   # What the page says when the stream ended.
   defp ended(:replaced), do: :taken
+  defp ended(:no_window), do: :waiting
   defp ended(:turned_off), do: {:ended, Aqua.browser_turned_off()}
 
   defp ended(:put_away),
     do: {:ended, "This thread was archived or deleted, and its window in Aqua's browser closed."}
 
   defp ended(:screen_ended), do: {:ended, "Aqua's browser stopped showing here. Show it again."}
+  defp ended(:too_many_windows), do: {:ended, Aqua.browser_too_many_windows()}
   defp ended({:driver, _code, sentence}), do: {:ended, sentence}
 
   defp ended({:ended, {:ended_by, cause}}),
     do: {:ended, Prima.Refusal.message({:memory, "Aqua's browser", cause})}
 
   defp ended(_stopped),
-    do: {:ended, "Aqua's browser stopped. It starts again when Aqua next uses it."}
+    do: {:ended, "Aqua's browser stopped. It starts again when it is next used."}
 
   # ============================================================================
   # Render
@@ -312,13 +322,20 @@ defmodule PrismWeb.ShellLive.BrowserLive do
         </button>
       </div>
 
-      <div :if={@stream == nil or match?({:ended, _}, @stream)} class="space-y-2">
+      <div :if={@stream in [nil, :waiting] or match?({:ended, _}, @stream)} class="space-y-2">
         <p
           :if={match?({:ended, _}, @stream)}
           id="workspace-browser-ended"
           class="text-note text-text-secondary"
         >
           {elem(@stream, 1)}
+        </p>
+        <p
+          :if={@stream == :waiting}
+          id="workspace-browser-waiting"
+          class="text-note text-text-secondary"
+        >
+          Aqua has no page open now. It shows here as soon as Aqua opens one.
         </p>
         <button
           :if={@window?}
@@ -361,13 +378,6 @@ defmodule PrismWeb.ShellLive.BrowserLive do
           class="waits absolute text-note text-text-muted"
         >
           Opening Aqua's browser…
-        </p>
-        <p
-          :if={@stream == :waiting}
-          id="workspace-browser-waiting"
-          class="absolute text-note text-text-secondary"
-        >
-          Aqua has no page open now. It shows here as soon as Aqua opens one.
         </p>
         <div class={["h-full", @stream != :showing && "invisible"]}>
           <div id="workspace-browser-screen" phx-update="ignore" class="relative h-full">

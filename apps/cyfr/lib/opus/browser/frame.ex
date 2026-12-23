@@ -33,6 +33,7 @@ defmodule Opus.Browser.Frame do
   @call_max_body 65_536
   @screen_part_bytes 16_384
   @screen_in_flight 4
+  @page_host "cyfr.invalid"
 
   @typedoc """
   What the driver is started with of its person: their language and time
@@ -148,6 +149,10 @@ defmodule Opus.Browser.Frame do
   @doc "The most `screen` messages of a connection unacknowledged each way."
   @spec screen_in_flight() :: pos_integer()
   def screen_in_flight, do: @screen_in_flight
+
+  @doc "The host of the address a page put into a window has."
+  @spec page_host() :: String.t()
+  def page_host, do: @page_host
 
   @doc "The frame of one message, its body `map` as JSON."
   @spec message(map()) :: binary()

@@ -255,6 +255,25 @@ defmodule Opus.BrowserTest do
     :ok
   end
 
+  # The clock moved on by `ms`, a quarter of an hour unless given, with
+  # nothing used in `windows` meanwhile, and the holder looks for what is
+  # unused.
+  defp unused!(ctx, windows, chrome \\ :person, ms \\ 900_000) do
+    holder = holder(ctx, chrome)
+    then_used = System.os_time(:millisecond) - ms
+
+    :sys.replace_state(holder, fn state ->
+      %{state | used: Map.merge(state.used, Map.new(windows, &{&1, then_used}))}
+    end)
+
+    send(holder, :look)
+    _looked = :sys.get_state(holder)
+    :ok
+  catch
+    # It stopped, its last window put away.
+    :exit, _stopped -> :ok
+  end
+
   defp refusal({:error, reason}), do: Sanctum.Refusals.render(reason)
 
   defp post(ctx, lineage, args) do
@@ -712,6 +731,8 @@ defmodule Opus.BrowserTest do
         end
       end
 
+      keeps!(ctx, lineage["thread_id"])
+
       assert {:ok, _watch} =
                Opus.Browser.watch(ctx, lineage["thread_id"], %{width: 620, height: 522}, start)
 
@@ -973,17 +994,26 @@ defmodule Opus.BrowserTest do
       assert again != session
     end
 
-    test "it stops at its idle time with nothing waiting", %{ctx: ctx, lineage: lineage} do
+    test "it stops once no window stands, and the next action starts it again",
+         %{ctx: ctx, lineage: lineage} = context do
+      {_turn, other} = turn!(ctx)
+      answers(context, "close", {:ok, %{"closed" => true}})
       assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
+      assert {:ok, _} = call(ctx, other, "open", %{"url" => "https://example.org/"})
       [%{session: session}] = browser_sessions(ctx)
-      holder = holder(ctx)
 
-      :sys.replace_state(holder, &%{&1 | last_act: &1.last_act - 86_400_000})
-      {_timer, token} = :sys.get_state(holder).idle
-      send(holder, {:idle, token})
+      # The other thread's window keeps it.
+      assert {:ok, %{closed: true}} = call(ctx, lineage, "close")
+      assert {:ok, _} = call(ctx, other, "read")
+      assert [%{session: ^session}] = browser_sessions(ctx)
 
+      assert {:ok, %{closed: true}} = call(ctx, other, "close")
       assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^session, reason: :closed}, 5_000
-      eventually(fn -> holder(ctx) == nil end, "the holder to stop")
+
+      # An action right behind the close is the next browser's.
+      assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
+      assert [%{session: again}] = browser_sessions(ctx)
+      assert again != session
     end
 
     test "memory ending it answers the call it ended with why, and its watch hears it",
@@ -1104,15 +1134,16 @@ defmodule Opus.BrowserTest do
     end
 
     # Finding 4: the browser's session lives as long as its holder.
-    test "a holder killed takes the browser's session with it", %{ctx: ctx, lineage: lineage} do
+    test "a holder killed takes the browser's session with it",
+         %{ctx: ctx, driver: driver, lineage: lineage} do
       assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
       assert [%{session: session}] = browser_sessions(ctx)
 
-      # Killed idle: one killed inside a read takes the sandbox's one
-      # connection with it, and the box then has no database to give the
-      # owner's claim back in.
+      # Killed idle, its writer with it: one killed inside a read takes the
+      # sandbox's one connection with it, and the box then has no database
+      # to give the owner's claim back in.
       holder = holder(ctx)
-      _idle = :sys.get_state(holder)
+      written!(ctx, driver)
       Process.exit(holder, :kill)
 
       assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^session, reason: :closed}, 5_000
@@ -1281,7 +1312,7 @@ defmodule Opus.BrowserTest do
     # nothing new starts after it and nothing reaches Chrome, and a session
     # that a start already in flight creates is sent nothing and is closed
     # as soon as that start answers.
-    test "off returns while a start waits on the service; the session it then makes is closed with nothing written, and so for a second start held longer",
+    test "off returns while a start waits on the service; the session it then makes is closed with nothing asked of it, and so for a second start held longer",
          %{fake: fake, ctx: ctx, lineage: lineage} do
       for held_ms <- [0, 1_500] do
         assert {:ok, true} = Aqua.BrowserSetting.put(ctx, true)
@@ -1303,11 +1334,9 @@ defmodule Opus.BrowserTest do
         send(service, :go)
         assert_receive {:session, "open", _open, _fields}, 5_000
         assert_receive {:session, "close", _close, _fields}, 5_000
-        refute_received {:session, "input", _input, _fields}
-        refute_received {:driver, :req, _session, _request}
         eventually(fn -> browser_sessions(ctx) == [] end, "the late session to be closed")
         eventually(fn -> holder(ctx) == nil end, "no holder to remain")
-        refute_received {:session, "input", _input, _fields}
+        refute_received {:driver, :req, _session, _request}
       end
     end
   end
@@ -1805,13 +1834,15 @@ defmodule Opus.BrowserTest do
     test "from a window whose put is gone, by its close or a window that does not stand, is answered unavailable",
          %{driver: driver, ctx: ctx, lineage: lineage} do
       win = lineage["thread_id"]
+      {_other_turn, other} = turn!(ctx)
+      assert {:ok, _} = call(ctx, other, "open", %{"url" => "https://example.org/"})
       put = put!(ctx, lineage, %{"html" => "<p>hello</p>"})
       assert {:ok, _} = call(ctx, lineage, "close")
       :ok = Driver.call(driver, 3, win, put, "invoke", ~s({"v":1}))
       assert_receive {:driver, :answer, _s, 3, 503, _body}, 5_000
 
       put = put!(ctx, lineage, %{"html" => "<p>again</p>"})
-      :ok = Driver.windows(driver, [])
+      :ok = Driver.windows(driver, [other["thread_id"]])
       :ok = Driver.call(driver, 4, win, put, "invoke", ~s({"v":1}))
       assert_receive {:driver, :answer, _s, 4, 503, _body}, 5_000
 
@@ -2031,7 +2062,7 @@ defmodule Opus.BrowserTest do
       refute_received %PageCall{}
     end
 
-    test "held when the session ends, the browser stops or it stops at its idle time, each ends with its holder, " <>
+    test "held when the session ends, the browser stops or its last window is put away, each ends with its holder, " <>
            "which its holder's monitor hears and nothing announces",
          %{driver: driver, ctx: ctx, lineage: lineage} do
       {_other_turn, other} = turn!(ctx)
@@ -2069,12 +2100,9 @@ defmodule Opus.BrowserTest do
       :ok = Opus.Browser.stop(ctx.instance, ctx.athanor_id, ctx.user_id)
       ends.(monitors)
 
-      # Its idle stop.
+      # Its last windows are put away.
       monitors = held.([{6, lineage}])
-      holder = holder(ctx)
-      :sys.replace_state(holder, &%{&1 | last_act: &1.last_act - 86_400_000})
-      {_timer, token} = :sys.get_state(holder).idle
-      send(holder, {:idle, token})
+      unused!(ctx, Opus.Browser.windows(ctx.instance, ctx.athanor_id, ctx.user_id))
       ends.(monitors)
 
       # Each holder's end is heard above, after everything it announced.
@@ -2281,7 +2309,8 @@ defmodule Opus.BrowserTest do
       set_status(turn, "completed")
       assert {:ok, %{archived_at: %DateTime{}}} = Threads.archive(Sanctum.Context.actor(ctx), win)
 
-      assert_receive {:driver, :req, _s, %{"op" => "close", "win" => ^win, "args" => %{}}}, 5_000
+      assert_receive {:driver, :req, _s, %{"op" => "putaway", "win" => ^win, "args" => %{}}},
+                     5_000
 
       # The driver gives up the closed window's calls (cyfr-browser's
       # TestCallsEndWithTheirDocument), and the holder announces the end.
@@ -2292,7 +2321,7 @@ defmodule Opus.BrowserTest do
       assert {:ok, _} = call(ctx, other, "read")
       assert_receive {:driver, :req, _s, %{"op" => "read", "win" => other_win}}, 5_000
       assert other_win == other["thread_id"]
-      refute_received {:driver, :req, _s, %{"op" => "close"}}
+      refute_received {:driver, :req, _s, %{"op" => "putaway"}}
       assert :sys.get_state(holder(ctx)).windows == [other_win]
     end
 
@@ -2309,10 +2338,10 @@ defmodule Opus.BrowserTest do
       future = DateTime.add(DateTime.utc_now(), 3600, :second)
       assert {:ok, 1} = Threads.archive_idle(Sanctum.Context.actor(ctx), future)
 
-      assert_receive {:driver, :req, _s, %{"op" => "close", "win" => ^win}}, 5_000
+      assert_receive {:driver, :req, _s, %{"op" => "putaway", "win" => ^win}}, 5_000
       assert {:ok, _} = call(ctx, other, "read")
       assert_receive {:driver, :req, _s, %{"op" => "read"}}, 5_000
-      refute_received {:driver, :req, _s, %{"op" => "close"}}
+      refute_received {:driver, :req, _s, %{"op" => "putaway"}}
       assert :sys.get_state(holder(ctx)).windows == [other["thread_id"]]
     end
 
@@ -2335,16 +2364,16 @@ defmodule Opus.BrowserTest do
         )
 
       assert {:ok, _} = Threads.archive(actor, room.id)
-      assert_receive {:driver, :req, _s, %{"op" => "close", "win" => ^crew_win}}, 5_000
+      assert_receive {:driver, :req, _s, %{"op" => "putaway", "win" => ^crew_win}}, 5_000
       eventually(fn -> :sys.get_state(holder(ctx)).windows == [win] end, "the close")
 
       # Deleted by hand. (Its turn's root is this case's stand-in, which no
       # cancel could reach.)
       set_status(turn, "completed")
       assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, win)
-      assert_receive {:driver, :req, _s, %{"op" => "close", "win" => ^win}}, 5_000
-      eventually(fn -> :sys.get_state(holder(ctx)).windows == [] end, "the close")
-      refute_received {:driver, :req, _s, %{"op" => "close"}}
+      assert_receive {:driver, :req, _s, %{"op" => "putaway", "win" => ^win}}, 5_000
+      eventually(fn -> holder(ctx) == nil end, "the browser with no window to stop")
+      refute_received {:driver, :req, _s, %{"op" => "putaway"}}
     end
 
     test "an archive whose announcement is read after new work took the thread out again " <>
@@ -2376,8 +2405,507 @@ defmodule Opus.BrowserTest do
       # The holder takes its mailbox in order: the announcement, then this.
       assert {:ok, _} = call(ctx, next, "read")
       assert_receive {:driver, :req, _s, %{"op" => "read", "win" => ^win}}, 5_000
-      refute_received {:driver, :req, _s, %{"op" => "close"}}
+      refute_received {:driver, :req, _s, %{"op" => "putaway"}}
       assert :sys.get_state(holder).windows == [win]
+    end
+  end
+
+  describe "a window nobody uses" do
+    @bank "https://bank.test/accounts?key=s3cr3t-in-the-query"
+
+    setup context do
+      answers(context, "open", &{:ok, %{"url" => &1["args"]["url"], "title" => "Page"}})
+      :ok
+    end
+
+    test "is put away after a quarter of an hour, its thread keeping its tabs in order and which was in front; " <>
+           "one used since stands",
+         %{ctx: ctx, driver: driver, lineage: lineage} do
+      {_turn, other} = turn!(ctx)
+      {win, other_win} = {lineage["thread_id"], other["thread_id"]}
+      open!(ctx, lineage, "https://example.com/")
+      open!(ctx, other, "https://example.org/")
+      tabs = [{"https://example.com/", "aqua"}, {@bank, "person"}, {"https://pop.test/", "page"}]
+      :ok = Driver.tabs(driver, win, tabs, 1)
+      told!(ctx, win, 3)
+
+      unused!(ctx, [win], :person, 899_000)
+      refute_received {:driver, :req, _s, %{"op" => "putaway"}}
+
+      unused!(ctx, [win])
+      assert_receive {:driver, :req, _s, %{"op" => "putaway", "win" => ^win}}, 5_000
+      eventually(fn -> :sys.get_state(holder(ctx)).windows == [other_win] end, "it to go")
+
+      assert kept(ctx, win) == {tabs, 1}
+      assert kept(ctx, other_win) == nil
+      assert window?(ctx, win) and window?(ctx, other_win)
+      refute_received {:driver, :req, _s, %{"op" => "putaway"}}
+    end
+
+    test "comes back by itself when Aqua reads, in a Chrome that had stopped meanwhile, which is said",
+         %{ctx: ctx, driver: driver, lineage: lineage} = context do
+      win = lineage["thread_id"]
+      open!(ctx, lineage, "https://example.com/")
+      :ok = Driver.tabs(driver, win, [{"https://example.com/", "aqua"}, {@bank, "person"}], 1)
+      told!(ctx, win, 2)
+      put_away!(ctx, [win])
+      assert browser_sessions(ctx) == []
+
+      read = %{"url" => "https://example.com/", "text" => "It.", "note" => "It opened again."}
+      answers(context, "read", {:ok, read})
+      assert {:ok, %{text: "It.", note: "It opened again."}} = call(ctx, lineage, "read")
+
+      assert_receive {:driver, :req, session, %{"op" => "restore", "win" => ^win, "args" => args}}
+
+      assert args == %{
+               "tabs" => [
+                 %{"url" => "https://example.com/", "by" => "aqua"},
+                 %{"url" => @bank, "by" => "person"}
+               ],
+               "front" => 1
+             }
+
+      assert_receive {:driver, :req, ^session, %{"op" => "read", "win" => ^win}}
+      answers(context, "read", {:ok, Map.delete(read, "note")})
+      assert {:ok, again} = call(ctx, lineage, "read")
+      refute Map.has_key?(again, :note)
+      refute_received {:driver, :req, _s, %{"op" => "restore"}}
+    end
+
+    test "back, says so in each answer the driver says it in, and in the words a press is refused with",
+         %{ctx: ctx, lineage: lineage} = context do
+      open!(ctx, lineage, "https://example.com/")
+      put_away!(ctx, [lineage["thread_id"]])
+      note = "This thread's window had closed and has opened again."
+      unread = "Read the page before you press anything in it. " <> note
+      answers(context, "click", {:error, "unseen", unread})
+      answers(context, "key", {:ok, %{"note" => note}})
+      assert refusal(call(ctx, lineage, "click", %{"ref" => "12"})) == unread
+      assert {:ok, %{done: true, note: ^note}} = call(ctx, lineage, "key", %{"key" => "Enter"})
+    end
+
+    test "comes back when the person shows it, and a watched one is never put away",
+         %{ctx: ctx, lineage: lineage} do
+      win = lineage["thread_id"]
+      open!(ctx, lineage, "https://example.com/")
+      put_away!(ctx, [win])
+      assert window?(ctx, win)
+
+      watch = watch!(ctx, win)
+      assert_receive {:driver, :req, _s, %{"op" => "restore", "win" => ^win}}, 5_000
+      screen = screen!(watch)
+      assert_receive {Opus.Browser, ^watch, :showing}, 5_000
+
+      unused!(ctx, [win])
+      assert :sys.get_state(holder(ctx)).windows == [win]
+      assert_receive {:driver, :req, _s, %{"op" => "putaway"}}
+      refute_received {:driver, :req, _s, %{"op" => "putaway"}}
+
+      # Its quarter of an hour begins as the person leaves it.
+      :ok = Opus.Browser.unwatch(watch)
+      assert_receive {:driver, :screenend, _s, ^screen}, 5_000
+      send(holder(ctx), :look)
+      assert :sys.get_state(holder(ctx)).windows == [win]
+      refute_received {:driver, :req, _s, %{"op" => "putaway"}}
+    end
+
+    test "with an action of Aqua's in it is not put away",
+         %{ctx: ctx, driver: driver, lineage: lineage} = context do
+      win = lineage["thread_id"]
+      open!(ctx, lineage, "https://example.com/")
+      answers(context, "read", :hold)
+      read = Task.async(fn -> call(ctx, lineage, "read") end)
+      assert_receive {:driver, :holding, _s, id}, 5_000
+
+      unused!(ctx, [win])
+      refute_received {:driver, :req, _s, %{"op" => "putaway"}}
+
+      :ok = Driver.release(driver, id)
+      assert {:ok, _} = Task.await(read, 5_000)
+      send(holder(ctx), :look)
+      assert :sys.get_state(holder(ctx)).windows == [win]
+    end
+
+    test "that the person comes back for as it is about to go stands",
+         %{ctx: ctx, fake: fake, driver: driver, lineage: lineage} do
+      win = lineage["thread_id"]
+      {_turn, other} = turn!(ctx)
+      open!(ctx, lineage, "https://example.com/")
+      open!(ctx, other, "https://example.org/")
+
+      # Its closing waits behind another write to the browser.
+      Scripted.hold(fake, "input", 30_000)
+      read = Task.async(fn -> call(ctx, other, "read") end)
+      assert_receive {:held, "input", held}, 5_000
+      unused!(ctx, [win])
+      watch = watch!(ctx, win)
+      send(held, :go)
+
+      assert {:ok, _} = Task.await(read, 10_000)
+      _screen = screen!(watch)
+      assert_receive {Opus.Browser, ^watch, :showing}, 5_000
+      written!(ctx, driver)
+      refute_received {:driver, :req, _s, %{"op" => "putaway"}}
+      assert win in :sys.get_state(holder(ctx)).windows
+    end
+
+    test "a clock set back meanwhile puts nothing away early", %{ctx: ctx, lineage: lineage} do
+      win = lineage["thread_id"]
+      open!(ctx, lineage, "https://example.com/")
+
+      # Used, as the clock stood then, an hour from now.
+      unused!(ctx, [win], :person, -3_600_000)
+      assert :sys.get_state(holder(ctx)).windows == [win]
+
+      # Its quarter of an hour runs from the look that found that.
+      now = System.os_time(:millisecond)
+      assert_in_delta :sys.get_state(holder(ctx)).used[win], now, 60_000
+    end
+
+    test "gives its place to a fifth thread, the one unused longest first; one watched or with an action in it is not taken, " <>
+           "and with all four in use the fifth is refused",
+         %{ctx: ctx, driver: driver, lineage: lineage} = context do
+      [first, second, third, fourth, fifth, sixth] =
+        [lineage | for(_ <- 1..5, do: elem(turn!(ctx), 1))]
+
+      for each <- [first, second, third, fourth], do: open!(ctx, each, "https://example.com/")
+      used!(ctx, [{first, 1}, {second, 60_000}, {third, 30_000}, {fourth, 2}])
+
+      open!(ctx, fifth, "https://example.org/")
+      gone = second["thread_id"]
+      assert_receive {:driver, :req, _s, %{"op" => "putaway", "win" => ^gone}}
+
+      assert Enum.sort(:sys.get_state(holder(ctx)).windows) ==
+               windows_of([first, third, fourth, fifth])
+
+      assert kept(ctx, gone) == {[{"https://example.com/", "aqua"}], 0}
+
+      # The person watches the one unused longest, and Aqua works in two.
+      answers(context, "read", :hold)
+      watch = watch!(ctx, third["thread_id"])
+      _screen = screen!(watch)
+
+      reads =
+        for each <- [first, fourth] do
+          read = Task.async(fn -> call(ctx, each, "read") end)
+          assert_receive {:driver, :holding, _s, id}, 5_000
+          {read, id}
+        end
+
+      open!(ctx, sixth, "https://example.net/")
+      gone = fifth["thread_id"]
+      assert_receive {:driver, :req, _s, %{"op" => "putaway", "win" => ^gone}}
+
+      read = Task.async(fn -> call(ctx, sixth, "read") end)
+      assert_receive {:driver, :holding, _s, id}, 5_000
+
+      assert refusal(call(ctx, fifth, "read")) == Aqua.browser_too_many_windows()
+      assert kept(ctx, gone) == {[{"https://example.org/", "aqua"}], 0}
+      refute_received {:driver, :req, _s, %{"op" => "putaway"}}
+
+      for {read, id} <- [{read, id} | reads] do
+        :ok = Driver.release(driver, id)
+        assert {:ok, _} = Task.await(read, 5_000)
+      end
+    end
+
+    test "closed on purpose, by Aqua or by the person in the browser, leaves nothing to bring back",
+         %{ctx: ctx, driver: driver, lineage: lineage} = context do
+      win = lineage["thread_id"]
+      answers(context, "close", {:ok, %{"closed" => true}})
+
+      open!(ctx, lineage, "https://example.com/")
+      assert {:ok, %{closed: true}} = call(ctx, lineage, "close")
+      assert kept(ctx, win) == nil
+      refute window?(ctx, win)
+
+      # One that had been put away and stood again keeps none of what it had.
+      open!(ctx, lineage, "https://example.com/")
+      put_away!(ctx, [win])
+      assert {:ok, _} = call(ctx, lineage, "read")
+      :ok = Driver.tabs(driver, win, [])
+      :ok = Driver.windows(driver, [])
+      eventually(fn -> not window?(ctx, win) end, "the window to go")
+      assert kept(ctx, win) == nil
+
+      # One put away and then closed by Aqua: no browser starts to close it.
+      open!(ctx, lineage, "https://example.com/")
+      put_away!(ctx, [win])
+      _ = drain()
+      assert {:ok, %{closed: true}} = call(ctx, lineage, "close")
+      assert {:ok, %{closed: false}} = call(ctx, lineage, "close")
+      assert kept(ctx, win) == nil
+      refute window?(ctx, win)
+      refute_received {:session, "open", _open, _fields}
+    end
+
+    test "leaves its thread its tabs however else it ends: the setting off, the browser closed from what is running, " <>
+           "its program gone, or the opening closed; the last the browser said of them among it",
+         %{ctx: ctx, driver: driver, fake: fake, row: row, lineage: lineage} do
+      win = lineage["thread_id"]
+
+      ends = [
+        off: fn -> Provider.handle("browser", ctx, %{"action" => "turn_off"}) end,
+        closed: fn ->
+          [%{session: session}] = browser_sessions(ctx)
+          Programs.close(ctx, session)
+        end,
+        opening: fn -> Opus.Browser.quiesce(ctx.instance) end,
+        gone: fn -> Scripted.end_sessions(fake, row.id) end
+      ]
+
+      for {how, ending} <- ends do
+        open!(ctx, lineage, "https://example.com/#{how}")
+        last = [{"https://example.com/#{how}/last", "aqua"}]
+        :ok = Driver.last_tabs(driver, win, last)
+        _ = ending.()
+        eventually(fn -> holder(ctx) == nil end, "the holder to stop: #{how}")
+
+        # Only what ends of itself says nothing more.
+        said = if how == :gone, do: [{"https://example.com/#{how}", "aqua"}], else: last
+        assert kept(ctx, win) == {said, 0}, "#{how}"
+        assert window?(ctx, win)
+        {:ok, _} = Provider.handle("browser", ctx, %{"action" => "turn_on"})
+      end
+    end
+
+    test "a browser is told to end, and its session closed only once it did",
+         %{ctx: ctx, fake: fake, lineage: lineage} do
+      # A driver that takes its time over Chrome.
+      Scripted.set(fake, :terminal, Driver.start(self(), exits: false))
+      open!(ctx, lineage, "https://example.com/")
+      stop = Task.async(fn -> Opus.Browser.stop(ctx.instance, ctx.athanor_id, ctx.user_id) end)
+
+      assert_receive {:driver, :end, session}, 5_000
+      refute_receive {:session, "close", _close, _fields}, 200
+      Scripted.exited(fake, session)
+      assert_receive {:session, "close", _close, _fields}, 5_000
+      assert :ok = Task.await(stop, 5_000)
+    end
+
+    test "an archived thread keeps its addresses, and a deleted one's go with it",
+         %{ctx: ctx, turn: turn, lineage: lineage} do
+      win = lineage["thread_id"]
+      open!(ctx, lineage, "https://example.com/")
+      set_status(turn, "completed")
+      assert {:ok, _} = Threads.archive(Sanctum.Context.actor(ctx), win)
+      eventually(fn -> holder(ctx) == nil end, "the browser with no window to stop")
+      assert kept(ctx, win) == {[{"https://example.com/", "aqua"}], 0}
+
+      {turn, lineage} = turn!(ctx, thread: %{id: win})
+      assert {:ok, _} = call(ctx, lineage, "read")
+      set_status(turn, "completed")
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, win)
+      eventually(fn -> holder(ctx) == nil end, "the browser with no window to stop")
+      assert kept(ctx, win) == nil
+      refute window?(ctx, win)
+    end
+
+    test "showing an installed tincture comes back with it loaded, its calls the turn's that put it; " <>
+           "a page Aqua only handed over comes back by its address alone",
+         %{ctx: ctx, driver: driver, turn: turn, lineage: lineage} = context do
+      win = lineage["thread_id"]
+      page = "https://#{Opus.Browser.Frame.page_host()}"
+      answers(context, "page", &{:ok, %{"url" => page <> &1["args"]["root"], "title" => "P"}})
+      tincture!(ctx, "viewer", %{"entry" => "index.html"}, [{"index.html", "<p>v</p>"}])
+
+      put!(ctx, lineage, %{"tincture" => "t:local.viewer:1.0.0"})
+      put_away!(ctx, [win])
+      set_status(turn, "completed")
+      {_next, next} = turn!(ctx, thread: %{id: win})
+      assert {:ok, _} = call(ctx, next, "read")
+
+      assert_receive {:driver, :put, _s, %{"op" => "restore", "id" => put, "args" => args}, bytes}
+      assert_received {:driver, :req, _s, %{"op" => "restore", "id" => ^put}}
+      assert args["root"] == root(ctx, "viewer")
+      assert [%{"url" => address, "by" => "aqua"}] = args["tabs"]
+      assert address == page <> root(ctx, "viewer")
+      assert bytes =~ "<p>v</p>"
+
+      :ok = Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.page_calls())
+      :ok = Driver.call(driver, 3, win, put, "invoke", ~s({"v":1}))
+      assert_receive %PageCall{kind: :call, put: from}, 5_000
+      assert from == %{turn_id: turn.id, tincture: "t:local.viewer:1.0.0"}
+
+      put!(ctx, next, %{"html" => "<p>mine</p>"})
+      put_away!(ctx, [win])
+      assert {:ok, _} = call(ctx, next, "read")
+      assert_receive {:driver, :req, _s, %{"op" => "restore", "args" => args} = request}
+      assert Map.keys(args) == ["front", "tabs"]
+      refute Map.has_key?(request, "of")
+    end
+
+    test "that does not open again whole refuses what came for it in the driver's words, keeps its addresses, " <>
+           "and opens when it is asked for again",
+         %{ctx: ctx, lineage: lineage} = context do
+      win = lineage["thread_id"]
+      open!(ctx, lineage, "https://example.com/")
+      put_away!(ctx, [win])
+      sentence = "It did not open again. It can be tried again."
+      answers(context, "restore", {:error, "not_again", sentence})
+
+      assert refusal(call(ctx, lineage, "read")) == sentence
+      watch = watch!(ctx, win)
+      assert_receive {Opus.Browser, ^watch, {:ended, {:driver, "not_again", ^sentence}}}, 5_000
+      assert kept(ctx, win) == {[{"https://example.com/", "aqua"}], 0}
+
+      answers(context, "restore", {:ok, %{}})
+      assert {:ok, _} = call(ctx, lineage, "read")
+    end
+
+    test "whose thread is archived or deleted while it opens again has none afterwards",
+         %{ctx: ctx, driver: driver, turn: turn, lineage: lineage} = context do
+      win = lineage["thread_id"]
+      open!(ctx, lineage, "https://example.com/")
+      put_away!(ctx, [win])
+      set_status(turn, "completed")
+      answers(context, "restore", :hold)
+
+      for {leaves, left} <- [
+            {&Threads.archive(Sanctum.Context.actor(ctx), &1),
+             {[{"https://example.com/", "aqua"}], 0}},
+            {&Cyfr.Test.Deletion.delete_thread(ctx, &1), nil}
+          ] do
+        watch = watch!(ctx, win)
+        assert_receive {:driver, :holding, _s, id}, 5_000
+        assert {:ok, _} = leaves.(win)
+        assert_receive {Opus.Browser, ^watch, {:ended, :put_away}}, 5_000
+
+        :ok = Driver.release(driver, id)
+        assert_receive {:driver, :req, _s, %{"op" => "putaway", "win" => ^win}}, 5_000
+        eventually(fn -> holder(ctx) == nil end, "the browser with no window to stop")
+        assert kept(ctx, win) == left
+      end
+    end
+
+    test "stands while its tabs cannot be kept, and goes at the next look once they can",
+         %{ctx: ctx, lineage: lineage} do
+      win = lineage["thread_id"]
+      [others, fifth] = [for(_ <- 1..3, do: elem(turn!(ctx), 1)), elem(turn!(ctx), 1)]
+      for each <- [lineage | others], do: open!(ctx, each, "https://example.com/")
+      told!(ctx, win, 1)
+      stand = :sys.get_state(holder(ctx)).windows
+
+      Arca.Repo.query!("""
+      CREATE TRIGGER unwritten BEFORE UPDATE OF browser_tabs ON threads
+      BEGIN SELECT RAISE(ABORT, 'write refused'); END
+      """)
+
+      unused!(ctx, [win])
+
+      assert refusal(call(ctx, fifth, "open", %{"url" => "https://example.org/"})) =~
+               "unavailable"
+
+      assert :sys.get_state(holder(ctx)).windows == stand
+      refute_received {:driver, :req, _s, %{"op" => "putaway"}}
+
+      Arca.Repo.query!("DROP TRIGGER unwritten")
+      unused!(ctx, [win])
+      assert_receive {:driver, :req, _s, %{"op" => "putaway", "win" => ^win}}, 5_000
+      eventually(fn -> win not in :sys.get_state(holder(ctx)).windows end, "it to go")
+      assert kept(ctx, win) == {[{"https://example.com/", "aqua"}], 0}
+    end
+
+    test "is looked for within a minute of its opening", %{ctx: ctx, lineage: lineage} do
+      open!(ctx, lineage, "https://example.com/")
+      look = :sys.get_state(holder(ctx)).look
+      assert Process.read_timer(look) in 1..60_000
+    end
+
+    test "leaves its thread tabs that did not change once", %{ctx: ctx, lineage: lineage} do
+      open!(ctx, lineage, "https://example.com/")
+      told!(ctx, lineage["thread_id"], 1)
+      Arca.Repo.query!("CREATE TEMP TABLE writes (same)")
+
+      Arca.Repo.query!("""
+      CREATE TEMP TRIGGER written AFTER UPDATE OF browser_tabs ON threads
+      BEGIN INSERT INTO writes VALUES (OLD.browser_tabs IS NEW.browser_tabs); END
+      """)
+
+      assert {:ok, %{on: false}} = Provider.handle("browser", ctx, %{"action" => "turn_off"})
+      eventually(fn -> holder(ctx) == nil end, "the holder to stop")
+      assert %{rows: [[0]]} = Arca.Repo.query!("SELECT same FROM writes")
+    end
+
+    test "its addresses are in no status, debug log, log line or telemetry event", %{
+      ctx: ctx,
+      driver: driver,
+      lineage: lineage
+    } do
+      win = lineage["thread_id"]
+      test = self()
+      name = "browser-window-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        name,
+        [:arca, :repo, :query],
+        fn _event, _took, meta, _ -> send(test, {:query, inspect(meta, limit: :infinity)}) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(name) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          open!(ctx, lineage, "https://example.com/")
+          holder = holder(ctx)
+          :ok = :sys.log(holder, true)
+          :ok = Driver.tabs(driver, win, [{"https://example.com/", "aqua"}, {@bank, "person"}])
+          told!(ctx, win, 2)
+          status = inspect(:sys.get_status(holder), limit: :infinity, printable_limit: :infinity)
+          refute status =~ "s3cr3t"
+          put_away!(ctx, [win])
+          assert {:ok, _} = call(ctx, lineage, "read")
+        end)
+
+      assert kept(ctx, win) == {[{"https://example.com/", "aqua"}, {@bank, "person"}], 0}
+      refute log =~ "s3cr3t"
+      queries = for {:query, meta} <- drain(), do: meta
+      assert queries != []
+      refute Enum.any?(queries, &(&1 =~ "s3cr3t"))
+    end
+
+    # The tabs thread `window` keeps, each its address and whose it is, and
+    # the one in front; nil for none.
+    defp kept(ctx, window) do
+      case Arca.BrowserTabs.get(Sanctum.Context.actor(ctx), window) do
+        {:ok, nil} ->
+          nil
+
+        {:ok, %{"tabs" => tabs, "front" => front}} ->
+          {for(t <- tabs, do: {t["url"], t["by"]}), front}
+      end
+    end
+
+    defp window?(ctx, window),
+      do: Opus.Browser.window?(ctx.instance, ctx.athanor_id, ctx.user_id, window)
+
+    defp windows_of(lineages), do: lineages |> Enum.map(& &1["thread_id"]) |> Enum.sort()
+
+    defp open!(ctx, lineage, url),
+      do: assert({:ok, _} = call(ctx, lineage, "open", %{"url" => url}))
+
+    # The holder was told `count` tabs of `window`.
+    defp told!(ctx, window, count) do
+      eventually(
+        fn ->
+          told = :sys.get_state(holder(ctx)).tabs[window]
+          told != nil and length(Jason.decode!(told.bytes)["tabs"]) == count
+        end,
+        "the holder to hear of the tabs"
+      )
+    end
+
+    # `windows`, all of one Chrome's, are put away, which stops it.
+    defp put_away!(ctx, windows) do
+      unused!(ctx, windows)
+      eventually(fn -> holder(ctx) == nil end, "the browser with no window to stop")
+    end
+
+    defp used!(ctx, ages) do
+      now = System.os_time(:millisecond)
+      ages = Map.new(ages, fn {lineage, ago} -> {lineage["thread_id"], now - ago} end)
+      :sys.replace_state(holder(ctx), &%{&1 | used: Map.merge(&1.used, ages)})
     end
   end
 
@@ -2597,6 +3125,24 @@ defmodule Opus.BrowserTest do
       assert browser_sessions(ctx) == []
     end
 
+    test "a window kept apart that was put away comes back in the second Chrome, for Aqua and for the person",
+         %{ctx: ctx, apart: apart} do
+      win = apart["thread_id"]
+      assert {:ok, _} = call(ctx, apart, "open", %{"url" => "https://example.com/"})
+
+      for comes_back <- [
+            fn -> assert {:ok, _} = call(ctx, apart, "read") end,
+            fn -> watch!(ctx, win) end
+          ] do
+        unused!(ctx, [win], :apart)
+        eventually(fn -> holder(ctx, :apart) == nil end, "the second Chrome to stop")
+        comes_back.()
+        assert_receive {:driver, :req, _s, %{"op" => "restore", "win" => ^win}}, 5_000
+        assert running_rows(ctx) == ["aqua-browser-apart"]
+        assert holder(ctx, :person) == nil
+      end
+    end
+
     test "the person watches a window kept apart and acts in it, in the second Chrome",
          %{ctx: ctx, driver: driver, apart: apart} do
       win = apart["thread_id"]
@@ -2653,18 +3199,15 @@ defmodule Opus.BrowserTest do
       assert holder(ctx, :person) == nil
     end
 
-    test "the browser setting turning off closes both Chromes, and the second stops at its own idle time",
+    test "the browser setting turning off closes both Chromes, and the second stops once its own windows are put away",
          %{ctx: ctx, lineage: lineage, row: row, apart: apart, apart_row: apart_row} do
       assert {:ok, _} = call(ctx, apart, "open", %{"url" => "https://example.com/"})
       assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.org/"})
       person_session = session_of(ctx, row)
       apart_session = session_of(ctx, apart_row)
 
-      # The second's idle stop ends it alone.
-      holder = holder(ctx, :apart)
-      :sys.replace_state(holder, &%{&1 | last_act: &1.last_act - 86_400_000})
-      {_timer, token} = :sys.get_state(holder).idle
-      send(holder, {:idle, token})
+      # The second's last window put away ends it alone.
+      unused!(ctx, [apart["thread_id"]], :apart)
 
       assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^apart_session, reason: :closed},
                      5_000
@@ -2889,8 +3432,10 @@ defmodule Opus.BrowserTest do
       assert {:ok, _} = call(ctx, other, "open", %{"url" => "https://example.org/"})
       {first, first_screen} = watched!(ctx, lineage)
 
-      apart = viewer(ctx, workspace!(ctx, true))
-      assert_receive {:viewer, ^apart, :waiting}, 5_000
+      work = workspace!(ctx, true)
+      keeps!(ctx, work)
+      apart = viewer(ctx, work)
+      assert_receive {:viewer, ^apart, :showing}, 5_000
       refute_received {Opus.Browser, ^first, {:ended, _reason}}
 
       theirs = viewer(ctx, other["thread_id"])
@@ -2941,6 +3486,7 @@ defmodule Opus.BrowserTest do
       :ok = Programs.end_turn(ctx.instance, ctx.athanor_id, turn.id)
       assert holder(ctx) == nil
 
+      keeps!(ctx, win)
       _watch = watch!(ctx, win)
       assert_receive {:driver, :opened, session}, 5_000
       assert_receive {:driver, :req, ^session, %{"op" => "screen", "win" => ^win}}, 5_000
@@ -2961,23 +3507,34 @@ defmodule Opus.BrowserTest do
       assert [%{session: ^session}] = browser_sessions(ctx)
     end
 
-    test "a window that does not stand waits, and its screen is asked for again once an action opens it",
+    test "it ends as its thread's window goes, whichever others stand, which nothing holds then; " <>
+           "of a thread with none it ends at once, and starts no browser",
          %{ctx: ctx, driver: driver, lineage: lineage} do
-      watch = watch!(ctx, lineage["thread_id"])
-      first = screen!(watch)
-      assert_receive {Opus.Browser, ^watch, :waiting}, 5_000
+      win = lineage["thread_id"]
+      watch = watch!(ctx, win)
+      assert_receive {Opus.Browser, ^watch, {:ended, :no_window}}, 5_000
+      eventually(fn -> holder(ctx) == nil end, "the holder to stop")
+      refute_received {:session, "open", _open, _fields}
 
-      assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
-      again = screen!(watch)
-      assert again != first
-      assert_receive {Opus.Browser, ^watch, :showing}, 5_000
+      {_turn, other} = turn!(ctx)
+      other_win = other["thread_id"]
+      assert {:ok, _} = call(ctx, other, "open", %{"url" => "https://example.org/"})
+      watch = watch!(ctx, win)
+      assert_receive {Opus.Browser, ^watch, {:ended, :no_window}}, 5_000
+      refute_received {:driver, :req, _s, %{"op" => "screen"}}
 
-      # Every window closed, the screen has nothing on it: the page hears
-      # so. A popup alone is something to show.
-      :ok = Driver.windows(driver, [], 0)
-      assert_receive {Opus.Browser, ^watch, :waiting}, 5_000
-      :ok = Driver.windows(driver, [], 1)
+      {watch, screen} = watched!(ctx, lineage)
+      assert_receive {Opus.Browser, ^watch, :watching}, 5_000
       assert_receive {Opus.Browser, ^watch, :showing}, 5_000
+      :ok = Driver.windows(driver, [other_win])
+      assert_receive {Opus.Browser, ^watch, {:ended, :no_window}}, 5_000
+      assert_receive {:driver, :screenend, _s, ^screen}, 5_000
+      :ok = Opus.Browser.say(watch, screen, 0, "for the window that went")
+
+      unused!(ctx, [other_win])
+      assert_receive {:driver, :req, _s, %{"op" => "putaway", "win" => ^other_win}}, 5_000
+      refute_received {:driver, :screen, _s, _screen, _seq, _bytes}
+      refute_received {Opus.Browser, ^watch, _after_its_end}
     end
 
     test "the windows that stand are the ones the driver last told, and no others",
@@ -3099,6 +3656,7 @@ defmodule Opus.BrowserTest do
     test "a browser that was starting is asked for the screen at the size the page has by then",
          %{fake: fake, ctx: ctx, lineage: lineage} do
       Scripted.hold(fake, "open", 30_000)
+      keeps!(ctx, lineage["thread_id"])
       watch = watch!(ctx, lineage["thread_id"])
       assert_receive {:held, "open", held}, 5_000
       :ok = Opus.Browser.say(watch, %{width: 366, height: 650})
@@ -3146,6 +3704,7 @@ defmodule Opus.BrowserTest do
 
       for {window, put_away} <- ends do
         :ok = Driver.windows(driver, [other["thread_id"], window])
+        eventually(fn -> window in :sys.get_state(holder(ctx)).windows end, "it to stand")
         watch = watch!(ctx, window)
         screen = screen!(watch)
         assert_receive {Opus.Browser, ^watch, :showing}, 5_000
@@ -3153,7 +3712,7 @@ defmodule Opus.BrowserTest do
         assert {:ok, _} = put_away.(window)
         assert_receive {Opus.Browser, ^watch, {:ended, :put_away}}, 5_000
         assert_receive {:driver, :screenend, _s, ^screen}, 5_000
-        assert_receive {:driver, :req, _s, %{"op" => "close", "win" => ^window}}, 5_000
+        assert_receive {:driver, :req, _s, %{"op" => "putaway", "win" => ^window}}, 5_000
 
         :ok = Driver.screen(driver, screen, 0, "of the other window")
         :ok = Opus.Browser.say(watch, screen, 0, "typed on")
@@ -3165,6 +3724,7 @@ defmodule Opus.BrowserTest do
 
     test "a holder that dies with a watch open takes the session with it", %{
       ctx: ctx,
+      driver: driver,
       lineage: lineage
     } do
       {_watch, _screen} = watched!(ctx, lineage)
@@ -3172,6 +3732,7 @@ defmodule Opus.BrowserTest do
       [%{session: session}] = browser_sessions(ctx)
       monitor = Process.monitor(holder)
 
+      written!(ctx, driver)
       Process.exit(holder, :kill)
       assert_receive {:DOWN, ^monitor, :process, ^holder, :killed}, 5_000
       assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^session, reason: :closed}, 5_000
@@ -3198,29 +3759,15 @@ defmodule Opus.BrowserTest do
       refute_received {Opus.Browser, ^watch, _after_its_end}
     end
 
-    test "an open watch keeps the browser from its idle stop", %{ctx: ctx, lineage: lineage} do
+    test "the browser stops with its last window, though the person watched it",
+         %{ctx: ctx, driver: driver, lineage: lineage} do
       {watch, _screen} = watched!(ctx, lineage)
-      assert_receive {Opus.Browser, ^watch, :showing}, 5_000
-      holder = holder(ctx)
+      [%{session: session}] = browser_sessions(ctx)
 
-      # Nothing waits, and long past the idle time, yet no idle stop is armed,
-      # and one that comes finds the watch and stops nothing.
-      :sys.replace_state(holder, &%{&1 | last_act: &1.last_act - 86_400_000})
-      assert :sys.get_state(holder).idle == nil
-      token = make_ref()
-      :sys.replace_state(holder, &%{&1 | idle: {make_ref(), token}})
-      send(holder, {:idle, token})
-      # sleep-ok: 100 ms after the idle message in which the holder must stop nothing
-      Process.sleep(100)
-      assert [_running] = browser_sessions(ctx)
-      assert Process.alive?(holder)
-
-      :ok = Opus.Browser.unwatch(watch)
-
-      eventually(
-        fn -> :sys.get_state(holder).idle != nil end,
-        "the idle clock to run once it ended"
-      )
+      # The person closed it on the screen.
+      :ok = Driver.windows(driver, [])
+      assert_receive {Opus.Browser, ^watch, {:ended, :no_window}}, 5_000
+      assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^session, reason: :closed}, 5_000
     end
 
     test "after a tail the screen begins again under a new name, the response the tail cut is asked for again, " <>
@@ -3336,6 +3883,7 @@ defmodule Opus.BrowserTest do
     test "the person watches a workspace thread of their own from the process that asked, starting the browser",
          %{ctx: ctx} do
       work = workspace!(ctx)
+      keeps!(ctx, work)
       args = %{"action" => "watch", "thread" => work, "width" => 620, "height" => 522}
 
       assert {:ok, %{watching: ^work}} = Sanctum.Gate.call_external("browser", ctx, args)
@@ -3462,6 +4010,7 @@ defmodule Opus.BrowserTest do
     test "the command line's call is refused and starts nothing; the page's is admitted",
          %{ctx: ctx} do
       work = workspace!(ctx)
+      keeps!(ctx, work)
       args = %{"action" => "watch", "thread" => work, "width" => 620, "height" => 522}
 
       for path <- [:api, :mcp, nil] do
@@ -3518,6 +4067,13 @@ defmodule Opus.BrowserTest do
              Opus.Browser.watch(ctx, window, %{width: 620, height: 522}, fn -> {:ok, %{}} end)
 
     watch
+  end
+
+  # Thread `window` keeps the tab of a window that is gone.
+  defp keeps!(ctx, window) do
+    tabs = [%{"url" => "https://example.com/", "by" => "aqua"}]
+    actor = Sanctum.Context.actor(ctx)
+    :ok = Arca.BrowserTabs.put(actor, window, %{"tabs" => tabs, "front" => 0})
   end
 
   # The person watching the browser of `lineage`'s thread, which has a page
