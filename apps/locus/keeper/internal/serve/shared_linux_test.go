@@ -6,6 +6,7 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -136,7 +137,8 @@ func (p *people) losses() int {
 }
 
 // answer reads the keeper's channel until the line match takes, keeping the
-// others for the next ask.
+// others for the next ask. A keeper that sends nothing for a minute never says
+// it.
 func (p *people) answer(t *testing.T, what string, match func(map[string]any) bool) map[string]any {
 	t.Helper()
 	for i, m := range p.held {
@@ -146,12 +148,22 @@ func (p *people) answer(t *testing.T, what string, match func(map[string]any) bo
 		}
 	}
 	for {
-		m := p.reply(t)
+		said := make(chan []byte, 1)
+		go func() {
+			line, _, _ := p.channel.Next()
+			said <- bytes.Clone(line)
+		}()
+		var m map[string]any
+		select {
+		case line := <-said:
+			if err := json.Unmarshal(line, &m); err != nil {
+				t.Fatalf("waiting for the keeper to say %s it sent %q: %v", what, line, err)
+			}
+		case <-time.After(time.Minute):
+			t.Fatalf("the keeper never said %s", what)
+		}
 		if match(m) {
 			return m
-		}
-		if len(p.held) > 1000 {
-			t.Fatalf("the keeper never said %s", what)
 		}
 		p.held = append(p.held, m)
 	}
