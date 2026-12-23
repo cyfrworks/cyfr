@@ -183,7 +183,7 @@ func (c *Conn) writeText(e *Event, name, text string) error {
 	with := func(text string) *Event {
 		return &Event{members: append(slices.Clip(e.members), member{name, text})}
 	}
-	if line, err := EncodeEvent(with(text)); err == nil && len(line) < MaxLineBytes {
+	if line, err := EncodeEvent(with(text)); err == nil && len(line) <= MaxLineBytes {
 		return c.write(line)
 	}
 	room := MaxLineBytes/2 - len(TextCutNote)
@@ -199,9 +199,10 @@ func (c *Conn) writeText(e *Event, name, text string) error {
 }
 
 const (
-	// gatherWait is the least time between two lines of one message's
-	// streamed text: each costs its readers the same however short it is,
-	// and a person sees no step this small.
+	// gatherWait is how long a message's streamed text waits for more of it,
+	// from its last line on, where nothing else is to be written: each line
+	// costs its readers the same however short it is, and a person sees no
+	// step this small.
 	gatherWait = 50 * time.Millisecond
 	// gatherMax bounds the text that waits: a byte takes at most six in its
 	// line, so no text is cut that would not be alone.

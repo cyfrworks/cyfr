@@ -285,6 +285,29 @@ func TestWaitingTextIsWrittenWithNothingAfterIt(t *testing.T) {
 	}
 }
 
+// A text whose line is exactly as long as the wire takes is whole, and one a
+// byte longer is cut to fit.
+func TestTextIsCutOnlyPastTheWiresLine(t *testing.T) {
+	bare, err := EncodeEvent(text("a").Set("delta", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, over := range []int{0, 1} {
+		s := serveStreaming(t)
+		delta := strings.Repeat("x", MaxLineBytes-len(bare)+over)
+		s.run(func() error {
+			if err := s.c.Stream(text("a"), delta); err != nil {
+				return err
+			}
+			return s.c.Emit(own("call_1"))
+		})
+		said, _ := s.until("a", "own")
+		if cut := strings.HasSuffix(said, TextCutNote); cut != (over > 0) || !cut && said != delta {
+			t.Fatalf("a line %d past the wire's: cut %t, %d bytes of %d", over, cut, len(said), len(delta))
+		}
+	}
+}
+
 // Pieces gathered past one line of the wire are written in several, none of
 // them cut, whatever their bytes take in the line.
 func TestGatheredTextIsNeverCut(t *testing.T) {
