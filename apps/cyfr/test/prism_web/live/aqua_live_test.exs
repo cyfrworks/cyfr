@@ -779,12 +779,18 @@ defmodule PrismWeb.AquaLiveTest do
                       }, _fields},
                      5_000
 
-      # The terminal stands in the window, and an editor opened meanwhile
-      # waits for it: nothing is asked beside it.
+      # The terminal stands in the window, and an editor opened meanwhile is
+      # answered beside it.
       session = sign_in_terminal!(view)
       edit!(view, "claude-code")
       assert has_element?(view, card, "Asking Claude Code…")
-      refute_received {:session, "open", %{"mode" => "run"}, _fields}
+
+      lists!(
+        fake,
+        row,
+        fn -> has_element?(view, failed, @signed_out) and idle?(view) end,
+        {:signed_out, @signed_out}
+      )
 
       assert view
              |> element("#terminal-#{session}-screen")
@@ -3207,68 +3213,67 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # A person's press goes ahead of every load ask not yet started: with
-    # a load ask out, the terminal Set up asked for waits for it alone and
-    # opens before the asks that remain, which start only once the
-    # terminal ends, the program it ran first.
-    test "a Sign in's terminal goes ahead of the load's asks, and no ask runs beside it",
+    # A terminal is no ask: with another program's status out, and one more
+    # waiting after it, Sign in shows its terminal, and both are answered
+    # while it runs.
+    test "Sign in shows its terminal while another program is asked, and the asks go on beside it",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
 
-      [claude, codex, agy, opencode] =
-        Enum.map(~w(claude-code openai-codex antigravity opencode), &brain_row!(ctx, &1))
-
-      kept = fn row -> Prima.Instance.Wire.encode_home(ctx.instance, row.id) end
-      claude_kept = kept.(claude)
-      codex_kept = kept.(codex)
-      sign_in = ~s(#aqua-program-claude-code [data-test="sign-in"])
-
-      hello = fn row ->
-        say(fake, row, %{
-          "t" => "hello",
-          "v" => Opus.Brain.Wire.version(),
-          "driver" => Arca.ProgramStorage.driver(row),
-          "boot" => "b#{System.unique_integer([:positive])}"
-        })
-      end
+      rows =
+        [_claude, codex, agy] =
+        Enum.map(~w(claude-code openai-codex antigravity), &brain_row!(ctx, &1))
 
       {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, Enum.map(rows, &{&1, {:signed_out, @signed_out}}))
+      for row <- [codex, agy], do: render_click(view, "ask_program", %{"program" => row.name})
+      hello!(fake, codex)
 
-      # Claude Code answers signed out, and the load's next ask goes out.
-      lists!(fake, claude, fn -> has_element?(view, sign_in) end, {:signed_out, @signed_out})
+      view |> element(~s(#aqua-program-claude-code [data-test="sign-in"])) |> render_click()
+      shown = sign_in_terminal!(view)
+      assert has_element?(view, ~s(#aqua-program-openai-codex[data-state="checking"]))
 
-      assert_receive {:session, "open", %{"mode" => "run", "home_id" => ^codex_kept}, _fields},
-                     5_000
-
-      view |> element(sign_in) |> render_click()
-      view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
-      own_terminal!(view)
-      refute_receive {:session, "open", _open, _fields}, 300
-
-      hello.(codex)
       refuse_ask!(fake, codex)
+      refused_ask!(fake, agy)
 
-      assert_receive {:session, "open", %{"mode" => "terminal", "home_id" => ^claude_kept},
-                      _fields},
-                     5_000
+      for row <- [codex, agy],
+          do:
+            settled(
+              fn -> has_element?(view, "#aqua-program-" <> row.name, "No answer") end,
+              row.name
+            )
 
-      refute_receive {:session, "open", %{"mode" => "run"}, _fields}, 300
-      # Nothing is asked while it runs, and no row says it is.
-      refute has_element?(view, ~s(#aqua-programs [data-state="checking"]))
-      flush_sessions()
-      ScriptedBackends.end_sessions(fake, claude.id)
+      assert logins(ctx) == [shown]
+      Cyfr.Test.Sandbox.end_views()
+    end
 
-      # One ask runs at a time, so the first open is the one running. The
-      # program it ran, asked of its end, goes ahead of the load's asks but
-      # the one the end let go.
-      for {row, name} <- [{agy, "antigravity"}, {claude, "claude-code"}, {opencode, "opencode"}] do
-        assert_receive {:session, "open", %{"mode" => "run", "home_id" => home}, _fields}, 5_000
-        assert home == kept.(row)
-        refused_ask!(fake, row)
-        row = "#aqua-program-#{name}"
-        settled(fn -> has_element?(view, row, "No answer") end, name <> " answered")
-      end
+    # One given up that is slow to open holds back no other program's.
+    test "Sign in opens while another program's terminal, given up, still opens",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      [claude, codex] = Enum.map(~w(claude-code openai-codex), &brain_row!(ctx, &1))
+      for row <- [claude, codex], do: stands!(ctx, row, account: :signed_out)
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, for(row <- [claude, codex], do: {row, {:signed_out, @signed_out}}))
 
+      ScriptedBackends.hold(fake, "open")
+      render_click(view, "set_up", %{"program" => "openai-codex"})
+      own_terminal!(view)
+      assert_receive {:held, "open", service}, 5_000
+      view |> element(~s(#set-up-window [data-test="set-up-terminal-close"])) |> render_click()
+
+      view |> element(~s(#aqua-program-claude-code [data-test="sign-in"])) |> render_click()
+      shown = sign_in_terminal!(view)
+      send(service, :go)
+
+      settled(
+        fn -> ctx |> Opus.Programs.running() |> elem(1) |> Enum.map(& &1.session) == [shown] end,
+        "the one given up ended, the one shown left"
+      )
+
+      assert sign_in_terminal!(view) == shown
+      # Its end is asked of once, as any terminal's.
+      lists!(fake, codex, fn -> idle?(view) end, {:signed_out, @signed_out})
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -3847,46 +3852,6 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # The press opens the row the person saw. One made again under its name
-    # before its terminal opens is another program, perhaps: refused in a
-    # sentence, and nothing of it runs.
-    for what <- [:sign_in, :own] do
-      test "a row replaced as its #{what} terminal is pressed is refused, and nothing of it opens",
-           %{conn: conn, ctx: ctx} do
-        {fake, row, view, _program} = codex!(conn, ctx)
-        other = brain_row!(ctx, "claude-code")
-        # Another program's ask is out, so the open waits behind it.
-        send(view.pid, {:ask_program, other.name})
-        assert_receive {:session, "open", %{"mode" => "run"}, _fields}, 5_000
-
-        case unquote(what) do
-          :sign_in ->
-            render_click(view, "set_up", %{"program" => row.name, "start" => "sign_in"})
-
-          :own ->
-            render_click(view, "set_up", %{"program" => row.name})
-            own_terminal!(view)
-        end
-
-        replaced!(Sanctum.Context.actor(ctx), row)
-
-        refused =
-          "This program changed since this page showed it, so open the page again."
-
-        lists!(
-          fake,
-          other,
-          fn -> has_element?(view, ~s([data-test="set-up-own-terminal"]), refused) end,
-          {:signed_out, @signed_out}
-        )
-
-        # Nothing is known of the new one, and the window says nothing of it.
-        assert words(view, ~s([data-test="set-up-terminal-state"])) == [""]
-        assert Opus.Programs.running(ctx) == {:ok, []}
-        Cyfr.Test.Sandbox.end_views()
-      end
-    end
-
     # A press crosses the change: the person pressed what their screen still
     # showed, and by its arrival the page has heard of the new row and drawn
     # it. Each button names the row it was drawn for, so nothing opens.
@@ -3908,6 +3873,8 @@ defmodule PrismWeb.AquaLiveTest do
         refused = "This program changed since this page showed it, so open the page again."
         window = ~s([data-test="set-up-own-terminal"])
         settled(fn -> has_element?(view, window, refused) end, "the refusal")
+        # Nothing is known of the new one, and the window says nothing of it.
+        assert words(view, ~s([data-test="set-up-terminal-state"])) == [""]
         assert Opus.Programs.running(ctx) == {:ok, []}
         Cyfr.Test.Sandbox.end_views()
       end
@@ -4170,6 +4137,8 @@ defmodule PrismWeb.AquaLiveTest do
       shown = sign_in_terminal!(view)
       refute shown == left
       assert logins(ctx) == [shown]
+      # The program is asked of the end of the one before.
+      lists!(fake, row, fn -> idle?(view) end, {:signed_out, @signed_out})
 
       # Its own terminal is one of its own, never the login.
       {:ok, %{session: own, attached: false}} =
@@ -8625,53 +8594,6 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # Set up's terminal is one thing at a time: an ask already out is let
-    # end, then the terminal opens before any other, and nothing is asked
-    # until it ends, whatever is pressed meanwhile.
-    test "Set up's terminal asks nothing beside it", %{conn: conn, ctx: ctx} do
-      fake = backends!()
-      claude = brain_row!(ctx, "claude-code")
-      codex = brain_row!(ctx, "openai-codex")
-      :ok = member!(ctx, "claude-code")
-      :ok = member!(ctx, "openai-codex")
-      card = "#aqua-card-claude-code"
-      home = claude.id
-      stands!(ctx, claude, account: :signed_out)
-
-      codex_card = "#aqua-card-openai-codex"
-      codex_kept = Prima.Instance.Wire.encode_home(ctx.instance, codex.id)
-
-      {view, _html} = mount_athanor(conn, "/aqua")
-      loaded!(view, fake, [{claude, {:signed_out, @signed_out}}, {codex, {:refused, "Not now."}}])
-      settled(fn -> has_element?(view, card <> " [data-test=sign-in]") end, "signed out")
-      edit!(view, "openai-codex")
-
-      assert_receive {:session, "open", %{"mode" => "run", "home_id" => ^codex_kept}, _fields},
-                     5_000
-
-      view |> element(card <> " [data-test=sign-in]") |> render_click()
-      view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
-      own_terminal!(view)
-      refute_receive {:session, "open", %{"mode" => "terminal"}, _fields}, 500
-
-      screen = ~s(#set-up-window [id$="-screen"][data-session])
-      lists!(fake, codex, fn -> has_element?(view, screen) end, {:refused, "Not now."})
-
-      view |> element(codex_card <> ~s( [data-test="list-again"])) |> render_click()
-      refute_receive {:session, "open", %{"mode" => "run"}, _fields}, 500
-      assert has_element?(view, codex_card, "Asking OpenAI Codex…")
-
-      ScriptedBackends.end_sessions(fake, home)
-
-      lists_each!(fake, [claude, codex], fn ->
-        has_element?(view, ~s(#aqua-program-claude-code[data-state="signed_in"])) and
-          has_element?(view, ~s(#aqua-card-openai-codex-model option[value="haiku"])) and
-          idle?(view)
-      end)
-
-      Cyfr.Test.Sandbox.end_views()
-    end
-
     # A listing whose task is lost ends as failed, with Try again, and the
     # next press is answered.
     test "a lost listing task fails its listing and leaves Try again", %{conn: conn, ctx: ctx} do
@@ -10664,7 +10586,10 @@ defmodule PrismWeb.AquaLiveTest do
   end
 
   # Whether the page holds no ask of a program, out or waiting.
-  defp idle?(view), do: match?(%{out: nil, waiting: []}, :sys.get_state(view.pid).socket.assigns)
+  defp idle?(view) do
+    %{out: out, waiting: waiting, opening: opening} = :sys.get_state(view.pid).socket.assigns
+    out == nil and waiting == [] and opening == %{}
+  end
 
   # The commands sent to `row`'s sessions since, the mailbox's, by type.
   defp asked_of(fake, row) do
