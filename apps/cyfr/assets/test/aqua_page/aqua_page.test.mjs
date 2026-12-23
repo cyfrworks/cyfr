@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Aqua's page: an address that names a part opens every fold around it and
-// brings it to the top, Tool Permissions says it was opened, and a key's
+// brings it to the top, Tool Permissions says it was opened, a key's
 // field that changed says so without its value.
 
 import {afterEach, beforeEach, test} from "node:test"
@@ -147,4 +147,27 @@ test("leaving the page lets go of what it listened to", () => {
   const {hook, listeners} = page("")
   hook.destroyed()
   assert.deepEqual(Object.keys(listeners).filter((name) => !name.startsWith("server:")), [])
+})
+
+test("what held the focus holds it after a drawing that moved it, and one that left the page takes none", () => {
+  const {hook} = page("")
+  const focused = []
+  const edit = {id: "aqua-card-Coder-edit", focus: () => focused.push("edit")}
+  parts[edit.id] = edit
+  document.body = {}
+  const draw = (at, after) => {
+    document.activeElement = at
+    hook.beforeUpdate()
+    document.activeElement = after
+    hook.updated()
+  }
+  draw(edit, document.body)
+  assert.deepEqual(focused, ["edit"])
+  // Kept by the drawing, or taken since by something else, it is let be.
+  draw(edit, edit)
+  draw(edit, {id: "other"})
+  delete parts[edit.id]
+  draw(edit, document.body)
+  draw(document.body, document.body)
+  assert.deepEqual(focused, ["edit"])
 })

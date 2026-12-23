@@ -1140,7 +1140,7 @@ defmodule Aqua.Files.ProviderToolTest do
 
       assert lost ==
                "#{length(kept_set["keeps"])} crew members and your changes to 1 file are lost " <>
-                 "for good. Aqua also stops until you choose what it runs on."
+                 "for good. Aqua also stops until you choose another default crew member."
 
       assert {:ok, %{sentence: "Your changes to it are lost."}} =
                Sanctum.Catalog.describe(ctx, "aqua.reset", %{"name" => "aqua"})
@@ -1149,7 +1149,7 @@ defmodule Aqua.Files.ProviderToolTest do
       # The fixture's Aqua runs on claude-code, which the reset deletes.
       assert Enum.sort(deleted) ==
                Enum.sort([
-                 "Aqua no longer runs on claude-code"
+                 "claude-code is no longer your assistant, Aqua"
                  | Enum.map(kept_set["keeps"], &"#{&1} is deleted")
                ])
 
@@ -1262,7 +1262,7 @@ defmodule Aqua.Files.ProviderToolTest do
       assert {:ok, %{details: %{"consequences" => goes}}} =
                Sanctum.Catalog.describe(ctx, "aqua.reset", %{"all" => true})
 
-      assert "Aqua no longer runs on skipper" in goes
+      assert "skipper is no longer your assistant, Aqua" in goes
 
       assert {:ok, %{"reverted" => reverted}} =
                Cyfr.Test.AquaTool.call(ctx, reset_args(ctx, %{"all" => true}))

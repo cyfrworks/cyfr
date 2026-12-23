@@ -49,7 +49,7 @@ defmodule PrismWeb.TipsLiveTest do
 
     assert List.keyfind(TipsLive.show_me(), "aqua", 0) == {"aqua", "/aqua"}
     # The tip names the page's own controls, each one the page draws.
-    for control <- ["Set up", "Run Aqua on"],
+    for control <- ["Set up", "Add and make default"],
         do: assert(has_element?(view, "#tip-aqua strong", control))
 
     refute render(view) =~ "Set up Aqua"

@@ -18,6 +18,10 @@
 // provider and nothing typed), so the refusal under it goes when the
 // field changes and at no other time: the browser keeps the value, and
 // the page never hears it.
+//
+// The crew's rows move from the set-up's second step into their section as a
+// default is chosen, and the browser takes the focus off an element that
+// moves: what held it before a drawing holds it after.
 const PERMISSIONS = "aqua-permissions"
 const MOVES = ["wheel", "touchstart", "pointerdown", "keydown"]
 
@@ -42,6 +46,12 @@ const AquaPage = {
     this.el.addEventListener("toggle", this.onToggle, {capture: true})
     this.handleEvent("part_drawn", () => this.show())
     this.onHash()
+  },
+  beforeUpdate() {
+    this.focused = document.activeElement?.id
+  },
+  updated() {
+    if (this.focused && document.activeElement === document.body) document.getElementById(this.focused)?.focus()
   },
   reconnected() {
     this.opened(document.getElementById(PERMISSIONS))

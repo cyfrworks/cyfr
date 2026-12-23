@@ -194,12 +194,12 @@ defmodule PrismWeb.AquaSetupTest do
   # CYFR's own seed ships no crew member: the page offers to make one on
   # the brain the shared key connects, which the person makes under a
   # name of their own with a model from that brain's own listing. Making
-  # it asks nothing and it is ready at once, and choosing it for
-  # Aqua asks nothing. Aqua then answers. A second Make under the name of
+  # it asks nothing, it is ready at once and it is the default. Aqua then
+  # answers. A second Make under the name of
   # the member made writes nothing.
   @tag seated: false
   test "a newcomer with no crew makes a member under a name of their own on the shared key, " <>
-         "chooses it for Aqua, and Aqua answers",
+         "which is the default, and Aqua answers",
        %{conn: conn, ctx: ctx, port: port} do
     actor = Sanctum.Context.actor(ctx)
     person = %{ctx | origin: :interactive}
@@ -218,14 +218,10 @@ defmodule PrismWeb.AquaSetupTest do
     {view, _html} = mount_athanor(conn, "/aqua")
 
     # The shared key's brain stands connected; the crew offers to make a
-    # member on it, with the key's own models once it is chosen, and Aqua
-    # says it runs on no one.
+    # member on it, with the key's own models, and Aqua is not set up.
     assert has_element?(view, ~s(#aqua-key-openai[data-state="ready"]))
 
     assert has_element?(view, aqua, "Not set up")
-
-    wait_until(fn -> has_element?(view, new <> "-open") end, 10_000, "New crew member")
-    view |> element(new <> "-open") |> render_click()
 
     wait_until(
       fn -> has_element?(view, new <> ~s| select[name="brain"] option[value="#{key}"]|) end,
@@ -257,9 +253,7 @@ defmodule PrismWeb.AquaSetupTest do
       "the member ready"
     )
 
-    # Chosen for Aqua, it asks nothing either.
-    view |> element(card <> ~s( [data-test="make-default"])) |> render_click()
-
+    # The first crew member, it was made the default with it.
     wait_until(
       fn -> has_element?(view, card <> " #aqua-default") end,
       10_000,
@@ -331,7 +325,7 @@ defmodule PrismWeb.AquaSetupTest do
       |> with_target("#aqua-agents")
       |> render_submit("make_member", %{"name" => member, "brain" => key, "model" => model})
 
-    assert html =~ "Make failed: Crew member &#39;#{member}&#39; already exists"
+    assert html =~ "Not added: Crew member &#39;#{member}&#39; already exists"
     assert {:ok, ^bytes} = Arca.get(actor, Aqua.Files.Path.crew_file(member))
     {:ok, agents, []} = Aqua.Files.Agent.list(ctx)
     assert for(%{name: name} <- agents, name != "aqua", do: name) == [member]

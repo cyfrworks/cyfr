@@ -87,7 +87,7 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
       unset: %{
         title: "This is Aqua",
         words:
-          "Aqua is your assistant: it answers, remembers and makes things for you. First it needs a program or a key to run on. You set that up at the end of this tour."
+          "Aqua is your assistant: it answers, remembers and makes things for you. First it needs a program or a key, which you connect at the end of this tour."
       }
     },
     %{
@@ -138,8 +138,8 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
     }
   ]
 
-  # Aqua's page: what is left of the first tour, and that page's own. What
-  # Aqua runs on comes last, so that who has yet to set it up is left at it.
+  # Aqua's page: what is left of the first tour, and that page's own. Its
+  # set-up comes last, so that who has yet to set it up is left at it.
   # A section's step goes to the section's own address, which opens it.
   @aqua [
     %{
@@ -167,7 +167,7 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
       target: "#aqua-step-connect",
       # Said away from the page, whose own turns are said on it.
       title: "Aqua is ready",
-      words: "Its page shows what it runs on, where you can change it.",
+      words: "Its page shows its crew and the default, which you can change.",
       waits: %{
         title: "Aqua's own page",
         words: "If Aqua can't answer yet, its own page says why."
@@ -175,15 +175,14 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
       unset: %{
         title: "Let's set up Aqua",
         words:
-          "Press Set up or Add key on one of these, then choose its model in step 2 below. With no plan or key of your own, set up OpenCode: it has free models."
+          "Press Set up or Add key on one of these, then add a crew member in step 2. With no plan or key of your own, set up OpenCode: it has free models."
       },
       turns: [
         %{
-          when: ~s(#aqua-step-runs-on[data-step="open"]),
-          target: "#aqua-step-runs-on",
-          title: "Choose what Aqua runs on",
-          words:
-            "Pick the model for what you just connected. You can change it later on this page."
+          when: ~s(#aqua-crew[data-step="open"]),
+          target: "#aqua-crew",
+          title: "Your assistant, Aqua",
+          words: "Add a crew member, or press Make default on one you have."
         },
         %{
           when: ~s(#aqua-pill[data-state="waits"]),
@@ -195,15 +194,15 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
         %{
           when: ~s(#aqua-pill[data-state="asking"]),
           target: "#aqua-crew [data-default]",
-          title: "Asking what Aqua runs on",
-          words: "The page is waiting for it to say how it stands. Its answer shows here."
+          title: "Checking the default crew member",
+          words: "Its answer shows here."
         },
         %{
           when: ~s(#aqua-pill[data-state="ready"]),
           target: "#aqua-crew [data-default]",
           title: "Aqua is ready",
           words:
-            "It runs on the crew member marked Default, whose program or key answers you. With more than one, press Make default on another to change it."
+            "The crew member marked Default is your assistant, Aqua. With more than one, press Make default on another to change it."
         }
       ]
     }

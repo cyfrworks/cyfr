@@ -5,28 +5,31 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   @moduledoc """
   Crew, the first section of Aqua's page. The soul has a prompt, whose
   editor this section holds and System prompt and reset opens
-  (`editor_edit_prompt`, sent here from there), and the
-  tools every crew member is offered too, kept under Tool Permissions
-  (`PrismWeb.AquaLive.ToolsComponent`), and runs on the default crew member, whose row
-  is marked Default, chosen with another row's Make default or by the page's
-  second step (`run_aqua_on`), whose brain, model and options it
-  takes; while that member does not stand, its row says why. Choosing Aqua's member, making a
-  member or picking its brain or model asks nothing, and a member is
-  ready once its brain is connected. A crew member has a brain, what it
-  is good at and what to avoid, and no prompt: CYFR briefs it and the job says what to
-  do. A crew member whose file still holds a prompt is
-  refused, and the sentence that says what to change stands in place of
-  its card.
+  (`editor_edit_prompt`, sent here from there), and the tools every crew
+  member is offered too, kept under Tool Permissions
+  (`PrismWeb.AquaLive.ToolsComponent`), and runs on the default crew member,
+  whose row is marked Default, chosen with another row's Make default, whose
+  brain, model and options it takes; while that member does not stand, its
+  row says why. While Aqua has no default that stands (`setup`) the section
+  is the second step of the page's set-up instead: the same rows and the
+  same form, which then makes the member it adds the default too and stands
+  filled in (`filled/1`), open from the start where there is no member.
+  Choosing Aqua's member, making a member or picking its brain or model asks
+  nothing, and a member is ready once its brain is connected. A crew member
+  has a brain, what it is good at and what to avoid, and no prompt: CYFR
+  briefs it and the job says what to do. A crew member whose file still
+  holds a prompt is refused, and the sentence that says what to change
+  stands in place of its card.
   An editor is what a press opens: New crew member, or Edit on a row for
   what the member runs on, its model, effort and access. A row shows the
   program or key and the model the file holds, the model by the name last
   known for it and by its id while none is known, and asks nothing to
   show them.
   A crew member is made in the one form (`member_form/1`), at the foot of
-  the crew, closed again once Make wrote the member: the name the
-  person gives it, the program or key it runs on (`brains/4`), a model
-  that one lists, each option it declares for that model, a program's
-  access, and what it is good at and should avoid. CYFR names no member.
+  the crew, closed again once Add wrote the member: its name, the program or
+  key it runs on (`brains/4`), a model that one lists or a program's own
+  default, each option it declares for that model, a program's access, and
+  what it is good at and should avoid.
   A card's editor offers the same. Another program or key chosen there is
   asked for its list and writes nothing until a model of it is picked,
   which moves the member in one write that takes off each option that
@@ -104,7 +107,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
      # sent it, once a press opened it: the options of a model picked on a
      # key are read with the open editors'.
      |> assign(:making, false)
-     # The member the last Make wrote, marked on its row until the next
+     # Whether the page is at its set-up, Aqua having no default that stands,
+     # and what is connected then, which the form offers.
+     |> assign(:setup, false)
+     |> assign(:connected, [])
+     # The member the last Add wrote, marked on its row until the next
      # press here.
      |> assign(:made, nil)
      |> assign(:draft, %{})
@@ -148,7 +155,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     {:noreply, socket} =
       CyfrWeb.ContextGuard.guard(
         socket,
-        &{:noreply, &1 |> load_agents() |> assign(:loaded, true)}
+        &{:noreply, &1 |> load_agents() |> assign(:loaded, true) |> filled()}
       )
 
     {:ok, socket}
@@ -178,7 +185,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     {:ok, socket}
   end
 
-  def update(assigns, socket), do: {:ok, assign(socket, assigns)}
+  def update(assigns, socket) do
+    socket = assign(socket, assigns)
+    {:noreply, socket} = CyfrWeb.ContextGuard.guard(socket, &{:noreply, filled(&1)})
+    {:ok, socket}
+  end
 
   @impl true
   # Installing a model reagent is an OCI fetch that can take seconds, so it
@@ -207,12 +218,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     end)
   end
 
-  # New crew member: the form is open, and a program it already names is
-  # asked for its list.
+  # New crew member: the form is open.
   def handle_event("new_member", _params, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      ask_chosen(socket.assigns.draft["brain"])
-      {:noreply, assign(socket, :making, true)}
+      {:noreply, socket |> assign(:making, true) |> filled()}
     end)
   end
 
@@ -269,7 +278,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         cond do
           draft["brain"] != was["brain"] ->
             ask_chosen(draft["brain"])
-            Map.merge(draft, %{"model" => "", "options" => %{}})
+
+            if socket.assigns.setup,
+              do: on_brain(socket, draft, was["brain"]),
+              else: Map.merge(draft, %{"model" => "", "options" => %{}})
 
           draft["model"] != was["model"] ->
             kept_options(draft, socket.assigns.program_listings)
@@ -288,17 +300,18 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     end)
   end
 
-  # Make: the member written once, under the name the person gave it (a
-  # name a member holds already is refused as a member that exists), on
-  # the program or key chosen, with a model that one lists and each option
-  # picked from that one's own listing and what the person wrote it is
-  # good at and should avoid. Making one asks nothing. Each option must
-  # be one the brain declares for that model, cast to its kind and checked
-  # as a turn checks the options a member sets
+  # Add: the member written once, under the name the form holds (a name a
+  # member holds already is refused as a member that exists), on the program
+  # or key chosen, with a model that one lists, or a program's own default,
+  # and each option picked from that one's own listing and what the person
+  # wrote it is good at and should avoid. While Aqua has no default the
+  # member is made that too. Making one asks nothing. Each option must be
+  # one the brain declares for that model, cast to its kind and checked as a
+  # turn checks the options a member sets
   # (`Prima.Model.check_chat_request/2`): an effort another model offered,
-  # an access its program does not list, or one asked before the brain's
-  # own choices answered, writes nothing, and the form then shows the
-  # brain's own choices.
+  # an access its program does not list, or one asked before the brain's own
+  # choices answered, writes nothing, and the form then shows the brain's
+  # own choices.
   def handle_event("make_member", params, socket) do
     name = String.trim(params["name"] || "")
     brain = params["brain"] || ""
@@ -311,10 +324,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       brain == "" ->
         {:noreply, say(socket, "new_member", :error, "Choose a program or key first.")}
 
-      model == "" ->
+      model == "" and not match?("program:" <> _name, brain) ->
         {:noreply, say(socket, "new_member", :error, "Choose a model first.")}
 
       true ->
+        model = if model != "", do: model
         CyfrWeb.ContextGuard.guard(socket, &make(&1, name, brain, model, params))
     end
   end
@@ -522,12 +536,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # Make default: the crew member Aqua runs on, which asks nothing.
   def handle_event("make_default", %{"name" => name}, socket) when is_binary(name) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      result =
-        call_aqua(socket.assigns.context, "update", %{
-          "name" => Prima.AgentRef.soul_name(),
-          "member" => name
-        })
-
+      result = make_default(socket, name)
       send(self(), {:refresh, :agents})
 
       case result do
@@ -621,95 +630,65 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     end)
   end
 
-  # Step 2 of the page's set-up, in one press: Aqua is put on a crew
-  # member of the program or key chosen, the one that already runs on
-  # that model if the crew holds one, else one made now and named for the
-  # program or the provider. A key's model is one its provider listed; a
-  # program's is one its list of this view names, or its own default
-  # when none is picked. Nothing is asked: making a member and choosing
-  # Aqua's ask nothing.
-  def handle_event("run_aqua_on", %{"brain" => brain} = params, socket) when is_binary(brain) do
-    CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      model = if params["model"] in [nil, ""], do: nil, else: params["model"]
-      ctx = socket.assigns.context
+  defp make_default(socket, name) do
+    call_aqua(socket.assigns.context, "update", %{
+      "name" => Prima.AgentRef.soul_name(),
+      "member" => name
+    })
+  end
 
-      with {:ok, named} <- named(brain, socket),
-           :ok <- runnable_model(socket, brain, model),
-           {:ok, member} <- member_on(socket, named, brain, model),
-           {:ok, _updated} <-
-             call_aqua(ctx, "update", %{
-               "name" => Prima.AgentRef.soul_name(),
-               "member" => member
-             }) do
-        send(self(), {:refresh, :agents})
-        send(self(), {:refresh, :setup})
-        send(self(), {:run_on_said, nil})
-        {:noreply, assign(socket, :made, nil)}
-      else
-        :error ->
-          send(self(), {:refresh, :setup})
-          run_on_refused(socket, @not_connected)
+  # Whether the form that makes a member stands open: a press opened it, or
+  # it is the set-up's second step, something connected and no member yet.
+  defp open?(%{making: making, setup: setup, connected: connected} = assigns),
+    do: making or (setup and connected != [] and assigns.crew == [] and assigns.refused == [])
 
-        :unlisted ->
-          run_on_refused(socket, @unlisted)
+  # The form as it stands: closed it holds nothing, and while Aqua has no
+  # default an open one is filled in, on the first of what is connected
+  # until the person chooses, so one press adds the member.
+  defp filled(%{assigns: %{loaded: false}} = socket), do: socket
 
-        :not_offered ->
-          run_on_refused(socket, @not_offered)
+  defp filled(%{assigns: %{setup: setup, connected: connected, draft: draft} = assigns} = socket) do
+    cond do
+      not open?(assigns) ->
+        assign(socket, :draft, %{})
 
-        {:error, reason} ->
-          send(self(), {:refresh, :agents})
-          run_on_refused(socket, "Aqua was not put on it: #{error_message(reason)}")
+      not setup or connected == [] or Enum.any?(connected, &(&1.value == draft["brain"])) ->
+        socket
+
+      true ->
+        %{value: brain} = hd(connected)
+
+        with "program:" <> name <- brain,
+             nil <- assigns.program_listings[name],
+             do: ask_chosen(brain)
+
+        socket
+        |> assign(:draft, on_brain(socket, Map.put(draft, "brain", brain), draft["brain"]))
+        |> load_brain_options(assigns.agents, assigns.model_status)
+    end
+  end
+
+  # The draft on another program or key than `was`: named for it unless the
+  # person typed a name, on a key's first model or a program's own default.
+  defp on_brain(%{assigns: %{agents: agents, connected: connected}}, draft, was) do
+    brain = draft["brain"]
+    named = was && elem(new_name(agents, was), 0)
+    typed? = draft["name"] not in [nil, "", named]
+
+    model =
+      case Enum.find(connected, &(&1.value == brain)) do
+        %{models: [{model, _name} | _]} -> model
+        _program -> ""
       end
-    end)
+
+    Map.merge(draft, %{
+      "name" => if(typed?, do: draft["name"], else: elem(new_name(agents, brain), 0)),
+      "model" => model,
+      "options" => %{}
+    })
   end
 
-  defp run_on_refused(socket, sentence) do
-    send(self(), {:run_on_said, sentence})
-    {:noreply, socket}
-  end
-
-  defp runnable_model(socket, "reagent:" <> provider, model) do
-    if is_binary(model) and model in List.wrap(socket.assigns.models_by_provider[provider]),
-      do: :ok,
-      else: :not_offered
-  end
-
-  defp runnable_model(_socket, "program:" <> _program, nil), do: :ok
-
-  defp runnable_model(socket, "program:" <> program, model) do
-    case listed(socket.assigns.program_listings, program) do
-      nil -> :unlisted
-      listing -> if Enum.any?(listing.models, &(&1.id == model)), do: :ok, else: :not_offered
-    end
-  end
-
-  # The crew member Aqua is put on: one that stands on this program or
-  # key and model already, else one made on it.
-  defp member_on(socket, named, brain, model) do
-    on = Map.put(named, "model", model)
-
-    case Enum.find(socket.assigns.crew, &(&1["disabled"] != true and brain_of(&1) == on)) do
-      %{"name" => name} ->
-        {:ok, name}
-
-      nil ->
-        {name, title} = new_name(socket.assigns.agents, brain)
-
-        created =
-          call_aqua(
-            socket.assigns.context,
-            "create",
-            named
-            |> Map.reject(fn {_brain, value} -> is_nil(value) end)
-            |> Map.merge(%{"name" => name, "title" => title, "options" => %{}})
-            |> Prima.MapUtil.put_present("model", model)
-          )
-
-        with {:ok, _created} <- created, do: {:ok, name}
-    end
-  end
-
-  # A made member's name and title: its program's or provider's, numbered
+  # The name and title the form gives a member: its program's or provider's, numbered
   # from 2 while an agent holds that name. A name is letters, digits, `_`
   # and `-`, so what else a title holds reads `-` in it.
   defp new_name(agents, brain) do
@@ -967,7 +946,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         nil -> []
       end
 
-    %{params: assigns.draft, options: options, open: assigns.making}
+    %{params: assigns.draft, options: options, open: open?(assigns)}
   end
 
   defp describe_brains(socket, ready) do
@@ -1220,7 +1199,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   end
 
   # Of `options`, those a brain and model the member moves to do not
-  # list, each held to what they declare as Make holds a new member's (an
+  # list, each held to what they declare as Add holds a new member's (an
   # effort another model offered, an access its old program listed), as a
   # patch that takes each off and leaves every other option as it is.
   defp dropped_options(options, declared) do
@@ -1338,8 +1317,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       else: :not_offered
   end
 
-  # What Make may write: a listed model, and the options the form showed
-  # for it.
+  # What Add may write: a listed model, or a program's own default, whose
+  # list may not have come, and the options the form showed for it.
   defp makeable(socket, "program:" <> program = brain, _named, model) do
     listings = socket.assigns.program_listings
 
@@ -1347,6 +1326,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     cond do
       socket.assigns.draft["brain"] != brain -> :unlisted
       listings[program] == :asking -> :asking
+      is_nil(model) and is_nil(listed(listings, program)) -> {:ok, []}
       true -> listed_options(listed(listings, program), model)
     end
   end
@@ -1357,8 +1337,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       else: :not_offered
   end
 
-  # Make's one write, and what the form holds after it: nothing once the
-  # member is made, and what was sent, less its options, when one of them
+  # Add's writes, and what the form holds after them: nothing once the
+  # member is made, which says on its row where it was then not made the
+  # default, and what was sent, less its options, when one of them
   # is not the brain's to offer, so the form shows the brain's own choices.
   defp make(socket, name, brain, model, params) do
     with {:ok, named} <- named(brain, socket),
@@ -1371,15 +1352,18 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
              "create",
              # A create names the one brain it is made on; an update
              # clears the other.
-             Map.merge(Map.reject(named, fn {_brain, value} -> is_nil(value) end), %{
+             named
+             |> Map.reject(fn {_brain, value} -> is_nil(value) end)
+             |> Map.merge(%{
                "name" => name,
-               "title" => name,
+               "title" => title_of(socket, name, brain),
                "description" => String.trim(params["description"] || ""),
                "avoid" => String.trim(params["avoid"] || ""),
-               "model" => model,
                "options" => options
              })
+             |> Prima.MapUtil.put_present("model", model)
            ) do
+      defaulted = if socket.assigns.setup, do: make_default(socket, name), else: {:ok, nil}
       send(self(), {:refresh, :agents})
       send(self(), {:refresh, :setup})
 
@@ -1388,14 +1372,15 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
        |> assign(:draft, %{})
        |> assign(:making, false)
        |> assign(:made, name)
-       |> update(:said, &Map.delete(&1, "new_member"))}
+       |> update(:said, &Map.delete(&1, "new_member"))
+       |> said_of_default(name, defaulted)}
     else
       :error ->
         send(self(), {:refresh, :setup})
         {:noreply, say(socket, "new_member", :error, @not_connected)}
 
       # Sent as the program began to be asked again, before the form said
-      # so: what it holds stays, and Make is offered once the list is here.
+      # so: what it holds stays, and Add is offered once the list is here.
       :asking ->
         {:noreply, socket}
 
@@ -1416,11 +1401,28 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
          |> say("new_member", :error, @not_offered)}
 
       {:error, reason} ->
-        {:noreply, say(socket, "new_member", :error, "Make failed: #{error_message(reason)}")}
+        send(self(), {:refresh, :agents})
+        {:noreply, say(socket, "new_member", :error, "Not added: #{error_message(reason)}")}
     end
   end
 
-  # The options a Make sent, each cast to the kind the brain declares for
+  defp said_of_default(socket, _name, {:ok, _}), do: socket
+
+  defp said_of_default(socket, name, {:error, reason}) do
+    sentence = "Added, but not made the default: #{error_message(reason)}"
+    say(socket, {:member, name}, :error, sentence)
+  end
+
+  # A member that keeps the name the form gave it is titled as that names
+  # its program or provider; any other by its name.
+  defp title_of(socket, name, brain) do
+    case new_name(socket.assigns.agents, brain) do
+      {^name, title} -> title
+      _typed -> name
+    end
+  end
+
+  # The options an Add sent, each cast to the kind the brain declares for
   # it; one left empty is the brain's own default and is not written, and
   # one the brain does not declare, or whose value does not fit, is not
   # the brain's to offer.
@@ -1660,11 +1662,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       assigns
       |> assign(:known, known)
       |> assign(:rows, rows)
-      # Why Aqua cannot run on a default that has no row.
-      |> assign(
-        :rowless,
-        if(default && not Enum.any?(rows, & &1.default?), do: assigns.soul["member_refusal"])
-      )
+      |> assign(:members?, rows != [] or assigns.refused != [])
+      |> assign(:rowless, rowless(default, assigns))
       |> assign(
         :brains,
         brains(
@@ -1677,7 +1676,29 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
     ~H"""
     <div id="aqua-agents" phx-hook="LocalTimes">
-      <.details_fold id="aqua-crew" heading summary="Crew" open class="@container">
+      <%!-- While Aqua has no default that stands the crew is the set-up's
+            second step, drawn there alone. It waits for something to be
+            connected, and shows meanwhile the members there are and what
+            became of the last. --%>
+      <.step
+        :if={@setup}
+        id="aqua-crew"
+        n={2}
+        title={if @members?, do: "Choose the default crew member", else: "Add a crew member"}
+        explain="It will be your assistant, Aqua."
+        waits={@connected == []}
+        holds={@members? or @connected != [] or @rowless != nil or @said["crew"] != nil}
+      >
+        {crew(assigns)}
+      </.step>
+      <.details_fold
+        :if={not @setup}
+        id="aqua-crew"
+        heading
+        summary="Crew"
+        open
+        class="@container"
+      >
         <:line>
           <.crew_line
             :if={@loaded}
@@ -1687,75 +1708,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           />
         </:line>
         <p class="pb-3 text-label text-text-secondary">
-          Each crew member is a model on one of your programs or keys. Aqua runs on the default one.
+          Each is a model on one of your programs or keys. The default is your assistant, Aqua.
         </p>
-        <p :if={@rowless} data-test="default-refused" class="pb-3 text-label text-status-warning">
-          {@rowless}
-        </p>
-
-        <div class="divide-y divide-border-default border-t border-border-default">
-          <.crew_row
-            :for={row <- @rows}
-            myself={@myself}
-            context={@context}
-            agent={row.member}
-            face={@faces[row.member["name"]]}
-            default?={row.default?}
-            can_default?={row.can_default?}
-            refusal={row.refusal}
-            models_by_provider={@models_by_provider}
-            status={row.status}
-            standing={row.standing}
-            down={@down[row.member["name"]]}
-            brain_options={Map.get(@brain_options, row.member["name"], [])}
-            installing={@installing}
-            athanor={@athanor}
-            editor={@editing[row.member["name"]]}
-            listings={@program_listings}
-            known={@known}
-            brains={@brains}
-            said={@said}
-            made={@made == row.member["name"]}
-            heard={@heard}
-          />
-          <div
-            :for={member <- @refused}
-            id={"aqua-refused-#{member.name}"}
-            data-test="crew-refused"
-            class="py-3 text-label text-status-warning"
-          >
-            {member.reason}
-          </div>
-        </div>
-
-        <%!-- Offered once the roster is read: the one form that makes a
-              crew member, and what its last Make or removal said. --%>
-        <div
-          :if={@loaded and is_nil(@agents_unread)}
-          class={[
-            "space-y-1 pt-3 text-label text-text-secondary",
-            @rows != [] and "border-t border-border-default"
-          ]}
-        >
-          <.member_form
-            id="aqua-new-member"
-            brains={@brains}
-            listings={@program_listings}
-            known={@known}
-            draft={draft_view(assigns)}
-          />
-          <%!-- Said only while no form is open: an open one says what its
-                program needs, its Sign in among it. --%>
-          <p
-            :if={@brains == [] and not @making}
-            data-test="new-member-waits"
-            class="text-text-secondary"
-          >
-            Connect a program or add a key to make a crew member.
-          </p>
-          <.notice said={@said["new_member"]} />
-          <.notice said={@said["crew"]} />
-        </div>
+        {crew(assigns)}
       </.details_fold>
 
       <!-- Prompt editor modal — the soul's prompt -->
@@ -1809,6 +1764,93 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       </.modal>
     </div>
     """
+  end
+
+  # The crew's rows and the one form that adds to them, in the section or
+  # in the set-up's step.
+  defp crew(assigns) do
+    ~H"""
+    <p :if={@rowless} data-test="default-gone" class="pb-3 text-label text-status-warning">
+      {@rowless}
+    </p>
+    <div :if={@members?} class="divide-y divide-border-default border-t border-border-default">
+      <.crew_row
+        :for={row <- @rows}
+        myself={@myself}
+        context={@context}
+        agent={row.member}
+        face={@faces[row.member["name"]]}
+        default?={row.default?}
+        can_default?={row.can_default?}
+        refusal={row.refusal}
+        models_by_provider={@models_by_provider}
+        status={row.status}
+        standing={row.standing}
+        down={@down[row.member["name"]]}
+        brain_options={Map.get(@brain_options, row.member["name"], [])}
+        installing={@installing}
+        athanor={@athanor}
+        editor={@editing[row.member["name"]]}
+        listings={@program_listings}
+        known={@known}
+        brains={@brains}
+        said={@said}
+        made={@made == row.member["name"]}
+        heard={@heard}
+      />
+      <div
+        :for={member <- @refused}
+        id={"aqua-refused-#{member.name}"}
+        data-test="crew-refused"
+        class="py-3 text-label text-status-warning"
+      >
+        {member.reason}
+      </div>
+    </div>
+
+    <%!-- Offered once the roster is read: the one form that makes a
+          crew member, and what its last Add or removal said. --%>
+    <div
+      :if={@loaded and is_nil(@agents_unread)}
+      class={[
+        "space-y-1 text-label text-text-secondary",
+        @members? and "border-t border-border-default pt-3"
+      ]}
+    >
+      <.member_form
+        id="aqua-new-member"
+        brains={if @setup, do: @connected, else: @brains}
+        listings={@program_listings}
+        known={@known}
+        draft={draft_view(assigns)}
+        setup={@setup}
+        titled={@members?}
+      />
+      <%!-- Said only while no form is open: an open one says what its
+            program needs, its Sign in among it. --%>
+      <p
+        :if={not @setup and @brains == [] and not open?(assigns)}
+        data-test="new-member-waits"
+        class="text-text-secondary"
+      >
+        Connect a program or add a key to add a crew member.
+      </p>
+      <.notice said={@said["new_member"]} />
+      <.notice said={@said["crew"]} />
+    </div>
+    """
+  end
+
+  # Why the default that Aqua's file names has no row: its member is gone,
+  # or its file is refused, which the turn's own sentence says.
+  defp rowless(nil, _assigns), do: nil
+
+  defp rowless(default, %{crew: crew, refused: refused, soul: soul}) do
+    cond do
+      Enum.any?(crew, &(&1["name"] == default)) -> nil
+      Enum.any?(refused, &(&1.name == default)) -> soul["member_refusal"]
+      true -> "#{default} was the default and is no longer in the crew."
+    end
   end
 
   attr :rows, :list, required: true
@@ -2465,23 +2507,17 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :member, :string, default: nil
   attr :myself, :any, default: "#aqua-agents"
   slot :inner_block, required: true
-  slot :line
-  slot :said
   slot :note
 
-  @doc """
-  The foot of every form that offers a program's models, New crew member,
-  a member's Edit and the Aqua page's second step, under every control,
-  where everything the form says of an ask stands: its button first, at
-  the top of the foot's row, then what it says. Asking… and Checking…
-  (`line`, or the program's `listing_line/1` while it is asked) are one
-  line beside the button, cut, never wrapped; a refusal (`said`, or the
-  program's refusal) is said whole, beside the button where it has room
-  and under it where it has not, growing the foot downward. Then its
-  note, on a row of its own. Nothing above the foot moves for what it
-  says.
-  """
-  def form_foot(assigns) do
+  # The foot of every form that offers a program's models, New crew member
+  # and a member's Edit, under every control, where everything the form says
+  # of an ask stands: its button first, at the top of the foot's row, then
+  # what it says (`listing_line/1`). Asking… is one line beside the button,
+  # cut, never wrapped; a refusal is said whole, beside the button where it
+  # has room and under it where it has not, growing the foot downward. Then
+  # its note, on a row of its own. Nothing above the foot moves for what it
+  # says.
+  defp form_foot(assigns) do
     asking? = assigns.program != nil and assigns.listing == :asking
     refused? = assigns.program != nil and not match?({:ok, _}, assigns.listing) and not asking?
 
@@ -2491,19 +2527,16 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     <div data-test="form-foot" class="space-y-1 pt-1">
       <div data-test="form-foot-row" class="flex flex-wrap items-start gap-x-3 gap-y-1">
         {render_slot(@inner_block)}
-        <div :if={@asking? or @line != []} class="flex min-h-10 min-w-0 basis-0 grow items-center">
-          <.listing_line :if={@asking?} program={@program} listing={@listing} />
-          {render_slot(@line)}
+        <div :if={@asking?} class="flex min-h-10 min-w-0 basis-0 grow items-center">
+          <.listing_line program={@program} listing={@listing} />
         </div>
-        <div :if={@refused? or @said != []} class="flex min-h-10 min-w-0 basis-48 grow items-center">
+        <div :if={@refused?} class="flex min-h-10 min-w-0 basis-48 grow items-center">
           <.listing_line
-            :if={@refused?}
             program={@program}
             listing={@listing}
             member={@member}
             myself={@myself}
           />
-          {render_slot(@said)}
         </div>
       </div>
       {render_slot(@note)}
@@ -2652,24 +2685,29 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   end
 
   @doc """
-  The form that makes a crew member, the one way to make one, open once
-  New crew member is pressed: the name the person gives it, the program
-  or key it runs on (`brains/4`), a model that one lists, each option it
-  declares for that model, a program's Access selection
-  (`access_select/1`), and what it is good at and should avoid.
-  `listings` is what each program asked answered, and `draft` what the
-  form holds, as the roster keeps it. While a program chosen is asked,
-  the models it listed last (`known`, `Aqua.known_program/2`) are shown:
-  they name a choice and authorize no Make, which takes only this ask's
-  list (`makeable/4`), so Make is not offered until it came and the form
-  says so. Its events are the roster's. Nothing is shown
-  while no program or key can be chosen and none was.
+  The form that makes a crew member, the one way to make one, open once New
+  crew member is pressed, and from the start in the set-up's second step
+  while there is no member: its name, the program or key it runs on
+  (`brains/4`), a model that one lists or a program's own default, each
+  option it declares for that model, a program's Access selection
+  (`access_select/1`), and what it is good at and should avoid. `listings`
+  is what each program asked answered, and `draft` what the form holds, as
+  the roster keeps it. While a program chosen is asked, the models it listed
+  last (`known`, `Aqua.known_program/2`) are shown: they name a choice and
+  authorize no Add, which takes only this ask's list (`makeable/4`), so Add
+  waits for its answer and the form says so; where none came the program's
+  own default can still be taken. Its events are the roster's. Nothing is
+  shown while no program or key can be chosen and none was.
   """
   attr :id, :string, required: true
   attr :brains, :list, required: true
   attr :listings, :map, required: true
   attr :known, :map, default: %{}
   attr :draft, :map, required: true
+  # Whether Aqua has no default, so the member added becomes it, and
+  # whether the form says its own title.
+  attr :setup, :boolean, required: true
+  attr :titled, :boolean, required: true
 
   def member_form(%{brains: [], draft: %{open: false}} = assigns), do: ~H""
 
@@ -2731,9 +2769,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       |> assign(:access, if(brain && offer, do: offer.access, else: []))
       |> assign(:access_stands, brain != nil and offer != nil)
       |> assign(:access_closed, offer != nil and offer.access_closed)
-      # Make waits for a model it can take: while the list is asked, and
-      # where none came, since a member names a model.
-      |> assign(:no_model?, program != nil and is_nil(models))
       |> assign(:chosen, params["options"] || %{})
 
     ~H"""
@@ -2745,7 +2780,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       phx-target="#aqua-agents"
       class="space-y-1"
     >
-      <p class="font-medium text-text-primary">New crew member</p>
+      <p :if={@titled} class="font-medium text-text-primary">New crew member</p>
       <%!-- Each control keeps its place, and its width, whatever the list
             brings: the model's stands before it came, what a list may add
             comes last, and what is said of the list stands under them all. --%>
@@ -2770,7 +2805,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
                 focused select whose page copy differs from the render,
                 which closes its open list, and the page marks the one
                 shown. --%>
-          <option value="" selected={@params["brain"] in [nil, ""]}>Choose a program or key</option>
+          <option :if={not @setup} value="" selected={@params["brain"] in [nil, ""]}>
+            Choose a program or key
+          </option>
           <.withdrawn :if={@program} brains={@brains} value={@params["brain"]} />
           <.brain_choices brains={@brains} chosen={@params["brain"]} />
         </select>
@@ -2781,10 +2818,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           class={["w-full min-w-0 disabled:cursor-not-allowed", field_class()]}
         >
           <option
+            :if={@program || not @setup}
             value=""
             selected={@params["model"] not in Enum.map(@models || [], &elem(&1, 0))}
           >
-            Choose a model
+            {if @program, do: "Its default model", else: "Choose a model"}
           </option>
           <option :for={{id, name} <- @models || []} value={id} selected={id == @params["model"]}>
             {name}
@@ -2826,14 +2864,15 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           disabled={@access_closed}
         />
       </div>
-      <SetUp.not_offered />
+      <%!-- The set-up's first step has said it. --%>
+      <SetUp.not_offered :if={not @setup} />
       <.form_foot program={@program} listing={@listings[@program]}>
         <button
           type="submit"
-          disabled={@asking? or @no_model?}
-          class={button_class("secondary", "sm")}
+          disabled={@asking?}
+          class={button_class(if(@setup, do: "primary", else: "secondary"), "sm")}
         >
-          Make crew member
+          {if @setup, do: "Add and make default", else: "Add crew member"}
         </button>
       </.form_foot>
     </form>

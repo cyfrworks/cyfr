@@ -1881,7 +1881,7 @@ defmodule Aqua.Providers.Aqua do
       end
 
     if unseats,
-      do: gone <> " Aqua also stops until you choose what it runs on.",
+      do: gone <> " Aqua also stops until you choose another default crew member.",
       else: gone
   end
 
@@ -1892,7 +1892,7 @@ defmodule Aqua.Providers.Aqua do
     goes =
       Enum.map(restores, &restores(String.split(&1, "/"))) ++
         Enum.map(deletes, &"#{&1} is deleted") ++
-        if(plan.unseats, do: ["Aqua no longer runs on #{plan.unseats}"], else: [])
+        if(plan.unseats, do: ["#{plan.unseats} is no longer your assistant, Aqua"], else: [])
 
     details = %{"consequences" => nothing_or(goes)}
     if keeps == [], do: details, else: Map.put(details, "keeps", keeps)
@@ -2341,7 +2341,7 @@ defmodule Aqua.Providers.Aqua do
 
       not AquaPath.soul?(name) and not is_nil(args["member"]) ->
         {:error,
-         {:invalid_argument, "Only Aqua runs on a crew member: member is set on 'aqua' alone"}}
+         {:invalid_argument, "Only Aqua has a default crew member: member is set on 'aqua' alone"}}
 
       true ->
         :ok
@@ -2358,7 +2358,7 @@ defmodule Aqua.Providers.Aqua do
           {:error, {:not_found, "crew member", member}}
 
         {:ok, {:ok, %{disabled: true, title: title}}} ->
-          {:error, {:conflict, "#{title} is disabled: enable it before Aqua runs on it"}}
+          {:error, {:conflict, "#{title} is disabled: enable it before making it the default"}}
 
         {:ok, _held} ->
           :ok

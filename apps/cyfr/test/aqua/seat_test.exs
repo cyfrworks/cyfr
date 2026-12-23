@@ -789,7 +789,7 @@ defmodule Aqua.SeatTest do
 
     assert sentence ==
              "Aqua isn't set up yet. On your Aqua page, connect a program or a key, then choose " <>
-               "what Aqua runs on."
+               "the default crew member."
 
     assert {:ok, %{status: "failed", error: ^sentence}} = Tape.turn(ctx, turn.id)
     assert system_lines(ctx, room) == [sentence]
@@ -851,7 +851,7 @@ defmodule Aqua.SeatTest do
     crew!(ctx, "create", "lookout", %{"title" => "Lookout"})
     crew!(ctx, "update", "lookout", %{"disabled" => true})
 
-    assert {:error, {:conflict, "Lookout is disabled: enable it before Aqua runs on it"}} =
+    assert {:error, {:conflict, "Lookout is disabled: enable it before making it the default"}} =
              Aqua.Providers.Aqua.handle(ctx, put.("lookout"))
 
     crew!(ctx, "delete", "lookout")

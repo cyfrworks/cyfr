@@ -2308,7 +2308,9 @@ defmodule PrismWeb.ProgramsLive do
   defp used_by(%{brain: %{crew: []}}), do: "no crew member yet"
 
   defp used_by(%{brain: %{crew: crew, runs_on: runs_on}}),
-    do: Enum.join(crew, ", ") <> if(runs_on, do: " · Aqua runs on " <> runs_on, else: "")
+    do:
+      Enum.join(crew, ", ") <>
+        if(runs_on, do: " · " <> runs_on <> " is your assistant, Aqua", else: "")
 
   defp used_by(_server), do: "—"
 

@@ -41,25 +41,25 @@ defmodule PrismWeb.AquaLive do
   message, so a child LiveView's mount (the shell, the panel) is answered
   between them rather than after them all.
 
-  The header says what Aqua is in one sentence and how it stands in one
-  pill, read once for the whole page (`AgentsComponent.aqua_state/4`):
-  Ready, Not set up, or, for an Aqua that is set up and may not answer now,
-  why (Checking…, No answer, Needs sign-in), its program's or provider's
-  words standing in the default member's row. The one solid button of a
-  ready Aqua, or of one being asked how it stands, is Ask Aqua, which opens
-  Aqua's panel by the panel's own open and leaves Settings by its own close.
+  The header says what the page is for in one sentence and how Aqua stands
+  in one pill, read once for the whole page
+  (`AgentsComponent.aqua_state/4`): Ready, Not set up, or, for an Aqua that
+  is set up and may not answer now, why (Checking…, No answer, Needs
+  sign-in), its program's or provider's words standing in the default
+  member's row. The one solid button of a ready Aqua, or of one being asked
+  how it stands, is Ask Aqua, which opens Aqua's panel by the panel's own
+  open and leaves Settings by its own close.
 
-  Until Aqua is set up, three steps stand in place of Programs and keys,
-  each with an anchor that does not move: connect a program or a key
-  (`#aqua-step-connect`), the one list of them, choose what Aqua runs on
-  (`#aqua-step-runs-on`) and ask Aqua (`#aqua-step-ask`). A step that waits
-  on the one before is named and holds nothing. The first step's rows carry
-  quiet buttons, a list of ways having no one next press, a program's Sign
-  in apart; the second step's Run Aqua on is the one solid button: one press
-  that puts Aqua on a crew member of the program or key chosen, made for the
-  person and named for it where the crew holds none on that model
-  (`AgentsComponent`'s `run_aqua_on`). The other sections stand below, so
-  what a person could reach once Aqua is set up they can before.
+  Until Aqua is set up, having no default crew member that stands, the
+  first two sections are its set-up's two steps: connect a program or a key
+  (`#aqua-step-connect`), the one list of them, and the crew
+  (`#aqua-crew`, `AgentsComponent`), whose form stands filled in while there
+  is no member, so one press adds one and makes it the default, and whose
+  rows' Make default does it where there is one. The second waits for
+  something to be connected. The first step's rows carry quiet buttons, a
+  list of ways having no one next press; the form's is the one solid button.
+  The other sections stand below, so what a person could reach once Aqua is
+  set up they can before.
 
   ## What the page's state is read from, and what it hears of each
 
@@ -175,6 +175,8 @@ defmodule PrismWeb.AquaLive do
 
   alias PrismWeb.{SetUpComponent, SystemLayer, TerminalComponent}
 
+  import PrismWeb.AquaLive.Section, only: [step: 1]
+
   # Each section reloads on its own message, so a write refreshes what it
   # changed and nothing else: a note kept here does not re-read the
   # roster.
@@ -234,10 +236,6 @@ defmodule PrismWeb.AquaLive do
       |> assign(:shipped_keys, %{})
       |> assign(:key_open, nil)
       |> assign(:key_said, %{})
-      # What step 2's form holds, as its last change sent it, and why its
-      # press was refused, under its field.
-      |> assign(:run_on, %{})
-      |> assign(:run_on_said, nil)
       |> assign(:programs, nil)
       |> assign(:listings, %{})
       # The programs this page's load asked, each once.
@@ -328,26 +326,6 @@ defmodule PrismWeb.AquaLive do
   # (the `AquaPage` hook): it is drawn and reads itself once.
   def handle_event("permissions_open", _params, socket), do: {:noreply, open_permissions(socket)}
 
-  # Step 2's form changed: what it holds is kept, another program or key
-  # taking its own first model, and what its last press was refused with
-  # goes.
-  def handle_event("run_on_draft", params, socket) do
-    held = if params["_target"] == ["brain"], do: ~w(brain), else: ~w(brain model)
-    draft = Map.take(params, held)
-    {:noreply, socket |> assign(:run_on, draft) |> assign(:run_on_said, nil)}
-  end
-
-  # Run Aqua on it: the roster's write (`AgentsComponent`), which answers
-  # with `{:run_on_said, refusal}`.
-  def handle_event("run_aqua_on", %{"brain" => brain} = params, socket) when is_binary(brain) do
-    send_update(AgentsComponent,
-      id: "aqua-agents",
-      asked: {"run_aqua_on", Map.take(params, ~w(brain model))}
-    )
-
-    {:noreply, assign(socket, :run_on_said, nil)}
-  end
-
   # A key's Add key, for a key CYFR ships the definition of: its one field
   # opened under its row, and closed again.
   def handle_event("open_key", %{"provider" => provider}, socket) when is_binary(provider) do
@@ -406,10 +384,6 @@ defmodule PrismWeb.AquaLive do
   # Refresh: the program asked how it stands.
   def handle_event("ask_program", %{"program" => name}, socket) when is_binary(name),
     do: {:noreply, ask(socket, [{:ask, name, :press}])}
-
-  # Refresh in step 2: the list its program did not give, asked again.
-  def handle_event("list_program", %{"program" => name}, socket) when is_binary(name),
-    do: {:noreply, ask(socket, [{:list, name}])}
 
   # The person asks for the model list again after it could not be read.
   def handle_event("read_models", _params, socket) do
@@ -601,9 +575,6 @@ defmodule PrismWeb.AquaLive do
 
   def handle_info({:prompt_said, said}, socket),
     do: {:noreply, assign(socket, :prompt_said, said)}
-
-  def handle_info({:run_on_said, said}, socket),
-    do: {:noreply, assign(socket, :run_on_said, said)}
 
   # The roster read how its brains stand: the setup is open while the
   # soul's is not connected, and names the crew members whose is not.
@@ -2198,7 +2169,7 @@ defmodule PrismWeb.AquaLive do
 
   # A program a member can be put on now: it is there, says nothing against a
   # turn, and did not last fail to answer. While it is asked, it stands as it
-  # did before, so step 2 keeps its place through the ask.
+  # did before, so the set-up's second step keeps its place through the ask.
   defp connected?(programs, known, name) do
     shipped = Enum.find(programs || [], &(&1.name == name))
 
@@ -2206,8 +2177,8 @@ defmodule PrismWeb.AquaLive do
       Opus.program_state(%{known[name] | asking: false}) in ~w(signed_in key not_needed unknown)
   end
 
-  # What Aqua can be put on in step 2, as the crew's form offers them
-  # (`AgentsComponent.brains/4`), less a program whose next step is still
+  # What is connected, which the set-up's form offers: what a member can be
+  # put on (`AgentsComponent.brains/4`), less a program whose next step is still
   # its own: of one that cannot tell its sign-in, until it listed a model.
   defp connected(assigns, known) do
     assigns.models_by_provider
@@ -2238,39 +2209,6 @@ defmodule PrismWeb.AquaLive do
   defp listed?(listings, known, name),
     do: known[name].listing != nil and not match?({:signed_out, _sentence}, listings[name])
 
-  # The models step 2 offers for what is chosen: a key's, as its provider
-  # listed them; a program's own default first, then what its list names
-  # (`run_on_listing/4`).
-  defp run_on_models(%{kind: :key, models: models}, _listing), do: models
-
-  defp run_on_models(%{value: "program:" <> _name}, listing) do
-    listed = if listing, do: listing.models, else: []
-    [{"", "Its default model"} | Enum.map(listed, &{&1.id, Map.get(&1, :name) || &1.id})]
-  end
-
-  # The list of the program chosen in step 2: this view's, or the one it gave
-  # last; one of before its account may last have changed only while the
-  # program is `asked`, step 2 closed.
-  defp run_on_listing(%{value: "program:" <> name}, listings, known, asked) do
-    %{old: old, listing: last} = known[name]
-
-    cond do
-      asked == nil and :listing in old -> nil
-      match?({:ok, _listing}, listings[name]) -> elem(listings[name], 1)
-      true -> last
-    end
-  end
-
-  defp run_on_listing(_key_or_none, _listings, _known, _asked), do: nil
-
-  # The program chosen in step 2 whose list was asked for and did not come,
-  # and which offers no other (`run_on_listing/4`).
-  defp run_on_unread(%{value: "program:" <> name}, nil, nil, listings) do
-    if match?({kind, _it} when kind in [:ok, :error], listings[name]), do: name
-  end
-
-  defp run_on_unread(_chosen, _listing, _asked, _listings), do: nil
-
   @impl true
   def render(assigns) do
     {standing, asks, known} = rows_known(assigns)
@@ -2285,9 +2223,6 @@ defmodule PrismWeb.AquaLive do
 
     answered =
       Enum.reject(brains, &(&1.value in Enum.map(asked, fn name -> "program:" <> name end)))
-
-    chosen =
-      Enum.find(brains, List.first(brains), &(&1.value == assigns.run_on["brain"]))
 
     # `rendered` has the roster render, and so read what is known, whenever
     # the page does.
@@ -2304,39 +2239,17 @@ defmodule PrismWeb.AquaLive do
       |> assign(:aqua_state, state)
       |> assign(:pill_words, pill_words())
       |> assign(:set?, set_up?(state))
+      |> assign(:setup, read != nil and not set_up?(state))
       |> assign(:names, connected_names(answered, state in @ready && aqua_on(read)))
       |> assign(:asked, asked)
       |> assign(:heard, heard(assigns))
       |> assign(:brains, brains)
-      |> assign(:chosen, chosen)
-      # Step 2 waits on every ask of its program, a load's too, whose list
-      # then follows.
-      |> assign(
-        :chosen_asked,
-        chosen &&
-          program_asked(chosen, asked ++ Map.keys(asks) ++ listing_asked(assigns.listings))
-      )
-      |> then(
-        &assign(&1, :listing, run_on_listing(chosen, assigns.listings, known, &1.chosen_asked))
-      )
-      |> then(&assign(&1, :models, chosen && run_on_models(chosen, &1.listing)))
-      |> then(
-        &assign(
-          &1,
-          :models_missed,
-          run_on_unread(chosen, &1.listing, &1.chosen_asked, assigns.listings)
-        )
-      )
 
     ~H"""
     <div id="aqua-page" phx-hook="AquaPage" class="space-y-6">
       <.page_header
         title="Aqua"
-        explain={
-          if @set?,
-            do: "Aqua is this CYFR's assistant.",
-            else: "Aqua is this CYFR's assistant. It needs one program or key to run on."
-        }
+        explain="Manage your crew and choose your assistant, Aqua."
       >
         <:actions>
           <%!-- Every word the pill can say keeps its room in one cell,
@@ -2420,10 +2333,12 @@ defmodule PrismWeb.AquaLive do
         <a href="#aqua-prompt" class="underline">System prompt and reset</a>.
       </p>
 
-      <%!-- Set-up, shown until Aqua is set up: the next step's button is
-            the one solid button. --%>
-      <ol :if={@read and not @set?} id="aqua-steps" class="space-y-3">
+      <%!-- The sections, in every state. Until Aqua is set up the programs
+            and keys are the first step of its set-up and the crew is the
+            second. --%>
+      <div id="aqua-rest" class="space-y-3">
         <.step
+          :if={@setup}
           id="aqua-step-connect"
           n={1}
           title="Connect a program or a key"
@@ -2433,98 +2348,14 @@ defmodule PrismWeb.AquaLive do
           {programs_panel(assigns)}
         </.step>
 
-        <.step
-          id="aqua-step-runs-on"
-          n={2}
-          title="Choose what Aqua runs on"
-          waits={@brains == []}
-        >
-          <form
-            :if={@chosen}
-            id="aqua-run-on"
-            phx-change="run_on_draft"
-            phx-submit="run_aqua_on"
-            class="max-w-sm space-y-4"
-          >
-            <.form_field :if={length(@brains) > 1} label="Program or key" for="aqua-run-on-brain">
-              <select id="aqua-run-on-brain" name="brain" class={["w-full", field_class()]}>
-                <option
-                  :for={brain <- @brains}
-                  value={brain.value}
-                  selected={brain.value == @chosen.value}
-                >
-                  {brain.title}
-                </option>
-              </select>
-            </.form_field>
-            <SetUpComponent.not_offered :if={length(@brains) > 1} />
-            <input :if={length(@brains) == 1} type="hidden" name="brain" value={@chosen.value} />
-            <.form_field label="Model" for="aqua-run-on-model" refusal={@run_on_said}>
-              <select
-                id="aqua-run-on-model"
-                name="model"
-                aria-describedby="aqua-run-on-model-refusal"
-                disabled={@chosen_asked != nil}
-                class={["w-full disabled:cursor-not-allowed", field_class()]}
-              >
-                <option
-                  :for={{id, name} <- @models}
-                  value={id}
-                  selected={id == (@run_on["model"] || elem(hd(@models), 0))}
-                >
-                  {name}
-                </option>
-              </select>
-            </.form_field>
-            <%!-- Closed while the program chosen or its list is asked, a
-                  load's ask too, as the crew's forms close what waits on a
-                  list; what the form says of it stands in the same foot
-                  (`AgentsComponent.form_foot/1`), under the controls. --%>
-            <AgentsComponent.form_foot>
-              <.button type="submit" id="aqua-run-on-press" disabled={@chosen_asked != nil}>
-                Run Aqua on {@chosen.title}
-              </.button>
-              <:line :if={@chosen_asked}>
-                <p
-                  data-test="run-on-asking"
-                  class="waits min-w-0 truncate text-label text-text-secondary"
-                >
-                  Checking…
-                </p>
-              </:line>
-              <:said :if={@models_missed}>
-                <p
-                  data-test="models-missed"
-                  class="flex min-w-0 flex-wrap items-center gap-x-2 text-label"
-                >
-                  <span class="text-status-warning">Its models could not be read.</span>
-                  <button
-                    type="button"
-                    phx-click="list_program"
-                    phx-value-program={@models_missed}
-                    data-test="list-program"
-                    class="text-text-primary underline hover:text-text-secondary"
-                  >
-                    Refresh
-                  </button>
-                </p>
-              </:said>
-            </AgentsComponent.form_foot>
-          </form>
-        </.step>
-
-        <.step id="aqua-step-ask" n={3} title="Ask Aqua" waits={true} />
-      </ol>
-
-      <%!-- The sections, in every state; the programs and keys once Aqua is
-            set up, its first step holding them until then. --%>
-      <div id="aqua-rest" class="space-y-3">
         <.live_component
           module={AgentsComponent}
           id="aqua-agents"
           context={@context}
           athanor={@athanor}
           provenance={@provenance}
+          setup={@setup}
+          connected={@brains}
           models_by_provider={@models_by_provider}
           brain_refs={@brain_refs}
           standing={@standing}
@@ -2593,56 +2424,6 @@ defmodule PrismWeb.AquaLive do
   defp tools_mode(%{aqua: %{}}), do: "Automatic"
   defp tools_mode(_unread), do: nil
 
-  attr :id, :string, required: true
-  attr :n, :integer, required: true
-  attr :title, :string, required: true
-  attr :explain, :any, default: nil
-  attr :done, :boolean, default: false
-  attr :waits, :boolean, default: false
-  slot :inner_block
-
-  # One step of the set-up: its number and name, at most one line under
-  # them, and what it holds once it is its turn. A step that waits on the
-  # one before is named and holds nothing.
-  defp step(assigns) do
-    ~H"""
-    <li
-      id={@id}
-      data-step={
-        cond do
-          @waits -> "waits"
-          @done -> "done"
-          true -> "open"
-        end
-      }
-      class="rounded-lg border border-border-default bg-surface-raised p-5"
-    >
-      <div class="flex items-baseline gap-3">
-        <span
-          aria-hidden="true"
-          class="flex h-6 w-6 shrink-0 items-center justify-center self-center rounded-full bg-surface-overlay text-label font-semibold text-text-secondary"
-        >
-          {@n}
-        </span>
-        <div class="min-w-0">
-          <h3 class={[
-            "text-heading font-semibold",
-            if(@waits, do: "text-text-muted", else: "text-text-primary")
-          ]}>
-            <span class="sr-only">Step {@n}: </span>{@title}
-          </h3>
-          <p :if={@explain} data-explain class="mt-1 max-w-prose-line text-note text-text-secondary">
-            {@explain}
-          </p>
-        </div>
-      </div>
-      <div :if={not @waits and @inner_block != []} class="mt-4">
-        {render_slot(@inner_block)}
-      </div>
-    </li>
-    """
-  end
-
   # The line of Programs and keys: what is connected, else what is asked.
   defp connected_words(nil, []), do: "Nothing here is ready to run on right now."
   defp connected_words(nil, asked), do: asked_words(asked)
@@ -2663,13 +2444,6 @@ defmodule PrismWeb.AquaLive do
 
   defp listed_names(many),
     do: Enum.join(Enum.drop(many, -1), ", ") <> " and " <> List.last(many)
-
-  # The programs whose list this page is asking for.
-  defp listing_asked(listings), do: for({name, :asking} <- listings, do: name)
-
-  # The program `chosen` names, while it is being asked.
-  defp program_asked(%{value: "program:" <> name}, asked), do: if(name in asked, do: name)
-  defp program_asked(_key, _asked), do: nil
 
   defp asked_words([one]), do: AgentsComponent.program_title(one) <> " is being checked."
 
