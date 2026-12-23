@@ -302,7 +302,9 @@ defmodule Aqua.Prompt do
                    "`{\"line\": text}`) at one time (`at`) or by `cron_expression`. It fires in this " <>
                    "room as Aqua's turn, which hands the job back to whoever set it. In a daily " <>
                    "thread a wake due another day fires in that day's thread, so its line carries " <>
-                   "what the job needs.\n" <>
+                   "what the job needs. To hear of something elsewhere that takes long, such as a " <>
+                   "build on a server, schedule a reagent whose answer has `news`, with `wake` " <>
+                   "true: it wakes this room only when there is some.\n" <>
                    "- An app you make to be shared keeps its data in its own state, never in a " <>
                    "chat's: a visitor reads the owner's state, and a chat's state is its " <>
                    "canvas's alone.\n" <>
@@ -330,18 +332,20 @@ defmodule Aqua.Prompt do
                         "- The athanor's files, entries and stored state are reached through " <>
                         "CYFR's tools only. A call CYFR refuses comes back with a sentence that " <>
                         "says so; carry on with what does not depend on it.\n" <>
-                        "- To be woken later or to do a job at a time, make a schedule with " <>
-                        "`schedule.create`, which the person sees on the Schedules page, " <>
-                        "rather than with your program's own automation.\n" <>
+                        "- To be woken later, to do a job at a time or to hear of something " <>
+                        "elsewhere, make a schedule with `schedule.create`, which the person " <>
+                        "sees on the Schedules page, rather than with your program's own " <>
+                        "automation. What you leave running here goes on after you answer, and " <>
+                        "a restart of CYFR ends it: promise word of it only where your program " <>
+                        "is told, unasked, when it is done. Where it is not, or you do not know, " <>
+                        "wait for it in this turn if its outcome is wanted. Tools and " <>
+                        "instructions given to you while it still runs reach you at your next " <>
+                        "start, once it has ended or was stopped: say so when you are asked for " <>
+                        "one.\n" <>
                         "- Use the tools CYFR offers you; a tool server the person wants is " <>
                         "added on the MCP servers page and then switched on for you under " <>
                         "Tool Permissions on Aqua's page, in Settings, rather than through your " <>
-                        "program's own setup.\n" <>
-                        "- What you leave running goes on after you answer, and what you say " <>
-                        "once it is done reaches the person as a message of its own, so you may " <>
-                        "promise it. A restart of CYFR ends it. Tools and instructions " <>
-                        "given to you while it still runs reach you at your next start, once " <>
-                        "it has ended or was stopped: say so when you are asked for one."
+                        "program's own setup."
 
   # The origins under which nobody is there to answer a question, and what a
   # turn of one is told.
@@ -403,8 +407,8 @@ defmodule Aqua.Prompt do
   schedule, that it uses the tools CYFR offers it and that a tool server
   is added on the MCP servers page, rather than the program's own
   automation or setup, which CYFR does not limit;
-  and that what it leaves running goes on, so that a later report may be
-  promised; a brain whose
+  and that what it leaves running goes on, but that word of it is promised
+  only where the program is itself told of its end; a brain whose
   requests offer its provider's own search (`search?`) is told it has it.
   A model's brain is told nothing of a folder. A program that loads the
   athanor's packs itself (`loader?`), which has no scroll index, is told

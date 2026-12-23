@@ -337,7 +337,7 @@ defmodule Aqua.PromptTest do
                 "this instruction stops you. Read the `cyfr:browser` scroll before you use the " <>
                 "browser.\n" <>
                 "- A program on the Programs page, such as `gh`, is a command CYFR runs for you: `program.list` names them, `program.start` runs one with the words after its command and answers what it printed, `program.wait` waits for more and `program.read` reads it again from the `next` an answer gave, `program.send` types on it, and `program.stop` stops it once you have what you need. A run ends with your turn, so wait on it with `program.wait` as long as it takes, and answer when it has ended. To wait for a time, call `aqua.wait` with `until`. A message that arrives ends a wait early.\n" <>
-                "- To be woken later, make a schedule with `schedule.create` that says when and for what: a line for Aqua (`reference` `agent:local.aqua`, `input` `{\"line\": text}`) at one time (`at`) or by `cron_expression`. It fires in this room as Aqua's turn, which hands the job back to whoever set it. In a daily thread a wake due another day fires in that day's thread, so its line carries what the job needs.\n" <>
+                "- To be woken later, make a schedule with `schedule.create` that says when and for what: a line for Aqua (`reference` `agent:local.aqua`, `input` `{\"line\": text}`) at one time (`at`) or by `cron_expression`. It fires in this room as Aqua's turn, which hands the job back to whoever set it. In a daily thread a wake due another day fires in that day's thread, so its line carries what the job needs. To hear of something elsewhere that takes long, such as a build on a server, schedule a reagent whose answer has `news`, with `wake` true: it wakes this room only when there is some.\n" <>
                 "- An app you make to be shared keeps its data in its own state, never in a chat's: a visitor reads the owner's state, and a chat's state is its canvas's alone.\n" <>
                 "- A call that fails: read why, adjust and try once more, never the " <>
                 "same failing call twice. " <>
@@ -372,17 +372,17 @@ defmodule Aqua.PromptTest do
                "- The athanor's files, entries and stored state are reached through " <>
                "CYFR's tools only. A call CYFR refuses comes back with a sentence that says " <>
                "so; carry on with what does not depend on it.\n" <>
-               "- To be woken later or to do a job at a time, make a schedule with " <>
-               "`schedule.create`, which the person sees on the Schedules page, rather " <>
-               "than with your program's own automation.\n" <>
+               "- To be woken later, to do a job at a time or to hear of something elsewhere, " <>
+               "make a schedule with `schedule.create`, which the person sees on the Schedules " <>
+               "page, rather than with your program's own automation. What you leave running " <>
+               "here goes on after you answer, and a restart of CYFR ends it: promise word of it " <>
+               "only where your program is told, unasked, when it is done. Where it is not, or " <>
+               "you do not know, wait for it in this turn if its outcome is wanted. Tools and " <>
+               "instructions given to you while it still runs reach you at your next start, once " <>
+               "it has ended or was stopped: say so when you are asked for one.\n" <>
                "- Use the tools CYFR offers you; a tool server the person wants is added " <>
                "on the MCP servers page and then switched on for you under Tool Permissions on " <>
-               "Aqua's page, in Settings, rather than through your program's own setup.\n" <>
-               "- What you leave running goes on after you answer, and what you say once it is " <>
-               "done reaches the person as a message of its own, so you may promise it. A " <>
-               "restart of CYFR ends it. Tools and instructions given to you while it still " <>
-               "runs reach you at your next start, once it has ended or was stopped: say so " <>
-               "when you are asked for one."
+               "Aqua's page, in Settings, rather than through your program's own setup."
 
     @search "\n- You have native search: use it when a job needs the web searched."
 
