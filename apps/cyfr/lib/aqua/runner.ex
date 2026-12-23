@@ -196,10 +196,17 @@ defmodule Aqua.Runner do
   # Registered under its CYFR's id and its thread with the instance it
   # acts for as the value, so `ensure/3` tells a runner of an ended opening
   # from this one's and a lookup answers only for its own CYFR.
+  # A thread that has its runner already starts none: a caller's start may reach
+  # the supervisor before the end of the one that died, whose own restart then
+  # finds it. An error there is tried again until the supervisor gives up, and
+  # every thread's runner ends with it.
   def start_link({%Prima.Instance{} = instance, thread_id, athanor_id}) do
-    GenServer.start_link(__MODULE__, {instance, thread_id, athanor_id},
-      name: {:via, Registry, {@registry, {instance.id, thread_id}, instance}}
-    )
+    name = {:via, Registry, {@registry, {instance.id, thread_id}, instance}}
+
+    case GenServer.start_link(__MODULE__, {instance, thread_id, athanor_id}, name: name) do
+      {:error, {:already_started, _pid}} -> :ignore
+      started -> started
+    end
   end
 
   @doc """
@@ -301,11 +308,13 @@ defmodule Aqua.Runner do
            {__MODULE__, {instance, thread_id, athanor_id}}
          ) do
       {:ok, pid} -> {:ok, pid}
-      {:error, {:already_started, pid}} -> {:ok, pid}
-      :ignore -> declined(instance)
+      :ignore -> already(whereis(instance, thread_id), instance)
       {:error, reason} -> {:error, reason}
     end
   end
+
+  defp already(nil, instance), do: declined(instance)
+  defp already(pid, _instance), do: {:ok, pid}
 
   defp declined(instance) do
     case Gate.state(instance) do
