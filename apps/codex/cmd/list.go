@@ -53,13 +53,18 @@ var listCmd = &cobra.Command{
 			output.JSON(result)
 			return nil
 		}
+		offered := make([]map[string]string, 0, len(listed.Offered))
+		for _, entry := range listed.Offered {
+			offered = append(offered, offeredRow(entry.EntryRef, string(entry.Kind), entry.Description, entry.Held))
+		}
 		if len(listed.Entries) == 0 {
 			if filtered {
 				fmt.Println("Nothing installed matches the filter.")
-				return nil
+			} else {
+				fmt.Println("Nothing is installed.")
+				fmt.Println("\nHint: 'cyfr pull <ref>' downloads one from the registry.")
 			}
-			fmt.Println("Nothing is installed.")
-			fmt.Println("\nHint: 'cyfr pull <ref>' downloads one from the registry.")
+			printOffered(offered)
 			return nil
 		}
 
@@ -74,6 +79,32 @@ var listCmd = &cobra.Command{
 		}
 		output.Table(headers, rows)
 		fmt.Fprintf(cmd.ErrOrStderr(), "\n%d installed.\n", len(rows))
+		printOffered(offered)
 		return nil
 	},
+}
+
+// offeredRow is one line of printOffered.
+func offeredRow(reference, kind, description string, held *string) map[string]string {
+	installed := "-"
+	if held != nil {
+		installed = *held
+	}
+	return map[string]string{
+		"REFERENCE":   reference,
+		"KIND":        ref.KindWord(kind),
+		"INSTALLED":   installed,
+		"DESCRIPTION": description,
+	}
+}
+
+// printOffered says what comes with CYFR and is not installed, a newer
+// version of an installed entry among it, and how to install one.
+func printOffered(rows []map[string]string) {
+	if len(rows) == 0 {
+		return
+	}
+	fmt.Println("\nComes with CYFR, not installed:")
+	output.Table([]string{"REFERENCE", "KIND", "INSTALLED", "DESCRIPTION"}, rows)
+	fmt.Println("\n'cyfr pull <reference>' installs one.")
 }
