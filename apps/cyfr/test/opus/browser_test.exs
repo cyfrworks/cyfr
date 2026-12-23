@@ -1132,15 +1132,16 @@ defmodule Opus.BrowserTest do
     end
 
     # Finding 4: the browser's session lives as long as its holder.
-    test "a holder killed takes the browser's session with it", %{ctx: ctx, lineage: lineage} do
+    test "a holder killed takes the browser's session with it",
+         %{ctx: ctx, driver: driver, lineage: lineage} do
       assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
       assert [%{session: session}] = browser_sessions(ctx)
 
-      # Killed idle: one killed inside a read takes the sandbox's one
-      # connection with it, and the box then has no database to give the
-      # owner's claim back in.
+      # Killed idle, its writer with it: one killed inside a read takes the
+      # sandbox's one connection with it, and the box then has no database
+      # to give the owner's claim back in.
       holder = holder(ctx)
-      _idle = :sys.get_state(holder)
+      written!(ctx, driver)
       Process.exit(holder, :kill)
 
       assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^session, reason: :closed}, 5_000
@@ -3636,6 +3637,7 @@ defmodule Opus.BrowserTest do
 
     test "a holder that dies with a watch open takes the session with it", %{
       ctx: ctx,
+      driver: driver,
       lineage: lineage
     } do
       {_watch, _screen} = watched!(ctx, lineage)
@@ -3643,6 +3645,7 @@ defmodule Opus.BrowserTest do
       [%{session: session}] = browser_sessions(ctx)
       monitor = Process.monitor(holder)
 
+      written!(ctx, driver)
       Process.exit(holder, :kill)
       assert_receive {:DOWN, ^monitor, :process, ^holder, :killed}, 5_000
       assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^session, reason: :closed}, 5_000
