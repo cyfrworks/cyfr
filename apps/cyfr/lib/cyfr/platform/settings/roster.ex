@@ -373,8 +373,6 @@ defmodule Cyfr.Platform.Settings.Roster do
       "Days the server keeps the admission decisions it made before any athanor was resolved; each athanor keeps its own under its retention settings.",
     "memory_retention_days" =>
       "Days the server keeps its record of who used what memory, by person, kind, program name and UTC day; a day older than this is deleted.",
-    "browser_idle_ms" =>
-      "How long Aqua's browser runs with no action of Aqua's before it stops, in milliseconds; its profile stays in its folder, and Aqua's next action starts it again.",
     "program_silence_ms" =>
       "How long a program used as a brain may say nothing while it owes its work an answer before that work ends, in milliseconds; waits on a person or on CYFR are not counted, a command it runs or left running gives it four hours from its last word instead, and no work has a limit of its own.",
     "asset_credential_window_s" =>
@@ -452,9 +450,6 @@ defmodule Cyfr.Platform.Settings.Roster do
     "confirmation_seconds" =>
       {:sign_in, "A confirmation waits for", :seconds, :minutes,
        "How long a sensitive change waits to be confirmed before it is dropped. Empty goes back to 5 minutes."},
-    "browser_idle_ms" =>
-      {:programs, "Aqua's browser stops after", :milliseconds, :minutes,
-       "How long Aqua's browser runs with nothing to do before it stops. Aqua starts it again when needed. Empty goes back to 30 minutes."},
     "program_silence_ms" =>
       {:programs, "A silent program is ended after", :milliseconds, :minutes,
        "How long a program Aqua runs on may say nothing while it owes an answer. Time spent waiting for a person is not counted, and one with a command running has four hours. Empty goes back to 30 minutes."},
@@ -638,13 +633,6 @@ defmodule Cyfr.Platform.Settings.Roster do
         "CYFR_MEMORY_RETENTION_DAYS",
         90,
         whole(1..36_500, "days")
-      ),
-      # Read by `Opus.Browser` on each use.
-      limit(
-        :browser_idle_ms,
-        "CYFR_BROWSER_IDLE_MS",
-        1_800_000,
-        whole(60_000..86_400_000, "milliseconds")
       ),
       # Read by `Opus.Brain` (`silence_ms/0`).
       limit(
@@ -1075,18 +1063,22 @@ defmodule Cyfr.Platform.Settings.Roster do
     end
   end
 
+  @no_more ~w(CYFR_BROWSER_IDLE_MS)
+
   @doc """
   The `CYFR_*` names the boot must refuse: those in `file_names` (every
   name the `.env` files it sources assign) that no entry, machine setting, deployment
   variable or compose-only name declares, and those in `process_names`
   (its process environment) that none of those nor `foreign/0` declares.
-  Sorted, each once.
+  Sorted, each once. The variable of a setting that is no more is read by
+  nothing and refused by nothing: a machine's `.env` may still name it.
   """
   @spec unknown([String.t()], [String.t()]) :: [String.t()]
   def unknown(file_names, process_names) when is_list(file_names) and is_list(process_names) do
     declared =
       MapSet.new(
-        variables() ++ Enum.map(machine(), & &1.variable) ++ deployment() ++ compose_only()
+        variables() ++
+          Enum.map(machine(), & &1.variable) ++ deployment() ++ compose_only() ++ @no_more
       )
 
     from_files = Enum.filter(file_names, &undeclared?(&1, declared))

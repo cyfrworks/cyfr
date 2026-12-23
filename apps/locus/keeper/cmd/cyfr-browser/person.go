@@ -28,7 +28,8 @@ import (
 // surface (measured on the image's Chromium 156; Chromium's language packs
 // change nothing). So every target the driver attaches, held at its start
 // (page.go), is told the locale before it runs; one Chrome refuses is not
-// let run. Chrome holds a locale override for a renderer process, and a
+// let run, and a window or tab, which may answer only once its page has come,
+// is closed. Chrome holds a locale override for a renderer process, and a
 // target whose process already holds the driver's, the one it ever sets,
 // is told so: that is the override in effect, and a dedicated worker or a
 // frame of that process reads it too.
@@ -155,13 +156,21 @@ const alreadyInEffect = "Another locale override is already in effect"
 // placeIn tells the target of session the person's locale, which Intl
 // reads; a process that holds the driver's own already is answered so.
 func (p person) placeIn(ctx context.Context, c *cdp, session string) error {
+	return p.tell(ctx, c, session)(ctx)
+}
+
+// tell writes what placeIn does and answers what waits for its answer.
+func (p person) tell(ctx context.Context, c *cdp, session string) func(context.Context) error {
 	if p.Locale == "" {
-		return nil
+		return func(context.Context) error { return nil }
 	}
-	err := c.call(ctx, session, "Emulation.setLocaleOverride", map[string]any{"locale": p.Locale}, nil)
-	var refused *cdpError
-	if errors.As(err, &refused) && refused.Message == alreadyInEffect {
-		return nil
+	told := c.send(ctx, session, "Emulation.setLocaleOverride", map[string]any{"locale": p.Locale})
+	return func(ctx context.Context) error {
+		err := told(ctx, nil)
+		var refused *cdpError
+		if errors.As(err, &refused) && refused.Message == alreadyInEffect {
+			return nil
+		}
+		return err
 	}
-	return err
 }

@@ -137,7 +137,7 @@ func (h *host) response(id int64) map[string]any {
 		}
 		for _, body := range h.r.feed(buf[:n]) {
 			var m resMessage
-			if json.Unmarshal(body, &m) == nil && m.T == "windows" {
+			if json.Unmarshal(body, &m) == nil && (m.T == "windows" || m.T == "tabs") {
 				continue
 			}
 			if err := json.Unmarshal(body, &m); err != nil || m.T != "res" || m.ID != id || m.Seq != len(text)/9 {

@@ -29,6 +29,7 @@ defmodule Aqua.FacadeTest do
     avatar_part_bound: 0,
     brain_options: 2,
     bring_in_pack: 4,
+    browser_too_many_windows: 0,
     browser_turned_off: 0,
     card_titles: 2,
     cards_counts: 2,

@@ -42,7 +42,7 @@ defmodule Arca.Schemas.Thread do
   nil exactly for them, its people are its seats
   (`Arca.Schemas.SharedThreadMember`), and every read and write of one is
   `Arca.SharedThreads`'. Neither holds a turn, an agent, a brain, an
-  arrangement or a read mark, and `archived_at` set means it is closed.
+  arrangement, a browser's tabs or a read mark, and `archived_at` set means it is closed.
   Its page is the canvas version a member placed there: `page_ref`, the
   version's reference, `page_digest`, its release digest, and `page_by`,
   the member who placed it, null together until a placement
@@ -60,6 +60,11 @@ defmodule Arca.Schemas.Thread do
   is one JSON document of its `revision`, its apps by posture and its
   browser's placement, written whole over the revision its writer read.
   Neither writer carries the other's value. Both go with the row.
+
+  `browser_tabs` is what `Arca.BrowserTabs` keeps of the thread's window
+  of Aqua's browser. An address can carry a secret, so no query of the
+  row loads the field: it reads nil in a loaded row whatever the column
+  holds, and that module alone reads and writes it.
 
   A workspace thread may carry `tags`, free words its Aqua and its person
   write, a list in their order (`Aqua.Crew.parse_tags/2`); a thread with
@@ -146,6 +151,7 @@ defmodule Arca.Schemas.Thread do
     field :asks, :boolean, virtual: true
     field :waits_since, :utc_datetime_usec
     field :arrangement, :string
+    field :browser_tabs, :string, load_in_query: false, redact: true
     field :canvas, :string
     field :tags, {:array, :string}
     field :page_ref, :string

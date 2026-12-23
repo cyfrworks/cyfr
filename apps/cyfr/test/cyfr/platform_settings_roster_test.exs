@@ -314,7 +314,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
                  opus_events_max_concurrent opus_events_max_ms
                  session_ttl_hours webhook_max_skew_seconds webhook_idempotency_ttl_seconds
                  device_label health_ready_cache_ms decision_retention_days memory_retention_days
-                 browser_idle_ms program_silence_ms
+                 program_silence_ms
                  asset_credential_window_s frame_credential_deadline_s
                  frame_invocation_max frame_invocation_window_ms
                  identity_freshness_seconds
@@ -579,7 +579,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
         {"apps/arca/lib/piped.ex",
          "Application.fetch_env!(:arca, __MODULE__) |> Keyword.get(:session_ttl_hours)"},
         {"apps/cyfr/lib/passed.ex",
-         "Keyword.get(Application.get_env(:cyfr, __MODULE__, []), :browser_idle_ms, 0)"},
+         "Keyword.get(Application.get_env(:cyfr, __MODULE__, []), :program_silence_ms, 0)"},
         {"apps/sanctum/lib/default.ex",
          "Application.get_env(:sanctum, Sanctum.Planted, caps: [])"}
       ]
@@ -591,7 +591,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
                {"apps/cyfr/lib/opus/planted.ex", "cyfr", "program_silence_ms"},
                {"apps/cyfr/lib/indexed.ex", "cyfr", "frame_invocation_max"},
                {"apps/arca/lib/piped.ex", "arca", "session_ttl_hours"},
-               {"apps/cyfr/lib/passed.ex", "cyfr", "browser_idle_ms"},
+               {"apps/cyfr/lib/passed.ex", "cyfr", "program_silence_ms"},
                {"apps/sanctum/lib/default.ex", "sanctum", "caps"}
              ]
     end
@@ -777,6 +777,10 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       assert Roster.unknown(["CYFR_B", "CYFR_A"], ["CYFR_A"]) == ["CYFR_A", "CYFR_B"]
 
       assert Roster.refusal(["CYFR_A"]) =~ "CYFR_A is not a variable this server reads"
+    end
+
+    test "a value a machine still holds for how long the browser ran idle refuses no start" do
+      assert Roster.unknown(["CYFR_BROWSER_IDLE_MS"], ["CYFR_BROWSER_IDLE_MS"]) == []
     end
 
     test "every foreign name says whose it is" do

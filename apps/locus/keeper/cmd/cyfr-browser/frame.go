@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strconv"
 )
@@ -23,6 +24,18 @@ const (
 	maxToHost   = 131072
 	maxToDriver = 8 << 20
 )
+
+// marshal is a message's body. Nothing of it is written for HTML, so an
+// address with an ampersand is no longer than it was.
+func marshal(message any) ([]byte, error) {
+	var body bytes.Buffer
+	out := json.NewEncoder(&body)
+	out.SetEscapeHTML(false)
+	if err := out.Encode(message); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(body.Bytes(), []byte("\n")), nil
+}
 
 // encode frames one JSON body.
 func encode(body []byte) []byte {

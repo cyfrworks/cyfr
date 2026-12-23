@@ -204,7 +204,7 @@ defmodule PrismWeb.Nav do
         %{
           label: "Aqua and programs",
           at: "#settings-programs",
-          words: ~w(browser silent idle browser_idle_ms program_silence_ms)
+          words: ~w(silent program_silence_ms)
         },
         %{
           label: "Tinctures and webhooks",

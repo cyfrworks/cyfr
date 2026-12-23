@@ -38,8 +38,10 @@
 // makes go up as `call`s, each fulfilled by the host's `answer` or ended by
 // the driver's `callend`, and the host's `event`s of a call's run reach the
 // document that made it before its answer (page.go). Whenever a window opens
-// or closes, and when the host asks, `windows` says which stand. Chrome or its screen
-// ending ends the driver with 1; its input ending, a hangup or a TERM
+// or closes, and when the host asks, `windows` says which stand, and `tabs`
+// the addresses of a window's tabs whenever they change (tabs.go). Chrome or
+// its screen ending ends the driver with 1; the host's `end`, before which
+// the tabs are told a last time, its input ending, a hangup or a TERM
 // closes Chrome, which then writes its profile, and its screen, and ends
 // it with 0. Either way the profile is left without what Chrome makes or
 // fetches again (copies.go).
@@ -480,16 +482,60 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 	ps := newPuts(s, func(r request) { go func() { events <- event{kind: "ready", id: r.ID, text: b.do(r)} }() })
 	cl := newCalls(b, s)
 	go readFrames(in, events)
-	told := windowsMessage{T: "windows", Names: []string{}}
+	looking, enough := context.WithCancel(context.Background())
+	defer enough()
+	go b.looks(looking)
+	told, tabs := windowsMessage{T: "windows", Names: []string{}}, map[string]tabsMessage{}
 	// tell says which windows stand when that differs from what the host was
-	// last told, before a response that comes after the change.
+	// last told, before a response that comes after the change; and before it,
+	// of each window closed on purpose, that it holds no tab (tabs.go). The
+	// person is shown the screen while their thread is one of them.
 	tell := func() error {
 		now := b.stand()
-		if now.Others == told.Others && slices.Equal(now.Names, told.Names) {
-			return nil
+		if slices.Equal(now.Names, told.Names) {
+			return vs.keep(told.Names)
+		}
+		for _, name := range told.Names {
+			if slices.Contains(now.Names, name) {
+				continue
+			}
+			delete(tabs, name)
+			if !b.wentAway(name) {
+				if err := s.write(tabsMessage{T: "tabs", Win: name, Tabs: []openTab{}}); err != nil {
+					return err
+				}
+			}
 		}
 		told = now
-		return s.write(now)
+		if err := s.write(now); err != nil {
+			return err
+		}
+		return vs.keep(told.Names)
+	}
+	// tellTabs says the tabs of each window the host was told stands, when
+	// they are not what it was last told: before what stands now is looked at,
+	// since a window put away goes as soon as its tabs are taken here, and
+	// after, of those that opened since.
+	tellTabs := func(now []tabsMessage) error {
+		differ := func() error {
+			for _, m := range now {
+				if last, ok := tabs[m.Win]; ok && last.same(m) || !slices.Contains(told.Names, m.Win) {
+					continue
+				}
+				tabs[m.Win] = m
+				if err := s.write(m); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if err := differ(); err != nil {
+			return err
+		}
+		if err := tell(); err != nil {
+			return err
+		}
+		return differ()
 	}
 	tick := time.NewTicker(min(max(s.keep/4, 10*time.Millisecond), time.Second))
 	defer tick.Stop()
@@ -508,6 +554,8 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 			err = cl.take(pe)
 		case <-b.moved:
 			err = tell()
+		case now := <-b.tabs:
+			err = tellTabs(now)
 		case e := <-events:
 			switch e.kind {
 			case "end":
@@ -516,7 +564,7 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 				var run bool
 				if run, err = s.take(e.req.ID); run && e.req.Op == "screen" {
 					err = vs.open(e.req)
-				} else if run && e.req.Op == "page" {
+				} else if run && (e.req.Op == "page" || e.req.Op == "restore" && e.req.Of > 0) {
 					err = ps.start(e.req)
 				} else if run {
 					go func(r request) { events <- event{kind: "ready", id: r.ID, text: b.do(r)} }(e.req)
@@ -526,8 +574,17 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 					err = s.ready(e.id, e.text)
 				}
 			case "which":
+				clear(tabs)
+				b.changed()
 				told = b.stand()
 				err = s.write(told)
+			case "finish":
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), lastLook)
+					defer cancel()
+					_ = b.tell(ctx, "")
+					events <- event{kind: "end"}
+				}()
 			case "part":
 				err = ps.part(e.id, e.seq, e.text, e.failed)
 			case "answer":
@@ -542,9 +599,14 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 				if err = tell(); err == nil {
 					err = vs.opened(e)
 				}
+				if err == nil {
+					err = tell()
+				}
 				vs.rest()
 			case "drawn", "written", "closed", "screen", "screenack", "screensize", "screenend":
-				err = vs.take(e)
+				if err = tell(); err == nil {
+					err = vs.take(e)
+				}
 				vs.rest()
 			}
 		}
@@ -594,8 +656,11 @@ func parse(body []byte) (event, bool) {
 	if json.Unmarshal(body, &m) != nil {
 		return event{}, false
 	}
-	if m.T == "which" {
+	switch m.T {
+	case "which":
 		return event{kind: "which"}, true
+	case "end":
+		return event{kind: "finish"}, true
 	}
 	if m.ID == nil {
 		return event{}, false

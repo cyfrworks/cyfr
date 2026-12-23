@@ -71,10 +71,19 @@ func newCDP(w io.Writer, r io.Reader, onTarget func(string, json.RawMessage)) *c
 // reaches Chrome, whatever queue it waited in, the wait for that lock
 // included.
 func (c *cdp) call(ctx context.Context, session, method string, params, result any) error {
+	return c.send(ctx, session, method, params)(ctx, result)
+}
+
+// send writes one command as call does and answers what waits for its
+// result, so commands Chrome answers late still reach it in their order.
+func (c *cdp) send(ctx context.Context, session, method string, params any) func(context.Context, any) error {
+	unsent := func(err error) func(context.Context, any) error {
+		return func(context.Context, any) error { return err }
+	}
 	c.mu.Lock()
 	if c.err != nil {
-		c.mu.Unlock()
-		return c.err
+		defer c.mu.Unlock()
+		return unsent(c.err)
 	}
 	c.next++
 	id := c.next
@@ -98,17 +107,19 @@ func (c *cdp) call(ctx context.Context, session, method string, params, result a
 	}
 	if err != nil {
 		c.forget(id)
-		return err
+		return unsent(err)
 	}
-	select {
-	case r := <-p.reply:
-		if r.err != nil || result == nil {
-			return r.err
+	return func(ctx context.Context, result any) error {
+		select {
+		case r := <-p.reply:
+			if r.err != nil || result == nil {
+				return r.err
+			}
+			return json.Unmarshal(r.result, result)
+		case <-ctx.Done():
+			c.forget(id)
+			return ctx.Err()
 		}
-		return json.Unmarshal(r.result, result)
-	case <-ctx.Done():
-		c.forget(id)
-		return ctx.Err()
 	}
 }
 

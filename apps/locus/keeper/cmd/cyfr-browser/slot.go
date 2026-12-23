@@ -7,7 +7,6 @@ package main
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"io"
 	"time"
 )
@@ -88,7 +87,7 @@ func newSlot(out io.Writer, chunk int, keep time.Duration) *slot {
 
 // write frames one message to the host.
 func (s *slot) write(message any) error {
-	body, err := json.Marshal(message)
+	body, err := marshal(message)
 	if err != nil {
 		return err
 	}
