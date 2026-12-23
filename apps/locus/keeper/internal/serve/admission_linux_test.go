@@ -46,7 +46,7 @@ func poolKeeper(t *testing.T, work uint64) (*server, *poolRole, *poolRole, *fake
 		unremoved: map[*spawn]*removal{},
 		waiters:   map[int]*child{},
 	}
-	s.begin(admission.Sizes{Budget: 2 * work, Work: work}, true)
+	s.begin(admission.Sizes{Budget: 2 * work, Work: work}, true, nil)
 	role := func(name string, spec pool.Spec, floor bool) *poolRole {
 		return served(t, s, name, func(channel *os.File) *client {
 			c := testClient(channel, spec, Account{})

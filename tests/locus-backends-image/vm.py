@@ -1372,6 +1372,47 @@ def memory_follows_need(image):
         stack.down()
 
 
+# The pool of two_write_at_once, little more than two people's machines hold, and what each writes there: more than
+# the pool, and longer to a disk than a kernel's counts of what is unwritten stay old.
+WRITE_WORK = 1024 * MIB
+WRITTEN = 2048 * MIB
+
+
+def two_write_at_once(image):
+    """Two people who each write a file larger than the pool at the same time keep their machines, whose writes are
+    slowed to what the disk takes: both files are whole, and both VMs are the ones they were."""
+    stack = wall_stack("writes", image)
+    owners = [owner_of("vm-writes-a"), owner_of("vm-writes-b")]
+    try:
+        up_wall(stack, WRITE_WORK)
+        c = synced(stack, [(owner, [vm_probe()]) for owner in owners])
+        boots = [boot_id(c, owner) for owner in owners]
+        started = time.monotonic()
+        for owner in owners:
+            sh(c, owner, f"setsid sh -c 'head -c {WRITTEN} /dev/zero > \"$HOME/big\" && sync && touch \"$HOME/whole\"' "
+                         ">/dev/null 2>&1 </dev/null &")
+
+        def whole():
+            if c.renew(owners, lease_ms=60_000)[0] != 200:
+                sys.exit("FAIL: the two people's programs are renewed")
+            if [boot_id(c, owner) for owner in owners] != boots:
+                sys.exit(f"FAIL: a VM is not the one it was before its person wrote\n{stack.logs()[-3000:]}")
+            return all(sh(c, owner, 'test -e "$HOME/whole" && stat -c %s "$HOME/big"; true')["stdout"].strip() == str(WRITTEN)
+                       for owner in owners)
+
+        eventually(whole, "both files to be whole", timeout_s=180)
+        took = time.monotonic() - started
+        events = imagesuite.read_counters(stack.exec(f"cat {imagesuite.CGROUP}/work/rest/memory.events"),
+                                          ("oom", "oom_kill", "max", "high"), "the pool's memory.events")
+        expect(imagesuite.no_kills(events) and VM_KILLED_SAID not in stack.logs(),
+               "the pool never ran out of memory and no VM was ended for it", events)
+        expect(events["high"] > 0, "the writers were slowed for their files", events)
+        print(f"two people each wrote {WRITTEN // MIB} MiB in a pool of {WRITE_WORK // MIB} MiB in {took:.1f} s; the pool "
+              f"was full {events['max']} times", flush=True)
+    finally:
+        stack.down()
+
+
 # The rig's pool, an 8 GiB machine's work (plan native-locus section 22), where the kernel ended people's VMs
 # (2026-12-02), and what each person's program holds of its own there.
 RIG_WORK = 4832 * MIB
@@ -1991,8 +2032,8 @@ def measurements(image):
 
 # A person's sessions in their VM, in order, the default run's but APART's; then the cases a run names alone.
 CASES = (disk_and_boot, boot_identity, routes_and_names, shared_in_vm, packs_in_vm, scratch_in_vm, ledger_one_vm, ledger_pressure,
-         cache_given_back, memory_follows_need, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start, keeper_lost, keeper_stopped,
-         measurements)
+         cache_given_back, memory_follows_need, two_write_at_once, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start,
+         keeper_lost, keeper_stopped, measurements)
 NAMED = {case.__name__: case for case in (*CASES, replay)}
 # The cases of CASES a job of their own runs by name, beside the default run, which leaves them out: test.yml's
 # locus-machine-image runs each case of CASES in one of its jobs (tests/ci-guards-test.sh holds it).

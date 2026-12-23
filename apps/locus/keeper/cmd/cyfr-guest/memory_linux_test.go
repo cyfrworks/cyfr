@@ -26,7 +26,7 @@ func machine(room uint64) *memory { return &memory{ceiling: 8 * gib, reserved: 1
 func TestAProgramIsNotStoppedWhileMoreIsAskedFor(t *testing.T) {
 	m := machine(1 * gib)
 	calm, ask, _ := m.step(at(4*gib, 400*mib), false)
-	if ask != 0 || calm.high != 1*gib-alarmAhead-100*mib {
+	if ask != 0 || calm.high != 400*mib+alarmAhead {
 		t.Fatalf("a program far from the bound: high %d MiB, an ask of %d", calm.high/mib, ask/mib)
 	}
 	for _, group := range []uint64{800 * mib, 2 * gib} {
@@ -40,6 +40,22 @@ func TestAProgramIsNotStoppedWhileMoreIsAskedFor(t *testing.T) {
 		}
 		if used := group + 100*mib; ask < used+askAhead {
 			t.Fatalf("at %d MiB used it asks for %d", used/mib, ask/mib)
+		}
+	}
+}
+
+// The files a program reads and writes are nothing its machine asks for:
+// the kernel takes their cache back at the alarm, which they do not lift,
+// whether the machine may hold little more or all it ever can.
+func TestAMachineAsksNothingForFiles(t *testing.T) {
+	for _, room := range []uint64{1 * gib, 8 * gib} {
+		m := machine(room)
+		h := at(8*gib-100*mib, 6*gib)
+		h.cache = 6*gib - 400*mib
+		b, ask, plugging := m.step(h, false)
+		if ask != 0 || plugging || b.high != 400*mib+alarmAhead {
+			t.Fatalf("letting it hold %d MiB: 5.6 GiB of files beside a program of 400 MiB: an ask of %d MiB, waits %t, the alarm at %d MiB",
+				room/mib, ask/mib, plugging, b.high/mib)
 		}
 	}
 }
@@ -98,6 +114,71 @@ func TestAMachineRefusedMoreIsHeldToWhatItCouldHold(t *testing.T) {
 	}
 }
 
+// refused is a second at which the host refuses m, that holds h, again.
+func refused(m *memory, h held) bounds {
+	m.step(h, true)
+	m.answered(m.room, h)
+	b, _, _ := m.step(h, false)
+	return b
+}
+
+// A program that grows by less in a second than a refusal leaves it is
+// stopped at what its machine may hold all the same, and one past that when
+// it is first refused, at 16 MiB more than it held then.
+func TestAProgramThatGrowsSlowlyIsStoppedAtWhatItsMachineMayHold(t *testing.T) {
+	for _, c := range []struct{ from, most uint64 }{{800, 924}, {1200, 1216}} {
+		m := machine(1 * gib)
+		group, second := c.from*mib, 0
+		for ; group <= refused(m, at(4*gib, group)).max; group += 8 * mib {
+			if second++; second > 60 {
+				t.Fatalf("refused for %d s a program grew from %d to %d MiB, its machine's part %d", second, c.from, group/mib, c.most)
+			}
+		}
+		if got := m.wall; got != c.most*mib || group < c.most*mib {
+			t.Fatalf("from %d MiB it is stopped at %d, holding %d; want %d", c.from, got/mib, group/mib, c.most)
+		}
+	}
+}
+
+// Refused while free pages on their way to the host read as held, a program
+// is held to what its machine may hold from the next refusal on.
+func TestAWallSetWhileFreePagesAreReportedIsPutRight(t *testing.T) {
+	m, h := machine(1*gib), at(4*gib, 780*mib)
+	reporting := h
+	reporting.free -= 128 * mib
+	if b := refused(m, reporting); b.max < h.group || b.max >= 924*mib {
+		t.Fatalf("free pages reported: a program of 780 MiB is stopped at %d", b.max/mib)
+	}
+	if b := refused(m, h); b.max != 924*mib {
+		t.Fatalf("a second later a program that may hold 924 MiB is stopped at %d", b.max/mib)
+	}
+}
+
+// Where the host has no more, files are slowed at what the machine may hold,
+// however often it is refused, and no program is ended for them; once their
+// cache has given way the programs are held as they are without files.
+func TestAMachineRefusedMoreSlowsItsFiles(t *testing.T) {
+	m := machine(1 * gib)
+	h := at(4*gib, 924*mib)
+	h.cache = 180 * mib
+	for second := range 10 {
+		b, ask, _ := m.step(h, true)
+		if b.high != 1*gib-100*mib || b.max < 3*gib || ask == 0 {
+			t.Fatalf("refused for %d s: slowed at %d MiB, stopped at %d, an ask of %d", second, b.high/mib, b.max/mib, ask/mib)
+		}
+		// Slowed is not stopped: it holds a little more each time.
+		h.group, h.free, h.cache = h.group+8*mib, h.free-8*mib, h.cache+8*mib
+		m.answered(1*gib, h)
+	}
+	h = at(4*gib, 940*mib)
+	h.cache = 10 * mib
+	m.step(h, true)
+	m.answered(1*gib, h)
+	if b, _, _ := m.step(h, false); b.high != unbounded || b.max != 948*mib {
+		t.Fatalf("its files gone, its programs are slowed at %d MiB and stopped at %d", b.high/mib, b.max/mib)
+	}
+}
+
 // What programs no longer hold is given back once it has lain unused for
 // three seconds, less what the next ones may take at once.
 func TestWhatLiesUnusedIsGivenBack(t *testing.T) {
@@ -132,7 +213,7 @@ func TestProgramsWaitForWhatIsNotYetPlugged(t *testing.T) {
 		t.Fatalf("near the last of what is plugged: waits %t, high %d MiB, max %d", plugging, b.high/mib, b.max/mib)
 	}
 	whole := machine(8 * gib)
-	if b, _, plugging := whole.step(at(8*gib-100*mib, 7*gib), false); plugging || b.high != unbounded {
+	if b, _, plugging := whole.step(at(8*gib-100*mib, 7*gib), false); plugging || b.high != 7*gib+alarmAhead {
 		t.Fatalf("with all its memory plugged it waits %t, high %d", plugging, b.high)
 	}
 }

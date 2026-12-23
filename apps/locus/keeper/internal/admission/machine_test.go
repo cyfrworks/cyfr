@@ -863,3 +863,58 @@ func TestAnAskWaitsOnlyWhileIdleWorkIsLeaving(t *testing.T) {
 		t.Fatalf("a start's wait later: %+v, may hold %d, want %d", ev, m.Room(), before)
 	}
 }
+
+// The work's files leave the spare of the pool free, and programs that hold
+// more than that leaves are slowed only as far beyond what they hold, never
+// past where the pool ends: what a VM was let hold counts from its answer,
+// and no longer than until it is read.
+func TestTheWorkIsSlowedForItsFilesAndNotForWhatItHolds(t *testing.T) {
+	work := uint64(4096 * mib)
+	l := New(work, false)
+	m := NewMachine("backends", "ath_a", nil)
+	is := func(when string, want uint64) {
+		t.Helper()
+		if got := l.SlowAt(); got != want {
+			t.Fatalf("%s: slowed beyond %d MiB, want %d", when, got/mib, want/mib)
+		}
+	}
+	is("nothing held", work-GrowSpareBytes)
+	spawned(t, l, inVM(m, "p1"), 0, 80*mib)
+	l.Spawned(m, at(0))
+	is("a VM that boots", work-GrowSpareBytes)
+	l.Read(m, 1000*mib, false, 0, at(11))
+	is("a VM that holds little", work-GrowSpareBytes)
+	host := session("ath_c", "p3")
+	l.admit(host, at(11))
+	l.Read(host, 2900*mib, false, 0, at(11))
+	is("a VM and a place on the host", work-GrowSpareBytes)
+	l.Read(m, 1080*mib, false, 0, at(12))
+	l.Read(host, 2930*mib, false, 0, at(12))
+	is("programs near the pool's end", 4010*mib+GrowSpareBytes)
+	l.Read(host, 2700*mib, false, 0, at(12))
+	is("a program that gave some back", work-GrowSpareBytes)
+	if l.Grow(m, 1300*mib, at(13)); m.Room() != 1300*mib {
+		t.Fatalf("the VM may hold %d MiB", m.Room()/mib)
+	}
+	is("a VM let hold more", 4000*mib+GrowSpareBytes)
+	l.Read(m, 1020*mib, false, 0, at(14))
+	is("a VM that took less of it", work-GrowSpareBytes)
+	l.Read(m, 1390*mib, false, 0, at(15))
+	is("a pool full of programs", work)
+}
+
+// Where a floor is kept its room is no part of the pool that work ends at,
+// nor what the floor's role's runners take beyond it.
+func TestTheWorkIsSlowedBelowWhatTheFloorsRoleLeavesIt(t *testing.T) {
+	work := uint64(4096 * mib)
+	l := New(work, true)
+	if got, want := l.SlowAt(), work-FloorBytes-GrowSpareBytes; got != want {
+		t.Fatalf("beside an empty floor: slowed beyond %d MiB, want %d", got/mib, want/mib)
+	}
+	runner := &Entry{Role: "runtime", Floor: true, Kind: "run"}
+	l.admit(runner, at(0))
+	l.Read(runner, FloorBytes+500*mib, false, 0, at(0))
+	if got, want := l.SlowAt(), work-FloorBytes-500*mib-GrowSpareBytes; got != want {
+		t.Fatalf("beside runners past the floor: slowed beyond %d MiB, want %d", got/mib, want/mib)
+	}
+}
