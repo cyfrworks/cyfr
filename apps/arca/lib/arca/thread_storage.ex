@@ -692,13 +692,14 @@ defmodule Arca.ThreadStorage do
   defp member_moves(_actor, %Thread{} = thread, _attrs), do: {:ok, thread}
 
   @doc """
-  Name the workspace thread `workspace_id`'s canvas, its title, its tags
-  or any of them, from the open turn `turn_id` under its fence, in one
+  Name the workspace thread `workspace_id`'s canvas, its title, its tags,
+  the crew member its Aqua runs on or any of them, from the open turn `turn_id` under its fence, in one
   transaction.
 
-  `attrs`: `:fence` (the turn's), and `:canvas`, `:title` and `:tags`,
-  each written only when its key is present; a key left out leaves that
-  field as it is, and an empty list of tags clears them. The turn must
+  `attrs`: `:fence` (the turn's), and `:canvas`, `:title`, `:tags` and
+  `:member`, each written only when its key is present; a key left out
+  leaves that field as it is, an empty list of tags clears them, and a nil
+  member is Aqua's own (`workspace_member/2`). The turn must
   run in a daily thread of the athanor or in that workspace thread
   itself, so a workspace thread's turn names its own thread and no other (`{:error, :not_addressable}`). The fence is held
   first (`Arca.TurnStorage.held!/3`): `:superseded` or `:not_open` writes
@@ -741,16 +742,7 @@ defmodule Arca.ThreadStorage do
           _other -> Repo.rollback(:not_addressable)
         end
 
-        named =
-          workspace
-          |> Ecto.Changeset.change(
-            Map.new(Map.take(attrs, [:canvas, :title, :tags]), fn
-              {:tags, tags} -> {:tags, kept_tags(tags)}
-              named -> named
-            end)
-          )
-          |> Repo.update!()
-
+        named = changed!(actor, workspace, attrs)
         if Map.has_key?(attrs, :canvas), do: redrawn!(actor, named)
 
         noted(named, actor)
@@ -785,27 +777,31 @@ defmodule Arca.ThreadStorage do
   end
 
   @doc """
-  Write the workspace thread `id`'s tags, its whole new list in its
-  order, an empty one clearing them: the person's own write, archived or
-  not, in one transaction under the thread's row. A thread of another
-  athanor is `:not_found`, and one of another kind `:not_a_workspace`.
-  The tags are the caller's to have held to their rule
-  (`Aqua.Crew.parse_tags/2`).
+  Write what the person changes of the workspace thread `id`, archived or
+  not, in one transaction under the thread's row: `:tags`, its whole new
+  list in its order, an empty one clearing them, or `:member`, the crew
+  member its Aqua runs on from its next turn, nil for Aqua's own. A thread
+  of another athanor is `:not_found`, and one of another kind
+  `:not_a_workspace`. Each is the caller's to have held to its rule
+  (`Aqua.Crew.parse_tags/2`, `Aqua.Crew.parse_member/4`).
 
   The change is announced once after its commit, as a naming is
   (`[:cyfr, :arca, :thread, :named]`).
   """
-  @spec tag_workspace(Prima.Actor.t(), String.t(), [String.t()]) ::
+  @spec change_workspace(Prima.Actor.t(), String.t(), %{
+          optional(:tags) => [String.t()],
+          optional(:member) => String.t() | nil
+        }) ::
           {:ok, map()}
           | {:error,
              :no_athanor | :not_found | :not_a_workspace | :database_error | :instance_closed}
-  def tag_workspace(%Prima.Actor{athanor_id: athanor_id} = actor, id, tags)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_list(tags) do
-    Arca.Repo.Errors.on_file(actor, "ThreadStorage.tag_workspace", fn ->
+  def change_workspace(%Prima.Actor{athanor_id: athanor_id} = actor, id, attrs)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_map(attrs) do
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.change_workspace", fn ->
       Repo.locking_transaction(fn ->
         case held_row(actor, id) do
           %Thread{kind: "workspace"} = workspace ->
-            workspace |> Ecto.Changeset.change(tags: kept_tags(tags)) |> Repo.update!()
+            changed!(actor, workspace, Map.take(attrs, [:tags, :member]))
 
           %Thread{} ->
             Repo.rollback(:not_a_workspace)
@@ -816,9 +812,9 @@ defmodule Arca.ThreadStorage do
       end)
     end)
     |> case do
-      {:ok, %Thread{} = tagged} ->
-        announce_named(actor, tagged.id)
-        {:ok, tagged}
+      {:ok, %Thread{} = changed} ->
+        announce_named(actor, changed.id)
+        {:ok, changed}
 
       other ->
         other
@@ -826,7 +822,64 @@ defmodule Arca.ThreadStorage do
     |> Arca.Data.project()
   end
 
-  def tag_workspace(%Prima.Actor{}, _id, _tags), do: {:error, :no_athanor}
+  def change_workspace(%Prima.Actor{}, _id, _attrs), do: {:error, :no_athanor}
+
+  @doc """
+  The crew member Aqua runs on in the thread `id`, by name, or nil where it
+  is Aqua's own: any thread but a workspace thread given one as it was
+  opened or since. It is kept in the thread's first row, its opening.
+  """
+  @spec workspace_member(Prima.Actor.t(), String.t()) ::
+          {:ok, String.t() | nil} | {:error, :no_athanor | :database_error | :instance_closed}
+  def workspace_member(%Prima.Actor{} = actor, id) do
+    case messages(actor, id, limit: 1) do
+      [%{kind: "opening"} = opening] -> {:ok, payload(opening)["member"]}
+      rows when is_list(rows) -> {:ok, nil}
+      {:error, _} = unread -> unread
+    end
+  end
+
+  # What is written of a workspace thread, whoever writes it: its own
+  # columns, and the crew member in its opening. The workspace is the
+  # actor's athanor's.
+  # arca:db-raise-ok inside the caller's transaction
+  defp changed!(
+         %Prima.Actor{athanor_id: athanor_id},
+         %Thread{athanor_id: athanor_id} = workspace,
+         attrs
+       ) do
+    changed =
+      workspace
+      |> Ecto.Changeset.change(
+        Map.new(Map.take(attrs, [:canvas, :title, :tags]), fn
+          {:tags, tags} -> {:tags, kept_tags(tags)}
+          named -> named
+        end)
+      )
+      |> Repo.update!()
+
+    with %{member: member} <- attrs, do: runs_on!(workspace, member)
+    changed
+  end
+
+  # arca:db-raise-ok inside the caller's transaction
+  defp runs_on!(%Thread{id: id, athanor_id: athanor_id}, member) do
+    opening =
+      Repo.one!(
+        from(m in Message,
+          where: m.athanor_id == ^athanor_id and m.thread_id == ^id and m.kind == "opening",
+          order_by: [asc: m.seq],
+          limit: 1
+        )
+      )
+
+    payload =
+      if member,
+        do: Map.put(payload(opening), "member", member),
+        else: Map.delete(payload(opening), "member")
+
+    opening |> Ecto.Changeset.change(payload: encode_json(payload)) |> Repo.update!()
+  end
 
   # A thread's tags as the row keeps them: none as null.
   defp kept_tags([]), do: nil

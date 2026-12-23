@@ -452,6 +452,30 @@ defmodule Aqua.Crew do
     with {:ok, roster} <- Aqua.AgentConfig.roster(ctx), do: ready(ctx, roster, member)
   end
 
+  @doc """
+  The crew member a workspace thread's Aqua is to run on, as `operation`
+  takes it, the person's (`turn` nil) and Aqua's own alike: nil for an
+  empty name, Aqua's own, else a member that can take work now (`ready/2`,
+  read as the person behind `turn`), since a thread on one that cannot
+  could only fail.
+  """
+  @spec parse_member(Context.t(), Tape.turn() | nil, String.t(), String.t()) ::
+          {:ok, String.t() | nil} | {:error, term()}
+  def parse_member(_ctx, _turn, "", _operation), do: {:ok, nil}
+
+  def parse_member(%Context{} = ctx, turn, member, operation) when is_binary(member) do
+    with {:ok, person} <- if(turn, do: asker(ctx, turn), else: {:ok, ctx}),
+         :ok <- ready(person, member) do
+      {:ok, member}
+    else
+      {:error, :not_addressable} ->
+        {:error, {:invalid_argument, "#{operation}: #{inspect(member)} is not in the crew"}}
+
+      {:error, _} = refused ->
+        refused
+    end
+  end
+
   defp asker_ready(ctx, turn, roster, member) do
     with {:ok, person} <- asker(ctx, turn), do: ready(person, roster, member)
   end

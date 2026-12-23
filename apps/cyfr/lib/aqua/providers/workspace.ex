@@ -16,7 +16,8 @@ defmodule Aqua.Providers.Workspace do
       the ask, who asked, the post that asked, the daily thread's posts
       it refers to, the files it carries, copied into it, the scrolls it
       names, read as they are now (`Aqua.Crew.scrolls/3`), whether its
-      browser work is kept apart, its title), a new thread carrying those of
+      browser work is kept apart, the crew member a new thread's Aqua runs
+      on where one is named (`Aqua.Tape.thread_member/2`), its title), a new thread carrying those of
       the call's tags (`Aqua.Crew.parse_tags/2`) that a workspace thread of
       the person's, not archived, carries already (the others are left out
       and the answer's note names them: a tag nobody asked for would stand
@@ -44,8 +45,10 @@ defmodule Aqua.Providers.Workspace do
       of it reaches a daily thread. The host makes the other moves, and
       alone says a thread is `stopped` or in `error`
       (`Arca.TurnStorage`'s "Workspace threads").
-    * `canvas` names a workspace thread's canvas, its title, its tags or
-      any of them, in one write under the calling turn's fence
+    * `canvas` names a workspace thread's canvas, its title, its tags, the
+      crew member its Aqua runs on from its next turn
+      (`Aqua.Crew.parse_member/4`; the person's own road is
+      `thread.runs_on`) or any of them, in one write under the calling turn's fence
       (`Arca.ThreadStorage.name_workspace/4`): the canvas an installed
       tincture whose manifest carries the canvas block, named without a
       version, whose grant the person is asked for when the thread is
@@ -168,6 +171,10 @@ defmodule Aqua.Providers.Workspace do
             Arg.new("apart", :boolean,
               description: "open: keep this work's browser apart from the person's other work"
             ),
+            Arg.new("member", :string,
+              description:
+                "open: the crew member, by name, a new workspace thread's Aqua runs on; left out, the one Aqua runs on everywhere else"
+            ),
             Arg.new("time_zone", :string,
               description:
                 "open, the person's own: the time zone of the screen the ask was written on, such as Asia/Singapore, which the times it names are read in"
@@ -223,6 +230,10 @@ defmodule Aqua.Providers.Workspace do
             ),
             tags_arg(
               "canvas: the thread's tags, its whole new list, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma; left out, the tags stay, and an empty list clears them. Give a new tag, one no other thread of the person's carries, only when they ask for one in their own words"
+            ),
+            Arg.new("member", :string,
+              description:
+                "canvas: the crew member, by name, the thread's Aqua runs on from its next turn, an empty name for the one Aqua runs on everywhere else; left out, it stays. Change it only when the person asks"
             )
           ],
           answers: [named_answer()],
@@ -238,7 +249,7 @@ defmodule Aqua.Providers.Workspace do
         )
       ],
       description:
-        "Workspace threads: open one for a piece of real work from the daily thread, or send a further ask to one already open; the work goes on there, and nothing of it comes back to the daily thread by itself. report, from a turn of a workspace thread, says it is done, with what worked and what did not, shown in that thread as its closing word. canvas names the canvas a workspace thread is shown on, its title, its tags or any of them: from a daily thread for the workspace thread it names, or from a workspace thread for itself. list names the workspace threads not archived, each with its tags, its state and how many of its posts the person has not seen.",
+        "Workspace threads: open one for a piece of real work from the daily thread, or send a further ask to one already open; the work goes on there, and nothing of it comes back to the daily thread by itself. report, from a turn of a workspace thread, says it is done, with what worked and what did not, shown in that thread as its closing word. canvas names the canvas a workspace thread is shown on, its title, its tags, the crew member its Aqua runs on or any of them: from a daily thread for the workspace thread it names, or from a workspace thread for itself. list names the workspace threads not archived, each with its tags, its state and how many of its posts the person has not seen.",
       title: "Workspace threads"
     )
   end
@@ -286,7 +297,11 @@ defmodule Aqua.Providers.Workspace do
          text("workspace"),
          text("title"),
          tags_field(),
-         drawn_field("Its own, null for the person's default")
+         drawn_field("Its own, null for the person's default"),
+         text("member",
+           nullable: true,
+           description: "The crew member its Aqua runs on, null for the one it runs on elsewhere"
+         )
        ]},
       description: "The workspace thread as now named"
     )
@@ -353,6 +368,7 @@ defmodule Aqua.Providers.Workspace do
          {:ok, apart} <- apart(args["apart"]),
          {:ok, scrolls} <- Aqua.Crew.scrolls(ctx, args["scrolls"], "workspace.open"),
          {:ok, from} <- opener(ctx, args),
+         {:ok, member} <- member(ctx, from, args),
          title = titled(title, args["workspace"], from, ask),
          {:ok, refs} <- refs(ctx, from, args["refs"]),
          {:ok, files} <- files(ctx, from.daily, args["attachments"]),
@@ -381,6 +397,7 @@ defmodule Aqua.Providers.Workspace do
                 "title" => title
               }
               |> scrolled(scrolls)
+              |> held_by(member)
               |> zoned(from.zone)
           },
           files: fn thread_id, message_id -> stored(ctx, thread_id, message_id, files) end,
@@ -473,6 +490,11 @@ defmodule Aqua.Providers.Workspace do
   # (`Aqua.Reader`).
   defp scrolled(payload, []), do: payload
   defp scrolled(payload, scrolls), do: Map.put(payload, "scrolls", scrolls)
+
+  # The crew member the thread's Aqua runs on, kept in its opening
+  # (`Aqua.Tape.thread_member/2`).
+  defp held_by(payload, nil), do: payload
+  defp held_by(payload, member), do: Map.put(payload, "member", member)
 
   # The zone of the screen the person wrote the ask on, kept as a line of
   # theirs keeps it (`Aqua.Runner.send_message/5`), which the reader tells
@@ -632,6 +654,20 @@ defmodule Aqua.Providers.Workspace do
 
   defp apart(_apart),
     do: {:error, {:invalid_argument, "workspace.open takes 'apart' as true or false"}}
+
+  # The crew member a new thread's Aqua runs on (`Aqua.Crew.parse_member/4`).
+  # A further ask chooses none: its thread's own is changed as its canvas is.
+  defp member(_ctx, _from, %{"member" => member, "workspace" => workspace})
+       when is_binary(member) and is_binary(workspace),
+       do:
+         {:error,
+          {:invalid_argument,
+           "workspace.open takes 'member' for a new thread only: workspace.canvas changes it on an open one"}}
+
+  defp member(ctx, from, %{"member" => member}) when is_binary(member),
+    do: Aqua.Crew.parse_member(ctx, from.turn, member, "workspace.open")
+
+  defp member(_ctx, _from, _args), do: {:ok, nil}
 
   # The posts an opening refers to: ids of the daily thread's own posts,
   # each once, at most `@refs_max`.
@@ -799,7 +835,7 @@ defmodule Aqua.Providers.Workspace do
   # (`Arca.ThreadStorage.name_workspace/4`).
   defp name(%Context{plane: :guest} = ctx, args) do
     with {:ok, turn} <- namer(ctx, args),
-         {:ok, named} <- naming(ctx, args),
+         {:ok, named} <- naming(ctx, turn, args),
          {:ok, workspace_id} <- named_thread(turn, args["workspace"]),
          {:ok, thread} <-
            Arca.ThreadStorage.name_workspace(
@@ -807,13 +843,15 @@ defmodule Aqua.Providers.Workspace do
              turn.id,
              workspace_id,
              Map.put(named, :fence, turn.fence)
-           ) do
+           ),
+         {:ok, member} <- Tape.thread_member(ctx, thread.id) do
       {:ok,
        %{
          workspace: thread.id,
          title: thread.title,
          tags: thread.tags || [],
-         canvas: thread.canvas
+         canvas: thread.canvas,
+         member: member
        }}
     else
       {:error, :not_found} ->
@@ -833,17 +871,19 @@ defmodule Aqua.Providers.Workspace do
 
   # What the call writes: a title only when its key holds one, since the
   # parser answers nil for a blank title as for none, a canvas only when
-  # named, and tags only when given, an empty list among them. A title
+  # named, tags only when given, an empty list among them, and a crew
+  # member only when given, an empty name among them. A title
   # supplied blank is refused, never read as left out.
-  defp naming(ctx, args) do
+  defp naming(ctx, turn, args) do
     with {:ok, title} <- named_title(args),
          {:ok, tags} <- named_tags(args["tags"]),
-         {:ok, canvas} <- named_canvas(ctx, args["canvas"]) do
-      case title |> Map.merge(tags) |> Map.merge(canvas) do
+         {:ok, canvas} <- named_canvas(ctx, args["canvas"]),
+         {:ok, member} <- named_member(ctx, turn, args["member"]) do
+      case title |> Map.merge(tags) |> Map.merge(canvas) |> Map.merge(member) do
         named when map_size(named) == 0 ->
           {:error,
            {:invalid_argument,
-            "workspace.canvas takes a 'canvas', a 'title', 'tags' or any of them"}}
+            "workspace.canvas takes a 'canvas', a 'title', 'tags', a 'member' or any of them"}}
 
         named ->
           {:ok, named}
@@ -873,6 +913,13 @@ defmodule Aqua.Providers.Workspace do
       {:error, _} = refused -> refused
     end
   end
+
+  defp named_member(ctx, turn, member) when is_binary(member) do
+    with {:ok, member} <- Aqua.Crew.parse_member(ctx, turn, member, "workspace.canvas"),
+         do: {:ok, %{member: member}}
+  end
+
+  defp named_member(_ctx, _turn, _none), do: {:ok, %{}}
 
   # A versionless tincture reference in its one spelling, installed in
   # the athanor, whose manifest carries the canvas block. Whether the

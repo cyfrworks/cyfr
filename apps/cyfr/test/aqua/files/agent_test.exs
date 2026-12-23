@@ -33,6 +33,7 @@ defmodule Aqua.Files.AgentTest do
         tools_mode: :automatic,
         prompt: nil,
         member: nil,
+        of_thread: false,
         holder: nil
       },
       overrides

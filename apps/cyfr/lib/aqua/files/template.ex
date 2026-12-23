@@ -588,7 +588,7 @@ defmodule Aqua.Files.Template do
   end
 
   # The shipped member the seed's soul names, read as an athanor's soul
-  # reads its own (`Aqua.Files.Agent.resolve/3`).
+  # reads its own (`Aqua.Files.Agent.resolve/4`).
   defp seed_holder(_ctx, %{member: nil}), do: :none
 
   defp seed_holder(ctx, %{member: member}) do

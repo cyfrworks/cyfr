@@ -832,6 +832,252 @@ defmodule Aqua.Providers.WorkspaceTest do
     end
   end
 
+  describe "the crew member a thread's Aqua runs on" do
+    setup :more_crew
+
+    # Two more members on the seed's brain, told apart by their models.
+    defp more_crew(%{ctx: ctx}) do
+      :ok = Aqua.Files.Seed.ensure(ctx)
+
+      for {name, model} <- [{"twin", "claude-opus-5-5"}, {"third", "claude-haiku-5-5"}] do
+        aqua!(ctx, "create", %{
+          "name" => name,
+          "title" => String.capitalize(name),
+          "brain_ref" => @model,
+          "model" => model
+        })
+      end
+
+      :ok
+    end
+
+    defp aqua!(ctx, action, args) do
+      {:ok, _} = Cyfr.Test.AquaTool.call(ctx, Map.put(args, "action", action))
+      {:ok, _} = Aqua.Files.Index.sync(ctx)
+    end
+
+    # The next turn of `thread_id` run to its end, and the models asked since.
+    defp ran(ctx, thread_id) do
+      asked = length(chats(@model))
+      turn = turn!(ctx, thread_id)
+      ended = Aqua.Loop.run(ctx: ctx, turn_id: turn.id)
+      {ended, chats(@model) |> Enum.drop(asked) |> Enum.map(&request_of(&1)["model"]), turn}
+    end
+
+    test "a thread opened with one runs every turn on it; one opened without runs on Aqua's, " <>
+           "and follows it when it changes",
+         %{ctx: ctx, daily: daily} do
+      script!(List.duplicate(reply("Done."), 5))
+      given = open!(ctx, daily, %{"member" => "twin"})
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      [%{turn_id: opened}] = Enum.filter(rows(ctx, given.id), &(&1.kind == "opening"))
+      await_status(ctx, opened, "completed")
+      assert ["claude-opus-5-5"] = Enum.map(chats(@model), &request_of(&1)["model"])
+
+      plain = open!(ctx, daily)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      [%{turn_id: opened}] = Enum.filter(rows(ctx, plain.id), &(&1.kind == "opening"))
+      await_status(ctx, opened, "completed")
+
+      aqua!(ctx, "update", %{"name" => "aqua", "member" => "third"})
+      assert {:completed, ["claude-opus-5-5"], turn} = ran(ctx, given.id)
+      assert {:completed, ["claude-haiku-5-5"], _} = ran(ctx, plain.id)
+      assert {:completed, ["claude-haiku-5-5"], _} = ran(ctx, daily.id)
+
+      # Built again from its rows, as a recovery builds it, it is the same
+      # member's, under Aqua's own title and prompt.
+      {:ok, pinned} = Tape.turn(ctx, turn.id)
+      {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned)
+      assert %{model: "claude-opus-5-5", agent: %{"name" => "aqua", "title" => "Aqua"}} = spec
+    end
+
+    test "Aqua names one from a daily thread", %{ctx: ctx, daily: daily} do
+      script!([
+        call("o1", "workspace", %{
+          "action" => "open",
+          "title" => "Moon report",
+          "ask" => "write it",
+          "member" => "twin"
+        }),
+        reply("Opened."),
+        reply("Working on it.")
+      ])
+
+      assert {:completed, _models, _turn} = ran(ctx, daily.id)
+      assert [%{id: id}] = Threads.list(actor(ctx), kind: "workspace")
+      assert {:completed, ["claude-opus-5-5"], _} = ran(ctx, id)
+    end
+
+    test "a name that is no crew member, or one turned off, opens nothing; a further ask takes none",
+         %{ctx: ctx, daily: daily} do
+      aqua!(ctx, "update", %{"name" => "third", "disabled" => true})
+
+      for name <- ["ghost", "third", "aqua"] do
+        sentence = "workspace.open: #{inspect(name)} is not in the crew"
+
+        assert {:error, {:invalid_argument, ^sentence}} = open(ctx, daily, %{"member" => name})
+      end
+
+      assert Threads.list(actor(ctx), kind: "workspace") == []
+      assert records(ctx, "workspace_open") == []
+
+      workspace = open!(ctx, daily)
+
+      assert {:error, {:invalid_argument, "workspace.open takes 'member' for a new thread" <> _}} =
+               open(ctx, daily, %{
+                 "title" => nil,
+                 "workspace" => workspace.id,
+                 "member" => "twin"
+               })
+    end
+
+    test "a member turned off or gone later refuses the thread's turn by name, never Aqua's in its place",
+         %{ctx: ctx, daily: daily} do
+      script!([])
+      given = open!(ctx, daily, %{"member" => "twin"})
+
+      cases = [
+        {fn -> aqua!(ctx, "update", %{"name" => "twin", "disabled" => true}) end,
+         "Twin is disabled."},
+        {fn ->
+           aqua!(ctx, "update", %{
+             "name" => "twin",
+             "disabled" => false,
+             "brain_ref" => nil,
+             "program" => "claude"
+           })
+         end, "Twin's program is not installed here"},
+        {fn -> aqua!(ctx, "delete", %{"name" => "twin"}) end, "twin is not in the crew any more."}
+      ]
+
+      for {make, sentence} <- cases do
+        make.()
+        assert {{:failed, _}, [], turn} = ran(ctx, given.id)
+        assert {:ok, %{status: "failed", error: error}} = Tape.turn(ctx, turn.id)
+        assert error =~ ~r/^This thread runs on twin. .*in this thread's menu. /i
+        assert error =~ sentence
+        assert %{kind: "system", content: ^error} = List.last(rows(ctx, given.id))
+      end
+    end
+  end
+
+  describe "a workspace thread moved to another crew member" do
+    setup :more_crew
+
+    # The person's own change, from the thread's menu.
+    defp move(ctx, id, member),
+      do:
+        Aqua.Providers.Thread.handle("thread", ctx, %{
+          "action" => "runs_on",
+          "thread" => id,
+          "member" => member
+        })
+
+    test "its next line is answered there, by the person's choice and by Aqua's on their word, " <>
+           "and an empty name puts it back on Aqua's own",
+         %{ctx: ctx, daily: daily} do
+      script!(List.duplicate(reply("Done."), 4))
+      given = open!(ctx, daily, %{"member" => "twin"})
+
+      # The member it was opened with can no longer answer.
+      aqua!(ctx, "update", %{"name" => "twin", "disabled" => true})
+      assert {{:failed, _}, [], _} = ran(ctx, given.id)
+      assert {:ok, %{member: "third"}} = move(ctx, given.id, "third")
+      assert {:completed, ["claude-haiku-5-5"], _} = ran(ctx, given.id)
+
+      aqua!(ctx, "update", %{"name" => "twin", "disabled" => false})
+      from_daily = lineage_of(turn!(ctx, daily.id))
+      args = %{"workspace" => given.id, "member" => "twin"}
+      assert {:ok, %{member: "twin", title: "Moon report"}} = name(ctx, from_daily, args)
+      assert {:completed, ["claude-opus-5-5"], _} = ran(ctx, given.id)
+
+      own = lineage_of(turn!(ctx, given.id))
+      assert {:ok, %{member: nil}} = name(ctx, own, %{"member" => ""})
+      assert {:ok, nil} = Aqua.thread_member(ctx, given.id)
+    end
+
+    test "a turn already started stays on the member it started with, recovered too, and one " <>
+           "still waiting runs on the new one",
+         %{ctx: ctx, daily: daily} do
+      script!([{:hold, self()}, reply("Done."), reply("Done.")])
+      given = open!(ctx, daily, %{"member" => "twin"})
+      turn = turn!(ctx, given.id)
+      run = Task.async(fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn.id) end)
+      assert_receive {:scripted_probe, model, _}, 30_000
+
+      assert {:ok, _} = move(ctx, given.id, "third")
+      {:ok, started} = Tape.turn(ctx, turn.id)
+      assert {:ok, %{model: "claude-opus-5-5"}} = Aqua.Loop.Turn.build(ctx, started)
+
+      send(model, :continue)
+      assert :completed = Task.await(run, 60_000)
+      assert {:completed, ["claude-haiku-5-5"], _} = ran(ctx, given.id)
+
+      assert ["claude-opus-5-5", "claude-haiku-5-5"] =
+               Enum.map(chats(@model), &request_of(&1)["model"])
+    end
+
+    test "a member whose key is refused, or whose plan is used up, is named with where to " <>
+           "choose another",
+         %{ctx: ctx, daily: daily} do
+      script!([{:declined, %{"kind" => "authentication", "message" => "No such key."}}])
+      given = open!(ctx, daily, %{"member" => "twin"})
+
+      where =
+        "This thread runs on Twin. To go on with another crew member, choose it under " <>
+          "Runs on in this thread's menu. "
+
+      assert {{:failed, error}, _, turn} = ran(ctx, given.id)
+      assert error == where <> "The model refused its key: No such key."
+
+      # A limit is asked again for half a minute before it ends a turn, so
+      # its words are read from the end itself.
+      {:ok, started} = Tape.turn(ctx, turn.id)
+      {:ok, %{agent: agent}} = Aqua.Loop.Turn.build(ctx, started)
+      limit = {:harness, "Aqua", {:provider, "usage_limited", "It resets on Monday."}}
+
+      assert Prima.Refusal.message(Aqua.Loop.Turn.refused(agent, limit)) ==
+               where <> Prima.Refusal.message(limit)
+    end
+
+    test "only the person and Aqua's own turn there or in a daily thread move one, to a member " <>
+           "that can take work",
+         %{ctx: ctx, daily: daily} do
+      aqua!(ctx, "update", %{"name" => "third", "disabled" => true})
+      moon = open!(ctx, daily)
+      sun = open!(ctx, daily, %{"title" => "Sun report"})
+      args = %{"workspace" => sun.id, "member" => "twin"}
+      from_daily = lineage_of(turn!(ctx, daily.id))
+
+      {:ok, %{turn: crew}} =
+        TurnStorage.accept_message(actor(ctx), sun.id, %{
+          message: %{author: ctx.user_id, sent_by: "person", content: "move it"},
+          turn: %{agent: "planner", requested_by: ctx.user_id, origin: :interactive}
+        })
+
+      for lineage <- [
+            lineage_of(work!(ctx, moon)),
+            lineage_of(crew),
+            Map.put(from_daily, "called_by_page", true),
+            by_reagent(daily.id)
+          ],
+          do: assert({:error, {:invalid_argument, _}} = name(ctx, lineage, args))
+
+      for gone <- ["ghost", "third", "aqua"] do
+        assert {:error, {:invalid_argument, said}} =
+                 name(ctx, from_daily, %{args | "member" => gone})
+
+        assert said =~ "is not in the crew"
+        assert {:error, {:invalid_argument, _}} = move(ctx, sun.id, gone)
+      end
+
+      assert {:error, {:invalid_argument, "thread.runs_on changes a workspace thread" <> _}} =
+               move(ctx, daily.id, "twin")
+
+      assert {:ok, nil} = Aqua.thread_member(ctx, sun.id)
+    end
+  end
+
   describe "posting and reporting under the turn's fence" do
     test "a superseded or ended turn posts and reports nothing", %{ctx: ctx, daily: daily} do
       workspace = open!(ctx, daily)
@@ -1868,7 +2114,7 @@ defmodule Aqua.Providers.WorkspaceTest do
   # A workspace thread of the person's that carries `tags`, as they tag one.
   defp carrying!(ctx, daily, tags) do
     {:ok, tagged} =
-      Arca.ThreadStorage.tag_workspace(actor(ctx), open!(ctx, daily).id, tags)
+      Arca.ThreadStorage.change_workspace(actor(ctx), open!(ctx, daily).id, %{tags: tags})
 
     tagged
   end

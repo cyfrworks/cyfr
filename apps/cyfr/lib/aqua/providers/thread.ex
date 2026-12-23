@@ -699,6 +699,35 @@ defmodule Aqua.Providers.Thread do
         ),
         Operation.new(
           "thread",
+          "runs_on",
+          "Choose whom thread runs on",
+          [
+            Arg.new("thread", :string,
+              required: true,
+              description: "Thread id (all actions except today and list)"
+            ),
+            Arg.new("member", :string,
+              required: true,
+              description:
+                "runs_on: the crew member, by name, a workspace thread's Aqua runs on from its next turn; an empty name for the one Aqua runs on everywhere else"
+            )
+          ],
+          answers: [
+            thread_answer("thread", "The workspace thread with whom it runs on", [
+              text("member", nullable: true)
+            ])
+          ],
+          kind: :write,
+          planes: [:external],
+          consent: :interactive,
+          words: %{
+            title: "Choose whom the thread runs on",
+            sentence: "Aqua answers there on that crew member's program or key.",
+            labels: [{"thread", "Thread"}, {"member", "Crew member"}]
+          }
+        ),
+        Operation.new(
+          "thread",
           "post",
           "Post in thread",
           [
@@ -1644,7 +1673,7 @@ defmodule Aqua.Providers.Thread do
   defp act("tags", ctx, id, args) do
     with {:ok, tags} when is_list(tags) <- Aqua.Crew.parse_tags(args["tags"], "thread.tags"),
          {:ok, thread} <-
-           Arca.ThreadStorage.tag_workspace(Sanctum.Context.actor(ctx), id, tags) do
+           Arca.ThreadStorage.change_workspace(Sanctum.Context.actor(ctx), id, %{tags: tags}) do
       {:ok, render_thread(thread)}
     else
       {:ok, nil} ->
@@ -1654,6 +1683,30 @@ defmodule Aqua.Providers.Thread do
         {:error, {:invalid_argument, "thread.tags changes a workspace thread's tags"}}
 
       {:error, {:invalid_argument, _}} = refused ->
+        refused
+
+      {:error, reason} ->
+        {:error, refusal(reason, id)}
+    end
+  end
+
+  # The crew member a workspace thread's Aqua runs on from its next turn,
+  # held to the one rule Aqua's own change is (`Aqua.Crew.parse_member/4`).
+  defp act("runs_on", ctx, id, %{"member" => name}) when is_binary(name) do
+    with {:ok, member} <- Aqua.Crew.parse_member(ctx, nil, name, "thread.runs_on"),
+         {:ok, thread} <-
+           Arca.ThreadStorage.change_workspace(Sanctum.Context.actor(ctx), id, %{member: member}) do
+      {:ok, Map.put(render_thread(thread), :member, member)}
+    else
+      {:error, :not_a_workspace} ->
+        {:error,
+         {:invalid_argument,
+          "thread.runs_on changes a workspace thread: a daily thread runs on the crew member Aqua does"}}
+
+      {:error, {kind, _}} = refused when kind in [:invalid_argument, :unavailable] ->
+        refused
+
+      {:error, {:crew_unready, _member, _state}} = refused ->
         refused
 
       {:error, reason} ->
