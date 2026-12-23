@@ -842,21 +842,10 @@ defmodule PrismWeb.RegistryLive do
           </p>
         </div>
         <div class="flex gap-2">
-          <button
-            :if={!@in_app}
-            phx-click="sync"
-            phx-disable-with="Asking the registry…"
-            class={button_class("secondary", "sm")}
-          >
+          <.button :if={!@in_app} variant="secondary" size="sm" phx-click="sync">
             Get a push token
-          </button>
-          <button
-            phx-click="reload"
-            phx-disable-with="Loading…"
-            class={button_class("secondary", "sm")}
-          >
-            Refresh
-          </button>
+          </.button>
+          <.button variant="secondary" size="sm" phx-click="reload">Refresh</.button>
         </div>
       </div>
 
@@ -889,11 +878,7 @@ defmodule PrismWeb.RegistryLive do
               placeholder="example.com"
               class={["w-full mt-1", field_class()]}
             />
-            <button
-              type="submit"
-              phx-disable-with="Claiming…"
-              class={button_class("secondary", "sm")}
-            >Claim</button>
+            <.button type="submit" variant="secondary" size="sm">Claim</.button>
           </form>
           <form id="verify-publisher" phx-submit="verify-publisher" class="space-y-2">
             <label class="text-label text-text-muted" for="verify-publisher-slug">
@@ -906,11 +891,7 @@ defmodule PrismWeb.RegistryLive do
               placeholder="example.com"
               class={["w-full mt-1", field_class()]}
             />
-            <button
-              type="submit"
-              phx-disable-with="Verifying…"
-              class={button_class("secondary", "sm")}
-            >Verify</button>
+            <.button type="submit" variant="secondary" size="sm">Verify</.button>
           </form>
         </div>
       </.card>
@@ -931,10 +912,7 @@ defmodule PrismWeb.RegistryLive do
         >Done</button>
       </div>
 
-      <div :if={@loading} class="flex flex-col items-center justify-center py-16 gap-3">
-        <.spinner class="h-6 w-6 text-text-secondary" />
-        <p class="text-note text-text-muted">Loading your registry…</p>
-      </div>
+      <.live_loading :if={@loading} message="Loading your registry…" />
 
       <div :if={!@loading}>
         <div :if={@namespaces == [] && @damaged == [] && !@error}>
@@ -1060,7 +1038,7 @@ defmodule PrismWeb.RegistryLive do
           </div>
 
           <h4 class="mt-4 text-label font-semibold text-text-secondary">Push tokens</h4>
-          <.spinner :if={is_nil(@tokens)} class="h-4 w-4 mt-2 text-text-secondary" />
+          <.live_loading :if={is_nil(@tokens)} />
           <p :if={match?({:error, _}, @tokens)} class="mt-2 text-label text-status-error">
             <.said_line id="tokens-error" line={elem(@tokens, 1)} />
           </p>
@@ -1102,18 +1080,12 @@ defmodule PrismWeb.RegistryLive do
                 class={["w-full mt-1", field_class()]}
               />
             </div>
-            <button
-              type="submit"
-              phx-disable-with="Issuing…"
-              class={button_class("secondary", "sm")}
-            >
-              Issue a push token
-            </button>
+            <.button type="submit" variant="secondary" size="sm">Issue a push token</.button>
           </form>
 
           <div :if={@managing != @name}>
             <h4 class="mt-6 text-label font-semibold text-text-secondary">Members</h4>
-            <.spinner :if={is_nil(@members)} class="h-4 w-4 mt-2 text-text-secondary" />
+            <.live_loading :if={is_nil(@members)} />
             <p :if={match?({:error, _}, @members)} class="mt-2 text-label text-status-error">
               <.said_line id="members-error" line={elem(@members, 1)} />
             </p>
@@ -1257,14 +1229,15 @@ defmodule PrismWeb.RegistryLive do
               >
                 Cancel
               </button>
-              <button
+              <.button
                 type="submit"
-                phx-disable-with="Yanking…"
-                disabled={@acting != nil}
-                class={button_class("danger", "sm")}
+                variant="danger"
+                size="sm"
+                busy={@acting != nil}
+                busy_label="Yanking…"
               >
-                {if @acting, do: "Yanking…", else: "Yank"}
-              </button>
+                Yank
+              </.button>
             </div>
           </form>
         </div>
@@ -1314,13 +1287,7 @@ defmodule PrismWeb.RegistryLive do
               >
                 Cancel
               </button>
-              <button
-                type="submit"
-                phx-disable-with="Filing…"
-                class={button_class("secondary", "sm")}
-              >
-                File appeal
-              </button>
+              <.button type="submit" variant="secondary" size="sm">File appeal</.button>
             </div>
           </form>
         </div>
@@ -1371,14 +1338,15 @@ defmodule PrismWeb.RegistryLive do
               >
                 Cancel
               </button>
-              <button
+              <.button
                 type="submit"
-                phx-disable-with="Deprecating…"
-                disabled={@acting != nil}
-                class={button_class("secondary", "sm")}
+                variant="secondary"
+                size="sm"
+                busy={@acting != nil}
+                busy_label="Deprecating…"
               >
-                {if @acting, do: "Deprecating…", else: "Deprecate"}
-              </button>
+                Deprecate
+              </.button>
             </div>
           </form>
         </div>
@@ -1393,22 +1361,6 @@ defmodule PrismWeb.RegistryLive do
 
       <.live_component module={SystemLayer} id={SystemLayer.layer_id()} context={@context} />
     </div>
-    """
-  end
-
-  # Shared spinner SVG.
-  attr :class, :string, default: "h-4 w-4"
-
-  defp spinner(assigns) do
-    ~H"""
-    <svg class={"animate-spin #{@class}"} fill="none" viewBox="0 0 24 24">
-      <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-      <path
-        class="opacity-75"
-        fill="currentColor"
-        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-      />
-    </svg>
     """
   end
 

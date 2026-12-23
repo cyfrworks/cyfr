@@ -298,13 +298,9 @@ defmodule PrismWeb.LookTest do
             [class] <- Regex.scan(~r/(?<![\w-])(?:[a-z-]+:)*opacity-(?!0\b|100\b)[^\s"]+/, source),
             do: {file, class}
 
-      # A spinner's two rings, the blurred picture behind a tincture that
-      # opens, and a thread's picture under the pointer: none holds a word.
+      # The blurred picture behind a tincture that opens, and a thread's
+      # picture under the pointer: neither holds a word.
       assert Enum.sort(faded) == [
-               {"live/compendium_live.ex", "opacity-25"},
-               {"live/compendium_live.ex", "opacity-75"},
-               {"live/registry_live.ex", "opacity-25"},
-               {"live/registry_live.ex", "opacity-75"},
                {"live/shell_live.ex", "opacity-60"},
                {"live/thread_pane_live.ex", "hover:opacity-90"}
              ]
@@ -427,7 +423,10 @@ defmodule PrismWeb.LookTest do
 
     test "a press that takes more than a moment says what it is doing, and takes no second press" do
       busy = button(%{busy: true, busy_label: "Checking the code…"})
-      assert String.trim(LazyHTML.text(busy)) == "Checking the code…"
+
+      assert busy |> LazyHTML.query(".btn-wait") |> LazyHTML.text() |> String.trim() ==
+               "Checking the code…"
+
       assert LazyHTML.attribute(busy, "disabled") == [""]
       assert LazyHTML.attribute(busy, "aria-busy") == ["true"]
       assert LazyHTML.attribute(busy, "data-busy") == [""]
@@ -437,11 +436,10 @@ defmodule PrismWeb.LookTest do
       assert LazyHTML.attribute(idle, "disabled") == []
       assert LazyHTML.attribute(idle, "data-busy") == []
 
-      # The spinner is every button's, shown while it is busy and between a
+      # The wait is every button's, shown while it is busy and between a
       # press and the server's answer.
-      assert idle |> LazyHTML.query(".btn-spinner") |> Enum.count() == 1
-      assert @css =~ ".phx-click-loading > .btn-spinner"
-      assert @css =~ ".btn[data-busy] > .btn-spinner"
+      assert idle |> LazyHTML.query(".btn-wait.waits") |> Enum.count() == 1
+      assert @css =~ ".btn:is(.phx-click-loading, .phx-submit-loading, [data-busy])"
     end
 
     test "a refusal stands under the field it is about, in the place of the field's help" do

@@ -246,17 +246,19 @@ defmodule PrismWeb.SettingsLive.CanvasesComponent do
                 {if offer.held, do: "#{offer.held} → #{offer.version}", else: offer.version}
               </span>
             </span>
-            <button
-              type="button"
+            <.button
+              variant="secondary"
+              size="sm"
               phx-click="canvas_pull"
               phx-value-ref={offer.ref}
               phx-target={@myself}
               disabled={@pulling != nil}
+              busy={@pulling == offer.ref}
+              busy_label={if offer.held, do: "Updating…", else: "Installing…"}
               data-test={if offer.held, do: "update", else: "install"}
-              class={button_class("secondary", "sm")}
             >
-              {pull_words(offer, @pulling == offer.ref)}
-            </button>
+              {if offer.held, do: "Update", else: "Install"}
+            </.button>
           </div>
           <p
             :if={offer.changed}
@@ -281,11 +283,6 @@ defmodule PrismWeb.SettingsLive.CanvasesComponent do
     </div>
     """
   end
-
-  defp pull_words(%{held: nil}, false), do: "Install"
-  defp pull_words(%{held: nil}, true), do: "Installing…"
-  defp pull_words(_update, false), do: "Update"
-  defp pull_words(_update, true), do: "Updating…"
 
   attr :key, :string, required: true
   attr :label, :string, required: true

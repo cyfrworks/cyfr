@@ -234,7 +234,13 @@ defmodule PrismWeb.WebhooksLiveTest do
 
     defp opened!(conn) do
       {view, _html} = mount_athanor(conn, "/webhooks")
-      wait_until(fn -> not (render(view) =~ "Loading...") end, 2_000, "the page")
+
+      wait_until(
+        fn -> not has_element?(view, "#page-content .waits", "Loading…") end,
+        2_000,
+        "the page"
+      )
+
       render_click(view, "toggle_create")
       view
     end

@@ -436,7 +436,7 @@ defmodule PrismWeb.CanvasLive do
           <p
             :if={trial_shown?(frame, @visible)}
             data-canvas-trial={frame.reference.version}
-            class="text-note text-text-muted"
+            class="waits text-note text-text-muted"
           >
             Trying {frame.reference.name} {frame.reference.version}…
           </p>

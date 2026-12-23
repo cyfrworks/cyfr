@@ -541,7 +541,7 @@ defmodule PrismWeb.EntryLive do
         </div>
       </div>
 
-      <div :if={@loading} class="text-center text-text-muted py-12">Loading...</div>
+      <.live_loading :if={@loading} />
 
       <div :if={!@loading && @entry} class="space-y-6">
         <!-- Metadata -->
@@ -614,9 +614,7 @@ defmodule PrismWeb.EntryLive do
               placeholder={arguments_hint(composed(@entry, @function))}
               class={["w-full font-mono", field_class()]}
             >{@args}</textarea>
-            <.button type="submit" disabled={@running}>
-              {if @running, do: "Running…", else: "Run"}
-            </.button>
+            <.button type="submit" busy={@running} busy_label="Running…">Run</.button>
           </form>
           <p :if={@running} id="run-going" role="status" class="mt-3 text-note text-text-secondary">
             The run is going. A question it asks you appears in front of this page.

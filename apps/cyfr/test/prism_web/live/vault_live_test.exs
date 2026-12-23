@@ -1098,11 +1098,6 @@ defmodule PrismWeb.VaultLiveTest do
       render_click(view, "show_add", %{"mode" => "fields"})
       assert texts(view, solid) == ["Add key"]
 
-      assert has_element?(
-               view,
-               ~s(#vault-create-form button[type="submit"][phx-disable-with="Adding…"])
-             )
-
       # The page's words, with each form open, are a person's.
       PrismWeb.Vocabulary.refute_vocabulary(render(view))
       render_click(view, "show_add", %{"mode" => "oauth"})

@@ -951,7 +951,12 @@ defmodule PrismWeb.McpServersLive do
         >Tool Permissions</.link> on Aqua's page, in Settings.
       </p>
 
-      <p :if={@working} role="status" data-test="mcp-working" class="text-read text-text-secondary">
+      <p
+        :if={@working}
+        role="status"
+        data-test="mcp-working"
+        class="waits text-read text-text-secondary"
+      >
         {@working}
       </p>
 
@@ -1010,7 +1015,7 @@ defmodule PrismWeb.McpServersLive do
       </.card>
 
       <.card>
-        <div :if={@loading} class="py-8 text-center text-text-muted">Loading...</div>
+        <.live_loading :if={@loading} />
         <p :if={!@loading && @unread} class="py-4 text-read text-text-secondary" data-test="unread">
           The MCP servers could not all be read. Try again shortly.
         </p>

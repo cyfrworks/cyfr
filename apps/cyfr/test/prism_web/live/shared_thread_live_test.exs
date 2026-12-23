@@ -176,7 +176,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
            )
 
     # While a post is on its way, Send turns its spinner.
-    assert has_element?(alice_pane, ~s(#shared-composer .btn[type="submit"] > .btn-spinner))
+    assert has_element?(alice_pane, ~s(#shared-composer .btn[type="submit"] .btn-wait))
 
     listen!(bob)
     bob_id = bob.user_id

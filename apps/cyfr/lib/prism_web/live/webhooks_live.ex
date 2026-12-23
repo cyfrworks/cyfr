@@ -966,7 +966,7 @@ defmodule PrismWeb.WebhooksLive do
           <%!-- Beside the button, where the person is looking when it refuses. --%>
           <.field_refusal :if={@form_error} id="webhook-form-error">{@form_error}</.field_refusal>
           <div class="flex flex-wrap items-center gap-2">
-            <.button type="submit" phx-disable-with="Working…">
+            <.button type="submit">
               {if is_nil(@editing_name), do: "Create webhook", else: "Save changes"}
             </.button>
             <.button type="button" variant="ghost" phx-click="toggle_create">Cancel</.button>
@@ -976,7 +976,7 @@ defmodule PrismWeb.WebhooksLive do
 
       <%!-- The webhooks. --%>
       <.card>
-        <div :if={@loading} class="py-8 text-center text-read text-text-muted">Loading...</div>
+        <.live_loading :if={@loading} />
         <p
           :if={!@loading && @webhooks_unread}
           class="py-8 text-read text-status-error"

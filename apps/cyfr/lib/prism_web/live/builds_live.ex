@@ -305,7 +305,7 @@ defmodule PrismWeb.BuildsLive do
         Building now: {Enum.map_join(@in_flight, ", ", &(&1.reference || &1.build_id))}
       </p>
 
-      <div :if={@loading} class="text-center text-text-muted py-12">Loading...</div>
+      <.live_loading :if={@loading} />
 
       <div :if={!@loading} class="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <!-- Build form -->

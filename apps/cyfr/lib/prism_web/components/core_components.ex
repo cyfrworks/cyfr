@@ -285,9 +285,10 @@ defmodule PrismWeb.CoreComponents do
   One that takes no press, unless it is busy, is grey and says so by that.
 
   `busy` is a press still being worked on, for as long as the server says
-  so: the button turns a spinner, says `busy_label` in place of its words
-  ("Checking the code…") and takes no second press. Between a press and
-  the server's answer every button turns the spinner by itself.
+  so: the button takes no second press and turns a spinner, with
+  `busy_label` ("Checking the code…") in place of its words. Between a
+  press and the server's answer every button turns the spinner by itself.
+  Either shows only once the wait has lasted a moment (`waits`, app.css).
   """
   attr :type, :string, default: "button"
   attr :variant, :string, default: "primary", values: ~w(primary secondary ghost danger)
@@ -314,10 +315,15 @@ defmodule PrismWeb.CoreComponents do
       class={[button_class(@variant, @size), @class]}
       {@rest}
     >
-      <span
-        aria-hidden="true"
-        class="btn-spinner h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent"
-      />{if @busy && @busy_label, do: @busy_label, else: render_slot(@inner_block)}
+      <span class="btn-face">
+        <span class="btn-words">{render_slot(@inner_block)}</span>
+        <span class="btn-wait waits">
+          <span
+            aria-hidden="true"
+            class="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent"
+          />{if @busy, do: @busy_label}
+        </span>
+      </span>
     </button>
     """
   end
@@ -679,7 +685,10 @@ defmodule PrismWeb.CoreComponents do
 
   def live_loading(assigns) do
     ~H"""
-    <div class={["flex items-center justify-center gap-2 py-8 text-read text-text-muted", @class]}>
+    <div class={[
+      "waits flex items-center justify-center gap-2 py-8 text-read text-text-muted",
+      @class
+    ]}>
       <span
         class="inline-block h-3 w-3 animate-spin rounded-full border-2 border-border-default border-t-accent-primary"
         aria-hidden="true"

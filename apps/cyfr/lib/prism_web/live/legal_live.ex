@@ -131,7 +131,7 @@ defmodule PrismWeb.LegalLive do
         </button>
       </nav>
 
-      <div :if={@loading} class="text-note text-text-muted">Loading…</div>
+      <.live_loading :if={@loading} />
 
       <div
         :if={@error}
