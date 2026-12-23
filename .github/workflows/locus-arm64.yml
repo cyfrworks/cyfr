@@ -44,10 +44,10 @@ jobs:
         with:
           image: locus
           write: 'false'
-      # browser.py --first-start: the image holds the headless shell built
-      # for arm64, which starts with no public host, a person's node and
-      # cyfr-stub never run in CYFR's place, and a public page loads at the
-      # browser's first start.
+      # browser.py --first-start: the image holds Chromium built for arm64,
+      # which starts with no public host, a person's node and cyfr-stub
+      # never run in CYFR's place, and at the browser's first start its page
+      # shows on a person's screen and a public page loads.
       - name: Aqua's browser is in the image and loads a page
         run: python3 tests/locus-backends-image/browser.py --first-start cyfr-locus:ci
       # What the image holds on arm64, and the last release's image beside

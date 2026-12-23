@@ -1,0 +1,20 @@
+{
+  "BrowserSignin": 0,
+  "SyncDisabled": true,
+  "BrowserGuestModeEnabled": false,
+  "BrowserAddPersonEnabled": false,
+  "IncognitoModeAvailability": 1,
+  "ExtensionInstallBlocklist": ["*"],
+  "PasswordManagerEnabled": false,
+  "URLBlocklist": ["*", "chrome://*", "chrome-untrusted://*"],
+  "URLAllowlist": ["http://*", "https://*", "about:blank", "data:*", "chrome://newtab", "chrome://top-chrome"],
+  "DownloadRestrictions": 3,
+  "AllowFileSelectionDialogs": false,
+  "PrintingEnabled": false,
+  "NewTabPageLocation": "about:blank",
+  "SearchSuggestEnabled": false,
+  "NetworkPredictionOptions": 2,
+  "DnsOverHttpsMode": "off",
+  "SafeBrowsingProtectionLevel": 0,
+  "SpellcheckLanguageBlocklist": ["en-US"]
+}

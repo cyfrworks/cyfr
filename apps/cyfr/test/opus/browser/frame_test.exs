@@ -66,6 +66,25 @@ defmodule Opus.Browser.FrameTest do
     assert base64 + envelope < Frame.max_to_host()
   end
 
+  test "a screen's bounds are the vectors', and all it may have on its way fits the output the host keeps",
+       %{vectors: vectors} do
+    assert vectors["screen"] == %{
+             "part_bytes" => Frame.screen_part_bytes(),
+             "in_flight" => Frame.screen_in_flight()
+           }
+
+    part = %{
+      "t" => "screen",
+      "id" => 2 ** 63,
+      "seq" => 2 ** 63,
+      "bytes" => Base.encode64(:binary.copy(<<255>>, Frame.screen_part_bytes()))
+    }
+
+    # Beside a response's one chunk and a page's call.
+    beside = 49_152 * 4 / 3 + 65_536 * 4 / 3
+    assert Frame.screen_in_flight() * byte_size(Frame.message(part)) + beside < 256 * 1024
+  end
+
   test "every body encodes to its exact frame", %{vectors: vectors} do
     assert vectors["encode"] != []
 

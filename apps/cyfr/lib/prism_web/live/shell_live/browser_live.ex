@@ -3,43 +3,61 @@
 
 defmodule PrismWeb.ShellLive.BrowserLive do
   @moduledoc """
-  A workspace thread's window in Aqua's browser, shown live in a window
-  on that thread's canvas (`PrismWeb.CanvasLive`, which the shell draws
-  it in), where the person may click and type in it while Aqua goes on
-  with its work. A view of its own, nested in the shell, which hands it
-  its CYFR in its session as it does each view it renders, so the
-  window's images come to a process of its own and the guard
-  (`CyfrWeb.ContextGuard`) runs before each of them as before every
-  event. It is CYFR's own view, not a frame: no frame credential is
-  minted for it, and the window reaches the page only as images drawn
-  on a canvas element, so the page in Aqua's browser reads nothing of
-  the thread beside it. It tells the shell that renders it whether it has
-  anything to show (`{:browser_shown, thread_id, shown?}`, after the render
-  that changes it): the window around it stands only while it does.
+  Aqua's browser, shown live in a window on a workspace thread's canvas
+  (`PrismWeb.CanvasLive`, which the shell draws it in): the whole screen
+  of the Chrome that thread works in, its window in front, which the person
+  uses as they would any browser while Aqua goes on with its work. A view
+  of its own, nested in the shell, which hands it its CYFR in its session
+  as it does each view it renders, so the screen's bytes come to a process
+  of its own and the guard (`CyfrWeb.ContextGuard`) runs before each of
+  them as before every event. It is CYFR's own view, not a frame: no frame
+  credential is minted for it, and the browser reaches the page only as
+  what is drawn on a canvas element, so the page in Aqua's browser reads
+  nothing of the thread beside it. It tells the shell that renders it
+  whether it has anything to show (`{:browser_shown, thread_id, view}`,
+  its own pid while it has and nil otherwise, after the render that
+  changes it): the window around it stands only while it does.
 
   While the person's browser holds a window for this thread it offers to
-  show it; nothing streams before they ask. Asking is `browser.watch`
-  through the gate as the person, from this view's own process, which
-  the watch then belongs to: its images come here and go to this page's
-  own socket alone, each drawn by the `WorkspaceStream` hook
-  (`assets/js/hooks/workspace_stream.js`) before the next is sent, and
-  the person's input goes back the same way to that window alone
-  (`Opus.Browser.input/2`). Neither is kept in this view's assigns: an
-  image passes straight to the page, and what the person types travels
-  as an event parameter `Prima.Sanitizer.filter_parameters/0` names.
+  show it; nothing comes before they ask, which they do by its button or
+  by opening the window from the dock (the shell's `:browser_opened`).
+  Asking is `browser.watch`
+  through the gate as the person, from this view's own process, which the
+  watch then belongs to (`Opus.Browser.watch/4`): its bytes come here and
+  go to this page's own socket alone, for the `BrowserScreen` hook
+  (`assets/js/hooks/browser_screen.js`), and what the person does there
+  goes back the same way (`Opus.Browser.say/4`).
 
-  The stream ends when the person closes it, when this view goes (the
-  screen shows another thread) or its context no longer stands, when the browser setting goes off, when the
-  browser stops, and when another page of the person's takes the window,
-  which this page says, offering to take it back. A window Aqua has not
-  opened, or closed, waits and shows as soon as Aqua opens it.
+  The browser's screen takes the size of its view here, so a page in it is
+  read at its own size. The hook says how large that is once the view
+  stands, which is when the watch is asked for, and each time it settles
+  at another size, which is said on that watch (`Opus.Browser.say/2`): it
+  asks for nothing, so it takes the browser from no other page.
+
+  Neither is in a log, an assign, a telemetry event, a trace or a crash
+  report: the screen's bytes come as an `Opus.Programs.Output`, which shows
+  its size, and go to the page in the message that brought them, and what
+  the person types and pastes is held out of the event by
+  `CyfrWeb.TypedSecrets` and opened only to be handed to the browser.
+
+  The watch ends when its window is put away in the dock (the shell's
+  `:browser_put_away`), when this view goes (the screen shows another
+  thread) or its context no longer stands, when the
+  browser setting goes off, when the browser stops, and when another page
+  of the person's shows the same browser, which this page says, offering
+  to take it back. It ends with its thread, archived or deleted, whatever
+  else the browser shows. While no window stands on the screen the page says so.
   """
 
   use PrismWeb, :live_view
 
   alias Cyfr.Bus.ThreadEvent
+  alias CyfrWeb.TypedSecrets
 
   on_mount {CyfrWeb.ContextGuard, :protected}
+
+  # What the page shows while it has, or waits for, the browser's screen.
+  @open [:starting, :showing, :waiting]
 
   @impl true
   def mount(_params, session, socket) do
@@ -50,8 +68,8 @@ defmodule PrismWeb.ShellLive.BrowserLive do
       |> assign(:thread_id, thread_id)
       |> assign(:stream, nil)
       |> assign(:watch, nil)
+      |> assign(:screen, nil)
       |> assign(:monitor, nil)
-      |> assign(:dropped, 0)
       |> assign(:window?, false)
       |> assign(:told, nil)
       |> attach_hook(:shown, :after_render, &tell_shown/1)
@@ -70,7 +88,7 @@ defmodule PrismWeb.ShellLive.BrowserLive do
     shown = shown?(socket.assigns)
 
     if shown != told and is_pid(socket.parent_pid) and connected?(socket) do
-      send(socket.parent_pid, {:browser_shown, socket.assigns.thread_id, shown})
+      send(socket.parent_pid, {:browser_shown, socket.assigns.thread_id, if(shown, do: self())})
       assign(socket, :told, shown)
     else
       socket
@@ -94,120 +112,103 @@ defmodule PrismWeb.ShellLive.BrowserLive do
   # Events
   # ============================================================================
 
-  # The person asks to see the window, at the size the hook measured.
   @impl true
-  def handle_event("browser_watch", %{"width" => width, "height" => height}, socket)
-      when is_integer(width) and is_integer(height) and is_nil(socket.assigns.watch) do
-    args = %{
-      "thread" => socket.assigns.thread_id,
-      "width" => clamp(width),
-      "height" => clamp(height)
-    }
+  def handle_event("browser_watch", _params, socket), do: {:noreply, open(socket)}
+
+  # How large the browser's screen stands on the page: it is watched at it,
+  # and its watch told of each size after.
+  def handle_event("browser_view", size, %{assigns: %{watch: nil, stream: stream}} = socket)
+      when stream in @open do
+    args = size |> Map.take(["width", "height"]) |> Map.put("thread", socket.assigns.thread_id)
 
     case PrismWeb.Ops.call_tool(socket.assigns.context, "browser.watch", args) do
       {:ok, _watching} ->
-        {:noreply, assign(socket, :stream, :starting)}
+        {:noreply, admitted(socket)}
 
       {:error, reason} ->
         {:noreply, assign(socket, :stream, {:refused, Sanctum.Refusals.render(reason)})}
     end
   end
 
-  def handle_event("browser_watch", _params, socket), do: {:noreply, socket}
-
-  # The page drew image n of the watch it names: the next may come. One
-  # drawn for a watch this page no longer holds is dropped.
   def handle_event(
-        "browser_drawn",
-        %{"watch" => id, "n" => n},
-        %{assigns: %{watch: watch}} = socket
+        "browser_view",
+        %{"width" => width, "height" => height},
+        %{assigns: %{stream: stream}} = socket
       )
-      when is_integer(n) and watch != nil do
-    if id == watch_id(watch), do: :ok = Opus.Browser.seen(watch, n)
+      when stream in @open and is_integer(width) and is_integer(height) and width > 0 and
+             height > 0 do
+    :ok = Opus.Browser.say(socket.assigns.watch, %{width: width, height: height})
     {:noreply, socket}
   end
 
-  def handle_event("browser_drawn", _params, socket), do: {:noreply, socket}
+  def handle_event("browser_view", _size, socket), do: {:noreply, socket}
 
-  # The person's clicks and keys, for the window this page watches, one
-  # batch on its way at a time: the hook sends the next once it hears the
-  # last was taken. What does not read as events, or comes while one is on
-  # its way, is dropped and counted, and the hook is told it may go on.
-  # A batch for a watch this page no longer holds is dropped unanswered:
-  # the hook leaves what it held for that watch once it hears it ended.
-  def handle_event(
-        "browser_input",
-        %{"watch" => id, "browser_input" => events},
-        %{assigns: %{watch: watch}} = socket
-      )
-      when is_list(events) and watch != nil do
-    if id == watch_id(watch) do
-      case Opus.Browser.input(watch, events) do
-        :ok ->
-          {:noreply, socket}
-
-        {:error, _busy_or_bad} ->
-          {:noreply,
-           socket
-           |> assign(:dropped, socket.assigns.dropped + 1)
-           |> push_event("browser_input_taken", %{watch: id})}
-      end
+  # What the page took of the screen, and what the person did there. A
+  # connection this page no longer holds is said nothing, and what was meant
+  # for it stays unopened. One that lost a piece of what the person did is of
+  # no more use.
+  def handle_event("browser_say", %{"screen" => name, "taken" => taken} = params, socket)
+      when is_integer(taken) do
+    with true <- name == screen_name(socket.assigns),
+         said when said != :ok <-
+           TypedSecrets.open(socket, params, fn typed ->
+             with {:ok, bytes} <- bytes(typed),
+                  do: Opus.Browser.say(socket.assigns.watch, socket.assigns.screen, taken, bytes)
+           end) do
+      {:noreply, broken(socket)}
     else
-      {:noreply, socket}
+      _said_or_ended -> {:noreply, socket}
     end
   end
 
-  def handle_event("browser_input", _params, socket), do: {:noreply, socket}
+  # The page could not draw what came.
+  def handle_event("browser_failed", %{"screen" => name}, socket) do
+    if name == screen_name(socket.assigns),
+      do: {:noreply, broken(socket)},
+      else: {:noreply, socket}
+  end
 
-  def handle_event("browser_close", _params, socket), do: {:noreply, stop(socket)}
+  defp bytes(%{"screen" => typed}), do: Base.decode64(typed)
+  defp bytes(_nothing_done), do: {:ok, nil}
 
   # ============================================================================
   # The watch and the thread
   # ============================================================================
 
   @impl true
-  def handle_info({Opus.Browser, {holder, _ref} = watch, :watching}, socket) do
-    case socket.assigns do
-      %{stream: :starting, watch: nil} ->
-        {:noreply, socket |> assign(:watch, watch) |> assign(:monitor, Process.monitor(holder))}
+  def handle_info(:browser_opened, socket), do: {:noreply, open(socket)}
+  def handle_info(:browser_put_away, socket), do: {:noreply, stop(socket)}
 
-      # The person closed it before it was admitted: it ends at once.
-      _closed_meanwhile ->
-        :ok = Opus.Browser.unwatch(watch)
-        {:noreply, socket}
-    end
-  end
+  # Another connection, whose bytes start afresh.
+  def handle_info({Opus.Browser, watch, {:screen, screen}}, %{assigns: %{watch: watch}} = socket),
+    do: {:noreply, assign(socket, :screen, screen)}
 
   def handle_info(
-        {Opus.Browser, watch, {:image, n, %{bytes: jpeg}}},
-        %{assigns: %{watch: watch}} = socket
+        {Opus.Browser, watch, {:bytes, screen, n, %{bytes: bytes}}},
+        %{assigns: %{watch: watch, screen: screen}} = socket
       ) do
     {:noreply,
-     socket
-     |> assign(:stream, :showing)
-     |> push_event("browser_image", %{watch: watch_id(watch), n: n, jpeg: Base.encode64(jpeg)})}
+     push_event(socket, "browser_screen", %{
+       screen: screen_name(socket.assigns),
+       n: n,
+       bytes: Base.encode64(bytes)
+     })}
   end
 
-  def handle_info({Opus.Browser, watch, :waiting}, %{assigns: %{watch: watch}} = socket),
-    do: {:noreply, assign(socket, :stream, :waiting)}
-
-  # The holder took the last batch of input: the hook may send the next.
-  def handle_info({Opus.Browser, watch, :input_taken}, %{assigns: %{watch: watch}} = socket) do
-    :ok = Opus.Browser.input_taken(watch)
-    {:noreply, push_event(socket, "browser_input_taken", %{watch: watch_id(watch)})}
-  end
-
-  # A stream that another page took leaves the window standing; any other
-  # end is the browser stopping, which leaves no window to offer.
   def handle_info(
-        {Opus.Browser, watch, {:ended, :replaced}},
-        %{assigns: %{watch: watch}} = socket
+        {Opus.Browser, watch, {:taken, screen, n}},
+        %{assigns: %{watch: watch, screen: screen}} = socket
       ),
-      do: {:noreply, socket |> forget() |> assign(:stream, ended(:replaced))}
+      do:
+        {:noreply,
+         push_event(socket, "browser_taken", %{screen: screen_name(socket.assigns), n: n})}
+
+  def handle_info({Opus.Browser, watch, shown}, %{assigns: %{watch: watch}} = socket)
+      when shown in [:showing, :waiting],
+      do: {:noreply, assign(socket, :stream, shown)}
 
   def handle_info({Opus.Browser, watch, {:ended, reason}}, %{assigns: %{watch: watch}} = socket),
-    do:
-      {:noreply, socket |> forget() |> assign(:window?, false) |> assign(:stream, ended(reason))}
+    do: {:noreply, ended(socket, reason)}
 
   # A watch this page no longer holds says nothing here.
   def handle_info({Opus.Browser, _another, _message}, socket), do: {:noreply, socket}
@@ -216,9 +217,7 @@ defmodule PrismWeb.ShellLive.BrowserLive do
         {:DOWN, monitor, :process, _holder, _reason},
         %{assigns: %{monitor: monitor}} = socket
       ),
-      do:
-        {:noreply,
-         socket |> forget() |> assign(:window?, false) |> assign(:stream, ended(:unavailable))}
+      do: {:noreply, ended(socket, :unavailable)}
 
   def handle_info(%ThreadEvent{kind: kind}, socket) when kind in [:tool_activity, :turn_finished],
     do: {:noreply, read_window(socket)}
@@ -228,6 +227,21 @@ defmodule PrismWeb.ShellLive.BrowserLive do
     {:noreply, socket}
   end
 
+  # The watch the browser admitted, which it says before it answers. The last
+  # said is this one: one before it was withdrawn as this page stopped waiting.
+  defp admitted(socket, watch \\ nil) do
+    receive do
+      {Opus.Browser, watch, :watching} -> admitted(socket, watch)
+    after
+      0 ->
+        {holder, _ref} = watch
+        socket |> assign(:watch, watch) |> assign(:monitor, Process.monitor(holder))
+    end
+  end
+
+  defp open(%{assigns: %{stream: stream}} = socket) when stream in @open, do: socket
+  defp open(socket), do: assign(socket, :stream, :starting)
+
   defp stop(%{assigns: %{watch: nil}} = socket), do: assign(socket, :stream, nil)
 
   defp stop(%{assigns: %{watch: watch}} = socket) do
@@ -235,24 +249,38 @@ defmodule PrismWeb.ShellLive.BrowserLive do
     socket |> forget() |> assign(:stream, nil) |> read_window()
   end
 
-  defp forget(%{assigns: %{watch: watch, monitor: monitor}} = socket) do
-    # A watch that ended leaves nothing of its input behind in this process,
-    # nor its monitor of the holder.
-    if watch, do: :ok = Opus.Browser.input_taken(watch)
+  # The watch is no more use: it ends, and the page offers to begin again.
+  defp broken(socket), do: socket |> stop() |> assign(:stream, ended(:screen_ended))
+
+  # A watch that another page took, or that its screen ended, leaves the
+  # browser as it was; any other end leaves no window to offer.
+  defp ended(socket, reason) when reason in [:replaced, :screen_ended],
+    do: socket |> forget() |> assign(:stream, ended(reason)) |> read_window()
+
+  defp ended(socket, reason),
+    do: socket |> forget() |> assign(:window?, false) |> assign(:stream, ended(reason))
+
+  defp forget(%{assigns: %{monitor: monitor}} = socket) do
     if monitor, do: Process.demonitor(monitor, [:flush])
-    socket |> assign(:watch, nil) |> assign(:monitor, nil)
+    socket |> assign(:watch, nil) |> assign(:screen, nil) |> assign(:monitor, nil)
   end
 
-  defp clamp(side), do: side |> max(16) |> min(4096)
+  # The connection as the page names it: its watch's reference, which no
+  # other watch shares, and its own number. A name to compare and no more.
+  defp screen_name(%{watch: {_holder, ref}, screen: screen}) when is_integer(screen),
+    do: "#{:erlang.ref_to_list(ref)}#{screen}"
 
-  # The watch as the page names it: the reference its messages carry,
-  # which no other watch shares. It is a name to compare and no more.
-  defp watch_id(nil), do: nil
-  defp watch_id({_holder, ref}), do: ref |> :erlang.ref_to_list() |> List.to_string()
+  defp screen_name(_none), do: nil
 
   # What the page says when the stream ended.
   defp ended(:replaced), do: :taken
   defp ended(:turned_off), do: {:ended, Aqua.browser_turned_off()}
+
+  defp ended(:put_away),
+    do: {:ended, "This thread was archived or deleted, and its window in Aqua's browser closed."}
+
+  defp ended(:screen_ended), do: {:ended, "Aqua's browser stopped showing here. Show it again."}
+  defp ended({:driver, _code, sentence}), do: {:ended, sentence}
 
   defp ended({:ended, {:ended_by, cause}}),
     do: {:ended, Prima.Refusal.message({:memory, "Aqua's browser", cause})}
@@ -269,21 +297,18 @@ defmodule PrismWeb.ShellLive.BrowserLive do
     ~H"""
     <div
       id="workspace-browser"
-      phx-hook="WorkspaceStream"
+      class="flex h-full flex-col gap-2"
+      phx-hook="BrowserScreen"
+      data-client={~p"/assets/novnc.js"}
       data-stream={stream_name(@stream)}
-      data-watch={watch_id(@watch)}
-      data-dropped={@dropped}
+      data-screen={screen_name(assigns)}
     >
-      <div class="mb-2 flex items-center gap-2">
-        <span class="flex-1"></span>
-        <button
-          :if={@stream in [:starting, :showing, :waiting]}
-          id="workspace-browser-close"
-          type="button"
-          phx-click="browser_close"
-          class={button_class("ghost", "sm")}
-        >
-          Stop showing
+      <div :if={open?(@stream)} class="hidden gap-2 pointer-coarse:flex">
+        <button type="button" data-browser-act="keyboard" class={button_class("ghost", "sm")}>
+          Keyboard
+        </button>
+        <button type="button" data-browser-act="paste" class={button_class("ghost", "sm")}>
+          Paste
         </button>
       </div>
 
@@ -299,69 +324,83 @@ defmodule PrismWeb.ShellLive.BrowserLive do
           :if={@window?}
           id="workspace-browser-watch"
           type="button"
-          data-browser-watch
+          phx-click="browser_watch"
           class={button_class("secondary", "sm")}
         >
           Show Aqua's browser
         </button>
         <p :if={@window?} class="text-label text-text-muted">
-          See this thread's window live and use it yourself; Aqua carries on.
+          See it live and use it yourself, to sign in or answer a page; Aqua carries on.
         </p>
       </div>
 
       <div :if={match?({:refused, _}, @stream)} id="workspace-browser-refused" class="space-y-2">
         <p class="text-note text-text-secondary">{elem(@stream, 1)}</p>
-        <button
-          type="button"
-          data-browser-watch
-          class={button_class("secondary", "sm")}
-        >
+        <button type="button" phx-click="browser_watch" class={button_class("secondary", "sm")}>
           Try again
         </button>
       </div>
 
       <div :if={@stream == :taken} id="workspace-browser-taken" class="space-y-2">
         <p class="text-note text-text-secondary">
-          This thread's browser is showing on another page of yours now.
+          Aqua's browser is showing on another page of yours now.
         </p>
-        <button
-          type="button"
-          data-browser-watch
-          class={button_class("secondary", "sm")}
-        >
+        <button type="button" phx-click="browser_watch" class={button_class("secondary", "sm")}>
           Show it here instead
         </button>
       </div>
 
-      <p
-        :if={@stream == :starting}
-        id="workspace-browser-starting"
-        class="waits text-note text-text-muted"
-      >
-        Opening Aqua's browser…
-      </p>
-      <p
-        :if={@stream == :waiting}
-        id="workspace-browser-waiting"
-        class="text-note text-text-secondary"
-      >
-        Aqua has no page open in this thread yet. It shows here as soon as Aqua opens one.
-      </p>
-
-      <%!-- The window, drawn by the hook: the page keeps its own drawing,
-            so only the wrapper around it is shown or hidden from here. --%>
-      <div id="workspace-browser-screen" class={if(@stream == :showing, do: nil, else: "hidden")}>
-        <div id="workspace-browser-canvas" phx-update="ignore">
-          <canvas
-            tabindex="0"
-            aria-label="Aqua's browser, this thread's window. Click or type to use it."
-            class="block h-auto w-full touch-none rounded-md border border-border-default bg-scrim outline-none"
-          ></canvas>
+      <%!-- The screen, drawn by the hook, which measures it here before it is
+            asked for: only what stands around it is shown or hidden from
+            here. It stands at the top of its box, clear of a phone's
+            keyboard. --%>
+      <div class={["relative min-h-0 flex-1", !open?(@stream) && "hidden"]}>
+        <p
+          :if={@stream == :starting}
+          id="workspace-browser-starting"
+          class="waits absolute text-note text-text-muted"
+        >
+          Opening Aqua's browser…
+        </p>
+        <p
+          :if={@stream == :waiting}
+          id="workspace-browser-waiting"
+          class="absolute text-note text-text-secondary"
+        >
+          Aqua has no page open now. It shows here as soon as Aqua opens one.
+        </p>
+        <div class={["h-full", @stream != :showing && "invisible"]}>
+          <div id="workspace-browser-screen" phx-update="ignore" class="relative h-full">
+            <div data-browser-screen class="h-full touch-none [&_canvas]:mt-0!">
+              <textarea
+                aria-label="Aqua's browser. Click or type to use it."
+                autocapitalize="none"
+                autocomplete="off"
+                autocorrect="off"
+                spellcheck="false"
+                inputmode="none"
+                rows="1"
+                class="pointer-events-none absolute top-0 left-0 h-6 w-6 resize-none text-read opacity-0"
+              ></textarea>
+            </div>
+          </div>
         </div>
+        <%!-- What the hook says stands over the screen, which so keeps its
+              size: nothing at all while there is nothing to say. --%>
+        <p
+          id="workspace-browser-said"
+          phx-update="ignore"
+          phx-no-format
+          data-browser-said
+          role="status"
+          class="pointer-events-none absolute bottom-2 left-2 max-w-[calc(100%-1rem)] rounded-lg bg-surface-raised px-3 py-2 text-label text-text-secondary shadow-lg empty:opacity-0"
+        ></p>
       </div>
     </div>
     """
   end
+
+  defp open?(stream), do: stream in @open
 
   defp stream_name(nil), do: "closed"
   defp stream_name(state) when is_atom(state), do: Atom.to_string(state)

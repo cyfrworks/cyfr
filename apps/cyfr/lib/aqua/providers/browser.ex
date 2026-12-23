@@ -56,9 +56,9 @@ defmodule Aqua.Providers.Browser do
 
   ## The person's watch
 
-  `watch` shows the person one workspace thread's window, live, on the
-  page that asked (C12), and takes their clicks and keys into it: the
-  person on a page of their own and no one else (`planes: [:external]`,
+  `watch` shows the person the screen of the Chrome a workspace thread
+  works in, that thread's window in front, live, on the page that asked
+  (C12), and takes what they do there: the person on a page of their own and no one else (`planes: [:external]`,
   `consent: :interactive`, proved again by the session owner,
   `Opus.Browser.person/1`, and admitted on the console's path alone,
   `Opus.Browser.watch/4`, so a paired device's channel and the command
@@ -67,10 +67,10 @@ defmodule Aqua.Providers.Browser do
   while the setting is off, and starts no browser then: off, no browser
   of the person's runs. The watch belongs to the calling process, the
   page's view, which the gate runs the handler on
-  (`Opus.Browser.watch/4`): its images and its end come to it, it says
-  when it drew an image and hands the person's input under that watch
-  alone, and it ends with that process. A stream open when the setting
-  goes off ends with the turned-off sentence.
+  (`Opus.Browser.watch/4`): what it shows and its end come to it, what
+  the person does goes to that screen under that watch alone, and it ends
+  with that process. One open when the setting goes off ends with the
+  turned-off sentence.
 
   ## The setting
 
@@ -338,24 +338,24 @@ defmodule Aqua.Providers.Browser do
         Operation.new(
           "browser",
           "watch",
-          "Watch this thread's window",
+          "Show the person the browser",
           [
             Arg.new("thread", :string,
               required: true,
               max: 64,
-              description: "watch: the workspace thread whose window the person watches"
+              description: "watch: the workspace thread whose window comes to the front"
             ),
             Arg.new("width", :integer,
               required: true,
               min: 16,
               max: 4096,
-              description: "watch: the width, in pixels, the window's images are scaled to fit"
+              description: "watch: the width, in pixels, the browser's screen is shown at"
             ),
             Arg.new("height", :integer,
               required: true,
               min: 16,
               max: 4096,
-              description: "watch: the height, in pixels, the window's images are scaled to fit"
+              description: "watch: the height, in pixels, the browser's screen is shown at"
             )
           ],
           kind: :read,
@@ -364,7 +364,11 @@ defmodule Aqua.Providers.Browser do
           answers: [
             answer(
               "watching",
-              [field("watching", :string, description: "The workspace thread watched")],
+              [
+                field("watching", :string,
+                  description: "The workspace thread whose window came to the front"
+                )
+              ],
               "The watch begun"
             )
           ]
@@ -416,7 +420,7 @@ defmodule Aqua.Providers.Browser do
         )
       ],
       description:
-        "Aqua's browser, a real Chrome that is the person's alone, with a window for each thread. open, read, click, type, key, page, screenshot and close act in this thread's window while the person's browser setting is on; page shows a page there, of one html file, of several files, or a tincture version of yours as it is served; thread.post shows a screenshot by the message_id it answered; watch shows the person a workspace thread's window on their own page; status reads the setting, turn_on is the person's own switch under Tool Permissions on Aqua's page, in Settings, turn_off stops Aqua using it.",
+        "Aqua's browser, a real Chrome that is the person's alone, with a window for each thread. open, read, click, type, key, page, screenshot and close act in this thread's window while the person's browser setting is on; page shows a page there, of one html file, of several files, or a tincture version of yours as it is served; thread.post shows a screenshot by the message_id it answered; watch shows the person the whole browser, a workspace thread's window in front, on their own page, where they use it as they would any browser; when a page needs its person (a sign-in, a code, a payment), say so in the thread, ask them to press Show Aqua's browser on its canvas, or to open it from the dock, and go on once they have; a box a page shows refuses every action until key answers it, Enter to accept and Escape to dismiss; status reads the setting, turn_on is the person's own switch under Tool Permissions on Aqua's page, in Settings, turn_off stops Aqua using it.",
       title: "Browser"
     )
   end
@@ -800,13 +804,6 @@ defmodule Aqua.Providers.Browser do
   defp watcher({:error, :not_owned}),
     do: {:error, conflict("Aqua's browser shows only on a page of yours in CYFR.")}
 
-  defp watcher({:error, :too_many_watches}),
-    do:
-      {:error,
-       conflict(
-         "Aqua's browser is already showing #{Opus.Browser.max_windows()} threads' windows; close one of them first."
-       )}
-
   defp watcher({:error, reason}), do: refused({:error, reason})
 
   # The turn as its fence holds it now, with the attempt the call came from.
@@ -861,13 +858,6 @@ defmodule Aqua.Providers.Browser do
 
   defp refusal(:unavailable), do: conflict("The browser's response is unavailable.")
 
-  defp refusal(:too_many_windows),
-    do:
-      conflict(
-        "Aqua's browser has its #{Opus.Browser.max_windows()} windows open, one for each thread that used it. " <>
-          "Close this thread's window when done with it; the person can close Aqua's browser from what is running."
-      )
-
   # Memory ended the browser: said by its cause, and not asked again into
   # the same end.
   defp refusal({:ended, {:ended_by, cause}}),
@@ -896,6 +886,12 @@ defmodule Aqua.Providers.Browser do
        do: {:invalid_argument, sentence}
 
   defp refusal({:driver, _code, sentence}), do: conflict(sentence)
+
+  # A box the page shows: the refusal's words are CYFR's alone, and what
+  # the box says is the page's, which its reason carries to Aqua
+  # (`Prima.Refusal`).
+  defp refusal({:page_box, sentence, box}),
+    do: %{Prima.Refusal.classify({:conflict, sentence}) | reason: {:page_box, box}}
 
   defp refusal(reason) do
     if Sanctum.Refusals.known?(reason),

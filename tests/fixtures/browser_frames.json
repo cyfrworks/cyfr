@@ -1,10 +1,13 @@
 {
-  "comment": "The driver's framing (C10): the frames the browser driver (apps/locus/keeper/cmd/cyfr-browser, Go) and its one host (Opus.Browser.Frame, Elixir) carry over the driver's terminal session, each way. A frame is 0x1E, \"B1\", the body's length in bytes as 8 lowercase hex digits, the first 8 bytes of the body's SHA-256 as 16 lowercase hex digits, the body, and 0x0A. The body is one JSON object, UTF-8, holding no byte below 0x20 (JSON escapes them), so 0x1E never appears inside a body and a reader that loses its place takes up again at the next one. `encode` gives a body and the exact frame every side writes for it. `decode` gives the pieces of a stream as they arrive, in order, with the reader's bound on a body's length (`max`): the bodies it takes, in order, and the bytes it still holds waiting at the end (`rest`). A reader drops every byte before a 0x1E; it skips a 0x1E whose header does not read (a byte that is not a lowercase hex digit, or a length of 0 or past `max`), whose body's digest differs, or whose body is not followed by 0x0A, or whose claimed body holds a 0x1E (the frame was cut), and takes up at the next 0x1E after it; and it holds an incomplete frame until more bytes come. `messages` names each message, with the fields it carries. `bye` is the driver's last message, once the Chrome it started has exited, so what Chrome writes as it closes, its profile and a network log, is written; a host may pass it over. A cast (C12) is one window's screencast: a `req` of op `cast` asks for it, with the width and height its images are scaled to fit, and its id names the cast from then on. Each `image` is one JPEG in base64, in one message, never chunked, so an image is bounded by `max_to_host`; the driver sends the next only once the host has said `seen` of the last, and an image lost in a tail is never sent again. `uncast` ends a cast, from the host, or from the driver when its window closed. `input` carries the person's events to the cast's window, at most `input.max_events` in one message and `input_in_flight` messages of one cast on their way at once at every hop (the page hands the next only once the host took the last, the host writes the next only once the last is written, and the driver holds no more than that many waiting behind the one it dispatches; what comes beyond is dropped, never queued), each an event `input.accept` shows and none `input.refuse` shows: a mouse button or move, a wheel or a key, with exactly its kind's fields, its place a fraction of the image from its top left. A response's text, its chunks put together, is at most `max_response` bytes: a driver sends none longer, and a host keeps no more of one than that as it assembles it, whatever the driver sends. A put (C15) is a `req` of op `page` whose args are the page's `root` (`/t/<athanor>/local/<name>`), its `entry` and its `files`, each a `path` relative to the root (no leading slash), its `type` and its `size` in bytes, and whose `of` says how many `part` messages follow it: each carries, in base64, from `seq` 0 up in order, the next at most `put.part_bytes` bytes of the files' bytes laid end to end in the manifest's order. The driver runs the put once its last part has arrived and the sizes add up, and answers it as a page, with the window's address and title; parts out of order, sizes that do not add up, more than `put.max_files` files or more than `put.max_bytes` bytes answer an error (`bad_request`, or `too_large` past the bound) and keep nothing. A put is the only page the driver shows. From then until the window shows another page or closes, a GET or HEAD for `https://cyfr.invalid` from that window, its frames and its workers is answered from its files: the entry at `<root>` and `<root>/`, each other file at `<root>/<path>`, with its type; any other path is 404, and a window with no put is answered nothing. A POST to `/_f/v1/invoke` or `/_f/v1/action` there goes to the host as a `call`, numbered by the driver, naming the window, its `put` (the id of the `page` request whose put the calling document belongs to, from the commit of that put's entry, before its load and its answer), its op and its body's bytes in base64, only from a document of `https://cyfr.invalid` in a window whose page the driver put, the page or a frame inside it of that origin as the window's frame tree has it; a call from another window, from a frame of another origin or from a worker is failed, any other POST under the origin is 404, and a body over `call.max_body` bytes is 413, none of them passed up. The host's `answer` with the call's id is its response, with that status, the type `application/json` and that body. When the driver gives a call up before its answer, because its window navigated, showed another page or closed, it fails the request and says `callend`; an answer for a call it no longer holds is passed over. Before its answer, the host's `event`s with the call's id carry the run that call started, one event each, as the execution stream projects it, under `ev`, the event token the call's invoke carried: the driver hands each to the document that made the call alone, in the order they came and each before the answer that follows it, while the window's main frame still shows the document it showed when the call was admitted and the calling frame the document that made it, and the page hears it as a DOM event of `page_event`'s `type` dispatched on that document's window, whose detail is the JSON text of `page_event`'s `detail`: the token and the event. An event of a call the driver no longer holds, answered or given up, is passed over. `plain_entry` is a plain page's `document`, with no head tag and a file it names relative to its `<base>`, and the `entry` the host hands for it at `href` under `nonce`: `Compendium.tincture_head_tags(Compendium.plain_entry(document), href, nonce)`, with `{sdk}` where the SDK's source (`apps/cyfr/priv/static/sdk/cyfr.js`) stands.",
+  "comment": "The driver's framing (C10): the frames the browser driver (apps/locus/keeper/cmd/cyfr-browser, Go) and its one host (Opus.Browser.Frame, Elixir) carry over the driver's terminal session, each way. A frame is 0x1E, \"B1\", the body's length in bytes as 8 lowercase hex digits, the first 8 bytes of the body's SHA-256 as 16 lowercase hex digits, the body, and 0x0A. The body is one JSON object, UTF-8, holding no byte below 0x20 (JSON escapes them), so 0x1E never appears inside a body and a reader that loses its place takes up again at the next one. `encode` gives a body and the exact frame every side writes for it. `decode` gives the pieces of a stream as they arrive, in order, with the reader's bound on a body's length (`max`): the bodies it takes, in order, and the bytes it still holds waiting at the end (`rest`). A reader drops every byte before a 0x1E; it skips a 0x1E whose header does not read (a byte that is not a lowercase hex digit, or a length of 0 or past `max`), whose body's digest differs, or whose body is not followed by 0x0A, or whose claimed body holds a 0x1E (the frame was cut), and takes up at the next 0x1E after it; and it holds an incomplete frame until more bytes come. `messages` names each message, with the fields it carries. `bye` is the driver's last message, once the Chrome it started has exited, so what Chrome writes as it closes, its profile and a network log, is written; a host may pass it over. The screen (C12) is the browser's own, a whole Chrome a person sees and uses, as one connection to its VNC server whose bytes both sides carry and neither reads. A `req` of op `screen`, whose arguments are the `width` and `height` of the view the person sees it in, ends the connection that stands, gives the screen that size within the driver's bounds, brings its window to the front and opens its own, or answers `no_window`, and its id names the connection from then on; there is one at a time. One the host ends, or asks another in place of, before it opened answers the error `ended`, and nothing is sent on it. Each `screen` message, either way, carries the next bytes in base64, at most `screen.part_bytes` of them, numbered by `seq` from 0 up each way; it may come before the request's own response. The side that takes one says `screenack` with its `seq` once it has it, which acknowledges every one up to it, and at most `screen.in_flight` of a connection's messages are unacknowledged each way, so what a session's tail keeps holds them beside a response's chunk and a call. The bytes are one stream: a message out of turn, of more bytes or past that many ends the connection, as does the VNC server's own end, and nothing of it is sent again; a host that was handed a tail ends it and opens another. `screensize`, from the host, says the `width` and `height` the person sees it at from then on: the screen and the windows that fill it take that size as they took the first, of several that wait the last alone, while the connection goes on, no window is raised and the keyboard and every tab stay where they are; one for a connection that ended is passed over. `screenend` ends it, from the host, which is answered nothing more, or from the driver; the window's closing does not. The driver alone counts windows: a request that would open a window for a thread past its bound answers the error `too_many_windows`, and `windows` tells the host which threads' windows stand, as `names`, and how many windows and tabs stand beside them, as `others`, each time that changes, before the answer of the request that changed it, and when the host asks with `which`, as one that was handed a tail does. An action that meets a box a page shows, standing or shown while it runs, answers the error `dialog`, whose message says that a box stands and how it is answered, and beside it `box`: its `kind`, Chrome's name for it, and its `words`, the page's own, which are content of the page and no part of the message; the key Enter accepts the box and Escape dismisses it. An `open` or a `page` answered so leaves its window standing, showing the page the box stands on. A response's text, its chunks put together, is at most `max_response` bytes: a driver sends none longer, and a host keeps no more of one than that as it assembles it, whatever the driver sends. A put (C15) is a `req` of op `page` whose args are the page's `root` (`/t/<athanor>/local/<name>`), its `entry` and its `files`, each a `path` relative to the root (no leading slash), its `type` and its `size` in bytes, and whose `of` says how many `part` messages follow it: each carries, in base64, from `seq` 0 up in order, the next at most `put.part_bytes` bytes of the files' bytes laid end to end in the manifest's order. The driver runs the put once its last part has arrived and the sizes add up, and answers it as a page, with the window's address and title; parts out of order, sizes that do not add up, more than `put.max_files` files or more than `put.max_bytes` bytes answer an error (`bad_request`, or `too_large` past the bound) and keep nothing. A put is the only page the driver shows. From then until the window shows another page or closes, a GET or HEAD for `https://cyfr.invalid` from that window, its frames and its workers is answered from its files: the entry at `<root>` and `<root>/`, each other file at `<root>/<path>`, with its type; any other path is 404, and a window with no put is answered nothing. A POST to `/_f/v1/invoke` or `/_f/v1/action` there goes to the host as a `call`, numbered by the driver, naming the window, its `put` (the id of the `page` request whose put the calling document belongs to, from the commit of that put's entry, before its load and its answer), its op and its body's bytes in base64, only from a document of `https://cyfr.invalid` in a window whose page the driver put, the page or a frame inside it of that origin as the window's frame tree has it; a call from another window, from a frame of another origin or from a worker is failed, any other POST under the origin is 404, and a body over `call.max_body` bytes is 413, none of them passed up. The host's `answer` with the call's id is its response, with that status, the type `application/json` and that body. When the driver gives a call up before its answer, because its window navigated, showed another page or closed, it fails the request and says `callend`; an answer for a call it no longer holds is passed over. Before its answer, the host's `event`s with the call's id carry the run that call started, one event each, as the execution stream projects it, under `ev`, the event token the call's invoke carried: the driver hands each to the document that made the call alone, in the order they came and each before the answer that follows it, while the window's main frame still shows the document it showed when the call was admitted and the calling frame the document that made it, and the page hears it as a DOM event of `page_event`'s `type` dispatched on that document's window, whose detail is the JSON text of `page_event`'s `detail`: the token and the event. An event of a call the driver no longer holds, answered or given up, is passed over. `plain_entry` is a plain page's `document`, with no head tag and a file it names relative to its `<base>`, and the `entry` the host hands for it at `href` under `nonce`: `Compendium.tincture_head_tags(Compendium.plain_entry(document), href, nonce)`, with `{sdk}` where the SDK's source (`apps/cyfr/priv/static/sdk/cyfr.js`) stands.",
   "start": "\u001eB1",
   "max_to_host": 131072,
   "max_to_driver": 8388608,
   "max_response": 16777216,
-  "input_in_flight": 1,
+  "screen": {
+    "part_bytes": 16384,
+    "in_flight": 4
+  },
   "put": {
     "max_bytes": 33554432,
     "max_files": 1024,
@@ -76,34 +79,29 @@
       "frame": "\u001eB10000005b342d758e3cf4ee4f{\"t\":\"req\",\"id\":8,\"win\":\"thr_01\",\"op\":\"type\",\"args\":{\"ref\":\"12\",\"text\":\"caf\u00e9 \u2603 \\u001e\"}}\n"
     },
     {
-      "name": "a cast request",
-      "body": "{\"t\":\"req\",\"id\":12,\"win\":\"thr_01\",\"op\":\"cast\",\"args\":{\"width\":1280,\"height\":720}}",
-      "frame": "\u001eB10000005199b96fccda5ebb2a{\"t\":\"req\",\"id\":12,\"win\":\"thr_01\",\"op\":\"cast\",\"args\":{\"width\":1280,\"height\":720}}\n"
+      "name": "a screen request",
+      "body": "{\"t\":\"req\",\"id\":12,\"win\":\"thr_01\",\"op\":\"screen\",\"args\":{\"width\":620,\"height\":522}}",
+      "frame": "\u001eB100000052d1b405744a022a61{\"t\":\"req\",\"id\":12,\"win\":\"thr_01\",\"op\":\"screen\",\"args\":{\"width\":620,\"height\":522}}\n"
     },
     {
-      "name": "an image",
-      "body": "{\"t\":\"image\",\"id\":12,\"seq\":3,\"jpeg\":\"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==\"}",
-      "frame": "\u001eB1000000ff77d96200d6a87740{\"t\":\"image\",\"id\":12,\"seq\":3,\"jpeg\":\"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==\"}\n"
+      "name": "the screen's bytes",
+      "body": "{\"t\":\"screen\",\"id\":12,\"seq\":0,\"bytes\":\"UkZCIDAwMy4wMDgK\"}",
+      "frame": "\u001eB100000039c90f39231520713a{\"t\":\"screen\",\"id\":12,\"seq\":0,\"bytes\":\"UkZCIDAwMy4wMDgK\"}\n"
     },
     {
-      "name": "seen",
-      "body": "{\"t\":\"seen\",\"id\":12,\"seq\":3}",
-      "frame": "\u001eB10000001c37a7380e22af6963{\"t\":\"seen\",\"id\":12,\"seq\":3}\n"
+      "name": "the screen's bytes acknowledged",
+      "body": "{\"t\":\"screenack\",\"id\":12,\"seq\":0}",
+      "frame": "\u001eB100000021a58f5b7184f8ec25{\"t\":\"screenack\",\"id\":12,\"seq\":0}\n"
     },
     {
-      "name": "uncast",
-      "body": "{\"t\":\"uncast\",\"id\":12}",
-      "frame": "\u001eB100000016f24dbafab0c3ae19{\"t\":\"uncast\",\"id\":12}\n"
+      "name": "the screen's end",
+      "body": "{\"t\":\"screenend\",\"id\":12}",
+      "frame": "\u001eB10000001955192736dfaf5f45{\"t\":\"screenend\",\"id\":12}\n"
     },
     {
       "name": "bye",
       "body": "{\"t\":\"bye\"}",
       "frame": "\u001eB10000000bcd0d17ed6e0530f6{\"t\":\"bye\"}\n"
-    },
-    {
-      "name": "input",
-      "body": "{\"t\":\"input\",\"id\":12,\"evs\":[{\"k\":\"mouse\",\"type\":\"down\",\"x\":0.5,\"y\":0.25,\"button\":\"left\",\"clicks\":1,\"mods\":0},{\"k\":\"key\",\"type\":\"down\",\"key\":\"a\",\"code\":\"KeyA\",\"text\":\"a\",\"vk\":65,\"mods\":0}]}",
-      "frame": "\u001eB1000000bca2f7d63f93a6e096{\"t\":\"input\",\"id\":12,\"evs\":[{\"k\":\"mouse\",\"type\":\"down\",\"x\":0.5,\"y\":0.25,\"button\":\"left\",\"clicks\":1,\"mods\":0},{\"k\":\"key\",\"type\":\"down\",\"key\":\"a\",\"code\":\"KeyA\",\"text\":\"a\",\"vk\":65,\"mods\":0}]}\n"
     }
   ],
   "decode": [
@@ -253,10 +251,10 @@
       "rest": "\u001eB1000"
     },
     {
-      "name": "a tail through an image's header: the cut header is passed over and the next whole frame taken",
+      "name": "a tail through the header of the screen's bytes: the cut header is passed over and the next whole frame taken",
       "max": 131072,
       "stream": [
-        "0000ff77d96200d6a87740{\"t\":\"image\",\"id\":12,\"seq\":3,\"jpeg\":\"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==\"}\n\u001eB10000004ffe15bb3f7ae2a679{\"t\":\"res\",\"id\":7,\"seq\":0,\"of\":1,\"part\":\"eyJvayI6eyJ0aXRsZSI6IkV4YW1wbGUifX0=\"}\n"
+        "01356660e328c6ba2188{\"t\":\"screen\",\"id\":12,\"seq\":3,\"bytes\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsc=\"}\n\u001eB10000004ffe15bb3f7ae2a679{\"t\":\"res\",\"id\":7,\"seq\":0,\"of\":1,\"part\":\"eyJvayI6eyJ0aXRsZSI6IkV4YW1wbGUifX0=\"}\n"
       ],
       "frames": [
         "{\"t\":\"res\",\"id\":7,\"seq\":0,\"of\":1,\"part\":\"eyJvayI6eyJ0aXRsZSI6IkV4YW1wbGUifX0=\"}"
@@ -264,29 +262,29 @@
       "rest": ""
     },
     {
-      "name": "a tail through an image's body: the cut image is never taken, the next image is",
+      "name": "a tail through the screen's bytes: the cut piece is never taken, the next piece is",
       "max": 131072,
       "stream": [
-        "BwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==\"}\n\u001eB1000000ff9db6c2d0fc0ec0f2{\"t\":\"image\",\"id\":12,\"seq\":4,\"jpeg\":\"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==\"}\n"
+        "gpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsc=\"}\n\u001eB100000135cd6742fab878a412{\"t\":\"screen\",\"id\":12,\"seq\":4,\"bytes\":\"Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoOEhYaHiImKi4yNjo+QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr/AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3+Dh4uPk5ebn6Onq6+zt7u/w8fLz9PX29/j5+vv8/f4=\"}\n"
       ],
       "frames": [
-        "{\"t\":\"image\",\"id\":12,\"seq\":4,\"jpeg\":\"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==\"}"
+        "{\"t\":\"screen\",\"id\":12,\"seq\":4,\"bytes\":\"Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoOEhYaHiImKi4yNjo+QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr/AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3+Dh4uPk5ebn6Onq6+zt7u/w8fLz9PX29/j5+vv8/f4=\"}"
       ],
       "rest": ""
     },
     {
-      "name": "a tail through a response chunk, an image after it: the image is taken, the chunk is not",
+      "name": "a tail through a response chunk, the screen's bytes after it: the piece is taken, the chunk is not",
       "max": 131072,
       "stream": [
-        "d\":7,\"seq\":0,\"of\":1,\"part\":\"eyJvayI6eyJ0aXRsZSI6IkV4YW1wbGUifX0=\"}\n\u001eB1000000ff77d96200d6a87740{\"t\":\"image\",\"id\":12,\"seq\":3,\"jpeg\":\"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==\"}\n"
+        "d\":7,\"seq\":0,\"of\":1,\"part\":\"eyJvayI6eyJ0aXRsZSI6IkV4YW1wbGUifX0=\"}\n\u001eB1000001356660e328c6ba2188{\"t\":\"screen\",\"id\":12,\"seq\":3,\"bytes\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsc=\"}\n"
       ],
       "frames": [
-        "{\"t\":\"image\",\"id\":12,\"seq\":3,\"jpeg\":\"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==\"}"
+        "{\"t\":\"screen\",\"id\":12,\"seq\":3,\"bytes\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsc=\"}"
       ],
       "rest": ""
     },
     {
-      "name": "a tail at an image's last byte: the newline alone is passed over",
+      "name": "a tail at a frame's last byte: the newline alone is passed over",
       "max": 131072,
       "stream": [
         "\n\u001eB10000004ffe15bb3f7ae2a679{\"t\":\"res\",\"id\":7,\"seq\":0,\"of\":1,\"part\":\"eyJvayI6eyJ0aXRsZSI6IkV4YW1wbGUifX0=\"}\n"
@@ -297,13 +295,13 @@
       "rest": ""
     },
     {
-      "name": "an image cut short by its writer's end, then a whole one: only the whole one is taken",
+      "name": "a piece of the screen's cut short by its writer's end, then a whole one: only the whole one is taken",
       "max": 131072,
       "stream": [
-        "\u001eB1000000ff77d96200d6a87740{\"t\":\"image\",\"id\":12,\"seq\":3,\"jpeg\":\"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAA\u001eB1000000ff9db6c2d0fc0ec0f2{\"t\":\"image\",\"id\":12,\"seq\":4,\"jpeg\":\"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==\"}\n"
+        "\u001eB1000001356660e328c6ba2188{\"t\":\"screen\",\"id\":12,\"seq\":3,\"bytes\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVF\u001eB100000135cd6742fab878a412{\"t\":\"screen\",\"id\":12,\"seq\":4,\"bytes\":\"Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoOEhYaHiImKi4yNjo+QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr/AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3+Dh4uPk5ebn6Onq6+zt7u/w8fLz9PX29/j5+vv8/f4=\"}\n"
       ],
       "frames": [
-        "{\"t\":\"image\",\"id\":12,\"seq\":4,\"jpeg\":\"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==\"}"
+        "{\"t\":\"screen\",\"id\":12,\"seq\":4,\"bytes\":\"Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoOEhYaHiImKi4yNjo+QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr/AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3+Dh4uPk5ebn6Onq6+zt7u/w8fLz9PX29/j5+vv8/f4=\"}"
       ],
       "rest": ""
     }
@@ -403,75 +401,58 @@
         "id": 7
       }
     },
-    "image": {
-      "from": "driver",
+    "screen": {
+      "from": "host and driver",
       "fields": [
         "t",
         "id",
         "seq",
-        "jpeg"
+        "bytes"
       ],
       "example": {
-        "t": "image",
+        "t": "screen",
         "id": 12,
-        "seq": 3,
-        "jpeg": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q=="
+        "seq": 0,
+        "bytes": "UkZCIDAwMy4wMDgK"
       }
     },
-    "seen": {
-      "from": "host",
+    "screenack": {
+      "from": "host and driver",
       "fields": [
         "t",
         "id",
         "seq"
       ],
       "example": {
-        "t": "seen",
+        "t": "screenack",
         "id": 12,
-        "seq": 3
+        "seq": 0
       }
     },
-    "uncast": {
+    "screensize": {
+      "from": "host",
+      "fields": [
+        "t",
+        "id",
+        "width",
+        "height"
+      ],
+      "example": {
+        "t": "screensize",
+        "id": 12,
+        "width": 990,
+        "height": 760
+      }
+    },
+    "screenend": {
       "from": "host and driver",
       "fields": [
         "t",
         "id"
       ],
       "example": {
-        "t": "uncast",
+        "t": "screenend",
         "id": 12
-      }
-    },
-    "input": {
-      "from": "host",
-      "fields": [
-        "t",
-        "id",
-        "evs"
-      ],
-      "example": {
-        "t": "input",
-        "id": 12,
-        "evs": [
-          {
-            "k": "mouse",
-            "type": "down",
-            "x": 0.5,
-            "y": 0.25,
-            "button": "left",
-            "clicks": 1,
-            "mods": 0
-          },
-          {
-            "k": "key",
-            "type": "down",
-            "key": "a",
-            "code": "KeyA",
-            "text": "a",
-            "vk": 65,
-            "mods": 0
-          }
-        ]
       }
     },
     "part": {
@@ -562,6 +543,30 @@
         "id": 3
       }
     },
+    "windows": {
+      "from": "driver",
+      "fields": [
+        "t",
+        "names",
+        "others"
+      ],
+      "example": {
+        "t": "windows",
+        "names": [
+          "thr_01"
+        ],
+        "others": 1
+      }
+    },
+    "which": {
+      "from": "host",
+      "fields": [
+        "t"
+      ],
+      "example": {
+        "t": "which"
+      }
+    },
     "bye": {
       "from": "driver",
       "fields": [
@@ -572,329 +577,8 @@
       }
     }
   },
-  "input": {
-    "max_events": 64,
-    "accept": [
-      {
-        "name": "a left press at a place in the image",
-        "event": {
-          "k": "mouse",
-          "type": "down",
-          "x": 0.5,
-          "y": 0.25,
-          "button": "left",
-          "clicks": 1,
-          "mods": 0
-        }
-      },
-      {
-        "name": "a move at the image's corner with a modifier",
-        "event": {
-          "k": "mouse",
-          "type": "move",
-          "x": 0,
-          "y": 1,
-          "button": "none",
-          "clicks": 0,
-          "mods": 8
-        }
-      },
-      {
-        "name": "a release of the right button",
-        "event": {
-          "k": "mouse",
-          "type": "up",
-          "x": 1,
-          "y": 0,
-          "button": "right",
-          "clicks": 1,
-          "mods": 0
-        }
-      },
-      {
-        "name": "a wheel",
-        "event": {
-          "k": "wheel",
-          "x": 0.5,
-          "y": 0.5,
-          "dx": 0,
-          "dy": -120.5,
-          "mods": 0
-        }
-      },
-      {
-        "name": "a key with its text",
-        "event": {
-          "k": "key",
-          "type": "down",
-          "key": "a",
-          "code": "KeyA",
-          "text": "a",
-          "vk": 65,
-          "mods": 0
-        }
-      },
-      {
-        "name": "a key let go, with no text",
-        "event": {
-          "k": "key",
-          "type": "up",
-          "key": "Enter",
-          "code": "Enter",
-          "text": "",
-          "vk": 13,
-          "mods": 2
-        }
-      },
-      {
-        "name": "a key of a letter no code names",
-        "event": {
-          "k": "key",
-          "type": "down",
-          "key": "\u00e9",
-          "code": "",
-          "text": "\u00e9",
-          "vk": 0,
-          "mods": 0
-        }
-      }
-    ],
-    "refuse": [
-      {
-        "name": "a place past the image's right edge",
-        "event": {
-          "k": "mouse",
-          "type": "down",
-          "x": 1.5,
-          "y": 0.25,
-          "button": "left",
-          "clicks": 1,
-          "mods": 0
-        }
-      },
-      {
-        "name": "a place above the image",
-        "event": {
-          "k": "mouse",
-          "type": "down",
-          "x": 0.5,
-          "y": -0.1,
-          "button": "left",
-          "clicks": 1,
-          "mods": 0
-        }
-      },
-      {
-        "name": "a place that is not a number",
-        "event": {
-          "k": "mouse",
-          "type": "down",
-          "x": "0.5",
-          "y": 0.25,
-          "button": "left",
-          "clicks": 1,
-          "mods": 0
-        }
-      },
-      {
-        "name": "a kind no event is",
-        "event": {
-          "k": "touch",
-          "type": "down",
-          "x": 0.5,
-          "y": 0.25,
-          "button": "left",
-          "clicks": 1,
-          "mods": 0
-        }
-      },
-      {
-        "name": "a mouse event missing its clicks",
-        "event": {
-          "k": "mouse",
-          "type": "down",
-          "x": 0.5,
-          "y": 0.25,
-          "button": "left",
-          "mods": 0
-        }
-      },
-      {
-        "name": "a mouse event naming a window",
-        "event": {
-          "k": "mouse",
-          "type": "down",
-          "x": 0.5,
-          "y": 0.25,
-          "button": "left",
-          "clicks": 1,
-          "mods": 0,
-          "win": "thr_02"
-        }
-      },
-      {
-        "name": "four clicks",
-        "event": {
-          "k": "mouse",
-          "type": "down",
-          "x": 0.5,
-          "y": 0.25,
-          "button": "left",
-          "clicks": 4,
-          "mods": 0
-        }
-      },
-      {
-        "name": "a click count that is not whole",
-        "event": {
-          "k": "mouse",
-          "type": "down",
-          "x": 0.5,
-          "y": 0.25,
-          "button": "left",
-          "clicks": 1.5,
-          "mods": 0
-        }
-      },
-      {
-        "name": "a button the mouse has not",
-        "event": {
-          "k": "mouse",
-          "type": "down",
-          "x": 0.5,
-          "y": 0.25,
-          "button": "back",
-          "clicks": 1,
-          "mods": 0
-        }
-      },
-      {
-        "name": "a mouse event of no mouse type",
-        "event": {
-          "k": "mouse",
-          "type": "char",
-          "x": 0.5,
-          "y": 0.25,
-          "button": "left",
-          "clicks": 1,
-          "mods": 0
-        }
-      },
-      {
-        "name": "a wheel past its bound",
-        "event": {
-          "k": "wheel",
-          "x": 0.5,
-          "y": 0.5,
-          "dx": 0,
-          "dy": 20000,
-          "mods": 0
-        }
-      },
-      {
-        "name": "a wheel with a button",
-        "event": {
-          "k": "wheel",
-          "x": 0.5,
-          "y": 0.5,
-          "dx": 0,
-          "dy": -120.5,
-          "mods": 0,
-          "button": "left"
-        }
-      },
-      {
-        "name": "a key of no name",
-        "event": {
-          "k": "key",
-          "type": "down",
-          "key": "",
-          "code": "KeyA",
-          "text": "a",
-          "vk": 65,
-          "mods": 0
-        }
-      },
-      {
-        "name": "a key name of 33 bytes",
-        "event": {
-          "k": "key",
-          "type": "down",
-          "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-          "code": "KeyA",
-          "text": "a",
-          "vk": 65,
-          "mods": 0
-        }
-      },
-      {
-        "name": "a key's text of 17 bytes",
-        "event": {
-          "k": "key",
-          "type": "down",
-          "key": "a",
-          "code": "KeyA",
-          "text": "yyyyyyyyyyyyyyyyy",
-          "vk": 65,
-          "mods": 0
-        }
-      },
-      {
-        "name": "a key's code with a dash",
-        "event": {
-          "k": "key",
-          "type": "down",
-          "key": "a",
-          "code": "Key-A",
-          "text": "a",
-          "vk": 65,
-          "mods": 0
-        }
-      },
-      {
-        "name": "a key code past 255",
-        "event": {
-          "k": "key",
-          "type": "down",
-          "key": "a",
-          "code": "KeyA",
-          "text": "a",
-          "vk": 256,
-          "mods": 0
-        }
-      },
-      {
-        "name": "a key of no key type",
-        "event": {
-          "k": "key",
-          "type": "press",
-          "key": "a",
-          "code": "KeyA",
-          "text": "a",
-          "vk": 65,
-          "mods": 0
-        }
-      },
-      {
-        "name": "modifiers past the four",
-        "event": {
-          "k": "key",
-          "type": "down",
-          "key": "a",
-          "code": "KeyA",
-          "text": "a",
-          "vk": 65,
-          "mods": 16
-        }
-      },
-      {
-        "name": "an event that is no object",
-        "event": 7
-      }
-    ]
-  },
   "person": {
-    "comment": "What the driver is started with of its person (the driver's --person, Opus.Browser.Frame.start_args/1): their language and time zone exactly as their own browser reported them to CYFR, a JSON object of locale and time_zone. A language is a well-formed tag: a primary subtag of 2 or 3 letters, then subtags of 1 to 8 letters and digits joined by hyphens, a one-character subtag never last, at most 35 bytes. A zone is one the zone database has. Each field at most once, a string, never null, no other field. Neither stored is no argument, and Chrome's own en-US and UTC. Each accepted person is started with argv; Chrome is given switches and its process the TZ tz; its pages read languages as navigator.languages and send accept_language. Each refused person, and each refused value of --person, starts nothing, on either side.",
+    "comment": "What the driver is started with of its person (the driver's --person, Opus.Browser.Frame.start_args/1): their language and time zone exactly as their own browser reported them to CYFR, a JSON object of locale and time_zone. A language is a well-formed tag: a primary subtag of 2 or 3 letters, then subtags of 1 to 8 letters and digits joined by hyphens, a one-character subtag never last, at most 35 bytes. A zone is one the zone database has. Each field at most once, a string, never null, no other field. Neither stored is no argument, and Chrome's own en-US and UTC. Each accepted person is started with argv; Chrome is given switches and its process the TZ tz; its pages read languages as navigator.languages and send accept_language, which Chrome widens by the language without its region. Each refused person, and each refused value of --person, starts nothing, on either side.",
     "accept": [
       {
         "name": "a language and a time zone",
@@ -911,7 +595,7 @@
           "--accept-lang=ja-JP"
         ],
         "tz": "Asia/Tokyo",
-        "accept_language": "ja-JP",
+        "accept_language": "ja-JP,ja;q=0.9",
         "languages": [
           "ja-JP"
         ]
@@ -930,7 +614,7 @@
           "--accept-lang=zh-Hant-TW"
         ],
         "tz": "",
-        "accept_language": "zh-Hant-TW",
+        "accept_language": "zh-Hant-TW,zh;q=0.9",
         "languages": [
           "zh-Hant-TW"
         ]

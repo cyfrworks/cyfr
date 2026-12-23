@@ -85,7 +85,7 @@ defmodule Aqua.PageCallsTest do
     brain_key!(ctx)
     browser_row!(ctx)
 
-    {:ok, ctx: ctx, driver: driver}
+    {:ok, ctx: ctx, driver: driver, fake: fake}
   end
 
   # ---------------------------------------------------------------------------
@@ -481,6 +481,117 @@ defmodule Aqua.PageCallsTest do
       answered: "page_result"
     }
   end
+
+  # ---------------------------------------------------------------------------
+  # What a page's box says
+  # ---------------------------------------------------------------------------
+
+  # The tables that hold `text` anywhere in a row.
+  defp tables_with(text) do
+    %{rows: tables} =
+      Arca.Repo.query!(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+      )
+
+    for [table] <- tables,
+        %{rows: rows} = Arca.Repo.query!(~s(SELECT * FROM "#{table}")),
+        Enum.any?(List.flatten(rows), &(is_binary(&1) and String.contains?(&1, text))),
+        do: table
+  end
+
+  test "what a page's box says reaches Aqua beside the refusal, kept where what a read answers is " <>
+         "and in no record or log of the refusal",
+       %{ctx: ctx, fake: fake} do
+    words = "Your PIN is boxed-canary"
+    refused = "The page shows a box with something to read. The key Enter accepts it."
+
+    driver =
+      Driver.start(self(),
+        answer: fn
+          %{"op" => "click"} ->
+            {:error, "dialog", refused, %{"kind" => "alert", "words" => words}}
+
+          %{"op" => "read"} ->
+            {:ok, %{"url" => "https://example.com/", "title" => "T", "text" => "read-canary"}}
+
+          _open ->
+            {:ok, %{"url" => "https://example.com/", "title" => "T"}}
+        end
+      )
+
+    Scripted.set(fake, :terminal, driver)
+    worker!([])
+    room = workspace!(ctx)
+
+    ScriptedWorker.script([
+      browse("c1", %{"action" => "open", "url" => "https://example.com/"}),
+      browse("c2", %{"action" => "read"}),
+      browse("c3", %{"action" => "click", "ref" => "7"}),
+      reply("It asks something.")
+    ])
+
+    Prima.Test.Env.configure_logger(level: :debug)
+    test = self()
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        {:ok, %{turn_id: turn_id}} =
+          Runner.send_message(ctx, room.id, "@aqua press it", :no_chat, [])
+
+        assert %{status: "completed"} = ended!(ctx, turn_id)
+        send(test, {:turn, turn_id})
+      end)
+
+    assert_received {:turn, turn_id}
+
+    # The step says the refusal alone.
+    assert [_open, %{outcome: "ok"}, clicked] =
+             Enum.filter(steps!(ctx, turn_id), &(&1.tool == "browser"))
+
+    assert {clicked.outcome, clicked.error} == {"error", refused}
+
+    # The model reads both, apart, inside the outside frame.
+    chat =
+      List.last(ScriptedWorker.calls()).input
+      |> inspect(limit: :infinity, printable_limit: :infinity)
+
+    [_, framed] = ~r/outside browser⟧(.*?)⟦/su |> Regex.scan(chat) |> List.last()
+
+    assert framed =~ refused and framed =~ words and framed =~ "alert"
+
+    # The control: the refusal is in its records. What the box says is in
+    # the thread alone.
+    assert "call_logs" in tables_with(refused) and "turn_steps" in tables_with(refused)
+    assert tables_with(words) == ["messages"]
+
+    # The test's own repo prints the row the thread keeps as it is written.
+    entries = String.split(log, ~r/^(?=\d\d:\d\d:\d\d\.\d{3} )/m)
+    ours = Enum.reject(entries, &(&1 =~ "module=Ecto.Adapters.SQL"))
+    assert ours != [] and length(ours) < length(entries)
+    refute Enum.any?(ours, &(&1 =~ "boxed-canary"))
+
+    # The thread's screens hear of the box as they hear of a read.
+    {:messages, heard} = Process.info(self(), :messages)
+
+    holding = fn text ->
+      for %ThreadEvent{} = event <- heard,
+          inspect(event, limit: :infinity, printable_limit: :infinity) =~ text,
+          uniq: true,
+          do: event.kind
+    end
+
+    assert holding.(turn_id) != []
+    assert holding.("boxed-canary") == holding.("read-canary")
+  end
+
+  defp browse(id, args),
+    do: %{
+      "content" => [
+        %{"type" => "tool_call", "id" => id, "name" => "browser", "arguments" => args}
+      ],
+      "stop_reason" => "tool_call",
+      "usage" => %{"input_tokens" => 4, "output_tokens" => 2}
+    }
 
   # ---------------------------------------------------------------------------
   # What Aqua is offered

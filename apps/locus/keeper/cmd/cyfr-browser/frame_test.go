@@ -22,8 +22,11 @@ type frameVectors struct {
 	MaxToHost   int    `json:"max_to_host"`
 	MaxToDriver int    `json:"max_to_driver"`
 	MaxResponse int    `json:"max_response"`
-	InFlight    int    `json:"input_in_flight"`
-	Put         struct {
+	Screen      struct {
+		PartBytes int `json:"part_bytes"`
+		InFlight  int `json:"in_flight"`
+	} `json:"screen"`
+	Put struct {
 		MaxBytes  int `json:"max_bytes"`
 		MaxFiles  int `json:"max_files"`
 		PartBytes int `json:"part_bytes"`
@@ -52,17 +55,6 @@ type frameVectors struct {
 		Frames []string `json:"frames"`
 		Rest   string   `json:"rest"`
 	} `json:"decode"`
-	Input struct {
-		MaxEvents int `json:"max_events"`
-		Accept    []struct {
-			Name  string          `json:"name"`
-			Event json.RawMessage `json:"event"`
-		} `json:"accept"`
-		Refuse []struct {
-			Name  string          `json:"name"`
-			Event json.RawMessage `json:"event"`
-		} `json:"refuse"`
-	} `json:"input"`
 	Person struct {
 		Accept []struct {
 			Name      string            `json:"name"`
@@ -108,8 +100,27 @@ func TestFrameBounds(t *testing.T) {
 	if body := len(must(json.Marshal(resMessage{"res", 1 << 53, 1 << 30, 1 << 30, strings.Repeat("A", 4*((maxChunk+2)/3))}))); body > maxToHost {
 		t.Fatalf("a res frame of the largest chunk holds %d bytes, past the host's %d", body, maxToHost)
 	}
-	if body := len(must(json.Marshal(imageMessage{"image", 1 << 53, 1 << 53, strings.Repeat("A", maxImage)}))); body > maxToHost {
-		t.Fatalf("an image of the largest size holds %d bytes, past the host's %d", body, maxToHost)
+}
+
+// The screen's bytes are bounded as the vectors bound them, and as many as
+// may be unacknowledged, with a response's chunk, a call of the largest
+// body and what acknowledges as many of the host's, are within the 256 KiB
+// tail a session's terminal keeps, so none is lost to it.
+func TestTheScreensBytesFitTheTail(t *testing.T) {
+	const tail = 256 << 10
+	v := loadFrameVectors(t)
+	if v.Screen.PartBytes != screenPart || v.Screen.InFlight != screenInFlight {
+		t.Fatalf("the vectors bound the screen at %d bytes a message and %d on their way; the driver at %d and %d",
+			v.Screen.PartBytes, v.Screen.InFlight, screenPart, screenInFlight)
+	}
+	size := func(message any) int { return len(encode(must(json.Marshal(message)))) }
+	drawn := size(screenMessage{T: "screen", ID: 1 << 40, Seq: 1 << 40, Bytes: base64.StdEncoding.EncodeToString(make([]byte, screenPart))})
+	chunk := size(resMessage{"res", 1 << 40, 1 << 20, 1 << 20, base64.StdEncoding.EncodeToString(make([]byte, defaultChunk))})
+	call := size(callMessage{T: "call", ID: 1 << 40, Win: strings.Repeat("w", 64), Put: 1 << 40, Op: "action",
+		Body: base64.StdEncoding.EncodeToString(make([]byte, maxCallBody))})
+	acked := size(screenackMessage{T: "screenack", ID: 1 << 40, Seq: 1 << 40})
+	if all := screenInFlight*(drawn+acked) + chunk + call; all > tail {
+		t.Fatalf("what may be on its way at once holds %d bytes, past the tail's %d", all, tail)
 	}
 }
 
@@ -160,7 +171,11 @@ func TestPageMessages(t *testing.T) {
 	for name, message := range map[string]any{
 		"call": callMessage{T: "call", ID: 3, Win: "thr_01", Put: 14, Op: "invoke",
 			Body: base64.StdEncoding.EncodeToString([]byte(`{"ref":"local.counter:0.1.0"}`))},
-		"callend": callendMessage{T: "callend", ID: 3},
+		"callend":   callendMessage{T: "callend", ID: 3},
+		"screen":    screenMessage{T: "screen", ID: 12, Bytes: base64.StdEncoding.EncodeToString([]byte("RFB 003.008\n"))},
+		"screenack": screenackMessage{T: "screenack", ID: 12},
+		"screenend": screenendMessage{T: "screenend", ID: 12},
+		"windows":   windowsMessage{T: "windows", Names: []string{"thr_01"}, Others: 1},
 	} {
 		if got := string(must(json.Marshal(message))); got != examples[name] {
 			t.Errorf("%s: marshals to %s, want %s", name, got, examples[name])
@@ -169,6 +184,20 @@ func TestPageMessages(t *testing.T) {
 	part, ok := parse([]byte(examples["part"]))
 	if !ok || part.kind != "part" || part.id != 14 || part.seq != 0 || string(part.text) != "<!doctype html>" || part.failed {
 		t.Errorf("the part's example parses to %+v", part)
+	}
+	for name, want := range map[string]string{"screen": "RFB 003.008\n", "screenack": "", "screenend": ""} {
+		if got, ok := parse([]byte(examples[name])); !ok || got.kind != name || got.id != 12 || got.seq != 0 || string(got.text) != want || got.failed {
+			t.Errorf("the %s's example parses to %+v", name, got)
+		}
+	}
+	if got, ok := parse([]byte(examples["screensize"])); !ok || got.kind != "screensize" || got.id != 12 || got.view != (size{990, 760}) {
+		t.Errorf("the screensize's example parses to %+v", got)
+	}
+	if _, ok := parse([]byte(`{"t":"screensize","id":12,"width":990}`)); ok {
+		t.Error("a screensize of no height parses")
+	}
+	if got, ok := parse([]byte(examples["which"])); !ok || got.kind != "which" {
+		t.Errorf("the which's example parses to %+v", got)
 	}
 	got, ok := parse([]byte(examples["answer"]))
 	if !ok || got.kind != "answer" || got.id != 3 || got.status != 200 || got.body != `{"ok":true}` {
@@ -232,10 +261,7 @@ func TestMessageBodies(t *testing.T) {
 		"hello":            helloMessage{T: "hello", V: 1, Chunk: defaultChunk, KeepMS: defaultKeepMS},
 		"a response chunk": resMessage{T: "res", ID: 7, Seq: 0, Of: 1, Part: "eyJvayI6eyJ0aXRsZSI6IkV4YW1wbGUifX0="},
 		"gone":             goneMessage{T: "gone", ID: 7},
-		"an image": imageMessage{T: "image", ID: 12, Seq: 3,
-			JPEG: "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q=="},
-		"uncast": uncastMessage{T: "uncast", ID: 12},
-		"bye":    byeMessage{T: "bye"},
+		"bye":              byeMessage{T: "bye"},
 	} {
 		if got := string(must(json.Marshal(message))); got != bodies[name] {
 			t.Errorf("%s: marshals to %s, want %s", name, got, bodies[name])
@@ -273,48 +299,6 @@ func must[T any](value T, err error) T {
 		panic(err)
 	}
 	return value
-}
-
-// Every event the vectors accept is read, alone and as many as one message
-// holds; every event they refuse is refused, and takes the message it is
-// in with it; a message of no event, or of one past the bound, is refused.
-func TestInputVectors(t *testing.T) {
-	all := loadFrameVectors(t)
-	if all.InFlight != castInputs {
-		t.Fatalf("the vectors hold %d input messages of a cast on their way; the driver %d", all.InFlight, castInputs)
-	}
-	v := all.Input
-	if v.MaxEvents != maxInputEvents || len(v.Accept) == 0 || len(v.Refuse) == 0 {
-		t.Fatalf("the vectors bound a message at %d events, the driver at %d; %d accepted, %d refused",
-			v.MaxEvents, maxInputEvents, len(v.Accept), len(v.Refuse))
-	}
-	list := func(events ...json.RawMessage) json.RawMessage { return must(json.Marshal(events)) }
-	for _, c := range v.Accept {
-		if _, ok := parseInput(list(c.Event)); !ok {
-			t.Errorf("%s: refused, want accepted: %s", c.Name, c.Event)
-		}
-		if _, ok := parseInput(list(c.Event, v.Refuse[0].Event)); ok {
-			t.Errorf("%s: a message with a refused event beside it was accepted", c.Name)
-		}
-	}
-	for _, c := range v.Refuse {
-		if _, ok := parseInput(list(c.Event)); ok {
-			t.Errorf("%s: accepted, want refused: %s", c.Name, c.Event)
-		}
-	}
-	most := make([]json.RawMessage, maxInputEvents+1)
-	for i := range most {
-		most[i] = v.Accept[i%len(v.Accept)].Event
-	}
-	if events, ok := parseInput(list(most[:maxInputEvents]...)); !ok || len(events) != maxInputEvents {
-		t.Errorf("a message of %d events was refused", maxInputEvents)
-	}
-	if _, ok := parseInput(list(most...)); ok {
-		t.Errorf("a message of %d events was accepted", maxInputEvents+1)
-	}
-	if _, ok := parseInput(list()); ok {
-		t.Error("a message of no event was accepted")
-	}
 }
 
 // The driver is started with its person as the vectors spell it: each

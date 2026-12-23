@@ -374,16 +374,15 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "browser_frames.json" => [
       {"apps/cyfr/test/opus/browser/frame_test.exs",
-       ~w(start max_to_host max_to_driver max_response put encode decode messages person)},
-      {"apps/cyfr/test/opus/browser/input_test.exs", ~w(input input_in_flight)},
+       ~w(start max_to_host max_to_driver max_response screen put encode decode messages person)},
       {"apps/cyfr/test/opus/browser_test.exs", ~w(plain_entry messages person)},
       {"apps/cyfr/test/aqua/reading_test.exs", ~w(person)},
-      {"apps/cyfr/assets/test/workspace_stream/stream.test.mjs", ~w(input input_in_flight)},
+      {"apps/cyfr/assets/test/browser_screen/browser_screen.test.mjs", ~w(screen)},
       {"apps/cyfr/assets/test/sdk/client.test.mjs", ~w(page_event)},
       {"apps/locus/keeper/cmd/cyfr-browser/frame_test.go",
-       ~w(start max_to_host max_to_driver max_response input_in_flight put call messages encode decode input person)},
+       ~w(start max_to_host max_to_driver max_response screen put call messages encode decode person)},
       {"tests/locus-backends-image/browser.py",
-       ~w(start max_to_host max_to_driver put call plain_entry encode decode messages person)}
+       ~w(start max_to_host max_to_driver screen put call plain_entry encode decode messages person)}
     ],
     "canvas_shape.json" => [
       {"apps/prima/test/prima/canvas/shape_test.exs",

@@ -67,7 +67,8 @@ defmodule Prism.Arrangement do
   # fixed pixels on an area of every height.
   @window %{w: 5000, h: 6800}
   @cascade %{x: 300, y: 100}
-  @browser_window %{x: 5800, y: 600, w: 4000, h: 6000}
+  # Wide, for the whole of a screen to be read in it.
+  @browser_window %{x: 3600, y: 600, w: 6200, h: 7000}
 
   @views [:browser, :playground]
 

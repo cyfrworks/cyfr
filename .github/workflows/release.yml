@@ -244,10 +244,11 @@ jobs:
           LOADED: cyfr-scan/${{ matrix.image }}:${{ steps.meta.outputs.arch }}
         run: scripts/ci/image-boots.sh "$IMAGE" "$LOADED"
 
-      # Aqua's browser on arm64: the image's Chromium headless shell is built
-      # for arm64 and starts with no public host, a person's tools never run
-      # in CYFR's place, and a public page loads in the browser at its first
-      # start. The pull request's image suite proves the rest on amd64.
+      # Aqua's browser on arm64: the image's Chromium is built for arm64 and
+      # starts with no public host, a person's tools never run in CYFR's
+      # place, and at the browser's first start its page shows on a person's
+      # screen and a public page loads. The pull request's image suite proves
+      # the rest on amd64.
       - name: Aqua's browser is in the image and loads a page
         if: matrix.image == 'cyfr-locus' && matrix.platform == 'linux/arm64'
         env:
