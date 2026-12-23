@@ -8,7 +8,6 @@ package main
 import (
 	"cmp"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -121,7 +120,7 @@ type driver struct {
 	harnessCommand []string
 	c              *brainwire.Conn
 	// socketName is the tool socket's name, stub CYFR's MCP server, and
-	// server the name it takes in this start's session (session.go).
+	// server the name it takes in this start's session (binding).
 	socketName, stub, server string
 	// answerWait, listWait, offerWait and leaveWait are the driver's bounds
 	// (the constants).
@@ -283,7 +282,7 @@ func (d *driver) unlistedAccess() string {
 }
 
 // start holds the start to what the program takes, names CYFR's server
-// beside the person's own where it has tools, and then starts the program
+// where it has tools, and then starts the program
 // and in it the session (begin). A configuration the program cannot honour
 // ends the driver: an access the driver does not list, tools past the
 // profile's budget, tools at a version that cannot keep them apart from the
@@ -316,27 +315,12 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 	switch {
 	case len(d.tools) == 0:
 		return d.begin(s, "")
-	case binds.servers != nil:
-		return d.apart(func(stop <-chan struct{}) func() error {
-			servers, err := d.personsServers(stop)
-			return func() error {
-				switch {
-				case errors.Is(err, brainwire.ErrNotStarted):
-					// The listing is the program's first run: Spawn has said why
-					// on the driver's standard error.
-					return brainwire.Fail(1, brainwire.WhyUnrunnable, "")
-				case err != nil:
-					return brainwire.Fail(1, brainwire.WhyServersUnlisted, d.p.title+" did not list its MCP servers, so no name for CYFR's could be chosen beside the person's own: "+err.Error())
-				}
-				return d.begin(s, serverFor(servers))
-			}
-		})
-	case binds.prefix == "":
+	case binds.name == nil:
 		return brainwire.Fail(1, brainwire.WhyUnsupported, d.p.title+" has no documented way to keep CYFR's tools apart from the person's own servers")
 	case d.before(binds.from):
 		return brainwire.Fail(1, brainwire.WhyOutdated, fmt.Sprintf("%s %s may hide one MCP server behind another of its name; CYFR's tools need %d.%d.%d or later", d.p.title, d.c.Version(), binds.from[0], binds.from[1], binds.from[2]))
 	}
-	return d.begin(s, binds.prefix+brainwire.RandomHex(8))
+	return d.begin(s, binds.name())
 }
 
 // begin starts the program, with the tool socket bound under the server

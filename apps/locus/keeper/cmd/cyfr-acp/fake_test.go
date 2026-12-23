@@ -147,10 +147,6 @@ import (
 // FAKE_DELETE refuses a delete (`refuse`), answers one {} and keeps the
 // session (`keeps`), or never answers one (`silent`).
 // FAKE_SILENT_SELECT never answers a model's selection.
-//
-// Run with OpenCode's own words for its configuration (`debug config
-// --standalone`) it prints the servers FAKE_SERVERS names, a comma between
-// each, and FAKE_SERVERS_FAIL prints what is no configuration.
 const fakeEnv = "CYFR_FAKE_ACP"
 
 const stderrCanary = "FAKE-STDERR-CANARY Antigravity writes this to its stderr"
@@ -182,8 +178,6 @@ func fakeACP() int {
 	args := os.Args[1:]
 	words := strings.Join(args, " ")
 	switch {
-	case strings.HasSuffix(words, "debug config --standalone"):
-		return fakeServers()
 	case strings.HasPrefix(words, strings.Join(agyRemoval[:2], " ")):
 		return fakeClean(home, args[2:])
 	}
@@ -544,7 +538,7 @@ func fakeACP() int {
 		case oc && strings.Contains(words, "executes"):
 			// Three calls of CYFR's, one after another, inside one execute.
 			update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call_execs", "name": "execute", "title": "execute", "status": "in_progress",
-				"kind": "other", "rawInput": map[string]any{"code": "for (const n of [1, 2, 3]) await tools.cyfr.files({n})"}})
+				"kind": "other", "rawInput": map[string]any{"code": "for (const n of [1, 2, 3]) await tools.cyfrbuiltin.files({n})"}})
 			answers := []string{}
 			for n := 1; n <= 3; n++ {
 				var result toolsock.Result
@@ -562,7 +556,7 @@ func fakeACP() int {
 				"kind": "other", "rawInput": map[string]any{}}
 			update(call)
 			call["sessionUpdate"], call["status"] = "tool_call_update", "in_progress"
-			call["rawInput"] = map[string]any{"code": "return await tools.cyfr.files({path: 'notes.txt'})"}
+			call["rawInput"] = map[string]any{"code": "return await tools.cyfrbuiltin.files({path: 'notes.txt'})"}
 			update(call)
 			var result toolsock.Result
 			if err := toolsock.Ask(state.socket, toolsock.Request{Op: "call", Name: "files", Arguments: json.RawMessage(`{"path":"notes.txt"}`)}, &result); err != nil {
@@ -1291,26 +1285,6 @@ func fakeServer(params map[string]any) string {
 func fakeCall(server, id, arguments string) map[string]any {
 	return map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "name": "call_mcp_tool", "status": "in_progress", "kind": "execute",
 		"title": "MCP Tool files", "rawInput": json.RawMessage(fmt.Sprintf(`{"Arguments":%s,"ServerName":%q,"ToolName":"files"}`, arguments, server))}
-}
-
-// fakeServers prints OpenCode's configuration documents (`debug config`),
-// with the servers FAKE_SERVERS names.
-func fakeServers() int {
-	if os.Getenv("FAKE_SERVERS_FAIL") != "" {
-		fmt.Println("something that is no configuration")
-		return 0
-	}
-	servers := map[string]any{}
-	for _, n := range strings.Split(os.Getenv("FAKE_SERVERS"), ",") {
-		if n != "" {
-			servers[n] = map[string]any{"type": "local", "command": []string{"x"}, "environment": map[string]any{"TOKEN": "***"}}
-		}
-	}
-	docs := []any{map[string]any{"type": "document", "path": "/home/x/.config/opencode/opencode.json", "info": map[string]any{"mcp": map[string]any{"servers": servers}}},
-		map[string]any{"type": "directory", "path": "/home/x/.config/opencode"}}
-	line, _ := json.MarshalIndent(docs, "", "  ")
-	fmt.Println(string(line))
-	return 0
 }
 
 // agyFailureText is the chunk agy 1.5.16, 1.5.26 and 1.6.1 each wrote for a

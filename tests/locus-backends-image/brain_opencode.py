@@ -25,8 +25,7 @@ exactly its members.
   at a time and gone after: that it is there, its version, and
   the providers it lists a key of.
 - A start makes a session of OpenCode's own id form with CYFR's server,
-  named `cyfr-2` since the program lists a server of the person's own
-  named `cyfr`, its model and effort set as the session's config options,
+  named `cyfrbuiltin`, its model and effort set as the session's config options,
   and `started` names it once the stub has listed the start's tools; the
   session keeps the start's instructions whole, a block for the assistant
   alone, and then the job, in that order, in its first prompt; a post is a
@@ -87,9 +86,8 @@ OWNER = owner_of("brain-opencode")
 HOME = "mcp_brain-opencode"
 FAKE = "fake-opencode.mjs"
 PROGRAM = {"name": "brain", "command": f"cyfr-opencode node /probe/{FAKE}", "env": {}, "home": "kept"}
-# The person's own server `cyfr`, as fake-opencode.mjs lists it, so CYFR's
-# takes the next name.
-RELAY = "cyfr-2"
+# The one name CYFR's server takes in OpenCode.
+RELAY = "cyfrbuiltin"
 PREAMBLE = "Your current instructions, in place of any given earlier in this session:\n"
 CANARIES = ("FAKE-STDERR-CANARY", "FAKE-FOLDER-CANARY", "FAKE-SIGNIN-CANARY")
 FILES = {
@@ -246,7 +244,7 @@ def main():
                and f"session {first}, opened by new, model probe/think, effort medium, mode build, tools tools.{RELAY}.files, "
                    f"earlier 0, texts {json.dumps(['[assistant] ' + PREAMBLE + SYSTEM, 'say hello'], separators=(',', ':'))}." in said[0],
                "the reply streams and is said whole; the session runs the start's model and effort, the build mode, "
-               "CYFR's tools through its server under a name the person's own server does not have, and the session "
+               "CYFR's tools through its server under its one name, and the session "
                "keeps the instructions whole, for the assistant alone, and then the job, in that order", said)
         expect([(e["name"], e["phase"]) for e in turn if e["t"] == "own"] == [("read", "start"), ("read", "end")],
                "the program's own tool is shown by its name", turn)

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -277,8 +278,9 @@ func theirsAsked(t *testing.T, s *wireSession, names []string, shown func(name s
 // longer, shorter, and differing by a dot, a dash, an underscore or case.
 func near(server string) []string {
 	swap := func(from, to string) string { return strings.Replace(server, from, to, 1) }
-	return []string{server + "0", server + "-x", server + ".x", server + "_x", server[:len(server)-1],
+	names := []string{server + "0", server + "-x", server + ".x", server + "_x", server[:len(server)-1],
 		swap("-", "."), swap("-", "_"), swap("-", ""), strings.ToUpper(server), strings.ToUpper(server[:1]) + server[1:]}
+	return slices.DeleteFunc(names, func(name string) bool { return name == server })
 }
 
 // The one question the driver settles: Antigravity's prompt for a call of
@@ -299,38 +301,24 @@ func TestOnlyCYFRsOwnServerIsSettled(t *testing.T) {
 }
 
 // OpenCode spells a tool `<server>_<tool>`, each character but a letter, a
-// digit, `_` and `-` made `_` (its MCP servers page, Names). Beside a
-// person's server `cyfr.demo`, whose tool OpenCode spells `cyfr_demo_files`,
-// CYFR's server takes a name no spelling of the person's can match; its
-// tool's call, spelled exactly, is settled, and every other is the person's
-// to answer, a server of a near name or a tool of CYFR's server that is not
+// digit, `_` and `-` made `_` (its MCP servers page, Names). A
+// call of CYFR's server's tool, spelled exactly, is settled, and every other
+// is the person's to answer, a server of a near name or a tool of CYFR's server that is not
 // one of the start's among them.
 func TestOnlyCYFRsOwnServerIsSettledOnOpenCode(t *testing.T) {
-	t.Setenv("FAKE_SERVERS", "cyfr.demo")
 	s := startOpenCode(t, "")
 	freshOpenCode(s, map[string]any{})
 	postText(s, "stp_ours", "trn_1", "ourcall")
 	got := s.until("idle")
 	said := saidOf(got)
 	server := said[strings.LastIndex(said, " ")+1:]
-	if len(ofType(got, "question")) != 0 || !strings.Contains(said, `"optionId":"allow"`) || server != "cyfr-2" {
-		t.Fatalf("the call of CYFR's server, which is not cyfr beside cyfr.demo, is let through by the program's allow-once option: %v", got)
+	if len(ofType(got, "question")) != 0 || !strings.Contains(said, `"optionId":"allow"`) || server != "cyfrbuiltin" {
+		t.Fatalf("the call of CYFR's server is let through by the program's allow-once option: %v", got)
 	}
 	spelled := func(name string) string {
 		return regexp.MustCompile(`[^A-Za-z0-9_-]`).ReplaceAllString(name, "_") + "_files"
 	}
-	theirsAsked(t, s, append([]string{"cyfr.demo", "cyfr", "cyfr_demo", "cyfr-2_other"}, near(server)...), spelled)
-}
-
-// CYFR's server takes a name no server of the person's is spelled as, nor
-// begins as, nor is the start of, as OpenCode spells a tool's name.
-func TestCYFRsServerTakesNoSpellingOfThePersons(t *testing.T) {
-	for listed, want := range map[string]string{"": "cyfr", "cyfr": "cyfr-2", "cyfr.demo": "cyfr-2", "cyfr demo": "cyfr-2",
-		"cyfr_demo,cyfr-2": "cyfr-3", "cyfr-2.x,cyfr": "cyfr-3", "CYFR": "cyfr", "cyfrdemo": "cyfr", "cyfr-": "cyfr"} {
-		if got := serverFor(strings.Split(listed, ",")); got != want {
-			t.Errorf("beside %q: %q, not %q", listed, got, want)
-		}
-	}
+	theirsAsked(t, s, append([]string{"cyfr.demo", "cyfr", "cyfr_demo"}, near(server)...), spelled)
 }
 
 // Cursor is given no server of CYFR's, so every server's call is the

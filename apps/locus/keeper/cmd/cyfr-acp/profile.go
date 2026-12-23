@@ -7,6 +7,7 @@ package main
 
 import (
 	"encoding/json"
+	"regexp"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
@@ -38,7 +39,7 @@ type profile struct {
 	// advertises no `systemPrompt`.
 	audience bool
 	// binds is how CYFR's tools are bound in a session, beside the person's
-	// own servers and none of them replaced (session.go).
+	// own servers.
 	binds binding
 	// forget removes a session by a documented command of the program's;
 	// nil for one that does by ACP's session/delete, where it advertises it.
@@ -80,16 +81,13 @@ type nativeAccess struct{ mode string }
 
 // binding is how CYFR's server is kept apart from the person's own.
 type binding struct {
-	// servers are the words after the row's command with which the program
-	// prints its configuration, whose servers `names` reads: CYFR's takes a
-	// name none of them has.
-	servers []string
-	names   func(out []byte) ([]string, bool)
+	// name is CYFR's server's in a start, nil for a program with no
+	// documented way to keep the two apart.
+	name func() string
 	// from is the first version whose own documented rule keeps a client's
-	// server and one of the person's from hiding each other, and prefix
-	// what CYFR's then takes a name of. An earlier version is given no tools.
-	from   [3]int
-	prefix string
+	// server and one of the person's from hiding each other. An earlier
+	// version is given no tools.
+	from [3]int
 }
 
 // profiles are the programs the driver runs as, by the name it runs under.
@@ -132,7 +130,7 @@ var antigravity = &profile{
 	// client the name it gave (1.5.26, 1.6.1), so CYFR's takes one no other
 	// server can hold, made up for each process: a call is CYFR's by exactly
 	// that name (mcpCall), and never one of the person's.
-	binds:   binding{from: [3]int{1, 5, 26}, prefix: "cyfr-tools-"},
+	binds:   binding{from: [3]int{1, 5, 26}, name: func() string { return "cyfr-tools-" + brainwire.RandomHex(8) }},
 	forget:  agyForget,
 	forgets: [3]int{1, 5, 19},
 	mcpCall: func(_ *driver, name string, input json.RawMessage) (string, string, bool) {
@@ -177,17 +175,16 @@ var opencode = &profile{
 		SignIn:  brainwire.SignIn{Words: []string{"acp", "--login"}},
 		Account: openCodeAccount},
 	audience: true,
-	// It prints each configuration document it reads, the folder's and the
-	// home's, each server under `mcp.servers` by name, every secret value
-	// masked, and leaves no server of its own running. A client's server
-	// replaces a configured one of its name.
-	binds: binding{servers: []string{"debug", "config", "--standalone"}, names: openCodeServers},
+	// A client's server replaces a configured one of its name (2.4.1,
+	// 2.6.7), and the name is letters and digits alone, which OpenCode spells
+	// as they are (openCodeName): what is bound under it is CYFR's.
+	binds: binding{name: func() string { return openCodeServer }},
 	// A call of CYFR's is one whose name is, exactly, the name OpenCode
 	// spells for one of the start's tools on CYFR's server (openCodeName);
 	// any other, a person's server's whatever its name, is not.
 	mcpCall: func(d *driver, name string, _ json.RawMessage) (string, string, bool) {
 		for _, t := range d.tools {
-			if d.server != "" && name == openCodeName(d.server)+"_"+openCodeName(t.Name) {
+			if d.server != "" && name == d.server+"_"+openCodeName(t.Name) {
 				return d.server, t.Name, true
 			}
 		}
@@ -247,27 +244,16 @@ func openCodeFailure(raw json.RawMessage, now time.Time) (string, int64) {
 	return "", 0
 }
 
-// openCodeServers are the servers' names under `mcp.servers` in each
-// configuration document `debug config` prints.
-func openCodeServers(out []byte) ([]string, bool) {
-	var sources []struct {
-		Info struct {
-			MCP struct {
-				Servers map[string]json.RawMessage `json:"servers"`
-			} `json:"mcp"`
-		} `json:"info"`
-	}
-	if json.Unmarshal(out, &sources) != nil || sources == nil {
-		return nil, false
-	}
-	names := []string{}
-	for _, s := range sources {
-		for name := range s.Info.MCP.Servers {
-			names = append(names, name)
-		}
-	}
-	return names, true
-}
+// openCodeServer is the name CYFR's server takes in OpenCode: letters and
+// digits alone, and not one a person gives a server of their own.
+const openCodeServer = "cyfrbuiltin"
+
+// openCodeUnnamed are the characters OpenCode replaces with `_` in a tool's
+// name: all but letters, digits, `_` and `-` (its MCP servers page, Names).
+var openCodeUnnamed = regexp.MustCompile(`[^A-Za-z0-9_-]`)
+
+// openCodeName is a tool's name as OpenCode spells it in `<server>_<tool>`.
+func openCodeName(name string) string { return openCodeUnnamed.ReplaceAllString(name, "_") }
 
 // cursor is Cursor's agent, `cursor-agent acp`, which Cursor's installer
 // puts in `~/.local/share/cursor-agent/versions/` as a tree, linked from

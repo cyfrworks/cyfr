@@ -706,16 +706,24 @@ func TestTwoDriversAtOnceEachAnswerTheirOwnSession(t *testing.T) {
 // A stub that never lists CYFR's tools fails the start, saying so on the
 // driver's standard error, at the listing's bound.
 func TestAStubThatNeverListsFailsTheStart(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv(fakeEnv, "1")
-	t.Setenv("FAKE_NO_LIST", "1")
-	s := startDriverWith(t, antigravity, home, func(d *driver) { d.listWait = 300 * time.Millisecond })
-	s.expect("hello")
-	s.send(startCommand("", map[string]any{}, filesTool))
-	if status := s.exit(); status != 1 || strings.Contains(s.output(), `"started"`) ||
-		!strings.Contains(s.stderr.String(), "CYFR's tools did not reach Antigravity") {
-		t.Fatalf("no listing ends the driver with its words: %d %q", status, s.stderr.String())
+	for _, c := range []struct {
+		p    *profile
+		fake string
+	}{{antigravity, ""}, {opencode, "1"}} {
+		t.Run(c.p.title, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv(fakeEnv, "1")
+			t.Setenv("FAKE_OPENCODE", c.fake)
+			t.Setenv("FAKE_NO_LIST", "1")
+			s := startDriverWith(t, c.p, home, func(d *driver) { d.listWait = 300 * time.Millisecond })
+			s.expect("hello")
+			s.send(startCommand("", map[string]any{}, filesTool))
+			if status := s.exit(); status != 1 || strings.Contains(s.output(), `"started"`) || s.why() != "unanswered" ||
+				!strings.Contains(s.stderr.String(), "CYFR's tools did not reach "+c.p.title) {
+				t.Fatalf("no listing ends the driver with its words: %d %q", status, s.stderr.String())
+			}
+		})
 	}
 }
 
