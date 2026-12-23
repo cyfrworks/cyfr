@@ -1009,7 +1009,7 @@ defmodule PrismWeb.SchedulesLive do
 
     cond do
       f(sched, :reference) == @aqua_line -> room
-      f(sched, :wake) -> "Wakes #{f(sched, :maker) || "Aqua"} when it finds news. #{room}"
+      f(sched, :wake) -> "Wakes Aqua when it finds news. #{room}"
       true -> nil
     end
   end
