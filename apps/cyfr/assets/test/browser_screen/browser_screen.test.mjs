@@ -241,7 +241,7 @@ function view(over = {}) {
   env.load ??= async () => ({RFB, Keyboard})
   const element = () => ({handlers: {}, addEventListener(name, fn) { this.handlers[name] = fn }, removeEventListener() {}})
   const screen = {...element(), clientWidth: 0, clientHeight: 0}
-  const area = {...element(), value: "", setSelectionRange() {}, focus() {}, blur() {}}
+  const area = {...element(), value: "", setSelectionRange() {}, focus() { this.focused = true }, blur() {}}
   const line = {textContent: ""}
   const el = {
     ...element(),
@@ -264,6 +264,7 @@ function view(over = {}) {
   }
   const act = async (name) => {
     const button = {dataset: {browserAct: name}}
+    area.focused = false
     el.handlers.click({target: {closest: () => button}})
     await new Promise(setImmediate)
   }
@@ -274,7 +275,7 @@ function view(over = {}) {
     hook.updated()
     env.resized()
   }
-  return {env, hook, clients, pushed, events, show, act, screen, line, stands}
+  return {env, hook, clients, pushed, events, show, act, screen, area, line, stands}
 }
 
 test("the page follows the connection the view names, and takes nothing of another", async () => {
@@ -369,11 +370,12 @@ test("what Aqua's browser copies is the person's own copy only just after they p
   assert.deepEqual(env.wrote, ["the person's"])
 })
 
-test("the Paste button pastes what the person copied, and says so when their browser does not let it", async () => {
-  const {clients, act, line, show} = view({readText: async () => "correct horse"})
+test("the Paste button pastes what the person copied, the next key going there too, and says so when their browser does not let it", async () => {
+  const {clients, act, area, line, show} = view({readText: async () => "correct horse"})
   await show("a1")
   await act("paste")
   assert.equal(clients[0].pasted, "correct horse")
+  assert.equal(area.focused, true)
   assert.equal(line.textContent, "")
 
   const refused = view({readText: async () => { throw new Error("denied") }})

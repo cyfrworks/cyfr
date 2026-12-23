@@ -427,8 +427,10 @@ export const BrowserScreen = (env) => ({
     area.focus({preventScroll: true})
   },
 
+  // The keys go to Aqua's browser again after it, not to the button.
   async pasteHere() {
     const typing = this.typing
+    this.area().focus({preventScroll: true})
     try {
       const text = await env.readText()
       if (typing && this.typing === typing) typing.paste(text)
