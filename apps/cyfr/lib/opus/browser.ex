@@ -124,8 +124,8 @@ defmodule Opus.Browser do
   shows it, and until then its presses are refused.
 
   An address can carry a secret. The tabs are in this process, whose
-  status shows no byte (`format_status/1`), and in the thread's row, and
-  are handed to nobody but the driver.
+  status and debug log show none of their bytes (`Opus.Programs.Output`),
+  and in the thread's row, and are handed to nobody but the driver.
 
   ## A window whose thread is archived or deleted
 
@@ -1235,16 +1235,16 @@ defmodule Opus.Browser do
     do: {:stop, :normal, answer_all(%{state | starting: nil}, {:error, :unavailable})}
 
   # The page of a window to be made again was read, or could not be.
-  def handle_info({ref, read}, state) when is_map_key(state.reading, ref) do
+  def handle_info({ref, restore}, state) when is_map_key(state.reading, ref) do
     Process.demonitor(ref, [:flush])
-    {{window, kept}, reading} = Map.pop(state.reading, ref)
-    {:noreply, restore(%{state | reading: reading}, window, kept, read)}
+    {_not_loaded, state} = pop_in(state.reading[ref])
+    {:noreply, send_request(state, restore)}
   end
 
   def handle_info({:DOWN, ref, :process, _pid, _reason}, state)
       when is_map_key(state.reading, ref) do
-    {{window, kept}, reading} = Map.pop(state.reading, ref)
-    {:noreply, restore(%{state | reading: reading}, window, kept, :none)}
+    {not_loaded, state} = pop_in(state.reading[ref])
+    {:noreply, send_request(state, not_loaded)}
   end
 
   # The watch's viewer is gone.
@@ -1860,7 +1860,7 @@ defmodule Opus.Browser do
          tabs,
          &match?(%{"url" => url, "by" => by} when is_binary(url) and is_binary(by), &1)
        ),
-       do: put_in(state.tabs[window], %{"tabs" => tabs, "front" => front}),
+       do: put_in(state.tabs[window], json(%{"tabs" => tabs, "front" => front})),
        else: state
   end
 
@@ -2035,7 +2035,7 @@ defmodule Opus.Browser do
           op in ["open", "page", "restore"],
           do: window
 
-    Enum.uniq(state.windows ++ asked ++ for({_ref, {window, _kept}} <- state.reading, do: window))
+    Enum.uniq(state.windows ++ asked ++ for({_ref, restore} <- state.reading, do: restore.window))
   end
 
   # A window is in use while the person watches it or something of Aqua's
@@ -2054,7 +2054,7 @@ defmodule Opus.Browser do
     do:
       Enum.any?(state.pending, fn {_id, request} ->
         request.kind in [:putaway, :restore] and request.window == window
-      end) or Enum.any?(state.reading, &match?({_ref, {^window, _kept}}, &1))
+      end) or Enum.any?(state.reading, &match?({_ref, %{window: ^window}}, &1))
 
   defp put_away(state, window, why),
     do:
@@ -2074,14 +2074,16 @@ defmodule Opus.Browser do
          %{window: window, page: page},
          %{"put" => %{"tincture" => reference}} = kept
        ) do
-    %Task{ref: ref} = Task.async(fn -> page.(reference) end)
-    %{state | reading: Map.put(state.reading, ref, {window, kept})}
+    %Task{ref: ref} = Task.async(fn -> restore(window, kept, page.(reference)) end)
+    %{state | reading: Map.put(state.reading, ref, restore(window, kept, :none))}
   end
 
-  defp make_again(state, %{window: window}, kept), do: restore(state, window, kept, :none)
+  defp make_again(state, %{window: window}, kept),
+    do: send_request(state, restore(window, kept, :none))
 
-  # Its calls are the turn's that put it.
-  defp restore(state, window, kept, page) do
+  # The request that makes `window` again, with `page` or its own not
+  # loaded. The page's calls are the turn's that put it.
+  defp restore(window, kept, page) do
     {manifest, put} =
       case page do
         {:ok, %{files: _} = put} ->
@@ -2094,18 +2096,15 @@ defmodule Opus.Browser do
           {%{}, %{upload: nil}}
       end
 
-    args = kept |> Map.take(["tabs", "front"]) |> Map.merge(manifest)
-
-    send_request(
-      state,
-      Map.merge(put, %{
-        kind: :restore,
-        window: window,
-        op: "restore",
-        args: Programs.Output.new(Jason.encode!(args))
-      })
-    )
+    Map.merge(put, %{
+      kind: :restore,
+      window: window,
+      op: "restore",
+      args: kept |> Map.take(["tabs", "front"]) |> Map.merge(manifest) |> json()
+    })
   end
+
+  defp json(map), do: Programs.Output.new(Jason.encode!(map))
 
   # What waited for `window` hears why it was not made.
   defp not_made(state, window, {:error, reason} = refused) do
@@ -2122,7 +2121,8 @@ defmodule Opus.Browser do
   # nothing when it was closed on purpose, which the driver tells as none. A
   # page an installed tincture showed is kept by its reference.
   defp keep(state, window) do
-    with %{"tabs" => tabs} = told <- state.tabs[window] do
+    with %Programs.Output{bytes: bytes} <- state.tabs[window] do
+      %{"tabs" => tabs} = told = Jason.decode!(bytes)
       made = if Enum.any?(tabs, &made?/1), do: installed(state, window), else: %{}
       kept = if tabs != [], do: Map.merge(told, made)
       _ = Arca.BrowserTabs.put(actor(state), window, kept)

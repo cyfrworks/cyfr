@@ -2778,15 +2778,15 @@ defmodule Opus.BrowserTest do
           open!(ctx, lineage, "https://example.com/")
           holder = holder(ctx)
           :ok = :sys.log(holder, true)
-          :ok = Driver.tabs(driver, win, [{@bank, "person"}])
-          told!(ctx, win, 1)
+          :ok = Driver.tabs(driver, win, [{"https://example.com/", "aqua"}, {@bank, "person"}])
+          told!(ctx, win, 2)
           status = inspect(:sys.get_status(holder), limit: :infinity, printable_limit: :infinity)
           refute status =~ "s3cr3t"
           put_away!(ctx, [win])
           assert {:ok, _} = call(ctx, lineage, "read")
         end)
 
-      assert kept(ctx, win) == {[{@bank, "person"}], 0}
+      assert kept(ctx, win) == {[{"https://example.com/", "aqua"}, {@bank, "person"}], 0}
       refute log =~ "s3cr3t"
       queries = for {:query, meta} <- drain(), do: meta
       assert queries != []
@@ -2817,10 +2817,8 @@ defmodule Opus.BrowserTest do
     defp told!(ctx, window, count) do
       eventually(
         fn ->
-          match?(
-            %{"tabs" => tabs} when length(tabs) == count,
-            :sys.get_state(holder(ctx)).tabs[window]
-          )
+          told = :sys.get_state(holder(ctx)).tabs[window]
+          told != nil and length(Jason.decode!(told.bytes)["tabs"]) == count
         end,
         "the holder to hear of the tabs"
       )
