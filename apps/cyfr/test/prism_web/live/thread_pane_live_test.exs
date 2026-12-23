@@ -2419,7 +2419,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     thread: thread
   } do
     html = render(open_pane(conn, athanor, thread))
-    assert html =~ "Aqua or the crew member this thread is on"
+    assert html =~ "Its posts, attached files and turns are removed"
     refute html =~ "autofocus"
     refute html =~ ~r/\bagent\b/
     refute html =~ "A.Q.U.A."
