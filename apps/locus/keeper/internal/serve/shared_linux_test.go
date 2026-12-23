@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -95,6 +96,77 @@ func knock() int {
 		fmt.Println(tool.Name)
 	}
 	return 0
+}
+
+// dig makes a folder in a folder from dir on, a file in each, until the
+// machine refuses the program a longer path, and prints how long it came.
+func dig(dir string) int {
+	long := len(dir)
+	err := os.Chdir(dir)
+	for _, name := range []string{strings.Repeat("d", 200), "d"} {
+		for err == nil && long < 16<<10 {
+			if err = os.Mkdir(name, 0o700); err == nil {
+				err = os.Chdir(name)
+			}
+			if err == nil {
+				long += 1 + len(name)
+				err = os.WriteFile("f", nil, 0o600)
+			}
+		}
+		if !errors.Is(err, unix.ENAMETOOLONG) {
+			break
+		}
+		err = nil
+	}
+	fmt.Println(long)
+	return 0
+}
+
+// wait becomes argv once there is no file at path.
+func wait(path string, argv []string) int {
+	for {
+		if _, err := os.Stat(path); err != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	fmt.Fprintln(os.Stderr, unix.Exec(argv[0], argv[1:], os.Environ()))
+	return 1
+}
+
+// holdHelpers has every helper that works on a person's disk wait, once it
+// runs, until goOn: a removal of as many files as a test wants. A keeper that
+// waits for one half a minute fails the test.
+func (k *keeper) holdHelpers(t *testing.T) (goOn func()) {
+	t.Helper()
+	hold := filepath.Join(filepath.Dir(k.helper), "hold")
+	if err := os.WriteFile(hold, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	k.s.homeHelper = []string{k.helper, "wait", hold, k.s.self, "cyfr-locus", "home"}
+	over := time.AfterFunc(30*time.Second, func() {
+		t.Error("the keeper waits for a helper that is not done")
+		_ = os.Remove(hold)
+	})
+	goOn = func() { over.Stop(); _ = os.Remove(hold) }
+	t.Cleanup(goOn)
+	return goOn
+}
+
+// heldHelper waits until one helper of uid waits, another than not.
+func heldHelper(t *testing.T, uid, not int) (pid int) {
+	t.Helper()
+	eventually(t, fmt.Sprintf("one helper of uid %d's to wait", uid), func() bool {
+		got := running(t, uid, "\x00wait\x00")
+		if len(got) > 1 {
+			t.Fatalf("%d helpers work on uid %d's disk at once", len(got), uid)
+		}
+		if len(got) == 1 {
+			pid = got[0]
+		}
+		return len(got) == 1 && pid != not
+	})
+	return pid
 }
 
 // people is a kept keeper with two people, each with a disk: one with two
@@ -298,11 +370,19 @@ func (c *talk) ended(t *testing.T) map[string]any {
 // holders are the processes that hold a network of the person's of uid.
 func holders(t *testing.T, uid int) []int {
 	t.Helper()
+	return running(t, uid, "cyfr-locus\x00stage\x00hold\x00")
+}
+
+// running are the processes of uid whose command line has words in it.
+func running(t *testing.T, uid int, words string) []int {
+	t.Helper()
 	var out []int
-	for _, pid := range pidsOf(t, uid, "exe") {
-		cmdline, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
-		if err == nil && string(cmdline) == "cyfr-locus\x00stage\x00hold\x00" {
-			out = append(out, pid)
+	for _, comm := range []string{"exe", "cyfr-locus-test"} {
+		for _, pid := range pidsOf(t, uid, comm) {
+			cmdline, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
+			if err == nil && strings.Contains(string(cmdline), words) {
+				out = append(out, pid)
+			}
 		}
 	}
 	return out
@@ -317,21 +397,26 @@ func (p *people) holder(t *testing.T, uid int) int {
 	return got[0]
 }
 
-// left is what stands of what people's sessions share: the folders of
-// temporary files on their disks, the processes that hold their networks,
-// the routes the guard still has and the groups in the role's work.
+// folders are those of temporary files on the disk of the home at path.
+func folders(t *testing.T, path string) []string {
+	t.Helper()
+	var out []string
+	entries, err := os.ReadDir(filepath.Join(filepath.Dir(filepath.Dir(path)), home.SharedDir))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		out = append(out, "folder "+e.Name())
+	}
+	return out
+}
+
+// left is what stands of what people's sessions share but for their
+// temporary files: the processes that hold their networks, the routes the
+// guard still has and the groups in the role's work.
 func (p *people) left(t *testing.T) []string {
 	t.Helper()
 	var out []string
-	for _, h := range []string{p.one, p.other} {
-		entries, err := os.ReadDir(filepath.Join(filepath.Dir(filepath.Dir(h)), home.SharedDir))
-		if err != nil && !os.IsNotExist(err) {
-			t.Fatal(err)
-		}
-		for _, e := range entries {
-			out = append(out, "folder "+e.Name())
-		}
-	}
 	for _, uid := range []int{oneUID, otherUID} {
 		for _, pid := range holders(t, uid) {
 			out = append(out, "holder "+strconv.Itoa(pid))
@@ -354,11 +439,14 @@ func (p *people) left(t *testing.T) []string {
 	return out
 }
 
+// nothingLeft is that, with nobody's session open, and waits for their
+// temporary files to go, which no session's end does.
 func (p *people) nothingLeft(t *testing.T) {
 	t.Helper()
 	if left := p.left(t); len(left) > 0 {
 		t.Fatalf("with nobody's session open there is still %q", left)
 	}
+	eventually(t, "people's temporary files to go", func() bool { return len(folders(t, p.one))+len(folders(t, p.other)) == 0 })
 }
 
 // starter runs what it is given on a thread of its own that starts processes
@@ -721,6 +809,7 @@ func (p *people) waitLeft(t *testing.T) {
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		left := p.left(t)
 		if len(left) == 0 {
+			p.nothingLeft(t)
 			return
 		}
 		if time.Now().After(deadline) {
@@ -911,8 +1000,105 @@ func TestTheHolderOfANetworkIsChargedToItsPerson(t *testing.T) {
 	p.nothingLeft(t)
 }
 
-// The temporary files a keeper that was killed left are removed at the next
-// one's start, whatever their modes, and nothing else on a disk is.
+// Nobody waits for a person's temporary files to go. While they are still
+// being removed their last session is over, another person's starts and ends,
+// and their own next one begins with an empty /tmp. Its end ends the removal
+// under way with every process of theirs, and another goes on with it, one at
+// a time.
+func TestNobodyWaitsForTemporaryFilesToGo(t *testing.T) {
+	p := twoPeople(t)
+	a := p.open(t, "a", p.one)
+	a.do(t, "echo old > /tmp/note")
+	goOn := p.holdHelpers(t)
+	a.end(t)
+	first := heldHelper(t, oneUID, 0)
+	b := p.open(t, "b", p.other)
+	b.do(t, "echo other > /tmp/note")
+	b.end(t)
+	c := p.open(t, "c", p.one)
+	if got := c.file(t, "/tmp/note"); got != "absent" {
+		t.Errorf("the next session reads the last one's file as %q", got)
+	}
+	c.do(t, "echo new > /tmp/note")
+	c.end(t)
+	heldHelper(t, oneUID, first)
+	heldHelper(t, otherUID, 0)
+	if left := append(p.left(t), folders(t, p.one)...); len(left) != 2 {
+		t.Errorf("while the removal waits there is %q, want the person's two folders", left)
+	}
+	goOn()
+	p.nothingLeft(t)
+}
+
+// A role that ends has its sessions' temporary files removed after it: it
+// starts again without waiting for them, and the other role's session runs on.
+func TestARolesEndDoesNotWaitForTemporaryFilesToGo(t *testing.T) {
+	rk := newRolesKeeper(t, nil)
+	rk.routed("beta")
+	if err := rk.s.loadDisks(); err != nil {
+		t.Fatal(err)
+	}
+	rk.start(t)
+	alpha, beta := rk.roles["alpha"], rk.roles["beta"]
+	alphaSpawn, _, _ := alpha.spawn(t, "a1")
+	for _, step := range []struct{ request, want string }{
+		{`{"v":13,"type":"home_make","id":"m","athanor":"ath_one","home":"vlt_one"}`, protocol.TypeHomeMade},
+		{`{"v":13,"type":"place","id":"b1","kind":"program","athanor":"ath_one"}`, protocol.TypePlaced},
+		{`{"v":13,"type":"spawn","id":"b1","place":"b1","pool":"pbeta","argv":["/bin/sh","-c","exec sleep 600"],"env":{},"shared":true,"home_mode":"kept","home":"vlt_one","attach":{"path":"` +
+			filepath.Join(beta.r.runDir, "attach.sock") + `","token":"` + testToken + `"}}`, protocol.TypeSpawned},
+	} {
+		if got := beta.ask(t, step.request); got["type"] != step.want {
+			t.Fatalf("%s answered %v", step.request, got)
+		}
+	}
+	at := rk.s.cfg.Kept.HomePath("ath_one", "vlt_one")
+	if got := folders(t, at); len(got) != 1 {
+		t.Fatalf("an open session has %q", got)
+	}
+	goOn := rk.holdHelpers(t)
+	rk.s.mu.Lock()
+	first, leader := beta.r.client, rk.s.spawns[alphaSpawn].leader
+	rk.s.mu.Unlock()
+	rk.s.signalChild(first.proc, unix.SIGKILL)
+	beta.accept(t)
+	heldHelper(t, oneUID, 0)
+	if got := beta.ask(t, `{"v":13,"type":"place","id":"b1","kind":"program","athanor":"ath_one"}`); got["type"] != protocol.TypePlaced {
+		t.Errorf("the role that started again asks for a place and is answered %v", got)
+	}
+	if leader.reaped() {
+		t.Error("the other role's session ended")
+	}
+	goOn()
+	eventually(t, "the temporary files to go", func() bool { return len(folders(t, at)) == 0 })
+}
+
+// A folder as deep as a program can make one goes: with a person's
+// temporary files, and from /work with their disk.
+func TestADeepFolderGoes(t *testing.T) {
+	p := twoPeople(t)
+	a := p.open(t, "a", p.one)
+	for _, dir := range []string{"/tmp", "/work"} {
+		if long, err := strconv.Atoi(a.do(t, "%s dig %s", p.helper, dir)); err != nil || long < 8000 {
+			t.Fatalf("the longest path made in %s has %d bytes, %v", dir, long, err)
+		} else {
+			t.Logf("the longest path made in %s has %d bytes", dir, long)
+		}
+	}
+	a.end(t)
+	p.nothingLeft(t)
+	p.s.handle(p.c, parsed(t, `{"v":13,"type":"disk_remove","id":"d","athanor":"ath_one"}`))
+	if got := p.answer(t, "that the disk is removed", func(m map[string]any) bool { return m["id"] == "d" }); got["state"] != protocol.DiskRemoved {
+		t.Errorf("the disk's removal answered %v", got)
+	}
+	if _, err := os.Lstat(filepath.Dir(filepath.Dir(p.one))); !os.IsNotExist(err) {
+		t.Errorf("the removed disk: %v", err)
+	}
+}
+
+// The temporary files a keeper that was killed left are removed from the next
+// one's start on, whatever their modes, and nothing else on a disk is: the
+// sessions that start meanwhile, their person's among them, wait for none of
+// it and keep their own.
 func TestAKeepersStartRemovesTheTemporaryFilesAKilledOneLeft(t *testing.T) {
 	p := twoPeople(t)
 	disk := filepath.Dir(filepath.Dir(p.one))
@@ -929,16 +1115,22 @@ func TestAKeepersStartRemovesTheTemporaryFilesAKilledOneLeft(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	goOn := p.holdHelpers(t)
 	p.s.giveWall()
-	if _, err := os.Lstat(filepath.Join(disk, home.SharedDir)); !os.IsNotExist(err) {
-		t.Fatalf("the temporary files stand after the keeper's start (%v)", err)
+	heldHelper(t, oneUID, 0)
+	a, b := p.open(t, "a", p.one), p.open(t, "b", p.other)
+	a.do(t, "echo own > /tmp/note")
+	goOn()
+	eventually(t, "the temporary files to go", func() bool { _, err := os.Lstat(folder); return os.IsNotExist(err) })
+	if got := a.file(t, "/tmp/note"); got != "own" {
+		t.Errorf("once an earlier keeper's files are gone a session reads its own as %q", got)
 	}
 	for _, kept := range []string{p.one, p.two, p.other, filepath.Join(disk, home.WorkDir)} {
 		if info, err := os.Lstat(kept); err != nil || info.Mode() != fs.ModeDir|0o700 {
 			t.Errorf("%s: %v", kept, err)
 		}
 	}
-	a := p.open(t, "a", p.one)
 	a.end(t)
+	b.end(t)
 	p.nothingLeft(t)
 }

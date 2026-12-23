@@ -908,6 +908,9 @@ type server struct {
 	// measuring is called at a kept home's measure, under its uid's lock:
 	// tests hold a kept spawn's start there.
 	measuring func(path string)
+	// homeHelper, nil in production, is what a test runs in the place of
+	// `cyfr-locus home`, its arguments: one that waits, then becomes it.
+	homeHelper []string
 	// retiring stands in for `cyfr-locus retire` (runRetire) where a test
 	// runs as the one uid its disks are given, which a real retirement
 	// would end; nil in production.
@@ -948,6 +951,9 @@ type server struct {
 	// runs at a time (removeDisk, finishRemoval); taken before any home's
 	// lock.
 	removals map[string]*homeLock
+	// clearings holds each person's removals of temporary files, by their
+	// athanor, so one runs at a time (removeTemporary).
+	clearings map[string]*homeLock
 	// named counts the places of each person, by athanor, that a spawn of a
 	// kept role named: each a start of theirs in flight or a session, from
 	// its claim (claimPlace) to its place's freeing (freePlace), the two
@@ -1039,9 +1045,9 @@ func (s *server) run() int {
 // no session ran and no VM stands.
 func (s *server) serve(stop <-chan os.Signal) int {
 	defer s.killRoleGroups()
-	// The wall is decided, a disk of the directory form retired as its uid
-	// where it is given, and every removal a keeper killed part way left
-	// finished, once the reaper runs and before any role (giveWall).
+	// The wall is decided, and a disk of the directory form retired as its
+	// uid where it is given, once the reaper runs and before any role
+	// (giveWall).
 	s.giveWall()
 	if !s.bootRoles() {
 		s.markClosing()

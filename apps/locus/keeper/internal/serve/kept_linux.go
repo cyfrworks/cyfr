@@ -1141,38 +1141,11 @@ func (s *server) measureHome(acct Account, path string) (uint64, error) {
 // runHomeHelper runs `cyfr-locus home` as the account with spec, and answers
 // what it wrote to its result pipe once it exited 0.
 func (s *server) runHomeHelper(acct Account, spec home.HelperSpec) (string, error) {
-	data, err := json.Marshal(spec)
+	c, resultR, err := s.startHomeHelper(acct, spec)
 	if err != nil {
-		return "", err
-	}
-	specR, specW, err := os.Pipe()
-	if err != nil {
-		return "", err
-	}
-	defer specW.Close()
-	resultR, resultW, err := os.Pipe()
-	if err != nil {
-		specR.Close()
 		return "", err
 	}
 	defer resultR.Close()
-	devnull, err := os.Open(os.DevNull)
-	if err != nil {
-		specR.Close()
-		resultW.Close()
-		return "", err
-	}
-	c, err := s.start(s.self, []string{"cyfr-locus", "home"}, helperEnviron(),
-		[]uintptr{devnull.Fd(), devnull.Fd(), 2, specR.Fd(), resultW.Fd()}, acct.UID, acct.GID, "/")
-	specR.Close()
-	resultW.Close()
-	devnull.Close()
-	if err != nil {
-		return "", err
-	}
-	_ = specW.SetWriteDeadline(time.Now().Add(stageTimeout))
-	_, _ = specW.Write(data)
-	_ = specW.Close()
 	_ = resultR.SetReadDeadline(time.Now().Add(helperTimeout))
 	out, rerr := io.ReadAll(io.LimitReader(resultR, 64))
 	select {
@@ -1190,6 +1163,45 @@ func (s *server) runHomeHelper(acct Account, spec home.HelperSpec) (string, erro
 		return "", rerr
 	}
 	return string(out), nil
+}
+
+// startHomeHelper starts `cyfr-locus home` as the account with spec, and
+// answers it and its result pipe.
+func (s *server) startHomeHelper(acct Account, spec home.HelperSpec) (*child, *os.File, error) {
+	data, err := json.Marshal(spec)
+	if err != nil {
+		return nil, nil, err
+	}
+	specR, specW, err := os.Pipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer specW.Close()
+	defer specR.Close()
+	resultR, resultW, err := os.Pipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resultW.Close()
+	devnull, err := os.Open(os.DevNull)
+	if err != nil {
+		resultR.Close()
+		return nil, nil, err
+	}
+	defer devnull.Close()
+	argv0, argv := s.self, []string{"cyfr-locus", "home"}
+	if s.homeHelper != nil {
+		argv0, argv = s.homeHelper[0], s.homeHelper
+	}
+	c, err := s.start(argv0, argv, helperEnviron(),
+		[]uintptr{devnull.Fd(), devnull.Fd(), 2, specR.Fd(), resultW.Fd()}, acct.UID, acct.GID, "/")
+	if err != nil {
+		resultR.Close()
+		return nil, nil, err
+	}
+	_ = specW.SetWriteDeadline(time.Now().Add(stageTimeout))
+	_, _ = specW.Write(data)
+	return c, resultR, nil
 }
 
 // receiveTerminal reads the master of a pty spawn's terminal, which the

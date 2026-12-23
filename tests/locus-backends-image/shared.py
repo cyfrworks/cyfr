@@ -262,9 +262,8 @@ def main():
         roles = routes(stack)
         c = walk(stack, probe, offline)
         uid = int(imagesuite.required(stack.observe(f"stat -c %u {disk_of(ONE)}"), r"[0-9]+", "the disk's uid").group(0))
-        left = [p for p in stack.processes() if uid in p["uids"]]
-        expect(left == [] and folders(stack, ONE) == [],
-               "nothing runs under the person's uid and no temporary file is on their disk", [left, folders(stack, ONE)])
+        eventually(lambda: folders(stack, ONE) == [] and not [p for p in stack.processes() if uid in p["uids"]],
+                   "nothing to run under the person's uid and no temporary file to be on their disk")
         neighbours = folders(stack, NEIGHBOUR)
         expect(len(neighbours) == 1, "the neighbour's session goes on, with its own", neighbours)
         expect(len(routes(stack) - roles) == 1, "and its route is the one the guard holds beside the role's",
@@ -272,11 +271,10 @@ def main():
         closed(c, NEIGHBOUR)
 
         c = keeper_lost(stack, c, probe)
-        expect(len(folders(stack, ONE)) == 1, "only the new sessions' temporary files are on the disk",
-               folders(stack, ONE))
+        eventually(lambda: len(folders(stack, ONE)) == 1, "the new sessions' temporary files alone to be on the disk")
         closed(c, ONE)
         closed(c, OTHER)
-        expect(folders(stack, ONE) == [], "and their end leaves none")
+        eventually(lambda: folders(stack, ONE) == [], "none to be left after their end")
         shown = stack.observe(f"ls -A {KEPT_ROOT}").stdout.split()
         print(f"PASS: a person's sessions are on one computer; the kept root holds {sorted(shown)}")
     finally:

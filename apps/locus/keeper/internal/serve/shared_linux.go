@@ -20,7 +20,6 @@ import (
 	"github.com/cyfr/locus/keeper/internal/cgroup"
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/protocol"
-	"github.com/cyfr/locus/keeper/internal/residue"
 	"github.com/cyfr/locus/keeper/internal/stage"
 )
 
@@ -32,9 +31,10 @@ import (
 // route's name, is never another's, so one being removed is nothing the
 // next one meets.
 type shared struct {
-	id     string
-	acct   Account
-	folder string
+	id      string
+	athanor string
+	acct    Account
+	folder  string
 	// mu is held while it is made and while its holder is asked for a stage:
 	// a holder that is slow holds up its own person's starts alone, never
 	// the keeper's lock.
@@ -108,7 +108,7 @@ func (s *server) enter(sp *spawn, athanor string) *shared {
 	h := s.shared[sp.account.UID]
 	if h == nil {
 		id := randomHex(16)
-		h = &shared{id: id, acct: sp.account, folder: s.cfg.Kept.SharedOf(athanor, id), in: map[int]*spawn{}}
+		h = &shared{id: id, athanor: athanor, acct: sp.account, folder: s.cfg.Kept.SharedOf(athanor, id), in: map[int]*spawn{}}
 		s.shared[sp.account.UID] = h
 	}
 	sp.slot = 0
@@ -299,8 +299,9 @@ func (s *server) part(sp *spawn) {
 	}
 }
 
-// removeShared removes h, which nobody is in: its holder, its route, its
-// holder's group and its folder, whatever of them was made.
+// removeShared removes h, which nobody is in: its holder, its route and its
+// holder's group, whatever of them was made. Its folder goes after that
+// (removeTemporary).
 func (s *server) removeShared(h *shared) {
 	if h.start != nil {
 		_ = h.start.Close()
@@ -317,22 +318,53 @@ func (s *server) removeShared(h *shared) {
 			s.log.Warn("kept uid %d: the group of its network's holder stays: %v", h.acct.UID, err)
 		}
 	}
-	if err := s.removeTemporary(h.acct, h.folder); err != nil {
-		s.log.Warn("kept uid %d: its temporary files stay until the keeper starts again: %v", h.acct.UID, err)
+	go s.removeTemporary(h)
+}
+
+// removeTemporary removes the folder of temporary files of h, after any
+// other of its person's. A helper under their disk's uid does it, however
+// long it takes, and nobody waits for it: their next session has a folder of
+// its own. A retirement of the uid ends the helper with every process of it,
+// and another then goes on with what is left; so each is started under the
+// uid's lock, which a retirement holds. A disk that is being removed takes
+// its folders along.
+func (s *server) removeTemporary(h *shared) {
+	defer s.lockIn(&s.clearings, h.athanor)()
+	lock := s.keptLock(h.acct.UID)
+	for {
+		lock.Lock()
+		s.mu.Lock()
+		d := s.disks[h.athanor]
+		stands := d != nil && d.UID == h.acct.UID && !d.Removing
+		s.mu.Unlock()
+		if !stands {
+			lock.Unlock()
+			return
+		}
+		c, result, err := s.startHomeHelper(h.acct, home.HelperSpec{Op: home.OpRemove, Path: h.folder, UID: h.acct.UID})
+		lock.Unlock()
+		if err == nil {
+			_ = result.Close()
+			<-c.done
+			if c.status.Signaled() && c.status.Signal() == unix.SIGKILL {
+				continue
+			}
+			if c.status.ExitStatus() == home.ExitDone {
+				return
+			}
+			err = fmt.Errorf("home %s ended %s", home.OpRemove, describeStatus(c.status))
+		}
+		s.log.Warn("kept uid %d: some of its temporary files stay, and the keeper's next start tries again: %v", h.acct.UID, err)
+		return
 	}
 }
 
-// removeTemporary removes the folder of temporary files at path, as its uid.
-func (s *server) removeTemporary(acct Account, path string) error {
-	return home.AsFileIDs(acct.UID, acct.GID, func() error { return residue.RemovePath(path, acct.UID) })
-}
-
-// sweepShared removes, at the keeper's start and before any role, the
-// temporary files a keeper that was killed left on each disk of the
-// directory form: nobody's session is open.
-func (s *server) sweepShared() {
+// leftTemporary are the folders of temporary files that an earlier keeper
+// left on the disks of the directory form, each as what one person's
+// sessions shared. It is asked while nobody's session is open.
+func (s *server) leftTemporary() (left []*shared) {
 	if s.cfg.Kept == nil {
-		return
+		return nil
 	}
 	s.mu.Lock()
 	s.keptMaps()
@@ -345,8 +377,18 @@ func (s *server) sweepShared() {
 	s.mu.Unlock()
 	sort.Slice(disks, func(i, j int) bool { return disks[i].UID < disks[j].UID })
 	for _, d := range disks {
-		if err := s.removeTemporary(KeptAccount(d.UID), s.cfg.Kept.SharedRoot(d.Athanor)); err != nil {
+		acct := KeptAccount(d.UID)
+		var folders []os.DirEntry
+		err := home.AsFileIDs(acct.UID, acct.GID, func() (err error) {
+			folders, err = os.ReadDir(s.cfg.Kept.SharedRoot(d.Athanor))
+			return err
+		})
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			s.log.Warn("kept uid %d: the temporary files an earlier keeper left stay: %v", d.UID, err)
 		}
+		for _, f := range folders {
+			left = append(left, &shared{id: f.Name(), athanor: d.Athanor, acct: acct, folder: s.cfg.Kept.SharedOf(d.Athanor, f.Name())})
+		}
 	}
+	return left
 }

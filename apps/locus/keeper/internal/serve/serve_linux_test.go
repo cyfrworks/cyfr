@@ -43,7 +43,7 @@ import (
 // `hold` and `mapped` are the memory tests', `fill` the relay's end's,
 // `mounts` and `queue` the space tests', `dial`, `ask` and `own` the network tests',
 // `role` a role's process (roleHelper), `crash` and `limits` the core
-// tests' (core_linux_test.go).
+// tests' (core_linux_test.go), `page` to `wait` the shared sessions' (shared_linux_test.go).
 // The keeper under test starts its own helpers, `stage`, `relay`, `retire`
 // and `home`, from a plain build of cyfr-locus (keeperBinary).
 func TestMain(m *testing.M) {
@@ -80,6 +80,10 @@ func TestMain(m *testing.M) {
 			os.Exit(door(os.Args[2]))
 		case "knock":
 			os.Exit(knock())
+		case "dig":
+			os.Exit(dig(os.Args[2]))
+		case "wait":
+			os.Exit(wait(os.Args[2], os.Args[3:]))
 		}
 	}
 	os.Exit(m.Run())
@@ -453,6 +457,13 @@ func newKeeperOfPool(t *testing.T, poolName, reach string) *keeper {
 			case <-time.After(20 * time.Second):
 			}
 		}
+		// No removal of a person's files runs on into the next test, which
+		// draws the same uids.
+		eventually(t, "the keeper's removals to end", func() bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return len(s.clearings) == 0
+		})
 		if r := c.role; r.leaf != nil {
 			r.leaf.KillBy(time.Now())
 			_ = r.leaf.Remove()

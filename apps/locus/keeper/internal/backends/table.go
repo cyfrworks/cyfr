@@ -347,7 +347,7 @@ func (t *table) syncLocked(h lb.Control, m *lb.Sync, fx *later) answer {
 func sameDefinition(a, b []lb.Program) bool {
 	return slices.EqualFunc(a, b, func(p, q lb.Program) bool {
 		return p.Name == q.Name && p.Command == q.Command && p.Home == q.Home && p.Packs == q.Packs &&
-			equalPtr(p.HomeMaxBytes, q.HomeMaxBytes) && slices.Equal(p.Hosts, q.Hosts) &&
+			p.Shared == q.Shared && equalPtr(p.HomeMaxBytes, q.HomeMaxBytes) && slices.Equal(p.Hosts, q.Hosts) &&
 			equalSet(p.EnvNames, q.EnvNames)
 	})
 }

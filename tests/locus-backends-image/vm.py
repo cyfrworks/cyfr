@@ -814,7 +814,8 @@ def filled(c, owner, folder):
 def shared_in_vm(image):
     """In their VM too a person's sessions are on one computer (shared.py's walk), and nothing they shared is on
     the disk after the keeper's loss. Temporary files that fill the disk leave every program of the person's no
-    space, until they go or the last session ends; the next session starts on a disk filled either way."""
+    space, until they go, as they do after the last session's end; the next session starts on a disk filled either
+    way."""
     offline = os.environ.get("CYFR_TEST_OFFLINE") == "1"
     stack = wall_stack("shared", image)
     one, other = shared.ONE, shared.OTHER
@@ -822,8 +823,7 @@ def shared_in_vm(image):
         up_wall(stack)
         c = shared.walk(stack, vm_probe, offline)
         c = shared.keeper_lost(stack, c, vm_probe)
-        used = used_bytes(c, one)
-        expect(used < 512 * MIB, "the temporary files the killed keeper left are gone from the person's disk", used)
+        eventually(lambda: used_bytes(c, one) < 512 * MIB, "the temporary files the killed keeper left to go")
 
         said = filled(c, one, "/tmp")
         expect("No space left on device" in said and said.endswith("left 0"),
@@ -835,9 +835,8 @@ def shared_in_vm(image):
         print(f"a session starts on a full disk, the other open: {used_bytes(c, one)} bytes held", flush=True)
         shared.closed(c, one)
         shared.closed(c, other)
-        used = used_bytes(c, one)
+        eventually(lambda: used_bytes(c, one) < 512 * MIB, "the disk to be given back after the last session's end")
         shared.say(c, one, "echo mine > /work/note")
-        expect(used < 512 * MIB, "the last session's end gives the disk back, and the next writes again", used)
 
         said = filled(c, one, "/work")
         expect(said.endswith("left 0"), "the person's own files fill their disk", said)
