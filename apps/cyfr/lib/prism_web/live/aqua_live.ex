@@ -209,10 +209,6 @@ defmodule PrismWeb.AquaLive do
   def mount(_params, _session, socket) do
     socket =
       socket
-      # What each program's row showed since the page opened, by program
-      # (`remember_rows/1`): its room is kept while the page stands.
-      |> assign(:row_room, %{})
-      |> attach_hook(:row_room, :after_render, &remember_rows/1)
       |> assign(:page_title, "Aqua")
       |> assign(:active_nav, "aqua")
       |> assign(:loading, true)
@@ -1810,7 +1806,6 @@ defmodule PrismWeb.AquaLive do
   attr :shipped_keys, :map, default: %{}
   attr :key_open, :any, default: nil
   attr :key_said, :map, default: %{}
-  attr :room, :map, default: %{}
 
   def programs_panel(assigns) do
     keys =
@@ -1865,16 +1860,12 @@ defmodule PrismWeb.AquaLive do
             >
               <.timed words={state_words(program, @known)} />
             </span>
-            <%!-- A button's height whether or not the row has one now: a
-                  row whose check passed offers none, and keeps its height. --%>
+            <%!-- A button's height whether or not the row has one. --%>
             <span class="flex min-h-10 flex-wrap justify-end gap-2 justify-self-end">
               <.program_button program={program} known={@known} athanor={@athanor} />
             </span>
           </div>
-          <.row_said
-            said={row_said(program.name, @said, @known)}
-            shown={@room[program.name] || []}
-          />
+          <.row_said said={row_said(program.name, @said, @known)} />
         </div>
 
         <SetUpComponent.not_offered />
@@ -1946,7 +1937,7 @@ defmodule PrismWeb.AquaLive do
               shipped={@shipped_keys[key.provider]}
               refusal={@key_said[key.provider]}
             />
-            <.row_said :if={said = @said[key.provider]} said={said} />
+            <.row_said said={@said[key.provider]} />
             <p
               :if={sentence = provider_said(key)}
               data-test="key-answer"
@@ -2099,62 +2090,23 @@ defmodule PrismWeb.AquaLive do
     do: PrismWeb.Focus.path(athanor, "/vault?" <> URI.encode_query(%{"need" => key.ref}))
 
   attr :said, :any, required: true
-  attr :shown, :list, default: []
 
-  # What a row's button caused, said under that row. What the row showed
-  # since the page opened keeps its room in the same cell, unseen and
-  # unread (`SetUpComponent.room_of/2`), so the row never grows shorter
-  # while a person is on the page.
+  # What a row's button caused, said under that row while it is so.
   defp row_said(assigns) do
-    line = words_of(assigns.said)
-    assigns = assign(assigns, line: line, rooms: SetUpComponent.room_of(assigns.shown, line))
-
     ~H"""
-    <div :if={@said || @rooms != []} class="mt-1 grid">
-      <p
-        :if={@said}
-        role="status"
-        data-test="row-said"
-        class={[
-          "[grid-area:1/1] text-note wrap-anywhere",
-          if(elem(@said, 0) == :ok, do: "text-text-secondary", else: "text-status-warning")
-        ]}
-      >
-        <SetUpComponent.said_words line={@line} />
-      </p>
-      <p
-        :for={room <- @rooms}
-        aria-hidden="true"
-        data-test="row-held"
-        class="invisible [grid-area:1/1] text-note wrap-anywhere"
-      >
-        <SetUpComponent.said_words line={room} />
-      </p>
-    </div>
+    <p
+      :if={@said}
+      role="status"
+      data-test="row-said"
+      class={[
+        "mt-1 text-note wrap-anywhere",
+        if(elem(@said, 0) == :ok, do: "text-text-secondary", else: "text-status-warning")
+      ]}
+    >
+      <SetUpComponent.said_words line={elem(@said, 1)} />
+    </p>
     """
   end
-
-  # What a row says, as `SetUpComponent.said_words/1` takes it.
-  defp words_of({_kind, line}), do: line
-  defp words_of(nil), do: nil
-
-  # What each program's row shows, remembered after each render for as long
-  # as the page stands (`SetUpComponent.room_of/2`), read as the row drew it.
-  defp remember_rows(%{assigns: %{programs: [_ | _] = programs} = assigns} = socket) do
-    {_standing, _asks, known} = rows_known(assigns)
-
-    room =
-      Enum.reduce(programs, assigns.row_room, fn %{name: name}, room ->
-        case words_of(row_said(name, assigns.said, known)) do
-          nil -> room
-          line -> Map.update(room, name, [line], &[line | SetUpComponent.room_of(&1, line)])
-        end
-      end)
-
-    if room == assigns.row_room, do: socket, else: assign(socket, :row_room, room)
-  end
-
-  defp remember_rows(socket), do: socket
 
   # The programs whose row stands, which of them this page asks, and what is
   # known of each, as the page reads them for a render.
@@ -2676,7 +2628,6 @@ defmodule PrismWeb.AquaLive do
               shipped_keys={@shipped_keys}
               key_open={@key_open}
               key_said={@key_said}
-              room={@row_room}
             />
           </div>
         </.step>
@@ -2826,7 +2777,6 @@ defmodule PrismWeb.AquaLive do
               shipped_keys={@shipped_keys}
               key_open={@key_open}
               key_said={@key_said}
-              room={@row_room}
             />
           </div>
         </section>
@@ -2914,7 +2864,6 @@ defmodule PrismWeb.AquaLive do
         program={@set_up_program}
         start={@set_up_start}
         facts={@set_up_facts}
-        row_shown={(@set_up_program && @row_room[@set_up_program.name]) || []}
         terminal={@terminal}
         keys={PrismWeb.Focus.path(@athanor_route, "/aqua#aqua-keys")}
       />
