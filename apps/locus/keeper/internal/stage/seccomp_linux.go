@@ -166,10 +166,13 @@ func installSpaceFilter() error {
 		filter[i] = unix.SockFilter{Code: insn.Op, Jt: insn.Jt, Jf: insn.Jf, K: insn.K}
 	}
 	program := unix.SockFprog{Len: uint16(len(filter)), Filter: &filter[0]}
-	err = unix.Prctl(unix.PR_SET_SECCOMP, unix.SECCOMP_MODE_FILTER, uintptr(unsafe.Pointer(&program)), 0, 0)
+	// Not through unix.Prctl, which takes program's address as a number: that
+	// goes stale if the stack that holds program moves as Prctl is called.
+	_, _, errno := unix.Syscall6(unix.SYS_PRCTL, unix.PR_SET_SECCOMP, unix.SECCOMP_MODE_FILTER,
+		uintptr(unsafe.Pointer(&program)), 0, 0, 0)
 	runtime.KeepAlive(filter)
-	if err != nil {
-		return fmt.Errorf("PR_SET_SECCOMP: %w", err)
+	if errno != 0 {
+		return fmt.Errorf("PR_SET_SECCOMP: %w", errno)
 	}
 	return nil
 }
