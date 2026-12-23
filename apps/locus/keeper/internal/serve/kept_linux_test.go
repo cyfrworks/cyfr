@@ -627,6 +627,61 @@ func TestAKeptUIDIsRetiringUntilEveryProcessOfItIsGone(t *testing.T) {
 	}
 }
 
+// A process of the person that takes seconds to end once killed, as one
+// that deletes a large file does, holds their next start up for as long and
+// refuses it nothing.
+func TestAPersonsNextStartWaitsForAProcessSlowToEnd(t *testing.T) {
+	k := keptKeeper(t)
+	uid := testKeptFirst
+	path := k.keptPath("vlt_slow")
+	if made := k.homeRequest(t, protocol.TypeHomeMake, "m1", path, uid); made["type"] != protocol.TypeHomeMade {
+		t.Fatalf("home_make: %v", made)
+	}
+	first, rc := k.spawnKept(t, "first", `echo started; sleep 600`, path, uid)
+	rc.readUntil(t, func() bool { return strings.Contains(string(rc.got[frame.StreamStdout]), "started\n") })
+	next := keptRequest(t, k.attach, "next", "true", path, nil)
+	if placed := k.placeOf(t, next.Place, k.kind(), k.athanorOf("vlt_slow")); placed["type"] != protocol.TypePlaced {
+		t.Fatalf("the place answered %v", placed)
+	}
+	letEnd := slowToEnd(t, uid)
+	k.release(t, first)
+	go k.s.handleSpawn(k.c, next)
+	time.Sleep(3 * time.Second) // sleep-ok: how long the killed process takes to end
+	letEnd()
+	for {
+		switch m := k.reply(t); {
+		case m["type"] == protocol.TypeSpawned:
+			k.accept(t)
+			return
+		case m["type"] == protocol.TypeError:
+			t.Fatalf("the person's next start answered %v", m)
+		}
+	}
+}
+
+// slowToEnd starts a process of uid that, once killed, ends only when what
+// is answered is called: this test's thread traces it and is told of its
+// exit before it is through.
+func slowToEnd(t *testing.T, uid int) func() {
+	t.Helper()
+	pid, err := syscall.ForkExec("/bin/sleep", []string{"sleep", "600"}, &syscall.ProcAttr{Dir: "/",
+		Sys: &syscall.SysProcAttr{Ptrace: true, Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(uid), Groups: []uint32{}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the traced process to stop at its start", func() bool {
+		return unix.PtraceSetOptions(pid, unix.PTRACE_O_TRACEEXIT|unix.PTRACE_O_EXITKILL) == nil
+	})
+	if err := unix.PtraceCont(pid, 0); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := unix.PtraceCont(pid, 0); err != nil {
+			t.Fatalf("the process was not at its exit: %v", err)
+		}
+	}
+}
+
 // A disk's uid whose retirement cannot finish (something of it outside its
 // disk that it cannot remove) is quarantined: no spawn of any of the
 // person's programs takes it, until the sweeper's retry finds nothing
