@@ -667,8 +667,9 @@ defmodule Aqua.Runner do
   """
   @spec stop_turn(Context.t(), String.t()) :: :ok | {:error, term()}
   def stop_turn(%Context{} = ctx, thread_id) do
-    with {:ok, elsewhere} <- call(ctx, thread_id, {:stop, ctx}),
+    with {:stopped, elsewhere, said} <- call(ctx, thread_id, {:stop, ctx}),
          :ok <- stop_cancelled(ctx.instance, elsewhere),
+         :ok <- said,
          do: stop_behind(ctx, thread_id)
   end
 
@@ -1807,22 +1808,26 @@ defmodule Aqua.Runner do
   # A workspace thread's or a crew member's thread's work stopped in
   # storage first, all of it at once (`Aqua.Tape.stop_work/2`); then what
   # this runner holds of it, and a page's calls queued here, which the
-  # stop refuses. Answers the turns of the crew threads under it, whose
-  # runners the caller stops.
-  # The turns this runner holds are stopped here, and then the descendants
-  # their ends settled; the caller stops the rest (`stop_cancelled/2`).
+  # stop refuses. The turns this runner holds are stopped here, and then the
+  # descendants their ends settled. Whatever came of that, the answer names the
+  # turns of the crew threads under it, which the store has ended and the
+  # caller stops (`stop_cancelled/2`).
   defp stop_work(state, ctx) do
-    with {:ok, %{cancelled: cancelled}} <- Tape.stop_work(ctx, state.id),
-         {own, elsewhere} = Enum.split_with(cancelled, &(&1.thread_id == state.id)),
-         {:ok, stopped} <- stop_entries(state, own) |> settled_after(state.instance, own) do
-      stopped |> drop_pages(Tape.stopped()) |> stop_program(elsewhere)
-    else
-      # A runtime that could not stop what it held retires, as does one
-      # whose opening lost its slot while the stop ran, which wrote none of
-      # it; any other stop storage refused leaves the runner as it was.
-      {:error, reason, held} ->
-        {:stop, :normal, {:error, reason}, retire_runtime(held)}
+    case Tape.stop_work(ctx, state.id) do
+      {:ok, %{cancelled: cancelled}} ->
+        {own, elsewhere} = Enum.split_with(cancelled, &(&1.thread_id == state.id))
 
+        case stop_entries(state, own) |> settled_after(state.instance, own) do
+          {:ok, stopped} ->
+            stopped |> drop_pages(Tape.stopped()) |> stop_program(elsewhere)
+
+          # A runtime that could not stop what it held retires.
+          {:error, reason, held} ->
+            {:stop, :normal, {:stopped, elsewhere, {:error, reason}}, retire_runtime(held)}
+        end
+
+      # So does one whose opening lost its slot while the stop ran, which wrote
+      # none of it; any other stop storage refused leaves the runner as it was.
       {:error, :not_owner} ->
         lost(state)
 
@@ -1835,8 +1840,8 @@ defmodule Aqua.Runner do
   # is as it was; its own refused, it runs on and the Stop is pressed again.
   defp stop_program(state, elsewhere) do
     case said_over(state, :stopped) do
-      {:ok, over} -> {:reply, {:ok, elsewhere}, closed(over, :stopped)}
-      {:error, _unsaved} = refused -> {:reply, refused, state}
+      {:ok, over} -> {:reply, {:stopped, elsewhere, :ok}, closed(over, :stopped)}
+      {:error, _unsaved} = refused -> {:reply, {:stopped, elsewhere, refused}, state}
     end
   end
 

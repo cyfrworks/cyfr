@@ -9258,19 +9258,19 @@ defmodule Aqua.ProgramTest do
     end
 
     # A request to the crew member, handed to it, and its thread.
-    defp asked!(ctx, room, words) do
+    defp asked!(ctx, room, words, member \\ "claude-code") do
       {:ok, %{message: request}} =
         Tape.accept(ctx, room.id, %{
           message: %{
             author: "aqua",
             sent_by: "aqua",
-            addressee: "claude-code",
+            addressee: member,
             status: "pending",
             content: words,
             payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx)}
           },
           request: %{
-            member: "claude-code",
+            member: member,
             task: words,
             person_id: ctx.user_id,
             origin: :interactive,
@@ -9410,6 +9410,57 @@ defmodule Aqua.ProgramTest do
       no_session!(fake, row)
       assert behind(ctx, child) == []
       assert "What still ran in the background was stopped: build." in thread_says(ctx, child)
+    end
+
+    @tag :capture_log
+    test "a room's Stop that cannot save what its own program ran still ends its member's work",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      theirs = brain_row!(ctx, "claude-two")
+      claude_code!(ctx, "builder", "claude-two")
+      room = workspace!(ctx, thread)
+      assert {:ok, _applied} = Aqua.Crew.drain(Instances.a(), ctx.athanor_id)
+      started!(fake, row)
+      _opening = sent()
+      job_done!(ctx, room, row, fake, "It runs.", @left)
+      {_request, child} = asked!(ctx, room, "Build this.", "builder")
+      started!(fake, theirs)
+      _opening = sent()
+      assert {:ok, [job]} = Tape.open_turns(ctx, child.id)
+      [input] = inputs(ctx, job)
+      say(fake, theirs, accepted(input))
+      say(fake, theirs, said(job, "msg_2", "Half of it is built."))
+      at_rest!(ctx, child, job)
+      hold_loop!(Aqua.Loop.holder(ctx.instance, job.id))
+      assert [_theirs] = running_sessions(fake, theirs)
+
+      unforgotten!(fn ->
+        # The member's runner is held until it is asked, so what it hears by
+        # itself of its turn's end stops nothing here.
+        members = Aqua.Runner.whereis(ctx.instance, child.id)
+        :ok = :sys.suspend(members)
+        stop = Task.async(fn -> Aqua.Runner.stop_turn(ctx, room.id) end)
+
+        waits_for!(members, fn
+          {:"$gen_call", _from, {:stop_cancelled, [%{turn_id: id}]}} -> id == job.id
+          _ -> false
+        end)
+
+        :ok = :sys.resume(members)
+        assert Task.await(stop, 30_000) == {:error, :background_unsaved}
+        assert Aqua.Loop.holder(ctx.instance, job.id) == nil
+        assert {:ok, %{status: "cancelled"}} = Tape.turn(ctx, job.id)
+        no_session!(fake, theirs)
+        assert [_rooms] = running_sessions(fake, row)
+      end)
+
+      assert :ok = Aqua.Runner.stop_turn(ctx, room.id)
+      no_session!(fake, row)
+      assert behind(ctx, room) == []
+
+      assert "What still ran in the background was stopped: npm run dev." in thread_says(
+               ctx,
+               room
+             )
     end
 
     test "a crew member's later turn that finds nothing of its own wakes nobody",
@@ -12032,13 +12083,13 @@ defmodule Aqua.ProgramTest do
 
   # A Claude Code crew member on the `claude` row, made as the setup makes
   # it on the connected program: the seed ships no crew.
-  defp claude_code!(ctx) do
+  defp claude_code!(ctx, name \\ "claude-code", program \\ "claude") do
     {:ok, _} =
       Cyfr.Test.AquaTool.call(ctx, %{
         "action" => "create",
-        "name" => "claude-code",
+        "name" => name,
         "title" => "Claude Code",
-        "program" => "claude",
+        "program" => program,
         "model" => "opus"
       })
 
