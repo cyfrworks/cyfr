@@ -566,7 +566,7 @@ defmodule PrismWeb.CoreComponents do
   # runs `on_cancel` for it (`data-cancel`), and the dialog never closes
   # behind the server's back. `size="wide"` is for an
   # editor: wider, tall, the content laying itself out (no padding of its
-  # own).
+  # own), its top edge fixed, so one that grows or shrinks does it downwards.
   attr :id, :string, required: true
   attr :show, :boolean, default: false
   attr :on_cancel, JS, default: %JS{}
@@ -586,7 +586,13 @@ defmodule PrismWeb.CoreComponents do
       }
       data-cancel={@on_cancel}
     >
-      <.focus_wrap id={@id <> "-wrap"} class="flex h-full items-center justify-center">
+      <.focus_wrap
+        id={@id <> "-wrap"}
+        class={[
+          "flex h-full justify-center",
+          if(@size == "wide", do: "items-start", else: "items-center")
+        ]}
+      >
         <div
           class="fixed inset-0 bg-scrim/35"
           phx-click={@on_cancel}
