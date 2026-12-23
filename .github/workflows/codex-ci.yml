@@ -243,6 +243,15 @@ jobs:
           go test ./internal/shell/ -race -count=1 -v -run '^TestDeviceDirKeepsAnExistingFolderPrivate$' 2>&1 | tee "$RUNNER_TEMP/device-folder-test.log"
           grep -q -- "--- PASS: TestDeviceDirKeepsAnExistingFolderPrivate " "$RUNNER_TEMP/device-folder-test.log" || { echo "::error::the device folder's access test did not run and pass"; exit 1; }
 
+      # Windows Hello asked through its own COM methods, each answer written
+      # where its caller reads it. It must run and pass here.
+      - name: go test (Windows Hello's calls ran and passed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test ./internal/presence/ -race -count=1 -v -run '^TestAMethodsAnswerReachesItsCallerAtEveryDepth$' 2>&1 | tee "$RUNNER_TEMP/presence-test.log"
+          grep -q -- "--- PASS: TestAMethodsAnswerReachesItsCallerAtEveryDepth " "$RUNNER_TEMP/presence-test.log" || { echo "::error::the Windows Hello call test did not run and pass"; exit 1; }
+
       # cyfr setup on Windows: the installed app where Windows answers the
       # account's local application folder, never where LOCALAPPDATA says.
       # It must run and pass here.

@@ -397,6 +397,22 @@ public static class U {
   esac
 }
 
+# port_said: who holds the sign-in's port, each connection on it with its
+# state, and the processes of the app and its cyfr with their parents and
+# start times, for a row that failed.
+port_said() {
+  case "$OS" in
+    linux) ss -Htanp '( sport = :7340 or dport = :7340 )' 2>&1; ps -A -ww -o pid=,ppid=,lstart=,args= | grep -i '[c]yfr' ;;
+    darwin) lsof -nP -iTCP:7340 2>&1; ps -A -ww -o pid=,ppid=,lstart=,args= | grep -i '[c]yfr' ;;
+    windows)
+      pwsh -NoProfile -NonInteractive -Command '
+        Get-NetTCPConnection -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -eq 7340 -or $_.RemotePort -eq 7340 } |
+          ForEach-Object { "{0}:{1} to {2}:{3} {4}, process {5}" -f $_.LocalAddress, $_.LocalPort, $_.RemoteAddress, $_.RemotePort, $_.State, $_.OwningProcess }
+        Get-CimInstance Win32_Process | Where-Object { $_.Name -match "^cyfr" } |
+          ForEach-Object { "{0} parent {1} started {2:HH:mm:ss.fff} {3}" -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate, $_.CommandLine }' | tr -d '\r' ;;
+  esac
+}
+
 # press_until COMMAND...: the control pressed until COMMAND succeeds, as a
 # person presses again a press the app missed while its page was loading. A
 # press on Check for updates, which the foot offers until the app has read
@@ -565,7 +581,7 @@ run() {
     after=$(first_pid)
     pass reopened "the app the update closed ($before) is gone, and the app runs again ($after), its sign-in answering"
   else
-    fail reopened "the app the update closed ($before) $(alive "$before" && echo 'still runs' || echo 'is gone'), and $(running && echo 'one runs' || echo 'none runs') whose sign-in $(answers && echo answers || echo 'does not answer')"
+    fail reopened "the app the update closed ($before) $(alive "$before" && echo 'still runs' || echo 'is gone'), and $(running && echo 'one runs' || echo 'none runs') whose sign-in $(answers && echo answers || echo 'does not answer'); the app said: $(tail -20 "$dir/reopened.log" 2>&1 | tr -d '\r' | tr '\n' ';'); port 7340 and the app's processes: $(port_said | tr '\n' ';')"
   fi
 
   pressed "$dir" "$arch"

@@ -88,6 +88,17 @@ func init() {
 		}
 		return data, nil
 	}
+	// The app an update opens again says nothing to anyone: here what it
+	// says is kept in the folder's file reopened.log, for the proof's row
+	// to print once it fails.
+	reopenApp = func() error {
+		said, err := os.Create(filepath.Join(proofReleases, "reopened.log"))
+		if err != nil {
+			return fmt.Errorf("the proof's record of the app opened again: %w", err)
+		}
+		defer said.Close()
+		return startAppSaying(said)
+	}
 	fetchScaffold = func(version string) (scaffoldRelease, error) {
 		data, err := os.ReadFile(filepath.Join(proofReleases, version, "cyfr-scaffold.tar.gz"))
 		if err != nil {
