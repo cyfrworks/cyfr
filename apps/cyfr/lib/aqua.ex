@@ -134,6 +134,10 @@ defmodule Aqua do
   @spec checked_for?(Models.known(), String.t() | nil) :: boolean()
   defdelegate checked_for?(known, model), to: Models
 
+  @doc "Whether a program said it is signed out. See `Aqua.Models.signed_out?/1`."
+  @spec signed_out?(Aqua.Models.known() | nil) :: boolean()
+  defdelegate signed_out?(known), to: Models
+
   @doc "What is known of a program nobody has asked."
   @spec nothing_known() :: Aqua.Models.known()
   defdelegate nothing_known(), to: Models

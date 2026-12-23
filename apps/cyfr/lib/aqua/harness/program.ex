@@ -1514,11 +1514,7 @@ defmodule Aqua.Harness.Program do
          {:ok, %{step: step}} <- carry(work, "post", row.id) do
       {:said, text} = Reader.read(handed, %{reading | named?: false})
 
-      earlier =
-        if state.missed?,
-          do: Enum.filter(earlier, &said?(&1, %{reading | me: work.agent})),
-          else: earlier
-
+      earlier = if state.missed?, do: unheard(earlier, given, reading, work), else: earlier
       context = opened_with(state, context(work, earlier, reading, opening(state)))
 
       command =
@@ -1583,7 +1579,7 @@ defmodule Aqua.Harness.Program do
     with {:ok, given} <- Tape.brain_given(work.guest, work.turn.thread_id),
          {:ok, %{rows: rows, reading: reading}} <-
            work.history.(&(missed?(&1, given, work) and before?.(&1)), []) do
-      {:ok, %{rows: Enum.filter(rows, &said?(&1, %{reading | me: work.agent})), reading: reading}}
+      {:ok, %{rows: unheard(rows, given, reading, work), reading: reading}}
     end
   end
 
@@ -1592,10 +1588,20 @@ defmodule Aqua.Harness.Program do
       not waiting?(row, work)
   end
 
-  # Not the agent's own speech, as the one wording of a row reads it as
-  # the agent (`Aqua.Reader.read/2`): a report Aqua wrote and the server's
-  # note of a stopped turn are said to it; its own words are its own.
-  defp said?(row, reading), do: match?({:said, _text}, Reader.read(row, reading))
+  # The rows without the session's own speech, posts and requests: the
+  # agent's, as the one wording of a row reads it as the agent
+  # (`Aqua.Reader.read/2`), in a turn the session took a delivery in
+  # (`given`). What the agent said in any other turn, on another brain, the
+  # session never heard, and reads as a fresh session's context words it. A
+  # report Aqua wrote and the server's note of a stopped turn are said to it.
+  defp unheard(rows, given, reading, work) do
+    reading = %{reading | me: work.agent}
+
+    Enum.filter(
+      rows,
+      &(match?({:said, _text}, Reader.read(&1, reading)) or &1.turn_id not in given.turns)
+    )
+  end
 
   # A post of the turn no delivery carried yet (`Aqua.Tape.post?/2`): it is
   # handed as itself.

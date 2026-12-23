@@ -1138,16 +1138,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   signed out.
   """
   @spec runnable([String.t()], map()) :: [String.t()]
-  def runnable(programs, known), do: Enum.reject(programs, &signed_out?(known, &1))
-
-  @doc """
-  Whether the program named `program` says it is signed out (`known/4`), the
-  one thing that greys: never one not yet answered, and never an error's
-  reading.
-  """
-  @spec signed_out?(map(), String.t() | nil) :: boolean()
-  def signed_out?(_known, nil), do: false
-  def signed_out?(known, program), do: get_in(known, [program, :account]) == :signed_out
+  def runnable(programs, known), do: Enum.reject(programs, &Aqua.signed_out?(known[&1]))
 
   # How a brain stands on its card: one not ready, nothing; a ready reagent
   # as the page's read of its key row says (`key_standing/2`); a ready
@@ -1160,7 +1151,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
     cond do
       ready? and program != nil -> program_standing(known, program, agent["model"])
-      signed_out?(known, program) -> :signed_out
+      Aqua.signed_out?(known[program]) -> :signed_out
       not ready? -> nil
       true -> key_standing(agent, providers)
     end
@@ -1802,7 +1793,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           member <- assigns.crew,
           assigns.soul != nil and member["name"] != assigns.soul["member"],
           member["disabled"] != true,
-          not signed_out?(known, program_of(member)),
+          not Aqua.signed_out?(known[program_of(member)]),
           assigns.down[member["name"]] == nil,
           do: member
         )

@@ -2782,7 +2782,7 @@ defmodule Arca.TurnStorage do
   reagent brain's model (`:brain_ref`, the release, written here and
   nowhere else), the crew member its thread names for Aqua (`:member`, nil
   for none, kept in the turn's options), so a thread moved to another
-  changes no turn that started, and the consumption boundary set
+  changes no turn under way, and the consumption boundary set
   to the highest seq the turn may read now. A grant of another athanor
   is `{:error, :not_standing}`, and the check's refusal is answered as
   itself, with nothing written.
@@ -4918,12 +4918,15 @@ defmodule Arca.TurnStorage do
   prompt or an answer): `seq`, the seq of the row of the first delivery the
   program took (an `input` step closed `ok`) in the newest turn that has
   one, or nil for none, since that delivery carried the thread before it;
-  and `taken`, the rows after it the program took. Nothing else counts as
-  given: a delivery refused, uncertain or never sent leaves both where
+  `taken`, the rows after it the program took; and `turns`, every turn the
+  session took a delivery in, whose speech is the session's own: another
+  turn's, one a model behind a key answered, is not. Nothing else counts as
+  given: a delivery refused, uncertain or never sent leaves all three where
   they were.
   """
   @spec brain_given(Prima.Actor.t(), String.t()) ::
-          {:ok, %{seq: integer() | nil, taken: [String.t()]}} | {:error, term()}
+          {:ok, %{seq: integer() | nil, taken: [String.t()], turns: [String.t()]}}
+          | {:error, term()}
   def brain_given(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) do
     Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.brain_given", fn ->
@@ -4953,7 +4956,7 @@ defmodule Arca.TurnStorage do
 
     case taken do
       [] ->
-        %{seq: nil, taken: []}
+        %{seq: nil, taken: [], turns: []}
 
       taken ->
         # The newest turn, as a thread orders its turns (`latest/2`).
@@ -4962,7 +4965,8 @@ defmodule Arca.TurnStorage do
 
         %{
           seq: seq,
-          taken: taken |> Enum.filter(&(&1.seq > seq)) |> Enum.map(& &1.row) |> Enum.uniq()
+          taken: taken |> Enum.filter(&(&1.seq > seq)) |> Enum.map(& &1.row) |> Enum.uniq(),
+          turns: taken |> Enum.map(& &1.turn) |> Enum.uniq()
         }
     end
   end

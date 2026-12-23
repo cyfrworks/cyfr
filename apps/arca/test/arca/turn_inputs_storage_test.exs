@@ -289,12 +289,12 @@ defmodule Arca.TurnInputsStorageTest do
          "and after it only the posts it took: nothing refused, uncertain or never sent counts",
        %{actor: actor, daily: daily, turn: turn, start: start} do
     {:ok, _} = TurnStorage.close_step(actor, start.id, "ok", Map.put(@stored, :fence, turn.fence))
-    assert TurnStorage.brain_given(actor, daily.id) == {:ok, %{seq: nil, taken: []}}
+    assert TurnStorage.brain_given(actor, daily.id) == {:ok, %{seq: nil, taken: [], turns: []}}
 
     opening = opening(actor, turn)
     {:ok, %{step: first}} = carry(actor, turn, "post", opening)
     # Written, not yet taken: nothing is given.
-    assert TurnStorage.brain_given(actor, daily.id) == {:ok, %{seq: nil, taken: []}}
+    assert TurnStorage.brain_given(actor, daily.id) == {:ok, %{seq: nil, taken: [], turns: []}}
     {:ok, _} = commit(actor, daily, turn, %{accepted: [first.id]})
 
     [refused, unsent, lost, taken] = for n <- 1..4, do: steer!(actor, daily, turn, "#{n}")
@@ -312,7 +312,7 @@ defmodule Arca.TurnInputsStorageTest do
       )
 
     assert TurnStorage.brain_given(actor, daily.id) ==
-             {:ok, %{seq: opening.seq, taken: [taken.id]}}
+             {:ok, %{seq: opening.seq, taken: [taken.id], turns: [turn.id]}}
 
     # The next turn's first post taken is where what was given now stands.
     {:ok, _} = finish(actor, turn, "failed")
@@ -326,10 +326,12 @@ defmodule Arca.TurnInputsStorageTest do
     {:ok, %{step: carried}} = carry(actor, next, "post", again)
 
     assert TurnStorage.brain_given(actor, daily.id) ==
-             {:ok, %{seq: opening.seq, taken: [taken.id]}}
+             {:ok, %{seq: opening.seq, taken: [taken.id], turns: [turn.id]}}
 
     {:ok, _} = commit(actor, daily, next, %{accepted: [carried.id]})
-    assert TurnStorage.brain_given(actor, daily.id) == {:ok, %{seq: again.seq, taken: []}}
+    assert {:ok, %{turns: turns} = given} = TurnStorage.brain_given(actor, daily.id)
+    assert Map.delete(given, :turns) == %{seq: again.seq, taken: []}
+    assert Enum.sort(turns) == Enum.sort([turn.id, next.id])
 
     assert TurnStorage.brain_given(%{actor | athanor_id: "ath_another"}, daily.id) ==
              {:error, :thread_not_found}
@@ -361,7 +363,8 @@ defmodule Arca.TurnInputsStorageTest do
     {:ok, _} = commit(actor, daily, next, %{accepted: [taken.id]})
 
     assert opened.seq < more.seq
-    assert TurnStorage.brain_given(actor, daily.id) == {:ok, %{seq: opened.seq, taken: [more.id]}}
+    assert {:ok, %{seq: seq, taken: taken}} = TurnStorage.brain_given(actor, daily.id)
+    assert {seq, taken} == {opened.seq, [more.id]}
   end
 
   test "a recovery prompt the program took is given as a post is, and a session forgotten " <>
@@ -373,12 +376,14 @@ defmodule Arca.TurnInputsStorageTest do
     {:ok, %{step: _lost}} = carry(actor, turn, "post", opened)
     {:ok, %{step: noticed}} = carry(actor, turn, "notice", opened)
     {:ok, _} = commit(actor, daily, turn, %{accepted: [noticed.id]})
-    assert TurnStorage.brain_given(actor, daily.id) == {:ok, %{seq: opened.seq, taken: []}}
+
+    assert TurnStorage.brain_given(actor, daily.id) ==
+             {:ok, %{seq: opened.seq, taken: [], turns: [turn.id]}}
 
     assert {:ok, 1} =
              TurnStorage.forget_session(actor, turn.id, %{fence: turn.fence, generation: 0})
 
-    assert TurnStorage.brain_given(actor, daily.id) == {:ok, %{seq: nil, taken: []}}
+    assert TurnStorage.brain_given(actor, daily.id) == {:ok, %{seq: nil, taken: [], turns: []}}
   end
 
   test "a refused post is one whose delivery closed error: none still dispatched, taken or " <>

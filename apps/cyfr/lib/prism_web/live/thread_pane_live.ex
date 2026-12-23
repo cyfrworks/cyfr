@@ -2229,10 +2229,16 @@ defmodule PrismWeb.ThreadPaneLive do
   defp member_of(_ctx, _thread), do: nil
 
   # The crew members new work and a workspace thread may run on: those that
-  # can take work now. A daily thread runs on Aqua's own.
+  # can take work now and whose program did not say it is signed out. A
+  # daily thread runs on Aqua's own.
   defp offer_choice(%{assigns: %{agents: %{crew: crew}} = assigns} = socket) do
     offers? = assigns.drafting or match?(%{kind: "workspace"}, assigns.thread)
-    ready? = &(offers? and member_state(assigns.context, &1) == :ready)
+    ctx = assigns.context
+
+    ready? =
+      &(offers? and member_state(ctx, &1) == :ready and
+          not Aqua.signed_out?(Aqua.known_program(ctx, &1)))
+
     assign(socket, :choice, Enum.filter(crew, ready?))
   end
 
@@ -3803,7 +3809,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
   # Whom Aqua runs on in new work or in a workspace thread. The first line
   # is Aqua's own crew member, which leaves the thread on whichever that is;
-  # new work does not offer it while it can take no work. The one chosen is
+  # new work on another does not offer it while it can take no work. The one chosen is
   # always a line, able or not. A form of its own, naming the thread it was
   # drawn for, as the model's is.
   defp member_choice(assigns) do
@@ -3812,7 +3818,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
     own =
       cond do
-        ready? or (default != nil and assigns.thread != "") ->
+        ready? or (default != nil and (assigns.thread != "" or is_nil(assigns.member))) ->
           default["title"] <> " (default)"
 
         is_nil(assigns.member) ->
