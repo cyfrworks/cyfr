@@ -500,7 +500,7 @@ func TestOpenCodeAsksEachCallOfAnExecute(t *testing.T) {
 	for n := range 3 {
 		got := s.until("ask")
 		s.send(map[string]any{"t": "answer", "id": fmt.Sprintf("ans_%d", n), "ask": got[len(got)-1]["ask"], "content": fmt.Sprint(n), "is_error": false})
-		s.expect("accepted")
+		s.until("accepted")
 	}
 	if said := saidOf(s.until("idle")); said != "answered 0,1,2" {
 		t.Fatalf("each call has its own answer: %q", said)

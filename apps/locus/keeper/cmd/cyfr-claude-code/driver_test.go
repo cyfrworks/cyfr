@@ -112,7 +112,7 @@ func startDriverWith(t *testing.T, home string, command []string, set ...func(*b
 	}
 	d := newDriver(command, c, home).(*driver)
 	// Every test's driver has a socket of its own in the one namespace here.
-	d.socketName = fmt.Sprintf("cyfr-claude-test-%d-%d", os.Getpid(), sockets.Add(1))
+	d.socketName = filepath.Join(os.TempDir(), fmt.Sprintf("cyfr-claude-test-%d-%d", os.Getpid(), sockets.Add(1)))
 	stop := make(chan os.Signal)
 	go func() {
 		status := brainwire.Serve(c, d, inR, stop)

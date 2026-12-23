@@ -461,7 +461,7 @@ defmodule Opus.Programs.Operations do
       Arg.new("hosts", {:array, Arg.new(nil, :string)},
         nullable: true,
         description:
-          "The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host. An update without it keeps what stands; null is the default."
+          "The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. A kept brain with a list no longer shares localhost and /tmp with the person's other programs. Default: every public host. An update without it keeps what stands; null is the default."
       )
     ]
 

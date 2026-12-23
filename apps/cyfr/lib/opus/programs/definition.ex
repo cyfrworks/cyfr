@@ -288,7 +288,8 @@ defmodule Opus.Programs.Definition do
           home: :scratch | :kept,
           home_max_bytes: pos_integer() | nil,
           hosts: [String.t(), ...] | nil,
-          packs: boolean()
+          packs: boolean(),
+          shared: boolean()
         }
 
   @doc """
@@ -433,9 +434,10 @@ defmodule Opus.Programs.Definition do
 
   @doc """
   The program a stored row defines from its validated definition, with the
-  row's program settings and whether it loads the athanor's packs
-  (`loads_packs?/1`), or the refusal of a row whose stored hosts do not
-  read.
+  row's program settings, whether it loads the athanor's packs
+  (`loads_packs?/1`) and whether its sessions share one network and one
+  `/tmp` with those of the person's others, as every program CYFR talks to
+  as a brain does; or the refusal of a row whose stored hosts do not read.
   """
   @spec program(map(), definition()) ::
           {:ok, program()} | {:error, {:invalid_argument, String.t()}}
@@ -449,7 +451,8 @@ defmodule Opus.Programs.Definition do
          home: if(Map.get(row, :home) == "kept", do: :kept, else: :scratch),
          home_max_bytes: Map.get(row, :home_max_bytes),
          hosts: hosts,
-         packs: loads_packs?(Arca.ProgramStorage.driver(row))
+         packs: loads_packs?(Arca.ProgramStorage.driver(row)),
+         shared: shared?(row)
        }}
     end
   end
@@ -464,9 +467,15 @@ defmodule Opus.Programs.Definition do
       home: program.home,
       home_max_bytes: program.home_max_bytes,
       hosts: program.hosts,
-      packs: program.packs
+      packs: program.packs,
+      shared: program.shared
     }
   end
+
+  # The programs a person works with side by side, in threads and in their
+  # own terminals, are on one computer. The browser and the tool
+  # servers, which run for Aqua, are each on their own.
+  defp shared?(row), do: Map.get(row, :talk) == "brain" and Map.get(row, :home) == "kept"
 
   defp only_keys(config) do
     case Map.keys(config) -- @config_keys do

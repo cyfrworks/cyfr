@@ -370,7 +370,8 @@ def open_sealed(sealing_key, owner, boot, sealed):
 
 
 def program_wire(program):
-    """A program as a sync defines it, from {name, command, env} and the optional home, its disk bound, hosts and packs.
+    """A program as a sync defines it, from {name, command, env} and the optional home, its disk bound, hosts, packs and
+    whether its sessions share with the person's others.
 
     An optional member with no value is absent, never null: the wire refuses a present null.
     """
@@ -383,8 +384,9 @@ def program_wire(program):
     for name in ["home_max_bytes", "hosts"]:
         if program.get(name) is not None:
             wire[name] = program[name]
-    if program.get("packs"):
-        wire["packs"] = True
+    for name in ["packs", "shared"]:
+        if program.get(name):
+            wire[name] = True
     return wire
 
 

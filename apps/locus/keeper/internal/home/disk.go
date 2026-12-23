@@ -22,10 +22,11 @@ import (
 
 // A person's disk is one folder under the kept-homes root, <root>/<a>,
 // where <a> is Person of the athanor's id (the id's grammar allows a
-// slash): `programs/<row>` is each program's home, its HOME, and `work` is
-// the /work every program of the person shares. The disk, its two folders
-// and every home are 0700 and the disk's uid's, which it holds for the
-// disk's life. A disk is removed whole only when its client asks
+// slash): `programs/<row>` is each program's home, its HOME, `work` is
+// the /work every program of the person shares, and `tmp` holds the
+// temporary files the person's sessions share while any is open. The
+// disk, its folders and every home are 0700 and the disk's uid's, which it
+// holds for the disk's life. A disk is removed whole only when its client asks
 // (disk_remove, package serve), or when it has never held a kept home
 // (Unkept), or at a start that gives the wall to one of the directory
 // form. The keeper never walks inside a disk: which homes a disk holds, its
@@ -45,6 +46,9 @@ const (
 	ProgramsDir = "programs"
 	// WorkDir is a disk's shared folder, bound at WorkPath.
 	WorkDir = "work"
+	// SharedDir is the folder of a disk's temporary files, one folder in it
+	// for each time its person's sessions shared any.
+	SharedDir = "tmp"
 	// WorkPath is where a session sees its person's work folder.
 	WorkPath = "/work"
 	// FormDirectory is a disk that is a folder of the kept volume, where the
@@ -165,6 +169,48 @@ func (k Kept) HomePath(athanor, id string) string {
 
 // WorkOf is the work folder of the disk of athanor.
 func (k Kept) WorkOf(athanor string) string { return filepath.Join(k.DiskPath(athanor), WorkDir) }
+
+// SharedRoot is where the folders of temporary files on the disk of athanor
+// are, and SharedOf the one of them named id.
+func (k Kept) SharedRoot(athanor string) string {
+	return filepath.Join(k.DiskPath(athanor), SharedDir)
+}
+
+func (k Kept) SharedOf(athanor, id string) string {
+	return filepath.Join(k.SharedRoot(athanor), id)
+}
+
+// sharedDirs are the folders of a folder of temporary files, by where a
+// space sees them.
+var sharedDirs = map[string]string{"tmp": "tmp", "var/tmp": "var-tmp"}
+
+// SharedAt is the folder of shared that a space sees at dir, a path under
+// its root, and whether there is one.
+func SharedAt(shared, dir string) (string, bool) {
+	name, ok := sharedDirs[dir]
+	return filepath.Join(shared, name), ok && shared != ""
+}
+
+// MakeShared makes the folder of temporary files at path with its two, on a
+// disk that has none of it yet.
+func MakeShared(path string) error {
+	if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		return err
+	}
+	for _, name := range sharedDirs {
+		dir := filepath.Join(path, name)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			return err
+		}
+		if err := os.Chmod(dir, fs.ModeSticky|0o777); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // ValidateHome checks that home is a home of a disk directly under the
 // root, <root>/<a>/programs/<id>, and work that disk's work folder.
