@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/url"
 	"slices"
 	"sort"
@@ -241,10 +242,14 @@ func (b *browser) looks(done <-chan struct{}) {
 
 // tell hands the serve loop every window's tabs as they stand now, or those
 // of the one named only, whose end is then no close on purpose. A window
-// being made again is passed over until it is whole.
+// being made again as the look began, or as it ends, is passed over until
+// it is whole.
 func (b *browser) tell(ctx context.Context, done <-chan struct{}, only string) error {
 	b.telling.Lock()
 	defer b.telling.Unlock()
+	b.mu.Lock()
+	partly := maps.Clone(b.restoring)
+	b.mu.Unlock()
 	strips, err := b.strips(ctx)
 	if err != nil {
 		return err
@@ -252,7 +257,7 @@ func (b *browser) tell(ctx context.Context, done <-chan struct{}, only string) e
 	var now []tabsMessage
 	b.mu.Lock()
 	for name, strip := range strips {
-		if (only == "" || only == name) && !b.away[name] && !b.restoring[name] {
+		if (only == "" || only == name) && !b.away[name] && !partly[name] && !b.restoring[name] {
 			now = append(now, kept(name, strip))
 		}
 	}

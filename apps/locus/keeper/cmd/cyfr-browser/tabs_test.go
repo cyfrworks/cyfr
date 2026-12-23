@@ -182,7 +182,13 @@ func TestAWindowIsMadeAgainOfItsTabs(t *testing.T) {
 	if got := r.h.ask(1, "thr_01", "restore", restoring(2)); got["ok"] == nil {
 		t.Fatalf("the restore answered %v", got)
 	}
-	r.h.tabsOf("thr_01", "aqua https://example.com/", "page https://example.org/a", "person https://example.net/mine *")
+	// What the host is told of it first is the whole of it: were it to go
+	// half made, its thread would keep what it had.
+	whole := []string{"aqua https://example.com/", "page https://example.org/a", "person https://example.net/mine *"}
+	first := told(r.h.take(func(m map[string]any) bool { return m["t"] == "tabs" && m["win"] == "thr_01" }, "the tabs of thr_01"))
+	if !slices.Equal(first, whole) {
+		t.Fatalf("the host was first told %v", first)
+	}
 	r.f.mu.Lock()
 	windows := map[int]bool{}
 	for _, target := range r.f.pages {
