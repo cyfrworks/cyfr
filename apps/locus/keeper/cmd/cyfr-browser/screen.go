@@ -10,6 +10,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -17,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -36,7 +38,6 @@ import (
 // a press on the page beneath buries it with no way back, and a dialog in a
 // window of Aqua's takes the keyboard from the window the person types in.
 const (
-	screenWidth, screenHeight = 1280, 900
 	// bringWait is how long a screen that opens waits for its window to be at
 	// the front, and for the older one's server to have taken what was typed.
 	bringWait = time.Second
@@ -44,7 +45,38 @@ const (
 	// before it is asked again. While a menu or a list stands open it tries
 	// for a second and gives up, so one asking never outlasts its turn.
 	askWait = 1500 * time.Millisecond
+	// pictureRate is how many pictures a second Chrome makes of a page that
+	// moves, whatever the screen's size: as many as on the server's first.
+	pictureRate = 60
 )
+
+// size is a width and a height in pixels.
+type size struct{ width, height int }
+
+// The screen takes the size of the view a person sees it in, within these:
+// Chrome makes no window narrower than 500, so a smaller screen would cut its
+// windows off. unwatched is its size while nobody sees it, which is what
+// Aqua's pages and pictures are then.
+var (
+	smallest  = size{500, 400}
+	largest   = size{1280, 900}
+	unwatched = largest
+)
+
+// screenFor is the screen's size for a view of v: the view's own, or the
+// nearest of its shape that the bounds hold, which the view then shows
+// smaller or larger. A view of another shape than they hold shows it whole.
+func screenFor(v size) size {
+	width, height := float64(max(v.width, 1)), float64(max(v.height, 1))
+	scale := min(1, float64(largest.width)/width, float64(largest.height)/height)
+	scale = max(scale, float64(smallest.width)/width, float64(smallest.height)/height)
+	return size{
+		min(max(int(math.Round(width*scale)), smallest.width), largest.width),
+		min(max(int(math.Round(height*scale)), smallest.height), largest.height),
+	}
+}
+
+func (s size) String() string { return fmt.Sprintf("%dx%d", s.width, s.height) }
 
 // placing is what the window manager does with a window that is brought:
 // the words of its own that do it (screen/fvwm.conf).
@@ -71,6 +103,9 @@ type display interface {
 	// channel says when it is done, or why it will not be: activate failed, or
 	// ctx ended first.
 	bring(ctx context.Context, how placing, activate func() error) <-chan error
+	// resize gives the screen, and the windows that fill it, another size, in
+	// its turn among what is brought.
+	resize(ctx context.Context, to size) <-chan error
 	// dial opens a connection to the screen's VNC server.
 	dial() (net.Conn, error)
 }
@@ -79,13 +114,22 @@ type display interface {
 type screen struct {
 	// dir holds the server's VNC socket and what the driver and the window
 	// manager tell each other.
-	dir             string
-	name            string
-	server, manager *process
-	// ended closes when the server or the window manager has.
+	dir    string
+	name   string
+	server *process
+	// manager is the window manager that runs, nil while one takes over from
+	// another.
+	manager atomic.Pointer[process]
+	// ended closes when the server or the window manager has, but for a
+	// manager another takes over from.
 	ended chan struct{}
+	end   func()
+	// now is the screen's size, and sized says that the driver gave it one
+	// since the server started; only what has its turn touches them.
+	now   size
+	sized bool
 	// mu guards how many callers of opening have not said they are done, and
-	// last, which closes once the last window brought was seen to.
+	// last, which closes once the last turn was done.
 	mu       sync.Mutex
 	openings int
 	last     chan struct{}
@@ -97,7 +141,10 @@ type screen struct {
 const (
 	serverPath  = "/usr/bin/Xtigervnc"
 	managerPath = "/usr/bin/fvwm"
+	sizerPath   = "/usr/bin/xrandr"
 	systemPath  = "PATH=/usr/bin:/bin"
+	// output is what the server calls the one output it draws on.
+	output = "VNC-0"
 )
 
 // environment is all the screen's processes are told.
@@ -139,7 +186,8 @@ func startScreen(ctx context.Context) (*screen, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &screen{dir: dir, ended: make(chan struct{})}
+	s := &screen{dir: dir, ended: make(chan struct{}), now: unwatched}
+	s.end = sync.OnceFunc(func() { close(s.ended) })
 	if err := s.start(ctx); err != nil {
 		s.close()
 		return nil, fmt.Errorf("its screen did not start (%w)", err)
@@ -153,7 +201,7 @@ func (s *screen) start(ctx context.Context) error {
 		return err
 	}
 	defer numbers.Close()
-	server := exec.Command(serverPath, "-displayfd", "3", "-geometry", fmt.Sprintf("%dx%d", screenWidth, screenHeight),
+	server := exec.Command(serverPath, "-displayfd", "3", "-geometry", s.now.String(),
 		"-depth", "24", "-nolisten", "tcp", "-rfbport", "-1", "-rfbunixpath", s.socket(), "-rfbunixmode", "0600",
 		"-SecurityTypes", "None", "-FrameRate", strconv.Itoa(screenRate), "-AcceptSetDesktopSize=0", "-SendPrimary=0", "-SetPrimary=0")
 	server.ExtraFiles = []*os.File{number}
@@ -180,19 +228,43 @@ func (s *screen) start(ctx context.Context) error {
 	if err := os.WriteFile(config, managerConfig, 0o600); err != nil {
 		return err
 	}
-	manager := exec.Command(managerPath, "-f", config)
-	manager.Env = append(s.environment(), "DISPLAY="+s.name)
-	if s.manager, err = start(manager); err != nil {
+	go func() {
+		<-s.server.exited
+		s.end()
+	}()
+	return s.manage(ctx, s.now)
+}
+
+// manage starts a window manager, in place of the one that runs, and waits
+// until it has every window where it belongs on the screen as it is now; was
+// is the size the screen had when they were last placed. A window manager
+// learns its screen's size only as it starts.
+func (s *screen) manage(ctx context.Context, was size) error {
+	ready := filepath.Join(s.dir, "ready")
+	if before := s.manager.Swap(nil); before != nil {
+		_ = os.Remove(ready)
+		_ = before.cmd.Process.Signal(unix.SIGTERM)
+		select {
+		case <-before.exited:
+		case <-time.After(closeWait):
+			before.kill()
+		}
+	}
+	cmd := exec.Command(managerPath, "-f", filepath.Join(s.dir, "fvwm.conf"))
+	cmd.Env = append(s.environment(), "DISPLAY="+s.name, "CYFR_WAS="+strconv.Itoa(was.width))
+	manager, err := start(cmd)
+	if err != nil {
+		s.end()
 		return err
 	}
+	s.manager.Store(manager)
 	go func() {
-		select {
-		case <-s.server.exited:
-		case <-s.manager.exited:
+		<-manager.exited
+		if s.manager.Load() == manager {
+			s.end()
 		}
-		close(s.ended)
 	}()
-	return waitFor(ctx, func() bool { _, err := os.Stat(filepath.Join(s.dir, "ready")); return err == nil }, s.ended)
+	return waitFor(ctx, func() bool { _, err := os.Stat(ready); return err == nil }, s.ended)
 }
 
 // waitFor waits until done says so, ctx ends or ended closes.
@@ -229,6 +301,54 @@ func (s *screen) opening() func() {
 }
 
 func (s *screen) bring(ctx context.Context, how placing, activate func() error) <-chan error {
+	return s.turn(func() error { return s.ask(ctx, how, activate) })
+}
+
+func (s *screen) resize(ctx context.Context, to size) <-chan error {
+	return s.turn(func() error {
+		if err := context.Cause(ctx); err != nil || s.now == to {
+			return err
+		}
+		was := s.now
+		if err := s.redraw(to); err != nil {
+			return fmt.Errorf("its screen took no other size (%w)", err)
+		}
+		s.now = to
+		return s.manage(context.Background(), was)
+	})
+}
+
+// redraw gives the display, whose current size is s.now, the size to: a mode
+// of its own on the server's one output, in place of the last. A viewer's
+// own asking for a size is refused by the server, so this is the one way.
+// The mode's clock says how often it is drawn, which is how often Chrome
+// makes a picture.
+func (s *screen) redraw(to size) error {
+	mode := func(of size) string { return "cyfr-" + of.String() }
+	w, h := strconv.Itoa(to.width), strconv.Itoa(to.height)
+	megahertz := strconv.FormatFloat(float64(to.width*to.height*pictureRate)/1e6, 'f', 6, 64)
+	steps := [][]string{
+		{"--newmode", mode(to), megahertz, w, w, w, w, h, h, h, h},
+		{"--addmode", output, mode(to)},
+		{"--output", output, "--mode", mode(to)},
+	}
+	if s.sized {
+		steps = append(steps, []string{"--delmode", output, mode(s.now)}, []string{"--rmmode", mode(s.now)})
+	}
+	for _, step := range steps {
+		sizer := exec.Command(sizerPath, step...)
+		sizer.Env = append(s.environment(), "DISPLAY="+s.name)
+		if err := sizer.Run(); err != nil {
+			return err
+		}
+	}
+	s.sized = true
+	return nil
+}
+
+// turn runs do after every turn before it, beside its caller, and says what
+// came of it.
+func (s *screen) turn(do func() error) <-chan error {
 	s.mu.Lock()
 	before, seen := s.last, make(chan struct{})
 	s.last = seen
@@ -239,7 +359,7 @@ func (s *screen) bring(ctx context.Context, how placing, activate func() error) 
 		if before != nil {
 			<-before
 		}
-		done <- s.ask(ctx, how, activate)
+		done <- do()
 	}()
 	return done
 }
@@ -280,8 +400,8 @@ func (s *screen) dial() (net.Conn, error) { return net.Dial("unix", s.socket()) 
 // close ends the window manager and the server, which removes its display's
 // own files on a TERM, and removes the screen's folder.
 func (s *screen) close() {
-	if s.manager != nil {
-		s.manager.kill()
+	if manager := s.manager.Load(); manager != nil {
+		manager.kill()
 	}
 	if s.server != nil {
 		_ = s.server.cmd.Process.Signal(unix.SIGTERM)

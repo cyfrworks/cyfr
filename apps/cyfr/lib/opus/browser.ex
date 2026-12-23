@@ -66,7 +66,7 @@ defmodule Opus.Browser do
   it, and the action, put or watch that would start it is refused
   `:closing` with nothing started. The holder is registered under its name before
   it reads the setting, and it reads the setting, through the check
-  `act/4` or `watch/3` was handed, before it starts anything; turning the
+  `act/4` or `watch/4` was handed, before it starts anything; turning the
   setting off writes it before it stops the holder it finds by that name
   (`stop/3`). So a holder the stop did not find registered after the
   write, reads the setting off, starts nothing and ends, answering what
@@ -184,13 +184,16 @@ defmodule Opus.Browser do
 
   ## The person's watch
 
-  `watch/3` is the person at the screen of one of their Chromes, on a page
+  `watch/4` is the person at the screen of one of their Chromes, on a page
   of their own (C12), opened for a thread: a browser's session on the
   console's admission path, proved by the session owner as a person, and
   no other caller, a paired device's channel and the command line among
   them. It starts the browser when none runs, as an action does, and asks
   the driver for the screen with that thread's window in front, a request
-  of op `screen` whose id names the connection from then on. A connection
+  of op `screen` whose id names the connection from then on, and which
+  says how large the page shows it, so the driver gives the screen that
+  size (`screenFor`, screen.go) before it connects. A page that shows it
+  at another size watches again. A connection
   is one stream of bytes each way between the page's VNC client and the
   screen's VNC server, which this holder carries and never reads.
 
@@ -465,40 +468,48 @@ defmodule Opus.Browser do
   path (`auth_method: :session`, origin `interactive`, no frame; it is
   `CyfrWeb.ContextGuard`'s), whose person the session owner proves. The
   browser starts when none runs, after `start` (as `act/4`'s) says it
-  may. Answers the watch, whose messages carry its reference (moduledoc),
+  may. `view` is how large the page shows it, in the page's pixels.
+  Answers the watch, whose messages carry its reference (moduledoc),
   or `:not_owned` for any other caller, which starts nothing: a key (the
   command line's among them), a frame, a paired device's channel, a person
   who no longer stands; `:turned_off`, `:unavailable`, and `:closing`
   while its CYFR closes and no holder runs.
   """
-  @spec watch(Sanctum.Context.t(), String.t(), start()) :: {:ok, watch()} | {:error, term()}
+  @spec watch(
+          Sanctum.Context.t(),
+          String.t(),
+          %{width: pos_integer(), height: pos_integer()},
+          start()
+        ) :: {:ok, watch()} | {:error, term()}
   def watch(
         %Sanctum.Context{auth_method: :session, origin: :interactive, frame: nil} = ctx,
         window,
+        %{width: width, height: height} = view,
         start
       )
-      when is_binary(window) and window != "" and is_function(start, 0) do
+      when is_binary(window) and window != "" and is_integer(width) and is_integer(height) and
+             is_function(start, 0) do
     with {:ok, {athanor_id, user_id}} <- person_of(ctx),
          {:ok, chrome} <- chrome(ctx.instance, athanor_id, window),
          {:ok, pid} <- holder(ctx.instance, athanor_id, user_id, chrome) do
-      ask(pid, window, start)
+      ask(pid, window, view, start)
     end
   end
 
-  def watch(_ctx, _window, _start), do: {:error, :not_owned}
+  def watch(_ctx, _window, _view, _start), do: {:error, :not_owned}
 
   # The watch is asked with the moment its caller stops waiting: the holder
   # admits nothing past it. A caller whose wait ran out withdraws the ask,
   # which reaches the holder after it, so a watch it was not told of is
   # ended as soon as it was admitted.
-  defp ask(pid, window, start) do
+  defp ask(pid, window, view, start) do
     ask = make_ref()
     deadline = now() + @watch_ms
 
     try do
       GenServer.call(
         pid,
-        {:watch, self(), ask, deadline, window, start},
+        {:watch, self(), ask, deadline, window, view, start},
         @watch_ms + @answer_margin_ms
       )
     catch
@@ -979,7 +990,7 @@ defmodule Opus.Browser do
   def handle_call({:wanted_said, screen}, _from, state),
     do: {:reply, watching?(state, screen), state}
 
-  def handle_call({:watch, viewer, ask, deadline, window, start}, _from, state) do
+  def handle_call({:watch, viewer, ask, deadline, window, view, start}, _from, state) do
     cond do
       # Its caller has stopped waiting: nothing is admitted for it.
       now() > deadline ->
@@ -997,6 +1008,7 @@ defmodule Opus.Browser do
           viewer: viewer,
           monitor: Process.monitor(viewer),
           window: window,
+          view: Map.take(view, [:width, :height]),
           told: nil,
           screen: nil
         }
@@ -1737,7 +1749,7 @@ defmodule Opus.Browser do
       kind: :screen,
       window: state.watch.window,
       op: "screen",
-      args: Programs.Output.new("{}"),
+      args: state.watch.view |> Jason.encode!() |> Programs.Output.new(),
       from: nil
     }
 

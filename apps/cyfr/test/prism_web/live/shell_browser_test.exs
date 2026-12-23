@@ -134,7 +134,7 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       {_view, browser} = browser!(conn, work)
       work_id = work.id
 
-      render_hook(browser, "browser_watch", %{})
+      show!(browser)
 
       assert_receive {:driver, :req, _s, %{"op" => "screen", "id" => id, "win" => ^work_id}},
                      5_000
@@ -160,6 +160,52 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       assert_receive {:driver, :screenend, _s, ^id}, 5_000
       assert has_element?(browser, "#workspace-browser-watch")
       assert screen_of(browser) == nil
+    end
+
+    test "the browser is asked for at the size it stands on the page, and again when that changes, the page showing it all along",
+         %{conn: conn, me: me, daily: daily, driver: driver} do
+      work = open!(me, daily, "Look it up")
+      browse!(me, work)
+      {_view, browser} = browser!(conn, work)
+
+      render_hook(browser, "browser_watch", %{})
+      assert has_element?(browser, "#workspace-browser-starting")
+      refute_receive {:driver, :req, _s, %{"op" => "screen"}}, 100
+
+      stands(browser, 366, 650)
+      assert_receive {:driver, :req, _s, %{"op" => "screen", "id" => first} = asked}, 5_000
+      assert asked["args"] == %{"width" => 366, "height" => 650}
+      wait_until(fn -> screen_of(browser) != nil end, 2_000, "the page to be on the screen")
+      before = screen_of(browser)
+
+      # The phone is turned, twice.
+      stands(browser, 700, 300)
+      stands(browser, 366, 650)
+      assert_receive {:driver, :screenend, _s, ^first}, 5_000
+
+      assert_receive {:driver, :req, _s, %{"op" => "screen", "args" => %{"width" => 700}}}, 5_000
+
+      assert_receive {:driver, :req, _s,
+                      %{"op" => "screen", "id" => last, "args" => %{"width" => 366}}},
+                     5_000
+
+      wait_until(
+        fn -> screen_of(browser) not in [nil, before] end,
+        2_000,
+        "the page to be on the screen of its new size"
+      )
+
+      :ok = Driver.screen(driver, last, 0, "RFB 003.008\n")
+      on = screen_of(browser)
+      assert_push_event(browser, "browser_screen", %{screen: ^on, n: 1}, 5_000)
+      assert has_element?(browser, "#workspace-browser[data-stream=showing]")
+
+      browser |> element("#workspace-browser-close") |> render_click()
+      assert_receive {:driver, :screenend, _s, ^last}, 5_000
+
+      # A page that shows it no more asks for none.
+      stands(browser, 900, 500)
+      refute_receive {:driver, :req, _s, %{"op" => "screen"}}, 200
     end
 
     test "with no window on the screen the page says so in words, and shows the next one Aqua opens",
@@ -247,7 +293,11 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       }
 
       assert {:error, refusal} =
-               PrismWeb.Ops.call_tool(them, "browser.watch", %{"thread" => work.id})
+               PrismWeb.Ops.call_tool(them, "browser.watch", %{
+                 "thread" => work.id,
+                 "width" => 620,
+                 "height" => 522
+               })
 
       assert Sanctum.Refusals.render(refusal) =~ "not found"
       assert Opus.Browser.windows(them.instance, them.athanor_id, them.user_id) == []
@@ -274,7 +324,7 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       # The browser stopped: no window stands to offer.
       refute has_element?(browser, "#workspace-browser-watch")
 
-      render_hook(browser, "browser_watch", %{})
+      show!(browser)
 
       assert has_element?(
                browser,
@@ -309,6 +359,7 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       |> element("#workspace-browser-taken button", "Show it here instead")
       |> render_click()
 
+      stands(browser, 620, 522)
       assert_receive {:driver, :screenend, _s, ^second}, 5_000
 
       wait_until(
@@ -381,11 +432,20 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
   # The person asks to see the browser: the id of the screen the driver is
   # asked for, once the page is on it.
   defp watch!(browser) do
-    render_hook(browser, "browser_watch", %{})
+    show!(browser)
     assert_receive {:driver, :req, _s, %{"op" => "screen", "id" => id}}, 5_000
     wait_until(fn -> screen_of(browser) != nil end, 2_000, "the page to be on the screen")
     id
   end
+
+  # The person asks for the browser, and the hook says how large it stands.
+  defp show!(browser) do
+    render_hook(browser, "browser_watch", %{})
+    stands(browser, 620, 522)
+  end
+
+  defp stands(browser, width, height),
+    do: render_hook(browser, "browser_view", %{"width" => width, "height" => height})
 
   defp monitors(browser) do
     {:monitors, monitors} = Process.info(browser.pid, :monitors)

@@ -792,6 +792,7 @@ defmodule PrismWeb.TypedSecretFramesTest do
       WatchedBrowser.browse!(ctx, workspace)
       browser = browse!(conn, {:view, PrismWeb.ShellLive.BrowserLive, workspace})
       browser = hook!(browser, "browser_watch", %{})
+      browser = hook!(browser, "browser_view", %{"width" => 620, "height" => 522})
       assert_receive {:driver, :req, _s, %{"op" => "screen", "id" => id}}, 5_000
 
       wait_until(

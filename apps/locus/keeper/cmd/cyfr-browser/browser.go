@@ -469,13 +469,12 @@ func (b *browser) makeWindow(ctx context.Context, w *window) error {
 	var target struct {
 		TargetID string `json:"targetId"`
 	}
-	// Chrome makes a window that would just fill the screen a pixel smaller
-	// each way, so it is asked for one a pixel larger, whose last column and
-	// row are past the screen's edge.
+	// The window is asked for larger than the screen is at its largest: the
+	// window manager has one wider than its screen fill it.
 	made := b.pressing(nil)
 	b.making.Lock()
 	err := b.c.call(ctx, "", "Target.createTarget", map[string]any{"url": "about:blank", "newWindow": true,
-		"left": 0, "top": 0, "width": screenWidth + 1, "height": screenHeight + 1}, &target)
+		"left": 0, "top": 0, "width": largest.width + 1, "height": largest.height + 1}, &target)
 	if err == nil {
 		b.mu.Lock()
 		b.own[target.TargetID] = true

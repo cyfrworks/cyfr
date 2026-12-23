@@ -16,6 +16,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -23,8 +24,8 @@ import (
 )
 
 // fakeScreen is a display whose VNC server is the test's end of each
-// connection, and which notes what is raised, and whether windows open
-// behind. While a menu stands nothing is brought anywhere, and with a socket
+// connection, and which notes what is raised and each size it is given, in
+// order, and whether windows open behind. While a menu stands nothing is brought anywhere, and with a socket
 // a connection is a real one to it.
 type fakeScreen struct {
 	chrome   *pageChrome
@@ -80,6 +81,26 @@ func (f *fakeScreen) bring(ctx context.Context, how placing, activate func() err
 	return done
 }
 
+func (f *fakeScreen) resize(ctx context.Context, to size) <-chan error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	before, seen, done := f.last, make(chan struct{}), make(chan error, 1)
+	f.last = seen
+	go func() {
+		defer close(seen)
+		if before != nil {
+			<-before
+		}
+		if ctx.Err() == nil {
+			f.mu.Lock()
+			f.brought = append(f.brought, to.String())
+			f.mu.Unlock()
+		}
+		done <- ctx.Err()
+	}()
+	return done
+}
+
 func (f *fakeScreen) dial() (net.Conn, error) {
 	if f.socket != "" {
 		return net.Dial("unix", f.socket)
@@ -94,9 +115,20 @@ func (f *fakeScreen) dial() (net.Conn, error) {
 
 // done answers what was raised, in order.
 func (f *fakeScreen) done() string {
+	var raised []string
+	for _, each := range f.placed() {
+		if strings.Contains(each, " ") {
+			raised = append(raised, each)
+		}
+	}
+	return strings.Join(raised, ", ")
+}
+
+// placed answers what was raised and each size the screen took, in order.
+func (f *fakeScreen) placed() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return strings.Join(f.brought, ", ")
+	return slices.Clone(f.brought)
 }
 
 // opensMenu has a menu stand on the screen until what it answers is called.
@@ -139,7 +171,14 @@ func watched(t *testing.T, id int) (*pageRig, net.Conn) {
 
 func (r *pageRig) watch(id int) net.Conn {
 	r.h.t.Helper()
-	r.h.send(map[string]any{"t": "req", "id": id, "win": "thr_01", "op": "screen", "args": map[string]any{}})
+	return r.watchAt(id, 1280, 900)
+}
+
+// watchAt is watch in a view of that size.
+func (r *pageRig) watchAt(id, width, height int) net.Conn {
+	r.h.t.Helper()
+	r.h.send(map[string]any{"t": "req", "id": id, "win": "thr_01", "op": "screen",
+		"args": map[string]any{"width": width, "height": height}})
 	if got := r.h.response(id); got["ok"] == nil {
 		r.h.t.Fatalf("the screen answered %v", got)
 	}
@@ -187,7 +226,7 @@ func TestTheScreensBytesPassBothWays(t *testing.T) {
 			t.Fatalf("message %d was acknowledged as %v", seq, ack["seq"])
 		}
 	}
-	r.h.send(map[string]any{"t": "req", "id": 3, "win": "thr_09", "op": "screen", "args": map[string]any{}})
+	r.h.send(map[string]any{"t": "req", "id": 3, "win": "thr_09", "op": "screen", "args": map[string]any{"width": 1280, "height": 900}})
 	if got := r.h.response(3); !strings.Contains(fmt.Sprint(got), "no_window") {
 		t.Fatalf("the screen of a thread with no window answered %v", got)
 	}
@@ -610,7 +649,7 @@ func (r *pageRig) puts(windows ...string) {
 
 func (h *pageHost) asksFor(id int, win string) {
 	h.t.Helper()
-	h.send(map[string]any{"t": "req", "id": id, "win": win, "op": "screen", "args": map[string]any{}})
+	h.send(map[string]any{"t": "req", "id": id, "win": win, "op": "screen", "args": map[string]any{"width": 1280, "height": 900}})
 }
 
 func (h *pageHost) types(id, seq int, text string) {
@@ -836,5 +875,63 @@ func TestWindowsOpenBehindUntilTheLastIsDone(t *testing.T) {
 	two()
 	if stands() {
 		t.Fatal("windows open behind with nothing asking")
+	}
+}
+
+// The screen is as large as the view it is shown in, within its bounds, and
+// of its shape where they hold it.
+func TestTheScreenIsAsLargeAsItsView(t *testing.T) {
+	for _, c := range []struct{ view, want size }{
+		{size{620, 522}, size{620, 522}},
+		{size{1280, 900}, size{1280, 900}},
+		{size{500, 400}, size{500, 400}},
+		// Narrower or lower than the least: shown smaller, whole.
+		{size{366, 650}, size{500, 888}},
+		{size{250, 200}, size{500, 400}},
+		{size{800, 320}, size{1000, 400}},
+		// Larger than the most: shown larger.
+		{size{2560, 1600}, size{1280, 800}},
+		{size{1400, 1800}, size{700, 900}},
+		// Of a shape the bounds do not hold.
+		{size{366, 1400}, size{500, 900}},
+		{size{3000, 100}, size{1280, 400}},
+		{size{1, 1}, size{500, 500}},
+	} {
+		if got := screenFor(c.view); got != c.want {
+			t.Errorf("a view of %v has a screen of %v, want %v", c.view, got, c.want)
+		}
+	}
+}
+
+// The screen takes a view's size before its window comes to the front and
+// its connection opens, and another view's in its turn, after the older one
+// ended; once nobody has seen it for a moment it goes back to its own. A
+// request that says no size opens nothing.
+func TestTheScreenFollowsItsView(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	r.screen.servers = make(chan net.Conn, 4)
+	r.puts("thr_01")
+	r.h.send(map[string]any{"t": "req", "id": 1000, "win": "thr_01", "op": "screen", "args": map[string]any{"width": 500}})
+	if got := r.h.response(1000); !strings.Contains(fmt.Sprint(got), "bad_request") {
+		t.Fatalf("a screen of no size answered %v", got)
+	}
+	r.watchAt(1001, 366, 650)
+	r.watchAt(1002, 900, 500)
+	r.h.take(of("screenend", 1001), "the end of the older view's connection")
+	time.Sleep(restWait * 3 / 2) // sleep-ok: the time after which a screen nobody sees would have gone back
+	want := []string{"500x888", "Front T1", "900x500", "Front T1"}
+	if got := r.screen.placed(); !slices.Equal(got, want) {
+		t.Fatalf("the screen did %q, want %q", got, want)
+	}
+	// A view that ends and opens again within the moment finds it as it was.
+	r.h.send(map[string]any{"t": "screenend", "id": 1002})
+	time.Sleep(restWait / 4) // sleep-ok: a part of the moment
+	r.watchAt(1003, 700, 500)
+	r.h.send(map[string]any{"t": "screenend", "id": 1003})
+	want = append(want, "700x500", "Front T1", "1280x900")
+	within(t, func() bool { return len(r.screen.placed()) >= len(want) }, "the screen's going back to its own size")
+	if got := r.screen.placed(); !slices.Equal(got, want) {
+		t.Fatalf("the screen did %q, want %q", got, want)
 	}
 }

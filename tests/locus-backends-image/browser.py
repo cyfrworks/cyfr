@@ -50,6 +50,13 @@ container starts:
   the window asked for comes to the front; no key opens the developer
   tools; and no key of Aqua's, nor a page that press lets run, takes
   what the person copied.
+- The screen as large as the view it is seen in, in the same way: within
+  its bounds, Chrome's window fills it and what a person types goes on
+  where it was as the view changes size; a window larger than the screen
+  stands within it, its cross in reach, whether it opened so or the screen
+  grew smaller, and keeps its size as the screen grows; once nobody
+  watches, Aqua's pictures are as wide as ever. Its memory with one window
+  is measured at the least and the largest.
 - Two athanors' browsers at once: neither has the other's sign-ins or
   clipboard, each screen shows its own alone, each Chrome runs under a uid
   and in a space of its own that holds its athanor's disk, one display and
@@ -114,8 +121,10 @@ container starts:
   Chrome's own en-US and UTC.
 - A browser's start removes the Chrome the driver once fetched into its
   home and leaves the profile as it was.
-- A cookie a page set three seconds before the browser's session ended
-  is there when the browser starts again, a page of its origin reading it.
+- A cookie and a database's token a page set three seconds before the
+  browser's session ended are there when the browser starts again, a page
+  of its origin reading them, and the cache the page filled is not: the
+  stopped browser's home is as large as before any page.
 - A driver asked to end before its hello, while its Chrome starts, says
   hello once Chrome answers, then its bye, and exits 0.
   Every closed session reads to the driver's bye,
@@ -499,7 +508,7 @@ class Host:
             self.read()
             if not self.running and self.after == after and not any(m["t"] == "bye" for m in self.inbox):
                 sys.exit(f"FAIL: the closed session ended without the driver's bye: the driver was ended before "
-                         f"its Chrome: {self.inbox[-5:]}")
+                         f"its Chrome, with exit {self.exit_code}: {self.inbox[-5:]}")
 
 
 def ok(answer, what):
@@ -958,16 +967,16 @@ CTRL, ALT, SHIFT, F12, ENTER, ESCAPE, DOWN, RIGHT = 0xFFE3, 0xFFE9, 0xFFE1, 0xFF
 
 
 class Screen:
-    """A person's screen of the browser, brought to window `win`: a VNC client whose connection request `id` opens and
-    whose bytes the session's `screen` messages carry. `pixels` holds what the server has drawn, three bytes a pixel."""
+    """A person's screen of the browser, brought to window `win`: a VNC client whose connection request `id` opens for a
+    view of size `view` and whose bytes the session's `screen` messages carry. `pixels` holds what the server has drawn, three bytes a pixel."""
 
-    def __init__(self, host, id, win):
+    def __init__(self, host, id, win, view=(1280, 900)):
         self.host, self.id = host, id
         self.arrived, self.taken, self.said, self.sent, self.acked = bytearray(), 0, bytearray(), 0, 0
         self.ended, self.holding, self.clip, self.pictures = False, False, "", 0
         self.unzip = zlib.decompressobj()
         host.screens[id] = self
-        ok(host.ask(id, win, "screen"), f"the screen opens on {win}")
+        ok(host.ask(id, win, "screen", {"width": view[0], "height": view[1]}), f"the screen opens on {win}")
         expect(self.take(12) == b"RFB 003.008\n", "the screen's server speaks RFB 3.8")
         self.send(b"RFB 003.008\n")
         self.take(self.take(1)[0])
@@ -1209,6 +1218,14 @@ new Promise(r=>setTimeout(()=>r('unanswered'),2000))]) }}</script>
 <button style="left:300px" onclick="document.title='said '+confirm('Stand clear?')">Ask</button>
 <button style="left:540px" onclick="pasted()">Paste</button><button style="left:780px" onclick="readClip()">Read clipboard</button>
 <input id=f aria-label=Field autofocus style="left:60px;top:400px;width:900px" oninput="holds('page',value)">"""
+# A page whose button opens a window larger than a small screen, as some sites' sign-ins do, and a field.
+LARGE_PAGE = f"""<title>large</title><style>body{{margin:0;background:#{GROUND};height:100vh}}
+body>*{{position:absolute;left:20px;top:40px;width:200px;height:30px;box-sizing:border-box}}</style>
+<button onclick="window.open('','','width=900,height=800').document.write('<title>opened</title><body style=background:#{OPENED}>')">Sign in</button>
+<input aria-label=Field autofocus style="top:120px" oninput="document.title='holds '+value">"""
+# A page that says how many pictures Chrome made of it in the last second.
+MOVING_PAGE = """<title>loading</title><script>let n=0;(function f(){n++;requestAnimationFrame(f)})();
+setInterval(()=>{document.title='drew '+n;n=0},1000)</script>"""
 # A page that is one link, which saves a file.
 DOWNLOAD_PAGE = f"""<title>loading</title><body style="background:#{GROUND}"><a id=a download=cyfr-saved.txt
 style="position:fixed;inset:0" onclick="document.title='saving'"></a>
@@ -1615,6 +1632,89 @@ def whose_keyboard(stack, c):
     s.close()
     p.close()
     eventually(lambda: not stack.under_uid(home_uid(stack, BROWSER_HOME)), "that session's processes to end")
+
+
+def sized(stack, c):
+    """The screen as large as the view a person sees it in: a VNC client at views of several sizes, over one session."""
+    p = Host(stack, c, BROWSER_HOME)
+    expect("error" not in p.hello(), "a session seen in views of several sizes says hello")
+    ids = iter(range(400, 900))
+    uid = home_uid(stack, BROWSER_HOME)
+    driver = next(q["pid"] for q in stack.under_uid(uid) if q["cmd"].startswith("cyfr-browser"))
+    ok(p.put_html(next(ids), "thr_person", LARGE_PAGE, "large"), "a page a person will use is put")
+
+    def seen(view, screen):
+        """The screen in a view of size `view`, which is `screen` large, its page filling it."""
+        started = time.monotonic()
+        s = Screen(p, next(ids), "thr_person", view)
+        lasted = time.monotonic() - started
+        expect((s.width, s.height) == screen, f"a view of {view} has a screen of {screen}", [s.width, s.height])
+        print(f"measure: a screen of {screen[0]} by {screen[1]} opened in {lasted * 1000:.0f} ms", flush=True)
+        return s
+
+    def fills(s, what):
+        found = s.until(lambda: (g := s.shows(GROUND, s.width * s.height // 2)) and g[0] == 0 and g[2:4]
+                        == (s.width - 1, s.height - 1) and g, what)
+        expect(60 < found[1] < 160, f"{what}: Chrome's tabs and address bar over it", found)
+        return found
+
+    def stands(s, what):
+        """The opened window, whole on the screen under a title of its own."""
+        found = s.until(lambda: s.shows(OPENED, 90_000), what)
+        expect(found[0] <= 1 and found[2] >= s.width - 3 and found[1] > 40 and found[3] >= s.height - 3,
+               f"{what}: no larger than the screen, its title in reach", found)
+
+    # ————— the page fills it, and a person's words go on where they were —————
+    s = seen((366, 650), (500, 888))
+    top = fills(s, "the page, on a phone's screen")[1]
+    s.click(120, top + 135)
+    s.type("one-")
+    eventually(lambda: (s.rest(0.1), titled(p, "thr_person", "holds ", ids, []) == "one-")[1], "what a person types on a phone")
+    s = seen((620, 522), (620, 522))
+    fills(s, "the page, on a desk's screen")
+    s.type("two")
+    eventually(lambda: (s.rest(0.1), titled(p, "thr_person", "holds ", ids, []) == "one-two")[1],
+               "what a person types as the view changed size, in the field they were in")
+
+    # ————— a window larger than the screen —————
+    s = seen((500, 400), (500, 400))
+    fills(s, "the page, on the least screen")
+    s.click(120, top + 55)
+    stands(s, "a larger window, opened on the least screen")
+    s.click(485, 15)
+    s.until(lambda: s.spot(OPENED) is None, "the larger window's end, by its cross")
+    s = seen((2560, 1600), (1280, 800))
+    fills(s, "the page, on the widest screen")
+    s.click(120, top + 55)
+    found = s.until(lambda: s.shows(OPENED, 500_000), "the window at its own size")
+    expect(880 < found[2] - found[0] < 902, "a window the screen holds stands at the size its page asked", found)
+    stands(seen((500, 400), (500, 400)), "the window, once the screen is smaller than it")
+    s = seen((1280, 900), (1280, 900))
+    found = s.until(lambda: s.shows(OPENED, 90_000), "the window, once the screen is larger again")
+    expect(s.shows(GROUND, 600_000) and found[2] - found[0] < 502, "it stands over the page, which fills the screen", found)
+    s.press(CTRL, "w")
+    s.until(lambda: s.spot(OPENED) is None, "the window's end")
+
+    # ————— Aqua's pages are not a phone's —————
+    seen((366, 650), (500, 888)).close()
+    eventually(lambda: ok(p.ask(next(ids), "thr_person", "screenshot"), "Aqua's picture")["width"] == 1281,
+               "Aqua's pictures to be as wide as ever once nobody watches", 10)
+
+    # ————— a moving page is drawn as smoothly at any size —————
+    ok(p.put_html(next(ids), "thr_person", MOVING_PAGE, "moving"), "a page that moves all of the time is put")
+    for view in ((500, 400), (1280, 900)):
+        s = seen(view, view)
+        eventually(lambda: (s.rest(0.2), int(titled(p, "thr_person", "drew ", ids, []) or 0) >= 20)[1],
+                   f"Chrome to draw a moving page 20 times a second or more on a screen of {view}")
+
+    # ————— memory at the least and the largest —————
+    ok(p.put_html(next(ids), "thr_person", article(1)), "a realistic page is put")
+    for view in ((500, 400), (1280, 900)):
+        s = seen(view, view)
+        s.rest(3)
+        print(f"measure: Chrome with 1 window on a screen of {view[0]} by {view[1]}: {memory(stack, uid, driver)}", flush=True)
+    p.close()
+    eventually(lambda: not stack.under_uid(uid), "that session's processes to end")
 
 
 def two_athanors(stack, c):
@@ -2240,31 +2340,56 @@ document.title = 'cjk ' + JSON.stringify(Object.fromEntries(Object.entries(words
 
 
 # A page that sets a cookie that lasts a day, as a site's sign-in does, and one that titles itself with the cookies
-# its origin holds. The guard holds a kept uid off the box's own addresses and every private one, so no site of the
-# suite's own can stand in the stack: the pages are put, under the reserved origin.
+# its origin holds.
 SET_COOKIE_PAGE = ("<title>setting</title><script>document.cookie = 'cyfr=kept; Max-Age=86400; Path=/; Secure';"
                    " document.title = 'cookie ' + document.cookie</script>")
 COOKIE_PAGE = "<title>reading</title><script>document.title = 'cookie ' + (document.cookie || 'none')</script>"
+# A page that signs a person in both ways sites do, a cookie that lasts a day and a token in a database, and fills a
+# cache of its own as a site's worker does; and one that titles itself with what its origin holds of the three. The
+# guard holds a kept uid off the box's own addresses and every private one, so no site of the suite's own can stand in
+# the stack: the pages are put, under the reserved origin.
+STORE = """<script>const store = (mode, act) => new Promise((done, fail) => { const o = indexedDB.open('auth', 1);
+o.onupgradeneeded = () => o.result.createObjectStore('held'); o.onerror = fail;
+o.onsuccess = () => { const q = act(o.result.transaction('held', mode).objectStore('held')); q.onsuccess = () => done(q.result) } });
+"""
+SIGNING_IN_PAGE = "<title>setting</title>" + STORE + """(async () => {
+document.cookie = 'cyfr=kept; Max-Age=86400; Path=/; Secure'; await store('readwrite', s => s.put('ann', 'token'));
+await (await caches.open('v1')).put('/app', new Response(new Uint8Array(20e6))); document.title = 'signed in' })()</script>"""
+SIGNED_IN_PAGE = "<title>reading</title>" + STORE + """(async () => {
+const token = await store('readonly', s => s.get('token'));
+document.title = 'holds ' + [document.cookie || 'none', token || 'none', (await caches.keys()).length].join(' ') })()</script>"""
 
 
-def kept_cookie(stack, c):
-    """A cookie a page set three seconds before the browser's session ended is there when the browser starts again,
-    as a sign-in made just before the end is kept: the end lets the driver close Chrome, which writes the cookie to
-    its profile, where Chrome by itself writes it only within about 30 s. A close, the idle close and a row's change
-    end a kept session through one path at the keeper, its leader first, so this close stands for all three."""
+def kept_sign_ins(stack, c):
+    """What a page set three seconds before the browser's session ended is there when the browser starts again, a cookie
+    and a database both, as a sign-in made just before the end is kept: the end lets the driver close Chrome, which
+    writes the cookie to its profile, where Chrome by itself writes it only within about 30 s. The cache the page
+    filled is not, and the home is near its size before any page. A close, the idle close and a row's change end a kept
+    session through one path at the keeper, its leader first, so this close stands for all three."""
+    ids = iter(range(1, 400))
     first = Host(stack, c, COOKIE_HOME)
     expect("error" not in first.hello(), "a browser in a home of its own says hello")
-    shown = ok(first.put_html(1, "thr_cookie", SET_COOKIE_PAGE, "sign-in"), "a page that sets a cookie is shown")
-    expect(shown["title"] == "cookie cyfr=kept", "the page set its cookie", shown)
-    time.sleep(3)  # sleep-ok: the session ends seconds after the cookie is set, before Chrome writes it by itself
     first.close()
-    again = Host(stack, c, COOKIE_HOME)
-    expect("error" not in again.hello(), "the browser starts again in the same home")
-    shown = ok(again.put_html(1, "thr_cookie", COOKIE_PAGE, "signed-in"), "a page of the same origin is shown")
-    expect(shown["title"] == "cookie cyfr=kept",
-           "the browser started again holds the cookie a page set three seconds before the last session ended",
-           shown)
-    again.close()
+    fresh = home_bytes(stack, COOKIE_HOME)
+    second = Host(stack, c, COOKIE_HOME)
+    expect("error" not in second.hello(), "the browser starts again in the same home")
+    ok(second.put_html(next(ids), "thr_cookie", SIGNING_IN_PAGE, "sign-in"), "a page that signs a person in is shown")
+    titled(second, "thr_cookie", "signed in", ids, [])
+    time.sleep(3)  # sleep-ok: the session ends seconds after the cookie is set, before Chrome writes it by itself
+    used = home_bytes(stack, COOKIE_HOME)
+    second.close()
+    left = home_bytes(stack, COOKIE_HOME)
+    print(f"measure: a home held {fresh / 1e6:.1f} MB after a start with no page, {used / 1e6:.1f} MB with a site's cache in "
+          f"use and {left / 1e6:.1f} MB once the browser stopped", flush=True)
+    expect(used > 20e6 and left < fresh + 1e6, "a stopped browser's home keeps none of the copies its sites gave it",
+           [fresh, used, left])
+    third = Host(stack, c, COOKIE_HOME)
+    expect("error" not in third.hello(), "the browser starts once more")
+    ok(third.put_html(next(ids), "thr_cookie", SIGNED_IN_PAGE, "signed-in"), "a page of the same origin is shown")
+    held = titled(third, "thr_cookie", "holds ", ids, [])
+    expect(held == "cyfr=kept ann 0", "the browser started again holds the cookie and the database's token a page set three "
+           "seconds before the last session ended, and not its cache", held)
+    third.close()
 
 
 def ended_before_ready(stack, c):
@@ -2387,7 +2512,7 @@ def main():
                 first_start(stack, c)
             return
 
-        kept_cookie(stack, c)
+        kept_sign_ins(stack, c)
         ended_before_ready(stack, c)
 
         # ————— the first exchange —————
@@ -2551,6 +2676,7 @@ def main():
 
         person(stack, c)
         whose_keyboard(stack, c)
+        sized(stack, c)
         two_athanors(stack, c)
         pages(stack, c, uid)
         browser_kind(stack, c, uid)
@@ -2623,15 +2749,20 @@ def main():
             r = Host(stack, c, BROWSER_HOME)
             expect("error" not in r.hello(), "a session that will end with a page open starts")
             ok(r.ask(1, "thr_restore", "open", {"url": f"https://example.com/?{token}"}), "a page is open")
-            main_pids = [p["pid"] for p in chrome_processes(stack, uid) if "--type=" not in p["cmd"]]
-            as_home(stack, BROWSER_HOME, f"kill -9 {' '.join(map(str, main_pids))}", "Chrome ended abruptly")
+            drivers = [p["pid"] for p in stack.under_uid(uid) if p["cmd"].startswith("cyfr-browser")]
+            as_home(stack, BROWSER_HOME, f"kill -9 {' '.join(map(str, drivers))}", "the driver, and its Chrome with it, ended abruptly")
             eventually(lambda: (r.read(1_000), not r.running)[1], "the driver to end with its Chrome")
             eventually(lambda: not stack.under_uid(uid), "that session's processes to end")
-            cached = as_home(stack, BROWSER_HOME, f"grep -a -l -r {token} {home_of(OWNER, BROWSER_HOME)}/chrome || true",
-                             "the profile's files that hold the page").split()
-            expect(any("/Cache" in path for path in cached), "the browser's profile holds the page in its cache", cached)
+
+            def cached():
+                return [path for path in as_home(
+                    stack, BROWSER_HOME, f"grep -a -l -r {token} {home_of(OWNER, BROWSER_HOME)}/chrome || true",
+                    "the profile's files that hold the page").splitlines() if "/Cache" in path]
+
+            expect(cached(), "a browser killed before it could stop leaves the page in its profile's cache")
             asked = reopened(BROWSER_HOME, token)
             expect(asked == [], "a later start reopens none of the last session's pages, from its cache neither", asked)
+            expect(cached() == [], "and its own stop removes the cache the killed one left", cached())
 
         reaches_nothing(stack, c)
 

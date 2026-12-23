@@ -2045,6 +2045,10 @@ func (args *BrowserTurnOnArgs) UnmarshalJSON(data []byte) error {
 type BrowserWatchArgs struct {
 	// watch: the workspace thread whose window comes to the front
 	Thread string `json:"thread"`
+	// watch: the width, in pixels, the browser's screen is shown at
+	Width int `json:"width"`
+	// watch: the height, in pixels, the browser's screen is shown at
+	Height int `json:"height"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.

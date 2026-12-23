@@ -61,13 +61,13 @@ defmodule Aqua.Providers.Browser do
   (C12), and takes what they do there: the person on a page of their own and no one else (`planes: [:external]`,
   `consent: :interactive`, proved again by the session owner,
   `Opus.Browser.person/1`, and admitted on the console's path alone,
-  `Opus.Browser.watch/3`, so a paired device's channel and the command
+  `Opus.Browser.watch/4`, so a paired device's channel and the command
   line are refused and start nothing), for a workspace thread of their
   own (`Aqua.workspace/2`). It is refused with the turned-off sentence
   while the setting is off, and starts no browser then: off, no browser
   of the person's runs. The watch belongs to the calling process, the
   page's view, which the gate runs the handler on
-  (`Opus.Browser.watch/3`): what it shows and its end come to it, what
+  (`Opus.Browser.watch/4`): what it shows and its end come to it, what
   the person does goes to that screen under that watch alone, and it ends
   with that process. One open when the setting goes off ends with the
   turned-off sentence.
@@ -344,6 +344,18 @@ defmodule Aqua.Providers.Browser do
               required: true,
               max: 64,
               description: "watch: the workspace thread whose window comes to the front"
+            ),
+            Arg.new("width", :integer,
+              required: true,
+              min: 16,
+              max: 4096,
+              description: "watch: the width, in pixels, the browser's screen is shown at"
+            ),
+            Arg.new("height", :integer,
+              required: true,
+              min: 16,
+              max: 4096,
+              description: "watch: the height, in pixels, the browser's screen is shown at"
             )
           ],
           kind: :read,
@@ -459,12 +471,15 @@ defmodule Aqua.Providers.Browser do
     end
   end
 
-  defp action("watch", ctx, %{"thread" => thread}) when is_binary(thread) do
+  defp action("watch", ctx, %{"thread" => thread, "width" => width, "height" => height})
+       when is_binary(thread) and is_integer(width) and is_integer(height) do
     with :ok <- Opus.Browser.person(ctx) |> watcher(),
          {:ok, true} <- Aqua.BrowserSetting.allowed?(ctx) |> unavailable() |> on(),
          {:ok, _work} <- workspace(ctx, thread),
          {:ok, _watch} <-
-           Opus.Browser.watch(ctx, thread, fn -> Aqua.BrowserSetting.start(ctx) end)
+           Opus.Browser.watch(ctx, thread, %{width: width, height: height}, fn ->
+             Aqua.BrowserSetting.start(ctx)
+           end)
            |> watcher() do
       {:ok, %{watching: thread}}
     end

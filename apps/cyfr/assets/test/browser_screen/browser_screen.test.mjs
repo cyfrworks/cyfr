@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {test} from "node:test"
 
-import {BrowserScreen, COPY_MS, Channel, IN_FLIGHT, PAD, PART_BYTES, SAY_MS, Typing, decode, encode} from "../../js/hooks/browser_screen.js"
+import {BrowserScreen, COPY_MS, Channel, IN_FLIGHT, PAD, PART_BYTES, SAY_MS, SETTLE_MS, Typing, decode, encode} from "../../js/hooks/browser_screen.js"
 
 const {screen: BOUNDS} = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/browser_frames.json", import.meta.url)))
 
@@ -227,6 +227,7 @@ test("nothing the person typed stays in the page", () => {
 // The view the server draws, and a page that has one browser at most.
 function view(over = {}) {
   const env = {...clock(), mac: () => false, wrote: [], ...over}
+  env.watchSize = (_el, changed) => ((env.resized = changed), () => (env.resized = null))
   env.writeText ??= async (text) => env.wrote.push(text)
   const clients = []
   class RFB {
@@ -239,12 +240,12 @@ function view(over = {}) {
   class Keyboard { grab() {} ungrab() {} }
   env.load ??= async () => ({RFB, Keyboard})
   const element = () => ({handlers: {}, addEventListener(name, fn) { this.handlers[name] = fn }, removeEventListener() {}})
-  const screen = element()
+  const screen = {...element(), clientWidth: 0, clientHeight: 0}
   const area = {...element(), value: "", setSelectionRange() {}, focus() {}, blur() {}}
   const line = {textContent: ""}
   const el = {
     ...element(),
-    dataset: {client: "/assets/novnc.js"},
+    dataset: {client: "/assets/novnc.js", stream: "closed"},
     querySelector: (what) => ({"[data-browser-screen]": screen, textarea: area, "[data-browser-said]": line})[what] ?? null
   }
   const pushed = []
@@ -266,7 +267,14 @@ function view(over = {}) {
     el.handlers.click({target: {closest: () => button}})
     await new Promise(setImmediate)
   }
-  return {env, hook, clients, pushed, events, show, act, screen, line}
+  // The view shows the screen in state `stream`, which stands at that size.
+  const stands = (stream, width, height) => {
+    el.dataset.stream = stream
+    Object.assign(screen, {clientWidth: width, clientHeight: height})
+    hook.updated()
+    env.resized()
+  }
+  return {env, hook, clients, pushed, events, show, act, screen, line, stands}
 }
 
 test("the page follows the connection the view names, and takes nothing of another", async () => {
@@ -283,6 +291,49 @@ test("the page follows the connection the view names, and takes nothing of anoth
   assert.equal(clients.length, 2)
   await show(null)
   assert.equal(clients[1].gone, true)
+})
+
+test("the view hears how large the screen stands at once, and again once a change has settled", () => {
+  const {env, pushed, stands, hook} = view()
+  stands("closed", 620, 522)
+  assert.deepEqual(pushed, [])
+  stands("starting", 0, 0)
+  assert.deepEqual(pushed, [])
+  stands("starting", 620, 522)
+  assert.deepEqual(pushed, [["browser_view", {width: 620, height: 522}]])
+
+  // A corner dragged for a second is said once, where it was let go.
+  for (let width = 621; width <= 640; width++) {
+    stands("showing", width, 522)
+    env.pass(50)
+  }
+  assert.equal(pushed.length, 1)
+  env.pass(SETTLE_MS)
+  assert.deepEqual(pushed.slice(1), [["browser_view", {width: 640, height: 522}]])
+
+  // Dragged and put back, hidden for a moment, or drawn again: nothing new.
+  stands("showing", 700, 522)
+  stands("showing", 640, 522)
+  stands("showing", 0, 0)
+  hook.updated()
+  env.pass(SETTLE_MS * 2)
+  assert.equal(pushed.length, 2)
+
+  // Closed and opened again, it is said at once.
+  stands("closed", 0, 0)
+  stands("starting", 6000, 522)
+  assert.deepEqual(pushed.slice(2), [["browser_view", {width: 4096, height: 522}]])
+})
+
+test("the screen stands as it was drawn while its next connection is on its way", async () => {
+  const {clients, show, stands} = view()
+  stands("showing", 620, 522)
+  await show("a1")
+  await show(null)
+  assert.equal(clients[0].gone, undefined)
+  await show("b1")
+  assert.equal(clients[0].gone, true)
+  assert.equal(clients.length, 2)
 })
 
 test("a screen noVNC cannot draw is said to have failed, and one the page let go of is not", async () => {

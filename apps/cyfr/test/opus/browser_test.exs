@@ -358,7 +358,7 @@ defmodule Opus.BrowserTest do
       held.("turn_on", "setting", Provider.handle("browser", ctx, %{"action" => "turn_on"}))
 
       work = workspace!(ctx)
-      args = %{"action" => "watch", "thread" => work}
+      args = %{"action" => "watch", "thread" => work, "width" => 620, "height" => 522}
       held.("watch", "watching", Sanctum.Gate.call_external("browser", ctx, args))
     end
   end
@@ -684,7 +684,7 @@ defmodule Opus.BrowserTest do
       url = %{"url" => "https://example.com/"}
       assert Opus.Browser.act(caller, "open", url, start) == {:error, :closing}
 
-      assert Opus.Browser.watch(ctx, lineage["thread_id"], start) ==
+      assert Opus.Browser.watch(ctx, lineage["thread_id"], %{width: 620, height: 522}, start) ==
                {:error, :closing}
 
       assert refusal(call(ctx, lineage, "open", url)) ==
@@ -713,7 +713,7 @@ defmodule Opus.BrowserTest do
       end
 
       assert {:ok, _watch} =
-               Opus.Browser.watch(ctx, lineage["thread_id"], start)
+               Opus.Browser.watch(ctx, lineage["thread_id"], %{width: 620, height: 522}, start)
 
       assert_receive {:setting_read, reader}, 5_000
       assert Cyfr.Instances.Gate.tickets(instance) == base + 1
@@ -2567,7 +2567,7 @@ defmodule Opus.BrowserTest do
       gone = Prima.UUID7.generate_id("thread")
 
       assert {:error, :unavailable} =
-               Opus.Browser.watch(ctx, gone, fn -> {:ok, %{}} end)
+               Opus.Browser.watch(ctx, gone, %{width: 620, height: 522}, fn -> {:ok, %{}} end)
 
       refute_received {:session, "open", _open, _fields}
       assert browser_sessions(ctx) == []
@@ -2704,9 +2704,10 @@ defmodule Opus.BrowserTest do
       assert_receive {Opus.Browser, ^watch, {:screen, screen}}, 5_000
 
       assert_receive {:driver, :req, _s,
-                      %{"op" => "screen", "id" => ^screen, "win" => ^win, "args" => %{}}},
+                      %{"op" => "screen", "id" => ^screen, "win" => ^win, "args" => args}},
                      5_000
 
+      assert args == %{"width" => 620, "height" => 522}
       assert_receive {Opus.Browser, ^watch, :showing}, 5_000
 
       for {bytes, n} <- [{"first", 1}, {<<0, 255, 30>>, 2}] do
@@ -2924,7 +2925,9 @@ defmodule Opus.BrowserTest do
           do:
             assert(
               {:error, :not_owned} =
-                Opus.Browser.watch(caller, lineage["thread_id"], fn -> {:ok, %{}} end)
+                Opus.Browser.watch(caller, lineage["thread_id"], %{width: 620, height: 522}, fn ->
+                  {:ok, %{}}
+                end)
             )
 
       refute_received {:session, "open", _open, _fields}
@@ -3197,7 +3200,9 @@ defmodule Opus.BrowserTest do
 
       result =
         try do
-          Opus.Browser.watch(ctx, lineage["thread_id"], fn -> {:ok, %{}} end)
+          Opus.Browser.watch(ctx, lineage["thread_id"], %{width: 620, height: 522}, fn ->
+            {:ok, %{}}
+          end)
         after
           :sys.resume(pid)
         end
@@ -3214,7 +3219,7 @@ defmodule Opus.BrowserTest do
     test "the person watches a workspace thread of their own from the process that asked, starting the browser",
          %{ctx: ctx} do
       work = workspace!(ctx)
-      args = %{"action" => "watch", "thread" => work}
+      args = %{"action" => "watch", "thread" => work, "width" => 620, "height" => 522}
 
       assert {:ok, %{watching: ^work}} = Sanctum.Gate.call_external("browser", ctx, args)
       assert_receive {Opus.Browser, _watch, :watching}, 5_000
@@ -3233,7 +3238,9 @@ defmodule Opus.BrowserTest do
         assert {:error, {:not_found, "thread", ^thread}} =
                  Provider.handle("browser", ctx, %{
                    "action" => "watch",
-                   "thread" => thread
+                   "thread" => thread,
+                   "width" => 620,
+                   "height" => 522
                  })
       end
 
@@ -3249,7 +3256,9 @@ defmodule Opus.BrowserTest do
       assert refusal(
                Provider.handle("browser", ctx, %{
                  "action" => "watch",
-                 "thread" => work
+                 "thread" => work,
+                 "width" => 620,
+                 "height" => 522
                })
              ) == Provider.turned_off()
 
@@ -3261,7 +3270,7 @@ defmodule Opus.BrowserTest do
          %{ctx: ctx, lineage: lineage} do
       work = workspace!(ctx)
       key = %{guest(ctx) | auth_method: :api_key, api_key_id: "key_1"}
-      args = %{"action" => "watch", "thread" => work}
+      args = %{"action" => "watch", "thread" => work, "width" => 620, "height" => 522}
 
       for caller <- [key, guest(ctx)] do
         assert refusal(Provider.handle("browser", caller, Map.merge(args, lineage))) ==
@@ -3318,7 +3327,7 @@ defmodule Opus.BrowserTest do
          %{
            id: "watch-from-a-device",
            operation: "browser.watch",
-           args: %{"thread" => work}
+           args: %{"thread" => work, "width" => 620, "height" => 522}
          }}
 
       {:reply, :ok, {:text, answer}, _state} = send_frame.(state, intent)
@@ -3336,7 +3345,7 @@ defmodule Opus.BrowserTest do
     test "the command line's call is refused and starts nothing; the page's is admitted",
          %{ctx: ctx} do
       work = workspace!(ctx)
-      args = %{"action" => "watch", "thread" => work}
+      args = %{"action" => "watch", "thread" => work, "width" => 620, "height" => 522}
 
       for path <- [:api, :mcp, nil] do
         assert refusal(
@@ -3388,7 +3397,9 @@ defmodule Opus.BrowserTest do
   end
 
   defp watch!(ctx, window) do
-    assert {:ok, watch} = Opus.Browser.watch(ctx, window, fn -> {:ok, %{}} end)
+    assert {:ok, watch} =
+             Opus.Browser.watch(ctx, window, %{width: 620, height: 522}, fn -> {:ok, %{}} end)
+
     watch
   end
 
@@ -3467,7 +3478,8 @@ defmodule Opus.BrowserTest do
 
     pid =
       spawn(fn ->
-        {:ok, _watch} = Opus.Browser.watch(ctx, window, fn -> {:ok, %{}} end)
+        {:ok, _watch} =
+          Opus.Browser.watch(ctx, window, %{width: 620, height: 522}, fn -> {:ok, %{}} end)
 
         send(test, {:watching, self()})
         forward(test)

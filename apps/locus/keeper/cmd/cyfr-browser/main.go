@@ -40,7 +40,8 @@
 // or closes, and when the host asks, `windows` says which stand. Chrome or its screen
 // ending ends the driver with 1; its input ending, a hangup or a TERM
 // closes Chrome, which then writes its profile, and its screen, and ends
-// it with 0.
+// it with 0. Either way the profile is left without the copies of what a
+// site gives again (copies.go).
 package main
 
 import (
@@ -70,6 +71,8 @@ const (
 	// chromium is the image's Chromium, which its managed policy
 	// (screen/policy.json) holds to what a person may do in it.
 	chromium = "/usr/lib/chromium/chromium"
+	// profileDir is the folder of the home that is Chrome's profile.
+	profileDir = "chrome"
 	// startWait bounds the screen's start and Chrome's first answer, each.
 	startWait = 30 * time.Second
 	// closeWait bounds Chrome's own shutdown before it is killed.
@@ -157,6 +160,7 @@ func run(args []string) int {
 	// it closes, the profile and a network log, is written by then.
 	running.close()
 	drawn.close()
+	removeCopies(filepath.Join(home, profileDir), os.Stderr)
 	_ = s.write(byeMessage{T: "bye"})
 	if err != nil {
 		if !errors.Is(err, errChromeExited) {
@@ -250,7 +254,7 @@ func browserHome() (string, error) {
 // nothing by itself (quiet), waits for its first answer, and gives b its
 // pipe; logging is added to its flags.
 func startChrome(path, home, display string, b *browser, logging []string) (*chromeProcess, error) {
-	profile := filepath.Join(home, "chrome")
+	profile := filepath.Join(home, profileDir)
 	// The host runs one session per person, so a singleton entry in the
 	// profile is a dead Chrome's, and Chrome refuses the profile while it
 	// stands.
@@ -536,8 +540,10 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 				if err = tell(); err == nil {
 					err = vs.opened(e)
 				}
+				vs.rest()
 			case "drawn", "written", "closed", "screen", "screenack", "screenend":
 				err = vs.take(e)
+				vs.rest()
 			}
 		}
 		if err != nil {

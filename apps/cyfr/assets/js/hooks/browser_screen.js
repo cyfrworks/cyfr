@@ -6,7 +6,12 @@
 // noVNC draws it and turns their pointer into what the screen takes, over
 // this view's own events. The view names the connection the page is on
 // (data-screen). A new name is a new stream from its start, so the hook
-// begins again with nothing of the one before; no name ends it.
+// begins again with nothing of the one before; no name ends it, but while
+// the view still shows the screen, whose next connection is on its way.
+//
+// How large the screen stands here goes as "browser_view" {width, height},
+// in CSS pixels: at once when the view first shows it, which is what the
+// view asks for the screen with, and again SETTLE_MS after it last changed.
 //
 // Bytes come as "browser_screen" {screen, n, bytes}, the connection's nth
 // message. What the page says goes as "browser_say" {screen, taken}: how
@@ -26,6 +31,12 @@
 export const PART_BYTES = 16384
 export const IN_FLIGHT = 4
 export const SAY_MS = 33
+// How long a changed size has stood before it is said, and the sizes the view
+// takes: smaller is no size a screen stands at.
+export const SETTLE_MS = 300
+const LEAST = 16
+const MOST = 4096
+const OPEN = ["starting", "showing", "waiting"]
 // How long after the person's last press what the browser copied is theirs.
 export const COPY_MS = 5000
 // ASCII up to this many characters is typed; longer goes as a paste does.
@@ -305,14 +316,20 @@ export const BrowserScreen = (env) => ({
     screen.addEventListener("pointerdown", this.onPress, true)
     this.onKey = () => (this.pressed = env.now())
     screen.addEventListener("keydown", this.onKey, true)
-    this.follow()
+    this.size = null
+    this.settling = null
+    this.unwatchSize = env.watchSize(screen, () => this.measure())
+    this.updated()
   },
 
   updated() {
+    this.measure()
     this.follow()
   },
 
   destroyed() {
+    this.unwatchSize()
+    env.clearTimeout(this.settling)
     this.el.removeEventListener("click", this.onClick)
     this.end()
   },
@@ -325,10 +342,26 @@ export const BrowserScreen = (env) => ({
     return this.el.querySelector("textarea")
   },
 
+  // Says how large the screen stands here.
+  measure() {
+    env.clearTimeout(this.settling)
+    if (!OPEN.includes(this.el.dataset.stream)) return (this.size = null)
+    const {clientWidth: width, clientHeight: height} = this.screen()
+    const size = `${width} ${height}`
+    if (Math.min(width, height) < LEAST || size === this.size) return
+    const say = () => {
+      this.size = size
+      this.pushEvent("browser_view", {width: Math.min(width, MOST), height: Math.min(height, MOST)})
+    }
+    if (this.size === null) say()
+    else this.settling = env.setTimeout(say, SETTLE_MS)
+  },
+
   // The page stands on the connection the view names, and on no other.
   follow() {
     const name = this.el.dataset.screen || null
     if (name === (this.channel?.name ?? null)) return
+    if (!name && this.el.dataset.stream === "showing") return
     this.end()
     if (name) this.begin(name)
   },
@@ -422,6 +455,11 @@ export default BrowserScreen({
   now: () => performance.now(),
   setTimeout: (fn, ms) => window.setTimeout(fn, ms),
   clearTimeout: (timer) => window.clearTimeout(timer),
+  watchSize: (el, changed) => {
+    const observer = new ResizeObserver(changed)
+    observer.observe(el)
+    return () => observer.disconnect()
+  },
   mac: () => /mac|iphone|ipad|ipod/i.test(navigator.platform),
   readText: () => navigator.clipboard.readText(),
   writeText: (text) => navigator.clipboard.writeText(text)

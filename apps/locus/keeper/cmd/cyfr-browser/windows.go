@@ -230,13 +230,14 @@ func (b *browser) bring(ctx context.Context, target string, how placing) <-chan 
 	})
 }
 
-// watch brings window name to the front, with the windows opened from it
+// watch gives the screen the size a view of that size asks for (screenFor)
+// and brings window name to the front, with the windows opened from it
 // over it as they opened, and connects to the screen. It waits for no
 // action of the window's, so a person sees a page that is still loading, and
 // a moment only for the window manager, which moves no window while a menu or
 // a list stands open: the person sees that one and closes it, and the window
 // comes to the front then, unless ctx has ended.
-func (b *browser) watch(ctx context.Context, name string) (net.Conn, error) {
+func (b *browser) watch(ctx context.Context, name string, view size) (net.Conn, error) {
 	within, cancel := context.WithTimeout(ctx, opWait)
 	defer cancel()
 	w, _, err := b.window(within, name, false)
@@ -253,7 +254,7 @@ func (b *browser) watch(ctx context.Context, name string) (net.Conn, error) {
 	}
 	sort.Slice(over, func(i, j int) bool { return b.others[over[i]].turn < b.others[over[j]].turn })
 	b.mu.Unlock()
-	brought := []<-chan error{b.bring(ctx, w.target, front)}
+	brought := []<-chan error{b.screen.resize(ctx, screenFor(view)), b.bring(ctx, w.target, front)}
 	for _, target := range over {
 		if b.alone(within, target) {
 			brought = append(brought, b.bring(ctx, target, front))
@@ -263,7 +264,7 @@ func (b *browser) watch(ctx context.Context, name string) (net.Conn, error) {
 	for i, done := range brought {
 		select {
 		case err := <-done:
-			if i == 0 && err != nil {
+			if i < 2 && err != nil {
 				return nil, err
 			}
 			continue

@@ -8,7 +8,9 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"time"
@@ -42,6 +44,8 @@ const (
 	screenRate  = 30
 	screenTurn  = time.Second / screenRate
 	screenPause = 2 * time.Millisecond
+	// restWait is how long the screen keeps the size of a view that ended.
+	restWait = time.Second
 )
 
 type screenMessage struct {
@@ -80,7 +84,8 @@ type viewer struct {
 // loop's goroutine: the one that stands is retired first, and only once its
 // server has let go of it, and an opening before it has finished, does the
 // window come to the front and its connection open. So nothing typed for one
-// window reaches another.
+// window reaches another. The screen takes the size of each one's view in
+// that same order, and its own once nobody sees it.
 type viewers struct {
 	b      *browser
 	s      *slot
@@ -97,8 +102,11 @@ type viewers struct {
 type opening struct {
 	id     int64
 	waited bool
-	end    context.CancelFunc
-	done   chan struct{}
+	// rest says that it is no connection, but the screen going back to its
+	// unwatched size.
+	rest bool
+	end  context.CancelFunc
+	done chan struct{}
 }
 
 // errEnded answers a request for a screen that was ended, or superseded by a
@@ -108,26 +116,57 @@ var errEnded = &failure{Code: "ended", Message: "The screen was closed before it
 // open ends the connection that stands, and one still opening, and makes the
 // request's, beside the serve loop.
 func (vs *viewers) open(r request) error {
+	var view struct{ Width, Height int }
+	if json.Unmarshal(r.Args, &view) != nil || view.Width < 1 || view.Height < 1 {
+		return vs.s.ready(r.ID, answer(nil, badRequest("The request says no size to show the screen at.")))
+	}
 	err := vs.end()
+	vs.next(&opening{id: r.ID, waited: true}, func(ctx context.Context) {
+		conn, err := vs.b.watch(ctx, r.Win, size{view.Width, view.Height})
+		vs.events <- event{kind: "opened", id: r.ID, conn: conn, err: err}
+	})
+	return err
+}
+
+// rest has the screen go back to its unwatched size once nobody has seen it
+// for restWait, in which a view that changed size, or another, opens it
+// again.
+func (vs *viewers) rest() {
+	if vs.now != nil || vs.last == nil || vs.last.waited || vs.last.rest {
+		return
+	}
+	vs.next(&opening{rest: true}, func(ctx context.Context) {
+		select {
+		case <-time.After(restWait):
+		case <-ctx.Done():
+			return
+		}
+		if err := <-vs.b.screen.resize(ctx, unwatched); err != nil && ctx.Err() == nil {
+			fmt.Fprintf(vs.b.log, "cyfr-browser: %v\n", err)
+		}
+	})
+}
+
+// next runs do, which makes o, beside the serve loop once the connection
+// that stood is retired and the opening before o, now given up, has finished.
+func (vs *viewers) next(o *opening, do func(context.Context)) {
 	ctx, end := context.WithCancel(context.Background())
 	before, retired := vs.last, vs.retired
 	if before != nil {
 		before.end()
 	}
-	o := &opening{id: r.ID, waited: true, end: end, done: make(chan struct{})}
+	o.end, o.done = end, make(chan struct{})
 	vs.last = o
 	go func() {
+		defer close(o.done)
 		if retired != nil {
 			<-retired
 		}
 		if before != nil {
 			<-before.done
 		}
-		conn, err := vs.b.watch(ctx, r.Win)
-		close(o.done)
-		vs.events <- event{kind: "opened", id: r.ID, conn: conn, err: err}
+		do(ctx)
 	}()
-	return err
 }
 
 // opened takes a connection made, or answers why there is none.
