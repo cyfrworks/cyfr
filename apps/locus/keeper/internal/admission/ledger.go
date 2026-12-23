@@ -345,12 +345,13 @@ func (l *Ledger) free(in map[*Entry]bool, now time.Time) uint64 {
 }
 
 // SlowAt is what the work outside the floor's role may be charged for, its
-// files among it, before the kernel slows it (cgroup.Tree's Slow): its files
-// then leave GrowSpareBytes of the pool for what a program takes next, and
-// no VM is ended for them. Where the work holds so much itself, memory the
-// kernel cannot take back, it is as much beyond that, up to where the pool
-// ends: programs are not slowed for what they hold. A VM holds its last
-// reading, or what it was let hold since (Grow).
+// files among it, before the kernel slows it (cgroup.Tree's Slow): files
+// alone then leave about GrowSpareBytes of the pool for what a program takes
+// next. Where the work holds more than that leaves, memory the kernel cannot
+// take back, it is GrowSpareBytes beyond what it holds, up to where the pool
+// ends, so a program is slowed for what it takes at once and not for what
+// it held at the last reading. A VM holds that reading, or what it was let
+// hold since the reading was begun (Grow).
 func (l *Ledger) SlowAt() uint64 {
 	var held, runners uint64
 	for _, e := range l.admitted {

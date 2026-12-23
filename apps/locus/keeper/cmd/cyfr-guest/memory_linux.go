@@ -28,10 +28,10 @@ import (
 // little file cache is left to give way, is what the machine may hold a
 // memory.max, at which the kernel ends the largest program.
 //
-// The file cache is no part of what a machine needs: on the host it is
-// memory that no one can take back, of files the disk gives again. So
-// nothing is asked for it, and the alarm, which it does not lift, is where
-// the kernel takes it back.
+// The file cache a drop could take is no part of what a machine needs: on
+// the host it is memory that no one can take back, of files the disk gives
+// again. So nothing is asked for it, and the alarm, which it does not lift,
+// is where the kernel takes it back at the latest.
 //
 // What it may hold and what is plugged are apart: programs size themselves
 // by the memory they see, so the host shows them more than they may touch.

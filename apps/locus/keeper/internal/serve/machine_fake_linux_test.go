@@ -568,8 +568,8 @@ func newVMKeeper(t *testing.T) *vmKeeper {
 		ledger: admission.New(testWork, false), keptOps: map[int]*sync.Mutex{}, waiters: map[int]*child{},
 		spawns: map[string]*spawn{}, unremoved: map[*spawn]*removal{}, guard: fg, wall: true, imageDisks: true,
 		bootVM: g.boot, rest: testWork, packs: packview.New(filepath.Join(kept.Root, packview.DirName)),
-		retiring: retiringPaths, slow: func(uint64) error { return nil },
-		exit: func(code int) { t.Errorf("the keeper ended %d", code) }}
+		retiring: retiringPaths,
+		exit:     func(code int) { t.Errorf("the keeper ended %d", code) }}
 	reaping(t, s)
 	c := testClient(ours, pool.Spec{Name: "backends", Reach: pool.ReachRouted}, Account{UID: me, GID: gid})
 	c.role.spec.Kept = true

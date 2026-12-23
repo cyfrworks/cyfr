@@ -192,6 +192,7 @@ Usage: tests/locus-backends-image/browser.py [--first-start] IMAGE
 
 import base64
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -2175,7 +2176,7 @@ def browser_kind(stack, c, uid):
     k = Host(stack, c, BROWSER_HOME, ["--net-log", log] + PERSON["argv"])
     expect("error" not in k.hello(), "a session that logs Chrome's network, started with its person, says hello")
     offline = os.environ.get("CYFR_TEST_OFFLINE") == "1"
-    ids, seen, read = iter(range(9000, 9100)), [], {}
+    ids, seen, read = itertools.count(9000), [], {}
     for win in ("thr_kind_first", "thr_kind_later"):
         ok(k.put_html(next(ids), win, KIND_PAGE, "kind"), f"a page that reads the browser's kind is shown in {win}")
         read[win] = json.loads(titled(k, win, "kind ", ids, seen))

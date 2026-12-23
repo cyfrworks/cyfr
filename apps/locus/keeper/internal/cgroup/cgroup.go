@@ -539,9 +539,9 @@ func (t *Tree) Bound(work, rest uint64) error {
 }
 
 // Slow has the kernel slow rest's work, not end it, where all it is charged
-// for, its files among it, passes bytes (memory.high). os.WriteFile opens a
-// cgroup's file non-blocking, so what is past it already is left to the work
-// that is charged more to take back.
+// for, its files among it, passes bytes (memory.high). It may take as long as
+// taking back what is past them already: before Linux 6.16 the kernel does
+// that in this write, however the file is opened.
 func (t *Tree) Slow(bytes uint64) error {
 	return write(filepath.Join(t.root, workGroup, restGroup, "memory.high"), []byte(strconv.FormatUint(bytes, 10)), 0o644)
 }

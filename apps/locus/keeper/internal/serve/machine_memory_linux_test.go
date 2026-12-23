@@ -4,6 +4,8 @@
 package serve
 
 import (
+	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/cyfr/locus/keeper/internal/admission"
+	"github.com/cyfr/locus/keeper/internal/cgroup"
 	"github.com/cyfr/locus/keeper/internal/logx"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/vm"
@@ -182,85 +185,197 @@ func TestAVMAtRestGivesWayToAnothersGrowth(t *testing.T) {
 	}
 }
 
-// The pool's work is slowed beyond what a VM is let hold before the VM is
-// told of it: a program that takes it at once never meets the old bound. What
-// it then holds is followed at the next reading.
-func TestThePoolIsSlowedFurtherOnBeforeAVMMayHoldMore(t *testing.T) {
+// bounding has s bound its pool by slow, and answers what ends that and
+// waits for it.
+func bounding(t *testing.T, s *server, slow func(bytes uint64) error) (end func()) {
+	t.Helper()
+	s.slow, s.held = slow, make(chan struct{}, 1)
+	stop, over := make(chan struct{}), make(chan struct{})
+	go func() { s.slowPool(stop); close(over) }()
+	end = sync.OnceFunc(func() { close(stop); <-over })
+	t.Cleanup(end)
+	return end
+}
+
+// The pool's bound follows what a VM is let hold, and then what it holds.
+func TestThePoolsBoundFollowsWhatItsVMsMayHoldAndHold(t *testing.T) {
 	k := newVMKeeper(t)
 	const work = 3000 * mib
 	k.s.ledger = admission.New(work, false)
 	var bound atomic.Uint64
-	writing, write := make(chan struct{}, 16), make(chan struct{})
-	k.s.slow = func(bytes uint64) error {
-		if bytes > work-admission.GrowSpareBytes {
-			writing <- struct{}{}
-			<-write
-		}
-		bound.Store(bytes)
-		return nil
+	bounding(t, k.s, func(bytes uint64) error { bound.Store(bytes); return nil })
+	is := func(when string, want uint64) {
+		t.Helper()
+		vmEventually(t, when, func() bool { return bound.Load() == want })
 	}
 	k.disk(t, "ath_a", "vlt_a1")
 	k.session(t, "s1", "ath_a", "vlt_a1", nil)
 	f := k.guest.booted()[0]
 	f.may(t)
-	if got := bound.Load(); got != work-admission.GrowSpareBytes {
-		t.Fatalf("a pool that holds little is slowed beyond %d MiB", got/mib)
-	}
+	is("the bound of a pool that holds little", work-admission.GrowSpareBytes)
 	f.ask(t, 2900)
-	<-writing
-	select {
-	case may := <-f.holds:
-		t.Fatalf("a VM was told it may hold %d MiB before the pool was let hold it", may)
-	case <-time.After(100 * time.Millisecond):
-	}
-	close(write)
 	f.may(t)
-	if got := bound.Load(); got != work {
-		t.Fatalf("a VM let hold all but the spare: the pool is slowed beyond %d MiB, want %d", got/mib, work/mib)
-	}
+	is("the bound once a VM is let hold all but the spare", work)
 	f.mu.Lock()
 	f.used = 500 * mib
 	f.mu.Unlock()
-	moveClock(t, time.Second)
-	stop, stopped := make(chan struct{}), make(chan struct{})
-	go func() { k.s.reader(stop); close(stopped) }()
-	t.Cleanup(func() { close(stop); <-stopped })
-	vmEventually(t, "the pool's bound after a VM took little of what it may hold", func() bool {
-		return bound.Load() == work-admission.GrowSpareBytes
-	})
+	k.s.read()()
+	is("the bound once the VM is read to have taken little of it", work-admission.GrowSpareBytes)
+}
+
+// slowVM is a VM whose group's reading, once taken, is held.
+type slowVM struct {
+	guestVM
+	taken, let chan struct{}
+}
+
+func (v slowVM) Used() (cgroup.Use, error) {
+	use, err := v.guestVM.Used()
+	v.taken <- struct{}{}
+	<-v.let
+	return use, err
+}
+
+// A reading begun before a VM was let hold more says nothing of what it
+// takes of that: the pool's bound stays where the grant put it.
+func TestAReadingBegunBeforeAGrantDoesNotUndoIt(t *testing.T) {
+	k := newVMKeeper(t)
+	const work = 3000 * mib
+	k.s.ledger = admission.New(work, false)
+	taken, let := make(chan struct{}, 1), make(chan struct{})
+	boot := k.s.bootVM
+	k.s.bootVM = func(b vmBoot) (guestVM, error) {
+		v, err := boot(b)
+		return slowVM{v, taken, let}, err
+	}
+	k.disk(t, "ath_a", "vlt_a1")
+	k.session(t, "s1", "ath_a", "vlt_a1", nil)
+	f := k.guest.booted()[0]
+	f.may(t)
+	read := k.s.read()
+	<-taken
+	f.ask(t, 2900)
+	f.may(t)
+	close(let)
+	read()
+	k.s.mu.Lock()
+	defer k.s.mu.Unlock()
+	if got := k.s.ledger.SlowAt(); got != work {
+		t.Fatalf("a VM let hold all but the spare: the pool is slowed beyond %d MiB, want %d", got/mib, work/mib)
+	}
+}
+
+// A write of the pool's bound that does not come back holds up no VM's
+// answer and no reading, and what changed meanwhile is one write after it.
+func TestAWriteOfThePoolsBoundThatBlocksHoldsUpNoOne(t *testing.T) {
+	k := newVMKeeper(t)
+	const work = 3000 * mib
+	k.s.ledger = admission.New(work, false)
+	writes, let := make(chan uint64, 1000), make(chan struct{})
+	end := bounding(t, k.s, func(bytes uint64) error { writes <- bytes; <-let; return nil })
+	free := sync.OnceFunc(func() { close(let) })
+	t.Cleanup(free)
+	k.disk(t, "ath_a", "vlt_a1")
+	k.session(t, "s1", "ath_a", "vlt_a1", nil)
+	f := k.guest.booted()[0]
+	f.may(t)
+	vmEventually(t, "a write", func() bool { return len(writes) > 0 })
+	<-writes
+	running := runtime.NumGoroutine()
+	for i := range 50 {
+		f.ask(t, 2000+i*16)
+		f.may(t)
+		read := make(chan struct{})
+		go func() { k.s.read()(); close(read) }()
+		select {
+		case <-read:
+		case <-time.After(5 * time.Second):
+			t.Fatal("a reading waits for the write")
+		}
+	}
+	if now := runtime.NumGoroutine(); now > running+25 {
+		t.Fatalf("behind one write %d goroutines became %d", running, now)
+	}
+	f.ask(t, 2900)
+	f.may(t)
+	free()
+	vmEventually(t, "the write of what changed meanwhile", func() bool { return len(writes) > 0 })
+	end()
+	if got := <-writes; got != work || len(writes) > 0 {
+		t.Fatalf("after it the pool is slowed beyond %d MiB, want %d, and %d writes follow", got/mib, work/mib, len(writes))
+	}
 }
 
 // Where the pool's bound cannot be written for a while it is said once, and
-// written as soon as it can be, no VM ended for it.
+// written as soon as it can be.
 func TestAPoolWhoseBoundCannotBeWrittenIsTriedAgain(t *testing.T) {
-	k := newVMKeeper(t)
 	log := &lockedLog{}
-	k.s.log = logx.NewWriter(log, "cyfr-locus", false)
-	tries, wrote := 0, uint64(0)
-	k.s.slow = func(bytes uint64) error {
+	s := &server{ledger: admission.New(testWork, false), log: logx.NewWriter(log, "cyfr-locus", false)}
+	tried, tries, wrote := make(chan struct{}), 0, uint64(0)
+	end := bounding(t, s, func(bytes uint64) error {
+		defer func() { tried <- struct{}{} }()
 		if tries++; tries <= 2 || tries == 4 {
 			return unix.ENOMEM
 		}
 		wrote = bytes
 		return nil
+	})
+	for try := 1; try <= 5; try++ {
+		if try == 4 {
+			s.mu.Lock()
+			s.ledger = admission.New(testWork/2, false)
+			s.mu.Unlock()
+		}
+		s.heldChanged()
+		select {
+		case <-tried:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("try %d never came", try)
+		}
 	}
-	for range 3 {
-		k.s.slowPool()
-	}
-	if want := k.s.ledger.SlowAt(); wrote != want || tries != 3 {
-		t.Fatalf("after %d tries the pool is slowed beyond %d, want %d", tries, wrote, want)
-	}
-	if said := log.lines("is not followed"); len(said) != 1 {
-		t.Fatalf("said %d times: %q", len(said), said)
-	}
-	k.s.ledger = admission.New(testWork/2, false)
-	k.s.slowPool()
-	k.s.slowPool()
-	if want := k.s.ledger.SlowAt(); wrote != want {
+	end()
+	if want := s.ledger.SlowAt(); wrote != want {
 		t.Fatalf("the pool is slowed beyond %d, want %d", wrote, want)
 	}
 	if said := log.lines("is not followed"); len(said) != 2 {
-		t.Fatalf("a later failure: said %d times in all: %q", len(said), said)
+		t.Fatalf("failed twice, for two tries and for one: said %d times: %q", len(said), said)
+	}
+}
+
+// Only the host's keeper bounds a pool: a person's VM's, which is told its
+// memory, leaves it to the guest's first process.
+func TestAPersonsVMsKeeperBoundsNoPool(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{"the host's", []string{"--role", vm.GuestPersonRoleSpec, "--pool", vm.GuestPersonPoolSpec}, true},
+		{"a person's VM's", []string{"--role", vm.GuestPersonRoleSpec, "--pool", vm.GuestPersonPoolSpec, "--memory", "1073741824"}, false},
+	} {
+		cfg, err := ParseArgs(append(c.args, "--home-root", vm.GuestHomeRoot, "--kept-homes", vm.GuestKeptRoot+":"+vm.GuestKeptUIDs,
+			"--guard", vm.GuestGuardControl, "--", vm.GuestAgent, "relay"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, wrote := &server{cfg: cfg}, make(chan struct{}, 1)
+		s.begin(admission.Sizes{Work: 1024 * mib, Rest: 1024 * mib}, false, func(uint64) error { wrote <- struct{}{}; return nil })
+		s.heldChanged()
+		stop, over := make(chan struct{}), make(chan struct{})
+		go func() { s.slowPool(stop); close(over) }()
+		got := false
+		select {
+		case <-wrote:
+			got = true
+		case <-over:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s keeper neither bounds its pool nor is done with it", c.name)
+		}
+		if got != c.want {
+			t.Fatalf("%s keeper bounds its pool: %t", c.name, got)
+		}
+		close(stop)
+		<-over
 	}
 }
 
