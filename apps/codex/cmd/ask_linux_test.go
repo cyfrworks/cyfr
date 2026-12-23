@@ -23,7 +23,8 @@ const askedChild = "CYFR_TEST_ASKED_CHILD"
 // A person whose command's output goes into a file, or through a pipe, whether
 // that shows it (`| tee log`) or hides it (`| cat > log`), is at the terminal
 // still: the question stands there, last, after the text it is about where
-// that is shown too, and their answer is read.
+// that is shown too, and their answer is read. A pipe that shows it shows the
+// question a second time, before the terminal's own or after it.
 func TestAQuestionStandsAtTheTerminalWhereTheOutputGoesElsewhere(t *testing.T) {
 	const text, question = "What it changes.\n", "Update this CYFR? (yes/no)"
 	if os.Getenv(askedChild) != "" {
@@ -39,10 +40,10 @@ func TestAQuestionStandsAtTheTerminalWhereTheOutputGoesElsewhere(t *testing.T) {
 		return
 	}
 	const asked = question + " [no]: "
-	for _, c := range []struct{ to, line, last string }{
-		{"a pipe that shows it", `"$0" "$@" 2>&1 | tee "$LOG"`, "What it changes.\r\n" + asked},
-		{"a pipe that hides it", `"$0" "$@" 2>&1 | cat > "$LOG"`, asked},
-		{"a file", `exec "$0" "$@" > "$LOG" 2>&1`, asked},
+	for _, c := range []struct{ to, line, shows string }{
+		{"a pipe that shows it", `"$0" "$@" 2>&1 | tee "$LOG"`, "What it changes.\r\n"},
+		{"a pipe that hides it", `"$0" "$@" 2>&1 | cat > "$LOG"`, ""},
+		{"a file", `exec "$0" "$@" > "$LOG" 2>&1`, ""},
 	} {
 		t.Run(c.to, func(t *testing.T) {
 			ptmx, pts := openTerminal(t)
@@ -55,10 +56,13 @@ func TestAQuestionStandsAtTheTerminalWhereTheOutputGoesElsewhere(t *testing.T) {
 			if err := command.Start(); err != nil {
 				t.Fatal(err)
 			}
+			stands := func(shown string) bool {
+				return strings.Contains(shown, c.shows) && strings.HasSuffix(shown, asked)
+			}
 			seen := make(chan string, 1)
 			go func() {
 				shown, buf := "", make([]byte, 4096)
-				for !strings.HasSuffix(shown, c.last) {
+				for !stands(shown) {
 					n, err := ptmx.Read(buf)
 					if shown += string(buf[:n]); err != nil {
 						break
@@ -69,8 +73,8 @@ func TestAQuestionStandsAtTheTerminalWhereTheOutputGoesElsewhere(t *testing.T) {
 			}()
 			select {
 			case shown := <-seen:
-				if !strings.HasSuffix(shown, c.last) {
-					t.Errorf("the terminal shows %q, want %q last", shown, c.last)
+				if !stands(shown) {
+					t.Errorf("the terminal shows %q, want %q and then the question last", shown, c.shows)
 				}
 			case <-time.After(10 * time.Second):
 				t.Errorf("no question last at the terminal within 10 s")

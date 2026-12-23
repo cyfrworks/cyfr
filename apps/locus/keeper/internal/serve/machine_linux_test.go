@@ -388,9 +388,7 @@ func TestAGuestThatDoesNotAnswerEndsItsVM(t *testing.T) {
 	}
 	k.place(t, "p-s1", "ath_a")
 	k.s.handleSpawn(k.c, k.spawnReq("s1", "p-s1", "vlt_a1", nil))
-	if m := k.next(t); m["type"] != "error" || m["code"] != protocol.CodeUnavailable {
-		t.Fatalf("a spawn its guest never answered answered %v", m)
-	}
+	k.refusedThenReleased(t, protocol.CodeUnavailable)
 	vmEventually(t, "the VM's end", k.guest.booted()[0].ended)
 
 	// The second keeper's session starts under the bound a loaded runner
@@ -410,6 +408,46 @@ func TestAGuestThatDoesNotAnswerEndsItsVM(t *testing.T) {
 	k2.s.handle(k2.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: id, GraceMs: &ms})
 	vmEventually(t, "the VM's end", k2.guest.booted()[0].ended)
 	k2.expect(t, "released")
+}
+
+// refusedThenReleased reads a refusal of a spawn once made, and then its
+// release: its role hears of the spawn first by the refusal, so a release
+// before it would settle nothing there.
+func (k *vmKeeper) refusedThenReleased(t *testing.T, code string) {
+	t.Helper()
+	refusal := k.next(t)
+	if refusal["type"] != "error" || refusal["code"] != code || refusal["spawn_id"] == nil {
+		t.Fatalf("a spawn refused once made answered %v, want its refusal %s first", refusal, code)
+	}
+	if m := k.next(t); m["type"] != "released" || m["spawn_id"] != refusal["spawn_id"] {
+		t.Fatalf("after its refusal %v came %v, want its release", refusal, m)
+	}
+}
+
+// A guest that refuses a session once made releases it at once, while the
+// host may still be joining its streams: its role hears the refusal first.
+func TestASessionItsGuestRefusesIsReleasedAfterItsRefusal(t *testing.T) {
+	k := newVMKeeper(t)
+	k.disk(t, "ath_a", "vlt_a1")
+	k.guest.answer = func(_ *fakeVM, req map[string]any) ([]any, bool) {
+		if req["type"] != protocol.TypeSpawn {
+			return nil, false
+		}
+		guest := strings.Repeat("9", 32)
+		return []any{protocol.NewError(req["id"].(string), guest, protocol.CodeExecFailed), protocol.NewReleased(guest)}, true
+	}
+	k.guest.onDial = func() {
+		vmEventually(t, "the session's leaving its VM", func() bool {
+			k.s.mu.Lock()
+			defer k.s.mu.Unlock()
+			m := k.s.vms["ath_a"]
+			return m == nil || len(m.sessions) == 0
+		})
+		time.Sleep(50 * time.Millisecond)
+	}
+	k.place(t, "p-s1", "ath_a")
+	k.s.handleSpawn(k.c, k.spawnReq("s1", "p-s1", "vlt_a1", nil))
+	k.refusedThenReleased(t, protocol.CodeExecFailed)
 }
 
 func guestWaitFor(t *testing.T, d time.Duration) {

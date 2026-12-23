@@ -887,17 +887,6 @@ func (s *server) startScratchInMachine(c *client, req *protocol.Request, athanor
 // where the guest holds none, its spawn there, and its standard streams
 // joined to its role's attach socket. It answers as startSpawn does.
 func (s *server) startMachineSpawn(c *client, req *protocol.Request, at keptAt, reach string, e egress, limits admission.Limits) (*spawn, string) {
-	sp, code := s.startInMachine(c, req, at, reach, e, limits)
-	if sp != nil && code != "" {
-		// Refused once made: it is owed no exit, and its follower sends
-		// none.
-		sp.exitOnce.Do(func() {})
-		close(sp.announced)
-	}
-	return sp, code
-}
-
-func (s *server) startInMachine(c *client, req *protocol.Request, at keptAt, reach string, e egress, limits admission.Limits) (*spawn, string) {
 	s.mu.Lock()
 	p := c.places[req.Place]
 	var m *machine
@@ -1461,10 +1450,7 @@ func (s *server) followGuest(sp *spawn) {
 // said of the end is read first (exitOf).
 func (s *server) guestExit(sp *spawn, code *int, signal, memory *string) {
 	code, signal, memory = exitOf(code, signal, memory)
-	select {
-	case <-sp.announced:
-	case <-sp.retired:
-	}
+	<-sp.announced
 	sp.exitOnce.Do(func() {
 		if memory != nil {
 			s.mu.Lock()
@@ -1548,6 +1534,10 @@ func (s *server) retireGuest(sp *spawn, grace time.Duration, notify bool) {
 			s.leaveMachine(sp, removal{notify: notify})
 			s.log.Info("spawn %s: released in its person's VM", sp.id)
 			if notify {
+				// Its guest may end it while its start is still being
+				// refused: a `released` before that refusal names a spawn
+				// its role never heard of.
+				<-sp.announced
 				s.send(sp.client, protocol.NewReleased(sp.id))
 			}
 		}()

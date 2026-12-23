@@ -765,11 +765,11 @@ type spawn struct {
 	// room (guestRoom), sent with its refusal; its start alone, on one
 	// goroutine, writes and reads it.
 	roomHeld *protocol.Held
-	// announced closes once its start has settled, its `spawned` sent or
-	// its refusal's exit settled as none; guestEvents carries its guest's
-	// exit and release to its follower (followGuest); guestEnded closes
-	// once its guest released it, or is lost to it (gone), lost saying
-	// which and lostMemory why.
+	// announced closes once its start has settled, its `spawned` sent, or
+	// its refusal, with its exit settled as none; guestEvents carries its
+	// guest's exit and release to its follower (followGuest); guestEnded
+	// closes once its guest released it, or is lost to it (gone), lost
+	// saying which and lostMemory why.
 	announced   chan struct{}
 	guestEvents chan []byte
 	guestEnded  chan struct{}
@@ -1583,6 +1583,9 @@ func (s *server) handleSpawn(c *client, req *protocol.Request) {
 		}
 		s.send(c, refusal)
 		made.exitOnce.Do(func() {})
+		if made.announced != nil {
+			close(made.announced)
+		}
 		s.retire(made, 0, true)
 		<-made.retired
 	}
