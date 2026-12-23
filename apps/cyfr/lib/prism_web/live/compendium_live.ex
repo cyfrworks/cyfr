@@ -43,6 +43,9 @@ defmodule PrismWeb.CompendiumLive do
       |> assign(:expanded_detail_refusal, nil)
       |> assign(:pushing, false)
       |> assign(:entry_groups, [])
+      |> assign(:offered, [])
+      |> assign(:lacking, [])
+      |> assign(:search_offered, MapSet.new())
       |> assign(:expanded_versions, [])
       |> assign(:search_query, "")
       |> assign(:search_results, nil)
@@ -669,12 +672,14 @@ defmodule PrismWeb.CompendiumLive do
     case answer do
       {:ok, result} ->
         entries = result[:entries] || []
+        offered = result[:offered] || []
         note = result[:note]
 
         # The registry's half failed when the answer carries a note; with
         # none and no drawn row of the registry's, it answered nothing.
         socket
-        |> assign(:search_results, group_search_results(entries))
+        |> assign(:search_results, group_search_results(offered ++ entries))
+        |> assign(:search_offered, MapSet.new(offered, & &1.entry_ref))
         |> assign(:search_note, note)
         |> assign(
           :search_registry_empty,
@@ -788,10 +793,10 @@ defmodule PrismWeb.CompendiumLive do
   defp entries_read(socket, read) do
     # A list that could not be read is said as that, never drawn as an
     # athanor holding nothing.
-    {all_entries, refusal} =
+    {all_entries, offered, refusal} =
       case read do
-        {:ok, %{entries: list}} -> {list, nil}
-        {:error, reason} -> {[], error_message(reason)}
+        {:ok, %{entries: list, offered: offered}} -> {list, offered, nil}
+        {:error, reason} -> {[], [], error_message(reason)}
       end
 
     # Group versions under name-level refs
@@ -801,6 +806,7 @@ defmodule PrismWeb.CompendiumLive do
     socket
     |> assign(:loading, false)
     |> assign(:all_entries, all_entries)
+    |> assign(:offered, offered)
     |> assign(:entries_refusal, refusal)
     |> assign(:entry_groups, groups)
     |> kept_open(shown_groups)
@@ -830,7 +836,15 @@ defmodule PrismWeb.CompendiumLive do
         shown -> Map.take(grouped, [shown])
       end
 
-    assign(socket, :grouped, grouped)
+    # Of what CYFR ships beyond what is held, a newer version is offered on
+    # its entry's own row, and the entries held in no version by themselves.
+    lacking =
+      for %{held: nil} = offer <- socket.assigns.offered,
+          kind = if(offer.canvas, do: "canvas", else: offer.kind),
+          socket.assigns.kind_filter in [nil, kind],
+          do: {kind, offer}
+
+    socket |> assign(:grouped, grouped) |> assign(:lacking, lacking)
   end
 
   # The page's sections, in order: an entry's kind, with the tinctures
@@ -1044,19 +1058,13 @@ defmodule PrismWeb.CompendiumLive do
   defp entry_field(c, key) when is_map(c), do: c[key]
   defp entry_field(_, _), do: nil
 
-  # The ref of the newest shipped version of a row's line that the
-  # athanor does not hold — what Update pulls — or nil. The row's
-  # `superseded` (`Compendium.Provenance.annotate/2`) is the one
-  # definition: the line's update badge and the button both read it here,
+  # The ref of the newer version CYFR ships of a row's line, which Update
+  # pulls, or nil: the line's update badge and the button both read it here,
   # so neither shows without the other.
-  defp newer_shipped_ref(ver) do
-    with true <- entry_field(ver, :superseded),
-         [newest | _] <- entry_field(ver, :shipped_versions),
-         {:ok, cref} <- Prima.EntryRef.parse(entry_ref(ver)) do
-      Prima.EntryRef.to_string(%Prima.EntryRef{cref | version: newest})
-    else
-      _ -> nil
-    end
+  defp newer_shipped_ref(offered, ver) do
+    line = &{&1[:kind], &1[:publisher], &1[:name]}
+    offer = Enum.find(offered, &(&1.held != nil and line.(&1) == line.(ver)))
+    offer && offer.entry_ref
   end
 
   defp kept_words, do: @kept_words
@@ -1169,6 +1177,7 @@ defmodule PrismWeb.CompendiumLive do
               <tbody class="block divide-y divide-border-default @3xl:table-row-group">
                 <%= for group <- @search_results do %>
                   <% latest_ref = build_search_ref(group.latest) %>
+                  <% comes_with = MapSet.member?(@search_offered, latest_ref) %>
                   <% status =
                     search_install_status(group.latest, group, @search_refreshing) %>
                   <tr
@@ -1216,6 +1225,12 @@ defmodule PrismWeb.CompendiumLive do
                         Installed
                       </span>
                       <span
+                        :if={comes_with}
+                        class="inline-flex items-center px-2 py-0.5 rounded-md text-label font-medium bg-surface-overlay text-text-secondary"
+                      >
+                        Comes with CYFR
+                      </span>
+                      <span
                         :if={status != :unknown && group.update_available}
                         data-test="search-update"
                         class="inline-flex items-center px-2 py-0.5 rounded-md text-label font-medium bg-warning-surface text-status-warning"
@@ -1227,12 +1242,16 @@ defmodule PrismWeb.CompendiumLive do
                       <.button
                         :if={status == :not_installed || MapSet.member?(@pulling, latest_ref)}
                         busy={MapSet.member?(@pulling, latest_ref)}
-                        busy_label="Pulling…"
+                        busy_label={if comes_with, do: "Installing…", else: "Pulling…"}
                         class="text-label px-3 py-1"
                         phx-click="pull"
                         phx-value-ref={latest_ref}
                       >
-                        Pull
+                        {cond do
+                          comes_with && group.latest.held -> "Update"
+                          comes_with -> "Install"
+                          true -> "Pull"
+                        end}
                       </.button>
                       <span
                         :if={
@@ -1318,6 +1337,44 @@ defmodule PrismWeb.CompendiumLive do
         </div>
       </div>
 
+      <section :if={!@loading && @lacking != []} data-test="offered">
+        <h3 class="text-note font-semibold text-text-primary">Comes with CYFR, not installed</h3>
+        <p class="mb-3 mt-1 text-note text-text-secondary">
+          This CYFR ships these, and you do not have them yet.
+        </p>
+        <.card>
+          <ul class="divide-y divide-border-default">
+            <li
+              :for={{kind, offer} <- @lacking}
+              data-ref={offer.entry_ref}
+              class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3"
+            >
+              <div class="min-w-0 basis-64 grow">
+                <p class="flex flex-wrap items-center gap-2">
+                  <span class="min-w-0 break-words font-mono text-label text-text-primary">
+                    <.machine_name text={offer.name} />
+                  </span>
+                  <span class="font-mono text-label text-text-muted">{offer.version}</span>
+                  <span class="inline-flex items-center px-2 py-0.5 rounded-full text-label font-semibold bg-surface-overlay text-text-secondary">
+                    {kind_word(kind)}
+                  </span>
+                </p>
+                <p class="mt-1 text-note text-text-secondary">{offer.description}</p>
+              </div>
+              <.button
+                busy={MapSet.member?(@pulling, offer.entry_ref)}
+                busy_label="Installing…"
+                class="text-label px-3 py-1"
+                phx-click="pull"
+                phx-value-ref={offer.entry_ref}
+              >
+                Install
+              </.button>
+            </li>
+          </ul>
+        </.card>
+      </section>
+
       <.live_loading :if={@loading} />
 
       <p
@@ -1329,7 +1386,10 @@ defmodule PrismWeb.CompendiumLive do
         Your entries could not be read: {@entries_refusal}
       </p>
 
-      <div :if={!@loading && !@entries_refusal && @sorted_groups == []} class="py-8">
+      <div
+        :if={!@loading && !@entries_refusal && @sorted_groups == [] && @lacking == []}
+        class="py-8"
+      >
         <.empty_state message="No entries found" />
       </div>
 
@@ -1394,7 +1454,7 @@ defmodule PrismWeb.CompendiumLive do
                             {group.version_count}v
                           </span>
                           <span
-                            :if={Enum.any?(group.versions, &newer_shipped_ref/1)}
+                            :if={newer_shipped_ref(@offered, group.latest)}
                             class="inline-flex items-center px-1.5 py-0.5 rounded-md text-label font-medium bg-work-surface text-status-success"
                             title="a newer shipped version exists"
                           >
@@ -1513,7 +1573,7 @@ defmodule PrismWeb.CompendiumLive do
                                       </td>
                                       <td class="text-right @3xl:table-cell @3xl:px-3 @3xl:py-2">
                                         <div class="flex flex-wrap items-center justify-end gap-1 @3xl:flex-nowrap">
-                                          <% newer_ref = newer_shipped_ref(ver) %>
+                                          <% newer_ref = newer_shipped_ref(@offered, ver) %>
                                           <.button
                                             :if={newer_ref}
                                             variant="ghost"
@@ -1571,7 +1631,7 @@ defmodule PrismWeb.CompendiumLive do
                               </table>
                             </div>
                             <p
-                              :if={Enum.any?(@expanded_versions, &newer_shipped_ref/1)}
+                              :if={Enum.any?(@expanded_versions, &newer_shipped_ref(@offered, &1))}
                               data-test="update-note"
                               class="mt-2 text-label text-text-secondary"
                             >
