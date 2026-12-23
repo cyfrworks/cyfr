@@ -11,7 +11,7 @@ defmodule CyfrWeb.TypedSecrets do
   (`name/1`), which `PrismWeb.CoreComponents.secret_field/1` writes and
   no form writes itself. The console socket's serializer
   (`CyfrWeb.LiveSerializer`) takes the value of every marked field out of
-  a form's event before the message leaves the socket's process:
+  an event before the message leaves the socket's process:
 
     * a submit's value is held here (`hold/3`) and its parameter becomes
       a token. An empty value stays empty, so a page can say a field was
@@ -19,6 +19,10 @@ defmodule CyfrWeb.TypedSecrets do
     * a change's value is dropped, held nowhere. A page hears which field
       changed, and never what it holds. The form a reconnected page
       recovers is such a change.
+
+  A hook's event marks what it carries the same way, as the map
+  `typed_secret`, and is held as a submit's is: what a person does on the
+  screen of Aqua's browser (`PrismWeb.ShellLive.BrowserLive`).
 
   The page opens what its submit held with `open/3`, once, inside the
   function that hands the value to its owner.
@@ -111,7 +115,7 @@ defmodule CyfrWeb.TypedSecrets do
     token = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
     # A copy: the topic the socket decoded may point into the whole frame,
     # and keeping it would keep the frame. The value is new text already,
-    # built as its form's encoding was read.
+    # built as its form's encoding was read or copied out of a hook's event.
     key = {transport, :binary.copy(topic), token}
     bytes = byte_size(topic) + byte_size(value)
 

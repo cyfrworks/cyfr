@@ -988,7 +988,7 @@ defmodule Cyfr.InstancesCloseTest do
     end
 
     assert {:ok, {browser, _watch}} =
-             Opus.Browser.watch(person, thread, %{width: 1280, height: 720}, waits)
+             Opus.Browser.watch(person, thread, %{width: 620, height: 522}, waits)
 
     assert_receive {:browser_starting, ^instance}, 5_000
 

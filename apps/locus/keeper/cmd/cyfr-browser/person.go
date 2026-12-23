@@ -19,9 +19,10 @@ import (
 // (--person, the vectors' person) and to Chrome as its own: its language by
 // its switches (--lang and --accept-lang), and its zone as the TZ of
 // Chrome's process, which the driver sets for its child and nowhere else.
-// So every window, frame and worker sends the language, exactly as it was
-// reported, as its Accept-Language, and reads it as navigator.languages,
-// and reads the zone in Intl and Date.
+// So every window, frame and worker reads the language, exactly as it was
+// reported, as navigator.languages, sends it as Chrome does, widened by
+// the language without its region (ja-JP,ja;q=0.9), and reads the zone in
+// Intl and Date.
 //
 // Chrome's switches miss Intl's default locale, which stays en-US on every
 // surface (measured on the image's Chromium 156; Chromium's language packs
@@ -33,16 +34,15 @@ import (
 // frame of that process reads it too.
 //
 // A service worker the driver cannot hold at its start: it answers no
-// command until it runs (page.go). It sends the person's language and
-// reads their zone, but its script reads Chrome's en-US as its
-// navigator.language and Intl's locale, and Chrome's own brands and hints
-// (agent.go), until it is told the locale and named once it runs, and
-// that told refused is said in the driver's log. A shared worker is held
-// at its start by the browser's own attachment (page.go) and told the
-// locale before it runs, but reads Chrome's en-US as its
-// navigator.language and navigator.languages, which the locale does not
-// set, and its own requests send no Sec-CH-UA (both measured). The
-// User-Agent of each is the browser's from its first read.
+// command until it runs (page.go). Its script reads Chrome's en-US as
+// Intl's locale until it is told the locale once it runs, and that told
+// refused is said in the driver's log. Nor does Chrome hold a sandboxed
+// frame, which it gives a process of its own: until that process is told,
+// the frame's first scripts may read en-US as Intl's locale. Its languages
+// and its zone are Chrome's own, so they are the person's from its start. A
+// shared worker is held at its start
+// by the browser's own attachment (windows.go).
+//
 // Values the person never reported are absent and leave Chrome's own: the
 // image's en-US and UTC.
 type person struct {

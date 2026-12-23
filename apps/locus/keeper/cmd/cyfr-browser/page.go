@@ -110,7 +110,7 @@ func readManifest(args json.RawMessage) (*manifest, int64, error) {
 		return nil, 0, errBadPut
 	}
 	if len(m.Files) > maxPutFiles {
-		return nil, 0, &failure{"too_large", "The page holds more than the " + strconv.Itoa(maxPutFiles) + " files the browser takes."}
+		return nil, 0, &failure{Code: "too_large", Message: "The page holds more than the " + strconv.Itoa(maxPutFiles) + " files the browser takes."}
 	}
 	seen := make(map[string]bool, len(m.Files))
 	var total int64
@@ -124,7 +124,7 @@ func readManifest(args json.RawMessage) (*manifest, int64, error) {
 		}
 		seen[p] = true
 		if total += *f.Size; total > maxPutBytes {
-			return nil, 0, &failure{"too_large", "The page is larger than the " + strconv.Itoa(maxPutBytes>>20) + " MiB the browser takes."}
+			return nil, 0, &failure{Code: "too_large", Message: "The page is larger than the " + strconv.Itoa(maxPutBytes>>20) + " MiB the browser takes."}
 		}
 	}
 	if !seen[*m.Entry] {
@@ -215,7 +215,7 @@ func (ps *puts) expire() error {
 	for id, a := range ps.byID {
 		if ps.s.now().Sub(a.at) >= ps.s.keep {
 			delete(ps.byID, id)
-			if err := ps.s.ready(id, answer(nil, &failure{"timeout", "The page's parts stopped arriving."})); err != nil {
+			if err := ps.s.ready(id, answer(nil, &failure{Code: "timeout", Message: "The page's parts stopped arriving."})); err != nil {
 				return err
 			}
 		}
@@ -237,18 +237,19 @@ func (b *browser) show(ctx context.Context, w *window, p *put) (shown any, err e
 	defer func() {
 		w.mu.Lock()
 		w.next = nil
-		if err != nil {
-			p.failed = true
-		}
+		// A box on the page being shown stops the show and not the page
+		// (box.go): it stands, or lands when its commit is taken.
+		came := err == nil || boxFailure(context.Cause(ctx)) != nil && !w.asksToLeave()
+		p.failed = !came
 		stands := w.put == p
 		// The show ends on its entry's load, which Chrome reports beside
 		// the commit, not after it: a put whose commit is not taken yet
 		// still lands.
-		if err == nil && !stands {
+		if came && !stands {
 			w.landed = p
 		}
 		w.mu.Unlock()
-		if err != nil && stands {
+		if !came && stands {
 			b.replace(w, nil)
 		}
 		w.mu.Lock()
@@ -354,7 +355,7 @@ const (
 func intercepted(method string, params json.RawMessage) bool {
 	switch method {
 	case "Fetch.requestPaused", "Target.attachedToTarget", "Target.detachedFromTarget", "Page.frameNavigated",
-		"Page.frameAttached", "Page.frameDetached":
+		"Page.frameAttached", "Page.frameDetached", "Page.javascriptDialogOpening", "Page.javascriptDialogClosed":
 		return true
 	case "Network.requestWillBeSent":
 		_, ok := requestReport(params)
@@ -428,6 +429,7 @@ func (b *browser) serveSession(w *window, session, kind string, events *watch) {
 		for child := range children {
 			b.c.detach(child)
 		}
+		w.unboxed(session)
 		b.sessionEnded(w, session)
 		b.pages <- pageEvent{session: session}
 	}()
@@ -470,6 +472,8 @@ func (b *browser) serveSession(w *window, session, kind string, events *watch) {
 			if json.Unmarshal(ev.params, &detached) == nil {
 				delete(children, detached.SessionID)
 			}
+		case "Page.javascriptDialogOpening", "Page.javascriptDialogClosed":
+			w.boxed(session, ev.method, ev.params)
 		case "Page.frameNavigated":
 			var navigated struct {
 				Frame struct {
@@ -498,26 +502,27 @@ func (b *browser) serveSession(w *window, session, kind string, events *watch) {
 	}
 }
 
-// attachChild sets up a target that attached to one of w's sessions,
-// held until it runs and named as every target is (agent.go): a frame of
-// another process is intercepted as the
-// window's frames are; a dedicated worker needs nothing, since its
-// requests are paused on its frame's session; every other target's
-// requests for the reserved origin are failed. Its session is served from
-// before the first step, so whatever a step that took pauses is answered
-// though a later step fail; what no step pauses fails inside Chrome.
+// attachChild sets up a target that attached to one of w's sessions, held
+// until it runs and told its person's locale as every target is
+// (person.go): a frame of another process is intercepted as the window's
+// frames are; a dedicated worker needs nothing, since its requests are
+// paused on its frame's session; every other target's requests for the
+// reserved origin are failed, and a page's boxes are its window's
+// (box.go). Its session is served from before the first step, so whatever
+// a step that took pauses is answered though a later step fail; what no
+// step pauses fails inside Chrome.
 func (b *browser) attachChild(w *window, session, kind, target string) {
 	ctx, cancel := context.WithTimeout(context.Background(), b.attachWait)
 	defer cancel()
-	// A service worker answers its network's commands only once it runs,
-	// so it is named after it is let run, and one that cannot be named
-	// then, as one that has ended cannot, runs as the shell names it: the
-	// one limit. Every other target is named before it runs, and one
-	// Chrome refuses to name, or does not name within the bound, is not let
-	// run: a window it opened is closed, and the window's next action says
-	// so. A window it opened whose run is refused is closed too.
+	// A service worker answers its network's commands only once it runs, so
+	// it is told the locale after it is let run, and one that has ended by
+	// then runs with Chrome's own: the one limit. Every other target is told
+	// before it runs, and one Chrome refuses to tell, or does not within the
+	// bound, is not let run: a window it opened is closed, and the window's
+	// next action says so. A window it opened whose run is refused is closed
+	// too.
 	if kind != "service_worker" {
-		if err := b.name(ctx, session, kind); err != nil {
+		if err := b.person.placeIn(ctx, b.c, session); err != nil {
 			b.refused(w, kind, target)
 			return
 		}
@@ -529,6 +534,9 @@ func (b *browser) attachChild(w *window, session, kind, target string) {
 		_ = b.interceptOn(ctx, session)
 	default:
 		go b.serveSession(w, session, sessionForeign, b.c.watch(session, intercepted))
+		if kind == "page" {
+			_ = b.c.call(ctx, session, "Page.enable", nil, nil)
+		}
 		_ = b.c.call(ctx, session, "Fetch.enable", fetchPatterns, nil)
 	}
 	if err := b.c.call(ctx, session, "Runtime.runIfWaitingForDebugger", nil, nil); err != nil && kind == "page" {
@@ -536,124 +544,24 @@ func (b *browser) attachChild(w *window, session, kind, target string) {
 		return
 	}
 	if kind == "service_worker" {
-		if err := b.name(ctx, session, kind); err != nil {
-			fmt.Fprintf(b.log, "cyfr-browser: a service worker of window %s was not named once it ran: %v\n", w.name, err)
+		if err := b.person.placeIn(ctx, b.c, session); err != nil {
+			fmt.Fprintf(b.log, "cyfr-browser: a service worker of window %s was not told its person's locale once it ran: %v\n", w.name, err)
 		}
 	}
 }
 
-// browserTargets are what the browser's own attachment holds at their
-// start: a window a page opens, which Chrome attaches to no session of its
-// opener's, and a shared worker, which belongs to no page. It holds every
-// window, the driver's own among them, so each is let run (attachedToBrowser).
-var browserTargets = map[string]any{"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true,
-	"filter": []map[string]any{{"type": "page"}, {"type": "shared_worker"}}}
+// errUnplaced answers the action of a window one of whose targets Chrome
+// refused to tell the person's locale.
+var errUnplaced = &failure{Code: "unplaced", Message: "The browser could not give a frame, worker or window of this page its person's language, so it did not let it run."}
 
-// attachedToBrowser sets up a target the browser's attachment holds, within
-// the attachment's bound; none stays held. A window a page opened belongs
-// to its opener's window, or to the window the window that opened it
-// belongs to, and is set up as another of that window's targets
-// (attachChild): named before it runs, its reserved origin's requests
-// failed, and closed when Chrome refuses to name or run it. One whose
-// opener is no window of the driver's, or is gone, is closed. A shared
-// worker is named and let run, and closed when Chrome refuses either,
-// which the driver's log says: its pages read the worker's error and go
-// on. A window with no opener is the driver's own, named on its own
-// session (browser.go): it is let run, and closed when Chrome refuses.
-func (b *browser) attachedToBrowser(params json.RawMessage) {
-	var attached struct {
-		SessionID  string `json:"sessionId"`
-		Waiting    bool   `json:"waitingForDebugger"`
-		TargetInfo struct {
-			TargetID string `json:"targetId"`
-			Type     string `json:"type"`
-			OpenerID string `json:"openerId"`
-		} `json:"targetInfo"`
-	}
-	if json.Unmarshal(params, &attached) != nil || attached.SessionID == "" {
-		return
-	}
-	session, info := attached.SessionID, attached.TargetInfo
-	var opener *window
-	if info.Type == "page" && info.OpenerID != "" {
-		b.mu.Lock()
-		if opener = b.opened[info.OpenerID]; opener == nil {
-			for _, w := range b.windows {
-				if made(w) && w.target == info.OpenerID {
-					opener = w
-				}
-			}
-		}
-		if opener != nil {
-			b.opened[info.TargetID] = opener
-		}
-		b.mu.Unlock()
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), b.attachWait)
-		defer cancel()
-		run := func() {
-			if err := b.c.call(ctx, session, "Runtime.runIfWaitingForDebugger", nil, nil); err != nil {
-				fmt.Fprintf(b.log, "cyfr-browser: a %s was not let run, so it was closed: %v\n", info.Type, err)
-				b.closeTarget(info.TargetID)
-			}
-		}
-		switch {
-		case info.Type == "page" && info.OpenerID != "" && opener == nil:
-			b.closeTarget(info.TargetID)
-		case opener != nil:
-			b.attachChild(opener, session, "page", info.TargetID)
-		case info.Type == "shared_worker":
-			if err := b.name(ctx, session, info.Type); err != nil {
-				fmt.Fprintf(b.log, "cyfr-browser: a shared worker was not named, so it was closed: %v\n", err)
-				b.closeTarget(info.TargetID)
-				return
-			}
-			run()
-		case attached.Waiting:
-			run()
-		}
-	}()
-}
-
-// errUnnamed answers the action of a window one of whose targets Chrome
-// refused to name as the browser it is.
-var errUnnamed = &failure{"unnamed", "The browser could not name a frame, worker or window of this page as the browser it is, so it did not let it run."}
-
-// refused marks w unnamed for a target Chrome refused to name, and closes
-// it when it is a window, which can be closed apart from its opener.
+// refused marks w unplaced for a target Chrome refused to tell the locale,
+// and closes it when it is a window, which can be closed apart from its
+// opener.
 func (b *browser) refused(w *window, kind, target string) {
 	w.mu.Lock()
-	w.unnamed = true
+	w.unplaced = true
 	w.mu.Unlock()
 	if kind == "page" {
-		b.closeTarget(target)
-	}
-}
-
-// closeTarget closes target, by a bound of its own, so a close that follows
-// a lapsed one is still sent, and forgets it as a window a page opened.
-func (b *browser) closeTarget(target string) {
-	b.mu.Lock()
-	delete(b.opened, target)
-	b.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
-	defer cancel()
-	_ = b.c.call(ctx, "", "Target.closeTarget", map[string]any{"targetId": target}, nil)
-}
-
-// closeOpened closes every window opened from window w, and from those,
-// and forgets them.
-func (b *browser) closeOpened(w *window) {
-	b.mu.Lock()
-	var targets []string
-	for target, opener := range b.opened {
-		if opener == w {
-			targets = append(targets, target)
-		}
-	}
-	b.mu.Unlock()
-	for _, target := range targets {
 		b.closeTarget(target)
 	}
 }

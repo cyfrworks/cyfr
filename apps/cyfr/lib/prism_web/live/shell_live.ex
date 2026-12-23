@@ -202,7 +202,9 @@ defmodule PrismWeb.ShellLive do
   (`PrismWeb.ShellLive.BrowserLive`, rendered here under the person's
   context and the thread's id) in a window of the canvas layer, placed by
   the thread's arrangement (`Prism.Arrangement.browser/1`) and moved,
-  resized, minimised and restored through it. A switch freezes the canvas it leaves, whatever it
+  resized, minimised and restored through it. The view is told when its
+  window is put away, which ends what it shows, and when the person opens
+  it from the dock, which asks for it again. A switch freezes the canvas it leaves, whatever it
   declares, and its apps unless they declare `background`; a canvas
   once opened stays held until the shell ends, its thread runs another
   canvas or leaves the list, or it falls back, and showing it again thaws it, unless its versions now name
@@ -3005,6 +3007,7 @@ defmodule PrismWeb.ShellLive do
        |> put_arranged(subject, document)
        |> assign(:pending, pending ++ [{subject, posture, gesture}])
        |> rearranged()
+       |> browser_opened(subject, gesture)
        |> schedule_write()}
     else
       nil -> {:error, :no_layout}
@@ -3060,7 +3063,7 @@ defmodule PrismWeb.ShellLive do
       %{
         thread: subject,
         placement: Prism.Arrangement.browser(arrangement),
-        shown: Map.get(assigns.browser_shown, subject, false)
+        shown: is_pid(assigns.browser_shown[subject])
       }
     else
       _none -> nil
@@ -3427,7 +3430,26 @@ defmodule PrismWeb.ShellLive do
     |> frames(&Frames.show_thread(ctx, &1, subject, arrangement, cards(socket), posture))
     |> show_canvas()
     |> tell_panel(subject)
+    |> browser_put_away(subject)
   end
+
+  # The browser view of the thread shown, told that its window stands in
+  # the dock, whichever page of the person's put it there.
+  defp browser_put_away(socket, subject) do
+    with %{thread: ^subject, shown: true, placement: %{minimised: true}} <-
+           browser_window(socket.assigns),
+         do: send(socket.assigns.browser_shown[subject], :browser_put_away)
+
+    socket
+  end
+
+  # And that the person opened it from there, on this page.
+  defp browser_opened(socket, subject, {:restore, :browser}) do
+    if view = socket.assigns.browser_shown[subject], do: send(view, :browser_opened)
+    socket
+  end
+
+  defp browser_opened(socket, _subject, _gesture), do: socket
 
   defp shared?(subject), do: Prima.UUID7.id?(subject, "sth")
 
@@ -4683,9 +4705,9 @@ defmodule PrismWeb.ShellLive do
   # The browser view of a thread says whether it has anything to show:
   # its window is drawn around it only then.
   @impl true
-  def handle_info({:browser_shown, thread, shown}, socket)
-      when is_binary(thread) and is_boolean(shown),
-      do: {:noreply, update(socket, :browser_shown, &Map.put(&1, thread, shown))}
+  def handle_info({:browser_shown, thread, view}, socket)
+      when is_binary(thread) and (is_pid(view) or is_nil(view)),
+      do: {:noreply, update(socket, :browser_shown, &Map.put(&1, thread, view))}
 
   # Aqua's panel reports in once connected: a desktop's `settings` of
   # `aqua`, `chat` or `threads` opens it.
@@ -5069,6 +5091,7 @@ defmodule PrismWeb.ShellLive do
         <:browser_view :let={thread}>
           {live_render(@socket, PrismWeb.ShellLive.BrowserLive,
             id: "shell-browser-" <> thread,
+            container: {:div, class: "h-full"},
             session:
               Map.merge(
                 %{

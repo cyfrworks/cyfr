@@ -413,6 +413,10 @@ defmodule Aqua.Loop.Binding do
       is_error: true
     }
 
+  # What a page's box says is beside the refusal, in a field of its own.
+  def render(%Call{}, {:error, %Prima.Refusal{reason: {:page_box, box}} = refusal}),
+    do: %{text: bounded(to_text(%{error: refusal.message, box: box})), is_error: true}
+
   def render(%Call{}, {:error, reason}),
     do: %{text: bounded("Error: " <> Aqua.Ops.render_refusal(reason)), is_error: true}
 

@@ -215,19 +215,23 @@ LABEL org.opencontainers.image.licenses="Apache-2.0"
 # holds apt's lists to that key, so no layer is cached under a key its
 # lists were not. A local build may leave it at 0, unchecked.
 #
-# Aqua's browser is Debian's Chromium (cyfr-browser, below), its headless
-# shell, upgraded with the rest at each build, with a font for the pages
-# it renders. The shell is the browser engine alone: no sign-in, sync,
-# component updater or session restore, so it reaches nothing by itself.
-# It links libgbm, which a headless browser does not use: it allocates no
-# GPU buffer. So Mesa's gallium driver, which libgbm1 depends on, is
-# purged past the dependency check with what it alone pulled in (LLVM, Z3
-# and theirs, about 190 MiB), so none of it is present or listed: starting
-# from mesa-libgallium, a package the shell brought joins the purge when
-# only the purge's own packages depend on it. What depends on
-# mesa-libgallium keeps that one unmet dependency, and every other
-# dependency stays met. No later layer and nothing at run time calls apt,
-# and one that did would have to install mesa-libgallium first.
+# Aqua's browser is Debian's Chromium (cyfr-browser, below), upgraded with
+# the rest at each build, with a font for the pages it renders. It is drawn
+# on a screen of its own, which a person sees and uses over VNC: TigerVNC's
+# Xtigervnc is the display and the VNC server in one, fvwm the window
+# manager, without which a window a page opens has no way to be closed and
+# a box of Aqua's takes the keyboard from the person, and xrandr
+# (x11-xserver-utils) gives the display the size of the person's view
+# (apps/locus/keeper/cmd/cyfr-browser/screen.go). Chromium and Xtigervnc
+# link libgbm and libGLX, and neither uses a GPU here: Chromium draws in
+# software of its own. So Mesa's gallium driver, which libgbm1 and
+# libglx-mesa0 depend on, is purged past the dependency check with what it
+# alone pulled in (LLVM, Z3 and theirs, about 190 MiB), so none of it is
+# present or listed: starting from mesa-libgallium, a package the browser
+# brought joins the purge when only the purge's own packages depend on it.
+# What depends on mesa-libgallium keeps that one unmet dependency, and
+# every other dependency stays met. No later layer and nothing at run time
+# calls apt, and one that did would have to install mesa-libgallium first.
 ARG APT_REFRESH=0
 RUN --mount=type=bind,source=scripts/apt-key.sh,target=/tmp/apt-key.sh \
     bash /tmp/apt-key.sh --update "${APT_REFRESH}" && apt-get upgrade -y && apt-get install -y \
@@ -243,7 +247,7 @@ RUN --mount=type=bind,source=scripts/apt-key.sh,target=/tmp/apt-key.sh \
     procps \
     && apt-get install -y --no-install-recommends fonts-liberation fonts-dejavu-core fonts-noto-color-emoji fonts-noto-cjk \
     && dpkg-query -W -f '${Package}\n' | sort > /tmp/before-browser \
-    && apt-get install -y --no-install-recommends chromium-headless-shell \
+    && apt-get install -y --no-install-recommends chromium tigervnc-standalone-server fvwm x11-xserver-utils \
     && dpkg-query -W -f '${Package}\n' | sort | comm -13 /tmp/before-browser - > /tmp/browser-brought \
     && depends() { dpkg-query -W -f '${Depends},${Pre-Depends}\n' "$@" | tr ',' '\n' \
          | sed 's/ *(.*//; s/ *|.*//; s/^ *//; s/:any$//' | grep . | sort -u; } \
@@ -260,7 +264,7 @@ RUN --mount=type=bind,source=scripts/apt-key.sh,target=/tmp/apt-key.sh \
     && dpkg --purge --force-depends $(cat /tmp/purged) \
     && rm /tmp/before-browser /tmp/browser-brought /tmp/purged /tmp/candidates /tmp/outside /tmp/wanted /tmp/next \
     && ldconfig \
-    && ! ldd /usr/lib/chromium/chromium-headless-shell /usr/lib/*/libgbm.so.1 | grep -q 'not found' \
+    && ! ldd /usr/lib/chromium/chromium /usr/bin/Xtigervnc /usr/bin/fvwm /usr/bin/xrandr /usr/lib/*/libgbm.so.1 | grep -q 'not found' \
     && ! apt-get check 2>&1 | grep 'Depends:' | grep -qv 'Depends: mesa-libgallium ' \
     && rm -rf /var/lib/apt/lists/* \
     && sed -i '/en_US.UTF-8/s/^# //g' /etc/locale.gen \
@@ -389,9 +393,16 @@ COPY --from=guest /out/ /usr/lib/cyfr/guest/
 COPY --from=keeper /out/cyfr-stub /opt/cyfr/bin/cyfr-stub
 # Aqua's browser: the command of a person's browser row, which the backends
 # role runs on a terminal in the row's kept home. It starts the image's
-# Chromium headless shell with its profile there and drives it over its
-# debugging pipe, which stays inside the box: no debugging port is opened.
+# Chromium with its profile there, on a screen of its own, and drives it
+# over its debugging pipe, which stays inside the box: no debugging port is
+# opened. Chromium's managed policy holds a person at its screen to what
+# Aqua's own open reaches: http and https pages, in one profile with no
+# sign-in, extension, developer tools, download or file of the box's, and
+# no page of Chrome's own but a blank new tab and the panels its toolbar
+# opens; and it stops what the driver's switches do not of the traffic a
+# browser makes on its own.
 COPY --from=keeper /out/cyfr-browser /opt/cyfr/bin/cyfr-browser
+COPY apps/locus/keeper/cmd/cyfr-browser/screen/policy.json /etc/chromium/policies/managed/cyfr.json
 # Claude Code's driver, as a brain of CYFR's: the start of a brain row's
 # command, before the harness's own, which it starts and speaks the
 # harness's protocol to in the row's kept home; it speaks the brain wire to

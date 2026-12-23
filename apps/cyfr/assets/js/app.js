@@ -19,7 +19,7 @@ import WritingContent from "./hooks/writing_content"
 import Brew from "./hooks/brew"
 import FlashAutoHide from "./hooks/flash_auto_hide"
 import Terminal from "./hooks/terminal"
-import WorkspaceStream from "./hooks/workspace_stream"
+import BrowserScreen from "./hooks/browser_screen"
 import Sheet from "./hooks/sheet"
 import SettingsWindow from "./hooks/settings_window"
 import HoldStill from "./hooks/hold_still"
@@ -74,7 +74,7 @@ Hooks.Brew = Brew
 Hooks.ScrollBottom = ScrollBottom
 Hooks.FlashAutoHide = FlashAutoHide
 Hooks.Terminal = Terminal
-Hooks.WorkspaceStream = WorkspaceStream
+Hooks.BrowserScreen = BrowserScreen
 
 // What the person's browser says of how they read the screen, which the
 // shell tells a desktop in its handshake (`Prism.Appearance`): the

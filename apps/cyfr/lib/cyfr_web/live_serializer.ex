@@ -5,7 +5,7 @@ defmodule CyfrWeb.LiveSerializer do
   @moduledoc """
   The console socket's one serializer (`CyfrWeb.Endpoint`'s `/live`):
   Phoenix's own for its 2.0 protocol, with every secret a person typed
-  taken out of a form's event before the message leaves the socket's
+  taken out of its event before the message leaves the socket's
   process (`CyfrWeb.TypedSecrets`, which owns what is marked, held and
   dropped), and the secret a page joins by (`page_secret`) replaced by its
   digest. The page is known by the digest, and joining as it takes the
@@ -49,6 +49,30 @@ defmodule CyfrWeb.LiveSerializer do
         else: &TypedSecrets.hold(socket(), topic, &1)
 
     %{message | payload: %{payload | "value" => pairs(form, swap)}}
+  end
+
+  # What a hook of the page's own script pushes.
+  defp kept(
+         %Message{
+           event: "event",
+           topic: topic,
+           payload: %{"type" => "hook", "value" => %{"typed_secret" => secrets} = value} = payload
+         } = message
+       ) do
+    tokens =
+      if is_map(secrets) do
+        Map.new(secrets, fn
+          {field, typed} when is_binary(typed) ->
+            {field, TypedSecrets.hold(socket(), topic, :binary.copy(typed))}
+
+          {field, _not_text} ->
+            {field, ""}
+        end)
+      else
+        %{}
+      end
+
+    %{message | payload: %{payload | "value" => %{value | "typed_secret" => tokens}}}
   end
 
   defp kept(

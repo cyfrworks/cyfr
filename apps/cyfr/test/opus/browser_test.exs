@@ -295,6 +295,19 @@ defmodule Opus.BrowserTest do
     end
   end
 
+  # What the page says is beside the sentence, never in it.
+  test "an action a page's box refuses answers the refusal, and what the box says in its reason",
+       %{ctx: ctx, lineage: lineage} = context do
+    sentence = "The page shows a box that asks for a yes or a no. The key Enter accepts it."
+    box = %{"kind" => "confirm", "words" => "Delete everything?"}
+    answers(context, "read", {:error, "dialog", sentence, box})
+
+    assert {:error, %Prima.Refusal{} = refused} = call(ctx, lineage, "read")
+    assert {refused.class, refused.message} == {:conflict, sentence}
+    assert refused.reason == {:page_box, %{kind: "confirm", words: "Delete everything?"}}
+    assert Prima.Refusal.outside?(refused)
+  end
+
   # Each success is held to the entry its action declares
   # (`Prima.Operation`'s `answers`), required fields and all.
   describe "what each action answers" do
@@ -345,7 +358,7 @@ defmodule Opus.BrowserTest do
       held.("turn_on", "setting", Provider.handle("browser", ctx, %{"action" => "turn_on"}))
 
       work = workspace!(ctx)
-      args = %{"action" => "watch", "thread" => work, "width" => 390, "height" => 390}
+      args = %{"action" => "watch", "thread" => work, "width" => 620, "height" => 522}
       held.("watch", "watching", Sanctum.Gate.call_external("browser", ctx, args))
     end
   end
@@ -415,35 +428,15 @@ defmodule Opus.BrowserTest do
       assert first <> rest == text
     end
 
-    test "a fifth window is refused with a sentence the person can act on, and a closed one frees its place",
-         %{ctx: ctx, lineage: lineage} = context do
-      others = for _ <- 1..3, do: elem(turn!(ctx), 1)
-
-      for each <- [lineage | others],
-          do: assert({:ok, _} = call(ctx, each, "open", %{"url" => "https://a.example/"}))
-
-      {_fifth, fifth} = turn!(ctx)
-      refused = call(ctx, fifth, "open", %{"url" => "https://a.example/"})
-      assert refusal(refused) =~ "Aqua's browser has its 4 windows open"
-
-      # Acting again in a thread that already has a window is no fifth.
-      assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://b.example/"})
-
-      answers(context, "close", {:ok, %{"closed" => true}})
-      assert {:ok, %{closed: true}} = call(ctx, lineage, "close")
-      assert {:ok, _} = call(ctx, fifth, "open", %{"url" => "https://a.example/"})
-    end
-
     test "the driver's refusal is said in its own words",
          %{ctx: ctx, lineage: lineage} = context do
-      answers(
-        context,
-        "open",
-        {:error, "bad_url", "Only http and https addresses open in the browser."}
-      )
-
-      assert refusal(call(ctx, lineage, "open", %{"url" => "file:///etc/passwd"})) ==
-               "Only http and https addresses open in the browser."
+      for {code, words} <- [
+            {"bad_url", "Only http and https addresses open in the browser."},
+            {"too_many_windows", "Aqua's browser has its 4 windows open."}
+          ] do
+        answers(context, "open", {:error, code, words})
+        assert refusal(call(ctx, lineage, "open", %{"url" => "https://a.example/"})) == words
+      end
     end
   end
 
@@ -691,7 +684,7 @@ defmodule Opus.BrowserTest do
       url = %{"url" => "https://example.com/"}
       assert Opus.Browser.act(caller, "open", url, start) == {:error, :closing}
 
-      assert Opus.Browser.watch(ctx, lineage["thread_id"], %{width: 1280, height: 720}, start) ==
+      assert Opus.Browser.watch(ctx, lineage["thread_id"], %{width: 620, height: 522}, start) ==
                {:error, :closing}
 
       assert refusal(call(ctx, lineage, "open", url)) ==
@@ -720,7 +713,7 @@ defmodule Opus.BrowserTest do
       end
 
       assert {:ok, _watch} =
-               Opus.Browser.watch(ctx, lineage["thread_id"], %{width: 1280, height: 720}, start)
+               Opus.Browser.watch(ctx, lineage["thread_id"], %{width: 620, height: 522}, start)
 
       assert_receive {:setting_read, reader}, 5_000
       assert Cyfr.Instances.Gate.tickets(instance) == base + 1
@@ -1810,7 +1803,7 @@ defmodule Opus.BrowserTest do
     end
 
     test "from a window whose put is gone, by its close or a window that does not stand, is answered unavailable",
-         %{driver: driver, ctx: ctx, lineage: lineage} = context do
+         %{driver: driver, ctx: ctx, lineage: lineage} do
       win = lineage["thread_id"]
       put = put!(ctx, lineage, %{"html" => "<p>hello</p>"})
       assert {:ok, _} = call(ctx, lineage, "close")
@@ -1818,8 +1811,7 @@ defmodule Opus.BrowserTest do
       assert_receive {:driver, :answer, _s, 3, 503, _body}, 5_000
 
       put = put!(ctx, lineage, %{"html" => "<p>again</p>"})
-      answers(context, "read", {:error, "no_window", "The window is gone."})
-      assert {:error, _} = call(ctx, lineage, "read")
+      :ok = Driver.windows(driver, [])
       :ok = Driver.call(driver, 4, win, put, "invoke", ~s({"v":1}))
       assert_receive {:driver, :answer, _s, 4, 503, _body}, 5_000
 
@@ -2301,7 +2293,7 @@ defmodule Opus.BrowserTest do
       assert_receive {:driver, :req, _s, %{"op" => "read", "win" => other_win}}, 5_000
       assert other_win == other["thread_id"]
       refute_received {:driver, :req, _s, %{"op" => "close"}}
-      assert :sys.get_state(holder(ctx)).windows == MapSet.new([other_win])
+      assert :sys.get_state(holder(ctx)).windows == [other_win]
     end
 
     test "its thread archived by the setting is closed as one the person archived; " <>
@@ -2321,7 +2313,7 @@ defmodule Opus.BrowserTest do
       assert {:ok, _} = call(ctx, other, "read")
       assert_receive {:driver, :req, _s, %{"op" => "read"}}, 5_000
       refute_received {:driver, :req, _s, %{"op" => "close"}}
-      assert :sys.get_state(holder(ctx)).windows == MapSet.new([other["thread_id"]])
+      assert :sys.get_state(holder(ctx)).windows == [other["thread_id"]]
     end
 
     test "a crew member's window is closed when its room is archived, and a thread's window " <>
@@ -2344,14 +2336,14 @@ defmodule Opus.BrowserTest do
 
       assert {:ok, _} = Threads.archive(actor, room.id)
       assert_receive {:driver, :req, _s, %{"op" => "close", "win" => ^crew_win}}, 5_000
-      eventually(fn -> :sys.get_state(holder(ctx)).windows == MapSet.new([win]) end, "the close")
+      eventually(fn -> :sys.get_state(holder(ctx)).windows == [win] end, "the close")
 
       # Deleted by hand. (Its turn's root is this case's stand-in, which no
       # cancel could reach.)
       set_status(turn, "completed")
       assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, win)
       assert_receive {:driver, :req, _s, %{"op" => "close", "win" => ^win}}, 5_000
-      eventually(fn -> :sys.get_state(holder(ctx)).windows == MapSet.new() end, "the close")
+      eventually(fn -> :sys.get_state(holder(ctx)).windows == [] end, "the close")
       refute_received {:driver, :req, _s, %{"op" => "close"}}
     end
 
@@ -2385,7 +2377,7 @@ defmodule Opus.BrowserTest do
       assert {:ok, _} = call(ctx, next, "read")
       assert_receive {:driver, :req, _s, %{"op" => "read", "win" => ^win}}, 5_000
       refute_received {:driver, :req, _s, %{"op" => "close"}}
-      assert :sys.get_state(holder).windows == MapSet.new([win])
+      assert :sys.get_state(holder).windows == [win]
     end
   end
 
@@ -2575,7 +2567,7 @@ defmodule Opus.BrowserTest do
       gone = Prima.UUID7.generate_id("thread")
 
       assert {:error, :unavailable} =
-               Opus.Browser.watch(ctx, gone, %{width: 1280, height: 720}, fn -> {:ok, %{}} end)
+               Opus.Browser.watch(ctx, gone, %{width: 620, height: 522}, fn -> {:ok, %{}} end)
 
       refute_received {:session, "open", _open, _fields}
       assert browser_sessions(ctx) == []
@@ -2610,32 +2602,20 @@ defmodule Opus.BrowserTest do
       win = apart["thread_id"]
       assert {:ok, _} = call(ctx, apart, "open", %{"url" => "https://example.com/"})
       assert_receive {:driver, :req, apart_session, %{"op" => "open", "win" => ^win}}, 5_000
-      watch = watch!(ctx, win, %{width: 390, height: 844})
+      watch = watch!(ctx, win)
 
       assert_receive {:driver, :req, ^apart_session,
-                      %{"op" => "cast", "id" => cast, "win" => ^win}},
+                      %{"op" => "screen", "id" => screen, "win" => ^win}},
                      5_000
 
-      image = jpeg()
-      :ok = Driver.image(driver, cast, 1, image)
-      assert_receive {Opus.Browser, _ref, {:image, 1, %Programs.Output{bytes: ^image}}}, 5_000
-      :ok = Opus.Browser.seen(watch, 1)
-      assert_receive {:driver, :seen, ^apart_session, ^cast, 1}, 5_000
+      :ok = Driver.screen(driver, screen, 0, "RFB 003.008\n")
 
-      events = [
-        %{
-          "k" => "mouse",
-          "type" => "down",
-          "x" => 0.25,
-          "y" => 0.5,
-          "button" => "left",
-          "clicks" => 1,
-          "mods" => 0
-        }
-      ]
+      assert_receive {Opus.Browser, ^watch,
+                      {:bytes, ^screen, 1, %Programs.Output{bytes: "RFB 003.008\n"}}},
+                     5_000
 
-      assert :ok = Opus.Browser.input(watch, events)
-      assert_receive {:driver, :input, ^apart_session, ^cast, ^events}, 5_000
+      :ok = Opus.Browser.say(watch, screen, 1, "a press")
+      assert_receive {:driver, :screen, ^apart_session, ^screen, 0, "a press"}, 5_000
       assert running_rows(ctx) == ["aqua-browser-apart"]
     end
 
@@ -2716,50 +2696,77 @@ defmodule Opus.BrowserTest do
   end
 
   describe "the person's watch" do
-    test "a window's images go to the page that asked, one at a time, the driver told only once each was drawn",
+    test "the screen's bytes go to the page that asked, each message in turn, and what the page says goes to that screen",
          %{ctx: ctx, driver: driver, lineage: lineage} do
-      assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
       win = lineage["thread_id"]
-      watch = watch!(ctx, win, %{width: 390, height: 844})
+      assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
+      watch = watch!(ctx, win)
+      assert_receive {Opus.Browser, ^watch, {:screen, screen}}, 5_000
 
-      assert_receive {:driver, :req, _session,
-                      %{"op" => "cast", "id" => cast, "win" => ^win, "args" => args}},
+      assert_receive {:driver, :req, _s,
+                      %{"op" => "screen", "id" => ^screen, "win" => ^win, "args" => args}},
                      5_000
 
-      assert args == %{"width" => 390, "height" => 844}
+      assert args == %{"width" => 620, "height" => 522}
+      assert_receive {Opus.Browser, ^watch, :showing}, 5_000
 
-      first = jpeg()
-      :ok = Driver.image(driver, cast, 1, first)
-      assert_receive {Opus.Browser, _ref, {:image, 1, %Programs.Output{bytes: ^first}}}, 5_000
-      written!(ctx, driver)
-      refute_received {:driver, :seen, _s, ^cast, _seq}
+      for {bytes, n} <- [{"first", 1}, {<<0, 255, 30>>, 2}] do
+        :ok = Driver.screen(driver, screen, n - 1, bytes)
 
-      :ok = Opus.Browser.seen(watch, 1)
-      assert_receive {:driver, :seen, _s, ^cast, 1}, 5_000
+        assert_receive {Opus.Browser, ^watch,
+                        {:bytes, ^screen, ^n, %Programs.Output{bytes: ^bytes}}},
+                       5_000
 
-      second = jpeg()
-      :ok = Driver.image(driver, cast, 2, second)
-      assert_receive {Opus.Browser, _ref, {:image, 2, %Programs.Output{bytes: ^second}}}, 5_000
+        assert_receive {:driver, :screenack, _s, ^screen, seq}, 5_000
+        assert seq == n - 1
+      end
 
-      # A stale acknowledgement, of the first again, tells the driver nothing.
-      :ok = Opus.Browser.seen(watch, 1)
-      written!(ctx, driver)
-      refute_received {:driver, :seen, _s, ^cast, _seq}
+      :ok = Opus.Browser.say(watch, screen, 1, "a press")
+      :ok = Opus.Browser.say(watch, screen, 2, <<0, 254>>)
+      assert_receive {:driver, :screen, _s, ^screen, 0, "a press"}, 5_000
+      assert_receive {:driver, :screen, _s, ^screen, 1, <<0, 254>>}, 5_000
+
+      # The page hears once of all the screen took by then.
+      :ok = Driver.screenack(driver, screen, 1)
+      assert_receive {Opus.Browser, ^watch, {:taken, ^screen, 2}}, 5_000
     end
 
-    test "a viewer that does not say it drew an image is handed no further one, and an action's response arrives whole beside it",
+    test "bytes that come before the screen's answer are shown, for the driver may send them first",
          %{ctx: ctx, driver: driver, lineage: lineage} = context do
       assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
-      _watch = watch!(ctx, lineage["thread_id"])
-      assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => cast}}, 5_000
+      answers(context, "screen", :hold)
+      watch = watch!(ctx, lineage["thread_id"])
+      screen = screen!(watch)
+      :ok = Driver.screen(driver, screen, 0, "early")
+      assert_receive {Opus.Browser, ^watch, {:bytes, ^screen, 1, _early}}, 5_000
+      refute_received {Opus.Browser, ^watch, :showing}
 
-      :ok = Driver.image(driver, cast, 1, jpeg())
-      assert_receive {Opus.Browser, _ref, {:image, 1, _first}}, 5_000
+      :ok = Driver.release(driver, screen)
+      assert_receive {Opus.Browser, ^watch, :showing}, 5_000
+    end
 
-      # A driver that sends past the one unacknowledged image has it held,
-      # not handed; the newest replaces the one held before it.
-      :ok = Driver.image(driver, cast, 2, jpeg())
-      :ok = Driver.image(driver, cast, 3, jpeg())
+    test "a page that stops taking is sent no more than its window, and an action's response arrives whole beside it",
+         %{ctx: ctx, driver: driver, lineage: lineage} = context do
+      {watch, screen} = watched!(ctx, lineage)
+      part = :binary.copy(<<7>>, Opus.Browser.Frame.screen_part_bytes())
+      most = div(Opus.Browser.to_page_bytes(), byte_size(part))
+      assert Opus.Browser.to_page_bytes() == 1_048_576
+
+      # The driver sends as far past its last acknowledgement as it may.
+      ahead = Opus.Browser.Frame.screen_in_flight()
+
+      for seq <- 0..(most - 1) do
+        :ok = Driver.screen(driver, screen, seq, part)
+        n = seq + 1
+        assert_receive {Opus.Browser, ^watch, {:bytes, ^screen, ^n, _part}}, 5_000
+        if seq < most - ahead, do: assert_receive({:driver, :screenack, _s, ^screen, ^seq}, 5_000)
+      end
+
+      # It holds none of them, and says no more until the page takes some.
+      written!(ctx, driver)
+      refute_received {:driver, :screenack, _s, ^screen, _further}
+      {:memory, memory} = Process.info(holder(ctx), :memory)
+      assert memory < Opus.Browser.to_page_bytes()
 
       text = :crypto.strong_rand_bytes(600_000) |> Base.encode64()
       answers(context, "read", {:ok, %{"text" => text}})
@@ -2769,60 +2776,159 @@ defmodule Opus.BrowserTest do
                  {:ok, %{}}
                end)
 
-      refute_received {Opus.Browser, _ref, {:image, _n, _held}}
-      refute_received {:driver, :seen, _s, _cast, _seq}
-      assert {_cast, 3, %Programs.Output{}} = only_watch(ctx).held
+      refute_received {:driver, :screenack, _s, ^screen, _further}
+
+      :ok = Opus.Browser.say(watch, screen, 2, nil)
+      told = most - ahead + 1
+      assert_receive {:driver, :screenack, _s, ^screen, ^told}, 5_000
+      :ok = Opus.Browser.say(watch, screen, most, nil)
+      last = most - 1
+      assert_receive {:driver, :screenack, _s, ^screen, ^last}, 5_000
     end
 
-    test "a second workspace thread's page receives nothing of the first's window",
+    test "a message out of turn, too large, unreadable or past those the driver may send ends the watch",
          %{ctx: ctx, driver: driver, lineage: lineage} do
-      {_other_turn, other} = turn!(ctx)
       assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
+      large = :binary.copy("a", Opus.Browser.Frame.screen_part_bytes() + 1)
+
+      raw = fn screen, seq, bytes ->
+        Opus.Browser.Frame.message(%{
+          "t" => "screen",
+          "id" => screen,
+          "seq" => seq,
+          "bytes" => bytes
+        })
+      end
+
+      for {name, frame} <- [
+            {"a second first", &(raw.(&1, 0, "YQ==") <> raw.(&1, 0, "YQ=="))},
+            {"a gap", &raw.(&1, 1, "YQ==")},
+            {"too large", &raw.(&1, 0, Base.encode64(large))},
+            {"no base64", &raw.(&1, 0, "é")},
+            {"past those in flight", &Enum.map_join(0..4, fn seq -> raw.(&1, seq, "YQ==") end)}
+          ] do
+        watch = watch!(ctx, lineage["thread_id"])
+        screen = screen!(watch)
+        assert_receive {Opus.Browser, ^watch, :showing}, 5_000
+        :ok = Driver.write(driver, frame.(screen))
+        assert_receive {Opus.Browser, ^watch, {:ended, :screen_ended}}, 5_000, name
+        assert_receive {:driver, :screenend, _s, ^screen}, 5_000, name
+      end
+
+      # The browser itself goes on.
+      assert {:ok, _} = call(ctx, lineage, "read")
+    end
+
+    test "the screen ending in the driver ends the watch, and the page may ask again",
+         %{ctx: ctx, driver: driver, lineage: lineage} do
+      {watch, screen} = watched!(ctx, lineage)
+      :ok = Driver.screenend(driver, screen)
+      assert_receive {Opus.Browser, ^watch, {:ended, :screen_ended}}, 5_000
+
+      again = watch!(ctx, lineage["thread_id"])
+      assert screen!(again) != screen
+      assert_receive {Opus.Browser, ^again, :showing}, 5_000
+    end
+
+    test "a page that says more than the screen may have waiting, or too much at once, ends its watch",
+         %{ctx: ctx, driver: driver, lineage: lineage} do
+      {watch, screen} = watched!(ctx, lineage)
+      assert_receive {Opus.Browser, ^watch, :showing}, 5_000
+      flight = Opus.Browser.Frame.screen_in_flight()
+      for n <- 1..flight, do: :ok = Opus.Browser.say(watch, screen, 0, "press #{n}")
+
+      last = flight - 1
+      assert_receive {:driver, :screen, _s, ^screen, ^last, _press}, 5_000
+
+      # One more is let go once the screen took one, and one past that is not.
+      :ok = Driver.screenack(driver, screen, 0)
+      assert_receive {Opus.Browser, ^watch, {:taken, ^screen, 1}}, 5_000
+      :ok = Opus.Browser.say(watch, screen, 0, "one more")
+      assert_receive {:driver, :screen, _s, ^screen, ^flight, "one more"}, 5_000
+      :ok = Opus.Browser.say(watch, screen, 0, "too many")
+      assert_receive {Opus.Browser, ^watch, {:ended, :screen_ended}}, 5_000
+      refute_received {:driver, :screen, _s, ^screen, _seq, "too many"}
+
+      large = :binary.copy("a", Opus.Browser.Frame.screen_part_bytes() + 1)
+      watch = watch!(ctx, lineage["thread_id"])
+      screen = screen!(watch)
+      :ok = Opus.Browser.say(watch, screen, 0, large)
+      assert_receive {Opus.Browser, ^watch, {:ended, :screen_ended}}, 5_000
+
+      # Taken more than it was handed.
+      watch = watch!(ctx, lineage["thread_id"])
+      screen = screen!(watch)
+      :ok = Opus.Browser.say(watch, screen, 1, nil)
+      assert_receive {Opus.Browser, ^watch, {:ended, :screen_ended}}, 5_000
+      written!(ctx, driver)
+      refute_received {:driver, :screen, _s, ^screen, _seq, _bytes}
+    end
+
+    test "a process that is not the viewer, and one whose watch ended, say nothing to the screen",
+         %{ctx: ctx, driver: driver, lineage: lineage} do
+      {watch, screen} = watched!(ctx, lineage)
+      Task.await(Task.async(fn -> Opus.Browser.say(watch, screen, 0, "not mine") end))
+      Task.await(Task.async(fn -> Opus.Browser.unwatch(watch) end))
+
+      :ok = Opus.Browser.say(watch, screen, 0, "mine")
+      assert_receive {:driver, :screen, _s, ^screen, 0, "mine"}, 5_000
+
+      :ok = Opus.Browser.unwatch(watch)
+      assert_receive {:driver, :screenend, _s, ^screen}, 5_000
+      :ok = Opus.Browser.say(watch, screen, 0, "late")
+      written!(ctx, driver)
+      refute_received {:driver, :screen, _s, ^screen, _seq, _late}
+    end
+
+    test "a second thread's page in the same Chrome takes the browser over, its own window in front; " <>
+           "one of the Chrome kept apart does not",
+         %{ctx: ctx, driver: driver, lineage: lineage} do
+      apart_row = browser_row!(ctx, %{name: "aqua-browser-apart"})
+      assert apart_row.name == "aqua-browser-apart"
+      {_other_turn, other} = turn!(ctx)
       assert {:ok, _} = call(ctx, other, "open", %{"url" => "https://example.org/"})
+      {first, first_screen} = watched!(ctx, lineage)
 
-      _mine = watch!(ctx, lineage["thread_id"])
-      mine_win = lineage["thread_id"]
-
-      assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => mine, "win" => ^mine_win}},
-                     5_000
+      apart = viewer(ctx, workspace!(ctx, true))
+      assert_receive {:viewer, ^apart, :waiting}, 5_000
+      refute_received {Opus.Browser, ^first, {:ended, _reason}}
 
       theirs = viewer(ctx, other["thread_id"])
+      assert_receive {Opus.Browser, ^first, {:ended, :replaced}}, 5_000
+      assert_receive {:driver, :screenend, _s, ^first_screen}, 5_000
       other_win = other["thread_id"]
 
       assert_receive {:driver, :req, _s,
-                      %{"op" => "cast", "id" => their_cast, "win" => ^other_win}},
+                      %{"op" => "screen", "id" => screen, "win" => ^other_win}},
                      5_000
 
-      shown = jpeg()
-      :ok = Driver.image(driver, mine, 1, shown)
-      assert_receive {Opus.Browser, _ref, {:image, 1, %Programs.Output{bytes: ^shown}}}, 5_000
-      refute_receive {:viewer, ^theirs, {:image, _n, _image}}, 200
+      # What the replaced page still says, and what its screen still sends,
+      # reach nobody.
+      :ok = Opus.Browser.say(first, first_screen, 0, "late")
+      :ok = Driver.screen(driver, first_screen, 0, "old")
+      :ok = Driver.screen(driver, screen, 0, "new")
 
-      theirs_shown = jpeg()
-      :ok = Driver.image(driver, their_cast, 1, theirs_shown)
-
-      assert_receive {:viewer, ^theirs, {:image, 1, %Programs.Output{bytes: ^theirs_shown}}},
+      assert_receive {:viewer, ^theirs, {:bytes, ^screen, 1, %Programs.Output{bytes: "new"}}},
                      5_000
 
-      refute_received {Opus.Browser, _ref, {:image, _n, _theirs}}
+      refute_received {Opus.Browser, ^first, {:bytes, _screen, _n, _old}}
+      refute_received {:viewer, _page, {:bytes, ^first_screen, _n, _old}}
+      refute_received {:driver, :screen, _s, ^first_screen, _seq, _late}
+      refute_received {:viewer, ^apart, {:ended, _reason}}
     end
 
     test "a turn's, a reagent's or a key's watch is refused; the person is proved at a screen",
          %{ctx: ctx, lineage: lineage} do
       key = %{guest(ctx) | auth_method: :api_key, api_key_id: "key_1"}
-      size = %{width: 1280, height: 720}
 
       for caller <- [guest(ctx), key],
           do:
             assert(
               {:error, :not_owned} =
-                Opus.Browser.watch(caller, lineage["thread_id"], size, fn -> {:ok, %{}} end)
+                Opus.Browser.watch(caller, lineage["thread_id"], %{width: 620, height: 522}, fn ->
+                  {:ok, %{}}
+                end)
             )
-
-      assert {:error, :not_owned} =
-               Opus.Browser.watch(ctx, lineage["thread_id"], %{width: 1280, height: 9000}, fn ->
-                 {:ok, %{}}
-               end)
 
       refute_received {:session, "open", _open, _fields}
       assert holder(ctx) == nil
@@ -2837,7 +2943,7 @@ defmodule Opus.BrowserTest do
 
       _watch = watch!(ctx, win)
       assert_receive {:driver, :opened, session}, 5_000
-      assert_receive {:driver, :req, ^session, %{"op" => "cast", "win" => ^win}}, 5_000
+      assert_receive {:driver, :req, ^session, %{"op" => "screen", "win" => ^win}}, 5_000
       assert [%{by: :browser}] = browser_sessions(ctx)
     end
 
@@ -2849,179 +2955,219 @@ defmodule Opus.BrowserTest do
       :ok = Programs.end_turn(ctx.instance, ctx.athanor_id, turn.id)
 
       watch = watch!(ctx, lineage["thread_id"])
-      assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => cast}}, 5_000
-      :ok = Driver.image(driver, cast, 1, jpeg())
-      assert_receive {Opus.Browser, _ref, {:image, 1, _image}}, 5_000
-      :ok = Opus.Browser.seen(watch, 1)
-      assert_receive {:driver, :seen, _s, ^cast, 1}, 5_000
+      screen = screen!(watch)
+      :ok = Driver.screen(driver, screen, 0, "still here")
+      assert_receive {Opus.Browser, ^watch, {:bytes, ^screen, 1, _bytes}}, 5_000
       assert [%{session: ^session}] = browser_sessions(ctx)
     end
 
-    test "a window that does not stand waits, and its cast is asked again once an action opens it",
-         %{ctx: ctx, driver: driver, lineage: lineage} = context do
-      win = lineage["thread_id"]
+    test "a window that does not stand waits, and its screen is asked for again once an action opens it",
+         %{ctx: ctx, driver: driver, lineage: lineage} do
+      watch = watch!(ctx, lineage["thread_id"])
+      first = screen!(watch)
+      assert_receive {Opus.Browser, ^watch, :waiting}, 5_000
 
-      answers(
-        context,
-        "cast",
-        {:error, "no_window", "There is no browser window for this thread; open a page first."}
-      )
-
-      _watch = watch!(ctx, win)
-      assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => first}}, 5_000
-      assert_receive {Opus.Browser, _ref, :waiting}, 5_000
-
-      answers(context, "cast", {:ok, %{}})
       assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
-      assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => again, "win" => ^win}}, 5_000
+      again = screen!(watch)
       assert again != first
+      assert_receive {Opus.Browser, ^watch, :showing}, 5_000
 
-      # The driver ended the cast, its window closed: it waits again.
-      :ok = Driver.write(driver, Opus.Browser.Frame.message(%{"t" => "uncast", "id" => again}))
-      assert_receive {Opus.Browser, _ref, :waiting}, 5_000
-      :ok = Driver.image(driver, again, 1, jpeg())
-      refute_receive {Opus.Browser, _ref, {:image, _n, _image}}, 200
+      # Every window closed, the screen has nothing on it: the page hears
+      # so. A popup alone is something to show.
+      :ok = Driver.windows(driver, [], 0)
+      assert_receive {Opus.Browser, ^watch, :waiting}, 5_000
+      :ok = Driver.windows(driver, [], 1)
+      assert_receive {Opus.Browser, ^watch, :showing}, 5_000
     end
 
-    test "the person's input reaches the window they watch and no other, beside an action of Aqua's that holds it",
-         %{ctx: ctx, lineage: lineage} = context do
-      {_other_turn, other} = turn!(ctx)
+    test "the windows that stand are the ones the driver last told, and no others",
+         %{ctx: ctx, driver: driver, lineage: lineage} do
+      win = lineage["thread_id"]
+      windows = fn -> Opus.Browser.windows(ctx.instance, ctx.athanor_id, ctx.user_id) end
       assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
-      assert {:ok, _} = call(ctx, other, "open", %{"url" => "https://example.org/"})
-      watch = watch!(ctx, lineage["thread_id"])
-      assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => cast}}, 5_000
+      assert windows.() == [win]
 
+      # The person closed the window on the screen.
+      :ok = Driver.windows(driver, [])
+      eventually(fn -> windows.() == [] end, "the closed window to be forgotten")
+    end
+
+    test "what the person does goes to the screen beside an action of Aqua's that holds the window",
+         %{ctx: ctx, lineage: lineage} = context do
+      {watch, screen} = watched!(ctx, lineage)
       answers(context, "read", :hold)
       read = Task.async(fn -> call(ctx, lineage, "read") end)
       assert_receive {:driver, :holding, _s, held}, 5_000
 
-      events = [
-        %{
-          "k" => "mouse",
-          "type" => "down",
-          "x" => 0.25,
-          "y" => 0.5,
-          "button" => "left",
-          "clicks" => 1,
-          "mods" => 0
-        },
-        %{
-          "k" => "key",
-          "type" => "down",
-          "key" => "a",
-          "code" => "KeyA",
-          "text" => "a",
-          "vk" => 65,
-          "mods" => 0
-        }
-      ]
-
-      assert :ok = Opus.Browser.input(watch, events)
-      assert_receive {:driver, :input, _s, ^cast, ^events}, 5_000
+      :ok = Opus.Browser.say(watch, screen, 0, "a press")
+      assert_receive {:driver, :screen, _s, ^screen, 0, "a press"}, 5_000
 
       :ok = Driver.release(context.driver, held)
       assert {:ok, _} = Task.await(read, 5_000)
     end
 
-    test "input that does not read is refused, and input from a page with no watch standing is dropped",
-         %{ctx: ctx, driver: driver, lineage: lineage} do
-      assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
-      watch = watch!(ctx, lineage["thread_id"])
-      assert_receive {:driver, :req, _s, %{"op" => "cast"}}, 5_000
-
-      move = %{
-        "k" => "mouse",
-        "type" => "move",
-        "x" => 0.5,
-        "y" => 0.5,
-        "button" => "none",
-        "clicks" => 0,
-        "mods" => 0
-      }
-
-      assert {:error, :bad_input} = Opus.Browser.input(watch, [%{move | "x" => 1.5}])
-      assert {:error, :bad_input} = Opus.Browser.input(watch, List.duplicate(move, 65))
-
-      # Another process with the watch's handle is not its viewer.
-      Task.await(Task.async(fn -> Opus.Browser.input(watch, [move]) end))
-      refute_receive {:driver, :input, _s, _cast, _events}, 200
-
-      :ok = Opus.Browser.unwatch(watch)
-      assert_receive {:driver, :uncast, _s, _cast}, 5_000
-      :ok = Opus.Browser.input(watch, [move])
-      written!(ctx, driver)
-      refute_received {:driver, :input, _s, _cast, _events}
-    end
-
-    test "input waiting for the writer when its watch ends is not written",
-         %{fake: fake, ctx: ctx, lineage: lineage} do
-      assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
-      watch = watch!(ctx, lineage["thread_id"])
-      assert_receive {:driver, :req, _s, %{"op" => "cast"}}, 5_000
-
-      move = %{
-        "k" => "mouse",
-        "type" => "move",
-        "x" => 0.5,
-        "y" => 0.5,
-        "button" => "none",
-        "clicks" => 0,
-        "mods" => 0
-      }
-
-      Scripted.hold(fake, "input", 30_000)
-      first = Task.async(fn -> call(ctx, lineage, "read") end)
-      assert_receive {:held, "input", held}, 5_000
-
-      :ok = Opus.Browser.input(watch, [move])
-      eventually(fn -> only_watch(ctx).writing end, "the input to wait for the writer")
-      :ok = Opus.Browser.unwatch(watch)
-      eventually(fn -> :sys.get_state(holder(ctx)).watches == %{} end, "the watch to end")
-      send(held, :go)
-
-      assert {:ok, _} = Task.await(first, 10_000)
-      assert_receive {:driver, :uncast, _s, _cast}, 5_000
-      refute_received {:driver, :input, _s, _cast, _events}
-    end
-
-    test "a cast waiting for the writer when its watch ends is not written, and one not answered in time ends its watch",
+    test "what waits for the writer when its watch ends is not written: the person's press, or the asking",
          %{fake: fake, ctx: ctx, lineage: lineage} = context do
-      assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
+      {watch, screen} = watched!(ctx, lineage)
+      assert_receive {Opus.Browser, ^watch, :showing}, 5_000
 
       Scripted.hold(fake, "input", 30_000)
       first = Task.async(fn -> call(ctx, lineage, "read") end)
       assert_receive {:held, "input", held}, 5_000
 
-      watch = watch!(ctx, lineage["thread_id"])
+      :ok = Opus.Browser.say(watch, screen, 0, "a press")
 
       eventually(
-        fn -> map_size(:sys.get_state(holder(ctx)).pending) == 2 end,
-        "the cast to wait for the writer"
+        fn -> :sys.get_state(holder(ctx)).watch.screen.said == 1 end,
+        "the press to wait"
       )
 
       :ok = Opus.Browser.unwatch(watch)
-      eventually(fn -> :sys.get_state(holder(ctx)).watches == %{} end, "the watch to end")
+
+      # And a screen asked for behind it, whose page went too.
+      asked = watch!(ctx, lineage["thread_id"])
+      assert_receive {Opus.Browser, ^asked, {:screen, unasked}}, 5_000
+      :ok = Opus.Browser.unwatch(asked)
+      eventually(fn -> :sys.get_state(holder(ctx)).watch == nil end, "the watch to end")
       send(held, :go)
 
       assert {:ok, _} = Task.await(first, 10_000)
-      assert_receive {:driver, :uncast, _s, _cast}, 5_000
-      refute_received {:driver, :req, _s, %{"op" => "cast"}}
+      assert_receive {:driver, :screenend, _s, ^screen}, 5_000
+      assert_receive {:driver, :screenend, _s, ^unasked}, 5_000
+      refute_received {:driver, :screen, _s, _screen, _seq, _press}
+      refute_received {:driver, :req, _s, %{"op" => "screen"}}
 
-      answers(context, "cast", :hold)
-      _watch = watch!(ctx, lineage["thread_id"])
-      assert_receive {:driver, :holding, _s, cast}, 5_000
-      send(holder(ctx), {:expired, cast})
-      assert_receive {Opus.Browser, _ref, {:ended, :unavailable}}, 5_000
-      assert_receive {:driver, :uncast, _s, ^cast}, 5_000
+      # One not answered in time ends its watch.
+      answers(context, "screen", :hold)
+      watch = watch!(ctx, lineage["thread_id"])
+      assert_receive {:driver, :holding, _s, waiting}, 5_000
+      send(holder(ctx), {:expired, waiting})
+      assert_receive {Opus.Browser, ^watch, {:ended, :unavailable}}, 5_000
+      assert_receive {:driver, :screenend, _s, ^waiting}, 5_000
+    end
+
+    test "a page that shows it at another size keeps its screen, which is told the last size alone however many wait",
+         %{fake: fake, ctx: ctx, lineage: lineage} do
+      {watch, screen} = watched!(ctx, lineage)
+      assert_receive {Opus.Browser, ^watch, :showing}, 5_000
+      :ok = Opus.Browser.say(watch, %{width: 366, height: 650})
+      assert_receive {:driver, :screensize, _s, ^screen, 366, 650}, 5_000
+
+      Scripted.hold(fake, "input", 30_000)
+      read = Task.async(fn -> call(ctx, lineage, "read") end)
+      assert_receive {:held, "input", held}, 5_000
+      writer = :sys.get_state(holder(ctx)).writer
+      waiting = mailbox(writer)
+
+      for width <- 621..700, do: :ok = Opus.Browser.say(watch, %{width: width, height: 522})
+      assert :sys.get_state(holder(ctx)).watch.view == %{width: 700, height: 522}
+      assert mailbox(writer) - waiting == 1
+      :ok = Opus.Browser.say(watch, screen, 0, "typed on")
+      send(held, :go)
+
+      assert {:ok, _} = Task.await(read, 10_000)
+      assert_receive {:driver, :screensize, _s, ^screen, 700, 522}, 5_000
+      assert_receive {:driver, :screen, _s, ^screen, 0, "typed on"}, 5_000
+      refute_received {:driver, :screensize, _s, _screen, _width, _height}
+      refute_received {:driver, :req, _s, %{"op" => "screen"}}
+      refute_received {:driver, :screenend, _s, _screen}
+      refute_received {Opus.Browser, ^watch, {:ended, _reason}}
+    end
+
+    test "a size of a watch that ended, or that waited as it did, changes no screen",
+         %{fake: fake, ctx: ctx, lineage: lineage} do
+      {first, _screen} = watched!(ctx, lineage)
+      Scripted.hold(fake, "input", 30_000)
+      read = Task.async(fn -> call(ctx, lineage, "read") end)
+      assert_receive {:held, "input", held}, 5_000
+      :ok = Opus.Browser.say(first, %{width: 701, height: 461})
+      eventually(fn -> :sys.get_state(holder(ctx)).watch.screen.sizing end, "the size to wait")
+
+      second = watch!(ctx, lineage["thread_id"])
+      assert_receive {Opus.Browser, ^first, {:ended, :replaced}}, 5_000
+      :ok = Opus.Browser.say(first, %{width: 702, height: 462})
+      send(held, :go)
+
+      assert {:ok, _} = Task.await(read, 10_000)
+      screen = screen!(second)
+      :ok = Opus.Browser.say(second, screen, 0, "a press")
+      assert_receive {:driver, :screen, _s, ^screen, 0, "a press"}, 5_000
+      refute_received {:driver, :screensize, _s, _screen, _width, _height}
+      refute_received {Opus.Browser, ^second, {:ended, _reason}}
+    end
+
+    test "a browser that was starting is asked for the screen at the size the page has by then",
+         %{fake: fake, ctx: ctx, lineage: lineage} do
+      Scripted.hold(fake, "open", 30_000)
+      watch = watch!(ctx, lineage["thread_id"])
+      assert_receive {:held, "open", held}, 5_000
+      :ok = Opus.Browser.say(watch, %{width: 366, height: 650})
+      send(held, :go)
+
+      assert_receive {:driver, :req, _s, %{"op" => "screen", "args" => args}}, 5_000
+      assert args == %{"width" => 366, "height" => 650}
+    end
+
+    test "what the driver could not be handed, a piece or an acknowledgement, ends the screen and says so",
+         %{fake: fake, driver: driver, ctx: ctx, lineage: lineage} do
+      {watch, screen} = watched!(ctx, lineage)
+      typed!(watch, screen)
+
+      # Four pictures come and the page takes them; the word that they came
+      # does not reach the driver, which would send no more.
+      Scripted.refuse_once(fake, "input", "unavailable")
+      :ok = Driver.write(driver, Enum.map_join(0..3, &Driver.screen_frame(screen, &1, "drawn")))
+      assert_receive {Opus.Browser, ^watch, {:ended, :screen_ended}}, 5_000
+
+      # The browser goes on, and nothing more is typed at the old picture.
+      assert {:ok, _} = call(ctx, lineage, "read")
+      :ok = Opus.Browser.say(watch, screen, 4, "typed at a still picture")
+
+      watch = watch!(ctx, lineage["thread_id"])
+      again = screen!(watch)
+      typed!(watch, again)
+      Scripted.refuse_once(fake, "input", "unavailable")
+      :ok = Opus.Browser.say(watch, again, 0, "lost")
+      assert_receive {Opus.Browser, ^watch, {:ended, :screen_ended}}, 5_000
+      refute_received {:driver, :screen, _s, _screen, _seq, _bytes}
+    end
+
+    test "it ends with its thread, deleted or archived, whatever else stands in that Chrome",
+         %{driver: driver, ctx: ctx, turn: turn, lineage: lineage} do
+      {_other_turn, other} = turn!(ctx)
+      assert {:ok, _} = call(ctx, other, "open", %{"url" => "https://example.org/"})
+      {archived_turn, archived} = turn!(ctx)
+      for each <- [turn, archived_turn], do: set_status(each, "completed")
+
+      ends = [
+        {archived["thread_id"], &Threads.archive(Sanctum.Context.actor(ctx), &1)},
+        {lineage["thread_id"], &Cyfr.Test.Deletion.delete_thread(ctx, &1)}
+      ]
+
+      for {window, put_away} <- ends do
+        :ok = Driver.windows(driver, [other["thread_id"], window])
+        watch = watch!(ctx, window)
+        screen = screen!(watch)
+        assert_receive {Opus.Browser, ^watch, :showing}, 5_000
+
+        assert {:ok, _} = put_away.(window)
+        assert_receive {Opus.Browser, ^watch, {:ended, :put_away}}, 5_000
+        assert_receive {:driver, :screenend, _s, ^screen}, 5_000
+        assert_receive {:driver, :req, _s, %{"op" => "close", "win" => ^window}}, 5_000
+
+        :ok = Driver.screen(driver, screen, 0, "of the other window")
+        :ok = Opus.Browser.say(watch, screen, 0, "typed on")
+        assert {:ok, _} = call(ctx, other, "read")
+        refute_received {Opus.Browser, ^watch, {:bytes, _screen, _n, _bytes}}
+        refute_received {:driver, :screen, _s, _screen, _seq, _bytes}
+      end
     end
 
     test "a holder that dies with a watch open takes the session with it", %{
       ctx: ctx,
       lineage: lineage
     } do
-      assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
-      _watch = watch!(ctx, lineage["thread_id"])
-      assert_receive {:driver, :req, _s, %{"op" => "cast"}}, 5_000
+      {_watch, _screen} = watched!(ctx, lineage)
       holder = holder(ctx)
       [%{session: session}] = browser_sessions(ctx)
       monitor = Process.monitor(holder)
@@ -3031,44 +3177,31 @@ defmodule Opus.BrowserTest do
       assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^session, reason: :closed}, 5_000
     end
 
-    test "a watch ends with its page, with a newer watch of its window, and when the setting goes off; a late image goes nowhere",
+    test "a watch ends with its page, and when the setting goes off",
          %{ctx: ctx, driver: driver, lineage: lineage} do
       assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
       win = lineage["thread_id"]
 
       page = viewer(ctx, win)
-      assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => gone_cast}}, 5_000
+      assert_receive {:driver, :req, _s, %{"op" => "screen", "id" => gone}}, 5_000
       Process.exit(page, :kill)
-      assert_receive {:driver, :uncast, _s, ^gone_cast}, 5_000
-      :ok = Driver.image(driver, gone_cast, 1, jpeg())
+      assert_receive {:driver, :screenend, _s, ^gone}, 5_000
+      :ok = Driver.screen(driver, gone, 0, "late")
 
-      older = watch!(ctx, win)
-      assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => older_cast}}, 5_000
-      newer = viewer(ctx, win)
-      assert_receive {Opus.Browser, _ref, {:ended, :replaced}}, 5_000
-      assert_receive {:driver, :uncast, _s, ^older_cast}, 5_000
-      assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => newer_cast}}, 5_000
-      :ok = Opus.Browser.seen(older, 1)
-      written!(ctx, driver)
-      refute_received {:driver, :seen, _s, _cast, _seq}
-      :ok = Driver.image(driver, older_cast, 1, jpeg())
-      refute_receive {Opus.Browser, _ref, {:image, _n, _late}}, 200
-
-      :ok = Driver.image(driver, newer_cast, 1, jpeg())
-      assert_receive {:viewer, ^newer, {:image, 1, _image}}, 5_000
-
+      watch = watch!(ctx, win)
+      _screen = screen!(watch)
+      assert_receive {Opus.Browser, ^watch, :watching}, 5_000
+      assert_receive {Opus.Browser, ^watch, :showing}, 5_000
       assert {:ok, %{on: false}} = Provider.handle("browser", ctx, %{"action" => "turn_off"})
-      assert_receive {:viewer, ^newer, {:ended, :turned_off}}, 5_000
+      assert_receive {Opus.Browser, ^watch, {:ended, :turned_off}}, 5_000
       eventually(fn -> holder(ctx) == nil end, "the holder to stop")
-      refute_received {:viewer, _page, {:image, _n, _late}}
+      refute_received {Opus.Browser, ^watch, _after_its_end}
     end
 
     test "an open watch keeps the browser from its idle stop", %{ctx: ctx, lineage: lineage} do
-      assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
-      watch = watch!(ctx, lineage["thread_id"])
-      assert_receive {:driver, :req, _s, %{"op" => "cast"}}, 5_000
+      {watch, _screen} = watched!(ctx, lineage)
+      assert_receive {Opus.Browser, ^watch, :showing}, 5_000
       holder = holder(ctx)
-      eventually(fn -> :sys.get_state(holder).pending == %{} end, "the cast to be answered")
 
       # Nothing waits, and long past the idle time, yet no idle stop is armed,
       # and one that comes finds the watch and stops nothing.
@@ -3090,11 +3223,11 @@ defmodule Opus.BrowserTest do
       )
     end
 
-    test "after a tail an image lost to it is never shown, the response cut by it is asked again, an image whole in it is shown, and the cast goes on anew",
+    test "after a tail the screen begins again under a new name, the response the tail cut is asked for again, " <>
+           "and the windows are told anew",
          %{ctx: ctx, driver: driver, lineage: lineage} = context do
-      assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
-      _watch = watch!(ctx, lineage["thread_id"])
-      assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => cast}}, 5_000
+      {watch, screen} = watched!(ctx, lineage)
+      assert_receive {Opus.Browser, ^watch, :showing}, 5_000
 
       text = :crypto.strong_rand_bytes(150_000) |> Base.encode64()
       answers(context, "read", :hold)
@@ -3108,91 +3241,75 @@ defmodule Opus.BrowserTest do
 
       assert_receive {:driver, :holding, _session, id}, 5_000
 
-      # The holder takes nothing while the driver pours out an image, the
-      # whole answer and a second image: the last 256 KiB of it arrive as
-      # the tail. The answer's frames alone are more than that, so the
-      # first image is lost whole and the cut falls inside the answer.
+      # The holder takes nothing while the driver pours out bytes of the
+      # screen, the whole answer and the screen's next bytes: the last 256
+      # KiB of it arrive as the tail. The answer's frames alone are more
+      # than that, so the first bytes are lost and the cut falls inside the
+      # answer.
       holder = holder(ctx)
       :sys.suspend(holder)
       :ok = Driver.write(driver, Opus.Browser.Frame.message(%{"t" => "noise"}))
       eventually(fn -> outstanding?(ctx) end, "a delivery outstanding")
 
-      lost = :crypto.strong_rand_bytes(90_000)
-      whole = jpeg()
-      :ok = Driver.image(driver, cast, 1, lost)
+      :ok = Driver.screen(driver, screen, 0, "lost")
       answers(context, "read", {:ok, %{"text" => text}})
       :ok = Driver.flood(driver)
       :ok = Driver.release(driver, id)
-      :ok = Driver.image(driver, cast, 2, whole)
+      :ok = Driver.screen(driver, screen, 1, "after the gap")
 
       # The terminal lets some go as soon as the answer passes what it
-      # keeps, which may be a read before it has the second image: the
-      # holder is let on only once the tail ends with that image, or it
-      # would meet it after the cast it belongs to had ended.
+      # keeps, which may be a read before it has the last bytes: the holder
+      # is let on only once the tail ends with them.
       eventually(
-        fn -> tail_ends_with?(ctx, Driver.image_frame(cast, 2, whole)) end,
-        "the tail to end with the second image"
+        fn -> tail_ends_with?(ctx, Driver.screen_frame(screen, 1, "after the gap")) end,
+        "the tail to end with the screen's next bytes"
       )
 
       :sys.resume(holder)
 
       assert {:ok, %{"text" => ^text}} = Task.await(task, 20_000)
       assert_receive {:driver, :again, _session, ^id, _seq}, 5_000
-      assert_receive {:driver, :uncast, _s, ^cast}, 5_000
-      assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => anew}}, 5_000
+      assert_receive {:driver, :which, _session}, 5_000
+      assert_receive {:driver, :screenend, _s, ^screen}, 5_000
 
-      assert_receive {Opus.Browser, _ref, {:image, 1, %Programs.Output{bytes: ^whole}}}, 5_000
-      refute_received {Opus.Browser, _ref, {:image, _n, %Programs.Output{bytes: ^lost}}}
+      anew = screen!(watch)
+      assert anew != screen
+      :ok = Driver.screen(driver, screen, 2, "old")
+      :ok = Driver.screen(driver, anew, 0, "afresh")
 
-      # The old cast's images go nowhere; the new cast's are handed once
-      # the last was drawn.
-      :ok = Driver.image(driver, cast, 3, jpeg())
-      next = jpeg()
-      :ok = Opus.Browser.seen(only_watch_handle(ctx), 1)
-      :ok = Driver.image(driver, anew, 1, next)
-      assert_receive {Opus.Browser, _ref, {:image, 2, %Programs.Output{bytes: ^next}}}, 5_000
-      refute_received {Opus.Browser, _ref, {:image, _n, _old}}
+      assert_receive {Opus.Browser, ^watch,
+                      {:bytes, ^anew, 1, %Programs.Output{bytes: "afresh"}}},
+                     5_000
+
+      refute_received {Opus.Browser, ^watch, {:bytes, ^screen, _n, _bytes}}
+      refute_received {Opus.Browser, ^watch, {:ended, _reason}}
     end
 
-    test "an image the viewer is handed and what the person types are in no status or debug log of the holder",
+    test "what the screen shows and what the person does are in no status or debug log of the holder",
          %{ctx: ctx, driver: driver, lineage: lineage} do
-      assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
-      watch = watch!(ctx, lineage["thread_id"])
-      assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => cast}}, 5_000
+      {watch, screen} = watched!(ctx, lineage)
       holder = holder(ctx)
       :ok = :sys.log(holder, true)
 
       shown = "shown-#{System.unique_integer([:positive])}-private"
-      typed = "t#{rem(System.unique_integer([:positive]), 1_000_000)}"
-      :ok = Driver.image(driver, cast, 1, shown)
-      assert_receive {Opus.Browser, _ref, {:image, 1, _image}}, 5_000
-      :ok = Driver.image(driver, cast, 2, shown)
-
-      key = %{
-        "k" => "key",
-        "type" => "down",
-        "key" => typed,
-        "code" => "",
-        "text" => typed,
-        "vk" => 0,
-        "mods" => 0
-      }
-
-      :ok = Opus.Browser.input(watch, [key])
-      assert_receive {:driver, :input, _s, ^cast, _events}, 5_000
+      typed = "typed-#{System.unique_integer([:positive])}-private"
+      :ok = Driver.screen(driver, screen, 0, shown)
+      assert_receive {Opus.Browser, ^watch, {:bytes, ^screen, 1, _shown}} = told, 5_000
+      :ok = Opus.Browser.say(watch, screen, 0, typed)
+      assert_receive {:driver, :screen, _s, ^screen, 0, ^typed}, 5_000
 
       status = inspect(:sys.get_status(holder), limit: :infinity, printable_limit: :infinity)
       :ok = :sys.log(holder, false)
-      refute status =~ shown
-      refute status =~ Base.encode64(shown)
-      refute status =~ typed
-    end
-  end
 
-  describe "the watch's review, round one" do
-    # Finding 2: a watch asked of a holder that answers only after its
-    # caller stopped waiting is admitted for no one.
-    test "a watch whose caller stopped waiting is not admitted, and no cast is asked for it",
+      # The search reads what the holder was sent: it finds the sizes.
+      assert status =~ "#Opus.Programs.Output<#{byte_size(typed)} bytes>"
+
+      for text <- [status, inspect(told, limit: :infinity, printable_limit: :infinity)],
+          secret <- [shown, Base.encode64(shown), typed, Base.encode64(typed)],
+          do: refute(text =~ secret)
+    end
+
+    test "a watch whose caller stopped waiting is not admitted, and no screen is asked for it",
          %{ctx: ctx, driver: driver, lineage: lineage} do
       assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
       pid = holder(ctx)
@@ -3200,7 +3317,7 @@ defmodule Opus.BrowserTest do
 
       result =
         try do
-          Opus.Browser.watch(ctx, lineage["thread_id"], %{width: 1280, height: 720}, fn ->
+          Opus.Browser.watch(ctx, lineage["thread_id"], %{width: 620, height: 522}, fn ->
             {:ok, %{}}
           end)
         after
@@ -3209,54 +3326,9 @@ defmodule Opus.BrowserTest do
 
       assert result == {:error, :unavailable}
       written!(ctx, driver)
-      refute_received {:driver, :req, _s, %{"op" => "cast"}}
-      assert :sys.get_state(pid).watches == %{}
+      refute_received {:driver, :req, _s, %{"op" => "screen"}}
+      assert :sys.get_state(pid).watch == nil
       refute_received {Opus.Browser, _watch, :watching}
-    end
-
-    # Finding 3: input is bounded where it enters: one batch of a watch's
-    # on its way to the holder, the next only once the holder took it.
-    test "a viewer hands one batch of input at a time; the rest is dropped, never queued",
-         %{ctx: ctx, lineage: lineage} do
-      assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
-      watch = watch!(ctx, lineage["thread_id"])
-      assert_receive {:driver, :req, _s, %{"op" => "cast"}}, 5_000
-      pid = holder(ctx)
-
-      move = %{
-        "k" => "mouse",
-        "type" => "move",
-        "x" => 0.5,
-        "y" => 0.5,
-        "button" => "none",
-        "clicks" => 0,
-        "mods" => 0
-      }
-
-      :ok = :sys.suspend(pid)
-
-      {results, waiting} =
-        try do
-          results = for _ <- 1..500, do: Opus.Browser.input(watch, List.duplicate(move, 64))
-          {:messages, messages} = Process.info(pid, :messages)
-
-          waiting =
-            Enum.sum(
-              for {:"$gen_cast", {:input, _ref, _viewer, events}} <- messages,
-                  do: length(events)
-            )
-
-          {results, waiting}
-        after
-          :sys.resume(pid)
-        end
-
-      assert waiting <= Opus.Browser.Input.max_events()
-      assert Enum.frequencies(results) == %{:ok => 1, {:error, :busy} => 499}
-
-      assert_receive {Opus.Browser, ^watch, :input_taken}, 5_000
-      :ok = Opus.Browser.input_taken(watch)
-      assert :ok = Opus.Browser.input(watch, [move])
     end
   end
 
@@ -3264,19 +3336,13 @@ defmodule Opus.BrowserTest do
     test "the person watches a workspace thread of their own from the process that asked, starting the browser",
          %{ctx: ctx} do
       work = workspace!(ctx)
-      args = %{"action" => "watch", "thread" => work, "width" => 390, "height" => 390}
+      args = %{"action" => "watch", "thread" => work, "width" => 620, "height" => 522}
 
       assert {:ok, %{watching: ^work}} = Sanctum.Gate.call_external("browser", ctx, args)
       assert_receive {Opus.Browser, _watch, :watching}, 5_000
       assert_receive {:driver, :opened, session}, 5_000
 
-      assert_receive {:driver, :req, ^session,
-                      %{
-                        "op" => "cast",
-                        "win" => ^work,
-                        "args" => %{"width" => 390, "height" => 390}
-                      }},
-                     5_000
+      assert_receive {:driver, :req, ^session, %{"op" => "screen", "win" => ^work}}, 5_000
     end
 
     test "a thread that is no workspace thread of the person's is not found, and nothing starts",
@@ -3290,8 +3356,8 @@ defmodule Opus.BrowserTest do
                  Provider.handle("browser", ctx, %{
                    "action" => "watch",
                    "thread" => thread,
-                   "width" => 640,
-                   "height" => 640
+                   "width" => 620,
+                   "height" => 522
                  })
       end
 
@@ -3308,8 +3374,8 @@ defmodule Opus.BrowserTest do
                Provider.handle("browser", ctx, %{
                  "action" => "watch",
                  "thread" => work,
-                 "width" => 640,
-                 "height" => 640
+                 "width" => 620,
+                 "height" => 522
                })
              ) == Provider.turned_off()
 
@@ -3321,7 +3387,7 @@ defmodule Opus.BrowserTest do
          %{ctx: ctx, lineage: lineage} do
       work = workspace!(ctx)
       key = %{guest(ctx) | auth_method: :api_key, api_key_id: "key_1"}
-      args = %{"action" => "watch", "thread" => work, "width" => 640, "height" => 640}
+      args = %{"action" => "watch", "thread" => work, "width" => 620, "height" => 522}
 
       for caller <- [key, guest(ctx)] do
         assert refusal(Provider.handle("browser", caller, Map.merge(args, lineage))) ==
@@ -3378,7 +3444,7 @@ defmodule Opus.BrowserTest do
          %{
            id: "watch-from-a-device",
            operation: "browser.watch",
-           args: %{"thread" => work, "width" => 640, "height" => 640}
+           args: %{"thread" => work, "width" => 620, "height" => 522}
          }}
 
       {:reply, :ok, {:text, answer}, _state} = send_frame.(state, intent)
@@ -3388,7 +3454,7 @@ defmodule Opus.BrowserTest do
 
       # A watch admitted to this process is told so before its call returns.
       refute_received {Opus.Browser, _watch, _message}
-      refute_received {:driver, :req, _session, %{"op" => "cast"}}
+      refute_received {:driver, :req, _session, %{"op" => "screen"}}
       refute_received {:session, "open", _open, _fields}
       assert holder(ctx) == nil
     end
@@ -3396,7 +3462,7 @@ defmodule Opus.BrowserTest do
     test "the command line's call is refused and starts nothing; the page's is admitted",
          %{ctx: ctx} do
       work = workspace!(ctx)
-      args = %{"action" => "watch", "thread" => work, "width" => 640, "height" => 640}
+      args = %{"action" => "watch", "thread" => work, "width" => 620, "height" => 522}
 
       for path <- [:api, :mcp, nil] do
         assert refusal(
@@ -3412,7 +3478,7 @@ defmodule Opus.BrowserTest do
 
       assert {:ok, %{watching: ^work}} = Sanctum.Gate.call_external("browser", ctx, args)
       assert_receive {Opus.Browser, _watch, :watching}, 5_000
-      assert_receive {:driver, :req, _session, %{"op" => "cast", "win" => ^work}}, 5_000
+      assert_receive {:driver, :req, _session, %{"op" => "screen", "win" => ^work}}, 5_000
     end
   end
 
@@ -3447,9 +3513,34 @@ defmodule Opus.BrowserTest do
     id
   end
 
-  defp watch!(ctx, window, size \\ %{width: 1280, height: 720}) do
-    assert {:ok, watch} = Opus.Browser.watch(ctx, window, size, fn -> {:ok, %{}} end)
+  defp watch!(ctx, window) do
+    assert {:ok, watch} =
+             Opus.Browser.watch(ctx, window, %{width: 620, height: 522}, fn -> {:ok, %{}} end)
+
     watch
+  end
+
+  # The person watching the browser of `lineage`'s thread, which has a page
+  # open: the watch, and its screen once the driver was asked for it.
+  defp watched!(ctx, lineage) do
+    assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
+    watch = watch!(ctx, lineage["thread_id"])
+    {watch, screen!(watch)}
+  end
+
+  # The screen the watch now stands on.
+  defp screen!(watch) do
+    assert_receive {Opus.Browser, ^watch, {:screen, screen}}, 5_000
+    assert_receive {:driver, :req, _s, %{"op" => "screen", "id" => ^screen}}, 5_000
+    screen
+  end
+
+  # The screen is open and took a first key, so all the holder had to tell
+  # the driver by then has reached it.
+  defp typed!(watch, screen) do
+    assert_receive {Opus.Browser, ^watch, :showing}, 5_000
+    :ok = Opus.Browser.say(watch, screen, 0, "k")
+    assert_receive {:driver, :screen, _s, ^screen, 0, "k"}, 5_000
   end
 
   # The path of the address a page of `name` is laid out under in the
@@ -3513,7 +3604,7 @@ defmodule Opus.BrowserTest do
     pid =
       spawn(fn ->
         {:ok, _watch} =
-          Opus.Browser.watch(ctx, window, %{width: 1280, height: 720}, fn -> {:ok, %{}} end)
+          Opus.Browser.watch(ctx, window, %{width: 620, height: 522}, fn -> {:ok, %{}} end)
 
         send(test, {:watching, self()})
         forward(test)
@@ -3530,15 +3621,6 @@ defmodule Opus.BrowserTest do
 
     forward(test)
   end
-
-  defp only_watch(ctx) do
-    [watch] = Map.values(:sys.get_state(holder(ctx)).watches)
-    watch
-  end
-
-  defp only_watch_handle(ctx), do: {holder(ctx), only_watch(ctx).ref}
-
-  defp jpeg, do: <<0xFF, 0xD8>> <> :crypto.strong_rand_bytes(2_000) <> <<0xFF, 0xD9>>
 
   # Whether the browser's terminal holds a delivery its holder has not
   # taken, and whether it let some of what came meanwhile go.
