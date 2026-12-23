@@ -391,6 +391,7 @@ func TestAGuestThatDoesNotAnswerEndsItsVM(t *testing.T) {
 	if m := k.next(t); m["type"] != "error" || m["code"] != protocol.CodeUnavailable {
 		t.Fatalf("a spawn its guest never answered answered %v", m)
 	}
+	k.expect(t, "released")
 	vmEventually(t, "the VM's end", k.guest.booted()[0].ended)
 
 	// The second keeper's session starts under the bound a loaded runner
