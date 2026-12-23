@@ -149,6 +149,9 @@ func messageWire(t *testing.T, m any) map[string]any {
 			if p.Packs {
 				program["packs"] = true
 			}
+			if p.Shared {
+				program["shared"] = true
+			}
 			programs = append(programs, program)
 		}
 		w["programs"] = programs

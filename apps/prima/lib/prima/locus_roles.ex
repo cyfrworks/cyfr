@@ -92,7 +92,9 @@ defmodule Prima.LocusRoles do
   with another or with its role's process: a `"relay"` space has its
   loopback down and no route, a `"routed"` space its own loopback and the
   one route the guard makes for it. It sees the image read-only, its own
-  /proc, /tmp, /dev/shm, terminals and group, and its home alone.
+  /proc, /tmp, /dev/shm, terminals and group, and its home alone. The spaces
+  of a person's `shared` programs (`Prima.LocusBackends`) are in one network
+  with one /tmp and /var/tmp, and apart in all the rest.
 
   `tests/fixtures/locus_roles.json` holds the same table for the image
   suites and the Go runtime role, which cannot read this module:

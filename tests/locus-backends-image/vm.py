@@ -80,6 +80,12 @@ which hold nothing of the container's /probe mount.
   VM's card and the host's guard (Docker's answer for the stack's own
   service name), and another person's session finds nothing of the first
   person's disk, image or homes.
+- One computer: what shared.py's walk finds of a person's sessions in
+  the Locus container is so in their VM, the keeper's loss included, after
+  which their disk holds none of the temporary files. Temporary files that
+  fill the disk leave every program of the person's no space, until they
+  go or the last session ends; the next session starts on a disk
+  filled by them or by the person's own files.
 - Packs in a VM: a generation put for a session in a VM is its space's
   read-only folder at the path a host gives it, byte for byte: its
   executable runs from there, and nothing there is written, made or
@@ -196,6 +202,7 @@ from harness import (  # noqa: E402
 import imagesuite  # noqa: E402
 from imagesuite import PROJECT_PREFIX, read_output, run  # noqa: E402
 import packs  # noqa: E402
+import shared  # noqa: E402
 
 KVM = "/dev/kvm"
 # The machines' folder, the guest volume's mount point, as the role table names it.
@@ -786,6 +793,57 @@ def routes_and_names(image):
                                                          f"no {home_of(person, NPM_ROW)}"],
                "another person's session finds nothing of the person's disk, image or homes", apart)
         print(f"another person's session lists under the kept root: {apart['stdout'].splitlines()[:-3]}", flush=True)
+    finally:
+        stack.down()
+
+
+def used_bytes(c, owner):
+    """What the disk under the session's /tmp holds."""
+    blocks, free, size = map(int, shared.say(c, owner, "stat -f -c '%b %f %S' /tmp").split())
+    return (blocks - free) * size
+
+
+def filled(c, owner, folder):
+    """Every block of the person's disk taken by the session, in a file of `folder`."""
+    return shared.say(c, owner, f"fallocate -l $(($(stat -f -c '%a * %S' {folder}) - 64 * 1024 * 1024)) {folder}/big && "
+                                f"cat /dev/zero 2>/dev/null > {folder}/rest; "
+                                f"while head -c 4096 /dev/zero 2>&1 >> {folder}/rest; do :; done; "
+                                f"stat -f -c 'left %a' {folder}")
+
+
+def shared_in_vm(image):
+    """In their VM too a person's sessions are on one computer (shared.py's walk), and nothing they shared is on
+    the disk after the keeper's loss. Temporary files that fill the disk leave every program of the person's no
+    space, until they go or the last session ends; the next session starts on a disk filled either way."""
+    offline = os.environ.get("CYFR_TEST_OFFLINE") == "1"
+    stack = wall_stack("shared", image)
+    one, other = shared.ONE, shared.OTHER
+    try:
+        up_wall(stack)
+        c = shared.walk(stack, vm_probe, offline)
+        c = shared.keeper_lost(stack, c, vm_probe)
+        used = used_bytes(c, one)
+        expect(used < 512 * MIB, "the temporary files the killed keeper left are gone from the person's disk", used)
+
+        said = filled(c, one, "/tmp")
+        expect("No space left on device" in said and said.endswith("left 0"),
+               "one session's temporary files fill the person's disk", said)
+        expect("No space left on device" in shared.say(c, other, "head -c 4096 /dev/zero 2>&1 > /work/note || true"),
+               "and their other session writes no more in /work")
+        shared.closed(c, one)
+        shared.say(c, one, "true")
+        print(f"a session starts on a full disk, the other open: {used_bytes(c, one)} bytes held", flush=True)
+        shared.closed(c, one)
+        shared.closed(c, other)
+        used = used_bytes(c, one)
+        shared.say(c, one, "echo mine > /work/note")
+        expect(used < 512 * MIB, "the last session's end gives the disk back, and the next writes again", used)
+
+        said = filled(c, one, "/work")
+        expect(said.endswith("left 0"), "the person's own files fill their disk", said)
+        shared.closed(c, one)
+        shared.say(c, other, "rm /work/big /work/rest; echo again > /work/note")
+        expect(used_bytes(c, other) < 512 * MIB, "their next session starts on it all the same, and makes room")
     finally:
         stack.down()
 
@@ -1924,7 +1982,7 @@ def measurements(image):
 
 
 # A person's sessions in their VM, in order, the default run's but APART's; then the cases a run names alone.
-CASES = (disk_and_boot, boot_identity, routes_and_names, packs_in_vm, scratch_in_vm, ledger_one_vm, ledger_pressure,
+CASES = (disk_and_boot, boot_identity, routes_and_names, shared_in_vm, packs_in_vm, scratch_in_vm, ledger_one_vm, ledger_pressure,
          cache_given_back, memory_follows_need, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start, keeper_lost, keeper_stopped,
          measurements)
 NAMED = {case.__name__: case for case in (*CASES, replay)}

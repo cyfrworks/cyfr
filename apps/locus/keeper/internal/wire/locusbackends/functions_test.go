@@ -411,6 +411,7 @@ func TestAnOpensSpawnIsTheKeepersRequestTheVectorsGive(t *testing.T) {
 			HomeMaxBytes *uint64  `json:"home_max_bytes"`
 			Hosts        []string `json:"hosts"`
 			Packs        bool     `json:"packs"`
+			Shared       bool     `json:"shared"`
 		}
 		var o struct {
 			Program  string   `json:"program"`
@@ -425,7 +426,7 @@ func TestAnOpensSpawnIsTheKeepersRequestTheVectorsGive(t *testing.T) {
 		}
 		_ = json.Unmarshal(c.Program, &p)
 		_ = json.Unmarshal(c.Open, &o)
-		req := Spawn(Program{Name: p.Name, Command: p.Command, EnvNames: p.EnvNames, Home: p.Home, HomeMaxBytes: p.HomeMaxBytes, Hosts: p.Hosts, Packs: p.Packs},
+		req := Spawn(Program{Name: p.Name, Command: p.Command, EnvNames: p.EnvNames, Home: p.Home, HomeMaxBytes: p.HomeMaxBytes, Hosts: p.Hosts, Packs: p.Packs, Shared: p.Shared},
 			&Open{Program: o.Program, HomeID: o.HomeID, Key: o.Key, Mode: o.Mode, Lifetime: o.Lifetime, Argv: o.Argv, Rows: o.Rows, Cols: o.Cols, Packs: o.Packs},
 			c.Env, c.Place, c.Athanor)
 		got, err := json.Marshal(req)

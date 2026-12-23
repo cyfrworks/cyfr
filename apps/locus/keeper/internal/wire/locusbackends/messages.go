@@ -78,7 +78,8 @@ type OwnerEpoch struct {
 
 // Program is one program a sync defines. HomeMaxBytes is nil when absent
 // (the homes volume is the only bound), and Hosts nil when absent (public
-// hosts); Home is "scratch" or "kept".
+// hosts); Home is "scratch" or "kept", and Shared a kept one's alone: its
+// sessions share their person's network and temporary files.
 type Program struct {
 	Name         string
 	Command      string
@@ -87,6 +88,7 @@ type Program struct {
 	HomeMaxBytes *uint64
 	Hosts        []string
 	Packs        bool
+	Shared       bool
 }
 
 // ControlMessage is a control message read: a *Hello, *Reconcile, *Sync,
@@ -306,7 +308,7 @@ var (
 	closeFields     = []string{"version", "owner", "e", "program", "key", "mode", "lifetime"}
 	closeOptional   = []string{"home_id"}
 	programFields   = []string{"name", "command", "env_names", "home"}
-	programOptional = []string{"home_max_bytes", "hosts", "packs"}
+	programOptional = []string{"home_max_bytes", "hosts", "packs", "shared"}
 
 	ownerStates     = []string{"running", "draining"}
 	programStatuses = []string{"idle", "running", "failed"}
@@ -824,6 +826,13 @@ func (c *checker) program(v any, at string) Program {
 			c.fail("invalid_field", p+"packs")
 		}
 		out.Packs = true
+	}
+	// So does one whose sessions share, which keeps its home.
+	if v, present := m["shared"]; present {
+		if v != true || out.Home != "kept" {
+			c.fail("invalid_field", p+"shared")
+		}
+		out.Shared = true
 	}
 	return out
 }

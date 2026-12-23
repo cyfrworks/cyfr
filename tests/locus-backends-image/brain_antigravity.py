@@ -92,7 +92,7 @@ EVENTS = VECTORS["events"]
 OWNER = owner_of("brain-antigravity")
 HOME = "mcp_brain-antigravity"
 FAKE = "fake-acp.mjs"
-PROGRAM = {"name": "brain", "command": f"cyfr-antigravity node /probe/{FAKE}", "env": {}, "home": "kept"}
+PROGRAM = {"name": "brain", "command": f"cyfr-antigravity node /probe/{FAKE}", "env": {}, "home": "kept", "shared": True}
 # The same program, answering every resume as agy answers one it cannot
 # read, so the driver loads the session.
 LOADING = {**PROGRAM, "name": "brain-loading", "env": {"FAKE_RESUME_FAILS": "1"}}
@@ -220,7 +220,7 @@ def main():
                linked.stdout + linked.stderr)
         c = stack.controller()
         expect(c.hello()[0] == 200, "the backends service is greeted")
-        status, synced, _ = c.sync(OWNER, [PROGRAM, LOADING, probe(home="kept")])
+        status, synced, _ = c.sync(OWNER, [PROGRAM, LOADING, probe(home="kept", shared=True)])
         expect(status == 200, "an owner of the brain rows, kept, is synced", synced)
 
         # ————— hello, and a listing with no program running —————

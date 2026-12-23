@@ -1789,6 +1789,14 @@ jobs:
       - name: Kept homes
         run: python3 tests/locus-backends-image/kept_home.py cyfr-locus:backends
 
+      # A person's sessions: one reads the page another serves and the
+      # file it left, and another person, a program that names its hosts and
+      # the tools' door of the other find none of it; each stays a session
+      # of its own; and nothing shared outlasts the last of them or the
+      # keeper.
+      - name: A person's sessions on one computer
+        run: python3 tests/locus-backends-image/shared.py cyfr-locus:backends
+
       # A person's packs: a first start held missing, put in parts and
       # opened once in that lifetime, a second held with nothing put, the
       # folder read only in the session as written, another person's and a
