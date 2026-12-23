@@ -2366,7 +2366,7 @@ def pages(stack, c, uid):
            "Chrome never asked a resolver for the reserved name: its rule answered each lookup", asked)
     print(f"proof: of the page session, these reached Chrome's network stack and failed there, the reserved name "
           f"never resolved ({len(asked)} lookups answered by its rule: {asked}): {urls}; UDP sockets connected, "
-          f"which send nothing: {udp}; windows closed {closed}", flush=True)
+          f"which send nothing: {udp}", flush=True)
 
 
 def elf_machine(stack, path):
