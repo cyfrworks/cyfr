@@ -746,7 +746,8 @@ func (l *Ledger) step(now time.Time, second bool) Events {
 // beyond what they may be let. A start over its athanor's own ceiling asks
 // only that athanor's own programs that wait: no one else's goes for a start
 // its own limit holds, whether W is short too or not. A second with less than
-// a program's allowance free asks alike.
+// a program's allowance free asks as much of what holds no program: one that
+// waits goes for work that needs its place, never for room to spare.
 func (l *Ledger) giveWay(in map[*Entry]bool, now time.Time, second bool) []*Entry {
 	idle := l.idle(in)
 	var asked []*Entry
@@ -760,9 +761,6 @@ func (l *Ledger) giveWay(in map[*Entry]bool, now time.Time, second bool) []*Entr
 		over := l.sessions(e.Athanor, now) + e.startNeed() - e.AthanorMax
 		asked = append(asked, l.ask(own, sub(over, l.leaving(e.Athanor, now)), now)...)
 	}
-	if second {
-		need = max(need, Allowance(Session))
-	}
 	short := sub(need, l.free(in, now))
 	for _, m := range l.admitted {
 		if m.asks > 0 && !m.ending && !l.Rests(m) {
@@ -774,11 +772,19 @@ func (l *Ledger) giveWay(in map[*Entry]bool, now time.Time, second bool) []*Entr
 			idle = append(idle, e)
 		}
 	}
-	return append(asked, l.ask(idle, sub(short, l.leaving("", now)), now)...)
+	leaving := l.leaving("", now)
+	asked = append(asked, l.ask(idle, sub(short, leaving), now)...)
+	if second && need < Allowance(Session) {
+		idle = slices.DeleteFunc(idle, func(e *Entry) bool { return e.rests || e.vm && l.sessionsIn(e) > 0 })
+		asked = append(asked, l.ask(idle, sub(Allowance(Session), l.free(in, now)+leaving), now)...)
+	}
+	return asked
 }
 
 // idle is the work at rest that is not yet ending, longest at rest first. A
-// VM at rest is one piece of it, its waiting sessions with it.
+// VM at rest is one piece of it, its waiting sessions with it: its end frees
+// what it holds at once, where a VM that goes on shows what a session left
+// only seconds later.
 func (l *Ledger) idle(in map[*Entry]bool) []*Entry {
 	var idle []*Entry
 	for _, e := range l.admitted {

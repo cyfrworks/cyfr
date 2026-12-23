@@ -1123,9 +1123,9 @@ def ledger_one_vm(image):
 
 
 def ledger_pressure(image):
-    """In a pool holding one VM's start, a second person's start is refused while the first person's session lives,
-    and makes their idle VM give way once it has ended; with that VM released the pool is as before but for the new
-    VM."""
+    """In a pool holding one VM's start, a second person's start is refused while the first person's program works,
+    and takes its place once it waits for its next work: their session ends, then their VM. With that VM released the
+    pool is as before but for the new VM, which, its own session ended, gives way in turn."""
     stack = wall_stack("pressure", image)
     first, second = owner_of("vm-press-a"), owner_of("vm-press-b")
     try:
@@ -1145,7 +1145,7 @@ def ledger_pressure(image):
         waited = time.monotonic() - started
         expect(status == 409 and answer.get("error") == "capacity" and answer["held"]["need"] == FIRST_START
                and answer["held"]["mine"] == [] and answer["held"]["others_bytes"] > 0,
-               "with the first person's session live, the second person's start is refused capacity, needing a "
+               "with the first person's program at work, the second person's start is refused capacity, needing a "
                "session's allowance and a VM's", [status, answer])
         print(f"the second start was refused after {waited:.1f} s: {answer['held']}", flush=True)
         expect(boot_id(c, first, "a") == a_boot and vmms(stack) == a_vmm,
@@ -1153,13 +1153,16 @@ def ledger_pressure(image):
 
         said = stack.logs().count(RELEASED_SAID)
         session = c.mcp(first, "probe", key="a", home_id=row_of(first)).session
-        expect(c.close(first, session)[0] == 200, "the first person's session is closed")
-        eventually(lambda: ended(c, first, session), "the first person's session to end")
-        expect(vmms(stack) == a_vmm, "the first person's VM outlives their last session")
+        waits = json.dumps({"jsonrpc": "2.0", "method": "notifications/waits"})
+        expect(c.send(first, session, [waits], rests=True)[0] == 200, "the first person's program waits")
+        expect(vmms(stack) == a_vmm and not ended(c, first, session), "it goes on while nobody needs its place")
+        started = time.monotonic()
         b_boot = boot_id(c, second, "b")
+        print(f"the second start took the waiting program's place in {time.monotonic() - started:.1f} s", flush=True)
+        eventually(lambda: ended(c, first, session), "the first person's session to end")
         logs = stack.logs()
         expect(GIVE_WAY_SAID in logs and logs.count(RELEASED_SAID) > said and not any(p in vmms(stack) for p in a_vmm),
-               "the second person's start makes the first person's idle VM give way, which is released",
+               "the second person's start makes the first person's VM give way, its program with it",
                logs[-3000:])
         expect(b_boot != a_boot, "the second person's start is admitted, in a VM of their own", [a_boot, b_boot])
         b_uid = disk_record(stack, second)["uid"]
@@ -1176,6 +1179,12 @@ def ledger_pressure(image):
                and abs(free - (free_before - reading)) <= CHARGE_SLACK,
                "with the first VM released, used and free are what they were before its boot, beside the second "
                "VM's own charge", {"before": before, "after": report, "reading": reading})
+
+        b_vmm = vmms(stack)
+        closed(c, second, "b")
+        expect(vmms(stack) == b_vmm, "the second person's VM outlives their last session")
+        expect(boot_id(c, first, "again") not in (a_boot, b_boot) and not any(p in vmms(stack) for p in b_vmm),
+               "the first person's next start makes that VM give way in turn")
     finally:
         stack.down()
 

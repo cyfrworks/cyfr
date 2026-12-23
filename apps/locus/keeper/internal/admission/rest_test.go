@@ -190,3 +190,25 @@ func TestAProgramThatDoesNotEndIsNotWaitedForForever(t *testing.T) {
 	gaveWay(t, l.Tick(at(29)))
 	gaveWay(t, l.Tick(at(20+GiveWayFor.Seconds())), next)
 }
+
+// A machine nearly full asks no program that waits to go while no one needs
+// its place, though it asks a VM with none in it.
+func TestAProgramThatWaitsDoesNotGiveWayToRoomToSpare(t *testing.T) {
+	l := New(2048*mib, false)
+	m := NewMachine("backends", "ath_a", "vm-a")
+	waits := waiting(t, l, m, "ath_a", "p1", 5, 100*mib)
+	l.Spawned(m, at(0))
+	empty := NewMachine("backends", "ath_b", "vm-b")
+	last := inVM(empty, "p2")
+	spawned(t, l, last, 0, 100*mib)
+	l.Spawned(empty, at(0))
+	l.Read(m, 900*mib, false, 0, at(20))
+	l.Read(empty, 900*mib, false, 0, at(20))
+	l.Drop(last, at(20))
+	gaveWay(t, l.Tick(at(21)), empty)
+	l.Ending(empty, at(21))
+	l.Drop(empty, at(22))
+	l.Read(m, 1800*mib, false, 0, at(23))
+	gaveWay(t, l.Tick(at(23)))
+	gaveWay(t, l.Place(session("ath_c", "p3"), at(23)), waits)
+}
