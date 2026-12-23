@@ -240,10 +240,19 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 	}
 	d.h, d.starting, d.due = h, s, time.Now().Add(answerWait)
 	d.spent = ledger{known: !s.resume}
-	return d.h.Write(job(map[string]any{
+	return d.writeStart(job(map[string]any{
 		"op": "start", "claude": claude, "session": s.session, "resume": s.resume, "model": config.Model, "effort": config.Effort,
 		"mode": access.Native, "system": str("system"), "packs": packs, "pending": uuids,
 	}))
+}
+
+// writeStart writes a line of a start by the start's own bound.
+func (d *driver) writeStart(line []byte) error {
+	inTime, err := d.h.WriteBy(d.due, line)
+	if !inTime {
+		return d.Expired()
+	}
+	return err
 }
 
 func (d *driver) running() bool {
@@ -453,7 +462,7 @@ func (d *driver) opened(r *reply) error {
 		return brainwire.Fail(1, brainwire.WhyServersUnlisted, "Claude Code did not list its MCP servers, so no name for CYFR's could be chosen beside the person's own")
 	}
 	d.server = serverFor(r.Servers)
-	return d.h.Write(job(map[string]any{"op": "bind", "name": d.server, "command": stubBinary, "args": []string{"--socket", d.socketName},
+	return d.writeStart(job(map[string]any{"op": "bind", "name": d.server, "command": stubBinary, "args": []string{"--socket", d.socketName},
 		"allow": allowCYFRsServer}))
 }
 

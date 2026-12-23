@@ -582,6 +582,21 @@ func TestAStartClaudeCodeDoesNotAnswerInTimeEnds(t *testing.T) {
 	}
 }
 
+// The start's bound covers its writing: a bridge that reads nothing holds a
+// start larger than its input for no longer than that.
+func TestAStartClaudeCodeDoesNotReadEnds(t *testing.T) {
+	was := answerWait
+	answerWait = 300 * time.Millisecond
+	t.Cleanup(func() { answerWait = was })
+	t.Setenv("FAKE_START", "deaf")
+	s := startDriver(t)
+	s.expect("hello")
+	s.send(map[string]any{"t": "start", "gen": 3, "config": map[string]any{}, "system": strings.Repeat("x", 128<<10)})
+	if status := s.exit(); status != 1 || s.why() != "unanswered" {
+		t.Fatalf("the start ends unanswered: %d %s %q", status, s.output(), s.stderr.String())
+	}
+}
+
 // A call comes through the socket and its turn's first message through the
 // bridge, so the call may come first: it is of the work whose post started
 // the turn, the next turn's as the first's.

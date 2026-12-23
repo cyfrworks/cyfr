@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/cyfr/locus/keeper/internal/toolsock"
 )
 
@@ -38,7 +40,7 @@ import (
 // A start is opened with the servers FAKE_SERVERS names (`none` lists none)
 // and the posts `$HOME/posts` keeps, by uuid, as its history; a resume of a
 // session `$HOME/sessions` lacks is gone, and FAKE_START answers `unopened`
-// or `silence` instead. A bind lists the tools of the driver's socket as
+// or `silence` instead, or, with `deaf`, reads nothing. A bind lists the tools of the driver's socket as
 // cyfr-stub does, FAKE_BOUND changing what it says of the server. A post's
 // last words are its turn.
 const fakeEnv = "CYFR_FAKE_CLAUDE"
@@ -175,6 +177,12 @@ func (f *fake) write(v object) {
 
 func (f *fake) message(m object) { f.write(object{"t": "message", "message": m}) }
 
+// untilClosed reads nothing and ends once its input is closed.
+func untilClosed() int {
+	_, _ = unix.Poll([]unix.PollFd{{Fd: int32(os.Stdin.Fd())}}, 60_000)
+	return 0
+}
+
 func fakeBridge() int {
 	in := bufio.NewReaderSize(os.Stdin, 1<<20)
 	read := func() object {
@@ -189,6 +197,9 @@ func fakeBridge() int {
 	}
 	f := &fake{total: map[string][4]int{}, work: make(chan [2]string, 16), answers: map[string]chan json.RawMessage{}, stopped: make(chan struct{})}
 	fmt.Fprintln(os.Stderr, stderrCanary)
+	if os.Getenv("FAKE_START") == "deaf" {
+		return untilClosed()
+	}
 	work := read()
 	models := []any{
 		object{"value": "default", "resolvedModel": "claude-fake-opus-1", "displayName": "Default", "supportedEffortLevels": []string{"low", "high"}},

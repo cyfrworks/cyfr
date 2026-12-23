@@ -231,7 +231,19 @@ func (d *driver) running() bool { return d.h != nil && d.starting == nil && d.se
 // send writes a request of the driver's and answers its key.
 func (d *driver) send(method string, params any) (string, error) {
 	d.requests++
-	return strconv.Itoa(d.requests), d.h.Write(request(d.requests, method, params))
+	return strconv.Itoa(d.requests), d.write(request(d.requests, method, params))
+}
+
+// write writes one line to the program, by its start's bound while it starts.
+func (d *driver) write(line []byte) error {
+	if d.starting == nil {
+		return d.h.Write(line)
+	}
+	inTime, err := d.h.WriteBy(d.starting.due, line)
+	if !inTime {
+		return d.Expired()
+	}
+	return err
 }
 
 // ---------------------------------------------------------------------------
@@ -372,8 +384,9 @@ func (d *driver) begin(s *starting, server string) error {
 
 // ask writes the start's next request and waits on its answer.
 func (d *driver) ask(s *starting, stage, method string, params any) error {
+	s.stage, s.due = stage, time.Now().Add(d.answerWait)
 	key, err := d.send(method, params)
-	s.stage, s.request, s.due = stage, key, time.Now().Add(d.answerWait)
+	s.request = key
 	return err
 }
 
@@ -487,7 +500,7 @@ func (d *driver) Line(line []byte) error {
 	case m.Method == "$/cancel_request":
 		return d.withdrawn(m.Params)
 	case m.Method != "" && len(m.ID) > 0:
-		return d.h.Write(refuseLine(m.ID, m.Method))
+		return d.write(refuseLine(m.ID, m.Method))
 	case m.Method == "session/update":
 		return d.update(m.Params)
 	}

@@ -22,6 +22,8 @@ import (
 	"time"
 	"unicode"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 	"github.com/cyfr/locus/keeper/internal/toolsock"
 )
@@ -117,6 +119,8 @@ import (
 // FAKE_CONFIRM_LATE confirms a steer only after the turn's call reached the
 // socket; FAKE_BAD_SESSION answers session/new with no session id;
 // FAKE_ASK_AT_NEW asks a permission before it answers session/new;
+// FAKE_DEAF reads nothing more once it has answered initialize, and ends once
+// its input is closed;
 // FAKE_HOLD keeps running after its input ends, until a TERM, and
 // FAKE_DEAF_CANCEL answers no cancel. FAKE_LISTING changes its listing of
 // its sessions: `error` refuses it, `endless` never ends, `torn` answers no
@@ -968,6 +972,10 @@ func fakeACP() int {
 				answer(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": caps,
 					"agentInfo":   map[string]any{"name": "Antigravity ACP Server", "version": "1.5.26"},
 					"authMethods": []any{map[string]any{"id": "oauth-personal", "name": "Log in with Google"}}})
+				if os.Getenv("FAKE_DEAF") != "" {
+					_, _ = unix.Poll([]unix.PollFd{{Fd: int32(os.Stdin.Fd())}}, 60_000)
+					return 0
+				}
 			case m.Method == "auth/status" && os.Getenv("FAKE_AUTH_STATUS") != "":
 				answer(m.ID, json.RawMessage(os.Getenv("FAKE_AUTH_STATUS")))
 			case signedOut && strings.HasPrefix(m.Method, "session/") && m.Method != "session/cancel":
