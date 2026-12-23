@@ -770,6 +770,34 @@ func TestAVMGrowsByWhatNoOneHolds(t *testing.T) {
 	}
 }
 
+// What a program that ended held is there for another person's at the VM's
+// next reading, though its person started others at once: each start holds
+// its own allowance for its time, above what the VM then reads. A lesser
+// reading frees nothing.
+func TestWhatAnEndedProgramHeldIsFreeAtTheNextReading(t *testing.T) {
+	l := New(4832*mib, false)
+	m := running(t, l, "ath_a", 3300*mib)
+	other := running(t, l, "ath_b", 700*mib)
+	l.Drop(l.admitted[slices.IndexFunc(l.admitted, func(e *Entry) bool { return e.Machine == m })], at(20))
+	for _, subject := range []string{"p1", "p2"} {
+		next := inVM(m, subject)
+		admitted(t, l.Place(next, at(20)), next)
+		l.Spawned(next, at(20))
+	}
+	before := other.Room()
+	l.Read(m, 300*mib, true, 0, at(21))
+	if ev := l.Grow(other, 3000*mib, at(21)); !slices.Equal(ev.Settled, []*Entry{other}) || other.Room() != before {
+		t.Fatalf("beside a VM last read whole at 3,300 MiB with two starts: %+v, may hold %d, want %d", ev, other.Room(), before)
+	}
+	l.Read(m, 300*mib, false, 0, at(22))
+	if ev := l.Grow(other, 3000*mib, at(22)); !slices.Equal(ev.Settled, []*Entry{other}) || other.Room() != 3000*mib {
+		t.Fatalf("once that VM reads 300 MiB: %+v, may hold %d", ev, other.Room())
+	}
+	if got, want := l.charge(m, at(29)), uint64((300+2*384)*mib); got != want {
+		t.Fatalf("while its two starts' time runs that VM is charged %d MiB, want %d", got/mib, want/mib)
+	}
+}
+
 // Where there is not room for all a VM asks, it may hold as much more as
 // there is.
 func TestAVMGrowsByWhatThereIs(t *testing.T) {

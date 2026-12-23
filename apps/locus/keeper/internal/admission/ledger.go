@@ -44,8 +44,9 @@ type Entry struct {
 	// (Hold): a VM held is not at rest.
 	holds int
 	// base is, for a session in a VM, the VM's reading at the session's
-	// admission: while its allowance's time runs, the VM is charged at
-	// least that and the allowances of its sessions still starting.
+	// admission, or the lowest whole one since: while its allowance's time
+	// runs, the VM is charged at least that and the allowances of its
+	// sessions still starting.
 	base       uint64
 	admittedAt time.Time
 
@@ -221,15 +222,16 @@ func (l *Ledger) charge(e *Entry, now time.Time) uint64 {
 }
 
 // machineCharge is a VM's charge at now: the larger of its reading and
-// what its starts under way hold. Each start holds its allowance above the
-// VM's reading at its own admission (its base), with the allowances of
-// every start of the VM admitted with or after it, so two starts in a VM
-// hold what the same two hold on the host; the VM's own start holds its
-// own allowance above nothing, with every session's start beside it, from
-// its admission until AllowanceFor after its VMM's start. A start is under
-// way from its admission until AllowanceFor after its Spawned. A VM given
-// room to grow holds that room for AllowanceFor. A reading that is lesser,
-// or none for StaleAfter, is never under its last charge.
+// what its starts under way hold. Each start holds, above its base, its
+// allowance and those of every start of the VM admitted with or after it, so
+// two starts in a VM hold what the same two hold on the host. Its base is
+// the VM's reading at its own admission, or the lowest whole one since: what
+// a program that ended held is no part of it from the VM's next reading. The
+// VM's own start holds its own allowance above nothing, with every session's
+// start beside it, from its admission until AllowanceFor after its VMM's
+// start. A start is under way from its admission until AllowanceFor after its
+// Spawned. A VM given room to grow holds that room for AllowanceFor. A reading
+// that is lesser, or none for StaleAfter, is never under its last charge.
 func (l *Ledger) machineCharge(m *Entry, now time.Time) uint64 {
 	var starting []*Entry
 	for _, e := range l.admitted {
@@ -559,6 +561,13 @@ func (l *Ledger) Read(e *Entry, bytes uint64, lesser bool, cpu uint64, now time.
 		e.cpuOwn += ran
 		e.cpuSeen = max(e.cpuSeen, cpu)
 		e.reading, e.lesser, e.readAt = bytes, lesser, now
+		if !lesser {
+			for _, o := range l.admitted {
+				if o.Machine == e {
+					o.base = min(o.base, bytes)
+				}
+			}
+		}
 		e.last = l.charge(e, now)
 		l.counters.read(e, l.computerBytes(e, now), l.computerMeasured(e), gap, ran, now)
 		return
