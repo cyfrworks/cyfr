@@ -8752,15 +8752,15 @@ defmodule Aqua.ProgramTest do
       say(fake, row, woke())
 
       Prima.Test.Wait.wait_until(
-        fn -> :sys.get_state(holder).woke end,
+        fn -> match?(%{woke: true, attendant: nil}, :sys.get_state(holder)) end,
         10_000,
-        "the program to have begun something"
+        "the program, its last turn gone from it, to have begun something"
       )
 
       :ok = :sys.suspend(holder)
       used_no_more!(:signed_in, ctx, row)
       :ok = :sys.resume(runner)
-      waits_for!(holder, &match?({:"$gen_call", _from, _request}, &1))
+      waits_for!(holder, &match?({:"$gen_call", _from, {:replace, _, _, _}}, &1))
       [own] = own_turns(ctx, thread)
       meanwhile.()
       :ok = :sys.resume(holder)
@@ -9412,8 +9412,14 @@ defmodule Aqua.ProgramTest do
 
         true = :erlang.resume_process(loop)
         completed!(ctx, next)
+
+        Prima.Test.Wait.wait_until(
+          fn -> recorded(thread) == unquote(now) end,
+          10_000,
+          "what runs now to be kept"
+        )
+
         behind!(ctx, thread, unquote(now))
-        assert recorded(thread) == unquote(now)
       end
     end
 

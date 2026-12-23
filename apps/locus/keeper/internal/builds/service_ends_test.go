@@ -532,7 +532,7 @@ func TestABuildsPlaceIsMadeForItsAthanorBeforeItIsPreparedAndNamedByItsSpawn(t *
 		sp.req.Place != places[0].ID || sp.req.Pool != Pool {
 		t.Fatalf("placed %+v, spawned %+v", places, sp.req)
 	}
-	for _, c := range []struct {
+	for i, c := range []struct {
 		why  string
 		body []byte
 		want builderprotocol.Refusal
@@ -547,6 +547,8 @@ func TestABuildsPlaceIsMadeForItsAthanorBeforeItIsPreparedAndNamedByItsSpawn(t *
 		if cl.resp.StatusCode != c.want.Status() || string(b) != refusalBytes(t, c.want)+"\n" {
 			t.Errorf("%s: answered %d %s", c.why, cl.resp.StatusCode, b)
 		}
+		// A place is dropped after its build is answered.
+		r.k.dropped(t, i+1)
 	}
 	places, drops := r.k.dropped(t, 2)
 	if len(places) != 3 || len(drops) != 2 || drops[0] != places[1].ID || drops[1] != places[2].ID {
