@@ -195,8 +195,7 @@ defmodule Arca.Cache.Keys do
   @doc """
   One thing known of the program in an athanor's row at one epoch: how it
   stands, its version and its account (`:standing`), what its driver last
-  listed (`:listing`), how its last check ended (`:checked`), or why its last
-  install failed (`:install`).
+  listed (`:listing`), or why its last install failed (`:install`).
   `Opus.Brain` is the one writer. The row's next epoch is another
   program's definition, of which nothing is known.
   """
@@ -207,7 +206,7 @@ defmodule Arca.Cache.Keys do
         what
       )
       when is_binary(athanor_id) and athanor_id != "" and
-             what in [:standing, :listing, :checked, :install],
+             what in [:standing, :listing, :install],
       do: {id, {:brain_known, athanor_id, row_id, epoch, what}}
 
   def brain_known(%Prima.Actor{}, _row_id, _epoch, _what),

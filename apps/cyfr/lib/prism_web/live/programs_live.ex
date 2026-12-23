@@ -56,9 +56,9 @@ defmodule PrismWeb.ProgramsLive do
 
   **Add a program** lists each program brain CYFR ships
   (`Opus.Programs.Definition.brains/0`) that no row has the name of yet,
-  each with **Set up**: the window that installs it, signs it in and checks
-  that it answers (`PrismWeb.SetUpComponent`, as on the Aqua page), its
-  row made from its definition once the person confirms it. Run your own
+  each with **Set up**: the window that installs it and signs it in
+  (`PrismWeb.SetUpComponent`, as on the Aqua page), its row made from its
+  definition once the person confirms it. Run your own
   command opens the program form, how the program is used chosen there
   (its talk) and a kept folder's storage limit asked only for a kept
   folder. The list of what can be added opens above the programs, and
@@ -118,7 +118,7 @@ defmodule PrismWeb.ProgramsLive do
   says its program's state in the words the Aqua page gives it
   (`PrismWeb.SetUpComponent.state_words/2`) from what is known of it
   (`Aqua.known_program/2`): Ready only once it said it is signed in, and
-  Not checked while nothing at all is known. Under its name stands the
+  Not known yet while nothing at all is known. Under its name stands the
   version it last named. Its button is
   its next step, which opens Set up on it. Used by names the crew members
   whose `"program"` is the row's name (the `aqua` tool's list) and the one
@@ -269,7 +269,7 @@ defmodule PrismWeb.ProgramsLive do
       # `{:unwanted, kind}` once the person gave it up as it opened, and
       # what is opened after it.
       |> assign(:opening, nil)
-      # The checks, installs and updates of programs that are out, each by its
+      # The asks, installs and updates of programs that are out, each by its
       # process and its monitor (`Aqua.watch_program/2`).
       |> assign(:watching, [])
 
@@ -303,7 +303,7 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   # A program brain's Set up: the window on its steps, or on its sign-in
-  # started, or its check.
+  # started.
   def handle_event("set_up", %{"program" => name} = params, socket) when is_binary(name) do
     case set_up_program(socket.assigns.servers, name) do
       nil ->
@@ -624,7 +624,7 @@ defmodule PrismWeb.ProgramsLive do
   # What holds memory is read again as often as CYFR asks for it.
   def handle_info(:memory, socket) do
     Process.send_after(self(), :memory, Prima.LocusPool.poll_ms())
-    # A check or an install that ended without its word here is read with it.
+    # An ask or an install that ended without its word here is read with it.
     over? = Enum.any?(socket.assigns.watching, fn {pid, _monitor} -> not Process.alive?(pid) end)
     socket = if over?, do: refresh_servers(socket), else: socket
 
@@ -651,17 +651,14 @@ defmodule PrismWeb.ProgramsLive do
 
   # What Set up asks of the page (`PrismWeb.SetUpComponent`): the
   # program's row made, which the person confirms; the program asked how it
-  # stands, by a press or once an install moved it; the list read again once
-  # a step that answered left something known; its own
-  # terminal opened in the window, or given up; the window closed, its
-  # terminal given up with it. An install runs on when the window closes:
-  # the program's row says that it runs, and why it was refused.
+  # stands, by a press or once an install moved it; its own terminal opened
+  # in the window, or given up; the window closed, its terminal given up
+  # with it. An install runs on when the window closes: the program's row
+  # says that it runs, and why it was refused.
   def handle_info({:set_up, :create, name}, socket),
     do: {:noreply, socket |> SetUpComponent.create(name) |> created()}
 
   def handle_info({:set_up, :ask, name}, socket), do: {:noreply, looked(socket, name, :press)}
-
-  def handle_info({:set_up, :learnt, _name}, socket), do: {:noreply, refresh_servers(socket)}
 
   def handle_info({:set_up, :moved, name}, socket),
     do: {:noreply, socket |> refresh_servers() |> look_moved(name)}
@@ -673,7 +670,7 @@ defmodule PrismWeb.ProgramsLive do
   def handle_info({:set_up, :install_refused, name, sentence}, socket),
     do: {:noreply, row_refused(socket, name, sentence)}
 
-  # A check, an install or an update is over, here or on another screen.
+  # An ask, an install or an update is over, here or on another screen.
   def handle_info({:DOWN, monitor, :process, pid, _reason} = down, socket) do
     if {pid, monitor} in socket.assigns.watching do
       {:noreply, socket |> refresh_servers() |> looks_moved(true)}
@@ -1728,7 +1725,7 @@ defmodule PrismWeb.ProgramsLive do
       |> assign(servers: being_asked(servers, socket.assigns.asks), servers_unread: unread)
       |> watch_programs()
 
-  # Each check, install and update out of a listed brain's program, whoever began
+  # Each ask, install and update out of a listed brain's program, whoever began
   # it, watched to its end.
   defp watch_programs(%{assigns: %{watching: watched}} = socket) do
     for {_pid, monitor} <- watched, do: Process.demonitor(monitor, [:flush])
@@ -1875,7 +1872,7 @@ defmodule PrismWeb.ProgramsLive do
       >
         <.part
           title="Add a program"
-          explain="CYFR knows how these run. Set up installs, signs in and checks; it asks you to confirm once."
+          explain="CYFR knows how these run. Set up installs and signs in; it asks you to confirm once."
         >
           <:actions>
             <%!-- Standing in an empty list's place there is nothing to close. --%>
@@ -2113,9 +2110,7 @@ defmodule PrismWeb.ProgramsLive do
                 </tr>
                 <%!-- Why its program's last install failed or it last did not
                       answer, or what one that cannot be run needs, while no
-                      press on the row answered since. An update clears what a
-                      check said before it, so a check that failed is said
-                      beside its answer. --%>
+                      press on the row answered since. --%>
                 <tr
                   :if={trouble_beside(server, @answer)}
                   class="block @4xl:table-row"
@@ -2123,7 +2118,7 @@ defmodule PrismWeb.ProgramsLive do
                 >
                   <td colspan="5" class="block min-w-0 px-4 pb-3 @4xl:table-cell">
                     <p role="status" class="text-note text-status-warning wrap-anywhere">
-                      <SetUpComponent.said_words line={trouble(server)} />
+                      {trouble(server)}
                     </p>
                   </td>
                 </tr>
@@ -2285,9 +2280,7 @@ defmodule PrismWeb.ProgramsLive do
 
   defp known(%{name: name, brain: %{known: known}}), do: %{name => known}
 
-  defp trouble_beside(%{name: name} = server, %{at: name}),
-    do: with(line when not is_tuple(line) <- trouble(server), do: nil)
-
+  defp trouble_beside(%{name: name}, %{at: name}), do: nil
   defp trouble_beside(server, _answered_elsewhere), do: trouble(server)
 
   defp trouble(%{brain: %{known: known}}), do: SetUpComponent.trouble(known)

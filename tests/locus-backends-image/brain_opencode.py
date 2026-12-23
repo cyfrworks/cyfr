@@ -21,11 +21,9 @@ exactly its members.
   with those efforts and the one access the driver honours, named as the
   program names its mode, and no default, since a new session starts on the
   model it last ran.
-- `check` is one question on the model asked, in a session that has no tool,
-  answered `ready` once the program deleted it; the store then holds none.
 - `status` is answered from the program's own documented commands, run one
-  at a time and gone after: that it is there, its version, the
-  providers it lists a key of, and that its driver offers a check.
+  at a time and gone after: that it is there, its version, and
+  the providers it lists a key of.
 - A start makes a session of OpenCode's own id form with CYFR's server,
   named `cyfr-2` since the program lists a server of the person's own
   named `cyfr`, its model and effort set as the session's config options,
@@ -216,7 +214,7 @@ def main():
         d.send({"t": "status", "id": "sts_1"})
         stands = d.expect("status", "status is answered by the program's own documented commands")
         expect(stands == {"t": "status", "id": "sts_1", "program": "available", "version": "2.4.1", "account": "key",
-                          "connections": ["Probe"], "offers": ["check"]},
+                          "connections": ["Probe"], "offers": []},
                "it is there, at the version it names, with the provider its environment holds a key of", stands)
         eventually(lambda: not harnesses(stack), "the status's program to end")
         d.send({"t": "models", "id": "mdl_1"})
@@ -231,12 +229,6 @@ def main():
         listing_store = store(c)
         expect(listing_store["sessions"] == {} and listing_store["signin"]["provider"] == "probe",
                "the program deleted the listing's session from its store, and its sign-in stays", listing_store)
-        d.send({"t": "check", "id": "chk_1", "model": "probe/plain"})
-        expect(d.expect("ready", "a check is answered, by the stand-in on the model asked and no other") == {"t": "ready", "id": "chk_1"}, "by its id")
-        eventually(lambda: not harnesses(stack), "the check's program to end")
-        expect(store(c)["sessions"] == {}, "the check's session is deleted")
-        d.send({"t": "check", "id": "chk_2", "model": "probe/none"})
-        expect(d.expect("refused", "a check of a model the program lacks is refused")["id"] == "chk_2", "by its id")
 
         # ————— a start, a work and a post —————
         d.send({"t": "start", "gen": 4, "config": {"model": "probe/think", "effort": "medium", "access": "full-access"},

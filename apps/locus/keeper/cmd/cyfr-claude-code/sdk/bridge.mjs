@@ -8,7 +8,6 @@
 // ends. One JSON object a line, each way:
 //
 //   {op: "models", claude}                  → models
-//   {op: "check", claude, model?, prompt}   → checked
 //   {op: "forget", claude, session}         → forgot, or left (not confirmed)
 //   {op: "start", claude, session, resume, model?, effort?, mode, system?,
 //    packs, pending}                        → opened, gone or unopened, then:
@@ -137,40 +136,6 @@ async function models({ claude }) {
   const listed = await query.supportedModels();
   await end(query, posts, ended);
   say(asked ? { t: 'asked' } : { t: 'models', models: listed });
-}
-
-// One prompt, whose whole outcome the driver judges: the model the listing
-// says the one asked for runs as, what the program says it runs with, the
-// tools it called and its result.
-async function check({ claude, model, prompt }) {
-  const posts = new Posts();
-  let asked = false;
-  let query;
-  let result;
-  const resulted = new Promise((resolve) => (result = resolve));
-  const outcome = { t: 'checked', called: [] };
-  const stop = () => {
-    asked = true;
-    result();
-  };
-  query = open(claude, posts, stop, { ...PROBE, maxTurns: 1, ...(model && { model }) });
-  const ended = read(query, (message) => {
-    if (message.type === 'system' && message.subtype === 'init') {
-      outcome.init = { model: message.model, tools: message.tools, mcp_servers: message.mcp_servers };
-    } else if (message.type === 'assistant') {
-      for (const block of message.message.content) if (block.type === 'tool_use') outcome.called.push(block.name);
-      if (message.error) outcome.error = message.error;
-    } else if (message.type === 'result') {
-      outcome.result = message;
-      result();
-    }
-  }).catch((error) => process.stderr.write(`bridge: ${words(error)}\n`));
-  const listed = await query.supportedModels();
-  outcome.expected = model && (listed.find((entry) => entry.value === model)?.resolvedModel ?? model);
-  posts.push(user([{ type: 'text', text: prompt }], crypto.randomUUID()));
-  await Promise.race([resulted, ended]);
-  await end(query, posts, ended);
-  say(asked ? { t: 'asked' } : outcome);
 }
 
 // Points the SDK's session functions at the folder Claude Code keeps its
@@ -351,7 +316,7 @@ const commands = commandsOf(createInterface({ input: process.stdin, crlfDelay: I
 const { value: job } = await commands.next();
 let status = 0;
 try {
-  await { models, check, forget, start }[job.op](job, commands);
+  await { models, forget, start }[job.op](job, commands);
 } catch (error) {
   say({ t: 'failed', words: words(error) });
   status = 1;

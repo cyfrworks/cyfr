@@ -41,10 +41,9 @@ const (
 	// answered.
 	listWait = 30 * time.Second
 	// offerWait bounds how long a setting the session does not list is
-	// awaited, a check's from when the program has told of its settings
-	// (session.go's offering): a program may answer a session before it has
-	// read the folder's own models and modes, and tells of them after, as
-	// ACP's `config_option_update` (OpenCode, on a slow start).
+	// awaited: a program may answer a session before it has read the folder's
+	// own models and modes, and tells of them after, as ACP's
+	// `config_option_update` (OpenCode, on a slow start).
 	offerWait = 10 * time.Second
 	// leaveWait bounds each step of the way out of a session at a close: the
 	// turn's cancelling, then the session's own close.
@@ -124,9 +123,9 @@ type driver struct {
 	// socketName is the tool socket's name, stub CYFR's MCP server, and
 	// server the name it takes in this start's session (session.go).
 	socketName, stub, server string
-	// answerWait, listWait, offerWait, leaveWait and checkWait are the
-	// driver's bounds (the constants).
-	answerWait, listWait, offerWait, leaveWait, checkWait time.Duration
+	// answerWait, listWait, offerWait and leaveWait are the driver's bounds
+	// (the constants).
+	answerWait, listWait, offerWait, leaveWait time.Duration
 
 	inbox chan func() error
 	// stopApart ends the command that runs beside the loop, nil for none.
@@ -184,7 +183,7 @@ type driver struct {
 
 func newDriver(p *profile, command []string, c *brainwire.Conn) *driver {
 	return &driver{p: p, harnessCommand: command, c: c, socketName: toolsock.Name, stub: defaultStub,
-		answerWait: answerWait, listWait: listWait, offerWait: offerWait, leaveWait: leaveWait, checkWait: checkWait,
+		answerWait: answerWait, listWait: listWait, offerWait: offerWait, leaveWait: leaveWait,
 		inbox: make(chan func() error), prompts: map[string]*prompt{}, own: map[string]*ownCall{}}
 }
 
@@ -271,8 +270,6 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 		return d.c.Accept(str("id"))
 	case "models":
 		return d.models(str("id"))
-	case "check":
-		return d.check(str("id"), str("model"))
 	case "forget":
 		return d.forget(str("id"), str("session"))
 	}

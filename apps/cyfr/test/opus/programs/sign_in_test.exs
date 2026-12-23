@@ -316,53 +316,11 @@ defmodule Opus.Programs.SignInTest do
     })
   end
 
-  test "a test of a brain's row sends its program the check and answers ready or refused",
-       %{fake: fake, ctx: ctx, row: row} do
-    test = fn ->
-      Sanctum.Gate.call_external("programs", ctx, %{"action" => "test", "name" => row.name})
-    end
-
-    task = Task.async(test)
-    assert %{"t" => "check", "id" => id} = driver!(fake, row)
-    say(fake, row, %{"t" => "ready", "id" => id})
-    checked = Task.await(task, 10_000)
-    held("test", "checked", checked)
-    assert checked == {:ok, %{name: "claude-code", status: "ready"}}
-
-    # A refused check is a refusal in the program's own words: one signal
-    # says the probe failed, and its answer and its record hold them.
-    task = Task.async(test)
-    assert %{"t" => "check", "id" => id} = driver!(fake, row)
-    words = "Claude Code did not answer CYFR's check: Error: 401 Unauthorized"
-    say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
-    refused = Task.await(task, 10_000)
-    assert refused == {:error, {:conflict, words}}
-
-    {:ok, records} = Sanctum.CallLog.list(ctx, tool: "programs")
-
-    refused_records =
-      for %{action: "test", error: error} <- records, is_binary(error), error =~ words, do: error
-
-    assert [_one] = refused_records
-
-    # A row has one check at a time: another while one runs opens nothing
-    # and is given that one's answer.
-    task = Task.async(test)
-    assert %{"t" => "check", "id" => id} = driver!(fake, row)
-    second = Task.async(test)
-    refute_receive {:session, "open", _open, _fields}, 300
-    say(fake, row, %{"t" => "ready", "id" => id})
-
-    for asked <- [task, second],
-        do: assert(Task.await(asked, 10_000) == {:ok, %{name: "claude-code", status: "ready"}})
-  end
-
-  # The command line calls with a key, and a brain's program is checked
-  # only for a person at a screen: its list says what the last check
-  # answered, as the Aqua page's Check says it, and its test says who may
-  # check it instead of calling the program unavailable.
-  test "a key's list says a brain's last check as the Aqua page reads it, and a key's test " <>
-         "of it is told who may check it, starting nothing",
+  # A brain's program says how it stands by its status: `list` and `get` say
+  # what the last one answered, in the words its pages give it, to a key as
+  # to a person, and ask nothing; it has no test, whoever asks for one and
+  # whatever its row's state.
+  test "a brain's program is listed as its last status answered, and has no test",
        %{fake: fake, ctx: ctx, row: row} do
     # The person's key, made as the API Keys page makes one, presented as
     # the command line presents it.
@@ -379,81 +337,65 @@ defmodule Opus.Programs.SignInTest do
       key
     end
 
-    status = fn ->
+    says = fn ->
       {:ok, %{programs: programs} = answer} =
         Sanctum.Gate.call_external("programs", key.(), %{"action" => "list"})
 
       held("list", "programs", {:ok, answer})
-      Enum.find_value(programs, &(&1.name == row.name && &1.status))
+
+      {:ok, %{status: status}} =
+        Sanctum.Gate.call_external("programs", key.(), %{"action" => "get", "name" => row.name})
+
+      listed = Enum.find_value(programs, &(&1.name == row.name && &1.status))
+      assert listed == status
+      status
     end
 
-    assert status.() == "not checked"
+    assert says.() == "Not known yet"
 
-    # The sentence names no control: a row turned off, or a brain the Aqua
-    # page does not list, has no Check there, and one never checked has no
-    # answer to read.
-    {:ok, custom} =
-      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
-        cap: 0,
-        name: "personal",
-        talk: "brain",
-        home: "kept",
-        command: "cyfr-opencode ~/.opencode/bin/opencode",
-        env: %{}
-      })
+    for {standing, words} <- [
+          {[account: :signed_in, plan: "Max"], "Ready · Max"},
+          {[account: :signed_out], "Needs sign-in"},
+          {[account: :key, connections: ["OpenAI"]], "Key configured · OpenAI"},
+          {[program: :missing], "Not installed"}
+        ] do
+      Scripted.stands!(ctx, row, standing)
+      assert says.() == words
+    end
+
+    # One with no way to say, whose own sign-in ended well, says when.
+    at = ~U[2026-12-09 10:00:00Z]
+    Scripted.stands!(ctx, row, account: :unknown, sign_in_finished: at)
+    assert says.() == "Sign-in finished at 2026-12-09T10:00:00Z"
+
+    # What is known stands while the program is asked again.
+    Scripted.stands!(ctx, row, account: :signed_in)
+    task = Task.async(fn -> act(ctx, "status", row) end)
+    assert %{"t" => "status", "id" => id} = driver!(fake, row)
+    assert says.() == "Ready"
+    say(fake, row, %{"t" => "refused", "id" => id, "reason" => "It runs no program."})
+    assert {:error, {:conflict, "It runs no program."}} = Task.await(task, 10_000)
+    assert says.() == "No answer"
 
     {:ok, off} =
-      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
-        cap: 0,
-        name: "opencode",
-        talk: "brain",
-        home: "kept",
-        command: "cyfr-opencode ~/.opencode/bin/opencode",
-        enabled: false,
-        env: %{}
-      })
+      insert(ctx, "opencode", "brain", "cyfr-opencode ~/.opencode/bin/opencode", false)
 
-    for name <- [row.name, custom.name, off.name] do
-      assert Sanctum.Gate.call_external("programs", key.(), %{"action" => "test", "name" => name}) ==
+    for caller <- [ctx, key.()], name <- [row.name, off.name] do
+      assert Sanctum.Gate.call_external("programs", caller, %{"action" => "test", "name" => name}) ==
                {:error,
-                {:conflict,
-                 "CYFR checks #{name} only when a person signed in at a screen asks, and this " <>
-                   "call is not from one."}}
+                {:invalid_argument,
+                 "'#{name}' is a program for Aqua and its crew, which has no test."}}
     end
 
     refute_received {:session, "open", _open, _fields}
-
-    # The person's check, as the page's Check sends it.
-    check = fn reply ->
-      task =
-        Task.async(fn ->
-          Sanctum.Gate.call_external("programs", ctx, %{"action" => "test", "name" => row.name})
-        end)
-
-      assert %{"t" => "check", "id" => id} = driver!(fake, row)
-      say(fake, row, Map.put(reply, "id", id))
-      Task.await(task, 10_000)
-    end
-
-    assert check.(%{"t" => "ready"}) == {:ok, %{name: "claude-code", status: "ready"}}
-    assert status.() == "ready"
-
-    assert {:error, {:conflict, _words}} =
-             check.(%{"t" => "refused", "reason" => "Claude Code did not answer CYFR's check"})
-
-    assert status.() == "check failed"
   end
 
   # The driver ships in the image of the part that runs programs, and
   # `cyfr update` brings that part and CYFR to one release: a hello of
   # another wire version says which side is behind and what brings it on.
-  test "a test of a brain's row whose driver speaks an older or a newer brain wire says " <>
+  test "a status of a brain's row whose driver speaks an older or a newer brain wire says " <>
          "which is behind and that cyfr update brings it current",
        %{fake: fake, ctx: ctx, row: row} do
-    test = fn ->
-      Sanctum.Gate.call_external("programs", ctx, %{"action" => "test", "name" => row.name})
-    end
-
     for {v, said} <- [
           {Wire.version() - 1,
            "The program's driver speaks an older brain wire than this CYFR. Run `cyfr update` " <>
@@ -464,7 +406,7 @@ defmodule Opus.Programs.SignInTest do
              "older. Run `cyfr update` on the machine CYFR runs on, which brings CYFR and the " <>
              "part that runs programs to the newest release."}
         ] do
-      task = Task.async(test)
+      task = Task.async(fn -> act(ctx, "status", row) end)
       assert_receive {:session, "open", %{"mode" => "run"}, _fields}, 5_000
       assert_receive {:session, "recv", %{"after" => 0}, _fields}, 5_000
       say(fake, row, %{"t" => "hello", "v" => v, "driver" => "cyfr-claude-code", "boot" => "b"})
@@ -474,29 +416,25 @@ defmodule Opus.Programs.SignInTest do
     end
   end
 
-  test "a refused check whose program's words carry a header's, a cookie's or a link's " <>
+  test "a refused status whose program's words carry a header's, a cookie's or a link's " <>
          "credential answers and records them masked",
        %{fake: fake, ctx: ctx, row: row} do
-    task =
-      Task.async(fn ->
-        Sanctum.Gate.call_external("programs", ctx, %{"action" => "test", "name" => row.name})
-      end)
-
-    assert %{"t" => "check", "id" => id} = driver!(fake, row)
+    task = Task.async(fn -> act(ctx, "status", row) end)
+    assert %{"t" => "status", "id" => id} = driver!(fake, row)
 
     words =
-      "Claude Code did not answer CYFR's check: Authorization: Bearer SAMPLE-ONLY\n" <>
+      "Claude Code could not be asked: Authorization: Bearer SAMPLE-ONLY\n" <>
         "Cookie: test=SAMPLE-ONLY\nhttps://example.invalid/?token=SAMPLE-ONLY"
 
     said =
-      "Claude Code did not answer CYFR's check: Authorization: [REDACTED]\n" <>
+      "Claude Code could not be asked: Authorization: [REDACTED]\n" <>
         "Cookie: [REDACTED]\nhttps://example.invalid/?token=[REDACTED]"
 
     say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
 
     assert Task.await(task, 10_000) == {:error, {:conflict, said}}
 
-    {:ok, [%{action: "test", error: error}]} = Sanctum.CallLog.list(ctx, tool: "programs")
+    {:ok, [%{action: "status", error: error}]} = Sanctum.CallLog.list(ctx, tool: "programs")
     assert error =~ said
     refute error =~ "SAMPLE-ONLY"
   end
@@ -506,10 +444,10 @@ defmodule Opus.Programs.SignInTest do
   # case and spacing of its name; the word after a Bearer or Basic word,
   # whatever it is, across a fold too; a URL's userinfo and query values,
   # the URL running past an apostrophe.
-  test "a refused check masks every carrier of a credential in the program's words, in its " <>
+  test "a refused status masks every carrier of a credential in the program's words, in its " <>
          "answer and its record",
        %{fake: fake, ctx: ctx, row: row} do
-    lead = "Stand-in did not answer CYFR's check: "
+    lead = "Stand-in could not be asked: "
     r = Prima.Sanitizer.placeholder()
 
     samples = [
@@ -536,12 +474,8 @@ defmodule Opus.Programs.SignInTest do
     # Every sample is answered before any is judged, so a miss shows them all.
     answers =
       for {words, _said} <- samples do
-        task =
-          Task.async(fn ->
-            Sanctum.Gate.call_external("programs", ctx, %{"action" => "test", "name" => row.name})
-          end)
-
-        assert %{"t" => "check", "id" => id} = driver!(fake, row)
+        task = Task.async(fn -> act(ctx, "status", row) end)
+        assert %{"t" => "status", "id" => id} = driver!(fake, row)
         say(fake, row, %{"t" => "refused", "id" => id, "reason" => lead <> words})
         {:error, {:conflict, said}} = Task.await(task, 10_000)
         String.replace_prefix(said, lead, "")

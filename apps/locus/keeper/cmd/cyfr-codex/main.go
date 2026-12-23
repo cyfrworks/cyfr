@@ -35,11 +35,9 @@
 // post's id; it is `accepted` once Codex answers that it took it, which is
 // no durable delivery, and refused `uncertain`, never written again, when
 // Codex answered with a failure that does not say. A call of CYFR's tool is
-// held and shown as an `ask` until its `answer`. A `check` is one prompt
-// to the model asked, in a thread Codex does not keep, read-only and never
-// asking (check.go), a `forget` its
-// own `thread/delete` (forget.go), and a `models` its own listing, each in
-// an app-server of its own. What Codex asks its person in a turn is
+// held and shown as an `ask` until its `answer`. A `forget` is its own
+// `thread/delete` (forget.go), and a `models` its own listing, each in an
+// app-server of its own. What Codex asks its person in a turn is
 // their `question`, with Codex's own words and choices, and their `reply`
 // is Codex's answer, once (questions.go); one the wire cannot carry, or
 // that Codex marks experimental, ends the driver `asked`. The driver
@@ -101,5 +99,4 @@ var program = brainwire.Program{
 	// which no other machine's browser reaches (0.167.0 to 0.179.0).
 	SignIn:  brainwire.SignIn{Words: []string{"login", "--device-auth"}},
 	Account: account,
-	Checks:  checks,
 }

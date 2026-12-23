@@ -29,9 +29,8 @@ import (
 // answering in the shapes the bridge hands on from the SDK 0.3.353 with
 // Claude Code 2.1.353 (the real bridge and SDK run in the image's proof,
 // tests/locus-backends-image/brain_claude_code.py). It keeps every line it
-// is written in `$HOME/jobs`. FAKE_REPLY is its one answer to a listing, a
-// check or a removal in place of its own, or `silence`, `end` or `killed`. A
-// check is answered for the model FAKE_CHECK_MODEL names alone, none when unset.
+// is written in `$HOME/jobs`. FAKE_REPLY is its one answer to a listing
+// or a removal in place of its own, or `silence`, `end` or `killed`.
 //
 // A question of `ask …` (questions) waits for its answer, which it says
 // whole; FAKE_ANSWERED=gone says it no longer waited when answered.
@@ -207,10 +206,6 @@ func fakeBridge() int {
 			_, _ = os.Stdout.WriteString(reply + "\n")
 		case work["op"] == "models":
 			f.write(object{"t": "models", "models": models})
-		case work["op"] == "check" && work["model"] != os.Getenv("FAKE_CHECK_MODEL"):
-			f.write(object{"t": "failed", "words": fmt.Sprintf("asked of the model %q", work["model"])})
-		case work["op"] == "check":
-			f.write(checked(nil))
 		case work["op"] == "forget":
 			f.write(object{"t": "forgot"})
 		}
@@ -319,20 +314,6 @@ func (f *fake) bind(command object) {
 		return
 	}
 	f.write(object{"t": "bound", "bound": bound})
-}
-
-// checked is a check's outcome as the bridge hands it on, each member of
-// `but` in the place of its own.
-func checked(but object) object {
-	outcome := object{
-		"t": "checked", "called": []any{},
-		"init":   object{"model": "claude-fake-opus-1", "tools": []any{}, "mcp_servers": []any{}},
-		"result": object{"type": "result", "subtype": "success", "is_error": false, "result": "OK", "stop_reason": "end_turn", "terminal_reason": "completed", "api_error_status": nil, "modelUsage": object{"claude-fake-opus-1": usageEntry([4]int{20, 9, 0, 0})}},
-	}
-	for name, value := range but {
-		outcome[name] = value
-	}
-	return outcome
 }
 
 // usageEntry is a ModelUsage of the four counts, the members the driver does

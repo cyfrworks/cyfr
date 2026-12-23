@@ -113,7 +113,7 @@ defmodule Opus.FeasibleAnswersTest do
     end
 
     assert least("programs.update", "disabled").status == "disabled"
-    assert least("programs.test", "checked").status == "ready"
+    assert least("programs.test", "tested").status == "ready"
 
     for name <- ~w(connections.create connections.update) do
       assert least(name, "connected").status == "ready"

@@ -32,8 +32,6 @@ defmodule Aqua.FacadeTest do
     browser_turned_off: 0,
     card_titles: 2,
     cards_counts: 2,
-    # Whether a program's last check asked a model.
-    checked_for?: 2,
     copy_scroll: 3,
     describe_note_result: 1,
     download_pack: 2,
@@ -63,9 +61,6 @@ defmodule Aqua.FacadeTest do
     request?: 1,
     roster: 1,
     scroll_view: 3,
-    # The model a check of a program asks.
-    selected_model: 2,
-    selected_model: 3,
     share_offer: 1,
     # A key as CYFR's own shipped definition declares it, for the one-field
     # paste on Aqua's page (`Aqua.Models.shipped_key/2`): its name, field

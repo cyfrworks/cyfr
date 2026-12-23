@@ -40,9 +40,6 @@ type profile struct {
 	// binds is how CYFR's tools are bound in a session, beside the person's
 	// own servers and none of them replaced (session.go).
 	binds binding
-	// checks is the disposable session of the driver's own a check asks,
-	// nil for a program with no documented way to run one with no tool.
-	checks *checking
 	// forget removes a session by a documented command of the program's;
 	// nil for one that does by ACP's session/delete, where it advertises it.
 	// forgets is the first version that has it.
@@ -95,14 +92,6 @@ type binding struct {
 	prefix string
 }
 
-// checking is the folder and the mode of a check's session: `files` are
-// its configuration, by the program's documented names in the folder, which
-// make the mode `mode` one that has no tool.
-type checking struct {
-	mode  string
-	files map[string]string
-}
-
 // profiles are the programs the driver runs as, by the name it runs under.
 var profiles = map[string]*profile{antigravity.name: antigravity, opencode.name: opencode, cursor.name: cursor}
 
@@ -110,9 +99,6 @@ var profiles = map[string]*profile{antigravity.name: antigravity, opencode.name:
 func programOf(p *profile) brainwire.Program {
 	program := p.program
 	program.Title = p.title
-	if p.checks != nil {
-		program.Checks = func(*brainwire.Probe) bool { return true }
-	}
 	// Built here, since each is of the whole profile.
 	switch p {
 	case cursor:
@@ -130,11 +116,7 @@ func programOf(p *profile) brainwire.Program {
 // its `default` mode it asks the person before a call of any MCP tool,
 // CYFR's among them, unless their own settings allow it, and its request
 // names the server in the call's input (`ServerName`), CYFR's by the name
-// this process made. It is offered no
-// check: a main agent with `excludeDefaultComponents: true` and `tools: []`
-// was still given `manage_task` at 1.5.16 and 1.6.1, and the reading of MCP
-// resources beside a server of the person's. A removed session leaves its
-// logs and artifacts.
+// this process made. A removed session leaves its logs and artifacts.
 var antigravity = &profile{
 	name:  "cyfr-antigravity",
 	title: drivers.Named("cyfr-antigravity").Title,
@@ -200,22 +182,6 @@ var opencode = &profile{
 	// masked, and leaves no server of its own running. A client's server
 	// replaces a configured one of its name.
 	binds: binding{servers: []string{"debug", "config", "--standalone"}, names: openCodeServers},
-	// An agent's own rules come after every other, and the last one that
-	// matches wins: this one is denied every tool, whatever the person's
-	// configuration allows. The title is a second request, to a model of
-	// OpenCode's choosing. `.opencode` is read after every folder's own file.
-	checks: &checking{mode: "cyfr-check", files: map[string]string{".opencode/opencode.json": `{
-  "agents": {
-    "title": {"disabled": true},
-    "cyfr-check": {
-      "mode": "primary",
-      "description": "Answers CYFR's check.",
-      "system": "Answer in a word or two.",
-      "permissions": [{"action": "*", "resource": "*", "effect": "deny"}]
-    }
-  }
-}
-`}},
 	// A call of CYFR's is one whose name is, exactly, the name OpenCode
 	// spells for one of the start's tools on CYFR's server (openCodeName);
 	// any other, a person's server's whatever its name, is not.
@@ -312,7 +278,7 @@ func openCodeServers(out []byte) ([]string, bool) {
 // or a close of a session. So it has no way to be given instructions, and a
 // start that carries some ends; it lists no models but a running session's;
 // it is given no tools, since its listing of the person's servers starts
-// them; and it has no check and no removal. A second prompt cancels the
+// them; and it has no removal. A second prompt cancels the
 // running one, so a message mid-turn is answered `later`.
 var cursor = &profile{
 	name:  "cyfr-cursor",

@@ -13,14 +13,9 @@ import (
 	"time"
 )
 
-const (
-	// StatusWait bounds a whole status, the version read and the account
-	// (the vector's status_wait_ms).
-	StatusWait = 50 * time.Second
-	// CheckWait bounds a driver's whole answer to a `check`, what it leaves
-	// removed (the vector's check_wait_ms).
-	CheckWait = 50 * time.Second
-)
+// StatusWait bounds a whole status, the version read and the account
+// (the vector's status_wait_ms).
+const StatusWait = 50 * time.Second
 
 func orDefault(d, otherwise time.Duration) time.Duration {
 	if d > 0 {
@@ -91,14 +86,12 @@ func (p *Probe) Spawn(words ...string) (*Process, error) {
 func (p *Probe) AtLeast(floor [3]int) bool { return !below(p.Version, floor) }
 
 // offered are what the driver does with the row's program as it stands: it
-// installs one that is not there, updates one that names its version, and
-// checks one at its floor where its driver can (`checks`). A row whose
-// command CYFR did not install is neither installed nor updated.
-func (c *Conn) offered(program string, checks bool) []string {
+// installs one that is not there and updates one that names its version. A
+// row whose command CYFR did not install is neither installed nor updated.
+func (c *Conn) offered(program string) []string {
 	does := map[string]bool{
 		"install": c.managed && program == Missing,
 		"update":  c.managed && len(c.program.Update) > 0 && (program == Available || program == Outdated),
-		"check":   checks && program == Available,
 	}
 	return slices.DeleteFunc(slices.Clone(offers), func(offer string) bool { return !does[offer] })
 }
@@ -125,9 +118,9 @@ func (c *Conn) status(id string, cancel <-chan struct{}) *Event {
 	stop, done := within(orDefault(c.StatusWait, StatusWait), cancel)
 	defer done()
 	version, program := c.readVersion(stop)
-	e := NewEvent("status").Set("id", id).Set("program", program).SetOptional("version", version)
+	e := NewEvent("status").Set("id", id).Set("program", program).SetOptional("version", version).Set("offers", c.offered(program))
 	if program != Available {
-		return e.Set("offers", c.offered(program, false))
+		return e
 	}
 	probe := &Probe{c, version, c.home, stop}
 	account := Account{Standing: Unknown}
@@ -135,7 +128,6 @@ func (c *Conn) status(id string, cancel <-chan struct{}) *Event {
 	if c.program.Account != nil {
 		account, err = c.program.Account(probe)
 	}
-	e.Set("offers", c.offered(program, c.program.Checks != nil && c.program.Checks(probe)))
 	if err != nil {
 		// No `account` member says it did not answer.
 		fmt.Fprintf(c.ErrOut, "%s: the account: %v\n", c.name, err)

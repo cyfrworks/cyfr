@@ -26,7 +26,7 @@ defmodule Aqua.Models do
       name standing (`t:status/0`);
     * `program_listing/2` — what an agent's program lists, by asking it;
       `known_program/2` — what is known of that program, never asking;
-      `watch_program/2` — the check and the install of it that are out;
+      `watch_program/2` — the status and the update of it that are out;
     * `providers/1` — every brain the athanor can connect, with what it
       needs and how it stands, which Aqua's setup offers;
     * `models/2` — one brain asked for its models, the answer connecting
@@ -279,9 +279,8 @@ defmodule Aqua.Models do
   @doc """
   What is known of the program `agent` names, at its row's epoch
   (`Opus.Brain.known/3`): how it stands, its version and its account, as its
-  last status answered them, what it last listed and its last check. It
-  never asks the program.
-  Nothing is known of a name whose row does not stand as a brain's, one left
+  last status answered them, and what it last listed. It never asks the
+  program. Nothing is known of a name whose row does not stand as a brain's, one left
   out of Aqua and crew standing all the same, or of an agent that names no
   program. With it, `shipped`, what CYFR ships of the
   driver that row runs (`Prima.Drivers`), nil where nothing is known: what a
@@ -313,28 +312,6 @@ defmodule Aqua.Models do
   def nothing_known, do: Map.put(Opus.Brain.nothing_known(), :shipped, nil)
 
   @doc """
-  The model a check of the program row named `program` asks: the one the
-  crew member `member` is on now, turned off or not, where it runs on that
-  program; for nil, the one of whoever the program works for, Aqua where it
-  runs on it and else the first of the crew that is on and does; and nil, the program's own default, where
-  nobody does.
-  """
-  @spec selected_model(Context.t(), String.t(), String.t() | nil) :: String.t() | nil
-  def selected_model(%Context{} = ctx, program, member \\ nil) when is_binary(program) do
-    works? = fn agent ->
-      agent.program == program and
-        if(member, do: agent.name == member, else: not agent.disabled)
-    end
-
-    with {:ok, agents, _refused} <- Aqua.Files.Agent.list(ctx),
-         %{model: model} <- Enum.find(agents, works?) do
-      model
-    else
-      _nobody -> nil
-    end
-  end
-
-  @doc """
   Whether Aqua or a crew member that is on runs on the program row named
   `program` with a model of its choosing, which a page calls by the name the
   program's own list gives it.
@@ -352,22 +329,12 @@ defmodule Aqua.Models do
   end
 
   @doc """
-  Whether the check `known` holds asked `model`, nil for the program's own
-  default (`Opus.Brain.same_model?/3`).
-  """
-  @spec checked_for?(known(), String.t() | nil) :: boolean()
-  def checked_for?(%{listing: listing, checked: %{} = checked}, model),
-    do: Opus.Brain.same_model?(listing, checked[:model], model)
-
-  def checked_for?(%{}, _model), do: false
-
-  @doc """
-  Watch the status, the check and the install or update of the program
-  `agent` names that are out, whoever asked (`Opus.Brain.watch/3`): one a page left, say,
+  Watch the status and the install or update of the program `agent` names
+  that are out, whoever asked (`Opus.Brain.watch/3`): one a page left, say,
   or another screen began, which this page waits for and never sends again.
   """
   @spec watch_program(Context.t(), map()) :: %{
-          optional(:status | :check | :update) => {pid(), reference()}
+          optional(:status | :update) => {pid(), reference()}
         }
   def watch_program(%Context{} = ctx, %{"program" => name}) when is_binary(name) do
     case standing(Arca.ProgramStorage.get(Context.actor(ctx), name)) do

@@ -1461,27 +1461,6 @@ func TestAPostIsOfTheWorkBound(t *testing.T) {
 	}
 }
 
-// Antigravity has no documented way to answer a check with no tool, so it
-// is offered none and one asked for is unsupported, with nothing run.
-func TestAntigravityAndCursorHaveNoCheck(t *testing.T) {
-	for _, p := range []*profile{antigravity, cursor} {
-		if p == cursor {
-			t.Setenv("FAKE_CURSOR", "1")
-		}
-		s := startDriver(t)
-		s.end()
-		s = startDriverWith(t, p, s.home)
-		s.expect("hello")
-		s.send(map[string]any{"t": "check", "id": "chk_1", "model": "fake-flash"})
-		if e := s.expect("refused"); e["id"] != "chk_1" || e["why"] != "unsupported" {
-			t.Fatalf("%s: a check is unsupported: %v", p.title, e)
-		}
-		if _, err := os.Stat(filepath.Join(s.home, "fake-acp.log")); err == nil {
-			t.Fatalf("%s: nothing ran", p.title)
-		}
-	}
-}
-
 // Each message of a prompt's is said whole under its own messageId when
 // the next begins, and the last at the prompt's answer.
 func TestEachMessageIsSaidUnderItsOwnID(t *testing.T) {

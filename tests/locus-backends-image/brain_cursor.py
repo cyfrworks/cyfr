@@ -17,8 +17,8 @@ with exactly its members.
   at a time and gone after: that it is there, its version, that it offers no
   way to say its account, and that its driver offers nothing.
 - Cursor lists its models in a session alone and removes none, so `models`
-  with no program running, `check` and `forget` are each `unsupported`, and
-  none makes or removes a session.
+  with no program running and `forget` are each `unsupported`, and neither
+  makes or removes a session.
 - It has no documented way to be given instructions, nor one to keep CYFR's
   tools apart from the person's servers without starting them: a start with
   either ends the driver `unsupported`, no session made and the person's
@@ -179,7 +179,7 @@ def main():
                           "offers": []},
                "it is there, at the version it names, and a program that offers no way to say its account reads unknown", stands)
         eventually(lambda: not harnesses(stack), "the status's program to end")
-        for t, extra in (("models", {}), ("check", {"model": MODEL}), ("forget", {"session": str(uuid.uuid4())})):
+        for t, extra in (("models", {}), ("forget", {"session": str(uuid.uuid4())})):
             d.send({"t": t, "id": f"cmd_{t}", **extra})
             refused = d.expect("refused", f"{t} has no documented way")
             expect(refused["id"] == f"cmd_{t}" and refused.get("why") == "unsupported", "it is said as such", refused)

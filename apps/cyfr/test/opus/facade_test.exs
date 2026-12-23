@@ -21,14 +21,14 @@ defmodule Opus.FacadeTest do
   @roster [
     admit_child: 5,
     answered_err: 2,
+    # How long an ask of a program can take, which the Aqua page's waits end
+    # at.
+    ask_bound_ms: 0,
     authority_for: 2,
     authority_for: 3,
     available?: 0,
     available?: 1,
     cancel: 2,
-    # How long a check of a program can take, which the Aqua page says and
-    # its waits end at.
-    check_bound_ms: 0,
     count_by_request: 2,
     # A cron's fields as the scheduler reads them, which the Schedules page
     # words a schedule's time from (`PrismWeb.SchedulesLive`).
@@ -47,6 +47,12 @@ defmodule Opus.FacadeTest do
     # (`Opus.Memory`).
     memory: 2,
     participants: 0,
+    # How a program stands, the words its pages give that, and why it did
+    # not answer (`Opus.Programs.Standing`).
+    program_state: 1,
+    program_unanswered: 1,
+    program_word: 2,
+    program_words: 2,
     # What follows a turn's end, after its commit, for the step questions
     # its terminal write closed: Aqua's turn-end sites (`Aqua.Tape`,
     # `Aqua.Runner`) announce them as a run's end announces its own.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package brainwire is the brain wire, version 17, a driver's side, for
+// Package brainwire is the brain wire, version 18, a driver's side, for
 // every brain driver (cmd/cyfr-claude-code, cmd/cyfr-codex, cmd/cyfr-acp):
 // tests/fixtures/brain_wire.json defines it (its "comment") and binds this
 // package and the holder (Opus.Brain.Wire) to the same lines. Commands come
@@ -10,8 +10,8 @@
 // what every driver does the same way: a line reader with its bound, the
 // harness's process, the loop that serves the wire (serve.go), the
 // terminal on which a driver runs its harness, the program's version,
-// floor, install and update (program.go), how it stands and its check
-// (status.go), and its sign-in (signin.go).
+// floor, install and update (program.go), how it stands (status.go), and
+// its sign-in (signin.go).
 package brainwire
 
 import (
@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	Version      = 17
+	Version      = 18
 	MaxLineBytes = 1 << 20
 	MaxIDBytes   = 256
 	MaxList      = 1000
@@ -143,7 +143,7 @@ var phases = []string{"start", "end"}
 var accounts = []string{SignedIn, KeySet, SignedOut, NotNeeded, Unknown}
 var programs = []string{Missing, Blocked, Outdated, Available, Unknown}
 var changes = []string{Installed, Changed, Unchanged, Unknown}
-var offers = []string{"install", "update", "check"}
+var offers = []string{"install", "update"}
 var errorTypes = []string{"invalid_request", "authentication", "rate_limited", "usage_limited", "overloaded", "timed_out", "provider_error", "unknown_model"}
 var refusals = []string{Unsupported, Uncertain, Skipped}
 var mediaTypes = map[string][]string{
@@ -216,7 +216,6 @@ var Commands = map[string]Spec{
 	"models": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 	"forget": {[]string{"t", "id", "session"}, nil, map[string]fieldType{"id": tID, "session": tID}},
 	"update": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
-	"check":  {[]string{"t", "id"}, []string{"model"}, map[string]fieldType{"id": tID, "model": tID}},
 	"status": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 	"reply": {[]string{"t", "id", "question", "outcome"}, []string{"choice", "form"},
 		map[string]fieldType{"id": tID, "question": tID, "outcome": tOutcome, "choice": tID, "form": tObject}},
@@ -259,7 +258,6 @@ var Events = map[string]Spec{
 	"forgot": {[]string{"t", "id", "session"}, nil, map[string]fieldType{"id": tID, "session": tID}},
 	"updated": {[]string{"t", "id", "change"}, []string{"before", "after"},
 		map[string]fieldType{"id": tID, "change": tChange, "before": tID, "after": tID}},
-	"ready":  {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 	"ending": {[]string{"t", "why"}, nil, map[string]fieldType{"why": tWhy}},
 }
 

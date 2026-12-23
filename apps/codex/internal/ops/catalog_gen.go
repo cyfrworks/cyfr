@@ -5710,8 +5710,6 @@ func (args *ProgramsStatusArgs) UnmarshalJSON(data []byte) error {
 type ProgramsTestArgs struct {
 	// The program's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
-	// The model a brain's program is asked on, by the id it lists; its own default when absent
-	Model Field[string] `json:"model,omitzero"`
 	// The program's id (prg_…) as the caller read it: another program of the name is refused and nothing is taken
 	Id Field[string] `json:"id,omitzero"`
 	// The row's epoch as the caller read it: one changed since is refused and nothing starts
@@ -15481,20 +15479,20 @@ func (value *ProgramsStatusAnswerAccount) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "signed_in", "key", "signed_out", "not_needed", "unknown")
 }
 
-// ProgramsStatusAnswerOffersItem is one of "install", "update", "check".
+// ProgramsStatusAnswerOffersItem is one of "install", "update".
 type ProgramsStatusAnswerOffersItem string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *ProgramsStatusAnswerOffersItem) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "install", "update", "check")
+	return decodeEnum(data, (*string)(value), "install", "update")
 }
 
 // ProgramsTestAnswer is what programs.test answers.
 type ProgramsTestAnswer struct {
-	Name       string                 `json:"name"`
-	Status     string                 `json:"status"`
-	ToolCount  Field[Int]             `json:"tool_count,omitzero"`
-	ServerInfo Field[json.RawMessage] `json:"server_info,omitzero"`
+	Name       string          `json:"name"`
+	Status     string          `json:"status"`
+	ToolCount  Int             `json:"tool_count"`
+	ServerInfo json.RawMessage `json:"server_info"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.

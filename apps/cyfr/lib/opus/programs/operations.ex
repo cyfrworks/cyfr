@@ -44,11 +44,9 @@ defmodule Opus.Programs.Operations do
   here, and never one that runs already. The person follows it there, nothing
   of it is read or kept, and its end is the session's
   (`Opus.Programs.Terminal`). Each is a person's act: interactive, admin.
-  `test` of a brain's row sends the program one short
-  message (`Opus.Brain.check/3`) and answers `ready`, for a person at a
-  screen alone: any other caller's is refused, saying so, and `list` and
-  `get` say an enabled brain's program as its last check answered
-  (`ready`, `check failed`, `not checked`), asking it nothing; `test` and
+  `list` and `get` say how an enabled brain's program stands as its last
+  status answered, in the words its pages give it
+  (`Opus.Programs.Standing.words/2`), asking it nothing. `test` and
   `refresh` of an `mcp` program connect it again, and no other is tested
   or refreshed. A test whose program refused or did not answer is a
   refusal, in the program's own words: one signal says a probe failed,
@@ -123,7 +121,7 @@ defmodule Opus.Programs.Operations do
   require Logger
 
   alias Cyfr.Instances.Gate
-  alias Opus.Programs.{Definition, Mcp}
+  alias Opus.Programs.{Definition, Mcp, Standing}
   alias Prima.VaultRef
   alias Sanctum.Context
 
@@ -252,17 +250,13 @@ defmodule Opus.Programs.Operations do
         Operation.new(
           "programs",
           "test",
-          "Test a program",
+          "Test an mcp program",
           [
             name,
-            Arg.new("model", :string,
-              description:
-                "The model a brain's program is asked on, by the id it lists; its own default when absent"
-            ),
             shown_id_arg(),
             shown_epoch_arg()
           ],
-          answers: tested_answers(),
+          answers: [tested_answer()],
           kind: :execute,
           planes: [:external],
           permission: :admin
@@ -633,9 +627,9 @@ defmodule Opus.Programs.Operations do
            Arg.new("talk", :string, required: true, enum: Definition.talks()),
            Arg.new("home", :string, required: true, example: "scratch"),
            Arg.new("enabled", :boolean, required: true),
-           # `live_status/2`'s word: a brain's program says its last check
-           # (ready, check failed, not checked), a program on a terminal or
-           # the browser whether it runs.
+           # `live_status/2`'s word: a brain's program says how it stood at
+           # its last status, a program on a terminal or the browser whether
+           # it runs.
            Arg.new("status", :string, required: true, example: "disconnected"),
            Arg.new("tool_count", :integer, required: true),
            text_list("vault_refs", required: true),
@@ -725,31 +719,20 @@ defmodule Opus.Programs.Operations do
     )
   end
 
-  defp tested_answers do
+  defp tested_answer do
     alias Prima.Arg
 
-    [
-      Arg.new(
-        "tested",
-        {:record,
-         [
-           Arg.new("name", :string, required: true),
-           Arg.new("status", :string, required: true, example: "ready"),
-           Arg.new("tool_count", :integer, required: true),
-           Arg.new("server_info", :json, required: true, nullable: true)
-         ]},
-        description: "An mcp program, started again and asked for its tools"
-      ),
-      Arg.new(
-        "checked",
-        {:record,
-         [
-           Arg.new("name", :string, required: true),
-           Arg.new("status", :string, required: true, example: "ready")
-         ]},
-        description: "A brain's program, answering one short message"
-      )
-    ]
+    Arg.new(
+      "tested",
+      {:record,
+       [
+         Arg.new("name", :string, required: true),
+         Arg.new("status", :string, required: true, example: "ready"),
+         Arg.new("tool_count", :integer, required: true),
+         Arg.new("server_info", :json, required: true, nullable: true)
+       ]},
+      description: "An mcp program, started again and asked for its tools"
+    )
   end
 
   defp refreshed_answers do
@@ -1952,32 +1935,11 @@ defmodule Opus.Programs.Operations do
   defp brain_refusal(:lost, _name, :update),
     do: {:timeout, "The update's answer did not come; the version shown is what is there now."}
 
-  defp brain_refusal(:lost, %{name: name}, :check),
-    do: {:timeout, "#{name} did not answer CYFR's check in time."}
-
   defp brain_refusal(:lost, %{name: name}, :status),
     do: {:timeout, "#{name} did not answer in time."}
 
-  defp brain_refusal(:checking, row, _act),
-    do:
-      {:conflict,
-       "#{program_title(row)} is being checked on another model. Try again once that is over."}
-
   defp brain_refusal(:installing, %{name: name}, _act),
     do: {:conflict, "#{name} is being installed. Try again once that is over."}
-
-  defp brain_refusal(:not_installed, %{name: name}, _act),
-    do: {:conflict, "#{name} is not installed. Install it first."}
-
-  # A brain's program is checked only for a person at a screen
-  # (`Opus.Brain.check/3`), whatever the row's state: turned off, a brain
-  # the Aqua page does not list, never checked. The sentence names no
-  # control, since none is offered for every such row.
-  defp brain_refusal(:not_interactive, %{name: name}, :check),
-    do:
-      {:conflict,
-       "CYFR checks #{name} only when a person signed in at a screen asks, and this call " <>
-         "is not from one."}
 
   defp brain_refusal(reason, %{name: name}, act),
     do: programs_refusal(reason, "#{act_doing(act)} #{name}")
@@ -1989,11 +1951,9 @@ defmodule Opus.Programs.Operations do
 
   defp act_words(:update), do: "update it"
   defp act_words(:sign_in), do: "sign it in"
-  defp act_words(:check), do: "check it"
   defp act_words(:status), do: "ask how it stands"
 
   defp act_doing(:update), do: "Updating"
-  defp act_doing(:check), do: "Checking"
   defp act_doing(:status), do: "Asking"
 
   # An administrator's removal of an archived person's disk. Every answer
@@ -2181,7 +2141,7 @@ defmodule Opus.Programs.Operations do
     with {:ok, name} <- name_arg(args),
          {:ok, row} <- named_row(ctx, name, args) do
       cond do
-        row.talk == "brain" -> check(ctx, row, args["model"])
+        row.talk == "brain" -> {:error, untested(name)}
         row.talk != "mcp" -> {:error, untalked(row)}
         not row.enabled -> {:error, disabled(name)}
         true -> reconnected(ctx, row)
@@ -2203,15 +2163,6 @@ defmodule Opus.Programs.Operations do
        }}
     else
       {:error, reason} -> {:error, error_text(reason)}
-    end
-  end
-
-  # A brain's program is tested by one short question of the model named: ready, or
-  # a refusal in the driver's words.
-  defp check(ctx, %{name: name} = row, model) do
-    case Opus.Brain.check(ctx, row.id, row.epoch, model) do
-      :ok -> {:ok, %{name: name, status: "ready"}}
-      {:error, reason} -> {:error, brain_refusal(reason, row, :check)}
     end
   end
 
@@ -2304,9 +2255,12 @@ defmodule Opus.Programs.Operations do
     end
   end
 
-  # Only a program CYFR speaks MCP to has tools to test or refresh, and
-  # only a brain's is checked by its brain: any other is refused with this,
-  # before any word on its being disabled.
+  # A program for Aqua and its crew says how it stands by its status.
+  defp untested(name),
+    do: {:invalid_argument, "'#{name}' is a program for Aqua and its crew, which has no test."}
+
+  # Only a program CYFR speaks MCP to has tools to test or refresh: any
+  # other is refused with this, before any word on its being disabled.
   defp untalked(%{name: name, talk: talk}),
     do:
       {:invalid_argument,
@@ -2416,15 +2370,15 @@ defmodule Opus.Programs.Operations do
   defp live_status(%{talk: "mcp"} = row, ctx, _service),
     do: Mcp.status(ctx.instance, row.name, ctx.athanor_id)
 
-  # A brain's program stands as its last check answered, read from what is
-  # known of it, as the Aqua page's Check says it (`Opus.Brain.known/3`):
-  # listing asks the program nothing. CYFR connects to no other program:
-  # one on a terminal, or the browser, runs or does not, as the backends
-  # service says of it, to a key as to its person.
+  # A brain's program stands as its last status answered, read from what is
+  # known of it (`Opus.Brain.known/3`): listing asks the program nothing.
+  # CYFR connects to no other program: one on a terminal, or the browser,
+  # runs or does not, as the backends service says of it, to a key as to its
+  # person.
   # `service` is that answer where the caller has read it.
   defp live_status(row, ctx, service) do
     if Opus.Brain.brain_row?(row),
-      do: {:checked, Opus.Brain.known(ctx, row.id, row.epoch).checked},
+      do: {:known, Opus.Brain.known(ctx, row.id, row.epoch), Definition.shipped(row)},
       else: {:runs, service || service_status(ctx, row)}
   end
 
@@ -2441,9 +2395,18 @@ defmodule Opus.Programs.Operations do
        when answer in [{:ok, nil}, {:error, :backends_not_configured}],
        do: "not running"
 
-  defp format_status({:checked, %{ready: true}}), do: "ready"
-  defp format_status({:checked, %{ready: false}}), do: "check failed"
-  defp format_status({:checked, nil}), do: "not checked"
+  # In the words its pages give it (`Opus.Programs.Standing.words/2`). What
+  # is known stands while the program is asked again, as on the pages.
+  defp format_status({:known, known, shipped}) do
+    answered? = known.program != nil or known.unanswered != nil
+    known = if answered?, do: %{known | asking: false}, else: known
+
+    case Standing.words(known, if(shipped, do: shipped.sign_in, else: :required)) do
+      {before, at, rest} -> before <> DateTime.to_iso8601(at) <> rest
+      words -> words
+    end
+  end
+
   defp format_status(_), do: "unknown"
 
   defp format_tool_count(%{tool_count: count}), do: count

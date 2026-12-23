@@ -17,8 +17,8 @@ import (
 )
 
 // client asks one app-server one request at a time, away from the driver's
-// loop: a start until its thread is open, and a listing, a check, a removal
-// or a status for as long as each takes. Its errors are the driver's own
+// loop: a start until its thread is open, and a listing, a removal or a
+// status for as long as each takes. Its errors are the driver's own
 // sentences, never Codex's or the system's words, since a refusal carries
 // them to the wire.
 type client struct {
@@ -28,8 +28,6 @@ type client struct {
 	stop <-chan struct{}
 	// kept are the notifications Codex wrote meanwhile, in order.
 	kept [][]byte
-	// farewell is the last line it is written (Process.Stop), nil for none.
-	farewell []byte
 }
 
 var (
@@ -140,14 +138,8 @@ func (c *client) next() (rpc, []byte, error) {
 	}
 }
 
-// close closes the app-server, its farewell, if it has one, written first.
-func (c *client) close() {
-	if c.farewell != nil {
-		c.p.Stop(c.farewell)
-		return
-	}
-	c.p.Stop()
-}
+// close closes the app-server.
+func (c *client) close() { c.p.Stop() }
 
 // pages is every entry of a listing of Codex's, `method` asked again with
 // each page's cursor to its last. One that names a cursor twice never ends,

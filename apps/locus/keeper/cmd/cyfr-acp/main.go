@@ -43,8 +43,8 @@
 // person as a `question` and their `reply` is its answer (question.go): the
 // driver answers none itself but the program's prompt for a call of CYFR's
 // own server (settleOwnServer). One the wire cannot carry, or one outside a
-// turn, ends the session `asked`; one asked during `models`, `check` or
-// `forget` is cancelled and the command refused. The program's own tools are
+// turn, ends the session `asked`; one asked during `models` or `forget` is
+// cancelled and the command refused. The program's own tools are
 // shown as `own` (own.go), each run under its tool call's id with what its
 // input runs and the diffs its end shows. Its message chunks are said whole
 // under the message id it gives them; where it gives none, the turn's words
@@ -71,8 +71,8 @@
 // answer, would wait forever. The native turn's `idle` names every post its
 // prompts carried. A load's replay is never passed on, so `held` names none.
 //
-// `models`, `check` and `forget` each run a process of their own beside the
-// loop (session.go), which the driver's end ends.
+// `models` and `forget` each run a process of their own beside the loop
+// (session.go), which the driver's end ends.
 //
 // Stop is the session's close: a prompt running is cancelled in ACP's way
 // and awaited, the session closed where the program closes one, each within
