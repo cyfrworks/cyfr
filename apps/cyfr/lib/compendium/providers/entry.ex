@@ -36,8 +36,8 @@ defmodule Compendium.Providers.Entry do
   @reference_doc "An entry's reference, kind:publisher.name:version, its kind r for a " <>
                    "reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the " <>
                    "entry_ref value from search/list results. For status, omit it for a " <>
-                   "whole-athanor overview (provenance, shipped versions and superseded " <>
-                   "flags per entry)."
+                   "whole-athanor overview (each entry's provenance, and what CYFR ships " <>
+                   "that is not held here)."
   @kind_doc "An entry's kind: r for a reagent, t for a tincture (required for create; a " <>
               "filter for search, list and discover)"
   @embeddable_doc "Only the reagents of this athanor that another reagent may embed as a " <>
@@ -535,12 +535,41 @@ defmodule Compendium.Providers.Entry do
       ]
   end
 
+  # What CYFR ships that this athanor does not hold
+  # (`Compendium.Provenance.offers/1`), apart from the rows of what it
+  # does: `list`, `search` and the status overview answer it alike.
+  defp offered_rows do
+    rows(
+      "offered",
+      [
+        text("entry_ref", description: "Its reference; pulling it installs it"),
+        text("kind", enum: Prima.EntryRef.kinds(), description: "r a reagent, t a tincture"),
+        text("publisher"),
+        text("name"),
+        text("version"),
+        text("held",
+          nullable: true,
+          description: "The newest version held here, null when none is"
+        ),
+        text("description"),
+        Prima.Arg.new("tags", {:array, Prima.Arg.new(nil, :json)}, required: true),
+        text("category", nullable: true),
+        text("license", nullable: true),
+        Prima.Arg.new("manifest", :json, required: true, description: "Its manifest as shipped")
+      ],
+      required: true,
+      description:
+        "Entries that come with CYFR and are not installed here: a name this athanor " <>
+          "lacks, or a newer version of one it holds. Pulling its entry_ref installs one"
+    )
+  end
+
   defp search_answers do
     entries = fn -> rows("entries", search_row_fields(), required: true) end
     total = fn -> Prima.Arg.new("total", :integer, required: true) end
 
     [
-      record("results", [entries.(), total.()],
+      record("results", [entries.(), total.(), offered_rows()],
         description:
           "Rows of one place: this athanor's when source is local or embeddable is true, " <>
             "the registry's when source is remote"
@@ -550,6 +579,7 @@ defmodule Compendium.Providers.Entry do
         [
           entries.(),
           total.(),
+          offered_rows(),
           Prima.Arg.new("local_count", :integer, required: true),
           Prima.Arg.new("remote_count", :integer, required: true)
         ],
@@ -560,6 +590,7 @@ defmodule Compendium.Providers.Entry do
         [
           entries.(),
           total.(),
+          offered_rows(),
           Prima.Arg.new("incomplete", :boolean, required: true, example: true),
           text("registry_error", description: "Why the registry's rows are missing"),
           text("note")
@@ -741,16 +772,20 @@ defmodule Compendium.Providers.Entry do
       row_fields() ++
         [
           text("provenance", enum: ["bundled", "user", "remote"]),
-          strings("shipped_versions", description: "Newest first"),
-          Prima.Arg.new("superseded", :boolean, required: true),
           text("forked_from", nullable: true),
           Prima.Arg.new("upstream_superseded", :boolean, required: true)
         ]
 
     record(
       "rows",
-      [rows("entries", listed, required: true), Prima.Arg.new("total", :integer, required: true)],
-      description: "What this athanor holds, each with its provenance"
+      [
+        rows("entries", listed, required: true),
+        Prima.Arg.new("total", :integer, required: true),
+        offered_rows()
+      ],
+      description:
+        "What this athanor holds, each with its provenance, and what it is offered of " <>
+          "what CYFR ships"
     )
   end
 
@@ -814,13 +849,12 @@ defmodule Compendium.Providers.Entry do
               [
                 text("reference"),
                 text("provenance", enum: ["bundled", "user", "remote"]),
-                strings("shipped_versions"),
-                Prima.Arg.new("superseded", :boolean, required: true),
                 text("forked_from", nullable: true),
                 Prima.Arg.new("upstream_superseded", :boolean, required: true)
               ],
               required: true
             ),
+            offered_rows(),
             record(
               "counts",
               [
@@ -948,6 +982,8 @@ defmodule Compendium.Providers.Entry do
   # Search action - search for entries. Searches the local registry and,
   # unless the caller restricts to source: "local", augments with the
   # configured registry's REST API (cyfr.run by default), merging results.
+  # What CYFR ships and the athanor lacks is searched beside them, from the
+  # seed and never the network, and answered apart (`offered`).
   def handle(%Context{} = ctx, %{"action" => "search"} = args) do
     filters = %{
       query: args["query"],
@@ -975,8 +1011,11 @@ defmodule Compendium.Providers.Entry do
         refused
 
       _answered ->
-        with {:ok, answer} <- search_with(filters, source, local_result),
-             do: ctx |> with_holdings(answer) |> searched()
+        with {:ok, offered} <- offered(ctx, filters, source),
+             {:ok, answer} <- search_with(filters, source, local_result),
+             {:ok, answer} <- ctx |> with_holdings(answer) |> searched() do
+          {:ok, Map.put(answer, :offered, offered)}
+        end
     end
   end
 
@@ -1149,20 +1188,21 @@ defmodule Compendium.Providers.Entry do
     }
 
     # The one data path the Compendium page consumes: every row carries
-    # its provenance and update facts, so the UI needs no second call.
+    # its provenance, and what is offered comes with them, so the UI needs
+    # no second call.
     with {:ok, result} <- Registry.search(ctx, filters),
-         {:ok, annotated} <- Compendium.Provenance.annotate(ctx, result.entries) do
+         {:ok, %{rows: annotated, offered: offered}} <-
+           Compendium.Provenance.annotate(ctx, result.entries) do
       entries =
         Enum.map(annotated, fn annotation ->
           annotation.entry
           |> Map.put(:provenance, Compendium.Provenance.label(annotation.provenance))
-          |> Map.put(:shipped_versions, annotation.shipped_versions)
-          |> Map.put(:superseded, annotation.superseded)
           |> Map.put(:forked_from, annotation.forked_from)
           |> Map.put(:upstream_superseded, annotation.upstream_superseded)
         end)
 
-      {:ok, enrich_tincture_media(ctx, %{result | entries: entries})}
+      listed = enrich_tincture_media(ctx, %{result | entries: entries})
+      {:ok, Map.put(listed, :offered, Enum.filter(offered, &offered?(&1, filters)))}
     else
       {:error, :projection_unavailable} ->
         index_unavailable()
@@ -1378,8 +1418,7 @@ defmodule Compendium.Providers.Entry do
   end
 
   # Status overview — no reference: the whole athanor at once, provenance
-  # per entry with the release catalog and superseded flags. The batch
-  # surface an updates view consumes.
+  # per entry and what CYFR ships that it does not hold.
   def handle(%Context{} = ctx, %{"action" => "status"}) do
     case Compendium.Provenance.overview(ctx) do
       {:error, reason} ->
@@ -1389,9 +1428,9 @@ defmodule Compendium.Providers.Entry do
 
         {:error, {:unavailable, "Entry status"}}
 
-      {:ok, overview} ->
+      {:ok, %{rows: rows, offered: offered}} ->
         entries =
-          Enum.map(overview, fn annotation ->
+          Enum.map(rows, fn annotation ->
             row = annotation.entry
 
             reference =
@@ -1405,8 +1444,6 @@ defmodule Compendium.Providers.Entry do
             %{
               reference: reference,
               provenance: Compendium.Provenance.label(annotation.provenance),
-              shipped_versions: annotation.shipped_versions,
-              superseded: annotation.superseded,
               forked_from: annotation.forked_from,
               upstream_superseded: annotation.upstream_superseded
             }
@@ -1414,12 +1451,12 @@ defmodule Compendium.Providers.Entry do
 
         counts =
           Enum.reduce(
-            overview,
+            rows,
             %{bundled: 0, user: 0, remote: 0},
             fn entry, acc -> Map.update!(acc, entry.provenance, &(&1 + 1)) end
           )
 
-        {:ok, %{entries: Enum.sort_by(entries, & &1.reference), counts: counts}}
+        {:ok, %{entries: Enum.sort_by(entries, & &1.reference), offered: offered, counts: counts}}
     end
   end
 
@@ -1555,6 +1592,38 @@ defmodule Compendium.Providers.Entry do
   # said as the search's own refusal of it.
   defp searched({:error, :projection_unavailable}), do: index_unavailable()
   defp searched(answer), do: answer
+
+  # What CYFR ships that the athanor lacks, of what the search asks for: a
+  # search of the registry alone asks for none.
+  defp offered(_ctx, _filters, "remote"), do: {:ok, []}
+
+  defp offered(ctx, filters, _source) do
+    case Compendium.Provenance.offers(ctx) do
+      {:ok, offers} ->
+        {:ok, offers |> Enum.filter(&offered?(&1, filters)) |> Enum.take(filters.limit)}
+
+      {:error, reason} ->
+        Logger.error("[Compendium.Providers.Entry] shipped entries unread: #{inspect(reason)}")
+        {:error, {:unavailable, "What CYFR ships"}}
+    end
+  end
+
+  # One offer by the filters `Compendium.Registry.search/2` holds a row to:
+  # the query within its name or description, ASCII case folded. A library
+  # is embedded only from the athanor's own entries, so none is offered.
+  defp offered?(_offer, %{embeddable: true}), do: false
+
+  defp offered?(offer, filters) do
+    query = String.downcase(filters[:query] || "", :ascii)
+
+    filters[:kind] in [nil, offer.kind] and
+      filters[:category] in [nil, offer.category] and
+      filters[:license] in [nil, offer.license] and
+      Enum.all?(filters[:tags] || [], &(&1 in offer.tags)) and
+      Enum.any?([offer.name, offer.description], fn text ->
+        text |> String.downcase(:ascii) |> String.contains?(query)
+      end)
+  end
 
   # The local rows beside cyfr.run's, as `source` asks. The registry's
   # half is held to the limit asked, whatever it answers, and a row whose
@@ -2242,7 +2311,8 @@ defmodule Compendium.Providers.Entry do
   other operation that changed the registry.
   Its refresh is every installed version as the `list` action reads it,
   each `installed`, with its `icon` (a tincture's declared icon hint) and
-  whether a newer shipped version exists (`update_available`). The live
+  whether a newer version waits, a shipped one or its upstream's
+  (`update_available`). The live
   events carry what the registry event names, so those two are nil there,
   and the
   delivery contract (`Compendium.Canvas.catalog/1`) answers every one but
@@ -2289,21 +2359,26 @@ defmodule Compendium.Providers.Entry do
     began = DateTime.utc_now()
 
     with {:ok, result} <- Registry.search(ctx, %{kind: nil, limit: 1000}),
-         {:ok, annotated} <- Compendium.Provenance.annotate(ctx, result.entries) do
-      {:ok, Enum.map(annotated, &Prima.Provider.Stream.stamped(installed_item(&1), began))}
+         {:ok, %{rows: rows, offered: offered}} <-
+           Compendium.Provenance.annotate(ctx, result.entries) do
+      {:ok, Enum.map(rows, &Prima.Provider.Stream.stamped(installed_item(&1, offered), began))}
     end
   end
 
   def installed(%Context{}, _subject), do: {:error, :no_athanor}
 
-  defp installed_item(%{entry: row} = annotation) do
+  defp installed_item(%{entry: row} = annotation, offered) do
+    line = {row.kind, row.publisher, row.name}
+
     %{
       kind: :installed,
       ref: Prima.EntryRef.build(row.kind, row.publisher, row.name),
       name: row.name,
       icon: icon_hint(row),
       version: row.version,
-      update_available: annotation.superseded == true or annotation.upstream_superseded == true
+      update_available:
+        annotation.upstream_superseded or
+          Enum.any?(offered, &({&1.kind, &1.publisher, &1.name} == line))
     }
   end
 

@@ -148,6 +148,44 @@ func TestListAndSearch_ByKind(t *testing.T) {
 	}
 }
 
+// What comes with CYFR and is not installed is listed apart, with the
+// installed version it is newer than and how to install it; a search that
+// finds only such an entry has found something.
+func TestListAndSearch_SayWhatComesWithCyfr(t *testing.T) {
+	for _, c := range []struct{ operation, entry string }{
+		{"entry.list", "rows"},
+		{"entry.search", "results"},
+	} {
+		command := strings.TrimPrefix(c.operation, "entry.")
+		args := []string{command}
+		if command == "search" {
+			args = append(args, "watch")
+		}
+		forgetFlags(t, command)
+		answer := contractRows(t, c.operation, c.entry, "offered",
+			map[string]any{"entry_ref": "r:local.pr-watch:1.0.0", "kind": "r", "description": "Follows checks", "held": nil},
+			map[string]any{"entry_ref": "r:local.watch:1.1.0", "kind": "r", "description": "Tells time", "held": "1.0.0"})
+		out, err := runCLI(t, newCLIServer(t, "", answer), args...)
+		if err != nil {
+			t.Fatalf("cyfr %s: %v", command, err)
+		}
+		squeezed := strings.Join(strings.Fields(out), " ")
+		for _, want := range []string{
+			"Comes with CYFR, not installed:",
+			"r:local.pr-watch:1.0.0 reagent - Follows checks",
+			"r:local.watch:1.1.0 reagent 1.0.0 Tells time",
+			"'cyfr pull <reference>' installs one.",
+		} {
+			if !strings.Contains(squeezed, want) {
+				t.Errorf("cyfr %s prints no %q:\n%s", command, want, out)
+			}
+		}
+		if strings.Contains(out, "Nothing found.") {
+			t.Errorf("cyfr %s says it found nothing:\n%s", command, out)
+		}
+	}
+}
+
 // Each row's VERSION is its own, whatever newer version of the entry is
 // held or on the registry: "(remote)" on one not held, and the update a
 // registry offers on the row of the newest held or of the newer one.
@@ -195,42 +233,42 @@ func TestSearch_SaysWhatTheRegistryAnswered(t *testing.T) {
 	}{
 		{
 			name:   "the registry failed and nothing here matches",
-			answer: `{"entries":[],"total":0,"incomplete":true,"note":"INCOMPLETE RESULTS — 127.0.0.1:19 search failed: refused. Only local entries are shown."}`,
+			answer: `{"entries":[],"total":0,"incomplete":true,"note":"INCOMPLETE RESULTS — 127.0.0.1:19 search failed: refused. Only local entries are shown.","offered":[]}`,
 			want:   []string{"Nothing found.", "Warning: INCOMPLETE RESULTS — 127.0.0.1:19 search failed: refused. Only local entries are shown."},
 			never:  []string{empty},
 		},
 		{
 			name:   "the registry answered nothing and nothing here matches",
-			answer: `{"entries":[],"total":0,"local_count":0,"remote_count":0}`,
+			answer: `{"entries":[],"total":0,"local_count":0,"remote_count":0,"offered":[]}`,
 			want:   []string{"Nothing found.", empty},
 			never:  []string{"Warning:"},
 		},
 		{
 			name:   "the registry answered nothing beside a local row",
-			answer: `{"entries":[{"entry_ref":"r:local.weather:0.1.0","kind":"r","description":"Forecasts","local_version":"0.1.0","remote_latest":null,"held_versions":["0.1.0"]}],"total":1}`,
+			answer: `{"entries":[{"entry_ref":"r:local.weather:0.1.0","kind":"r","description":"Forecasts","local_version":"0.1.0","remote_latest":null,"held_versions":["0.1.0"]}],"total":1,"offered":[]}`,
 			want:   []string{"r:local.weather:0.1.0", empty},
 		},
 		{
 			name:   "the registry answered a row",
-			answer: `{"entries":[{"entry_ref":"r:alice.weather:1.0.0","kind":"r","description":"Forecasts","remote_latest":"1.0.0","held_versions":[]}],"total":1}`,
+			answer: `{"entries":[{"entry_ref":"r:alice.weather:1.0.0","kind":"r","description":"Forecasts","remote_latest":"1.0.0","held_versions":[]}],"total":1,"offered":[]}`,
 			want:   []string{"r:alice.weather:1.0.0"},
 			never:  []string{empty},
 		},
 		{
 			name:   "the registry answered a row with no version of an entry held here",
-			answer: `{"entries":[{"kind":"r","name":"weather","publisher":"alice","namespace_slug":"alice","remote_latest":null,"local_version":"1.0.0","remote_versions":[null],"entry_ref":"r:alice.weather","update_available":false,"held_versions":["1.0.0"]}],"total":1,"local_count":0,"remote_count":1}`,
+			answer: `{"entries":[{"kind":"r","name":"weather","publisher":"alice","namespace_slug":"alice","remote_latest":null,"local_version":"1.0.0","remote_versions":[null],"entry_ref":"r:alice.weather","update_available":false,"held_versions":["1.0.0"]}],"total":1,"local_count":0,"remote_count":1,"offered":[]}`,
 			want:   []string{"r:alice.weather"},
 			never:  []string{empty},
 		},
 		{
 			name:   "the registry answered a row with no version",
-			answer: `{"entries":[{"kind":"r","name":"weather","publisher":"alice","namespace_slug":"alice","remote_latest":null,"local_version":null,"remote_versions":[null],"entry_ref":"r:alice.weather","update_available":false,"held_versions":[]}],"total":1,"local_count":0,"remote_count":1}`,
+			answer: `{"entries":[{"kind":"r","name":"weather","publisher":"alice","namespace_slug":"alice","remote_latest":null,"local_version":null,"remote_versions":[null],"entry_ref":"r:alice.weather","update_available":false,"held_versions":[]}],"total":1,"local_count":0,"remote_count":1,"offered":[]}`,
 			want:   []string{"r:alice.weather"},
 			never:  []string{empty},
 		},
 		{
 			name:   "an embeddable search never asked the registry",
-			answer: `{"entries":[],"total":0}`,
+			answer: `{"entries":[],"total":0,"offered":[]}`,
 			args:   []string{"--embeddable"},
 			want:   []string{"Nothing found."},
 			never:  []string{empty},
@@ -288,7 +326,7 @@ func TestListAndSearch_Embeddable(t *testing.T) {
 // An empty listing says nothing is installed only when nothing narrowed
 // it: under --kind or --embeddable it says nothing installed matches.
 func TestList_EmptySaysWhetherAFilterNarrowedIt(t *testing.T) {
-	empty := `{"entries":[],"total":0}`
+	empty := `{"entries":[],"total":0,"offered":[]}`
 
 	forgetFlags(t, "list")
 	out, err := runCLI(t, newCLIServer(t, "", empty), "list")

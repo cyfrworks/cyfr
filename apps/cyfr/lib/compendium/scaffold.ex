@@ -426,7 +426,8 @@ defmodule Compendium.Scaffold do
         "comment is the description its callers read — and implement it in src/src/lib.rs",
       "Declare the needs and caps blocks in #{Compendium.EntryPath.manifest_name()}, " <>
         "written like any other file of the entry; Aqua writes it with its source tool " <>
-        "(storage defaults to none; 'data/' is the reagent's private scope — declare " <>
+        "(storage defaults to none; 'data/' is shared by every reagent that declares it, so " <>
+        "keep to a folder of its own, as 'data/<name>/' — declare " <>
         "'entries/' only when the reagent genuinely manages entry trees)",
       "For an authenticated API, declare a need with type api_key:<provider>, fields, " <>
         "hosts and attach, plus matching caps.egress; name that need as the connection of " <>
@@ -468,8 +469,8 @@ defmodule Compendium.Scaffold do
 
   # The steps name what a person types and what a tool call sends, each
   # as it exists where it is called: a person edits on the Files page or
-  # with `cyfr call file`, Aqua with its own files and source tools (the
-  # source tool is in-chain only). A compile registers what it built, and a vanilla
+  # with `cyfr call file`, Aqua with its source tool (in-chain only). A
+  # compile registers what it built, and a vanilla
   # tincture, which has nothing to compile, is registered as it is
   # written, since every write inside a unit under `entries/` is a change
   # the Compendium's projection derives at its next read
@@ -480,7 +481,7 @@ defmodule Compendium.Scaffold do
     do:
       "The files are under #{Path.join(base_path)}/ in the athanor's storage: edit them " <>
         "on the console's Files page or at a terminal with cyfr call file; Aqua edits them " <>
-        "with its files tool"
+        "with its source tool"
 
   @doc false
   def compile_step(reference),
