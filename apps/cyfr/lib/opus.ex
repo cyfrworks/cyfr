@@ -672,6 +672,15 @@ defmodule Opus do
     as: :end_turn
 
   @doc """
+  Say on its schedule that the `news` the run of an occurrence found was
+  told nobody, and why. See `Opus.Schedules.Scheduler.news_untold/4`.
+  """
+  @spec schedule_news_untold(Prima.Actor.t(), String.t(), String.t(), String.t()) :: :ok
+  defdelegate schedule_news_untold(actor, occurrence_id, news, reason),
+    to: Opus.Schedules.Scheduler,
+    as: :news_untold
+
+  @doc """
   What a fire of a schedule's line for Aqua says, from the schedule's
   `maker` (none for the person's own) and `line`: the line, opened with
   who set it when a turn did. The one wording, which the schedule tool

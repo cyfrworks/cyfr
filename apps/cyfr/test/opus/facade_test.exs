@@ -72,6 +72,9 @@ defmodule Opus.FacadeTest do
     # What a schedule's fire says, which Aqua sends and the schedule tool
     # bounds at every write: one wording for both.
     schedule_fire_text: 2,
+    # News no thread could be told, which Aqua's delivery says on its
+    # schedule.
+    schedule_news_untold: 4,
     service: 0,
     start_root: 4,
     subscribe_events: 2,

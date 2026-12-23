@@ -519,11 +519,17 @@ defmodule Aqua.Reader do
   defp untaken?(_row, _reading), do: false
 
   # A schedule's line, which its fire wrote for the person, names the
-  # schedule (`Aqua.ScheduleTurns`); a canvas's message names the canvas
+  # schedule (`Aqua.ScheduleTurns`), and so does its news, which is what
+  # its reagent brought from outside (`Aqua.Crew`); a canvas's message names the canvas
   # (`Aqua.Crew`); any other line of the server's is its own
   # (`Aqua.Nudge`).
   defp server_text(row, frames \\ nil) do
     case Tape.payload(row) do
+      %{"schedule" => %{"id" => id, "name" => name, "news" => true} = set} ->
+        "[The schedule \"#{name}\" (#{id}) found news. Once it has what it was set for, " <>
+          "delete it with `schedule.delete`]\n" <>
+          Opus.schedule_fire_text(set["maker"], outside(frames, "news", row.content || ""))
+
       %{"schedule" => %{"id" => id, "name" => name}} when is_binary(id) and is_binary(name) ->
         "[The schedule \"#{name}\" (#{id}) fired with its line]\n#{row.content}"
 

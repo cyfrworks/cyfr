@@ -1713,9 +1713,13 @@ defmodule Aqua.Tape do
   defp row_kind(%{reply_to: reply_to}) when is_binary(reply_to), do: :reply
   defp row_kind(row), do: if(request?(row), do: :request, else: :message)
 
-  # A wake-up for the delivery consumer, after the commit that recorded
-  # its work; a lost one is delivered by its tick.
-  defp wake_crew(ctx) do
+  @doc """
+  A wake-up for the delivery consumer (`Aqua.Crew`), after the commit that
+  recorded its work or once a thread can take what it refused; a lost one
+  is delivered by its tick.
+  """
+  @spec wake_crew(Context.t()) :: :ok
+  def wake_crew(%Context{} = ctx) do
     _ =
       Cyfr.Bus.broadcast_global(
         ctx.instance,

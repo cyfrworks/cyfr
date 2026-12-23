@@ -791,10 +791,10 @@ defmodule Cyfr.Bus do
       struct: CrewPending,
       match: {:exact, "aqua:crew_deliveries"},
       template: "aqua:crew_deliveries",
-      producers: ["Aqua.Tape"],
+      producers: ["Aqua.Tape", "Opus.Schedules.Scheduler"],
       consumers: ["Aqua.Crew"],
       reason:
-        "a committed crew record of any athanor; it only wakes the consumer, " <>
+        "a committed crew record or a schedule's news of any athanor; it only wakes the consumer, " <>
           "whose job claim delivers it once"
     },
     %{

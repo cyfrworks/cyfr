@@ -607,7 +607,26 @@ defmodule Arca.CronSchedule do
   # arca:unscoped-ok the row was read and locked tenant-scoped by `guarded/4`'s locked_tenant/3.
   # Atomic increment, for the reason spelled out at `record_run/4`.
   def record_error(%Prima.Actor{} = actor, id, said, occurrence_id)
-      when is_binary(said) and (is_binary(occurrence_id) or is_nil(occurrence_id)) do
+      when is_binary(said) and (is_binary(occurrence_id) or is_nil(occurrence_id)),
+      do: said_failed(actor, id, said, occurrence_id, fn _schedule -> [] end)
+
+  @doc """
+  Records that `news`, which the run of `occurrence_id` found, was told
+  nobody: `said` as `record_error/4` keeps it, and the news no longer held
+  as the last told (`tell_news!/3`), unless a newer one is, so a run that
+  finds it again has it to tell.
+  """
+  @spec news_untold(Prima.Actor.t(), String.t(), String.t(), String.t(), String.t()) ::
+          {:ok, map()} | {:error, term()}
+  def news_untold(%Prima.Actor{} = actor, id, news, said, occurrence_id)
+      when is_binary(news) and is_binary(said) and is_binary(occurrence_id),
+      do:
+        said_failed(actor, id, said, occurrence_id, fn schedule ->
+          if schedule.last_news == news, do: [last_news: nil], else: []
+        end)
+
+  # arca:unscoped-ok the row was read and locked tenant-scoped by `guarded/4`'s locked_tenant/3.
+  defp said_failed(actor, id, said, occurrence_id, also) do
     Errors.on_file(actor, "CronSchedule.record_error", fn ->
       guarded(actor, id, fn schedule ->
         from(s in Row, where: s.id == ^schedule.id)
@@ -617,7 +636,7 @@ defmodule Arca.CronSchedule do
               last_error: said,
               last_execution_id: run_of(schedule, occurrence_id),
               updated_at: DateTime.utc_now()
-            ] ++ spent(schedule, occurrence_id),
+            ] ++ also.(schedule) ++ spent(schedule, occurrence_id),
           inc: [error_count: 1]
         )
 

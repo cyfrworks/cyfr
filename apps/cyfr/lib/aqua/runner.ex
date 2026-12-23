@@ -576,6 +576,13 @@ defmodule Aqua.Runner do
   options, which its start reads as the schedule's fire (`Aqua.Loop`). No other
   caller passes it: the console and the thread tool build their options
   by name.
+
+  The crew's delivery consumer sends what a schedule's reagent found with
+  `:news`, as the schedule's line is sent but for the occurrence, which
+  ended. It opens a turn only where no turn runs or waits and the thread's
+  program began nothing by itself; anywhere else it is refused `:busy`,
+  and the consumer is woken once the thread's last turn has ended, so
+  what waits is the newest news and never a turn that holds an older one.
   """
   @spec send_message(Context.t(), String.t(), String.t(), Tape.reach(), keyword()) ::
           {:ok, send_result()} | {:error, term()}
@@ -906,6 +913,9 @@ defmodule Aqua.Runner do
           idle_ref: nil,
           # A page's calls waiting to become steps, oldest first.
           pages: [],
+          # Whether news was refused here while a turn ran or waited: its
+          # consumer hears once none does.
+          news_waits: false,
           # Every page's call handed here and not yet answered: its
           # request => the browser's person, whom the answer goes to, and
           # the monitor of the browser that holds its request.
@@ -1030,8 +1040,11 @@ defmodule Aqua.Runner do
       opened_before?(state, ctx, opts) ->
         accept_turn(state, ctx, name, text, opts)
 
-      # A schedule's fire and an opening are each a turn of their own,
-      # never a steer of another.
+      Keyword.has_key?(opts, :news) and at_work?(state) ->
+        {:reply, {:error, :busy}, %{state | news_waits: true}}
+
+      # A schedule's fire, its news and an opening are each a turn of
+      # their own, never a steer of another.
       not own_turn?(opts) and steer?(state, ctx, name, opts) ->
         steer(state, ctx, name, text, opts)
 
@@ -1046,7 +1059,14 @@ defmodule Aqua.Runner do
     end
   end
 
-  defp own_turn?(opts), do: Enum.any?([:schedule, :opening], &Keyword.has_key?(opts, &1))
+  defp own_turn?(opts), do: Enum.any?([:schedule, :news, :opening], &Keyword.has_key?(opts, &1))
+
+  # A turn runs or waits here, or is owed to what the thread's program
+  # began. What the program merely left running is no turn.
+  defp at_work?(%{queue: [], pages: [], program: program} = state),
+    do: busy?(state) or match?(%{woke: woke} when woke != false, program)
+
+  defp at_work?(_state), do: true
 
   # A `client_id` that already opened a turn is offered as that turn's
   # opener again, never as a steer of it or a turn behind it: the tape
@@ -1282,7 +1302,7 @@ defmodule Aqua.Runner do
   end
 
   # A person's line is theirs; anything an agent sends is the agent's; a
-  # schedule's line, sent for its person, and any other the server writes
+  # schedule's line or news, sent for its person, and any other the server writes
   # for them (`servers?/1`) are in the server's voice.
   defp message(ctx, text, opts, addressee) do
     sent_by = Keyword.get(opts, :sent_by, Admission.person())
@@ -1303,7 +1323,7 @@ defmodule Aqua.Runner do
 
   defp author(ctx, sent_by, opts) do
     cond do
-      Keyword.has_key?(opts, :schedule) or servers?(opts) ->
+      Enum.any?([:schedule, :news], &Keyword.has_key?(opts, &1)) or servers?(opts) ->
         Prima.Author.system()
 
       sent_by == Admission.person() ->
@@ -1468,6 +1488,11 @@ defmodule Aqua.Runner do
       state -> next(state)
     end
     |> count_told(told)
+  end
+
+  defp next(%{queue: [], pages: [], news_waits: true} = state) do
+    Tape.wake_crew(state.ctx)
+    next(%{state | news_waits: false})
   end
 
   defp next(%{queue: [], pages: []} = state), do: touch(state)

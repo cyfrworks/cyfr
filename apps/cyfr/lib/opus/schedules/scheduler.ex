@@ -2180,6 +2180,35 @@ defmodule Opus.Schedules.Scheduler do
     do: record_news(instance, finished, schedule, output)
 
   @doc """
+  Say on its schedule that the `news` the run of `occurrence_id` found was
+  told nobody, for the `reason` given: as a failed run is said, on the row
+  and in its person's notices. The schedule no longer holds the news as
+  told (`Arca.CronSchedule.news_untold/5`), so the next run that finds it
+  tells it, or says again that it cannot. A schedule or an occurrence gone
+  meanwhile has nobody to say it to.
+  """
+  @spec news_untold(Prima.Actor.t(), String.t(), String.t(), String.t()) :: :ok
+  def news_untold(%Prima.Actor{} = actor, occurrence_id, news, reason) do
+    said = "Its news was told nobody: " <> reason
+
+    with {:ok, occurrence} <- ScheduleOccurrences.get(actor, occurrence_id),
+         {:ok, schedule} <-
+           CronSchedule.news_untold(actor, occurrence.schedule_id, news, said, occurrence_id) do
+      Changes.changed(actor, schedule.id)
+      ctx = context_of(actor.instance, schedule)
+      emit_schedule_failed(schedule, ctx, said, occurrence, occurrence.execution_id)
+    else
+      {:error, unsaid} ->
+        Logger.warning(
+          "[Opus.Schedules.Scheduler] occurrence #{occurrence_id}'s news was told nobody " <>
+            "(#{reason}), and its schedule does not say so: #{inspect(unsaid)}"
+        )
+    end
+
+    :ok
+  end
+
+  @doc """
   End the occurrence a turn of Aqua ran for a schedule's line, through the
   one ending (`end_occurrence/7`), and say it: the completed or failed
   event, so the schedule's attention item comes or goes as for a
@@ -2419,10 +2448,22 @@ defmodule Opus.Schedules.Scheduler do
   # removal; any other end as a change. A once schedule the person deleted
   # while its turn ran is announced removed a second time, which a reader
   # takes as the removal it already has.
+  # The end of a schedule that wakes may have recorded news, whose consumer
+  # is woken to look (`Aqua.Crew`); its tick finds what a lost wake left.
   defp announce_end(actor, schedule_id) do
-    case CronSchedule.get(actor, schedule_id) do
+    row = CronSchedule.get(actor, schedule_id)
+
+    case row do
       {:ok, %{once: true, status: "deleted"} = row} -> Changes.removed(actor, row)
       _otherwise -> Changes.changed(actor, schedule_id)
+    end
+
+    with {:ok, %{wake: true}} <- row do
+      Cyfr.Bus.broadcast_global(
+        actor.instance,
+        Cyfr.Bus.crew_deliveries(),
+        Cyfr.Bus.CrewPending.new(actor)
+      )
     end
   end
 

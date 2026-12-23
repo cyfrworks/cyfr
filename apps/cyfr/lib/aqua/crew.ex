@@ -81,6 +81,17 @@ defmodule Aqua.Crew do
   delivers nothing; a delivery in flight when it goes lands nothing
   (`Arca.TurnStorage.accept_message/3`).
 
+  And it wakes a schedule's thread with what its reagent found
+  (`schedule_news`, written by the end of the run that found it): a turn
+  of the schedule's person, opened as its line is
+  (`Aqua.ScheduleTurns.send_news/4`). News waits here, never as a turn
+  behind another: while the thread's runner refuses it (`:busy`) it is
+  pending, and of a schedule's pending news the newest alone is told, the
+  older receipted `superseded`. News of a schedule deleted since, or that
+  no longer wakes, is told nobody; one refused for good is said on its
+  schedule, which then holds it as told to nobody
+  (`Opus.schedule_news_untold/4`).
+
   And it tells Aqua what a thread's canvas sent but its changes of params
   alone, which Aqua reads with the card (`card_send`, written by
   `Arca.Cards.send/3`; `Prima.TinctureWire.told?/1`): once the thread's
@@ -161,6 +172,7 @@ defmodule Aqua.Crew do
 
   @consumer "crew_delivery"
   @kinds [
+    "schedule_news",
     "crew_request",
     "crew_reply",
     "workspace_open",
@@ -1155,7 +1167,8 @@ defmodule Aqua.Crew do
           instance: actor.instance,
           athanor_id: actor.athanor_id,
           claim: claim,
-          slot: slot
+          slot: slot,
+          newest: newest(records)
         })
 
       worked(records, held)
@@ -1211,6 +1224,14 @@ defmodule Aqua.Crew do
 
   defp count(counts, outcome), do: Map.update(counts, outcome, 1, &(&1 + 1))
 
+  # The newest pending news of each schedule: a kind's records come oldest
+  # first.
+  defp newest(records) do
+    for %{kind: "schedule_news"} = record <- records,
+        into: %{},
+        do: {record.snapshot["schedule_id"], record.source_id}
+  end
+
   # The records that must land in order: a room's requests to one member,
   # and the replies to one room.
   defp lane(%Prima.OutboxRecord{kind: "crew_request", snapshot: snapshot}),
@@ -1218,6 +1239,10 @@ defmodule Aqua.Crew do
 
   defp lane(%Prima.OutboxRecord{kind: "crew_reply", snapshot: snapshot}),
     do: {:reply, snapshot["asking_thread_id"]}
+
+  # A schedule's news one at a time.
+  defp lane(%Prima.OutboxRecord{kind: "schedule_news", snapshot: snapshot}),
+    do: {:news, snapshot["schedule_id"]}
 
   # A workspace thread's openings in order.
   defp lane(%Prima.OutboxRecord{kind: "workspace_open", snapshot: snapshot}),
@@ -1237,6 +1262,20 @@ defmodule Aqua.Crew do
 
   # `{:ok, outcome}` once its receipt is written, `{:wait, reason}` for a
   # refusal that may pass, or `{:stop, reason}`: the claim is lost.
+  defp work(%Prima.OutboxRecord{kind: "schedule_news", snapshot: snapshot} = record, held) do
+    actor = Prima.Actor.in_athanor(held.instance, held.athanor_id)
+    newest = held.newest[snapshot["schedule_id"]]
+
+    case Arca.CronSchedule.get(actor, snapshot["schedule_id"]) do
+      _any when newest != record.source_id -> receipted(record, "superseded", held)
+      {:ok, %{once: false, status: "deleted"}} -> receipted(record, "refused", held)
+      {:ok, %{wake: false}} -> receipted(record, "refused", held)
+      {:ok, _wakes} -> news(actor, record, held)
+      {:error, :not_found} -> receipted(record, "refused", held)
+      {:error, reason} -> {:wait, reason}
+    end
+  end
+
   defp work(%Prima.OutboxRecord{kind: "crew_request", snapshot: snapshot} = record, held) do
     with {:ok, ctx} <- continuation(held.instance, record),
          {:ok, request} <- request_row(ctx, snapshot["request_id"]),
@@ -1702,6 +1741,33 @@ defmodule Aqua.Crew do
     prefix <> digest
   end
 
+  # News refused for good is said on its schedule before its receipt is
+  # written: a crash between the two says it again.
+  defp news(actor, %Prima.OutboxRecord{snapshot: snapshot} = record, held) do
+    receipt = receipt(record, held, "applied")
+
+    case Aqua.ScheduleTurns.send_news(held.instance, held.athanor_id, snapshot, receipt) do
+      {:ok, _accepted} ->
+        {:ok, "applied"}
+
+      {:error, :receipted} ->
+        {:ok, "applied"}
+
+      {:error, lost} when lost in [:taken, :lapsed] ->
+        {:stop, lost}
+
+      {:error, reason} ->
+        case Aqua.ScheduleTurns.for_good(reason) do
+          {:ok, said} ->
+            :ok = Opus.schedule_news_untold(actor, record.source_id, snapshot["news"], said)
+            receipted(record, "refused", held)
+
+          :may_pass ->
+            {:wait, reason}
+        end
+    end
+  end
+
   # A send's answer: landed with its receipt, a receipt already there, a
   # lost claim, a refusal that may pass, or one that cannot.
   defp delivered({:ok, _accepted}, outcome, _cannot), do: {:ok, outcome}
@@ -1769,30 +1835,30 @@ defmodule Aqua.Crew do
   end
 
   # The receipt alone, under the claim and this member's slot.
-  defp refused(
-         %Prima.OutboxRecord{} = record,
-         reason,
-         %{instance: instance, claim: claim, slot: slot}
-       ) do
+  defp refused(%Prima.OutboxRecord{} = record, reason, held) do
     if undeliverable?(reason) do
       Logger.info(
         "[Aqua.Crew] the #{record.kind} of #{record.source_kind} #{record.source_id} is " <>
           "undeliverable: #{inspect(reason)}"
       )
 
-      case Arca.ConsumerReceipts.record(
-             Prima.Actor.in_athanor(instance, record.athanor_id),
-             claim,
-             slot,
-             receipt_of(record, "refused")
-           ) do
-        :ok -> {:ok, "refused"}
-        {:error, :receipted} -> {:ok, "refused"}
-        lost when lost in [:taken, :lapsed] -> {:stop, lost}
-        {:error, reason} -> {:stop, reason}
-      end
+      receipted(record, "refused", held)
     else
       {:wait, reason}
+    end
+  end
+
+  defp receipted(record, outcome, %{instance: instance, claim: claim, slot: slot}) do
+    case Arca.ConsumerReceipts.record(
+           Prima.Actor.in_athanor(instance, record.athanor_id),
+           claim,
+           slot,
+           receipt_of(record, outcome)
+         ) do
+      :ok -> {:ok, outcome}
+      {:error, :receipted} -> {:ok, outcome}
+      lost when lost in [:taken, :lapsed] -> {:stop, lost}
+      {:error, reason} -> {:stop, reason}
     end
   end
 

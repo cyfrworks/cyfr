@@ -91,6 +91,7 @@ defmodule Opus.Schedules.NewsTest do
       ]
 
       script!(Enum.map(answers, &{:output, %{"ok" => &1}}))
+      :ok = Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.crew_deliveries())
 
       # Each run under a scheduler of its own, as after a restart.
       seen =
@@ -107,6 +108,9 @@ defmodule Opus.Schedules.NewsTest do
                ["red on main"],
                ["red on main", "green on main"]
              ]
+
+      # Its delivery is woken after each end, to look.
+      for _answer <- answers, do: assert_received(%Cyfr.Bus.CrewPending{})
 
       user = ctx.user_id
       id = row.id

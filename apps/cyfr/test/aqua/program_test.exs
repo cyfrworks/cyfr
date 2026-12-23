@@ -8443,6 +8443,34 @@ defmodule Aqua.ProgramTest do
       completed!(ctx, own.id)
     end
 
+    test "holds back no news of a schedule's while its work runs on, and is not ended by it",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      _first = left_running!(ctx, thread, row, fake)
+      flush_sessions()
+
+      assert {:ok, %{admitted: :turn, turn_id: woken}} =
+               Aqua.Runner.send_message(
+                 %{ctx | origin: :schedule},
+                 thread.id,
+                 "red on main",
+                 :no_chat,
+                 news: true,
+                 payload: %{"schedule" => %{"id" => "s1", "name" => "watch", "news" => true}}
+               )
+
+      assert %{"t" => "work", "work" => ^woken} = accept_next!(fake, row)
+      %{"t" => "post"} = sent()
+      [input] = inputs(ctx, %{id: woken})
+      say(fake, row, accepted(input))
+      say(fake, row, said(%{id: woken}, "msg_2", "I will look."))
+      say(fake, row, idle(%{id: woken}, [input.id]))
+      completed!(ctx, woken)
+
+      assert behind(ctx, thread) == @left
+      assert thread_says(ctx, thread) == []
+      refute_received {:session, "open", _wire, _fields}
+    end
+
     # The turn is held twice: its loop as the program is idle, and its attendant
     # until the turn is completed and the loop asks for its end. What the program
     # says meanwhile waits before that word or behind it.

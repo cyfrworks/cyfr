@@ -575,7 +575,7 @@ defmodule Aqua.Prompt do
         "you know the answer, or else give the person your recommendation in one line and " <>
         "end your turn, and when they answer, hand their words to that member with " <>
         "`crew.ask`, as they are. When the person must decide a member's question, ask them " <>
-        "yourself, and you may offer its choices as your own. A schedule's line that opens " <>
+        "yourself, and you may offer its choices as your own. A schedule's line or news that opens " <>
         "with \"<member> set this schedule:\" is that member's wake: hand it to that member " <>
         "with `crew.ask`, its text as the task.\n",
       Enum.map(members, fn member ->
