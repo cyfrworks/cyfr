@@ -1391,8 +1391,11 @@ like any entry. From then on the copy is the athanor's — served from its tree,
 counted in its storage. The shipped reagents are `r:local.openai` 2.0.3 and
 `r:local.openrouter` 2.0.4 (the [model reagents](#the-model-reagents-modelchat)),
 `r:local.http` 2.0.4 (reading the web: a page as Markdown, a raw request,
-a page's links and its metadata) and `r:local.files` 1.0.3 (text, bytes,
-lines, edits, globbing, searching and a tree in the athanor's storage).
+a page's links and its metadata), `r:local.files` 1.0.3 (text, bytes,
+lines, edits, globbing, searching and a tree in the athanor's storage) and
+`r:local.github-actions` 1.0.0 (how the runs of a pull request, a branch,
+a commit or one run stand on GitHub Actions, and the news in it for a
+schedule that waits).
 The rules:
 
 - **A release never changes an athanor's copy.** A newer shipped version
