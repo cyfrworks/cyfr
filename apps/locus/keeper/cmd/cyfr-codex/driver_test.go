@@ -108,7 +108,7 @@ func startDriverWith(t *testing.T, home string, command []string, set ...func(*b
 		f(c)
 	}
 	d := newDriver(command, c, home).(*driver)
-	d.socketName = fmt.Sprintf("cyfr-codex-test-%d-%d", os.Getpid(), sockets.Add(1))
+	d.socketName = filepath.Join(os.TempDir(), fmt.Sprintf("cyfr-codex-test-%d-%d", os.Getpid(), sockets.Add(1)))
 	s.d = d
 	stop := make(chan os.Signal)
 	over := make(chan struct{})

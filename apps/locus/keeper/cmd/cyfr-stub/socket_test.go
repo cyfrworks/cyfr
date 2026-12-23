@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ import (
 // driver is a test listener standing in for the brain driver's socket.
 func driver(t *testing.T) (string, *net.UnixListener) {
 	t.Helper()
-	name := fmt.Sprintf("cyfr-stub-test-%d-%s", os.Getpid(), t.Name())
+	name := filepath.Join(os.TempDir(), fmt.Sprintf("cyfr-stub-test-%d-%s", os.Getpid(), t.Name()))
 	l, err := toolsock.Listen(name)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -185,7 +186,7 @@ func TestSocketModeAnswersTwoCallsAtOnceEachItsOwn(t *testing.T) {
 }
 
 func TestSocketModeWithNoDriverAnswersThatCyfrsToolsAreNotReachable(t *testing.T) {
-	s := startStub(t, fmt.Sprintf("cyfr-stub-test-%d-none", os.Getpid()))
+	s := startStub(t, filepath.Join(os.TempDir(), fmt.Sprintf("cyfr-stub-test-%d-none", os.Getpid())))
 	s.send(t, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"files","arguments":{}}}`)
 	if text, isError := textOf(t, s.next(t)); !isError || text != unreachable {
 		t.Fatalf("a call with no driver: %q %v", text, isError)
@@ -207,7 +208,7 @@ func TestSocketModeWithNoDriverAnswersThatCyfrsToolsAreNotReachable(t *testing.T
 }
 
 func TestAnythingButAToolsRequestIsAnsweredWithoutTheDriver(t *testing.T) {
-	s := startStub(t, fmt.Sprintf("cyfr-stub-test-%d-none", os.Getpid()))
+	s := startStub(t, filepath.Join(os.TempDir(), fmt.Sprintf("cyfr-stub-test-%d-none", os.Getpid())))
 	for _, c := range []struct {
 		message string
 		code    float64

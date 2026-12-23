@@ -106,7 +106,7 @@ func startDriverWith(t *testing.T, p *profile, home string, set ...func(*driver)
 	c := brainwire.NewConn(p.name, outW, s.stderr)
 	s.d = newDriver(p, c.Runs(programOf(p), []string{os.Args[0]}, home), c)
 	s.d.offerWait = time.Second
-	s.d.socketName = fmt.Sprintf("cyfr-acp-test-%d-%d", os.Getpid(), sockets.Add(1))
+	s.d.socketName = filepath.Join(os.TempDir(), fmt.Sprintf("cyfr-acp-test-%d-%d", os.Getpid(), sockets.Add(1)))
 	for _, f := range set {
 		f(s.d)
 	}
@@ -1695,7 +1695,7 @@ func TestAListingNotHandedDoesNotStart(t *testing.T) {
 	s.send(startCommand("", map[string]any{}, big))
 	var conn net.Conn
 	for deadline := time.Now().Add(10 * time.Second); conn == nil && time.Now().Before(deadline); {
-		if c, err := net.Dial("unix", "@"+s.d.socketName); err == nil {
+		if c, err := net.Dial("unix", s.d.socketName); err == nil {
 			conn = c
 		}
 	}
