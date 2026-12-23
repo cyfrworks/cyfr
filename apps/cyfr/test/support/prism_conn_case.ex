@@ -575,6 +575,35 @@ defmodule PrismWeb.ConnCase do
   end
 
   @doc """
+  Every update `view` sends its page while `told` runs, whole: what is
+  drawn again and the events beside it, as they go over the socket. The
+  page's session is held fresh as in a running CYFR, since each reading of
+  it draws the page again and the suite reads it at every message.
+  """
+  def updates_sent(%{pid: pid} = view, told) do
+    Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 600_000)
+    _ = Phoenix.LiveViewTest.render(view)
+    1 = :erlang.trace(pid, true, [:send])
+    told.()
+    _ = Phoenix.LiveViewTest.render(view)
+    1 = :erlang.trace(pid, false, [:send])
+    delivered = :erlang.trace_delivered(pid)
+    receive do: ({:trace_delivered, ^pid, ^delivered} -> updates_heard(pid))
+  end
+
+  defp updates_heard(pid) do
+    receive do
+      {:trace, ^pid, :send, %Phoenix.Socket.Message{event: "diff", payload: update}, _to} ->
+        [update | updates_heard(pid)]
+
+      {:trace, ^pid, :send, _other, _to} ->
+        updates_heard(pid)
+    after
+      0 -> []
+    end
+  end
+
+  @doc """
   Reload the tincture registry's rows of `athanor_id` against the database
   as it now stands. The registry is one server-wide process, so it is
   allowed the test's checkout while the test holds one; from an `on_exit`

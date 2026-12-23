@@ -54,15 +54,26 @@ function ensureMarkedConfig() {
 
 // The configured parse step: marked's HTML with highlighted code and links
 // that open apart, before the sanitizer. Its output is never put in the
-// page; renderMarkdownToHTML sanitizes it first. `flow` reads a single
-// line break as a space rather than a break.
+// page; cleanHTML sanitizes it first. `flow` reads a single line break as a
+// space rather than a break.
 export function parseMarkdown(raw, {flow = false} = {}) {
   ensureMarkedConfig()
   return marked.parse(raw, {breaks: !flow})
 }
 
-function renderMarkdownToHTML(raw, options) {
-  return DOMPurify.sanitize(parseMarkdown(raw, options), {
+// The same step in two, for an answer being written: a message's blocks,
+// and the HTML of some of them.
+export function readBlocks(raw) {
+  ensureMarkedConfig()
+  return marked.lexer(raw)
+}
+
+export function blocksHTML(blocks) {
+  return marked.parser(blocks)
+}
+
+export function cleanHTML(html) {
+  return DOMPurify.sanitize(html, {
     ALLOWED_TAGS: [
       "h1","h2","h3","h4","h5","h6","p","br","hr","blockquote",
       "ul","ol","li","a","strong","em","del","code","pre",
@@ -98,7 +109,7 @@ const MarkdownContent = {
     const raw = this.el.getAttribute("data-raw-content")
     if (!raw) return
     try {
-      this.el.innerHTML = renderMarkdownToHTML(raw, {flow: this.el.hasAttribute("data-flow")})
+      this.el.innerHTML = cleanHTML(parseMarkdown(raw, {flow: this.el.hasAttribute("data-flow")}))
       const base = this.el.getAttribute("data-link-base")
       if (base) resolveLinks(this.el, base)
     } catch (e) {

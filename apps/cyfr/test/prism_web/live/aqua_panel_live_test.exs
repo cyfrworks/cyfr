@@ -412,6 +412,47 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "a page opened in the middle of an answer draws all of it that is written, and is sent the rest",
+       %{conn: conn, me: me} do
+    {panel, _html} = open_panel(desktop!(conn))
+    pane = child!(panel, "aqua-panel-pane")
+
+    Cyfr.Test.ScriptedWorker.script([
+      {:emit, for(text <- ["Half ", "a "], do: %{"type" => "text.delta", "text" => text})},
+      {:probe, self()},
+      {:emit, [%{"type" => "text.delta", "text" => "thought"}]},
+      {:probe, self()},
+      model_reply("Half a thought")
+    ])
+
+    pane |> form("form", %{"message" => "think"}) |> render_submit()
+    assert_receive {:scripted_probe, worker, _}, 30_000
+
+    half = ~s([id*="-streaming-"][data-raw-content="Half a "][data-size="7"])
+
+    # The runner has heard what the pane that was open has, or hears it soon.
+    wait_until(fn ->
+      state = Aqua.thread_state(instance(), today!(me).id, me.athanor_id)
+      match?([%{text: "Half a "}], Aqua.stream_texts(state.partials))
+    end)
+
+    # The person's panel is open wherever they open the page again.
+    joined = desktop!(conn) |> child!("aqua-panel") |> child!("aqua-panel-pane")
+    assert has_element?(joined, half)
+
+    send(worker, :continue)
+    assert_receive {:scripted_probe, worker, _}, 30_000
+    assert_push_event(joined, "aqua:written", %{at: 7, size: 14, text: "thought"}, 5_000)
+    assert has_element?(joined, half)
+
+    send(worker, :continue)
+    settled_today!(me)
+    wait_until(fn -> has_element?(joined, ~s([data-raw-content="Half a thought"])) end)
+    refute has_element?(joined, ~s([id*="-streaming-"]))
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "asked what is unread in a shared thread, a turn reads it with threads and answers, and the person's read mark stays",
        %{conn: conn, me: me, team: team, user: user, other: other} do
     {:ok, _} =
@@ -2891,10 +2932,24 @@ defmodule PrismWeb.AquaPanelLiveTest do
       delta = Map.merge(turn, %{source: "aqua", step_id: "step_afloat", ordinal: 0})
       told.(:turn_fence, turn)
       told.(:delta, Map.merge(delta, %{seq: 1, text: "Half a "}))
-      told.(:delta, Map.merge(delta, %{seq: 2, text: "thought"}))
 
-      writing = ~s(#aqua-panel-afloat-writing [data-raw-content="Half a thought"])
-      wait_until(fn -> has_element?(panel, writing) end, 5_000, "the text being written")
+      # Drawn as it began, and sent what it grew by alone, as the thread's
+      # pane is.
+      id = "aqua-panel-afloat-streaming-step_afloat"
+      writing = "#aqua-panel-afloat-writing #" <> id
+      began = writing <> ~s([data-raw-content="Half a "][data-size="7"])
+      wait_until(fn -> has_element?(panel, began) end, 5_000, "the text being written")
+
+      sent =
+        updates_sent(panel, fn ->
+          told.(:delta, Map.merge(delta, %{seq: 2, text: "thought"}))
+        end)
+
+      assert sent == [%{e: [["aqua:written", %{id: id, at: 7, size: 14, text: "thought"}]]}]
+
+      render_hook(panel, "draw_answers", %{})
+      whole = %{id: id, at: 0, size: 14, text: "Half a thought"}
+      assert_push_event(panel, "aqua:written", ^whole)
 
       {:ok, row} =
         Aqua.Tape.append(me, today.id, %{
@@ -2909,6 +2964,46 @@ defmodule PrismWeb.AquaPanelLiveTest do
       refute has_element?(panel, writing)
 
       Cyfr.Test.Sandbox.end_views()
+    end
+
+    for {how, turned} <- [
+          {"the screen turns to another thread", :shown},
+          {"the day turns and has no thread yet", :day}
+        ] do
+      test "the text still being written goes as #{how}", %{conn: conn, me: me, mine: mine} do
+        zone = fn name ->
+          :ok =
+            Aqua.put_reading(Arca.Test.SuiteBoot.instance(), me.user_id, %{"time_zone" => name})
+        end
+
+        zone.("Etc/GMT+12")
+        work = workspace!(me, "Trip")
+        today = today!(me)
+        panel = child!(desktop!(conn), "aqua-panel")
+        _ = render(panel)
+        turn = %{turn_id: "turn_left", fence: 1}
+        delta = %{source: "aqua", step_id: "step_left", ordinal: 0, seq: 1, text: "Half a "}
+
+        for {kind, data} <- [turn_fence: turn, delta: Map.merge(turn, delta)] do
+          send(panel.pid, %Cyfr.Bus.ThreadEvent{
+            athanor_id: mine.id,
+            thread_id: today.id,
+            kind: kind,
+            data: data
+          })
+        end
+
+        writing = "#aqua-panel-afloat-writing [data-raw-content]"
+        assert has_element?(panel, writing)
+
+        case unquote(turned) do
+          :shown -> send(panel.pid, {:shown, work.id})
+          :day -> zone.("Pacific/Kiritimati")
+        end
+
+        wait_until(fn -> not has_element?(panel, writing) end, 5_000, "the text left going")
+        Cyfr.Test.Sandbox.end_views()
+      end
     end
 
     test "the line that makes today's thread floats, though the list announces the thread before the line lands",
