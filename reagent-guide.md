@@ -1299,7 +1299,7 @@ A run reaches what its version's manifest declares and nothing else: a call outs
 
 ## A Reagent on a Schedule
 
-A person puts any function of a reagent on a schedule (see the [Integration Guide](integration-guide.md)); the reagent declares nothing for it and is not told that a schedule runs it, nor whose. Its runs are ones nobody watches, so a line no answer covers stops the run there. The Schedules form therefore asks each line the manifest reaches, and each action it declares, before the first run: always for that schedule, or one time. A line whose host the manifest names by a pattern, and what a child reaches, are asked in the run.
+A person puts any function of a reagent on a schedule (see the [Integration Guide](integration-guide.md)); the reagent declares nothing for it and is not told that a schedule runs it, nor whose. Its runs are ones nobody watches, so a line no answer covers stops the run there. The Schedules form therefore asks each line the manifest reaches, and each action it declares, before the first run: always for that schedule, or for its next run alone. A line whose host the manifest names by a pattern, and what a child reaches, are asked in the run.
 
 **News.** A schedule can wake the thread it was set from, once for each piece of news its reagent finds. The function says so by its type alone: its answer is a record with a field `news: option<string>`, by itself or as the `ok` of a `result`.
 
@@ -1330,7 +1330,7 @@ The [Integration Guide](integration-guide.md) shows a schedule of it.
 - **`news` says how things stand now, whole**, not the last event. A newer text takes the place of one that still waits to be told, so whoever reads it must be able to act on it alone.
 - **The same standing gives the same text.** The schedule keeps the last text it told and tells only another one: a time, a count that moves or an order that changes in it wakes the thread at every run.
 - **Null while there is nothing to act on.** A null wakes nobody and forgets nothing: the text told before it is not told again after it.
-- **An `err` is no news.** It is why there is no answer, and it fails the run on the schedule, where its person sees it.
+- **An `err` is no news.** It is why there is no answer. On a schedule that wakes, it counts as a failed run, where its person sees it.
 - At most 4,000 characters are told. Aqua reads them as text from outside, never as the person's word.
 
 **Remembering between runs.** A run starts with nothing of the one before. To say what is new, keep nothing: answer how things stand, and the schedule compares. For anything else keep a file under `data/`: all of the athanor's runs of the reagent share it, two of them may overlap, and there is no write that depends on what was read, so give each thing followed a file of its own and write it whole.

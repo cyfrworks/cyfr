@@ -1191,8 +1191,8 @@ defmodule Arca.SchemaVocabularyTest do
   defp receipt(%{athanor: athanor}, outcome) do
     %{
       consumer: "crew_delivery",
-      source_kind: "schedule_occurrence",
-      source_id: id("occ"),
+      source_kind: "message",
+      source_id: id("msg"),
       source_revision: "2026-10-16T00:00:00.000000Z",
       athanor_id: athanor,
       outcome: outcome,

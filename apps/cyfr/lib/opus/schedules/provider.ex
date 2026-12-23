@@ -71,9 +71,9 @@ defmodule Opus.Schedules.Provider do
   ## A reagent that tells news
 
   A schedule whose function tells news (`Opus.Schedules.News`) may wake a
-  thread with it (`wake`): the news a run finds is recorded with the end
-  of that run, once for each new text (`Opus.Schedules.Scheduler`), and
-  starts a turn as a line for Aqua does. So its reagent, call, time and
+  thread with it (`wake`): the news a run finds waits on the schedule from
+  the end of that run (`Opus.Schedules.Scheduler`) until it is told, the
+  newest only, and starts a turn as a line for Aqua does. So its reagent, call, time and
   `wake` are its person's alone to change, as a line's are. `wake` of any
   other function is refused, at a create, an update and a re-resolve.
 
@@ -91,8 +91,8 @@ defmodule Opus.Schedules.Provider do
   member's alike, named by the call's turn lineage (`writer/2`). A key's call, a
   tincture's and any other caller is refused `:schedule_turns_by_person`, and
   the store holds the same rule in its write's transaction
-  (`Arca.CronSchedule.update/4`). Its name is a label, which the fire does
-  not say: renaming, pausing, resuming and deleting one are a schedule's
+  (`Arca.CronSchedule.update/4`). Its name is a label, by which the fire's
+  line and its news read: renaming, pausing, resuming and deleting one are a schedule's
   ordinary writes, as for any schedule (a key narrowed to named tools
   neither renames nor resumes one). No other agent is a schedule's
   reference, and an Aqua line has no version to re-resolve.
@@ -139,7 +139,8 @@ defmodule Opus.Schedules.Provider do
   row holds the cron expression naming that minute in UTC and `once`. It
   fires once, however late (`Arca.ScheduleOccurrences.claim/3`), and is
   removed when that occurrence's run ends, unless the schedule was given
-  another time since (`Arca.CronSchedule.record_run/4`). An update naming
+  another time since (`Arca.CronSchedule.record_run/5`), or
+  left news, which is told first. An update naming
   neither keeps a once schedule's cursor and a `cron_expression` makes it
   recurring. A pause ends a fire claimed and not yet started and puts its
   time back (`Arca.CronSchedule.update/4`), and a resume fires a once
@@ -365,7 +366,7 @@ defmodule Opus.Schedules.Provider do
               Arg.new("definition", :string,
                 required: true,
                 description:
-                  "The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, chat, overlapping runs or missed-run policy; a fire or a pause does not move it"
+                  "The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, wake, chat, overlapping runs or missed-run policy; a fire or a pause does not move it"
               )
             ],
             kind: :write,
@@ -642,6 +643,10 @@ defmodule Opus.Schedules.Provider do
           {:ok, updated} ->
             Opus.Schedules.Scheduler.update(ctx.instance, updated.id)
             Changes.changed(Sanctum.Context.actor(ctx), updated.id)
+
+            if schedule.untold && is_nil(updated.untold),
+              do: Changes.settled(Sanctum.Context.actor(ctx), updated)
+
             {:ok, format_schedule(updated)}
 
           {:error, reason} ->

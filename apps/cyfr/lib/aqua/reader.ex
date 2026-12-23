@@ -59,7 +59,8 @@ defmodule Aqua.Reader do
   with too: the card's key and title as the act's row kept them, then
   what was done. A card's own rows read as none: a model learns of cards
   from its own calls and from posts. A call's result row keeps its answer as it came and,
-  for a scroll or an outside answer, the frame it reads in
+  for a scroll, an outside answer or a thread's posts with a schedule's
+  news among them (`news_of/1`), the frame it reads in
   (`payload["frame"]`, `result/2`), so a shortened result keeps both of
   its frame's lines.
   """
@@ -518,11 +519,25 @@ defmodule Aqua.Reader do
 
   defp untaken?(_row, _reading), do: false
 
+  @doc """
+  The name of the schedule whose news `row` tells
+  (`Aqua.ScheduleTurns`), nil for any other row. Its words are what a
+  reagent brought from outside, wherever they are read again: never its
+  sender's, whom the turn it opened works for.
+  """
+  @spec news_of(Tape.row()) :: String.t() | nil
+  def news_of(row) do
+    case Tape.payload(row) do
+      %{"schedule" => %{"name" => name, "news" => true}} -> name
+      _none -> nil
+    end
+  end
+
   # A schedule's line, which its fire wrote for the person, names the
   # schedule (`Aqua.ScheduleTurns`), and so does its news, which is what
-  # its reagent brought from outside (`Aqua.Crew`); a canvas's message names the canvas
-  # (`Aqua.Crew`); any other line of the server's is its own
-  # (`Aqua.Nudge`).
+  # its reagent brought from outside (`news_of/1`); a canvas's message
+  # names the canvas (`Aqua.Crew`); any other line of the server's is its
+  # own (`Aqua.Nudge`).
   defp server_text(row, frames \\ nil) do
     case Tape.payload(row) do
       %{"schedule" => %{"id" => id, "name" => name, "news" => true} = set} ->

@@ -5950,7 +5950,7 @@ type QuestionSetArgs struct {
 	Line string `json:"line"`
 	// set: for an ask line, the digest of the action's name and title as you were shown them; for any other line, the SHA-256 of the line's text (64 lowercase hexadecimal characters)
 	DeclarationDigest string `json:"declaration_digest"`
-	// set: {effect: allow or deny, until: null or a UTC time, caller: any or a caller; any only for an ask line}
+	// set: {effect: allow or deny, until: null or a UTC time, caller: any or a caller; any only for an ask line; schedule:<id>/next for that schedule's next run alone}
 	Standing any `json:"standing"`
 	// For a credential or secret line's allow: the entry it uses, {vault_entry_id: an own entry's id} or {share_id: a share's id}
 	Entry Field[any] `json:"entry,omitzero"`
@@ -6920,7 +6920,7 @@ type ScheduleUpdateArgs struct {
 	MissedRuns Field[string] `json:"missed_runs,omitzero"`
 	// How many missed times one catch-up fires, 1 to 24 (create/update; required with catch_up, refused with skip; null is no limit)
 	CatchUpLimit Field[*int] `json:"catch_up_limit,omitzero"`
-	// The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, chat, overlapping runs or missed-run policy; a fire or a pause does not move it
+	// The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, wake, chat, overlapping runs or missed-run policy; a fire or a pause does not move it
 	Definition string `json:"definition"`
 }
 
@@ -18988,13 +18988,15 @@ func (answer *ThreadEventsAnswer) UnmarshalJSON(data []byte) error {
 }
 
 type ThreadEventsAnswerMessagesItem struct {
-	Id        string                                 `json:"id"`
-	Seq       Int                                    `json:"seq"`
-	Author    string                                 `json:"author"`
-	Kind      string                                 `json:"kind"`
-	Content   string                                 `json:"content"`
-	Status    *string                                `json:"status"`
-	SentBy    string                                 `json:"sent_by"`
+	Id      string  `json:"id"`
+	Seq     Int     `json:"seq"`
+	Author  string  `json:"author"`
+	Kind    string  `json:"kind"`
+	Content string  `json:"content"`
+	Status  *string `json:"status"`
+	SentBy  string  `json:"sent_by"`
+	// Whether its words came from outside: what a schedule's reagent found
+	Outside   bool                                   `json:"outside"`
 	ReplyTo   *string                                `json:"reply_to"`
 	Outcome   *ThreadEventsAnswerMessagesItemOutcome `json:"outcome"`
 	Workspace *string                                `json:"workspace"`
@@ -19183,6 +19185,8 @@ type ThreadSearchAnswerResultsItem struct {
 	Message string `json:"message"`
 	Seq     Int    `json:"seq"`
 	By      string `json:"by"`
+	// Whether its words came from outside: what a schedule's reagent found
+	Outside bool `json:"outside"`
 	// ISO 8601
 	At      string `json:"at"`
 	Snippet string `json:"snippet"`

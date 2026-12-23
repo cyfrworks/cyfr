@@ -838,18 +838,30 @@ defmodule PrismWeb.EntryLive do
       assign(assigns, :verb, if(assigns.answer.effect == "allow", do: "Allowed", else: "Denied"))
 
     ~H"""
-    {@verb} {when_words(@answer.caller, @names)}, {if @answer.until, do: "until", else: "always"}
+    {@verb} {when_words(@answer.caller, @names)}{lasting(@answer)}
     <.local_time at={@answer.until} data-test="permission-until" />
     """
   end
 
   # Who an answer is for, as a clause: "when you start it", "when the
-  # assistant Aqua starts it"; a schedule, webhook or API key by the name
-  # the person reads for it, as a question card names it.
+  # assistant Aqua starts it", "in one run of the schedule nightly"; a
+  # schedule, webhook or API key by the name the person reads for it, as a
+  # question card names it.
   defp when_words("person", _names), do: "when you start it"
 
-  defp when_words(caller, names),
-    do: "when #{Question.caller_words(caller, Map.get(names, caller))} starts it"
+  defp when_words(caller, names) do
+    words = Question.caller_words(caller, Map.get(names, caller))
+    if one_run?(caller), do: "in #{words}", else: "when #{words} starts it"
+  end
+
+  defp lasting(%{until: nil, caller: caller}), do: if(one_run?(caller), do: "", else: ", always")
+  defp lasting(_until), do: ", until"
+
+  defp one_run?(caller) do
+    with {:ok, {:schedule, id}} <- Prima.Question.Caller.decode(caller),
+         do: id |> Prima.Question.Caller.schedule() |> elem(1),
+         else: (_other -> false)
+  end
 
   # A declared action's line: `ask <name>`.
   defp ask_line(%{name: name}), do: Line.encode({:ask, name})

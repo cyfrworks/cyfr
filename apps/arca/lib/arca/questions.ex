@@ -69,7 +69,11 @@ defmodule Arca.Questions do
   an answer given for `r:alice.x` never answers `t:alice.x`, and every
   read, match and deletion of answers names it. A new answer with the
   same identity replaces the old one; a deny for any caller also deletes
-  that line's allows for single callers, in the same transaction. An entry's answers
+  that line's allows for single callers, in the same transaction, and an
+  answer for every run of a schedule those for one run alone
+  (`Prima.Question.Caller.one_run/2`), which is given its run by the claim
+  of the schedule's next occurrence (`one_run!/3`) and goes at its end
+  (`run_over!/2`). An entry's answers
   go in the transaction of its person's uninstall of its last installed
   release of its kind (`Arca.EntryStorage.delete_entry/5`); an entry that
   only stops registering (its manifest or folder deleted, its unit pruned)
@@ -81,6 +85,7 @@ defmodule Arca.Questions do
   import Ecto.Query
 
   alias Arca.QueryHelpers
+  alias Prima.Question.Caller
 
   alias Arca.Schemas.{
     Athanor,
@@ -111,6 +116,9 @@ defmodule Arca.Questions do
 
   # What a write replaces on its identity: everything but the identity.
   @replaced [:id, :declaration_digest, :effect, :until, :answered_at, :question_ref]
+
+  # What follows a schedule's text in the caller of an answer for one run.
+  @one_run "/%"
 
   @typedoc "A question or a standing answer, as a plain map."
   @type row :: map()
@@ -819,7 +827,7 @@ defmodule Arca.Questions do
 
   # An answer for any caller covers every caller's question.
   defp of_caller(query, caller) do
-    if caller == Prima.Question.Caller.any(),
+    if caller == Caller.any(),
       do: query,
       else: where(query, [q], q.caller == ^caller)
   end
@@ -880,16 +888,18 @@ defmodule Arca.Questions do
        "COALESCE(vault_entry_id, ''), COALESCE(share_id, ''))"}
   end
 
-  # The line's answers of the other effect the answer `row` overrules: its
-  # caller's, and for a deny for any caller every caller's allows.
-  defp overruled(%{effect: "deny", caller: caller} = row) do
-    if caller == Prima.Question.Caller.any(),
+  # The line's answers the answer `row` overrules: its caller's of the other
+  # effect, whatever was given for one run of its caller alone, and for a
+  # deny for any caller every caller's allows.
+  defp overruled(%{effect: effect, caller: caller} = row) do
+    if effect == "deny" and caller == Caller.any(),
       do: from(a in same_line(row), where: a.effect == "allow"),
-      else: from(a in same_line(row), where: a.effect == "allow" and a.caller == ^caller)
+      else:
+        from(a in same_line(row),
+          where:
+            (a.effect != ^effect and a.caller == ^caller) or like(a.caller, ^(caller <> @one_run))
+        )
   end
-
-  defp overruled(%{effect: "allow", caller: caller} = row),
-    do: from(a in same_line(row), where: a.effect == "deny" and a.caller == ^caller)
 
   defp same_line(row) do
     from(a in QuestionAnswer,
@@ -933,21 +943,35 @@ defmodule Arca.Questions do
   def delete_standing(%Prima.Actor{}, _id), do: {:error, :no_athanor}
 
   @doc """
-  Remove, inside the caller's transaction, the standing answers for the
-  caller `caller` (its text) that end at a time: a schedule's "one time"
-  covers its first run by ending when its second is due, so a schedule
-  given another time (`Arca.CronSchedule.update/4`) asks again.
+  Give the standing answers for the next run of `schedule_id` to its
+  occurrence `occurrence_id`, inside the transaction that claims it: they
+  are that run's from then on, and no other's.
   """
-  @spec end_timed!(Prima.Actor.t(), String.t()) :: :ok
-  # arca:db-raise-ok inside the caller's transaction
-  def end_timed!(actor, caller) when athanor(actor) and is_binary(caller) do
-    QuestionAnswer
-    |> QueryHelpers.where_tenant(actor)
-    |> where([a], a.caller == ^caller and not is_nil(a.until))
+  @spec one_run!(Prima.Actor.t(), String.t(), String.t()) :: :ok
+  # arca:db-raise-ok inside the claim's transaction
+  def one_run!(actor, schedule_id, occurrence_id) when athanor(actor) do
+    schedule = Caller.encode({:schedule, schedule_id})
+
+    actor
+    |> of_one_run(Caller.one_run(schedule))
+    |> Arca.Repo.update_all(set: [caller: Caller.one_run(schedule, occurrence_id)])
+
+    :ok
+  end
+
+  @doc "Remove the standing answers given to an occurrence, inside the transaction that ends it."
+  @spec run_over!(Prima.Actor.t(), String.t(), String.t()) :: :ok
+  # arca:db-raise-ok inside the end's transaction
+  def run_over!(actor, schedule_id, occurrence_id) when athanor(actor) do
+    actor
+    |> of_one_run(Caller.one_run(Caller.encode({:schedule, schedule_id}), occurrence_id))
     |> Arca.Repo.delete_all()
 
     :ok
   end
+
+  defp of_one_run(actor, caller),
+    do: QuestionAnswer |> QueryHelpers.where_tenant(actor) |> where([a], a.caller == ^caller)
 
   @doc """
   Take the lock of the entries named `publisher` and `name` in the actor's

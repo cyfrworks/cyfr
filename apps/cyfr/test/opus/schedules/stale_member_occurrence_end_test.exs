@@ -69,7 +69,7 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
 
       assert {:error, :not_owner} =
                ScheduleOccurrences.finish(actor, occurrence.id, boot, nil, "completed",
-                 also: fn _finished ->
+                 also: fn _occurrence ->
                    send(test, :also_ran)
                    :ok
                  end
@@ -94,19 +94,19 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
                occurrences(actor, schedule.id)
     end
 
-    test "the scheduler's completion records no outcome and leaves the occurrence open", %{
+    test "the scheduler's completion leaves no news and leaves the occurrence open", %{
       actor: actor,
       schedule: schedule,
       occurrence: occurrence,
       boot: boot
     } do
       assert {:error, :not_owner} =
-               Scheduler.complete(instance(), schedule, occurrence, "exec_done", %{"ran" => true})
+               Scheduler.complete(instance(), occurrence, "exec_done", "red on main")
 
       assert [%{state: "claimed", claimed_by: ^boot, ended_at: nil}] =
                occurrences(actor, schedule.id)
 
-      assert outcomes(occurrence.id) == []
+      assert {:ok, %{news: nil, run_count: 0}} = CronSchedule.get(actor, schedule.id)
     end
 
     test "a stale member's recovery takes nothing and ends nothing, and the successor's end stands",
@@ -121,14 +121,12 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
       assert {:ok, %{state: "claimed", claimed_by: ^boot, ended_at: nil}} =
                ScheduleOccurrences.get(actor, occurrence.id)
 
-      # ... and it ends nothing under its claim and files no outcome.
+      # ... and it ends nothing under its claim.
       assert {:error, :not_owner} =
                ScheduleOccurrences.finish(actor, occurrence.id, boot, nil, "completed")
 
       assert {:error, :not_owner} =
                ScheduleOccurrences.settle_dead(actor, occurrence.id, boot, nil)
-
-      assert outcomes(occurrence.id) == []
 
       # The successor, holding the slot, recovers the claim and ends it: the
       # open opening, which takes the row back at the next generation, since
@@ -164,15 +162,6 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
       assert {:ok, %{state: "completed", claimed_by: ^owner}} =
                ScheduleOccurrences.get(actor, occurrence.id)
     end
-  end
-
-  # The outcome records filed for one occurrence.
-  defp outcomes(occurrence_id) do
-    Arca.Repo.all(
-      from(r in Arca.Schemas.OutboxRecord,
-        where: r.source_kind == "schedule_occurrence" and r.source_id == ^occurrence_id
-      )
-    )
   end
 
   defp create_schedule(ctx) do

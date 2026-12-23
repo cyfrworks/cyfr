@@ -67,7 +67,7 @@ defmodule PrismWeb.SchedulesLive do
   whether news wakes Aqua, ticked until the person clears it; for any
   other it shows no tick and sends none. Under it, what the reagent's
   manifest reaches is asked as CYFR would ask it in the run, always for
-  this schedule or one time, nothing chosen
+  this schedule or for its next run alone, nothing chosen
   (`PrismWeb.SchedulePermissions`), so a first run need not stop at a
   question the person could answer here. The answers are written once the
   schedule is, and one that could not be is said in the schedule's row.
@@ -801,11 +801,27 @@ defmodule PrismWeb.SchedulesLive do
   # unversioned reference anew). Emptied arguments call the function
   # with none.
   defp update_args(socket, sched, params, cron) do
+    runs =
+      %{}
+      |> changed("input", input_of(params), f(sched, :input))
+      |> changed("reference", reference_of(params), f(sched, :reference))
+
     sched
     |> update_base(params, cron)
-    |> changed("wake", wakes?(socket, params), f(sched, :wake))
-    |> changed("input", input_of(params), f(sched, :input))
-    |> changed("reference", reference_of(params), f(sched, :reference))
+    |> Map.merge(runs)
+    |> waking(socket, params, f(sched, :wake), runs != %{})
+  end
+
+  # Whether news wakes, as the tick says where it shows, which is what the
+  # schedule says until the person moves it; off for another reagent or call
+  # that tells no news. An edit of anything else leaves it as it is.
+  defp waking(args, socket, params, was, runs_another?) do
+    cond do
+      tells_news?(socket, params) -> changed(args, "wake", params["wake"] != "false", was)
+      match?(%{functions: nil}, socket.assigns.facts) -> args
+      runs_another? -> changed(args, "wake", false, was)
+      true -> args
+    end
   end
 
   defp update_base(sched, params, cron) do
@@ -851,7 +867,8 @@ defmodule PrismWeb.SchedulesLive do
 
   # What the form shows of the reagent it names: the functions its entry
   # lists, whether each tells news, and what its manifest reaches for the
-  # schedule being made or edited. Read again when the form names another;
+  # schedule being made or edited; of the reagent an edited schedule runs,
+  # at the version it is pinned to. Read again when the form names another;
   # an entry that could not be read has none, and the save is refused in
   # the tool's words.
   defp fetch_facts(socket) do
@@ -867,11 +884,13 @@ defmodule PrismWeb.SchedulesLive do
   defp facts(_socket, ""), do: nil
 
   defp facts(socket, ref) do
-    with {:ok, entry} <- call_tool(socket, "entry.inspect", %{"reference" => ref}) do
-      editing = socket.assigns.editing
+    editing = socket.assigns.editing
+    unmoved? = editing != nil and f(editing, :reference) == ref
+    read = if unmoved?, do: f(editing, :resolved_reference), else: ref
 
+    with {:ok, entry} <- call_tool(socket, "entry.inspect", %{"reference" => read}) do
       {permissions, unread} =
-        case SchedulePermissions.read(socket, entry, ref, editing && f(editing, :schedule_id)) do
+        case SchedulePermissions.read(socket, entry, editing && f(editing, :schedule_id)) do
           {:ok, permissions} -> {permissions, nil}
           {:error, reason} -> {nil, error_message(reason)}
         end
@@ -1298,11 +1317,12 @@ defmodule PrismWeb.SchedulesLive do
   defp errors_words(count) when count == 1, do: "1 error"
   defp errors_words(count), do: "#{count} errors"
 
-  defp wake_hint(nil),
-    do: "Each piece of news starts one turn in your daily thread. No news, no turn."
+  defp wake_hint(room) do
+    thread = if room, do: "the thread that asked for this", else: "your daily thread"
 
-  defp wake_hint(_asked_or_set),
-    do: "Each piece of news starts one turn in the thread that asked for this. No news, no turn."
+    "It is told in #{thread} once nothing else runs there, the newest only, " <>
+      "and starts one turn. No news, no turn."
+  end
 
   @impl true
   def render(assigns) do
@@ -1437,13 +1457,14 @@ defmodule PrismWeb.SchedulesLive do
             hint="A JSON object. Leave empty for none."
             refusal={@refused[:args]}
           >
-            <.input
+            <textarea
               id="schedule-args"
               name="args"
-              value={@form[:args].value}
+              rows="3"
               placeholder='{"url":"https://example.com"}'
-              class="font-mono"
-            />
+              aria-describedby="schedule-args-refusal"
+              class={["w-full font-mono", field_class()]}
+            >{@form[:args].value}</textarea>
           </.form_field>
 
           <.tick_field

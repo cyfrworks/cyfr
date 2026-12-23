@@ -8,9 +8,11 @@ defmodule PrismWeb.SchedulePermissions do
   (`Prima.Question.Line.reached_by/1`) and each action it declares, with
   the choices its card has. "Always" is the person's standing answer for
   this schedule alone (`question.set`, its caller `schedule:<id>`); "One
-  time" is the same answer ending when the run after the next is due, so
-  that run asks again. Nothing is chosen for the person: a line left as it
-  is asks in the run, which stops there, nobody watching it.
+  time" is the same answer for its next run alone
+  (`Prima.Question.Caller.one_run/2`), so the run after it asks again.
+  Nothing is chosen for the person: a line left as it is asks in the run,
+  which ends there, nobody watching it, and what they answer then is for
+  the runs after it.
 
   A line that names its host by a pattern has no answer to give ahead,
   since the run names the host, and neither does what another reagent it
@@ -19,8 +21,10 @@ defmodule PrismWeb.SchedulePermissions do
 
   use Phoenix.Component
 
-  import PrismWeb.CoreComponents, only: [field_class: 0, field_refusal: 1]
+  import PrismWeb.CoreComponents, only: [field_class: 0, field_refusal: 1, local_time: 1]
   import PrismWeb.Ops, only: [call_tool: 3]
+
+  alias Prima.Question.Caller
 
   @always "always"
   @once "once"
@@ -28,19 +32,16 @@ defmodule PrismWeb.SchedulePermissions do
   @type t :: %{publisher: String.t(), name: String.t(), rows: [map()]}
 
   @doc """
-  The lines of the reagent `entry` (`entry.inspect`'s answer) at `ref`, for
+  The lines of the reagent `entry` (`entry.inspect`'s answer), for
   the schedule `schedule_id`, nil for one not made yet; or why they could
   not be read.
   """
-  @spec read(Phoenix.LiveView.Socket.t(), map(), String.t(), String.t() | nil) ::
+  @spec read(Phoenix.LiveView.Socket.t(), map(), String.t() | nil) ::
           {:ok, t()} | {:error, term()}
-  def read(socket, entry, ref, schedule_id) do
+  def read(socket, %{"entry_ref" => ref} = entry, schedule_id) do
     with {:ok, %{namespace: publisher, name: name}} <- Prima.EntryRef.parse(ref),
          {:ok, manifest} <- Prima.Manifest.decode_strict(entry["manifest"]),
-         {:ok, %{answers: answers}} <-
-           call_tool(socket, "question.answers", %{"publisher" => publisher, "name" => name}),
-         {:ok, rows} <-
-           Opus.schedule_asks(socket.assigns.context, manifest, answers, schedule_id) do
+         {:ok, rows} <- Opus.schedule_asks(socket.assigns.context, ref, manifest, schedule_id) do
       {:ok, %{publisher: publisher, name: name, rows: rows}}
     end
   end
@@ -70,18 +71,18 @@ defmodule PrismWeb.SchedulePermissions do
   def give(_socket, nil, _made, _params), do: []
 
   def give(socket, %{rows: rows} = permissions, made, params) do
-    caller = Prima.Question.Caller.encode({:schedule, made.schedule_id})
+    schedule = Caller.encode({:schedule, made.schedule_id})
 
     for row <- rows, lasts = chosen(row, params), reduce: [] do
       refused ->
-        until = if lasts == @once, do: run_after_next(made)
+        caller = if lasts == @once, do: Caller.one_run(schedule), else: schedule
 
         args = %{
           "publisher" => permissions.publisher,
           "name" => permissions.name,
           "line" => row.line,
           "declaration_digest" => row.digest,
-          "standing" => %{"effect" => "allow", "until" => until, "caller" => caller}
+          "standing" => %{"effect" => "allow", "until" => nil, "caller" => caller}
         }
 
         named = if entry = entry(row, params), do: Map.put(args, "entry", entry), else: args
@@ -94,27 +95,10 @@ defmodule PrismWeb.SchedulePermissions do
             refused ++
               [
                 "Not allowed yet, to #{row.words}: #{Sanctum.Refusals.render(reason)}. " <>
-                  "Its run asks you."
+                  "Its run will ask you."
               ]
         end
     end
-  end
-
-  # When the run after the next is due: the next as the schedule says, or,
-  # for a paused one that says none, as its time says from now.
-  defp run_after_next(%{cron_expression: cron, next_run_at: next}) do
-    first =
-      case next && DateTime.from_iso8601(next) do
-        {:ok, at, _offset} -> at
-        _none -> fires_after(cron, DateTime.utc_now())
-      end
-
-    cron |> fires_after(first) |> DateTime.to_iso8601()
-  end
-
-  defp fires_after(cron, from) do
-    {:ok, at} = Opus.fires_after(cron, from)
-    at
   end
 
   defp chosen(%{stands: nil, key: key} = row, params) do
@@ -157,8 +141,9 @@ defmodule PrismWeb.SchedulePermissions do
     >
       <legend class="px-1 text-note font-semibold text-text-primary">What it may do</legend>
       <p class="max-w-prose-line text-note text-text-muted">
-        CYFR asks you before {@permissions.name} does any of these. Answer here, or its run stops
-        there and waits for you. One time covers its next run alone; the run after it asks again.
+        CYFR asks you before {@permissions.name} does any of these. A run that has to ask ends there,
+        and your answer counts for the runs after it. Answer here, and it need not ask. One time
+        covers its next run alone.
       </p>
       <div
         :for={row <- @permissions.rows}
@@ -170,14 +155,15 @@ defmodule PrismWeb.SchedulePermissions do
           for={"permit-" <> row.key}
           class="min-w-0 text-note text-text-primary [overflow-wrap:anywhere]"
         >
-          To {row.words}
+          To {row.words}<span :if={key = only_key(row)}>, with {key}</span>
+          <span :if={optional?(row)} class="block text-text-muted">Optional: {row.need.reason}</span>
         </label>
         <p
           :if={said(row)}
           class="text-note text-text-secondary"
           data-test="schedule-permission-stands"
         >
-          {said(row)}
+          {said(row)}<.local_time :if={is_map(row.stands)} at={row.stands.until} />
         </p>
         <div :if={!said(row)} class="flex flex-wrap items-center gap-2">
           <select
@@ -220,10 +206,26 @@ defmodule PrismWeb.SchedulePermissions do
 
   defp choices, do: [{@always, "Always, for this schedule"}, {@once, "One time"}]
 
-  defp said(%{stands: :always}), do: "Allowed, always"
-  defp said(%{stands: :once}), do: "Allowed for its next run"
-  defp said(%{stands: :never}), do: "Never allowed"
+  # The one key that fits, which an answer here lets it use.
+  defp only_key(%{entries: [only]}), do: only.name
+  defp only_key(_row), do: nil
+
+  # A key the reagent's manifest says it can do without.
+  defp optional?(%{need: %{required: false}}), do: true
+  defp optional?(_row), do: false
+
+  defp said(%{stands: %{effect: effect, until: until, one_run: one_run}}) do
+    case {if(effect == "allow", do: "Allowed", else: "Not allowed"), until, one_run} do
+      {verb, _until, true} -> verb <> " in its next run"
+      {verb, nil, false} -> verb <> ", always"
+      {verb, _until, false} -> verb <> " until "
+    end
+  end
+
   defp said(%{stands: :in_run}), do: "Asked in the run, by the host it names"
-  defp said(%{entries: []}), do: "Nothing in your vault fits; asked in the run"
+
+  defp said(%{entries: []} = row),
+    do: "No key in your vault fits" <> if(optional?(row), do: "", else: "; asked in the run")
+
   defp said(_row), do: nil
 end

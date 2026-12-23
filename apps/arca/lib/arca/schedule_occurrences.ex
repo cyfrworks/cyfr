@@ -105,7 +105,7 @@ defmodule Arca.ScheduleOccurrences do
   A `once` schedule's due time fires however late it is, under either
   policy, and the cursor clears: nothing of it is due again, and the
   write that records that occurrence's end removes the row
-  (`Arca.CronSchedule.record_run/4`): the occurrence records that it was
+  (`Arca.CronSchedule.record_run/5`): the occurrence records that it was
   claimed as a once fire (`once`).
 
   A due time older than the bound at claim was missed. Under `skip` it
@@ -198,7 +198,8 @@ defmodule Arca.ScheduleOccurrences do
 
                 true ->
                   move_cursor(athanor_id, id, cursor)
-                  insert_occurrence(athanor_id, id, due_for, row.once, claimant, now)
+                  actor = Prima.Actor.in_athanor(instance, athanor_id)
+                  insert_occurrence(actor, id, due_for, row.once, claimant, now)
               end
 
             :none ->
@@ -315,7 +316,7 @@ defmodule Arca.ScheduleOccurrences do
   # `(schedule_id, scheduled_for)`) is another claim's, and this one is
   # held: the transaction rolls back with the cursor unmoved.
   # arca:db-raise-ok inside the claim transaction
-  defp insert_occurrence(athanor_id, id, due_for, once, claimant, now) do
+  defp insert_occurrence(%{athanor_id: athanor_id} = in_athanor, id, due_for, once, claimant, now) do
     %ScheduleOccurrence{}
     |> ScheduleOccurrence.changeset(%{
       id: Prima.UUID7.generate_id("occ"),
@@ -329,8 +330,13 @@ defmodule Arca.ScheduleOccurrences do
     })
     |> Arca.Repo.insert()
     |> case do
-      {:ok, row} -> row
-      {:error, _changeset} -> Arca.Repo.rollback(:held)
+      {:ok, row} ->
+        # What the schedule's person answered for its next run alone.
+        :ok = Arca.Questions.one_run!(in_athanor, id, row.id)
+        row
+
+      {:error, _changeset} ->
+        Arca.Repo.rollback(:held)
     end
   end
 
@@ -385,15 +391,18 @@ defmodule Arca.ScheduleOccurrences do
       when is_binary(athanor_id) and athanor_id != "" and is_binary(schedule_id) do
     Errors.bound!(actor)
 
-    {_ended, due} =
+    {_ended, ended} =
       from(o in ScheduleOccurrence,
         where: o.athanor_id == ^athanor_id and o.schedule_id == ^schedule_id,
         where: o.state == "claimed",
-        select: o.scheduled_for
+        select: {o.id, o.scheduled_for}
       )
       |> Arca.Repo.update_all(set: [state: "failed", ended_at: Arca.ServerMetaStorage.now!()])
 
-    due
+    for {id, due} <- ended do
+      :ok = Arca.Questions.run_over!(actor, schedule_id, id)
+      due
+    end
   end
 
   def end_unstarted!(%Prima.Actor{}, _schedule_id),
@@ -408,10 +417,9 @@ defmodule Arca.ScheduleOccurrences do
 
   `also:` (optional) is the higher owner's closure (`ARCHITECTURE.md`
   §4.4), run in the same transaction once the statement moved the row,
-  and handed what the finish read there: the occurrence as it now stands
-  and its schedule's row. It writes what follows from the end
-  (`Arca.Outbox.put!/2`), so the occurrence ends and its record lands
-  together or not at all. It answers `:ok`, or `{:error, reason}`, which
+  and handed the occurrence as it now stands. It writes what follows from
+  the end (`Arca.CronSchedule.record_run/5`), so both land together or
+  not at all. It answers `:ok`, or `{:error, reason}`, which
   rolls the finish back and is answered as it is; any other answer
   raises `ArgumentError`, which rolls it back too.
 
@@ -458,7 +466,7 @@ defmodule Arca.ScheduleOccurrences do
     Errors.on_file(actor, "ScheduleOccurrences.finish", fn ->
       ending(actor.instance, athanor_id, occurrence_id, fn ->
         with {:ok, 1} <- ended(query, state),
-             :ok <- ran(also, athanor_id, occurrence_id) do
+             :ok <- ran(also, actor, occurrence_id) do
           {:ok, 1}
         end
       end)
@@ -502,42 +510,18 @@ defmodule Arca.ScheduleOccurrences do
     |> Arca.Repo.one()
   end
 
-  # The owner's closure, run once the row moved and handed what the end
-  # read there; an end that carries none runs nothing.
-  defp ran(nil, _athanor_id, _occurrence_id), do: :ok
-
-  defp ran(also, athanor_id, occurrence_id) when is_function(also, 1),
-    do: also_ran(also.(finished(athanor_id, occurrence_id)))
-
-  # What the finish hands its closure, read in its transaction.
+  # What follows an occurrence's end, once its row moved: the answers its
+  # person gave for that run alone go, and the owner's closure, if the end
+  # carries one, runs, handed the occurrence as the transaction reads it.
   # arca:db-raise-ok inside the finish's transaction
-  defp finished(athanor_id, occurrence_id) do
+  defp ran(also, %{athanor_id: athanor_id} = actor, occurrence_id) do
     occurrence =
       ScheduleOccurrence
       |> Arca.Repo.get_by!(athanor_id: athanor_id, id: occurrence_id)
       |> Arca.Data.project()
 
-    schedule =
-      Arca.Repo.one!(
-        from(s in CronSchedule,
-          where: s.athanor_id == ^athanor_id and s.id == ^occurrence.schedule_id,
-          select:
-            map(s, [
-              :id,
-              :name,
-              :user_id,
-              :maker,
-              :thread_id,
-              :beside,
-              :once,
-              :wake,
-              :reference,
-              :input
-            ])
-        )
-      )
-
-    %{occurrence: occurrence, schedule: schedule}
+    :ok = Arca.Questions.run_over!(actor, occurrence.schedule_id, occurrence_id)
+    if also, do: also_ran(also.(occurrence)), else: :ok
   end
 
   defp also_ran(:ok), do: :ok
@@ -559,7 +543,7 @@ defmodule Arca.ScheduleOccurrences do
   taken over, with nothing moved).
 
   `also:` is `finish/6`'s: the owner's closure, run in the same
-  transaction once the row moved, handed what the end read there, its
+  transaction once the row moved, handed the occurrence, its
   refusal rolling the end back.
 
   Answers the state written, or `{:error, :stale}` when neither matched:
@@ -604,7 +588,7 @@ defmodule Arca.ScheduleOccurrences do
           end
 
         with {:ok, state} <- settled,
-             :ok <- ran(also, athanor_id, occurrence_id),
+             :ok <- ran(also, actor, occurrence_id),
              do: {:ok, state}
       end)
     end)
@@ -704,6 +688,21 @@ defmodule Arca.ScheduleOccurrences do
 
   def get(%Prima.Actor{}, _id), do: {:error, :no_athanor}
 
+  @doc "The occurrence the run `execution_id` was started for, or `:none`."
+  @spec of_execution(Prima.Actor.t(), String.t()) ::
+          {:ok, String.t()} | :none | {:error, :no_athanor | :database_error | :instance_closed}
+  def of_execution(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(execution_id) do
+    Errors.on_file(actor, "ScheduleOccurrences.of_execution", fn ->
+      from(o in ScheduleOccurrence, where: o.athanor_id == ^athanor_id, select: o.id)
+      |> of_run(execution_id)
+      |> Arca.Repo.one()
+      |> then(&if(&1, do: {:ok, &1}, else: :none))
+    end)
+  end
+
+  def of_execution(%Prima.Actor{}, _execution_id), do: {:error, :no_athanor}
+
   @doc "The schedule's occurrences within the actor's athanor, newest first."
   @spec list(Prima.Actor.t(), String.t(), keyword()) ::
           {:ok, [map()]} | {:error, :no_athanor | :database_error | :instance_closed}
@@ -761,8 +760,10 @@ defmodule Arca.ScheduleOccurrences do
 
   @doc """
   The live schedules (kind `schedule`, not deleted) `user_id` made in the
-  actor's athanor whose latest ended occurrence, by due time (the id
-  breaks a tie), is `failed` or `uncertain`, each as the schedule's `id`
+  actor's athanor that a person has to look at: the latest ended
+  occurrence, by due time (the id breaks a tie), is `failed` or
+  `uncertain`, or its news was told nobody and it has told none since
+  (`Arca.CronSchedule.news_refused/4`). Each is the schedule's `id`
   and `name` and that occurrence's `scheduled_for`, oldest first. An
   occurrence still claimed or started has not ended, so a failing
   schedule running again still reads failing until its run ends.
@@ -792,7 +793,8 @@ defmodule Arca.ScheduleOccurrences do
         on: s.id == o.schedule_id and s.athanor_id == o.athanor_id,
         where: o.athanor_id == ^athanor_id and s.athanor_id == ^athanor_id,
         where: s.kind == "schedule" and s.status != "deleted" and s.user_id == ^user_id,
-        where: o.state in ["failed", "uncertain"] and not exists(later),
+        where: o.state in ^@terminal and not exists(later),
+        where: o.state in ["failed", "uncertain"] or not is_nil(s.untold),
         order_by: [asc: o.scheduled_for, asc: o.id],
         select: %{id: s.id, name: s.name, scheduled_for: o.scheduled_for}
       )

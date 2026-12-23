@@ -341,6 +341,52 @@ defmodule Arca.ScheduleOccurrencesTest do
              )
   end
 
+  test "what was answered for the next run is the next claimed occurrence's alone, until it ends",
+       %{actor: actor} do
+    schedule = due!(actor)
+    next = Prima.Question.Caller.one_run("schedule:" <> schedule.id)
+
+    answer = fn line ->
+      {:ok, _} =
+        Arca.Questions.put_standing(
+          actor,
+          %{
+            publisher: "local",
+            kind: "r",
+            name: "test",
+            line: line,
+            declaration_digest: String.duplicate("a", 64),
+            caller: next,
+            effect: "allow",
+            until: nil
+          },
+          verify: fn -> :ok end
+        )
+    end
+
+    stand = fn ->
+      {:ok, rows} = Arca.Questions.standing(actor, actor.user_id, "local", "r", "test")
+      Enum.map(rows, &{&1.line, &1.caller})
+    end
+
+    answer.("ask first")
+    # Another schedule's claim takes nothing of it.
+    {:ok, _} = ScheduleOccurrences.claim(inst(), due!(actor), "node-a", cadence())
+    assert stand.() == [{"ask first", next}]
+
+    {:ok, first} = ScheduleOccurrences.claim(inst(), schedule, "node-a", cadence())
+    given = Prima.Question.Caller.one_run("schedule:" <> schedule.id, first.id)
+    assert stand.() == [{"ask first", given}]
+
+    # One given while it runs is for the run after it.
+    answer.("ask second")
+    ScheduleOccurrences.start!(actor, first.id, "node-a", "exec_1")
+    assert {:ok, first.id} == ScheduleOccurrences.of_execution(actor, "exec_1")
+    assert :none == ScheduleOccurrences.of_execution(actor, "exec_2")
+    {:ok, 1} = ScheduleOccurrences.finish(actor, first.id, "node-a", "exec_1", "completed")
+    assert stand.() == [{"ask second", next}]
+  end
+
   test "start! moves only the claimant's own occurrence: another claimant moves nothing", %{
     actor: actor
   } do

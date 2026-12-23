@@ -82,11 +82,6 @@ defmodule Opus.Schedules.Cron do
     end
   end
 
-  @doc "The first time after `from` that the cron expression `expr` fires."
-  @spec fires_after(String.t(), DateTime.t()) :: {:ok, DateTime.t()} | {:error, String.t()}
-  def fires_after(expr, %DateTime{} = from),
-    do: with({:ok, cron} <- parse(expr), do: next_run(cron, from))
-
   @doc """
   Given a parsed cron expression and a reference DateTime, returns the next fire time.
 

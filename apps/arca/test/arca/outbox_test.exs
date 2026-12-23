@@ -26,22 +26,17 @@ defmodule Arca.OutboxTest do
   defp actor(athanor), do: Arca.Test.Actor.in_athanor(athanor)
 
   defp record(athanor) do
-    Prima.OutboxRecord.schedule_news(%{
-      occurrence: %{
-        id: "occ_#{System.unique_integer([:positive])}",
-        athanor_id: athanor,
-        scheduled_for: ~U[2026-10-16 12:00:00.000001Z]
-      },
-      schedule: %{
-        id: "sched_1",
-        name: "nightly",
-        once: false,
-        user_id: "usr_1",
-        maker: "aqua",
-        thread_id: "thr_1",
-        beside: nil
-      },
-      news: "red on main"
+    Prima.OutboxRecord.crew_request(%{
+      athanor_id: athanor,
+      request_id: "msg_#{System.unique_integer([:positive])}",
+      inserted_at: ~U[2026-10-16 12:00:00.000001Z],
+      room_thread_id: "thr_room",
+      member: "reviewer",
+      task: "read the diff",
+      tools: nil,
+      options: %{},
+      person_id: "usr_1",
+      origin: :interactive
     })
   end
 
@@ -51,7 +46,7 @@ defmodule Arca.OutboxTest do
       |> Prima.OutboxRecord.source()
       |> Map.merge(%{consumer: "crew_delivery", outcome: outcome})
 
-  defp pending(athanor), do: Outbox.pending(actor(athanor), "crew_delivery", "schedule_news")
+  defp pending(athanor), do: Outbox.pending(actor(athanor), "crew_delivery", "crew_request")
 
   defp claim!(athanor, owner \\ "owner_outbox") do
     {:ok, claim} =
@@ -75,11 +70,11 @@ defmodule Arca.OutboxTest do
                | snapshot: Map.reject(record.snapshot, fn {_k, v} -> is_nil(v) end)
              }
 
-      assert read.snapshot["news"] == "red on main"
+      assert read.snapshot["task"] == "read the diff"
       assert read.source_revision == "2026-10-16T12:00:00.000001Z"
     end
 
-    test "of another occurrence is another record, whatever it says", %{
+    test "of another source is another record, whatever it says", %{
       athanor: athanor
     } do
       assert :ok = Outbox.put!(actor(athanor), record(athanor))
@@ -112,7 +107,7 @@ defmodule Arca.OutboxTest do
                Outbox.pending_athanors(
                  Arca.Test.SuiteBoot.instance(),
                  "crew_delivery",
-                 "schedule_news"
+                 "crew_request"
                )
 
       assert athanor in athanors and neighbour not in athanors
@@ -131,7 +126,7 @@ defmodule Arca.OutboxTest do
                Outbox.pending_athanors(
                  Arca.Test.SuiteBoot.instance(),
                  "crew_delivery",
-                 "schedule_news"
+                 "crew_request"
                )
 
       refute athanor in athanors

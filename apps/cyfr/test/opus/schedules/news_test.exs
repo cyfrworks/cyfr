@@ -4,9 +4,9 @@
 defmodule Opus.Schedules.NewsTest do
   @moduledoc """
   What a schedule that wakes its thread does with its reagent's answer:
-  news is recorded once for the thread, with the end of the run that found
-  it, and no news, the same news again, another schedule's answer and a
-  failed run record none.
+  news waits on the schedule from the end of the run that found it, whoever
+  writes that end, and no news, the news last told, another schedule's
+  answer and a failed run leave none.
   """
   use ExUnit.Case, async: false
 
@@ -77,57 +77,33 @@ defmodule Opus.Schedules.NewsTest do
       stage!(tags)
     end
 
-    test "records nothing without news, one record for news, none for the same again, one for other news",
+    test "leaves what differs from the last text told waiting, and wakes its sender for that alone",
          %{ctx: ctx} do
       row = schedule!(ctx)
+      :ok = Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.schedule_turns())
 
-      answers = [
-        %{"news" => nil},
-        %{"news" => "red on main"},
-        %{"news" => "red on main"},
-        %{"news" => nil},
-        %{"news" => "red on main"},
-        %{"news" => "green on main"}
+      looks = [
+        {nil, {nil, nil}},
+        {"red on main", {"red on main", nil}},
+        {"red on main", {nil, "red on main"}},
+        {nil, {nil, "red on main"}},
+        {"green on main", {"green on main", "red on main"}}
       ]
 
-      script!(Enum.map(answers, &{:output, %{"ok" => &1}}))
-      :ok = Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.crew_deliveries())
+      script!(for {news, _left} <- looks, do: {:output, %{"ok" => %{"news" => news}}})
 
       # Each run under a scheduler of its own, as after a restart.
-      seen =
-        for _answer <- answers do
-          %{state: "completed"} = fire!(ctx, row)
-          Enum.map(told(ctx), & &1["news"])
+      for {_news, {waiting, _told} = left} <- looks do
+        %{state: "completed"} = fire!(ctx, row)
+        assert news(ctx, row) == left
+
+        if waiting do
+          assert_received %Cyfr.Bus.ScheduleTurnDue{}
+          tell!(ctx, row, waiting)
         end
 
-      assert seen == [
-               [],
-               ["red on main"],
-               ["red on main"],
-               ["red on main"],
-               ["red on main"],
-               ["red on main", "green on main"]
-             ]
-
-      # Its delivery is woken after each end, to look.
-      for _answer <- answers, do: assert_received(%Cyfr.Bus.CrewPending{})
-
-      user = ctx.user_id
-      id = row.id
-
-      assert [
-               %{
-                 "schedule_id" => ^id,
-                 "name" => "watch-main",
-                 "once" => false,
-                 "person_id" => ^user,
-                 "maker" => "reviewer",
-                 "thread_id" => "thread_work",
-                 "beside" => "none",
-                 "news" => "red on main"
-               }
-               | _
-             ] = told(ctx)
+        refute_received %Cyfr.Bus.ScheduleTurnDue{}
+      end
     end
 
     test "whose reagent answers an error failed, said in its words, and tells nothing", %{
@@ -137,7 +113,7 @@ defmodule Opus.Schedules.NewsTest do
       script!([{:output, %{"err" => "GitHub said no"}}])
 
       assert %{state: "failed"} = fire!(ctx, row)
-      assert told(ctx) == []
+      assert news(ctx, row) == {nil, nil}
 
       assert {:ok, %{run_count: 0, error_count: 1, last_error: said}} =
                CronSchedule.get(actor(ctx), row.id)
@@ -163,38 +139,80 @@ defmodule Opus.Schedules.NewsTest do
           send(player, :continue)
         end)
 
-        assert told(ctx) == [], name
+        assert news(ctx, row) == {nil, nil}, name
         stop_supervised!(ScriptedWorker)
       end
     end
 
     # The run ended and its answer was kept; the server died before the
-    # occurrence was ended.
-    test "that ended as the server died is told by the next one, once", %{ctx: ctx} do
+    # occurrence was ended, and the next one ends it.
+    test "ends alike when its server died before writing the end", %{ctx: ctx} do
+      for {name, answer, state, change} <- [
+            {"news", %{"ok" => %{"news" => "red on main"}}, "completed", nil},
+            {"quiet", %{"ok" => %{"news" => nil}}, "completed", nil},
+            {"error", %{"err" => "GitHub said no"}, "failed", nil},
+            {"moved", %{"ok" => %{"news" => "red on main"}}, "completed", call(%{"n" => 1})}
+          ] do
+        row = schedule!(ctx, %{name: name})
+        script!([{:probe, self()}, {:output, answer}])
+
+        occurrence =
+          fire!(ctx, row, fn ->
+            assert_receive {:scripted_probe, player, _execution}, 10_000
+
+            if change,
+              do:
+                {:ok, _} =
+                  CronSchedule.update(actor(ctx), row.id, %{input: change}, by_person: true)
+
+            send(player, :continue)
+          end)
+
+        assert occurrence.state == state
+        ended = summary(ctx, row)
+        crashed!(row, occurrence)
+
+        for _restart <- 1..2 do
+          start_supervised!(Scheduler)
+          wait_until(fn -> occurrence(ctx, occurrence.id).state != "started" end, 15_000)
+          stop_supervised!(Scheduler)
+        end
+
+        assert {name, occurrence(ctx, occurrence.id).state} == {name, state}
+        assert {name, summary(ctx, row)} == {name, ended}
+        stop_supervised!(ScriptedWorker)
+      end
+    end
+
+    test "waits for the next recovery while its answer cannot be read, and is unknown once it is gone",
+         %{ctx: ctx} do
       row = schedule!(ctx)
       script!([{:output, %{"ok" => %{"news" => "red on main"}}}])
-      %{execution_id: execution, id: id} = fire!(ctx, row)
+      occurrence = fire!(ctx, row)
+      crashed!(row, occurrence)
+      Process.register(self(), __MODULE__.Offline)
+      Prima.Test.Env.put_app_env(:arca, :execution_payload_store, __MODULE__.Offline)
 
-      # As the crash left it: the run's row and answer kept, its occurrence
-      # still open under a server that is gone, and nothing told.
-      Arca.Repo.delete_all(Arca.Schemas.OutboxRecord)
+      start_supervised!(Scheduler)
+      assert_receive :answer_asked, 15_000
+      :sys.get_state(Scheduler)
+      stop_supervised!(Scheduler)
+      assert %{state: "started"} = occurrence(ctx, occurrence.id)
+      assert %{run_count: 0} = summary(ctx, row)
 
-      Arca.Repo.update_all(from(s in Arca.Schemas.CronSchedule, where: s.id == ^row.id),
-        set: [last_news: nil, run_count: 0]
-      )
+      # Reached again.
+      Process.unregister(__MODULE__.Offline)
+      start_supervised!(Scheduler)
+      wait_until(fn -> occurrence(ctx, occurrence.id).state == "completed" end, 15_000)
+      stop_supervised!(Scheduler)
+      assert news(ctx, row) == {"red on main", nil}
 
-      Arca.Repo.update_all(from(o in Arca.Schemas.ScheduleOccurrence, where: o.id == ^id),
-        set: [state: "started", claimed_by: "gone", ended_at: nil]
-      )
-
-      for _restart <- 1..2 do
-        start_supervised!(Scheduler)
-        wait_until(fn -> occurrence(ctx, id).state == "uncertain" end, 15_000)
-        stop_supervised!(Scheduler)
-      end
-
-      assert [%{"news" => "red on main"}] = told(ctx)
-      assert occurrence(ctx, id).execution_id == execution
+      crashed!(row, occurrence)
+      {:ok, _held} = Arca.ExecutionPayloads.release(actor(ctx), [occurrence.execution_id])
+      start_supervised!(Scheduler)
+      wait_until(fn -> occurrence(ctx, occurrence.id).state == "uncertain" end, 15_000)
+      stop_supervised!(Scheduler)
+      assert news(ctx, row) == {nil, nil}
     end
   end
 
@@ -209,7 +227,7 @@ defmodule Opus.Schedules.NewsTest do
 
     assert %{state: "completed"} = fire!(ctx, row)
     assert %{state: "completed"} = fire!(ctx, row)
-    assert told(ctx) == []
+    assert news(ctx, row) == {nil, nil}
     assert {:ok, %{run_count: 2, error_count: 0}} = CronSchedule.get(actor(ctx), row.id)
   end
 
@@ -298,14 +316,68 @@ defmodule Opus.Schedules.NewsTest do
     row
   end
 
-  # What was recorded for the thread to be woken with, oldest first.
-  defp told(ctx) do
-    from(r in Arca.Schemas.OutboxRecord,
-      where: r.athanor_id == ^ctx.athanor_id and r.kind == "schedule_news",
-      order_by: [asc: r.source_revision],
-      select: r.snapshot
-    )
-    |> Arca.Repo.all()
-    |> Enum.map(&Jason.decode!/1)
+  # What waits to be told, and what was told last.
+  defp news(ctx, row) do
+    {:ok, now} = CronSchedule.get(actor(ctx), row.id)
+    {now.news, now.last_news}
+  end
+
+  # As the acceptance of the message that tells `text` holds it.
+  defp tell!(ctx, row, text) do
+    {:ok, :ok} =
+      Arca.Repo.transaction(fn ->
+        CronSchedule.told!(actor(ctx), %{schedule_id: row.id, text: text})
+      end)
+  end
+
+  defp summary(ctx, row) do
+    {:ok, now} = CronSchedule.get(actor(ctx), row.id)
+    Map.take(now, [:run_count, :error_count, :last_error, :last_execution_id, :news])
+  end
+
+  # As a crash before the end's transaction left both rows: the run's row
+  # and its answer kept, its occurrence open under a server that is gone.
+  defp crashed!(row, occurrence) do
+    {1, _} =
+      Arca.Repo.update_all(from(s in Arca.Schemas.CronSchedule, where: s.id == ^row.id),
+        set: [
+          news: nil,
+          last_news: nil,
+          run_count: 0,
+          error_count: 0,
+          last_error: nil,
+          last_execution_id: nil
+        ]
+      )
+
+    {1, _} =
+      Arca.Repo.update_all(
+        from(o in Arca.Schemas.ScheduleOccurrence, where: o.id == ^occurrence.id),
+        set: [state: "started", claimed_by: "gone", ended_at: nil]
+      )
+  end
+
+  # The payload store, not reached while a case holds this name, which hears
+  # of each read.
+  defmodule Offline do
+    @behaviour Arca.ExecutionPayloads.Store
+
+    alias Arca.ExecutionPayloads.Store.Overlay
+
+    @impl true
+    defdelegate put(actor, segments, bytes), to: Overlay
+
+    @impl true
+    def get(actor, segments) do
+      if test = Process.whereis(__MODULE__) do
+        send(test, :answer_asked)
+        {:error, :offline}
+      else
+        Overlay.get(actor, segments)
+      end
+    end
+
+    @impl true
+    defdelegate delete(actor, segments), to: Overlay
   end
 end

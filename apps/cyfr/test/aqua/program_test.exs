@@ -8448,14 +8448,30 @@ defmodule Aqua.ProgramTest do
       _first = left_running!(ctx, thread, row, fake)
       flush_sessions()
 
+      {:ok, %{id: watch}} =
+        Arca.CronSchedule.create(Sanctum.Context.actor(ctx), %{
+          user_id: ctx.user_id,
+          name: "watch",
+          cron_expression: "0 * * * *",
+          reference: "r:local.test:1.0.0",
+          resolved_reference: "r:local.test:1.0.0",
+          wake: true,
+          by_person: true,
+          cap: 1_000
+        })
+
+      Arca.Repo.update_all(from(s in Arca.Schemas.CronSchedule, where: s.id == ^watch),
+        set: [news: "red on main"]
+      )
+
       assert {:ok, %{admitted: :turn, turn_id: woken}} =
                Aqua.Runner.send_message(
                  %{ctx | origin: :schedule},
                  thread.id,
                  "red on main",
                  :no_chat,
-                 news: true,
-                 payload: %{"schedule" => %{"id" => "s1", "name" => "watch", "news" => true}}
+                 news: %{schedule_id: watch, text: "red on main"},
+                 payload: %{"schedule" => %{"id" => watch, "name" => "watch", "news" => true}}
                )
 
       assert %{"t" => "work", "work" => ^woken} = accept_next!(fake, row)

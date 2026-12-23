@@ -154,7 +154,7 @@ defmodule Aqua.Runner do
 
   alias Aqua.Runner.{Admission, RecoveryTable}
   alias Aqua.Tape
-  alias Cyfr.Bus.{Notify, ThreadEvent}
+  alias Cyfr.Bus.{Notify, ScheduleTurnDue, ThreadEvent}
   alias Cyfr.Instances.Gate
   alias Sanctum.Context
   alias Sanctum.Tenancy.{Athanors, Users}
@@ -577,11 +577,12 @@ defmodule Aqua.Runner do
   caller passes it: the console and the thread tool build their options
   by name.
 
-  The crew's delivery consumer sends what a schedule's reagent found with
-  `:news`, as the schedule's line is sent but for the occurrence, which
-  ended. It opens a turn only where no turn runs or waits and the thread's
-  program began nothing by itself; anywhere else it is refused `:busy`,
-  and the consumer is woken once the thread's last turn has ended, so
+  `Aqua.ScheduleTurns` sends what a schedule's reagent found with `:news`
+  (`%{schedule_id, text}`), as the schedule's line is sent but for the
+  occurrence, which ended; it is held as told in the acceptance
+  (`Arca.CronSchedule.told!/2`). It opens a turn only where no turn runs or
+  waits and the thread's program began nothing by itself; anywhere else it
+  is refused `:busy`, and its sender hears once the thread is at rest, so
   what waits is the newest news and never a turn that holds an older one.
   """
   @spec send_message(Context.t(), String.t(), String.t(), Tape.reach(), keyword()) ::
@@ -914,7 +915,7 @@ defmodule Aqua.Runner do
           # A page's calls waiting to become steps, oldest first.
           pages: [],
           # Whether news was refused here while a turn ran or waited: its
-          # consumer hears once none does.
+          # sender hears once none does (`touch/1`).
           news_waits: false,
           # Every page's call handed here and not yet answered: its
           # request => the browser's person, whom the answer goes to, and
@@ -1364,6 +1365,7 @@ defmodule Aqua.Runner do
     attrs
     |> put_present(:standing, Keyword.get(opts, :standing))
     |> put_present(:receipt, Keyword.get(opts, :receipt))
+    |> put_present(:news, Keyword.get(opts, :news))
     |> put_present(:claim, Keyword.get(opts, :claim))
     |> put_present(:answers, opts |> Keyword.get(:reply) |> answers())
     |> put_present(:reply_address, opts |> Keyword.get(:request) |> reply_address())
@@ -1488,11 +1490,6 @@ defmodule Aqua.Runner do
       state -> next(state)
     end
     |> count_told(told)
-  end
-
-  defp next(%{queue: [], pages: [], news_waits: true} = state) do
-    Tape.wake_crew(state.ctx)
-    next(%{state | news_waits: false})
   end
 
   defp next(%{queue: [], pages: []} = state), do: touch(state)
@@ -2690,7 +2687,23 @@ defmodule Aqua.Runner do
 
   defp broadcast(state, kind, data), do: Tape.announce(state.ctx, state.id, kind, data)
 
-  defp touch(state) do
+  # Every act here ends in this, so it is where the thread is seen to have
+  # come to rest, whatever brought it there: news refused meanwhile can be
+  # told, and its sender is woken to look.
+  defp touch(%{news_waits: true} = state) do
+    if at_work?(state) do
+      idle_later(state)
+    else
+      due = state.ctx |> Context.actor() |> ScheduleTurnDue.new()
+      _ = Cyfr.Bus.broadcast_global(state.instance, Cyfr.Bus.schedule_turns(), due)
+
+      idle_later(%{state | news_waits: false})
+    end
+  end
+
+  defp touch(state), do: idle_later(state)
+
+  defp idle_later(state) do
     if state.idle_ref, do: Process.cancel_timer(state.idle_ref)
     %{state | idle_ref: Process.send_after(self(), :idle, @idle_ms)}
   end

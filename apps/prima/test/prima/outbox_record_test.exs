@@ -54,9 +54,9 @@ defmodule Prima.OutboxRecordTest do
 
   test "the rosters are closed" do
     assert OutboxRecord.kinds() ==
-             ~w(schedule_news crew_request crew_reply workspace_open card_send canvas_send brain_forget)
+             ~w(crew_request crew_reply workspace_open card_send canvas_send brain_forget)
 
-    assert OutboxRecord.source_kinds() == ~w(schedule_occurrence message turn thread)
+    assert OutboxRecord.source_kinds() == ~w(message turn thread)
     assert OutboxRecord.reply_outcomes() == ~w(done failed cancelled uncertain)
     assert OutboxRecord.max_reply_bytes() == 32 * 1024
   end
@@ -262,51 +262,6 @@ defmodule Prima.OutboxRecordTest do
     assert_raise ArgumentError, fn -> OutboxRecord.crew_reply(reply(%{request_ids: [1]})) end
   end
 
-  defp news(attrs \\ %{}) do
-    %{
-      occurrence: %{
-        id: "occ_1",
-        athanor_id: "ath_1",
-        scheduled_for: ~U[2026-11-05 12:00:00.000000Z]
-      },
-      schedule: %{
-        id: "sched_1",
-        name: "watch main",
-        once: false,
-        user_id: "usr_1",
-        maker: "reviewer",
-        thread_id: "thr_work",
-        beside: "none"
-      },
-      news: "red on main"
-    }
-    |> Map.merge(attrs)
-  end
-
-  test "a schedule's news is a record of its occurrence, naming whom and where it wakes" do
-    assert OutboxRecord.schedule_news(news()) == %OutboxRecord{
-             source_kind: "schedule_occurrence",
-             source_id: "occ_1",
-             source_revision: "2026-11-05T12:00:00.000000Z",
-             athanor_id: "ath_1",
-             kind: "schedule_news",
-             snapshot: %{
-               "schedule_id" => "sched_1",
-               "name" => "watch main",
-               "once" => false,
-               "person_id" => "usr_1",
-               "maker" => "reviewer",
-               "thread_id" => "thr_work",
-               "beside" => "none",
-               "news" => "red on main"
-             }
-           }
-
-    for bad <- [%{news: nil}, %{news: ""}, %{schedule: %{news().schedule | user_id: ""}}] do
-      assert_raise FunctionClauseError, fn -> OutboxRecord.schedule_news(news(bad)) end
-    end
-  end
-
   defp forget(attrs \\ %{}),
     do:
       Map.merge(
@@ -349,7 +304,6 @@ defmodule Prima.OutboxRecordTest do
 
   test "a stored row reads back for every kind, and not outside the rosters" do
     for record <- [
-          OutboxRecord.schedule_news(news()),
           OutboxRecord.crew_request(request()),
           OutboxRecord.crew_reply(reply()),
           OutboxRecord.canvas_send(canvas_send()),

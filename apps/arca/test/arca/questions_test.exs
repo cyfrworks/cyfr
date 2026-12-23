@@ -499,6 +499,22 @@ defmodule Arca.QuestionsTest do
              )
     end
 
+    test "an answer for every run of a schedule takes the place of those for one run alone" do
+      put = &Questions.put_standing(actor(), standing(&1), verify: fn -> :ok end)
+      stand = fn -> Questions.standing(actor(), @person, "acme", "r", "tables") end
+
+      for effect <- ["allow", "deny"] do
+        {:ok, _} = put.(%{caller: "schedule:sched_1/next"})
+        {:ok, _} = put.(%{caller: "schedule:sched_1/occ_1"})
+        {:ok, _} = put.(%{caller: "schedule:sched_1", effect: effect})
+        assert {:ok, [%{caller: "schedule:sched_1", effect: ^effect}]} = stand.()
+      end
+
+      # One for a run alone stands beside it.
+      {:ok, _} = put.(%{caller: "schedule:sched_1/next"})
+      assert {:ok, [_, _]} = stand.()
+    end
+
     test "an answer given for r:alice.x is not found for t:alice.x's question, and neither kind's answers replace, sweep or remove the other's" do
       reagent = standing(%{publisher: "alice", kind: "r", name: "x"})
       tincture = %{reagent | kind: "t"}

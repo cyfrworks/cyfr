@@ -169,7 +169,8 @@ defmodule Sanctum.Providers.Question do
               required: true,
               description:
                 "set: {effect: allow or deny, until: null or a UTC time, caller: any or a " <>
-                  "caller; any only for an ask line}"
+                  "caller; any only for an ask line; schedule:<id>/next for that schedule's " <>
+                  "next run alone}"
             ),
             entry()
           ],

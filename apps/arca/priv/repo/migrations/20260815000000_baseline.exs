@@ -2254,10 +2254,13 @@ defmodule Arca.Repo.Migrations.Baseline do
       # "none" for one made beside no chat; written by the server from the
       # making turn, never by a caller (`Opus.Schedules.Provider`).
       add :beside, :text
-      # Whether a reagent's news wakes the schedule's thread, and the last
-      # news it told (`Arca.CronSchedule.tell_news!/3`).
+      # Whether a reagent's news wakes the schedule's thread, the news that
+      # waits to be told, the last told, and why news was told nobody
+      # (`Arca.CronSchedule`).
       add :wake, :boolean, null: false, default: false
+      add :news, :text
       add :last_news, :text
+      add :untold, :text
       add :name, :string, null: false
       add :cron_expression, :string, null: false
       # A one-time schedule: its expression names one minute, it fires once

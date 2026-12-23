@@ -296,19 +296,12 @@ defmodule Opus.Schedules.OwnershipFenceTest do
         _ = :sys.get_state(scheduler)
       end)
 
-    # Not ended, and no news recorded of it: the occurrence is still this
+    # Not ended: the occurrence is still this
     # member's started claim, for recovery to reach.
     boot = activation()
 
-    assert [%{id: occurrence_id, state: "started", claimed_by: ^boot, ended_at: nil}] =
+    assert [%{state: "started", claimed_by: ^boot, ended_at: nil}] =
              occurrences(actor, schedule.id)
-
-    assert [] =
-             Arca.Repo.all(
-               from(r in Arca.Schemas.OutboxRecord,
-                 where: r.source_kind == "schedule_occurrence" and r.source_id == ^occurrence_id
-               )
-             )
 
     # No run is recorded on the schedule's row and nothing is published or
     # announced; this member's own decision is closed with the run's answer.

@@ -62,7 +62,7 @@ defmodule Opus.Schedules.Changes do
       case Arca.CronSchedule.get_held(actor, id) do
         {:ok, _held} ->
           broadcast(actor, payload(actor, :removed, row))
-          unwaited(actor, row)
+          unwaited(actor, row, :withdrawn)
 
         {:error, reason} ->
           Logger.warning(
@@ -74,29 +74,41 @@ defmodule Opus.Schedules.Changes do
 
   def removed(%Prima.Actor{}, %{kind: _feed}), do: :ok
 
+  @doc """
+  Tell `row`'s person it no longer waits for them, when it does not
+  (`Arca.ScheduleOccurrences.failing/3`): after a write that dealt with
+  news told nobody.
+  """
+  @spec settled(Prima.Actor.t(), map()) :: :ok
+  def settled(%Prima.Actor{} = actor, %{id: id, user_id: user_id} = row) do
+    with {:ok, []} <- Arca.ScheduleOccurrences.failing(actor, user_id, schedule_id: id),
+         do: unwaited(actor, row, :resolved)
+
+    :ok
+  end
+
   @doc "The payload a stored schedule row reads as (`Cyfr.Bus.Schedules.row_fields/1`)."
   @spec payload(Prima.Actor.t(), Schedules.kind(), map()) :: Schedules.t()
   def payload(%Prima.Actor{} = actor, kind, row),
     do: Schedules.new(actor, kind, Schedules.row_fields(row))
 
-  # A deleted schedule's failing, if it was failing, waits for no one.
-  defp unwaited(actor, %{id: id, user_id: user_id}) when is_binary(user_id) and user_id != "" do
+  # The schedule's failing, if it was failing, waits for no one.
+  defp unwaited(actor, %{id: id, user_id: user_id}, outcome)
+       when is_binary(user_id) and user_id != "" do
     case Cyfr.Bus.broadcast(
            actor,
            Cyfr.Bus.attention(actor, user_id),
-           Attention.new(actor, :removed, id: id, outcome: :withdrawn)
+           Attention.new(actor, :removed, id: id, outcome: outcome)
          ) do
       :ok ->
         :ok
 
       {:error, reason} ->
-        Logger.warning(
-          "[Opus.Schedules.Changes] removal of #{id} not told its person: #{inspect(reason)}"
-        )
+        Logger.warning("[Opus.Schedules.Changes] #{id} not told its person: #{inspect(reason)}")
     end
   end
 
-  defp unwaited(_actor, _row), do: :ok
+  defp unwaited(_actor, _row, _outcome), do: :ok
 
   defp broadcast(actor, payload) do
     case Cyfr.Bus.broadcast(actor, Cyfr.Bus.schedules(actor), payload) do

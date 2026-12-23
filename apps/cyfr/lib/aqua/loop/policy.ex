@@ -238,6 +238,8 @@ defmodule Aqua.Loop.Policy do
   titles, the names in them, their lines and their state are what other
   people, or their pages, wrote, whatever it says. So is every answer of
   `card`: a card's title and fields, on a shared board, are its members'.
+  An own answer whose posts tell a schedule's news still reads as from
+  outside (`Aqua.Loop`).
   """
   @spec answer_of(Call.t()) :: :scroll | :own | :outside
   def answer_of(%Call{kind: kind}) when kind in [:external, :launch], do: :outside

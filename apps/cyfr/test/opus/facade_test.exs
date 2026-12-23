@@ -40,9 +40,6 @@ defmodule Opus.FacadeTest do
     end_turn_programs: 3,
     events_since: 4,
     feeds: 1,
-    # When a cron next fires after an instant, which the Schedules form ends
-    # a one-time answer by.
-    fires_after: 2,
     get: 2,
     list_by_request: 3,
     loads_packs?: 1,
@@ -72,9 +69,10 @@ defmodule Opus.FacadeTest do
     # What a schedule's fire says, which Aqua sends and the schedule tool
     # bounds at every write: one wording for both.
     schedule_fire_text: 2,
-    # News no thread could be told, which Aqua's delivery says on its
-    # schedule.
-    schedule_news_untold: 4,
+    # News waiting on a schedule, told in its thread or told nobody, which
+    # Aqua's sender says.
+    schedule_news_refused: 4,
+    schedule_news_told: 2,
     service: 0,
     start_root: 4,
     subscribe_events: 2,

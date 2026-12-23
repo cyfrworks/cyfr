@@ -766,11 +766,12 @@ defmodule Cyfr.Bus do
       struct: ScheduleTurnDue,
       match: {:exact, "aqua:schedule_turns"},
       template: "aqua:schedule_turns",
-      producers: ["Opus.Schedules.Scheduler"],
+      producers: ["Aqua.Runner", "Opus.Schedules.Scheduler"],
       consumers: ["Aqua.ScheduleTurns"],
       reason:
-        "a committed claim of an Aqua line of any athanor; it only wakes the " <>
-          "consumer, which starts only the claims its own boot holds"
+        "a committed claim of an Aqua line or news of a reagent's, of any athanor, or a " <>
+          "thread at rest that was too busy for one; it only wakes the consumer, which reads " <>
+          "what there is to send"
     },
     %{
       key: :page_calls,
@@ -791,10 +792,10 @@ defmodule Cyfr.Bus do
       struct: CrewPending,
       match: {:exact, "aqua:crew_deliveries"},
       template: "aqua:crew_deliveries",
-      producers: ["Aqua.Tape", "Opus.Schedules.Scheduler"],
+      producers: ["Aqua.Tape"],
       consumers: ["Aqua.Crew"],
       reason:
-        "a committed crew record or a schedule's news of any athanor; it only wakes the consumer, " <>
+        "a committed crew record of any athanor; it only wakes the consumer, " <>
           "whose job claim delivers it once"
     },
     %{
@@ -1191,7 +1192,7 @@ defmodule Cyfr.Bus do
   @spec health_check(term()) :: String.t()
   def health_check(nonce), do: "health_check:#{nonce}"
 
-  @doc "A committed claim of a schedule's Aqua line (`Cyfr.Bus.ScheduleTurnDue`)."
+  @doc "Something a schedule says may be sent now (`Cyfr.Bus.ScheduleTurnDue`)."
   @spec schedule_turns() :: String.t()
   def schedule_turns, do: "aqua:schedule_turns"
 

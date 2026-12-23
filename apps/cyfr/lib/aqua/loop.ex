@@ -2250,7 +2250,8 @@ defmodule Aqua.Loop do
   # its body and its files' names, in a scroll's frame; another file of
   # its pack read by its path, and an outside answer,
   # and an outside source's own words for why it failed
-  # (`Prima.Refusal.outside?/1`), in the outside frame. CYFR's own answers,
+  # (`Prima.Refusal.outside?/1`), in the outside frame, as is an answer of
+  # CYFR's own that holds outside words. CYFR's own answers else,
   # and every refusal, skip and unknown outcome CYFR wrote, are unframed.
   defp frame(nil, _outcome, _result), do: nil
 
@@ -2272,6 +2273,13 @@ defmodule Aqua.Loop do
 
       {:outside, "ok", _answer} ->
         {nil, %{"kind" => "outside", "name" => call.model_name}}
+
+      # A thread's posts with a schedule's news among them.
+      {:own, "ok", {:ok, %{} = answer}} ->
+        posts = List.wrap(answer[:messages] || answer[:results])
+
+        if Enum.any?(posts, &match?(%{outside: true}, &1)),
+          do: {nil, %{"kind" => "outside", "name" => call.model_name}}
 
       {:outside, "error", {:error, reason}} ->
         if Prima.Refusal.outside?(reason),

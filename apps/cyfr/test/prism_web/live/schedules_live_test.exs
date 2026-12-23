@@ -611,6 +611,53 @@ defmodule PrismWeb.SchedulesLiveTest do
         |> then(&element(view, &1))
         |> render()
 
+    # The watch's schedule, made with these choices by line.
+    defp watched!(view, ctx, watch, choices \\ %{}) do
+      render_change(view, "change", watch)
+      permit = Map.new(choices, fn {line, lasts} -> {permit(view, line), lasts} end)
+      render_submit(view, "create", Map.put(watch, "permit", permit))
+      {:ok, made} = schedule(ctx, watch)
+      made
+    end
+
+    defp answer!(ctx, effect, caller, until \\ nil) do
+      digest = Prima.Manifest.Asks.digest(%{name: "delete_table", title: "delete a table"})
+      answer = %Prima.Question.Standing{effect: effect, caller: caller, until: until}
+      {:ok, _} = Sanctum.Questions.set(ctx, "local", "watch", "ask delete_table", digest, answer)
+    end
+
+    # The next run of a schedule, `meanwhile` called while it goes on, and
+    # its row once that ended.
+    defp run!(ctx, id, meanwhile \\ fn -> :ok end) do
+      row = fn -> elem(Arca.CronSchedule.get(Sanctum.Context.actor(ctx), id), 1) end
+      %{run_count: runs, error_count: errors} = row.()
+
+      Arca.Repo.get!(Arca.Schemas.CronSchedule, id)
+      |> Ecto.Changeset.change(next_run_at: DateTime.add(DateTime.utc_now(), -2, :second))
+      |> Arca.Repo.update!()
+
+      start_supervised!(Opus.Schedules.Scheduler)
+      meanwhile.()
+
+      Prima.Test.Wait.wait_until(
+        fn -> row.().run_count + row.().error_count == runs + errors + 1 end,
+        15_000
+      )
+
+      stop_supervised!(Opus.Schedules.Scheduler)
+      if row.().run_count > runs, do: :ran, else: :failed
+    end
+
+    defp asks_to(ask_no \\ 1),
+      do:
+        {:ask,
+         %{
+           "ask_no" => ask_no,
+           "action" => "delete_table",
+           "summary" => "Drop the table users",
+           "operation" => "DROP TABLE users"
+         }}
+
     test "asks whether news wakes Aqua, ticked, for a function that tells news and no other",
          %{view: view, ctx: ctx, params: params, watch: watch} do
       render_change(view, "change", params)
@@ -659,6 +706,63 @@ defmodule PrismWeb.SchedulesLiveTest do
       refute has_element?(view, "#schedule-wake[checked]")
     end
 
+    # A later version whose function tells no news: the schedule runs the one
+    # it is pinned to, which does.
+    test "Edit's new name leaves a schedule of an older version waking",
+         %{view: view, ctx: ctx, watch: watch} do
+      %{id: id, wake: true} = watched!(view, ctx, %{watch | "reference" => "r:local.watch"})
+
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{name: "watch", version: "2.0.0"},
+          unit_files: @wit
+        )
+
+      render_click(view, "edit", %{"id" => id})
+      assert has_element?(view, "#schedule-wake[checked]")
+      assert has_element?(view, ~s([data-line="http example.net"]))
+      view |> form("#schedule-form", %{"name" => "renamed"}) |> render_submit()
+
+      assert {:ok, %{name: "renamed", wake: true, resolved_reference: @watch}} =
+               Arca.CronSchedule.get(Sanctum.Context.actor(ctx), id)
+    end
+
+    test "a choice made for one reagent is none for another, whatever both reach",
+         %{conn: conn, ctx: ctx, watch: watch} do
+      manifest = %{
+        "name" => "another",
+        "version" => "1.0.0",
+        "publisher" => "local",
+        "caps" => %{"egress" => %{"domains" => ["example.net"]}}
+      }
+
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:watch),
+          %{name: "another", version: "1.0.0", manifest: Jason.encode!(manifest)},
+          unit_files: Cyfr.Test.Guests.unit_files(:watch)
+        )
+
+      {view, _html} = mount_athanor(conn, "/schedules")
+      render_click(view, "toggle_create")
+      render_change(view, "change", %{"cron_preset" => "custom", "target" => "reagent"})
+      render_change(view, "change", watch)
+      line = "http example.net"
+      chosen = Map.put(watch, "permit", %{permit(view, line) => "always"})
+      render_change(view, "change", chosen)
+      assert has_element?(view, ~s([data-line="#{line}"] option[value=always][selected]))
+
+      other = %{chosen | "reference" => "r:local.another:1.0.0"}
+      render_change(view, "change", Map.put(other, "_target", ["reference"]))
+      refute has_element?(view, ~s([data-line="#{line}"] option[selected]))
+      view |> form("#schedule-form") |> render_submit()
+      assert {:ok, %{resolved_reference: "r:local.another:1.0.0"}} = schedule(ctx, other)
+      assert answers(ctx, "another") == []
+    end
+
     test "asks what it may do, chooses nothing for the person, and gives nothing they left",
          %{view: view, ctx: ctx, watch: watch} do
       key = watch_key!(ctx, "work key")
@@ -682,40 +786,105 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert key.id
     end
 
-    test "always stands for this schedule, one time until its second run is due",
+    test "always stands for this schedule, one time for its next run, whenever that is",
          %{view: view, ctx: ctx, watch: watch} do
       key = watch_key!(ctx, "work key")
       render_change(view, "change", watch)
+      # The one key that fits is named, since the answer lets it be used.
+      assert has_element?(view, ~s([data-line="#{@credential}"] label), "with work key")
 
-      permits = %{
-        permit(view, "http example.net") => "always",
-        permit(view, @credential) => "always",
-        permit(view, "ask delete_table") => "once"
-      }
+      made =
+        watched!(view, ctx, watch, %{
+          "http example.net" => "always",
+          @credential => "always",
+          "ask delete_table" => "once"
+        })
 
-      hourly = %{watch | "cron_custom" => "0 * * * *"} |> Map.put("permit", permits)
-      render_submit(view, "create", hourly)
-      {:ok, made} = schedule(ctx, watch)
       caller = "schedule:" <> made.id
-      second = DateTime.add(made.next_run_at, 3600)
+      next = caller <> "/next"
+      entry = key.id
+
+      given = fn -> ctx |> answers() |> Enum.sort_by(& &1.line) end
 
       assert [
-               %{line: "ask delete_table", until: until, vault_entry_id: nil},
-               %{line: @credential, until: nil, vault_entry_id: entry},
-               %{line: "http example.net", until: nil, vault_entry_id: nil}
-             ] = given = ctx |> answers() |> Enum.sort_by(& &1.line)
+               %{line: "ask delete_table", caller: ^next, vault_entry_id: nil},
+               %{line: @credential, caller: ^caller, vault_entry_id: ^entry},
+               %{line: "http example.net", caller: ^caller, vault_entry_id: nil}
+             ] = before = given.()
 
-      assert DateTime.compare(until, second) == :eq
-      assert entry == key.id
-      for row <- given, do: assert(%{caller: ^caller, effect: "allow"} = row)
+      for row <- before, do: assert(%{effect: "allow", until: nil} = row)
 
       # Edit says how each stands, and asks none of them again.
       render_click(view, "edit", %{"id" => made.id})
       assert stands(view, "http example.net") =~ "Allowed, always"
-      assert stands(view, "ask delete_table") =~ "Allowed for its next run"
+      assert stands(view, "ask delete_table") =~ "Allowed in its next run"
 
       for line <- ["http example.net", @credential, "ask delete_table"],
           do: refute(has_element?(view, ~s([data-line="#{line}"] select)), line)
+
+      # Another time of the schedule's changes none of them.
+      render_submit(view, "save", %{watch | "cron_custom" => "0 0 2 1 *"})
+      assert {:ok, %{cron_expression: "0 0 2 1 *"}} = schedule(ctx, watch)
+      assert given.() == before
+    end
+
+    test "one time chosen while a run goes on is for the run after it, and for no other",
+         %{view: view, ctx: ctx, watch: watch} do
+      quiet = {:output, %{"ok" => %{"news" => nil}}}
+
+      worker!("r:local.watch", [
+        {:probe, self()},
+        asks_to(),
+        asks_to(),
+        asks_to(2),
+        quiet,
+        asks_to()
+      ])
+
+      %{id: id} = watched!(view, ctx, watch)
+
+      assert :failed ==
+               run!(ctx, id, fn ->
+                 assert_receive {:scripted_probe, player, _run}, 10_000
+                 render_click(view, "edit", %{"id" => id})
+                 permit = %{permit(view, "ask delete_table") => "once"}
+                 render_submit(view, "save", Map.put(watch, "permit", permit))
+                 send(player, :continue)
+               end)
+
+      assert [%{line: "ask delete_table"}] = answers(ctx)
+      assert run!(ctx, id) == :ran
+      assert answers(ctx) == []
+      render_click(view, "edit", %{"id" => id})
+      assert has_element?(view, ~s([data-line="ask delete_table"] select))
+      assert run!(ctx, id) == :failed
+    end
+
+    test "says how a line stands as its run would find it, and until when",
+         %{view: view, ctx: ctx, watch: watch} do
+      %{id: id} = watched!(view, ctx, watch)
+      stands = fn -> stands(view, "ask delete_table") end
+
+      # This schedule's own answer comes before one for every caller.
+      answer!(ctx, :deny, :any)
+      render_click(view, "edit", %{"id" => id})
+      assert stands.() =~ "Not allowed, always"
+      answer!(ctx, :allow, {:schedule, id})
+      render_click(view, "edit", %{"id" => id})
+      assert stands.() =~ "Allowed, always"
+      worker!("r:local.watch", [asks_to(), {:output, %{"ok" => %{"news" => nil}}}])
+      assert run!(ctx, id) == :ran
+
+      # An hour's refusal is an hour's, whatever the schedule's time becomes.
+      hour = DateTime.utc_now() |> DateTime.add(3600) |> DateTime.truncate(:second)
+      answer!(ctx, :deny, {:schedule, id}, hour)
+      render_click(view, "edit", %{"id" => id})
+
+      assert stands.() =~
+               ~r/Not allowed until\s+<time[^>]*#{Calendar.strftime(hour, "%Y-%m-%dT%H:%M:%S")}/
+
+      render_submit(view, "save", %{watch | "cron_custom" => "0 0 2 1 *"})
+      assert Enum.any?(answers(ctx), &match?(%{effect: "deny", until: %DateTime{}}, &1))
     end
 
     test "a line whose key more than one fits is refused until one is named",
@@ -738,30 +907,9 @@ defmodule PrismWeb.SchedulesLiveTest do
 
     test "a first run allowed always goes through with nothing asked",
          %{view: view, ctx: ctx, watch: watch} do
-      worker!("r:local.watch", [
-        {:ask,
-         %{
-           "ask_no" => 1,
-           "action" => "delete_table",
-           "summary" => "Drop the table users",
-           "operation" => "DROP TABLE users"
-         }},
-        {:output, %{"ok" => %{"news" => nil}}}
-      ])
-
-      render_change(view, "change", watch)
-      permit = %{permit(view, "ask delete_table") => "always"}
-      render_submit(view, "create", Map.put(watch, "permit", permit))
-      {:ok, %{id: id}} = schedule(ctx, watch)
-
-      Arca.Repo.get!(Arca.Schemas.CronSchedule, id)
-      |> Ecto.Changeset.change(next_run_at: DateTime.add(DateTime.utc_now(), -5, :second))
-      |> Arca.Repo.update!()
-
-      start_supervised!(Opus.Schedules.Scheduler)
-      run = fn -> elem(Arca.CronSchedule.get(Sanctum.Context.actor(ctx), id), 1) end
-      Prima.Test.Wait.wait_until(fn -> run.().run_count + run.().error_count == 1 end, 15_000)
-      assert %{run_count: 1, error_count: 0} = run.()
+      worker!("r:local.watch", [asks_to(), {:output, %{"ok" => %{"news" => nil}}}])
+      %{id: id} = watched!(view, ctx, watch, %{"ask delete_table" => "always"})
+      assert run!(ctx, id) == :ran
       assert {:ok, []} = Arca.Questions.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
     end
   end
@@ -821,6 +969,11 @@ defmodule PrismWeb.SchedulesLiveTest do
     assert has_element?(view, "#schedule-wake[checked]")
     line = ~s([data-line="http api.github.com"] select)
     assert has_element?(view, line <> " option[value=always]")
+
+    # A key is for a private repository alone: nothing here needs one.
+    key = ~s([data-line="credential github api.github.com"])
+    assert has_element?(view, key, ~r/Optional: .*private repository/)
+    refute has_element?(view, key, "asked in the run")
 
     [name] =
       view |> element(line) |> render() |> LazyHTML.from_fragment() |> LazyHTML.attribute("name")
@@ -2353,7 +2506,7 @@ defmodule PrismWeb.SchedulesLiveTest do
 
     placeholder = fn name ->
       doc
-      |> LazyHTML.query(~s(input[name="#{name}"]))
+      |> LazyHTML.query(~s(#schedule-form [name="#{name}"]))
       |> LazyHTML.attribute("placeholder")
       |> hd()
     end

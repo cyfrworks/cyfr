@@ -559,7 +559,8 @@ defmodule Cyfr.Boundaries do
           "ended a run closed (`ended/3`, from `Opus.Record`), and says whether a run of " <>
           "a root waited on its person to the end (`root_waited?/3`, from " <>
           "`Opus.Attempt`'s count of kills), and offers the keys that fit a line a " <>
-          "schedule's runs would ask (`offered_entries/3`, `Opus.Schedules.Asks`). " <>
+          "schedule's runs would ask and says what stands for it (`offered_entries/3`, " <>
+          "`standing/4`, `Opus.Schedules.Asks`). " <>
           "`Sanctum.Network` is `Opus.Host.Egress`'s one resolution of a guest's " <>
           "outbound host, which it pins under the attempt's authority. " <>
           "`Sanctum.TinctureAccess` is that invocation's reread of the tincture it " <>
@@ -2186,9 +2187,10 @@ defmodule Cyfr.Boundaries do
     # manual turn's step and reads its decision and the rule its card's
     # words are written to (`text_rule/0`, `Aqua.Loop`), and reads
     # the entries a card would offer a brain's need, the card's own rule,
-    # for a model's row, as a schedule's form offers a line's
-    # (`Opus.Schedules.Asks`), and whether the host would allow each line of a
-    # brain's console read at once (`allows/4`, `Aqua.Models`); and whether
+    # for a model's row, as a schedule's form offers a line's and reads the
+    # answer it stands by (`standing/4`, `Opus.Schedules.Asks`), and whether
+    # the host would allow each line of a brain's console read at once
+    # (`allows/4`, `Aqua.Models`); and whether
     # a run of a root waited on its person to its time (`root_waited?/3`,
     # `Opus.Attempt`), which is no kill whose work may still run.
     "Sanctum.Questions" => [
@@ -2202,6 +2204,7 @@ defmodule Cyfr.Boundaries do
       offered_entries: 3,
       recipient: 1,
       root_waited?: 3,
+      standing: 4,
       text_rule: 0,
       wait: 4,
       waiting: 1

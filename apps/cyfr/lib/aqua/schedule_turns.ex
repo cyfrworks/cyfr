@@ -53,10 +53,16 @@ defmodule Aqua.ScheduleTurns do
 
   ## News
 
-  A reagent's schedule that wakes its thread is sent through here as well,
-  by the crew's delivery (`send_news/4`, `Aqua.Crew`): the same person,
-  origin, thread and chat, with no occurrence, since the run that found
-  the news ended it.
+  What a reagent's schedule found waits on its row
+  (`Arca.CronSchedule.waiting_news/1`), and each drain sends it as it sends
+  a line: the same person, origin, thread and chat, with no occurrence,
+  since the run that found it ended. The message is accepted only while
+  that text still waits, and holds it as told
+  (`Arca.CronSchedule.told!/2`), so a delete, an edit or newer news that
+  came first wins and no text is told twice. The run's end that left it and
+  the thread's runner, once a thread too busy for it is at rest, wake this
+  consumer. Refused for good, it is said on its schedule
+  (`Opus.schedule_news_refused/4`); refused otherwise, it waits.
 
   ## Which thread
 
@@ -129,8 +135,8 @@ defmodule Aqua.ScheduleTurns do
     :message_too_long
   ]
 
-  @typedoc "What became of one claim in a drain."
-  @type outcome :: :sent | :waiting | {:ended, String.t()} | {:wait, term()}
+  @typedoc "What became of one claim, or of one schedule's news, in a drain."
+  @type outcome :: :sent | :waiting | :moved | {:ended, String.t()} | {:wait, term()}
 
   @doc false
   def start_link(opts \\ []) do
@@ -192,15 +198,17 @@ defmodule Aqua.ScheduleTurns do
 
   @doc """
   Start or end every claim `instance`'s opening holds of an Aqua line,
-  while it is the one that acts (`Arca.ControlPlane.owner?/2`, read at
-  each drain), oldest due first. Answers each occurrence's outcome by id;
+  oldest due first, and then send the news that waits, while it is the one
+  that acts (`Arca.ControlPlane.owner?/2`, read at each drain). Answers
+  each occurrence's outcome by its id, and each news's by its schedule's;
   nothing for an opening that does not act. Never raises.
   """
   @spec drain(Prima.Instance.t()) :: %{String.t() => outcome()}
   def drain(%Prima.Instance{activation: activation} = instance) do
     with true <- Arca.ControlPlane.owner?(instance, activation),
-         {:ok, claims} <- Arca.CronSchedule.aqua_claims(instance, activation) do
-      Map.new(claims, &{&1.id, guarded(instance, &1)})
+         {:ok, claims} <- Arca.CronSchedule.aqua_claims(instance, activation),
+         {:ok, news} <- Arca.CronSchedule.waiting_news(instance) do
+      Map.new(claims ++ news, &{&1.id, guarded(instance, &1)})
     else
       false ->
         %{}
@@ -224,22 +232,49 @@ defmodule Aqua.ScheduleTurns do
 
   # ---- one claim --------------------------------------------------------------
 
-  # One claim that raises waits for the next drain, and keeps none of the
-  # others from theirs.
+  # A claim or news that raises waits for the next drain, and keeps none of
+  # the others from theirs.
   defp guarded(instance, claim) do
     work(instance, claim)
   catch
     kind, reason ->
       Logger.warning(
-        "[Aqua.ScheduleTurns] occurrence #{claim.id} not worked: " <>
+        "[Aqua.ScheduleTurns] #{claim.id} not worked: " <>
           Prima.LogFilter.format_exception(kind, reason)
       )
 
       {:wait, :crashed}
   end
 
+  # A schedule's news: the row's text is the news alone; who set the
+  # schedule and which it is stand in its payload (`Aqua.Reader`).
+  defp work(instance, %{news: text} = schedule) do
+    actor = Prima.Actor.in_athanor(instance, schedule.athanor_id)
+
+    named = %{
+      "id" => schedule.id,
+      "name" => schedule.name,
+      "maker" => schedule.maker,
+      "news" => true
+    }
+
+    with {:ok, ctx} <- person(instance, schedule),
+         {:ok, thread_id} <- thread_now(ctx, schedule),
+         {:ok, _accepted} <-
+           send_for(ctx, schedule, thread_id, text,
+             news: %{schedule_id: schedule.id, text: text},
+             payload: %{"schedule" => named}
+           ) do
+      Opus.schedule_news_told(actor, schedule.id)
+      :sent
+    else
+      {:error, :news_moved} -> :moved
+      {:error, reason} -> news_refused(actor, schedule, reason)
+    end
+  end
+
   defp work(instance, claim) do
-    with {:ok, ctx} <- person(instance, claim.user_id, claim.athanor_id),
+    with {:ok, ctx} <- person(instance, claim),
          {:ok, line} <- line(claim),
          {:ok, thread_id} <- thread(ctx, claim) do
       ctx
@@ -254,31 +289,14 @@ defmodule Aqua.ScheduleTurns do
     end
   end
 
-  @doc """
-  Send what a schedule's reagent found (`Prima.OutboxRecord.schedule_news/1`,
-  its `snapshot`) as its line is sent: as its person, into the workspace
-  thread it names or else the daily thread current now, beside the chat it
-  was made beside. The row's text is the news alone; who set the schedule
-  and which it is stand in its payload (`Aqua.Reader`). `receipt` is
-  written in the acceptance, so news opens one turn.
-  """
-  @spec send_news(Prima.Instance.t(), String.t(), map(), map()) ::
-          {:ok, map()} | {:error, term()}
-  def send_news(%Prima.Instance{} = instance, athanor_id, snapshot, receipt) do
-    schedule = %{thread_id: snapshot["thread_id"], beside: snapshot["beside"]}
-
-    named =
-      snapshot
-      |> Map.take(["name", "maker"])
-      |> Map.merge(%{"id" => snapshot["schedule_id"], "news" => true})
-
-    with {:ok, ctx} <- person(instance, snapshot["person_id"], athanor_id),
-         {:ok, thread_id} <- thread_now(ctx, schedule) do
-      send_for(ctx, schedule, thread_id, snapshot["news"],
-        news: true,
-        payload: %{"schedule" => named},
-        receipt: receipt
-      )
+  defp news_refused(actor, schedule, reason) do
+    with {:ok, said} <- for_good(reason),
+         :ok <- Opus.schedule_news_refused(actor, schedule.id, schedule.news, said) do
+      {:ended, said}
+    else
+      :may_pass -> {:wait, reason}
+      {:error, :news_moved} -> :moved
+      {:error, unsaid} -> {:wait, unsaid}
     end
   end
 
@@ -301,7 +319,7 @@ defmodule Aqua.ScheduleTurns do
   # thread.
   defp client_id(claim), do: "#{claim.id}:#{claim.claimed_by}"
 
-  defp person(instance, user_id, athanor_id),
+  defp person(instance, %{user_id: user_id, athanor_id: athanor_id}),
     do: Sanctum.Tenancy.continuation(instance, user_id, athanor_id, "schedule", :schedule)
 
   # The line is the schedule's input, `{"line": text}` as the row stores it.
@@ -370,31 +388,28 @@ defmodule Aqua.ScheduleTurns do
     end
   end
 
-  @doc """
-  What a person reads of a schedule's turn refused for `reason` that no
-  later send changes, or `:may_pass`.
-  """
-  @spec for_good(term()) :: {:ok, String.t()} | :may_pass
-  def for_good(:no_line), do: {:ok, "the schedule holds no line for Aqua"}
+  # What a person reads of a turn refused for a reason no later send
+  # changes, or `:may_pass`.
+  defp for_good(:no_line), do: {:ok, "the schedule holds no line for Aqua"}
 
   # The row states no chat its line was made beside: its fire reaches
   # nothing, never every chat.
-  def for_good(:no_cause), do: {:ok, "the schedule names no chat it was made beside"}
+  defp for_good(:no_cause), do: {:ok, "the schedule names no chat it was made beside"}
 
   # The workspace thread the schedule names was archived since it was set:
   # the fire lands nothing there and leaves it archived.
-  def for_good(:thread_archived),
+  defp for_good(:thread_archived),
     do: {:ok, "its workspace thread was archived since the schedule was set"}
 
   # Another message of the thread holds the occurrence's id: the fire's own
   # line can never land under it.
-  def for_good(:client_id_reused), do: {:ok, "its message was taken by another"}
+  defp for_good(:client_id_reused), do: {:ok, "its message was taken by another"}
 
-  def for_good({:limit_reached, _cap, _value} = reason),
+  defp for_good({:limit_reached, _cap, _value} = reason),
     do: {:ok, Aqua.Ops.render_refusal(reason)}
 
-  def for_good(reason) when reason in @for_good, do: {:ok, Aqua.Ops.render_refusal(reason)}
-  def for_good(_reason), do: :may_pass
+  defp for_good(reason) when reason in @for_good, do: {:ok, Aqua.Ops.render_refusal(reason)}
+  defp for_good(_reason), do: :may_pass
 
   # A claim whose turn will never start ends failed, as this opening's.
   defp ended(instance, claim, reason) when is_binary(reason) do

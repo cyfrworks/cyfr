@@ -15,43 +15,60 @@ defmodule Opus.Schedules.Asks do
   alias Sanctum.Context
 
   @typedoc """
-  One line: its `key`, short enough to name a form's field; its text, its
-  words, the digest an answer is given under, the entries an answer may
-  use (nil for a line that uses none) and how it stands: `:always`,
-  `:once` (allowed until a time) or `:never` for this schedule, `:in_run`
-  for one only a run can ask, nil for one with no answer.
+  One line: its `key`, short enough to name a form's field and the
+  reagent's own, so what is chosen for one reagent is never read for
+  another; its text, its words, the digest an answer is given under, the
+  need it answers (nil for a line that uses no key), the entries an answer
+  may use (nil as well) and how it `stands` for the schedule's next run:
+  the answer the host would decide it by (`Sanctum.Questions.standing/4`),
+  `:in_run` for one only a run can ask, nil for one with no answer.
   """
   @type row :: %{
           key: String.t(),
           line: String.t(),
           words: String.t(),
           digest: String.t(),
+          need: map() | nil,
           entries: [map()] | nil,
-          stands: :always | :once | :never | :in_run | nil
+          stands:
+            %{effect: String.t(), until: DateTime.t() | nil, one_run: boolean()} | :in_run | nil
         }
 
   @doc """
-  The lines of the reagent whose manifest is `manifest` for the schedule
-  `schedule_id`, nil for one not made yet; `answers` are the person's for
-  that reagent (`question.answers`).
+  The lines of the release `ref`, whose manifest is `manifest`, for the
+  schedule `schedule_id`, nil for one not made yet.
   """
-  @spec lines(Context.t(), map(), [map()], String.t() | nil) :: {:ok, [row()]} | {:error, term()}
-  def lines(%Context{} = ctx, manifest, answers, schedule_id) do
+  @spec lines(Context.t(), String.t(), map(), String.t() | nil) ::
+          {:ok, [row()]} | {:error, term()}
+  def lines(%Context{} = ctx, ref, manifest, schedule_id) do
+    caller = Caller.encode(if schedule_id, do: {:schedule, schedule_id}, else: :unknown)
+    {:ok, %{namespace: publisher, name: name}} = Prima.EntryRef.parse(ref)
+
     asks =
       for ask <- Asks.from_manifest(manifest) do
         %{line: Line.encode({:ask, ask.name}), words: ask.title, digest: Asks.digest(ask)}
       end
 
     with {:ok, reached} <- with_entries(ctx, Line.reached_by(manifest), []) do
-      {:ok,
-       for row <- reached ++ asks do
-         row
-         |> Map.put_new(:entries, nil)
-         |> Map.put(:key, String.slice(row.digest, 0, 16))
-         |> Map.put(:stands, stands(row, answers, schedule_id))
-       end}
+      Enum.reduce_while(reached ++ asks, {:ok, []}, fn row, {:ok, done} ->
+        case stands(ctx, ref, caller, row.line) do
+          {:ok, stands} ->
+            row =
+              Map.merge(%{need: nil, entries: nil}, row)
+              |> Map.put(:key, key(publisher, name, row))
+              |> Map.put(:stands, stands)
+
+            {:cont, {:ok, done ++ [row]}}
+
+          {:error, _unread} = refused ->
+            {:halt, refused}
+        end
+      end)
     end
   end
+
+  defp key(publisher, name, row),
+    do: "#{publisher}.#{name} #{row.digest}" |> Line.digest() |> String.slice(0, 16)
 
   defp with_entries(_ctx, [], done), do: {:ok, Enum.reverse(done)}
 
@@ -63,33 +80,20 @@ defmodule Opus.Schedules.Asks do
       with_entries(ctx, rest, [row | done])
     else
       with {:ok, entries} <- Sanctum.Questions.offered_entries(ctx, need, kind),
-           do: with_entries(ctx, rest, [Map.put(row, :entries, entries) | done])
+           do: with_entries(ctx, rest, [Map.merge(row, %{need: need, entries: entries}) | done])
     end
   end
 
-  # How a line stands for this schedule's runs, as the host would decide it
-  # (`Sanctum.Questions`): its own answer, or for a declared action one for
-  # every caller.
-  defp stands(%{line: line, digest: digest}, answers, schedule_id) do
+  defp stands(ctx, ref, caller, line) do
     {:ok, read} = Line.decode(line)
-    caller = schedule_id && Caller.encode({:schedule, schedule_id})
-    callers = if match?({:ask, _action}, read), do: [caller, Caller.any()], else: [caller]
 
-    standing =
-      for answer <- answers,
-          answer.line == line and answer.caller in callers and live?(answer),
-          answer.effect == "deny" or answer.declaration_digest == digest,
-          do: answer
-
-    cond do
-      Line.pattern?(read) -> :in_run
-      standing == [] -> nil
-      Enum.any?(standing, &(&1.effect == "deny")) -> :never
-      Enum.any?(standing, &is_nil(&1.until)) -> :always
-      true -> :once
+    if Line.pattern?(read) do
+      {:ok, :in_run}
+    else
+      with {:ok, %{} = answer} <- Sanctum.Questions.standing(ctx, ref, caller, read) do
+        one_run? = String.starts_with?(answer.caller, caller <> "/")
+        {:ok, answer |> Map.take([:effect, :until]) |> Map.put(:one_run, one_run?)}
+      end
     end
   end
-
-  defp live?(%{until: nil}), do: true
-  defp live?(%{until: until}), do: DateTime.compare(until, DateTime.utc_now()) == :gt
 end

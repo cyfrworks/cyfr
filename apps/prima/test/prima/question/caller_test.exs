@@ -45,6 +45,14 @@ defmodule Prima.Question.CallerTest do
     assert Caller.decode("tincture:a:b:c") == {:ok, {:tincture, "a:b:c"}}
   end
 
+  test "one run of a schedule is a caller of its own, which reads back as its schedule's" do
+    assert Caller.one_run("schedule:sch_1") == "schedule:sch_1/next"
+    assert Caller.one_run("schedule:sch_1", "occ_1") == "schedule:sch_1/occ_1"
+    assert Caller.schedule("sch_1/next") == {"sch_1", true}
+    assert Caller.schedule("sch_1") == {"sch_1", false}
+    assert_raise FunctionClauseError, fn -> Caller.one_run("person") end
+  end
+
   test "any is reserved for a standing answer and is never a run's caller" do
     assert Caller.any() == "any"
     assert Caller.decode("any") == {:error, {:unknown_caller, "any"}}

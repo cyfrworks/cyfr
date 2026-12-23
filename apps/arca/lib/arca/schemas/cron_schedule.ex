@@ -30,10 +30,11 @@ defmodule Arca.Schemas.CronSchedule do
   (`Aqua.ScheduleTurns`).
 
   A reagent's schedule whose `wake` is true wakes its thread when the
-  reagent finds news. `last_news` is the last news it told: a finish
-  writes it with the record that wakes (`Arca.CronSchedule.tell_news!/3`),
-  so the same text wakes once, and a write that changes what the schedule
-  runs (its `reference` or `input`) clears it.
+  reagent finds news: `news` is what waits to be told, `last_news` the
+  last its person was told, and `untold` why news was told nobody, until
+  the schedule tells again or is dealt with (`Arca.CronSchedule`). A write
+  that changes what the schedule runs (its `reference` or `input`) clears
+  all three, and one that turns `wake` off what waits and `untold`.
 
   `maker` is the agent whose turn made the schedule or asked for it, none
   for one its person made themselves, and `thread_id` the workspace thread
@@ -52,8 +53,9 @@ defmodule Arca.Schemas.CronSchedule do
   however late, under any missed-run policy, marks that occurrence as its
   one fire and leaves it no cursor (`Arca.ScheduleOccurrences.claim/3`),
   and the write that records the end of that occurrence's run removes it
-  while that fire is still its last (`Arca.CronSchedule.record_run/4`,
-  `record_error/4`). A pause that ends the fire before it started gives
+  while that fire is still its last (`Arca.CronSchedule.record_run/5`,
+  `record_error/4`), or, with news left waiting, once that is told
+  (`told!/2`). A pause that ends the fire before it started gives
   the row that fire's time back instead (`Arca.CronSchedule.update/4`).
   """
 
@@ -79,7 +81,9 @@ defmodule Arca.Schemas.CronSchedule do
     field :thread_id, :string
     field :beside, :string
     field :wake, :boolean, default: false
+    field :news, :string
     field :last_news, :string
+    field :untold, :string
     field :name, :string
     field :cron_expression, :string
     field :once, :boolean, default: false
@@ -256,12 +260,26 @@ defmodule Arca.Schemas.CronSchedule do
     |> forget_news()
   end
 
-  # The news told was of what the schedule ran: another reagent's or
-  # another call's is not compared with it.
+  # The news was of what the schedule ran, and is told only while it wakes:
+  # another reagent's or another call's is not compared with it.
   defp forget_news(changeset) do
-    if changed?(changeset, :reference) or changed?(changeset, :input),
-      do: change(changeset, last_news: nil),
-      else: changeset
+    cond do
+      changed?(changeset, :reference) or changed?(changeset, :input) ->
+        forgotten(changeset, news: nil, last_news: nil, untold: nil)
+
+      not get_field(changeset, :wake) ->
+        forgotten(changeset, news: nil, untold: nil)
+
+      true ->
+        changeset
+    end
+  end
+
+  # Why news was told nobody leaves with it, and is no longer the last error.
+  defp forgotten(%{data: row} = changeset, forgotten) do
+    if row.untold != nil and row.last_error == row.untold,
+      do: change(changeset, [last_error: nil] ++ forgotten),
+      else: change(changeset, forgotten)
   end
 
   # A row is named by its id or its name in one lookup
@@ -328,5 +346,5 @@ defmodule Arca.Schemas.CronSchedule do
   @doc "The changeset a schedule is soft-deleted through."
   @spec delete_changeset(t(), DateTime.t()) :: Ecto.Changeset.t()
   def delete_changeset(%__MODULE__{} = schedule, %DateTime{} = now),
-    do: cast(schedule, %{status: "deleted", updated_at: now}, [:status, :updated_at])
+    do: change(schedule, status: "deleted", updated_at: now, news: nil)
 end

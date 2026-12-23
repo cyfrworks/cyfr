@@ -57,7 +57,6 @@ defmodule Aqua.ReachRosterTest do
     "workspace_open" => {"apps/cyfr/lib/aqua/crew.ex", "work", "workspace_open"},
     "canvas_send" => {"apps/cyfr/lib/aqua/crew.ex", "work", "canvas_send"},
     "card_send" => {"apps/cyfr/lib/aqua/crew.ex", "tell", nil},
-    "schedule_news" => {"apps/cyfr/lib/aqua/schedule_turns.ex", "send_for", nil},
     "brain_forget" => :sends_no_turn
   }
 
