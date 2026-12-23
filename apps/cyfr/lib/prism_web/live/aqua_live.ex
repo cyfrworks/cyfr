@@ -141,12 +141,12 @@ defmodule PrismWeb.AquaLive do
   loads, and by a press: Refresh, a step of Set up that moved it, and
   its own terminal's end; and it is asked for its list by an editor's
   opening, another program chosen in one and its Try again, and by nothing
-  else. One ask is out at a time, of one program. A press goes ahead of every load ask not yet started, after the
-  presses before it, so a person waits for at most the one ask out, and
-  an answer to the ask out serves a press of the same ask that waits
-  for it. A terminal of Set up's is no ask: it opens at once, whatever is
-  asked, and nothing asked waits for it. An ask ends within its bound, answered or not,
-  and it and a check are the program's, not the page's (`Opus.Brain`): a
+  else. One ask is out at a time, of one program. A press goes ahead of
+  every load ask not yet started, after the presses before it, so a person
+  waits for at most the one ask out, and an answer to the ask out serves a
+  press of the same ask that waits for it. A terminal of Set up's is no
+  ask: it opens at once, whatever is asked, and nothing asked waits for it.
+  An ask ends within its bound, answered or not, and it and a check are the program's, not the page's (`Opus.Brain`): a
   page that goes ends its wait and not the question, so what was learnt
   stands at the next visit, which waits for a check still out and starts
   none (`watch_programs/1`).
@@ -882,10 +882,10 @@ defmodule PrismWeb.AquaLive do
     end)
   end
 
-  # A check, an install or the open of a terminal out is over. One this page watched is known, as
-  # every place that says it reads. This page's own run lost leaves the check
-  # it was at, which is watched to its end, and says no answer for one it had
-  # not begun.
+  # A check, an install or the open of a terminal out is over. One this page
+  # watched is known, as every place that says it reads. This page's own run
+  # lost leaves the check it was at, which is watched to its end, and says no
+  # answer for one it had not begun.
   def handle_info({:DOWN, monitor, :process, _pid, _reason} = down, socket) do
     %{checking: checking, installs: installs, opening: opening} = socket.assigns
     opened = Enum.find(opening, &match?({_terminal, %{task: {_pid, ^monitor}}}, &1))
@@ -1319,9 +1319,10 @@ defmodule PrismWeb.AquaLive do
   # One ask at a time
   # ============================================================================
 
-  # What waits is a program's status, a press's (`{:ask, name, :press}`) or the load's (`{:ask, name, :load}`), or its
-  # list, a press's alone (`{:list, name}`). A list authorizes nothing until
-  # it answered, so asking for it takes the last one away.
+  # What waits is a program's status, a press's (`{:ask, name, :press}`) or
+  # the load's (`{:ask, name, :load}`), or its list, a press's alone
+  # (`{:list, name}`). A list authorizes nothing until it answered, so
+  # asking for it takes the last one away.
   defp ask(%{assigns: %{installs: installs}} = socket, items) do
     # Nor is one asked for its list that is not there (`Opus.Brain`).
     items =
@@ -1790,6 +1791,14 @@ defmodule PrismWeb.AquaLive do
   provider refused or left unanswered says what it said under its words.
   What a row's button caused is said under that row.
   """
+  # The rows of programs and of keys stand in one set of four columns, the
+  # list's, on a wide screen: a row's cells take its columns and all else in
+  # it spans them. On a phone each row stacks its own.
+  @columns "@lg:grid @lg:grid-cols-[9rem_minmax(0,1fr)_minmax(0,11rem)_auto] @lg:gap-x-3 @lg:*:col-span-full"
+  @row "@lg:grid @lg:grid-cols-subgrid @lg:*:col-span-full"
+  @cells "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @lg:grid-cols-subgrid"
+  @buttons "flex min-h-10 flex-wrap items-center justify-end gap-2 justify-self-end @lg:justify-center @lg:justify-self-center"
+
   attr :programs, :any, required: true
   attr :providers, :any, required: true
   attr :known, :map, required: true
@@ -1819,6 +1828,7 @@ defmodule PrismWeb.AquaLive do
       |> assign(:keys, keys)
       |> assign(:pressing, asking(assigns) != [])
       |> assign(:rows, assigns.programs || [])
+      |> assign(columns: @columns, row: @row, cells: @cells, buttons: @buttons)
 
     ~H"""
     <div id="aqua-programs" phx-hook="LocalTimes" class="@container">
@@ -1830,14 +1840,14 @@ defmodule PrismWeb.AquaLive do
         The keys this CYFR can connect cannot be read right now — try again.
       </p>
 
-      <div class="divide-y divide-border-default">
+      <div class={["divide-y divide-border-default", @columns]}>
         <div
           :for={program <- @rows}
           id={"aqua-program-" <> program.name}
           data-state={SetUpComponent.state(program, @known)}
-          class="py-3"
+          class={["py-3", @row]}
         >
-          <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @lg:grid-cols-[9rem_minmax(0,1fr)_minmax(0,11rem)_auto]">
+          <div class={@cells}>
             <span class="text-read font-medium text-text-primary">{program.title}</span>
             <span
               data-test="program-need"
@@ -1853,7 +1863,7 @@ defmodule PrismWeb.AquaLive do
             </span>
             <span
               class={[
-                "order-last col-span-2 text-note @lg:order-none @lg:col-span-1",
+                "order-last col-span-2 text-note @lg:order-none @lg:col-span-1 @lg:text-center",
                 SetUpComponent.state_class(program, @known)
               ]}
               data-test="program-state"
@@ -1861,7 +1871,7 @@ defmodule PrismWeb.AquaLive do
               <.timed words={state_words(program, @known)} />
             </span>
             <%!-- A button's height whether or not the row has one. --%>
-            <span class="flex min-h-10 flex-wrap justify-end gap-2 justify-self-end">
+            <span class={@buttons}>
               <.program_button program={program} known={@known} athanor={@athanor} />
             </span>
           </div>
@@ -1870,7 +1880,7 @@ defmodule PrismWeb.AquaLive do
 
         <SetUpComponent.not_offered />
 
-        <div id="aqua-keys" class="divide-y divide-border-default">
+        <div id="aqua-keys" class={["divide-y divide-border-default", @row]}>
           <p
             :if={@models_unread and @keys != []}
             data-test="models-unread"
@@ -1902,9 +1912,9 @@ defmodule PrismWeb.AquaLive do
             :for={key <- @keys}
             id={"aqua-key-" <> key.provider}
             data-state={key.state}
-            class="py-3"
+            class={["py-3", @row]}
           >
-            <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @lg:grid-cols-[9rem_minmax(0,1fr)_minmax(0,11rem)_auto]">
+            <div class={@cells}>
               <span class="text-read font-medium text-text-primary">{key_title(key)}</span>
               <span
                 data-test="key-need"
@@ -1914,14 +1924,14 @@ defmodule PrismWeb.AquaLive do
               </span>
               <span
                 class={[
-                  "order-last col-span-2 min-w-0 text-note wrap-anywhere @lg:order-none @lg:col-span-1",
+                  "order-last col-span-2 min-w-0 text-note wrap-anywhere @lg:order-none @lg:col-span-1 @lg:text-center",
                   key_class(key)
                 ]}
                 data-test="key-state"
               >
                 {key_words(key)}
               </span>
-              <span class="flex items-center gap-2 self-start justify-self-end">
+              <span class={@buttons}>
                 <.key_button
                   key={key}
                   athanor={@athanor}
