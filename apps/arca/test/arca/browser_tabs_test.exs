@@ -72,9 +72,7 @@ defmodule Arca.BrowserTabsTest do
 
     on_exit(fn -> :telemetry.detach(name) end)
 
-    level = Logger.level()
-    Logger.configure(level: :debug)
-    on_exit(fn -> Logger.configure(level: level) end)
+    Prima.Test.Env.configure_logger(level: :debug)
 
     log =
       capture_log(fn ->
