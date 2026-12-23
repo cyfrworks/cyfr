@@ -2380,17 +2380,18 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       <span :if={match?({:missing, _}, @status)} class="text-status-warning">
         The model's reagent is not installed here yet
       </span>
-      <button
+      <.button
         :if={match?({:missing, _}, @status)}
-        type="button"
+        variant="secondary"
+        size="sm"
         phx-click="install_brain"
         phx-value-ref={elem(@status, 1)}
         phx-target={@myself}
-        disabled={@installing != nil}
-        class={button_class("secondary", "sm")}
+        busy={@installing != nil}
+        busy_label="Installing…"
       >
-        {if @installing, do: "Installing…", else: "Install"}
-      </button>
+        Install
+      </.button>
       <%!-- What an install pressed here ended in stays said once it lands,
             when the brain no longer reads missing. --%>
       <.notice :if={@agent["brain_ref"]} said={@said[{:install, @agent["brain_ref"]}]} />
@@ -2557,7 +2558,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   defp listing_line(%{listing: :asking} = assigns) do
     ~H"""
-    <p data-test="asking" class="min-w-0 truncate text-label text-text-secondary">
+    <p data-test="asking" class="waits min-w-0 truncate text-label text-text-secondary">
       Asking {program_title(@program)}…
     </p>
     """

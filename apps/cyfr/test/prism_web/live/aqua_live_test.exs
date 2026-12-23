@@ -1016,7 +1016,12 @@ defmodule PrismWeb.AquaLiveTest do
       Process.exit(task, :kill)
 
       render_click(view, "set_up", %{"program" => "claude-code"})
-      assert has_element?(view, ~s([data-test="set-up-install"][disabled]), "Installing…")
+
+      assert has_element?(
+               view,
+               ~s([data-test="set-up-install"][aria-label="Installing…"][disabled])
+             )
+
       assert has_element?(view, program, "Installing…")
 
       say(fake, row, %{
@@ -1060,7 +1065,12 @@ defmodule PrismWeb.AquaLiveTest do
 
       # Opened again, the window shows the install still running.
       render_click(view, "set_up", %{"program" => "claude-code"})
-      assert has_element?(view, ~s([data-test="set-up-install"][disabled]), "Installing…")
+
+      assert has_element?(
+               view,
+               ~s([data-test="set-up-install"][aria-label="Installing…"][disabled])
+             )
+
       view |> element(close) |> render_click()
 
       drives!(

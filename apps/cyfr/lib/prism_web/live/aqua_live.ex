@@ -2504,7 +2504,7 @@ defmodule PrismWeb.AquaLive do
               <:line :if={@chosen_asked}>
                 <p
                   data-test="run-on-asking"
-                  class="min-w-0 truncate text-label text-text-secondary"
+                  class="waits min-w-0 truncate text-label text-text-secondary"
                 >
                   Checking…
                 </p>

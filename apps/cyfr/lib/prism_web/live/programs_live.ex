@@ -1841,7 +1841,7 @@ defmodule PrismWeb.ProgramsLive do
         :if={@working}
         role="status"
         data-test="programs-working"
-        class="text-read text-text-secondary"
+        class="waits text-read text-text-secondary"
       >
         {@working}
       </p>
@@ -1942,7 +1942,7 @@ defmodule PrismWeb.ProgramsLive do
       </section>
 
       <.card :if={!none?(assigns) or @running_unread}>
-        <div :if={@loading} class="py-8 text-center text-text-muted">Loading...</div>
+        <.live_loading :if={@loading} />
         <p
           :if={!@loading && @servers_unread}
           class="py-8 text-read text-status-error"
@@ -3059,7 +3059,11 @@ defmodule PrismWeb.ProgramsLive do
   defp update_control(assigns) do
     ~H"""
     <span class="mt-1 block text-note" data-test="update">
-      <span :if={@acting == {:upgrade, @name}} class="text-text-secondary" data-test="updating">
+      <span
+        :if={@acting == {:upgrade, @name}}
+        class="waits text-text-secondary"
+        data-test="updating"
+      >
         Updating…
       </span>
       <.button

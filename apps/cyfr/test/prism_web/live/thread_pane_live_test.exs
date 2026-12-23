@@ -4541,7 +4541,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     end
 
     test "a form draws a yes or no's explanation, a date and time to pick on this screen's " <>
-           "clock, a text's length in words, and Send that reads as sending" do
+           "clock, a text's length in words, and Send that shows its wait" do
       doc =
         drawn(
           %{
@@ -4583,7 +4583,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert one.(~s(input[type="datetime-local"])) == 1
       # The holder counts characters; a browser's box would count otherwise.
       assert one.("input[maxlength], input[minlength]") == 0
-      assert one.(~s(button[type="submit"][phx-disable-with="Sending…"])) == 1
+      assert one.(~s(button[type="submit"] .btn-wait)) == 1
     end
 
     test "a form's fields keep the bounds their program documents, as the browser takes them" do
