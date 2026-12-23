@@ -2868,8 +2868,15 @@ defmodule PrismWeb.AquaLiveTest do
       view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
       first = sign_in_terminal!(view)
       refute first == own
+      before = asks(fake, row)
       view |> element(~s([data-test="set-up-sign-in-close"]), "Close") |> render_click()
       assert has_element?(view, "#set-up-sign-in", "Checking…")
+
+      # While it is asked, the step keeps its Sign in.
+      settled(fn -> asks(fake, row) > before end, "the ask")
+      assert has_element?(view, "#set-up-sign-in", "Checking…")
+      assert has_element?(view, ~s(#set-up-sign-in [data-test="set-up-sign-in"]))
+      refute has_element?(view, "#set-up-sign-in button[disabled]")
 
       lists!(
         fake,

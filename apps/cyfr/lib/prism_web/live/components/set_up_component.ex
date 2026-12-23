@@ -858,12 +858,14 @@ defmodule PrismWeb.SetUpComponent do
   # How the program stands (`Opus.program_state/1`), which step 2, its words
   # and the window's Done all follow. It is asked from when its sign-in is
   # closed, its terminal ended first. While it is asked, step 2 keeps the
-  # button it stood with.
+  # button it stood with: Sign in, too, where a terminal's end made its
+  # account forgotten (`old`), since it has not failed to answer.
   defp assign_standing(%{facts: facts} = assigns) do
     now = if closing?(assigns.terminal), do: Map.put(facts, :asking, true), else: facts
     state = Opus.program_state(now)
     stood = Opus.program_state(Map.put(facts, :asking, false))
-    ask? = stood in ["no_answer", "unread_version"]
+    forgotten? = state == "asking" and :account in facts.old
+    ask? = stood in ["no_answer", "unread_version"] and not forgotten?
 
     assigns
     |> assign(:signed_in?, state in @runs)
