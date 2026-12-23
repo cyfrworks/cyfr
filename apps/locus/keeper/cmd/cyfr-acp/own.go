@@ -47,11 +47,15 @@ type toolCall struct {
 	Kind      string          `json:"kind"`
 	Title     string          `json:"title"`
 	Input     json.RawMessage `json:"rawInput"`
+	Output    json.RawMessage `json:"rawOutput"`
 	Content   json.RawMessage `json:"content"`
 	Locations []struct {
 		Path string `json:"path"`
 	} `json:"locations"`
 }
+
+// over says the update is of a call that has ended.
+func (u toolCall) over() bool { return u.Status == "completed" || u.Status == "failed" }
 
 // ownCall is one of the program's tool calls, by its call id, the `call`
 // its start and end carry, with the tool's name and ACP kind as last given
@@ -62,10 +66,21 @@ type ownCall struct {
 	// shown as what ran: it may carry a folder's path).
 	id, name, kind, runs, title string
 	seen                        int
+	// running is one the program last said runs.
+	running bool
 	// started is a call shown from its start, ours one that is CYFR's
 	// (cyfrs), never shown, and named one some update of which says what tool
 	// it is: its name, or a kind that says one, which is any but other.
 	started, ours, named bool
+}
+
+// words are what a call left running is told by: what it runs, or its
+// tool's name where that is no more than its input whole.
+func (c *ownCall) words() string {
+	if json.Valid([]byte(c.runs)) {
+		return c.name
+	}
+	return c.runs
 }
 
 // acpKinds are the tool kinds ACP names; any other is shown as other.
@@ -145,19 +160,30 @@ func (d *driver) ownUpdate(u toolCall) error {
 	call.ours = call.ours || d.cyfrs(u)
 	if !call.ours {
 		call.name = d.ownName(call, u)
-		if runs := d.runs(u); runs != "" {
+		// An update without the input names the place alone.
+		if runs := d.runs(u); runs != "" && (call.runs == "" || len(u.Input) > 0) {
 			call.runs = runs
 		}
 	}
-	if !call.ours && !call.started && u.Status == "in_progress" {
+	if u.Status != "" {
+		call.running = u.Status == "in_progress"
+	}
+	if !call.ours && !call.started && call.running {
 		if err := d.startOwn(call); err != nil {
 			return err
 		}
 	}
-	if u.Status != "completed" && u.Status != "failed" {
+	if !u.over() {
 		return nil
 	}
 	delete(d.own, u.ID)
+	if d.p.leaves != nil {
+		if pid := d.p.leaves(u.Output); pid != 0 {
+			if err := d.c.Behind(u.ID, brainwire.Left{Words: call.words(), PID: pid}); err != nil {
+				return err
+			}
+		}
+	}
 	return d.showOwn(call, changes(u.Content))
 }
 
@@ -174,7 +200,7 @@ func (d *driver) late(u toolCall) bool {
 	if _, ok := d.flushed[u.ID]; !ok {
 		return false
 	}
-	if u.Status == "completed" || u.Status == "failed" {
+	if u.over() {
 		delete(d.flushed, u.ID)
 	}
 	return true
@@ -232,7 +258,7 @@ func (c *ownCall) detail(text string) string {
 // startOwn shows a call's start, with what its input shows it runs.
 func (d *driver) startOwn(call *ownCall) error {
 	call.started = true
-	return d.c.Emit(d.event("own").Set("call", brainwire.CallID(call.id)).Set("name", call.name).Set("kind", ownKind(call)).Set("phase", "start").
+	return d.c.Emit(brainwire.NewEvent("own").Set("call", brainwire.CallID(call.id)).Set("name", call.name).Set("kind", ownKind(call)).Set("phase", "start").
 		SetOptional("detail", call.detail(call.runs)))
 }
 
@@ -251,13 +277,13 @@ func (d *driver) showOwn(call *ownCall, made []brainwire.Change) error {
 	if len(made) > 0 {
 		did = brainwire.ChangeDetail(made)
 	}
-	return d.c.Emit(d.event("own").Set("call", brainwire.CallID(call.id)).Set("name", call.name).Set("kind", ownKind(call)).Set("phase", "end").
+	return d.c.Emit(brainwire.NewEvent("own").Set("call", brainwire.CallID(call.id)).Set("name", call.name).Set("kind", ownKind(call)).Set("phase", "end").
 		SetOptional("detail", call.detail(did)))
 }
 
 // flushOwn shows each own call still open, in the order they were first
-// seen, and drops everything held of the turn's calls.
-func (d *driver) flushOwn() error {
+// seen, drops everything held of the turn's calls, and says which they were.
+func (d *driver) flushOwn() ([]*ownCall, error) {
 	open := make([]*ownCall, 0, len(d.own))
 	for _, call := range d.own {
 		open = append(open, call)
@@ -267,8 +293,8 @@ func (d *driver) flushOwn() error {
 	for _, call := range open {
 		d.flushedEnd(call.id)
 		if err := d.showOwn(call, nil); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return open, nil
 }

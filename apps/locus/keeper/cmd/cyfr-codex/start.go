@@ -46,7 +46,6 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 	}
 	s := starting{session: str("session"), system: str("system"), roots: packRoots()}
 	_ = json.Unmarshal(members["config"], &s.config)
-	_ = json.Unmarshal(members["gen"], &d.gen)
 	if raw, ok := members["pending"]; ok {
 		_ = json.Unmarshal(raw, &s.pending)
 	}

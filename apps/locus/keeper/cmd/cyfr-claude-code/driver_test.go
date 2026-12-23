@@ -1162,26 +1162,6 @@ func TestALimitIsItsOwnTurnsAlone(t *testing.T) {
 	}
 }
 
-func TestALateResultNamesNoWork(t *testing.T) {
-	s := startDriver(t)
-	startFresh(s, map[string]any{})
-	work(s, "stp_work")
-	postText(s, "stp_post", "late")
-	first := s.until("idle")
-	if first[len(first)-1]["work"] != "trn_1" {
-		t.Fatalf("the post's turn names its work: %v", first)
-	}
-	late := s.until("idle")
-	for _, e := range late {
-		if _, ok := e["work"]; ok {
-			t.Fatalf("a native turn no post started names no work: %v", e)
-		}
-	}
-	if idle := late[len(late)-1]; len(idle["answered"].([]any)) != 0 {
-		t.Fatalf("a late result answers no post: %v", idle)
-	}
-}
-
 func TestTextPastOneLineIsCutToFit(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})

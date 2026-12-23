@@ -17,6 +17,9 @@
 //     {op: "interrupt"}                     → the turn under way interrupted
 //     the end of its input: the native turn interrupted, the query closed
 //
+// At the end of each turn `timers` lists those the session has set, which
+// Claude Code tells its hooks alone.
+//
 // In a session, each question Claude Code puts to its person is handed on as
 // `question`, the SDK's own words for it under an id of the bridge's: a
 // permission (`canUseTool`, `AskUserQuestion` among its tools) or an MCP
@@ -234,6 +237,14 @@ async function start(job, commands) {
     ...(job.effort && { effort: job.effort }),
     permissionMode: job.mode,
     includePartialMessages: true,
+    hooks: {
+      Stop: [{
+        hooks: [async ({ session_crons: timers = [] }) => {
+          say({ t: 'timers', timers: timers.map(({ prompt }) => ({ prompt })) });
+          return {};
+        }],
+      }],
+    },
     plugins: job.packs.map((path) => ({ type: 'local', path })),
     // Without `snapshot` off, a resume keeps the instructions the session was
     // first started with.

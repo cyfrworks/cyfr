@@ -184,7 +184,10 @@ defmodule Aqua.Loop do
       unkept: nil,
       # The line that says why the turn ends, which its end writes in the
       # end's own transaction (`conclude/2`, `Aqua.Tape.end_line/1`).
-      end_line: nil
+      end_line: nil,
+      # What its program has running still (`t:Aqua.Harness.finish/0`), which
+      # the end keeps with it.
+      behind: nil
     ]
   end
 
@@ -193,6 +196,7 @@ defmodule Aqua.Loop do
           | {:paused, :uncertain}
           | {:failed, term()}
           | :cancelled
+          | {:cancelled, reason :: String.t()}
           | {:uncertain, term()}
           | {:unwritten, result()}
 
@@ -203,7 +207,9 @@ defmodule Aqua.Loop do
   @doc """
   Run an accepted turn: take its slot on this process, start the turn
   with its pins under its athanor's standing, and loop. `opts`: `:ctx` (the actor's
-  external-plane context), `:turn_id`. Ends the turn itself on every
+  external-plane context), `:turn_id`, and `:brain`, told the program's row the
+  turn is pinned to, or nil, before that is asked anything: it ends another
+  brain's program in the thread, or refuses. Ends the turn itself on every
   outcome but a pause: `{:unwritten, result}` is an end that could not be
   written, which its caller settles as a loop's that died. A turn another
   process on this boot holds is
@@ -220,8 +226,11 @@ defmodule Aqua.Loop do
           {:ok, state} ->
             Aqua.Loop.Stream.announce_fence(state.spec.guest, state.turn)
 
-            case open_call(state) do
+            opened = with :ok <- brain_taken(state, opts[:brain]), do: open_call(state)
+
+            case opened do
               {:ok, state} -> conclude(state, loop(state))
+              {:halt, result, state} -> conclude(state, {result, state})
               {:error, :superseded} -> conclude(state, {:cancelled, state})
               {:error, reason} -> conclude(state, {{:failed, reason}, state})
             end
@@ -234,6 +243,15 @@ defmodule Aqua.Loop do
         end
       end
     end)
+  end
+
+  defp brain_taken(%State{spec: spec, turn: turn} = state, take) do
+    with true <- take != nil and asks_model?(spec.opening),
+         {:error, reason} <- take.(turn.program) do
+      harness_ended(state, reason)
+    else
+      _taken -> :ok
+    end
   end
 
   # A turn refused before it took its slot ends failed, saying why where
@@ -611,12 +629,13 @@ defmodule Aqua.Loop do
            # asks no model: the turn ends with nothing run. A store that
            # cannot say ends it as any store failure after the slot does.
            {:ok, stands?} <- Tape.line_stands(ctx, turn),
+           {:ok, opening} <- Turn.opening(ctx, turn),
            # The brain's own grant is on the turn's row from its start, so
            # no runner's death leaves a started turn whose recovery could
            # choose a brain grant: a turn that asks no model pins none and
            # loads none.
            {:ok, brain} <-
-             Turn.brain_pin(ctx, turn, snapshot.agent, stands? and asks_model?(ctx, turn)),
+             Turn.brain_pin(ctx, turn, snapshot.agent, stands? and asks_model?(opening)),
            # The athanor's standing now is the turn's admission: every write
            # that carries its effect verifies it again.
            {:ok, grant} <- Sanctum.ExecutionStanding.capture(ctx),
@@ -634,7 +653,7 @@ defmodule Aqua.Loop do
                  })
                )
              end),
-           {:ok, spec} <- Turn.build(ctx, started, reading: reading) do
+           {:ok, spec} <- Turn.build(ctx, started, reading: reading, opening: {:ok, opening}) do
         {:ok,
          %State{
            facts: Aqua.Harness.facts(spec),
@@ -771,7 +790,10 @@ defmodule Aqua.Loop do
         {status, error} = terminal(result)
         if status != "completed", do: skip_pages(ended)
 
-        case Tape.finish(ctx(state), ended.turn, status, %{error: error, line: ended.end_line}) do
+        behind = if status == "completed", do: ended.behind
+        attrs = %{error: error, line: ended.end_line, behind: behind}
+
+        case Tape.finish(ctx(state), ended.turn, status, attrs) do
           # A steer landed while the last answer was written: the turn goes
           # on to answer it.
           {:error, :steer_pending} ->
@@ -835,6 +857,7 @@ defmodule Aqua.Loop do
 
   defp terminal(:completed), do: {"completed", nil}
   defp terminal(:cancelled), do: {"cancelled", "stopped"}
+  defp terminal({:cancelled, reason}), do: {"cancelled", reason}
   defp terminal({:failed, reason}), do: {"failed", turn_words(reason)}
   defp terminal({:uncertain, reason}), do: {"uncertain", turn_words(reason)}
 
@@ -894,7 +917,7 @@ defmodule Aqua.Loop do
   defp harness_round(%State{} = state) do
     case admission(state) do
       {:ok, nil} ->
-        if asks_model?(guest(state), state.turn),
+        if asks_model?(state.spec.opening),
           do: opened_round(state, opened(state, nil)),
           else: {:halt, :completed, state}
 
@@ -968,6 +991,16 @@ defmodule Aqua.Loop do
   # harness the store did not answer ends unwritten, as the loop does.
   defp harness_end(%State{} = state, {:lost, {:harness, _member, :write_failed}}),
     do: unkept(state)
+
+  # Its program had nothing of its own for the turn any more: it failed at
+  # nothing, and ends stopped, saying so.
+  defp harness_end(%State{} = state, {:lost, {:harness, _member, :unheard} = reason}) do
+    with {:halt, {:failed, said}, state} <- harness_end(state, {:refused, reason}),
+         do: {:halt, {:cancelled, said}, state}
+  end
+
+  defp harness_end(%State{} = state, {:done, behind}),
+    do: harness_end(%{state | behind: behind}, :done)
 
   defp harness_end(%State{} = state, :done) do
     case admission(state) do
@@ -1168,7 +1201,8 @@ defmodule Aqua.Loop do
       system: spec.system,
       facts: spec.facts,
       tools: spec.tools,
-      history: history(spec, state.turn)
+      history: history(spec, state.turn),
+      own?: match?(%{kind: "woke"}, spec.opening)
     }
   end
 
@@ -1427,8 +1461,8 @@ defmodule Aqua.Loop do
           {:error, reason} ->
             {:halt, {:failed, reason}, state}
 
-          {:end, state, :done} ->
-            harness_end(state, :done)
+          {:end, state, done} when done == :done or elem(done, 0) == :done ->
+            harness_end(state, done)
 
           {:end, state, {_refused_or_lost, reason}} ->
             sentence = Prima.Refusal.message(reason)
@@ -2649,19 +2683,13 @@ defmodule Aqua.Loop do
   # now that the turn runs, and opens no harness (`harness_round/1`). A
   # call whose request ended is recorded as no step, and the turn ends
   # with nothing run. Every other turn's harness opens at its first round.
-  defp open_call(%State{turn: %{message_id: id}} = state) when is_binary(id) do
-    case Tape.message(guest(state), id) do
-      {:ok, %{kind: "page_call"} = row} ->
-        proposal = Aqua.PageCalls.proposal(state.turn, Tape.payload(row), message_id: row.id)
+  defp open_call(%State{spec: %{opening: %{kind: "page_call"} = row}} = state) do
+    proposal = Aqua.PageCalls.proposal(state.turn, Tape.payload(row), message_id: row.id)
 
-        case Tape.propose_call(guest(state), state.turn, proposal) do
-          {:ok, _step} -> {:ok, state}
-          {:error, :call_ended} -> {:ok, state}
-          {:error, reason} -> {:error, reason}
-        end
-
-      _ ->
-        {:ok, state}
+    case Tape.propose_call(guest(state), state.turn, proposal) do
+      {:ok, _step} -> {:ok, state}
+      {:error, :call_ended} -> {:ok, state}
+      {:error, reason} -> {:error, reason}
     end
   end
 
@@ -2669,10 +2697,7 @@ defmodule Aqua.Loop do
 
   # A turn opened on a page's call asks no model, so its start pins no
   # brain grant (`Turn.brain_pin/5`).
-  defp asks_model?(ctx, %{message_id: id}) when is_binary(id),
-    do: not match?({:ok, %{kind: "page_call"}}, Tape.message(ctx, id))
-
-  defp asks_model?(_ctx, _turn), do: true
+  defp asks_model?(opening), do: not match?(%{kind: "page_call"}, opening)
 
   # The calls proposed in the turn are decided and run, and those proposed
   # while they ran after them, each once a round: a launch the rows

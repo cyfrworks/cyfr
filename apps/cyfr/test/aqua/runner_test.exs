@@ -1436,6 +1436,36 @@ defmodule Aqua.RunnerTest do
       assert Enum.count(ScriptedWorker.calls(), &(&1.input["function"] == @chat)) == 2
     end
 
+    test "started again by a caller ahead of its supervisor is the one that runs, and the supervisor of all goes on",
+         %{ctx: ctx, thread: thread} do
+      {:ok, runner} = Runner.ensure(ctx.instance, thread.id, ctx.athanor_id)
+      supervisor = Process.whereis(Aqua.RunnerSupervisor)
+
+      # The caller's start waits at the supervisor before the runner's death does.
+      :ok = :sys.suspend(supervisor)
+      spec = {Runner, {ctx.instance, thread.id, ctx.athanor_id}}
+      start = Task.async(fn -> DynamicSupervisor.start_child(supervisor, spec) end)
+
+      Prima.Test.Wait.wait_until(
+        fn ->
+          {:messages, waiting} = Process.info(supervisor, :messages)
+          Enum.any?(waiting, &match?({:"$gen_call", _from, {:start_child, _child}}, &1))
+        end,
+        10_000,
+        "the start to wait"
+      )
+
+      :ok = Cyfr.Test.Sandbox.kill_between_queries(runner)
+      :ok = :sys.resume(supervisor)
+
+      assert {:ok, again} = Task.await(start)
+      # Answered once it is done with the death, and with each retry of its own.
+      for _ <- 1..5, do: DynamicSupervisor.count_children(supervisor)
+      assert Process.whereis(Aqua.RunnerSupervisor) == supervisor
+      assert Runner.whereis(ctx.instance, thread.id) == again
+      assert %{} = Runner.state(ctx.instance, thread.id, ctx.athanor_id)
+    end
+
     test "mid tool dispatch takes its loop and the call with it; its restart stops on the unknown outcome",
          %{ctx: ctx, thread: thread} do
       start_supervised!(

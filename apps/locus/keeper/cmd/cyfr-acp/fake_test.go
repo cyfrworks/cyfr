@@ -10,6 +10,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -403,6 +404,48 @@ func fakeACP() int {
 		case words == "leaves a command":
 			leave()
 			reply("left it")
+		case words == "leaves a shell":
+			shell := func(status string, more map[string]any) {
+				u := map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call_shell", "name": "shell", "kind": "execute", "status": status,
+					"locations": []any{map[string]any{"path": "/work"}}}
+				maps.Copy(u, more)
+				update(u)
+			}
+			child := exec.Command("/bin/sleep", "32")
+			if err := child.Start(); err != nil {
+				panic(err)
+			}
+			shell("in_progress", map[string]any{"rawInput": map[string]any{"command": "make watch", "background": true}})
+			shell("completed", map[string]any{"rawOutput": map[string]any{"metadata": map[string]any{"status": "running", "pid": child.Process.Pid}}})
+			reply("left it")
+			stirred()
+			_ = child.Process.Kill()
+			_ = child.Wait()
+		case words == "works on":
+			// Antigravity's prompt stays open while a command it left runs, its
+			// answer whole.
+			run := func(status string) {
+				update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call_on", "name": "run_command", "kind": "execute", "status": status,
+					"rawInput": map[string]any{"CommandLine": "make watch"}})
+			}
+			so := func(in, out int) map[string]any {
+				return map[string]any{"inputTokens": in, "outputTokens": out, "cachedReadTokens": 0, "cachedWriteTokens": 0, "totalTokens": in + out}
+			}
+			said := func(text string, so map[string]any) {
+				chunk(text)
+				update(map[string]any{"sessionUpdate": "usage_update", "used": 1, "size": 2, "_meta": map[string]any{"antigravity": map[string]any{"turnUsage": so}}})
+			}
+			run("in_progress")
+			said("It runs.", so(40, 18))
+			stirred()
+			run("completed")
+			said("It ended.", so(60, 27))
+			finish(map[string]any{"stopReason": "end_turn", "usage": so(60, 27)})
+		case words == "starts a helper late":
+			reply("ok")
+			stirred()
+			help()
+			_ = os.WriteFile(filepath.Join(os.Getenv("HOME"), "helped"), nil, 0o600)
 		case strings.HasPrefix(words, "stirs "):
 			reply("ok")
 			stirred()
@@ -410,7 +453,13 @@ func fakeACP() int {
 			case "stirs words":
 				chunk("by itself")
 			case "stirs a tool":
-				update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call_itself", "title": "ls", "kind": "execute", "status": "in_progress"})
+				for _, status := range []string{"in_progress", "completed"} {
+					update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call_itself", "title": "ls", "kind": "execute", "status": status})
+				}
+				chunk("by itself")
+			case "stirs a question":
+				write(map[string]any{"jsonrpc": "2.0", "id": "r1", "method": "session/request_permission", "params": map[string]any{"sessionId": state.session,
+					"toolCall": map[string]any{"toolCallId": "call_itself", "title": "ls", "kind": "execute"}, "options": fakeOptions("question")}})
 			case "stirs a request":
 				write(map[string]any{"jsonrpc": "2.0", "id": "r1", "method": "fs/read_text_file", "params": map[string]any{"sessionId": state.session, "path": "notes.md"}})
 			case "stirs a notice":
@@ -438,6 +487,8 @@ func fakeACP() int {
 				"status": "in_progress", "locations": []any{map[string]any{"path": "export.sql"}}}
 			chunk("I need to write. ")
 			update(call)
+			// It runs no more while it is asked about.
+			update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call_write", "status": "pending"})
 			method, params := "session/request_permission", map[string]any{"sessionId": state.session, "toolCall": call, "options": fakeOptions(words)}
 			switch {
 			case strings.Contains(words, "urlform"):
@@ -1363,9 +1414,16 @@ func stirred() {
 	}
 }
 
-// leave starts a command and leaves it running.
+// leave runs a command that leaves another running and ends.
 func leave() {
-	if err := exec.Command("/bin/sleep", "30").Start(); err != nil {
+	if err := exec.Command("/bin/sh", "-c", "sleep 30 >/dev/null 2>&1 &").Run(); err != nil {
+		panic(err)
+	}
+}
+
+// help starts a helper of the program's own, late, as a slow tool server is.
+func help() {
+	if err := exec.Command("/bin/sleep", "31").Start(); err != nil {
 		panic(err)
 	}
 }

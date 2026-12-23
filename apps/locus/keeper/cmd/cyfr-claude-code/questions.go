@@ -49,11 +49,10 @@ import (
 const rejected = "User declined"
 
 // question is one question carried and not yet answered or withdrawn: the
-// bridge's id for it, its work, and the SDK's result for each of its options,
+// bridge's id for it, and the SDK's result for each of its options,
 // or how its form's fields go back.
 type question struct {
 	bridge  string
-	work    string
 	results map[string]json.RawMessage
 	fields  []field
 	// answers says how a form's values go back: AskUserQuestion's
@@ -97,8 +96,8 @@ type asking struct {
 // carry makes the wire's question of one the bridge handed on, or false for
 // one none of its shapes carries.
 func (d *driver) carry(a asking, id string) (brainwire.Question, *question, bool) {
-	q := brainwire.Question{Gen: int64(d.gen), Work: d.turnWork, ID: id}
-	held := &question{bridge: a.ID, work: d.turnWork}
+	q := brainwire.Question{ID: id}
+	held := &question{bridge: a.ID}
 	var ok bool
 	switch {
 	case a.Via == "tool" && a.Tool == "AskUserQuestion":
@@ -435,7 +434,7 @@ func (d *driver) withdrawn(bridge string) error {
 			if d.asked {
 				return nil
 			}
-			return d.c.Unasked(int64(d.gen), q.work, id)
+			return d.c.Unasked(id)
 		}
 	}
 	return nil

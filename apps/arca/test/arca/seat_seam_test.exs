@@ -250,6 +250,11 @@ defmodule Arca.SeatSeamTest do
       {:athanor_side,
        "the nudging job's workspace threads across athanors, each then read under its " <>
          "own athanor's actor", [threads: [:workspace_state, :archived_at]]},
+    "Arca.TurnStorage.kept_behind/1" =>
+      {:athanor_side,
+       "an opening's threads across athanors in which a program had something running when " <>
+         "the last one ended, by id alone, each then read under its own athanor's actor",
+       [threads: [:brain_progress]]},
     "Arca.ThreadStorage.update/3" =>
       {:athanor_side,
        "the one thread thread_row/2 read under the actor's athanor, written by its id",

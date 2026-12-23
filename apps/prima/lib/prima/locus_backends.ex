@@ -443,10 +443,10 @@ defmodule Prima.LocusBackends do
   ### A program that waits
 
   A `send` whose `rests` is true says that the session's program waits for
-  its next work after those lines, and the next without it that it is at
-  work again. One that waits is work at rest: it gives its place to other
-  work before any start waits or is refused, the one that waits longest
-  first. The service ends it when the machine's pool, its athanor's ceiling
+  its next work after those lines, of which there may be none, and the next
+  without it that it is at work again. One that waits is work at rest: it
+  gives its place to other work before any start waits or is refused, the
+  one that waits longest first. The service ends it when the machine's pool, its athanor's ceiling
   or its person's VM is short (`Prima.LocusPool`), and when an open finds its
   owner at `max_sessions/0`, which then waits for its end as an open waits
   for its key. One given work first is not ended. One ended so has taken

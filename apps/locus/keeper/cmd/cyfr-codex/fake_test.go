@@ -319,17 +319,43 @@ func fakeCodex() int {
 		case strings.Contains(words, "leaves a command"):
 			leave()
 			reply(turn, "left it")
+		case words == "leaves its own":
+			child := func(phase, status string) {
+				notify("turn/"+phase, map[string]any{"threadId": fakeChildThread, "turn": map[string]any{"id": "turn_child", "items": []any{}, "status": status}})
+			}
+			command := func(phase string) {
+				notify("item/"+phase, map[string]any{"threadId": thread.id, "turnId": turn, "item": map[string]any{"type": "commandExecution", "id": "exec_1",
+					"command": "make watch", "commandActions": []any{}, "status": "inProgress"}})
+			}
+			child("started", "inProgress")
+			command("started")
+			reply(turn, "left it")
+			complete(turn, "completed", nil)
+			stirred()
+			child("completed", "completed")
+			command("completed")
+			return
+		case words == "starts a helper late":
+			reply(turn, "ok")
+			complete(turn, "completed", nil)
+			stirred()
+			help()
+			_ = os.WriteFile(filepath.Join(os.Getenv("HOME"), "helped"), nil, 0o600)
+			return
 		case strings.HasPrefix(words, "stirs "):
 			reply(turn, "ok")
 			complete(turn, "completed", nil)
 			stirred()
+			if words != "stirs a notice" {
+				notify("turn/started", map[string]any{"threadId": thread.id, "turn": map[string]any{"id": "turn_itself", "items": []any{}, "status": "inProgress"}})
+			}
 			switch words {
 			case "stirs a turn":
-				notify("turn/started", map[string]any{"threadId": thread.id, "turn": map[string]any{"id": "turn_itself", "items": []any{}, "status": "inProgress"}})
-			case "stirs a subagent":
-				notify("item/started", map[string]any{"threadId": fakeChildThread, "turnId": "turn_child", "item": map[string]any{"type": "reasoning", "id": "r1"}})
+				reply("turn_itself", "by itself")
+				complete("turn_itself", "completed", nil)
 			case "stirs a call":
-				tool(thread.id, "turn_itself", "call_x", `{}`)
+				reply("turn_itself", "answered "+tool(thread.id, "turn_itself", "call_x", `{}`))
+				complete("turn_itself", "completed", nil)
 			case "stirs a notice":
 				notify("thread/status/changed", map[string]any{"threadId": thread.id, "status": map[string]any{"type": "idle"}})
 				notify("account/rateLimits/updated", map[string]any{"rateLimits": map[string]any{}})
@@ -1064,9 +1090,16 @@ func stirred() {
 	}
 }
 
-// leave starts a command and leaves it running.
+// leave runs a command that leaves another running and ends.
 func leave() {
-	if err := exec.Command("/bin/sleep", "30").Start(); err != nil {
+	if err := exec.Command("/bin/sh", "-c", "sleep 30 >/dev/null 2>&1 &").Run(); err != nil {
+		panic(err)
+	}
+}
+
+// help starts a helper of the program's own, late, as a slow tool server is.
+func help() {
+	if err := exec.Command("/bin/sleep", "31").Start(); err != nil {
 		panic(err)
 	}
 }

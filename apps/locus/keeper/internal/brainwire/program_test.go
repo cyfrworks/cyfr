@@ -166,6 +166,9 @@ func (d *spawning) Ended() error               { return nil }
 func (d *spawning) Deadline() <-chan time.Time { return nil }
 func (d *spawning) Expired() error             { return nil }
 func (d *spawning) Inbox() <-chan func() error { return nil }
+func (d *spawning) Begins([]byte) bool         { return false }
+func (d *spawning) Quiet() bool                { return false }
+func (d *spawning) Over() error                { return nil }
 func (d *spawning) Close() {
 	if d.p != nil {
 		d.p.Stop()

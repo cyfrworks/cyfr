@@ -1484,8 +1484,7 @@ func TestAntigravitysModelsAreItsSessionsChoices(t *testing.T) {
 }
 
 // A post is taken of the work bound last and no other, on every program: one
-// of another work, or before any is bound, is refused and written nowhere,
-// and one of a work bound while another's turn runs does not steer it.
+// of another work, or before any is bound, is refused and written nowhere.
 func TestAPostIsOfTheWorkBound(t *testing.T) {
 	for _, p := range []*profile{antigravity, opencode, cursor} {
 		t.Run(p.title, func(t *testing.T) {
@@ -1513,13 +1512,8 @@ func TestAPostIsOfTheWorkBound(t *testing.T) {
 			if e := post("stp_1", "trn_second", "hello"); e["t"] != "refused" || e["why"] != nil {
 				t.Fatalf("a post of another work is refused: %v", e)
 			}
-			if e := post("stp_2", "trn_first", "slow"); e["t"] != "accepted" {
+			if e := post("stp_2", "trn_first", "hello"); e["t"] != "accepted" {
 				t.Fatalf("a post of the work bound is taken: %v", e)
-			}
-			s.expect("text")
-			bind(s, "trn_second")
-			if e := post("stp_3", "trn_second", "hello"); e["t"] != "later" {
-				t.Fatalf("a post of a later work waits for the turn under way: %v", e)
 			}
 			got := s.until("idle")
 			if last := got[len(got)-1]; last["work"] != "trn_first" || fmt.Sprint(last["answered"]) != "[stp_2]" {
@@ -1589,6 +1583,7 @@ func askDirectly(s *wireSession, arguments string) chan toolsock.Result {
 func TestAHeldCallIsAnsweredAnErrorOnClose(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
+	bind(s, "trn_1")
 	answered := askDirectly(s, `{"path":"notes.txt"}`)
 	s.expect("ask")
 	s.end()

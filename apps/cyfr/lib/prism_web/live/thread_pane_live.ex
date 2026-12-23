@@ -898,6 +898,8 @@ defmodule PrismWeb.ThreadPaneLive do
     |> assign(:running, false)
     |> assign(:paused, false)
     |> assign(:queued, 0)
+    # What the thread's program goes on with between two turns, by name.
+    |> assign(:background, [])
     |> assign(:turn_user, nil)
     |> assign(:live_turn_id, nil)
     |> hold(Aqua.stream_new())
@@ -916,6 +918,7 @@ defmodule PrismWeb.ThreadPaneLive do
     |> assign(:running, live.running)
     |> assign(:paused, Map.get(live, :paused, false))
     |> assign(:queued, Map.get(live, :queued, 0))
+    |> assign(:background, Map.get(live, :background, []))
     |> assign(:turn_user, live.turn_user)
     |> assign(:live_turn_id, if(live.running, do: live.turn_id))
     |> hold(live.partials)
@@ -1598,6 +1601,7 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   defp handle_thread_event(socket, :queued, n), do: assign(socket, :queued, n)
+  defp handle_thread_event(socket, :background, on), do: assign(socket, :background, on)
 
   defp handle_thread_event(socket, :turn_started, _turn_id) do
     socket
@@ -3094,6 +3098,14 @@ defmodule PrismWeb.ThreadPaneLive do
           <span>Thinking…</span>
         </div>
 
+        <p
+          :if={@background != [] and not @running}
+          id={@dom <> "-background"}
+          class="text-label text-text-secondary line-clamp-3 break-words"
+        >
+          Still running in the background: {Enum.join(@background, ", ")}
+        </p>
+
         <div
           :if={@paused}
           id={@dom <> "-stopped"}
@@ -3220,7 +3232,7 @@ defmodule PrismWeb.ThreadPaneLive do
       </div>
 
       <div
-        :if={crew?(@thread) and (@running or @paused or @queued > 0)}
+        :if={crew?(@thread) and (@running or @paused or @queued > 0 or @background != [])}
         id={@dom <> "-crew-stop"}
         class="flex justify-end border-t border-border-default px-3 pt-2.5 pb-3"
       >
@@ -3273,7 +3285,7 @@ defmodule PrismWeb.ThreadPaneLive do
         <%!-- Stop stands over the box, as a chat's Insert does, so the box's
               own line is one in both: attach, the words and Send. --%>
         <div
-          :if={@running or @paused or @queued > 0 or @stop_ends}
+          :if={@running or @paused or @queued > 0 or @background != [] or @stop_ends}
           id={@dom <> "-stop"}
           class="flex justify-end"
         >
@@ -3864,7 +3876,7 @@ defmodule PrismWeb.ThreadPaneLive do
     <button
       type="button"
       phx-click="stop"
-      title="Stop this turn; what waits behind it is dropped"
+      title="Stop this turn and what runs in the background; what waits behind it is dropped"
       class={button_class("danger", "sm")}
       disabled={@cancel_requested}
     >

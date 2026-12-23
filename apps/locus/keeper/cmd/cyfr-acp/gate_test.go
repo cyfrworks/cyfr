@@ -50,7 +50,7 @@ func TestACallOfCYFRsIsNoOwnRowWhateverTheGateDid(t *testing.T) {
 			t.Run(c.name+", "+gate, func(t *testing.T) {
 				var wire bytes.Buffer
 				d := newDriver(c.p, nil, brainwire.NewConn("test", &wire, io.Discard))
-				d.h, d.session, d.server, d.turn = &brainwire.Process{}, "ses", "cyfr", &nativeTurn{work: "trn_1"}
+				d.h, d.session, d.server, d.turn = &brainwire.Process{}, "ses", "cyfr", &nativeTurn{}
 				d.tools = []brainwire.Tool{{Name: "files"}}
 				update := func(u string) {
 					t.Helper()
@@ -72,7 +72,7 @@ func TestACallOfCYFRsIsNoOwnRowWhateverTheGateDid(t *testing.T) {
 					}
 				}
 				update(`{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"failed"}`)
-				if err := d.flushOwn(); err != nil {
+				if _, err := d.flushOwn(); err != nil {
 					t.Fatal(err)
 				}
 				if strings.Contains(wire.String(), "GATE-CANARY") || strings.Contains(wire.String(), `"t":"own"`) {
@@ -109,7 +109,7 @@ func TestAFrameThatNamesNoToolHasNoDetail(t *testing.T) {
 	arguments := `{"payload":"GATE-CANARY` + strings.Repeat("x", brainwire.MaxLineBytes) + `"}`
 	var wire bytes.Buffer
 	d := newDriver(antigravity, nil, brainwire.NewConn("test", &wire, io.Discard))
-	d.h, d.session, d.server, d.turn = &brainwire.Process{}, "ses", "cyfr", &nativeTurn{work: "trn_1"}
+	d.h, d.session, d.server, d.turn = &brainwire.Process{}, "ses", "cyfr", &nativeTurn{}
 	update := func(u string) {
 		t.Helper()
 		if err := d.Line([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses","update":` + u + `}}`)); err != nil {
@@ -153,9 +153,9 @@ func sessionUpdate(t *testing.T, d *driver, u string) {
 func TestOnlyACallTheTurnsEndEndedIsRemembered(t *testing.T) {
 	var wire bytes.Buffer
 	d := testDriver(t, antigravity, &wire)
-	d.turn = &nativeTurn{work: "trn_1"}
+	d.turn = &nativeTurn{}
 	sessionUpdate(t, d, `{"sessionUpdate":"tool_call","toolCallId":"left","name":"ask_question","kind":"other","status":"pending","rawInput":{"q":1}}`)
-	if err := d.flushOwn(); err != nil {
+	if _, err := d.flushOwn(); err != nil {
 		t.Fatal(err)
 	}
 	complete := func(id, kind string) {
@@ -191,7 +191,7 @@ func TestAFrameThatNamesNoToolShowsNoCommandOrPath(t *testing.T) {
 			t.Run(p.name+"/"+key, func(t *testing.T) {
 				var wire bytes.Buffer
 				d := testDriver(t, p, &wire)
-				d.turn = &nativeTurn{work: "trn_1"}
+				d.turn = &nativeTurn{}
 				arguments := fmt.Sprintf(`{%q:"FIELD-CANARY","pad":%q}`, key, strings.Repeat("x", brainwire.MaxLineBytes))
 				sessionUpdate(t, d, `{"sessionUpdate":"tool_call","toolCallId":"mcp","kind":"other","status":"in_progress","locations":[{"path":"FIELD-CANARY"}],"rawInput":`+arguments+`}`)
 				if refusal, err := d.Called("ask-1", "files", json.RawMessage(arguments)); err != nil || !strings.Contains(refusal, "past what CYFR takes") {
@@ -213,12 +213,12 @@ func TestAFrameThatNamesNoToolShowsNoCommandOrPath(t *testing.T) {
 func TestAReflushedCallKeepsOnePlace(t *testing.T) {
 	var wire bytes.Buffer
 	d := testDriver(t, antigravity, &wire)
-	d.turn = &nativeTurn{work: "trn_1"}
+	d.turn = &nativeTurn{}
 	update := func(id, status, kind string) {
 		sessionUpdate(t, d, fmt.Sprintf(`{"sessionUpdate":%q,"toolCallId":%q,"name":"read_file","kind":"read","status":%q}`, kind, id, status))
 	}
 	flush := func() {
-		if err := d.flushOwn(); err != nil {
+		if _, err := d.flushOwn(); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -249,7 +249,7 @@ func TestAnUnnamedCallsEndShowsNoDiff(t *testing.T) {
 		t.Run(p.name, func(t *testing.T) {
 			var wire bytes.Buffer
 			d := testDriver(t, p, &wire)
-			d.turn = &nativeTurn{work: "trn_1"}
+			d.turn = &nativeTurn{}
 			diff := `"content":[{"type":"diff","path":"a","oldText":"one","newText":"two"}]`
 			sessionUpdate(t, d, `{"sessionUpdate":"tool_call","toolCallId":"unnamed","kind":"other","status":"in_progress"}`)
 			sessionUpdate(t, d, `{"sessionUpdate":"tool_call_update","toolCallId":"unnamed","status":"completed",`+diff+`}`)

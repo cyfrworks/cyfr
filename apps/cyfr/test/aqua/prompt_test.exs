@@ -378,8 +378,11 @@ defmodule Aqua.PromptTest do
                "- Use the tools CYFR offers you; a tool server the person wants is added " <>
                "on the MCP servers page and then switched on for you under Tool Permissions on " <>
                "Aqua's page, in Settings, rather than through your program's own setup.\n" <>
-               "- What you leave running ends when you answer. Wait for it before you answer, " <>
-               "and never say you will report on it later."
+               "- What you leave running goes on after you answer, and what you say once it is " <>
+               "done reaches the person as a message of its own, so you may promise it. A " <>
+               "restart of CYFR ends it. Tools and instructions given to you while it still " <>
+               "runs reach you at your next start, once it has ended or was stopped: say so " <>
+               "when you are asked for one."
 
     @search "\n- You have native search: use it when a job needs the web searched."
 
