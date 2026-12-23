@@ -51,6 +51,7 @@ defmodule Cyfr.Bus.ThreadEvent do
     :turn_paused,
     :turn_fence,
     :queued,
+    :background,
     :intents,
     :usage,
     :tool_activity,
@@ -72,6 +73,7 @@ defmodule Cyfr.Bus.ThreadEvent do
           | :turn_paused
           | :turn_fence
           | :queued
+          | :background
           | :intents
           | :usage
           | :tool_activity

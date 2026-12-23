@@ -33,22 +33,18 @@ func (d *driver) Called(ask, name string, arguments json.RawMessage) (string, er
 	if !d.running() || d.signedOut {
 		return "CYFR runs no call before its session has started.", nil
 	}
-	work := ""
-	if d.turn != nil {
-		work = d.turn.work
-	}
-	e, refusal := toolsock.Shown(d.gen, work, ask, name, arguments)
+	e, refusal := toolsock.Shown(d.c, ask, name, arguments)
 	if refusal != "" {
 		return refusal, nil
 	}
-	if d.turn != nil {
-		// What a call of CYFR's does comes after what the turn said before
-		// it.
+	return "", d.c.Begun(func() error {
+		d.begun()
+		// What a call of CYFR's does comes after what the turn said before it.
 		if err := d.saidBeforeCall(); err != nil {
-			return "", err
+			return err
 		}
-	}
-	return "", d.c.Emit(e)
+		return d.c.Emit(e)
+	})
 }
 
 // closeSocket closes the start's tool socket, if one stands.

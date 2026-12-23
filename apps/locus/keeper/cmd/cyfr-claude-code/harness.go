@@ -68,6 +68,10 @@ type reply struct {
 	Held    []string        `json:"held"`
 	Bound   []sessionServer `json:"bound"`
 	Message json.RawMessage `json:"message"`
+	// Timers are every timer the session has set.
+	Timers []struct {
+		Prompt string `json:"prompt"`
+	} `json:"timers"`
 	// A question's, an answer's.
 	ID   string `json:"id"`
 	Gone bool   `json:"gone"`
@@ -118,6 +122,7 @@ type sdkMessage struct {
 	APIErrorStatus int             `json:"api_error_status"`
 	Usage          json.RawMessage `json:"usage"`
 	ModelUsage     json.RawMessage `json:"modelUsage"`
+	Origin         origin          `json:"origin"`
 	// A `background_tasks_changed`'s: every task that runs there now.
 	Tasks []backgroundTask `json:"tasks"`
 }
@@ -125,21 +130,21 @@ type sdkMessage struct {
 // backgroundTask is one of Claude Code's background tasks: ambient, by its own
 // word, when it is no activity.
 type backgroundTask struct {
-	Ambient bool `json:"ambient"`
+	Ambient     bool   `json:"ambient"`
+	Description string `json:"description"`
+}
+
+// origin is what a turn answered (SDKMessageOrigin): a `peer` is a message of
+// another session of Claude Code's, by the name and in the words it sent.
+type origin struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+	From string `json:"from"`
+	Body string `json:"body"`
 }
 
 // main is a message of the main session, not of a subagent's.
 func (m *sdkMessage) main() bool { return m.ParentToolUseID == "" }
-
-// works is a message of a turn, a subagent's among them, and no notice beside
-// one.
-func (m *sdkMessage) works() bool {
-	switch m.Type {
-	case "stream_event", "assistant", "user", "result":
-		return true
-	}
-	return m.Type == "system" && m.Subtype == "init"
-}
 
 // cyfrServer is the name CYFR's server takes unless a server of the person's
 // own holds it (serverFor).

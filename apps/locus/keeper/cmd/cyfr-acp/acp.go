@@ -355,6 +355,20 @@ func promptUsage(raw json.RawMessage, model string, p *profile) (string, []brain
 	return "partial", []brainwire.ModelCounts{{Model: model, Counts: counts}}
 }
 
+// less is a usage without the counts of `told`, an earlier one of the same
+// prompt's.
+func less(usage, told json.RawMessage) json.RawMessage {
+	var all, before map[string]uint64
+	if len(told) == 0 || json.Unmarshal(usage, &all) != nil || json.Unmarshal(told, &before) != nil {
+		return usage
+	}
+	for name, n := range before {
+		all[name] -= min(n, all[name])
+	}
+	rest, _ := json.Marshal(all)
+	return rest
+}
+
 // failed is the wire's type for a request's error and, in Unix seconds, when
 // the limit it reports lifts, 0 where it names no time: read from ACP's own
 // sign-in code and what the profile reads of the error's typed `data`,

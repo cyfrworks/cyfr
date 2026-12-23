@@ -41,6 +41,19 @@ defmodule Prima.Origin do
   @spec origin?(term()) :: boolean()
   def origin?(value), do: value in @origins
 
+  @doc """
+  The lesser of two origins by their wire spellings, for work that may be of
+  either: `interactive` is the most, a `schedule` less, and `programmatic` and
+  `webhook`, which nobody watches or set for a time, the least; `one` of two
+  alike.
+  """
+  @spec lesser(String.t(), String.t()) :: String.t()
+  def lesser(one, other), do: if(rank(other) < rank(one), do: other, else: one)
+
+  defp rank("interactive"), do: 2
+  defp rank("schedule"), do: 1
+  defp rank(_programmatic_or_webhook), do: 0
+
   @doc "An origin's wire spelling."
   @spec to_wire(t()) :: String.t()
   def to_wire(origin) when origin in @origins, do: Atom.to_string(origin)

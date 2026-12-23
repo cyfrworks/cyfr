@@ -542,14 +542,18 @@ defmodule Opus.Programs.TerminalTest do
     # would reach. Here the box settles the late answer and a new start is
     # a session of its own at once.
     test "a refused start leaves its late answer to the box, and a new start can be made at once",
-         %{ctx: ctx, row: row, fake: fake} do
+         %{ctx: ctx, row: row, fake: fake, controller: controller} do
       Scripted.hold(fake, "opened")
-      deadline = System.system_time(:millisecond) + 500
       opts = Map.merge(@size, %{args: []})
 
-      late = Task.async(fn -> Programs.start(ctx, row.id, Map.put(opts, :deadline, deadline)) end)
-      assert_receive {:held, "opened", answer}, 2_000
-      assert {:error, :deadline} = Task.await(late, 3_000)
+      late = Task.async(fn -> Programs.start(ctx, row.id, opts) end)
+      assert_receive {:held, "opened", answer}, 10_000
+
+      # The deadline passes once the service holds the open, however long
+      # the start took to reach it.
+      [ref] = Map.keys(:sys.get_state(controller).opens)
+      send(controller, {:open_deadline, ref})
+      assert {:error, :deadline} = Task.await(late)
 
       assert {:ok, again} = Programs.start(ctx, row.id, opts)
       assert {:ok, [%{session: ^again}]} = Programs.running(ctx)

@@ -98,6 +98,7 @@ type scriptedSpawn struct {
 	events   chan keeperclient.Event
 	mu       sync.Mutex
 	taken    int
+	heldTo   int // taken when the first release was asked
 	released []int64
 	stdin    bytes.Buffer
 	frames   int
@@ -152,6 +153,9 @@ func (s *scriptedSpawn) EndStdin(ctx context.Context) error {
 func (s *scriptedSpawn) Release(graceMs int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(s.released) == 0 {
+		s.heldTo = s.taken
+	}
 	s.released = append(s.released, graceMs)
 }
 

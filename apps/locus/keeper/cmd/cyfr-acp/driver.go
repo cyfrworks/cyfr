@@ -49,6 +49,10 @@ const (
 	// leaveWait bounds each step of the way out of a session at a close: the
 	// turn's cancelling, then the session's own close.
 	leaveWait = 2 * time.Second
+	// doneWait is how long a prompt whose answer reads as whole is given to go
+	// on, where the program answers it only once what the prompt left running
+	// has ended (profile.soFar).
+	doneWait = time.Second
 )
 
 // The stops an idle names.
@@ -93,21 +97,33 @@ type starting struct {
 
 type configStep struct{ category, value, words string }
 
-// prompt is one session/prompt the driver wrote: its request id, the post
-// it carried, and the instructions it led with, nil for none.
+// prompt is one session/prompt the driver wrote: the name its usage and the
+// messages the program names none of go under, the post it carried, and the
+// instructions it led with, nil for none. told is the usage already told of one
+// that outlives its turn (outlived), its name then another for each turn it is in.
 type prompt struct {
 	id      int
+	name    string
 	post    string
 	handing map[string]any
+	told    json.RawMessage
+	turns   int
 }
 
-// nativeTurn is a native turn under way: the work of its first post, its
-// prompts not yet answered, oldest first, and every post its prompts
-// carried, in order.
+// nativeTurn is a native turn under way: its prompts not yet answered, oldest
+// first, and every post its prompts carried, in order. One the program began
+// by itself (begun) has neither, unless a post came into it.
 type nativeTurn struct {
-	work  string
 	open  []*prompt
 	posts []string
+	// name is what a message of a turn without a prompt goes under.
+	name string
+	// words says the turn said something since a tool of its last started or
+	// ended: the model has gone on, and waits on no tool still open.
+	words bool
+	// done is when the answer last read as whole, with its usage so far.
+	done  time.Time
+	usage json.RawMessage
 }
 
 // steering is a post written mid-turn as a second prompt, whose answer
@@ -124,9 +140,9 @@ type driver struct {
 	// socketName is the tool socket's name, stub CYFR's MCP server, and
 	// server the name it takes in this start's session (serverName).
 	socketName, stub, server string
-	// answerWait, listWait, offerWait and leaveWait are the driver's bounds
-	// (the constants).
-	answerWait, listWait, offerWait, leaveWait time.Duration
+	// answerWait, listWait, offerWait, leaveWait and doneWait are the driver's
+	// bounds (the constants).
+	answerWait, listWait, offerWait, leaveWait, doneWait time.Duration
 
 	inbox chan func() error
 	// stopApart ends the command that runs beside the loop, nil for none.
@@ -135,7 +151,6 @@ type driver struct {
 
 	h         *brainwire.Process
 	starting  *starting
-	gen       uint64
 	config    brainwire.Config
 	access    nativeAccess
 	tools     []brainwire.Tool
@@ -155,6 +170,10 @@ type driver struct {
 	prompts  map[string]*prompt
 	turn     *nativeTurn
 	steer    *steering
+	// outlived is the prompt the program has not answered though its turn is
+	// over, nil for none: it answers it when what the prompt left running ends,
+	// or when the next prompt comes, and either is of the turn then under way.
+	outlived *prompt
 	// question is the program's request that ended the session, answered as
 	// cancelled on the way out; questions are those carried to the person and
 	// not yet replied to, by their wire ids, and carried counts those
@@ -162,10 +181,8 @@ type driver struct {
 	question  *rpc
 	questions map[string]*waiting
 	carried   uint64
-	// work is the work bound last, the one whose posts are taken.
-	work    string
-	message string
-	text    strings.Builder
+	message   string
+	text      strings.Builder
 	// broken says a tool call started since the message under way last
 	// said anything, in a message the driver named (the program named
 	// none): its next text begins a paragraph (chunk).
@@ -184,7 +201,7 @@ type driver struct {
 
 func newDriver(p *profile, command []string, c *brainwire.Conn) *driver {
 	return &driver{p: p, harnessCommand: command, c: c, socketName: toolsock.Name, stub: defaultStub,
-		answerWait: answerWait, listWait: listWait, offerWait: offerWait, leaveWait: leaveWait,
+		answerWait: answerWait, listWait: listWait, offerWait: offerWait, leaveWait: leaveWait, doneWait: doneWait,
 		inbox: make(chan func() error), prompts: map[string]*prompt{}, own: map[string]*ownCall{}}
 }
 
@@ -201,19 +218,38 @@ func (d *driver) Process() *brainwire.Process { return d.h }
 func (d *driver) Inbox() <-chan func() error { return d.inbox }
 
 // Deadline is when the start's awaited answer, or the stub's listing, is
-// overdue.
+// overdue, and when an answer that reads as whole is taken for whole.
 func (d *driver) Deadline() <-chan time.Time {
-	if d.starting == nil {
-		return nil
+	switch {
+	case d.starting != nil:
+		return time.After(time.Until(d.starting.due))
+	case d.whole():
+		return time.After(time.Until(d.turn.done.Add(d.doneWait)))
 	}
-	return time.After(time.Until(d.starting.due))
+	return nil
+}
+
+// whole says the turn's answer reads as whole while what runs on keeps its
+// prompt open: the model said its words after every tool still open had started,
+// the program told the usage so far, and nothing is asked of anyone.
+func (d *driver) whole() bool {
+	t := d.turn
+	return t != nil && !t.done.IsZero() && len(t.open) == 1 && d.steer == nil && (len(d.own) > 0 || d.c.Left()) && !d.asking()
+}
+
+// asking says the program waits on the person or on CYFR.
+func (d *driver) asking() bool {
+	return len(d.questions) > 0 || d.sock != nil && d.sock.Holding()
 }
 
 // Expired ends a start the program did not answer in time, that wants a
 // setting the program did not come to offer in time, or whose stub did not
-// list CYFR's tools in time.
+// list CYFR's tools in time, and the turn whose answer is whole.
 func (d *driver) Expired() error {
 	s := d.starting
+	if s == nil && d.whole() && !time.Now().Before(d.turn.done.Add(d.doneWait)) {
+		return d.outlives()
+	}
 	if s == nil || time.Now().Before(s.due) {
 		return nil
 	}
@@ -261,7 +297,6 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 		if !d.running() {
 			return d.c.Refuse(str("id"), "No harness runs: a work follows a start.")
 		}
-		d.work = str("work")
 		return d.c.Accept(str("id"))
 	case "post":
 		return d.post(str("id"), str("work"), members)
@@ -285,8 +320,6 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 		return d.models(str("id"))
 	case "forget":
 		return d.forget(str("id"), str("session"))
-	case "rest":
-		return nil
 	}
 	return brainwire.Fail(2, brainwire.WhyBroken, "a command of no kind")
 }
@@ -309,7 +342,6 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 	}
 	d.config, d.tools = brainwire.Config{}, nil
 	_ = json.Unmarshal(members["config"], &d.config)
-	_ = json.Unmarshal(members["gen"], &d.gen)
 	if raw, ok := members["tools"]; ok {
 		_ = json.Unmarshal(raw, &d.tools)
 	}
@@ -423,9 +455,9 @@ func (d *driver) instruct(s *starting) bool {
 	return true
 }
 
-// post writes the post as a prompt, or, while a turn runs, as the second
-// prompt that steers it where the program takes one. It is taken of the work
-// bound alone, and never steers another work's turn.
+// post writes the post as a prompt, or, while a prompt runs, as the second
+// that steers it where the program takes one. A turn the program began by itself
+// takes it as its prompt.
 func (d *driver) post(id, work string, members map[string]json.RawMessage) error {
 	if !d.running() {
 		return d.c.Refuse(id, "No harness runs: a post follows a start.")
@@ -433,7 +465,7 @@ func (d *driver) post(id, work string, members map[string]json.RawMessage) error
 	if d.signedOut {
 		return d.c.RefuseSignedOut(id, d.p.signedOutSentence)
 	}
-	if work != d.work {
+	if work != d.c.Work() {
 		return d.c.Refuse(id, "That post is of another work than the one the harness was given.")
 	}
 	var content, context []brainwire.Block
@@ -442,12 +474,13 @@ func (d *driver) post(id, work string, members map[string]json.RawMessage) error
 		_ = json.Unmarshal(raw, &context)
 	}
 	blocks := append(context, content...)
-	if d.turn != nil {
-		// A held ask's answer, or a question's reply, comes after the post's
-		// (main.go).
-		if !d.p.steers || d.turn.work != work || (d.sock != nil && d.sock.Holding()) || len(d.questions) > 0 {
-			return d.c.Later(id)
-		}
+	steers := d.turn != nil && len(d.turn.open) > 0
+	// A held ask's answer, or a question's reply, comes after the post's
+	// (main.go).
+	if d.turn != nil && (steers && !d.p.steers || d.asking()) {
+		return d.c.Later(id)
+	}
+	if steers {
 		p, err := d.writePrompt(id, blocks)
 		if err != nil {
 			return err
@@ -455,11 +488,24 @@ func (d *driver) post(id, work string, members map[string]json.RawMessage) error
 		d.steer = &steering{post: id, prompt: p}
 		return nil
 	}
-	d.turn = &nativeTurn{work: work}
+	d.begun()
 	if _, err := d.writePrompt(id, blocks); err != nil {
 		return err
 	}
 	return d.c.Accept(id)
+}
+
+// begun is the native turn under way, or one that begins now. The prompt that
+// outlived its turn is the new one's.
+func (d *driver) begun() *nativeTurn {
+	if d.turn == nil {
+		d.turn = &nativeTurn{}
+		if d.outlived != nil {
+			d.turn.open = []*prompt{d.outlived}
+			d.outlived = nil
+		}
+	}
+	return d.turn
 }
 
 // writePrompt writes the post as a prompt of the turn under way, led by the
@@ -475,7 +521,7 @@ func (d *driver) writePrompt(id string, blocks []brainwire.Block) (*prompt, erro
 	if err != nil {
 		return nil, err
 	}
-	p := &prompt{id: d.requests, post: id, handing: d.handing}
+	p := &prompt{id: d.requests, name: fmt.Sprintf("%s-%d", d.c.Boot, d.requests), post: id, handing: d.handing}
 	d.handing = nil
 	d.prompts[key] = p
 	d.turn.open = append(d.turn.open, p)
@@ -494,11 +540,6 @@ func (d *driver) Line(line []byte) error {
 	if json.Unmarshal(line, &m) != nil {
 		return nil
 	}
-	if m.Method != "" && len(m.ID) > 0 {
-		if err := d.c.Stirs("asked for " + m.Method); err != nil {
-			return err
-		}
-	}
 	switch {
 	case m.Method == "" && len(m.ID) > 0:
 		return d.response(idKey(m.ID), m)
@@ -514,13 +555,47 @@ func (d *driver) Line(line []byte) error {
 	return nil
 }
 
+// Begins is a question to the person, and what the session says or has a tool
+// do past what its turns left open.
+func (d *driver) Begins(line []byte) bool {
+	var m rpc
+	if json.Unmarshal(line, &m) != nil {
+		return false
+	}
+	if m.Method != "session/update" {
+		return asksPerson(m.Method) && len(m.ID) > 0
+	}
+	u, ok := d.read(m.Params)
+	return ok && d.begins(u)
+}
+
+func (d *driver) begins(u update) bool {
+	switch u.Update {
+	case "agent_message_chunk":
+		return chunkText(u.Content) != ""
+	case "tool_call", "tool_call_update":
+		_, late := d.flushed[u.ID]
+		return u.ID != "" && !late
+	}
+	return false
+}
+
+// Quiet says a turn without a prompt has said its words and runs no tool they
+// wait on: ACP has no end for one.
+func (d *driver) Quiet() bool {
+	t := d.turn
+	return d.running() && !d.asking() && (t == nil || len(t.open) == 0 && (len(d.own) == 0 || t.words))
+}
+
+func (d *driver) Over() error { return d.over(d.begun(), stopEndTurn, "", "") }
+
 // asks ends the session at a question to the person the wire cannot carry,
-// or one outside a turn, which the driver decides for no one: what the turn
-// said and ran is shown, and the turn is cancelled on the way out (Close).
+// which the driver decides for no one: what the turn said and ran is shown, and
+// the turn is cancelled on the way out (Close).
 func (d *driver) asks(m rpc) error {
 	d.question = &m
 	if d.turn != nil {
-		if err := d.flushOwn(); err != nil {
+		if _, err := d.flushOwn(); err != nil {
 			return err
 		}
 		if err := d.said(); err != nil {
@@ -727,11 +802,16 @@ func (d *driver) startedSignedOut(s *starting) error {
 		Set("account", brainwire.SignedOut).SetOptional("version", d.c.Version()))
 }
 
-// update is one session/update of the running session's, read while a
-// prompt runs: every update before it, a load's replay among them, is
-// dropped, as is each kind the driver does not use, but for the session's
-// options, which are read whenever they change.
-func (d *driver) update(params json.RawMessage) error {
+// update is what the driver reads of one session/update.
+type update struct {
+	toolCall
+	Update  string                     `json:"sessionUpdate"`
+	Message string                     `json:"messageId"`
+	Meta    map[string]json.RawMessage `json:"_meta"`
+}
+
+// updated is a session/update of the session's own, as written.
+func (d *driver) updated(params json.RawMessage) json.RawMessage {
 	var n struct {
 		SessionID string          `json:"sessionId"`
 		Update    json.RawMessage `json:"update"`
@@ -739,45 +819,70 @@ func (d *driver) update(params json.RawMessage) error {
 	if json.Unmarshal(params, &n) != nil || d.session == "" || n.SessionID != d.session {
 		return nil
 	}
-	if options := changedOptions(n.Update); options != nil {
+	return n.Update
+}
+
+// read reads an update of the running session's own. A sub-agent's frames are
+// none (a program that passes them on marks each one, profile's childMeta): the
+// tool call that started it is the turn's one row of it, and its result reaches
+// the person in the member's own words.
+func (d *driver) read(params json.RawMessage) (u update, ok bool) {
+	raw := d.updated(params)
+	ok = raw != nil && d.running() && json.Unmarshal(raw, &u) == nil && (d.p.childMeta == "" || u.Meta[d.p.childMeta] == nil)
+	return u, ok
+}
+
+// update is one session/update of the running session's: every update before
+// it runs, a load's replay among them, is dropped, as is each kind the driver
+// does not use, but for the session's options, which are read whenever they
+// change.
+func (d *driver) update(params json.RawMessage) error {
+	if options := changedOptions(d.updated(params)); options != nil {
 		d.taken(sessionAnswer{Options: options})
 		if s := d.starting; s != nil && s.stage == stageOffer {
 			return d.configure(s)
 		}
 	}
-	if !d.running() {
+	u, ok := d.read(params)
+	if !ok {
 		return nil
 	}
-	var u struct {
-		toolCall
-		Update  string                     `json:"sessionUpdate"`
-		Message string                     `json:"messageId"`
-		Meta    map[string]json.RawMessage `json:"_meta"`
-	}
-	if json.Unmarshal(n.Update, &u) != nil {
-		return nil
-	}
-	switch u.Update {
-	case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan":
-		if err := d.c.Stirs("sent " + u.Update); err != nil {
+	if u.over() {
+		// One a turn left running runs no more.
+		if err := d.c.Behind(u.ID); err != nil {
 			return err
 		}
 	}
-	// A sub-agent's frames are none of the turn's (a program that passes
-	// them on marks each one, profile's childMeta): the tool call that
-	// started it is the turn's one row of it, and its result reaches the
-	// person in the member's own words.
-	if d.turn == nil || d.p.childMeta != "" && u.Meta[d.p.childMeta] != nil {
+	if d.turn == nil && d.begins(u) {
+		d.begun()
+	}
+	t := d.turn
+	if t == nil {
+		d.late(u.toolCall)
 		return nil
 	}
 	switch u.Update {
+	case "agent_thought_chunk":
+		t.done = time.Time{}
 	case "agent_message_chunk":
 		if text := chunkText(u.Content); text != "" {
+			t.words, t.done = true, time.Time{}
 			return d.chunk(d.messageID(u.Message), text)
+		}
+	case "usage_update":
+		if d.p.soFar == nil || !t.words {
+			return nil
+		}
+		if usage := d.p.soFar(u.Meta); usage != nil {
+			t.usage, t.done = usage, time.Now()
 		}
 	case "tool_call", "tool_call_update":
 		if d.late(u.toolCall) {
 			return nil
+		}
+		// A word of how one still open gets on changes nothing of the answer.
+		if u.Update == "tool_call" || u.over() {
+			t.words, t.done = false, time.Time{}
 		}
 		// A program that names no message gives no end to one: the words
 		// it says after a tool call of its own starts stay in the message
@@ -806,24 +911,26 @@ func chunkText(content json.RawMessage) string {
 }
 
 // messageID is the id a message chunk is said under: the program's where
-// it gives one, else the message under way's, else the turn's prompt's.
+// it gives one, else the message under way's, else the turn's prompt's, else
+// the turn's own.
 func (d *driver) messageID(given string) string {
 	if brainwire.IsID(given) {
 		return given
 	}
 	id := d.message
 	if id == "" && len(d.turn.open) > 0 {
-		id = fmt.Sprintf("%s-%d", d.c.Boot, d.turn.open[len(d.turn.open)-1].id)
+		id = d.turn.open[len(d.turn.open)-1].name
 	}
 	if id == "" {
-		id = d.c.Boot
+		d.turn.name = cmp.Or(d.turn.name, d.c.Boot+"-"+brainwire.NewUUID())
+		id = d.turn.name
 	}
 	return id
 }
 
 // ownMessage says the message id is one the driver named (messageID).
 func (d *driver) ownMessage(id string) bool {
-	return id == d.c.Boot || strings.HasPrefix(id, d.c.Boot+"-")
+	return strings.HasPrefix(id, d.c.Boot+"-")
 }
 
 // chunk is one message chunk's text, said under the message id, or under
@@ -855,16 +962,7 @@ func (d *driver) chunk(id, text string) error {
 	d.broken = false
 	d.message = id
 	d.text.WriteString(text)
-	return d.c.Stream(d.event("text").Set("message", id), text)
-}
-
-// event is an event of the native turn under way.
-func (d *driver) event(t string) *brainwire.Event {
-	work := ""
-	if d.turn != nil {
-		work = d.turn.work
-	}
-	return brainwire.NewEvent(t).Set("gen", d.gen).SetOptional("work", work)
+	return d.c.Stream(brainwire.NewEvent("text").Set("message", id), text)
 }
 
 // said says the message under way whole. A message whose whole text is
@@ -882,7 +980,7 @@ func (d *driver) said() error {
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
-	return d.c.EmitText(d.event("said").Set("message", id), "text", text)
+	return d.c.EmitText(brainwire.NewEvent("said").Set("message", id), "text", text)
 }
 
 // saidBeforeCall says the message under way whole before a call of CYFR's
@@ -921,6 +1019,9 @@ func (d *driver) saidBeforeCall() error {
 func (d *driver) answered(p *prompt, m rpc) error {
 	if p.handing != nil && m.Error != nil {
 		d.handing = p.handing
+	}
+	if d.outlived == p {
+		d.outlived = nil
 	}
 	t := d.turn
 	if t == nil {
@@ -976,27 +1077,12 @@ func (d *driver) ended(t *nativeTurn, p *prompt, m rpc) error {
 	}
 	last := len(t.open) == 0
 	if len(result.Usage) > 0 || (last && m.Error == nil) {
-		usage := d.event("usage").Set("result", fmt.Sprintf("%s-%d", d.c.Boot, p.id))
-		accounting, models := promptUsage(result.Usage, d.model, d.p)
-		usage.Set("accounting", accounting)
-		if accounting != "unavailable" {
-			usage.Set("models", models)
-		}
-		if err := d.c.Emit(usage); err != nil {
+		if err := d.count(p, result.Usage); err != nil {
 			return err
 		}
 	}
 	if !last {
 		return nil
-	}
-	if err := d.flushOwn(); err != nil {
-		return err
-	}
-	if err := d.said(); err != nil {
-		return err
-	}
-	if err := d.unaskAll(); err != nil {
-		return err
 	}
 	stop, kind, words := stopEndTurn, "", ""
 	switch {
@@ -1018,14 +1104,71 @@ func (d *driver) ended(t *nativeTurn, p *prompt, m rpc) error {
 	}
 	if kind != "" {
 		stop = stopError
-		if err := d.c.Emit(d.event("error").Set("type", kind).Set("message", words)); err != nil {
+	}
+	return d.over(t, stop, kind, words)
+}
+
+// count passes on the usage of a prompt so far, less what was told of it.
+func (d *driver) count(p *prompt, so json.RawMessage) error {
+	usage := brainwire.NewEvent("usage").Set("result", p.name)
+	accounting, models := promptUsage(less(so, p.told), d.model, d.p)
+	usage.Set("accounting", accounting)
+	if accounting != "unavailable" {
+		usage.Set("models", models)
+	}
+	return d.c.Emit(usage)
+}
+
+// outlives ends the turn whose answer is whole, and keeps its prompt.
+func (d *driver) outlives() error {
+	t := d.turn
+	p := t.open[0]
+	if err := d.count(p, t.usage); err != nil {
+		return err
+	}
+	p.told = t.usage
+	p.turns++
+	p.name = fmt.Sprintf("%s-%d-%d", d.c.Boot, p.id, p.turns)
+	d.outlived = p
+	return d.over(t, stopEndTurn, "", "")
+}
+
+// over ends the native turn `t`: its message said whole, its questions let go
+// of, its error, of `kind`, and its `idle` naming every post its prompts
+// carried.
+func (d *driver) over(t *nativeTurn, stop, kind, words string) error {
+	left, err := d.flushOwn()
+	if err != nil {
+		return err
+	}
+	if stop == stopEndTurn {
+		for _, call := range left {
+			if call.runs == "" || !call.running {
+				continue
+			}
+			if err := d.c.Behind(call.id, brainwire.Left{Words: call.words()}); err != nil {
+				return err
+			}
+		}
+	}
+	if err := d.said(); err != nil {
+		return err
+	}
+	if err := d.unaskAll(); err != nil {
+		return err
+	}
+	if kind != "" {
+		if err := d.c.Emit(brainwire.NewEvent("error").Set("type", kind).Set("message", words)); err != nil {
 			return err
 		}
 	}
-	idle := d.event("idle").Set("answered", t.posts).Set("stop", stop)
+	posts := t.posts
+	if posts == nil {
+		posts = []string{}
+	}
 	d.turn = nil
 	d.parts = nil
-	return d.c.Emit(idle)
+	return d.c.Emit(brainwire.NewEvent("idle").Set("answered", posts).Set("stop", stop))
 }
 
 // Ended is the program's own end: its process group is ended before the
@@ -1057,7 +1200,7 @@ func (d *driver) Close() {
 	d.stopApart = nil
 	if d.turn != nil {
 		// Shown before the program is stopped, whatever it writes after.
-		_ = d.flushOwn()
+		_, _ = d.flushOwn()
 	}
 	if d.h != nil {
 		d.leave()
@@ -1069,7 +1212,6 @@ func (d *driver) Close() {
 	d.server = ""
 	d.starting = nil
 	d.session = ""
-	d.work = ""
 	d.signedOut = false
 	d.listed = false
 	d.handing = nil
@@ -1077,6 +1219,7 @@ func (d *driver) Close() {
 	d.model = ""
 	d.prompts = map[string]*prompt{}
 	d.turn = nil
+	d.outlived = nil
 	d.steer = nil
 	d.question = nil
 	d.questions = nil
@@ -1108,7 +1251,7 @@ func (d *driver) leave() {
 		case <-time.After(d.leaveWait):
 		}
 	}()
-	if d.turn != nil && len(d.prompts) > 0 {
+	if len(d.prompts) > 0 {
 		lines.put(notification("session/cancel", map[string]any{"sessionId": d.session}))
 		if d.question != nil {
 			lines.put(cancelledLine(*d.question))

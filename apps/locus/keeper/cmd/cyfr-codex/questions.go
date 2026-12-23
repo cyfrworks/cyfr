@@ -35,10 +35,10 @@ import (
 // it answers, the thread and turn it came in, and, by option id, the answer
 // each option writes; a form's fields, and the answer a decline writes.
 type question struct {
-	request            json.RawMessage
-	thread, turn, work string
-	answers            []any
-	form               bool
+	request      json.RawMessage
+	thread, turn string
+	answers      []any
+	form         bool
 	// fields are a form's fields by name.
 	fields         []string
 	decline        any
@@ -46,8 +46,7 @@ type question struct {
 }
 
 // asked carries Codex's request `m`, which asks the person something, as a
-// question of the work whose turn it came in, or ends the driver `asked`
-// for one the wire cannot carry.
+// question, or ends the driver `asked` for one the wire cannot carry.
 func (d *driver) asked(m rpc) error {
 	var where struct {
 		ThreadID string `json:"threadId"`
@@ -58,19 +57,12 @@ func (d *driver) asked(m rpc) error {
 	if err == nil {
 		d.questionsAsked++
 		q.ID = fmt.Sprintf("question-%d", d.questionsAsked)
-		q.Gen = int64(d.gen)
 		// A sub-agent's turn, and a form Codex could tie to no turn (its
 		// `turnId` may be null), are the session's turn under way.
 		if where.ThreadID != d.session || where.TurnID == "" {
 			where.ThreadID, where.TurnID = d.session, d.active
 		}
-		q.Work = d.workOf(where.TurnID)
-		// A question of no work could never be answered.
-		if q.Work == "" {
-			err = brainwire.ErrNotCarried
-		} else {
-			err = d.c.Ask(q)
-		}
+		err = d.c.Ask(q)
 	}
 	if errors.Is(err, brainwire.ErrNotCarried) {
 		return brainwire.Fail(1, brainwire.WhyAsked, "OpenAI Codex asked the person something CYFR cannot carry: "+m.Method)
@@ -78,7 +70,7 @@ func (d *driver) asked(m rpc) error {
 	if err != nil {
 		return err
 	}
-	held.request, held.thread, held.turn, held.work = m.ID, where.ThreadID, where.TurnID, q.Work
+	held.request, held.thread, held.turn = m.ID, where.ThreadID, where.TurnID
 	d.questions[q.ID] = held
 	return nil
 }
@@ -568,7 +560,7 @@ func (d *driver) settled(over func(*question) bool) error {
 			continue
 		}
 		delete(d.questions, id)
-		if err := d.c.Unasked(int64(d.gen), q.work, id); err != nil {
+		if err := d.c.Unasked(id); err != nil {
 			return err
 		}
 	}

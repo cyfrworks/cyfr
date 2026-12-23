@@ -72,6 +72,14 @@ type profile struct {
 	// program marks a session update as a sub-agent's: such an update is
 	// none of the turn's (driver.go's update).
 	childMeta string
+	// soFar, where it is set, reads the usage of a prompt so far from a
+	// `usage_update`'s `_meta`: such a program tells it after each of the
+	// model's answers, and answers the prompt only once what the prompt left
+	// running has ended (driver.go's whole).
+	soFar func(meta map[string]json.RawMessage) json.RawMessage
+	// leaves, where it is set, reads from a completed call's output the process
+	// it left running, 0 for none.
+	leaves func(output json.RawMessage) int
 	// access is the choices the driver lists, each named as the program
 	// names its mode.
 	access []brainwire.Access[nativeAccess]
@@ -133,6 +141,13 @@ var antigravity = &profile{
 		return call.Server, call.Tool, ok
 	},
 	command: "CommandLine",
+	soFar: func(meta map[string]json.RawMessage) json.RawMessage {
+		var own struct {
+			Turn json.RawMessage `json:"turnUsage"`
+		}
+		_ = json.Unmarshal(meta["antigravity"], &own)
+		return own.Turn
+	},
 	counts: map[string][]string{"input_tokens": {"inputTokens"}, "output_tokens": {"outputTokens"},
 		"cache_read_tokens": {"cachedReadTokens"}, "cache_write_tokens": {"cachedWriteTokens"}},
 	signedOutSentence: "Antigravity has no sign-in it can use; sign it in on the Programs page.",
@@ -151,8 +166,9 @@ var antigravity = &profile{
 // as `<server>_<tool>`. While its provider cannot be reached it retries
 // without end, saying so only in session_info_update notices, which the
 // driver drops: no notice is work, so CYFR's silence clock ends the turn as
-// for any silent program. A sub-agent's result makes it work on after its
-// turn has ended, outside any prompt: that work is not shown.
+// for any silent program. A background command's end, or a sub-agent's result,
+// makes it work on after its turn has ended, outside any prompt, and it tells no
+// end of that.
 var opencode = &profile{
 	name:  "cyfr-opencode",
 	title: drivers.Named("cyfr-opencode").Title,
@@ -182,6 +198,20 @@ var opencode = &profile{
 		return "", "", false
 	},
 	command: "command",
+	// A shell's background command: completed for the turn, and running on.
+	leaves: func(output json.RawMessage) int {
+		var shell struct {
+			Metadata struct {
+				Status string `json:"status"`
+				PID    int    `json:"pid"`
+			} `json:"metadata"`
+		}
+		_ = json.Unmarshal(output, &shell)
+		if shell.Metadata.Status != "running" {
+			return 0
+		}
+		return shell.Metadata.PID
+	},
 	counts: map[string][]string{"input_tokens": {"inputTokens"}, "output_tokens": {"outputTokens", "thoughtTokens"},
 		"cache_read_tokens": {"cachedReadTokens"}, "cache_write_tokens": {"cachedWriteTokens"}},
 	signedOutSentence: "OpenCode has no provider it can use; connect one with Sign in on the Programs page.",

@@ -13,11 +13,13 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/cgroup"
 	"github.com/cyfr/locus/keeper/internal/home"
+	"github.com/cyfr/locus/keeper/internal/logx"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/vm"
 )
@@ -225,6 +227,40 @@ func TestEveryMarkedDiskIsFinishedAtTheStart(t *testing.T) {
 	k.s.finishRemovals()
 	k.removedWhole(t, "ath_a", "vlt_ath_a")
 	k.removedWhole(t, "ath_b", "vlt_ath_b")
+}
+
+// A marked disk whose removal is asked for while the keeper's start still
+// finishes another's is removed at the ask, and the log says nothing of it
+// left.
+func TestAMarkedDiskRemovedByAnAskBeforeItsTurnIsNotLoggedAsLeft(t *testing.T) {
+	k := newVMKeeper(t)
+	log := &lockedLog{}
+	k.s.log = logx.NewWriter(log, "cyfr-locus", false)
+	for _, a := range []string{"ath_a", "ath_b"} {
+		k.disk(t, a, "vlt_"+a)
+		k.s.mu.Lock()
+		d := *k.s.disks[a]
+		k.s.mu.Unlock()
+		d.Removing = true
+		if err := k.s.putDisk(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var asked atomic.Bool
+	k.s.removalStep = func(string) {
+		if !asked.CompareAndSwap(false, true) {
+			return // the asked removal's own steps
+		}
+		if answer, _ := k.removal(t, "d1", "ath_b"); answer["state"] != protocol.DiskRemoved {
+			t.Errorf("the ask during the first's removal answered %v", answer)
+		}
+	}
+	k.s.finishRemovals()
+	k.removedWhole(t, "ath_a", "vlt_ath_a")
+	k.removedWhole(t, "ath_b", "vlt_ath_b")
+	if said := log.lines("is not removed"); len(said) != 0 {
+		t.Fatalf("both disks are removed and the log says %q", said)
+	}
 }
 
 // A session whose VM follows one still ending waits for that release; a

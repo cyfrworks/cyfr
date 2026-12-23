@@ -845,6 +845,30 @@ defmodule Aqua.Tape do
   def brain(%Context{} = ctx, thread_id),
     do: TurnStorage.brain(Sanctum.Context.actor(ctx), thread_id)
 
+  @doc """
+  What a program has running in its thread between two turns, with the line that
+  says how that ended (`Arca.TurnStorage.keep_behind/4`), told to the thread's
+  viewers and its person's list, whose Stop ends it.
+  """
+  @spec keep_behind(Context.t(), String.t(), [String.t()], ([String.t()] -> String.t() | nil)) ::
+          :ok | {:error, term()}
+  def keep_behind(%Context{} = ctx, thread_id, on, line \\ fn _kept -> nil end) do
+    with {:ok, said} <-
+           TurnStorage.keep_behind(Sanctum.Context.actor(ctx), thread_id, on, line) do
+      announce_lists(ctx, thread_id, nil)
+      if said, do: broadcast(ctx, thread_id, :message, said), else: :ok
+    end
+  end
+
+  @doc "What a program has running in `thread`, a thread's row (`Arca.TurnStorage.behind/1`)."
+  @spec behind(map()) :: [String.t()]
+  defdelegate behind(thread), to: TurnStorage
+
+  @doc "The threads of `instance` a program has something running in (`Arca.TurnStorage.kept_behind/1`)."
+  @spec kept_behind(Prima.Instance.t()) ::
+          {:ok, [{String.t(), String.t()}]} | {:error, :unavailable}
+  def kept_behind(%Prima.Instance{} = instance), do: TurnStorage.kept_behind(instance)
+
   @doc "Whether a post its program may have taken is unanswered (`Arca.TurnStorage.brain_unanswered/2`)."
   @spec brain_unanswered(Context.t(), String.t()) :: {:ok, boolean()} | {:error, term()}
   def brain_unanswered(%Context{} = ctx, thread_id),
@@ -1077,13 +1101,7 @@ defmodule Aqua.Tape do
   def delete_thread(%Context{} = ctx, thread_id, shown) do
     actor = Sanctum.Context.actor(ctx)
 
-    children =
-      case Threads.children(actor, thread_id) do
-        children when is_list(children) -> Enum.map(children, & &1.id)
-        {:error, _unread} -> []
-      end
-
-    open = open_jobs(ctx, children)
+    open = open_jobs(ctx, Enum.map(children(ctx, thread_id), & &1.id))
 
     with {:ok, %{cancelled: cancelled, forgotten: forgotten}} = deleted <-
            Threads.delete(actor, thread_id, shown, standing(%{}, :retiring)) do
@@ -1092,6 +1110,12 @@ defmodule Aqua.Tape do
       Activity.cancelled(ctx, open, cancelled)
       deleted
     end
+  end
+
+  @doc "The crew threads under a room (`Arca.ThreadStorage.children/2`), none where they do not read."
+  @spec children(Context.t(), String.t()) :: [map()]
+  def children(%Context{} = ctx, room_id) do
+    with {:error, _unread} <- Threads.children(Sanctum.Context.actor(ctx), room_id), do: []
   end
 
   @doc """
@@ -1129,13 +1153,7 @@ defmodule Aqua.Tape do
   def stop_work(%Context{} = ctx, thread_id) do
     actor = Sanctum.Context.actor(ctx)
 
-    children =
-      case Threads.children(actor, thread_id) do
-        children when is_list(children) -> Enum.map(children, & &1.id)
-        {:error, _unread} -> []
-      end
-
-    open = open_jobs(ctx, [thread_id | children])
+    open = open_jobs(ctx, [thread_id | Enum.map(children(ctx, thread_id), & &1.id)])
 
     with {:ok, %{cancelled: cancelled, aborted: aborted}} = stopped <-
            TurnStorage.stop_work(actor, thread_id, standing(%{error: stopped()}, :retiring)) do

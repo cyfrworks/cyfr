@@ -387,7 +387,8 @@ func (s *server) finishRemovals() {
 	s.mu.Unlock()
 	sort.Strings(marked)
 	for _, a := range marked {
-		if state, code := s.finishRemoval("the keeper's start", a); state != protocol.DiskRemoved {
+		// One removed by an ask meanwhile answers neither.
+		if state, code := s.finishRemoval("the keeper's start", a); state == protocol.DiskRemoving || code != "" {
 			s.log.Error("a disk marked as being removed is not removed at the keeper's start (%s): its person's sessions are refused", code)
 		}
 	}

@@ -127,7 +127,7 @@ var typeNames = map[fieldType]string{
 	tStrings: "strings", tContent: "content", tTools: "tools", tConfig: "config", tCounts: "counts",
 	tModels: "models", tChoices: "choices", tModelCounts: "model_counts", tPhase: "phase", tErrorType: "error_type",
 	tAccounting: "accounting", tStop: "stop", tAccount: "account", tSignedOut: "signed_out", tRefusal: "refusal", tProgram: "program", tChange: "change", tOffers: "offers", tWhy: "why", tKind: "kind",
-	tPlan: "plan", tText: "text", tQuestionKind: "question_kind", tOptions: "options", tAbout: "about", tForm: "form", tOutcome: "outcome",
+	tPlan: "plan", tText: "text", tQuestionKind: "question_kind", tOptions: "options", tAbout: "about", tForm: "form", tOutcome: "outcome", tFrom: "from",
 }
 
 func specOf(s Spec) vector {
