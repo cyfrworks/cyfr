@@ -31,15 +31,16 @@ import (
 
 // fakeScreen is a display whose VNC server is the test's end of each
 // connection, and which notes what is raised and each size it is given, in
-// order, and whether windows open behind. While a menu stands nothing is brought anywhere, and with a socket
-// a connection is a real one to it.
+// order, and whether windows open behind. While its window manager is held
+// nothing is brought anywhere, and with a socket a connection is a real one
+// to it.
 type fakeScreen struct {
 	chrome   *pageChrome
 	mu       sync.Mutex
 	brought  []string
 	openings int
 	last     chan struct{}
-	menu     chan struct{}
+	held     chan struct{}
 	servers  chan net.Conn
 	socket   string
 }
@@ -58,22 +59,22 @@ func (f *fakeScreen) opening() func() {
 func (f *fakeScreen) bring(ctx context.Context, how placing, t tab) <-chan error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	before, seen, menu, done := f.last, make(chan struct{}), f.menu, make(chan error, 1)
+	before, seen, held, done := f.last, make(chan struct{}), f.held, make(chan error, 1)
 	f.last = seen
 	go func() {
 		defer close(seen)
 		if before != nil {
 			<-before
 		}
-		if menu != nil {
+		if held != nil {
 			select {
-			case <-menu:
+			case <-held:
 			case <-ctx.Done():
 				done <- ctx.Err()
 				return
 			}
 		}
-		// One given up is not brought, though the menu closed as it was.
+		// One given up is not brought, though the window manager goes on.
 		err := ctx.Err()
 		if err == nil {
 			err = t.activate(ctx)
@@ -83,7 +84,7 @@ func (f *fakeScreen) bring(ctx context.Context, how placing, t tab) <-chan error
 			target := f.chrome.activated[len(f.chrome.activated)-1]
 			f.chrome.mu.Unlock()
 			f.mu.Lock()
-			f.brought = append(f.brought, string(how)+" "+target)
+			f.brought = append(f.brought, words(string(how))+" "+target)
 			f.mu.Unlock()
 		}
 		done <- err
@@ -141,19 +142,23 @@ func (f *fakeScreen) placed() []string {
 	return slices.Clone(f.brought)
 }
 
-// opensMenu has a menu stand on the screen until what it answers is called.
-func (f *fakeScreen) opensMenu() func() {
+// holds has the window manager bring nothing until what it answers is called.
+func (f *fakeScreen) holds() func() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	menu := make(chan struct{})
-	f.menu = menu
+	held := make(chan struct{})
+	f.held = held
 	return sync.OnceFunc(func() {
 		f.mu.Lock()
-		f.menu = nil
+		f.held = nil
 		f.mu.Unlock()
-		close(menu)
+		close(held)
 	})
 }
+
+// words names what a window is brought by: one raised with the keyboard is at
+// the front.
+func words(how string) string { return strings.Replace(how, string(front), "Front", 1) }
 
 // within polls ok for a few seconds.
 func within(t *testing.T, ok func() bool, what string) {
@@ -603,11 +608,11 @@ func TestWhereAWindowOpens(t *testing.T) {
 
 // Windows open behind until one that Aqua's press opened, that was made for
 // it, or that a page the person is not shown opens, has been seen by the
-// window manager, however long a menu keeps it.
+// window manager, however long that takes.
 func TestAWindowOfAquasOpensBehindUntilItIsSeen(t *testing.T) {
 	r := newPageRig(t)
 	defer r.close()
-	closes := r.screen.opensMenu()
+	goes := r.screen.holds()
 	if shown := r.h.put(1, "thr_01", testRoot, "index.html", testSite, 64); shown["ok"] == nil {
 		t.Fatalf("the put answered %v", shown)
 	}
@@ -620,17 +625,17 @@ func TestAWindowOfAquasOpensBehindUntilItIsSeen(t *testing.T) {
 	if open() == 0 {
 		t.Fatal("a window opens in front before the window manager has seen Aqua's")
 	}
-	closes()
+	goes()
 	within(t, func() bool { return open() == 0 }, "the end of the opening behind")
 	for shown, behind := range map[string]int{"thr_01": 0, "thr_02": 1} {
 		r.shown(shown)
-		closes := r.screen.opensMenu()
+		goes := r.screen.holds()
 		r.f.attachToBrowser("page", "T1")
 		ranWithin(t, r.f, "a window the page opened by itself")
 		if got := open(); got != behind {
 			t.Fatalf("shown %s, a window thr_01's page opens finds %d that open behind, want %d", shown, got, behind)
 		}
-		closes()
+		goes()
 		within(t, func() bool { return open() == 0 }, "the end of the opening behind")
 	}
 }
@@ -696,7 +701,7 @@ func TestAViewEndsWithItsThreadsLastWindow(t *testing.T) {
 		all, _ := io.ReadAll(server)
 		typed <- string(all)
 	}()
-	r.f.tabIn("T2", "Xm", "", "https://example.net/mine")
+	r.f.tabIn("T1", "Xm", "", "https://example.net/mine")
 	gone := func(target string) {
 		r.f.mu.Lock()
 		r.f.pages = slices.DeleteFunc(r.f.pages, func(each string) bool { return each == target })
@@ -790,13 +795,13 @@ func TestScreensAskedForTogetherEndWithTheNewest(t *testing.T) {
 	defer r.close()
 	r.puts("thr_01", "thr_02")
 	r.screen.servers = make(chan net.Conn, 4)
-	closes := r.screen.opensMenu()
+	goes := r.screen.holds()
 	r.h.asksFor(3, "thr_02")
 	r.h.asksFor(4, "thr_01")
 	if got := fmt.Sprint(r.h.response(3)); !strings.Contains(got, "ended") {
 		t.Fatalf("the older screen answered %s", got)
 	}
-	closes()
+	goes()
 	if got := r.h.response(4); got["ok"] == nil {
 		t.Fatalf("the newer screen answered %v", got)
 	}
@@ -840,36 +845,48 @@ func TestAScreenEndedWhileItOpensNeverDoes(t *testing.T) {
 	r.h.drawn(5, 0)
 }
 
-// While a menu stands open the window manager moves no window: the screen
-// opens all the same, within its own moment, and its window comes to the
-// front once the menu is closed.
-func TestAScreenOpensWhileAMenuStands(t *testing.T) {
+// A screen opens once its own window is in front and not before, whatever
+// holds the window manager up: until then another thread's may be there. One
+// whose window never comes ends in a sentence that says it can be shown again.
+func TestAScreenOpensOnceItsWindowIsInFront(t *testing.T) {
 	r := newPageRig(t)
 	defer r.close()
 	r.puts("thr_01")
 	r.screen.servers = make(chan net.Conn, 1)
-	closes := r.screen.opensMenu()
-	r.watch(3)
-	if got := r.screen.done(); got != "" {
-		t.Fatalf("the screen brought %q while a menu stood", got)
+	goes := r.screen.holds()
+	r.h.asksFor(3, "thr_01")
+	r.h.quiet(func(m map[string]any) bool { return m["t"] == "res" }, "the screen opened before its window was in front")
+	if len(r.screen.servers) != 0 {
+		t.Fatal("the screen was connected to before its window was in front")
 	}
-	closes()
-	within(t, func() bool { return r.screen.done() == "Front T1" }, "the window's coming to the front")
+	goes()
+	if got := r.h.response(3); got["ok"] == nil || r.screen.done() != "Front T1" {
+		t.Fatalf("the screen answered %v, with %q brought", got, r.screen.done())
+	}
+	<-r.screen.servers
+
+	defer r.screen.holds()()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	conn, err := r.b.watch(ctx, "thr_01", size{1280, 900})
+	if said := describe(err); conn != nil || said.Code != "not_shown" || !strings.Contains(said.Message, "shown again") {
+		t.Fatalf("a window that never came was answered %v, %v", conn, said)
+	}
 }
 
 // What brings a view's window to the front goes on when the view changes
-// size, ends with the view, and gives way to a newer one's.
+// size as it opens, ends with the view, and gives way to a newer one's.
 func TestAViewThatChangesSizeStillGetsItsWindow(t *testing.T) {
 	r := newPageRig(t)
 	defer r.close()
 	r.puts("thr_01", "thr_02")
-	r.screen.servers = make(chan net.Conn, 4)
-	closes := r.screen.opensMenu()
-	r.watchAt(3, 1280, 900)
+	r.screen.servers = make(chan net.Conn, 8)
+	goes := r.screen.holds()
+	r.h.asksFor(3, "thr_01")
 	r.h.sees(3, 700, 500)
 	r.h.sees(3, 900, 500)
 	r.do(4, "read", nil) // answered after the sizes are taken
-	closes()
+	goes()
 	want := []string{"1280x900", "Front T1", "900x500"}
 	within(t, func() bool { return len(r.screen.placed()) >= len(want) }, "the window and the size")
 	if got := r.screen.placed(); !slices.Equal(got, want) {
@@ -880,18 +897,18 @@ func TestAViewThatChangesSizeStillGetsItsWindow(t *testing.T) {
 		20: func() { r.h.asksFor(21, "thr_02") },
 	} {
 		before := len(r.screen.placed())
-		closes := r.screen.opensMenu()
-		r.watchAt(id, 1280, 900)
+		goes := r.screen.holds()
+		r.h.asksFor(id, "thr_01")
 		r.h.sees(id, 700, 500)
 		ends()
 		r.h.asksFor(id+2, "thr_02")
+		r.do(id+3, "read", nil) // answered after all of it is taken
+		goes()
 		if got := r.h.response(id + 2); got["ok"] == nil {
 			t.Fatalf("the newer screen answered %v", got)
 		}
-		closes()
-		within(t, func() bool { return slices.Contains(r.screen.placed()[before:], "Front T2") }, "the newer view's window")
-		if got := r.screen.placed()[before:]; slices.Contains(got, "Front T1") {
-			t.Fatalf("the screen did %q, the window of a view that had ended among them", got)
+		if got := r.screen.placed()[before:]; !slices.Contains(got, "Front T2") || slices.Contains(got, "Front T1") {
+			t.Fatalf("the screen did %q, want the newer view's window alone", got)
 		}
 	}
 }
@@ -935,14 +952,13 @@ func TestAquasKeysHoldNoModifier(t *testing.T) {
 }
 
 // manager stands in for the window manager of a screen with no display behind
-// it: it reads the driver's notes as the real one does (screen/fvwm.conf),
-// each after slow, and does what they say with windows of its own. While a
-// menu stands it does none.
+// it: it reads the driver's notes as the real one does, each after slow, and
+// does what they say with windows of its own. While held it does none.
 type manager struct {
 	s    *screen
 	slow time.Duration
 	mu   sync.Mutex
-	menu bool
+	held bool
 	// told counts the times it was told something.
 	told int
 	// windows are how far from the left each stands, by its number; moved is
@@ -975,18 +991,22 @@ func managed(t *testing.T) *manager {
 }
 
 func (m *manager) reads() {
+	m.with(func() { m.told++ })
+	for held := true; held; {
+		time.Sleep(time.Millisecond) // sleep-ok: a poll while the test holds it
+		m.with(func() { held = m.held })
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.told++
 	taken := filepath.Join(m.s.dir, "taken")
-	if m.menu || os.Rename(filepath.Join(m.s.dir, "note"), taken) != nil {
+	if os.Rename(filepath.Join(m.s.dir, "note"), taken) != nil {
 		return
 	}
 	note, _ := os.ReadFile(taken)
 	for line := range strings.Lines(string(note)) {
 		words := strings.Fields(line)
 		switch {
-		case words[0] == "Standing":
+		case words[0] == "All" && strings.Contains(line, "standing"):
 			var said strings.Builder
 			for number, left := range m.windows {
 				fmt.Fprintln(&said, number, left)
@@ -997,7 +1017,7 @@ func (m *manager) reads() {
 			m.windows[words[1]] += by
 			m.moved = append(m.moved, words[1])
 		case words[0] == "WindowId":
-			m.did = append(m.did, words[2]+" "+words[1])
+			m.did = append(m.did, strings.Join(words[2:], " ")+" of "+words[1])
 		case words[0] == "PipeRead":
 			_ = os.Remove(taken)
 		}
@@ -1055,17 +1075,17 @@ func TestTheWindowBroughtIsTheOneAskedFor(t *testing.T) {
 			t.Fatal(err)
 		}
 		m.with(func() {
-			if got := m.did[len(m.did)-1]; got != want {
+			if got := m.did[len(m.did)-1]; got != strings.Join(strings.Fields(want), " ") {
 				t.Fatalf("the window manager was told %q, want %q", got, want)
 			}
 		})
 	}
 	person, aqua := shownTab{m: m, window: 1, number: "0xa"}, shownTab{m: m, window: 2, number: "0xb"}
 	m.with(func() { m.windows["0xa"] = 0 })
-	brought(filling, person, "Fill 0xa")
+	brought(filling, person, string(filling)+" of 0xa")
 	m.with(func() { m.windows["0xb"] = 0; m.moved = nil })
-	brought(filling, aqua, "Fill 0xb")
-	brought(front, person, "Front 0xa")
+	brought(filling, aqua, string(filling)+" of 0xb")
+	brought(front, person, "Focus NoWarp of 0xa")
 	// Three nobody named yet, two of them at the same place.
 	m.with(func() {
 		if !slices.Equal(m.moved, []string{"0xb", "0xb"}) {
@@ -1074,12 +1094,12 @@ func TestTheWindowBroughtIsTheOneAskedFor(t *testing.T) {
 		m.windows["0xc"], m.windows["0xd"], m.windows["0xe"] = 480, 480, 479
 	})
 	for i, number := range []string{"0xd", "0xe", "0xc"} {
-		brought(raised, shownTab{m: m, window: int64(3 + i), number: number}, "Raise "+number)
+		brought(raised, shownTab{m: m, window: int64(3 + i), number: number}, "Raise of "+number)
 	}
 	// Two whose first move would end at one place.
 	m.with(func() { m.windows["0xc0"], m.windows["0xc1"] = 480, 481 })
 	for i, number := range []string{"0xc0", "0xc1"} {
-		brought(raised, shownTab{m: m, window: int64(6 + i), number: number}, "Raise "+number)
+		brought(raised, shownTab{m: m, window: int64(6 + i), number: number}, "Raise of "+number)
 	}
 	// One that is still opening: Chrome has it and the display does not.
 	late := m.s.bring(context.Background(), front, shownTab{m: m, window: 9, number: "0xf"})
@@ -1088,24 +1108,24 @@ func TestTheWindowBroughtIsTheOneAskedFor(t *testing.T) {
 	if err := <-late; err != nil {
 		t.Fatal(err)
 	}
-	brought(front, person, "Front 0xa")
+	brought(front, person, "Focus NoWarp of 0xa")
 	m.with(func() {
 		if want := map[string]int{"0xa": 0, "0xb": 0, "0xc": 480, "0xd": 480, "0xe": 479, "0xc0": 480, "0xc1": 481, "0xf": 0}; !maps.Equal(m.windows, want) {
 			t.Fatalf("the windows stand at %v, want %v", m.windows, want)
 		}
-		if got := m.did[len(m.did)-2]; got != "Front 0xf" {
+		if got := m.did[len(m.did)-4 : len(m.did)-2]; !slices.Equal(got, []string{"Raise of 0xf", "Focus NoWarp of 0xf"}) {
 			t.Fatalf("the window that opened late was told %q", got)
 		}
 	})
 }
 
-// The window manager is told again until it does as it is told, one window
-// after another; one given up on is told nothing more, and one that Chrome
-// does not show is not waited for.
-func TestTheWindowManagerIsToldUntilItActs(t *testing.T) {
+// The window manager is waited for, one window after another; one given up on
+// is not brought once it goes on, and one that Chrome does not show is not
+// waited for.
+func TestTheWindowManagerIsWaitedFor(t *testing.T) {
 	m := managed(t)
 	m.with(func() {
-		m.menu = true
+		m.held = true
 		m.windows = map[string]int{"0x1": 0, "0x2": 0, "0x3": 0}
 	})
 	first := m.s.bring(context.Background(), front, shownTab{m: m, window: 1, number: "0x1"})
@@ -1114,10 +1134,8 @@ func TestTheWindowManagerIsToldUntilItActs(t *testing.T) {
 	third := m.s.bring(context.Background(), raised, shownTab{m: m, window: 3, number: "0x3"})
 	refused := errors.New("no such window")
 	fourth := m.s.bring(context.Background(), front, shownTab{m: m, refused: refused})
-	// The first telling is lost, as one is while a menu stands.
-	m.hears(t, 2)
 	give()
-	m.with(func() { m.menu = false })
+	m.with(func() { m.held = false })
 	if err := <-first; err != nil {
 		t.Fatal(err)
 	}
@@ -1131,7 +1149,7 @@ func TestTheWindowManagerIsToldUntilItActs(t *testing.T) {
 		t.Fatalf("a window Chrome does not show ended with %v", err)
 	}
 	m.with(func() {
-		if want := []string{"Front 0x1", "Raise 0x3"}; !slices.Equal(m.did, want) {
+		if want := []string{"Raise of 0x1", "Focus NoWarp of 0x1", "Raise of 0x3"}; !slices.Equal(m.did, want) {
 			t.Fatalf("the window manager did %q, want %q", m.did, want)
 		}
 	})
@@ -1153,12 +1171,12 @@ func TestAWindowThatIsNotFoundHoldsNothingUp(t *testing.T) {
 			if (err != nil) != each.want {
 				t.Fatalf("a window was brought with %v", err)
 			}
-		case <-time.After(findWait + 4*tellWait):
+		case <-time.After(findWait + 4*moveWait):
 			t.Fatal("a window is looked for without end")
 		}
 	}
 	m.with(func() {
-		if want := []string{"Front 0x1"}; !slices.Equal(m.did, want) || m.windows["0x1"] != 0 {
+		if want := []string{"Raise of 0x1", "Focus NoWarp of 0x1"}; !slices.Equal(m.did, want) || m.windows["0x1"] != 0 {
 			t.Fatalf("the window manager did %q, want %q, and the window stands at %d", m.did, want, m.windows["0x1"])
 		}
 	})
@@ -1168,10 +1186,10 @@ func TestAWindowThatIsNotFoundHoldsNothingUp(t *testing.T) {
 // does all of it.
 func TestWhatTheWindowManagerBeganIsWaitedFor(t *testing.T) {
 	m := managed(t)
-	m.with(func() { m.menu = true })
+	m.with(func() { m.held = true })
 	ctx, give := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- m.s.tell(ctx, "WindowId 0x1 Front") }()
+	go func() { done <- m.s.tell(ctx, "WindowId 0x1 Raise") }()
 	m.hears(t, 1)
 	taken := filepath.Join(m.s.dir, "taken")
 	if err := os.Rename(filepath.Join(m.s.dir, "note"), taken); err != nil {

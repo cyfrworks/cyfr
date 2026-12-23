@@ -66,6 +66,20 @@ func (f *pageChrome) tabIn(beside, target, opener, address string) {
 	f.visits(target, address)
 }
 
+// A tab with no opener is of the thread whose tabs stand beside it, whichever
+// the person is shown; one in a window of its own is of the one they are.
+func TestATabIsOfTheThreadWhoseWindowItStandsIn(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	r.h.opens(1, "thr_01", "https://example.com/a")
+	r.h.opens(2, "thr_02", "https://example.com/b")
+	r.shown("thr_01")
+	r.f.tabIn("T2", "Xb", "", "https://example.com/?fromB")
+	r.f.tabIn("Xn", "Xn", "", "https://example.net/mine")
+	r.h.tabsOf("thr_01", "aqua https://example.com/a *", "person https://example.net/mine")
+	r.h.tabsOf("thr_02", "aqua https://example.com/b", "person https://example.com/?fromB *")
+}
+
 // The host is told a thread's tabs as they change: their addresses, in
 // order, whose each is and which is in front, the person's own among them.
 // A blank tab and a window a page opened apart are none, and another

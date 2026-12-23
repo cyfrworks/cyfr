@@ -45,9 +45,10 @@ container starts:
 - Whose the keyboard is, in the same way: a window a person opens has it
   at once, whatever Aqua pressed just before, and one Aqua's press opens
   comes up over the page without it; what is typed for one viewer's window
-  as a newer viewer's opens reaches nothing of the newer's; a menu of
-  Chrome's or a list left open keeps no viewer out, and once it is closed
-  the window asked for comes to the front; no key opens the developer
+  as a newer viewer's opens reaches nothing of the newer's; no view opens
+  before its thread's window is in front, and a menu of Chrome's, a list or
+  a calendar left open in another's keeps none out and is not in it; no key
+  opens the developer
   tools; and no key of Aqua's, nor a page that press lets run, takes
   what the person copied.
 - The screen as large as the view it is seen in, in the same way: within
@@ -1012,15 +1013,18 @@ CTRL, ALT, SHIFT, F12, ENTER, ESCAPE, DOWN, RIGHT, PAGE_UP = 0xFFE3, 0xFFE9, 0xF
 class Screen:
     """A person's screen of the browser, brought to window `win`: a VNC client whose connection request `id` opens for a
     view of size `view` and whose bytes the session's `screen` messages carry. `pixels` holds what the server has drawn
-    since the screen took its size, `width` by `height`, three bytes a pixel."""
+    since the screen took its size, `width` by `height`, three bytes a pixel. `meanwhile` is done once it is asked for,
+    before it is waited for."""
 
-    def __init__(self, host, id, win, view=(1280, 900)):
+    def __init__(self, host, id, win, view=(1280, 900), meanwhile=lambda: None):
         self.host, self.id = host, id
         self.arrived, self.taken, self.said, self.sent, self.acked = bytearray(), 0, bytearray(), 0, 0
         self.ended, self.holding, self.clip, self.pictures = False, False, "", 0
         self.unzip = zlib.decompressobj()
         host.screens[id] = self
-        ok(host.ask(id, win, "screen", {"width": view[0], "height": view[1]}), f"the screen opens on {win}")
+        host.send({"t": "req", "id": id, "win": win, "op": "screen", "args": {"width": view[0], "height": view[1]}})
+        meanwhile()
+        ok(host.response(id)[0], f"the screen opens on {win}")
         expect(self.take(12) == b"RFB 003.008\n", "the screen's server speaks RFB 3.8")
         self.send(b"RFB 003.008\n")
         self.take(self.take(1)[0])
@@ -1281,6 +1285,9 @@ PAIR_PAGE = f"""<title>pair</title><style>body{{margin:0;background:#{GROUND};he
 body>*{{position:absolute;left:20px;width:200px;height:30px}}</style><script>function opens(width, colour) {{
 window.open('','_blank','width='+width+',height=240').document.write('<title>opened</title><body style=background:#'+colour+'>') }}</script>
 <button style="top:40px" onclick="opens(320,'{OPENED}')">First</button><button style="top:120px" onclick="opens(318,'{LISTED}')">Second</button>"""
+# A page whose button opens a link as a press with Ctrl held does, in a tab Chrome names no opener of.
+BESIDE_PAGE = """<title>beside</title><a id=a rel=noopener target=_blank href="https://example.com/?beside">Link</a>
+<button onclick="a.dispatchEvent(new MouseEvent('click',{ctrlKey:true,bubbles:true,cancelable:true,view:window}))">Open</button>"""
 # A page that says how many pictures Chrome made of it in the last second.
 MOVING_PAGE = """<title>loading</title><script>let n=0;(function f(){n++;requestAnimationFrame(f)})();
 setInterval(()=>{document.title='drew '+n;n=0},1000)</script>"""
@@ -1586,8 +1593,15 @@ def whose_keyboard(stack, c):
     as_home(stack, BROWSER_HOME, f"kill -STOP {manager}", "the window manager is held")
     ok(p.put_html(next(ids), "thr_aqua", UNDER_PAGE, "under"), "a page Aqua uses is put while the window manager is held")
     time.sleep(0.5)  # Chrome asks for a new window several times, over some 200 ms
-    s = Screen(p, next(ids), "thr_person")
-    as_home(stack, BROWSER_HOME, f"kill -CONT {manager}", "the window manager goes on")
+    id = next(ids)
+
+    def goes_on():
+        early = p.quiet(1.5, lambda m: m.get("id") == id)
+        expect(early == [], "no view opens while another thread's window may be what the screen shows", early)
+        as_home(stack, BROWSER_HOME, f"kill -CONT {manager}", "the window manager goes on")
+
+    s = Screen(p, id, "thr_person", meanwhile=goes_on)
+    expect(s.shows(GROUND, 900_000) and not s.covers(UNDER), "its first picture is the person's page", s.covers(UNDER))
     x, y = ground_of(s)
     s.rest(0.5)
     expect(s.shows(GROUND, 900_000), "the person's page is at the front and stays there, though Aqua's window was heard "
@@ -1630,7 +1644,7 @@ def whose_keyboard(stack, c):
     for what, holds, goes_on in (
             ("the window manager lags", lambda: as_home(stack, BROWSER_HOME, f"kill -STOP {manager}", "it is held"),
              lambda: as_home(stack, BROWSER_HOME, f"kill -CONT {manager}", "it goes on")),
-            ("Chrome's menu is open", lambda: s.press(ALT, "f"), lambda: s.press(ESCAPE))):
+            ("Chrome's menu is open", lambda: s.press(ALT, "f"), lambda: None)):
         ok(p.put_html(next(ids), "thr_aqua", UNDER_PAGE, "under"), "the other thread's page is put afresh")
         ground_of(s)
         s.click(x + 400, y + 415)
@@ -1640,10 +1654,9 @@ def whose_keyboard(stack, c):
         if what == "Chrome's menu is open":
             s.until(lambda: s.covers(GROUND) < full - 1_000, "Chrome's menu, over the person's page")
         s.close()
-        s = Screen(p, next(ids), "thr_aqua")
-        p.send({"t": "screensize", "id": s.id, "width": 1040, "height": 780})
-        s.rest(0.1)
-        goes_on()
+        id = next(ids)
+        s = Screen(p, id, "thr_aqua", meanwhile=lambda: (
+            p.send({"t": "screensize", "id": id, "width": 1040, "height": 780}), time.sleep(0.1), goes_on()))
         s.until(lambda: (s.width, s.height) == (1040, 780) and s.shows(UNDER, 600_000),
                 f"the window asked for, at the view's new size, though {what} as it opened")
         s.rest(0.5)
@@ -1700,26 +1713,32 @@ def whose_keyboard(stack, c):
         p.screens.pop(old.id)
         new.close()
 
-    # ————— a menu or a list left open keeps nobody out —————
+    # ————— a menu or a list left open keeps nobody out, and is in nobody else's view —————
     ok(p.put_html(next(ids), "thr_person", WIDGETS_PAGE, "widgets"), "a page with a list is put")
-    for what, opens in (("Chrome's menu", lambda s: s.press(ALT, "f")), ("a list", lambda s: s.click(x + 160, y + 55))):
-        s = Screen(p, next(ids), "thr_person")
-        full = s.until(lambda: s.shows(GROUND, 900_000), "the person's page, whole")[4]
-        opens(s)
-        s.until(lambda: s.covers(GROUND) < full - 1_000, f"{what}, open")
-        s.close()
-        for win in ("thr_person", "thr_aqua"):
+    for what, opens in (("nothing", lambda s: None), ("Chrome's menu", lambda s: s.press(ALT, "f")),
+                        ("a list", lambda s: s.click(x + 160, y + 55)), ("a date's calendar", lambda s: s.click(x + 485, y + 55))):
+        for win in ("thr_aqua", "thr_person"):
+            s = Screen(p, next(ids), "thr_person")
+            full = s.until(lambda: s.shows(GROUND, 900_000), "the person's page, whole")[4]
+            opens(s)
+            s.until(lambda: what == "nothing" or s.covers(GROUND) < full - 1_000, f"{what}, open")
+            s.close()
             started = time.monotonic()
             s = Screen(p, next(ids), win)
             lasted = time.monotonic() - started
-            expect(lasted < 4 and 0 < s.covers(GROUND) < full - 1_000, f"with {what} left open, the screen opens on {win} and "
-                   "shows what stands there", [lasted, s.covers(GROUND)])
-            print(f"measure: with {what} left open, a screen opened on {win} in {lasted:.1f} s", flush=True)
-            if win == "thr_person":
-                s.close()
-        s.press(ESCAPE)
-        s.until(lambda: s.shows(UNDER, 400_000), f"the window asked for, once the person closed {what}", 5)
-        s.close()
+            seen, other = (s.covers(UNDER), s.covers(GROUND)) if win == "thr_aqua" else (s.covers(GROUND), s.covers(UNDER))
+            expect(lasted < 2 and seen > 300_000 and other == 0, f"with {what} left open, the screen opens on {win} and its first "
+                   "picture is that thread's alone", [lasted, seen, other])
+            print(f"measure: with {what} left open, a screen opened on {win} in {lasted:.2f} s", flush=True)
+            if win == "thr_aqua":
+                s.until(lambda: s.covers(UNDER) > 900_000, f"that window whole, {what} gone", 5)
+                s.type("a")
+                eventually(lambda: '"Note" = "a' in ok(p.ask(next(ids), "thr_aqua", "read"), "that page is read")["text"],
+                           "what the person types to be in the window they see")
+            else:
+                s.press(ESCAPE)
+                s.until(lambda: s.covers(GROUND) > full - 2_000, f"the page, once the person closed {what} themselves", 5)
+            s.close()
 
     # ————— what a person copied is theirs —————
     ok(p.put_html(next(ids), "thr_person", SIGN_IN_PAGE, "sign-in"), "the page is put afresh")
@@ -2720,6 +2739,17 @@ def its_own_thread_only(stack, c):
         leaked += re.findall(r'"Note" = "([^"]*)"', text)
         refused(p.ask(next(ids), "thr_mine", "read"), "no_window", "the closed window has no page to read")
     expect(leaked == [], "nothing the person typed on as each closed is in the other thread's page", leaked)
+
+    # ————— a tab a page opens with nothing said of the page it came from —————
+    ok(p.put_html(next(ids), "thr_mine", WIDGETS_PAGE, "widgets"), "the page a person watches is put")
+    ok(p.put_html(next(ids), "thr_next", BESIDE_PAGE, "beside"), "another thread's page, which opens a link in a tab beside it, is put")
+    s = Screen(p, next(ids), "thr_mine")
+    ground_of(s)
+    ok(p.ask(next(ids), "thr_next", "click", {"ref": buttons(p, ids, "thr_next", "Open")[0]}), "Aqua presses its button")
+    s.rest(2)  # the tabs are told a moment after they changed
+    told = {win: [t["url"] for t in p.told("tabs", win)["tabs"]] for win in ("thr_mine", "thr_next")}
+    expect(told == {"thr_mine": [RESERVED + root_of("widgets")], "thr_next": [RESERVED + root_of("beside"), "https://example.com/?beside"]},
+           "the tab is of the thread whose page opened it, not of the one the person watches", told)
     p.close()
 
 

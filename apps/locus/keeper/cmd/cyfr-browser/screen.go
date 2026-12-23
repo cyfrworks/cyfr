@@ -39,16 +39,13 @@ import (
 // a press on the page beneath buries it with no way back, and a dialog in a
 // window of Aqua's takes the keyboard from the window the person types in.
 const (
-	// bringWait is how long a screen that opens waits for its window to be at
-	// the front, and for the older one's server to have taken what was typed.
-	bringWait = time.Second
-	// tellWait is how long the window manager is given to do as it is told
-	// before it is told again: while a menu or a list stands open it tries for
-	// a second and gives up.
-	tellWait = 1500 * time.Millisecond
+	// retireWait is how long a screen that opens waits for the older one's
+	// server to have taken what was typed.
+	retireWait = time.Second
 	// findWait is how long a window is looked for once the window manager has
-	// said which stand.
+	// said which stand, and moveWait how long Chrome has to say that it moved.
 	findWait = 3 * time.Second
+	moveWait = 1500 * time.Millisecond
 	// endWait is how long the server has to end before it is asked again.
 	endWait = 100 * time.Millisecond
 	// pictureRate is how many pictures a second Chrome makes of a page that
@@ -85,18 +82,37 @@ func screenFor(v size) size {
 func (s size) String() string { return fmt.Sprintf("%dx%d", s.width, s.height) }
 
 // placing is what the window manager does with a window that is brought:
-// the words of its own that do it (screen/fvwm.conf).
+// commands of its own, a line each.
 type placing string
 
 const (
-	// front raises the window and gives it the keyboard, raised only raises
-	// it, behind leaves it where it is, and filling leaves it there and has it
-	// fill the screen, which Chrome's first window opens too small for.
-	front   placing = "Front"
-	raised  placing = "Raise"
-	behind  placing = "Nop"
-	filling placing = "Fill"
+	// front raises the window and gives it the keyboard, which closes a menu
+	// or a list left open in another; raised only raises it, and behind leaves
+	// it where it is.
+	front  placing = "Raise\nFocus NoWarp"
+	raised placing = "Raise"
+	behind placing = "Nop"
 )
+
+// filling leaves the window where it is and has it fill the screen, which
+// Chrome's first window opens too small for.
+var filling = placing(fitting("0", "$[CYFR_WIDTH]", "$[CYFR_HEIGHT]"))
+
+// fitting is the command that places a window on a screen of width by
+// height. One wider than was fills it, with no title or border: its tabs say
+// what it is. It is a pixel larger each way, since Chrome makes one that
+// would just fill it a pixel smaller. One that has neither is left as it is:
+// the window manager takes the keyboard to itself while it changes a style,
+// and sends on what was typed meanwhile behind what was typed after. Any
+// other stands whole in the screen's middle, no larger than it.
+func fitting(was, width, height string) string {
+	return strings.NewReplacer("WAS", was, "WIDTH", width, "HEIGHT", height).Replace(
+		`PipeRead 'if test $[cw.width] -gt WAS; then` +
+			` test $[w.width] -eq $[cw.width] || { echo WindowStyle !Title, !Borders; echo UpdateStyles; };` +
+			` echo ResizeMove frame $((WIDTH + 1))p $((HEIGHT + 1))p 0p 0p; else` +
+			` w=$(($[w.width] < WIDTH ? $[w.width] : WIDTH)); h=$(($[w.height] < HEIGHT ? $[w.height] : HEIGHT));` +
+			` echo Resize frame ${w}p ${h}p; echo Move $(((WIDTH - w) / 2))p $(((HEIGHT - h) / 2))p; fi'`)
+}
 
 //go:embed screen/fvwm.conf
 var managerConfig []byte
@@ -283,15 +299,27 @@ func (s *screen) start(ctx context.Context) error {
 }
 
 // place tells the window manager the screen's size, which was another, was, when
-// its windows were last placed, and answers once each is where it belongs on it.
+// its windows were last placed, and answers once each is where it belongs on
+// it. The window manager reads the size only as it starts, when it is as large
+// as it ever is: what the screen has lost since is kept free, so new windows
+// open within what is left, and Chrome makes none larger. No window is raised,
+// and the keyboard stays where it is.
 func (s *screen) place(ctx context.Context, was size) error {
-	return s.tell(ctx, fmt.Sprintf("SetEnv CYFR_WAS %d", was.width), fmt.Sprintf("SetEnv CYFR_WIDTH %d", s.now.width),
-		fmt.Sprintf("SetEnv CYFR_HEIGHT %d", s.now.height), "Sized")
+	width, height := strconv.Itoa(s.now.width), strconv.Itoa(s.now.height)
+	return s.tell(ctx, "SetEnv CYFR_WIDTH "+width, "SetEnv CYFR_HEIGHT "+height,
+		"PipeRead 'echo EwmhBaseStruts 0 $(($[vp.width] - "+width+")) 0 $(($[vp.height] - "+height+"))'",
+		"All "+fitting(strconv.Itoa(was.width), width, height))
 }
 
+// takes has the window manager do what stands in the note beside its pipe.
+// Whoever moves the note has it, so one the driver took back is never done,
+// and the note's own last line says that it is done.
+const takes = `PipeRead 'cd $[CYFR_SCREEN] && mv note taken 2>/dev/null && cat taken || echo Nop'`
+
 // tell has the window manager do each of commands, in order, and answers once
-// it has. It is told again until it does, and once ctx ends it does none of
-// them, or has begun and does them all.
+// it has. Once ctx ends it does none of them, or has begun and does them all.
+// None may be one of its functions: while a menu or a list stands open it
+// gives a function up after a second, and does any other command at once.
 func (s *screen) tell(ctx context.Context, commands ...string) error {
 	note, taken := filepath.Join(s.dir, "note"), filepath.Join(s.dir, "taken")
 	commands = append(commands, "PipeRead 'rm $[CYFR_SCREEN]/taken'", "")
@@ -303,24 +331,18 @@ func (s *screen) tell(ctx context.Context, commands ...string) error {
 	if err := os.Rename(note+".new", note); err != nil {
 		return err
 	}
-	done := func() bool { return !there(note) && !there(taken) }
-	for {
-		if err := s.say("Told"); err != nil {
-			return err
-		}
-		asked, cancel := context.WithTimeout(ctx, tellWait)
-		err := s.waitFor(asked, done)
-		cancel()
-		if err == nil || !errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-			return err
-		}
-		if ctx.Err() != nil {
-			if os.Remove(note) == nil {
-				return context.Cause(ctx)
-			}
-			return s.waitFor(context.Background(), done)
-		}
+	if err := s.say(takes); err != nil {
+		return err
 	}
+	done := func() bool { return !there(note) && !there(taken) }
+	err := s.waitFor(ctx, done)
+	if err != nil && ctx.Err() != nil {
+		if os.Remove(note) == nil {
+			return context.Cause(ctx)
+		}
+		return s.waitFor(context.Background(), done)
+	}
+	return err
 }
 
 // say writes one command to the window manager, which holds the pipe open, so
@@ -388,7 +410,11 @@ func (s *screen) bring(ctx context.Context, how placing, t tab) <-chan error {
 		if err != nil {
 			return err
 		}
-		return s.tell(ctx, "WindowId "+number+" "+string(how))
+		var does []string
+		for each := range strings.SplitSeq(string(how), "\n") {
+			does = append(does, "WindowId "+number+" "+each)
+		}
+		return s.tell(ctx, does...)
 	})
 }
 
@@ -433,7 +459,8 @@ func (s *screen) numberOf(ctx context.Context, t tab) (string, error) {
 func (s *screen) find(ctx context.Context, t tab, window int64) error {
 	standing := filepath.Join(s.dir, "standing")
 	_ = os.Remove(standing)
-	if err := s.tell(ctx, "Standing"); err != nil {
+	// Each of Chrome's windows, and where its inside begins.
+	if err := s.tell(ctx, "All (!Transient) PipeRead 'echo $[w.id] $[cw.x] >> $[CYFR_SCREEN]/standing'"); err != nil {
 		return err
 	}
 	said, err := os.ReadFile(standing)
@@ -477,7 +504,7 @@ func (s *screen) find(ctx context.Context, t tab, window int64) error {
 	if err := s.tell(ctx, away...); err != nil {
 		return err
 	}
-	within, cancel := context.WithTimeout(ctx, tellWait)
+	within, cancel := context.WithTimeout(ctx, moveWait)
 	defer cancel()
 	// stands waits until t's window stands where wanted says.
 	stands := func(wanted func(left int) bool) bool {
@@ -514,7 +541,7 @@ func (s *screen) resize(ctx context.Context, to size) <-chan error {
 			return fmt.Errorf("its screen took no other size (%w)", err)
 		}
 		s.now = to
-		within, cancel := context.WithTimeout(context.Background(), tellWait)
+		within, cancel := context.WithTimeout(context.Background(), opWait)
 		defer cancel()
 		return s.place(within, was)
 	})

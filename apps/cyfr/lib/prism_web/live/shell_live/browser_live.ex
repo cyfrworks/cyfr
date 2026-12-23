@@ -18,14 +18,14 @@ defmodule PrismWeb.ShellLive.BrowserLive do
   its own pid while it has and nil otherwise, after the render that
   changes it): the window around it stands only while it does.
 
-  While this thread has a window in the person's browser, or kept the tabs
-  of one that closed, which showing it opens again, it offers to show it
-  (`Opus.Browser.window?/4`); nothing comes before they ask, which they do by its button or
-  by opening the window from the dock (the shell's `:browser_opened`).
-  Asking is `browser.watch`
-  through the gate as the person, from this view's own process, which the
-  watch then belongs to (`Opus.Browser.watch/4`): its bytes come here and
-  go to this page's own socket alone, for the `BrowserScreen` hook
+  While this thread has a window in the person's browser, or kept the
+  tabs of one that closed, which showing it opens again, it offers to
+  show it (`Opus.Browser.window?/4`); nothing comes before they ask,
+  which they do by its button or by opening the window from the dock
+  (the shell's `:browser_opened`). Asking is `browser.watch` through the
+  gate as the person, from this view's own process, which the watch then
+  belongs to (`Opus.Browser.watch/4`): its bytes come here and go to
+  this page's own socket alone, for the `BrowserScreen` hook
   (`assets/js/hooks/browser_screen.js`), and what the person does there
   goes back the same way (`Opus.Browser.say/4`).
 
@@ -111,6 +111,10 @@ defmodule PrismWeb.ShellLive.BrowserLive do
       )
 
   defp read_window(socket), do: socket
+
+  # Whether one stands, which kept tabs are not: only asking opens those again.
+  defp stands?(%{context: ctx, thread_id: id}),
+    do: id in Opus.Browser.windows(ctx.instance, ctx.athanor_id, ctx.user_id)
 
   # ============================================================================
   # Events
@@ -226,7 +230,7 @@ defmodule PrismWeb.ShellLive.BrowserLive do
       when kind in [:tool_activity, :turn_finished] do
     socket = read_window(socket)
 
-    if socket.assigns.stream == :waiting and socket.assigns.window?,
+    if socket.assigns.stream == :waiting and stands?(socket.assigns),
       do: {:noreply, open(socket)},
       else: {:noreply, socket}
   end

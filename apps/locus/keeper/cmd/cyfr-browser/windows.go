@@ -8,18 +8,21 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"sort"
-	"time"
 )
 
 // A window or tab the driver did not make, whether a page opened it or the
 // person did, is held at its start, told its person's language, answered
 // nothing for the reserved origin, and let run; at most maxOthers stand of
 // one thread's, and one more is closed as it opens. One opened from a
-// thread's window belongs to that window and closes with it; any other is the
-// person's, and the thread's they are shown, while that has a window.
+// thread's window belongs to that window and closes with it. Any other is the
+// person's, and the thread's in whose window of Chrome's it stands; one that
+// stands in a window of its own is the thread's they are shown, while that has
+// a window.
 const maxOthers = 12
 
 // other is such a window or tab: the thread's window it belongs to, nil
@@ -81,11 +84,17 @@ func (b *browser) attachedToBrowser(params json.RawMessage) {
 			// Chrome names the window it made once it has made it.
 			b.making.Lock()
 			b.mu.Lock()
-			own := b.own[info.TargetID]
+			_, own := b.own[info.TargetID]
 			b.mu.Unlock()
 			b.making.Unlock()
 			if !own {
-				if !b.takeOther(info.TargetID, other{name: shown}) {
+				ctx, cancel := context.WithTimeout(context.Background(), b.attachWait)
+				name, err := b.beside(ctx, info.TargetID)
+				cancel()
+				if name == "" {
+					name = shown
+				}
+				if err != nil || !b.takeOther(info.TargetID, other{name: name}) {
 					b.closeTarget(info.TargetID)
 					return
 				}
@@ -218,28 +227,33 @@ func (b *browser) pressing(w *window) func() {
 	}
 }
 
+// beside answers whose the other tabs in target's window of Chrome's are, ""
+// when it stands there alone.
+func (b *browser) beside(ctx context.Context, target string) (string, error) {
+	own, err := b.windowOf(ctx, target)
+	if err != nil {
+		return "", err
+	}
+	b.mu.Lock()
+	rest := maps.Clone(b.own)
+	for each, o := range b.others {
+		rest[each] = o.name
+	}
+	b.mu.Unlock()
+	delete(rest, target)
+	for each, name := range rest {
+		if in, err := b.windowOf(ctx, each); err == nil && in == own {
+			return name, nil
+		}
+	}
+	return "", nil
+}
+
 // alone says whether target is in a window of Chrome's that holds no other
 // tab.
 func (b *browser) alone(ctx context.Context, target string) bool {
-	own, err := b.windowOf(ctx, target)
-	if err != nil {
-		return false
-	}
-	b.mu.Lock()
-	var rest []string
-	for each := range b.own {
-		rest = append(rest, each)
-	}
-	for each := range b.others {
-		rest = append(rest, each)
-	}
-	b.mu.Unlock()
-	for _, each := range rest {
-		if in, err := b.windowOf(ctx, each); each != target && err == nil && in == own {
-			return false
-		}
-	}
-	return true
+	name, err := b.beside(ctx, target)
+	return err == nil && name == ""
 }
 
 // bring brings the window or tab target to where it belongs on the screen.
@@ -278,25 +292,35 @@ func (p page) stands(ctx context.Context) (int64, int, error) {
 // opened, and connects to the screen. The tab in front there is Aqua's when
 // Aqua acted in it since the person last saw it, and else the one that was. It
 // waits for no action of the window's, so a person sees a page that is still
-// loading, and a moment only for the window manager, which moves no window
-// while a menu or a list stands open: the person sees that one and closes it,
-// and the window comes to the front then, unless ctx has ended.
+// loading, and connects only once all of them are where they belong: until
+// then another thread's may be what the screen shows.
 func (b *browser) watch(ctx context.Context, name string, view size) (net.Conn, error) {
-	within, cancel := context.WithTimeout(ctx, opWait)
+	ctx, cancel := context.WithTimeout(ctx, opWait)
 	defer cancel()
+	if err := b.showOnly(ctx, name, view); errors.Is(err, context.DeadlineExceeded) {
+		return nil, errNotShown
+	} else if err != nil {
+		return nil, err
+	}
+	return b.screen.dial()
+}
+
+var errNotShown = &failure{Code: "not_shown", Message: "This thread's window did not come to the front of the screen in time. It can be shown again."}
+
+func (b *browser) showOnly(ctx context.Context, name string, view size) error {
 	b.mu.Lock()
 	making := b.windows[name] != nil
 	b.mu.Unlock()
 	var w *window
 	if making {
 		var err error
-		if w, _, err = b.window(within, name, nil); err != nil {
-			return nil, err
+		if w, _, err = b.window(ctx, name, nil); err != nil {
+			return err
 		}
 	}
-	facing, under, err := b.facing(within, name, w)
+	facing, under, err := b.facing(ctx, name, w)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	b.mu.Lock()
 	b.shown = name
@@ -317,25 +341,22 @@ func (b *browser) watch(ctx context.Context, name string, view size) (net.Conn, 
 	}
 	brought[1] = b.bring(ctx, facing, front)
 	for _, target := range over {
-		if b.alone(within, target) {
+		if b.alone(ctx, target) {
 			brought = append(brought, b.bring(ctx, target, front))
 		}
 	}
-	moment := time.After(bringWait)
 	for i, done := range brought {
 		select {
 		case err := <-done:
+			// The rest may have closed meanwhile.
 			if i < 2 && err != nil {
-				return nil, err
+				return err
 			}
-			continue
-		case <-moment:
-		case <-within.Done():
-			return nil, context.Cause(within)
+		case <-ctx.Done():
+			return ctx.Err()
 		}
-		break
 	}
-	return b.screen.dial()
+	return ctx.Err()
 }
 
 // facing answers the tab of thread name's that is brought to the person: w's

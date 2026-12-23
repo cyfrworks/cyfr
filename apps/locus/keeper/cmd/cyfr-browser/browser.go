@@ -79,11 +79,11 @@ type browser struct {
 	// log is the driver's log.
 	log io.Writer
 	// making is held while Chrome makes a window of the driver's; own holds
-	// those windows' targets, and others every other window and tab
+	// those windows' names, by target, and others every other window and tab
 	// (windows.go). shown is the thread whose window was last brought to the
 	// person.
 	making sync.Mutex
-	own    map[string]bool
+	own    map[string]string
 	others map[string]other
 	shown  string
 	opened int
@@ -154,7 +154,7 @@ func newWindow(name string) *window { return &window{name: name, ready: make(cha
 
 func newBrowser() *browser {
 	return &browser{windows: map[string]*window{}, pages: make(chan pageEvent, 64), log: os.Stderr,
-		own: map[string]bool{}, others: map[string]other{}, moved: make(chan struct{}, 1), look: make(chan struct{}, 1),
+		own: map[string]string{}, others: map[string]other{}, moved: make(chan struct{}, 1), look: make(chan struct{}, 1),
 		tabs: make(chan []tabsMessage), telling: make(chan struct{}, 1), addresses: map[string]string{}, away: map[string]bool{}, restoring: map[string]bool{},
 		attachWait: opWait}
 }
@@ -620,7 +620,7 @@ func (b *browser) makeWindow(ctx context.Context, w *window) error {
 		"left": 0, "top": 0, "width": largest.width + 1, "height": largest.height + 1}, &target)
 	if err == nil {
 		b.mu.Lock()
-		b.own[target.TargetID] = true
+		b.own[target.TargetID] = w.name
 		b.mu.Unlock()
 	}
 	b.making.Unlock()

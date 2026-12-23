@@ -313,6 +313,14 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       says.()
       eventually_stopped!(me)
       assert has_element?(browser, "#workspace-browser-watch", "Show Aqua's browser")
+
+      # The turn it crashed in ends: the tabs it kept open for nobody.
+      :ok = Aqua.Tape.announce(me, work.id, :turn_finished, %{status: "completed"})
+      says.()
+      stands(browser, 620, 522)
+      refute_receive {:driver, :req, _s, _asked}, 200
+      refute Opus.Browser.running?(me.instance, me.athanor_id, me.user_id)
+      assert has_element?(browser, "#workspace-browser-watch", "Show Aqua's browser")
       _screen = watch!(browser)
     end
 
