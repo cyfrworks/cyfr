@@ -96,6 +96,10 @@ func (f *fakeVM) Plug(mib int) error {
 func (f *fakeVM) Plugged() (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.g.slowPlug > 0 {
+		f.g.slowPlug--
+		return 0, nil
+	}
 	return f.plugged, nil
 }
 
@@ -328,6 +332,8 @@ type fakeGuest struct {
 	onDial func()
 	// noPlug is guests that plug nothing they are asked to.
 	noPlug bool
+	// slowPlug is how often what is plugged is read before any is there.
+	slowPlug int
 	// attached are the tokens the host presented on the attach port.
 	attached []string
 }

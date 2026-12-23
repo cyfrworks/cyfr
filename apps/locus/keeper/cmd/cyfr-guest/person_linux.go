@@ -41,10 +41,10 @@ type person struct {
 
 // pool is the memory the guest's keeper sizes its pool from: what MemTotal
 // is once the machine has all it may have, less the map of what was plugged
-// (a page's 64 bytes), and less what is kept free (leastFree), the kernel's
-// own and the keeper's: with less off, a program alone in the machine would
-// meet the machine's bound before its own, and its end would be told as
-// other work's doing.
+// (a page's 64 bytes), and less guestReserve, the kernel's own and the
+// keeper's: with less off, a program alone in the machine would meet the
+// machine's bound before its own, and its end would be told as other
+// work's doing.
 func (p *person) pool() uint64 {
 	plugged := p.ceiling - p.booted
 	all := p.total + plugged - plugged/64

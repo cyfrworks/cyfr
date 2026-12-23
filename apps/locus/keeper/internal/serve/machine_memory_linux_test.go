@@ -121,6 +121,25 @@ func TestAVMShowsASessionMoreThanItHoldsAndGivesItBackAtRest(t *testing.T) {
 	}
 }
 
+// A session's program starts once the memory it is to see is there, since
+// what sizes itself by the memory it sees (node's heap) does so once.
+func TestASessionStartsOnceItsMemoryIsThere(t *testing.T) {
+	k := newVMKeeper(t)
+	k.disk(t, "ath_a", "vlt_a1")
+	k.guest.slowPlug = 20
+	seen := 0
+	k.guest.answer = func(f *fakeVM, req map[string]any) ([]any, bool) {
+		if req["type"] == protocol.TypeSpawn {
+			seen = f.shown()
+		}
+		return nil, false
+	}
+	k.session(t, "s1", "ath_a", "vlt_a1", nil)
+	if seen < 4096 {
+		t.Fatalf("the session's program starts with %d MiB to see", seen)
+	}
+}
+
 // A guest that has not plugged its memory in time still runs its session.
 func TestASessionStartsThoughItsVMPlugsNothing(t *testing.T) {
 	k := newVMKeeper(t)

@@ -128,7 +128,7 @@ func TestWhatLiesUnusedIsGivenBack(t *testing.T) {
 func TestProgramsWaitForWhatIsNotYetPlugged(t *testing.T) {
 	m := machine(6 * gib)
 	b, _, plugging := m.step(at(4*gib, 3700*mib), false)
-	if !plugging || b.high+100*mib >= 4*gib-leastFree(4*gib) || b.max+100*mib != 4*gib-leastFree(4*gib) {
+	if !plugging || b.high+100*mib >= 4*gib-128*mib || b.max+100*mib != 4*gib-64*mib {
 		t.Fatalf("near the last of what is plugged: waits %t, high %d MiB, max %d", plugging, b.high/mib, b.max/mib)
 	}
 	whole := machine(8 * gib)

@@ -53,10 +53,6 @@ const (
 	unbounded = math.MaxUint64
 )
 
-// leastFree is what programs always leave of a guest of total memory: short
-// of it the whole guest is out of memory, not their group.
-func leastFree(total uint64) uint64 { return min(128<<20, 32<<20+total/32) }
-
 // memory is what a person's VM may hold.
 type memory struct {
 	// ceiling is the most it may ever hold, and reserved what of its
@@ -95,9 +91,9 @@ func (m *memory) step(h held, tick bool) (b bounds, ask uint64, plugging bool) {
 	whole := h.total+m.reserved+askStep > m.ceiling
 	// Near its last free page the kernel slows everyone: programs are
 	// stopped well before what is plugged runs out.
-	plugged := h.total - min(h.total, leastFree(h.total)+64<<20+h.total/32)
+	plugged := h.total - min(h.total, 2*guestReserve+h.total/32)
 	short := used+alarmAhead > m.room && m.room < m.ceiling
-	b.max = h.in(h.total - min(h.total, leastFree(h.total)))
+	b.max = h.in(h.total - min(h.total, guestReserve))
 	switch {
 	case short && m.wall > 0:
 		b.high, b.max = unbounded, min(b.max, m.wall)
