@@ -114,6 +114,46 @@ func TestAMachineRefusedMoreIsHeldToWhatItCouldHold(t *testing.T) {
 	}
 }
 
+// refused is a second at which the host refuses m, that holds h, again.
+func refused(m *memory, h held) bounds {
+	m.step(h, true)
+	m.answered(m.room, h)
+	b, _, _ := m.step(h, false)
+	return b
+}
+
+// A program that grows by less in a second than a refusal leaves it is
+// stopped at what its machine may hold all the same, and one past that when
+// it is first refused, at 16 MiB more than it held then.
+func TestAProgramThatGrowsSlowlyIsStoppedAtWhatItsMachineMayHold(t *testing.T) {
+	for _, c := range []struct{ from, most uint64 }{{800, 924}, {1200, 1216}} {
+		m := machine(1 * gib)
+		group, second := c.from*mib, 0
+		for ; group <= refused(m, at(4*gib, group)).max; group += 8 * mib {
+			if second++; second > 60 {
+				t.Fatalf("refused for %d s a program grew from %d to %d MiB, its machine's part %d", second, c.from, group/mib, c.most)
+			}
+		}
+		if got := m.wall; got != c.most*mib || group < c.most*mib {
+			t.Fatalf("from %d MiB it is stopped at %d, holding %d; want %d", c.from, got/mib, group/mib, c.most)
+		}
+	}
+}
+
+// Refused while free pages on their way to the host read as held, a program
+// is held to what its machine may hold from the next refusal on.
+func TestAWallSetWhileFreePagesAreReportedIsPutRight(t *testing.T) {
+	m, h := machine(1*gib), at(4*gib, 780*mib)
+	reporting := h
+	reporting.free -= 128 * mib
+	if b := refused(m, reporting); b.max < h.group || b.max >= 924*mib {
+		t.Fatalf("free pages reported: a program of 780 MiB is stopped at %d", b.max/mib)
+	}
+	if b := refused(m, h); b.max != 924*mib {
+		t.Fatalf("a second later a program that may hold 924 MiB is stopped at %d", b.max/mib)
+	}
+}
+
 // Where the host has no more, files are slowed at what the machine may hold,
 // however often it is refused, and no program is ended for them; once their
 // cache has given way the programs are held as they are without files.
@@ -134,7 +174,7 @@ func TestAMachineRefusedMoreSlowsItsFiles(t *testing.T) {
 	h.cache = 10 * mib
 	m.step(h, true)
 	m.answered(1*gib, h)
-	if b, _, _ := m.step(h, false); b.high != unbounded || b.max != 956*mib {
+	if b, _, _ := m.step(h, false); b.high != unbounded || b.max != 948*mib {
 		t.Fatalf("its files gone, its programs are slowed at %d MiB and stopped at %d", b.high/mib, b.max/mib)
 	}
 }

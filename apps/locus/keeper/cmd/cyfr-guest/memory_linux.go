@@ -69,9 +69,9 @@ type memory struct {
 	// not yet answered, 0 for none.
 	room, asked uint64
 	// wall is what the group is held to since the host refused the machine
-	// more, 0 while it did not. It is set once at the refusal: MemFree
-	// falls by up to 128 MiB for a moment while free pages are reported to
-	// the host, and a bound that followed it would end a program for that.
+	// more, 0 while it did not. It is set at a refusal alone: MemFree falls
+	// by up to 128 MiB for a moment while free pages are reported to the
+	// host, and a bound that followed it would end a program for that.
 	wall uint64
 	calm int
 }
@@ -142,11 +142,19 @@ func (m *memory) step(h held, tick bool) (b bounds, ask uint64, plugging bool) {
 }
 
 // answered is the host's line: what the machine may hold from now, h being
-// what it holds. An ask for more that brought none is a refusal, which
-// takes nothing already held.
+// what it holds. An ask for more that brought none is a refusal: the group
+// is held to what the machine may hold, or to a little more than it holds
+// where that is more, since a refusal takes nothing already held. Refused
+// again, it is held to no more than before for what it has come to hold
+// since, or a program that grows slowly would never be stopped; what the
+// machine may hold is read anew, since MemFree may have been low before.
 func (m *memory) answered(room uint64, h held) {
 	if m.asked > m.room && room <= m.room {
-		m.wall = max(h.in(m.room), h.group+16<<20)
+		wall := h.group + 16<<20
+		if m.wall > 0 {
+			wall = min(wall, m.wall)
+		}
+		m.wall = max(h.in(m.room), wall)
 	} else {
 		m.wall = 0
 	}
