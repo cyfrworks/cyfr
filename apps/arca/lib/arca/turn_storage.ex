@@ -3033,9 +3033,8 @@ defmodule Arca.TurnStorage do
   `completed | failed | cancelled | uncertain`; `attrs`: `:fence`,
   `:error`, `:line`, the line the turn's end says in its thread, written
   in this transaction (`%{kind: "system" | "turn_aborted", content:
-  text}`, with an optional `:payload`), `:behind`, what its program goes on
-  with, by its driver's words, each thing kept with the turn it first appeared
-  in (`keep_behind/4`), and on a cancel `:ended_by`, who
+  text}`, with an optional `:payload`), `:behind`, what its program has
+  running still (`keep_behind/4`), and on a cancel `:ended_by`, who
   cancelled it: `:person`
   for an act of the person's (a stop, a deletion of what it read, the
   athanor's archive) or `:recovery` for a turn the
@@ -3091,7 +3090,7 @@ defmodule Arca.TurnStorage do
           {ended, settled, closed, told} = ended!(actor, turn, status, attrs, :reply)
 
           if on = Map.get(attrs, :behind),
-            do: left!(thread!(athanor_id, turn.thread_id), on, turn.id)
+            do: left!(thread!(athanor_id, turn.thread_id), on)
 
           [%{settled: settled}] =
             settle_reservations!(Prima.Actor.in_athanor(actor.instance, athanor_id), [
@@ -3114,6 +3113,35 @@ defmodule Arca.TurnStorage do
   end
 
   def finish(%Prima.Actor{}, _turn_id, _status, _attrs), do: {:error, :no_athanor}
+
+  @doc """
+  Take back the turn `turn_id` of what a program began by itself, which has it
+  no more: cancelled as `finish/4` cancels one, with `attrs` as it takes them,
+  it goes with its rows and its start, as if it had not been opened. Answers the
+  turn as it stood, or `{:error, :steer_pending}` where a post joined it.
+  """
+  @spec withdraw(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
+  def withdraw(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
+      when is_binary(athanor_id) and athanor_id != "" do
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.withdraw", fn ->
+      Arca.Repo.locking_transaction(fn ->
+        turn = own!(athanor_id, turn_id, attrs)
+        if steer_rows(athanor_id, turn) != [], do: Arca.Repo.rollback(:steer_pending)
+        only = Map.put(attrs, :only, [turn.id])
+        cancelled = cancel_open!(actor, turn.thread_id, only, :silent)
+        _ = settle_reservations!(Prima.Actor.in_athanor(actor.instance, athanor_id), cancelled)
+        rows = from(m in Message, where: m.athanor_id == ^athanor_id and m.turn_id == ^turn.id)
+        _ = Arca.Repo.delete_all(rows)
+        gone = from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^turn.id)
+        {1, _} = Arca.Repo.delete_all(gone)
+        :ok = settled!(actor, turn.thread_id)
+        turn
+      end)
+    end)
+    |> Arca.Data.project()
+  end
+
+  def withdraw(%Prima.Actor{}, _turn_id, _attrs), do: {:error, :no_athanor}
 
   # The one terminal write of a turn whose row the caller's transaction has
   # taken and whose standing it judged: the turn's open runs ended
@@ -4910,63 +4938,36 @@ defmodule Arca.TurnStorage do
   def brain(%Prima.Actor{}, _thread_id), do: {:error, :no_athanor}
 
   @doc """
-  What a program goes on with in its thread between two turns, as its runner
-  hears it (`Aqua.Runner`): `%{on, turn_id}`, what it has running by its
-  driver's words, each thing kept with the turn it first appeared in, a new one
-  with `turn_id`; or nil once nothing runs, in which case the thread says
-  `line` of what ran, written in the same transaction, a nil answer nothing. The
-  turn that leaves something running keeps it with its end (`finish/4`).
-  Answers what is kept, the turns of what runs no more, and the line's row or
-  nil.
+  What a program has running in its thread between two turns, `on`, by its
+  driver's words, as its runner hears it (`Aqua.Runner`); the turn that leaves
+  something running keeps it with its end (`finish/4`). Where it ended, `line`
+  says so in the thread of what was kept, in the same transaction, a nil answer
+  nothing. Answers the line's row or nil.
   """
-  @spec keep_behind(
-          Prima.Actor.t(),
-          String.t(),
-          %{on: [String.t()], turn_id: String.t()} | nil,
-          ([String.t()] -> String.t() | nil)
-        ) ::
-          {:ok, %{behind: [map()], ended: [String.t()], line: map() | nil}} | {:error, term()}
-  def keep_behind(actor, thread_id, standing, line \\ fn _ran -> nil end)
+  @spec keep_behind(Prima.Actor.t(), String.t(), [String.t()], ([String.t()] -> String.t() | nil)) ::
+          {:ok, map() | nil} | {:error, term()}
+  def keep_behind(actor, thread_id, on, line \\ fn _kept -> nil end)
 
-  def keep_behind(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, standing, line)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) do
+  def keep_behind(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, on, line)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) and is_list(on) do
     Arca.Repo.owned(actor.instance, "Arca.TurnStorage.keep_behind", fn ->
-      %{on: on, turn_id: turn_id} = standing || %{on: [], turn_id: nil}
       thread = locked_thread!(athanor_id, thread_id)
-      {behind, ended} = left!(thread, on, turn_id)
-      said = if is_nil(standing), do: line.(Enum.map(ended, & &1["what"]))
-
-      {:ok,
-       %{
-         behind: behind,
-         ended: Enum.map(ended, & &1["turn"]),
-         line: said && behind_line!(actor, thread, said)
-       }}
+      left!(thread, on)
+      said = line.(behind(thread))
+      {:ok, said && behind_line!(actor, thread, said)}
     end)
   end
 
-  def keep_behind(%Prima.Actor{}, _thread_id, _standing, _line), do: {:error, :no_athanor}
+  def keep_behind(%Prima.Actor{}, _thread_id, _on, _line), do: {:error, :no_athanor}
 
-  # What runs now by the driver's words `on`, kept, and what of it does no more.
+  @doc "What a program has running in `thread`, a thread's row, between two turns (`keep_behind/4`)."
+  @spec behind(%{:brain_progress => String.t() | nil, optional(atom()) => term()}) :: [String.t()]
+  def behind(thread), do: Map.get(progress(thread), "behind", [])
+
   # arca:db-raise-ok inside the caller's transaction
-  defp left!(%Thread{} = thread, on, turn_id) do
-    {before, progress} = Map.pop(progress(thread), "behind", [])
-
-    {behind, _ended} =
-      kept =
-      Enum.map_reduce(on, before, fn what, left ->
-        case Enum.split_while(left, &(&1["what"] != what)) do
-          {_others, []} -> {%{"what" => what, "turn" => turn_id}, left}
-          {others, [same | rest]} -> {same, others ++ rest}
-        end
-      end)
-
-    if behind != before do
-      progress = if behind == [], do: progress, else: Map.put(progress, "behind", behind)
-      put_progress!(thread.athanor_id, thread.id, progress)
-    end
-
-    kept
+  defp left!(thread, on) do
+    if on != behind(thread),
+      do: put_progress!(thread.athanor_id, thread.id, Map.put(progress(thread), "behind", on))
   end
 
   # The line is of the agent whose program it was, the thread's last turn's.
@@ -4992,10 +4993,9 @@ defmodule Arca.TurnStorage do
 
   @doc """
   The threads in which a program has something running between two turns
-  (`keep_behind/4`), as `{athanor_id, thread_id}`: of the whole of `instance`,
-  for an opening's recovery, system-internal, or of an actor's room `room_id`
-  and the crew threads under it. `{:error, :unavailable}` when the database
-  cannot answer.
+  (`keep_behind/4`), as `{athanor_id, thread_id}`, of the whole of `instance`,
+  for an opening's recovery: system-internal. `{:error, :unavailable}` when the
+  database cannot answer.
   """
   @spec kept_behind(Prima.Instance.t()) ::
           {:ok, [{String.t(), String.t()}]} | {:error, :unavailable}
@@ -5010,17 +5010,6 @@ defmodule Arca.TurnStorage do
     )
   end
 
-  @spec kept_behind(Prima.Actor.t(), String.t()) ::
-          {:ok, [{String.t(), String.t()}]} | {:error, term()}
-  def kept_behind(%Prima.Actor{athanor_id: athanor_id} = actor, room_id)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(room_id) do
-    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.kept_behind", fn ->
-      {:ok, Arca.Repo.all(behind_of(athanor_id, room_id))}
-    end)
-  end
-
-  def kept_behind(%Prima.Actor{}, _room_id), do: {:error, :no_athanor}
-
   defp behind_of(athanor_id, room_id) do
     room = room_threads(athanor_id, room_id)
     behind_in(from(c in Thread, where: c.athanor_id == ^athanor_id and c.id in subquery(room)))
@@ -5031,7 +5020,7 @@ defmodule Arca.TurnStorage do
   defp behind_in(threads),
     do:
       from(c in threads,
-        where: like(c.brain_progress, ^~s(%"behind":[{%)),
+        where: like(c.brain_progress, ^~s(%"behind":["%)),
         select: {c.athanor_id, c.id}
       )
 
@@ -6536,8 +6525,8 @@ defmodule Arca.TurnStorage do
   def brain_silence(%Prima.Actor{}, _thread_id), do: {:error, :no_athanor}
 
   # The thread's `brain_progress` map.
-  defp progress(%Thread{brain_progress: nil}), do: %{}
-  defp progress(%Thread{brain_progress: json}), do: Jason.decode!(json)
+  defp progress(%{brain_progress: nil}), do: %{}
+  defp progress(%{brain_progress: json}), do: Jason.decode!(json)
 
   defp owe(progress, id), do: Map.update(progress, "owed", [id], &Enum.uniq(&1 ++ [id]))
 

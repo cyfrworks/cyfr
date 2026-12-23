@@ -185,8 +185,8 @@ defmodule Aqua.Loop do
       # The line that says why the turn ends, which its end writes in the
       # end's own transaction (`conclude/2`, `Aqua.Tape.end_line/1`).
       end_line: nil,
-      # What its program goes on with (`t:Aqua.Harness.finish/0`), which the
-      # end keeps with it.
+      # What its program has running still (`t:Aqua.Harness.finish/0`), which
+      # the end keeps with it.
       behind: nil
     ]
   end
@@ -198,6 +198,7 @@ defmodule Aqua.Loop do
           | :cancelled
           | {:uncertain, term()}
           | {:unwritten, result()}
+          | :withdrawn
 
   # ---------------------------------------------------------------------------
   # Entry points
@@ -370,6 +371,22 @@ defmodule Aqua.Loop do
       refused ->
         Aqua.Slots.give_back(slot)
         refused
+    end
+  end
+
+  @doc """
+  Whether the turn `turn_id`, accepted and not yet started, is to run on another
+  brain than the program of the row `row`; false where that does not read.
+  """
+  @spec another_brain?(Context.t(), String.t(), String.t()) :: boolean()
+  def another_brain?(ctx, turn_id, row) do
+    with {:ok, %{program: nil} = turn} <- Tape.turn(ctx, turn_id),
+         {:ok, %{agent: %{program: name}}} when is_binary(name) <- snapshot(ctx, turn),
+         {:ok, %{row: its}} <- Aqua.Models.program(ctx, name) do
+      its != row
+    else
+      {:error, _unread} -> false
+      {:ok, its} -> Map.get(its, :program) != row
     end
   end
 
@@ -614,12 +631,13 @@ defmodule Aqua.Loop do
            # asks no model: the turn ends with nothing run. A store that
            # cannot say ends it as any store failure after the slot does.
            {:ok, stands?} <- Tape.line_stands(ctx, turn),
+           {:ok, opening} <- Turn.opening(ctx, turn),
            # The brain's own grant is on the turn's row from its start, so
            # no runner's death leaves a started turn whose recovery could
            # choose a brain grant: a turn that asks no model pins none and
            # loads none.
            {:ok, brain} <-
-             Turn.brain_pin(ctx, turn, snapshot.agent, stands? and asks_model?(ctx, turn)),
+             Turn.brain_pin(ctx, turn, snapshot.agent, stands? and asks_model?(opening)),
            # The athanor's standing now is the turn's admission: every write
            # that carries its effect verifies it again.
            {:ok, grant} <- Sanctum.ExecutionStanding.capture(ctx),
@@ -637,7 +655,7 @@ defmodule Aqua.Loop do
                  })
                )
              end),
-           {:ok, spec} <- Turn.build(ctx, started, reading: reading) do
+           {:ok, spec} <- Turn.build(ctx, started, reading: reading, opening: {:ok, opening}) do
         {:ok,
          %State{
            facts: Aqua.Harness.facts(spec),
@@ -764,8 +782,9 @@ defmodule Aqua.Loop do
         :cancelled
 
       # A write on the turn's path that failed is never dropped: the runner
-      # settles the turn as a loop's that died (`Aqua.Runner`).
-      {:unwritten, _} = result ->
+      # settles the turn as a loop's that died (`Aqua.Runner`). One taken back
+      # (`Aqua.Tape.withdraw/2`) has nothing left to write.
+      result when result == :withdrawn or elem(result, 0) == :unwritten ->
         unwatch(ended)
         release(ended)
         result
@@ -900,7 +919,7 @@ defmodule Aqua.Loop do
   defp harness_round(%State{} = state) do
     case admission(state) do
       {:ok, nil} ->
-        if asks_model?(guest(state), state.turn),
+        if asks_model?(state.spec.opening),
           do: opened_round(state, opened(state, nil)),
           else: {:halt, :completed, state}
 
@@ -974,6 +993,8 @@ defmodule Aqua.Loop do
   # harness the store did not answer ends unwritten, as the loop does.
   defp harness_end(%State{} = state, {:lost, {:harness, _member, :write_failed}}),
     do: unkept(state)
+
+  defp harness_end(%State{} = state, :withdrawn), do: {:halt, :withdrawn, state}
 
   defp harness_end(%State{} = state, {:done, behind}),
     do: harness_end(%{state | behind: behind}, :done)
@@ -1178,7 +1199,7 @@ defmodule Aqua.Loop do
       facts: spec.facts,
       tools: spec.tools,
       history: history(spec, state.turn),
-      own?: spec.own?
+      own?: match?(%{kind: "woke"}, spec.opening)
     }
   end
 
@@ -2659,19 +2680,13 @@ defmodule Aqua.Loop do
   # now that the turn runs, and opens no harness (`harness_round/1`). A
   # call whose request ended is recorded as no step, and the turn ends
   # with nothing run. Every other turn's harness opens at its first round.
-  defp open_call(%State{turn: %{message_id: id}} = state) when is_binary(id) do
-    case Tape.message(guest(state), id) do
-      {:ok, %{kind: "page_call"} = row} ->
-        proposal = Aqua.PageCalls.proposal(state.turn, Tape.payload(row), message_id: row.id)
+  defp open_call(%State{spec: %{opening: %{kind: "page_call"} = row}} = state) do
+    proposal = Aqua.PageCalls.proposal(state.turn, Tape.payload(row), message_id: row.id)
 
-        case Tape.propose_call(guest(state), state.turn, proposal) do
-          {:ok, _step} -> {:ok, state}
-          {:error, :call_ended} -> {:ok, state}
-          {:error, reason} -> {:error, reason}
-        end
-
-      _ ->
-        {:ok, state}
+    case Tape.propose_call(guest(state), state.turn, proposal) do
+      {:ok, _step} -> {:ok, state}
+      {:error, :call_ended} -> {:ok, state}
+      {:error, reason} -> {:error, reason}
     end
   end
 
@@ -2679,10 +2694,7 @@ defmodule Aqua.Loop do
 
   # A turn opened on a page's call asks no model, so its start pins no
   # brain grant (`Turn.brain_pin/5`).
-  defp asks_model?(ctx, %{message_id: id}) when is_binary(id),
-    do: not match?({:ok, %{kind: "page_call"}}, Tape.message(ctx, id))
-
-  defp asks_model?(_ctx, _turn), do: true
+  defp asks_model?(opening), do: not match?(%{kind: "page_call"}, opening)
 
   # The calls proposed in the turn are decided and run, and those proposed
   # while they ran after them, each once a round: a launch the rows

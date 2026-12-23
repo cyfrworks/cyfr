@@ -88,9 +88,9 @@ defmodule Aqua.Loop.Turn do
     # opening post (`Aqua.Loop.Request.beside_block/1`).
     :beside,
     :attachments,
-    soul?: true,
-    # Whether the turn is of what its program began by itself.
-    own?: false
+    # The row that opened the turn (`opening/2`).
+    :opening,
+    soul?: true
   ]
 
   @doc """
@@ -143,7 +143,7 @@ defmodule Aqua.Loop.Turn do
          {:ok, brain, model} <- model(ctx, turn, agent),
          {brain_ref, program} = brain,
          {:ok, turn} <- brain(ctx, turn, agent, brain),
-         {:ok, own?} <- own?(ctx, turn),
+         {:ok, opening} <- Keyword.get_lazy(opts, :opening, fn -> opening(ctx, turn) end),
          asks? = asks_model?(turn),
          {:ok, capabilities} <-
            brain_said(agent, brain_ref, asked(asks?, ctx, brain_ref, model, turn)),
@@ -170,8 +170,8 @@ defmodule Aqua.Loop.Turn do
         brain_options: brain_options,
         beside: beside(turn),
         attachments: attachments(ctx, turn, capabilities.media_types),
-        soul?: soul?,
-        own?: own?
+        opening: opening,
+        soul?: soul?
       }
 
       # The briefing is the one the pinned harness says its work needs
@@ -195,14 +195,10 @@ defmodule Aqua.Loop.Turn do
     end
   end
 
-  # Whether the turn is of what its program began by itself (a `woke` row,
-  # `Aqua.Runner`).
-  defp own?(ctx, turn) do
-    case Tape.message(ctx, turn.message_id) do
-      {:ok, %{kind: kind}} -> {:ok, kind == "woke"}
-      {:error, :not_found} -> {:ok, false}
-      {:error, _reason} = unread -> unread
-    end
+  @doc "The row that opened `turn`, or nil where it is gone: read once for a turn's start."
+  @spec opening(Context.t(), Tape.turn()) :: {:ok, map() | nil} | {:error, term()}
+  def opening(ctx, turn) do
+    with {:error, :not_found} <- Tape.message(ctx, turn.message_id), do: {:ok, nil}
   end
 
   # The digest of each server's revision `reading` read, by name: only a

@@ -28,4 +28,16 @@ defmodule Prima.OriginTest do
 
     refute Origin.origin?(:cli)
   end
+
+  test "of two origins the lesser is the one fewer eyes were on, and one of two alike" do
+    order = ["interactive", "schedule", "programmatic"]
+
+    for {more, at} <- Enum.with_index(order), less <- Enum.drop(order, at) do
+      assert Origin.lesser(more, less) == less
+      assert Origin.lesser(less, more) == less
+    end
+
+    assert Origin.lesser("webhook", "programmatic") == "webhook"
+    assert Origin.lesser("interactive", "webhook") == "webhook"
+  end
 end

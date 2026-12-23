@@ -284,8 +284,7 @@ defmodule Aqua.RunnerRecoveryTest do
        %{ctx: ctx, thread: thread} do
     turn = open_turn!(ctx, thread)
     {:ok, _} = Tape.finish(ctx, turn, "failed", %{error: "over"})
-    left = %{on: ["npm run dev"], turn_id: turn.id}
-    {:ok, _} = Tape.keep_behind(ctx, thread.id, left)
+    :ok = Tape.keep_behind(ctx, thread.id, ["npm run dev"])
     watch_abandoned!()
     renamed = "ALTER TABLE threads RENAME COLUMN brain_progress TO unavailable"
     back = "ALTER TABLE threads RENAME COLUMN unavailable TO brain_progress"

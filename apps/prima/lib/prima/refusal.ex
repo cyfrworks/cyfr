@@ -817,6 +817,14 @@ defmodule Prima.Refusal do
   defp row(:not_provisioned),
     do: {:unavailable, "This athanor is still being prepared — retry shortly"}
 
+  # A Stop or another brain's turn writes that what a program has running ended
+  # before it ends anything (`Aqua.Runner`).
+  defp row(:background_unsaved),
+    do:
+      {:unavailable,
+       "What still runs in the background could not be saved as ended, so nothing was " <>
+         "stopped. Try again."}
+
   # The runner's queue is full: the one `:busy`. A live peer holding the
   # thread is `:held_elsewhere`.
   defp row(:busy),
@@ -2388,14 +2396,6 @@ defmodule Prima.Refusal do
       {:timeout,
        "#{member} said nothing for #{div(minutes, 60)} hours while it was still running " <>
          "#{Enum.join(running, ", ")}, so its work here was stopped."}
-
-  defp harness(member, :begun),
-    do: {:unavailable, "#{member} went on by itself and was closed before it could finish."}
-
-  defp harness(member, :changed),
-    do:
-      {:conflict,
-       "#{member} went on by itself after its sign-in or settings had changed, so it was closed."}
 
   defp harness(member, :forgotten),
     do:

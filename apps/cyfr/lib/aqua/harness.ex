@@ -80,13 +80,18 @@ defmodule Aqua.Harness do
         }
 
   @typedoc """
-  How a turn's work ended: done, for a program with what it goes on with
-  (`Arca.TurnStorage.keep_behind/4`); refused, turned away by CYFR or by the
-  harness's own end; or lost, gone short of its end. The reason has a row
-  in `Prima.Refusal`.
+  How a turn's work ended: done, for a program with what it has running still
+  (`Arca.TurnStorage.keep_behind/4`); taken back, a turn of what its program
+  began by itself with none of that any more (`Aqua.Tape.withdraw/2`);
+  refused, turned away by CYFR or by the harness's own end; or lost, gone short
+  of its end. The reason has a row in `Prima.Refusal`.
   """
   @type finish ::
-          :done | {:done, [String.t()]} | {:refused, reason :: term()} | {:lost, reason :: term()}
+          :done
+          | {:done, [String.t()]}
+          | :withdrawn
+          | {:refused, reason :: term()}
+          | {:lost, reason :: term()}
 
   @typedoc """
   What a harness tells the loop after its commit: the admitted start taken,

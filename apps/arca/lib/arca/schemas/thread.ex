@@ -99,8 +99,8 @@ defmodule Arca.Schemas.Thread do
   nil while it is paused, and `left_ms`, what is left of its interval,
   which each driver process's hello starts whole, as another interval does
   (`of_ms`, the one it is of); and `behind`, what the program has running
-  between two turns, each thing's words, `what`, and the `turn` it first
-  appeared in, absent while it has nothing (`Arca.TurnStorage.keep_behind/4`).
+  between two turns, by its driver's words, none while it has nothing
+  (`Arca.TurnStorage.keep_behind/4`).
   """
 
   use Ecto.Schema

@@ -46,9 +46,9 @@ defmodule Aqua.Harness.Program do
   `Aqua.Runner`) goes on with that program alone (`Opus.Brain.open/2`) and
   hands it nothing: its first `idle` is the turn's end, as another's is that
   answers its posts. A post its person writes meanwhile joins it as it joins
-  any. Its program gone, or not to be used any more, there is nothing to go on
-  with: the turn says so and is over or, with such a post, goes on as that
-  post's.
+  any. Its program gone, or with nothing begun any more, there is nothing to go
+  on with: the turn is taken back (`Aqua.Tape.withdraw/2`) or, with such a post,
+  goes on as that post's.
   The first post a turn or a process is written carries the turn's facts
   (`Aqua.Prompt`), since its instructions hold nothing that moves by
   itself. The turn's loop decides and runs the steps this process
@@ -266,7 +266,7 @@ defmodule Aqua.Harness.Program do
   @doc """
   The turn is held no longer, or is stopped, its writes first. A turn that
   completed leaves its program waiting for the thread's next
-  (`Opus.Brain.rest/2`); any other's session is closed, and this answers once
+  (`Opus.Brain.rest/1`); any other's session is closed, and this answers once
   Opus answered the close.
   """
   @impl Aqua.Harness
@@ -615,9 +615,9 @@ defmodule Aqua.Harness.Program do
         Process.monitor(holder)
         %{state | brain: brain, phase: :opening}
 
-      # What the program had begun by itself is gone with it.
-      {:error, kind} when kind in [:gone, :changed] ->
-        alone(state, kind)
+      # Nothing the program began by itself is there any more.
+      {:error, :gone} ->
+        untaken(state)
 
       # The thread's program waited: it is told nothing again but what this
       # turn's first post carries, as a resumed session is.
@@ -652,18 +652,26 @@ defmodule Aqua.Harness.Program do
     Opus.Brain.open(bound(work), start)
   end
 
-  # A turn of what its program began by itself, that program gone or not to be
-  # used any more, which its thread is told: a post written to it meanwhile is
-  # its work now, and without one it is over.
-  defp alone(%{work: work} = state, kind \\ :gone) do
-    lost = {_lost, reason} = lost(work, if(kind == :changed, do: :changed, else: :begun))
-
-    with {:ok, true} <- asked?(work),
-         {:ok, _row} <- Tape.append_line(work.guest, work.turn, Prima.Refusal.message(reason)) do
-      open_session(%{state | phase: :closed, work: %{work | own?: false}})
+  # A turn of what its program began by itself, with none of that any more: a
+  # post written to it meanwhile is its work now, and without one it is taken
+  # back. One that had begun goes on as after its program's end.
+  defp untaken(%{work: work} = state) do
+    with %{dispatch_state: "dispatched"} <- work.admitted,
+         :ok <- Tape.withdraw(work.guest, work.turn) do
+      fail(state, :withdrawn)
     else
-      {:ok, false} -> fail(state, lost)
-      {:error, _unread_or_unkept} -> unkept(state)
+      {:error, reason} when reason != :steer_pending -> unkept(state)
+      _begun_or_joined -> alone(state)
+    end
+  end
+
+  # What the program began by itself died with it: a post its turn has is that
+  # turn's work now, and without one it is over.
+  defp alone(%{work: work} = state) do
+    case asked?(work) do
+      {:ok, true} -> open_session(%{state | phase: :closed, work: %{work | own?: false}})
+      {:ok, false} -> fail(state, lost(work, :ended))
+      {:error, _unread} -> unkept(state)
     end
   end
 
@@ -741,7 +749,8 @@ defmodule Aqua.Harness.Program do
       generation: work.generation,
       admits?: fn -> true end,
       brain: work.spec.agent["program"],
-      own?: work.own?
+      own?: work.own?,
+      keeper: Aqua.Runner.whereis(work.ctx.instance, work.turn.thread_id)
     }
   end
 
@@ -866,9 +875,7 @@ defmodule Aqua.Harness.Program do
   # The turn completed: its program waits, unless something is owed either
   # way still, or it cannot be told to.
   defp leave(%{phase: :ready, outstanding: nil, later: [], replies: []} = state) do
-    keeper = Aqua.Runner.whereis(state.work.ctx.instance, state.thread_id)
-
-    if Opus.Brain.rest(state.brain, keeper) == :ok, do: let_go(state), else: shut(state)
+    if Opus.Brain.rest(state.brain) == :ok, do: let_go(state), else: shut(state)
   end
 
   defp leave(state), do: shut(state)
@@ -958,7 +965,7 @@ defmodule Aqua.Harness.Program do
         fail(shut(state), lost(work, :forgotten))
 
       # The turn is completed and lets its program go next: what that says of no
-      # work is its holder's, which goes on with it (`Opus.Brain.rest/2`).
+      # work is its holder's, which goes on with it (`Opus.Brain.rest/1`).
       {:error, :not_open} when state.phase == :ready ->
         if Enum.any?(events, &is_map_key(&1, "work")),
           do: fail(shut(state), lost(work, :ended)),
@@ -2099,7 +2106,6 @@ defmodule Aqua.Harness.Program do
   # question.
   defp ended(%{work: work} = state, {:exited, :asked}), do: fail(state, lost(work, asked(work)))
 
-  # What the program began by itself died with it.
   defp ended(%{work: %{own?: true}} = state, _reason),
     do: alone(%{state | phase: :closed, recovering?: true})
 

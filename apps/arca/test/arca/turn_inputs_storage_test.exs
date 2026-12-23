@@ -893,37 +893,31 @@ defmodule Arca.TurnInputsStorageTest do
 
   # ---- what a program goes on with between two turns --------------------------
 
-  test "what runs on is kept with the end of the turn that left it, each thing of the turn it " <>
-         "first appeared in, and what the thread says of its end is written with it",
+  test "what runs on is kept with the end of the turn that left it, and what the thread says of " <>
+         "its end is written with it",
        %{actor: actor, daily: daily, turn: turn} do
     took!(actor, turn)
-    {:ok, _} = finish(actor, turn, "completed", %{behind: ["build"]})
-    assert TurnStorage.kept_behind(actor, daily.id) == {:ok, [{actor.athanor_id, daily.id}]}
+    {:ok, _} = finish(actor, turn, "completed", %{behind: ["build", "test"]})
+    assert left(actor, daily) == ["build", "test"]
+    assert {actor.athanor_id, daily.id} in left_anywhere(actor)
 
-    next = running!(actor, daily)
-    _start = start!(actor, next)
-    took!(actor, next)
-    {:ok, _} = finish(actor, next, "completed", %{behind: ["build", "build", "test"]})
+    assert {:ok, nil} = TurnStorage.keep_behind(actor, daily.id, ["test"])
+    assert left(actor, daily) == ["test"]
 
-    assert {:ok, %{behind: behind, ended: [], line: nil}} =
-             TurnStorage.keep_behind(actor, daily.id, %{
-               on: ["build", "build", "test"],
-               turn_id: "another"
-             })
-
-    assert Enum.map(behind, &{&1["what"], &1["turn"]}) ==
-             [{"build", turn.id}, {"build", next.id}, {"test", next.id}]
-
-    assert {:ok, %{ended: ended}} =
-             TurnStorage.keep_behind(actor, daily.id, %{on: ["build"], turn_id: next.id})
-
-    assert ended == [next.id, next.id]
     says = fn ran -> "ended: " <> Enum.join(ran, ", ") end
+    assert {:ok, %{content: "ended: test"}} = TurnStorage.keep_behind(actor, daily.id, [], says)
+    assert left(actor, daily) == []
+    refute {actor.athanor_id, daily.id} in left_anywhere(actor)
+  end
 
-    assert {:ok, %{behind: [], ended: [_first], line: %{content: "ended: build"}}} =
-             TurnStorage.keep_behind(actor, daily.id, nil, says)
+  defp left(actor, daily) do
+    {:ok, thread} = Arca.ThreadStorage.get(actor, daily.id)
+    TurnStorage.behind(thread)
+  end
 
-    assert TurnStorage.kept_behind(actor, daily.id) == {:ok, []}
+  defp left_anywhere(actor) do
+    {:ok, threads} = TurnStorage.kept_behind(actor.instance)
+    threads
   end
 
   # The clock as if its interval began `ms` earlier.

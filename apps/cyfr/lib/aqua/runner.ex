@@ -675,11 +675,11 @@ defmodule Aqua.Runner do
   # What a program has running between two turns in the crew threads under a
   # workspace thread, which its stop ends too.
   defp stop_behind(ctx, thread_id) do
-    with {:ok, %{kind: "workspace"}} <- Tape.thread(ctx, thread_id),
-         {:ok, threads} <- Tape.kept_behind(ctx, thread_id) do
-      Enum.find_value(threads, :ok, fn {_athanor_id, id} ->
-        with {:error, _reason} = refused <- call(ctx, id, :stop_behind), do: refused
-      end)
+    with {:ok, %{kind: "workspace"}} <- Tape.thread(ctx, thread_id) do
+      ctx
+      |> Tape.children(thread_id)
+      |> Enum.reject(&(Tape.behind(&1) == []))
+      |> Enum.find_value(:ok, &with({:error, _} = refused <- stop_turn(ctx, &1.id), do: refused))
     else
       {:ok, _no_room_of_work} -> :ok
       {:error, _reason} = refused -> refused
@@ -891,16 +891,11 @@ defmodule Aqua.Runner do
           # Open turns another process on this boot still holds: turn id =>
           # its holder and monitor, or nil while a recovery retries.
           held: %{},
-          # The thread's program that waits (`standing/2`), its holder watched,
-          # with the mark of what it began by itself, and the mark a turn was
-          # opened for; what it has running, each thing with its turn, as the
-          # thread keeps it; the last turn here, and the turns of what ended
-          # since.
+          # The thread's program, as its holder last told of it (`heard/3`),
+          # and what its viewers are shown it has running, which the row
+          # says of one that ended with its runner.
           program: nil,
-          opened: nil,
-          behind: [],
-          last: nil,
-          ended: [],
+          behind: Tape.behind(thread),
           # What the latest turn used, as the rows store it.
           usage: Tape.usage(ctx, thread.id),
           # What the running turn shows live, its streamed answers and
@@ -981,18 +976,20 @@ defmodule Aqua.Runner do
         stop_work(state, ctx)
 
       :ok ->
-        case cancel_work(state, Tape.stopped(), :person, %{"stopped_by" => ctx.user_id}) do
-          {:ok, state} -> {:reply, {:ok, []}, end_program(state, :stopped)}
+        by = %{"stopped_by" => ctx.user_id}
+
+        with {:ok, state} <- said_over(state, :stopped),
+             {:ok, state} <- cancel_work(state, Tape.stopped(), :person, by) do
+          {:reply, {:ok, []}, closed(state, :stopped)}
+        else
           {:error, reason, state} -> {:stop, :normal, {:error, reason}, retire_runtime(state)}
+          refused -> {:reply, refused, state}
         end
 
       refusal ->
         {:reply, refusal, state}
     end
   end
-
-  defp handle_owned_call(:stop_behind, _from, state),
-    do: {:reply, :ok, touch(end_program(state, :stopped))}
 
   # The turns are ended in storage already: what is left is the runtime.
   defp handle_owned_call({:stop_cancelled, entries}, _from, state) do
@@ -1389,8 +1386,26 @@ defmodule Aqua.Runner do
   # Running the loop
   # ---------------------------------------------------------------------------
 
+  # A turn on another brain ends the thread's program first; where that end
+  # cannot be saved the program goes on, and the turn ends saying so.
   defp start(state, %{turn_id: turn_id, ctx: ctx} = entry) do
-    run(state, entry, fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn_id) end)
+    loop = fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn_id) end
+
+    another? =
+      state.program != nil and Aqua.Loop.another_brain?(ctx, turn_id, state.program.row)
+
+    case another? && said_over(state, :another_brain) do
+      false ->
+        run(state, entry, loop)
+
+      {:ok, state} ->
+        state |> closed(:another_brain) |> run(entry, loop)
+
+      {:error, reason} ->
+        why = describe(reason)
+        _ = write_end(state, entry, "failed", why, nil, Tape.end_line(why))
+        start_next(state)
+    end
   end
 
   # The door a turn continued from its rows comes in by (`Prima.Via`): a
@@ -1403,13 +1418,7 @@ defmodule Aqua.Runner do
   # cancelled with that reason: it is never resumed under an origin guessed
   # from the sender.
   defp continue(state, %{turn_id: turn_id} = entry, mode) do
-    case Sanctum.Tenancy.continuation(
-           state.instance,
-           entry.user_id,
-           state.athanor_id,
-           entry.origin,
-           door(entry.origin)
-         ) do
+    case continuing(state, entry.user_id, entry.origin) do
       {:ok, actor} ->
         run(state, %{entry | ctx: actor}, fn ->
           Aqua.Loop.run_nested(ctx: actor, turn_id: turn_id, mode: mode)
@@ -1445,8 +1454,6 @@ defmodule Aqua.Runner do
       state
       | live: Map.merge(entry, %{task: task}),
         paused: nil,
-        last: entry.turn_id,
-        ended: [],
         usage: %{input: 0, output: 0},
         partials: Aqua.Loop.Stream.new()
     }
@@ -1454,25 +1461,18 @@ defmodule Aqua.Runner do
     touch(state)
   end
 
-  # What the thread's program began by itself is taken by its own turn first,
-  # or by the next one here where that is of the same person, origin and
-  # address. A turn that was opened for it and did not take it leaves it to
-  # nobody. The count of the queued, `told` last, goes out after the next turn
-  # has started, so a viewer never hears a moment with no turn running and none
-  # queued between the two.
+  # What waits here goes first, and its turn takes all its program holds. With
+  # nothing waiting, what the program began that no turn has had is given one,
+  # once: a turn that did not take it leaves it to nobody. The count of the
+  # queued, `told` last, goes out after the next turn has started, so a viewer
+  # never hears a moment with no turn running and none queued between the two.
   defp start_next(state, told \\ nil) do
     told = told || length(state.queue)
-    state = state |> answer_ended() |> standing()
 
-    cond do
-      begun?(state) ->
-        open_begun(state)
-
-      match?(%{woke: woke} when woke != nil, state.program) ->
-        state |> end_program(:exited) |> next()
-
-      true ->
-        next(state)
+    case state |> answer_ended() |> settled() do
+      %{queue: [], pages: [], program: %{woke: true}} = state -> open_begun(state)
+      %{queue: [], pages: [], program: %{woke: :given}} = state -> end_program(state, :exited)
+      state -> next(state)
     end
     |> count_told(told)
   end
@@ -1549,14 +1549,14 @@ defmodule Aqua.Runner do
     end
   end
 
-  # The browser that holds a page's call is gone: the call's request
-  # ended. The process that held a turn is gone: the turn is recovered now.
   defp handle_owned_info(
          {:DOWN, watch, :process, _pid, _reason},
-         %{program: %{watch: watch}} = state
+         %{program: %{watch: watch, brain: brain}} = state
        ),
-       do: {:noreply, touch(program_over(state, :exited))}
+       do: handle_owned_info({Opus.Brain, brain, {:ended, :exited}}, state)
 
+  # The browser that holds a page's call is gone: the call's request
+  # ended. The process that held a turn is gone: the turn is recovered now.
   defp handle_owned_info({:DOWN, ref, :process, _pid, _reason} = msg, state) do
     with nil <- Enum.find(state.answering, &match?({_request, %{monitor: ^ref}}, &1)),
          nil <- Enum.find(state.held, fn {_turn_id, held} -> match?(%{ref: ^ref}, held) end) do
@@ -1642,9 +1642,11 @@ defmodule Aqua.Runner do
   defp handle_owned_info(%Notify{kind: :athanor_changed}, state) do
     case Athanors.get(state.instance, state.athanor_id) do
       {:ok, %{status: "archived"}} ->
-        case cancel_work(state, "the athanor was archived", :person) do
-          {:ok, state} -> {:stop, :normal, end_program(state, :archived)}
-          {:error, _reason, state} -> {:stop, :normal, retire_runtime(state)}
+        with {:ok, state} <- said_over(state, :archived),
+             {:ok, state} <- cancel_work(state, "the athanor was archived", :person) do
+          {:stop, :normal, closed(state, :archived)}
+        else
+          _refused -> {:stop, :normal, retire_runtime(state)}
         end
 
       _ ->
@@ -1655,18 +1657,12 @@ defmodule Aqua.Runner do
   defp handle_owned_info(%Notify{}, state), do: {:noreply, state}
   defp handle_owned_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
 
-  # The holder of the thread's program that waits: what it goes on with moved,
-  # which it is asked; a turn took it; and its end (`Opus.Brain`, "Waiting").
-  # One this runner does not keep, or has closed, says nothing here.
-  defp handle_owned_info({Opus.Brain, brain, word}, %{program: %{brain: brain}} = state) do
-    case word do
-      :taken -> {:noreply, put_in(state.program.woke, nil)}
-      {:ended, reason} -> {:noreply, touch(program_over(state, reason))}
-      :moved -> {:noreply, if(busy?(state), do: state, else: start_next(state))}
-    end
+  # The thread's program, as its holder tells of it (`Opus.Brain`, "Waiting"):
+  # what is said while a turn is on is acted on after it.
+  defp handle_owned_info({Opus.Brain, brain, word}, state) do
+    state = heard(state, brain, word)
+    {:noreply, if(busy?(state), do: state, else: start_next(state))}
   end
-
-  defp handle_owned_info({Opus.Brain, _another, _word}, state), do: {:noreply, state}
 
   defp handle_owned_info(:quiesce, state), do: {:stop, :normal, retire_runtime(state)}
 
@@ -1729,19 +1725,7 @@ defmodule Aqua.Runner do
 
     case result do
       {:paused, :uncertain} ->
-        state = %{
-          state
-          | paused: %{
-              turn_id: live.turn_id,
-              user_id: live.user_id,
-              sent_by: live.sent_by,
-              job: live.job,
-              agent: live.agent,
-              origin: live.origin,
-              fence: live.fence
-            }
-        }
-
+        state = %{state | paused: Map.drop(live, [:ctx, :task, :over])}
         broadcast(state, :turn_paused, %{turn_id: live.turn_id})
         settle_paused(state)
 
@@ -1767,16 +1751,7 @@ defmodule Aqua.Runner do
 
     case Tape.turn(state.ctx, live.turn_id) do
       {:ok, %{status: "paused"} = turn} ->
-        paused = %{
-          turn_id: live.turn_id,
-          user_id: live.user_id,
-          sent_by: live.sent_by,
-          job: live.job,
-          agent: live.agent,
-          origin: turn.origin,
-          fence: live.fence
-        }
-
+        paused = %{Map.drop(live, [:ctx, :task, :over]) | origin: turn.origin}
         state = %{state | live: nil, paused: paused}
         broadcast(state, :turn_paused, %{turn_id: live.turn_id})
         {:noreply, settle_paused(state)}
@@ -1840,10 +1815,11 @@ defmodule Aqua.Runner do
   # The turns this runner holds are stopped here, and then the descendants
   # their ends settled; the caller stops the rest (`stop_cancelled/2`).
   defp stop_work(state, ctx) do
-    with {:ok, %{cancelled: cancelled}} <- Tape.stop_work(ctx, state.id),
+    with {:ok, state} <- said_over(state, :stopped),
+         {:ok, %{cancelled: cancelled}} <- Tape.stop_work(ctx, state.id),
          {own, elsewhere} = Enum.split_with(cancelled, &(&1.thread_id == state.id)),
          {:ok, stopped} <- stop_entries(state, own) |> settled_after(state.instance, own) do
-      {:reply, {:ok, elsewhere}, stopped |> drop_pages(Tape.stopped()) |> end_program(:stopped)}
+      {:reply, {:ok, elsewhere}, stopped |> drop_pages(Tape.stopped()) |> closed(:stopped)}
     else
       # A runtime that could not stop what it held retires, as does one
       # whose opening lost its slot while the stop ran, which wrote none of
@@ -2099,7 +2075,7 @@ defmodule Aqua.Runner do
 
   defp recover(state) do
     # What a program had running ended with the runner that kept it.
-    with {:ok, _said} <- over(state, :restarted),
+    with {:ok, state} <- said_over(state, :restarted),
          {:ok, actions} <- RecoveryTable.plan(state.ctx, state.id) do
       {:ok, Enum.reduce(actions, state, &recover_one/2)}
     end
@@ -2109,151 +2085,126 @@ defmodule Aqua.Runner do
   # What the thread's program goes on with between two turns
   # ---------------------------------------------------------------------------
 
-  # Asked of its holder before each turn starts and as it says that it moved, so
-  # nothing here acts on what is not so any more: kept with the thread, and shown
-  # to its viewers. A program is closed where what it has running cannot be
-  # kept, since neither an archive nor a restart would find it.
-  defp standing(state, why \\ :exited) do
-    case Opus.Brain.standing(state.instance, state.athanor_id, state.id) do
-      {:ok, {holder, _handle} = brain, %{on: on, woke: woke}} ->
-        unwatched(state.program)
-        state = %{state | program: %{brain: brain, watch: Process.monitor(holder), woke: woke}}
+  # A thread has one program at a time: a word is its own, or the next one's
+  # once it ended, which is said first. What a turn was opened for stays given
+  # to it until the program says it was taken.
+  defp heard(%{program: nil} = state, {pid, _ref} = brain, {:standing, standing}) do
+    program = Map.merge(standing, %{brain: brain, watch: Process.monitor(pid), ended: nil})
+    %{state | program: program}
+  end
 
-        case Tape.keep_behind(state.ctx, state.id, %{on: on, turn_id: state.last}) do
-          {:ok, kept} ->
-            shown(%{state | ended: state.ended ++ kept.ended}, kept.behind)
+  defp heard(%{program: %{brain: brain} = program} = state, brain, {:standing, standing}) do
+    given? = program.woke == :given and standing.woke
+    program = Map.merge(program, standing)
+    %{state | program: if(given?, do: %{program | woke: :given}, else: program)}
+  end
 
-          {:error, _unkept} ->
-            Opus.Brain.close(brain)
-            program_over(state, why)
-        end
+  defp heard(%{program: %{ended: why}} = state, brain, {:standing, _} = word) when why != nil,
+    do: state |> settled() |> heard(brain, word)
 
-      :none when state.program != nil or state.last != nil ->
-        %{program_over(state, why) | last: nil}
+  defp heard(%{program: %{brain: brain} = program} = state, brain, {:ended, why}) do
+    Process.demonitor(program.watch, [:flush])
+    %{state | program: %{program | ended: why}}
+  end
 
-      _none_or_unanswered ->
-        state
+  defp heard(state, _another, _word), do: state
+
+  # What it has running is kept with the thread and shown to its viewers, and
+  # the thread says how it ended. What cannot be saved leaves the thread saying
+  # what is not so: the runner ends, and the next start's recovery says it.
+  defp settled(%{program: %{ended: nil, on: on}} = state) when on != state.behind,
+    do: state |> kept(Tape.keep_behind(state.ctx, state.id, on)) |> shown(on)
+
+  defp settled(%{program: %{ended: why}} = state) when why != nil do
+    case said_over(state, why) do
+      {:ok, state} -> %{state | program: nil}
+      unsaved -> kept(state, unsaved)
     end
   end
 
-  defp unwatched(nil), do: true
-  defp unwatched(%{watch: watch}), do: Process.demonitor(watch, [:flush])
+  defp settled(state), do: state
 
-  defp shown(state, behind) do
-    if behind != state.behind, do: broadcast(state, :background, words(behind))
-    %{state | behind: behind}
+  defp kept(state, :ok), do: state
+  defp kept(state, {:error, _unsaved}), do: throw({:stop, :normal, retire_runtime(state)})
+
+  defp shown(state, on) do
+    if on != state.behind, do: broadcast(state, :background, on)
+    %{state | behind: on}
   end
 
-  defp words(behind), do: Enum.map(behind, & &1["what"])
+  # The end of what it has running is written, with the line that says it,
+  # before anything of it is ended.
+  defp said_over(state, why) do
+    begun? = match?(%{woke: woke} when woke != false, state.program)
 
-  # Whether the program began something by itself that no turn has.
-  defp begun?(%{program: %{woke: woke}, opened: opened}), do: woke != nil and woke != opened
-  defp begun?(_state), do: false
+    if begun? or state.behind != [] or match?(%{on: [_ | _]}, state.program) do
+      case Tape.keep_behind(state.ctx, state.id, [], &behind_line(&1, begun?, why)) do
+        :ok ->
+          program = state.program && %{state.program | on: [], woke: false}
+          {:ok, shown(%{state | program: program}, [])}
 
-  # The turn that is of: that of what ended since the last one here, else of
-  # what still runs, else that last one. Of several it is of the newest, and of
-  # one nobody watches if any is.
-  defp begun_of(state) do
-    read =
-      [state.ended, Enum.map(state.behind, & &1["turn"]), [state.last]]
-      |> Enum.find(&(&1 != []))
-      |> Enum.uniq()
-      |> Enum.sort(:desc)
-      |> Enum.map(&Tape.turn(state.ctx, &1))
-
-    with nil <- Enum.find(read, &match?({:error, _reason}, &1)) do
-      turns = Enum.map(read, &elem(&1, 1))
-      {:ok, Enum.find(turns, hd(turns), &(&1.origin != "interactive"))}
-    end
-  end
-
-  defp takes?([%{origin: wire} = next | _rest], from) do
-    case Prima.Origin.from_wire(wire) do
-      {:ok, origin} -> steer?(entry(nil, from), %{next | origin: origin})
-      _outside -> false
-    end
-  end
-
-  defp takes?([], _from), do: false
-
-  # Its own turn: of the person, the sender and the origin of `from`, on the same
-  # brain with the same options, and answering whom that one answered. The
-  # program's holder gives it what was begun (`Opus.Brain.open/2`).
-  defp open_begun(state) do
-    with {:ok, from} <- begun_of(state),
-         false <- takes?(state.queue, from),
-         {:ok, actor} <- continuing(state, from),
-         :ok <- line_admitted(actor),
-         {:ok, %{turn: turn}} <-
-           Tape.accept(
-             actor,
-             state.id,
-             %{
-               standing: true,
-               message: %{
-                 author: Prima.Author.agent(),
-                 sent_by: from.agent,
-                 kind: "woke",
-                 content: "#{from.agent} went on by itself."
-               },
-               turn: %{
-                 agent: from.agent,
-                 requested_by: from.requested_by,
-                 sent_by: from.sent_by,
-                 model: from.model,
-                 program: from.program,
-                 options: from |> options_of() |> Map.delete("schedule")
-               }
-             }
-             |> put_present(:reply_address, answers_to(from))
-           ) do
-      start(%{state | opened: state.program.woke}, entry(actor, turn))
+        {:error, reason} ->
+          Logger.warning("[Aqua.Runner] what ran in the background: #{inspect(reason)}")
+          {:error, :background_unsaved}
+      end
     else
-      true -> next(state)
-      {:error, reason} -> state |> end_program({:refused, reason}) |> next()
+      {:ok, state}
     end
   end
 
-  defp continuing(state, turn),
+  # Its program is closed after that. A turn that completed meanwhile may have
+  # left something running, which is said now.
+  defp closed(%{program: nil} = state, _why), do: state
+
+  defp closed(%{program: %{brain: brain, watch: watch}} = state, why) do
+    Opus.Brain.close(brain)
+    Process.demonitor(watch, [:flush])
+    unheard(brain)
+    line = &behind_line(&1, false, why)
+    kept(%{state | program: nil}, Tape.keep_behind(state.ctx, state.id, [], line))
+  end
+
+  defp unheard(brain) do
+    receive do
+      {Opus.Brain, ^brain, _word} -> unheard(brain)
+    after
+      0 -> :ok
+    end
+  end
+
+  defp end_program(state, why) do
+    case said_over(state, why) do
+      {:ok, state} -> state |> closed(why) |> next()
+      unsaved -> kept(state, unsaved)
+    end
+  end
+
+  # A turn of what the program began by itself: of its holder's three
+  # (`Opus.Brain`, "Waiting"), on the brain and with the options of the last
+  # turn there. The holder gives it what was begun (`Opus.Brain.open/2`).
+  defp open_begun(%{program: program} = state) do
+    with {:ok, last} <- Tape.turn(state.ctx, program.turn),
+         {:ok, actor} <- continuing(state, last.requested_by, program.origin),
+         :ok <- line_admitted(actor),
+         message = %{kind: "woke", content: "#{last.agent} went on by itself."},
+         own = %{sent_by: last.sent_by, program: last.program},
+         attrs = put_present(%{standing: true}, :reply_address, program.request),
+         {:ok, %{turn: turn}} <- accept_from(state, actor, last, message, own, attrs) do
+      start(%{state | program: %{program | woke: :given}}, entry(actor, turn))
+    else
+      {:error, reason} -> end_program(state, {:refused, reason})
+    end
+  end
+
+  defp continuing(state, user_id, origin),
     do:
       Sanctum.Tenancy.continuation(
         state.instance,
-        turn.requested_by,
+        user_id,
         state.athanor_id,
-        turn.origin,
-        door(turn.origin)
+        origin,
+        door(origin)
       )
-
-  defp answers_to(%{asking_thread_id: room, request_id: id}) when is_binary(room),
-    do: %{asking_thread_id: room, request_id: id}
-
-  defp answers_to(_turn), do: nil
-
-  # The thread's program that waits is closed, and what it had running with it.
-  defp end_program(state, why) do
-    state = standing(state, why)
-    if state.program, do: Opus.Brain.close(state.program.brain)
-    program_over(state, why)
-  end
-
-  defp program_over(state, why) do
-    unwatched(state.program)
-
-    with {:error, reason} <- over(state, why) do
-      Logger.warning("[Aqua.Runner] what ran in the background: #{inspect(reason)}")
-    end
-
-    shown(%{state | program: nil}, [])
-  end
-
-  defp over(state, why),
-    do:
-      Tape.keep_behind(state.ctx, state.id, nil, &behind_line(&1, begun?(state), why(state, why)))
-
-  # The turn opened for what the program began says itself that it may not be
-  # used any more.
-  defp why(%{program: %{woke: woke}, opened: woke}, :changed), do: :exited
-  defp why(_state, why), do: why
 
   # What the thread says of that end, once: why, and what ran.
   defp behind_line([], false, _why), do: nil
@@ -2267,6 +2218,7 @@ defmodule Aqua.Runner do
   defp ended_as(:stopped), do: "was stopped"
   defp ended_as(:outlasted), do: "was stopped after four hours without a word"
   defp ended_as(:restarted), do: "ended with a restart"
+  defp ended_as(:another_brain), do: "ended as another brain took the thread over"
 
   defp ended_as(why) when why in [:changed, :row_changed],
     do: "ended as the program's sign-in or settings changed"
@@ -2310,31 +2262,10 @@ defmodule Aqua.Runner do
   defp recovered(action, state) do
     case action do
       {:queue, turn} ->
-        entry = %{
-          turn_id: turn.id,
-          user_id: turn.requested_by,
-          sent_by: turn.sent_by,
-          job: job_of(turn),
-          ctx: nil,
-          agent: turn.agent,
-          origin: turn.origin,
-          fence: turn.fence
-        }
-
-        recovered_start(state, entry)
+        recovered_start(state, entry(nil, turn))
 
       {:wait, turn} ->
-        paused = %{
-          turn_id: turn.id,
-          user_id: turn.requested_by,
-          sent_by: turn.sent_by,
-          job: job_of(turn),
-          agent: turn.agent,
-          origin: turn.origin,
-          fence: turn.fence
-        }
-
-        settle_paused(%{state | paused: paused})
+        settle_paused(%{state | paused: nil |> entry(turn) |> Map.delete(:ctx)})
 
       {:continue, turn} ->
         entry = entry(nil, turn)
@@ -2344,16 +2275,7 @@ defmodule Aqua.Runner do
           else: continue(state, entry, :resume)
 
       {:adopt, turn} ->
-        entry = %{
-          turn_id: turn.id,
-          user_id: turn.requested_by,
-          sent_by: turn.sent_by,
-          job: job_of(turn),
-          ctx: nil,
-          agent: turn.agent,
-          origin: turn.origin,
-          fence: turn.fence
-        }
+        entry = entry(nil, turn)
 
         if busy?(state),
           do: %{state | queue: state.queue ++ [entry]},
@@ -2403,7 +2325,7 @@ defmodule Aqua.Runner do
   # A held turn whose holder is gone, planned again from its row. When the
   # rows cannot be read, retry later and keep the turns behind it waiting.
   defp recover_held(state, turn_id) do
-    state = %{state | held: Map.put(state.held, turn_id, nil), last: turn_id}
+    state = %{state | held: Map.put(state.held, turn_id, nil)}
 
     case RecoveryTable.plan_turn(state.ctx, state.id, turn_id) do
       {:ok, actions} ->
@@ -2423,13 +2345,7 @@ defmodule Aqua.Runner do
     if busy?(state) do
       %{state | queue: state.queue ++ [entry]}
     else
-      case Sanctum.Tenancy.continuation(
-             state.instance,
-             entry.user_id,
-             state.athanor_id,
-             entry.origin,
-             door(entry.origin)
-           ) do
+      case continuing(state, entry.user_id, entry.origin) do
         {:ok, actor} ->
           start(state, %{entry | ctx: actor})
 
@@ -2603,28 +2519,32 @@ defmodule Aqua.Runner do
   # origin.
   defp open_call(state, call) do
     with {:ok, put} <- Tape.turn(state.ctx, call.put_turn_id),
-         {:ok, actor} <- continuing(state, put),
-         {:ok, %{turn: turn}} <-
-           Tape.accept(actor, state.id, %{
-             message: %{
-               author: Prima.Author.agent(),
-               sent_by: put.agent,
-               kind: "page_call",
-               content: call.name,
-               payload: Aqua.PageCalls.row(call),
-               client_id: call.request
-             },
-             turn: %{
-               agent: put.agent,
-               requested_by: put.requested_by,
-               model: put.model,
-               options: put |> options_of() |> Map.delete("schedule")
-             }
-           }) do
+         {:ok, actor} <- continuing(state, put.requested_by, put.origin),
+         message = %{
+           kind: "page_call",
+           content: call.name,
+           payload: Aqua.PageCalls.row(call),
+           client_id: call.request
+         },
+         {:ok, %{turn: turn}} <- accept_from(state, actor, put, message) do
       {:ok, start(state, entry(actor, turn))}
     else
       {:error, reason} -> {:error, reason, state}
     end
+  end
+
+  # A turn nobody sent, on the terms of the turn `from`, for its person.
+  defp accept_from(state, actor, from, message, turn \\ %{}, attrs \\ %{}) do
+    terms = %{
+      agent: from.agent,
+      requested_by: from.requested_by,
+      model: from.model,
+      options: from |> options_of() |> Map.delete("schedule")
+    }
+
+    message = Map.merge(message, %{author: Prima.Author.agent(), sent_by: from.agent})
+    attrs = Map.merge(attrs, %{message: message, turn: Map.merge(terms, turn)})
+    Tape.accept(actor, state.id, attrs)
   end
 
   defp options_of(%{options: json}) when is_binary(json) do
@@ -2733,7 +2653,7 @@ defmodule Aqua.Runner do
       agent: state.agent && %{"name" => state.agent, "title" => state.agent},
       turn_user: current && current.user_id,
       queued: length(state.queue),
-      background: words(state.behind)
+      background: state.behind
     }
   end
 

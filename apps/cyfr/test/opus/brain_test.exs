@@ -26,7 +26,8 @@ defmodule Opus.BrainTest do
   and its owner and claim are given back. A program whose turn is over
   waits two minutes for the thread's next, which goes on with it when a
   start of that turn would open the same; it is ended when it does
-  something meanwhile and by whatever needs its row, and tells nobody.
+  something meanwhile and by whatever needs its row, and tells its keeper
+  alone what it goes on with, whose it is, and how it ended.
   """
   use ExUnit.Case, async: false
 
@@ -1633,6 +1634,8 @@ defmodule Opus.BrainTest do
   # A turn that is over leaves its program open for the thread's next, for
   # two minutes from the program's own word that it is over.
   describe "a program that waits" do
+    setup :kept
+
     @start %{
       "t" => "start",
       "gen" => 0,
@@ -1640,11 +1643,14 @@ defmodule Opus.BrainTest do
       "system" => "Be brief."
     }
 
+    # This process is the session's keeper, as its thread's runner is.
+    defp kept(%{binding: binding}), do: {:ok, binding: Map.put(binding, :keeper, self())}
+
     # A thread's program started with `@start`, its first turn over by its
     # own word, and let go to wait.
     defp waiting!(fake, row, binding) do
       brain = begun!(fake, row, binding)
-      :ok = Brain.rest(brain, self())
+      :ok = Brain.rest(brain)
       told_rests!(true)
       brain
     end
@@ -1746,14 +1752,14 @@ defmodule Opus.BrainTest do
     test "waits only by its own word that its turn is over, with nothing owed either way",
          %{fake: fake, row: row, binding: binding} do
       brain = started!(fake, row, binding)
-      assert Brain.rest(brain, self()) == {:error, :not_idle}
+      assert Brain.rest(brain) == {:error, :not_idle}
       over!(fake, row, brain, binding, "cancelled")
-      assert Brain.rest(brain, self()) == {:error, :not_idle}
+      assert Brain.rest(brain) == {:error, :not_idle}
 
       over!(fake, row, brain, binding, "end_turn")
       :ok = Brain.write(brain, binding, post(binding))
       assert %{"t" => "post"} = sent()
-      assert Brain.rest(brain, self()) == {:error, :not_idle}
+      assert Brain.rest(brain) == {:error, :not_idle}
       accepted!(fake, row, brain, "stp_post")
 
       # What it says after that word takes it back.
@@ -1761,7 +1767,7 @@ defmodule Opus.BrainTest do
       say(fake, row, %{"t" => "text", "gen" => 0, "message" => "m", "delta" => "and"})
       assert {boot, [{seq, _text}]} = batch(brain)
       :ok = Brain.read_on(brain, boot, seq)
-      assert Brain.rest(brain, self()) == {:error, :not_idle}
+      assert Brain.rest(brain) == {:error, :not_idle}
       refute_sent()
     end
 
@@ -1770,7 +1776,7 @@ defmodule Opus.BrainTest do
       {pid, _ref} = brain = begun!(fake, row, binding)
       # A minute passed since the program said so.
       said_ago!(pid, 60_000)
-      :ok = Brain.rest(brain, self())
+      :ok = Brain.rest(brain)
       told_rests!(true)
       {first, left} = left(pid)
       assert left in 30_000..60_000
@@ -1779,7 +1785,7 @@ defmodule Opus.BrainTest do
       assert {:went_on, ^brain, []} = Brain.open(next, @start)
       refute :erlang.read_timer(first)
       worked!(fake, row, brain, next)
-      :ok = Brain.rest(brain, self())
+      :ok = Brain.rest(brain)
       {_second, left} = left(pid)
       assert left in 90_000..120_000
     end
@@ -1789,7 +1795,7 @@ defmodule Opus.BrainTest do
       {pid, _ref} = brain = begun!(fake, row, binding)
       # Two minutes passed since the program said so.
       said_ago!(pid, 120_000)
-      :ok = Brain.rest(brain, self())
+      :ok = Brain.rest(brain)
       gone!(fake, row, pid)
       assert_received {Brain, ^brain, {:ended, :outlasted}}
       assert {:ok, {again, _ref}} = Brain.open(next!(ctx, binding, row), @start)
@@ -1937,7 +1943,7 @@ defmodule Opus.BrainTest do
       brain = begun!(fake, row, binding)
       act("the end of a sign-in", ctx, row, binding)
 
-      assert Brain.rest(brain, self()) == {:error, :not_idle}
+      assert Brain.rest(brain) == {:error, :not_idle}
       assert [_working] = running_sessions(fake, row)
     end
 
@@ -1953,13 +1959,15 @@ defmodule Opus.BrainTest do
   end
 
   describe "a program at work in the background" do
+    setup :kept
+
     # A thread's program whose turn is over and that left `on` running, let go
     # to its keeper, this process.
     defp running!(fake, row, binding, on) do
       brain = begun!(fake, row, binding)
       left!(fake, row, brain, on)
-      :ok = Brain.rest(brain, self())
-      assert %{on: ^on, woke: nil} = standing(brain, binding)
+      :ok = Brain.rest(brain)
+      stands!(brain, on, false)
       brain
     end
 
@@ -1972,17 +1980,14 @@ defmodule Opus.BrainTest do
 
     defp background(on), do: %{"t" => "background", "on" => on}
 
-    # What it goes on with, as its keeper asks once it is told that it moved.
-    defp standing!(brain, binding) do
-      assert_receive {Brain, ^brain, :moved}, 5_000
-      standing(brain, binding)
-    end
+    # What its keeper is told of it, up to the word that `on` runs, whether it
+    # began something and, of `turn`, that the session is that turn's.
+    defp stands!(brain, on, woke, turn \\ nil) do
+      assert_receive {Brain, ^brain, {:standing, standing}}, 5_000
 
-    defp standing(brain, %{ctx: ctx, thread_id: thread_id}) do
-      assert {:ok, ^brain, standing} =
-               Brain.standing(ctx.instance, ctx.athanor_id, thread_id)
-
-      standing
+      if standing.on == on and standing.woke == woke and turn in [nil, standing.turn],
+        do: standing,
+        else: stands!(brain, on, woke, turn)
     end
 
     defp owner!(ctx, row),
@@ -2002,18 +2007,18 @@ defmodule Opus.BrainTest do
 
       # Less of it is still something.
       say(fake, row, background(["npm run dev"]))
-      assert %{on: ["npm run dev"]} = standing!(brain, binding)
+      stands!(brain, ["npm run dev"], false)
       refute_sent()
 
       say(fake, row, background([]))
-      assert %{on: [], woke: nil} = standing!(brain, binding)
+      stands!(brain, [], false)
       told_rests!(true)
       {_wait, left} = left(pid)
       assert left in 60_000..120_000
 
       # And work begun again is work again.
       say(fake, row, background(["make"]))
-      assert %{on: ["make"]} = standing!(brain, binding)
+      stands!(brain, ["make"], false)
       told_rests!(false)
     end
 
@@ -2023,7 +2028,7 @@ defmodule Opus.BrainTest do
       {first, _left} = left(pid)
 
       say(fake, row, background(["npm run dev", "make"]))
-      assert %{on: [_, _]} = standing!(brain, binding)
+      stands!(brain, ["npm run dev", "make"], false)
       refute :erlang.read_timer(first)
 
       %{wait: wait} = :sys.get_state(pid)
@@ -2039,28 +2044,28 @@ defmodule Opus.BrainTest do
       next = next!(ctx, binding, row)
       assert Brain.open(next, @start) == {:went_on, brain, ["npm run dev"]}
       worked!(fake, row, brain, next)
-      :ok = Brain.rest(brain, self())
-      assert %{on: ["npm run dev"]} = standing(brain, next)
+      :ok = Brain.rest(brain)
+      stands!(brain, ["npm run dev"], false, next.turn_id)
       refute_received {:session, "open", _wire, _fields}
     end
 
     test "that begins something is a turn's that proves itself, once",
          %{fake: fake, ctx: ctx, row: row, binding: binding} do
       brain = waiting!(fake, row, binding)
-      assert %{on: [], woke: nil} = standing(brain, binding)
       own = Map.put(next!(ctx, binding, row), :own?, true)
+      # Nothing is begun yet: such a turn finds none, and the program waits on.
+      assert Brain.open(own, @start) == {:error, :gone}
 
       say(fake, row, %{"t" => "woke"})
-      assert %{on: [], woke: mark} = standing!(brain, binding)
-      assert is_reference(mark)
+      stands!(brain, [], true)
       told_rests!(false)
 
       assert {:error, {:not_admitted, _why}} = Brain.open(%{own | origin: "schedule"}, @start)
       assert Brain.open(own, @start) == {:went_on, brain, []}
-      assert_receive {Brain, ^brain, :taken}, 5_000
-      # A turn has it now: it waits for nobody.
-      assert Brain.standing(ctx.instance, ctx.athanor_id, own.thread_id) == :none
+      stands!(brain, [], false)
       worked!(fake, row, brain, own)
+      :ok = Brain.rest(brain)
+      assert Brain.open(own, @start) == {:error, :gone}
     end
 
     test "is asked for by the turn of what it began alone, and none is opened for that once gone",
@@ -2070,6 +2075,50 @@ defmodule Opus.BrainTest do
       assert running_sessions(fake, row) == []
     end
 
+    # The turn of `binding` as one of `origin`, asked for `request`, if any.
+    defp asked(binding, origin, request) do
+      room = if request, do: "thr_room"
+
+      set_turn(%{id: binding.turn_id},
+        origin: origin,
+        asking_thread_id: room,
+        request_id: request
+      )
+
+      %{binding | origin: origin}
+    end
+
+    # One turn after another: its origin and request, what runs once it is
+    # over, and whose the session is while it is on.
+    test "is of its last turn, the least watched origin and the last request while anything " <>
+           "runs, and of a turn alone that finds nothing running",
+         %{fake: fake, ctx: ctx, row: row, binding: binding} do
+      first = asked(binding, "programmatic", "msg_one")
+      brain = running!(fake, row, first, ["build"])
+
+      for {origin, request, on, its_origin, its_request} <- [
+            {"interactive", nil, ["build"], "programmatic", "msg_one"},
+            {"schedule", "msg_two", [], "programmatic", "msg_two"},
+            {"schedule", nil, ["test"], "schedule", nil},
+            {"interactive", nil, [], "schedule", nil},
+            {"interactive", "msg_three", [], "interactive", "msg_three"}
+          ],
+          reduce: first do
+        before ->
+          next = ctx |> next!(before, row) |> asked(origin, request)
+          assert {:went_on, ^brain, ran} = Brain.open(next, @start)
+          standing = stands!(brain, ran, false, next.turn_id)
+          assert standing.origin == its_origin
+          assert standing.request[:request_id] == its_request
+          worked!(fake, row, brain, next)
+          left!(fake, row, brain, on)
+          :ok = Brain.rest(brain)
+          # Told again as it rests, with no change of whose it is.
+          assert %{origin: ^its_origin} = stands!(brain, on, false)
+          next
+      end
+    end
+
     @tools for name <- ["files", "notes"],
                do: %{"name" => name, "description" => name, "parameters" => %{}}
 
@@ -2077,9 +2126,10 @@ defmodule Opus.BrainTest do
           {"a briefing that reads otherwise", {:put, "system", "Be brief. A note is kept."},
            true},
           {"a tool that is gone", {:tools, 1}, true},
+          {"a tool its start did not have", {:tools, 3}, true},
+          {"a tool described otherwise", :described, true},
           {"another model", {:put, "config", %{"model" => "haiku", "access" => "default"}},
            false},
-          {"a tool its start did not have", {:tools, 3}, false},
           {"a sign-in since", :signed_in, false},
           {"its agent on another brain", :brain, false}
         ],
@@ -2096,10 +2146,16 @@ defmodule Opus.BrainTest do
         assert %{"t" => "start"} = sent()
         worked!(fake, row, harness_started!(fake, row, brain), binding)
         left!(fake, row, brain, ["npm run dev"])
-        :ok = Brain.rest(brain, self())
+        :ok = Brain.rest(brain)
 
         next = Map.put(next!(ctx, binding, row), :own?, test.own?)
         {start, next} = changed(test.change, start, next, pid, ctx, row)
+
+        if test.own? do
+          say(fake, row, %{"t" => "woke"})
+          stands!(brain, ["npm run dev"], true)
+        end
+
         flush_opens_and_closes()
         opened = Brain.open(next, start)
 
@@ -2108,7 +2164,7 @@ defmodule Opus.BrainTest do
             assert opened == {:went_on, brain, ["npm run dev"]}
 
           test.own? ->
-            assert opened == {:error, :changed}
+            assert opened == {:error, :gone}
             assert_receive {Brain, ^brain, {:ended, :changed}}, 5_000
             assert running_sessions(fake, row) == []
 
@@ -2120,6 +2176,9 @@ defmodule Opus.BrainTest do
         end
       end
     end
+
+    defp changed(:described, start, next, _pid, _ctx, _row),
+      do: {put_in(start, ["tools", Access.at(0), "description"], "All its files"), next}
 
     defp changed({:put, key, value}, start, next, _pid, _ctx, _row),
       do: {Map.put(start, key, value), next}
@@ -2156,7 +2215,7 @@ defmodule Opus.BrainTest do
       refute goes?(pid)
       assert [_one] = running_sessions(fake, row)
       say(fake, row, background([]))
-      assert_receive {Brain, ^brain, :moved}, 5_000
+      assert_receive {Brain, ^brain, {:ended, :changed}}, 5_000
       gone!(fake, row, pid)
     end
 
@@ -2167,9 +2226,9 @@ defmodule Opus.BrainTest do
     for {what, on} <- [{"at rest", []}, {"with something running", ["npm run dev"]}] do
       test "ends with its keeper #{what}", %{fake: fake, row: row, binding: binding} do
         keeper = spawn(fn -> Process.sleep(:infinity) end)
-        {pid, _ref} = brain = begun!(fake, row, binding)
+        {pid, _ref} = brain = begun!(fake, row, %{binding | keeper: keeper})
         left!(fake, row, brain, unquote(on))
-        :ok = Brain.rest(brain, keeper)
+        :ok = Brain.rest(brain)
         assert [_one] = running_sessions(fake, row)
         Process.exit(keeper, :kill)
         gone!(fake, row, pid)
@@ -2177,8 +2236,8 @@ defmodule Opus.BrainTest do
     end
 
     test "is kept by nobody without one", %{fake: fake, row: row, binding: binding} do
-      brain = begun!(fake, row, binding)
-      assert Brain.rest(brain, nil) == {:error, :not_idle}
+      brain = begun!(fake, row, %{binding | keeper: nil})
+      assert Brain.rest(brain) == {:error, :not_idle}
     end
 
     for {what, why} <- [
