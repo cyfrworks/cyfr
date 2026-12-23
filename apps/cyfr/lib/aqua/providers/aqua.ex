@@ -2358,8 +2358,7 @@ defmodule Aqua.Providers.Aqua do
           {:error, {:not_found, "crew member", member}}
 
         {:ok, {:ok, %{disabled: true, title: title}}} ->
-          {:error,
-           {:conflict, "#{title || member} is disabled: enable it before Aqua runs on it"}}
+          {:error, {:conflict, "#{title} is disabled: enable it before Aqua runs on it"}}
 
         {:ok, _held} ->
           :ok
