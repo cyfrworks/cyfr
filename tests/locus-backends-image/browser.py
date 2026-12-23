@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-"""Aqua's browser in the backends image: cyfr-browser driving the image's Chromium headless shell in its kept home, framed over its terminal.
+"""Aqua's browser in the backends image: cyfr-browser driving the image's Chromium in its kept home, framed over its terminal.
 
 Run as docker-compose.yml's locus-backends service, driven only by requests
 signed as CYFR signs them (harness.py). The browser is a kept program whose
@@ -24,15 +24,23 @@ container starts:
   and gets the response whole. A driver started with a short --keep-ms
   answers `gone` for a response asked for again after that time, and for an
   id it never had.
-- A cast (C12) over the same session: a window's images one at a time, the
-  next only after the host's `seen`; with the host not acknowledging an
-  image, no further one comes and a read of over a megabyte still arrives
-  whole; a forced tail while the cast and a poured response share the
-  output takes no cut image or chunk as whole, wherever it cuts (a header,
-  an image's body, a chunk), and once the host ends the cast and asks for
-  another, and asks the response again, the cast goes on and the response
-  arrives whole; the person's mouse and keys land at the place of the image
-  they point at, at a phone's width and at 720p alike, and nowhere else.
+- A person at the browser's screen (C12), a VNC client of this file's own
+  that reads the screen's pixels and whose bytes the session carries: the
+  window asked for is on top, whole, under Chrome's tabs and address bar;
+  a dropdown's list, a date's calendar, a window a page opens and a page's
+  box are on the screen and answer the person; what they type, and paste
+  in any language, is in the page's field; while Aqua opens, clicks,
+  types, reads, photographs, answers a box and closes another window,
+  every letter the person types is in their own; Aqua's click and
+  screenshot in a window another covers take no longer than in one none
+  does; a newer viewer ends the older; with the host acknowledging
+  nothing, on the screen and on a response beside it, the driver prints
+  less than the 256 KiB tail, and both go on once it does; an address bar
+  is refused a file, a page of Chrome's own and a page's source, and opens
+  a public page (unless CYFR_TEST_OFFLINE=1); a page's download saves
+  nothing. With nobody watching, an action that meets a box answers at
+  once with a refusal that quotes it, and the keys Enter and Escape answer
+  it, a page's question before it is left among them.
 - Each operation once: open (a public page unless CYFR_TEST_OFFLINE=1, an
   address the guard refuses, and an address of another scheme), five
   failed opens that leave no window, page (a put of one file),
@@ -69,31 +77,22 @@ container starts:
   later one: navigator.userAgent, userAgentData's brands and full versions
   and navigator.webdriver on a put page, and the User-Agent and Sec-CH-UA
   headers of a public request (unless CYFR_TEST_OFFLINE=1) as Chrome's own
-  network log records them. None says Headless: the shell names itself as
-  the Chromium it is, its own brands without HeadlessChrome at its own
-  version, and navigator.webdriver reads false. The page, a frame of it, a
-  sandboxed frame of it (another site), a dedicated worker, a worker that
-  worker made and a shared worker, in the first window and the later one,
-  and a window a page opened on a click, read navigator.userAgent as the
-  User-Agent the shell gives itself, read by the shell alone, with Chrome
-  in place of HeadlessChrome, and each one's public request sends it; each
-  reads the page's brands and the shell's own high-entropy hints without
-  HeadlessChrome, and sends no HeadlessChrome in Sec-CH-UA, the shared
-  worker's request no Sec-CH-UA at all. Chrome runs by the switch
-  --user-agent naming that User-Agent. No page the driver shows can
-  register a service worker, so the shell alone under that switch, on an
-  origin of its own (agent-probe.mjs, in a container of the image), shows
-  a service worker at its first read reading and sending it, its script's
-  request among them, and reading Chrome's own brands and blank
-  high-entropy hints. Started with its person (the vector file's person,
+  network log records them. Each is what Chromium itself says: its own
+  brands at its own version, as the program gives it, no Headless, and
+  navigator.webdriver false. The page, a frame of it, a sandboxed frame of
+  it (another site), a dedicated worker, a worker that worker made and a
+  shared worker, in the first window and the later one, and a window a
+  page opened on a click, read the same User-Agent and brands, and each
+  one's public request sends that User-Agent; a shared worker and an
+  opened window read the page's high-entropy hints too. Started with its
+  person (the vector file's person,
   ja-JP and Asia/Tokyo), the page, a frame of it, a dedicated worker, a
   worker that worker made and a shared worker, in the first window and
   the later one, read the person's zone and locale in Intl, a Date's
-  offset in the zone and how a date is formatted, all but the shared
-  worker read the person's language as navigator.language and
-  navigator.languages exactly as reported (the shared worker's, Chrome's
-  own, is measured), and each one's public request carries that language
-  as its Accept-Language; an ordinary font and a colour emoji render; a
+  offset in the zone and how a date is formatted, and their language as
+  navigator.language and navigator.languages exactly as reported, and each
+  one's public request carries that language as its Accept-Language, as
+  Chrome sends it; an ordinary font and a colour emoji render; a
   session started with no person reads
   Chrome's own en-US and UTC.
 - A browser's start removes the Chrome the driver once fetched into its
@@ -107,16 +106,19 @@ container starts:
   wrote as it closed, a network log among them, is read.
 - A saved profile that holds a known page does not reopen it, from the
   network or the cache: one the full Chrome made, whose session holds the
-  page (a fixture below), and one the shell made, ended abruptly with a
+  page (a fixture below), and one the browser made, ended abruptly with a
   public page open, whose cache holds it (unless CYFR_TEST_OFFLINE=1).
 - Another program in another kept home, under another uid, cannot read the
   browser's profile, nothing of the browser's uid listens on a TCP port,
   and Chrome runs on its debugging pipe with no debugging port.
 - A driver whose Chrome cannot start says hello with an error and exits 1.
 - Chrome reaches nothing by itself: its own network log over a start with
-  nothing asked shows no URL requested, no host resolved and no connection.
+  nothing asked, and over one that shows a put page, on whose screen a
+  person types and opens a new tab, shows no URL requested, no host
+  resolved and no connection, but what the driver points at the reserved
+  name, which fails inside Chrome.
 - The browser is in the image and fetches nothing: the image holds
-  Debian's Chromium headless shell, built for this machine, and under a
+  Debian's Chromium, built for this machine, and under a
   row whose hosts admit no public host (the stack's own service name
   alone) the browser's driver says hello and its first window shows a
   page, and a page of Chinese, Japanese and Korean words draws their
@@ -125,20 +127,21 @@ container starts:
   installs in the person's /work, which all their programs share. The home holds the browser's
   profile well within its 2 GiB bound.
 
-It prints, without gating, Chrome's memory with one, three and six windows
-(the summed PSS of its processes and the session cgroup's memory.current),
-the time and frame count of the megabyte read, puts of one, eight and
-thirty-two MiB handed over the session and the time their largest file is
-answered whole in, what a shared worker saw, the first start's time and
-the home's bytes, and, at a phone's width (390 by 844) and at 720p, a
-cast's images a second on a page that changes every frame, their size, and
-the delay from a press to the first image that shows it.
+It prints, without gating, the browser's memory with one, three and six
+windows (the summed PSS of Chrome's processes and of the screen's, and the
+session cgroup's memory.current), the time and frame count of the megabyte
+read, puts of one, eight and thirty-two MiB handed over the session and
+the time their largest file is answered whole in, what a shared worker
+saw, the first start's time and the home's bytes, and, of the screen, its
+pictures a second on a page that changes every frame, the messages and
+calls that carry them, and the delay from a press to the picture that
+shows it.
 
 With --first-start it proves, for an image of another architecture, which
 locus-arm64.yml and the release workflow's arm64 job start, that the
 browser is in it and a person's tools come first, as above, and that the
-browser's first start reads navigator.userAgent as the shell's own with
-Chrome in place of HeadlessChrome and loads a public page.
+browser's first start reads navigator.userAgent as Chromium's own, shows
+its page on a person's screen and loads a public page.
 
 Prerequisites: harness.py's, and the public network, for the public pages
 (an open of one is skipped under CYFR_TEST_OFFLINE=1).
@@ -196,13 +199,13 @@ OWNER = owner_of("browser")
 # profile lock is a socket in its temporary folder, and a home this long
 # leaves no room for it there unless the driver names that folder short.
 BROWSER_HOME = "mcp_01890000-0000-7000-8000-00000000b005"
-BROKEN_HOME, OTHER_HOME, OFFLINE_HOME, TOOLS_HOME, FULL_HOME, COOKIE_HOME, TERM_HOME = (
-    f"mcp_browser-{name}" for name in ("broken", "other", "offline", "tools", "full", "cookie", "term"))
+BROKEN_HOME, OTHER_HOME, OFFLINE_HOME, TOOLS_HOME, FULL_HOME, COOKIE_HOME, TERM_HOME, WATCHED_HOME = (
+    f"mcp_browser-{name}" for name in ("broken", "other", "offline", "tools", "full", "cookie", "term", "watched"))
 # The bound Opus.Programs.Definition.browser/0 gives the browser's home.
 HOME_MAX_BYTES = 2 << 30
 BROWSER = {"name": "browser", "command": "cyfr-browser", "env": {}, "home": "kept", "home_max_bytes": HOME_MAX_BYTES}
-# The image's Chromium headless shell, which the driver starts by its path.
-CHROMIUM = "/usr/lib/chromium/chromium-headless-shell"
+# The image's Chromium, which the driver starts by its path.
+CHROMIUM = "/usr/lib/chromium/chromium"
 # A row held to the stack's own service name, which the guard admits, reaches no public host: a program under it
 # that fetched anything would fail.
 NO_PUBLIC_HOST = {"hosts": [SERVICE]}
@@ -326,12 +329,17 @@ class Host:
         self.after = 0
         self.reader = Reader(MAX_TO_HOST)
         self.inbox = []
+        self.screens = {}
+        self.meanwhile = None
+        self.printed = 0
+        self.calls = 0
         self.running = True
         self.exit_code = None
 
     def raw(self, wait_ms=2_000):
         """The bytes the session printed since the last read, none dropped."""
         keep_lease(self.c)
+        self.calls += 1
         status, answer = self.c.output(OWNER, self.session, self.after, wait_ms)
         if status != 200:
             sys.exit(f"FAIL: an output of the browser's session is refused: {status} {answer}")
@@ -341,15 +349,34 @@ class Host:
         for chunk in answer["chunks"]:
             data += unb64(chunk["bytes"])
             self.after = chunk["seq"]
+        self.printed += len(data)
         self.running, self.exit_code = answer["running"], answer.get("exit_code")
         return data
 
     def read(self, wait_ms=2_000):
-        """Reads the session once, keeping every message it completes in the inbox."""
-        self.inbox += [json.loads(body) for body in self.reader.feed(self.raw(wait_ms))]
+        """Reads the session once, giving every message it completes to the screen it names or to the inbox, once
+        `meanwhile` has done what it does beside the reading."""
+        if self.meanwhile:
+            does, self.meanwhile = self.meanwhile, None
+            does()
+            self.meanwhile, wait_ms = does, 20
+        self.say()
+        drawn = set()
+        for body in self.reader.feed(self.raw(wait_ms)):
+            m = json.loads(body)
+            screen = self.screens.get(m.get("id")) if m["t"] in ("screen", "screenack", "screenend") else None
+            if screen is None:
+                self.inbox.append(m)
+                continue
+            screen.message(m)
+            if m["t"] == "screen" and not screen.holding:
+                drawn.add(screen)
+        for screen in drawn:
+            screen.acknowledge()
 
     def write(self, data):
         for i in range(0, len(data), INPUT_BYTES):
+            self.calls += 1
             status, answer = self.c.input(OWNER, self.session, data[i:i + INPUT_BYTES])
             if status != 200 or answer.get("status") != "running":
                 _, state = self.c.output(OWNER, self.session, self.after, 0)
@@ -359,7 +386,13 @@ class Host:
                          + "\n".join(self.stack.logs().splitlines()[-30:]))
 
     def send(self, message):
+        self.say()
         self.write(encode(wire(message)))
+
+    def say(self):
+        """Carries up what each person at a screen has pressed since the last, gathered."""
+        for screen in list(self.screens.values()):
+            screen.say()
 
     def take(self, want, what, timeout_s=60):
         """The first message `want` accepts, read until it arrives; the inbox keeps the others."""
@@ -401,9 +434,6 @@ class Host:
                 text = b"".join(parts[seq] for seq in range(m["of"]))
                 return json.loads(text), text, frames
 
-    def image(self, cast, what, timeout_s=30):
-        return self.take(lambda m: m["t"] == "image" and m["id"] == cast, what, timeout_s)
-
     def quiet(self, seconds, want):
         """Reads for `seconds`; the messages `want` accepts that came meanwhile."""
         until = time.monotonic() + seconds
@@ -411,23 +441,6 @@ class Host:
             self.read(500)
         came = [m for m in self.inbox if want(m)]
         return came
-
-    def drop_images(self):
-        """Takes every image the inbox holds out of it, each acknowledged, so its cast goes on."""
-        for m in [m for m in self.inbox if m["t"] == "image"]:
-            self.inbox.remove(m)
-            self.send({"t": "seen", "id": m["id"], "seq": m["seq"]})
-
-    def settle(self, cast):
-        """Acknowledges every image of `cast` until none comes for 300 ms."""
-        while True:
-            self.read(300)
-            images = [m for m in self.inbox if m["t"] == "image" and m["id"] == cast]
-            if not images:
-                return
-            for m in images:
-                self.inbox.remove(m)
-                self.send({"t": "seen", "id": cast, "seq": m["seq"]})
 
     def ask(self, id, win, op, args=None):
         self.send({"t": "req", "id": id, "win": win, "op": op, "args": args or {}})
@@ -455,6 +468,7 @@ class Host:
     def close(self):
         """Closes the session and reads it to its end, the driver's bye: its Chrome has exited, so what Chrome
         writes as it closes, its profile and a network log, is written."""
+        self.screens.clear()
         status, closed = self.c.close(OWNER, self.session)
         expect(status == 200, "the browser's session is closed", closed)
         while not any(m["t"] == "bye" for m in self.inbox):
@@ -514,19 +528,20 @@ def article(n):
     return "".join(parts)
 
 
-# A page that changes every frame, so Chrome casts as fast as it is let.
+# A page that changes every frame, so Chrome draws as fast as it can.
 ANIMATED_PAGE = ("<title>Animated</title><body style='margin:0'><div id=b style='width:100vw;height:100vh'></div>"
                  "<script>let n=0;(function f(){n++;document.getElementById('b').style.background="
                  "'hsl('+(n%360)+',70%,50%)';document.getElementById('b').textContent=n;requestAnimationFrame(f)})()"
                  "</script></body>")
 
-# A page that writes where a press landed, and its size, into its title, and changes its colour, under a field at
-# its top left; it changes nowhere else, so the first image after a press shows it.
-INPUT_PAGE = ("<title>input</title><body style='margin:0;background:#f80'>"
-              "<div style='position:fixed;left:0;top:0;width:100vw;height:100vh' "
-              "onmousedown=\"document.title='at '+event.clientX+','+event.clientY+' of '+innerWidth+'x'+innerHeight;"
-              "document.body.style.background=document.body.style.background=='rgb(0, 128, 255)'?'#f80':'#0080ff'\">"
-              "</div><input id=f aria-label=Field style='position:fixed;left:0;top:0;width:200px;height:40px'></body>")
+# A page that draws other noise every frame, which no encoding makes small.
+NOISE_PAGE = ("<title>noise</title><canvas id=c width=400 height=300></canvas><script>const x=c.getContext('2d'),"
+              "i=x.createImageData(400,300);(function f(){for(let n=0;n<48e4;n+=65536)crypto.getRandomValues("
+              "i.data.subarray(n,n+65536));x.putImageData(i,0,0);requestAnimationFrame(f)})()</script>")
+
+# A page that changes its colour on a press and nowhere else, so what the screen shows next shows the press.
+PRESS_PAGE = ("<title>press</title><body style='margin:0;height:100vh;background:#ff8000' onmousedown=\"document.body.style"
+              ".background=document.body.style.background=='rgb(0, 128, 255)'?'#ff8000':'#0080ff'\"></body>")
 
 PROBE_PAGE = ("<title>Probe page</title><h1 id=h>Before</h1>"
               "<button onclick=\"document.getElementById('h').textContent='After'\">Change</button>"
@@ -594,17 +609,21 @@ def home_bytes(stack, home, path=""):
 
 
 def memory(stack, uid, driver):
-    """Chrome's summed PSS, the session cgroup's memory.current, in MiB, and the uid's threads and the most
-    descriptors one of its processes holds, which its nproc and nofile limits bound.
+    """The browser's summed PSS, Chrome's and the screen's, the session cgroup's memory.current, in MiB, and the uid's
+    threads and the most descriptors one of its processes holds, which its nproc and nofile limits bound.
 
-    Read as the disk's uid and gid, which are one number: a process's memory maps are readable only to
-    a reader whose ids all match its own.
+    The memory is read as root, since a session's user namespace is its own, which its uid outside it is held out of.
     """
     ids = f"{uid}:{uid}"
-    pids = [p["pid"] for p in chrome_processes(stack, uid)]
-    pss = imagesuite.read_output(stack.exec(
-        f"for p in {' '.join(map(str, pids))}; do awk '/^Pss:/ {{print $2}}' /proc/$p/smaps_rollup 2>/dev/null; done; true",
-        user=ids), "Chrome's PSS").split()
+
+    def pss(pids):
+        read = imagesuite.read_output(stack.exec(
+            f"for p in {' '.join(str(p) for p in pids)}; do awk '/^Pss:/ {{print $2}}' /proc/$p/smaps_rollup 2>/dev/null; "
+            "done; true"), "the browser's PSS").split()
+        return f"{sum(int(k) for k in read) / 1024:.0f} MiB over {len(read)} processes"
+
+    chrome = [p["pid"] for p in chrome_processes(stack, uid)]
+    screen = [p["pid"] for p in stack.under_uid(uid) if p["cmd"].split(" ", 1)[0].endswith(("Xtigervnc", "fvwm"))]
     path = imagesuite.read_output(stack.exec(f"sed -n 's/^0:://p' /proc/{driver}/cgroup"), "the session's cgroup").strip()
     current = stack.exec(f"cat /sys/fs/cgroup{path}/memory.current; grep -E '^(anon|file) ' /sys/fs/cgroup{path}/memory.stat")
     if current.returncode == 0:
@@ -621,7 +640,7 @@ def memory(stack, uid, driver):
         user=ids), "the uid's threads and descriptors").split("\n")
     threads = sum(int(line.split()[0]) for line in counts if line.strip())
     descriptors = max(int(line.split()[1]) for line in counts if line.strip())
-    return (f"PSS {sum(int(k) for k in pss) / 1024:.0f} MiB over {len(pss)} of its {len(pids)} processes, "
+    return (f"PSS {pss(chrome)} and the screen's {pss(screen)}, "
             f"cgroup memory.current {cgroup}; the uid's threads {threads}, most descriptors of one process {descriptors}")
 
 
@@ -670,17 +689,20 @@ check_net_log()
 
 
 def net_log_leaving(text):
-    """What a Chrome network log shows leaving: the URLs requested, the hosts resolved and the addresses connected to."""
+    """What a Chrome network log shows leaving: the URLs requested, the hosts resolved and the addresses connected to,
+    but for what is asked of the reserved name, which the driver's resolver rule fails inside Chrome."""
     log = net_log(text)
     names = {number: name for name, number in log["constants"]["logEventTypes"].items()}
     found = set()
     for event in log["events"]:
         kind, params = names.get(event.get("type")), event.get("params") or {}
         if kind == "URL_REQUEST_START_JOB" and "url" in params:
-            found.add(("url", params["url"]))
+            if not params["url"].startswith(RESERVED + "/"):
+                found.add(("url", params["url"]))
         elif kind in ("HOST_RESOLVER_MANAGER_REQUEST", "HOST_RESOLVER_MANAGER_JOB", "HOST_RESOLVER_DNS_TASK") \
                 and "host" in params:
-            found.add(("host", params["host"]))
+            if params["host"] != "https://~notfound":
+                found.add(("host", params["host"]))
         elif kind in ("TCP_CONNECT_ATTEMPT", "TCP_CONNECT") and "address" in params:
             found.add(("connect", params["address"]))
     return sorted(found)
@@ -803,7 +825,7 @@ addEventListener('load', async () => {
 
 
 # A page that, when clicked, opens a window of its own origin that the driver did not put, whose script posts a call.
-POPUP_PAGE = ("<title>popup</title><body style='margin:0'><div id=d style='width:100vw;height:100vh' onclick=\"popup()\">"
+POPUP_PAGE = ("<title>popup</title><body style='margin:0;background:#0b6e4f'><div id=d style='width:100vw;height:100vh' onclick=\"popup()\">"
               "</div><script>function popup() { const w = window.open('', '_blank'); if (!w) { document.title = 'popup "
               "blocked'; return } addEventListener('message', e => { document.title = 'popup ' + e.data });"
               " w.document.write('<script>fetch(\\'" + RESERVED + "/_f/v1/invoke\\', {method: \\'POST\\', mode: "
@@ -866,6 +888,8 @@ def titled(p, win, prefix, ids, seen, timeout_s=150):
         if title.startswith(prefix):
             return title[len(prefix):]
         if time.monotonic() > deadline:
+            for screen in p.screens.values():
+                screen.save("screen-failed.png")
             sys.exit(f"FAIL: the page in {win} never titled itself {prefix!r}: {title!r}")
         time.sleep(0.3)
 
@@ -890,6 +914,531 @@ def net_log_of_pages(text):
         elif kind == "UDP_CONNECT" and "address" in params:
             udp.add(params["address"])
     return sorted(left), sorted(urls), sorted(asked), sorted(udp)
+
+
+# ————— a person at the browser's screen (C12) —————
+
+SCREEN = FRAMES["screen"]
+# RFB's encodings and pseudo-encodings this client asks for: ZRLE, updates that come unasked, the fences the server
+# paces them by, and the clipboard that carries any text.
+ZRLE, UNASKED, FENCES, CLIPBOARD = 16, -313, -312, 0xC0A1E5CE - (1 << 32)
+CUT_TEXT, CUT_CAPS, CUT_ASK, CUT_TELL, CUT_GIVE = 1, 1 << 24, 1 << 25, 1 << 27, 1 << 28
+CTRL, ALT, ENTER, ESCAPE, DOWN, RIGHT = 0xFFE3, 0xFFE9, 0xFF0D, 0xFF1B, 0xFF54, 0xFF53
+
+
+class Screen:
+    """A person's screen of the browser, brought to window `win`: a VNC client whose connection request `id` opens and
+    whose bytes the session's `screen` messages carry. `pixels` holds what the server has drawn, three bytes a pixel."""
+
+    def __init__(self, host, id, win):
+        self.host, self.id = host, id
+        self.arrived, self.taken, self.said, self.sent, self.acked = bytearray(), 0, bytearray(), 0, 0
+        self.ended, self.holding, self.clip, self.pictures = False, False, "", 0
+        self.unzip = zlib.decompressobj()
+        host.screens[id] = self
+        ok(host.ask(id, win, "screen"), f"the screen opens on {win}")
+        expect(self.take(12) == b"RFB 003.008\n", "the screen's server speaks RFB 3.8")
+        self.send(b"RFB 003.008\n")
+        self.take(self.take(1)[0])
+        self.send(b"\1")
+        expect(self.take(4) == b"\0\0\0\0", "the screen's server takes the connection the session carries")
+        self.send(b"\1")
+        self.width, self.height = struct.unpack(">HH", self.take(4))
+        self.take(16)
+        self.take(struct.unpack(">I", self.take(4))[0])
+        self.pixels = bytearray(self.width * self.height * 3)
+        self.send(struct.pack(">BxxxBBBBHHHBBBxxx", 0, 32, 24, 0, 1, 255, 255, 255, 0, 8, 16)
+                  + struct.pack(">BxH4i", 2, 4, ZRLE, UNASKED, FENCES, CLIPBOARD)
+                  + struct.pack(">BBHHHH", 3, 0, 0, 0, self.width, self.height))
+        self.until(lambda: self.pictures, "the screen's first picture")
+
+    def message(self, m):
+        """Takes one of the session's messages for this connection."""
+        if m["t"] == "screenend":
+            self.ended = True
+        elif m["t"] == "screenack":
+            self.acked = m["seq"] + 1
+        else:
+            data = base64.b64decode(m["bytes"], validate=True)
+            if m["seq"] != self.taken or not 0 < len(data) <= SCREEN["part_bytes"]:
+                sys.exit(f"FAIL: the screen sent piece {m['seq']} of {len(data)} bytes after {self.taken - 1}")
+            self.taken += 1
+            self.arrived += data
+
+    def acknowledge(self):
+        self.host.send({"t": "screenack", "id": self.id, "seq": self.taken - 1})
+
+    def take(self, n):
+        deadline = time.monotonic() + 20
+        while len(self.arrived) < n:
+            if self.ended or time.monotonic() > deadline:
+                sys.exit(f"FAIL: the screen's connection {self.id} gave {len(self.arrived)} of {n} bytes "
+                         f"(ended: {self.ended})")
+            self.host.read(200)
+        data = bytes(self.arrived[:n])
+        del self.arrived[:n]
+        return data
+
+    def send(self, data):
+        """Says `data` to the server, with whatever else is said before the session is next read or written: a person's
+        moves, presses and the server's fences share a message."""
+        self.said += data
+
+    def say(self):
+        while self.said and self.sent - self.acked < SCREEN["in_flight"]:
+            piece = bytes(self.said[:SCREEN["part_bytes"]])
+            del self.said[:len(piece)]
+            self.sent += 1
+            self.host.write(encode(wire({"t": "screen", "id": self.id, "seq": self.sent - 1,
+                                         "bytes": base64.b64encode(piece).decode()})))
+
+    def pump(self, wait_ms=200):
+        """Takes one of the server's messages, waiting for it; whether one came."""
+        if not self.arrived:
+            self.host.read(wait_ms)
+            if not self.arrived:
+                return False
+        kind = self.take(1)[0]
+        if kind == 0:
+            for _ in range(struct.unpack(">xH", self.take(3))[0]):
+                x, y, w, h, encoding, length = struct.unpack(">HHHHiI", self.take(16))
+                if encoding != ZRLE:
+                    sys.exit(f"FAIL: the screen draws in encoding {encoding}, not the one asked for")
+                self.draw(x, y, w, h, self.unzip.decompress(self.take(length)))
+            self.pictures += 1
+        elif kind == 3:
+            length, = struct.unpack(">xxxi", self.take(7))
+            data = self.take(abs(length))
+            flags = struct.unpack(">I", data[:4])[0] if length < 0 else 0
+            if flags & CUT_CAPS:
+                self.cut(CUT_CAPS | CUT_ASK | CUT_TELL | CUT_GIVE | CUT_TEXT, struct.pack(">I", 0))
+            elif flags & CUT_ASK:
+                text = self.clip.encode() + b"\0"
+                self.cut(CUT_GIVE | CUT_TEXT, zlib.compress(struct.pack(">I", len(text)) + text))
+        elif kind == 150:
+            self.send(struct.pack(">BBHHHH", 150, 1, 0, 0, self.width, self.height))
+        elif kind == 248:
+            flags, length = struct.unpack(">xxxIB", self.take(8))
+            payload = self.take(length)
+            if flags & 1 << 31:
+                self.send(struct.pack(">BxxxIB", 248, flags & 7, length) + payload)
+        elif kind != 2:
+            sys.exit(f"FAIL: the screen's server sent a message of kind {kind}")
+        return True
+
+    def draw(self, x, y, w, h, data):
+        """Draws one rectangle of ZRLE: tiles of at most 64 by 64, each raw, of one colour, or by a palette or runs."""
+        at = 0
+        for top in range(y, y + h, 64):
+            for left in range(x, x + w, 64):
+                tw, th = min(64, x + w - left), min(64, y + h - top)
+                kind, at = data[at], at + 1
+                colours = kind & 127 if kind != 129 else 0
+                palette = [data[at + 3 * n:at + 3 * n + 3] for n in range(colours)]
+                at += 3 * colours
+                if kind == 0:
+                    rows, at = data[at:at + tw * th * 3], at + tw * th * 3
+                elif kind == 1:
+                    rows = palette[0] * (tw * th)
+                elif kind < 128:
+                    bits = 1 if kind == 2 else 2 if kind <= 4 else 4
+                    line, shifts, seen, rows = (tw * bits + 7) // 8, range(8 - bits, -1, -bits), {}, bytearray()
+                    for _ in range(th):
+                        row = bytearray()
+                        for byte in data[at:at + line]:
+                            if byte not in seen:
+                                seen[byte] = b"".join(palette[min(byte >> s & (1 << bits) - 1, kind - 1)] for s in shifts)
+                            row += seen[byte]
+                        rows += row[:tw * 3]
+                        at += line
+                else:
+                    rows = bytearray()
+                    while len(rows) < tw * th * 3:
+                        if kind == 128:
+                            colour, at, runs = data[at:at + 3], at + 3, True
+                        else:
+                            colour, runs, at = palette[data[at] & 127], data[at] > 127, at + 1
+                        run = 1
+                        while runs:
+                            run, runs, at = run + data[at], data[at] == 255, at + 1
+                        rows += colour * run
+                for n in range(th):
+                    to = ((top + n) * self.width + left) * 3
+                    self.pixels[to:to + tw * 3] = rows[n * tw * 3:(n + 1) * tw * 3]
+
+    def until(self, held, what, timeout_s=15):
+        """Takes what the server draws until `held` says so, and answers what it said."""
+        deadline = time.monotonic() + timeout_s
+        while not (said := held()):
+            if time.monotonic() > deadline or self.ended:
+                self.save("screen-failed.png")
+                sys.exit(f"FAIL: {what} never came on the screen (ended: {self.ended}); it is in screen-failed.png")
+            self.pump()
+        return said
+
+    def rest(self, seconds):
+        """Takes what the server draws for `seconds`."""
+        until = time.monotonic() + seconds
+        while (left := until - time.monotonic()) > 0:
+            self.pump(max(1, int(left * 1000)))
+
+    def spot(self, colour):
+        """Where `colour` is on the screen, as (left, top, right, bottom, its pixels), or None."""
+        colour, line = bytes.fromhex(colour), self.width * 3
+        left, right, rows, count = self.width, -1, [], 0
+        for y in range(self.height):
+            row = self.pixels[y * line:(y + 1) * line]
+            at = row.find(colour)
+            while at % 3 and at >= 0:
+                at = row.find(colour, at + 1)
+            if at < 0:
+                continue
+            rows.append(y)
+            last = row.rfind(colour)
+            left, right, count = min(left, at // 3), max(right, last // 3), count + row.count(colour)
+        return (left, rows[0], right, rows[-1], count) if rows else None
+
+    def covers(self, colour):
+        """How many pixels `colour` covers."""
+        found = self.spot(colour)
+        return found[4] if found else 0
+
+    def shows(self, colour, least):
+        """`spot`, once `colour` covers at least `least` pixels."""
+        return self.spot(colour) if self.covers(colour) >= least else None
+
+    def save(self, path):
+        """Writes the screen as a PNG."""
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        line = self.width * 3
+        rows = b"".join(b"\0" + self.pixels[y * line:(y + 1) * line] for y in range(self.height))
+        with open(path, "wb") as png:
+            png.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", self.width, self.height, 8, 2, 0, 0, 0))
+                      + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+    def cut(self, flags, body=b""):
+        self.send(struct.pack(">BxxxiI", 6, -4 - len(body), flags) + body)
+
+    def click(self, x, y):
+        self.send(b"".join(struct.pack(">BBHH", 5, down, x, y) for down in (0, 1, 0)))
+
+    def press(self, *keys):
+        """Presses keys together: a character of ASCII, or an X key symbol."""
+        held = [k if isinstance(k, int) else ord(k) for k in keys]
+        self.send(b"".join([struct.pack(">BBxxI", 4, 1, k) for k in held]
+                           + [struct.pack(">BBxxI", 4, 0, k) for k in reversed(held)]))
+
+    def type(self, text):
+        """Types `text` by its keys, which the screen's keyboard has for ASCII alone: for any other character the
+        server gives a key a new meaning as it comes, which Chrome learns too late and now and then types another. What
+        an input method or an accented key gives is pasted."""
+        for c in text:
+            self.press(c)
+
+    def paste(self, text):
+        """Puts `text` on the person's clipboard and pastes it; the server asks for it as the page takes it."""
+        self.clip = text
+        self.cut(CUT_TELL | CUT_TEXT)
+        self.press(CTRL, "v")
+
+    def close(self):
+        self.host.send({"t": "screenend", "id": self.id})
+        self.host.screens.pop(self.id)
+
+
+# The colours of what the pages below draw, each on nothing else on the screen, and the pages: a page whose list,
+# date, window and boxes a person uses, with a field; and one that Aqua uses under it, whose buttons open a window
+# and a box.
+GROUND, LISTED, OPENED, UNDER = "0b6e4f", "c71585", "ff7f0e", "5b3fd1"
+WIDGETS_PAGE = f"""<title>widgets</title><style>body{{margin:0;background:#{GROUND};height:100vh}}
+body>*{{position:absolute;top:40px;width:200px;height:30px;box-sizing:border-box}}</style>
+<select aria-label=List style="left:60px" onchange="document.title='chose '+value"><option>one
+<option value=two style="background:#{LISTED};color:#{LISTED}">two</select>
+<input type=date aria-label=Day value=2026-01-15 style="left:300px" onchange="document.title='dated '+value">
+<button style="left:540px" onclick="window.open('','','width=320,height=240').document.write('<title>opened</title>'+
+'<body style=background:#{OPENED}>')">Window</button>
+<button style="left:780px" onclick="document.title='said '+confirm('Stand clear?')">Box</button>
+<input id=f aria-label=Field autofocus style="left:60px;top:400px;width:900px" oninput="document.title='holds '+value">"""
+UNDER_PAGE = f"""<title>under</title><body style="margin:0;background:#{UNDER}"><h1 id=h>0</h1>
+<button onclick="h.textContent=+h.textContent+1">Count</button>
+<button onclick="window.open('','','width=320,height=240').document.write('<title>mine</title>')">Open</button>
+<button onclick="h.textContent=confirm('Shall I?')">Confirm</button><input aria-label=Note autofocus>"""
+# A page that is one link, which saves a file.
+DOWNLOAD_PAGE = f"""<title>loading</title><body style="background:#{GROUND}"><a id=a download=cyfr-saved.txt
+style="position:fixed;inset:0" onclick="document.title='saving'"></a>
+<script>a.href=URL.createObjectURL(new Blob(['kept']))</script>"""
+# A page that shows a box of each kind on a press, saying what it was answered, and one that asks before it is left.
+BOXES_PAGE = """<title>boxes</title><h1 id=h>none</h1>
+<button onclick="alert('The mill is closed.');h.textContent='alert done'">Alert</button>
+<button onclick="h.textContent='confirm '+confirm('Sell the grain?')">Confirm</button>
+<button onclick="h.textContent='prompt '+prompt('Which town?','North')">Prompt</button>
+<button onclick="onbeforeunload=e=>e.preventDefault();h.textContent='guarded'">Guard</button>"""
+
+
+def ground_of(s):
+    """Where the page of the ground's colour begins on the screen, once it shows."""
+    s.until(lambda: s.shows(GROUND, 400_000), "the person's page")
+    left, top, *_ = s.spot(GROUND)
+    return left, top
+
+
+def pressed(p, id, win):
+    """A person's screen brought to `win`, its page of the ground's colour pressed in the middle once it shows."""
+    s = Screen(p, id, win)
+    ground_of(s)
+    s.click(640, 500)
+    return s
+
+
+def buttons(p, ids, win, *names):
+    text = ok(p.ask(next(ids), win, "read"), f"the page in {win} is read")["text"]
+    return [ref_of(text, "button", name) for name in names]
+
+
+def person(stack, c):
+    """A person at the browser's screen while Aqua goes on beside them, over one session."""
+    p = Host(stack, c, BROWSER_HOME)
+    expect("error" not in p.hello(), "a session a person will watch says hello")
+    ids = iter(range(400, 900))
+    uid = home_uid(stack, BROWSER_HOME)
+
+    # ————— the whole browser is on the screen —————
+    ok(p.put_html(next(ids), "thr_person", WIDGETS_PAGE, "widgets"), "a page a person will use is put")
+    ok(p.put_html(next(ids), "thr_aqua", UNDER_PAGE, "under"), "a page Aqua will use is put")
+    s = Screen(p, next(ids), "thr_person")
+    expect((s.width, s.height) == (1280, 900), "the screen is 1280 by 900", [s.width, s.height])
+    x, y = ground_of(s)
+    expect(s.spot(UNDER) is None and x == 0 and 60 < y < 160,
+           "the window asked for is on top, whole, under Chrome's tabs and address bar", [x, y, s.spot(UNDER)])
+
+    s.click(x + 160, y + 55)
+    row = s.until(lambda: s.shows(LISTED, 1000), "the dropdown's list")
+    s.click((row[0] + row[2]) // 2, (row[1] + row[3]) // 2)
+    chose = titled(p, "thr_person", "chose ", ids, [])
+    expect(chose == "two", "a person opens a dropdown's list on the screen and chooses from it", chose)
+
+    before = s.until(lambda: s.shows(GROUND, 400_000), "the page, its list gone")[4]
+    s.click(x + 485, y + 55)
+    s.until(lambda: s.covers(GROUND) < before - 40_000, "the date's calendar over the page")
+    s.press(RIGHT)
+    s.press(ENTER)
+    dated = titled(p, "thr_person", "dated ", ids, [])
+    expect(dated == "2026-01-16", "a person opens a date's calendar on the screen and picks the next day", dated)
+
+    s.until(lambda: s.covers(GROUND) > before - 2_000, "the page, its calendar gone")
+    s.click(x + 640, y + 55)
+    left, top, right, bottom, _ = s.until(lambda: s.shows(GROUND, 300_000) and s.shows(OPENED, 60_000),
+                                          "the window the page opened, over the page")
+    expect(right - left > 280 and bottom - top > 150,
+           "a window the page opens on the person's press is on the screen", [left, top, right, bottom])
+    s.press(CTRL, "w")
+    s.until(lambda: s.spot(OPENED) is None, "the opened window's end")
+
+    before = s.until(lambda: s.shows(GROUND, before - 2_000), "the page alone")[4]
+    s.click(x + 880, y + 55)
+    s.until(lambda: s.covers(GROUND) < before - 20_000, "the page's box")
+    s.press(ENTER)
+    s.until(lambda: s.covers(GROUND) > before - 2_000, "the page, its box gone")
+    said = titled(p, "thr_person", "said ", ids, [])
+    expect(said == "true", "a person answers a page's box on the screen", said)
+
+    # ————— every letter lands —————
+    def field():
+        s.click(x + 400, y + 415)
+        s.press(CTRL, "a")
+
+    field()
+    s.type("The Mill (No. 3) sells @ 12% & more: ~$5!")
+    eventually(lambda: titled(p, "thr_person", "holds ", ids, []) == "The Mill (No. 3) sells @ 12% & more: ~$5!",
+               "what a person types to be in the page's field")
+    field()
+    words = ["Grüße,", "汉字", "かな", "한글", " — ünï ✓", "谷の新聞" * 100]
+    for n, word in enumerate(words):
+        s.paste(word)
+        whole = "".join(words[:n + 1])
+        eventually(lambda: (s.rest(0.1), titled(p, "thr_person", "holds ", ids, []) == whole)[1],
+                   f"text in another language, {len(word)} characters pasted as an input method gives it, to be in the field")
+    print("proof: typed and pasted text, Chinese, Japanese and Korean among it, is in the page's field", flush=True)
+
+    # The person types on, twenty letters a second, so the letters fall before, in and after each of Aqua's steps.
+    field()
+    typed, last = [], [0.0]
+
+    def letter():
+        if time.monotonic() - last[0] < 0.05:
+            return
+        last[0] = time.monotonic()
+        typed.append("abcdefghijklmnopqrstuvwxyz"[len(typed) % 26])
+        s.press(typed[-1])
+
+    p.meanwhile = letter
+    ok(p.put_html(next(ids), "thr_aqua2", UNDER_PAGE, "under"), "Aqua opens a window beside the typing person")
+    count, opens, asks = buttons(p, ids, "thr_aqua2", "Count", "Open", "Confirm")
+    for ref in (count, opens, count):
+        ok(p.ask(next(ids), "thr_aqua2", "click", {"ref": ref}), "Aqua clicks in it")
+    text = ok(p.ask(next(ids), "thr_aqua2", "read"), "Aqua reads it")["text"]
+    expect('heading "2"' in text, "Aqua's clicks landed in its own window", text)
+    ok(p.ask(next(ids), "thr_aqua2", "type", {"ref": ref_of(text, "textbox", "Note"), "text": "Aqua's own"}),
+       "Aqua types in it")
+    ok(p.ask(next(ids), "thr_aqua2", "screenshot"), "Aqua takes its picture")
+    refused(p.ask(next(ids), "thr_aqua2", "click", {"ref": asks}), "dialog", "Aqua's click meets the box it opened")
+    ok(p.ask(next(ids), "thr_aqua2", "key", {"key": "Escape"}), "Aqua dismisses it")
+    text = ok(p.ask(next(ids), "thr_aqua2", "read"), "Aqua reads it again")["text"]
+    ok(p.ask(next(ids), "thr_aqua2", "close"), "Aqua closes it")
+    p.meanwhile = None
+    expect('heading "false"' in text and '"Note" = "Aqua\'s own"' in text, "Aqua's text and answer are its own", text)
+    s.rest(1)
+    held = titled(p, "thr_person", "holds ", ids, [])
+    expect(len(typed) > 20 and held == "".join(typed),
+           "every letter a person types while Aqua opens, clicks, types, reads, photographs, answers a box and closes "
+           "another window is in the person's own", [held, "".join(typed)])
+    expect(s.covers(GROUND) > 400_000 and not s.covers(UNDER), "and their page stays on top")
+    print(f"proof: {len(typed)} letters typed beside Aqua's work, all of them the person's", flush=True)
+
+    # ————— a covered window is as quick —————
+    def took(win):
+        """The middle of five times a click, and a screenshot, take in `win`."""
+        ref, = buttons(p, ids, win, "Count")
+        times = {"click": [], "screenshot": []}
+        for op, args in (("click", {"ref": ref}), ("screenshot", {})) * 5:
+            started = time.monotonic()
+            ok(p.ask(next(ids), win, op, args), f"a {op} in {win}")
+            times[op].append(time.monotonic() - started)
+        return {op: sorted(each)[2] for op, each in times.items()}
+
+    covered = took("thr_aqua")
+    s.close()
+    s = Screen(p, next(ids), "thr_aqua")
+    s.until(lambda: s.shows(UNDER, 400_000), "Aqua's window, brought to the front")
+    uncovered = took("thr_aqua")
+    print(f"measure: covered, a click took {covered['click']:.3f} s and a screenshot {covered['screenshot']:.3f} s; "
+          f"uncovered, {uncovered['click']:.3f} s and {uncovered['screenshot']:.3f} s", flush=True)
+    expect(all(covered[op] < uncovered[op] + 0.5 for op in covered),
+           "a click and a screenshot in a covered window take no longer than in an uncovered one", [covered, uncovered])
+
+    # ————— one viewer at a time, and its bytes —————
+    newer = Screen(p, next(ids), "thr_person")
+    eventually(lambda: (p.read(200), s.ended)[1], "the older viewer to be told it ended")
+    ground_of(newer)
+    s.host.screens.pop(s.id)
+    s = newer
+    ok(p.put_html(next(ids), "thr_person", ANIMATED_PAGE, "animated"), "a page that changes every frame is put")
+    s.rest(1)
+    started, first, calls, pieces = time.monotonic(), s.pictures, p.calls, s.taken
+    s.rest(5)
+    lasted = time.monotonic() - started
+    print(f"measure: a page that changes every frame: {(s.pictures - first) / lasted:.1f} pictures a second, in "
+          f"{(s.taken - pieces) / lasted:.0f} messages and {(p.calls - calls) / lasted:.0f} calls of the service a second",
+          flush=True)
+    expect(s.pictures - first > 5, "the screen follows a page that changes every frame", s.pictures - first)
+
+    # With the host silent, on the screen and on a response beside it, the driver prints less than the session's tail.
+    ok(p.put_html(next(ids), "thr_long", megabyte_page(), "long"), "a page of about a megabyte is put beside it")
+    ok(p.put_html(next(ids), "thr_person", NOISE_PAGE, "noise"), "a page of noise is put under the screen")
+    drawn = s.pictures
+    s.until(lambda: s.pictures > drawn + 5, "the noise")
+    asked, s.holding = next(ids), True
+    s.acknowledge()
+    before, taken = p.printed, s.taken
+    p.send({"t": "req", "id": asked, "win": "thr_long", "op": "read", "args": {}})
+    p.quiet(4, lambda m: False)
+    expect(p.printed - before < TAIL_BYTES and s.taken - taken == SCREEN["in_flight"]
+           and [m["seq"] for m in p.inbox if m["t"] == "res" and m["id"] == asked] == [0],
+           "with the host acknowledging nothing, the screen stops at its bound, a response after its first chunk, and "
+           "both are within the session's tail", [p.printed - before, s.taken - taken])
+    print(f"measure: unacknowledged, a screen and a response printed {p.printed - before} bytes of the tail's "
+          f"{TAIL_BYTES}", flush=True)
+    s.holding = False
+    s.acknowledge()
+    drawn = s.pictures
+    p.inbox = [m for m in p.inbox if m["t"] != "res"]
+    p.send({"t": "again", "id": asked, "seq": 0})
+    text = ok(p.response(asked)[0], "the response beside the screen")["text"]
+    expect("Paragraph 11999:" in text, "asked again, the response beside the screen arrives whole")
+    s.until(lambda: s.pictures > drawn + 3, "the next pictures, once acknowledged")
+    ok(p.ask(next(ids), "thr_long", "close"), "the long page is closed")
+
+    # ————— how soon a press shows —————
+    ok(p.put_html(next(ids), "thr_person", PRESS_PAGE, "press"), "a page that changes on a press is put")
+    delays, colour = [], "0080ff"
+    s.until(lambda: s.shows("ff8000", 400_000), "the page before a press")
+    for _ in range(10):
+        s.rest(0.3)
+        pressed = time.monotonic()
+        s.click(640, 500)
+        at = (500 * s.width + 400) * 3  # beside the pointer, which the server draws
+        s.until(lambda: s.pixels[at:at + 3] == bytes.fromhex(colour), "the press on the screen")
+        delays.append((time.monotonic() - pressed) * 1000)
+        colour = "ff8000" if colour == "0080ff" else "0080ff"
+    delays.sort()
+    print(f"measure: a press showed on the screen in {delays[5]:.0f} ms (the middle of 10), {delays[-1]:.0f} ms at most, "
+          "both carried over the session", flush=True)
+
+    # ————— what a person's address bar reaches —————
+    def goes(address, titles, what):
+        s.press(CTRL, "l")
+        s.rest(0.3)  # the address bar has the keyboard a moment after its key
+        s.type(address)
+        s.press(ENTER)
+        page = {}
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            s.rest(0.3)
+            page = p.ask(next(ids), "thr_person", "read").get("ok", {})
+            if titles(page):
+                return
+        sys.exit(f"FAIL: {what}: {page}")
+
+    for address in ("file:///etc/passwd", "chrome://settings", "view-source:https://example.com/"):
+        goes(address, lambda page: "blocked" in page.get("text", "").lower() and "root:" not in page["text"],
+             f"an address bar is refused {address}")
+    if os.environ.get("CYFR_TEST_OFFLINE") == "1":
+        print("skip: an address bar's public page needs the public network (CYFR_TEST_OFFLINE=1)", flush=True)
+    else:
+        goes("https://example.com/", lambda page: page.get("title") == "Example Domain",
+             "a person opens a public page from the address bar")
+    ok(p.put_html(next(ids), "thr_person", DOWNLOAD_PAGE, "download"), "a page that saves a file is put")
+    ground_of(s)
+    s.click(640, 500)
+    expect(titled(p, "thr_person", "saving", ids, []) == "", "a person presses its link")
+    s.rest(2)
+    saved = as_home(stack, BROWSER_HOME, f"find {home_of(OWNER, BROWSER_HOME)} -name 'cyfr-saved*'", "what was saved").split()
+    expect(saved == [], "a page a person uses saves no file", saved)
+    s.close()
+
+    # ————— boxes with nobody watching —————
+    ok(p.put_html(next(ids), "thr_boxes", BOXES_PAGE, "boxes"), "a page with a box of each kind is put")
+    alert, confirm, prompt, guard = buttons(p, ids, "thr_boxes", "Alert", "Confirm", "Prompt", "Guard")
+    for ref, quoted, key, then in ((alert, "The mill is closed.", "Enter", "alert done"),
+                                   (confirm, "Sell the grain?", "Escape", "confirm false"),
+                                   (prompt, "Which town?", "Enter", "prompt North")):
+        started = time.monotonic()
+        met = p.ask(next(ids), "thr_boxes", "click", {"ref": ref})
+        refused(met, "dialog", f"a click that opens the box {quoted!r} is answered by a refusal")
+        for op in ("read", "screenshot"):
+            refused(p.ask(next(ids), "thr_boxes", op), "dialog", f"a {op} under it is refused too")
+        lasted = time.monotonic() - started
+        expect(lasted < 5 and all(word in met["error"]["message"] for word in (quoted, "key Enter accepts", "key Escape dismisses")),
+               "each at once, quoting the box and how it is answered", [lasted, met])
+        ok(p.ask(next(ids), "thr_boxes", "key", {"key": key}), f"the key {key} answers it")
+        text = ok(p.ask(next(ids), "thr_boxes", "read"), "the page is read again")["text"]
+        expect(f'heading "{then}"' in text, f"and the page goes on with the answer {then!r}", text)
+    ok(p.ask(next(ids), "thr_boxes", "click", {"ref": guard}), "the page will ask before it is left")
+    met = p.put_html(next(ids), "thr_boxes", ONE_PAGE, "one")
+    refused(met, "dialog", "a page put over one that asks to stay meets its box")
+    ok(p.ask(next(ids), "thr_boxes", "key", {"key": "Escape"}), "the key Escape stays")
+    text = ok(p.ask(next(ids), "thr_boxes", "read"), "the page is read")["text"]
+    expect('heading "guarded"' in text, "the page stays", text)
+    refused(p.put_html(next(ids), "thr_boxes", ONE_PAGE, "one"), "dialog", "put again, it asks again")
+    ok(p.ask(next(ids), "thr_boxes", "key", {"key": "Enter"}), "the key Enter leaves")
+    ok(p.put_html(next(ids), "thr_boxes", ONE_PAGE, "one"), "a page is put in its place")
+
+    # Its end leaves nothing: Chrome, the screen's server and its window manager go with the driver.
+    names = {os.path.basename(each["cmd"].split(" ", 1)[0]) for each in stack.under_uid(uid)}
+    expect({"Xtigervnc", "fvwm"} <= names, "the screen's server and window manager run under the browser's uid", names)
+    p.close()
+    eventually(lambda: not stack.under_uid(uid), "the watched session's processes to end")
 
 
 # A profile the full Chrome made (Chrome for Testing 158.0.8127.36, --headless, set to continue where it left off) that
@@ -964,50 +1513,20 @@ document.title = 'kind ' + JSON.stringify(Object.assign(eval(READ), {ua: navigat
 
 
 def own_agent(image):
-    """The User-Agent the image's headless shell gives itself, read by the shell alone in a container of the image of
-    its own with no network, a page of no origin writing its navigator.userAgent, with Chrome in place of
-    HeadlessChrome: the name every surface of the browser reads and sends."""
-    dom = imagesuite.read_output(imagesuite.run(
-        "docker", "run", "--rm", "--network", "none", "--read-only", "--tmpfs", "/tmp", "-e", "HOME=/tmp",
-        "--entrypoint", CHROMIUM, image, "--no-sandbox", "--disable-dev-shm-usage", "--user-data-dir=/tmp/profile",
-        "--dump-dom", "data:text/html,<script>document.write(navigator.userAgent)</script>", check=False, timeout=120),
-        "the shell's own User-Agent")
-    own = dom.partition("<body>")[2].partition("</body>")[0]
-    expect("HeadlessChrome/" in own, "the shell alone names itself HeadlessChrome in its User-Agent", dom)
-    return own.replace("HeadlessChrome/", "Chrome/")
-
-
-# What the browser's driver never holds at its start reads only Chrome's own: its brands with HeadlessChrome, and the
-# high-entropy hints Chrome blanks under its --user-agent switch (apps/locus/keeper/cmd/cyfr-browser/agent.go).
-BLANK_HINTS = {"architecture": "", "bitness": "", "formFactors": [], "uaFullVersion": ""}
-
-
-def unheld_service_worker(image, agent):
-    """A service worker at its first read, under the switch the driver's Chrome runs by, `agent`: no page the driver
-    shows can register one (a put page's registration is refused, and a session reaches no other origin of the
-    suite's own), so the shell runs alone with that switch, on an origin of agent-probe.mjs's own in a container of
-    the image with no network. It reads navigator.userAgent as `agent` and sends it, its script's request among them,
-    and reads Chrome's own brands, HeadlessChrome among them, and blank high-entropy hints (person.go)."""
-    probe_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-probe.mjs")
-    out = imagesuite.read_output(imagesuite.run(
-        "docker", "run", "--rm", "--network", "none", "--read-only", "--tmpfs", "/tmp", "-e", "HOME=/tmp",
-        "-v", f"{probe_file}:/agent-probe.mjs:ro", "--entrypoint", "node", image, "/agent-probe.mjs", CHROMIUM, agent,
-        check=False, timeout=120), "what a service worker reads of the browser's name")
-    reading = json.loads(out).get("service") or {}
-    print(f"measure: a service worker at its first read: {json.dumps(reading)}", flush=True)
-    expect(reading.get("agent") == agent and reading.get("header") == agent and reading.get("script") == agent,
-           "a service worker under the driver's switch reads navigator.userAgent as the browser's from its first read, "
-           "and its script's request and its own send it", [reading, agent])
-    expect("HeadlessChrome" in reading.get("brands", []) and blank_hints(reading.get("hints")),
-           "a service worker at its first read reads Chrome's own brands, HeadlessChrome among them, and blank "
-           "high-entropy hints, its full versions among them", reading)
+    """The User-Agent the image's Chromium gives itself, which holds its major version alone, and its whole version,
+    as the program says it."""
+    version = imagesuite.read_output(imagesuite.run(
+        "docker", "run", "--rm", "--network", "none", "--entrypoint", CHROMIUM, image, "--product-version",
+        check=False, timeout=60), "Chromium's own version").strip()
+    return (f"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version.split('.')[0]}.0.0.0 "
+            "Safari/537.36"), version
 
 
 # A page whose first click opens a window it writes into, which reads navigator.userAgent, userAgentData's brand names
 # and its high-entropy client hints, sends a public request marked kind-popup-<token> and tells its opener, which titles
 # itself with it; and whose second click opens a window on a public address marked kind-popupnav-<token>, and titles
 # itself "opened" once that window holds a document of another origin, or after eight seconds.
-POPUP_KIND_PAGE = r"""<title>popup</title><body style='margin:0'><div style='width:100vw;height:100vh' onclick='popup()'></div>
+POPUP_KIND_PAGE = r"""<title>popup</title><body style='margin:0;background:#0b6e4f'><div style='width:100vw;height:100vh' onclick='popup()'></div>
 <script>const token = Math.random().toString(36).slice(2); let clicks = 0;
 addEventListener('message', e => { document.title = 'popup ' + JSON.stringify(Object.assign(e.data, {token})) });
 function navigated(w, since) { let away = false; try { w.location.href } catch (e) { away = true }
@@ -1022,22 +1541,12 @@ function popup() { if (++clicks === 2) { navigated(window.open('https://example.
       brandNames: navigator.userAgentData.brands.map(b => b.brand), hints}, '*'))<\/script>`); w.document.close() }</script>"""
 
 
-def blank_hints(hints):
-    """Whether `hints` are the high-entropy client hints Chrome gives a surface the driver did not name under its
-    --user-agent switch, as measured: an architecture, bitness, form factors and full version that are blank, and the
-    full versions of Chromium and HeadlessChrome blank in fullVersionList."""
-    hints = hints if isinstance(hints, dict) else {}
-    full = {b.get("brand"): b.get("version") for b in hints.get("fullVersionList") or []}
-    return ({k: hints.get(k) for k in BLANK_HINTS} == BLANK_HINTS
-            and {k: full.get(k) for k in ("Chromium", "HeadlessChrome")} == {"Chromium": "", "HeadlessChrome": ""})
-
-
 HINTS = ("architecture", "bitness", "formFactors", "fullVersionList", "uaFullVersion")
 
 
 def named_hints(hints, page):
-    """Whether `hints` are the shell's own high-entropy client hints whole, as the page of the same browser reads them
-    (`page`, which holds them all): each of HINTS the same, the full versions without HeadlessChrome."""
+    """Whether `hints` are Chromium's own high-entropy client hints whole, as the page of the same browser reads them
+    (`page`, which holds them all): each of HINTS the same."""
     hints = hints if isinstance(hints, dict) else {}
     return (all(page.get(k) not in (None, "", []) for k in HINTS) and {k: hints.get(k) for k in HINTS}
             == {k: page.get(k) for k in HINTS})
@@ -1073,15 +1582,12 @@ PERSON_DATE = "2026/1/15 21:00:00"
 def browser_kind(stack, c, uid):
     """What a site reads to tell a browser's kind, in a first window and a later one: the page's navigator.userAgent,
     userAgentData's brands and full versions and navigator.webdriver, and a public request's User-Agent and Sec-CH-UA
-    headers as Chrome's own network log records them. None says Headless: the headless shell names itself as the
-    Chromium it is, its own brands without HeadlessChrome at its own version, and navigator.webdriver reads false."""
-    agent = own_agent(stack.image)
+    headers as Chrome's own network log records them. Each is what a Chromium a person runs says: none says Headless,
+    and navigator.webdriver reads false."""
+    agent, version = own_agent(stack.image)
     log = f"{home_of(OWNER, BROWSER_HOME)}/kind-netlog.json"
     k = Host(stack, c, BROWSER_HOME, ["--net-log", log] + PERSON["argv"])
     expect("error" not in k.hello(), "a session that logs Chrome's network, started with its person, says hello")
-    expect(any(f"--user-agent={agent} " in p["cmd"] + " " for p in chrome_processes(stack, uid)),
-           "Chrome runs by the switch --user-agent naming the shell's own User-Agent with Chrome in place of "
-           "HeadlessChrome", [p["cmd"] for p in chrome_processes(stack, uid)])
     offline = os.environ.get("CYFR_TEST_OFFLINE") == "1"
     ids, seen, read = iter(range(9000, 9100)), [], {}
     for win in ("thr_kind_first", "thr_kind_later"):
@@ -1091,18 +1597,12 @@ def browser_kind(stack, c, uid):
             ok(k.ask(next(ids), win, "open", {"url": f"https://example.com/?{win}"}), f"a public page opens in {win}")
     # A window the page opens, on the person's click.
     ok(k.put_html(next(ids), "thr_kind_popup", POPUP_KIND_PAGE, "popup"), "a page that opens a window on a click is put")
-    cast = next(ids)
-    ok(k.ask(cast, "thr_kind_popup", "cast", {"width": 1280, "height": 720}), "the page is cast")
-    first = k.image(cast, "the page's first image")
-    k.send({"t": "seen", "id": cast, "seq": first["seq"]})
-    k.send({"t": "input", "id": cast, "evs": [{"k": "mouse", "type": t, "x": 0.5, "y": 0.5, "button": "left",
-                                               "clicks": 1, "mods": 0} for t in ("down", "up")]})
+    s = pressed(k, next(ids), "thr_kind_popup")
     popup = json.loads(titled(k, "thr_kind_popup", "popup ", ids, seen, 30))
-    k.send({"t": "input", "id": cast, "evs": [{"k": "mouse", "type": t, "x": 0.5, "y": 0.5, "button": "left",
-                                               "clicks": 1, "mods": 0} for t in ("down", "up")]})
+    # The window came as a tab over the page, which a person asks for again.
+    s = pressed(k, next(ids), "thr_kind_popup")
     away = json.loads(titled(k, "thr_kind_popup", "opened ", ids, seen, 30))
-    k.send({"t": "uncast", "id": cast})
-    k.drop_images()
+    s.close()
     k.close()
     eventually(lambda: not stack.under_uid(uid), "that session's processes to end")
     text = as_home(stack, BROWSER_HOME, f"cat {log}", "Chrome's network log")
@@ -1117,11 +1617,11 @@ def browser_kind(stack, c, uid):
         full = dict((b["brand"], b["version"]) for b in seen_by_page["fullVersionList"])
         expect("Chrome/" in seen_by_page["ua"] and len(names) == 2 and names[1] == "Chromium"
                and names == [b["brand"] for b in seen_by_page["fullVersionList"]]
-               and seen_by_page["ua"].split("Chrome/")[1].split(" ")[0] == full["Chromium"],
-               f"the page in {win} reads the shell's own brands, its own GREASE and Chromium at its own version, "
-               "without HeadlessChrome", seen_by_page)
-        expect(seen_by_page["ua"] == agent, f"the page in {win} reads navigator.userAgent as the shell's own, Chrome in "
-               "place of HeadlessChrome", [seen_by_page["ua"], agent])
+               and full["Chromium"] == version,
+               f"the page in {win} reads Chromium's own brands, its own GREASE and Chromium at its own version",
+               [seen_by_page, version])
+        expect(seen_by_page["ua"] == agent, f"the page in {win} reads navigator.userAgent as Chromium's own",
+               [seen_by_page["ua"], agent])
         expect(seen_by_page["webdriver"] is False, f"the page in {win} reads navigator.webdriver false", seen_by_page)
         expect(offline or sent[win], f"the public request from {win} is in Chrome's network log", sent)
         expect(offline or all(request.get("user-agent") == agent for request in sent[win]),
@@ -1129,6 +1629,7 @@ def browser_kind(stack, c, uid):
         expect(offline or all(names[0] in request.get("sec-ch-ua", "") and '"Chromium"' in request["sec-ch-ua"]
                               for request in sent[win]),
                f"the public request from {win} carries the same brands in Sec-CH-UA", sent)
+    readings = [read, popup, sent]
     person, tag = PERSON["person"], PERSON["person"]["locale"]
     wanted = {"language": tag, "languages": PERSON["languages"], "timeZone": person["time_zone"], "locale": tag,
               "date": PERSON_DATE, "offset": PERSON_OFFSET}
@@ -1137,50 +1638,36 @@ def browser_kind(stack, c, uid):
         for surface in ("page", "frame", "worker", "nested", "shared"):
             reading = seen_by_page if surface == "page" else seen_by_page[surface]
             expect(isinstance(reading, dict) and reading.get("agent") == agent,
-                   f"the {surface} of the page in {win} reads navigator.userAgent as the shell's own, Chrome in place of "
-                   "HeadlessChrome", [surface, reading, agent])
+                   f"the {surface} of the page in {win} reads navigator.userAgent as Chromium's own",
+                   [surface, reading, agent])
             expect(reading.get("brandNames") == names, f"the {surface} of the page in {win} reads the page's "
-                   "brands, without HeadlessChrome", [surface, reading, names])
+                   "brands", [surface, reading, names])
             if surface == "shared":
                 expect(named_hints(reading.get("hints"), seen_by_page["hints"]),
-                       f"the shared worker of the page in {win} reads the shell's own high-entropy hints whole, without "
-                       "HeadlessChrome", [surface, reading, seen_by_page["hints"]])
-                expect(reading.get("language") == "en-US" and reading.get("languages") == ["en-US"],
-                       f"the shared worker of the page in {win} reads Chrome's own en-US as navigator.language and "
-                       "navigator.languages, which its locale does not set", [surface, reading])
-            # A shared worker's navigator reads Chrome's own language, held at its start or not (person.go).
-            asked = {k: v for k, v in wanted.items() if surface != "shared" or k not in ("language", "languages")}
-            expect(isinstance(reading, dict) and {k: reading.get(k) for k in asked} == asked,
-                   f"the {surface} of the page in {win} reads " +
-                   ("" if surface == "shared" else "the person's language as navigator.language and "
-                    "navigator.languages, exactly as reported, ") +
-                   "their zone and locale in Intl, a Date's offset and how it formats a date", [surface, reading, asked])
+                       f"the shared worker of the page in {win} reads Chromium's own high-entropy hints whole",
+                       [surface, reading, seen_by_page["hints"]])
+            expect(isinstance(reading, dict) and {k: reading.get(k) for k in wanted} == wanted,
+                   f"the {surface} of the page in {win} reads the person's language as navigator.language and "
+                   "navigator.languages, exactly as reported, their zone and locale in Intl, a Date's offset and how it "
+                   "formats a date", [surface, reading, wanted])
             marked = [] if offline else request_headers(text, f"?kind-{'dedicated' if surface == 'worker' else surface}-"
                                                               f"{seen_by_page['token']}")
             expect(offline or (marked and all(request.get("accept-language") == PERSON["accept_language"]
                                               for request in marked)),
-                   f"the public request of the {surface} of the page in {win} carries the person's language, exactly "
-                   "as reported, as its Accept-Language", [surface, marked])
+                   f"the public request of the {surface} of the page in {win} carries the person's language as its "
+                   "Accept-Language, as Chrome sends it", [surface, marked])
             expect(offline or all(request.get("user-agent") == agent for request in marked),
-                   f"the public request of the {surface} of the page in {win} sends the shell's own User-Agent, Chrome "
-                   "in place of HeadlessChrome", [surface, marked, agent])
-            if surface == "shared":
-                expect(offline or all("sec-ch-ua" not in request for request in marked),
-                       f"the public request of the shared worker of the page in {win} sends no Sec-CH-UA",
-                       [surface, marked])
-            else:
-                expect(offline or all("HeadlessChrome" not in request.get("sec-ch-ua", "") for request in marked),
-                       f"the public request of the {surface} of the page in {win} sends no HeadlessChrome in "
-                       "Sec-CH-UA", [surface, marked])
+                   f"the public request of the {surface} of the page in {win} sends Chromium's own User-Agent",
+                   [surface, marked, agent])
+            readings.append(marked)
         xframe = seen_by_page["xframe"]
         marked = [] if offline else request_headers(text, f"?kind-xframe-{seen_by_page['token']}")
+        readings.append(marked)
         expect(isinstance(xframe, dict) and xframe.get("agent") == agent and xframe.get("brandNames") == names
-               and (offline or (marked and all(request.get("user-agent") == agent
-                                               and "HeadlessChrome" not in request.get("sec-ch-ua", "")
-                                               for request in marked))),
-               f"the sandboxed frame of the page in {win}, another site, reads navigator.userAgent as the shell's own, "
-               "Chrome in place of HeadlessChrome, and the page's brands, and its public request sends that "
-               "User-Agent and no HeadlessChrome in Sec-CH-UA", [xframe, marked, agent])
+               and {k: xframe.get(k) for k in wanted} == wanted
+               and (offline or (marked and all(request.get("user-agent") == agent for request in marked))),
+               f"the sandboxed frame of the page in {win}, another site, reads navigator.userAgent as Chromium's own, "
+               "the page's brands and the person's language, zone and locale, and its public request sends that User-Agent", [xframe, marked, agent])
         expect(seen_by_page["dejavu"] is True and seen_by_page["emoji"] is True,
                f"the page in {win} renders an ordinary font and a colour emoji", seen_by_page)
         expect(offline or all(request.get("accept-language") == PERSON["accept_language"] for request in sent[win]),
@@ -1189,26 +1676,24 @@ def browser_kind(stack, c, uid):
     marked = [] if offline else request_headers(text, f"?kind-popup-{popup.get('token')}")
     expect(popup.get("agent") == agent and (offline or (marked and all(request.get("user-agent") == agent
                                                                       for request in marked))),
-           "a window a page opened on a click reads navigator.userAgent as the shell's own, Chrome in place of "
-           "HeadlessChrome, and its public request sends it", [popup, marked, agent])
+           "a window a page opened on a click reads navigator.userAgent as Chromium's own, and its public "
+           "request sends it", [popup, marked, agent])
     expect(popup.get("brandNames") == names and named_hints(popup.get("hints"), read["thr_kind_first"]["hints"])
            and (offline or all(names[0] in request.get("sec-ch-ua", "") and '"Chromium"' in request["sec-ch-ua"]
-                               and "HeadlessChrome" not in request["sec-ch-ua"] for request in marked)),
-           "a window a page opened reads the page's brands and the shell's own high-entropy hints whole, without "
-           "HeadlessChrome, and its public request sends those brands in Sec-CH-UA", [popup, marked, names])
+                               for request in marked)),
+           "a window a page opened reads the page's brands and Chromium's own high-entropy hints whole, and its "
+           "public request sends those brands in Sec-CH-UA", [popup, marked, names])
     # A window opened on an address: its first navigation is the first request it makes.
     navigation = [] if offline else request_headers(text, f"?kind-popupnav-{popup.get('token')}")
     expect(away.get("away") is True and (offline or (navigation and all(
         request.get("user-agent") == agent and names[0] in request.get("sec-ch-ua", "")
-        and '"Chromium"' in request["sec-ch-ua"] and "HeadlessChrome" not in request["sec-ch-ua"]
+        and '"Chromium"' in request["sec-ch-ua"]
         for request in navigation))),
-           "a window a page opened on a public address sends, on its first navigation, the shell's own User-Agent, "
-           "Chrome in place of HeadlessChrome, and the page's brands in Sec-CH-UA", [away, navigation, agent])
-    checked = read
-    expect("headless" not in json.dumps([checked, popup, sent]).lower(),
-           "no page or request reads Headless in the User-Agent, the client hints or userAgentData, in the first "
-           "window or a later one", [checked, sent])
-    unheld_service_worker(stack.image, agent)
+           "a window a page opened on a public address sends, on its first navigation, Chromium's own User-Agent "
+           "and the page's brands in Sec-CH-UA", [away, navigation, agent])
+    expect("headless" not in json.dumps(readings + [marked, navigation]).lower(),
+           "no page, worker or request reads Headless in the User-Agent, the client hints or userAgentData, in the "
+           "first window, a later one or one a page opened", readings)
 
 
 def pages(stack, c, uid):
@@ -1269,7 +1754,7 @@ def pages(stack, c, uid):
     # image's language and UTC.
     ok(p.put_html(next(ids), "thr_own", KIND_PAGE, "own"), "a page that reads the browser's language is put")
     own = json.loads(titled(p, "thr_own", "kind ", ids, seen))
-    expect(own["language"] == "en-US" and own["languages"] == ["en-US"] and own["timeZone"] in ("UTC", "Etc/UTC")
+    expect(own["language"] == "en-US" and own["languages"] == ["en-US", "en"] and own["timeZone"] in ("UTC", "Etc/UTC")
            and own["offset"] == 0 and own["locale"] == "en-US",
            "with no person, the page reads Chrome's own language, its locale in Intl and UTC", own)
 
@@ -1310,15 +1795,9 @@ def pages(stack, c, uid):
 
     # A site in another window: a window the driver did not put, of the page's own origin, opened by the person's click.
     ok(p.put_html(next(ids), "thr_popup", POPUP_PAGE, "popup"), "a page that opens a window on a click is put")
-    cast = next(ids)
-    ok(p.ask(cast, "thr_popup", "cast", {"width": 1280, "height": 720}), "the page is cast")
-    first = p.image(cast, "the page's first image")
-    p.send({"t": "seen", "id": cast, "seq": first["seq"]})
-    p.send({"t": "input", "id": cast, "evs": [{"k": "mouse", "type": t, "x": 0.5, "y": 0.5, "button": "left",
-                                               "clicks": 1, "mods": 0} for t in ("down", "up")]})
+    s = pressed(p, next(ids), "thr_popup")
     opened = titled(p, "thr_popup", "popup ", ids, seen, 30)
-    p.send({"t": "uncast", "id": cast})
-    p.drop_images()
+    s.close()
     expect(opened == "rejected TypeError" and "popup" not in [json.loads(m["text"]).get("from") for m in seen],
            "a call from a window the driver did not put, of the reserved origin, is not passed up", [opened, seen])
 
@@ -1418,7 +1897,7 @@ def in_image(stack, c):
     person installs comes first on a kept program's PATH, and never in place of CYFR's own executables."""
     machine = imagesuite.read_output(stack.exec("uname -m"), "the box's machine").strip()
     expect(elf_machine(stack, CHROMIUM) == ELF_MACHINE.get(machine),
-           f"the image holds Debian's Chromium headless shell, built for this box's {machine}", CHROMIUM)
+           f"the image holds Debian's Chromium, built for this box's {machine}", CHROMIUM)
 
     # The browser's first window, under a row that reaches no public host.
     started = time.monotonic()
@@ -1536,21 +2015,62 @@ def ended_before_ready(stack, c):
 
 
 def first_start(stack, c):
-    """The browser's first start names itself as the shell's own User-Agent, Chrome in place of HeadlessChrome, and
-    loads a public page."""
+    """The browser's first start names itself as Chromium does, shows its page on a person's screen, and loads a
+    public page."""
     b = Host(stack, c, BROWSER_HOME)
     hello = b.hello()
     expect("error" not in hello, "the browser's first start says hello", hello)
     ids, seen = iter(range(2, 100)), []
     ok(b.put_html(next(ids), "thr_first", "<script>document.title = 'agent ' + navigator.userAgent</script>", "agent"),
        "a page that reads the User-Agent is shown")
-    agent = own_agent(stack.image)
+    agent, _version = own_agent(stack.image)
     expect(titled(b, "thr_first", "agent ", ids, seen) == agent,
-           "the page reads navigator.userAgent as the shell's own, Chrome in place of HeadlessChrome", agent)
+           "the page reads navigator.userAgent as Chromium's own", agent)
+    ok(b.put_html(next(ids), "thr_first", UNDER_PAGE), "a page of one colour is shown")
+    s = Screen(b, next(ids), "thr_first")
+    s.until(lambda: s.shows(UNDER, 400_000), "the page")
+    s.close()
     opened = ok(b.ask(1, "thr_first", "open", {"url": "https://example.com/"}), "a public page opens")
     expect(opened == {"url": "https://example.com/", "title": "Example Domain"}, "it loads, with its address and title",
            opened)
     b.close()
+
+
+def reaches_nothing(stack, c):
+    """Chrome reaches nothing by itself, as its own network log says: over a start with nothing asked of it, and,
+    beside it in another home, over one that shows a put page, on whose screen a person types and opens a new tab."""
+    def logged(home):
+        path = f"{home_of(OWNER, home)}/netlog.json"
+        host = Host(stack, c, home, ["--net-log", path])
+        expect("error" not in host.hello(), f"a start in {home} that logs Chrome's network says hello")
+        return host, path
+
+    asked, asked_log = logged(WATCHED_HOME)
+    ok(asked.put_html(1, "thr_quiet", WIDGETS_PAGE, "widgets"), "a page is put")
+    s = Screen(asked, 2, "thr_quiet")
+    x, y = ground_of(s)
+    s.click(x + 400, y + 415)
+    s.type("The mill keps its recrds")
+    ids = iter(range(3, 90))
+    eventually(lambda: titled(asked, "thr_quiet", "holds ", ids, []).endswith("recrds"), "what a person types in it")
+    s.press(CTRL, "t")
+    s.until(lambda: s.spot(GROUND) is None, "a new tab over the page")
+    idle, idle_log = logged(BROWSER_HOME)
+    until = time.monotonic() + QUIET_S
+    while time.monotonic() < until:
+        s.rest(1)
+        idle.read(100)
+    s.close()
+    for host, home, path, what in ((idle, BROWSER_HOME, idle_log, "with nothing asked"),
+                                   (asked, WATCHED_HOME, asked_log, "with a page put, its screen shown and a person's new tab")):
+        host.close()
+        eventually(lambda: not stack.under_uid(home_uid(stack, home)) or home == BROWSER_HOME,
+                   "that session's processes to end")
+        text = as_home(stack, home, f"cat {path}", "Chrome's network log")
+        as_home(stack, home, f"rm {path}", "the network log removed")
+        leaving = net_log_leaving(text)
+        expect(leaving == [], f"over {QUIET_S} s {what}, Chrome reaches nothing by itself", leaving)
+        print(f"measure: Chrome's network log over {QUIET_S} s {what}: no request", flush=True)
 
 
 def main():
@@ -1645,181 +2165,6 @@ def main():
         answer, text4, _frames = b.response(4, held)
         expect(lacking == 0 and text4 == reference, "asked again from the first chunk it lacks, the host gets it whole")
 
-        # ————— a cast over the same session —————
-        ok(b.put_html(300, "thr_article", article(0)), "a realistic page is shown")
-        for size, (width, height), cast in (("a phone's width", (390, 844), 301), ("720p", (1280, 720), 302)):
-            ok(b.ask(cast, "thr_article", "cast", {"width": width, "height": height}), f"the realistic page cast at {size}")
-            shown = b.image(cast, f"the realistic page's image at {size}")
-            print(f"measure: a cast at {size} ({width}x{height}) of a realistic page: its image is "
-                  f"{len(base64.b64decode(shown['jpeg'], validate=True)) / 1024:.1f} KiB", flush=True)
-            b.send({"t": "uncast", "id": cast})
-        b.quiet(1, lambda m: False)
-        b.drop_images()
-        ok(b.put_html(303, "thr_cast", ANIMATED_PAGE), "an animated page is shown")
-        for size, (width, height), cast in (("a phone's width", (390, 844), 304), ("720p", (1280, 720), 305)):
-            expect(ok(b.ask(cast, "thr_cast", "cast", {"width": width, "height": height}), f"a cast at {size}") == {},
-                   f"a cast at {size} answers that it casts")
-            started = time.monotonic()
-            sizes, seqs = [], []
-            while time.monotonic() - started < 5:
-                m = b.image(cast, f"an image of the cast at {size}")
-                sizes.append(len(base64.b64decode(m["jpeg"], validate=True)))
-                seqs.append(m["seq"])
-                b.send({"t": "seen", "id": cast, "seq": m["seq"]})
-            rate = len(sizes) / (time.monotonic() - started)
-            expect(len(sizes) > 5 and max(sizes) <= MAX_TO_HOST * 3 // 4 and seqs == list(range(1, len(seqs) + 1)),
-                   f"the cast at {size} sends images one at a time, in order, each within the bound",
-                   [len(sizes), max(sizes), seqs[:5]])
-            print(f"measure: a cast at {size} ({width}x{height}) of a page that changes every frame sent "
-                  f"{rate:.1f} images a second, each {sum(sizes) / len(sizes) / 1024:.1f} KiB on average "
-                  f"({max(sizes) / 1024:.1f} KiB at most)", flush=True)
-            if cast == 304:
-                b.send({"t": "uncast", "id": cast})
-                b.quiet(1, lambda m: False)
-                b.inbox = [m for m in b.inbox if not (m["t"] == "image" and m["id"] == cast)]
-
-        # With the host not acknowledging an image, no further image comes, and a read still arrives whole.
-        cast = 305
-        stalled = b.image(cast, "the image left unacknowledged")
-        b.inbox = [m for m in b.inbox if m["t"] != "image"]
-        b.send({"t": "req", "id": 306, "win": "thr_big", "op": "read", "args": {}})
-        answer, text43, _frames = b.response(306)
-        expect(text43 == reference, "a read beside an unacknowledged image arrives whole")
-        expect(not b.quiet(3, lambda m: m["t"] == "image"),
-               "with an image unacknowledged, the driver sends no further image", b.inbox[-3:])
-        b.send({"t": "seen", "id": cast, "seq": stalled["seq"]})
-        expect(b.image(cast, "the image after the stalled one was seen")["seq"] == stalled["seq"] + 1,
-               "acknowledged, the cast goes on with the next image")
-
-        # A forced tail with the cast and a poured response sharing the output: the host acknowledges every image
-        # as it reads it and every chunk but the last blindly, then keeps only the last 256 KiB of what it read.
-        b.inbox = [m for m in b.inbox if m["t"] != "image"]
-        b.send({"t": "seen", "id": cast, "seq": stalled["seq"] + 1})
-        b.send({"t": "req", "id": 307, "win": "thr_big", "op": "read", "args": {}})
-        poured, scan = bytearray(), Reader(MAX_TO_HOST)
-        acked = False
-        while True:
-            more = b.raw(2_000)
-            poured.extend(more)
-            done = False
-            for body in scan.feed(more):
-                m = json.loads(body)
-                if m["t"] == "image" and m["id"] == cast:
-                    b.send({"t": "seen", "id": cast, "seq": m["seq"]})
-                elif m["t"] == "res" and m["id"] == 307 and not acked:
-                    b.write(b"".join(encode(wire({"t": "ack", "id": 307, "seq": seq})) for seq in range(of - 1)))
-                    acked = True
-                elif m["t"] == "res" and m["id"] == 307 and m["seq"] == of - 1:
-                    done = True
-            if done:
-                break
-        # The cast goes on beside the response, so the last read may end inside a frame still arriving, which the
-        # reader holds back: the output the host has read whole ends before it.
-        del poured[len(poured) - len(scan.buf):]
-        starts = [i for i in range(len(poured)) if poured[i:i + len(START)] == START]
-        kinds = {}
-        for at in starts:
-            body_at = at + HEADER_BYTES
-            frames = Reader(MAX_TO_HOST).feed(bytes(poured[at:]))
-            expect(bool(frames), "the host takes a whole frame at every frame start of the poured output", [at])
-            kind = json.loads(frames[0])["t"]
-            kinds.setdefault(kind, at)
-        expect("image" in kinds and "res" in kinds, "images and chunks share the poured output", sorted(kinds))
-        # Wherever a tail begins, in a header, in an image's body or in a chunk's, the host takes exactly the
-        # frames that begin after it.
-        for name, cut in (("an image's header", kinds["image"] + 5), ("an image's body", kinds["image"] + HEADER_BYTES + 40),
-                          ("a chunk's body", kinds["res"] + HEADER_BYTES + 40)):
-            taken = Reader(MAX_TO_HOST).feed(bytes(poured[cut:]))
-            expect(len(taken) == len([at for at in starts if at >= cut]),
-                   f"a tail beginning in {name} takes every frame after the cut and not the one cut",
-                   [len(taken), len([at for at in starts if at >= cut])])
-        tail = bytes(poured[-TAIL_BYTES:])
-        taken = [json.loads(body) for body in Reader(MAX_TO_HOST).feed(tail)]
-        expect(len(poured) > TAIL_BYTES and len(taken) == tail.count(START),
-               "of the shared output's last 256 KiB the host takes the frames whole there and no cut one",
-               [len(poured), len(taken), tail.count(START)])
-        cut_kind = json.loads(Reader(MAX_TO_HOST).feed(bytes(poured[max(at for at in starts if at < len(poured) - TAIL_BYTES):]))[0])["t"]
-        # The host ends the cast and asks for another, and asks the response again from the first chunk it lacks.
-        b.inbox = []
-        b.send({"t": "uncast", "id": cast})
-        held = {m["seq"]: base64.b64decode(m["part"], validate=True) for m in taken if m["t"] == "res" and m["id"] == 307}
-        lacking = min(set(range(of)) - set(held))
-        b.send({"t": "again", "id": 307, "seq": lacking})
-        answer, text44, _frames = b.response(307, held)
-        expect(text44 == reference, "asked again from the first chunk it lacks, the response arrives whole")
-        expect(ok(b.ask(308, "thr_cast", "cast", {"width": 1280, "height": 720}), "a cast anew") == {},
-               "the cast asked for anew answers that it casts")
-        expect(b.image(308, "the new cast's first image")["seq"] == 1, "the new cast goes on with its first image")
-        print(f"measure: the tail of a shared output of {len(poured)} bytes began in a {cut_kind} frame", flush=True)
-        b.send({"t": "uncast", "id": 308})
-
-        # The person's input lands where the image they point at shows, at a phone's width and at 720p alike.
-        ok(b.put_html(309, "thr_input", INPUT_PAGE), "a page that writes where a press lands is shown")
-        # A window made after it takes Chrome's focus: the keys sent to this one still reach its page.
-        ok(b.put_html(316, "thr_focus", PROBE_PAGE), "a window made after it is shown")
-        read_ids = iter(range(1000, 2000))
-        for size, (width, height), cast in (("a phone's width", (390, 844), 310), ("720p", (1280, 720), 311)):
-            ok(b.ask(cast, "thr_input", "cast", {"width": width, "height": height}), f"the input page cast at {size}")
-            first = b.image(cast, f"the input page's image at {size}")
-            b.send({"t": "seen", "id": cast, "seq": first["seq"]})
-            press = [{"k": "mouse", "type": t, "x": 0.25, "y": 0.5, "button": "left", "clicks": 1, "mods": 0}
-                     for t in ("down", "up")]
-            # The driver answers a read beside the cast's input, so a read may come before the press lands and find
-            # the title an earlier press wrote: the press's own title is the first that differs from the one before it.
-            before = ok(b.ask(next(read_ids), "thr_input", "read"), "the input page is read")["title"]
-            b.send({"t": "input", "id": cast, "evs": press})
-            title = before
-            deadline = time.monotonic() + 10
-            while (not title.startswith("at ") or title == before) and time.monotonic() < deadline:
-                title = ok(b.ask(next(read_ids), "thr_input", "read"), "the input page is read")["title"]
-                b.drop_images()
-                time.sleep(0.2)
-            place, _, viewport = title[3:].partition(" of ")
-            x, y = (int(float(v)) for v in place.split(","))
-            vw, vh = (int(v) for v in viewport.split("x"))
-            expect(abs(x - vw * 0.25) <= 1 and abs(y - vh * 0.5) <= 1,
-                   f"at {size} a press at a quarter across and half down lands there on the page", [title])
-            field = [{"k": "mouse", "type": t, "x": 100 / vw, "y": 20 / vh, "button": "left", "clicks": 1, "mods": 0}
-                     for t in ("down", "up")]
-            keys = [{"k": "key", "type": t, "key": c, "code": f"Key{c.upper()}", "text": c if t == "down" else "",
-                     "vk": ord(c.upper()), "mods": 0} for c in ("h", "i") for t in ("down", "up")]
-            b.send({"t": "input", "id": cast, "evs": field + keys})
-            want = 'textbox "Field" = "hi"' if cast == 310 else 'textbox "Field" = "hihi"'
-            deadline = time.monotonic() + 10
-            text = ""
-            while want not in text and time.monotonic() < deadline:
-                text = ok(b.ask(next(read_ids), "thr_input", "read"), "the field is read")["text"]
-                b.drop_images()
-                time.sleep(0.2)
-            expect(want in text, f"at {size} the keys typed into the field the press focused", text)
-            # The delay from a press to the first image that shows it: the page changes only on a press.
-            b.drop_images()
-            b.settle(cast)
-            delays = []
-            for _ in range(10):
-                pad = [{"k": "mouse", "type": t, "x": 0.75, "y": 0.75, "button": "left", "clicks": 1, "mods": 0}
-                       for t in ("down", "up")]
-                pressed = time.monotonic()
-                b.send({"t": "input", "id": cast, "evs": pad})
-                m = b.image(cast, f"the image after a press at {size}", 10)
-                delays.append((time.monotonic() - pressed) * 1000)
-                b.send({"t": "seen", "id": cast, "seq": m["seq"]})
-                b.settle(cast)
-            delays.sort()
-            print(f"measure: at {size} ({width}x{height}) the first image after a press arrived in "
-                  f"{delays[len(delays) // 2]:.0f} ms (median of {len(delays)}), {delays[-1]:.0f} ms at most, "
-                  "the press's input and the image both carried over the session", flush=True)
-            b.send({"t": "uncast", "id": cast})
-        # Input for a cast that ended goes nowhere.
-        b.send({"t": "input", "id": 311, "evs": keys})
-        time.sleep(1)
-        expect('textbox "Field" = "hihi"' in ok(b.ask(312, "thr_input", "read"), "the field is read again")["text"],
-               "input for a cast that ended reaches no window")
-        b.drop_images()
-        for n, win in enumerate(("thr_article", "thr_cast", "thr_input", "thr_focus")):
-            expect(ok(b.ask(320 + n, win, "close"), f"the window {win} is closed") == {"closed": True},
-                   f"the cast's window {win} is closed, so the windows counted below are the operations' own")
-
         # ————— each operation —————
         refused(b.ask(10, "thr_ops", "read"), "no_window", "a read before any page has no window")
         refused(b.ask(11, "thr_ops", "open", {"url": "file:///etc/passwd"}), "bad_url", "an open of a file is refused")
@@ -1858,7 +2203,7 @@ def main():
         refused(b.ask(23, "thr_ops", "dance"), "bad_request", "an operation the browser does not do is refused")
         shot = ok(b.ask(24, "thr_ops", "screenshot"), "a screenshot is taken")
         expect(png_size(base64.b64decode(shot["png"], validate=True)) == (shot["width"], shot["height"])
-               and shot["width"] == 1280, "the screenshot is a PNG of the window's size", [shot["width"], shot["height"]])
+               and shot["width"] == 1281, "the screenshot is a PNG of the window's size, a pixel past the screen's", [shot["width"], shot["height"]])
         expect(ok(b.ask(25, "thr_ops", "close"), "the window is closed") == {"closed": True}, "close answers it closed")
         expect(ok(b.ask(26, "thr_ops", "close"), "a closed window is closed again") == {"closed": False},
                "closing it again answers there was none")
@@ -1914,6 +2259,7 @@ def main():
         b.close()
         eventually(lambda: not stack.under_uid(uid), "the browser's processes to end with its session")
 
+        person(stack, c)
         pages(stack, c, uid)
         browser_kind(stack, c, uid)
 
@@ -1939,7 +2285,7 @@ def main():
         # A saved profile that holds a known page, as a crash or its memory bound leaves one: a later start, logging
         # Chrome's network, asks nothing of that page, from the network or its cache, so nothing of the profile's last
         # session is reopened. First a profile the full Chrome made, which main's browser kept, whose session holds
-        # the page; then one the shell made, ended abruptly with a public page open, whose cache holds it.
+        # the page; then one the browser itself made, ended abruptly with a public page open, whose cache holds it.
         def reopened(home, page):
             """What a start in `home` asks of `page`, read from Chrome's network log over its first seconds."""
             home_owner = home_uid(stack, home)
@@ -1991,24 +2337,11 @@ def main():
             eventually(lambda: not stack.under_uid(uid), "that session's processes to end")
             cached = as_home(stack, BROWSER_HOME, f"grep -a -l -r {token} {home_of(OWNER, BROWSER_HOME)}/chrome || true",
                              "the profile's files that hold the page").split()
-            expect(any("/Cache" in path for path in cached), "the shell's profile holds the page in its cache", cached)
+            expect(any("/Cache" in path for path in cached), "the browser's profile holds the page in its cache", cached)
             asked = reopened(BROWSER_HOME, token)
             expect(asked == [], "a later start reopens none of the last session's pages, from its cache neither", asked)
 
-        # ————— it reaches nothing by itself —————
-        # Chrome's own network log over a start with nothing asked of it: no request leaves.
-        net_log = f"{home_of(OWNER, BROWSER_HOME)}/netlog.json"
-        n = Host(stack, c, BROWSER_HOME, ["--net-log", net_log])
-        expect("error" not in n.hello(), "a start that logs Chrome's network says hello")
-        idle_until = time.monotonic() + QUIET_S
-        while time.monotonic() < idle_until:
-            n.read(1_000)
-        n.close()
-        eventually(lambda: not stack.under_uid(uid), "that session's processes to end")
-        leaving = net_log_leaving(as_home(stack, BROWSER_HOME, f"cat {net_log}", "Chrome's network log"))
-        expect(leaving == [], f"over {QUIET_S} s with nothing asked, Chrome reaches nothing by itself", leaving)
-        as_home(stack, BROWSER_HOME, f"rm {net_log}", "the network log removed")
-        print(f"measure: Chrome's network log over {QUIET_S} s of a start with nothing asked: no request", flush=True)
+        reaches_nothing(stack, c)
 
         # The home holds the profile, well within its bound.
         used = home_bytes(stack, BROWSER_HOME)

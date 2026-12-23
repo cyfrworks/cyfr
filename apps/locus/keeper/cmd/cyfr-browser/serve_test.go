@@ -54,7 +54,7 @@ func fakeChrome(commands io.Reader, answers io.Writer, closes chan<- string) {
 			reply(map[string]any{"targetId": "T1"})
 		case "Target.attachToTarget":
 			reply(map[string]any{"sessionId": "S1"})
-		case "Page.enable", "Page.setLifecycleEventsEnabled", "Network.enable", "Fetch.enable", "Target.setAutoAttach":
+		case "Page.enable", "Page.setLifecycleEventsEnabled", "Emulation.setFocusEmulationEnabled", "Network.enable", "Fetch.enable", "Target.setAutoAttach":
 			reply(map[string]any{})
 		case "Page.getFrameTree":
 			reply(map[string]any{"frameTree": map[string]any{"frame": map[string]any{"id": "T1"}}})
@@ -160,6 +160,7 @@ func TestOpenAndReadOverFakeChrome(t *testing.T) {
 	answersIn, answersOut := io.Pipe()
 	go fakeChrome(commandsIn, answersOut, nil)
 	b := newBrowser()
+	b.screen = &fakeScreen{}
 	b.c = newCDP(commandsOut, answersIn, b.onTarget)
 
 	hostIn, driverOut := io.Pipe()
@@ -203,6 +204,7 @@ func TestFailedOpenLeavesNoWindow(t *testing.T) {
 	closes := make(chan string, 4)
 	go fakeChrome(commandsIn, answersOut, closes)
 	b := newBrowser()
+	b.screen = &fakeScreen{}
 	b.c = newCDP(commandsOut, answersIn, b.onTarget)
 
 	hostIn, driverOut := io.Pipe()
@@ -265,8 +267,7 @@ func decodeObject(text string) (map[string]any, error) {
 }
 
 // Chrome's temporary folder is made in its home, and a dead Chrome's lock
-// folders there and a killed reading's throwaway profile are removed;
-// anything else in it is kept.
+// folders there are removed; anything else in it is kept.
 func TestChromeTempIsMadeAndClearedOfADeadChromesLocks(t *testing.T) {
 	home := t.TempDir()
 	if err := chromeTemp(home); err != nil {
@@ -280,10 +281,6 @@ func TestChromeTempIsMadeAndClearedOfADeadChromesLocks(t *testing.T) {
 	if err := os.WriteFile(stale+"/SingletonSocket", nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	reading := dir + "/" + readingPrefix + "3170931"
-	if err := os.MkdirAll(reading+"/Default", 0o700); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.WriteFile(dir+"/kept", []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -292,9 +289,6 @@ func TestChromeTempIsMadeAndClearedOfADeadChromesLocks(t *testing.T) {
 	}
 	if _, err := os.Stat(stale); !os.IsNotExist(err) {
 		t.Fatalf("a dead Chrome's lock folder was left: %v", err)
-	}
-	if _, err := os.Stat(reading); !os.IsNotExist(err) {
-		t.Fatalf("a killed reading's profile was left: %v", err)
 	}
 	if _, err := os.Stat(dir + "/kept"); err != nil {
 		t.Fatalf("a file of the home's temporary folder was removed: %v", err)

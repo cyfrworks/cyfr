@@ -1824,16 +1824,19 @@ jobs:
       # through the scripted control plane its comment names.
 
       # Aqua's browser: cyfr-browser on a terminal in a kept home, driving
-      # the image's Chromium headless shell over its debugging pipe, framed
-      # as tests/fixtures/browser_frames.json says: a megabyte read whole in
+      # the image's Chromium over its debugging pipe, framed as
+      # tests/fixtures/browser_frames.json says: a megabyte read whole in
       # acknowledged chunks, no output past an unacknowledged chunk, a forced
       # tail asked again and a short keep answered gone, each operation once,
       # a profile another kept uid cannot read and no TCP listener, and the
-      # home's bound. First the shell in the image and its first window with
-      # no public host, and a person's node and cyfr-stub never in CYFR's
-      # place; later what a site reads of its kind, none of it Headless, and
-      # saved profiles that reopen nothing. It prints Chrome's memory with
-      # one, three and six windows and the first start's time.
+      # home's bound. A person at its screen, a VNC client, uses the whole
+      # browser while Aqua works beside them. First the browser in the image
+      # and its first window with no public host, and a person's node and
+      # cyfr-stub never in CYFR's place; later what a site reads of its kind,
+      # none of it Headless, saved profiles that reopen nothing, and Chrome
+      # reaching nothing by itself. It prints the browser's memory with one,
+      # three and six windows, the first start's time, and the screen's
+      # pictures a second and how soon a press shows on it.
       - name: Aqua's browser
         run: python3 tests/locus-backends-image/browser.py cyfr-locus:backends
 

@@ -26,9 +26,9 @@ const (
 	// opWait bounds one request, its window's making and an open's wait
 	// for the load event included.
 	opWait = 30 * time.Second
-	// settleWait is how long a click waits for the loading it may have
-	// started, and stopWait how long for that loading to stop, before it
-	// answers where the window is; opWait leaves room for that answer.
+	// settleWait is how long a click, or a box's answer, waits for the
+	// loading it may have started, and stopWait how long for that loading
+	// to stop, before it answers; opWait leaves room for that answer.
 	settleWait = 500 * time.Millisecond
 	stopWait   = 20 * time.Second
 	// maxResponse bounds a response's text.
@@ -67,20 +67,25 @@ type browser struct {
 	windows map[string]*window
 	// pages carries the windows' calls, and their ends, to the serve loop.
 	pages chan pageEvent
-	// agent is how every target names itself (agent.go), set once Chrome
-	// has answered its version and before any window is made; person, the
-	// language and time zone it reads pages in (person.go), set before
+	// person is the language and time zone it reads pages in (person.go) and
+	// screen what its windows are drawn on (screen.go), both set before
 	// Chrome starts.
-	agent  map[string]any
 	person person
+	screen display
 	// log is the driver's log.
 	log io.Writer
-	// opened is the window each window a page opened belongs to, by its
-	// target, so a window one of those opens belongs there too, and they
-	// close with it (page.go).
-	opened map[string]*window
+	// making is held while Chrome makes a window of the driver's; own holds
+	// those windows' targets, and others every other window and tab
+	// (windows.go). shown is the window last brought to the person.
+	making sync.Mutex
+	own    map[string]bool
+	others map[string]other
+	shown  *window
+	opened int
+	// acted is when Aqua last pressed in any window, or opened one.
+	acted time.Time
 	// attachWait bounds the setup of a target an attachment holds, at
-	// which the target is closed or left unnamed as its kind allows
+	// which the target is closed or left as its kind allows
 	// (page.go).
 	attachWait time.Duration
 }
@@ -106,14 +111,21 @@ type window struct {
 	next   *put
 	landed *put
 	docs   documents
-	// unnamed says a target attached to the window was refused its naming
-	// (agent.go) and was not let run, which the window's next action says.
-	unnamed bool
+	// unplaced says a target attached to the window was refused its person's
+	// locale (person.go) and was not let run, which the window's next action
+	// says.
+	unplaced bool
+	// boxes are the boxes the window's pages show, by session, and interrupt
+	// ends the action running in it when one is shown (box.go).
+	boxes     map[string]*box
+	interrupt context.CancelCauseFunc
+	// acted is when Aqua last pressed in the window.
+	acted time.Time
 }
 
 func newBrowser() *browser {
 	return &browser{windows: map[string]*window{}, pages: make(chan pageEvent, 64), log: os.Stderr,
-		opened: map[string]*window{}, attachWait: opWait}
+		own: map[string]bool{}, others: map[string]other{}, attachWait: opWait}
 }
 
 // onTarget sets up a target the browser's attachment reports (page.go),
@@ -135,7 +147,8 @@ func (b *browser) onTarget(method string, params json.RawMessage) {
 		return
 	}
 	b.mu.Lock()
-	delete(b.opened, event.TargetID)
+	delete(b.others, event.TargetID)
+	delete(b.own, event.TargetID)
 	for name, w := range b.windows {
 		if made(w) && w.target == event.TargetID {
 			delete(b.windows, name)
@@ -241,20 +254,20 @@ func (b *browser) run(ctx context.Context, r request) (any, error) {
 		if u, err := url.Parse(address); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return nil, errBadURL
 		}
-		return b.in(ctx, r.Win, true, func(w *window) (any, error) {
+		return b.in(ctx, r.Win, true, func(ctx context.Context, w *window) (any, error) {
 			if err := b.navigate(ctx, w, address); err != nil {
 				return nil, err
 			}
 			return b.where(ctx, w)
 		})
 	case "read":
-		return b.in(ctx, r.Win, false, func(w *window) (any, error) { return b.read(ctx, w) })
+		return b.in(ctx, r.Win, false, func(ctx context.Context, w *window) (any, error) { return b.read(ctx, w) })
 	case "click":
 		ref, err := need(args.Ref, "ref")
 		if err != nil {
 			return nil, err
 		}
-		return b.in(ctx, r.Win, false, func(w *window) (any, error) { return b.click(ctx, w, ref) })
+		return b.in(ctx, r.Win, false, func(ctx context.Context, w *window) (any, error) { return b.click(ctx, w, ref) })
 	case "type":
 		ref, err := need(args.Ref, "ref")
 		if err != nil {
@@ -264,7 +277,7 @@ func (b *browser) run(ctx context.Context, r request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return b.in(ctx, r.Win, false, func(w *window) (any, error) { return b.typeText(ctx, w, ref, text) })
+		return b.in(ctx, r.Win, false, func(ctx context.Context, w *window) (any, error) { return b.typeText(ctx, w, ref, text) })
 	case "key":
 		name, err := need(args.Key, "key")
 		if err != nil {
@@ -274,14 +287,14 @@ func (b *browser) run(ctx context.Context, r request) (any, error) {
 		if !ok {
 			return nil, &failure{"bad_key", "The browser does not press " + strconv.Quote(name) + "."}
 		}
-		return b.in(ctx, r.Win, false, func(w *window) (any, error) { return b.press(ctx, w, key) })
+		return b.pressIn(ctx, r.Win, key)
 	case "page":
 		if r.put == nil {
 			return nil, errBadPut
 		}
-		return b.in(ctx, r.Win, true, func(w *window) (any, error) { return b.show(ctx, w, r.put) })
+		return b.in(ctx, r.Win, true, func(ctx context.Context, w *window) (any, error) { return b.show(ctx, w, r.put) })
 	case "screenshot":
-		return b.in(ctx, r.Win, false, func(w *window) (any, error) { return b.screenshot(ctx, w) })
+		return b.in(ctx, r.Win, false, func(ctx context.Context, w *window) (any, error) { return b.screenshot(ctx, w) })
 	case "close":
 		closed := b.closeWindow(ctx, r.Win)
 		return map[string]bool{"closed": closed}, nil
@@ -291,27 +304,84 @@ func (b *browser) run(ctx context.Context, r request) (any, error) {
 }
 
 // in runs fn in window name, made first when create is set, after the
-// window's earlier requests. A window this request made is closed before
-// its failure is answered: the host counts the windows that showed a page,
-// so none stands that it does not count.
-func (b *browser) in(ctx context.Context, name string, create bool, fn func(*window) (any, error)) (any, error) {
+// window's earlier requests; a box that stands in the window refuses it,
+// and one shown while it runs ends it (box.go). A window this request made
+// is closed before its failure is answered, unless a box is the failure:
+// the host counts the windows that showed a page, so none stands that it
+// does not count.
+func (b *browser) in(ctx context.Context, name string, create bool, fn func(context.Context, *window) (any, error)) (any, error) {
 	w, made, err := b.window(ctx, name, create)
 	if err != nil {
 		return nil, err
 	}
 	w.op.Lock()
 	defer w.op.Unlock()
-	out, err := fn(w)
-	w.mu.Lock()
-	if w.unnamed {
-		out, err = nil, errUnnamed
+	if _, x := w.standing(); x != nil {
+		return nil, x.refusal()
 	}
-	w.unnamed = false
-	w.mu.Unlock()
-	if err != nil && made {
+	out, err := b.act(ctx, w, fn)
+	if err != nil && made && boxFailure(err) == nil {
 		b.forget(ctx, name, w)
 	}
 	return out, err
+}
+
+// pressIn presses k in window name: on the box that stands there, when
+// one does and k answers it, else on its page.
+func (b *browser) pressIn(ctx context.Context, name string, k keyDef) (any, error) {
+	w, _, err := b.window(ctx, name, false)
+	if err != nil {
+		return nil, err
+	}
+	w.op.Lock()
+	defer w.op.Unlock()
+	session, x := w.standing()
+	if x != nil && k.key != "Enter" && k.key != "Escape" {
+		return nil, x.refusal()
+	}
+	return b.act(ctx, w, func(ctx context.Context, w *window) (any, error) {
+		if x != nil {
+			return struct{}{}, b.loaded(ctx, w, func() error { return b.answerBox(ctx, session, x, k.key == "Enter") })
+		}
+		return b.press(ctx, w, k)
+	})
+}
+
+// act runs fn, one action of w's, until it ends or w shows a box, whose
+// refusal is then its answer.
+func (b *browser) act(ctx context.Context, w *window, fn func(context.Context, *window) (any, error)) (any, error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	w.mu.Lock()
+	w.interrupt = cancel
+	w.mu.Unlock()
+	out, err := fn(ctx, w)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.interrupt = nil
+	if x := boxFailure(context.Cause(ctx)); x != nil {
+		out, err = nil, x
+	}
+	if w.unplaced {
+		out, err = nil, errUnplaced
+	}
+	w.unplaced = false
+	return out, err
+}
+
+// acting notes that Aqua is about to press in w, or for nil to open a
+// window.
+func (b *browser) acting(w *window) {
+	now := time.Now()
+	if w != nil {
+		w.mu.Lock()
+		w.acted = now
+		w.mu.Unlock()
+	}
+	b.mu.Lock()
+	b.acted = now
+	b.mu.Unlock()
+	b.screen.acted()
 }
 
 // forget closes window w, named name, and forgets it, unless another
@@ -366,10 +436,23 @@ func (b *browser) makeWindow(ctx context.Context, w *window) error {
 	var target struct {
 		TargetID string `json:"targetId"`
 	}
-	if err := b.c.call(ctx, "", "Target.createTarget", map[string]any{"url": "about:blank", "newWindow": true}, &target); err != nil {
+	// Chrome makes a window that would just fill the screen a pixel smaller
+	// each way, so it is asked for one a pixel larger, whose last column and
+	// row are past the screen's edge.
+	b.acting(nil)
+	b.making.Lock()
+	err := b.c.call(ctx, "", "Target.createTarget", map[string]any{"url": "about:blank", "newWindow": true,
+		"left": 0, "top": 0, "width": screenWidth + 1, "height": screenHeight + 1}, &target)
+	if err == nil {
+		b.mu.Lock()
+		b.own[target.TargetID] = true
+		b.mu.Unlock()
+	}
+	b.making.Unlock()
+	if err != nil {
 		return err
 	}
-	err := b.attach(ctx, w, target.TargetID)
+	err = b.attach(ctx, w, target.TargetID)
 	if err != nil {
 		_ = b.c.call(ctx, "", "Target.closeTarget", map[string]any{"targetId": target.TargetID}, nil)
 	}
@@ -387,14 +470,22 @@ func (b *browser) attach(ctx context.Context, w *window, target string) error {
 	}
 	session := attached.SessionID
 	go b.serveSession(w, session, sessionPage, b.c.watch(session, intercepted))
-	if err := b.name(ctx, session, "page"); err != nil {
+	if err := b.person.placeIn(ctx, b.c, session); err != nil {
 		return err
 	}
 	if err := b.interceptOn(ctx, session); err != nil {
 		return err
 	}
-	if err := b.c.call(ctx, session, "Page.setLifecycleEventsEnabled", map[string]any{"enabled": true}, nil); err != nil {
-		return err
+	for _, method := range []string{
+		"Page.setLifecycleEventsEnabled",
+		// Chrome answers a press in a window another covers, or in a tab
+		// another hides, after five seconds, unless the page is told it is
+		// looked at.
+		"Emulation.setFocusEmulationEnabled",
+	} {
+		if err := b.c.call(ctx, session, method, map[string]any{"enabled": true}, nil); err != nil {
+			return err
+		}
 	}
 	var tree struct {
 		FrameTree struct {
@@ -447,6 +538,7 @@ func (b *browser) closeAll(ctx context.Context) map[string]int {
 			closed++
 		}
 	}
+	b.closeOthers(func(other) bool { return true })
 	return map[string]int{"closed": closed}
 }
 
@@ -636,14 +728,6 @@ func (b *browser) click(ctx context.Context, w *window, ref string) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	loading := b.c.watch(w.session, func(method string, params json.RawMessage) bool {
-		var event struct {
-			FrameID string `json:"frameId"`
-		}
-		return (method == "Page.frameStartedLoading" || method == "Page.frameStoppedLoading") &&
-			json.Unmarshal(params, &event) == nil && event.FrameID == w.frame
-	})
-	defer b.c.unwatch(loading)
 	if err := b.onNode(ctx, w, "DOM.scrollIntoViewIfNeeded", id, nil); err != nil {
 		return nil, err
 	}
@@ -656,16 +740,40 @@ func (b *browser) click(ctx context.Context, w *window, ref string) (any, error)
 	if len(quads.Quads) == 0 || len(quads.Quads[0]) != 8 {
 		return nil, errBadRef
 	}
+	b.acting(w)
 	q := quads.Quads[0]
 	x, y := (q[0]+q[2]+q[4]+q[6])/4, (q[1]+q[3]+q[5]+q[7])/4
-	for _, kind := range []string{"mouseMoved", "mousePressed", "mouseReleased"} {
-		event := map[string]any{"type": kind, "x": x, "y": y}
-		if kind != "mouseMoved" {
-			event["button"], event["clickCount"] = "left", 1
+	err = b.loaded(ctx, w, func() error {
+		for _, kind := range []string{"mouseMoved", "mousePressed", "mouseReleased"} {
+			event := map[string]any{"type": kind, "x": x, "y": y}
+			if kind != "mouseMoved" {
+				event["button"], event["clickCount"] = "left", 1
+			}
+			if err := b.c.call(ctx, w.session, "Input.dispatchMouseEvent", event, nil); err != nil {
+				return err
+			}
 		}
-		if err := b.c.call(ctx, w.session, "Input.dispatchMouseEvent", event, nil); err != nil {
-			return nil, err
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return b.where(ctx, w)
+}
+
+// loaded does what may make w's page load another, and waits for that
+// loading to start, for settleWait, and then to stop.
+func (b *browser) loaded(ctx context.Context, w *window, do func() error) error {
+	loading := b.c.watch(w.session, func(method string, params json.RawMessage) bool {
+		var event struct {
+			FrameID string `json:"frameId"`
 		}
+		return (method == "Page.frameStartedLoading" || method == "Page.frameStoppedLoading") &&
+			json.Unmarshal(params, &event) == nil && event.FrameID == w.frame
+	})
+	defer b.c.unwatch(loading)
+	if err := do(); err != nil {
+		return err
 	}
 	settle, cancel := context.WithTimeout(ctx, settleWait)
 	event, err := loading.next(settle)
@@ -678,9 +786,9 @@ func (b *browser) click(ctx context.Context, w *window, ref string) (any, error)
 		cancel()
 	}
 	if errors.Is(err, errDetached) {
-		return nil, err
+		return err
 	}
-	return b.where(ctx, w)
+	return nil
 }
 
 func (b *browser) typeText(ctx context.Context, w *window, ref, text string) (any, error) {
@@ -725,6 +833,7 @@ func (b *browser) press(ctx context.Context, w *window, k keyDef) (any, error) {
 	if k.text != "" {
 		down["type"], down["text"] = "keyDown", k.text
 	}
+	b.acting(w)
 	up := map[string]any{"type": "keyUp", "key": k.key, "code": k.code, "windowsVirtualKeyCode": k.vk}
 	for _, event := range []map[string]any{down, up} {
 		if err := b.c.call(ctx, w.session, "Input.dispatchKeyEvent", event, nil); err != nil {
@@ -734,7 +843,20 @@ func (b *browser) press(ctx context.Context, w *window, k keyDef) (any, error) {
 	return struct{}{}, nil
 }
 
+// screenshot answers the page as it is drawn. Chrome draws nothing of a tab
+// another hides, and answers no picture of it, unless its page is being
+// cast: so it is, to a picture of one pixel nobody reads, for as long as
+// this takes.
 func (b *browser) screenshot(ctx context.Context, w *window) (any, error) {
+	if err := b.c.call(ctx, w.session, "Page.startScreencast", map[string]any{"format": "jpeg", "quality": 1,
+		"maxWidth": 1, "maxHeight": 1}, nil); err != nil {
+		return nil, err
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), closeWait)
+		defer cancel()
+		_ = b.c.call(ctx, w.session, "Page.stopScreencast", nil, nil)
+	}()
 	var shot struct {
 		Data string `json:"data"`
 	}
