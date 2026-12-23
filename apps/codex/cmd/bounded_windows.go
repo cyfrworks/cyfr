@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"syscall"
 	"time"
 	"unsafe"
@@ -36,6 +37,11 @@ func runWithin(within time.Duration, cmd *exec.Cmd) error {
 	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{
 		BasicLimitInformation: windows.JOBOBJECT_BASIC_LIMIT_INFORMATION{LimitFlags: windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE},
 	}
+	// The call takes info's address as a number, which would go stale if the
+	// stack that held info moved.
+	var pin runtime.Pinner
+	defer pin.Unpin()
+	pin.Pin(&info)
 	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
 		return err
 	}
@@ -81,18 +87,30 @@ func endJob(job windows.Handle) error {
 	_ = windows.TerminateJobObject(job, 1)
 	deadline := time.Now().Add(boundGrace)
 	for {
-		var info jobAccounting
-		if err := windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil); err != nil {
+		active, err := activeProcesses(job)
+		if err != nil {
 			return err
 		}
-		if info.ActiveProcesses == 0 {
+		if active == 0 {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%d processes of the job were still running %v after it was ended", info.ActiveProcesses, boundGrace)
+			return fmt.Errorf("%d processes of the job were still running %v after it was ended", active, boundGrace)
 		}
 		time.Sleep(20 * time.Millisecond) // sleep-ok: the pace of asking Windows whether a job it was asked to end is gone
 	}
+}
+
+// activeProcesses is how many processes of job still run.
+func activeProcesses(job windows.Handle) (uint32, error) {
+	var info jobAccounting
+	// Windows writes its answer to info's address, which the call takes as a
+	// number: info must not move with the stack.
+	var pin runtime.Pinner
+	defer pin.Unpin()
+	pin.Pin(&info)
+	err := windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil)
+	return info.ActiveProcesses, err
 }
 
 // joinAndResume assigns the suspended process pid to job, then resumes it.
