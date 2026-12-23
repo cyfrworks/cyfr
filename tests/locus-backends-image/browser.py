@@ -134,6 +134,12 @@ container starts:
   thread's window stands in the place of one put away, whose memory is
   measured; and of two athanors' windows of one name, each put away tells
   its own athanor's addresses alone.
+- A view shows its own thread's windows alone, and what is typed there
+  reaches no other's as they close. What a page of another thread asks for,
+  or a frame of another site in it or in its tab, comes neither over the
+  view nor among its thread's tabs, however many it asks for, and Aqua goes
+  on there. A person's press on a link with Ctrl or Shift held opens it in
+  their thread, and the window has the keyboard.
 - A driver asked to end before its hello, while its Chrome starts, says
   hello once Chrome answers, then its bye, and exits 0.
   Every closed session reads to the driver's bye,
@@ -1007,7 +1013,8 @@ SCREEN = FRAMES["screen"]
 # paces them by, and the clipboard that carries any text.
 ZRLE, RESIZED, UNASKED, FENCES, CLIPBOARD = 16, -223, -313, -312, 0xC0A1E5CE - (1 << 32)
 CUT_TEXT, CUT_CAPS, CUT_ASK, CUT_TELL, CUT_GIVE = 1, 1 << 24, 1 << 25, 1 << 27, 1 << 28
-CTRL, ALT, SHIFT, F12, ENTER, ESCAPE, DOWN, RIGHT, PAGE_UP = 0xFFE3, 0xFFE9, 0xFFE1, 0xFFC9, 0xFF0D, 0xFF1B, 0xFF54, 0xFF53, 0xFF55
+CTRL, ALT, SHIFT, F12, ENTER, ESCAPE, DOWN, RIGHT = 0xFFE3, 0xFFE9, 0xFFE1, 0xFFC9, 0xFF0D, 0xFF1B, 0xFF54, 0xFF53
+PAGE_UP, PAGE_DOWN = 0xFF55, 0xFF56
 
 
 class Screen:
@@ -1212,8 +1219,10 @@ class Screen:
     def cut(self, flags, body=b""):
         self.send(struct.pack(">BxxxiI", 6, -4 - len(body), flags) + body)
 
-    def click(self, x, y):
-        self.send(b"".join(struct.pack(">BBHH", 5, down, x, y) for down in (0, 1, 0)))
+    def click(self, x, y, *held):
+        """Presses the mouse at (x, y), with the keys `held`."""
+        self.send(b"".join([struct.pack(">BBxxI", 4, 1, k) for k in held] + [struct.pack(">BBHH", 5, down, x, y) for down in (0, 1, 0)]
+                           + [struct.pack(">BBxxI", 4, 0, k) for k in reversed(held)]))
 
     def press(self, *keys):
         """Presses keys together: a character of ASCII, or an X key symbol."""
@@ -1285,9 +1294,32 @@ PAIR_PAGE = f"""<title>pair</title><style>body{{margin:0;background:#{GROUND};he
 body>*{{position:absolute;left:20px;width:200px;height:30px}}</style><script>function opens(width, colour) {{
 window.open('','_blank','width='+width+',height=240').document.write('<title>opened</title><body style=background:#'+colour+'>') }}</script>
 <button style="top:40px" onclick="opens(320,'{OPENED}')">First</button><button style="top:120px" onclick="opens(318,'{LISTED}')">Second</button>"""
-# A page whose button opens a link as a press with Ctrl held does, in a tab Chrome names no opener of.
-BESIDE_PAGE = """<title>beside</title><a id=a rel=noopener target=_blank href="https://example.com/?beside">Link</a>
-<button onclick="a.dispatchEvent(new MouseEvent('click',{ctrlKey:true,bubbles:true,cancelable:true,view:window}))">Open</button>"""
+# What asks for a link in a tab as a press with Ctrl held does, and in a window as one with Shift does: Chrome names no
+# opener of either. Every ask is at an address of its own, which begins with `who`, and `late` ms after its press.
+def asking(who, late=0):
+    return f"""<a id=a rel=noopener target=_blank>Link</a><script>let n = 0; const ask = how => setTimeout(() => {{
+a.href = 'https://example.com/?{who}-' + how + n++;
+a.dispatchEvent(new MouseEvent('click', {{[how + 'Key']: true, bubbles: true, cancelable: true, view: window}}))}}, {late});
+const keys = {{ArrowDown: 'ctrl', ArrowUp: 'shift'}}; onkeydown = e => keys[e.key] && ask(keys[e.key])</script>"""
+
+
+# A frame of another site that asks so, on a key and on a press anywhere in it.
+def asking_frame(who, late=0):
+    inner = asking(who, late) + "<script>onmousedown = () => ask('shift')</script>"
+    return ('<iframe id=f style="position:fixed;left:300px;top:0;width:300px;height:300px" '
+            f'sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" srcdoc="{html_attribute(inner)}"></iframe>')
+
+
+# A page that asks so on a key, has a frame that does, and opens windows and a tab with a way back to it. The tab holds
+# such a frame too, which asks well after its press.
+ASKING_PAGE = f"""<title>asking</title><body style="background:#{UNDER}">{asking('page')}{asking_frame('frame')}
+<button onclick="blur(); focus()">Page</button><button onclick="f.focus()">Frame</button>
+<button onclick="open('https://example.com/?back', '', 'popup,width=600,height=500')">Back</button>
+<script>const TAB = {json.dumps(f'<body style="background:#{OPENED}">' + asking_frame('tab', 2500)).replace('</', '<' + chr(92) + '/')}</script>
+<button onclick="const w = window.open('about:blank'); w.document.write(TAB); w.document.close()">Tab</button>"""
+# A page that is a link.
+LINK_PAGE = f"""<title>link</title><body style="background:#{GROUND}"><a rel=noopener href="https://example.com/?link"
+style="position:fixed;inset:0"></a>"""
 # A page that says how many pictures Chrome made of it in the last second.
 MOVING_PAGE = """<title>loading</title><script>let n=0;(function f(){n++;requestAnimationFrame(f)})();
 setInterval(()=>{document.title='drew '+n;n=0},1000)</script>"""
@@ -2709,7 +2741,7 @@ def a_persons_tabs(stack, c):
 def its_own_thread_only(stack, c):
     """A view shows its own thread's windows and nothing else: it ends as the last of them closes, with others' standing
     behind, and what the person typed there on is in none of theirs. A window of the thread's own that closes leaves
-    the view on the next of the thread's."""
+    the view and the keyboard on the next of the thread's. What another thread's page asks for stays that thread's."""
     p = Host(stack, c, AWAY_HOME)
     expect("error" not in p.hello(), "a session of two threads says hello")
     ids = iter(range(1, 800))
@@ -2740,16 +2772,74 @@ def its_own_thread_only(stack, c):
         refused(p.ask(next(ids), "thr_mine", "read"), "no_window", "the closed window has no page to read")
     expect(leaked == [], "nothing the person typed on as each closed is in the other thread's page", leaked)
 
-    # ————— a tab a page opens with nothing said of the page it came from —————
+    # ————— a tab or a window a page nobody watches asks for —————
     ok(p.put_html(next(ids), "thr_mine", WIDGETS_PAGE, "widgets"), "the page a person watches is put")
-    ok(p.put_html(next(ids), "thr_next", BESIDE_PAGE, "beside"), "another thread's page, which opens a link in a tab beside it, is put")
+    ok(p.put_html(next(ids), "thr_next", ASKING_PAGE, "asking"), "another thread's page, which asks for tabs and windows, is put")
     s = Screen(p, next(ids), "thr_mine")
     ground_of(s)
-    ok(p.ask(next(ids), "thr_next", "click", {"ref": buttons(p, ids, "thr_next", "Open")[0]}), "Aqua presses its button")
-    s.rest(2)  # the tabs are told a moment after they changed
-    told = {win: [t["url"] for t in p.told("tabs", win)["tabs"]] for win in ("thr_mine", "thr_next")}
-    expect(told == {"thr_mine": [RESERVED + root_of("widgets")], "thr_next": [RESERVED + root_of("beside"), "https://example.com/?beside"]},
-           "the tab is of the thread whose page opened it, not of the one the person watches", told)
+    whole = s.covers(GROUND)
+
+    def told(win):
+        return [t["url"] for t in p.told("tabs", win)["tabs"]]
+
+    def stays(what):
+        expect(s.covers(GROUND) == whole and told("thr_mine") == [RESERVED + root_of("widgets")],
+               f"{what} is neither over the page the person watches nor among its thread's tabs", [s.covers(GROUND), whole, told("thr_mine")])
+
+    for where in ("Page", "Frame"):
+        ok(p.ask(next(ids), "thr_next", "click", {"ref": buttons(p, ids, "thr_next", where)[0]}), f"Aqua's keys go to the {where.lower()}")
+        for key, how in (("ArrowDown", "ctrl"), ("ArrowUp", "shift")):
+            ok(p.ask(next(ids), "thr_next", "key", {"key": key}), "Aqua presses a key there")
+            s.rest(1.2)  # the tabs are told a moment after they changed
+            stays(f"what the {where.lower()} asked for as a press with {how} does")
+    beside = [RESERVED + root_of("asking"), "https://example.com/?page-ctrl0", "https://example.com/?frame-ctrl0"]
+    expect(sorted(told("thr_next")) == sorted(beside), "the tabs are of the thread whose page asked for them", told("thr_next"))
+
+    # A frame in a tab that page opened, pressed by the person just before they look at the other thread again.
+    ok(p.ask(next(ids), "thr_next", "click", {"ref": buttons(p, ids, "thr_next", "Tab")[0]}), "Aqua has the page open a tab")
+    s.close()
+    s = Screen(p, next(ids), "thr_next")
+    for _ in range(2):  # the windows asked for came up with their thread
+        expect(not s.covers(UNDER), "a window the page asked for is over it, for who watches that thread")
+        s.press(CTRL, "w")
+        s.rest(0.7)
+    stand = sorted(p.told("windows")["names"])
+    expect(s.covers(UNDER) and stand == ["thr_mine", "thr_next"], "each key that closed one reached that thread's next window, and no other's", stand)
+    for _ in range(5):
+        if s.covers(OPENED) < 400_000:
+            s.press(CTRL, PAGE_DOWN)
+            s.rest(0.5)
+    expect(s.covers(OPENED) > 400_000, "the tab that page opened is on the screen", s.covers(OPENED))
+    left, top, *_ = s.spot(OPENED)
+    s.click(left + 450, top + 150)
+    s.rest(0.3)
+    s.close()
+    s = Screen(p, next(ids), "thr_mine")
+    ground_of(s)
+    s.rest(3.5)
+    stays("what a frame in a tab of the other thread's asked for after the person had left it")
+
+    # ————— more windows than may stand, each with a way back to its page —————
+    back, = buttons(p, ids, "thr_next", "Back")
+    for _ in range(13):
+        ok(p.ask(next(ids), "thr_next", "click", {"ref": back}), "Aqua has the page open one more window")
+        s.rest(0.1)
+        stays("a window past those that may stand")
+    s.close()
+
+    # ————— a person's own press with a key held —————
+    ok(p.put_html(next(ids), "thr_mine", LINK_PAGE, "link"), "a page that is a link is put in the watched thread")
+    s = Screen(p, next(ids), "thr_mine")
+    x, y = ground_of(s)
+    page, link = RESERVED + root_of("link"), "https://example.com/?link"
+    s.click(x + 600, y + 400, CTRL)
+    eventually(lambda: (s.rest(0.2), told("thr_mine") == [page, link])[1], "the tab a person's press with Ctrl opened, in the thread they watch")
+    expect(s.shows(GROUND, 900_000), "the page they pressed stays in front of it")
+    s.click(x + 600, y + 400, SHIFT)
+    s.until(lambda: not s.covers(GROUND), "the window a person's press with Shift opened, over the page")
+    s.press(CTRL, "w")
+    s.until(lambda: s.shows(GROUND, 900_000), "the page, once their keys closed that window")
+    expect(told("thr_mine") == [page, link], "what they typed reached that window alone", told("thr_mine"))
     p.close()
 
 

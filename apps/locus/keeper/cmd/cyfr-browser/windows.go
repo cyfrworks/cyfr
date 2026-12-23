@@ -10,19 +10,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net"
 	"sort"
+	"strings"
 )
 
 // A window or tab the driver did not make, whether a page opened it or the
 // person did, is held at its start, told its person's language, answered
 // nothing for the reserved origin, and let run; at most maxOthers stand of
-// one thread's, and one more is closed as it opens. One opened from a
-// thread's window belongs to that window and closes with it. Any other is the
-// person's, and the thread's in whose window of Chrome's it stands; one that
-// stands in a window of its own is the thread's they are shown, while that has
-// a window.
+// one thread's, and one more is closed as it opens. One a page opened or
+// asked for belongs where that page does, and with a thread's window it
+// closes; any other is the person's, and the thread's they are shown, while
+// that has a window.
 const maxOthers = 12
 
 // other is such a window or tab: the thread's window it belongs to, nil
@@ -33,6 +32,52 @@ type other struct {
 	name string
 	turn int
 	url  string
+}
+
+// ask is an address a page asked for in a tab or window of its own.
+type ask struct{ page, url string }
+
+// watched watches session, of the page target or of a frame in it, for what
+// serveSession answers, and notes each tab or window asked for there. Chrome
+// names no opener of one a press with a key held asks for, but says the ask
+// first, and this is done as it says it. What comes of an ask attaches before
+// the session answers a command given after it, and the ask stands no longer:
+// one that Chrome blocked takes no later window.
+func (b *browser) watched(session, target string) *watch {
+	return b.c.watch(session, func(method string, params json.RawMessage) bool {
+		var to struct{ URL, Disposition string }
+		if method != "Page.frameRequestedNavigation" || json.Unmarshal(params, &to) != nil || !strings.HasPrefix(to.Disposition, "new") {
+			return intercepted(method, params)
+		}
+		a := &ask{target, to.URL}
+		b.mu.Lock()
+		b.asks[a] = true
+		b.mu.Unlock()
+		go func() {
+			_ = b.c.call(context.Background(), session, "Runtime.evaluate", map[string]any{"expression": "0"}, nil)
+			b.mu.Lock()
+			delete(b.asks, a)
+			b.mu.Unlock()
+		}()
+		return false
+	})
+}
+
+// asker takes the ask target came of and answers the page that asked, "" for
+// none. The address it opens at is forgotten, so that target's coming there is
+// a change of it.
+func (b *browser) asker(target string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	address := b.addresses[target]
+	delete(b.addresses, target)
+	for a := range b.asks {
+		if a.url == address {
+			delete(b.asks, a)
+			return a.page
+		}
+	}
+	return ""
 }
 
 // browserTargets are what the browser's own attachment holds at their
@@ -60,41 +105,46 @@ func (b *browser) attachedToBrowser(params json.RawMessage) {
 		return
 	}
 	session, info := attached.SessionID, attached.TargetInfo
+	if info.Type == "page" && info.OpenerID == "" {
+		info.OpenerID = b.asker(info.TargetID)
+	}
 	if info.Type == "page" && info.OpenerID != "" {
 		// Its opener is looked up here, in the order Chrome reports windows'
 		// starts and ends.
 		o, opens, stands := b.openedFrom(info.OpenerID)
+		place := b.place(o)
 		if !stands || !b.takeOther(info.TargetID, o) {
-			go b.closeTarget(info.TargetID)
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), b.attachWait)
+				defer cancel()
+				closed := b.c.send(ctx, "", "Target.closeTarget", map[string]any{"targetId": info.TargetID})
+				// Held as it closes, it would hold its opener's page too.
+				b.c.send(ctx, session, "Runtime.runIfWaitingForDebugger", nil)
+				_ = closed(ctx, nil)
+				place(info.TargetID)
+			}()
 			return
 		}
 		if opens != nil {
 			opens.target <- info.TargetID
 		}
-		place := b.place(o.of)
 		go b.setUpOther(o.of, session, info.TargetID, place)
 		return
 	}
-	place := b.place(nil)
 	b.mu.Lock()
-	shown := b.shown
+	persons := other{name: b.shown}
 	b.mu.Unlock()
+	place := b.place(persons)
 	go func() {
 		if info.Type == "page" {
 			// Chrome names the window it made once it has made it.
 			b.making.Lock()
 			b.mu.Lock()
-			_, own := b.own[info.TargetID]
+			own := b.own[info.TargetID]
 			b.mu.Unlock()
 			b.making.Unlock()
 			if !own {
-				ctx, cancel := context.WithTimeout(context.Background(), b.attachWait)
-				name, err := b.beside(ctx, info.TargetID)
-				cancel()
-				if name == "" {
-					name = shown
-				}
-				if err != nil || !b.takeOther(info.TargetID, other{name: name}) {
+				if !b.takeOther(info.TargetID, persons) {
 					b.closeTarget(info.TargetID)
 					return
 				}
@@ -173,28 +223,27 @@ func (b *browser) setUpOther(w *window, session, target string, place func(strin
 	if of == nil {
 		of = &window{}
 	}
-	b.attachChild(of, session, "page", target)
+	b.attachChild(of, session, "page", target, "")
 	place(target)
 }
 
-// place says, as a window of w's opens, or one of the person's for nil,
-// where it belongs, and answers what brings it there. The window manager
-// gives a new window the front and the keyboard, as any does, but while a
-// press of Aqua's runs, or a window of its own is being made, every window
-// opens behind. One that opens from a window the person is not shown stays
-// there. One that opens from the window Aqua is pressing in is Aqua's: it is
-// raised, and never takes the keyboard. Any other is the person's and takes
-// both.
-func (b *browser) place(w *window) func(target string) {
+// place says, as the window o opens, where it belongs, and answers what
+// brings it there. The window manager gives a new window the front and the
+// keyboard, as any does, but while a press of Aqua's runs, or a window of its
+// own is being made, every window opens behind. One of a thread the person is
+// not shown stays there. One that opens from the window Aqua is pressing in is
+// Aqua's: it is raised, and never takes the keyboard. Any other is the
+// person's and takes both.
+func (b *browser) place(o other) func(target string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	how, done := front, func() {}
 	switch {
-	case w != nil && w.name != b.shown:
+	case o.name != b.shown:
 		how, done = behind, b.screen.opening()
 	case b.presses == 0:
 		return func(string) {}
-	case w != nil && w.presses > 0:
+	case o.of != nil && o.of.presses > 0:
 		how, done = raised, b.screen.opening()
 	}
 	return func(target string) {
@@ -227,33 +276,28 @@ func (b *browser) pressing(w *window) func() {
 	}
 }
 
-// beside answers whose the other tabs in target's window of Chrome's are, ""
-// when it stands there alone.
-func (b *browser) beside(ctx context.Context, target string) (string, error) {
-	own, err := b.windowOf(ctx, target)
-	if err != nil {
-		return "", err
-	}
-	b.mu.Lock()
-	rest := maps.Clone(b.own)
-	for each, o := range b.others {
-		rest[each] = o.name
-	}
-	b.mu.Unlock()
-	delete(rest, target)
-	for each, name := range rest {
-		if in, err := b.windowOf(ctx, each); err == nil && in == own {
-			return name, nil
-		}
-	}
-	return "", nil
-}
-
 // alone says whether target is in a window of Chrome's that holds no other
 // tab.
 func (b *browser) alone(ctx context.Context, target string) bool {
-	name, err := b.beside(ctx, target)
-	return err == nil && name == ""
+	own, err := b.windowOf(ctx, target)
+	if err != nil {
+		return false
+	}
+	b.mu.Lock()
+	var rest []string
+	for each := range b.own {
+		rest = append(rest, each)
+	}
+	for each := range b.others {
+		rest = append(rest, each)
+	}
+	b.mu.Unlock()
+	for _, each := range rest {
+		if in, err := b.windowOf(ctx, each); each != target && err == nil && in == own {
+			return false
+		}
+	}
+	return true
 }
 
 // bring brings the window or tab target to where it belongs on the screen.
@@ -337,7 +381,7 @@ func (b *browser) showOnly(ctx context.Context, name string, view size) error {
 	b.mu.Unlock()
 	brought := []<-chan error{b.screen.resize(ctx, screenFor(view)), nil}
 	for _, target := range under {
-		brought = append(brought, b.bring(ctx, target, raised))
+		brought = append(brought, b.bring(ctx, target, front))
 	}
 	brought[1] = b.bring(ctx, facing, front)
 	for _, target := range over {

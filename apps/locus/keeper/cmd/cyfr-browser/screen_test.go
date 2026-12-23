@@ -461,8 +461,9 @@ func TestAPutABoxStopsStands(t *testing.T) {
 }
 
 // As many windows and tabs as maxOthers stand that the driver did not
-// make, whoever opened them; one more is closed and never runs, and one
-// opens again once one has gone.
+// make, whoever opened them; one more is closed, behind the watched window
+// when a page of another opened it, and then let go, and one opens again once
+// one has gone.
 func TestTheWindowsTheDriverDidNotMakeAreBounded(t *testing.T) {
 	r := newPageRig(t)
 	defer r.close()
@@ -476,14 +477,45 @@ func TestTheWindowsTheDriverDidNotMakeAreBounded(t *testing.T) {
 		last = r.f.attachToBrowser("page", []string{"", "T1"}[i%2])
 		ranWithin(t, r.f, "a window within the bound")
 	}
-	for _, opener := range []string{"", "T1"} {
-		closedWithin(t, r.f, "X"+r.f.attachToBrowser("page", opener))
-	}
+	closedWithin(t, r.f, "X"+r.f.attachToBrowser("page", ""))
 	select {
 	case run := <-r.f.runs:
 		t.Fatalf("%s ran past the bound", run)
 	case <-time.After(200 * time.Millisecond):
 	}
+	r.shown("thr_02")
+	past := make(chan struct{})
+	r.f.mu.Lock()
+	r.f.closes = past
+	r.f.mu.Unlock()
+	refused := r.f.attachToBrowser("page", "T1")
+	within(t, func() bool {
+		r.screen.mu.Lock()
+		defer r.screen.mu.Unlock()
+		return r.screen.openings == 1
+	}, "the refused window to open behind")
+	if run := ranWithin(t, r.f, "the refused window, let go"); run != refused {
+		t.Fatalf("%s ran in place of %s", run, refused)
+	}
+	r.f.mu.Lock()
+	order := strings.Join(r.f.order, ", ")
+	r.f.mu.Unlock()
+	if !strings.HasSuffix(order, "close X"+refused+", run "+refused) {
+		t.Fatalf("the refused window was not closed and then let go: %s", order)
+	}
+	r.screen.mu.Lock()
+	behind := r.screen.openings == 1
+	r.screen.mu.Unlock()
+	if !behind {
+		t.Fatal("the refused window came to the front before it had closed")
+	}
+	close(past)
+	within(t, func() bool {
+		r.screen.mu.Lock()
+		defer r.screen.mu.Unlock()
+		return r.screen.openings == 0
+	}, "the next window to open in front again")
+	r.shown("thr_01")
 	r.f.write(map[string]any{"method": "Target.targetDestroyed", "params": map[string]any{"targetId": "X" + last}})
 	next := r.f.attachToBrowser("page", "")
 	if run := ranWithin(t, r.f, "a window once one has gone"); run != next {
@@ -735,7 +767,8 @@ func TestAViewEndsWithItsThreadsLastWindow(t *testing.T) {
 }
 
 // What the person opened in a thread comes up with it, under Aqua's window
-// and over any other thread's, so it is what they see once that one closes.
+// and over any other thread's, and had the keyboard before that one, so it is
+// what they see and type in once that one closes.
 func TestAThreadsWindowsComeUpTogether(t *testing.T) {
 	r := newPageRig(t)
 	defer r.close()
@@ -744,7 +777,7 @@ func TestAThreadsWindowsComeUpTogether(t *testing.T) {
 	r.f.attachTargetToBrowser("Xw", "page", "")
 	ranWithin(t, r.f, "the person's window")
 	r.f.visits("Xw", "https://example.net/mine")
-	for id, want := range map[int]string{3: "Front T2", 4: "Raise Xw, Front T1"} {
+	for id, want := range map[int]string{3: "Front T2", 4: "Front Xw, Front T1"} {
 		before := r.screen.done()
 		r.h.asksFor(id, fmt.Sprintf("thr_0%d", 5-id))
 		r.h.response(id)
@@ -1085,7 +1118,7 @@ func TestTheWindowBroughtIsTheOneAskedFor(t *testing.T) {
 	brought(filling, person, string(filling)+" of 0xa")
 	m.with(func() { m.windows["0xb"] = 0; m.moved = nil })
 	brought(filling, aqua, string(filling)+" of 0xb")
-	brought(front, person, "Focus NoWarp of 0xa")
+	brought(front, person, "FlipFocus NoWarp of 0xa")
 	// Three nobody named yet, two of them at the same place.
 	m.with(func() {
 		if !slices.Equal(m.moved, []string{"0xb", "0xb"}) {
@@ -1108,12 +1141,12 @@ func TestTheWindowBroughtIsTheOneAskedFor(t *testing.T) {
 	if err := <-late; err != nil {
 		t.Fatal(err)
 	}
-	brought(front, person, "Focus NoWarp of 0xa")
+	brought(front, person, "FlipFocus NoWarp of 0xa")
 	m.with(func() {
 		if want := map[string]int{"0xa": 0, "0xb": 0, "0xc": 480, "0xd": 480, "0xe": 479, "0xc0": 480, "0xc1": 481, "0xf": 0}; !maps.Equal(m.windows, want) {
 			t.Fatalf("the windows stand at %v, want %v", m.windows, want)
 		}
-		if got := m.did[len(m.did)-4 : len(m.did)-2]; !slices.Equal(got, []string{"Raise of 0xf", "Focus NoWarp of 0xf"}) {
+		if got := m.did[len(m.did)-4 : len(m.did)-2]; !slices.Equal(got, []string{"Raise of 0xf", "FlipFocus NoWarp of 0xf"}) {
 			t.Fatalf("the window that opened late was told %q", got)
 		}
 	})
@@ -1149,7 +1182,7 @@ func TestTheWindowManagerIsWaitedFor(t *testing.T) {
 		t.Fatalf("a window Chrome does not show ended with %v", err)
 	}
 	m.with(func() {
-		if want := []string{"Raise of 0x1", "Focus NoWarp of 0x1", "Raise of 0x3"}; !slices.Equal(m.did, want) {
+		if want := []string{"Raise of 0x1", "FlipFocus NoWarp of 0x1", "Raise of 0x3"}; !slices.Equal(m.did, want) {
 			t.Fatalf("the window manager did %q, want %q", m.did, want)
 		}
 	})
@@ -1176,7 +1209,7 @@ func TestAWindowThatIsNotFoundHoldsNothingUp(t *testing.T) {
 		}
 	}
 	m.with(func() {
-		if want := []string{"Raise of 0x1", "Focus NoWarp of 0x1"}; !slices.Equal(m.did, want) || m.windows["0x1"] != 0 {
+		if want := []string{"Raise of 0x1", "FlipFocus NoWarp of 0x1"}; !slices.Equal(m.did, want) || m.windows["0x1"] != 0 {
 			t.Fatalf("the window manager did %q, want %q, and the window stands at %d", m.did, want, m.windows["0x1"])
 		}
 	})

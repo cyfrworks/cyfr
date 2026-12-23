@@ -66,9 +66,9 @@ type pageChrome struct {
 	// makes is reported with; callerOrigin, the Origin a frame's caller
 	// sends when it is not the frame's document's, as a sandboxed frame's.
 	loaders, callerOrigin map[string]string
-	// order holds each telling of the locale and each run, as "place
-	// <session>" and "run <session>", in the order the driver asked them;
-	// closed, the targets it closed.
+	// order holds each telling of the locale, each run and each close, as
+	// "place <session>", "run <session>" and "close <target>", in the order
+	// the driver asked them; closed, the targets it closed.
 	order, closed []string
 	// tabs says which window a target is a tab of; one it does not name is a
 	// window of its own.
@@ -81,7 +81,11 @@ type pageChrome struct {
 	shows map[int]string
 	// opens, when set, is asked what an address the driver has a window open
 	// does in place of opening.
-	opens     func(address string) bool
+	opens func(address string) bool
+	// settles takes each command that ends an ask, which is answered then.
+	settles chan struct{}
+	// closes, when set, holds the answer to a close until it closes.
+	closes    chan struct{}
 	evaluated int
 	// stalls, when set, holds Chrome's answers of where its tabs stand until
 	// it closes.
@@ -623,6 +627,16 @@ func (f *pageChrome) serve(commands io.Reader) {
 				UserGesture bool   `json:"userGesture"`
 			}
 			_ = json.Unmarshal(m.Params, &q)
+			if q.Expression == "0" {
+				f.mu.Lock()
+				settles := f.settles
+				f.mu.Unlock()
+				go func() {
+					settles <- struct{}{}
+					reply(map[string]any{"result": map[string]any{"type": "number"}})
+				}()
+				continue
+			}
 			var address string
 			opens, _ := strings.CutPrefix(q.Expression, "window.open(")
 			opens, ok := strings.CutSuffix(strings.TrimSpace(opens), ", '_blank', 'noopener')")
@@ -852,8 +866,17 @@ func (f *pageChrome) serve(commands io.Reader) {
 			session := "S" + strings.TrimPrefix(p.TargetID, "T")
 			f.mu.Lock()
 			f.closed = append(f.closed, p.TargetID)
+			f.order = append(f.order, "close "+p.TargetID)
 			f.pages = slices.DeleteFunc(f.pages, func(each string) bool { return each == p.TargetID })
+			closes := f.closes
 			f.mu.Unlock()
+			if closes != nil {
+				go func() {
+					<-closes
+					reply(map[string]any{"success": true})
+				}()
+				continue
+			}
 			reply(map[string]any{"success": true})
 			f.write(map[string]any{"method": "Target.detachedFromTarget", "params": map[string]any{
 				"sessionId": session, "targetId": p.TargetID}})
@@ -2644,7 +2667,7 @@ func TestClosingAWindowClosesTheWindowsOpenedFromIt(t *testing.T) {
 // Nothing the browser's attachment holds stays held: a target is told its
 // locale and let run, or closed. A shared worker Chrome refuses to tell or
 // to run is closed, and so is a window a page opened whose run it refuses;
-// one whose opener is gone is closed, not let run.
+// one whose opener is gone is closed before it is let go.
 func TestNothingTheBrowsersAttachmentHoldsStaysHeld(t *testing.T) {
 	for _, c := range []struct {
 		what, kind string
@@ -2680,7 +2703,8 @@ func TestNothingTheBrowsersAttachmentHoldsStaysHeld(t *testing.T) {
 			r.f.mu.Lock()
 			order := strings.Join(r.f.order, ", ")
 			r.f.mu.Unlock()
-			if strings.Contains(order, "run "+strings.TrimPrefix(target, "X")) {
+			before, _, _ := strings.Cut(order, "close "+target)
+			if strings.Contains(before, "run "+strings.TrimPrefix(target, "X")) {
 				t.Fatalf("%s ran before it was closed: %s", target, order)
 			}
 		})

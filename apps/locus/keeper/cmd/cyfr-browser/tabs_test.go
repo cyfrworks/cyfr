@@ -66,18 +66,81 @@ func (f *pageChrome) tabIn(beside, target, opener, address string) {
 	f.visits(target, address)
 }
 
-// A tab with no opener is of the thread whose tabs stand beside it, whichever
-// the person is shown; one in a window of its own is of the one they are.
-func TestATabIsOfTheThreadWhoseWindowItStandsIn(t *testing.T) {
+// asks has the page of session ask for address as a press with a key held
+// does, and Chrome make target of it, if any, before the page answers again.
+func (f *pageChrome) asks(session, address, target string) {
+	f.t.Helper()
+	answer := make(chan struct{})
+	f.mu.Lock()
+	f.settles = answer
+	f.mu.Unlock()
+	f.event(session, "Page.frameRequestedNavigation", map[string]any{"frameId": "F", "url": address, "disposition": "newWindow"})
+	if target != "" {
+		f.opensAt(target, address)
+	}
+	<-answer
+}
+
+// opensAt has target open at address with no opener named, as Chrome says it.
+func (f *pageChrome) opensAt(target, address string) {
+	f.t.Helper()
+	info := func(url string) map[string]any {
+		return map[string]any{"targetInfo": map[string]any{"targetId": target, "type": "page", "url": url}}
+	}
+	f.write(map[string]any{"method": "Target.targetCreated", "params": info(address)})
+	f.write(map[string]any{"method": "Target.targetInfoChanged", "params": info("")})
+	f.attachTargetToBrowser(target, "page", "")
+	ranWithin(f.t, f, "the window "+target)
+	f.visits(target, address)
+}
+
+// A window a page asked for is of that page's thread, whoever is watched, and
+// so is one asked for in a frame of another process there or in a tab it
+// opened. An ask Chrome blocked takes no window that comes later: that is the
+// person's, as one nothing asked for is.
+func TestAWindowIsOfThePageThatAskedForIt(t *testing.T) {
 	r := newPageRig(t)
 	defer r.close()
 	r.h.opens(1, "thr_01", "https://example.com/a")
 	r.h.opens(2, "thr_02", "https://example.com/b")
 	r.shown("thr_01")
-	r.f.tabIn("T2", "Xb", "", "https://example.com/?fromB")
-	r.f.tabIn("Xn", "Xn", "", "https://example.net/mine")
-	r.h.tabsOf("thr_01", "aqua https://example.com/a *", "person https://example.net/mine")
-	r.h.tabsOf("thr_02", "aqua https://example.com/b", "person https://example.com/?fromB *")
+	whose := func(target string) string {
+		r.b.mu.Lock()
+		defer r.b.mu.Unlock()
+		o := r.b.others[target]
+		return fmt.Sprint(o.name, " ", o.of != nil)
+	}
+	is := func(target, want string) {
+		t.Helper()
+		if got := whose(target); got != want {
+			t.Fatalf("%s is of %s, not %s", target, got, want)
+		}
+	}
+	r.f.asks("S2", "https://example.com/?page", "Xpage")
+	is("Xpage", "thr_02 true")
+	frame := r.f.attach("S2", "iframe")
+	ranWithin(t, r.f, "a frame of another process")
+	r.f.asks(frame, "https://example.com/?frame", "Xframe")
+	is("Xframe", "thr_02 true")
+	tab := r.f.attachToBrowser("page", "T2")
+	ranWithin(t, r.f, "a tab the page opened")
+	r.f.asks(tab, "https://example.com/?tab", "Xtab")
+	is("Xtab", "thr_02 true")
+	inner := r.f.attach(tab, "iframe")
+	ranWithin(t, r.f, "a frame in that tab")
+	r.f.asks(inner, "https://example.com/?inner", "Xinner")
+	is("Xinner", "thr_02 true")
+
+	r.f.asks("S2", "https://example.com/?blocked", "")
+	within(t, func() bool {
+		r.b.mu.Lock()
+		defer r.b.mu.Unlock()
+		return len(r.b.asks) == 0
+	}, "the blocked ask to be forgotten")
+	r.f.opensAt("Xlater", "https://example.com/?blocked")
+	is("Xlater", "thr_01 false")
+	r.f.opensAt("Xnew", "chrome://newtab/")
+	is("Xnew", "thr_01 false")
 }
 
 // The host is told a thread's tabs as they change: their addresses, in

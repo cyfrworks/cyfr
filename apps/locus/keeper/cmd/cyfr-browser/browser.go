@@ -79,12 +79,13 @@ type browser struct {
 	// log is the driver's log.
 	log io.Writer
 	// making is held while Chrome makes a window of the driver's; own holds
-	// those windows' names, by target, and others every other window and tab
-	// (windows.go). shown is the thread whose window was last brought to the
-	// person.
+	// those windows' targets, others every other window and tab, and asks what
+	// pages asked for that has not come (windows.go). shown is the thread whose
+	// window was last brought to the person.
 	making sync.Mutex
-	own    map[string]string
+	own    map[string]bool
 	others map[string]other
+	asks   map[*ask]bool
 	shown  string
 	opened int
 	// moved holds a token when windows opened or closed since the serve loop
@@ -154,7 +155,7 @@ func newWindow(name string) *window { return &window{name: name, ready: make(cha
 
 func newBrowser() *browser {
 	return &browser{windows: map[string]*window{}, pages: make(chan pageEvent, 64), log: os.Stderr,
-		own: map[string]string{}, others: map[string]other{}, moved: make(chan struct{}, 1), look: make(chan struct{}, 1),
+		own: map[string]bool{}, asks: map[*ask]bool{}, others: map[string]other{}, moved: make(chan struct{}, 1), look: make(chan struct{}, 1),
 		tabs: make(chan []tabsMessage), telling: make(chan struct{}, 1), addresses: map[string]string{}, away: map[string]bool{}, restoring: map[string]bool{},
 		attachWait: opWait}
 }
@@ -233,7 +234,7 @@ func (b *browser) onTarget(method string, params json.RawMessage) {
 	case "Target.attachedToTarget":
 		b.attachedToBrowser(params)
 		return
-	case "Target.targetInfoChanged":
+	case "Target.targetCreated", "Target.targetInfoChanged":
 		b.addressed(params)
 		return
 	case "Target.targetDestroyed", "Target.detachedFromTarget", "Target.targetCrashed":
@@ -266,7 +267,8 @@ func (b *browser) onTarget(method string, params json.RawMessage) {
 	}
 }
 
-// addressed has the tabs looked at again when a page's address changed.
+// addressed has the tabs looked at again when a page's address changed. One
+// held as it opens is said with none, after the one it opens at.
 func (b *browser) addressed(params json.RawMessage) {
 	var event struct {
 		TargetInfo struct {
@@ -275,7 +277,7 @@ func (b *browser) addressed(params json.RawMessage) {
 			URL      string `json:"url"`
 		} `json:"targetInfo"`
 	}
-	if json.Unmarshal(params, &event) != nil || event.TargetInfo.Type != "page" {
+	if json.Unmarshal(params, &event) != nil || event.TargetInfo.Type != "page" || event.TargetInfo.URL == "" {
 		return
 	}
 	b.mu.Lock()
@@ -620,7 +622,7 @@ func (b *browser) makeWindow(ctx context.Context, w *window) error {
 		"left": 0, "top": 0, "width": largest.width + 1, "height": largest.height + 1}, &target)
 	if err == nil {
 		b.mu.Lock()
-		b.own[target.TargetID] = w.name
+		b.own[target.TargetID] = true
 		b.mu.Unlock()
 	}
 	b.making.Unlock()
@@ -652,7 +654,7 @@ func (b *browser) attach(ctx context.Context, w *window, target string) error {
 		return err
 	}
 	session := attached.SessionID
-	go b.serveSession(w, session, sessionPage, b.c.watch(session, intercepted))
+	go b.serveSession(w, session, target, sessionPage, b.watched(session, target))
 	if err := b.person.placeIn(ctx, b.c, session); err != nil {
 		return err
 	}

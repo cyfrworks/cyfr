@@ -439,8 +439,8 @@ func (b *browser) interceptOn(ctx context.Context, session string) error {
 // serveSession answers what is paused on session, one of window w's, in
 // the order Chrome reports it beside its frames' navigations, until the
 // session ends; then it gives up the session's calls and ends the
-// sessions it attached.
-func (b *browser) serveSession(w *window, session, kind string, events *watch) {
+// sessions it attached. target is the page the session is of or in.
+func (b *browser) serveSession(w *window, session, target, kind string, events *watch) {
 	children := map[string]bool{}
 	defer func() {
 		b.c.unwatch(events)
@@ -475,13 +475,12 @@ func (b *browser) serveSession(w *window, session, kind string, events *watch) {
 			var attached struct {
 				SessionID  string `json:"sessionId"`
 				TargetInfo struct {
-					TargetID string `json:"targetId"`
-					Type     string `json:"type"`
+					Type string `json:"type"`
 				} `json:"targetInfo"`
 			}
 			if json.Unmarshal(ev.params, &attached) == nil && attached.SessionID != "" {
 				children[attached.SessionID] = true
-				go b.attachChild(w, attached.SessionID, attached.TargetInfo.Type, attached.TargetInfo.TargetID)
+				go b.attachChild(w, attached.SessionID, attached.TargetInfo.Type, target, kind)
 			}
 		case "Target.detachedFromTarget":
 			var detached struct {
@@ -520,16 +519,17 @@ func (b *browser) serveSession(w *window, session, kind string, events *watch) {
 	}
 }
 
-// attachChild sets up a target that attached to one of w's sessions, held
-// until it runs and told its person's locale as every target is
-// (person.go): a frame of another process is intercepted as the window's
-// frames are; a dedicated worker needs nothing, since its requests are
-// paused on its frame's session; every other target's requests for the
-// reserved origin are failed, and a page's boxes are its window's
-// (box.go). Its session is served from before the first step, so whatever
-// a step that took pauses is answered though a later step fail; what no
-// step pauses fails inside Chrome.
-func (b *browser) attachChild(w *window, session, kind, target string) {
+// attachChild sets up a target that attached to one of w's sessions, one of
+// or in the page target and of the kind in, held until it runs and told its
+// person's locale as every target is (person.go): a frame of another process
+// is intercepted as the window's frames are; a dedicated worker needs nothing,
+// since its requests are paused on its frame's session; every other target's
+// requests for the reserved origin are failed, a frame's in a window or tab
+// the driver did not make among them, and a page's boxes are its window's
+// (box.go). Its session is served from before the first step, so whatever a
+// step that took pauses is answered though a later step fail; what no step
+// pauses fails inside Chrome.
+func (b *browser) attachChild(w *window, session, kind, target, in string) {
 	ctx, cancel := context.WithTimeout(context.Background(), b.attachWait)
 	defer cancel()
 	if kind == "page" {
@@ -547,13 +547,17 @@ func (b *browser) attachChild(w *window, session, kind, target string) {
 			return
 		}
 	}
-	switch kind {
-	case "worker":
-	case "iframe":
-		go b.serveSession(w, session, sessionFrame, b.c.watch(session, intercepted))
+	switch {
+	case kind == "worker":
+	case kind == "iframe" && in != sessionForeign:
+		go b.serveSession(w, session, target, sessionFrame, b.watched(session, target))
 		_ = b.interceptOn(ctx, session)
 	default:
-		go b.serveSession(w, session, sessionForeign, b.c.watch(session, intercepted))
+		go b.serveSession(w, session, target, sessionForeign, b.watched(session, target))
+		if kind == "iframe" {
+			b.c.send(ctx, session, "Page.enable", nil)
+			b.c.send(ctx, session, "Target.setAutoAttach", framesOnly)
+		}
 		_ = b.c.call(ctx, session, "Fetch.enable", fetchPatterns, nil)
 	}
 	_ = b.c.call(ctx, session, "Runtime.runIfWaitingForDebugger", nil, nil)
@@ -564,6 +568,11 @@ func (b *browser) attachChild(w *window, session, kind, target string) {
 	}
 }
 
+// framesOnly attaches the frames of another process inside a window or tab
+// the driver did not make, each held until it is set up.
+var framesOnly = map[string]any{"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true,
+	"filter": []map[string]any{{"type": "iframe"}}}
+
 // attachOpened sets up a window or tab w's page opened. One opened with no
 // way back to its opener, as a link to a new tab is, answers what it is told
 // only once its page has come, which waits until it is let run: so it is
@@ -573,9 +582,10 @@ func (b *browser) attachChild(w *window, session, kind, target string) {
 // the window's next action says so. It returns once the window runs, or ctx
 // ends.
 func (b *browser) attachOpened(ctx context.Context, w *window, session, target string) {
-	go b.serveSession(w, session, sessionForeign, b.c.watch(session, intercepted))
+	go b.serveSession(w, session, target, sessionForeign, b.watched(session, target))
 	told := b.person.tell(ctx, b.c, session)
 	b.c.send(ctx, session, "Page.enable", nil)
+	b.c.send(ctx, session, "Target.setAutoAttach", framesOnly)
 	b.c.send(ctx, session, "Fetch.enable", fetchPatterns)
 	ran := b.c.send(ctx, session, "Runtime.runIfWaitingForDebugger", nil)
 	runs := make(chan struct{})

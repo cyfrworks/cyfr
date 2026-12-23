@@ -88,8 +88,9 @@ type placing string
 const (
 	// front raises the window and gives it the keyboard, which closes a menu
 	// or a list left open in another; raised only raises it, and behind leaves
-	// it where it is.
-	front  placing = "Raise\nFocus NoWarp"
+	// it where it is. A window that closes hands the keyboard to the one that
+	// had it before, and FlipFocus, unlike Focus, keeps which that is.
+	front  placing = "Raise\nFlipFocus NoWarp"
 	raised placing = "Raise"
 	behind placing = "Nop"
 )
