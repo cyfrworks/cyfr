@@ -1233,6 +1233,11 @@ LARGE_PAGE = f"""<title>large</title><style>body{{margin:0;background:#{GROUND};
 body>*{{position:absolute;left:20px;top:40px;width:200px;height:30px;box-sizing:border-box}}</style>
 <button onclick="window.open('','','width=900,height=800').document.write('<title>opened</title><body style=background:#{OPENED}>')">Sign in</button>
 <input aria-label=Field autofocus style="top:120px" oninput="document.title='holds '+value">"""
+# A page whose two buttons open windows of nearly one size, so that they stand a pixel apart.
+PAIR_PAGE = f"""<title>pair</title><style>body{{margin:0;background:#{GROUND};height:100vh}}
+body>*{{position:absolute;left:20px;width:200px;height:30px}}</style><script>function opens(width, colour) {{
+window.open('','_blank','width='+width+',height=240').document.write('<title>opened</title><body style=background:#'+colour+'>') }}</script>
+<button style="top:40px" onclick="opens(320,'{OPENED}')">First</button><button style="top:120px" onclick="opens(318,'{LISTED}')">Second</button>"""
 # A page that says how many pictures Chrome made of it in the last second.
 MOVING_PAGE = """<title>loading</title><script>let n=0;(function f(){n++;requestAnimationFrame(f)})();
 setInterval(()=>{document.title='drew '+n;n=0},1000)</script>"""
@@ -1557,6 +1562,54 @@ def whose_keyboard(stack, c):
                "what a person types in a window they opened just after Aqua pressed in the page to be in that window alone")
     s.press(CTRL, "w")
     s.until(lambda: s.spot(OPENED) is None, "the opened window's end")
+
+    # ————— two windows a pixel apart come back with their page —————
+    ok(p.put_html(next(ids), "thr_person", PAIR_PAGE, "pair"), "a page that opens two windows is put")
+    x, y = ground_of(s)
+    for top, colour in ((55, OPENED), (135, LISTED)):
+        s.click(x + 40, y + top)
+        s.until(lambda: s.shows(colour, 60_000), "each window the person opens, over the page")
+    s.close()
+    s = Screen(p, next(ids), "thr_aqua")
+    s.until(lambda: s.shows(UNDER, 900_000), "another thread's window, over the page and both of its own")
+    s.close()
+    s = Screen(p, next(ids), "thr_person")
+    s.until(lambda: s.shows(GROUND, 600_000) and s.shows(LISTED, 60_000), "the page, and the window opened last over it")
+    for colour in (LISTED, OPENED):
+        left, top, *_ = s.until(lambda: s.shows(colour, 60_000), "each window, over the page in the order they opened")
+        s.click(left + 100, top + 150)
+        s.rest(0.3)
+        s.press(CTRL, "w")
+        s.until(lambda: s.spot(colour) is None, "that window's end")
+
+    # ————— a view that changes size as it opens still gets its window, and the keyboard with it —————
+    ok(p.put_html(next(ids), "thr_person", WIDGETS_PAGE, "widgets"), "a page with a field is put")
+    for what, holds, goes_on in (
+            ("the window manager lags", lambda: as_home(stack, BROWSER_HOME, f"kill -STOP {manager}", "it is held"),
+             lambda: as_home(stack, BROWSER_HOME, f"kill -CONT {manager}", "it goes on")),
+            ("Chrome's menu is open", lambda: s.press(ALT, "f"), lambda: s.press(ESCAPE))):
+        ok(p.put_html(next(ids), "thr_aqua", UNDER_PAGE, "under"), "the other thread's page is put afresh")
+        ground_of(s)
+        s.click(x + 400, y + 415)
+        s.rest(0.3)
+        full = s.covers(GROUND)
+        holds()
+        if what == "Chrome's menu is open":
+            s.until(lambda: s.covers(GROUND) < full - 1_000, "Chrome's menu, over the person's page")
+        s.close()
+        s = Screen(p, next(ids), "thr_aqua")
+        p.send({"t": "screensize", "id": s.id, "width": 1040, "height": 780})
+        s.rest(0.1)
+        goes_on()
+        s.until(lambda: (s.width, s.height) == (1040, 780) and s.shows(UNDER, 600_000),
+                f"the window asked for, at the view's new size, though {what} as it opened")
+        s.rest(0.5)
+        s.type("example")
+        eventually(lambda: '"Note" = "example"' in ok(p.ask(next(ids), "thr_aqua", "read"), "that page is read")["text"],
+                   "what the person types to be in the window they see")
+        s.close()
+        s = Screen(p, next(ids), "thr_person")
+    x, y = ground_of(s)
 
     # ————— a window that Aqua's own press opens never takes the keyboard —————
     ok(p.put_html(next(ids), "thr_person", SIGN_IN_PAGE, "sign-in"), "the page is put afresh")

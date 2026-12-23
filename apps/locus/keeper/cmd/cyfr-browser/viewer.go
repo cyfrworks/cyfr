@@ -70,10 +70,11 @@ type screenendMessage struct {
 // viewer is one connection. done closes when it ends and wrote once nothing
 // more of the host's is written to it; room holds a token for each message to
 // the host not yet acknowledged, and typed the bytes of the host's not yet
-// written.
+// written. end has what brings its window to the front given up.
 type viewer struct {
 	id            int64
 	conn          net.Conn
+	end           context.CancelFunc
 	done, wrote   chan struct{}
 	room          chan struct{}
 	typed         chan []byte
@@ -99,8 +100,9 @@ type viewers struct {
 }
 
 // opening is a connection being made, waited for until it is made, ended or
-// superseded, or the screen taking another size; end has it and what brings its
-// window to the front given up, and done closes once it has finished either way.
+// superseded, or the screen taking another size; end has it given up, with what
+// brings its window to the front until the connection takes that over, and done
+// closes once it has finished either way.
 type opening struct {
 	id     int64
 	waited bool
@@ -198,9 +200,12 @@ func (vs *viewers) opened(e event) error {
 		e.conn.Close()
 		return err
 	}
-	v := &viewer{id: e.id, conn: e.conn, done: make(chan struct{}), wrote: make(chan struct{}),
+	v := &viewer{id: e.id, conn: e.conn, end: vs.last.end, done: make(chan struct{}), wrote: make(chan struct{}),
 		room: make(chan struct{}, screenInFlight), typed: make(chan []byte, screenInFlight)}
 	vs.now = v
+	// Its window may still be on its way to the front: from here on that ends
+	// with the connection, and by no change of size.
+	vs.last.end = func() {}
 	go v.read(vs.events)
 	go v.write(vs.events)
 	if later := vs.last.later; later != nil {
@@ -316,6 +321,7 @@ func (vs *viewers) stop() {
 		return
 	}
 	vs.now = nil
+	v.end()
 	close(v.done)
 	retired := make(chan struct{})
 	vs.retired = retired

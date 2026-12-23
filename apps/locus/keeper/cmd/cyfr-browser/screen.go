@@ -46,6 +46,9 @@ const (
 	// before it is told again: while a menu or a list stands open it tries for
 	// a second and gives up.
 	tellWait = 1500 * time.Millisecond
+	// findWait is how long a window is looked for once the window manager has
+	// said which stand.
+	findWait = 3 * time.Second
 	// pictureRate is how many pictures a second Chrome makes of a page that
 	// moves, whatever the screen's size: as many as on the server's first.
 	pictureRate = 60
@@ -101,10 +104,10 @@ type display interface {
 	// opening has windows that open from now on open behind the person's,
 	// until every caller has called what it was answered.
 	opening() func()
-	// bring does what how says with the window t is in, which shows t if it is
-	// raised, after what was brought before it, as soon as the window manager
-	// can. The channel says when it is done, or why it will not be: Chrome
-	// refused, or ctx ended first.
+	// bring has the window t is in show t, and does with it what how says,
+	// after what was brought before it, as soon as the window manager can. The
+	// channel says when it is done, or why it will not be: Chrome refused, no
+	// such window came, or ctx ended first.
 	bring(ctx context.Context, how placing, t tab) <-chan error
 	// resize gives the screen, and the windows that fill it, another size, in
 	// its turn among what is brought. It raises none, and leaves the keyboard
@@ -358,10 +361,8 @@ func (s *screen) bring(ctx context.Context, how placing, t tab) <-chan error {
 		if err := context.Cause(ctx); err != nil {
 			return err
 		}
-		if how == front || how == raised {
-			if err := t.activate(ctx); err != nil {
-				return err
-			}
+		if err := t.activate(ctx); err != nil {
+			return err
 		}
 		number, err := s.numberOf(ctx, t)
 		if err != nil {
@@ -373,13 +374,14 @@ func (s *screen) bring(ctx context.Context, how placing, t tab) <-chan error {
 
 // numberOf is the display's number of the window t is in. Neither Chrome nor
 // the display says which of its windows is which of the other's, so one not
-// known yet is found by moving it: each window not known is moved left, each
-// by another few pixels, and Chrome is asked how far t's went, before all go
-// back. A window that is still opening stands on no list, so it is looked for
-// again.
+// known yet is found by moving it: each window not known is moved left by a
+// few pixels, to where none of them stood or goes, and Chrome is asked where
+// t's went, before all go back. A window that is still opening stands on no
+// list, so it is looked for again, for findWait.
 func (s *screen) numberOf(ctx context.Context, t tab) (string, error) {
 	tick := time.NewTicker(20 * time.Millisecond)
 	defer tick.Stop()
+	var until time.Time
 	for {
 		window, _, err := t.stands(ctx)
 		if err != nil {
@@ -392,6 +394,11 @@ func (s *screen) numberOf(ctx context.Context, t tab) (string, error) {
 		}
 		if number := s.numbers[window]; number != "" {
 			return number, nil
+		}
+		if until.IsZero() {
+			until = time.Now().Add(findWait)
+		} else if time.Now().After(until) {
+			return "", errors.New("the window manager has no window that is Chrome's")
 		}
 		select {
 		case <-tick.C:
@@ -433,19 +440,27 @@ func (s *screen) find(ctx context.Context, t tab, window int64) error {
 	if len(at) == 0 {
 		return nil
 	}
-	unknown := slices.Sorted(maps.Keys(at))
+	stood, goes := map[int]bool{}, map[int]string{}
+	for _, left := range at {
+		stood[left] = true
+	}
 	var away, back []string
-	for i, number := range unknown {
-		away = append(away, fmt.Sprintf("WindowId %s Move w-%dp w+0p", number, i+1))
-		back = append(back, fmt.Sprintf("WindowId %s Move w+%dp w+0p", number, i+1))
+	for _, number := range slices.Sorted(maps.Keys(at)) {
+		left, by := at[number], 1
+		for stood[left-by] || goes[left-by] != "" {
+			by++
+		}
+		goes[left-by] = number
+		away = append(away, fmt.Sprintf("WindowId %s Move w-%dp w+0p", number, by))
+		back = append(back, fmt.Sprintf("WindowId %s Move w+%dp w+0p", number, by))
 	}
 	if err := s.tell(ctx, away...); err != nil {
 		return err
 	}
 	within, cancel := context.WithTimeout(ctx, tellWait)
 	defer cancel()
-	// stood waits until t's window stands where wanted says.
-	stood := func(wanted func(left int) bool) bool {
+	// stands waits until t's window stands where wanted says.
+	stands := func(wanted func(left int) bool) bool {
 		held := false
 		_ = s.waitFor(within, func() bool {
 			in, left, err := t.stands(within)
@@ -455,19 +470,15 @@ func (s *screen) find(ctx context.Context, t tab, window int64) error {
 		return held
 	}
 	found := ""
-	moved := stood(func(left int) bool {
-		for i, number := range unknown {
-			if left == at[number]-i-1 {
-				found = number
-			}
-		}
+	moved := stands(func(left int) bool {
+		found = goes[left]
 		return found != ""
 	})
 	// They go back whatever comes of it.
 	if err := s.tell(context.Background(), back...); err != nil {
 		return err
 	}
-	if moved && stood(func(left int) bool { return left == at[found] }) {
+	if moved && stands(func(left int) bool { return left == at[found] }) {
 		s.numbers[window] = found
 	}
 	return nil
