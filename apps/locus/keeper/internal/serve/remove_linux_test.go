@@ -343,7 +343,7 @@ func TestARemovalKilledPartWayIsFinishedAtTheNextStart(t *testing.T) {
 			recordB := recordOf(k.kept, "ath_b")
 
 			// The keeper's next start: its index read again, its packs' store
-			// anew, every marked disk finished before any role.
+			// anew, and every marked disk finished, which it does not wait for.
 			log := &lockedLog{}
 			k.s.log = logx.NewWriter(log, "cyfr-locus", false)
 			k.s.disks, k.s.homeDisk = nil, nil
@@ -351,8 +351,21 @@ func TestARemovalKilledPartWayIsFinishedAtTheNextStart(t *testing.T) {
 			if err := k.s.loadDisks(); err != nil {
 				t.Fatal(err)
 			}
+			goOn := make(chan struct{})
+			k.s.removalStep = func(step string) {
+				if step != "marked" {
+					return
+				}
+				select {
+				case <-goOn:
+				case <-time.After(10 * time.Second):
+					t.Error("the keeper's start waits for a disk's removal")
+				}
+			}
 			k.s.giveWall()
+			close(goOn)
 
+			vmEventually(t, "the removal's end", func() bool { return len(log.lines("the keeper's start: ")) > 0 })
 			k.removedWhole(t, "ath_a", "vlt_a1")
 			if got := log.lines("the keeper's start: "); len(got) != 1 || !strings.Contains(got[0], "is removed") {
 				t.Fatalf("the start's log of the removal: %q", log.lines("disk"))

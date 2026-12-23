@@ -976,6 +976,24 @@ defmodule Prima.LocusBackendsTest do
                  code |> LocusBackends.encode_refusal() |> LocusBackends.read_refusal()
       end
     end
+
+    test "a kept program says that its sessions share, and one whose sessions do not says nothing" do
+      {:ok, sync} = LocusBackends.read_control(@vectors["sync"]["body"])
+      [program] = sync.programs
+      shared = %{sync | programs: [%{program | home: :kept, shared: true}]}
+
+      assert {:ok, body} = LocusBackends.encode_control(shared)
+      assert {:ok, %{programs: [%{shared: true}]}} = LocusBackends.read_control(body)
+
+      apart = %{sync | programs: [%{program | home: :kept, shared: false}]}
+      assert {:ok, body} = LocusBackends.encode_control(apart)
+      refute body =~ "shared"
+      assert {:ok, %{programs: [%{shared: false}]}} = LocusBackends.read_control(body)
+
+      # A scratch program's sessions are no one person's.
+      assert {:error, {:invalid_field, "programs[0].shared"}} =
+               LocusBackends.encode_control(%{sync | programs: [%{program | shared: true}]})
+    end
   end
 
   describe "the service run from outside, as the sequence sections give it" do
@@ -1613,6 +1631,8 @@ defmodule Prima.LocusBackendsTest do
 
         assert r["packs"] == (o["packs"] && %{"athanor" => c["athanor"], "digest" => o["packs"]}),
                c["name"]
+
+        assert r["shared"] == p["shared"], c["name"]
       end
     end
 

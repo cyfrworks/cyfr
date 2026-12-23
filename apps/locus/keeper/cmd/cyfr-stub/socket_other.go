@@ -7,8 +7,8 @@ package main
 
 import "encoding/json"
 
-// socket is the socket mode's source. The driver's socket is an abstract
-// Unix socket, which only Linux has, so elsewhere it is never reachable.
+// socket is the socket mode's source. The driver's socket is in a space's
+// own /run, which only Linux has, so elsewhere it is never reachable.
 type socket string
 
 func (socket) list() (any, *rpcError) {

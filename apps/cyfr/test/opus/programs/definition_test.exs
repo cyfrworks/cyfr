@@ -301,6 +301,19 @@ defmodule Opus.Programs.DefinitionTest do
       assert Definition.wire(program).command == config()["command"]
     end
 
+    test "the sessions of a brain with a kept home share, and no other program's do" do
+      shared =
+        for talk <- Definition.talks(), home <- ~w(scratch kept) do
+          row = row(%{"talk" => talk, "home" => home})
+          {:ok, stored} = Definition.validate_row(row)
+          {:ok, definition} = Definition.validate(row)
+          {:ok, program} = Definition.program(stored, definition)
+          {{talk, home}, Definition.wire(program).shared}
+        end
+
+      assert for({program, true} <- shared, do: program) == [{"brain", "kept"}]
+    end
+
     test "the talk is terminal, mcp, brain or browser, and nothing reads the old kinds" do
       assert Definition.talks() == ~w(terminal mcp brain browser)
 

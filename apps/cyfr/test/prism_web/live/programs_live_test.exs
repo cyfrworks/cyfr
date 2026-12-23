@@ -5238,6 +5238,50 @@ defmodule PrismWeb.ProgramsLiveTest do
     refute help =~ "only hosts"
   end
 
+  # A brain's sessions share localhost and temporary files with the
+  # person's others until its hosts are listed: said beside the field in the
+  # form and in the row's Settings, and of no other program.
+  test "a brain with a kept folder says what a list of hosts keeps apart, and no other program does",
+       %{conn: conn, athanor: athanor} do
+    controller!()
+
+    for {name, talk} <- [{"claude", "brain"}, {"shell", "terminal"}] do
+      {:ok, _row} =
+        Arca.ProgramStorage.insert(ctx(athanor), %{
+          cap: 0,
+          name: name,
+          talk: talk,
+          home: "kept",
+          command: name,
+          env: %{}
+        })
+    end
+
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+    apart = "With hosts listed, its sessions share no local servers or temporary files"
+
+    settings!(view, "claude")
+    assert has_element?(view, ~s(#hosts-claude + [data-test="hosts-apart"]), apart)
+    settings!(view, "shell")
+    assert has_element?(view, "#hosts-shell")
+    refute has_element?(view, ~s(#hosts-shell + [data-test="hosts-apart"]))
+
+    add_form!(view, "own-program")
+
+    for {talk, home, said?} <- [
+          {"brain", "kept", true},
+          {"brain", "scratch", false},
+          {"terminal", "kept", false},
+          {"mcp", "kept", false}
+        ] do
+      view
+      |> typed_form("form#add-program", %{"talk" => talk, "home" => home})
+      |> render_change()
+
+      assert has_element?(view, ~s(form#add-program [data-test="hosts-apart"]), apart) == said?
+    end
+  end
+
   # Every label names its control (`for=`): the form's, and a row's own.
   test "every label is tied to its control", %{conn: conn, athanor: athanor} do
     source =

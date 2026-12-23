@@ -53,6 +53,15 @@ type Spec struct {
 	// disk's work folder, which the space sees at home.WorkPath.
 	Kept bool   `json:"kept"`
 	Work string `json:"work,omitempty"`
+	// Shared is the folder of the person's temporary files, on their disk,
+	// where the space is one of those that share them and a network: it is
+	// started in that network, whose route is made (network_linux.go), and
+	// sees the folder's two at /tmp and /var/tmp. FirstPID is the number the
+	// space's processes start past, 0 for the kernel's own start: files under
+	// one /tmp are named by process numbers, which each such space's then
+	// begin with apart from the others'.
+	Shared   string `json:"shared,omitempty"`
+	FirstPID int    `json:"first_pid,omitempty"`
 	// Role names the role whose process this space runs, "" for a spawn's:
 	// its Home is the role's run folder, HomeRoot/Role, the keeper made for
 	// its uid; its Env is its whole environment, which the keeper built;
@@ -112,6 +121,9 @@ type Spec struct {
 
 var generationName = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// sharedName is the name of a folder of temporary files: 16 random bytes.
+var sharedName = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
 // validPacks reports whether p names a pack generation: a clean absolute
 // path ending in .packs/<64 hex>/<64 hex>.
 func validPacks(p string) bool {
@@ -129,6 +141,9 @@ func validPacks(p string) bool {
 func (s Spec) Validate() error {
 	if s.UID <= 0 || s.GID <= 0 {
 		return errors.New("uid and gid must be non-zero")
+	}
+	if s.FirstPID < 0 || s.FirstPID > 0 && s.Shared == "" {
+		return errors.New("only a space that shares its person's temporary files starts its numbers elsewhere")
 	}
 	if s.User == "" || strings.ContainsAny(s.User, "\x00\n=") {
 		return errors.New("user must be a plain name")
@@ -172,6 +187,12 @@ func (s Spec) Validate() error {
 		if err := (home.Kept{Root: s.HomeRoot}).ValidateHome(s.Home, s.Work); err != nil {
 			return err
 		}
+		if s.Shared != "" && (s.Reach != pool.ReachRouted || filepath.Dir(s.Shared) != filepath.Join(filepath.Dir(s.Work), home.SharedDir) ||
+			!sharedName.MatchString(filepath.Base(s.Shared))) {
+			return fmt.Errorf("shared %q is not a folder of temporary files on the disk of %s, for a routed space", s.Shared, s.Work)
+		}
+	} else if s.Shared != "" {
+		return errors.New("only a kept spawn shares its person's network and temporary files")
 	} else if s.Work != "" {
 		return errors.New("only a kept spawn has a work folder")
 	} else if err := home.Validate(s.HomeRoot, s.Home, s.UID); err != nil {
@@ -244,7 +265,7 @@ func (s Spec) SearchPath() string {
 }
 
 // Environ is the complete environment of the spawned process: HOME, USER,
-// LOGNAME, TMPDIR (the space's own /tmp) and PATH (SearchPath), then the spec's
+// LOGNAME, TMPDIR (the space's /tmp) and PATH (SearchPath), then the spec's
 // own variables, sorted by name. A kept program is also given npm's prefix
 // and XDG_BIN_HOME in the work folder's .local, so what it installs lands
 // on the PATH of every program of the person, unless its own variables name

@@ -61,7 +61,8 @@ import (
 // packs request the store's (step 1), where the mark is read.
 //
 // A keeper killed after the mark leaves a record its next start finds
-// marked and finishes (finishRemovals); the record is removed last, so
+// marked and finishes (finishRemovals), beside the roles' own start: the
+// person's sessions are refused until then. The record is removed last, so
 // nothing is ever left unrecorded. A VM whose end could not clear what it
 // held (machine.left) is not released until the keeper starts again: its
 // person's image, marked record, packs, uid and the VM's charge stay until
@@ -369,9 +370,8 @@ func (s *server) stepped(step string) {
 	}
 }
 
-// finishRemovals finishes, at the keeper's start and before any role
-// (giveWall), every removal a keeper killed part way left: nothing of
-// anyone runs yet.
+// finishRemovals finishes, from the keeper's start on (giveWall), every
+// removal a keeper killed part way left.
 func (s *server) finishRemovals() {
 	if s.cfg.Kept == nil {
 		return

@@ -101,7 +101,9 @@ type Probe struct {
 // binds a UDP and a TCP socket at 127.0.0.11:53, hands its network
 // namespace and both sockets to the keeper over RouteFD, keeping none of
 // them, and waits there for the keeper's word that the guard made its
-// route (route_linux.go); a relay space's loopback stays down. Every stage
+// route (route_linux.go); a relay space's loopback stays down, and a space
+// that shares its person's network is started inside it, its route made
+// (network_linux.go). Every stage
 // then makes a scratch home, clones the space's first process into a pid,
 // mount and cgroup namespace (space_linux.go), drops every set of its own,
 // bounding, inheritable, permitted, effective and ambient, installs the
@@ -131,6 +133,8 @@ func Main() int {
 			return Init()
 		case WaitArg:
 			return Wait()
+		case HoldArg:
+			return Hold()
 		}
 	}
 	// The status pipe moves above the command's descriptors, close-on-exec,
@@ -154,6 +158,8 @@ func Main() int {
 				return fail("%v", err)
 			}
 			return 0
+		case NetworkArg:
+			return fail("%v", network(parent))
 		}
 	}
 
@@ -175,7 +181,7 @@ func Main() int {
 	if err := become(spec.UID, spec.GID, parent); err != nil {
 		return fail("credentials: %v", err)
 	}
-	if spec.Reach == pool.ReachRouted {
+	if spec.Reach == pool.ReachRouted && spec.Shared == "" {
 		names := spaceNames
 		if spec.Machine != "" {
 			names = pool.MachineNames

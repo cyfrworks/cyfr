@@ -44,7 +44,8 @@
 //	                 the floor's memory
 //	    <role>       every other role, at the rest of its processors
 //
-// A spawn's mark is made in its role's group under work. No group of the
+// A spawn's mark is made in its role's group under work, and so is the
+// group of the process that holds a person's network. No group of the
 // tree sets memory.oom.group, so a kill for work's or rest's bound is
 // counted in the mark as a limit above the spawn's own, and every group of
 // it has memory.swap.max 0.

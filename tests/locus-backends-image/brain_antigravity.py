@@ -92,7 +92,7 @@ EVENTS = VECTORS["events"]
 OWNER = owner_of("brain-antigravity")
 HOME = "mcp_brain-antigravity"
 FAKE = "fake-acp.mjs"
-PROGRAM = {"name": "brain", "command": f"cyfr-antigravity node /probe/{FAKE}", "env": {}, "home": "kept"}
+PROGRAM = {"name": "brain", "command": f"cyfr-antigravity node /probe/{FAKE}", "env": {}, "home": "kept", "shared": True}
 # The same program, answering every resume as agy answers one it cannot
 # read, so the driver loads the session.
 LOADING = {**PROGRAM, "name": "brain-loading", "env": {"FAKE_RESUME_FAILS": "1"}}
@@ -220,7 +220,7 @@ def main():
                linked.stdout + linked.stderr)
         c = stack.controller()
         expect(c.hello()[0] == 200, "the backends service is greeted")
-        status, synced, _ = c.sync(OWNER, [PROGRAM, LOADING, probe(home="kept")])
+        status, synced, _ = c.sync(OWNER, [PROGRAM, LOADING, probe(home="kept", shared=True)])
         expect(status == 200, "an owner of the brain rows, kept, is synced", synced)
 
         # ————— hello, and a listing with no program running —————
@@ -321,7 +321,7 @@ def main():
         b.send({"t": "work", "id": "stp_work_b", "work": "trn_brain_b"})
         b.expect("accepted", "the second session's work is accepted")
         reached = probe_run(c, "reach", r"""printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' """
-                            r"""'{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' | /opt/cyfr/bin/cyfr-stub --socket cyfr-tools""")
+                            r"""'{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' | /opt/cyfr/bin/cyfr-stub --socket /run/cyfr-tools""")
         listing = [m for m in map(json.loads, reached.splitlines()) if m.get("id") == 2]
         expect(len(listing) == 1 and "result" not in listing[0]
                and "CYFR's tools are not reachable" in listing[0]["error"]["message"],

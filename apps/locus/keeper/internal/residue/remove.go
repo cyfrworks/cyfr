@@ -4,9 +4,13 @@
 package residue
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -16,8 +20,9 @@ import (
 // process's permissions, which are the uid's own. The parent directory is
 // reached one component at a time without following a symbolic link, the
 // entry must be owned by uid, and each directory is made readable,
-// writable and searchable by its owner before it is emptied. A path that no
-// longer exists is already removed.
+// writable and searchable by its owner before it is emptied. An entry that
+// cannot be removed does not keep the others: they go, and the error names
+// the first that could not. A path that no longer exists is already removed.
 func RemovePath(path string, uid int) error {
 	if !cleanAbs(path) {
 		return fmt.Errorf("%q is not a clean absolute path", path)
@@ -41,8 +46,9 @@ func RemovePath(path string, uid int) error {
 	if int(st.Uid) != uid {
 		return fmt.Errorf("%s is owned by uid %d, not %d", path, st.Uid, uid)
 	}
-	if err := removeEntry(parent, name, uint32(st.Mode)&unix.S_IFMT == unix.S_IFDIR); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
+	r := removal{mark: ".moved-" + rand.Text() + "-"}
+	if first := r.entry(parent, name, uint32(st.Mode)&unix.S_IFMT == unix.S_IFDIR, 0); first != nil {
+		return fmt.Errorf("%s %q: %w", first.Op, filepath.Join(filepath.Dir(path), first.Path), first.Err)
 	}
 	return nil
 }
@@ -84,55 +90,99 @@ func openDir(path string) (int, error) {
 	return fd, nil
 }
 
-// removeEntry removes the entry name of the directory open as dirfd.
-func removeEntry(dirfd int, name string, isDir bool) error {
-	if !isDir {
-		err := unix.Unlinkat(dirfd, name, 0)
+// levels is how many directories deep below its path a removal goes. A name
+// has 255 bytes at most, so no path it asks for comes near the 8192 bytes
+// past which AppArmor refuses one, however deep what it removes is.
+const levels = 16
+
+// namesAtOnce is how many of a directory's names a removal holds.
+const namesAtOnce = 1024
+
+// removal is that of one directory. A directory deeper in it than levels is
+// moved up into it, named by mark and its number, and removed from there.
+type removal struct {
+	top   int
+	mark  string
+	moved int
+}
+
+// entry removes the entry name of the directory open as dirfd, level
+// directories below the removal's path.
+func (r *removal) entry(dirfd int, name string, isDir bool, level int) *fs.PathError {
+	failed := func(err error) *fs.PathError {
 		if err == nil || errors.Is(err, unix.ENOENT) {
 			return nil
 		}
+		return &fs.PathError{Op: "remove", Path: name, Err: err}
+	}
+	if !isDir {
 		// unlink refuses a directory: EISDIR on Linux, EPERM elsewhere. The
 		// entry was replaced by one after it was examined.
+		err := unix.Unlinkat(dirfd, name, 0)
 		if !errors.Is(err, unix.EISDIR) && !errors.Is(err, unix.EPERM) {
-			return err
+			return failed(err)
 		}
 	}
 	_ = unix.Fchmodat(dirfd, name, 0o700, 0)
+	if level > levels {
+		err := unix.Renameat(dirfd, name, r.top, r.mark+strconv.Itoa(r.moved))
+		if err == nil {
+			r.moved++
+		}
+		return failed(err)
+	}
 	child, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		if errors.Is(err, unix.ENOENT) {
-			return nil
-		}
-		return err
+		return failed(err)
 	}
-	err = removeContents(child)
+	if level == 0 {
+		r.top = child
+	}
+	first := r.contents(child, level)
 	unix.Close(child)
-	if err != nil {
-		return err
+	if first != nil {
+		first.Path = name + "/" + first.Path
+		return first
 	}
-	if err := unix.Unlinkat(dirfd, name, unix.AT_REMOVEDIR); err != nil && !errors.Is(err, unix.ENOENT) {
-		return err
-	}
-	return nil
+	return failed(unix.Unlinkat(dirfd, name, unix.AT_REMOVEDIR))
 }
 
-// removeContents removes every entry of the directory open as dirfd.
-func removeContents(dirfd int) error {
-	names, err := readNames(dirfd)
+// contents removes every entry of the directory open as dirfd that can be,
+// and answers the first that cannot.
+func (r *removal) contents(dirfd, level int) (first *fs.PathError) {
+	keep := func(err *fs.PathError) {
+		if first == nil {
+			first = err
+		}
+	}
+	dir, err := openNames(dirfd)
 	if err != nil {
-		return err
+		return &fs.PathError{Op: "list", Path: ".", Err: err}
 	}
-	for _, name := range names {
-		var st unix.Stat_t
-		if err := unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-			if errors.Is(err, unix.ENOENT) {
-				continue
+	defer dir.Close()
+	for {
+		names, err := dir.Readdirnames(namesAtOnce)
+		for _, name := range names {
+			var st unix.Stat_t
+			err := unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW)
+			if err == nil {
+				keep(r.entry(dirfd, name, uint32(st.Mode)&unix.S_IFMT == unix.S_IFDIR, level+1))
+			} else if !errors.Is(err, unix.ENOENT) {
+				keep(&fs.PathError{Op: "stat", Path: name, Err: err})
 			}
-			return fmt.Errorf("%s: %w", name, err)
 		}
-		if err := removeEntry(dirfd, name, uint32(st.Mode)&unix.S_IFMT == unix.S_IFDIR); err != nil {
-			return fmt.Errorf("%s/%w", name, err)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			keep(&fs.PathError{Op: "list", Path: ".", Err: err})
+			break
 		}
 	}
-	return nil
+	if level == 0 {
+		for n := 0; n < r.moved; n++ {
+			keep(r.entry(dirfd, r.mark+strconv.Itoa(n), true, 1))
+		}
+	}
+	return first
 }
