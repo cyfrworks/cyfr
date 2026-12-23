@@ -41,12 +41,14 @@ defmodule Prima.LocusPool do
   and grows as its sessions need it: its guest asks the keeper to let it
   hold more before its programs take it, which is admitted by the same
   ledger as a start, ahead of every start that waits, and gives back what
-  they no longer need. What another person's running programs were let hold
-  is never given to it, though they do not hold it yet. An ask is charged
-  for `allowance_ms/0` as a start's allowance is, then the reading; idle
-  work is asked to give way for it; and one that finds no room within `room_wait_ms/0`, its programs slowed
-  meanwhile, is refused, after which the guest's kernel ends the person's
-  largest program if it takes more. No VM grows past its ceiling,
+  they no longer need. An ask is charged for `allowance_ms/0` as a start's
+  allowance is, then the reading, so what a VM was let hold and does not
+  hold is there for others, and VMs that all take theirs at once can pass W:
+  the kernel then ends the largest. Idle work is asked to give way for an
+  ask, which waits, the VM's programs slowed meanwhile, only while such work
+  is still leaving, `room_wait_ms/0` at most; one no room is coming for is
+  refused at once, after which the guest's kernel ends the person's largest
+  program if it takes more. No VM grows past its ceiling,
   `machine_ceiling_bytes/0` where the operator's
   `CYFR_ATHANOR_PROGRAM_MEMORY_BYTES` sets none, nor past the pool's rest,
   and a session in one may hold all of it, being that person's own. The
