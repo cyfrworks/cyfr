@@ -37,7 +37,7 @@ export const SAY_MS = 33
 export const SETTLE_MS = 300
 const LEAST = 16
 const MOST = 4096
-const OPEN = ["starting", "showing", "waiting"]
+const OPEN = ["starting", "showing"]
 // How long after the person's last press what the browser copied is theirs.
 export const COPY_MS = 5000
 // ASCII up to this many characters is typed; longer goes as a paste does.

@@ -135,10 +135,10 @@ defmodule Aqua.Providers.Browser do
         description: "click, type: the element's ref, as read marks it"
       )
 
-    # What an answer that shows Aqua a window made again says of it, once.
+    # What an answer says of a window made again, until Aqua has seen it.
     note =
       Arg.new("note", :string,
-        description: "That the window had closed and has opened again, the first time it is shown"
+        description: "That the window had closed and has opened again, until it has been read"
       )
 
     # What open, click and a shown page answer: where the window stands.
@@ -149,7 +149,7 @@ defmodule Aqua.Providers.Browser do
         "Where the window stands"
       )
 
-    done = answer("done", [field("done", :boolean)], "The driver did it")
+    done = answer("done", [field("done", :boolean), note], "The driver did it")
     setting_answer = answer("setting", [field("on", :boolean)], "The person's browser setting")
 
     family = [
@@ -634,17 +634,10 @@ defmodule Aqua.Providers.Browser do
   defp answered("close", _ctx, _caller, _args, answer),
     do: {:ok, %{closed: answer["closed"] == true}}
 
-  defp answered(_action, _ctx, _caller, _args, _answer), do: {:ok, %{done: true}}
+  defp answered(_action, _ctx, _caller, _args, answer), do: {:ok, noted(%{done: true}, answer)}
 
-  # The first answer that shows Aqua a window made again says so.
-  defp noted(answered, %{"opened_again" => true}),
-    do:
-      Map.put(
-        answered,
-        :note,
-        "This thread's window had closed and has opened again at the addresses it had; what was typed into its pages is gone."
-      )
-
+  # What the driver says of a window made again.
+  defp noted(answered, %{"note" => note}), do: Map.put(answered, :note, note)
   defp noted(answered, _answer), do: answered
 
   # ---------------------------------------------------------------------------
@@ -909,12 +902,6 @@ defmodule Aqua.Providers.Browser do
     do: conflict("Aqua's browser is disabled on the Programs page; the person enables it there.")
 
   defp refusal(:unavailable), do: conflict("The browser's response is unavailable.")
-
-  defp refusal(:opened_again),
-    do:
-      conflict(
-        "This thread's window had closed and has opened again at the addresses it had. Read the page before you press anything in it."
-      )
 
   defp refusal(:too_many_windows), do: conflict(too_many_windows())
 

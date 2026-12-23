@@ -482,17 +482,18 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 	ps := newPuts(s, func(r request) { go func() { events <- event{kind: "ready", id: r.ID, text: b.do(r)} }() })
 	cl := newCalls(b, s)
 	go readFrames(in, events)
-	done := make(chan struct{})
-	defer close(done)
-	go b.looks(done)
+	looking, enough := context.WithCancel(context.Background())
+	defer enough()
+	go b.looks(looking)
 	told, tabs := windowsMessage{T: "windows", Names: []string{}}, map[string]tabsMessage{}
 	// tell says which windows stand when that differs from what the host was
 	// last told, before a response that comes after the change; and before it,
-	// of each window closed on purpose, that it holds no tab (tabs.go).
+	// of each window closed on purpose, that it holds no tab (tabs.go). The
+	// person is shown the screen while their thread is one of them.
 	tell := func() error {
 		now := b.stand()
 		if slices.Equal(now.Names, told.Names) {
-			return nil
+			return vs.keep(told.Names)
 		}
 		for _, name := range told.Names {
 			if slices.Contains(now.Names, name) {
@@ -506,7 +507,10 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 			}
 		}
 		told = now
-		return s.write(now)
+		if err := s.write(now); err != nil {
+			return err
+		}
+		return vs.keep(told.Names)
 	}
 	// tellTabs says the tabs of each window the host was told stands, when
 	// they are not what it was last told: before what stands now is looked at,
@@ -578,7 +582,7 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 				go func() {
 					ctx, cancel := context.WithTimeout(context.Background(), lastLook)
 					defer cancel()
-					_ = b.tell(ctx, done, "")
+					_ = b.tell(ctx, "")
 					events <- event{kind: "end"}
 				}()
 			case "part":
@@ -595,9 +599,14 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 				if err = tell(); err == nil {
 					err = vs.opened(e)
 				}
+				if err == nil {
+					err = tell()
+				}
 				vs.rest()
 			case "drawn", "written", "closed", "screen", "screenack", "screensize", "screenend":
-				err = vs.take(e)
+				if err = tell(); err == nil {
+					err = vs.take(e)
+				}
 				vs.rest()
 			}
 		}

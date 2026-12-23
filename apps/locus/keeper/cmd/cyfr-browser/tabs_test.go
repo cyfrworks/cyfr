@@ -77,6 +77,7 @@ func TestTheHostIsToldAWindowsTabs(t *testing.T) {
 	r.h.tabsOf("thr_01", "aqua https://example.com/?q=a&n=2 *")
 	r.f.tabIn("T1", "Xp", "T1", "https://example.org/a")
 	r.h.tabsOf("thr_01", "aqua https://example.com/?q=a&n=2", "page https://example.org/a *")
+	r.shown("thr_01")
 	r.f.tabIn("T1", "Xm", "", "about:blank")
 	r.f.visits("Xm", "https://example.net/mine")
 	r.h.tabsOf("thr_01", "aqua https://example.com/?q=a&n=2", "page https://example.org/a", "person https://example.net/mine *")
@@ -86,6 +87,26 @@ func TestTheHostIsToldAWindowsTabs(t *testing.T) {
 	r.f.tabIn("Xapart", "Xapart", "T1", "https://example.org/popup")
 	r.f.visits("T1", "https://example.com/next")
 	r.h.tabsOf("thr_01", "aqua https://example.com/next", "page https://example.org/a", "person https://example.net/mine *")
+
+	// An address that changes with nothing opened or closed is told too.
+	r.h.quiet(func(m map[string]any) bool { return m["t"] == "tabs" }, "tabs that did not change were told again")
+	time.Sleep(2 * lookPause) // sleep-ok: past the least time between two looks, after which none is due
+	r.f.visits("Xm", "https://example.net/moved")
+	r.h.tabsOf("thr_01", "aqua https://example.com/next", "page https://example.org/a", "person https://example.net/moved *")
+}
+
+// An address too long to be kept is told without its query and fragment,
+// and as its site alone when that is too long as well.
+func TestALongAddressIsToldShorter(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	long := strings.Repeat("x", maxAddress)
+	r.h.opens(1, "thr_01", "https://example.com/a?n=1")
+	r.h.tabsOf("thr_01", "aqua https://example.com/a?n=1 *")
+	r.f.visits("T1", "https://example.com/a?q="+long)
+	r.h.tabsOf("thr_01", "aqua https://example.com/a *")
+	r.f.visits("T1", "https://example.com:8443/"+long+"#at")
+	r.h.tabsOf("thr_01", "aqua https://example.com:8443/ *")
 }
 
 // A window put away is told whole and then closed with every tab in its
@@ -96,6 +117,7 @@ func TestAWindowPutAwayIsToldBeforeItGoes(t *testing.T) {
 	defer r.close()
 	r.h.opens(1, "thr_01", "https://example.com/")
 	r.h.opens(2, "thr_02", "https://example.com/other")
+	r.shown("thr_01")
 	r.f.tabIn("T1", "Xm", "", "https://example.net/mine")
 	r.h.tabsOf("thr_02", "aqua https://example.com/other *")
 	r.f.mu.Lock()
@@ -144,6 +166,7 @@ func TestACrashedWindowIsNoCloseOnPurpose(t *testing.T) {
 func TestTheHostsEndTellsTheTabsALastTime(t *testing.T) {
 	r := newPageRig(t)
 	r.h.opens(1, "thr_01", "https://example.com/")
+	r.shown("thr_01")
 	r.f.tabIn("T1", "Xm", "", "https://example.net/mine")
 	r.h.tabsOf("thr_01", "aqua https://example.com/", "person https://example.net/mine *")
 	r.f.mu.Lock()
@@ -158,6 +181,31 @@ func TestTheHostsEndTellsTheTabsALastTime(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the driver goes on after the host's end")
+	}
+}
+
+// The last look is over within its time though an earlier one waits for
+// Chrome still, which has its own time to close after it.
+func TestTheLastLookWaitsForNoEarlierOne(t *testing.T) {
+	r := newPageRig(t)
+	r.h.opens(1, "thr_01", "https://example.com/")
+	r.h.tabsOf("thr_01", "aqua https://example.com/ *")
+	stalls := make(chan struct{})
+	defer close(stalls)
+	r.f.mu.Lock()
+	r.f.stalls = stalls
+	r.f.mu.Unlock()
+	r.h.send(map[string]any{"t": "which"})
+	within(t, func() bool { return len(r.b.telling) == 1 }, "the look before the last")
+	began := time.Now()
+	r.h.send(map[string]any{"t": "end"})
+	select {
+	case <-r.served:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the driver goes on after the host's end")
+	}
+	if took := time.Since(began); took > lastLook+500*time.Millisecond {
+		t.Fatalf("the driver ended %v after it was told to", took)
 	}
 }
 
@@ -212,10 +260,115 @@ func TestAWindowIsMadeAgainOfItsTabs(t *testing.T) {
 	}
 	raised(4, "T1")
 	raised(5, "T1")
+	r.shown("thr_01")
 
 	// Aqua's close takes what was opened from its tab and leaves the person's.
 	r.h.ask(6, "thr_01", "close", nil)
 	r.h.tabsOf("thr_01", "person https://example.net/mine *")
+}
+
+// A window one of whose tabs does not open again is closed with those that
+// did, said by a sentence, and never told of; it can be asked for again.
+func TestAWindowThatDoesNotOpenAgainWholeIsClosed(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	r.f.mu.Lock()
+	r.f.opens = func(address string) bool { return address == "https://example.net/mine" }
+	r.f.mu.Unlock()
+	r.h.send(map[string]any{"t": "req", "id": 1, "win": "thr_01", "op": "restore", "args": restoring(2)})
+	time.Sleep(closeWait) // sleep-ok: the tab that never opens is waited for as long
+	got := fmt.Sprint(r.h.response(1))
+	if !strings.Contains(got, "it can be tried again") {
+		t.Fatalf("the restore answered %s", got)
+	}
+	for _, m := range r.h.held {
+		if m["t"] == "windows" || m["t"] == "tabs" {
+			t.Fatalf("the host was told %v of a window that did not open again", m)
+		}
+	}
+	r.f.mu.Lock()
+	left := slices.Clone(r.f.pages)
+	r.f.opens = nil
+	r.f.mu.Unlock()
+	if len(left) != 0 {
+		t.Fatalf("after the restore failed stand %v", left)
+	}
+	if got := r.h.ask(2, "thr_01", "restore", restoring(2)); got["ok"] == nil {
+		t.Fatalf("the restore tried again answered %v", got)
+	}
+	r.h.tabsOf("thr_01", "aqua https://example.com/", "page https://example.org/a", "person https://example.net/mine *")
+}
+
+// Aqua's page that does not come is kept at its address with the others.
+func TestAPageThatIsLongInComingAgainIsKept(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	r.f.fail("https://example.com/", navFail{hangs: true})
+	if got := r.h.ask(1, "thr_01", "restore", restoring(2)); got["ok"] == nil {
+		t.Fatalf("the restore answered %v", got)
+	}
+	r.h.tabsOf("thr_01", "aqua https://example.com/", "page https://example.org/a", "person https://example.net/mine *")
+}
+
+// Until Aqua has seen a window that opened again, by a read or a picture, or
+// opened a page there itself, it presses nothing in it but the key that
+// answers a box, and each answer says that the window opened again.
+func TestAquaPressesNothingItHasNotSeenAgain(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	id := 0
+	does := func(op string, args map[string]any) (string, bool) {
+		t.Helper()
+		id++
+		got := fmt.Sprint(r.h.ask(id, "thr_01", op, args))
+		return got, strings.Contains(got, "had closed and has opened again")
+	}
+	refused := func(op string, args map[string]any) {
+		t.Helper()
+		if got, noted := does(op, args); !strings.Contains(got, "Read the page before you press anything") || !noted {
+			t.Fatalf("the %s was answered %s", op, got)
+		}
+	}
+	answered := func(op string, args map[string]any, notes bool) {
+		t.Helper()
+		if got, noted := does(op, args); !strings.HasPrefix(got, "map[ok:") || noted != notes {
+			t.Fatalf("the %s was answered %s", op, got)
+		}
+	}
+	enter, one := map[string]any{"key": "Enter"}, map[string]any{"ref": "1", "text": "hi"}
+	again := func() {
+		t.Helper()
+		does("putaway", nil)
+		if got, _ := does("restore", restoring(0)); !strings.HasPrefix(got, "map[ok:") {
+			t.Fatalf("the restore was answered %s", got)
+		}
+	}
+	again()
+	refused("click", one)
+	refused("type", one)
+	refused("key", enter)
+	r.f.box("S1", "confirm", "Leave?")
+	within(t, func() bool { return boxStands(r.b, "thr_01") }, "the box")
+	if got, noted := does("read", nil); !strings.Contains(got, "dialog") || !noted {
+		t.Fatalf("a read of a page that shows a box was answered %s", got)
+	}
+	answered("key", enter, true)
+	<-r.f.boxed
+	refused("key", enter)
+	answered("read", nil, true)
+	answered("key", enter, false)
+	again()
+	refused("key", enter)
+	answered("open", map[string]any{"url": "https://example.com/"}, true)
+	answered("key", enter, false)
+}
+
+func boxStands(b *browser, win string) bool {
+	b.mu.Lock()
+	w := b.windows[win]
+	b.mu.Unlock()
+	_, x := w.standing()
+	return x != nil
 }
 
 // Tabs that hold none of Aqua's are made again without one, and a restore of

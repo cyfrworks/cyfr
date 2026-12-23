@@ -71,7 +71,7 @@ defmodule Opus.Browser do
   (`stop/3`). So a holder the stop did not find registered after the
   write, reads the setting off, starts nothing and ends, answering what
   it holds `:turned_off`. It ends the session once no window stands and
-  nothing waits for one, a watch among it, on
+  nothing waits for one, on
   `stop/3` (the browser setting went off), at an operator's close of its
   opening (`quiesce/1`), and the
   session ends as any does: its program exits, the person closes it from
@@ -107,10 +107,11 @@ defmodule Opus.Browser do
   A window that goes leaves its thread the tabs it was last told with
   (`Arca.BrowserTabs`), whatever ended it: put away, its page crashed, its
   Chrome stopped, died or closed from what is running, the setting turned
-  off, its opening closed. One closed on purpose, by Aqua's `close` or the
-  person in the browser, is told as holding no tab before it goes, so it
-  leaves nothing. That is the one write of them: nothing is written as a
-  page is visited, and what a killed CYFR last heard is lost with it.
+  off, its opening closed. One this holder puts away leaves them before it
+  goes, and stands when they could not be kept, until the next look. One
+  closed on purpose, by Aqua's `close` or the person in the browser, is told
+  as holding no tab before it goes, so it leaves nothing. Nothing is written
+  as a page is visited, and what a killed CYFR last heard is lost with it.
 
   The next action in the thread, a read among them, or the person's watch
   of it finds no window and has it made again of those tabs first
@@ -119,9 +120,11 @@ defmodule Opus.Browser do
   put is kept by its reference, read again as whoever came for the window
   (`t:page/0`) and put again as the turn that put it, whose calls its
   documents' are. A page Aqua handed over itself is kept nowhere: its
-  address shows that it is not loaded. A window made again holds nothing of
-  what Aqua knew of the page, so Aqua is told by the first answer that
-  shows it, and until then its presses are refused.
+  address shows that it is not loaded. One that does not open again with
+  every tab is closed, what came for it hears so in a sentence, and its
+  thread keeps what it had. A window made again holds nothing of what Aqua
+  knew of the page, so the driver refuses its presses until Aqua has seen it,
+  and each answer until then says so (`note`).
 
   An address can carry a secret. The tabs are in this process, whose
   status and debug log show none of their bytes (`Opus.Programs.Output`),
@@ -137,7 +140,9 @@ defmodule Opus.Browser do
   thread's window whose room is gone or archived, is put away, in use or
   not, which also ends the
   page calls the driver holds for that window (`callend`). An archived
-  thread keeps its tabs, and a deleted one has no row left to keep them. Nothing is
+  thread keeps its tabs, and a deleted one has no row left to keep them. A
+  window that comes to stand is read so too, since its thread may have gone
+  while it opened. Nothing is
   decided from the announcement or from a row read before it, so a
   late announcement of an archive that new work has since undone closes
   nothing, and a read that fails keeps the window. The person's watch
@@ -243,10 +248,8 @@ defmodule Opus.Browser do
   Its messages go to the process that asked, the viewer, as
   `{Opus.Browser, watch, message}`, `watch` the handle `say/4` and
   `unwatch/1` take: `:watching` once it is admitted; `{:screen, id}` for
-  each connection asked for, whose stream starts afresh; `:showing` and
-  `:waiting`, whether the screen has a window on it: there is no
-  connection while the thread's window does not stand and it kept none,
-  and one is asked for once it does; `{:bytes, id, n, output}`, the connection's `n`th
+  each connection asked for, whose stream starts afresh; `:showing`, once
+  it opened; `{:bytes, id, n, output}`, the connection's `n`th
   bytes from 1 up, an `Opus.Programs.Output`; `{:taken, id, n}`, that the
   screen took the first `n` of what the viewer said; and `{:ended,
   reason}` once, and nothing after.
@@ -264,12 +267,16 @@ defmodule Opus.Browser do
   (`:screen_ended`), since a stream with a piece missing is none, and so
   does one the driver could not be handed.
 
+  It shows its own thread's window and no other: it ends as that has none
+  left (`:no_window`), whatever else stands in that Chrome, and so does one
+  asked for a thread that has none and kept none, for which no browser starts.
+
   A Chrome has one watch: a newer one ends the older (`:replaced`). A
   watch is asked with the moment its caller stops waiting, and the holder
   admits nothing past it; a caller whose wait ran out withdraws it. It
   ends too on `unwatch/1`, the viewer's exit, `stop/3` or the session's
   end. After a replacement tail the connection is ended and another asked
-  for. A watched window is in use, and a watch keeps the browser running.
+  for. A watched window is in use.
   """
 
   use Prima.InstanceParticipant
@@ -306,9 +313,6 @@ defmodule Opus.Browser do
   @look_ms 60_000
   # How long putting a window away, or making one again, may take.
   @moving_ms 30_000
-  # What acts on the page as Aqua last read it, and what shows Aqua the page.
-  @presses ~w(click type key)
-  @shows ~w(open page read screenshot)
   # The most messages of a screen's bytes on their way to its page.
   @to_page 64
 
@@ -418,10 +422,9 @@ defmodule Opus.Browser do
   request is answered `:turned_off` and nothing starts. `page` is read
   when the window is made again (the moduledoc's "A window put away").
 
-  The first answer that shows Aqua a window made again says so,
-  `"opened_again" => true`, and until one did, a press is refused
-  `:opened_again`. A window there is no room for is refused
-  `:too_many_windows`.
+  Until Aqua has seen a window made again, each answer says so in its
+  `"note"` or its sentence, and a press is refused. A window there is no room
+  for is refused `:too_many_windows`.
   """
   @spec act(Programs.caller(), String.t(), map(), start(), page()) ::
           {:ok, map()} | {:error, term()}
@@ -1023,7 +1026,6 @@ defmodule Opus.Browser do
       windows: [],
       tabs: %{},
       used: %{},
-      again: MapSet.new(),
       reading: %{},
       puts: %{},
       calls: %{},
@@ -1063,11 +1065,18 @@ defmodule Opus.Browser do
         {:reply, false, state}
 
       # A window is put away unless someone came for it meanwhile, while its
-      # thread stands.
+      # thread stands, and once its tabs are kept.
       {:ok, %{kind: :putaway} = request} ->
-        if request.why != :archived and wanted_by?(state, request.window),
-          do: {:reply, false, state |> unwanted(id, request, nil) |> pump()},
-          else: {:reply, true, state}
+        with false <- request.why != :archived and wanted_by?(state, request.window),
+             :ok <- keep(state, request.window) do
+          {:reply, true, state}
+        else
+          true ->
+            {:reply, false, state |> unwanted(id, request, nil) |> pump()}
+
+          {:error, _not_kept} ->
+            {:reply, false, refuse(state, id, request, {:error, :unavailable})}
+        end
 
       {:ok, %{kind: :restore}} ->
         {:reply, true, state}
@@ -1152,7 +1161,6 @@ defmodule Opus.Browser do
             ask: ask,
             viewer: viewer,
             monitor: Process.monitor(viewer),
-            told: nil,
             screen: nil
           })
 
@@ -1164,7 +1172,7 @@ defmodule Opus.Browser do
             :ready -> pump(state)
             # Its screen is asked for once the browser says hello.
             :starting -> state
-            :idle -> start_session(state, watch.start)
+            :idle -> begin(state, watch)
           end
 
         {:reply, {:ok, {self(), watch.ref}}, state}
@@ -1337,16 +1345,18 @@ defmodule Opus.Browser do
     if at_rest?(state), do: {:stop, :normal, close_session(state)}, else: {:noreply, state}
   end
 
-  # The windows nobody used for long enough are put away. The wall clock may
-  # have been set back meanwhile: nothing was used later than now.
+  # The windows nobody used for long enough are put away, and those of a
+  # thread archived or gone that still stand. The wall clock may have been set
+  # back meanwhile: nothing was used later than now.
   def handle_info(:look, state) do
     now = wall()
     used = Map.new(state.windows, &{&1, min(Map.get(state.used, &1, now), now)})
 
+    state = close_put_away(%{state | used: used, look: nil}, state.windows)
+
     unused =
       Enum.reject(state.windows, &(now - used[&1] < @unused_ms or in_use?(state, &1)))
 
-    state = %{state | used: used, look: nil}
     {:noreply, unused |> Enum.reduce(state, &put_away(&2, &1, :unused)) |> idle()}
   end
 
@@ -1354,7 +1364,7 @@ defmodule Opus.Browser do
   # read again, then, and those whose thread is put away are closed.
   def handle_info(%ThreadListed{} = listed, state) do
     if listed.kind == :removed or listed.archived == true,
-      do: {:noreply, state |> end_put_away() |> close_put_away()},
+      do: {:noreply, state |> end_put_away() |> close_put_away(state.windows)},
       else: {:noreply, state}
   end
 
@@ -1753,16 +1763,21 @@ defmodule Opus.Browser do
   # its screen's, if it still stands on it; what waited for a window to be
   # put away or made again goes on, or hears that it was not.
   defp settle(state, %{kind: :screen, id: id}, reply), do: screen_answered(state, id, reply)
-  defp settle(state, %{kind: :putaway}, {:ok, _put_away}), do: pump(state)
+  # What waits in a thread that is archived still goes with its window.
+  defp settle(state, %{kind: :putaway, why: :archived, window: window}, _reply) do
+    if put_away?(state.instance, state.athanor_id, window),
+      do: state |> not_made(window, {:error, :not_owned}) |> pump(),
+      else: pump(state)
+  end
 
-  defp settle(state, %{kind: :putaway, why: {:room, window}}, refused),
+  defp settle(state, %{kind: :putaway, why: {:room, window}}, {:error, _} = refused),
     do: state |> not_made(window, refused) |> pump()
 
-  defp settle(state, %{kind: :putaway}, _refused), do: pump(state)
+  defp settle(state, %{kind: :putaway}, _reply), do: pump(state)
 
   defp settle(state, %{kind: :restore, window: window}, reply) do
     if match?({:ok, _}, reply) and window in state.windows do
-      %{state | again: MapSet.put(state.again, window)} |> used(window) |> pump()
+      state |> used(window) |> pump()
     else
       refused = with {:ok, _none_stands} <- reply, do: {:error, :unavailable}
       state |> not_made(window, refused) |> pump()
@@ -1791,8 +1806,7 @@ defmodule Opus.Browser do
 
     case text && Jason.decode(text) do
       {:ok, %{"ok" => %{} = answer}} ->
-        {again, state} = shown_again(state, request)
-        state |> put_shown(request) |> settle(request, {:ok, Map.merge(answer, again)})
+        state |> put_shown(request) |> settle(request, {:ok, answer})
 
       {:ok,
        %{
@@ -1803,7 +1817,6 @@ defmodule Opus.Browser do
          }
        }}
       when is_binary(sentence) and is_binary(kind) and is_binary(words) ->
-        {_again, state} = shown_again(state, request)
         settle(state, request, {:error, {:page_box, sentence, %{kind: kind, words: words}}})
 
       {:ok, %{"error" => %{"code" => code, "message" => sentence}}}
@@ -1825,29 +1838,25 @@ defmodule Opus.Browser do
 
   defp put_shown(state, _request), do: state
 
-  # What shows Aqua a window made again says so, once.
-  defp shown_again(state, %{op: op, window: window}) do
-    if op in @shows and window in state.again,
-      do: {%{"opened_again" => true}, %{state | again: MapSet.delete(state.again, window)}},
-      else: {%{}, state}
-  end
-
   # The windows that stand, as the driver tells them. One that went leaves
-  # its thread the tabs it was last told with, its puts are forgotten with
-  # it, and what waits goes on.
+  # its thread the tabs it was last told with, and its puts and the person's
+  # watch of it end with it; one that came goes again when its thread is put
+  # away; and what waits goes on.
   defp windows(%{"names" => names}, state) when is_list(names) do
-    gone = state.windows -- names
-    state = Enum.reduce(gone, state, &keep(&2, &1))
-    state = Enum.reduce(names -- state.windows, state, &used(&2, &1))
+    {gone, came} = {state.windows -- names, names -- state.windows}
+    for window <- gone, do: keep(state, window)
+    watched_gone? = state.watch != nil and state.watch.window in gone
+    state = if watched_gone?, do: end_watch(state, :no_window), else: state
+    state = Enum.reduce(came, state, &used(&2, &1))
 
     %{
       state
       | windows: names,
         tabs: Map.drop(state.tabs, gone),
         used: Map.drop(state.used, gone),
-        again: MapSet.reject(state.again, &(&1 in gone)),
         puts: Map.filter(state.puts, fn {{window, _id}, _put} -> window in names end)
     }
+    |> close_put_away(came)
     |> pump()
   end
 
@@ -1890,7 +1899,7 @@ defmodule Opus.Browser do
   # The holder stops after it, and its end announces every call it still
   # holds (`terminate/2`).
   defp answer_all(state, {:error, reason} = reply) do
-    state = Enum.reduce(state.windows, state, &keep(&2, &1))
+    for window <- state.windows, do: keep(state, window)
 
     for request <- Map.values(state.pending) do
       Process.cancel_timer(request.timer)
@@ -1926,7 +1935,8 @@ defmodule Opus.Browser do
 
   defp pump(state), do: state
 
-  # What a request finds with no browser running: a close needs none.
+  # What a request or a watch finds with no browser running: a close needs
+  # none, and neither does a watch of a thread that kept no window.
   defp begin(state, %{op: "close"}) do
     [request] = state.queued
     kept = kept(state.instance, state.athanor_id, request.window)
@@ -1934,15 +1944,18 @@ defmodule Opus.Browser do
     idle(state)
   end
 
+  defp begin(state, %{viewer: _, window: window, start: start}) do
+    if kept(state.instance, state.athanor_id, window) == {:ok, nil},
+      do: end_watch(state, :no_window),
+      else: start_session(state, start)
+  end
+
   defp begin(state, request), do: start_session(state, request.start)
 
-  defp take_up(state, %{window: window, op: op} = request) do
+  defp take_up(state, %{window: window} = request) do
     cond do
       moving?(state, window) ->
         {:waits, state}
-
-      op in @presses and window in state.again ->
-        {:taken, settle(state, request, {:error, :opened_again})}
 
       window in taken(state) ->
         {:taken, send_request(state, request)}
@@ -1982,20 +1995,18 @@ defmodule Opus.Browser do
     do: {:taken, settle(state, request, {:error, :unavailable})}
 
   # The watch's screen, its window in front, made again first when its thread
-  # kept one. One whose thread has none waits for it.
-  defp take_up_watch(%{watch: %{screen: nil, told: told, window: window}} = state) do
+  # kept one. The watch of a thread that has none ends.
+  defp take_up_watch(%{watch: %{screen: nil, window: window}} = state) do
     cond do
       moving?(state, window) -> state
-      window in state.windows -> screen(state)
-      told == :waiting -> state
+      window in taken(state) -> screen(state)
       true -> make_watched(state, kept(state.instance, state.athanor_id, window))
     end
   end
 
-  defp take_up_watch(%{watch: %{screen: %{open: true}}} = state), do: shown(state)
   defp take_up_watch(state), do: state
 
-  defp make_watched(state, {:ok, nil}), do: screen(state)
+  defp make_watched(state, {:ok, nil}), do: end_watch(state, :no_window)
 
   defp make_watched(%{watch: watch} = state, {:ok, kept}) do
     case room(state, watch.window) do
@@ -2118,17 +2129,17 @@ defmodule Opus.Browser do
   end
 
   # A window that goes leaves its thread the tabs it was last told with, and
-  # nothing when it was closed on purpose, which the driver tells as none. A
-  # page an installed tincture showed is kept by its reference.
+  # nothing when it was closed on purpose, which the driver tells as none:
+  # `:ok` once it has them. A page an installed tincture showed is kept by its
+  # reference.
   defp keep(state, window) do
-    with %Programs.Output{bytes: bytes} <- state.tabs[window] do
+    with %Programs.Output{bytes: bytes} <- Map.get(state.tabs, window, :ok),
+         {:ok, before} <- kept(state.instance, state.athanor_id, window) do
       %{"tabs" => tabs} = told = Jason.decode!(bytes)
       made = if Enum.any?(tabs, &made?/1), do: installed(state, window), else: %{}
       kept = if tabs != [], do: Map.merge(told, made)
-      _ = Arca.BrowserTabs.put(actor(state), window, kept)
+      if kept == before, do: :ok, else: Arca.BrowserTabs.put(actor(state), window, kept)
     end
-
-    state
   end
 
   defp made?(%{"by" => "aqua", "url" => url}), do: URI.parse(url).host == Frame.page_host()
@@ -2148,17 +2159,18 @@ defmodule Opus.Browser do
   # ---------------------------------------------------------------------------
   # Windows whose thread is archived or deleted
 
-  # Each window held whose thread, read now, is archived or gone, put away by
-  # the holder's own request; one being put away already is asked once. A
-  # holder whose session is not ready holds no window.
-  defp close_put_away(%{phase: :ready} = state) do
-    state.windows
-    |> Enum.reject(&moving?(state, &1))
+  # Each of `windows`, which stand, whose thread, read now, is archived or
+  # gone, put away by the holder's own request; one being put away already is
+  # asked once. A holder whose session is not ready puts none away.
+  defp close_put_away(%{phase: :ready} = state, windows) do
+    going = for {_id, %{kind: :putaway, window: window}} <- state.pending, do: window
+
+    (windows -- going)
     |> Enum.filter(&put_away?(state.instance, state.athanor_id, &1))
     |> Enum.reduce(state, &put_away(&2, &1, :archived))
   end
 
-  defp close_put_away(state), do: state
+  defp close_put_away(state, _windows), do: state
 
   # The watch opened for such a thread, whether or not a window of it stands.
   defp end_put_away(%{watch: %{window: window}} = state) do
@@ -2198,7 +2210,7 @@ defmodule Opus.Browser do
   defp close_session(%{session: session} = state) do
     _ = Programs.close(state.browser, session)
     state = last_told(%{state | session: nil, phase: :idle}, session)
-    state = Enum.reduce(state.windows, state, &keep(&2, &1))
+    for window <- state.windows, do: keep(state, window)
     %{state | windows: [], tabs: %{}, puts: %{}}
   end
 
@@ -2265,7 +2277,6 @@ defmodule Opus.Browser do
 
     put_screen(state, state.watch, %{
       id: id,
-      open: false,
       next: 0,
       acked: 0,
       seen: 0,
@@ -2276,16 +2287,16 @@ defmodule Opus.Browser do
     })
   end
 
-  # The driver's answer to the screen the watch stands on. One refused for
-  # want of the window waits until it stands, or asks again when it opened
-  # as the answer came; any other refusal ends the watch.
-  defp screen_answered(%{watch: %{screen: %{id: id} = screen} = watch} = state, id, reply) do
+  # The driver's answer to the screen the watch stands on: a refusal ends the
+  # watch.
+  defp screen_answered(%{watch: %{screen: %{id: id}} = watch} = state, id, reply) do
     case reply do
       {:ok, _open} ->
-        state |> put_screen(watch, %{screen | open: true}) |> shown()
+        tell(watch, :showing)
+        state
 
       {:error, {:driver, "no_window", _sentence}} ->
-        state |> put_screen(watch, nil) |> shown() |> pump()
+        end_watch(state, :no_window)
 
       {:error, reason} ->
         end_watch(state, reason)
@@ -2293,15 +2304,6 @@ defmodule Opus.Browser do
   end
 
   defp screen_answered(state, _ended, _reply), do: state
-
-  # The viewer is told once whether the screen has a window on it.
-  defp shown(%{watch: watch} = state) do
-    shown =
-      if watch.screen && state.windows != [], do: :showing, else: :waiting
-
-    if shown != watch.told, do: tell(watch, shown)
-    %{state | watch: %{watch | told: shown}}
-  end
 
   # The connection's next bytes go to the viewer, and none is kept.
   defp drawn(
@@ -2427,7 +2429,7 @@ defmodule Opus.Browser do
   defp at_rest?(state),
     do:
       state.phase != :starting and state.windows == [] and state.pending == %{} and
-        state.queued == [] and state.reading == %{} and state.watch == nil
+        state.queued == [] and state.reading == %{}
 
   # ---------------------------------------------------------------------------
   # The session's input, one write after another in the order asked, each

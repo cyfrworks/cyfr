@@ -83,6 +83,9 @@ type pageChrome struct {
 	// does in place of opening.
 	opens     func(address string) bool
 	evaluated int
+	// stalls, when set, holds Chrome's answers of where its tabs stand until
+	// it closes.
+	stalls chan struct{}
 	// makes, when set, is asked before a window made is answered.
 	makes func(target string)
 	// boxes holds, by session, what answers the box shown there; stuck, the
@@ -552,6 +555,7 @@ func (f *pageChrome) serve(commands io.Reader) {
 			n := f.targets
 			makes := f.makes
 			f.opened(fmt.Sprintf("T%d", n))
+			f.urls[fmt.Sprintf("T%d", n)] = "about:blank"
 			f.mu.Unlock()
 			if makes != nil {
 				makes(fmt.Sprintf("T%d", n))
@@ -592,6 +596,16 @@ func (f *pageChrome) serve(commands io.Reader) {
 			f.mu.Unlock()
 			reply(map[string]any{"windowId": window})
 		case "Target.getTargets":
+			f.mu.Lock()
+			stalls := f.stalls
+			f.mu.Unlock()
+			if stalls != nil {
+				go func() {
+					<-stalls
+					reply(map[string]any{"targetInfos": []any{}})
+				}()
+				continue
+			}
 			f.mu.Lock()
 			infos, at := []any{}, map[int]int{}
 			for _, target := range f.pages {
@@ -709,6 +723,10 @@ func (f *pageChrome) serve(commands io.Reader) {
 					f.commit(m.SessionID, how.commit, "Lfailed-"+p.URL)
 				}
 				reply(map[string]any{"frameId": main, "errorText": how.errorText})
+				continue
+			}
+			if failing && !strings.HasPrefix(p.URL, reservedOrigin+"/") {
+				// Its server says nothing.
 				continue
 			}
 			// A navigation to a fragment of the page stays in its document:
@@ -2425,9 +2443,7 @@ func TestAWindowIsPlacedBeforeItRuns(t *testing.T) {
 	if run := ranWithin(t, r.f, "the window the opened window opened"); run != inner {
 		t.Fatalf("%s ran in place of the window the opened window opened, %s", run, inner)
 	}
-	r.b.mu.Lock()
-	r.b.shown = "thr_01"
-	r.b.mu.Unlock()
+	r.shown("thr_01")
 	persons := r.f.attachToBrowser("page", "")
 	if run := ranWithin(t, r.f, "a window with no opener"); run != persons {
 		t.Fatalf("%s ran in place of a window with no opener, %s", run, persons)

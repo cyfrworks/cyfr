@@ -465,9 +465,7 @@ func TestTheWindowsTheDriverDidNotMakeAreBounded(t *testing.T) {
 		t.Fatalf("the put answered %v", shown)
 	}
 	r.f.navigated()
-	r.b.mu.Lock()
-	r.b.shown = "thr_01"
-	r.b.mu.Unlock()
+	r.shown("thr_01")
 	var last string
 	for i := range maxOthers {
 		last = r.f.attachToBrowser("page", []string{"", "T1"}[i%2])
@@ -513,6 +511,7 @@ func TestTheHostIsToldWhichWindowsStand(t *testing.T) {
 		}
 		told(stand...)
 	}
+	r.shown("thr_1")
 	r.f.mu.Lock()
 	r.f.tabs["X_new"] = r.f.windowOf("T1")
 	r.f.mu.Unlock()
@@ -565,9 +564,7 @@ func TestWhereAWindowOpens(t *testing.T) {
 				return r.screen.openings
 			}
 			within(t, func() bool { return behindNow() == 0 }, "the end of the windows' making")
-			r.b.mu.Lock()
-			r.b.shown = "thr_01"
-			r.b.mu.Unlock()
+			r.shown("thr_01")
 			if c.tab {
 				r.f.mu.Lock()
 				r.f.tabs["T1"], r.f.tabs["XC1"] = 7, 7
@@ -604,8 +601,9 @@ func TestWhereAWindowOpens(t *testing.T) {
 	}
 }
 
-// Windows open behind until one that Aqua's press opened, or that was made
-// for it, has been seen by the window manager, however long a menu keeps it.
+// Windows open behind until one that Aqua's press opened, that was made for
+// it, or that a page the person is not shown opens, has been seen by the
+// window manager, however long a menu keeps it.
 func TestAWindowOfAquasOpensBehindUntilItIsSeen(t *testing.T) {
 	r := newPageRig(t)
 	defer r.close()
@@ -624,6 +622,17 @@ func TestAWindowOfAquasOpensBehindUntilItIsSeen(t *testing.T) {
 	}
 	closes()
 	within(t, func() bool { return open() == 0 }, "the end of the opening behind")
+	for shown, behind := range map[string]int{"thr_01": 0, "thr_02": 1} {
+		r.shown(shown)
+		closes := r.screen.opensMenu()
+		r.f.attachToBrowser("page", "T1")
+		ranWithin(t, r.f, "a window the page opened by itself")
+		if got := open(); got != behind {
+			t.Fatalf("shown %s, a window thr_01's page opens finds %d that open behind, want %d", shown, got, behind)
+		}
+		closes()
+		within(t, func() bool { return open() == 0 }, "the end of the opening behind")
+	}
 }
 
 // server is the VNC server's side of the driver's connections to a real
@@ -638,6 +647,13 @@ func (r *pageRig) server() net.Listener {
 	r.h.t.Cleanup(func() { l.Close() })
 	r.screen.socket = path
 	return l
+}
+
+// shown has win be the thread the person is shown.
+func (r *pageRig) shown(win string) {
+	r.b.mu.Lock()
+	r.b.shown = win
+	r.b.mu.Unlock()
 }
 
 // showIn shows a put in win as request id.
@@ -664,6 +680,73 @@ func (h *pageHost) asksFor(id int, win string) {
 func (h *pageHost) types(id, seq int, text string) {
 	h.t.Helper()
 	h.send(map[string]any{"t": "screen", "id": id, "seq": seq, "bytes": base64.StdEncoding.EncodeToString([]byte(text))})
+}
+
+// The view of a thread ends with its last window, before anything more is
+// typed there, whatever other thread's window stands; what opens then is
+// nobody's, and one tab of the person's left keeps it.
+func TestAViewEndsWithItsThreadsLastWindow(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	r.screen.servers = make(chan net.Conn, 1)
+	r.puts("thr_01", "thr_02")
+	server := r.watch(3)
+	typed := make(chan string)
+	go func() {
+		all, _ := io.ReadAll(server)
+		typed <- string(all)
+	}()
+	r.f.tabIn("T2", "Xm", "", "https://example.net/mine")
+	gone := func(target string) {
+		r.f.mu.Lock()
+		r.f.pages = slices.DeleteFunc(r.f.pages, func(each string) bool { return each == target })
+		r.f.mu.Unlock()
+		r.f.write(map[string]any{"method": "Target.targetDestroyed", "params": map[string]any{"targetId": target}})
+	}
+	gone("T1")
+	r.h.tabsOf("thr_01", "person https://example.net/mine *")
+	r.h.types(3, 0, "a")
+	r.h.take(of("screenack", 3), "the acknowledgement of what was typed at the person's own tab")
+
+	gone("Xm")
+	left := r.h.take(func(m map[string]any) bool { return m["t"] == "windows" || m["t"] == "screenend" }, "the windows that stand")
+	for fmt.Sprint(left["names"]) != "[thr_02]" {
+		if left["t"] == "screenend" {
+			t.Fatal("the view ended before the host was told which windows stand")
+		}
+		left = r.h.take(func(m map[string]any) bool { return m["t"] == "windows" || m["t"] == "screenend" }, "the windows that stand")
+	}
+	r.h.types(3, 1, "b")
+	r.h.take(of("screenend", 3), "the end of the view")
+	if got := <-typed; got != "a" {
+		t.Fatalf("the screen was typed %q", got)
+	}
+	closedWithin(t, r.f, "X"+r.f.attachToBrowser("page", ""))
+	r.h.quiet(func(m map[string]any) bool { return m["t"] == "windows" }, "a window opened after its thread's was given to a thread")
+	r.h.asksFor(4, "thr_01")
+	if got := fmt.Sprint(r.h.response(4)); !strings.Contains(got, "no_window") {
+		t.Fatalf("a view of a thread with no window answered %s", got)
+	}
+}
+
+// What the person opened in a thread comes up with it, under Aqua's window
+// and over any other thread's, so it is what they see once that one closes.
+func TestAThreadsWindowsComeUpTogether(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	r.puts("thr_01", "thr_02")
+	r.shown("thr_01")
+	r.f.attachTargetToBrowser("Xw", "page", "")
+	ranWithin(t, r.f, "the person's window")
+	r.f.visits("Xw", "https://example.net/mine")
+	for id, want := range map[int]string{3: "Front T2", 4: "Raise Xw, Front T1"} {
+		before := r.screen.done()
+		r.h.asksFor(id, fmt.Sprintf("thr_0%d", 5-id))
+		r.h.response(id)
+		if got := strings.TrimPrefix(strings.TrimPrefix(r.screen.done(), before), ", "); got != want {
+			t.Fatalf("the screen brought %q, want %q", got, want)
+		}
+	}
 }
 
 // What was typed on the older screen is taken by the server before another

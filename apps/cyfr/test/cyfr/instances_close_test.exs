@@ -980,6 +980,9 @@ defmodule Cyfr.InstancesCloseTest do
 
     thread = "thr_close_browser_#{System.unique_integer([:positive])}"
     thread!(instance, thread)
+    # A watch starts the browser for a thread that kept its tabs.
+    tab = %{"url" => "https://example.com/", "by" => "aqua"}
+    :ok = Arca.BrowserTabs.put(actor, thread, %{"tabs" => [tab], "front" => 0})
     test = self()
 
     waits = fn ->

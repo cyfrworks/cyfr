@@ -187,6 +187,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -525,7 +526,7 @@ class Host:
         if html is None:
             return ok(self.ask(id, win, "restore", args), f"window {win} is made again")
         body = html.encode()
-        root = told["tabs"][0]["url"].removeprefix(RESERVED)
+        root = next(t["url"] for t in told["tabs"] if t["by"] == "aqua").removeprefix(RESERVED)
         self.send({"t": "req", "id": id, "win": win, "op": "restore", "of": 1, "args": {
             **args, "root": root, "entry": "index.html", "files": [{"path": "index.html", "type": "text/html",
                                                                     "size": len(body)}]}})
@@ -1005,7 +1006,7 @@ SCREEN = FRAMES["screen"]
 # paces them by, and the clipboard that carries any text.
 ZRLE, RESIZED, UNASKED, FENCES, CLIPBOARD = 16, -223, -313, -312, 0xC0A1E5CE - (1 << 32)
 CUT_TEXT, CUT_CAPS, CUT_ASK, CUT_TELL, CUT_GIVE = 1, 1 << 24, 1 << 25, 1 << 27, 1 << 28
-CTRL, ALT, SHIFT, F12, ENTER, ESCAPE, DOWN, RIGHT = 0xFFE3, 0xFFE9, 0xFFE1, 0xFFC9, 0xFF0D, 0xFF1B, 0xFF54, 0xFF53
+CTRL, ALT, SHIFT, F12, ENTER, ESCAPE, DOWN, RIGHT, PAGE_UP = 0xFFE3, 0xFFE9, 0xFFE1, 0xFFC9, 0xFF0D, 0xFF1B, 0xFF54, 0xFF53, 0xFF55
 
 
 class Screen:
@@ -2627,6 +2628,101 @@ def put_away_and_back(stack, c):
     second.close()
 
 
+def a_persons_tabs(stack, c):
+    """Tabs a person opened, moved and chose among at the screen come back as they were told when the window was put
+    away: every one, the others in their order after Aqua's, and the one in front still in front. Aqua is told that
+    the window opened again, and presses nothing in it before it has read the page."""
+    p = Host(stack, c, AWAY_HOME)
+    expect("error" not in p.hello(), "a session whose person opens tabs says hello")
+    ids = iter(range(1, 400))
+    ok(p.put_html(next(ids), "thr_tabs", WIDGETS_PAGE, "widgets"), "a page is put")
+    s = Screen(p, next(ids), "thr_tabs")
+    ground_of(s)
+    aqua = {"url": RESERVED + root_of("widgets"), "by": "aqua"}
+
+    def told(tabs, front, what):
+        eventually(lambda: (s.rest(0.3), {k: (p.told("tabs", "thr_tabs") or {}).get(k) for k in ("tabs", "front")}
+                            == {"tabs": tabs, "front": front})[1], f"{what} to be told: {p.told('tabs', 'thr_tabs')}")
+
+    def goes(address):
+        s.press(CTRL, "l")
+        s.rest(0.3)  # the address bar has the keyboard a moment after its key
+        s.paste(address)
+        s.rest(0.3)
+        s.press(ENTER)
+
+    def opens(address):
+        s.press(CTRL, "t")
+        s.rest(0.5)
+        goes(address)
+        return {"url": address, "by": "person"}
+
+    one = opens("https://example.com/?one")
+    told([aqua, one], 1, "a tab the person opens")
+    opens("https://example.com/long?" + "q" * 5000)
+    long = {"url": "https://example.com/long", "by": "person"}
+    told([aqua, one, long], 2, "a tab of an address too long to keep, without its query")
+    goes("https://example.com/?moved")
+    long = {"url": "https://example.com/?moved", "by": "person"}
+    told([aqua, one, long], 2, "an address that alone changed")
+    for _ in range(2):
+        s.press(CTRL, SHIFT, PAGE_UP)
+        s.rest(0.3)
+    s.press(CTRL, "3")
+    s.rest(1)
+    away = p.put_away(next(ids), "thr_tabs")
+    expect({k: away[k] for k in ("tabs", "front")} == {"tabs": [long, aqua, one], "front": 2},
+           "put away, the tabs are told as the person moved them, with the one they chose in front", away)
+    eventually(lambda: (p.read(200), s.ended)[1], "the view of a window put away to end")
+    p.screens.clear()
+    p.restore(next(ids), "thr_tabs", away, WIDGETS_PAGE)
+    p.quiet(2, lambda m: False)  # the tabs are told a moment after they changed
+    back = p.told("tabs", "thr_tabs")
+    expect({k: back[k] for k in ("tabs", "front")} == {"tabs": [aqua, long, one], "front": 2},
+           "made again it holds every tab, Aqua's first, the others in their order and the same one in front", back)
+    refused(p.ask(next(ids), "thr_tabs", "key", {"key": "Tab"}), "unseen", "Aqua presses nothing on a page it has not read")
+    read = ok(p.ask(next(ids), "thr_tabs", "read"), "Aqua reads the page")
+    expect(read["title"] == "widgets" and "opened again" in read["note"], "and is told the window opened again", read)
+    expect("note" not in ok(p.ask(next(ids), "thr_tabs", "key", {"key": "Tab"}), "then it presses"), "which it is told no more")
+    p.close()
+
+
+def its_own_thread_only(stack, c):
+    """A view shows its own thread's windows and nothing else: it ends as the last of them closes, with others' standing
+    behind, and what the person typed there on is in none of theirs. A window of the thread's own that closes leaves
+    the view on the next of the thread's."""
+    p = Host(stack, c, AWAY_HOME)
+    expect("error" not in p.hello(), "a session of two threads says hello")
+    ids = iter(range(1, 800))
+    ok(p.put_html(next(ids), "thr_next", UNDER_PAGE, "under"), "another thread's page stands")
+    leaked = []
+    for closes in ((CTRL, "w"), (CTRL, SHIFT, "W")) * 4:
+        ok(p.put_html(next(ids), "thr_next", UNDER_PAGE, "under"), "another thread's page is put afresh")
+        ok(p.put_html(next(ids), "thr_mine", WIDGETS_PAGE, "widgets"), "the page a person watches is put")
+        s = Screen(p, next(ids), "thr_mine")
+        ground_of(s)
+        s.press(CTRL, "n")
+        s.until(lambda: s.spot(GROUND) is None, "a window the person opens, over the page")
+        s.press(*closes)
+        s.until(lambda: s.shows(GROUND, 400_000), "the page again, the person's window gone")
+        expect(not s.ended and not s.covers(UNDER), "a view goes on while its thread has a window")
+        p.inbox = [m for m in p.inbox if m["t"] != "windows"]
+        s.press(*closes)
+        p.meanwhile = lambda: s.ended or s.type("secret")
+        deadline = time.monotonic() + 3
+        while not s.ended and time.monotonic() < deadline:
+            p.read(20)
+        p.meanwhile = None
+        expect(s.ended and p.told("windows")["names"] == ["thr_next"],
+               "the view ends with its thread's last window, which the host is told is gone", [s.ended, p.told("windows")])
+        p.screens.clear()
+        text = ok(p.ask(next(ids), "thr_next", "read"), "the other thread's page is read")["text"]
+        leaked += re.findall(r'"Note" = "([^"]*)"', text)
+        refused(p.ask(next(ids), "thr_mine", "read"), "no_window", "the closed window has no page to read")
+    expect(leaked == [], "nothing the person typed on as each closed is in the other thread's page", leaked)
+    p.close()
+
+
 def ended_before_ready(stack, c):
     """A driver asked to end before its hello, while its Chrome starts, ends as one asked later does: it says hello
     once Chrome answers, then closes Chrome and says bye, and exits 0. Its end is taken before it announces it is
@@ -2749,6 +2845,8 @@ def main():
 
         kept_sign_ins(stack, c)
         put_away_and_back(stack, c)
+        a_persons_tabs(stack, c)
+        its_own_thread_only(stack, c)
         ended_before_ready(stack, c)
 
         # ————— the first exchange —————

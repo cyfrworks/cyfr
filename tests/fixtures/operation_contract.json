@@ -229,7 +229,7 @@
 {"args":{},"name":"base","outcome":{"passed":{}}},
 {"args":{"action":"close"},"name":"second action","named":true,"outcome":{"passed":{}}}
 ]},
-{"action":"key","answer_schemas":{"done":{"additionalProperties":false,"properties":{"done":{"type":"boolean"}},"required":["done"],"type":"object"}},"answers":{"done":{"full":{"done":true},"least":{"done":false},"whole":{"done":true}}},"planes":["in_chain"],"tool":"browser","examples":[
+{"action":"key","answer_schemas":{"done":{"additionalProperties":false,"properties":{"done":{"type":"boolean"},"note":{"type":"string"}},"required":["done"],"type":"object"}},"answers":{"done":{"full":{"done":true,"note":"x"},"least":{"done":false},"whole":{"done":true,"note":"x"}}},"planes":["in_chain"],"tool":"browser","examples":[
 {"args":{"key":"Enter"},"logged":{"key":"[REDACTED]"},"name":"base","outcome":{"passed":{"key":"Enter"}}},
 {"args":{},"name":"key absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: key"}}},
 {"args":{"key":null},"canonical":{"class":"invalid_argument","message":"browser.key: the argument key is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"logged":{"key":"[REDACTED]"},"name":"key null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'key' must be a string"}}},
@@ -279,7 +279,7 @@
 {"args":{},"name":"base","outcome":{"passed":{}}},
 {"args":{"action":"turn_on"},"name":"second action","named":true,"outcome":{"passed":{}}}
 ]},
-{"action":"type","answer_schemas":{"done":{"additionalProperties":false,"properties":{"done":{"type":"boolean"}},"required":["done"],"type":"object"}},"answers":{"done":{"full":{"done":true},"least":{"done":false},"whole":{"done":true}}},"planes":["in_chain"],"tool":"browser","examples":[
+{"action":"type","answer_schemas":{"done":{"additionalProperties":false,"properties":{"done":{"type":"boolean"},"note":{"type":"string"}},"required":["done"],"type":"object"}},"answers":{"done":{"full":{"done":true,"note":"x"},"least":{"done":false},"whole":{"done":true,"note":"x"}}},"planes":["in_chain"],"tool":"browser","examples":[
 {"args":{"ref":"x","text":"x"},"name":"base","outcome":{"passed":{"ref":"x","text":"x"}}},
 {"args":{"text":"x"},"name":"ref absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: ref"}}},
 {"args":{"ref":null,"text":"x"},"canonical":{"class":"invalid_argument","message":"browser.type: the argument ref is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"ref null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'ref' must be a string"}}},

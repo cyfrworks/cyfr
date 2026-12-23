@@ -275,29 +275,45 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       refute_receive {:driver, :req, _s, %{"op" => "screen"}}, 200
     end
 
-    test "with no window on the screen the page says so in words, and shows the next one Aqua opens",
+    test "with its thread's last window gone the page says so and holds nothing of the browser, whatever other window stands, " <>
+           "and shows the next one Aqua opens there",
          %{conn: conn, me: me, daily: daily, driver: driver} do
       work = open!(me, daily, "Look it up")
       browse!(me, work)
+      other = open!(me, daily, "Look elsewhere")
+      browse!(me, other)
       {_view, browser} = browser!(conn, work)
-      watch!(browser)
-      :ok = Driver.windows(driver, [])
 
-      wait_until(
-        fn -> has_element?(browser, "#workspace-browser-waiting") end,
-        2_000,
-        "the waiting words"
-      )
+      says = fn ->
+        wait_until(
+          fn -> has_element?(browser, "#workspace-browser-waiting") end,
+          2_000,
+          "the waiting words"
+        )
 
-      assert render(browser) =~ "Aqua has no page open now."
+        assert render(browser) =~ "Aqua has no page open now."
+        assert screen_of(browser) == nil
+      end
+
+      # Closed on purpose, with another thread's window left.
+      screen = watch!(browser)
+      :ok = Driver.tabs(driver, work.id, [])
+      :ok = Driver.windows(driver, [other.id])
+      says.()
+      assert_receive {:driver, :screenend, _s, ^screen}, 5_000
+      refute has_element?(browser, "#workspace-browser-watch")
+      stands(browser, 620, 522)
+      refute_receive {:driver, :req, _s, %{"op" => "screen"}}, 100
 
       browse_again!(me, work)
+      _screen = watched!(browser)
 
-      wait_until(
-        fn -> has_element?(browser, "#workspace-browser[data-stream=showing]") end,
-        2_000,
-        "the screen once a window stands"
-      )
+      # Its page crashed: the last window, which its thread kept.
+      :ok = Driver.windows(driver, [])
+      says.()
+      eventually_stopped!(me)
+      assert has_element?(browser, "#workspace-browser-watch", "Show Aqua's browser")
+      _screen = watch!(browser)
     end
 
     test "a screen that ends by itself is said, and offered again",
@@ -580,6 +596,14 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
     |> LazyHTML.from_fragment()
     |> LazyHTML.query(~s([data-canvas-frame="browser"] [role="toolbar"] button))
     |> Enum.to_list()
+  end
+
+  defp eventually_stopped!(ctx) do
+    wait_until(
+      fn -> not Opus.Browser.running?(ctx.instance, ctx.athanor_id, ctx.user_id) end,
+      5_000,
+      "the browser to stop with its last window"
+    )
   end
 
   # The person asks to see the browser: the id of the screen the driver is

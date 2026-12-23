@@ -233,7 +233,7 @@ func (ps *puts) expire() error {
 // that failed after its entry committed ends p there, and one whose
 // commit comes late finds p failed. Every return passes through the one
 // deferred end, so no way of failing after p was staged misses it.
-func (b *browser) show(ctx context.Context, w *window, p *put, address string) (shown any, err error) {
+func (b *browser) show(ctx context.Context, w *window, p *put, address string) (shown map[string]any, err error) {
 	w.mu.Lock()
 	w.next = p
 	w.mu.Unlock()

@@ -10,10 +10,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/url"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -27,15 +29,17 @@ import (
 // it is gone. One put away, one whose page crashed and one that ends with
 // Chrome are not: what was told of them last stands.
 //
-// Only an address of the web is told, and at most maxAddress bytes of one: a
-// blank tab holds nothing to open again. A window a page opened apart, with
-// no strip of tabs of its own, is no tab.
+// Only an address of the web is told: a blank tab holds nothing to open
+// again. One longer than maxAddress is told without its query and fragment,
+// or as its site alone. A window a page opened apart, with no strip of tabs
+// of its own, is no tab.
 const (
 	maxAddress = 4096
 	// lookPause is the least time between two looks at the tabs, so a page
 	// that changes its address all the time costs no more than that.
 	lookPause = 250 * time.Millisecond
-	// lastLook bounds the look before Chrome closes.
+	// lastLook bounds the look before Chrome closes, its wait for one that
+	// runs included.
 	lastLook = time.Second
 )
 
@@ -154,7 +158,9 @@ func (b *browser) strips(ctx context.Context) (map[string][]placed, error) {
 	add := func(name, target, by string) {
 		if s, ok := spots[target]; ok {
 			// Until its page has come a tab is at the address it was opened at.
-			if s.url == "" {
+			if w := b.windows[name]; s.url == "about:blank" && by == byAqua && w.again != "" {
+				s.url = w.again
+			} else if s.url == "" {
 				s.url = b.others[target].url
 			}
 			strips[name] = append(strips[name], placed{spot: s, target: target, by: by})
@@ -190,15 +196,30 @@ func (b *browser) strips(ctx context.Context) (map[string][]placed, error) {
 func kept(name string, strip []placed) tabsMessage {
 	m := tabsMessage{T: "tabs", Win: name, Tabs: []openTab{}}
 	for _, p := range strip {
-		if !kindled(p.url, p.by) {
+		address := shortened(p.url)
+		if !kindled(address, p.by) {
 			continue
 		}
 		if p.front && p.window == strip[0].window {
 			m.Front = len(m.Tabs)
 		}
-		m.Tabs = append(m.Tabs, openTab{URL: p.url, By: p.by})
+		m.Tabs = append(m.Tabs, openTab{URL: address, By: p.by})
 	}
 	return m
+}
+
+// shortened is address, or as much of it as maxAddress holds: the page
+// without its query and fragment, else its site.
+func shortened(address string) string {
+	if len(address) <= maxAddress {
+		return address
+	}
+	address, _, _ = strings.Cut(address, "#")
+	address, _, _ = strings.Cut(address, "?")
+	if u, err := url.Parse(address); err == nil && len(address) > maxAddress {
+		return u.Scheme + "://" + u.Host + "/"
+	}
+	return address
 }
 
 // kindled says whether address can be opened again: one of the web, and of
@@ -217,33 +238,37 @@ func (b *browser) changed() {
 	}
 }
 
-// looks tells the host's side of the tabs each time they changed, until done
-// closes.
-func (b *browser) looks(done <-chan struct{}) {
+// looks tells the host's side of the tabs each time they changed, until ctx
+// ends.
+func (b *browser) looks(ctx context.Context) {
 	for {
 		select {
 		case <-b.look:
-		case <-done:
+		case <-ctx.Done():
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), opWait)
-		_ = b.tell(ctx, done, "")
+		within, cancel := context.WithTimeout(ctx, opWait)
+		_ = b.tell(within, "")
 		cancel()
 		select {
 		case <-time.After(lookPause):
-		case <-done:
+		case <-ctx.Done():
 			return
 		}
 	}
 }
 
 // tell hands the serve loop every window's tabs as they stand now, or those
-// of the one named only, whose end is then no close on purpose. A window
-// being made again as the look began, or as it ends, is passed over until
-// it is whole.
-func (b *browser) tell(ctx context.Context, done <-chan struct{}, only string) error {
-	b.telling.Lock()
-	defer b.telling.Unlock()
+// of the one named only, and fails when they were not taken before ctx ended.
+// A window being made again as the look began, or as it ends, is passed over
+// until it is whole.
+func (b *browser) tell(ctx context.Context, only string) error {
+	select {
+	case b.telling <- struct{}{}:
+		defer func() { <-b.telling }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	b.mu.Lock()
 	partly := maps.Clone(b.restoring)
 	b.mu.Unlock()
@@ -258,15 +283,13 @@ func (b *browser) tell(ctx context.Context, done <-chan struct{}, only string) e
 			now = append(now, kept(name, strip))
 		}
 	}
-	if only != "" {
-		b.away[only] = true
-	}
 	b.mu.Unlock()
 	select {
 	case b.tabs <- now:
-	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	return nil
 }
 
 // putAway closes the window of thread name with every tab of the thread's,
@@ -275,9 +298,12 @@ func (b *browser) putAway(ctx context.Context, name string) (bool, error) {
 	if !slices.Contains(b.stand().Names, name) {
 		return false, nil
 	}
-	if err := b.tell(ctx, ctx.Done(), name); err != nil {
+	if err := b.tell(ctx, name); err != nil {
 		return false, err
 	}
+	b.mu.Lock()
+	b.away[name] = true
+	b.mu.Unlock()
 	b.closeWindow(ctx, name)
 	b.closeOthers(func(o other) bool { return o.name == name })
 	return true, nil
@@ -290,7 +316,11 @@ type again struct {
 	Front int       `json:"front"`
 }
 
-var errBadTabs = badRequest("A window is opened again of its tabs, each an address of the web and whose it is, and the one in front.")
+var (
+	errBadTabs  = badRequest("A window is opened again of its tabs, each an address of the web and whose it is, and the one in front.")
+	errNotAgain = &failure{Code: "not_again", Message: "This thread's window did not open again with every tab it had, so it was closed. " +
+		"The tabs are kept, and it can be tried again."}
+)
 
 // restore makes the window of thread name again: Aqua's tab first, then the
 // others in their order, each opened from Aqua's, which is what keeps them in
@@ -298,7 +328,8 @@ var errBadTabs = badRequest("A window is opened again of its tabs, each an addre
 // of it. It answers then, so the person sees the pages load; Aqua's next
 // action waits for its own tab's. That one shows p, at its address when p has
 // the file it names, when p is given. A page that does not load shows what
-// Chrome shows of it. A window that stands stays as it is.
+// Chrome shows of it, but a tab that does not open closes the window, which
+// stood for nobody before it was whole. A window that stands stays as it is.
 func (b *browser) restore(ctx context.Context, r request) (any, error) {
 	var to again
 	if json.Unmarshal(r.Args, &to) != nil || len(to.Tabs) == 0 || to.Front < 0 || to.Front >= len(to.Tabs) {
@@ -310,55 +341,81 @@ func (b *browser) restore(ctx context.Context, r request) (any, error) {
 			return nil, errBadTabs
 		}
 	}
-	if slices.Contains(b.stand().Names, r.Win) {
+	b.mu.Lock()
+	stands, restoring := b.holds(r.Win), b.restoring[r.Win]
+	if !stands {
+		b.restoring[r.Win] = true
+	}
+	b.mu.Unlock()
+	if restoring {
+		return nil, errNotAgain
+	}
+	if stands {
 		return struct{}{}, nil
 	}
-	restoring := func(on bool) {
-		b.mu.Lock()
-		b.restoring[r.Win] = on
-		b.mu.Unlock()
+	w := newWindow(r.Win)
+	if aqua >= 0 {
+		w.again = to.Tabs[aqua].URL
 	}
-	restoring(true)
-	w, _, err := b.window(ctx, r.Win, true)
-	if err != nil {
-		restoring(false)
-		return nil, err
-	}
+	// Nothing runs in it before its tabs stand and its page has come.
 	w.op.Lock()
+	err := b.reopen(ctx, w, to, aqua)
+	if err != nil {
+		b.closeOthers(func(o other) bool { return o.name == w.name })
+		if made(w) {
+			b.forget(w)
+		}
+		fmt.Fprintf(b.log, "cyfr-browser: a window did not open again: %v\n", err)
+		err = errNotAgain
+	} else if aqua < 0 {
+		// Aqua's own had been closed: this one was made to open the others from.
+		b.forget(w)
+	}
+	b.mu.Lock()
+	delete(b.restoring, w.name)
+	b.mu.Unlock()
+	b.move()
+	if err != nil || aqua < 0 {
+		w.op.Unlock()
+		return struct{}{}, err
+	}
+	go func() {
+		defer w.op.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), opWait)
+		defer cancel()
+		_, _ = b.act(ctx, w, func(ctx context.Context, w *window) (map[string]any, error) {
+			if r.put != nil {
+				return b.show(ctx, w, r.put, w.again)
+			}
+			return nil, b.navigate(ctx, w, w.again)
+		})
+	}()
+	return struct{}{}, nil
+}
+
+// reopen makes w with every tab of to, aqua the place of Aqua's own.
+func (b *browser) reopen(ctx context.Context, w *window, to again, aqua int) error {
+	if stands, _, err := b.window(ctx, w.name, w); err != nil {
+		return err
+	} else if stands != w {
+		return errors.New("another was made in its place")
+	}
 	defer b.pressing(w)()
 	front := w.target
 	for i, t := range to.Tabs {
 		if i == aqua {
 			continue
 		}
-		if target, err := b.openFrom(ctx, w, t); err == nil && i == to.Front {
+		target, err := b.openFrom(ctx, w, t)
+		if err != nil {
+			return err
+		}
+		if i == to.Front {
 			front = target
 		}
 	}
 	<-b.bring(ctx, front, behind)
-	whole := func() {
-		restoring(false)
-		w.op.Unlock()
-		b.changed()
-	}
-	if aqua < 0 {
-		// Aqua's own had been closed: this one was made to open the others from.
-		b.forget(ctx, r.Win, w)
-		whole()
-		return struct{}{}, nil
-	}
-	go func() {
-		defer whole()
-		ctx, cancel := context.WithTimeout(context.Background(), opWait)
-		defer cancel()
-		_, _ = b.act(ctx, w, func(ctx context.Context, w *window) (any, error) {
-			if r.put != nil {
-				return b.show(ctx, w, r.put, to.Tabs[aqua].URL)
-			}
-			return nil, b.navigate(ctx, w, to.Tabs[aqua].URL)
-		})
-	}()
-	return struct{}{}, nil
+	return nil
 }
 
 // openFrom opens t from w's tab, beside it, with nothing of w's page known to

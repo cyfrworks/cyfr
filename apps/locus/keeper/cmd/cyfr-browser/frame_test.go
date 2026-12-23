@@ -117,8 +117,12 @@ func TestTheTabsFitAFrameAndTheEndItsTime(t *testing.T) {
 	if !kindled(m.Tabs[0].URL, byPerson) || kindled(address, byPerson) {
 		t.Fatalf("an address of %d bytes is not the longest told", maxAddress)
 	}
-	if size := len(must(marshal(m))); size > maxToHost {
-		t.Fatalf("a window's tabs take %d bytes, past the host's %d", size, maxToHost)
+	s, h, _ := newTestSlot(defaultChunk, time.Minute)
+	if err := s.write(m); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.in.feed(h.out.Bytes()); len(got) != 1 {
+		t.Fatalf("a window's longest tabs went out in %d bytes, of which the host takes %d messages", h.out.Len(), len(got))
 	}
 	if v := loadFrameVectors(t); time.Duration(v.EndMS)*time.Millisecond < lastLook+closeWait+time.Second {
 		t.Fatalf("the driver has %d ms to end, and may take %v", v.EndMS, lastLook+closeWait)
