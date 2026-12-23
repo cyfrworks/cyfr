@@ -650,6 +650,7 @@ defmodule Arca.TurnStorage do
           asking_thread_id: Map.get(address, :asking_thread_id),
           request_id: Map.get(address, :request_id),
           model: Map.get(attrs, :model),
+          program: Map.get(attrs, :program),
           options: encode(Map.get(attrs, :options)),
           origin: origin!(Map.get(attrs, :origin)),
           fence: 1,
@@ -1067,9 +1068,10 @@ defmodule Arca.TurnStorage do
   end
 
   # A crew member's thread, with its room's row, the one order
-  # (`Arca.ThreadStorage.lock_threads!/2`): its open turns' waiting
-  # requests expired before the turns end, so the end that settles a
-  # workspace room finds them answered for. Each job that had started
+  # (`Arca.ThreadStorage.lock_threads!/2`): its open turns' requests expired
+  # before the turns end, one an earlier turn of its program answered among
+  # them, so the end that settles a workspace room finds them answered for and
+  # their replies wake nobody. Each job that had started
   # leaves its stopped row (`stopped_rows!/4`). Each turn it ended
   # records `stopped` on its own row (`ended_work!/6`), as each request it
   # expired reads, and its workspace room's state is asked again
@@ -1099,7 +1101,8 @@ defmodule Arca.TurnStorage do
               actor,
               from(m in Message,
                 where: m.athanor_id == ^athanor_id and m.thread_id == ^room,
-                where: m.id in ^requests_of(athanor_id, turn) and m.status == "pending"
+                where: m.id in ^requests_of(athanor_id, turn),
+                where: m.status in ["pending", "answered"]
               )
             )
       end
@@ -3029,7 +3032,9 @@ defmodule Arca.TurnStorage do
   `completed | failed | cancelled | uncertain`; `attrs`: `:fence`,
   `:error`, `:line`, the line the turn's end says in its thread, written
   in this transaction (`%{kind: "system" | "turn_aborted", content:
-  text}`, with an optional `:payload`), and on a cancel `:ended_by`, who
+  text}`, with an optional `:payload`), `:behind`, what its program goes on
+  with, by its driver's words, each thing kept with the turn it first appeared
+  in (`keep_behind/4`), and on a cancel `:ended_by`, who
   cancelled it: `:person`
   for an act of the person's (a stop, a deletion of what it read, the
   athanor's archive) or `:recovery` for a turn the
@@ -3083,6 +3088,9 @@ defmodule Arca.TurnStorage do
             do: Arca.Repo.rollback(:call_pending)
 
           {ended, settled, closed, told} = ended!(actor, turn, status, attrs, :reply)
+
+          if on = Map.get(attrs, :behind),
+            do: left!(thread!(athanor_id, turn.thread_id), on, turn.id)
 
           [%{settled: settled}] =
             settle_reservations!(Prima.Actor.in_athanor(actor.instance, athanor_id), [
@@ -4902,44 +4910,80 @@ defmodule Arca.TurnStorage do
 
   @doc """
   What a program goes on with in its thread between two turns, as its runner
-  hears it (`Aqua.Runner`): `behind`, `%{turn_id, on}`, what it left running and
-  the turn that is of, or nil once nothing is, in which case `line` is what the
-  thread says of it, written in the same transaction, or nil. It says so once:
-  with nothing kept, nothing is written and the answer is nil. Answers the
-  line's row, or nil.
+  hears it (`Aqua.Runner`): `%{on, turn_id}`, what it has running by its
+  driver's words, each thing kept with the turn it first appeared in, a new one
+  with `turn_id`; or nil once nothing runs, in which case the thread says
+  `line` of what ran, written in the same transaction, a nil answer nothing. The
+  turn that leaves something running keeps it with its end (`finish/4`).
+  Answers what is kept, the turns of what runs no more, and the line's row or
+  nil.
   """
-  @spec keep_behind(Prima.Actor.t(), String.t(), map() | nil, String.t() | nil) ::
-          {:ok, map() | nil} | {:error, term()}
-  def keep_behind(actor, thread_id, behind, line \\ nil)
+  @spec keep_behind(
+          Prima.Actor.t(),
+          String.t(),
+          %{on: [String.t()], turn_id: String.t()} | nil,
+          ([String.t()] -> String.t() | nil)
+        ) ::
+          {:ok, %{behind: [map()], ended: [String.t()], line: map() | nil}} | {:error, term()}
+  def keep_behind(actor, thread_id, standing, line \\ fn _ran -> nil end)
 
-  def keep_behind(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, behind, line)
+  def keep_behind(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, standing, line)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) do
     Arca.Repo.owned(actor.instance, "Arca.TurnStorage.keep_behind", fn ->
+      %{on: on, turn_id: turn_id} = standing || %{on: [], turn_id: nil}
       thread = locked_thread!(athanor_id, thread_id)
-      {before, progress} = Map.pop(progress(thread), "behind")
-      kept = if behind, do: %{"turn" => behind.turn_id, "on" => behind.on}
+      {behind, ended} = left!(thread, on, turn_id)
+      said = if is_nil(standing), do: line.(Enum.map(ended, & &1["what"]))
 
-      if kept != before,
-        do:
-          put_progress!(
-            athanor_id,
-            thread_id,
-            if(kept, do: Map.put(progress, "behind", kept), else: progress)
-          )
-
-      {:ok, if(before && is_nil(kept) && line, do: behind_line!(actor, thread, before, line))}
+      {:ok,
+       %{
+         behind: behind,
+         ended: Enum.map(ended, & &1["turn"]),
+         line: said && behind_line!(actor, thread, said)
+       }}
     end)
   end
 
-  def keep_behind(%Prima.Actor{}, _thread_id, _behind, _line), do: {:error, :no_athanor}
+  def keep_behind(%Prima.Actor{}, _thread_id, _standing, _line), do: {:error, :no_athanor}
 
+  # What runs now by the driver's words `on`, kept, and what of it does no more.
   # arca:db-raise-ok inside the caller's transaction
-  defp behind_line!(%Prima.Actor{athanor_id: athanor_id} = actor, thread, behind, line) do
-    turn = Arca.Repo.get_by(Turn, id: behind["turn"], athanor_id: athanor_id)
+  defp left!(%Thread{} = thread, on, turn_id) do
+    {before, progress} = Map.pop(progress(thread), "behind", [])
+
+    {behind, _ended} =
+      kept =
+      Enum.map_reduce(on, before, fn what, left ->
+        case Enum.split_while(left, &(&1["what"] != what)) do
+          {_others, []} -> {%{"what" => what, "turn" => turn_id}, left}
+          {others, [same | rest]} -> {same, others ++ rest}
+        end
+      end)
+
+    if behind != before do
+      progress = if behind == [], do: progress, else: Map.put(progress, "behind", behind)
+      put_progress!(thread.athanor_id, thread.id, progress)
+    end
+
+    kept
+  end
+
+  # The line is of the agent whose program it was, the thread's last turn's.
+  # arca:db-raise-ok inside the caller's transaction
+  defp behind_line!(%Prima.Actor{athanor_id: athanor_id} = actor, thread, line) do
+    agent =
+      Arca.Repo.one!(
+        from(t in Turn,
+          where: t.athanor_id == ^athanor_id and t.thread_id == ^thread.id,
+          order_by: [desc: t.accepted_at, desc: t.id],
+          limit: 1,
+          select: t.agent
+        )
+      )
 
     Arca.ThreadStorage.insert_message!(actor, thread, %{
       author: Message.system_author(),
-      sent_by: (turn && turn.agent) || thread.agent,
+      sent_by: agent,
       kind: "system",
       content: line
     })
@@ -4986,7 +5030,7 @@ defmodule Arca.TurnStorage do
   defp behind_in(threads),
     do:
       from(c in threads,
-        where: like(c.brain_progress, ^~s(%"behind":{%)),
+        where: like(c.brain_progress, ^~s(%"behind":[{%)),
         select: {c.athanor_id, c.id}
       )
 
@@ -6366,23 +6410,23 @@ defmodule Arca.TurnStorage do
 
   # The silence clock (`brain_progress`'s `clock`): it runs whenever the
   # program owes an open turn something (`owes?/3`), banks what ran when it
-  # pauses, and
-  # restarts whole at a line of the program's own and at a process's hello
-  # (`whole_interval?/1`). Read by the database's clock.
+  # pauses, and restarts whole at a line of the program's own, at a process's
+  # hello (`whole_interval?/1`) and where another interval stands. Read by the
+  # database's clock.
   # arca:db-raise-ok inside the caller's transaction
   defp clocked(progress, athanor_id, turn, silence_ms, whole?) do
     now = Arca.ServerMetaStorage.now!()
-    clock = progress["clock"] || %{"since" => nil, "left_ms" => silence_ms}
+    clock = progress["clock"] || %{}
 
     left =
       cond do
-        whole? -> silence_ms
+        whole? or clock["of_ms"] != silence_ms -> silence_ms
         is_binary(clock["since"]) -> max(clock["left_ms"] - elapsed_ms(clock["since"], now), 0)
         true -> clock["left_ms"]
       end
 
     since = if owes?(athanor_id, turn, progress), do: DateTime.to_iso8601(now)
-    Map.put(progress, "clock", %{"since" => since, "left_ms" => left})
+    Map.put(progress, "clock", %{"since" => since, "left_ms" => left, "of_ms" => silence_ms})
   end
 
   defp whole_interval?(attrs),

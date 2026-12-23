@@ -464,7 +464,7 @@ func TestAPostIsTheWorkBeguns(t *testing.T) {
 	refused := func(command map[string]any) {
 		t.Helper()
 		s.send(command)
-		if e := s.expect("refused"); e["id"] != command["id"] || e["why"] != nil {
+		if e := s.expect("refused"); e["id"] != command["id"] || e["reason"] != "That is of another work than the one begun." || e["why"] != nil {
 			t.Fatalf("%v is refused as another work's: %v", command["t"], e)
 		}
 	}

@@ -43,11 +43,12 @@ defmodule Aqua.Harness.Program do
   nothing of it.
 
   A turn opened for what a program that waited began by itself (a `woke` row,
-  `Aqua.Runner`) goes on with that program alone (`Opus.Brain.begun/1`) and
+  `Aqua.Runner`) goes on with that program alone (`Opus.Brain.open/2`) and
   hands it nothing: its first `idle` is the turn's end, as another's is that
   answers its posts. A post its person writes meanwhile joins it as it joins
-  any. Its program gone, there is nothing to go on with: the turn says so,
-  or, with such a post, goes on as that post's.
+  any. Its program gone, or not to be used any more, there is nothing to go on
+  with: the turn says so and is over or, with such a post, goes on as that
+  post's.
   The first post a turn or a process is written carries the turn's facts
   (`Aqua.Prompt`), since its instructions hold nothing that moves by
   itself. The turn's loop decides and runs the steps this process
@@ -243,21 +244,9 @@ defmodule Aqua.Harness.Program do
   def open(%{admitted: %{} = start} = work) do
     work = work |> with_generation() |> Map.put(:start, start.id)
 
-    with {:ok, own?} <- own?(work),
-         work = Map.put(work, :own?, own?),
-         {:ok, pid} <- DynamicSupervisor.start_child(@sessions, {__MODULE__, {work, self()}}) do
-      {:ok, pid, facts(work.spec)}
-    else
+    case DynamicSupervisor.start_child(@sessions, {__MODULE__, {work, self()}}) do
+      {:ok, pid} -> {:ok, pid, facts(work.spec)}
       {:error, _reason} -> {:end, refused(work, :start_failed)}
-    end
-  end
-
-  # Whether the turn is of what its program began by itself.
-  defp own?(work) do
-    case Tape.message(work.guest, work.turn.message_id) do
-      {:ok, %{kind: kind}} -> {:ok, kind == "woke"}
-      {:error, :not_found} -> {:ok, false}
-      {:error, _reason} = unread -> unread
     end
   end
 
@@ -277,7 +266,7 @@ defmodule Aqua.Harness.Program do
   @doc """
   The turn is held no longer, or is stopped, its writes first. A turn that
   completed leaves its program waiting for the thread's next
-  (`Opus.Brain.rest/1`); any other's session is closed, and this answers once
+  (`Opus.Brain.rest/2`); any other's session is closed, and this answers once
   Opus answered the close.
   """
   @impl Aqua.Harness
@@ -390,11 +379,10 @@ defmodule Aqua.Harness.Program do
   # thread, and a program started without it would wait on it for good:
   # the turn ends saying so. One of what its program began by itself has none.
   defp join_startup(%{turn: turn} = work) do
-    with {:ok, own?} <- own?(work),
-         {:ok, posts} <- Tape.brain_posts(work.guest, turn),
+    with {:ok, posts} <- Tape.brain_posts(work.guest, turn),
          {:ok, context} <- startup_context(work, posts),
          {:ok, %{rows: handed}} <- Reader.join(work.guest, turn, posts ++ context) do
-      if own? or Enum.any?(handed, &(&1.id == turn.message_id)),
+      if work.own? or Enum.any?(handed, &(&1.id == turn.message_id)),
         do: :ok,
         else: {:end, refused(work, {:post_refused, :gone})}
     else
@@ -628,8 +616,8 @@ defmodule Aqua.Harness.Program do
         %{state | brain: brain, phase: :opening}
 
       # What the program had begun by itself is gone with it.
-      {:error, :gone} ->
-        alone(state)
+      {:error, kind} when kind in [:gone, :changed] ->
+        alone(state, kind)
 
       # The thread's program waited: it is told nothing again but what this
       # turn's first post carries, as a resumed session is.
@@ -657,8 +645,6 @@ defmodule Aqua.Harness.Program do
     end
   end
 
-  defp opened(%{work: %{own?: true} = work}), do: Opus.Brain.begun(bound(work))
-
   # A turn that goes on after its program ended goes on with the session's
   # transcript, in a process of its own.
   defp opened(%{work: work} = state) do
@@ -666,13 +652,18 @@ defmodule Aqua.Harness.Program do
     Opus.Brain.open(bound(work), start)
   end
 
-  # A turn of what its program began by itself, that program gone: a post
-  # written to it meanwhile is its work now, and without one it is over.
-  defp alone(%{work: work} = state) do
-    case asked?(work) do
-      {:ok, true} -> open_session(%{state | phase: :closed, work: %{work | own?: false}})
-      {:ok, false} -> fail(state, lost(work, :begun))
-      {:error, _unread} -> unkept(state)
+  # A turn of what its program began by itself, that program gone or not to be
+  # used any more, which its thread is told: a post written to it meanwhile is
+  # its work now, and without one it is over.
+  defp alone(%{work: work} = state, kind \\ :gone) do
+    lost = {_lost, reason} = lost(work, if(kind == :changed, do: :changed, else: :begun))
+
+    with {:ok, true} <- asked?(work),
+         {:ok, _row} <- Tape.append_line(work.guest, work.turn, Prima.Refusal.message(reason)) do
+      open_session(%{state | phase: :closed, work: %{work | own?: false}})
+    else
+      {:ok, false} -> fail(state, lost)
+      {:error, _unread_or_unkept} -> unkept(state)
     end
   end
 
@@ -748,7 +739,9 @@ defmodule Aqua.Harness.Program do
       row_id: work.program.row,
       epoch: work.program.epoch,
       generation: work.generation,
-      admits?: fn -> true end
+      admits?: fn -> true end,
+      brain: work.spec.agent["program"],
+      own?: work.own?
     }
   end
 
@@ -963,6 +956,13 @@ defmodule Aqua.Harness.Program do
       # folder by the transaction that forgot it (`Opus.Brain.Cleanup`).
       {:error, :generation_moved} ->
         fail(shut(state), lost(work, :forgotten))
+
+      # The turn is completed and lets its program go next: what that says of no
+      # work is its holder's, which goes on with it (`Opus.Brain.rest/2`).
+      {:error, :not_open} when state.phase == :ready ->
+        if Enum.any?(events, &is_map_key(&1, "work")),
+          do: fail(shut(state), lost(work, :ended)),
+          else: state
 
       # The session or the turn is no longer this work's. The loop says
       # nothing where the turn's fence moved.
@@ -1445,7 +1445,7 @@ defmodule Aqua.Harness.Program do
       state.later != [] -> state
       # What the program had begun by itself ended before what it is asked.
       idle["answered"] == [] and asked?(work) != {:ok, false} -> state
-      true -> tell(state, {:end, :done})
+      true -> done(state)
     end
   end
 
@@ -1609,7 +1609,8 @@ defmodule Aqua.Harness.Program do
     end
   end
 
-  defp done(state), do: tell(state, {:end, :done})
+  # What the program goes on with is kept with the turn's end.
+  defp done(state), do: tell(state, {:end, {:done, state.on}})
 
   # Whether nothing is owed either way: nothing to deliver, no delivery
   # unacknowledged or unanswered, the program idle. What another turn of

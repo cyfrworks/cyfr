@@ -105,13 +105,15 @@ defmodule Opus.Brain do
   ## Waiting
 
   A program whose turn is over stays open for its thread's next. Its
-  attendant lets it go so (`rest/2`) once nothing is owed either way and the
-  program said its turn is over (`idle`, `end_turn`): from then the session
-  has no attendant and no binding, so nothing can be written to it, and its
-  keeper, the thread's runner, is told what the driver says the program left
-  running and whether it began something by itself (`t:standing_on/0`), each
-  time that changes. The driver holds whole what the program begins and says
-  so once (`woke`), so nothing of it is read before a turn has it.
+  attendant lets it go to its keeper, the thread's runner (`rest/2`), once
+  nothing is owed either way and the program said its turn is over (`idle`,
+  `end_turn`): from then the session has no attendant and no binding, so
+  nothing can be written to it. The keeper is told each time what it goes on
+  with moves, and asks what that is (`standing/3`): what the driver says the
+  program left running, and whether it began something by itself. The driver
+  holds whole what the program begins and says so once (`woke`), so nothing of
+  it is read before a turn has it. A keeper that is gone ends the program,
+  since nothing would show it or stop it.
 
     * **At rest**, with nothing running, it waits two minutes, counted from
       its own word that its turn is over or from when what ran ended. It costs
@@ -120,29 +122,27 @@ defmodule Opus.Brain do
       needed (`Prima.LocusBackends`, "A program that waits"). The person's
       terminal or a sign-in on its row, an update, its row's change, its
       session's forgetting, its person's standing lost and CYFR's close each
-      end it at once (`end_waiting/1`), and nobody is told.
+      end it at once (`end_waiting/1`).
     * **At work in the background**, with something running or begun by
       itself, it is a program at work: its place is its own, an update waits
       for it, and a sign-in only keeps it from another turn. It ends four
       hours after its last word, and its keeper is told of every end of it,
-      which the thread then says. A keeper that is gone ends it too, since
-      nothing would show it or stop it.
+      which the thread then says.
 
   An `open/2` of the thread for a turn that proves itself ends the wait and
-  goes on with that process (`:went_on`) when it is what that turn's start
-  would open: the same row and epoch, agent and session generation, the same
-  `start` but for the session it names, the packs it loaded and the version
-  its row's program is known at. Any other ends it first, as every take-over
-  does, and opens another: nothing of an open process is changed. A turn
-  opened for what the program began by itself (`begun/1`) goes on with that
-  process alone, as it was started, and opens none: gone, there is nothing for
-  it to do. Each write after that is proved as any is, and the turn's end
-  starts a whole wait again. An end as a turn goes on is that turn's
+  goes on with that process (`:went_on`) where it may still be used, for a
+  person's message and for what the program began alike (`goes_on?/3`): the
+  same row and epoch, agent, its brain and session generation, the same
+  configuration, no tool the start did not have, the packs it loaded and the
+  version its row's program is known at, and no sign-in or update since. One
+  that is at rest is started anew for any other change of its start too: a
+  briefing that reads otherwise, a tool that is gone. One that may not be used
+  ends first, as every take-over ends the one before it (`:changed`), and
+  another opens: nothing of an open process is changed. A turn of what the
+  program began by itself (`own?`) goes on with that process alone and opens
+  none. Each write after that is proved as any is, and the turn's end starts a
+  whole wait again. An end as a turn goes on is that turn's
   (`Aqua.Harness.Program`).
-
-  What the program left running is of the turn it was started in, and stays so
-  under later turns, unless one of them that nobody watches leaves more: what
-  the program then begins by itself has the least that any of them had.
 
   ## Paths no turn admits
 
@@ -413,7 +413,9 @@ defmodule Opus.Brain do
   and the fence its runner holds, the step that admitted the program's
   start, the program row and the epoch the start showed, the thread's
   session generation, and `admits?`, the attendant's own veto, which can
-  only withdraw what the stored decision allows.
+  only withdraw what the stored decision allows; with the brain its agent
+  names, and whether the turn is of what the program began by itself, where it
+  opens (`open/2`).
   """
   @type binding :: %{
           required(:ctx) => Sanctum.Context.t(),
@@ -426,7 +428,9 @@ defmodule Opus.Brain do
           required(:row_id) => String.t(),
           required(:epoch) => pos_integer(),
           required(:generation) => non_neg_integer(),
-          required(:admits?) => (-> boolean())
+          required(:admits?) => (-> boolean()),
+          optional(:brain) => String.t() | nil,
+          optional(:own?) => boolean()
         }
 
   @typedoc "What a held session's messages carry and its close names (moduledoc, \"Its lifetimes\")."
@@ -436,12 +440,10 @@ defmodule Opus.Brain do
   @type brain :: {pid(), handle()}
 
   @typedoc """
-  What a program that waits goes on with, as its keeper is told it
-  (`{Opus.Brain, brain, {:standing, standing}}`): what runs, by the driver's
-  words, whether it began something by itself, and the turn a turn of that is
-  opened as (moduledoc, "Waiting").
+  What a program that waits goes on with (moduledoc, "Waiting"): what runs, by
+  the driver's words, and the mark of what it began by itself, nil for nothing.
   """
-  @type standing_on :: %{on: [String.t()], woke?: boolean(), turn_id: String.t()}
+  @type standing_on :: %{on: [String.t()], woke: reference() | nil}
 
   @typedoc """
   What a program lists: its models, each with the efforts it takes, its
@@ -558,6 +560,10 @@ defmodule Opus.Brain do
   of the thread that waits and was started with the same goes on:
   `{:went_on, brain, on}`, a session whose next command is the binding's
   `work`, with what it has running (moduledoc, "Waiting").
+
+  A turn of what the program began by itself (`own?`) goes on with that one
+  alone: `{:error, :gone}` where none waits, and `{:error, :changed}` where it
+  may be used no more.
   """
   @spec open(binding(), Wire.message() | nil) ::
           {:ok, brain()} | {:went_on, brain(), [String.t()]} | {:error, term()}
@@ -583,20 +589,6 @@ defmodule Opus.Brain do
     end
   catch
     :exit, _ -> {:error, :unavailable}
-  end
-
-  @doc """
-  The thread's program that began something by itself, for the turn opened for
-  that, whose calling process becomes its attendant: `{:went_on, brain, on}`
-  as `open/2` answers, and `{:error, :gone}` where it runs no more
-  (moduledoc, "Waiting").
-  """
-  @spec begun(binding()) :: {:went_on, brain(), [String.t()]} | {:error, term()}
-  def begun(%{ctx: %Sanctum.Context{} = ctx} = binding) do
-    case whereis(ctx.instance, ctx.athanor_id, binding.thread_id) do
-      nil -> {:error, :gone}
-      pid -> call(pid, {:begun, self(), binding}, @answer_margin_ms)
-    end
   end
 
   defp roomless({:error, {:refused, {:capacity, held}, _boot}}, binding),
@@ -668,12 +660,28 @@ defmodule Opus.Brain do
   let go of to `keeper`, the thread's runner, and its program waits for the
   thread's next turn (moduledoc, "Waiting"). `{:error, :not_idle}` for a
   session whose program did not say that its turn is over, that is not to be
-  kept, or that has something running and no keeper, and another error for one
-  whose service did not answer: each is the attendant's to close still.
+  kept, or that has no keeper, and another error for one whose service did not
+  answer: each is the attendant's to close still.
   """
   @spec rest(brain(), pid() | nil) :: :ok | {:error, term()}
   def rest({pid, ref}, keeper) when is_map(ref),
     do: call(pid, {:rest, ref, keeper}, @write_ms + @answer_margin_ms)
+
+  @doc """
+  The thread's program that waits under the calling process, its keeper, and
+  what it goes on with now; `:none` where none does.
+  """
+  @spec standing(Prima.Instance.t(), String.t(), String.t()) ::
+          {:ok, brain(), standing_on()} | :none | {:error, :unavailable}
+  def standing(%Prima.Instance{} = instance, athanor_id, thread_id) do
+    case whereis(instance, athanor_id, thread_id) do
+      nil -> :none
+      pid -> GenServer.call(pid, :standing, @answer_margin_ms)
+    end
+  catch
+    :exit, {:timeout, _} -> {:error, :unavailable}
+    :exit, _ended -> :none
+  end
 
   @doc """
   End every program of the row `owner` holds that is at rest (moduledoc,
@@ -1245,7 +1253,7 @@ defmodule Opus.Brain do
   defp replace(instance, {athanor_id, thread_id}, binding, start) do
     case whereis(instance, athanor_id, thread_id) do
       nil ->
-        :ok
+        if own?(binding), do: {:error, :gone}, else: :ok
 
       pid ->
         monitor = Process.monitor(pid)
@@ -1260,9 +1268,12 @@ defmodule Opus.Brain do
             Process.demonitor(monitor, [:flush])
             went_on
 
-          _ended_or_gone ->
+          ended ->
+            why = if ended == :changed, do: :changed, else: :gone
+
             receive do
-              {:DOWN, ^monitor, :process, ^pid, _reason} -> :ok
+              {:DOWN, ^monitor, :process, ^pid, _reason} ->
+                if own?(binding), do: {:error, why}, else: :ok
             after
               wait -> {:error, :busy}
             end
@@ -1270,12 +1281,16 @@ defmodule Opus.Brain do
     end
   end
 
+  defp own?(binding), do: binding[:own?] == true
+
   # What a program was started with, by its `start`, but for what names the
   # session it goes on with.
   defp opening(start),
-    do:
-      :erlang.term_to_binary(Map.take(start, ~w(config system tools)), [:deterministic])
-      |> Prima.Digest.sha256_hex()
+    do: %{
+      config: start["config"],
+      system: Prima.Digest.sha256_hex(start["system"] || ""),
+      tools: Enum.map(start["tools"] || [], &:erlang.phash2/1)
+    }
 
   # The one command asked of its holder: its deadline goes with it, and
   # the wait is that deadline, the way out's own bound (`disconnect/1`)
@@ -1905,6 +1920,7 @@ defmodule Opus.Brain do
        athanor_id: athanor_id,
        thread_id: thread_id,
        agent: nil,
+       brain: nil,
        ref: nil,
        lifetime: nil,
        attendant: nil,
@@ -1928,8 +1944,8 @@ defmodule Opus.Brain do
        # What the program was started with (`opening/1`), the packs it loaded
        # and the version it said; since when it is idle; whether it may wait
        # after its turn (`end_waiting/1`); the watch of its attendant and that
-       # attendant's person and turn; and the timer of its wait, nil while it
-       # does not wait.
+       # attendant's person; and the timer of its wait, nil while it does not
+       # wait.
        opening: nil,
        packs: nil,
        version: nil,
@@ -1937,14 +1953,12 @@ defmodule Opus.Brain do
        stays?: true,
        watch: nil,
        user_id: nil,
-       turn: nil,
        wait: nil,
-       # What it has running by its driver's last word, the turn that is of
-       # (`left_by/2`), whether it began something by itself that no turn has,
-       # and its keeper, with its watch, from its first wait on.
+       # What it has running by its driver's last word, the mark of what it
+       # began by itself that no turn has, and its keeper with its watch while
+       # it waits.
        on: [],
-       of: nil,
-       woke?: false,
+       woke: nil,
        keeper: nil,
        starter: Process.monitor(starter)
      }}
@@ -1970,6 +1984,12 @@ defmodule Opus.Brain do
       when t in @rows,
       do: {:noreply, %{state | once: Map.update(once, :joined, [from], &[from | &1])}}
 
+  # What a program that waits goes on with, for its keeper (`standing/3`).
+  def handle_call(:standing, {pid, _tag}, %{keeper: {pid, _watch}} = state),
+    do: {:reply, {:ok, {self(), state.ref}, Map.take(state, [:on, :woke])}, state}
+
+  def handle_call(:standing, _from, state), do: {:reply, :none, state}
+
   # A call that comes while the holder's one command is out waits for the
   # holder's end, which its caller sees: so a successor's open never ends
   # a cleanup that owns the key.
@@ -1988,7 +2008,14 @@ defmodule Opus.Brain do
       epoch: binding.epoch
     }
 
-    state = %{state | owner: owner, generation: binding.generation, agent: binding.agent}
+    state = %{
+      state
+      | owner: owner,
+        generation: binding.generation,
+        agent: binding.agent,
+        brain: binding[:brain]
+    }
+
     {:ok, _} = Registry.register(@registry, row_key(owner), :work)
 
     with {:ok, _turn} <- admitted(binding, "start", running_only: true),
@@ -2030,37 +2057,23 @@ defmodule Opus.Brain do
 
   # A take-over ends this holder only for a binding that proves now, read
   # here, so nothing proves between the check and the end. One whose program
-  # waits, started as this turn's would be, goes on with the turn.
+  # waits and may still be used goes on with the turn.
   def handle_call({:replace, opener, binding, opening}, _from, state) do
     case admitted(binding, "start", running_only: true) do
       {:ok, _turn} ->
-        if goes_on?(state, binding, opening),
-          do: went_on(state, opener, binding),
-          else: {:stop, :normal, :ok, ended(state, :replaced)}
+        cond do
+          state.wait == nil -> {:stop, :normal, :replaced, ended(state, :replaced)}
+          goes_on?(state, binding, opening) -> went_on(state, opener, binding)
+          true -> {:stop, :normal, :changed, ended(state, :changed)}
+        end
 
       {:error, _reason} = refused ->
         {:reply, refused, state}
     end
   end
 
-  # The turn of what the program began by itself, as it was started.
-  def handle_call({:begun, opener, binding}, _from, %{wait: wait, woke?: true} = state)
-      when wait != nil do
-    with {:ok, _turn} <- admitted(binding, "start", running_only: true),
-         :ok <- this_place(state, binding),
-         true <- binding.generation == state.generation do
-      went_on(state, opener, binding)
-    else
-      {:error, _reason} = refused -> {:reply, refused, state}
-      false -> {:reply, {:error, :gone}, state}
-    end
-  end
-
-  def handle_call({:begun, _opener, _binding}, _from, state),
-    do: {:reply, {:error, :gone}, state}
-
   def handle_call({:rest, ref, keeper}, {pid, _tag}, %{ref: ref, attendant: pid} = state) do
-    if idle?(state) and (keeper != nil or not running?(state)) do
+    if idle?(state) and keeper != nil do
       case waits(state, keeper) do
         {:ok, state} -> {:reply, :ok, state}
         {:ended, why, state} -> {:stop, :normal, {:error, :ended}, ended(state, why)}
@@ -2222,7 +2235,7 @@ defmodule Opus.Brain do
 
   def handle_cast(:end_waiting, state) do
     if resting?(state),
-      do: {:stop, :normal, state},
+      do: {:stop, :normal, ended(state, :changed)},
       else: {:noreply, %{state | stays?: false}}
   end
 
@@ -2268,15 +2281,9 @@ defmodule Opus.Brain do
        else: {:noreply, state}
   end
 
-  # Its keeper gone, which shows what runs and stops it: a program at rest or
-  # at its turn has nothing of it.
-  def handle_info({:DOWN, watch, :process, _pid, _reason}, %{keeper: {_keeper, watch}} = state) do
-    state = %{state | keeper: nil}
-
-    if state.wait == nil or resting?(state),
-      do: {:noreply, state},
-      else: {:stop, :normal, state}
-  end
+  # Its keeper gone, which shows what it goes on with and stops it.
+  def handle_info({:DOWN, watch, :process, _pid, _reason}, %{keeper: {_keeper, watch}} = state),
+    do: {:stop, :normal, %{state | keeper: nil}}
 
   # Its starter gone, or its claim not made in time, before it was claimed.
   def handle_info({:DOWN, monitor, :process, _pid, _reason}, %{starter: monitor} = state),
@@ -2646,7 +2653,7 @@ defmodule Opus.Brain do
        do: {:error, :unreadable}
 
   defp apply_event(state, seq, event) do
-    state = if Wire.native?(event), do: %{state | idle: idle_since(event)}, else: state
+    state = %{state | idle: idle_since(state, seq, event)}
 
     with {:ok, answered} <- answered(state, event) do
       if state.once == nil, do: learn(state.owner, event)
@@ -2705,45 +2712,51 @@ defmodule Opus.Brain do
   end
 
   defp answered(state, %{"t" => "background", "on" => on}),
-    do: {:ok, told(%{state | on: on, of: left_by(state, on)})}
+    do: {:ok, told(%{state | on: on})}
 
-  defp answered(state, %{"t" => "woke"}), do: {:ok, told(%{state | woke?: true})}
+  defp answered(state, %{"t" => "woke"}), do: {:ok, told(%{state | woke: make_ref()})}
 
   defp answered(state, _event), do: {:ok, state}
 
   # ---------------------------------------------------------------------------
   # Waiting
 
-  # The turn what runs is of (moduledoc, "Waiting"): the one it was started
-  # in, or a later one that nobody watches and that left more.
-  defp left_by(%{of: nil, turn: turn}, _on), do: turn
+  # Its keeper is told that what it goes on with moved (`standing/3`).
+  defp told(state, word \\ :moved) do
+    with {keeper, _watch} <- state.keeper,
+         do: send(keeper, {__MODULE__, {self(), state.ref}, word})
 
-  defp left_by(%{of: of, turn: %{origin: origin} = turn, on: before}, on) do
-    if on -- before != [] and origin != "interactive", do: turn, else: of
-  end
-
-  # Its keeper is told what it goes on with.
-  defp told(%{keeper: {keeper, _watch}} = state) do
-    standing = %{on: state.on, woke?: state.woke?, turn_id: (state.of || state.turn).id}
-    send(keeper, {__MODULE__, {self(), state.ref}, {:standing, standing}})
     state
   end
 
-  defp told(state), do: state
+  # Since when the program is idle, and by which line: from its own word that
+  # its turn is over, until anything of a work follows it. What it used and
+  # began and has running after that word is of none.
+  defp idle_since(_state, seq, %{"t" => "idle", "stop" => "end_turn"}),
+    do: {seq, System.monotonic_time(:millisecond)}
 
-  # Since when the program is idle: from its own word that its turn is over,
-  # until anything native follows it.
-  defp idle_since(%{"t" => "idle", "stop" => "end_turn"}),
-    do: System.monotonic_time(:millisecond)
+  defp idle_since(state, _seq, %{"t" => "usage"} = used) when not is_map_key(used, "work"),
+    do: state.idle
 
-  defp idle_since(_event), do: nil
+  defp idle_since(state, _seq, event), do: if(Wire.native?(event), do: nil, else: state.idle)
 
-  # Whether nothing is owed either way, the program said its turn is over and
-  # it is as its row stands still (`end_waiting/1`).
-  defp idle?(state) do
-    state.stays? and state.idle != nil and state.harness == :started and state.outstanding == nil and
-      state.handed == nil and state.asks == %{} and state.questions == %{} and
+  # Whether nothing is owed either way, the program said its turn is over, which
+  # its attendant took, and it is as its row stands still (`end_waiting/1`).
+  defp idle?(%{idle: {seq, _since}} = state) do
+    state.stays? and seq <= state.after and state.harness == :started and
+      state.outstanding == nil and state.asks == %{} and state.questions == %{} and
       state.ending == nil
+  end
+
+  defp idle?(_state), do: false
+
+  # What the program said since that word is its holder's, which has it: the turn
+  # that is over takes none of it, and the reading goes on past it.
+  defp taken_over(%{handed: nil} = state), do: state
+
+  defp taken_over(%{handed: last} = state) do
+    send(state.reader, {:go, last})
+    %{state | after: last, handed: nil}
   end
 
   # It is its attendant's no longer: at rest, with what is left of its time
@@ -2754,18 +2767,10 @@ defmodule Opus.Brain do
       :ok = Cyfr.Bus.subscribe_standing(state.instance)
 
       {:ok,
-       %{state | attendant: nil, watch: nil}
-       |> kept_by(keeper)
-       |> told()
+       %{state | attendant: nil, watch: nil, keeper: {keeper, Process.monitor(keeper)}}
+       |> taken_over()
        |> timed(if(running?(state), do: @running_ms, else: rest_left(state.idle)))}
     end
-  end
-
-  defp kept_by(%{keeper: {keeper, _watch}} = state, keeper), do: state
-
-  defp kept_by(state, keeper) do
-    with {_before, watch} <- state.keeper, do: Process.demonitor(watch, [:flush])
-    %{state | keeper: keeper && {keeper, Process.monitor(keeper)}}
   end
 
   # What a program that waits is after its driver's word: each word of one with
@@ -2791,10 +2796,10 @@ defmodule Opus.Brain do
     end
   end
 
-  defp running?(state), do: state.on != [] or state.woke?
+  defp running?(state), do: state.on != [] or state.woke != nil
   defp resting?(state), do: state.wait != nil and not running?(state)
 
-  defp rest_left(since),
+  defp rest_left({_seq, since}),
     do: max(since + @wait_ms - System.monotonic_time(:millisecond), 0)
 
   defp timed(state, left) do
@@ -2821,18 +2826,15 @@ defmodule Opus.Brain do
     do: {:row, owner.instance.id, owner.athanor_id, owner.server_id, self()}
 
   # Its next write tells the service that it is at work (`written_to/3`). What
-  # it began by itself is the turn's now.
+  # it began by itself and what it has running are the turn's to tell of now.
   defp went_on(state, opener, binding) do
     :erlang.cancel_timer(state.wait)
     Registry.update_value(@registry, row_key(state.owner), fn _ -> :work end)
     :ok = Cyfr.Bus.unsubscribe_standing(state.instance)
-
-    state =
-      %{state | wait: nil, idle: nil, woke?: false, of: if(state.on != [], do: state.of)}
-      |> attended(opener, binding)
-      |> told()
-
-    {:reply, {:went_on, {self(), state.ref}, state.on}, state}
+    {_keeper, watch} = told(state, :taken).keeper
+    Process.demonitor(watch, [:flush])
+    state = %{state | wait: nil, idle: nil, woke: nil, keeper: nil}
+    {:reply, {:went_on, {self(), state.ref}, state.on}, attended(state, opener, binding)}
   end
 
   defp attended(state, attendant, binding),
@@ -2840,22 +2842,24 @@ defmodule Opus.Brain do
       state
       | attendant: attendant,
         watch: Process.monitor(attendant),
-        user_id: binding.ctx.user_id,
-        turn: %{id: binding.turn_id, origin: binding.origin}
+        user_id: binding.ctx.user_id
     }
 
-  # Whether the turn of `binding`, admitted, goes on with the program that
-  # waits: it is what a start of that turn would open, by the agent, the row
-  # and its epoch, the session, the whole of the start (`opening/1`), the
-  # packs and the program's version, and it is to be kept. What does not read
-  # is not the same.
-  defp goes_on?(%{wait: nil}, _binding, _opening), do: false
-
+  # Whether the program that waits may be used by the turn of `binding`,
+  # admitted, whose start would be `opening` (moduledoc, "Waiting"). What does
+  # not read is not the same.
   defp goes_on?(state, binding, opening) do
-    state.stays? and this_place(state, binding) == :ok and
-      binding.generation == state.generation and
-      opening == state.opening and packs?(state) and
+    state.stays? and this_place(state, binding) == :ok and binding[:brain] == state.brain and
+      binding.generation == state.generation and as_started?(state, opening) and packs?(state) and
       state.version == known_of(state.owner, :standing)[:version]
+  end
+
+  defp as_started?(_state, nil), do: false
+
+  defp as_started?(%{opening: before} = state, opening) do
+    if running?(state),
+      do: opening.config == before.config and opening.tools -- before.tools == [],
+      else: opening == before
   end
 
   defp packs?(%{packs: nil}), do: true
@@ -3075,7 +3079,7 @@ defmodule Opus.Brain do
 
   # A work or a post takes what the program began by itself.
   defp written(state, %{"t" => t, "id" => id}),
-    do: %{state | outstanding: {t, id}, woke?: false}
+    do: %{state | outstanding: {t, id}, woke: nil}
 
   # The driver's process ended: why, when its `ending` said.
   defp exited(%{ending: nil}), do: :exited
@@ -3083,10 +3087,9 @@ defmodule Opus.Brain do
 
   # The attendant is told once how the session ended, and so is the keeper,
   # whichever has it now.
-  defp ended(%{keeper: {keeper, watch}} = state, reason) do
+  defp ended(%{keeper: {_keeper, watch}} = state, reason) do
     Process.demonitor(watch, [:flush])
-    send(keeper, {__MODULE__, {self(), state.ref}, {:ended, reason}})
-    ended(%{state | keeper: nil}, reason)
+    ended(%{told(state, {:ended, reason}) | keeper: nil}, reason)
   end
 
   defp ended(%{attendant: pid} = state, reason) when is_pid(pid) do
@@ -3099,7 +3102,7 @@ defmodule Opus.Brain do
 
   defp ended(%{wait: wait} = state, reason)
        when wait != nil and
-              reason not in [:replaced, :forgotten, :row_changed, :closed, :outlasted] do
+              reason not in [:changed, :forgotten, :row_changed, :closed, :outlasted] do
     Logger.info("[Opus.Brain] a program that waited for its next turn ended: #{inspect(reason)}")
     state
   end

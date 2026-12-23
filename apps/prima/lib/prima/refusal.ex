@@ -2392,6 +2392,11 @@ defmodule Prima.Refusal do
   defp harness(member, :begun),
     do: {:unavailable, "#{member} went on by itself and was closed before it could finish."}
 
+  defp harness(member, :changed),
+    do:
+      {:conflict,
+       "#{member} went on by itself after its sign-in or settings had changed, so it was closed."}
+
   defp harness(member, :forgotten),
     do:
       {:conflict,

@@ -279,6 +279,32 @@ defmodule Aqua.RunnerRecoveryTest do
     assert Enum.count(ScriptedWorker.calls(), &(&1.input["function"] == @chat)) == 1
   end
 
+  test "a second scan the database cannot answer is tried again as the first is, and the thread " <>
+         "then says that what its program ran is over",
+       %{ctx: ctx, thread: thread} do
+    turn = open_turn!(ctx, thread)
+    {:ok, _} = Tape.finish(ctx, turn, "failed", %{error: "over"})
+    left = %{on: ["npm run dev"], turn_id: turn.id}
+    {:ok, _} = Tape.keep_behind(ctx, thread.id, left)
+    watch_abandoned!()
+    renamed = "ALTER TABLE threads RENAME COLUMN brain_progress TO unavailable"
+    back = "ALTER TABLE threads RENAME COLUMN unavailable TO brain_progress"
+    Arca.Repo.query!(renamed)
+    answers = wait_reported(fn -> Arca.Repo.query!(back) end)
+
+    log = capture_log(fn -> assert Runner.recover_all(acting(), answers) == :ok end)
+
+    assert waits() == [1_000]
+    assert log =~ "[Arca.TurnStorage.kept_behind] database error"
+    refute_received {:abandoned, _}
+
+    assert is_pid(Runner.whereis(Instances.a(), thread.id))
+    line = "What still ran in the background ended with a restart: npm run dev."
+    rows = Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread.id)
+    assert [^line] = for(%{kind: "system"} = row <- rows, do: row.content)
+    assert Tape.kept_behind(Instances.a()) == {:ok, []}
+  end
+
   test "a scan that never answers is retried after 1, 4 and 16 seconds, then abandoned aloud",
        %{ctx: ctx, thread: thread} do
     turn = open_turn!(ctx, thread)

@@ -204,7 +204,8 @@ func TestWhatAProgramLeftRunningIsTold(t *testing.T) {
 	s.command(`{"t":"work","id":"w2","work":"t2"}`)
 	left := leaves(t)
 	s.run(func() error {
-		return s.c.Behind("tasks", Left{Words: "watch the build\nevery minute"}, Left{Words: "serve", PID: child.Process.Pid})
+		_ = s.c.Behind("server", Left{Words: "serve", PID: child.Process.Pid})
+		return s.c.Behind("tasks", Left{Words: "watch the build\nevery minute"})
 	})
 	s.says(program, "ends ")
 	if on := fmt.Sprint(s.on()); on != "[serve sleep 60 watch the build]" {
@@ -216,6 +217,12 @@ func TestWhatAProgramLeftRunningIsTold(t *testing.T) {
 	if on := fmt.Sprint(s.on()); on != "[sleep 60 watch the build]" {
 		t.Fatalf("a process it named ended: %s", on)
 	}
+	s.run(func() error {
+		if keys := len(s.c.rest.left); keys != 1 {
+			t.Errorf("what ended leaves nothing of itself: %d", keys)
+		}
+		return nil
+	})
 	_ = syscall.Kill(left, syscall.SIGKILL)
 	if on := fmt.Sprint(s.on()); on != "[watch the build]" {
 		t.Fatalf("a command it let go of ended: %s", on)
@@ -226,11 +233,23 @@ func TestWhatAProgramLeftRunningIsTold(t *testing.T) {
 	}
 }
 
+// A number the system gives to another process is not the one it was.
+func TestAProcessIsItsNumberAndItsStart(t *testing.T) {
+	_, p, ok := statOf(os.Getpid())
+	if !ok || !p.runs() {
+		t.Fatalf("this process runs: %v", p)
+	}
+	p.started += "0"
+	if p.runs() {
+		t.Fatal("another process of its number is another")
+	}
+}
+
 // A work nobody posted in, whose program tells no end of it, is over once
 // nothing of it was under way for a while.
 func TestAWorkOfTheProgramsOwnIsOverOnceItIsQuiet(t *testing.T) {
 	QuietWait = 50 * time.Millisecond
-	t.Cleanup(func() { QuietWait = 10 * time.Second })
+	t.Cleanup(func() { QuietWait = 30 * time.Second })
 	s, program := serveProgram(t)
 	s.answered(program, "t1")
 	s.expect("idle")

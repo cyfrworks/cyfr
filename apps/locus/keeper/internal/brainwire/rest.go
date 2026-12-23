@@ -40,13 +40,14 @@ var lookEvery = time.Second
 // QuietWait is how long a program is given to go on in a work it began by
 // itself, once nothing is under way whose end it will tell: then the work is
 // over. A var, so a test can shorten it.
-var QuietWait = 10 * time.Second
+var QuietWait = 30 * time.Second
 
 // Left is something a program left running: its words, and its process where
 // the program names one, whose end is then the thing's.
 type Left struct {
 	Words string
 	PID   int
+	of    process
 }
 
 type rest struct {
@@ -93,6 +94,9 @@ func (c *Conn) Begun(f func() error) error {
 // has ended.
 func (c *Conn) Behind(key string, runs ...Left) error {
 	r := &c.rest
+	for n := range runs {
+		_, runs[n].of, _ = statOf(runs[n].PID)
+	}
 	i := slices.IndexFunc(r.left, func(l left) bool { return l.key == key })
 	switch {
 	case i < 0 && len(runs) > 0:
@@ -153,11 +157,12 @@ func (c *Conn) looked() error {
 	r := &c.rest
 	on := []string{}
 	for i := range r.left {
-		r.left[i].runs = slices.DeleteFunc(r.left[i].runs, func(l Left) bool { return l.PID != 0 && !runs(l.PID) })
+		r.left[i].runs = slices.DeleteFunc(r.left[i].runs, func(l Left) bool { return l.PID != 0 && !l.of.runs() })
 		for _, l := range r.left[i].runs {
 			on = append(on, nameOf(l.Words, "a task"))
 		}
 	}
+	r.left = slices.DeleteFunc(r.left, func(l left) bool { return len(l.runs) == 0 })
 	if r.own != nil {
 		for p := range letGo() {
 			if !r.own[p] {
@@ -267,7 +272,9 @@ var Marked = ""
 // left running does (`&` in a shell that ended, `nohup`, `setsid`), each
 // without what it started itself: the parent they have then is one the driver
 // itself runs under. A program's own helpers, its tool servers and language
-// servers, however late they start, stay its descendants.
+// servers, stay its descendants however late they start. One that such a server
+// lets go of itself after the first work reads as a command does, and is told
+// as one: the process table does not say who began it.
 func letGo() map[process]bool {
 	entries, _ := os.ReadDir("/proc")
 	parents, all := map[int]int{}, map[int]process{}
@@ -276,9 +283,8 @@ func letGo() map[process]bool {
 		if err != nil {
 			continue
 		}
-		parent, started, ok := statOf(id)
-		if ok {
-			parents[id], all[id] = parent, process{id, started}
+		if parent, p, ok := statOf(id); ok {
+			parents[id], all[id] = parent, p
 		}
 	}
 	over := map[int]bool{}
@@ -302,24 +308,24 @@ func marked(id int) bool {
 	return slices.ContainsFunc(bytes.Split(environ, []byte{0}), func(v []byte) bool { return string(v) == Marked })
 }
 
-// runs says whether a process of that id runs.
-func runs(id int) bool {
-	_, _, ok := statOf(id)
-	return ok
+// runs says whether the process still does.
+func (p process) runs() bool {
+	_, now, ok := statOf(p.id)
+	return ok && now == p
 }
 
-// statOf is a running process's parent and when it started.
-func statOf(id int) (parent int, started string, ok bool) {
+// statOf is the running process of that id and its parent.
+func statOf(id int) (parent int, p process, ok bool) {
 	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", id))
 	if err != nil {
-		return 0, "", false
+		return 0, process{}, false
 	}
 	// The fields after the name, which is in brackets and may hold any: the
 	// state is the first, the parent the second and the start the twentieth.
 	fields := bytes.Fields(stat[bytes.LastIndexByte(stat, ')')+1:])
 	if len(fields) < 20 || fields[0][0] == 'Z' || fields[0][0] == 'X' {
-		return 0, "", false
+		return 0, process{}, false
 	}
 	parent, err = strconv.Atoi(string(fields[1]))
-	return parent, string(fields[19]), err == nil
+	return parent, process{id, string(fields[19])}, err == nil
 }

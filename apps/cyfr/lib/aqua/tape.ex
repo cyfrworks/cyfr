@@ -850,14 +850,14 @@ defmodule Aqua.Tape do
   line that says how that ended (`Arca.TurnStorage.keep_behind/4`), told to the
   thread's viewers and its person's list, whose Stop ends it.
   """
-  @spec keep_behind(Context.t(), String.t(), map() | nil, String.t() | nil) ::
-          :ok | {:error, term()}
-  def keep_behind(%Context{} = ctx, thread_id, behind, line \\ nil) do
-    with {:ok, row} <-
-           TurnStorage.keep_behind(Sanctum.Context.actor(ctx), thread_id, behind, line) do
+  @spec keep_behind(Context.t(), String.t(), map() | nil, ([String.t()] -> String.t() | nil)) ::
+          {:ok, map()} | {:error, term()}
+  def keep_behind(%Context{} = ctx, thread_id, standing, line \\ fn _ran -> nil end) do
+    with {:ok, kept} <-
+           TurnStorage.keep_behind(Sanctum.Context.actor(ctx), thread_id, standing, line) do
       announce_lists(ctx, thread_id, nil)
-      if row, do: broadcast(ctx, thread_id, :message, row)
-      :ok
+      if kept.line, do: broadcast(ctx, thread_id, :message, kept.line)
+      {:ok, kept}
     end
   end
 

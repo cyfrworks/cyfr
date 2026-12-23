@@ -184,7 +184,10 @@ defmodule Aqua.Loop do
       unkept: nil,
       # The line that says why the turn ends, which its end writes in the
       # end's own transaction (`conclude/2`, `Aqua.Tape.end_line/1`).
-      end_line: nil
+      end_line: nil,
+      # What its program goes on with (`t:Aqua.Harness.finish/0`), which the
+      # end keeps with it.
+      behind: nil
     ]
   end
 
@@ -771,7 +774,10 @@ defmodule Aqua.Loop do
         {status, error} = terminal(result)
         if status != "completed", do: skip_pages(ended)
 
-        case Tape.finish(ctx(state), ended.turn, status, %{error: error, line: ended.end_line}) do
+        behind = if status == "completed", do: ended.behind
+        attrs = %{error: error, line: ended.end_line, behind: behind}
+
+        case Tape.finish(ctx(state), ended.turn, status, attrs) do
           # A steer landed while the last answer was written: the turn goes
           # on to answer it.
           {:error, :steer_pending} ->
@@ -968,6 +974,9 @@ defmodule Aqua.Loop do
   # harness the store did not answer ends unwritten, as the loop does.
   defp harness_end(%State{} = state, {:lost, {:harness, _member, :write_failed}}),
     do: unkept(state)
+
+  defp harness_end(%State{} = state, {:done, behind}),
+    do: harness_end(%{state | behind: behind}, :done)
 
   defp harness_end(%State{} = state, :done) do
     case admission(state) do
@@ -1168,7 +1177,8 @@ defmodule Aqua.Loop do
       system: spec.system,
       facts: spec.facts,
       tools: spec.tools,
-      history: history(spec, state.turn)
+      history: history(spec, state.turn),
+      own?: spec.own?
     }
   end
 
@@ -1427,8 +1437,8 @@ defmodule Aqua.Loop do
           {:error, reason} ->
             {:halt, {:failed, reason}, state}
 
-          {:end, state, :done} ->
-            harness_end(state, :done)
+          {:end, state, done} when done == :done or elem(done, 0) == :done ->
+            harness_end(state, done)
 
           {:end, state, {_refused_or_lost, reason}} ->
             sentence = Prima.Refusal.message(reason)

@@ -188,8 +188,10 @@ defmodule Arca.TurnInputsStorageTest do
     )
   end
 
-  defp finish(actor, turn, status),
-    do: TurnStorage.finish(actor, turn.id, status, Map.put(@stored, :fence, turn.fence))
+  defp finish(actor, turn, status, attrs \\ %{}) do
+    attrs = @stored |> Map.put(:fence, turn.fence) |> Map.merge(attrs)
+    TurnStorage.finish(actor, turn.id, status, attrs)
+  end
 
   defp carried_by(row), do: Arca.Repo.get!(Message, row.id).carried_by
   defp step(id), do: Arca.Repo.get!(TurnStep, id)
@@ -874,6 +876,54 @@ defmodule Arca.TurnInputsStorageTest do
 
     assert {:ok, %{expired?: false, due_ms: due}} = TurnStorage.brain_silence(actor, daily.id)
     assert is_integer(due) and due > @silence - 5_000
+  end
+
+  test "another interval starts the clock whole, where what is left of one is carried to the next",
+       %{actor: actor, daily: daily, turn: turn} do
+    {:ok, %{step: post}} = carry(actor, turn, "post", opening(actor, turn))
+    long = %{accepted: [post.id], busy: true, silence_ms: 8 * @silence}
+    {:ok, _} = commit(actor, daily, turn, long)
+    assert {:ok, %{due_ms: due}} = TurnStorage.brain_silence(actor, daily.id)
+    assert due > @silence
+
+    {:ok, _} = commit(actor, daily, turn, %{busy: true})
+    assert {:ok, %{due_ms: due}} = TurnStorage.brain_silence(actor, daily.id)
+    assert due in (@silence - 5_000)..@silence
+  end
+
+  # ---- what a program goes on with between two turns --------------------------
+
+  test "what runs on is kept with the end of the turn that left it, each thing of the turn it " <>
+         "first appeared in, and what the thread says of its end is written with it",
+       %{actor: actor, daily: daily, turn: turn} do
+    took!(actor, turn)
+    {:ok, _} = finish(actor, turn, "completed", %{behind: ["build"]})
+    assert TurnStorage.kept_behind(actor, daily.id) == {:ok, [{actor.athanor_id, daily.id}]}
+
+    next = running!(actor, daily)
+    _start = start!(actor, next)
+    took!(actor, next)
+    {:ok, _} = finish(actor, next, "completed", %{behind: ["build", "build", "test"]})
+
+    assert {:ok, %{behind: behind, ended: [], line: nil}} =
+             TurnStorage.keep_behind(actor, daily.id, %{
+               on: ["build", "build", "test"],
+               turn_id: "another"
+             })
+
+    assert Enum.map(behind, &{&1["what"], &1["turn"]}) ==
+             [{"build", turn.id}, {"build", next.id}, {"test", next.id}]
+
+    assert {:ok, %{ended: ended}} =
+             TurnStorage.keep_behind(actor, daily.id, %{on: ["build"], turn_id: next.id})
+
+    assert ended == [next.id, next.id]
+    says = fn ran -> "ended: " <> Enum.join(ran, ", ") end
+
+    assert {:ok, %{behind: [], ended: [_first], line: %{content: "ended: build"}}} =
+             TurnStorage.keep_behind(actor, daily.id, nil, says)
+
+    assert TurnStorage.kept_behind(actor, daily.id) == {:ok, []}
   end
 
   # The clock as if its interval began `ms` earlier.

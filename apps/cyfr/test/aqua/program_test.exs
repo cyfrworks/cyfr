@@ -442,8 +442,9 @@ defmodule Aqua.ProgramTest do
         "your program's own automation.\n- Use the tools CYFR offers you; a tool server the " <>
         "person wants is added on the MCP servers page and then switched on for you under " <>
         "Tool Permissions on Aqua's page, in Settings, rather than through your program's own setup.\n" <>
-        "- What you leave running ends when you answer. Wait for it before you answer, " <>
-        "and never say you will report on it later."
+        "- What you leave running goes on after you answer, and what you say once it is " <>
+        "done reaches the person as a message of its own, so you may promise it. A " <>
+        "restart of CYFR ends it."
     end
 
     test "starts briefed by CYFR, told of its folder, with no scroll list and its job apart",
@@ -8362,10 +8363,12 @@ defmodule Aqua.ProgramTest do
 
     defp says!(ctx, thread, lines) do
       Prima.Test.Wait.wait_until(
-        fn -> thread_says(ctx, thread) == lines end,
+        fn -> length(thread_says(ctx, thread)) >= length(lines) end,
         10_000,
         "the thread to say #{inspect(lines)}"
       )
+
+      assert thread_says(ctx, thread) == lines
     end
 
     defp flush_sessions do
@@ -8437,6 +8440,62 @@ defmodule Aqua.ProgramTest do
       completed!(ctx, own.id)
     end
 
+    # The turn is held twice: its loop as the program is idle, and its attendant
+    # until the turn is completed and the loop asks for its end. What the program
+    # says meanwhile waits before that word or behind it.
+    for {name, place} <- [{"before", :before}, {"after", :after}] do
+      test "is heard of what it begins as its turn is completed, #{name} the turn lets it go",
+           %{ctx: ctx, thread: thread, row: row, fake: fake} do
+        %{turn_id: turn, input: input} = runner_working!(ctx, thread, row, fake)
+        say(fake, row, background(@left))
+        say(fake, row, said(%{id: turn}, "msg_1", "It builds."))
+        holder = Opus.Brain.whereis(ctx.instance, ctx.athanor_id, thread.id)
+        %{attendant: attendant} = :sys.get_state(holder)
+        %{loop: loop} = :sys.get_state(attendant)
+
+        true = :erlang.suspend_process(loop)
+        say(fake, row, idle(%{id: turn}, [input.id]))
+        waits_for!(loop, &match?({Aqua.Harness, ^turn, {:end, {:done, _on}}}, &1))
+        :ok = :sys.suspend(attendant)
+        late = fn -> say_unread!(fake, row, holder, woke()) end
+
+        if unquote(place) == :before, do: late.()
+        true = :erlang.resume_process(loop)
+        completed!(ctx, turn)
+        waits_for!(attendant, &match?({:"$gen_call", _from, {:stop, :done}}, &1))
+        if unquote(place) == :after, do: late.()
+        :ok = :sys.resume(attendant)
+
+        assert %{"t" => "work", "work" => own} = accept_next!(fake, row)
+        assert [%{id: ^own}] = own_turns(ctx, thread)
+        say(fake, row, said(%{id: own}, "msg_2", "The build is done."))
+        say(fake, row, idle(%{id: own}, []))
+        completed!(ctx, own)
+        assert behind(ctx, thread) == @left
+        assert thread_says(ctx, thread) == []
+        refute_received {:session, "open", _wire, _fields}
+      end
+    end
+
+    defp waits_for!(pid, message?) do
+      Prima.Test.Wait.wait_until(
+        fn -> pid |> Process.info(:messages) |> elem(1) |> Enum.any?(message?) end,
+        10_000,
+        "the message to wait"
+      )
+    end
+
+    # `event`, read by the holder and handed to a turn that does not take it yet.
+    defp say_unread!(fake, row, holder, event) do
+      say(fake, row, event)
+
+      Prima.Test.Wait.wait_until(
+        fn -> :sys.get_state(holder).handed != nil end,
+        10_000,
+        "the line to be handed on"
+      )
+    end
+
     test "has the person's message in the turn of what it began, which ends once both are done",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       _first = left_running!(ctx, thread, row, fake)
@@ -8456,6 +8515,279 @@ defmodule Aqua.ProgramTest do
 
       assert ["The build is done.", "I will."] =
                for({_, _, _, said, _} <- said_rows(ctx, thread, own), do: said)
+    end
+
+    # The runner is held while `queued` waits for it and the program begins
+    # something, so both are there as it goes on.
+    defp both_waiting!(ctx, thread, row, fake, queued, request?) do
+      runner = Aqua.Runner.whereis(ctx.instance, thread.id)
+      holder = Opus.Brain.whereis(ctx.instance, ctx.athanor_id, thread.id)
+      :ok = :sys.suspend(runner)
+      asked = Task.async(queued)
+      waits_for!(runner, &match?({:"$gen_call", _from, _request}, &1))
+
+      waits_for!(runner, fn
+        {:"$gen_call", _from, request} -> request?.(request)
+        _ -> false
+      end)
+
+      say(fake, row, woke())
+
+      Prima.Test.Wait.wait_until(
+        fn -> :sys.get_state(holder).woke != nil end,
+        10_000,
+        "the program to have begun something"
+      )
+
+      :ok = :sys.resume(runner)
+      Task.await(asked, 30_000)
+    end
+
+    test "begun in a key's turn is that key's, with the person's next message behind it, and " <>
+           "both are answered",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      first = left_running!(%{ctx | origin: :programmatic}, thread, row, fake)
+      flush_sessions()
+
+      {:ok, %{turn_id: second}} =
+        both_waiting!(
+          ctx,
+          thread,
+          row,
+          fake,
+          fn -> Aqua.Runner.send_message(ctx, thread.id, "is it done?", :no_chat, []) end,
+          &match?({:send, _, _, _}, &1)
+        )
+
+      assert %{"t" => "work", "work" => own} = accept_next!(fake, row)
+      assert own != second
+      assert {:ok, %{origin: "programmatic"}} = Tape.turn(ctx, first)
+      assert {:ok, %{origin: "programmatic"}} = Tape.turn(ctx, own)
+      say(fake, row, said(%{id: own}, "msg_2", "The build is done."))
+      say(fake, row, idle(%{id: own}, []))
+      completed!(ctx, own)
+
+      assert %{"t" => "work", "work" => ^second} = accept_next!(fake, row)
+      %{"t" => "post"} = sent()
+      [input] = inputs(ctx, %{id: second})
+      say(fake, row, accepted(input))
+      say(fake, row, said(%{id: second}, "msg_3", "Yes."))
+      say(fake, row, idle(%{id: second}, [input.id]))
+      completed!(ctx, second)
+      assert {:ok, %{origin: "interactive"}} = Tape.turn(ctx, second)
+      assert [{_, _, _, "The build is done.", _}] = said_rows(ctx, thread, %{id: own})
+      assert [{_, _, _, "Yes.", _}] = said_rows(ctx, thread, %{id: second})
+      refute_received {:session, "open", _wire, _fields}
+    end
+
+    test "begun in the person's turn is taken by their next message",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      _first = left_running!(ctx, thread, row, fake)
+      flush_sessions()
+
+      {:ok, %{turn_id: second}} =
+        both_waiting!(
+          ctx,
+          thread,
+          row,
+          fake,
+          fn -> Aqua.Runner.send_message(ctx, thread.id, "is it done?", :no_chat, []) end,
+          &match?({:send, _, _, _}, &1)
+        )
+
+      assert %{"t" => "work", "work" => ^second} = accept_next!(fake, row)
+      %{"t" => "post"} = sent()
+      [input] = inputs(ctx, %{id: second})
+      say(fake, row, accepted(input))
+      say(fake, row, said(%{id: second}, "msg_2", "It is."))
+      say(fake, row, idle(%{id: second}, [input.id]))
+      completed!(ctx, second)
+      assert own_turns(ctx, thread) == []
+      assert thread_says(ctx, thread) == []
+    end
+
+    test "is ended by a Stop that came before what it began was heard, which the thread says once",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      _first = left_running!(ctx, thread, row, fake)
+
+      :ok =
+        both_waiting!(
+          ctx,
+          thread,
+          row,
+          fake,
+          fn -> Aqua.Runner.stop_turn(ctx, thread.id) end,
+          &match?({:stop, _}, &1)
+        )
+
+      no_session!(fake, row)
+      _ = :sys.get_state(Aqua.Runner.whereis(ctx.instance, thread.id))
+      assert own_turns(ctx, thread) == []
+
+      assert thread_says(ctx, thread) == [
+               "What still ran in the background was stopped: npm run dev."
+             ]
+    end
+
+    test "is said to be over where it had begun something that no turn heard",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      _first = left_running!(ctx, thread, row, fake, [])
+
+      :ok =
+        both_waiting!(
+          ctx,
+          thread,
+          row,
+          fake,
+          fn -> Aqua.Runner.stop_turn(ctx, thread.id) end,
+          &match?({:stop, _}, &1)
+        )
+
+      no_session!(fake, row)
+
+      says!(ctx, thread, [
+        "What the program went on with by itself was stopped before it said anything."
+      ])
+    end
+
+    test "is kept with the answer: an archive finds it before anything else has heard of it",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn_id: first, input: input} = runner_working!(ctx, thread, row, fake)
+      runner = Aqua.Runner.whereis(ctx.instance, thread.id)
+      :ok = :sys.suspend(runner)
+      say(fake, row, background(@left))
+      say(fake, row, said(%{id: first}, "msg_1", "It builds."))
+      say(fake, row, idle(%{id: first}, [input.id]))
+      completed!(ctx, first)
+      archived = Tape.archive(ctx, thread.id)
+      :ok = :sys.resume(runner)
+      assert archived == {:error, :working}
+      behind!(ctx, thread, @left)
+    end
+
+    test "is not left running where that cannot be kept: no answer is out without it",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      %{turn_id: first, input: input} = runner_working!(ctx, thread, row, fake)
+
+      Arca.Repo.query!("""
+      CREATE TRIGGER test_unkept BEFORE UPDATE OF brain_progress ON threads
+      WHEN NEW.brain_progress LIKE '%"behind":[{%'
+      BEGIN SELECT RAISE(ABORT, 'test update refused'); END
+      """)
+
+      say(fake, row, background(@left))
+      say(fake, row, said(%{id: first}, "msg_1", "It builds."))
+      say(fake, row, idle(%{id: first}, [input.id]))
+      ended!(ctx, first, "uncertain")
+      no_session!(fake, row)
+      Arca.Repo.query!("DROP TRIGGER test_unkept")
+      assert behind(ctx, thread) == []
+      assert {:ok, _archived} = Tape.archive(ctx, thread.id)
+    end
+
+    test "asks no other model for what it began once its agent has one, and the thread says why",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      _first = left_running!(ctx, thread, row, fake)
+      ScriptedWorker.fresh_limits!(ctx, [@model])
+      start_supervised!({ScriptedWorker, ref: @model, script: []})
+      seat!(ctx, Cyfr.Test.SeedBundle.seat_member())
+      say(fake, row, woke())
+      no_session!(fake, row)
+
+      says!(ctx, thread, [
+        "What still ran in the background ended with the program: npm run dev.",
+        "Aqua went on by itself after its sign-in or settings had changed, so it was closed."
+      ])
+
+      assert [%{status: "failed"}] = own_turns(ctx, thread)
+      assert chats() == []
+    end
+
+    test "has no tool its start did not have",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(ctx, %{
+          "action" => "update",
+          "name" => "aqua",
+          "tools_remove" => ["notes.keep"]
+        })
+
+      {:ok, _} = Aqua.Files.Index.sync(ctx)
+      first = left_running!(ctx, thread, row, fake)
+      refute Map.has_key?(spec!(ctx, %{id: first}).offered, "notes.keep")
+      grant_tool!(ctx, "notes.keep")
+      {:ok, _} = Aqua.Files.Index.sync(ctx)
+      flush_sessions()
+      say(fake, row, woke())
+      no_session!(fake, row)
+
+      Prima.Test.Wait.wait_until(
+        fn -> match?([%{status: "failed"}], own_turns(ctx, thread)) end,
+        10_000,
+        "the turn of what it began to end"
+      )
+
+      refute_received {:session, "send", _wire, _fields}
+    end
+
+    test "is not used after a sign-in, which the thread says",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      _first = left_running!(ctx, thread, row, fake)
+
+      owner = %{
+        instance: ctx.instance,
+        athanor_id: ctx.athanor_id,
+        server_id: row.id,
+        epoch: row.epoch
+      }
+
+      :ok = Opus.Brain.forget_account(owner, DateTime.utc_now())
+      say(fake, row, woke())
+      no_session!(fake, row)
+
+      says!(ctx, thread, [
+        "What still ran in the background ended with the program: npm run dev.",
+        "Aqua went on by itself after its sign-in or settings had changed, so it was closed."
+      ])
+    end
+
+    test "gives a new turn thirty minutes again once nothing runs",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      _first = left_running!(ctx, thread, row, fake)
+      say(fake, row, background([]))
+      behind!(ctx, thread, [])
+      flush_sessions()
+
+      {:ok, %{turn_id: second}} =
+        Aqua.Runner.send_message(ctx, thread.id, "a new question", :no_chat, [])
+
+      assert %{"t" => "work", "work" => ^second} = accept_next!(fake, row)
+      %{"t" => "post"} = accept_next!(fake, row)
+
+      Prima.Test.Wait.wait_until(
+        fn -> match?([%{dispatch_state: "closed"}], inputs(ctx, %{id: second})) end,
+        10_000,
+        "the post to be taken"
+      )
+
+      assert {:ok, %{due_ms: due}} = Tape.brain_silence(ctx, thread.id)
+      assert due <= Opus.Brain.silence_ms(ctx.instance)
+    end
+
+    test "at rest ends with its runner, so nothing it begins goes unseen",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      _first = left_running!(ctx, thread, row, fake, [])
+      holder = Opus.Brain.whereis(ctx.instance, ctx.athanor_id, thread.id)
+
+      Prima.Test.Wait.wait_until(
+        fn -> :sys.get_state(holder).wait != nil end,
+        10_000,
+        "the program to wait"
+      )
+
+      restart_runner!(ctx, thread)
+      no_session!(fake, row)
+      assert thread_says(ctx, thread) == []
     end
 
     test "is stopped with what it runs by the person's Stop, which the thread says once",
@@ -8533,7 +8865,8 @@ defmodule Aqua.ProgramTest do
       Opus.Programs.end_mounts(ctx.instance, ctx.athanor_id, row.id)
 
       says!(ctx, thread, [
-        "What still ran in the background ended as the program's settings changed: npm run dev."
+        "What still ran in the background ended as the program's sign-in or settings changed: " <>
+          "npm run dev."
       ])
 
       no_session!(fake, row)
@@ -8588,7 +8921,8 @@ defmodule Aqua.ProgramTest do
 
       Prima.Test.Wait.wait_until(
         fn ->
-          match?({:ok, _runner}, Aqua.Runner.ensure(ctx.instance, thread.id, ctx.athanor_id))
+          # A registry names the dead one for a moment: the new one answers.
+          is_map(Aqua.thread_state(ctx.instance, thread.id, ctx.athanor_id))
         end,
         10_000,
         "the thread's runner to start again"
@@ -8650,6 +8984,152 @@ defmodule Aqua.ProgramTest do
       )
 
       refute has_element?(pane, ~s([id$="-stop"] button))
+    end
+
+    # A request to the crew member, handed to it, and its thread.
+    defp asked!(ctx, room, words) do
+      {:ok, %{message: request}} =
+        Tape.accept(ctx, room.id, %{
+          message: %{
+            author: "aqua",
+            sent_by: "aqua",
+            addressee: "claude-code",
+            status: "pending",
+            content: words,
+            payload: %{"from_turn" => Cyfr.Test.Asking.turn!(ctx)}
+          },
+          request: %{
+            member: "claude-code",
+            task: words,
+            person_id: ctx.user_id,
+            origin: :interactive,
+            options: %{}
+          }
+        })
+
+      assert {:ok, _applied} = Aqua.Crew.drain(Instances.a(), ctx.athanor_id)
+      [child] = Arca.ThreadStorage.children(Sanctum.Context.actor(ctx), room.id)
+      {request, child}
+    end
+
+    # The member's turn answered, with `on` left running.
+    defp job_done!(ctx, child, row, fake, words, on) do
+      assert {:ok, [job]} = Tape.open_turns(ctx, child.id)
+      [input] = inputs(ctx, job)
+      say(fake, row, accepted(input))
+      say(fake, row, background(on))
+      say(fake, row, said(job, "msg_" <> job.id, words))
+      say(fake, row, idle(job, [input.id]))
+      completed!(ctx, job.id)
+      behind!(ctx, child, on)
+      job
+    end
+
+    # The turn's word is kept and nothing of the turn reads or writes: its stop
+    # ends a process in the middle of neither, which would take the test's one
+    # shared connection with it (`quiet!/1`).
+    defp at_rest!(ctx, thread, turn) do
+      Prima.Test.Wait.wait_until(
+        fn ->
+          Enum.any?(
+            Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread.id),
+            &(&1.turn_id == turn.id and &1.kind == "text")
+          )
+        end,
+        10_000,
+        "the turn's word to be kept"
+      )
+
+      [{attendant, _}] =
+        Registry.lookup(Aqua.Harness.Attending, {:program_turn, ctx.instance.id, turn.id})
+
+      _ = :sys.get_state(attendant)
+      quiet!(Aqua.Loop.holder(ctx.instance, turn.id))
+    end
+
+    defp request_replies(ctx, room, request),
+      do:
+        Enum.filter(
+          Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), room.id),
+          &(&1.reply_to == request.id)
+        )
+
+    defp replies(ctx, room) do
+      assert {:ok, _applied} = Aqua.Crew.drain(Instances.a(), ctx.athanor_id)
+
+      for %{reply_to: to} = reply when is_binary(to) <-
+            Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), room.id),
+          do: {reply.content, to, reply.outcome}
+    end
+
+    test "a crew member's later message goes to the request whose work it is of",
+         %{ctx: ctx, thread: room, row: row, fake: fake} do
+      {first, child} = asked!(ctx, room, "Build this.")
+      started!(fake, row)
+      _opening = sent()
+      job_done!(ctx, child, row, fake, "Building.", ["build"])
+
+      {second, _child} = asked!(ctx, room, "Now run the tests.")
+      assert %{"t" => "work"} = accept_next!(fake, row)
+      %{"t" => "post"} = sent()
+      job_done!(ctx, child, row, fake, "It is built. The tests run.", ["test"])
+
+      own = own_work!(ctx, child, row, fake)
+      say(fake, row, said(own, "msg_3", "The tests pass."))
+      say(fake, row, background([]))
+      say(fake, row, idle(own, []))
+      completed!(ctx, own.id)
+
+      assert replies(ctx, room) == [
+               {"Building.", first.id, "done"},
+               {"It is built. The tests run.", second.id, "done"},
+               {"The tests pass.", second.id, "done"}
+             ]
+    end
+
+    test "a crew member's later message is of the work that ended, while another's runs on",
+         %{ctx: ctx, thread: room, row: row, fake: fake} do
+      {first, child} = asked!(ctx, room, "Build this.")
+      started!(fake, row)
+      _opening = sent()
+      job_done!(ctx, child, row, fake, "Building.", ["build"])
+
+      {_second, _child} = asked!(ctx, room, "And run the server.")
+      assert %{"t" => "work"} = accept_next!(fake, row)
+      %{"t" => "post"} = sent()
+      job_done!(ctx, child, row, fake, "It serves.", ["build", "serve"])
+
+      say(fake, row, background(["serve"]))
+      own = own_work!(ctx, child, row, fake)
+      say(fake, row, said(own, "msg_3", "It is built."))
+      say(fake, row, idle(own, []))
+      completed!(ctx, own.id)
+      assert List.last(replies(ctx, room)) == {"It is built.", first.id, "done"}
+    end
+
+    test "a crew member's later turn that is stopped wakes nobody",
+         %{ctx: ctx, thread: room, row: row, fake: fake} do
+      ScriptedWorker.fresh_limits!(ctx, [@model])
+      start_supervised!({ScriptedWorker, ref: @model, script: [answer("It tests.")]})
+      seat!(ctx, Cyfr.Test.SeedBundle.seat_member())
+      {request, child} = asked!(ctx, room, "Test this.")
+      started!(fake, row)
+      _opening = sent()
+      job_done!(ctx, child, row, fake, "Testing.", ["test"])
+      assert [{"Testing.", _, "done"}] = replies(ctx, room)
+      assert [%{turn_id: woken}] = request_replies(ctx, room, request)
+      completed!(ctx, woken)
+
+      own = own_work!(ctx, child, row, fake)
+      say(fake, row, said(own, "msg_2", "The tests pass."))
+      at_rest!(ctx, child, own)
+      assert :ok = Aqua.Runner.stop_turn(ctx, child.id)
+      ended!(ctx, own.id, "cancelled")
+      _ = replies(ctx, room)
+
+      assert [%{turn_id: ^woken} | stopped] = request_replies(ctx, room, request)
+      assert Enum.all?(stopped, &is_nil(&1.turn_id))
+      assert {:ok, []} = Tape.open_turns(ctx, room.id)
     end
 
     test "a crew member's later message is a second reply to whoever asked",
@@ -11650,7 +12130,15 @@ defmodule Aqua.ProgramTest do
       "read_threads" => [thread]
     }
 
-  defp run(ctx, turn), do: Task.async(fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn.id) end)
+  # The runner of a program's thread is the test, which keeps the program that
+  # waits after its turn.
+  defp run(ctx, turn) do
+    if is_nil(turn.model),
+      do:
+        Registry.register(Aqua.RunnerRegistry, {Instances.a().id, turn.thread_id}, Instances.a())
+
+    Task.async(fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn.id) end)
+  end
 
   # The loop's task killed, and its turn let go: the registry takes a dead
   # holder's exit apart from the test's own word of it, and until it has,

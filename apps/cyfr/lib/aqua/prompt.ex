@@ -337,8 +337,9 @@ defmodule Aqua.Prompt do
                         "added on the MCP servers page and then switched on for you under " <>
                         "Tool Permissions on Aqua's page, in Settings, rather than through your " <>
                         "program's own setup.\n" <>
-                        "- What you leave running ends when you answer. Wait for it before you " <>
-                        "answer, and never say you will report on it later."
+                        "- What you leave running goes on after you answer, and what you say " <>
+                        "once it is done reaches the person as a message of its own, so you may " <>
+                        "promise it. A restart of CYFR ends it."
 
   # The origins under which nobody is there to answer a question, and what a
   # turn of one is told.
@@ -400,7 +401,8 @@ defmodule Aqua.Prompt do
   schedule, that it uses the tools CYFR offers it and that a tool server
   is added on the MCP servers page, rather than the program's own
   automation or setup, which CYFR does not limit;
-  and that what it leaves running ends as it answers; a brain whose
+  and that what it leaves running goes on, so that a later report may be
+  promised; a brain whose
   requests offer its provider's own search (`search?`) is told it has it.
   A model's brain is told nothing of a folder. A program that loads the
   athanor's packs itself (`loader?`), which has no scroll index, is told

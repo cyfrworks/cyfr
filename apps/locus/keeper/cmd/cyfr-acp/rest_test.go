@@ -112,7 +112,7 @@ func TestACommandLeftRunningIsToldAndAHelperIsNot(t *testing.T) {
 // soon has a work that tells no end be over in a moment.
 func soon(t *testing.T) {
 	brainwire.QuietWait = 100 * time.Millisecond
-	t.Cleanup(func() { brainwire.QuietWait = 10 * time.Second })
+	t.Cleanup(func() { brainwire.QuietWait = 30 * time.Second })
 }
 
 // Words, a tool and a question the program begins by itself are its next

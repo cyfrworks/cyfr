@@ -97,9 +97,10 @@ defmodule Arca.Schemas.Thread do
   `clock`, the open turn's silence clock, which runs over that output and
   over a delivery not acknowledged: `since` when it last ran from,
   nil while it is paused, and `left_ms`, what is left of its interval,
-  which each driver process's hello starts whole; and `behind`, what the
-  program has running between two turns, `on`, and the `turn` that is of,
-  absent while it has nothing (`Arca.TurnStorage.keep_behind/4`).
+  which each driver process's hello starts whole, as another interval does
+  (`of_ms`, the one it is of); and `behind`, what the program has running
+  between two turns, each thing's words, `what`, and the `turn` it first
+  appeared in, absent while it has nothing (`Arca.TurnStorage.keep_behind/4`).
   """
 
   use Ecto.Schema
