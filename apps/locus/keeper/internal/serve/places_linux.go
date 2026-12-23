@@ -450,9 +450,10 @@ func (s *server) handleReport(c *client, req *protocol.Request) {
 	s.send(c, protocol.NewReported(req.ID, report))
 }
 
-// reader reads every live spawn's group, retries the removal of every
-// group a retirement could not remove, and steps the admission's second
-// (admitTick), each readEvery until stop closes.
+// reader reads every live spawn's group and then bounds the pool by it
+// (slowPool), retries the removal of every group a retirement could not
+// remove, and steps the admission's second (admitTick), each readEvery until
+// stop closes.
 func (s *server) reader(stop <-chan struct{}) {
 	tick := time.NewTicker(readEvery)
 	defer tick.Stop()
@@ -461,7 +462,11 @@ func (s *server) reader(stop <-chan struct{}) {
 		case <-stop:
 			return
 		case <-tick.C:
-			s.read()
+			read := s.read()
+			go func() {
+				read()
+				s.slowPool()
+			}()
 			s.retryRemovals()
 			s.admitTick()
 		}
@@ -566,6 +571,28 @@ func (s *server) read() (wait func()) {
 		}()
 	}
 	return reads.Wait
+}
+
+// slowPool writes what the pool's work is slowed beyond (Ledger.SlowAt)
+// where it changed: once a second's readings are in, and before a VM is told
+// it may hold more. A write that fails is said once until one works again,
+// and tried again a second later.
+func (s *server) slowPool() {
+	s.slowMu.Lock()
+	defer s.slowMu.Unlock()
+	s.mu.Lock()
+	at := s.ledger.SlowAt()
+	s.mu.Unlock()
+	if at == s.slowAt {
+		return
+	}
+	err := s.slow(at)
+	if err == nil {
+		s.slowAt = at
+	} else if !s.slowFails {
+		s.log.Warn("what the pool's work is slowed beyond is not followed: %v", err)
+	}
+	s.slowFails = err != nil
 }
 
 // retryRemovals retries the removal of every group a retirement could not

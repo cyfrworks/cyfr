@@ -6,12 +6,10 @@
 package serve
 
 import (
-	"errors"
 	"fmt"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/admission"
-	"github.com/cyfr/locus/keeper/internal/cgroup"
 	"github.com/cyfr/locus/keeper/internal/vm"
 )
 
@@ -41,9 +39,6 @@ const (
 	memoryWait = time.Second
 	// askRest is the least time between two asks of one guest.
 	askRest = time.Millisecond
-	// slowEvery is how long the bound on a VM's files stands while its VMM's
-	// group tells of nothing.
-	slowEvery = time.Second
 )
 
 // machineCeiling is the most memory, in MiB, the guest of a VM made now may
@@ -96,7 +91,6 @@ func (s *server) tendMemory(m *machine) {
 		return
 	}
 	defer conn.Close()
-	go s.slowWrites(m)
 	failed := make(chan error, 1)
 	go func() {
 		lines := vm.NewMemoryLines(conn)
@@ -118,6 +112,7 @@ func (s *server) tendMemory(m *machine) {
 		settled, holds, plug := m.settled, guestMiB(m.entry.Room()), m.plug(s.shows(m))
 		s.mu.Unlock()
 		if settled != answered {
+			s.slowPool()
 			_ = conn.SetWriteDeadline(time.Now().Add(memoryWait))
 			if _, err := conn.Write(vm.MemoryLine(holds)); err != nil {
 				s.memoryLost(m, err)
@@ -140,74 +135,6 @@ func (s *server) tendMemory(m *machine) {
 		case <-m.vm.Done():
 			return
 		}
-	}
-}
-
-// slowWrites has the kernel slow m's VMM while it holds more files than it
-// may beside its own memory (Ledger.Files), for the VM's life. What a guest
-// writes to its disk is the page cache of the disk's image on the host until
-// it is written out, and comes faster than a disk takes it. The kernel's own
-// limit on such pages goes by counts seconds old, so without this one they
-// fill the pool, where there is nothing to give back in time and the kernel
-// ends the largest VM.
-//
-// The bound follows what the VM holds itself, read again as soon as the VMM
-// passes it: the thread that writes the disk also gives back what the guest
-// frees, so a VM held to its own memory could not give any back.
-//
-// What fails of it is said once, until all of it works again, and tried
-// again each slowEvery, the last bound standing meanwhile. It ends no VM:
-// what a VM may hold is tendMemory's to keep, and the pool's end the
-// kernel's.
-func (s *server) slowWrites(m *machine) {
-	var alarm *cgroup.Alarm
-	defer func() {
-		if alarm != nil {
-			alarm.Close()
-		}
-	}()
-	failing := false
-	for {
-		var err error
-		if alarm == nil {
-			alarm, err = m.vm.Alarm()
-		}
-		if err = errors.Join(err, s.slow(m)); err == nil {
-			err = alarm.Wait(slowEvery)
-		}
-		if err != nil {
-			select {
-			case <-m.vm.Done():
-			case <-time.After(slowEvery):
-			}
-		}
-		select {
-		case <-m.vm.Done():
-			return
-		default:
-		}
-		if err != nil && !failing {
-			s.log.Warn("the bound on a person's VM's files is not followed, and is tried again each %s: %v", slowEvery, err)
-		}
-		failing = err != nil
-	}
-}
-
-// slow bounds m's files by what it holds now. The group of a VM that has
-// ended is not written to: its name may be another's by then.
-func (s *server) slow(m *machine) error {
-	use, err := m.vm.Used()
-	if err != nil {
-		return err
-	}
-	s.mu.Lock()
-	files := s.ledger.Files(m.entry, use.Bytes)
-	s.mu.Unlock()
-	select {
-	case <-m.vm.Done():
-		return nil
-	default:
-		return m.vm.Slow(use.Bytes + files)
 	}
 }
 

@@ -12,7 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cyfr/locus/keeper/internal/cgroup"
+	"golang.org/x/sys/unix"
+
 	"github.com/cyfr/locus/keeper/internal/vm"
 )
 
@@ -180,7 +181,7 @@ func keepMemory(listener int, ceiling, reserved uint64) error {
 		return err
 	}
 	alarm := make(chan struct{}, 1)
-	go func() { failed <- watchAlarm(alarm) }()
+	go func() { failed <- watchAlarm(filepath.Join(keeperGroup, "memory.events.local"), alarm) }()
 	var set bounds
 	next := time.Now().Add(memoryTick)
 	tick := false
@@ -239,22 +240,35 @@ func bound(file string, n uint64) error {
 	return os.WriteFile(filepath.Join(keeperGroup, file), []byte(value), 0o644)
 }
 
-// watchAlarm tells alarm of each of the keeper's group's own memory events,
-// its passing of memory.high among them.
-func watchAlarm(alarm chan<- struct{}) error {
-	a, err := cgroup.OpenAlarm(keeperGroup)
+// alarmRest is the least time between two alarms: a group held at a wall
+// counts one for every page it is refused.
+const alarmRest = 5 * time.Millisecond
+
+// watchAlarm tells alarm of each change of the group's own event counts,
+// the group's passing of memory.high among them.
+func watchAlarm(events string, alarm chan<- struct{}) error {
+	fd, err := unix.Open(events, unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}
-	defer a.Close()
+	defer unix.Close(fd)
+	buf := make([]byte, 512)
 	for {
-		if err := a.Wait(-1); err != nil {
-			return err
+		// A read is what a next change is told from.
+		if _, err := unix.Pread(fd, buf, 0); err != nil {
+			return fmt.Errorf("the memory's events: %w", err)
+		}
+		if _, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLPRI}}, -1); err != nil {
+			if err == unix.EINTR {
+				continue
+			}
+			return fmt.Errorf("the memory's events: %w", err)
 		}
 		select {
 		case alarm <- struct{}{}:
 		default:
 		}
+		time.Sleep(alarmRest) // a rest between alarms, not a wait for an event
 	}
 }
 

@@ -311,6 +311,7 @@ func Main(args []string) int {
 		floor = floor || r.spec.Floor
 	}
 	s.begin(sizes, floor)
+	s.slow = tree.Slow
 	if err := makeRunDirs(s.runRoot, s.roles); err != nil {
 		log.Error("refusing to start: %v", err)
 		return ExitConfig
@@ -874,6 +875,13 @@ type server struct {
 	// ledger is the one admission of every role's places (package
 	// admission), and what it counts of who used what.
 	ledger *admission.Ledger
+	// slow bounds the pool's work and its files (cgroup.Tree's Slow), slowAt
+	// is the bound it last wrote and slowFails that its last write failed:
+	// slowPool's, under slowMu.
+	slow      func(bytes uint64) error
+	slowMu    sync.Mutex
+	slowAt    uint64
+	slowFails bool
 	// runner is each runner's processors (RunnerProcessors), its spawn's
 	// group's cpu.max in admission.LimitsOf.
 	runner uint64

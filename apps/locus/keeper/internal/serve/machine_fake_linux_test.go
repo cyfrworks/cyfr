@@ -51,8 +51,6 @@ type fakeVM struct {
 	how    vm.Ended
 	cause  cgroup.Cause
 	used   uint64
-	// slowed is what its VMM is slowed beyond (Slow), 0 before it is told.
-	slowed uint64
 	// cpu is its VMM's processor time, in microseconds, as its group's
 	// reading says.
 	cpu uint64
@@ -270,25 +268,6 @@ func (f *fakeVM) Used() (cgroup.Use, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return cgroup.Use{Bytes: f.used, CPUUsec: f.cpu}, nil
-}
-func (f *fakeVM) Slow(bytes uint64) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.slowed = bytes
-	return nil
-}
-
-// Alarm is one that never tells of anything: a plain file's.
-func (f *fakeVM) Alarm() (*cgroup.Alarm, error) {
-	dir, err := os.MkdirTemp("", "cyfr-alarm-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(dir)
-	if err := os.WriteFile(filepath.Join(dir, "memory.events.local"), nil, 0o600); err != nil {
-		return nil, err
-	}
-	return cgroup.OpenAlarm(dir)
 }
 func (f *fakeVM) PID() int { return f.pid }
 
@@ -589,8 +568,8 @@ func newVMKeeper(t *testing.T) *vmKeeper {
 		ledger: admission.New(testWork, false), keptOps: map[int]*sync.Mutex{}, waiters: map[int]*child{},
 		spawns: map[string]*spawn{}, unremoved: map[*spawn]*removal{}, guard: fg, wall: true, imageDisks: true,
 		bootVM: g.boot, rest: testWork, packs: packview.New(filepath.Join(kept.Root, packview.DirName)),
-		retiring: retiringPaths,
-		exit:     func(code int) { t.Errorf("the keeper ended %d", code) }}
+		retiring: retiringPaths, slow: func(uint64) error { return nil },
+		exit: func(code int) { t.Errorf("the keeper ended %d", code) }}
 	reaping(t, s)
 	c := testClient(ours, pool.Spec{Name: "backends", Reach: pool.ReachRouted}, Account{UID: me, GID: gid})
 	c.role.spec.Kept = true

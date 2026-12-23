@@ -41,7 +41,7 @@
 //	  <floor role>   the role whose runners the warm floor keeps, at the
 //	                 rest of its processors
 //	  rest           memory.max W - F, so builds and programs never reach
-//	                 the floor's memory
+//	                 the floor's memory; memory.high before it (Slow)
 //	    <role>       every other role, at the rest of its processors
 //
 // A spawn's mark is made in its role's group under work, and so is the
@@ -538,6 +538,14 @@ func (t *Tree) Bound(work, rest uint64) error {
 	return nil
 }
 
+// Slow has the kernel slow rest's work, not end it, where all it is charged
+// for, its files among it, passes bytes (memory.high). os.WriteFile opens a
+// cgroup's file non-blocking, so what is past it already is left to the work
+// that is charged more to take back.
+func (t *Tree) Slow(bytes uint64) error {
+	return write(filepath.Join(t.root, workGroup, restGroup, "memory.high"), []byte(strconv.FormatUint(bytes, 10)), 0o644)
+}
+
 // Limit is the memory.max of the namespace root m manages, the container's
 // own limit, and false where it has none.
 func (m *Manager) Limit() (uint64, bool, error) {
@@ -615,12 +623,6 @@ func (g *Group) Path() string { return "/" + g.name }
 // Add moves the process pid, and with it everything it forks, into the group.
 func (g *Group) Add(pid int) error {
 	return os.WriteFile(filepath.Join(g.path, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0o644)
-}
-
-// Slow has the kernel slow the group's processes, not end them, where all it
-// is charged for, file cache included, passes bytes (memory.high).
-func (g *Group) Slow(bytes uint64) error {
-	return os.WriteFile(filepath.Join(g.path, "memory.high"), []byte(strconv.FormatUint(bytes, 10)), 0o644)
 }
 
 // Cause is what the kernel's out-of-memory killer killed processes of a

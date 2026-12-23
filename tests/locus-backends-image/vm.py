@@ -1403,12 +1403,10 @@ def two_write_at_once(image):
         eventually(whole, "both files to be whole", timeout_s=180)
         took = time.monotonic() - started
         events = imagesuite.read_counters(stack.exec(f"cat {imagesuite.CGROUP}/work/rest/memory.events"),
-                                          ("oom", "oom_kill", "max"), "the pool's memory.events")
+                                          ("oom", "oom_kill", "max", "high"), "the pool's memory.events")
         expect(imagesuite.no_kills(events) and VM_KILLED_SAID not in stack.logs(),
                "the pool never ran out of memory and no VM was ended for it", events)
-        slowed = [imagesuite.read_counters(stack.exec(f"cat {vmm_group(disk_record(stack, owner)['uid'])}/memory.events"),
-                                           ("high",), "a VMM's memory.events")["high"] for owner in owners]
-        expect(all(slowed), "each writer was slowed for its own files", slowed)
+        expect(events["high"] > 0, "the writers were slowed for their files", events)
         print(f"two people each wrote {WRITTEN // MIB} MiB in a pool of {WRITE_WORK // MIB} MiB in {took:.1f} s; the pool "
               f"was full {events['max']} times", flush=True)
     finally:

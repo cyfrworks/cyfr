@@ -55,6 +55,7 @@ func placesKeeper(t *testing.T) (*keeper, *os.File) {
 		waiters:   map[int]*child{},
 		ledger:    admission.New(testWork, true),
 		runner:    admission.Processors[admission.Runner],
+		slow:      func(uint64) error { return nil },
 	}
 	c := testClient(ours, pool.Spec{Name: "runner"}, Account{})
 	done := make(chan struct{})

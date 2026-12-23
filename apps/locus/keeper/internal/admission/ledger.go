@@ -39,9 +39,6 @@ type Entry struct {
 	// it waits to hold since asksAt, 0 for nothing.
 	room, asks     uint64
 	roomAt, asksAt time.Time
-	// holding is, for a VM's place, what it held when last asked what it may
-	// hold of files (Files), at most a second ago and sooner where it grows.
-	holding uint64
 	// holds counts, for a VM's place, the folder operations that hold it
 	// (Hold): a VM held is not at rest.
 	holds int
@@ -347,30 +344,28 @@ func (l *Ledger) free(in map[*Entry]bool, now time.Time) uint64 {
 	return sub(sub(l.work, l.floor()), l.used(in, now))
 }
 
-// Files is what the VM m, which holds bytes now, may hold beside them of
-// files on the host, the cache of its person's disk: with every other VM an
-// equal part of what no one holds, and one part left for a start. It goes by
-// what each holds and not by what each may hold (Room), which together can
-// be more than W. Each VM's is of its own last look, so for as long as those
-// are apart (slowEvery) all of them can together be more than is free: the
-// part left, the next look and W's own bound hold that.
-//
-// bytes is no reading of the VM's (Read): looks come as often as its VMM is
-// slowed, and a VM read more often than its sessions is counted the
-// processor time that is theirs.
-func (l *Ledger) Files(m *Entry, bytes uint64) uint64 {
-	m.holding = bytes
-	in, held, parts := l.inFloor(), l.floor(), uint64(1)
+// SlowAt is what the work outside the floor's role may be charged for, its
+// files among it, before the kernel slows it (cgroup.Tree's Slow): its files
+// then leave GrowSpareBytes of the pool for what a program takes next, and
+// no VM is ended for them. Where the work holds so much itself, memory the
+// kernel cannot take back, it is as much beyond that, up to where the pool
+// ends: programs are not slowed for what they hold. A VM holds its last
+// reading, or what it was let hold since (Grow).
+func (l *Ledger) SlowAt() uint64 {
+	var held, runners uint64
 	for _, e := range l.admitted {
 		switch {
-		case e.vm:
-			held += e.holding
-			parts++
-		case e.Machine == nil && !in[e]:
+		case e.Machine != nil:
+		case e.Floor:
+			runners += e.reading
+		case e.vm && e.roomAt.After(e.readAt):
+			held += max(e.reading, e.room)
+		default:
 			held += e.reading
 		}
 	}
-	return sub(l.work, held) / parts
+	end := sub(l.work, max(l.floor(), runners))
+	return min(max(sub(end, GrowSpareBytes), held+GrowSpareBytes), end)
 }
 
 // fillsFloor says e would be one of the floor's runners: a fresh runner
