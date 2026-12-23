@@ -581,7 +581,7 @@ func (d *driver) streamEvent(m sdkMessage) error {
 	case e.Type == "message_start" && brainwire.IsID(e.Message.ID):
 		d.message = e.Message.ID
 	case e.Type == "content_block_delta" && e.Delta.Type == "text_delta" && e.Delta.Text != "":
-		return d.c.EmitText(brainwire.NewEvent("text").Set("gen", d.gen).SetOptional("work", d.turnWork).Set("message", d.messageID("")), "delta", e.Delta.Text)
+		return d.c.Stream(brainwire.NewEvent("text").Set("gen", d.gen).SetOptional("work", d.turnWork).Set("message", d.messageID("")), e.Delta.Text)
 	}
 	return nil
 }

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"unicode"
@@ -32,9 +33,10 @@ var (
 )
 
 // bridgeArgv starts the bridge on the SDK in the row's folder `home`, where
-// the program's install and its update put it.
+// the program's install and its update put it, with the folder of its compiled
+// code beside it, which goes with it when an update replaces it.
 func bridgeArgv(home string) []string {
-	return []string{nodePath, bridgePath, sdk.Path(home, "sdk.mjs")}
+	return []string{nodePath, bridgePath, sdk.Path(home, "sdk.mjs"), filepath.Join(home, sdk.Dir, "compiled")}
 }
 
 // job is one line to the bridge.

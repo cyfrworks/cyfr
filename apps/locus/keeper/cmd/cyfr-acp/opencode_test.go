@@ -410,31 +410,6 @@ func TestOpenCodeRetryNoticesAreNotWork(t *testing.T) {
 	}
 }
 
-// CYFR's server takes no name of a server of the person's own, as OpenCode's
-// own configuration names them: `cyfr`, or else the first of `cyfr-2`,
-// `cyfr-3`… that none takes, a name another begins with as a tool prefix
-// (`cyfr_x`) among them; a program that does not print it starts nothing.
-func TestTheRelayTakesNoNameOfThePersonsServers(t *testing.T) {
-	for listed, want := range map[string]string{"": "cyfr", "cyfr,mine": "cyfr-2", "cyfr,cyfr-2": "cyfr-3", "mine,cyfr_x": "cyfr-2"} {
-		t.Run(listed, func(t *testing.T) {
-			t.Setenv("FAKE_SERVERS", listed)
-			s := startOpenCode(t, "")
-			freshOpenCode(s, map[string]any{})
-			servers := sessionGiven(s, "stp_params")["session"].(map[string]any)["mcpServers"].([]any)
-			if len(servers) != 1 || servers[0].(map[string]any)["name"] != want {
-				t.Fatalf("CYFR's server is named %s beside %q: %v", want, listed, servers)
-			}
-		})
-	}
-	t.Setenv("FAKE_SERVERS_FAIL", "1")
-	s := startOpenCode(t, "")
-	s.expect("hello")
-	s.send(startCommand("", map[string]any{}, filesTool))
-	if status := s.exit(); status == 0 || !strings.Contains(s.stderr.String(), "did not list its MCP servers") || s.why() != "servers_unlisted" {
-		t.Fatalf("a start with the person's servers unknown ends, saying why: %d %s", status, s.stderr.String())
-	}
-}
-
 // Each request of a listing has a bound of its own: a selection the
 // program never answers ends the efforts' reading, and still leaves the
 // listing session deleted.
@@ -508,7 +483,6 @@ func TestOpenCodesModelToldAfterItsSessionIsStartedOnAndListed(t *testing.T) {
 // server's name: such a call is CYFR's, so it is no own row and nothing of
 // it is shown.
 func TestOpenCodesDirectCallOfCYFRsIsNoOwnRow(t *testing.T) {
-	t.Setenv("FAKE_SERVERS", "cyfr")
 	s := startOpenCode(t, "")
 	freshOpenCode(s, map[string]any{})
 	postText(s, "stp_1", "trn_1", "direct")

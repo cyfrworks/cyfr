@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -88,6 +89,33 @@ func TestADisksImageIsASparseExt4FileMadeOnce(t *testing.T) {
 	}
 	if left := temporaries(t, k.Root); len(left) != 0 {
 		t.Fatalf("the making left %v", left)
+	}
+}
+
+// A new image tells its first mount that its inode tables are zero already,
+// every group of them, so the guest writes none of them: they read as zero
+// from a file that has never held anything, and stay out of it.
+func TestANewImageLeavesTheGuestNothingToZero(t *testing.T) {
+	needMke2fs(t)
+	k := keptOfMine(t, 1)
+	if err := k.EnsureImage("ath_1", os.Getuid(), proc.Own); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(filepath.Join(filepath.Dir(Mke2fs), "dumpe2fs"), k.ImagePath("ath_1")).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups, zeroed := 0, 0
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(line, "Group ") && strings.Contains(line, ": (Blocks ") {
+			groups++
+			if strings.Contains(line, "ITABLE_ZEROED") {
+				zeroed++
+			}
+		}
+	}
+	if groups == 0 || zeroed != groups {
+		t.Fatalf("%d of the image's %d groups are left for the guest to zero", groups-zeroed, groups)
 	}
 }
 

@@ -348,6 +348,8 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:day_before, nil)
       |> stream_configure(:messages, dom_id: &(dom <> "-m-" <> &1.id))
       |> stream(:messages, [])
+      |> stream_configure(:answers, dom_id: &answer_id(dom, &1))
+      |> stream(:answers, [])
       |> allow_upload(:attachments,
         accept: :any,
         max_entries: Aqua.attachment_limits().max_files,
@@ -898,7 +900,8 @@ defmodule PrismWeb.ThreadPaneLive do
     |> assign(:queued, 0)
     |> assign(:turn_user, nil)
     |> assign(:live_turn_id, nil)
-    |> assign(:partials, Aqua.stream_new())
+    |> hold(Aqua.stream_new())
+    |> draw_answers(Aqua.stream_new())
     |> assign(:token_usage, %{input: 0, output: 0})
     |> assign(:announcement, "")
     # Whether the running turn wrote a reply: its end is announced as one
@@ -915,7 +918,8 @@ defmodule PrismWeb.ThreadPaneLive do
     |> assign(:queued, Map.get(live, :queued, 0))
     |> assign(:turn_user, live.turn_user)
     |> assign(:live_turn_id, if(live.running, do: live.turn_id))
-    |> assign(:partials, live.partials)
+    |> hold(live.partials)
+    |> draw_answers(live.partials)
     |> assign(:token_usage, live.usage)
     |> assign(:assistant, live.agent || socket.assigns.assistant)
   end
@@ -1289,6 +1293,11 @@ defmodule PrismWeb.ThreadPaneLive do
   def handle_event("touched", _params, socket),
     do: {:noreply, assign(socket, sent: MapSet.new(), going: nil)}
 
+  # An answer being written did not follow what the browser holds of it
+  # (`WritingContent`).
+  def handle_event("draw_answers", _params, socket),
+    do: {:noreply, resend_answers(socket, socket.assigns.dom, socket.private.partials)}
+
   def handle_event("validate_upload", _params, socket), do: {:noreply, socket}
 
   def handle_event("cancel_upload", %{"ref" => ref}, socket) do
@@ -1306,12 +1315,14 @@ defmodule PrismWeb.ThreadPaneLive do
       ) do
     data = if kind in @row_events, do: files_kept(data, socket.assigns.context), else: data
 
-    {turn, partials} =
-      streamed({socket.assigns.live_turn_id, socket.assigns.partials}, kind, data)
+    before = socket.private.partials
+    {turn, partials} = streamed({socket.assigns.live_turn_id, before}, kind, data)
 
     {:noreply,
      socket
-     |> assign(live_turn_id: turn, partials: partials)
+     |> assign(:live_turn_id, turn)
+     |> hold(partials)
+     |> move_answers(socket.assigns.dom, before, partials)
      |> handle_thread_event(kind, data)
      |> seen(landed(kind, data))}
   end
@@ -1668,6 +1679,91 @@ defmodule PrismWeb.ThreadPaneLive do
     do: {turn, Aqua.stream_put_activity(partials, update)}
 
   def streamed(held, _kind, _data), do: held
+
+  # The running turn's text and calls as the pane holds them. The text is
+  # private to the process, since every change of an assign draws the page
+  # again: a piece of an answer is sent alone (`move_answers/4`).
+  defp hold(socket, partials) do
+    socket
+    |> put_private(:partials, partials)
+    |> assign(
+      writing?: Aqua.stream_texts(partials) != [],
+      calls: running_calls(partials)
+    )
+  end
+
+  @doc """
+  Draw every answer `partials` holds whole, in place of those drawn, in
+  the stream `:answers` that `writing/1` shows, as a page joins or turns to
+  the thread. The pane and the panel's floating lines
+  (`PrismWeb.AquaPanelLive`) both draw by it.
+  """
+  @spec draw_answers(Phoenix.LiveView.Socket.t(), map()) ::
+          Phoenix.LiveView.Socket.t()
+  def draw_answers(socket, partials),
+    do: stream(socket, :answers, Aqua.stream_texts(partials), reset: true)
+
+  @doc """
+  Send every answer drawn under `dom` its whole text, as `partials` holds
+  it, as a piece that begins at 0: when the browser asks (`draw_answers`)
+  because a piece did not follow what it holds.
+  """
+  @spec resend_answers(Phoenix.LiveView.Socket.t(), String.t(), map()) ::
+          Phoenix.LiveView.Socket.t()
+  def resend_answers(socket, dom, partials),
+    do: Enum.reduce(Aqua.stream_texts(partials), socket, &push_written(&2, dom, &1, 0))
+
+  @doc """
+  Move the answers drawn under `dom` as an event moved the text held from
+  `before` to `partials` (`streamed/3`): one that began is drawn with its
+  text, one that ended goes, and one that grew is sent what it grew by and
+  nothing else, as `aqua:written`, `%{id:, at:, size:, text:}`: the element,
+  the bytes it holds before `text` and after it.
+  """
+  @spec move_answers(
+          Phoenix.LiveView.Socket.t(),
+          String.t(),
+          map(),
+          map()
+        ) :: Phoenix.LiveView.Socket.t()
+  def move_answers(socket, dom, before, partials) do
+    drawn = Map.new(Aqua.stream_texts(before), &{&1.step_id, &1})
+    texts = Aqua.stream_texts(partials)
+    ended = Map.drop(drawn, Enum.map(texts, & &1.step_id))
+    socket = Enum.reduce(Map.values(ended), socket, &stream_delete(&2, :answers, &1))
+
+    Enum.reduce(texts, socket, fn %{step_id: step_id, text: text} = answer, socket ->
+      size = byte_size(text)
+
+      case drawn do
+        %{^step_id => %{text: held}} when byte_size(held) == size ->
+          socket
+
+        %{^step_id => %{text: held}} ->
+          push_written(socket, dom, answer, byte_size(held))
+
+        _new ->
+          stream_insert(socket, :answers, answer)
+      end
+    end)
+  end
+
+  defp push_written(socket, dom, %{text: text} = answer, at) do
+    size = byte_size(text)
+
+    push_event(socket, "aqua:written", %{
+      id: written_id(dom, answer),
+      at: at,
+      size: size,
+      text: binary_part(text, at, size - at)
+    })
+  end
+
+  @doc "The id of an answer's row in the stream `:answers` drawn under `dom`."
+  @spec answer_id(String.t(), %{step_id: String.t()}) :: String.t()
+  def answer_id(dom, answer), do: dom <> "-answer-" <> answer.step_id
+
+  defp written_id(dom, answer), do: dom <> "-streaming-" <> answer.step_id
 
   # The row an event landed on the tape, by its sequence.
   defp landed(kind, %{seq: seq}) when kind in @row_events, do: seq
@@ -2841,7 +2937,7 @@ defmodule PrismWeb.ThreadPaneLive do
         class="flex-1 space-y-4 overflow-y-auto px-[18px] py-5"
       >
         <div
-          :if={not @any_messages and Aqua.stream_texts(@partials) == []}
+          :if={not @any_messages and not @writing?}
           class="flex h-full flex-col items-center justify-center gap-2 text-center text-read text-text-secondary"
         >
           <span
@@ -2966,9 +3062,9 @@ defmodule PrismWeb.ThreadPaneLive do
               is worded by (`Aqua.Steps`), whose sentences tell of a thing
               done, so each says that it is running: never a tool's name,
               its arguments or what its harness said of it. --%>
-        <ul :if={running_calls(@partials) != []} class="space-y-1" data-test="tool-activity">
+        <ul :if={@calls != []} class="space-y-1" data-test="tool-activity">
           <li
-            :for={{entry, at} <- Enum.with_index(running_calls(@partials))}
+            :for={{entry, at} <- Enum.with_index(@calls)}
             class="flex items-center gap-2 text-label font-semibold text-text-secondary"
           >
             <.brew id={"#{@dom}-brew-#{at}"} />
@@ -2977,13 +3073,21 @@ defmodule PrismWeb.ThreadPaneLive do
           </li>
         </ul>
 
-        <.writing dom={@dom} partials={@partials} />
+        <%!-- Here only while something is written: an empty box at the
+              thread's foot would keep the gap above it. --%>
+        <.writing
+          :if={@writing?}
+          id={@dom <> "-writing"}
+          dom={@dom}
+          answers={@streams.answers}
+          class="space-y-4"
+        />
 
         <%!-- The turn's, with nothing of it written yet and no step of it
               up: the fizz, where its reply will stand. A step up says itself
               with its flask above, so the two are never shown together. --%>
         <div
-          :if={@running and Aqua.stream_texts(@partials) == [] and running_calls(@partials) == []}
+          :if={@running and not @writing? and @calls == []}
           class="flex items-center gap-2 text-label font-semibold text-text-secondary"
         >
           <.fizz id={@dom <> "-fizz"} />
@@ -3724,24 +3828,32 @@ defmodule PrismWeb.ThreadPaneLive do
     """
   end
 
+  attr :id, :string, required: true
   attr :dom, :string, required: true
-  attr :partials, :any, required: true
+  attr :answers, :any, required: true, doc: "the stream `:answers`"
+  attr :rest, :global
 
   @doc """
   The running turn's text as it is being written (`streamed/3`), a line
   for each step that streams, until the row its step writes replaces it.
+  Each is drawn with the text it has then (`draw_answers/2`), and
+  grows in the browser by the pieces it is sent (`move_answers/4`).
   """
   def writing(assigns) do
     ~H"""
-    <.message_bubble
-      :for={partial <- Aqua.stream_texts(@partials)}
-      id={@dom <> "-streaming-" <> partial.step_id}
-      role="assistant"
-      content={partial.text}
-      author={agent_name(partial.role || Prima.AgentRef.soul_name())}
-      aqua={is_nil(partial.role) or Prima.AgentRef.soul?(partial.role)}
-      member={if partial.role && not Prima.AgentRef.soul?(partial.role), do: partial.role}
-    />
+    <div id={@id} phx-update="stream" {@rest}>
+      <div :for={{row_id, answer} <- @answers} id={row_id}>
+        <.message_bubble
+          id={written_id(@dom, answer)}
+          role="assistant"
+          content={answer.text}
+          growing
+          author={agent_name(answer.role || Prima.AgentRef.soul_name())}
+          aqua={is_nil(answer.role) or Prima.AgentRef.soul?(answer.role)}
+          member={if answer.role && not Prima.AgentRef.soul?(answer.role), do: answer.role}
+        />
+      </div>
+    </div>
     """
   end
 
@@ -3989,6 +4101,7 @@ defmodule PrismWeb.ThreadPaneLive do
   attr :id, :string, required: true
   attr :role, :string, required: true
   attr :content, :string, required: true
+  attr :growing, :boolean, default: false, doc: "whether pieces of its text are still to come"
   attr :author, :any, default: nil
   attr :at, :any, default: nil, doc: "when it was written; none for a line still being written"
   attr :aqua, :boolean, default: false, doc: "whether it is Aqua's own, which its face heads"
@@ -4012,9 +4125,10 @@ defmodule PrismWeb.ThreadPaneLive do
   Where that sentence names the Aqua page, the name is the link to it.
   """
   def message_bubble(assigns) do
-    # The model's surrounding whitespace would inflate the bubble.
+    # The model's surrounding whitespace would inflate the bubble. Text that
+    # still grows keeps it, since the next piece follows it.
     {display, words} =
-      case String.trim(assigns.content || "") do
+      case if(assigns.growing, do: assigns.content, else: String.trim(assigns.content || "")) do
         said when assigns.role in ["system", "ended"] -> Prima.Refusal.words(said)
         said -> {said, nil}
       end
@@ -4052,9 +4166,10 @@ defmodule PrismWeb.ThreadPaneLive do
         <%= if @role == "assistant" do %>
           <div
             id={@id}
-            phx-hook="MarkdownContent"
+            phx-hook={if @growing, do: "WritingContent", else: "MarkdownContent"}
             phx-update="ignore"
             data-raw-content={@display_content}
+            data-size={@growing && byte_size(@display_content)}
             class="prose max-w-[60ch]"
           >
           </div>

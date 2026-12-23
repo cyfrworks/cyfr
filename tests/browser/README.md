@@ -259,7 +259,7 @@ proof's own README holds how to run it and its steps.
 | Proof | Directory | Shape | Browsers | In CI: shard; browsers |
 |---|---|---|---|---|
 | frame facts | `tests/browser/` (`run.sh`) | one home, `cyfr.test` | Chromium, Firefox and WebKit | a; all three |
-| markdown | `tests/markdown-proof/` | no release: a page of its own, `markdown.test`, serving the console's markdown hook from `/assets` | Chromium | a; Chromium |
+| markdown | `tests/markdown-proof/` | no release: a page of its own, `markdown.test`, serving the console's markdown hooks from `/assets` | Chromium | a; Chromium |
 | system layer | `tests/system-layer-proof/` | no release: a page of its own, `system-layer.test`, serving the system layer's hook from `/assets` | Chromium | a; Chromium |
 | tincture | `tests/tincture-proof/` | one home, `cyfr.test` | Chromium, Firefox and WebKit (`TINCTURE_PROOF_BROWSERS`) | a; Chromium |
 | containment (the hostile frame) | `tests/hostile-frame-proof/` | one home, `cyfr.test`, and the attacker's `attacker.test` | Chromium, Firefox and WebKit; the pointer-lock attempt in Chromium alone | a; all three |

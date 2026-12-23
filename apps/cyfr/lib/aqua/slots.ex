@@ -4,17 +4,18 @@
 defmodule Aqua.Slots do
   @moduledoc """
   The turns' slots: a `Prima.Slots` of Aqua's own, apart from the
-  execution slots (`Opus.Slots`), on `Prima.Slots`' defaults. A turn holds
-  one `:root` slot on its loop's process from its start to its end, keyed
-  `{CYFR id, athanor id}` as a run's is, so Opus's key counts runs alone. A loop that dies gives its slot back with
-  it.
+  execution slots (`Opus.Slots`), on `Prima.Slots`' defaults but for the
+  child reserve: every holder is a turn, so all of the slots are the
+  turns'. A turn holds one `:root` slot on its loop's process from its
+  start to its end, keyed `{CYFR id, athanor id}` as a run's is, so Opus's
+  key counts runs alone. A loop that dies gives its slot back with it.
   """
 
   @wait_ms 30_000
 
   @doc false
   @spec child_spec(keyword()) :: Supervisor.child_spec()
-  def child_spec(_opts), do: Prima.Slots.child_spec(name: __MODULE__)
+  def child_spec(_opts), do: Prima.Slots.child_spec(name: __MODULE__, child_reserve: 0)
 
   @doc """
   Take the turn's slot on the calling process for `ctx`'s athanor,

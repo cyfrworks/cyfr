@@ -18,13 +18,16 @@ exactly its members.
 - Without the SDK the program is there and needs an update: nothing is
   listed or started. The update fetches it at the pin's version,
   whatever registry the person's npm is set to, and leaves nothing beside it.
+- What Node compiled of the SDK is kept beside it by the first run, and the
+  next one takes it as it is.
 - `status` is answered from the program's own documented commands, and `models`
   from a query that sends nothing and keeps nothing. No process of either is
   left.
 - A start carries its model, effort, instructions and packs, a post is
   streamed and said whole, its usage each model's, and `idle` names it.
 - CYFR's tools are one server beside the person's own, named as none of
-  theirs is and holding the start's tools alone; its call is passed up as an
+  theirs is and holding the start's tools alone, which are in the prompt
+  without a search, as no other server's are; its call is passed up as an
   ask, whose answer reaches Claude Code through `cyfr-stub`.
 - What Claude Code asks the person is carried to them as a question and
   waits: a tool of its own, allowed once and run, or rejected and Claude going
@@ -277,6 +280,12 @@ def main():
                "the listing is Claude Code's, each model with the efforts it takes, and the driver's one access", listed)
         expect(folder(c, "ls -A .claude") == ".credentials.json", "neither left a session or anything else")
         eventually(lambda: not programs(stack), "what each ran to end")
+        compiled = "find .local/share/cyfr/claude-code/compiled -type f -printf '%i %s %p\\n' | sort"
+        kept = folder(c, compiled)
+        expect(len(kept.splitlines()) >= 1, "the first run keeps the SDK's compiled code beside it", kept)
+        d.ask("models")
+        eventually(lambda: not programs(stack), "a second listing to end")
+        expect(folder(c, compiled) == kept, "and the next takes it as it is, writing none anew", kept)
 
         # ————— a start, a work and a post —————
         started = d.start(config={"model": "fake-haiku", "effort": "high"}, system=SYSTEM, tools=[FILES])
@@ -315,8 +324,8 @@ def main():
 
         # ————— the person's own servers stay beside CYFR's —————
         _, said = d.turn("stp_tools", "tools")
-        expect(said == ["Tools: mcp__cyfr-2__files, mcp__cyfr__echo_env, mcp__mine__echo_env."],
-               "their tools are listed beside CYFR's, and one named cyfr keeps its name", said)
+        expect(said == ["Tools in the prompt: mcp__cyfr-2__files. Found by a search: mcp__cyfr__echo_env, mcp__mine__echo_env."],
+               "CYFR's tools alone are always in the prompt; theirs are beside them, and one named cyfr keeps its name", said)
         d.post("stp_theirs", "theirs")
         events = d.until("question")
         expect(not any(e["t"] in ("ask", "idle") for e in events) and events[-1]["kind"] == "permission"

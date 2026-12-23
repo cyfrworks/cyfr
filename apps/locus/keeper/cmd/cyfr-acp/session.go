@@ -11,18 +11,16 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
 
 // What a command asks of the program beside its running session: a listing
-// of its models, a removal, the names of the person's servers. Each runs a
-// process of its own, beside the driver's loop (apart), and leaves none.
+// of its models, a removal. Each runs a process of its own, beside the
+// driver's loop (apart), and leaves none.
 
 // apart runs `work` beside the driver's loop and hands the loop what it
 // answers. Close stops it, and returns once it has ended its program.
@@ -70,33 +68,28 @@ func (d *driver) answerWith(id string, l left, e *brainwire.Event) error {
 	return d.c.Emit(e)
 }
 
-// printedCap bounds what is read of what a command of the program's prints.
-const printedCap = 1 << 20
-
-// printed runs the row's command followed by `words` to its end, within
-// `wait` and until `stop`, and answers what it wrote on its output and its
-// status, never 0 for one a signal ended.
-func (d *driver) printed(stop <-chan struct{}, wait time.Duration, words ...string) ([]byte, int, error) {
+// ran runs the row's command followed by `words` to its end, within
+// `answerWait` and until `stop`, and answers its status, never 0 for one a
+// signal ended.
+func (d *driver) ran(stop <-chan struct{}, words ...string) (int, error) {
 	p, err := d.c.Spawn(append(append([]string{}, d.harnessCommand...), words...))
 	if err != nil {
-		return nil, 0, err
+		return 0, err
 	}
 	defer p.Stop()
-	deadline := time.After(wait)
-	var out []byte
+	deadline := time.After(d.answerWait)
 	for {
 		select {
 		case line := <-p.Lines:
-			if line == nil || len(out)+len(line) > printedCap {
-				return nil, 0, errors.New("it printed past what CYFR reads")
+			if line == nil {
+				return 0, errPastBound
 			}
-			out = append(append(out, line...), '\n')
 		case <-p.Done:
-			return out, p.Status, nil
+			return p.Status, nil
 		case <-deadline:
-			return nil, 0, brainwire.ErrUnanswered
+			return 0, brainwire.ErrUnanswered
 		case <-stop:
-			return nil, 0, brainwire.ErrUnanswered
+			return 0, brainwire.ErrUnanswered
 		}
 	}
 }
@@ -521,7 +514,7 @@ func agyForget(d *driver, stop <-chan struct{}, session string) left {
 	if ended != (left{}) || !here {
 		return ended
 	}
-	_, status, err := d.printed(stop, d.answerWait, slices.Concat(agyRemoval, []string{session})...)
+	status, err := d.ran(stop, slices.Concat(agyRemoval, []string{session})...)
 	switch {
 	case errors.Is(err, brainwire.ErrNotStarted):
 		return plainly(d.p.title + " did not start to remove the session.")
@@ -568,58 +561,4 @@ func (d *driver) has(stop <-chan struct{}, session string) (bool, left) {
 		}
 	}
 	return false, plainly(d.p.title + " did not say whether it has the session, so it was not removed.")
-}
-
-// ---------------------------------------------------------------------------
-// The person's servers
-
-// relayServer is the name CYFR's server takes when no server of the
-// person's takes it.
-const relayServer = "cyfr"
-
-// openCodeUnnamed are the characters OpenCode replaces with `_` in a tool's
-// name: all but letters, digits, `_` and `-` (its MCP servers page, Names).
-var openCodeUnnamed = regexp.MustCompile(`[^A-Za-z0-9_-]`)
-
-// openCodeName is a server's or a tool's name as OpenCode spells it in the
-// name of a tool, `<server>_<tool>`.
-func openCodeName(name string) string { return openCodeUnnamed.ReplaceAllString(name, "_") }
-
-// serverFor is the name CYFR's server takes beside the servers `listed`,
-// compared as OpenCode spells a tool's name, its server's and the tool's
-// joined with `_` (openCodeName): one no listed server's spelling equals,
-// and none begins with followed by `_` or is the start of, so that no tool
-// of a person's server is spelled as one of CYFR's.
-func serverFor(listed []string) string {
-	taken := func(name string) bool {
-		ours := openCodeName(name)
-		for _, other := range listed {
-			theirs := openCodeName(other)
-			if theirs == ours || strings.HasPrefix(theirs, ours+"_") || strings.HasPrefix(ours, theirs+"_") {
-				return true
-			}
-		}
-		return false
-	}
-	name := relayServer
-	for n := 2; taken(name); n++ {
-		name = fmt.Sprintf("%s-%d", relayServer, n)
-	}
-	return name
-}
-
-// personsServers are the names of the servers in the program's own
-// configuration, as it prints it. A program that prints none the driver can
-// read is started with no session, since no name is then known to leave the
-// person's servers theirs.
-func (d *driver) personsServers(stop <-chan struct{}) ([]string, error) {
-	out, status, err := d.printed(stop, d.answerWait, d.p.binds.servers...)
-	if err != nil {
-		return nil, err
-	}
-	names, ok := d.p.binds.names(out)
-	if status != 0 || !ok {
-		return nil, errors.New("it printed no configuration CYFR reads")
-	}
-	return names, nil
 }

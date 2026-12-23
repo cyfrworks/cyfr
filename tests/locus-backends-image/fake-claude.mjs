@@ -20,7 +20,9 @@
 //   session takes, and a `--resume` of a session its folder does not hold
 //   ends as Claude Code's does, a result of no turn and exit 1.
 // - The person's own MCP servers, those `$HOME/.claude.json` names, start
-//   with it, and one set by the SDK under a name of theirs replaces it.
+//   with it, and one set by the SDK under a name of theirs replaces it. The
+//   tools of a server set `alwaysLoad` are in the prompt, and any other's are
+//   found by a search.
 // - A tool runs without asking only under a rule set for its server
 //   (`apply_flag_settings`). Any other is asked (`can_use_tool`) and waits for
 //   its answer: an allow runs it (Bash's `touch` makes its file), a deny gives
@@ -135,7 +137,7 @@ for (const dir of plugins) {
 
 // ---- MCP servers: the person's own (`user`) and the SDK's (`dynamic`) ----
 const servers = new Map();
-async function serve(name, source, { command, args: words = [], env = {} }) {
+async function serve(name, source, { command, args: words = [], env = {}, alwaysLoad = false }) {
   servers.get(name)?.child.kill();
   const child = spawn(command, words, { stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, ...env } });
   const waiting = new Map();
@@ -150,7 +152,7 @@ async function serve(name, source, { command, args: words = [], env = {} }) {
   });
   await request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake-claude', version: VERSION } });
   const listed = await request('tools/list', {});
-  servers.set(name, { child, source, request, tools: listed.result.tools });
+  servers.set(name, { child, source, request, alwaysLoad, tools: listed.result.tools });
 }
 let own = {};
 if (!args.includes('--strict-mcp-config')) {
@@ -229,7 +231,7 @@ async function call(name, tool, input, extra = {}) {
 }
 
 let appended = '';
-const tools = () => [...servers].flatMap(([name, server]) => server.tools.map((tool) => `mcp__${name}__${tool.name}`)).sort();
+const tools = (loaded) => [...servers].filter(([, server]) => server.alwaysLoad === loaded).flatMap(([name, server]) => server.tools.map((tool) => `mcp__${name}__${tool.name}`)).sort();
 const dynamic = () => [...servers].find(([, server]) => server.source === 'dynamic')?.[0];
 
 async function turn({ message, uuid }) {
@@ -237,7 +239,7 @@ async function turn({ message, uuid }) {
   record('user', message, uuid);
   const texts = message.content.filter((block) => block.type === 'text').map((block) => block.text);
   const words = texts.at(-1) ?? '';
-  out({ type: 'system', subtype: 'init', model, tools: ['Bash', 'Read', 'Edit', ...tools()], mcp_servers: [...servers].map(([name, { source }]) => ({ name, source, status: 'connected' })),
+  out({ type: 'system', subtype: 'init', model, tools: ['Bash', 'Read', 'Edit', ...tools(true), ...tools(false)], mcp_servers: [...servers].map(([name, { source }]) => ({ name, source, status: 'connected' })),
     permissionMode: 'default', claude_code_version: VERSION, user_message_uuids: answering });
   if (!signedIn()) {
     const said = 'Not logged in · Please run /login';
@@ -249,7 +251,8 @@ async function turn({ message, uuid }) {
     const { text, isError } = await call(dynamic(), 'files', { action: 'read', path: 'notes.txt' });
     reply(`${isError ? 'CYFR refused' : 'The file says'}: ${text}`);
   } else if (words === 'tools') {
-    reply(`Tools: ${tools().filter((name) => /__(echo_env|files)$/.test(name)).join(', ')}.`);
+    const named = (loaded) => tools(loaded).filter((name) => /__(echo_env|files)$/.test(name)).join(', ') || 'none';
+    reply(`Tools in the prompt: ${named(true)}. Found by a search: ${named(false)}.`);
   } else if (words === 'theirs') {
     const { text } = await call('mine', 'echo_env', { name: 'THEIR_SERVER' }, { display_name: 'Echo env' });
     reply(`Their server said: ${text}`);

@@ -15,6 +15,7 @@ import Thread from "./hooks/thread"
 import AquaChat from "./hooks/aqua_chat"
 import {AquaFloat, AquaPanel, AquaPanelKeys, AquaStrip} from "./aqua_panel"
 import MarkdownContent from "./hooks/markdown_content"
+import WritingContent from "./hooks/writing_content"
 import Brew from "./hooks/brew"
 import FlashAutoHide from "./hooks/flash_auto_hide"
 import Terminal from "./hooks/terminal"
@@ -62,6 +63,7 @@ Hooks.AquaPanelKeys = AquaPanelKeys
 Hooks.AquaStrip = AquaStrip
 Hooks.AquaFloat = AquaFloat
 Hooks.MarkdownContent = MarkdownContent
+Hooks.WritingContent = WritingContent
 Hooks.Canvas = Canvas
 Hooks.SystemLayer = SystemLayer
 Hooks.Walkthrough = Walkthrough

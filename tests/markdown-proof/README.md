@@ -37,6 +37,29 @@ handler left on it would run; the proof waits for that image's error before
 it reads whether anything ran. A render the hook catches and logs, and any
 other console error, fails the run.
 
+`writing.mjs` proves the hook of an answer being written
+(`apps/cyfr/assets/js/hooks/writing_content.js`), which is sent what was
+written since and draws only the blocks from the first that changed. Its
+page stands in for LiveView: it draws the element as markup with the text
+the server holds, sends the hook each piece as `aqua:written` and answers
+`draw_answers` with the whole text as a piece that begins at 0. After every piece the element must hold exactly what
+`markdown_content.js` makes of the text so far:
+
+- texts of every kind of block a later line can still change (headings,
+  lists, tables, fences, indented code, link definitions, HTML left open
+  over several blocks, what the sanitizer removes), written letter by
+  letter, and opened or come back to at each letter;
+- 4,000 random texts put together from the marks of Markdown and HTML, the
+  same ones every run;
+- a missed piece and a repeated one;
+- text selected in a part that did not change, which stays selected, also
+  as the answer is sent whole again;
+- a link's address and title, against those written out in the proof.
+
+It also measures an update of answers of 3, 10, 30 and 60 KB, the whole
+text parsed and one piece added. The times are recorded and never checked.
+
 Usage: `tests/markdown-proof/run.sh`. It writes `markdown.json`, each case
-with its expected and actual markup, into `MARKDOWN_OUT` (default: a
-scratch directory removed when the run ends).
+with its expected and actual markup, and `writing.json`, each check and the
+times, into `MARKDOWN_OUT` (default: a scratch directory removed when the
+run ends).
