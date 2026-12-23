@@ -580,15 +580,18 @@ defmodule Arca.TurnStorage do
   # A crew member's answer to a request the person's stop ended: what it
   # would start or join the person stopped, so it opens and steers
   # nothing, whatever the thread reads now. The request says so, which new work there since
-  # does not change.
+  # does not change. So is the end of a later turn that was stopped, whose
+  # request an earlier one answered.
   # arca:db-raise-ok inside the caller's transaction
   defp stopped_answer?(athanor_id, %Thread{id: thread_id}, attrs) do
     case Map.get(attrs, :answers, []) do
       [_ | _] = ids ->
+        over = if attrs.message[:outcome] == "cancelled", do: ["answered"], else: []
+
         Arca.Repo.exists?(
           from(m in Message,
             where: m.athanor_id == ^athanor_id and m.thread_id == ^thread_id,
-            where: m.id in ^ids and m.status == "expired"
+            where: m.id in ^ids and m.status in ^["expired" | over]
           )
         )
 
@@ -1068,10 +1071,9 @@ defmodule Arca.TurnStorage do
   end
 
   # A crew member's thread, with its room's row, the one order
-  # (`Arca.ThreadStorage.lock_threads!/2`): its open turns' requests expired
-  # before the turns end, one an earlier turn of its program answered among
-  # them, so the end that settles a workspace room finds them answered for and
-  # their replies wake nobody. Each job that had started
+  # (`Arca.ThreadStorage.lock_threads!/2`): its open turns' waiting
+  # requests expired before the turns end, so the end that settles a
+  # workspace room finds them answered for. Each job that had started
   # leaves its stopped row (`stopped_rows!/4`). Each turn it ended
   # records `stopped` on its own row (`ended_work!/6`), as each request it
   # expired reads, and its workspace room's state is asked again
@@ -1101,8 +1103,7 @@ defmodule Arca.TurnStorage do
               actor,
               from(m in Message,
                 where: m.athanor_id == ^athanor_id and m.thread_id == ^room,
-                where: m.id in ^requests_of(athanor_id, turn),
-                where: m.status in ["pending", "answered"]
+                where: m.id in ^requests_of(athanor_id, turn) and m.status == "pending"
               )
             )
       end
