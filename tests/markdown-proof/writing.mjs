@@ -158,7 +158,8 @@ try {
   const errors = [];
   page.on("console", (message) => {
     // The page's modules are served; an image a text names is not.
-    const missing = message.location().url.startsWith(ORIGIN) && !SERVED.test(new URL(message.location().url).pathname);
+    const from = URL.parse(message.location().url);
+    const missing = from?.origin === ORIGIN && !SERVED.test(from.pathname);
     if (message.type() === "error" && !missing) errors.push(message.text());
   });
   page.on("pageerror", (error) => errors.push(String(error)));
