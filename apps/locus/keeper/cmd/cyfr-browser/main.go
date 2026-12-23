@@ -26,7 +26,8 @@
 // start.
 //
 // Each `req` runs once, in a goroutine of its own. Its response text,
-// `{"ok": …}` or `{"error": {"code", "message"}}`, goes out as `res`
+// `{"ok": …}` or `{"error": {"code", "message"}}`, with what a page's box
+// says beside them when one refused it (box.go), goes out as `res`
 // chunks through the one send slot (slot.go), which the host acknowledges
 // chunk by chunk and may ask to send again. A `req` of op `screen` brings
 // its window to the front and connects the person to the screen, whose
@@ -35,7 +36,8 @@
 // its files; the window's page is answered from them, and the calls it
 // makes go up as `call`s, each fulfilled by the host's `answer` or ended by
 // the driver's `callend`, and the host's `event`s of a call's run reach the
-// document that made it before its answer (page.go). Chrome or its screen
+// document that made it before its answer (page.go). Whenever a window opens
+// or closes, and when the host asks, `windows` says which stand. Chrome or its screen
 // ending ends the driver with 1; its input ending, a hangup or a TERM
 // closes Chrome, which then writes its profile, and its screen, and ends
 // it with 0.
@@ -55,6 +57,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -213,8 +216,7 @@ type chromeProcess struct {
 // makes no request. Nor does Chrome ever ask a resolver for the reserved
 // origin's name: what a page asks of it that no interception pauses, a
 // socket, a preconnect or a shared worker's request, fails at once inside
-// Chrome. One feature is off for another reason: a sandboxed frame in a
-// process of its own runs before the driver can set it up (person.go).
+// Chrome.
 var quiet = []string{
 	"--no-startup-window", "--no-first-run", "--no-default-browser-check", "--hide-crash-restore-bubble",
 	"--disable-background-networking", "--disable-component-update", "--disable-sync",
@@ -225,8 +227,7 @@ var quiet = []string{
 	"--disable-features=Translate,OptimizationHints,OptimizationHintsFetching,OptimizationGuideModelDownloading," +
 		"OptimizationTargetPrediction,MediaRouter,DialMediaRouteProvider,AutofillServerCommunication," +
 		"CertificateTransparencyComponentUpdater,NetworkTimeServiceQuerying,InterestFeedContentSuggestions," +
-		"LensOverlay,AimEnabled,PreconnectToSearch," +
-		"IsolateSandboxedIframes",
+		"LensOverlay,AimEnabled,PreconnectToSearch",
 	"--host-resolver-rules=MAP " + reservedHost + " ~NOTFOUND",
 }
 
@@ -473,6 +474,17 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 	ps := newPuts(s, func(r request) { go func() { events <- event{kind: "ready", id: r.ID, text: b.do(r)} }() })
 	cl := newCalls(b, s)
 	go readFrames(in, events)
+	told := windowsMessage{T: "windows", Names: []string{}}
+	// tell says which windows stand when that differs from what the host was
+	// last told, before a response that comes after the change.
+	tell := func() error {
+		now := b.stand()
+		if now.Others == told.Others && slices.Equal(now.Names, told.Names) {
+			return nil
+		}
+		told = now
+		return s.write(now)
+	}
 	tick := time.NewTicker(min(max(s.keep/4, 10*time.Millisecond), time.Second))
 	defer tick.Stop()
 	for {
@@ -488,6 +500,8 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 			}
 		case pe := <-b.pages:
 			err = cl.take(pe)
+		case <-b.moved:
+			err = tell()
 		case e := <-events:
 			switch e.kind {
 			case "end":
@@ -495,14 +509,19 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 			case "req":
 				var run bool
 				if run, err = s.take(e.req.ID); run && e.req.Op == "screen" {
-					vs.open(e.req)
+					err = vs.open(e.req)
 				} else if run && e.req.Op == "page" {
 					err = ps.start(e.req)
 				} else if run {
 					go func(r request) { events <- event{kind: "ready", id: r.ID, text: b.do(r)} }(e.req)
 				}
 			case "ready":
-				err = s.ready(e.id, e.text)
+				if err = tell(); err == nil {
+					err = s.ready(e.id, e.text)
+				}
+			case "which":
+				told = b.stand()
+				err = s.write(told)
 			case "part":
 				err = ps.part(e.id, e.seq, e.text, e.failed)
 			case "answer":
@@ -514,7 +533,9 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 			case "again":
 				err = s.again(e.id, int(e.seq))
 			case "opened":
-				err = vs.opened(e)
+				if err = tell(); err == nil {
+					err = vs.opened(e)
+				}
 			case "drawn", "written", "closed", "screen", "screenack", "screenend":
 				err = vs.take(e)
 			}
@@ -560,7 +581,13 @@ func parse(body []byte) (event, bool) {
 		Ev     *string         `json:"ev"`
 		Event  json.RawMessage `json:"event"`
 	}
-	if json.Unmarshal(body, &m) != nil || m.ID == nil {
+	if json.Unmarshal(body, &m) != nil {
+		return event{}, false
+	}
+	if m.T == "which" {
+		return event{kind: "which"}, true
+	}
+	if m.ID == nil {
 		return event{}, false
 	}
 	switch m.T {

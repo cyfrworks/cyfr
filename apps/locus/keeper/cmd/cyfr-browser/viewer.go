@@ -16,9 +16,9 @@ import (
 
 // A person sees and uses the browser over one connection to its screen's
 // VNC server at a time (screen.go), whose bytes the driver carries both
-// ways and never reads. A `req` of op `screen` brings its window to the
-// front and opens the connection, and its id names it from then on; a newer
-// one ends the older. Each way the bytes go in order, numbered from 0, each
+// ways and never reads. A `req` of op `screen` ends the connection that stands,
+// brings its window to the front and opens its own, and its id names it from
+// then on. Each way the bytes go in order, numbered from 0, each
 // message at most screenPart of them, and at most screenInFlight messages
 // are unacknowledged: the vectors' screen. That is what keeps the driver's
 // output within the tail its session keeps, with a response's chunk and a
@@ -62,40 +62,83 @@ type screenendMessage struct {
 	ID int64  `json:"id"`
 }
 
-// viewer is one connection. done closes when it ends; room holds a token
-// for each message to the host not yet acknowledged, and typed the bytes
-// of the host's not yet written.
+// viewer is one connection. done closes when it ends and wrote once nothing
+// more of the host's is written to it; room holds a token for each message to
+// the host not yet acknowledged, and typed the bytes of the host's not yet
+// written.
 type viewer struct {
 	id            int64
 	conn          net.Conn
-	done          chan struct{}
+	done, wrote   chan struct{}
 	room          chan struct{}
 	typed         chan []byte
 	sent, acked   int64
 	next, written int64
 }
 
-// viewers holds the one connection there is, on the serve loop's goroutine.
+// viewers orders every change of the one connection there is, on the serve
+// loop's goroutine: the one that stands is retired first, and only once its
+// server has let go of it, and an opening before it has finished, does the
+// window come to the front and its connection open. So nothing typed for one
+// window reaches another.
 type viewers struct {
 	b      *browser
 	s      *slot
 	events chan<- event
 	now    *viewer
+	// retired closes once the server has let go of the last connection.
+	retired chan struct{}
+	last    *opening
 }
 
-// open brings the request's window to the front and connects to the screen,
-// beside the serve loop.
-func (vs *viewers) open(r request) {
+// opening is a connection being made, waited for until it is made, ended or
+// superseded; end has it and what brings its window to the front given up,
+// and done closes once it has finished either way.
+type opening struct {
+	id     int64
+	waited bool
+	end    context.CancelFunc
+	done   chan struct{}
+}
+
+// errEnded answers a request for a screen that was ended, or superseded by a
+// newer one's, before it opened.
+var errEnded = &failure{Code: "ended", Message: "The screen was closed before it opened."}
+
+// open ends the connection that stands, and one still opening, and makes the
+// request's, beside the serve loop.
+func (vs *viewers) open(r request) error {
+	err := vs.end()
+	ctx, end := context.WithCancel(context.Background())
+	before, retired := vs.last, vs.retired
+	if before != nil {
+		before.end()
+	}
+	o := &opening{id: r.ID, waited: true, end: end, done: make(chan struct{})}
+	vs.last = o
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), opWait)
-		defer cancel()
+		if retired != nil {
+			<-retired
+		}
+		if before != nil {
+			<-before.done
+		}
 		conn, err := vs.b.watch(ctx, r.Win)
+		close(o.done)
 		vs.events <- event{kind: "opened", id: r.ID, conn: conn, err: err}
 	}()
+	return err
 }
 
 // opened takes a connection made, or answers why there is none.
 func (vs *viewers) opened(e event) error {
+	if !vs.opening(e.id) {
+		if e.conn != nil {
+			e.conn.Close()
+		}
+		return vs.s.ready(e.id, answer(nil, errEnded))
+	}
+	vs.last.waited = false
 	if e.err != nil {
 		return vs.s.ready(e.id, answer(nil, e.err))
 	}
@@ -103,20 +146,17 @@ func (vs *viewers) opened(e event) error {
 		e.conn.Close()
 		return err
 	}
-	if vs.now != nil && vs.now.id > e.id {
-		e.conn.Close()
-		return vs.s.write(screenendMessage{T: "screenend", ID: e.id})
-	}
-	if err := vs.end(); err != nil {
-		e.conn.Close()
-		return err
-	}
-	v := &viewer{id: e.id, conn: e.conn, done: make(chan struct{}), room: make(chan struct{}, screenInFlight),
-		typed: make(chan []byte, screenInFlight)}
+	v := &viewer{id: e.id, conn: e.conn, done: make(chan struct{}), wrote: make(chan struct{}),
+		room: make(chan struct{}, screenInFlight), typed: make(chan []byte, screenInFlight)}
 	vs.now = v
 	go v.read(vs.events)
 	go v.write(vs.events)
 	return nil
+}
+
+// opening says whether id names the connection being made.
+func (vs *viewers) opening(id int64) bool {
+	return vs.last != nil && vs.last.waited && vs.last.id == id
 }
 
 // read carries the screen's bytes to the serve loop, a turn at a time, as
@@ -181,6 +221,7 @@ func (v *viewer) part(wait bool) ([]byte, error) {
 
 // write writes the host's bytes to the screen and says each piece written.
 func (v *viewer) write(events chan<- event) {
+	defer close(v.wrote)
 	for {
 		select {
 		case data := <-v.typed:
@@ -215,16 +256,49 @@ func (vs *viewers) end() error {
 
 // stop ends the connection with nothing said.
 func (vs *viewers) stop() {
-	if vs.now != nil {
-		close(vs.now.done)
-		vs.now.conn.Close()
-		vs.now = nil
+	v := vs.now
+	if v == nil {
+		return
+	}
+	vs.now = nil
+	close(v.done)
+	retired := make(chan struct{})
+	vs.retired = retired
+	go func() {
+		v.retire()
+		close(retired)
+	}()
+}
+
+// retire ends the connection with everything written to it taken: it says
+// that no more comes, and waits for the server, which reads what came before
+// that, to end it, for bringWait at most.
+func (v *viewer) retire() {
+	defer v.conn.Close()
+	_ = v.conn.SetWriteDeadline(time.Now())
+	<-v.wrote
+	half, ok := v.conn.(interface{ CloseWrite() error })
+	if !ok || half.CloseWrite() != nil {
+		return
+	}
+	rest := make([]byte, screenPart)
+	for until := time.Now().Add(bringWait); ; {
+		_ = v.conn.SetReadDeadline(until)
+		_, err := v.conn.Read(rest)
+		if err != nil && (!errors.Is(err, os.ErrDeadlineExceeded) || time.Now().After(until)) {
+			return
+		}
 	}
 }
 
 // take acts on one event of a connection's; one of a connection that has
 // ended is passed over.
 func (vs *viewers) take(e event) error {
+	if e.kind == "screenend" && vs.opening(e.id) {
+		vs.last.waited = false
+		vs.last.end()
+		return nil
+	}
 	v := vs.of(e.id)
 	if v == nil {
 		return nil
@@ -239,15 +313,11 @@ func (vs *viewers) take(e event) error {
 		v.written++
 		return vs.s.write(screenackMessage{T: "screenack", ID: v.id, Seq: seq})
 	case "screen":
-		if e.failed || e.seq != v.next || len(e.text) > screenPart {
+		if e.failed || e.seq != v.next || len(e.text) > screenPart || v.next-v.written >= screenInFlight {
 			return vs.end()
 		}
 		v.next++
-		select {
-		case v.typed <- e.text:
-		default:
-			return vs.end()
-		}
+		v.typed <- e.text
 	case "screenack":
 		// The host holds every message up to this one.
 		for ; v.acked <= e.seq && v.acked < v.sent; v.acked++ {

@@ -175,6 +175,7 @@ func TestPageMessages(t *testing.T) {
 		"screen":    screenMessage{T: "screen", ID: 12, Bytes: base64.StdEncoding.EncodeToString([]byte("RFB 003.008\n"))},
 		"screenack": screenackMessage{T: "screenack", ID: 12},
 		"screenend": screenendMessage{T: "screenend", ID: 12},
+		"windows":   windowsMessage{T: "windows", Names: []string{"thr_01"}, Others: 1},
 	} {
 		if got := string(must(json.Marshal(message))); got != examples[name] {
 			t.Errorf("%s: marshals to %s, want %s", name, got, examples[name])
@@ -188,6 +189,9 @@ func TestPageMessages(t *testing.T) {
 		if got, ok := parse([]byte(examples[name])); !ok || got.kind != name || got.id != 12 || got.seq != 0 || string(got.text) != want || got.failed {
 			t.Errorf("the %s's example parses to %+v", name, got)
 		}
+	}
+	if got, ok := parse([]byte(examples["which"])); !ok || got.kind != "which" {
+		t.Errorf("the which's example parses to %+v", got)
 	}
 	got, ok := parse([]byte(examples["answer"]))
 	if !ok || got.kind != "answer" || got.id != 3 || got.status != 200 || got.body != `{"ok":true}` {

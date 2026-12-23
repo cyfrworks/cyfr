@@ -37,9 +37,25 @@ import (
 // window of Aqua's takes the keyboard from the window the person types in.
 const (
 	screenWidth, screenHeight = 1280, 900
-	// bringWait bounds the wait for the window manager to take a window the
-	// driver brings to the front.
+	// bringWait is how long a screen that opens waits for its window to be at
+	// the front, and for the older one's server to have taken what was typed.
 	bringWait = time.Second
+	// askWait is how long the window manager is given to do as it is asked
+	// before it is asked again. While a menu or a list stands open it tries
+	// for a second and gives up, so one asking never outlasts its turn.
+	askWait = 1500 * time.Millisecond
+)
+
+// placing is what the window manager does with a window that is brought:
+// the words of its own that do it (screen/fvwm.conf).
+type placing string
+
+const (
+	// front raises the window and gives it the keyboard, raised only raises
+	// it, and behind leaves it where it is.
+	front  placing = "Front"
+	raised placing = "Raise"
+	behind placing = "Nop"
 )
 
 //go:embed screen/fvwm.conf
@@ -47,12 +63,14 @@ var managerConfig []byte
 
 // display is what the browser asks of its screen.
 type display interface {
-	// acted notes that Aqua is about to press, or to open a window, so a
-	// window that opens now opens behind the person's.
-	acted()
-	// bring raises the window activate has Chrome activate, and gives it the
-	// keyboard too with front.
-	bring(front bool, activate func() error) error
+	// opening has windows that open from now on open behind the person's,
+	// until every caller has called what it was answered.
+	opening() func()
+	// bring does what how says with the window activate has Chrome activate,
+	// after what was brought before it, as soon as the window manager can. The
+	// channel says when it is done, or why it will not be: activate failed, or
+	// ctx ended first.
+	bring(ctx context.Context, how placing, activate func() error) <-chan error
 	// dial opens a connection to the screen's VNC server.
 	dial() (net.Conn, error)
 }
@@ -65,8 +83,26 @@ type screen struct {
 	name            string
 	server, manager *process
 	// ended closes when the server or the window manager has.
-	ended    chan struct{}
-	bringing sync.Mutex
+	ended chan struct{}
+	// mu guards how many callers of opening have not said they are done, and
+	// last, which closes once the last window brought was seen to.
+	mu       sync.Mutex
+	openings int
+	last     chan struct{}
+}
+
+// The server, the window manager and what that runs are the image's own, by
+// their paths, and find nothing by the person's PATH, whose folders hold
+// programs of theirs.
+const (
+	serverPath  = "/usr/bin/Xtigervnc"
+	managerPath = "/usr/bin/fvwm"
+	systemPath  = "PATH=/usr/bin:/bin"
+)
+
+// environment is all the screen's processes are told.
+func (s *screen) environment() []string {
+	return []string{systemPath, "HOME=" + s.dir, "TMPDIR=" + s.dir, "FVWM_USERDIR=" + s.dir, "CYFR_SCREEN=" + s.dir}
 }
 
 // process is a child of the driver's, in a process group of its own.
@@ -117,10 +153,11 @@ func (s *screen) start(ctx context.Context) error {
 		return err
 	}
 	defer numbers.Close()
-	server := exec.Command("Xtigervnc", "-displayfd", "3", "-geometry", fmt.Sprintf("%dx%d", screenWidth, screenHeight),
+	server := exec.Command(serverPath, "-displayfd", "3", "-geometry", fmt.Sprintf("%dx%d", screenWidth, screenHeight),
 		"-depth", "24", "-nolisten", "tcp", "-rfbport", "-1", "-rfbunixpath", s.socket(), "-rfbunixmode", "0600",
 		"-SecurityTypes", "None", "-FrameRate", strconv.Itoa(screenRate), "-AcceptSetDesktopSize=0", "-SendPrimary=0", "-SetPrimary=0")
 	server.ExtraFiles = []*os.File{number}
+	server.Env = s.environment()
 	s.server, err = start(server)
 	number.Close()
 	if err != nil {
@@ -143,8 +180,8 @@ func (s *screen) start(ctx context.Context) error {
 	if err := os.WriteFile(config, managerConfig, 0o600); err != nil {
 		return err
 	}
-	manager := exec.Command("fvwm", "-f", config)
-	manager.Env = append(os.Environ(), "DISPLAY="+s.name, "CYFR_SCREEN="+s.dir, "FVWM_USERDIR="+s.dir)
+	manager := exec.Command(managerPath, "-f", config)
+	manager.Env = append(s.environment(), "DISPLAY="+s.name)
 	if s.manager, err = start(manager); err != nil {
 		return err
 	}
@@ -176,35 +213,66 @@ func waitFor(ctx context.Context, done func() bool, ended <-chan struct{}) error
 
 func (s *screen) socket() string { return filepath.Join(s.dir, "vnc") }
 
-func (s *screen) acted() {
-	_ = os.WriteFile(filepath.Join(s.dir, "acted"), nil, 0o600)
-	now := time.Now()
-	_ = os.Chtimes(filepath.Join(s.dir, "acted"), now, now)
+func (s *screen) opening() func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.openings++; s.openings == 1 {
+		_ = os.WriteFile(filepath.Join(s.dir, "opening"), nil, 0o600)
+	}
+	return sync.OnceFunc(func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.openings--; s.openings == 0 {
+			_ = os.Remove(filepath.Join(s.dir, "opening"))
+		}
+	})
 }
 
-func (s *screen) bring(front bool, activate func() error) error {
-	s.bringing.Lock()
-	defer s.bringing.Unlock()
-	how := "Raise"
-	if front {
-		how = "Front"
-	}
-	// Written whole under another name first, so the window manager never
-	// reads half of it.
+func (s *screen) bring(ctx context.Context, how placing, activate func() error) <-chan error {
+	s.mu.Lock()
+	before, seen := s.last, make(chan struct{})
+	s.last = seen
+	s.mu.Unlock()
+	done := make(chan error, 1)
+	go func() {
+		defer close(seen)
+		if before != nil {
+			<-before
+		}
+		done <- s.ask(ctx, how, activate)
+	}()
+	return done
+}
+
+// ask leaves the window manager a note of what is to be done with the window
+// that next asks to be active, and has that window ask, until the note is
+// taken. An asking the window manager gave up on is heard no more, so the
+// next window's note is never taken for this one.
+func (s *screen) ask(ctx context.Context, how placing, activate func() error) error {
 	note := filepath.Join(s.dir, "bring")
-	if err := os.WriteFile(note+".new", []byte(how+"\n"), 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(note+".new", note); err != nil {
-		return err
-	}
 	defer os.Remove(note)
-	if err := activate(); err != nil {
-		return err
+	for {
+		if err := context.Cause(ctx); err != nil {
+			return err
+		}
+		// Written whole under another name first, so the window manager never
+		// reads half of it.
+		if err := os.WriteFile(note+".new", []byte(string(how)+"\n"), 0o600); err != nil {
+			return err
+		}
+		if err := os.Rename(note+".new", note); err != nil {
+			return err
+		}
+		if err := activate(); err != nil {
+			return err
+		}
+		asked, cancel := context.WithTimeout(context.Background(), askWait)
+		err := waitFor(asked, func() bool { _, err := os.Stat(note); return err != nil }, s.ended)
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), bringWait)
-	defer cancel()
-	return waitFor(ctx, func() bool { _, err := os.Stat(note); return err != nil }, s.ended)
 }
 
 func (s *screen) dial() (net.Conn, error) { return net.Dial("unix", s.socket()) }

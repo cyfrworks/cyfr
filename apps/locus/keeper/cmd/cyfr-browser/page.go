@@ -110,7 +110,7 @@ func readManifest(args json.RawMessage) (*manifest, int64, error) {
 		return nil, 0, errBadPut
 	}
 	if len(m.Files) > maxPutFiles {
-		return nil, 0, &failure{"too_large", "The page holds more than the " + strconv.Itoa(maxPutFiles) + " files the browser takes."}
+		return nil, 0, &failure{Code: "too_large", Message: "The page holds more than the " + strconv.Itoa(maxPutFiles) + " files the browser takes."}
 	}
 	seen := make(map[string]bool, len(m.Files))
 	var total int64
@@ -124,7 +124,7 @@ func readManifest(args json.RawMessage) (*manifest, int64, error) {
 		}
 		seen[p] = true
 		if total += *f.Size; total > maxPutBytes {
-			return nil, 0, &failure{"too_large", "The page is larger than the " + strconv.Itoa(maxPutBytes>>20) + " MiB the browser takes."}
+			return nil, 0, &failure{Code: "too_large", Message: "The page is larger than the " + strconv.Itoa(maxPutBytes>>20) + " MiB the browser takes."}
 		}
 	}
 	if !seen[*m.Entry] {
@@ -215,7 +215,7 @@ func (ps *puts) expire() error {
 	for id, a := range ps.byID {
 		if ps.s.now().Sub(a.at) >= ps.s.keep {
 			delete(ps.byID, id)
-			if err := ps.s.ready(id, answer(nil, &failure{"timeout", "The page's parts stopped arriving."})); err != nil {
+			if err := ps.s.ready(id, answer(nil, &failure{Code: "timeout", Message: "The page's parts stopped arriving."})); err != nil {
 				return err
 			}
 		}
@@ -552,7 +552,7 @@ func (b *browser) attachChild(w *window, session, kind, target string) {
 
 // errUnplaced answers the action of a window one of whose targets Chrome
 // refused to tell the person's locale.
-var errUnplaced = &failure{"unplaced", "The browser could not give a frame, worker or window of this page its person's language, so it did not let it run."}
+var errUnplaced = &failure{Code: "unplaced", Message: "The browser could not give a frame, worker or window of this page its person's language, so it did not let it run."}
 
 // refused marks w unplaced for a target Chrome refused to tell the locale,
 // and closes it when it is a window, which can be closed apart from its

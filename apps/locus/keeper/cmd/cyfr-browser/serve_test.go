@@ -137,6 +137,9 @@ func (h *host) response(id int64) map[string]any {
 		}
 		for _, body := range h.r.feed(buf[:n]) {
 			var m resMessage
+			if json.Unmarshal(body, &m) == nil && m.T == "windows" {
+				continue
+			}
 			if err := json.Unmarshal(body, &m); err != nil || m.T != "res" || m.ID != id || m.Seq != len(text)/9 {
 				h.t.Fatalf("a frame out of turn: %s", body)
 			}
@@ -196,8 +199,7 @@ func TestOpenAndReadOverFakeChrome(t *testing.T) {
 }
 
 // An open that fails in a window it made leaves no window: the window is
-// closed before the failure is answered, so the host, which counts the
-// windows that showed a page, counts every window that stands.
+// closed before the failure is answered.
 func TestFailedOpenLeavesNoWindow(t *testing.T) {
 	commandsIn, commandsOut := io.Pipe()
 	answersIn, answersOut := io.Pipe()

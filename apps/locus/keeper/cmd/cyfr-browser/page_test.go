@@ -75,6 +75,10 @@ type pageChrome struct {
 	stuck map[string]bool
 	// boxed carries each answer the driver gave a box.
 	boxed chan string
+	// activated are the targets the driver had Chrome activate; pressed, when
+	// set, runs before a press is answered, as what a press opens does.
+	activated []string
+	pressed   func()
 	// worlds holds each isolated world the driver made, by its context's
 	// id, with its session and frame; handed carries each event the driver
 	// dispatched in one, and dispatched counts them.
@@ -499,7 +503,26 @@ func (f *pageChrome) serve(commands io.Reader) {
 			f.frame(session, "M"+strings.TrimPrefix(p.TargetID, "T"), "", "://")
 			reply(map[string]any{"sessionId": session})
 		case "Page.enable", "Page.setLifecycleEventsEnabled", "Emulation.setFocusEmulationEnabled", "Network.enable", "Fetch.enable",
-			"Target.setAutoAttach", "Target.activateTarget":
+			"Target.setAutoAttach", "DOM.scrollIntoViewIfNeeded":
+			reply(map[string]any{})
+		case "Target.activateTarget":
+			f.mu.Lock()
+			f.activated = append(f.activated, p.TargetID)
+			f.mu.Unlock()
+			reply(map[string]any{})
+		case "DOM.getContentQuads":
+			reply(map[string]any{"quads": [][]float64{{0, 0, 9, 0, 9, 9, 0, 9}}})
+		case "Input.dispatchMouseEvent", "Input.dispatchKeyEvent":
+			var press struct {
+				Type string `json:"type"`
+			}
+			_ = json.Unmarshal(m.Params, &press)
+			f.mu.Lock()
+			pressed := f.pressed
+			f.mu.Unlock()
+			if pressed != nil && (press.Type == "mouseReleased" || press.Type == "keyUp") {
+				pressed()
+			}
 			reply(map[string]any{})
 		case "Browser.getWindowForTarget":
 			f.mu.Lock()
@@ -926,7 +949,7 @@ func newPageRig(t *testing.T) *pageRig {
 	answersIn, answersOut := io.Pipe()
 	f := newPageChrome(t, commandsIn, answersOut)
 	b := newBrowser()
-	screen := &fakeScreen{}
+	screen := &fakeScreen{chrome: f}
 	b.screen = screen
 	b.c = newCDP(commandsOut, answersIn, b.onTarget)
 	hostIn, driverOut := io.Pipe()

@@ -36,9 +36,11 @@ import (
 // A service worker the driver cannot hold at its start: it answers no
 // command until it runs (page.go). Its script reads Chrome's en-US as
 // Intl's locale until it is told the locale once it runs, and that told
-// refused is said in the driver's log. Nor would Chrome hold a sandboxed
-// frame in a process of its own, so such a frame runs in its page's
-// (IsolateSandboxedIframes, main.go). A shared worker is held at its start
+// refused is said in the driver's log. Nor does Chrome hold a sandboxed
+// frame, which it gives a process of its own: until that process is told,
+// the frame's first scripts may read en-US as Intl's locale. Its languages
+// and its zone are Chrome's own, so they are the person's from its start. A
+// shared worker is held at its start
 // by the browser's own attachment (windows.go).
 //
 // Values the person never reported are absent and leave Chrome's own: the

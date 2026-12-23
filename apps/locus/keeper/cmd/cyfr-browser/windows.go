@@ -28,11 +28,6 @@ type other struct {
 	turn int
 }
 
-// openLasts is how long after Aqua presses or opens a window another may
-// have opened behind: the five seconds the window manager does it for
-// (screen/fvwm.conf), and one for the driver to hear of it.
-const openLasts = 6 * time.Second
-
 // browserTargets are what the browser's own attachment holds at their
 // start: a window or tab, which Chrome attaches to no session of its
 // opener's, and a shared worker, which belongs to no page. It holds the
@@ -66,9 +61,10 @@ func (b *browser) attachedToBrowser(params json.RawMessage) {
 			go b.closeTarget(info.TargetID)
 			return
 		}
-		go b.setUpOther(w, session, info.TargetID)
+		go b.setUpOther(w, session, info.TargetID, b.place(w))
 		return
 	}
+	place := b.place(nil)
 	go func() {
 		if info.Type == "page" {
 			// Chrome names the window it made once it has made it.
@@ -82,7 +78,7 @@ func (b *browser) attachedToBrowser(params json.RawMessage) {
 					b.closeTarget(info.TargetID)
 					return
 				}
-				b.setUpOther(nil, session, info.TargetID)
+				b.setUpOther(nil, session, info.TargetID, place)
 				return
 			}
 		}
@@ -128,42 +124,68 @@ func (b *browser) takeOther(target string, w *window) bool {
 	}
 	b.opened++
 	b.others[target] = other{of: w, turn: b.opened}
+	b.move()
 	return true
 }
 
 // setUpOther sets up a window or tab of w's, or of the person's for nil,
 // as another target of its window's, and brings it to where it belongs.
-func (b *browser) setUpOther(w *window, session, target string) {
+func (b *browser) setUpOther(w *window, session, target string, place func(string)) {
 	of := w
 	if of == nil {
 		of = &window{}
 	}
 	b.attachChild(of, session, "page", target)
-	b.settleOther(w, target)
+	place(target)
 }
 
-// settleOther brings a window opened just after Aqua pressed, or opened one,
-// to the front, since the window manager then opens every window behind:
-// with the keyboard when Aqua's press did not open it, which it can have
-// done only in its own window, and without when it did and its window is
-// the one the person was last shown. A tab is where Chrome put it.
-func (b *browser) settleOther(w *window, target string) {
+// place says, as a window of w's opens, or one of the person's for nil,
+// where it belongs, and answers what brings it there. The window manager
+// gives a new window the front and the keyboard, as any does, but while a
+// press of Aqua's runs, or a window of its own is being made, every window
+// opens behind. One that opens from the window Aqua is pressing in is
+// Aqua's: it is raised if the person was last shown that window, and never
+// takes the keyboard. Any other is the person's and takes both.
+func (b *browser) place(w *window) func(target string) {
 	b.mu.Lock()
-	acting, shown := time.Since(b.acted) < openLasts, b.shown == w
-	b.mu.Unlock()
-	aquas := false
-	if w != nil {
-		w.mu.Lock()
-		aquas = time.Since(w.acted) < openLasts
-		w.mu.Unlock()
+	defer b.mu.Unlock()
+	how, done := front, func() {}
+	switch {
+	case b.presses == 0:
+		return func(string) {}
+	case w != nil && w.presses > 0:
+		how, done = behind, b.screen.opening()
+		if b.shown == w {
+			how = raised
+		}
 	}
-	if !acting || aquas && !shown {
-		return
+	return func(target string) {
+		defer done()
+		ctx, cancel := context.WithTimeout(context.Background(), b.attachWait)
+		defer cancel()
+		// A tab is where Chrome put it.
+		if b.alone(ctx, target) {
+			<-b.bring(ctx, target, how)
+		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), b.attachWait)
-	defer cancel()
-	if b.alone(ctx, target) {
-		_ = b.bring(ctx, target, !aquas)
+}
+
+// pressing notes that Aqua presses in w, or for nil that a window of its own
+// is being made, until what it answers is called.
+func (b *browser) pressing(w *window) func() {
+	done := b.screen.opening()
+	count := func(by int) {
+		b.mu.Lock()
+		b.presses += by
+		if w != nil {
+			w.presses += by
+		}
+		b.mu.Unlock()
+	}
+	count(1)
+	return func() {
+		count(-1)
+		done()
 	}
 }
 
@@ -200,17 +222,24 @@ func (b *browser) alone(ctx context.Context, target string) bool {
 	return true
 }
 
-func (b *browser) bring(ctx context.Context, target string, front bool) error {
-	return b.screen.bring(front, func() error {
+func (b *browser) bring(ctx context.Context, target string, how placing) <-chan error {
+	return b.screen.bring(ctx, how, func() error {
+		ctx, cancel := context.WithTimeout(ctx, opWait)
+		defer cancel()
 		return b.c.call(ctx, "", "Target.activateTarget", map[string]any{"targetId": target}, nil)
 	})
 }
 
 // watch brings window name to the front, with the windows opened from it
 // over it as they opened, and connects to the screen. It waits for no
-// action of the window's, so a person sees a page that is still loading.
+// action of the window's, so a person sees a page that is still loading, and
+// a moment only for the window manager, which moves no window while a menu or
+// a list stands open: the person sees that one and closes it, and the window
+// comes to the front then, unless ctx has ended.
 func (b *browser) watch(ctx context.Context, name string) (net.Conn, error) {
-	w, _, err := b.window(ctx, name, false)
+	within, cancel := context.WithTimeout(ctx, opWait)
+	defer cancel()
+	w, _, err := b.window(within, name, false)
 	if err != nil {
 		return nil, err
 	}
@@ -224,13 +253,25 @@ func (b *browser) watch(ctx context.Context, name string) (net.Conn, error) {
 	}
 	sort.Slice(over, func(i, j int) bool { return b.others[over[i]].turn < b.others[over[j]].turn })
 	b.mu.Unlock()
-	if err := b.bring(ctx, w.target, true); err != nil {
-		return nil, err
-	}
+	brought := []<-chan error{b.bring(ctx, w.target, front)}
 	for _, target := range over {
-		if b.alone(ctx, target) {
-			_ = b.bring(ctx, target, true)
+		if b.alone(within, target) {
+			brought = append(brought, b.bring(ctx, target, front))
 		}
+	}
+	moment := time.After(bringWait)
+	for i, done := range brought {
+		select {
+		case err := <-done:
+			if i == 0 && err != nil {
+				return nil, err
+			}
+			continue
+		case <-moment:
+		case <-within.Done():
+			return nil, context.Cause(within)
+		}
+		break
 	}
 	return b.screen.dial()
 }
@@ -241,6 +282,7 @@ func (b *browser) closeTarget(target string) {
 	b.mu.Lock()
 	delete(b.others, target)
 	b.mu.Unlock()
+	b.move()
 	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
 	defer cancel()
 	_ = b.c.call(ctx, "", "Target.closeTarget", map[string]any{"targetId": target}, nil)

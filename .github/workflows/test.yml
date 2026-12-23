@@ -1810,7 +1810,7 @@ jobs:
   locus-backends-drivers:
     name: Backends image (Aqua's browser, brain drivers, three roles)
     runs-on: ubuntu-latest
-    # The longest of these suites, Aqua's browser, takes about two minutes.
+    # The longest of these suites, Aqua's browser, takes about three minutes.
     timeout-minutes: 45
     needs: locus-image
     steps:
@@ -1830,12 +1830,13 @@ jobs:
       # tail asked again and a short keep answered gone, each operation once,
       # a profile another kept uid cannot read and no TCP listener, and the
       # home's bound. A person at its screen, a VNC client, uses the whole
-      # browser while Aqua works beside them. First the browser in the image
-      # and its first window with no public host, and a person's node and
+      # browser while Aqua works beside them, and two athanors' browsers at
+      # once hold nothing of each other. First the browser in the image and
+      # its first window with no public host, and a person's node and
       # cyfr-stub never in CYFR's place; later what a site reads of its kind,
       # none of it Headless, saved profiles that reopen nothing, and Chrome
       # reaching nothing by itself. It prints the browser's memory with one,
-      # three and six windows, the first start's time, and the screen's
+      # three and four windows, the first start's time, and the screen's
       # pictures a second and how soon a press shows on it.
       - name: Aqua's browser
         run: python3 tests/locus-backends-image/browser.py cyfr-locus:backends

@@ -9,14 +9,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strconv"
 )
 
 // A page that shows a box, an alert, a question or Chrome's own asking
 // whether to leave the page, runs nothing until it is answered. A person
 // answers it on the screen. An action of Aqua's that meets one, standing
 // before it or shown while it runs, in its window or in one opened from
-// it, is answered at once by a refusal that quotes the box; its next key
+// it, is answered at once by a refusal that carries the box; its next key
 // Enter accepts the box and Escape dismisses it.
 //
 // A window, or a put, that such an action made stands: its page has come
@@ -34,27 +33,35 @@ const boxCode = "dialog"
 // leaving is the kind of the box that asks whether to leave the page.
 const leaving = "beforeunload"
 
-// maxQuoted bounds what a refusal quotes of a box, in runes.
-const maxQuoted = 500
+// maxWords bounds what a refusal carries of a box's words, in runes.
+const maxWords = 500
 
-// refusal quotes the box and says how it is answered.
+// said is a box as a refusal carries it: its kind, Chrome's name for it, and
+// the page's own words, which are the page's content and no part of what the
+// driver says.
+type said struct {
+	Kind  string `json:"kind"`
+	Words string `json:"words"`
+}
+
+// refusal says that the box stands and how it is answered, and carries what
+// it says beside that.
 func (x *box) refusal() *failure {
-	quoted := []rune(x.message)
-	if len(quoted) > maxQuoted {
-		quoted = append(quoted[:maxQuoted], '…')
+	words := []rune(x.message)
+	if len(words) > maxWords {
+		words = append(words[:maxWords], '…')
 	}
-	said := strconv.Quote(string(quoted))
+	what := "The page shows a box that asks for a yes or a no."
 	switch x.kind {
 	case "alert":
-		said = "The page shows a box that says " + said + "."
+		what = "The page shows a box with something to read."
 	case "prompt":
-		said = "The page shows a box that asks for a text: " + said + "."
+		what = "The page shows a box that asks for a text."
 	case leaving:
-		said = "The page asks whether to leave it: what was entered there may be lost."
-	default:
-		said = "The page shows a box that asks " + said + "."
+		what = "The page asks whether to leave it: what was entered there may be lost."
 	}
-	return &failure{boxCode, said + " The key Enter accepts it and the key Escape dismisses it."}
+	return &failure{Code: boxCode, Message: what + " The key Enter accepts it and the key Escape dismisses it.",
+		Box: &said{Kind: x.kind, Words: string(words)}}
 }
 
 // boxFailure is err as a box's refusal, nil for any other.
