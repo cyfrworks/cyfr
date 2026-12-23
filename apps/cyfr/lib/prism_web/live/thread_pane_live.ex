@@ -2655,8 +2655,8 @@ defmodule PrismWeb.ThreadPaneLive do
         </div>
       </header>
 
-      <%!-- The thread's menu: the model override, the soul or crew member and
-            the thread's usage. Its host's toggle shows it, so its `hidden`
+      <%!-- The thread's menu: the model override, whose it is in a crew
+            member's own, else what Aqua runs on, and the thread's usage. Its host's toggle shows it, so its `hidden`
             is the browser's to keep; the panel's hook closes it, as each
             act of it is pressed (`data-menu-act`) or chosen
             (`data-menu-choice`) too, and an act names the thread it was
@@ -2698,11 +2698,13 @@ defmodule PrismWeb.ThreadPaneLive do
             Try again
           </button>
         </p>
-        <%!-- Whom the thread is with: Aqua, and what it runs on beside it, but
-              in a crew member's own thread. --%>
-        <div class="aqua-panel-menu-row" title="Aqua or the crew member this thread is on">
-          <span :if={crew?(@thread)}>Aqua or crew member</span>
-          <span class="truncate" data-test="menu-with">
+        <div
+          :if={crew?(@thread)}
+          class="aqua-panel-menu-row"
+          title="Aqua or the crew member this thread is on"
+        >
+          <span>Aqua or crew member</span>
+          <span class="truncate">
             {if @roster == [],
               do: "No assistant here",
               else: assistant_label(current_assistant(@assistant, @roster))}

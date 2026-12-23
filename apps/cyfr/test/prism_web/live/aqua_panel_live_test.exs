@@ -733,8 +733,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       "the catalogue in the panel's menu"
     )
 
-    # It is with Aqua, and says no more than that.
-    assert has_element?(pane, menu <> ~s( [data-test="menu-with"]), ~r/^\s*Aqua\s*$/)
+    # Whose a thread is, a crew member's own alone says.
     refute has_element?(pane, menu, "Aqua or crew member")
     assert has_element?(pane, menu, "0 in · 0 out")
 

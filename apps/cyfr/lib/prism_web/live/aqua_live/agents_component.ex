@@ -1933,7 +1933,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       data-default={@default?}
       class={["py-3", made_class(@made)]}
     >
-      <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @xl:grid-cols-[11rem_minmax(0,1fr)_minmax(0,8rem)_10.5rem]">
+      <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @xl:grid-cols-[11rem_minmax(0,1fr)_minmax(0,8rem)_7.75rem_auto]">
         <span class="flex min-w-0 items-center gap-2.5">
           <.face src={@face} class={["h-12 w-12", @disabled? && "grayscale"]} />
           <span class={[
@@ -1961,7 +1961,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         <%!-- On a phone the name has the row to itself but for Edit, and under
               it stand the state, what the member runs on, and the mark or
               Make default. --%>
-        <span class="contents @xl:flex @xl:items-center @xl:justify-self-center @xl:gap-1">
+        <span class="contents @xl:flex @xl:justify-self-center">
           <span
             :if={@default?}
             id="aqua-default"
@@ -1984,18 +1984,18 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           >
             Make default
           </button>
-          <button
-            id={"aqua-card-#{@agent["name"]}-edit"}
-            type="button"
-            phx-click={if @editing, do: "close_editor", else: "open_editor"}
-            phx-value-name={@agent["name"]}
-            phx-target={@myself}
-            aria-expanded={to_string(@editing)}
-            class="rounded-full px-2 py-1 text-label text-text-primary underline hover:bg-surface-overlay hover:text-text-secondary"
-          >
-            Edit
-          </button>
         </span>
+        <button
+          id={"aqua-card-#{@agent["name"]}-edit"}
+          type="button"
+          phx-click={if @editing, do: "close_editor", else: "open_editor"}
+          phx-value-name={@agent["name"]}
+          phx-target={@myself}
+          aria-expanded={to_string(@editing)}
+          class="rounded-full px-2 py-1 text-label text-text-primary underline hover:bg-surface-overlay hover:text-text-secondary"
+        >
+          Edit
+        </button>
       </div>
 
       <%!-- One turned off is asked nothing, but as the default. --%>
