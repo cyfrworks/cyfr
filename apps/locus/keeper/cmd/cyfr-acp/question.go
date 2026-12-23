@@ -24,8 +24,8 @@ import (
 // cancel). Each goes out as one wire `question` in the program's words and
 // options, in its order, and the driver waits: nothing answers it but the
 // person's `reply`, written once, but for the program's prompt for a call of
-// CYFR's own server (settleOwnServer). A question the wire cannot carry, or
-// one outside a turn, ends the session `asked` (asks). The program withdraws
+// CYFR's own server (settleOwnServer). A question the wire cannot carry
+// ends the session `asked` (asks). The program withdraws
 // one by ACP's `$/cancel_request` (`unasked`); one the turn's end leaves
 // open is unasked too, and answered as cancelled, since the program waits on
 // it no longer. A Stop, a close, the program's death or a lost holder
@@ -52,10 +52,8 @@ var errNotCarried = errors.New("not carried")
 // carry carries one question of the program's, settles the one the switch
 // settles, or ends the session at one it cannot carry.
 func (d *driver) carry(m rpc) error {
-	if d.turn == nil {
-		return d.asks(m)
-	}
-	q := brainwire.Question{Gen: int64(d.gen), Work: d.turn.work}
+	d.begun()
+	q := brainwire.Question{}
 	held := &waiting{id: m.ID, method: m.Method}
 	var err error
 	if m.Method == "elicitation/create" {
@@ -433,18 +431,10 @@ func (d *driver) withdrawn(params json.RawMessage) error {
 			if err := d.h.Write(errorLine(held.id, codeRequestCancelled, "Request cancelled")); err != nil {
 				return err
 			}
-			return d.c.Unasked(int64(d.gen), d.workOf(), id)
+			return d.c.Unasked(id)
 		}
 	}
 	return nil
-}
-
-// workOf is the work of the turn under way, "" for none.
-func (d *driver) workOf() string {
-	if d.turn == nil {
-		return ""
-	}
-	return d.turn.work
 }
 
 // unaskAll says each question still carried is no longer waited on, at the
@@ -462,7 +452,7 @@ func (d *driver) unaskAll() error {
 		if err := d.h.Write(cancelledLine(rpc{ID: held.id, Method: held.method})); err != nil {
 			return err
 		}
-		if err := d.c.Unasked(int64(d.gen), d.workOf(), id); err != nil {
+		if err := d.c.Unasked(id); err != nil {
 			return err
 		}
 	}

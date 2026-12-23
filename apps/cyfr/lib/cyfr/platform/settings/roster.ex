@@ -376,7 +376,7 @@ defmodule Cyfr.Platform.Settings.Roster do
     "browser_idle_ms" =>
       "How long Aqua's browser runs with no action of Aqua's before it stops, in milliseconds; its profile stays in its folder, and Aqua's next action starts it again.",
     "program_silence_ms" =>
-      "How long a program used as a brain may say nothing while it owes its work an answer before that work ends, in milliseconds; waits on a person or on CYFR are not counted, and no work has a limit of its own.",
+      "How long a program used as a brain may say nothing while it owes its work an answer before that work ends, in milliseconds; waits on a person or on CYFR are not counted, a command it runs or left running gives it four hours from its last word instead, and no work has a limit of its own.",
     "asset_credential_window_s" =>
       "How long a private tincture's asset credential stays one credential, in seconds.",
     "frame_credential_deadline_s" =>
@@ -457,7 +457,7 @@ defmodule Cyfr.Platform.Settings.Roster do
        "How long Aqua's browser runs with nothing to do before it stops. Aqua starts it again when needed. Empty goes back to 30 minutes."},
     "program_silence_ms" =>
       {:programs, "A silent program is ended after", :milliseconds, :minutes,
-       "How long a program Aqua runs on may say nothing while it owes an answer. Time spent waiting for a person is not counted. Empty goes back to 30 minutes."},
+       "How long a program Aqua runs on may say nothing while it owes an answer. Time spent waiting for a person is not counted, and one with a command running has four hours. Empty goes back to 30 minutes."},
     "asset_credential_window_s" =>
       {:tinctures, "A tincture's file access lasts", :seconds, :minutes,
        "How long a private tincture's pass to its own files is kept before a new one is made. Empty goes back to 60 minutes."},

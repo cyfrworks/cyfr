@@ -29,7 +29,6 @@ func (d *asking) Command(t string, members map[string]json.RawMessage) error {
 		if err := d.c.Accept(Str(members, "id")); err != nil {
 			return err
 		}
-		d.q.Work = Str(members, "work")
 		return d.c.Ask(d.q)
 	case "reply":
 		r := ReadReply(members)
@@ -40,7 +39,7 @@ func (d *asking) Command(t string, members map[string]json.RawMessage) error {
 		if err := d.c.Accept(r.ID); err != nil {
 			return err
 		}
-		return d.c.Emit(NewEvent("idle").Set("gen", d.q.Gen).Set("work", d.q.Work).Set("answered", []string{}).Set("stop", "end_turn"))
+		return d.c.Emit(NewEvent("idle").Set("answered", []string{}).Set("stop", "end_turn"))
 	}
 	return Fail(1, WhyBroken, "a command the stand-in does not take: "+t)
 }
@@ -51,14 +50,17 @@ func (d *asking) Close()                     {}
 func (d *asking) Deadline() <-chan time.Time { return nil }
 func (d *asking) Expired() error             { return nil }
 func (d *asking) Inbox() <-chan func() error { return nil }
+func (d *asking) Begins([]byte) bool         { return false }
+func (d *asking) Quiet() bool                { return false }
+func (d *asking) Over() error                { return nil }
 
 // A question is carried in the program's words, waits for its reply, and
 // the reply reaches the program whole: nothing answers it but the reply.
 func TestAQuestionWaitsForItsReplyAndTheReplyReachesTheProgram(t *testing.T) {
-	permission := Question{Gen: 1, ID: "perm_1", Kind: QuestionPermission, Text: "Run npm test?", Decline: false,
+	permission := Question{ID: "perm_1", Kind: QuestionPermission, Text: "Run npm test?", Decline: false,
 		Options: []Option{{"allow_once", "Allow once", AllowOnce}, {"allow_always", "Always allow", AllowAlways}, {"reject_once", "Deny", RejectOnce}},
 		About:   &About{Name: "Bash", Kind: KindRun, Detail: "npm test"}}
-	form := Question{Gen: 1, ID: "ask_1", Kind: QuestionForm, Text: "Which colour?", Decline: true, Form: &Form{Fields: []Field{
+	form := Question{ID: "ask_1", Kind: QuestionForm, Text: "Which colour?", Decline: true, Form: &Form{Fields: []Field{
 		{Name: "color", Title: "Colour", Type: "enum", Options: []FieldOption{{"red", "Red"}, {"blue", "Blue"}}, Other: true},
 		{Name: "sizes", Title: "Sizes", Type: "enums", Options: []FieldOption{{"s", "Small"}, {"l", "Large"}}},
 	}}}
@@ -145,10 +147,10 @@ func TestAQuestionTheWireCannotCarryIsWrittenNowhere(t *testing.T) {
 		many[i] = Option{ID: strings.Repeat("o", i+1), Label: "O", Is: OptionOther}
 	}
 	for _, q := range []Question{
-		{Gen: 1, ID: "q", Kind: QuestionChoice, Text: "Pick", Options: many},
-		{Gen: 1, ID: "q", Kind: QuestionForm, Text: "Fill", Form: &Form{Fields: []Field{{Name: "d", Title: "When", Type: "date"}}}},
-		{Gen: 1, ID: "q", Kind: QuestionPermission, Text: "Run?"},
-		{Gen: 1, ID: "q", Kind: QuestionChoice, Text: strings.Repeat("x", MaxQuestionBytes+1), Options: many[:1]},
+		{ID: "q", Kind: QuestionChoice, Text: "Pick", Options: many},
+		{ID: "q", Kind: QuestionForm, Text: "Fill", Form: &Form{Fields: []Field{{Name: "d", Title: "When", Type: "date"}}}},
+		{ID: "q", Kind: QuestionPermission, Text: "Run?"},
+		{ID: "q", Kind: QuestionChoice, Text: strings.Repeat("x", MaxQuestionBytes+1), Options: many[:1]},
 	} {
 		if err := c.Ask(q); !errors.Is(err, ErrNotCarried) {
 			t.Fatalf("%+v is not carried: %v", q, err)

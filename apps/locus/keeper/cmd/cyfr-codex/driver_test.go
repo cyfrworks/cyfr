@@ -456,16 +456,15 @@ func TestALimitIsItsOwnTurns(t *testing.T) {
 	}
 }
 
-// The driver takes a post and an answer of the work begun alone: one of a
-// work never begun, or of one another has followed, is refused, with
-// nothing of it given to Codex.
-func TestAPostAndAnAnswerAreTheWorkBeguns(t *testing.T) {
+// The driver takes a post of the work begun alone: one of a work never begun
+// is refused, with nothing of it given to Codex.
+func TestAPostIsTheWorkBeguns(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
 	refused := func(command map[string]any) {
 		t.Helper()
 		s.send(command)
-		if e := s.expect("refused"); e["id"] != command["id"] || e["reason"] != anotherWork || e["why"] != nil {
+		if e := s.expect("refused"); e["id"] != command["id"] || e["why"] != nil {
 			t.Fatalf("%v is refused as another work's: %v", command["t"], e)
 		}
 	}
@@ -477,17 +476,6 @@ func TestAPostAndAnAnswerAreTheWorkBeguns(t *testing.T) {
 	refused(post("stp_other", "trn_2"))
 	if all := asked(s.home); slices.Contains(all, "turn/start") {
 		t.Fatalf("neither was given to Codex: %v", all)
-	}
-	postText(s, "stp_post", "trn_1", "read it")
-	got := s.until("ask")
-	answer := map[string]any{"t": "answer", "id": "stp_answer", "ask": got[len(got)-1]["ask"], "content": "three lines", "is_error": false}
-	work(s, "stp_next", "trn_2")
-	refused(answer)
-	work(s, "stp_back", "trn_1")
-	s.send(answer)
-	s.expect("accepted")
-	if said := saidOf(s.until("idle")); said != `The tool answered "three lines", success true` {
-		t.Fatalf("the call was held for its own work's answer: %q", said)
 	}
 }
 
@@ -778,7 +766,7 @@ func TestAnAccountsErrorNamesTheSignInAndAKey(t *testing.T) {
 	}
 }
 
-func TestALateTurnNamesNoWork(t *testing.T) {
+func TestALateTurnIsTheNextWorks(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
 	work(s, "stp_work", "trn_1")
@@ -786,10 +774,12 @@ func TestALateTurnNamesNoWork(t *testing.T) {
 	if first := s.until("idle"); first[len(first)-1]["work"] != "trn_1" {
 		t.Fatalf("the post's turn names its work: %v", first)
 	}
+	s.expect("woke")
+	work(s, "stp_next", "trn_2")
 	late := s.until("idle")
 	for _, e := range late {
-		if _, ok := e["work"]; ok {
-			t.Fatalf("a native turn no post started names no work: %v", e)
+		if e["work"] != "trn_2" {
+			t.Fatalf("a native turn no post started is the work's it was given: %v", e)
 		}
 	}
 	if idle := late[len(late)-1]; len(idle["answered"].([]any)) != 0 || saidOf(late) != "a turn of my own" {

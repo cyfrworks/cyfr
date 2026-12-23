@@ -216,7 +216,7 @@ func TestOpenCodeSpentAllowanceSaysWhenItLifts(t *testing.T) {
 	var wire bytes.Buffer
 	d := testDriver(t, opencode, &wire)
 	p := &prompt{id: 4}
-	d.turn = &nativeTurn{work: "trn_1", posts: []string{}, open: []*prompt{p}}
+	d.turn = &nativeTurn{posts: []string{}, open: []*prompt{p}}
 	d.prompts["4"] = p
 	const said = "Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
 	before := time.Now().Unix()
@@ -247,7 +247,7 @@ func TestOnlyOpenCodeReadsItsOwnMarks(t *testing.T) {
 		t.Run(p.name, func(t *testing.T) {
 			var wire bytes.Buffer
 			d := testDriver(t, p, &wire)
-			d.turn = &nativeTurn{work: "trn_1"}
+			d.turn = &nativeTurn{}
 			sessionUpdate(t, d, `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ordinary description"},"_meta":{"opencode/child-session":{"id":"child"}}}`)
 			if (wire.Len() == 0) != (p == opencode) {
 				t.Fatalf("a frame marked as OpenCode's sub-agent's is dropped by OpenCode's driver alone: %s", wire.String())

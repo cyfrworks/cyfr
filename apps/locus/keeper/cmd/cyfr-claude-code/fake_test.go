@@ -484,30 +484,43 @@ func (f *fake) turn(uuid, words string) {
 	case "cleared":
 		f.total = map[string][4]int{}
 		f.reply(uuids, "began anew")
-	case "late":
-		f.reply(uuids, "early")
-		time.Sleep(50 * time.Millisecond) // sleep-ok: the background end comes after the turn's, as the program's does
-		f.init(nil)
-		f.reply(nil, "a background task ended")
 	case "leaves a command":
 		leave()
 		f.reply(uuids, "left it")
-	case "leaves a task":
-		f.message(object{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{object{"task_id": "a1", "ambient": false}}})
-		f.reply(uuids, "left it")
-	case "stirs a turn", "stirs a subagent", "stirs a task", "stirs a call":
+	case "starts a helper late":
 		f.reply(uuids, "ok")
 		stirred()
+		help()
+		_ = os.WriteFile(filepath.Join(os.Getenv("HOME"), "helped"), nil, 0o600)
+	case "leaves a task":
+		tasks := func(tasks ...any) {
+			f.message(object{"type": "system", "subtype": "background_tasks_changed", "tasks": append([]any{object{"task_id": "a0", "ambient": true, "description": "a helper"}}, tasks...)})
+		}
+		tasks(object{"task_id": "a1", "ambient": false, "description": "watch the build"})
+		f.write(object{"t": "timers", "timers": []any{object{"prompt": "look again"}}})
+		f.reply(uuids, "left it")
+		stirred()
+		f.assistant("toolu_task", "msg_child", object{"type": "text", "text": "CHILD-WORDS"})
+		tasks()
+		f.write(object{"t": "timers", "timers": []any{}})
+	case "stirs a turn", "stirs a call", "stirs a question", "stirs a message":
+		f.reply(uuids, "ok")
+		stirred()
+		if words == "stirs a question" {
+			f.ask(nil, questions["ask modes"], false)
+			return
+		}
+		f.init(nil)
 		switch words {
 		case "stirs a turn":
-			f.init(nil)
 			f.reply(nil, "by itself")
-		case "stirs a subagent":
-			f.assistant("toolu_task", "msg_child", object{"type": "text", "text": "CHILD-WORDS"})
-		case "stirs a task":
-			f.message(object{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{object{"task_id": "a1"}}})
+		case "stirs a message":
+			f.say("I am")
+			f.result(nil, object{"origin": object{"kind": "peer", "name": "reviewer", "from": "s-2", "body": "are you there?"}})
 		case "stirs a call":
-			_ = toolsock.Ask(f.socket, toolsock.Request{Op: "call", Name: "files"}, &toolsock.Result{})
+			var given toolsock.Result
+			_ = toolsock.Ask(f.socket, toolsock.Request{Op: "call", Name: "files"}, &given)
+			f.reply(nil, "answered "+given.Text)
 		}
 	case "is noticed":
 		f.reply(uuids, "ok")
@@ -567,9 +580,16 @@ func stirred() {
 	}
 }
 
-// leave starts a command and leaves it running.
+// leave runs a command that leaves another running and ends.
 func leave() {
-	if err := exec.Command("/bin/sleep", "30").Start(); err != nil {
+	if err := exec.Command("/bin/sh", "-c", "sleep 30 >/dev/null 2>&1 &").Run(); err != nil {
+		panic(err)
+	}
+}
+
+// help starts a helper of the program's own, late, as a slow tool server is.
+func help() {
+	if err := exec.Command("/bin/sleep", "31").Start(); err != nil {
 		panic(err)
 	}
 }

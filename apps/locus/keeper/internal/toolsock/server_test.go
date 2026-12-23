@@ -8,6 +8,7 @@ package toolsock
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -117,10 +118,11 @@ func TestAServerListsHoldsAnswersAndCloses(t *testing.T) {
 // reads, and no part of them is in the refusal.
 func TestACallPastALineIsNotShown(t *testing.T) {
 	big := json.RawMessage(`{"text":"` + strings.Repeat("CANARY", brainwire.MaxLineBytes/6) + `"}`)
-	if e, refusal := Shown(1, "w", "a", "files", big); e != nil || !strings.Contains(refusal, "past what CYFR takes") || strings.Contains(refusal, "CANARY") {
+	c := brainwire.NewConn("test", io.Discard, io.Discard)
+	if e, refusal := Shown(c, "a", "files", big); e != nil || !strings.Contains(refusal, "past what CYFR takes") || strings.Contains(refusal, "CANARY") {
 		t.Fatalf("refused in the driver's words: %.200s", refusal)
 	}
-	if e, refusal := Shown(1, "", "a", "files", json.RawMessage(`{}`)); e == nil || refusal != "" {
+	if e, refusal := Shown(c, "a", "files", json.RawMessage(`{}`)); e == nil || refusal != "" {
 		t.Fatalf("a call of no work is shown: %q", refusal)
 	}
 }

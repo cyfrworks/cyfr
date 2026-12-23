@@ -151,6 +151,9 @@ defmodule Arca.WorkspaceSettleRosterTest do
       "a step closed with its result row, of the turn, whose kind is set here and names no addressee",
     {"Arca.TurnStorage", "commit_events/3"} =>
       "a step's events and the turn's rows, each of the turn, with no status or addressee",
+    {"Arca.TurnStorage", "keep_behind/4"} =>
+      "what a program has running between two turns, and the line of its end: no turn's status, " <>
+        "and a row of no turn, status or addressee",
     {"Arca.TurnStorage", "end_questions/3"} =>
       "a program's questions ended: the state holds no question, each is read as its thread is",
     {"Arca.TurnStorage", "dispatch_step/3"} => "a step dispatched: no turn's status",

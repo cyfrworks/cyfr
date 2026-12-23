@@ -1644,9 +1644,16 @@ defmodule Opus.BrainTest do
     # own word, and let go to wait.
     defp waiting!(fake, row, binding) do
       brain = begun!(fake, row, binding)
-      :ok = Brain.rest(brain)
-      assert %{"t" => "rest"} = sent()
+      :ok = Brain.rest(brain, self())
+      told_rests!(true)
       brain
+    end
+
+    # The service was told whether the program is at rest, with no line for its
+    # driver.
+    defp told_rests!(rests?) do
+      assert_receive {:session, "send", %{"lines" => []} = wire, _fields}, 5_000
+      assert Map.get(wire, "rests", false) == rests?
     end
 
     defp begun!(fake, row, binding) do
@@ -1714,7 +1721,7 @@ defmodule Opus.BrainTest do
       {pid, _ref} = brain = waiting!(fake, row, binding)
       flush_opens_and_closes()
       next = next!(ctx, binding, row)
-      assert Brain.open(next, @start) == {:went_on, brain}
+      assert Brain.open(next, @start) == {:went_on, brain, []}
 
       # The turn before proves nothing any more.
       assert {:error, {:not_admitted, _why}} = Brain.write(brain, binding, post(binding))
@@ -1732,14 +1739,14 @@ defmodule Opus.BrainTest do
     test "waits only by its own word that its turn is over, with nothing owed either way",
          %{fake: fake, row: row, binding: binding} do
       brain = started!(fake, row, binding)
-      assert Brain.rest(brain) == {:error, :not_idle}
+      assert Brain.rest(brain, self()) == {:error, :not_idle}
       over!(fake, row, brain, binding, "cancelled")
-      assert Brain.rest(brain) == {:error, :not_idle}
+      assert Brain.rest(brain, self()) == {:error, :not_idle}
 
       over!(fake, row, brain, binding, "end_turn")
       :ok = Brain.write(brain, binding, post(binding))
       assert %{"t" => "post"} = sent()
-      assert Brain.rest(brain) == {:error, :not_idle}
+      assert Brain.rest(brain, self()) == {:error, :not_idle}
       accepted!(fake, row, brain, "stp_post")
 
       # What it says after that word takes it back.
@@ -1747,11 +1754,8 @@ defmodule Opus.BrainTest do
       say(fake, row, %{"t" => "text", "gen" => 0, "message" => "m", "delta" => "and"})
       assert {boot, [{seq, _text}]} = batch(brain)
       :ok = Brain.read_on(brain, boot, seq)
-      assert Brain.rest(brain) == {:error, :not_idle}
+      assert Brain.rest(brain, self()) == {:error, :not_idle}
       refute_sent()
-
-      # And no turn writes one.
-      assert Brain.write(brain, binding, %{"t" => "rest"}) == {:error, :not_a_delivery}
     end
 
     test "waits two minutes from that word, and a whole wait again after each answer",
@@ -1759,16 +1763,16 @@ defmodule Opus.BrainTest do
       {pid, _ref} = brain = begun!(fake, row, binding)
       # A minute passed since the program said so.
       :sys.replace_state(pid, &%{&1 | idle: &1.idle - 60_000})
-      :ok = Brain.rest(brain)
-      assert %{"t" => "rest"} = sent()
+      :ok = Brain.rest(brain, self())
+      told_rests!(true)
       {first, left} = left(pid)
       assert left in 30_000..60_000
 
       next = next!(ctx, binding, row)
-      assert {:went_on, ^brain} = Brain.open(next, @start)
+      assert {:went_on, ^brain, []} = Brain.open(next, @start)
       refute :erlang.read_timer(first)
       worked!(fake, row, brain, next)
-      :ok = Brain.rest(brain)
+      :ok = Brain.rest(brain, self())
       {_second, left} = left(pid)
       assert left in 90_000..120_000
     end
@@ -1778,7 +1782,7 @@ defmodule Opus.BrainTest do
       {pid, ref} = brain = begun!(fake, row, binding)
       # Two minutes passed since the program said so.
       :sys.replace_state(pid, &%{&1 | idle: &1.idle - 120_000})
-      :ok = Brain.rest(brain)
+      :ok = Brain.rest(brain, self())
       gone!(fake, row, pid)
       refute_received {Brain, ^ref, {:ended, _reason}}
       assert {:ok, {again, _ref}} = Brain.open(next!(ctx, binding, row), @start)
@@ -1844,26 +1848,6 @@ defmodule Opus.BrainTest do
       assert {:ok, _brain} = Brain.open(next, @start)
       assert [{"close", _first}, {"open", _second}] = opens_and_closes(2)
       assert [_one] = running_sessions(fake, row)
-    end
-
-    test "that does something by itself is ended, its thread and its attendant told nothing",
-         %{fake: fake, row: row, binding: binding} do
-      for line <- [
-            %{"t" => "said", "gen" => 0, "message" => "m", "text" => "by the way"},
-            %{"t" => "ending", "why" => "restless"}
-          ] do
-        {pid, ref} = waiting!(fake, row, binding)
-
-        log =
-          ExUnit.CaptureLog.capture_log(fn ->
-            say(fake, row, line)
-            gone!(fake, row, pid)
-          end)
-
-        assert log =~ "did something by itself"
-        refute log =~ "by the way"
-        refute_received {Brain, ^ref, _anything}
-      end
     end
 
     defp opens!(ctx, row, args),
@@ -1946,7 +1930,7 @@ defmodule Opus.BrainTest do
       brain = begun!(fake, row, binding)
       act("the end of a sign-in", ctx, row, binding)
 
-      assert Brain.rest(brain) == {:error, :not_idle}
+      assert Brain.rest(brain, self()) == {:error, :not_idle}
       assert [_working] = running_sessions(fake, row)
     end
 
@@ -1958,6 +1942,207 @@ defmodule Opus.BrainTest do
       refute_received {Brain, ^ref, {:ended, _reason}}
       assert {:ok, _brain} = Brain.open(next!(ctx, binding, row), @start)
       assert [_one] = running_sessions(fake, row)
+    end
+  end
+
+  describe "a program at work in the background" do
+    # A thread's program whose turn is over and that left `on` running, let go
+    # to its keeper, this process.
+    defp running!(fake, row, binding, on) do
+      brain = begun!(fake, row, binding)
+      left!(fake, row, brain, on)
+      :ok = Brain.rest(brain, self())
+      assert standing!(brain) == %{on: on, woke?: false, turn_id: binding.turn_id}
+      brain
+    end
+
+    # What the program has running, as its driver says during a turn.
+    defp left!(fake, row, brain, on) do
+      say(fake, row, background(on))
+      assert {boot, [{seq, %{"t" => "background"}}]} = batch(brain)
+      :ok = Brain.read_on(brain, boot, seq)
+    end
+
+    defp background(on), do: %{"t" => "background", "on" => on}
+
+    defp standing!(brain) do
+      assert_receive {Brain, ^brain, {:standing, standing}}, 5_000
+      standing
+    end
+
+    defp owner!(ctx, row),
+      do: %{
+        instance: ctx.instance,
+        athanor_id: ctx.athanor_id,
+        server_id: row.id,
+        epoch: row.epoch
+      }
+
+    test "keeps its place while anything runs, and is at rest for two minutes from when nothing does",
+         %{fake: fake, row: row, binding: binding} do
+      {pid, _ref} = brain = running!(fake, row, binding, ["npm run dev", "sleep 300"])
+      refute_sent()
+      {_wait, left} = left(pid)
+      assert left in (Brain.running_ms() - 60_000)..Brain.running_ms()
+
+      # Less of it is still something.
+      say(fake, row, background(["npm run dev"]))
+      assert %{on: ["npm run dev"]} = standing!(brain)
+      refute_sent()
+
+      say(fake, row, background([]))
+      assert %{on: [], woke?: false} = standing!(brain)
+      told_rests!(true)
+      {_wait, left} = left(pid)
+      assert left in 60_000..120_000
+
+      # And work begun again is work again.
+      say(fake, row, background(["make"]))
+      assert %{on: ["make"]} = standing!(brain)
+      told_rests!(false)
+    end
+
+    test "ends four hours after its last word, and its keeper is told why",
+         %{fake: fake, row: row, binding: binding} do
+      {pid, _ref} = brain = running!(fake, row, binding, ["npm run dev"])
+      {first, _left} = left(pid)
+
+      say(fake, row, background(["npm run dev", "make"]))
+      assert %{on: [_, _]} = standing!(brain)
+      refute :erlang.read_timer(first)
+
+      %{wait: wait} = :sys.get_state(pid)
+      send(pid, {:timeout, wait, :waited})
+      assert_receive {Brain, ^brain, {:ended, :outlasted}}, 5_000
+      gone!(fake, row, pid)
+    end
+
+    test "takes the person's next message at once, and says what runs with it",
+         %{fake: fake, ctx: ctx, row: row, binding: binding} do
+      brain = running!(fake, row, binding, ["npm run dev"])
+      flush_opens_and_closes()
+      next = next!(ctx, binding, row)
+      assert Brain.open(next, @start) == {:went_on, brain, ["npm run dev"]}
+      worked!(fake, row, brain, next)
+      :ok = Brain.rest(brain, self())
+      assert %{on: ["npm run dev"]} = standing!(brain)
+      refute_received {:session, "open", _wire, _fields}
+    end
+
+    test "that begins something is the turn's opened for it, and no other's before",
+         %{fake: fake, ctx: ctx, row: row, binding: binding} do
+      brain = waiting!(fake, row, binding)
+      assert %{on: [], woke?: false} = standing!(brain)
+      next = next!(ctx, binding, row)
+      assert Brain.begun(next) == {:error, :gone}
+
+      say(fake, row, %{"t" => "woke"})
+      assert standing!(brain) == %{on: [], woke?: true, turn_id: binding.turn_id}
+      told_rests!(false)
+
+      # Only a turn that proves itself has it, and it has it once.
+      assert {:error, {:not_admitted, _why}} = Brain.begun(%{next | origin: "schedule"})
+      assert Brain.begun(next) == {:went_on, brain, []}
+      assert %{woke?: false} = standing!(brain)
+      assert Brain.begun(next) == {:error, :gone}
+      worked!(fake, row, brain, next)
+    end
+
+    test "is of the turn it was left by, and of a later one that nobody watches and that left more",
+         %{fake: fake, ctx: ctx, row: row, binding: binding} do
+      brain = running!(fake, row, binding, ["one"])
+
+      person = &%{next!(ctx, &1, row) | origin: "interactive"}
+
+      nobody = fn binding ->
+        {:ok, turn} =
+          TurnStorage.get(Sanctum.Context.actor(ctx), next!(ctx, binding, row).turn_id)
+
+        set_turn(turn, origin: "schedule")
+        step = start_step!(ctx, turn, row)
+        %{binding | turn_id: turn.id, fence: turn.fence, step: step.id, origin: "schedule"}
+      end
+
+      for {next, on, of} <- [
+            {person, ["one", "two"], :first},
+            {nobody, ["one", "two"], :first},
+            {nobody, ["one", "two", "three"], :this},
+            {person, ["one", "three", "four"], :before}
+          ],
+          reduce: {binding, binding.turn_id} do
+        {last, held} ->
+          next = next.(last)
+          assert {:went_on, ^brain, _on} = Brain.open(next, @start)
+          _taken = standing!(brain)
+          work = %{"t" => "work", "id" => next.step, "work" => next.turn_id}
+          :ok = Brain.write(brain, next, work)
+          assert sent() == work
+          accepted!(fake, row, brain, next.step)
+          left!(fake, row, brain, on)
+          _told = standing!(brain)
+          over!(fake, row, brain, next, "end_turn")
+          :ok = Brain.rest(brain, self())
+          held = if of == :this, do: next.turn_id, else: held
+          assert %{turn_id: ^held, on: ^on} = standing!(brain)
+          {next, held}
+      end
+    end
+
+    test "says nothing else of its own while no turn has it, and one that does is ended",
+         %{fake: fake, row: row, binding: binding} do
+      {pid, _ref} = brain = running!(fake, row, binding, ["npm run dev"])
+      say(fake, row, %{"t" => "said", "gen" => 0, "message" => "m", "text" => "by the way"})
+      assert_receive {Brain, ^brain, {:ended, :unreadable}}, 5_000
+      gone!(fake, row, pid)
+    end
+
+    test "goes on through a sign-in on its row, and is kept for no turn after it",
+         %{fake: fake, ctx: ctx, row: row, binding: binding} do
+      {pid, _ref} = brain = running!(fake, row, binding, ["npm run dev"])
+      Brain.end_waiting(owner!(ctx, row))
+      refute goes?(pid)
+      assert [_one] = running_sessions(fake, row)
+      say(fake, row, background([]))
+      assert %{on: []} = standing!(brain)
+      gone!(fake, row, pid)
+    end
+
+    # Whether the holder still would keep the program for a next turn, read
+    # after all it was sent.
+    defp goes?(pid), do: :sys.get_state(pid).stays?
+
+    test "ends with its keeper, which one at rest outlives",
+         %{fake: fake, ctx: ctx, row: row, binding: binding} do
+      keeper = spawn(fn -> Process.sleep(:infinity) end)
+      {pid, _ref} = brain = begun!(fake, row, binding)
+      :ok = Brain.rest(brain, keeper)
+      told_rests!(true)
+      Process.exit(keeper, :kill)
+      wait_until(fn -> :sys.get_state(pid).keeper == nil end, 5_000, "the keeper's end heard")
+      assert [_one] = running_sessions(fake, row)
+
+      keeper = spawn(fn -> Process.sleep(:infinity) end)
+      next = next!(ctx, binding, row)
+      {:went_on, ^brain, []} = Brain.open(next, @start)
+      worked!(fake, row, brain, next)
+      left!(fake, row, brain, ["npm run dev"])
+      :ok = Brain.rest(brain, keeper)
+      Process.exit(keeper, :kill)
+      gone!(fake, row, pid)
+    end
+
+    for {what, why} <- [
+          {"its row's change", :row_changed},
+          {"its session forgotten", :forgotten},
+          {"its person's archive", :not_standing}
+        ] do
+      test "is ended by #{what}, and its keeper is told so",
+           %{fake: fake, ctx: ctx, row: row, binding: binding} do
+        {pid, _ref} = brain = running!(fake, row, binding, ["npm run dev"])
+        act(unquote(what), ctx, row, binding)
+        assert_receive {Brain, ^brain, {:ended, unquote(why)}}, 5_000
+        gone!(fake, row, pid)
+      end
     end
   end
 

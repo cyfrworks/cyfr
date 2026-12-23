@@ -1,6 +1,6 @@
 # CYFR architecture
 
-This document outlines CYFR's architecture in the present tense, and why. A **Not built yet** line names what the code lacks; every other sentence describes it as built. A sentence belongs here only if it says who owns a thing, who may reach or trust whom, which channel joins two parts, or a guarantee two parts must keep; the rest lives once, in its owner's documentation. Names, directories, binaries and prefixes are in [`README.md`'s glossary](README.md#glossary).
+This document outlines CYFR's architecture in the present tense, and why. A **Not built yet** line names what the code lacks. A sentence belongs here only if it says who owns a thing, who may reach or trust whom, which channel joins two parts, or a guarantee two parts must keep; the rest lives once, in its owner's documentation. Names, directories, binaries and prefixes are in [`README.md`'s glossary](README.md#glossary).
 
 ## 1. Purpose and principles
 
@@ -218,7 +218,7 @@ Untrusted processes run apart from the control plane, with restricted privileges
 
 ### 5.8 Separate meanings
 
-Resource limits, platform ceilings, capacity ceilings, depth caps and invocation budgets are separate meanings, each with its own contract for zero and absence; a security bound is never made a capacity setting.
+Resource limits, platform ceilings, capacity ceilings, depth caps and invocation budgets are separate, each with its own contract for zero and absence; a security bound is never made a capacity setting.
 
 ## 6. Ownership, state and reliability
 
@@ -240,7 +240,7 @@ The gate records a decision for every admission but the reads its catalog lists 
 
 ### 6.5 Attempts and outcomes
 
-Each admitted guest's effects are fenced against its durable attempt generation. A crash past a step that is not replay-safe is uncertain, a possibly completed effect replays only under a contract proving it safe, a run's end settles its descendants and a turn's end the runs it started, and every exit releases its attempt's holds and stops its dependents in order. An answered program waits two minutes for its thread's next turn, without authority, first to give way.
+Each admitted guest's effects are fenced against its durable attempt generation. A crash past a step no contract proves replay-safe is uncertain, never replayed, a run's end settles its descendants and a turn's end the runs it started, and every exit releases its attempt's holds and stops its dependents in order. An answered program, without authority, stays two minutes, first to give way, or, while work it left runs, up to four silent hours; what it then begins is a turn of that person and origin.
 
 ### 6.6 Revocation bounds
 

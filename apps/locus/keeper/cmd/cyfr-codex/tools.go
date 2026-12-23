@@ -202,7 +202,7 @@ func (d *driver) shown(c *call, e early) (string, error) {
 	if c.thread != d.session {
 		return strangersCall, nil
 	}
-	event, refusal := toolsock.Shown(d.gen, d.workOf(c.turn), e.ask, e.name, e.arguments)
+	event, refusal := toolsock.Shown(d.c, e.ask, e.name, e.arguments)
 	if refusal != "" {
 		return refusal, nil
 	}

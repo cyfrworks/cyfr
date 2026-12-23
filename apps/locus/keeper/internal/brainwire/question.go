@@ -13,9 +13,7 @@ import (
 // order, never the driver's. A driver carries each once, under an id unique
 // in its boot (ID), and answers nothing of it itself.
 type Question struct {
-	Gen  int64
-	Work string
-	ID   string
+	ID string
 	// Kind is QuestionPermission, QuestionChoice or QuestionForm.
 	Kind string
 	// Text is the program's words: a permission's and a choice's always, a
@@ -86,11 +84,9 @@ type FieldOption struct {
 // bounds: the driver cannot carry it, and ends `asked` (WhyAsked).
 var ErrNotCarried = errors.New("a question the wire cannot carry")
 
-// Event is the question as the wire's `question`, or ErrNotCarried for
-// one the wire does not take.
-func (q Question) Event() (*Event, error) {
-	e := NewEvent("question").Set("gen", q.Gen).SetOptional("work", q.Work).Set("question", q.ID).
-		Set("kind", q.Kind).SetOptional("text", q.Text).Set("decline", q.Decline)
+// event is the question as the wire's `question`.
+func (q Question) event() *Event {
+	e := NewEvent("question").Set("question", q.ID).Set("kind", q.Kind).SetOptional("text", q.Text).Set("decline", q.Decline)
 	if q.Options != nil {
 		e.Set("options", q.Options)
 	}
@@ -100,25 +96,20 @@ func (q Question) Event() (*Event, error) {
 	if q.About != nil {
 		e.Set("about", q.About)
 	}
-	if _, err := EncodeEvent(e); err != nil {
-		return nil, ErrNotCarried
-	}
-	return e, nil
+	return e
 }
 
 // Ask writes the question, or answers ErrNotCarried and writes nothing.
 func (c *Conn) Ask(q Question) error {
-	e, err := q.Event()
-	if err != nil {
-		return err
+	e := q.event()
+	if !c.Carries(e) {
+		return ErrNotCarried
 	}
 	return c.Emit(e)
 }
 
 // Unasked says the program no longer waits on the question `id`.
-func (c *Conn) Unasked(gen int64, work, id string) error {
-	return c.Emit(NewEvent("unasked").Set("gen", gen).SetOptional("work", work).Set("question", id))
-}
+func (c *Conn) Unasked(id string) error { return c.Emit(NewEvent("unasked").Set("question", id)) }
 
 // Reply is a `reply` as read: the holder's id, the question it answers and
 // its outcome (Chosen with Choice, Submitted with Form, or Declined). Form

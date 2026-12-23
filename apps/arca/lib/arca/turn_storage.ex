@@ -272,7 +272,8 @@ defmodule Arca.TurnStorage do
     turn a direct post opened): the turn then replies to it. A turn's
     `sent_by` is its send's: the message's own, and on an opening
     (`:opening_id`) the delivery's, the person who asked, whoever wrote
-    the opening.
+    the opening. A turn a program began by itself (a `woke` row) names its
+    own, that of the turn it goes on from.
   - `:request` — the row is a request to a crew member: `%{member, task,
     options, person_id, origin}`, recorded as its `crew_request`
     outbox record in this transaction (`Prima.OutboxRecord.crew_request/1`);
@@ -292,9 +293,10 @@ defmodule Arca.TurnStorage do
     or `{:error, :lapsed}` and a receipt already written
     `{:error, :receipted}`, with nothing written.
   - `:standing` — `true` for a schedule's fire into the room it names
-    (`Aqua.ScheduleTurns`): the thread must not be archived
-    (`{:error, :thread_archived}`, with nothing written), and the fire
-    never takes it out of the archive as other new work does.
+    (`Aqua.ScheduleTurns`) and for what a program began by itself: the
+    thread must not be archived (`{:error, :thread_archived}`, with nothing
+    written), and neither takes it out of the archive as other new work
+    does.
   - `:claim` — `%{claim, slot}`: the sending job's claim and this
     server's slot, judged last in the transaction as a receipt's are, so
     a claim or slot lost lands nothing (`{:error, :taken}`, `{:error,
@@ -386,7 +388,7 @@ defmodule Arca.TurnStorage do
             if Map.get(attrs, :standing) == true and thread.archived_at,
               do: Arca.Repo.rollback(:thread_archived)
 
-            still_asked!(actor, Map.get(attrs, :reply_address))
+            address = asked!(actor, message, Map.get(attrs, :reply_address))
             batch = Map.get(attrs, :batch)
             if batch, do: Arca.Cards.due!(actor, thread, batch, Map.get(attrs, :receipt))
             if nudge = Map.get(attrs, :nudge), do: nudged!(actor, nudge)
@@ -427,9 +429,9 @@ defmodule Arca.TurnStorage do
                     actor,
                     thread,
                     row,
-                    Map.fetch!(message, :sent_by),
+                    Map.get(t, :sent_by) || Map.fetch!(message, :sent_by),
                     t,
-                    Map.get(attrs, :reply_address)
+                    address
                   )
               end
 
@@ -541,12 +543,18 @@ defmodule Arca.TurnStorage do
   # still waits for its answer: one the person's stop ended is not
   # delivered. Read under a lock the stop's write waits on. A delivery
   # sets its room's member to work, noted for the room's stream.
+  # A turn a program began by itself answers the request of the turn it goes
+  # on from beside that one's answer, and nobody where the request ended or
+  # is gone. Answers the reply address the turn is opened with.
   # arca:db-raise-ok inside the caller's transaction
-  defp still_asked!(%Prima.Actor{athanor_id: athanor_id} = actor, %{
-         asking_thread_id: room,
-         request_id: id
-       })
+  defp asked!(
+         %Prima.Actor{athanor_id: athanor_id} = actor,
+         message,
+         %{asking_thread_id: room, request_id: id} = address
+       )
        when is_binary(room) and is_binary(id) do
+    own? = Map.get(message, :kind) == "woke"
+
     from(m in Message,
       join: t in Thread,
       on: t.id == m.thread_id and t.athanor_id == m.athanor_id,
@@ -555,16 +563,19 @@ defmodule Arca.TurnStorage do
     )
     |> Arca.Repo.one()
     |> case do
-      {"pending", kind} ->
+      {status, kind} when status == "pending" or (own? and status == "answered") ->
         if kind in Thread.room_kinds(), do: Arca.Cards.note(actor, room)
-        :ok
+        address
+
+      _ended_or_gone when own? ->
+        nil
 
       _answered_ended_or_gone ->
         Arca.Repo.rollback(:request_ended)
     end
   end
 
-  defp still_asked!(_actor, _reply_address), do: :ok
+  defp asked!(_actor, _message, _reply_address), do: nil
 
   # A crew member's answer to a request the person's stop ended: what it
   # would start or join the person stopped, so it opens and steers
@@ -1659,7 +1670,8 @@ defmodule Arca.TurnStorage do
 
   @doc false
   # The work of `work_remains?/2`, each piece by its id and its thread's:
-  # an open turn's, an opening's or a request's still waiting. What a
+  # an open turn's, an opening's or a request's still waiting, and the
+  # thread's own for what its program has running between two turns. What a
   # deletion names and takes back (`Arca.ThreadStorage.deletion/2`). An
   # in-transaction helper.
   @spec work(Prima.Actor.t(), Thread.t()) :: [%{id: String.t(), thread_id: String.t()}]
@@ -1676,6 +1688,10 @@ defmodule Arca.TurnStorage do
     ) ++
       Arca.Repo.all(
         from(m in waiting(athanor_id, room.id), select: %{id: m.id, thread_id: m.thread_id})
+      ) ++
+      for(
+        {_athanor_id, id} <- Arca.Repo.all(behind_of(athanor_id, room.id)),
+        do: %{id: id, thread_id: id}
       )
   end
 
@@ -1683,7 +1699,8 @@ defmodule Arca.TurnStorage do
   Whether the person's stop in the workspace thread `workspace_id` would
   end anything (`stop_work/3`), read from the rows the stop acts on: an
   open turn of it or of a crew thread under it, a page's call's among
-  them, or an opening or a request still waiting there. What the Stop
+  them, an opening or a request still waiting there, or what a program
+  has running there between two turns (`keep_behind/4`). What the Stop
   control asks; whether work goes on, which a page's call does not keep
   going, is the archive's own question (`work_remains?/2`). Any other
   thread, or none, is false.
@@ -1695,7 +1712,8 @@ defmodule Arca.TurnStorage do
       case Arca.Repo.get_by(Thread, athanor_id: athanor_id, id: workspace_id) do
         %Thread{kind: "workspace"} ->
           Arca.Repo.exists?(work_turns(athanor_id, workspace_id)) or
-            Arca.Repo.exists?(waiting(athanor_id, workspace_id))
+            Arca.Repo.exists?(waiting(athanor_id, workspace_id)) or
+            Arca.Repo.exists?(behind_of(athanor_id, workspace_id))
 
         _other_or_none ->
           false
@@ -1709,15 +1727,18 @@ defmodule Arca.TurnStorage do
 
   # Whether work goes on in a room, a daily or a workspace thread, and the
   # crew threads under it, or in a crew thread alone: a turn there that is queued, running or
-  # paused, whatever it reported, or an opening or a request still
-  # waiting there, what the person's stop ends (`stop_work/3`) but a
+  # paused, whatever it reported, an opening or a request still waiting
+  # there, or what a program has running there between two turns
+  # (`keep_behind/4`), what the person's stop ends (`stop_work/3`) but a
   # page's call's turn, which is no work of the room's (`room_turns/2`).
   # The reading the archive asks (`work_remains?/2`); never the state,
   # which reads Done once a running turn reported.
   # arca:db-raise-ok inside the caller's transaction
   defp work!(athanor_id, %Thread{} = room) do
     turns = from(t in open_work(athanor_id, room.id), where: t.athanor_id == ^athanor_id)
-    Arca.Repo.exists?(turns) or Arca.Repo.exists?(waiting(athanor_id, room.id))
+
+    Arca.Repo.exists?(turns) or Arca.Repo.exists?(waiting(athanor_id, room.id)) or
+      Arca.Repo.exists?(behind_of(athanor_id, room.id))
   end
 
   # The open turns that are a room's work (`work!/2`), each reader
@@ -4880,6 +4901,96 @@ defmodule Arca.TurnStorage do
   def brain(%Prima.Actor{}, _thread_id), do: {:error, :no_athanor}
 
   @doc """
+  What a program goes on with in its thread between two turns, as its runner
+  hears it (`Aqua.Runner`): `behind`, `%{turn_id, on}`, what it left running and
+  the turn that is of, or nil once nothing is, in which case `line` is what the
+  thread says of it, written in the same transaction, or nil. It says so once:
+  with nothing kept, nothing is written and the answer is nil. Answers the
+  line's row, or nil.
+  """
+  @spec keep_behind(Prima.Actor.t(), String.t(), map() | nil, String.t() | nil) ::
+          {:ok, map() | nil} | {:error, term()}
+  def keep_behind(actor, thread_id, behind, line \\ nil)
+
+  def keep_behind(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, behind, line)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) do
+    Arca.Repo.owned(actor.instance, "Arca.TurnStorage.keep_behind", fn ->
+      thread = locked_thread!(athanor_id, thread_id)
+      {before, progress} = Map.pop(progress(thread), "behind")
+      kept = if behind, do: %{"turn" => behind.turn_id, "on" => behind.on}
+
+      if kept != before,
+        do:
+          put_progress!(
+            athanor_id,
+            thread_id,
+            if(kept, do: Map.put(progress, "behind", kept), else: progress)
+          )
+
+      {:ok, if(before && is_nil(kept) && line, do: behind_line!(actor, thread, before, line))}
+    end)
+  end
+
+  def keep_behind(%Prima.Actor{}, _thread_id, _behind, _line), do: {:error, :no_athanor}
+
+  # arca:db-raise-ok inside the caller's transaction
+  defp behind_line!(%Prima.Actor{athanor_id: athanor_id} = actor, thread, behind, line) do
+    turn = Arca.Repo.get_by(Turn, id: behind["turn"], athanor_id: athanor_id)
+
+    Arca.ThreadStorage.insert_message!(actor, thread, %{
+      author: Message.system_author(),
+      sent_by: (turn && turn.agent) || thread.agent,
+      kind: "system",
+      content: line
+    })
+  end
+
+  @doc """
+  The threads in which a program has something running between two turns
+  (`keep_behind/4`), as `{athanor_id, thread_id}`: of the whole of `instance`,
+  for an opening's recovery, system-internal, or of an actor's room `room_id`
+  and the crew threads under it. `{:error, :unavailable}` when the database
+  cannot answer.
+  """
+  @spec kept_behind(Prima.Instance.t()) ::
+          {:ok, [{String.t(), String.t()}]} | {:error, :unavailable}
+  def kept_behind(%Prima.Instance{} = instance) do
+    Arca.Repo.Errors.on_file(
+      instance,
+      "Arca.TurnStorage.kept_behind",
+      {:error, :unavailable},
+      # arca:unscoped-ok an opening says for every tenant what a program had
+      # running when the last one ended; system-internal only.
+      fn -> {:ok, Arca.Repo.all(behind_in(Thread))} end
+    )
+  end
+
+  @spec kept_behind(Prima.Actor.t(), String.t()) ::
+          {:ok, [{String.t(), String.t()}]} | {:error, term()}
+  def kept_behind(%Prima.Actor{athanor_id: athanor_id} = actor, room_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(room_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.kept_behind", fn ->
+      {:ok, Arca.Repo.all(behind_of(athanor_id, room_id))}
+    end)
+  end
+
+  def kept_behind(%Prima.Actor{}, _room_id), do: {:error, :no_athanor}
+
+  defp behind_of(athanor_id, room_id) do
+    room = room_threads(athanor_id, room_id)
+    behind_in(from(c in Thread, where: c.athanor_id == ^athanor_id and c.id in subquery(room)))
+  end
+
+  # A member of the map: a word of the program's holding the same text has its
+  # quotes escaped.
+  defp behind_in(threads),
+    do:
+      from(c in threads,
+        where: like(c.brain_progress, ^~s(%"behind":{%)),
+        select: {c.athanor_id, c.id}
+      )
+
+  @doc """
   Whether a program may have taken a post of the thread that no completed
   turn answered since: one handed over (an `input` step kept, since one
   certainly not written is taken back, `uncarry/3`) in a turn after the
@@ -4922,7 +5033,8 @@ defmodule Arca.TurnStorage do
   session took a delivery in, whose speech is the session's own: another
   turn's, one a model behind a key answered, is not. Nothing else counts as
   given: a delivery refused, uncertain or never sent leaves all three where
-  they were.
+  they were. A turn of what the program began by itself (`woke`) took none and
+  is the session's own, from the session's first delivery on.
   """
   @spec brain_given(Prima.Actor.t(), String.t()) ::
           {:ok, %{seq: integer() | nil, taken: [String.t()], turns: [String.t()]}}
@@ -4966,9 +5078,25 @@ defmodule Arca.TurnStorage do
         %{
           seq: seq,
           taken: taken |> Enum.filter(&(&1.seq > seq)) |> Enum.map(& &1.row) |> Enum.uniq(),
-          turns: taken |> Enum.map(& &1.turn) |> Enum.uniq()
+          turns: Enum.uniq(Enum.map(taken, & &1.turn) ++ begun_since(thread, taken))
         }
     end
+  end
+
+  # The turns of what the thread's program began by itself since the first of
+  # `taken`.
+  defp begun_since(%Thread{id: thread_id, athanor_id: athanor_id}, taken) do
+    since = taken |> Enum.map(& &1.accepted_at) |> Enum.min(DateTime)
+
+    Arca.Repo.all(
+      from(m in Message,
+        join: t in Turn,
+        on: t.id == m.turn_id and t.athanor_id == m.athanor_id,
+        where: m.athanor_id == ^athanor_id and m.thread_id == ^thread_id,
+        where: m.kind == "woke" and t.accepted_at > ^since,
+        select: t.id
+      )
+    )
   end
 
   defp newer?({at, id}, {other_at, other_id}) do

@@ -845,6 +845,33 @@ defmodule Aqua.Tape do
   def brain(%Context{} = ctx, thread_id),
     do: TurnStorage.brain(Sanctum.Context.actor(ctx), thread_id)
 
+  @doc """
+  What a program goes on with in its thread between two turns, or nil with the
+  line that says how that ended (`Arca.TurnStorage.keep_behind/4`), told to the
+  thread's viewers and its person's list, whose Stop ends it.
+  """
+  @spec keep_behind(Context.t(), String.t(), map() | nil, String.t() | nil) ::
+          :ok | {:error, term()}
+  def keep_behind(%Context{} = ctx, thread_id, behind, line \\ nil) do
+    with {:ok, row} <-
+           TurnStorage.keep_behind(Sanctum.Context.actor(ctx), thread_id, behind, line) do
+      announce_lists(ctx, thread_id, nil)
+      if row, do: broadcast(ctx, thread_id, :message, row)
+      :ok
+    end
+  end
+
+  @doc "The threads of `instance` a program has something running in (`Arca.TurnStorage.kept_behind/1`)."
+  @spec kept_behind(Prima.Instance.t()) ::
+          {:ok, [{String.t(), String.t()}]} | {:error, :unavailable}
+  def kept_behind(%Prima.Instance{} = instance), do: TurnStorage.kept_behind(instance)
+
+  @doc "Those of a room and the crew threads under it (`Arca.TurnStorage.kept_behind/2`)."
+  @spec kept_behind(Context.t(), String.t()) ::
+          {:ok, [{String.t(), String.t()}]} | {:error, term()}
+  def kept_behind(%Context{} = ctx, room_id),
+    do: TurnStorage.kept_behind(Sanctum.Context.actor(ctx), room_id)
+
   @doc "Whether a post its program may have taken is unanswered (`Arca.TurnStorage.brain_unanswered/2`)."
   @spec brain_unanswered(Context.t(), String.t()) :: {:ok, boolean()} | {:error, term()}
   def brain_unanswered(%Context{} = ctx, thread_id),

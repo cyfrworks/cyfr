@@ -2383,6 +2383,15 @@ defmodule Prima.Refusal do
   defp harness(member, {:silent, minutes}) when is_integer(minutes),
     do: {:timeout, "#{member} said nothing for #{minutes} minutes, so its work here ended."}
 
+  defp harness(member, {:silent, minutes, running}) when is_integer(minutes) and is_list(running),
+    do:
+      {:timeout,
+       "#{member} said nothing for #{div(minutes, 60)} hours while it was still running " <>
+         "#{Enum.join(running, ", ")}, so its work here was stopped."}
+
+  defp harness(member, :begun),
+    do: {:unavailable, "#{member} went on by itself and was closed before it could finish."}
+
   defp harness(member, :forgotten),
     do:
       {:conflict,

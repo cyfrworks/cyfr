@@ -83,9 +83,11 @@ defmodule Arca.Schemas.Message do
   # proposed as a step, and a `page_result` its answer: the turn's own
   # rows too, which no model's request carries (`Aqua.PageCalls`). A
   # `page_call`'s `resolved_at` is when its request ended unanswered
-  # (`Arca.TurnStorage.end_call/4`).
+  # (`Arca.TurnStorage.end_call/4`). A `woke` opens the turn of what a
+  # program that waited began by itself: no post, and nothing a person or a
+  # model reads (`Aqua.Runner`).
   @kinds ~w(text error system tool_call tool_result compaction turn_aborted
-             opening pointer report page_call page_result nudge card question)
+             opening pointer report page_call page_result nudge card question woke)
   @statuses ~w(pending error expired answered proposed submitted declined withdrawn ended stopped)
 
   @doc """
