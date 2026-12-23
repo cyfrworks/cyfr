@@ -87,7 +87,7 @@ HOME = "mcp_brain-opencode"
 FAKE = "fake-opencode.mjs"
 PROGRAM = {"name": "brain", "command": f"cyfr-opencode node /probe/{FAKE}", "env": {}, "home": "kept"}
 # The name CYFR's server takes: made up for a new session, made of its id for one gone on with.
-TOOLS = r"tools tools\.cyfrtools[0-9a-f]{16}\.files, "
+TOOLS = r"tools tools\.cyfr[0-9a-f]{12}\.files, "
 PREAMBLE = "Your current instructions, in place of any given earlier in this session:\n"
 CANARIES = ("FAKE-STDERR-CANARY", "FAKE-FOLDER-CANARY", "FAKE-SIGNIN-CANARY")
 FILES = {

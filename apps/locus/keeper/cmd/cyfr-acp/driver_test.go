@@ -350,7 +350,7 @@ func TestHelloNamesTheProgramsDriverAndAnUnknownNameIsRefused(t *testing.T) {
 // source.
 func named(opened map[string]any) string {
 	name, _ := opened["mcpServers"].([]any)[0].(map[string]any)["name"].(string)
-	if !regexp.MustCompile(`^cyfrtools[0-9a-f]{16}$`).MatchString(name) {
+	if !regexp.MustCompile(`^cyfr[0-9a-f]{12}$`).MatchString(name) {
 		return "no name of its own: " + name
 	}
 	return name
@@ -787,7 +787,7 @@ func TestOwnToolsAreOwnAndCYFRsCallsAreNot(t *testing.T) {
 		}
 	}
 	var want []string
-	for _, name := range []string{"view_file", "mcp:mine/reverse_text", "other", "mcp:cyfr/files", "mcp:cyfrtools/files", "call_mcp_tool", "other", "other"} {
+	for _, name := range []string{"view_file", "mcp:mine/reverse_text", "other", "mcp:cyfr/files", "mcp:cyfr0123456789ab/files", "call_mcp_tool", "other", "other"} {
 		want = append(want, name+":start", name+":end")
 	}
 	if !reflect.DeepEqual(seen, want) || strings.Contains(s.output(), "Run m") || strings.Contains(s.output(), "File notes.md") {

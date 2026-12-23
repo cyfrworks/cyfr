@@ -339,7 +339,7 @@ func serverName(session string) string {
 		session = brainwire.NewUUID()
 	}
 	sum := sha256.Sum256([]byte(session))
-	return "cyfrtools" + hex.EncodeToString(sum[:8])
+	return "cyfr" + hex.EncodeToString(sum[:6])
 }
 
 // begin starts the program, with the tool socket bound under the server

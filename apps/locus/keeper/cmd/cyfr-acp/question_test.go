@@ -297,7 +297,7 @@ func TestOnlyCYFRsOwnServerIsSettled(t *testing.T) {
 	if len(ofType(got, "question")) != 0 || !strings.Contains(said, `"optionId":"allow"`) || named(map[string]any{"mcpServers": []any{map[string]any{"name": server}}}) != server {
 		t.Fatalf("the call of CYFR's server is let through by the program's allow-once option: %v", got)
 	}
-	theirsAsked(t, s, append([]string{"cyfr-tools", "cyfrtools"}, near(server)...), func(name string) string { return "mcp:" + name + "/files" })
+	theirsAsked(t, s, append([]string{"cyfr-tools", "cyfr"}, near(server)...), func(name string) string { return "mcp:" + name + "/files" })
 }
 
 // OpenCode spells a tool `<server>_<tool>`, each character but a letter, a
@@ -330,7 +330,7 @@ func TestAServerNamedAfterThisSourceIsNotCYFRsOnOpenCode(t *testing.T) {
 	s.expect("hello")
 	s.send(startCommand("", map[string]any{}, map[string]any{"name": "gh__files", "description": "List files", "parameters": map[string]any{"type": "object"}}))
 	s.expect("started")
-	for _, server := range []string{"cyfrbuiltin_gh_", "cyfrtools_gh_", "cyfr-tools_gh_", "cyfr_gh_"} {
+	for _, server := range []string{"cyfrbuiltin_gh_", "cyfr-tools_gh_", "cyfr_gh_"} {
 		postText(s, "stp_theirs", "trn_1", "theircall "+server)
 		asked, shown := []any{}, []any{}
 		for e := s.next(); e["t"] != "idle"; e = s.next() {
@@ -358,7 +358,7 @@ func TestCursorSettlesNoServersCall(t *testing.T) {
 	s.expect("started")
 	// Cursor's profile reads no server from a call's input, so the call is
 	// shown by the program's own tool.
-	theirsAsked(t, s, []string{"cyfr-tools", "cyfr", "cyfrtools0123456789abcdef"}, func(string) string { return "call_mcp_tool" })
+	theirsAsked(t, s, []string{"cyfr-tools", "cyfr", "cyfr0123456789ab"}, func(string) string { return "call_mcp_tool" })
 }
 
 // A permission that names the call by its id alone, as ACP's own example
