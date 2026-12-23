@@ -409,15 +409,18 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       other = log_in_user(Phoenix.ConnTest.build_conn(), user)
       {_second, elsewhere} = browser!(other, work)
 
-      # The first page is held up, its new size waiting, as the second takes
-      # the browser.
-      :ok = :sys.suspend(browser.pid)
+      # The browser is held up as the second page asks for it, and the first
+      # changes its size before it hears that it lost it.
+      %{watch: {holder, _ref}} = :sys.get_state(browser.pid).socket.assigns
+      :ok = :sys.suspend(holder)
+      takes = Task.async(fn -> show!(elsewhere) end)
+      wait_until(fn -> waiting(holder) == 1 end, 2_000, "the second page to ask")
       late = Task.async(fn -> stands(browser, 701, 461) end)
-      wait_until(fn -> waits?(browser.pid) end, 2_000, "the size to wait")
-      second = watch!(elsewhere)
+      wait_until(fn -> waiting(holder) == 2 end, 2_000, "the size to wait")
+      :ok = :sys.resume(holder)
+      assert_receive {:driver, :req, _s, %{"op" => "screen", "id" => second}}, 5_000
       assert_receive {:driver, :screenend, _s, ^first}, 5_000
-      :ok = :sys.resume(browser.pid)
-      Task.await(late)
+      for each <- [takes, late], do: Task.await(each)
 
       wait_until(
         fn -> has_element?(browser, "#workspace-browser-taken") end,
@@ -567,7 +570,8 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
   defp stands(browser, width, height),
     do: render_hook(browser, "browser_view", %{"width" => width, "height" => height})
 
-  defp waits?(pid), do: Process.info(pid, :message_queue_len) != {:message_queue_len, 0}
+  # How many messages wait for `pid` to come to them.
+  defp waiting(pid), do: pid |> Process.info(:message_queue_len) |> elem(1)
 
   defp monitors(browser) do
     {:monitors, monitors} = Process.info(browser.pid, :monitors)
