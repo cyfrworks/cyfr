@@ -565,6 +565,8 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
         assert {:process, holder} in monitors(browser)
         put_away(view)
         assert_receive {:driver, :screenend, _s, ^id}, 5_000
+        # The driver hears it before the page is done.
+        render(browser)
         refute {:process, holder} in monitors(browser)
         take_out(view)
       end
