@@ -316,11 +316,11 @@ defmodule Arca.ScheduleOccurrences do
   # `(schedule_id, scheduled_for)`) is another claim's, and this one is
   # held: the transaction rolls back with the cursor unmoved.
   # arca:db-raise-ok inside the claim transaction
-  defp insert_occurrence(%{athanor_id: athanor_id} = in_athanor, id, due_for, once, claimant, now) do
+  defp insert_occurrence(%Prima.Actor{} = actor, id, due_for, once, claimant, now) do
     %ScheduleOccurrence{}
     |> ScheduleOccurrence.changeset(%{
       id: Prima.UUID7.generate_id("occ"),
-      athanor_id: athanor_id,
+      athanor_id: actor.athanor_id,
       schedule_id: id,
       scheduled_for: due_for,
       once: once,
@@ -332,7 +332,7 @@ defmodule Arca.ScheduleOccurrences do
     |> case do
       {:ok, row} ->
         # What the schedule's person answered for its next run alone.
-        :ok = Arca.Questions.one_run!(in_athanor, id, row.id)
+        :ok = Arca.Questions.one_run!(actor, id, row.id)
         row
 
       {:error, _changeset} ->
@@ -514,7 +514,7 @@ defmodule Arca.ScheduleOccurrences do
   # person gave for that run alone go, and the owner's closure, if the end
   # carries one, runs, handed the occurrence as the transaction reads it.
   # arca:db-raise-ok inside the finish's transaction
-  defp ran(also, %{athanor_id: athanor_id} = actor, occurrence_id) do
+  defp ran(also, %Prima.Actor{athanor_id: athanor_id} = actor, occurrence_id) do
     occurrence =
       ScheduleOccurrence
       |> Arca.Repo.get_by!(athanor_id: athanor_id, id: occurrence_id)
