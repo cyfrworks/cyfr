@@ -85,6 +85,12 @@ defmodule Opus.Browser.FrameTest do
     assert Frame.screen_in_flight() * byte_size(Frame.message(part)) + beside < 256 * 1024
   end
 
+  test "a driver told to end is given the time the vectors give it, and a put page's host is theirs",
+       %{vectors: vectors} do
+    assert Opus.Programs.Terminal.farewell_ms() == vectors["end_ms"]
+    assert Frame.page_host() == vectors["page_host"]
+  end
+
   test "every body encodes to its exact frame", %{vectors: vectors} do
     assert vectors["encode"] != []
 

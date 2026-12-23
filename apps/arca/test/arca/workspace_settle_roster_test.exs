@@ -81,6 +81,8 @@ defmodule Arca.WorkspaceSettleRosterTest do
 
   # The public writers whose writes move no room's state, each with why.
   @exempt %{
+    {"Arca.BrowserTabs", "put/3"} =>
+      "what a thread keeps of its browser window: no column the rule reads",
     {"Arca.Cards", "carried!/4"} =>
       "a card batch a delivered row carries: an in-transaction helper of the acceptance, which settles",
     {"Arca.Cards", "forget!/2"} =>

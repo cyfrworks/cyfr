@@ -135,9 +135,19 @@ defmodule Aqua.Providers.Browser do
         description: "click, type: the element's ref, as read marks it"
       )
 
+    # What an answer that shows Aqua a window made again says of it, once.
+    note =
+      Arg.new("note", :string,
+        description: "That the window had closed and has opened again, the first time it is shown"
+      )
+
     # What open, click and a shown page answer: where the window stands.
     where =
-      answer("where", [field("url", :string), field("title", :string)], "Where the window stands")
+      answer(
+        "where",
+        [field("url", :string), field("title", :string), note],
+        "Where the window stands"
+      )
 
     done = answer("done", [field("done", :boolean)], "The driver did it")
     setting_answer = answer("setting", [field("on", :boolean)], "The person's browser setting")
@@ -192,7 +202,11 @@ defmodule Aqua.Providers.Browser do
                   ),
                   field("from", :integer, min: 0),
                   field("next", :integer, min: 0, description: "Where the next part starts"),
-                  field("total", :integer, min: 0, description: "The text's length in characters")
+                  field("total", :integer,
+                    min: 0,
+                    description: "The text's length in characters"
+                  ),
+                  note
                 ],
                 "A part of the window's text"
               )
@@ -312,7 +326,8 @@ defmodule Aqua.Providers.Browser do
                     description: "The kept image's reference"
                   ),
                   field("width", :integer),
-                  field("height", :integer)
+                  field("height", :integer),
+                  note
                 ],
                 "The image, kept as a draft of the turn's attempt"
               )
@@ -441,6 +456,13 @@ defmodule Aqua.Providers.Browser do
   @spec turned_off() :: String.t()
   def turned_off, do: "The browser is turned off."
 
+  @doc "What Aqua and the person read when every window of the browser is in use."
+  @spec too_many_windows() :: String.t()
+  def too_many_windows,
+    do:
+      "Aqua's browser has its #{Opus.Browser.max_windows()} windows open, one for each thread that used it. " <>
+        "Close this thread's window when done with it; the person can close Aqua's browser from what is running."
+
   @impl true
   def handle("browser", %Context{} = ctx, %{"action" => action} = args),
     do: action(action, ctx, args)
@@ -477,9 +499,13 @@ defmodule Aqua.Providers.Browser do
          {:ok, true} <- Aqua.BrowserSetting.allowed?(ctx) |> unavailable() |> on(),
          {:ok, _work} <- workspace(ctx, thread),
          {:ok, _watch} <-
-           Opus.Browser.watch(ctx, thread, %{width: width, height: height}, fn ->
-             Aqua.BrowserSetting.start(ctx)
-           end)
+           Opus.Browser.watch(
+             ctx,
+             thread,
+             %{width: width, height: height},
+             fn -> Aqua.BrowserSetting.start(ctx) end,
+             &tincture(ctx, &1)
+           )
            |> watcher() do
       {:ok, %{watching: thread}}
     end
@@ -492,9 +518,14 @@ defmodule Aqua.Providers.Browser do
          {:ok, _turn} <- Opus.Browser.turn(caller) |> refused(),
          {:ok, put} <- put(ctx, args),
          {:ok, answer} <-
-           Opus.Browser.put(caller, put, fn -> Aqua.BrowserSetting.start(ctx) end)
+           Opus.Browser.put(
+             caller,
+             put,
+             fn -> Aqua.BrowserSetting.start(ctx) end,
+             &tincture(ctx, &1)
+           )
            |> refused() do
-      {:ok, %{url: answer["url"], title: answer["title"]}}
+      {:ok, noted(%{url: answer["url"], title: answer["title"]}, answer)}
     end
   end
 
@@ -504,9 +535,13 @@ defmodule Aqua.Providers.Browser do
     with {:ok, true} <- Aqua.BrowserSetting.allowed?(ctx) |> unavailable() |> on(),
          {:ok, _turn} <- Opus.Browser.turn(caller) |> refused(),
          {:ok, answer} <-
-           Opus.Browser.act(caller, action, Map.take(args, @driver_args[action]), fn ->
-             Aqua.BrowserSetting.start(ctx)
-           end)
+           Opus.Browser.act(
+             caller,
+             action,
+             Map.take(args, @driver_args[action]),
+             fn -> Aqua.BrowserSetting.start(ctx) end,
+             &tincture(ctx, &1)
+           )
            |> refused() do
       answered(action, ctx, caller, args, answer)
     end
@@ -539,14 +574,17 @@ defmodule Aqua.Providers.Browser do
     shown = String.slice(text, from, @read_chars)
 
     {:ok,
-     %{
-       url: answer["url"],
-       title: answer["title"],
-       text: shown,
-       from: from,
-       next: from + String.length(shown),
-       total: total
-     }}
+     noted(
+       %{
+         url: answer["url"],
+         title: answer["title"],
+         text: shown,
+         from: from,
+         next: from + String.length(shown),
+         total: total
+       },
+       answer
+     )}
   end
 
   # The image is kept only while the turn still runs, as a draft of that
@@ -570,12 +608,15 @@ defmodule Aqua.Providers.Browser do
       case Aqua.Attachments.draft(ctx, turn, file, threads) do
         {:ok, message_id, ref} ->
           {:ok,
-           %{
-             message_id: message_id,
-             attachment: ref,
-             width: answer["width"],
-             height: answer["height"]
-           }}
+           noted(
+             %{
+               message_id: message_id,
+               attachment: ref,
+               width: answer["width"],
+               height: answer["height"]
+             },
+             answer
+           )}
 
         {:error, reason} ->
           {:error,
@@ -588,12 +629,23 @@ defmodule Aqua.Providers.Browser do
   end
 
   defp answered(action, _ctx, _caller, _args, answer) when action in ["open", "click"],
-    do: {:ok, %{url: answer["url"], title: answer["title"]}}
+    do: {:ok, noted(%{url: answer["url"], title: answer["title"]}, answer)}
 
   defp answered("close", _ctx, _caller, _args, answer),
     do: {:ok, %{closed: answer["closed"] == true}}
 
   defp answered(_action, _ctx, _caller, _args, _answer), do: {:ok, %{done: true}}
+
+  # The first answer that shows Aqua a window made again says so.
+  defp noted(answered, %{"opened_again" => true}),
+    do:
+      Map.put(
+        answered,
+        :note,
+        "This thread's window had closed and has opened again at the addresses it had; what was typed into its pages is gone."
+      )
+
+  defp noted(answered, _answer), do: answered
 
   # ---------------------------------------------------------------------------
   # A page's put
@@ -857,6 +909,14 @@ defmodule Aqua.Providers.Browser do
     do: conflict("Aqua's browser is disabled on the Programs page; the person enables it there.")
 
   defp refusal(:unavailable), do: conflict("The browser's response is unavailable.")
+
+  defp refusal(:opened_again),
+    do:
+      conflict(
+        "This thread's window had closed and has opened again at the addresses it had. Read the page before you press anything in it."
+      )
+
+  defp refusal(:too_many_windows), do: conflict(too_many_windows())
 
   # Memory ended the browser: said by its cause, and not asked again into
   # the same end.

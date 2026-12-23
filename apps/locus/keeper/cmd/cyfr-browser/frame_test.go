@@ -24,6 +24,7 @@ type frameVectors struct {
 	MaxToDriver int    `json:"max_to_driver"`
 	MaxResponse int    `json:"max_response"`
 	EndMS       int    `json:"end_ms"`
+	PageHost    string `json:"page_host"`
 	Screen      struct {
 		PartBytes int `json:"part_bytes"`
 		InFlight  int `json:"in_flight"`
@@ -121,6 +122,8 @@ func TestTheTabsFitAFrameAndTheEndItsTime(t *testing.T) {
 	}
 	if v := loadFrameVectors(t); time.Duration(v.EndMS)*time.Millisecond < lastLook+closeWait+time.Second {
 		t.Fatalf("the driver has %d ms to end, and may take %v", v.EndMS, lastLook+closeWait)
+	} else if v.PageHost != reservedHost {
+		t.Fatalf("the host takes %q for the host of a page put into a window, which is %q", v.PageHost, reservedHost)
 	}
 }
 

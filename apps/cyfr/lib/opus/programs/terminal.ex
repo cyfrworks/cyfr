@@ -112,7 +112,18 @@ defmodule Opus.Programs.Terminal do
   idle stop, so the session lives as long as it from the moment it is
   asked for: starting or started, it is closed once that process is
   gone, however it ended, and ends as a close does. A person's session is held by no process and
-  only detaches. Every change of
+  only detaches.
+
+  A start may give the session a `farewell`, the words its program ends
+  by itself on, as the browser's does, whose Chrome has a profile to
+  write. Whatever closes such a session while its program runs, its
+  holder, its person, its holder's death or an operator's close, says it
+  to the program first and hands on what the program still prints, until
+  it exits or eight seconds pass; only then is the box asked. An
+  ending of another cause (its row changed, its person no longer stands)
+  waits for nothing.
+
+  Every change of
   what `Opus.Programs.running/1` reports is announced on the person's
   own `Cyfr.Bus.programs/2` topic (`Cyfr.Bus.Program`). Nothing that
   passes through is stored or logged: the output it keeps and hands on
@@ -120,7 +131,14 @@ defmodule Opus.Programs.Terminal do
   """
 
   use Prima.InstanceParticipant
-  use GenServer, restart: :temporary
+
+  # How long a program told its farewell is given to exit, and what the
+  # close of its session after it may take more before this process is
+  # killed.
+  @farewell_ms 8_000
+  @stop_ms @farewell_ms + 5_000
+
+  use GenServer, restart: :temporary, shutdown: @stop_ms
 
   require Prima.TestSeam
 
@@ -146,6 +164,14 @@ defmodule Opus.Programs.Terminal do
   @spec read_bytes() :: pos_integer()
   def read_bytes, do: @read_bytes
 
+  @doc "How long a program told its session's farewell is given to exit (moduledoc)."
+  @spec farewell_ms() :: pos_integer()
+  def farewell_ms, do: @farewell_ms
+
+  @doc "How long a holder of a session with a farewell may take to stop, its close among it."
+  @spec stop_ms() :: pos_integer()
+  def stop_ms, do: @stop_ms
+
   @doc false
   def start_link(args),
     do: GenServer.start_link(__MODULE__, args, name: Keyword.fetch!(args, :name))
@@ -164,7 +190,7 @@ defmodule Opus.Programs.Terminal do
     |> Enum.flat_map(fn {pid, held} ->
       if Prima.Instance.same?(held, instance), do: [pid], else: []
     end)
-    |> Opus.Programs.stop_holders()
+    |> Opus.Programs.stop_holders(@stop_ms)
   end
 
   @impl true
@@ -245,6 +271,7 @@ defmodule Opus.Programs.Terminal do
        argv: Keyword.fetch!(args, :argv),
        by: Keyword.fetch!(args, :by),
        held_by: watch(Keyword.get(args, :held_by)),
+       farewell: Keyword.get(args, :farewell),
        rows: Keyword.fetch!(args, :rows),
        cols: Keyword.fetch!(args, :cols),
        started_at: DateTime.utc_now(),
@@ -448,7 +475,7 @@ defmodule Opus.Programs.Terminal do
   # A close, however it was asked: the ending said is what the box
   # answered, to every attached process alike, and never before it did.
   defp carry_out_close(state) do
-    state = stop_reader(state)
+    state = state |> fare_well() |> stop_reader()
 
     {answer, reason} =
       case close_session(state) do
@@ -659,7 +686,7 @@ defmodule Opus.Programs.Terminal do
   # The fast path: the box closes what a holder leaves however it ends.
   @impl true
   def terminate(_reason, state) do
-    _ = stop_reader(state)
+    state = state |> fare_well() |> stop_reader()
     if state.session, do: close_session(state)
     if state.grant, do: Opus.Programs.release(state.owner)
     :ok
@@ -806,6 +833,43 @@ defmodule Opus.Programs.Terminal do
   end
 
   defp close_session(state), do: Opus.Programs.box_close(state.lifetime)
+
+  # The program that runs is told its farewell, and what it prints until it
+  # exits is taken as any of its output is, and handed on whatever an
+  # attached process still owes: it is the last there is.
+  defp fare_well(%{farewell: words, session: session, reader: reader, ended: nil} = state)
+       when is_binary(words) and session != nil and reader != nil do
+    until = System.monotonic_time(:millisecond) + @farewell_ms
+
+    with {:ok, _running} <- Session.input(state.grant, session, words, @farewell_ms) do
+      state = seen_out(state, until)
+      handed = Map.new(state.subscribers, fn {pid, s} -> {pid, hand(state, pid, s)} end)
+      %{state | subscribers: handed}
+    else
+      {:error, _unreached} -> state
+    end
+  end
+
+  defp fare_well(state), do: state
+
+  defp seen_out(%{reader: reader} = state, until) do
+    receive do
+      {:read, %Output{} = output, true, _ended_by, _exit_code} ->
+        send(reader, :taken)
+        state |> output(output) |> seen_out(until)
+
+      {:read, %Output{} = output, false, _ended_by, _exit_code} ->
+        output(state, output)
+
+      {:read_failed, _reason} ->
+        state
+
+      {:EXIT, ^reader, _reason} ->
+        %{state | reader: nil}
+    after
+      max(until - System.monotonic_time(:millisecond), 0) -> state
+    end
+  end
 
   defp stop_reader(%{reader: nil} = state), do: state
 

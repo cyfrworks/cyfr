@@ -18,8 +18,9 @@ defmodule PrismWeb.ShellLive.BrowserLive do
   its own pid while it has and nil otherwise, after the render that
   changes it): the window around it stands only while it does.
 
-  While the person's browser holds a window for this thread it offers to
-  show it; nothing comes before they ask, which they do by its button or
+  While this thread has a window in the person's browser, or kept the tabs
+  of one that closed, which showing it opens again, it offers to show it
+  (`Opus.Browser.window?/4`); nothing comes before they ask, which they do by its button or
   by opening the window from the dock (the shell's `:browser_opened`).
   Asking is `browser.watch`
   through the gate as the person, from this view's own process, which the
@@ -97,13 +98,13 @@ defmodule PrismWeb.ShellLive.BrowserLive do
 
   defp shown?(assigns), do: assigns.window? or assigns.stream != nil
 
-  # Whether the person's browser holds a window for this thread now.
+  # Whether this thread has a window to show now.
   defp read_window(%{assigns: %{context: ctx, thread_id: id}} = socket) when is_binary(id),
     do:
       assign(
         socket,
         :window?,
-        id in Opus.Browser.windows(ctx.instance, ctx.athanor_id, ctx.user_id)
+        Opus.Browser.window?(ctx.instance, ctx.athanor_id, ctx.user_id, id)
       )
 
   defp read_window(socket), do: socket
@@ -252,13 +253,8 @@ defmodule PrismWeb.ShellLive.BrowserLive do
   # The watch is no more use: it ends, and the page offers to begin again.
   defp broken(socket), do: socket |> stop() |> assign(:stream, ended(:screen_ended))
 
-  # A watch that another page took, or that its screen ended, leaves the
-  # browser as it was; any other end leaves no window to offer.
-  defp ended(socket, reason) when reason in [:replaced, :screen_ended],
-    do: socket |> forget() |> assign(:stream, ended(reason)) |> read_window()
-
   defp ended(socket, reason),
-    do: socket |> forget() |> assign(:window?, false) |> assign(:stream, ended(reason))
+    do: socket |> forget() |> assign(:stream, ended(reason)) |> read_window()
 
   defp forget(%{assigns: %{monitor: monitor}} = socket) do
     if monitor, do: Process.demonitor(monitor, [:flush])
@@ -280,13 +276,14 @@ defmodule PrismWeb.ShellLive.BrowserLive do
     do: {:ended, "This thread was archived or deleted, and its window in Aqua's browser closed."}
 
   defp ended(:screen_ended), do: {:ended, "Aqua's browser stopped showing here. Show it again."}
+  defp ended(:too_many_windows), do: {:ended, Aqua.browser_too_many_windows()}
   defp ended({:driver, _code, sentence}), do: {:ended, sentence}
 
   defp ended({:ended, {:ended_by, cause}}),
     do: {:ended, Prima.Refusal.message({:memory, "Aqua's browser", cause})}
 
   defp ended(_stopped),
-    do: {:ended, "Aqua's browser stopped. It starts again when Aqua next uses it."}
+    do: {:ended, "Aqua's browser stopped. It starts again when it is next used."}
 
   # ============================================================================
   # Render

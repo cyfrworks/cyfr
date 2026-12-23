@@ -5,6 +5,7 @@
   "max_to_driver": 8388608,
   "max_response": 16777216,
   "end_ms": 8000,
+  "page_host": "cyfr.invalid",
   "screen": {
     "part_bytes": 16384,
     "in_flight": 4
