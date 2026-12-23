@@ -3,7 +3,9 @@
 
 defmodule PrismWeb.AquaLive.RestoreComponent do
   @moduledoc """
-  The shipped files: what the server brought, and the way back to it. Two
+  System prompt and reset, the last section of Aqua's page: the soul's
+  prompt, whose editor the roster holds (`PrismWeb.AquaLive.AgentsComponent`),
+  and the way back to the files the server brought. Two
   restores, two confirms — the first reverts edited copies of what ships
   and keeps what the athanor made (`aqua.reset` with `all` false); the
   second also deletes every crew member the athanor made (`all` true).
@@ -19,7 +21,8 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
   import PrismWeb.AquaLive.Section
 
   @impl true
-  def mount(socket), do: {:ok, socket |> assign(:reset_result, nil) |> assign(:loaded, false)}
+  def mount(socket),
+    do: {:ok, assign(socket, reset_result: nil, loaded: false, soul: nil, prompt_said: nil)}
 
   @impl true
   # The ask card's yes (`PrismWeb.SystemLayer.ask/3`): the act it named.
@@ -114,33 +117,59 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
   @impl true
   def render(assigns) do
     ~H"""
-    <div id="aqua-restore-section" phx-target={@myself} class="space-y-3">
-      <.section_flash flash={@flash} target={@myself} />
-      <section
-        :if={@loaded}
-        id="aqua-restore"
-        class="rounded-lg border border-border-default bg-surface-raised p-4 space-y-3"
-      >
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h4 class="text-note font-medium text-text-primary">Shipped files</h4>
-            <p class="text-label text-text-muted">
-              Aqua's own file and your rules file, aqua/rules.md, come with CYFR. Restoring puts an edited copy of either back to what shipped; crew members this athanor made are kept, and so are your packs of scrolls.
-            </p>
-          </div>
-          <button
-            type="button"
-            phx-click="ask_restore_shipped"
-            phx-target={@myself}
-            class={["shrink-0", button_class("secondary", "sm")]}
+    <div id="aqua-restore-section" phx-target={@myself}>
+      <.details_fold id="aqua-prompt" heading summary="System prompt and reset">
+        <.section_flash flash={@flash} target={@myself} />
+        <div class="divide-y divide-border-default">
+          <.row
+            :if={@soul}
+            title="System prompt"
+            words="The instructions Aqua follows in every thread."
           >
-            Restore shipped files
-          </button>
+            <button
+              type="button"
+              phx-click="editor_edit_prompt"
+              phx-target="#aqua-agents"
+              phx-value-name={@soul}
+              class={button_class("secondary", "sm")}
+            >
+              Edit prompt
+            </button>
+            <:said><.notice said={@prompt_said} /></:said>
+          </.row>
+          <.row
+            title="Restore shipped files"
+            words="Puts Aqua's own file and your rules file, aqua/rules.md, back to what shipped. The crew you made and your packs of scrolls are kept."
+          >
+            <button
+              :if={@loaded}
+              type="button"
+              phx-click="ask_restore_shipped"
+              phx-target={@myself}
+              class={button_class("secondary", "sm")}
+            >
+              Restore
+            </button>
+          </.row>
+          <.row
+            title="Reset and delete crew"
+            words="Restores the shipped files and deletes every crew member made here. About you, your packs of scrolls and what Aqua may use are kept."
+          >
+            <button
+              :if={@loaded}
+              type="button"
+              phx-click="ask_restore_all"
+              phx-target={@myself}
+              class={button_class("danger", "sm")}
+            >
+              Reset and delete
+            </button>
+          </.row>
         </div>
         <div
           :if={@reset_result}
           id="aqua-restore-result"
-          class="rounded-md border border-border-default bg-surface-base p-3 space-y-1 text-label"
+          class="mb-2 rounded-md border border-border-default bg-surface-base p-3 space-y-1 text-label"
         >
           <div class="flex items-center justify-between gap-2">
             <span class="text-text-secondary">
@@ -173,21 +202,29 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
             <code :for={path <- @reset_result.kept} class="font-mono text-text-secondary mr-2">{path}</code>
           </p>
         </div>
-        <div class="border-t border-border-default pt-3 flex flex-wrap items-center justify-between gap-3">
-          <p class="text-label text-text-muted">
-            Or start over: revert every edited copy <em>and</em>
-            delete every crew member this athanor made. About you, your packs of scrolls, and what Aqua may use, are kept.
-          </p>
-          <button
-            type="button"
-            phx-click="ask_restore_all"
-            phx-target={@myself}
-            class={["shrink-0", button_class("danger", "sm")]}
-          >
-            Remove everything this athanor made too
-          </button>
+      </.details_fold>
+    </div>
+    """
+  end
+
+  attr :title, :string, required: true
+  attr :words, :string, required: true
+  slot :inner_block, required: true
+  slot :said
+
+  # One thing this section does: its name, what it does, its button, and
+  # what the press said under it.
+  defp row(assigns) do
+    ~H"""
+    <div class="space-y-1 py-3">
+      <div class="flex items-center justify-between gap-4">
+        <div class="min-w-0">
+          <h4 class="text-note font-medium text-text-primary">{@title}</h4>
+          <p class="max-w-prose-line text-label text-text-secondary">{@words}</p>
         </div>
-      </section>
+        <div class="shrink-0">{render_slot(@inner_block)}</div>
+      </div>
+      {render_slot(@said)}
     </div>
     """
   end

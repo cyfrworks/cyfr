@@ -10,7 +10,7 @@ defmodule Aqua.SeatTest do
   member chosen while a turn is open does not retarget it, recovery
   included, and the next turn runs on the new one, asking nothing; a
   member that does not stand
-  refuses Aqua's turn with the sentence Aqua's card says; a file that
+  refuses Aqua's turn with the sentence the Aqua page says; a file that
   names a brain of its own is refused; and the member Aqua runs on is
   still a worker under its own name, briefed as one, which asks nobody.
   """
@@ -708,7 +708,7 @@ defmodule Aqua.SeatTest do
   end
 
   # Each way the member can fail to stand, said as the turn refuses it
-  # and as Aqua's card says it (`aqua.get`'s `member_refusal`), one
+  # and as the Aqua page says it (`aqua.get`'s `member_refusal`), one
   # sentence (`Prima.Refusal`).
   test "a member that is unnamed, misnamed, gone, disabled or refused refuses Aqua's turn with its card's sentence",
        %{ctx: ctx, room: room, holder: holder} do
@@ -785,7 +785,7 @@ defmodule Aqua.SeatTest do
   end
 
   # A member whose brain is a program not installed here refuses Aqua's
-  # turn in the sentence Aqua's card says, naming the member, whose own
+  # turn in the sentence the Aqua page says, naming the member, whose own
   # card installs it.
   test "Aqua on a member whose program is not installed refuses with that member's sentence",
        %{ctx: ctx, room: room} do

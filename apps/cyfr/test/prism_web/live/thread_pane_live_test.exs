@@ -3124,7 +3124,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     end
 
     # Aqua with no crew member, or one that does not stand, has no model
-    # to connect: the pane says why in the sentence Aqua's card says and
+    # to connect: the pane says why in the sentence the Aqua page says and
     # its turn is refused with (`Prima.Refusal`), with the way to the
     # Aqua page.
     test "Aqua with no member, or one that does not stand, says why, never no model", %{
@@ -3624,13 +3624,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   end
 
   # The Aqua page's agents panel over the same: no model to install, no
-  # key to connect or change, on the soul's card.
+  # key to connect or change, on the default member's row.
   defp panel_reads_unread!(conn, athanor) do
     {panel, _html} = mount_athanor(conn, "/aqua", athanor)
-    assert has_element?(panel, "#aqua-card-aqua span", @model_unread)
-    refute has_element?(panel, "#aqua-card-aqua", "not installed here yet")
-    refute has_element?(panel, "#aqua-card-aqua button[phx-click=install_brain]")
-    refute has_element?(panel, "#aqua-card-aqua button[phx-click=open_consent]")
+    assert has_element?(panel, "#aqua-crew [data-default] span", @model_unread)
+    refute has_element?(panel, "#aqua-crew [data-default]", "not installed here yet")
+    refute has_element?(panel, "#aqua-crew [data-default] button[phx-click=install_brain]")
+    refute has_element?(panel, "#aqua-crew [data-default] button[phx-click=open_consent]")
   end
 
   describe "a model whose release cannot be read" do

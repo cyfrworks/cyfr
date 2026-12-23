@@ -124,10 +124,10 @@ defmodule PrismWeb.AquaSetupTest do
     view |> form("#aqua-card-scout-model", %{"value" => choice}) |> render_change()
 
     # The member Aqua runs on, chosen on its row, asks nothing either.
-    view |> form("#aqua-runs-on-form", %{"member" => "scout"}) |> render_change()
+    view |> element(~s(#aqua-card-scout [data-test="make-default"])) |> render_click()
 
     wait_until(
-      fn -> has_element?(view, ~s(#aqua-card-scout [data-test="aqua-runs-here"])) end,
+      fn -> has_element?(view, "#aqua-card-scout #aqua-default") end,
       10_000,
       "Aqua on scout"
     )
@@ -258,12 +258,10 @@ defmodule PrismWeb.AquaSetupTest do
     )
 
     # Chosen for Aqua, it asks nothing either.
-    view |> form("#aqua-runs-on-form", %{"member" => member}) |> render_change()
+    view |> element(card <> ~s( [data-test="make-default"])) |> render_click()
 
     wait_until(
-      fn ->
-        has_element?(view, card <> ~s( [data-test="aqua-runs-here"]), "Aqua runs on #{member}")
-      end,
+      fn -> has_element?(view, card <> " #aqua-default") end,
       10_000,
       "Aqua on #{member}"
     )

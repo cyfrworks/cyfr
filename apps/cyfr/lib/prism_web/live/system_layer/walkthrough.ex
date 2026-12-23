@@ -140,29 +140,30 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
 
   # Aqua's page: what is left of the first tour, and that page's own. What
   # Aqua runs on comes last, so that who has yet to set it up is left at it.
+  # A section's step goes to the section's own address, which opens it.
   @aqua [
     %{
-      place: "/aqua",
+      place: "/aqua#aqua-crew",
       target: "#aqua-crew",
       title: "The crew",
       words: "Helpers Aqua hands jobs to, each with its own model and what it is good at."
     },
     %{
-      place: "/aqua",
+      place: "/aqua#aqua-remembers",
       target: "#aqua-remembers",
       title: "What Aqua remembers",
       words:
         "What you tell it about yourself, which you can edit, and the notes it keeps, which you can read or forget."
     },
     %{
-      # The part's own address, which opens it.
       place: PrismWeb.Nav.address("aqua_tools"),
       target: "#aqua-permissions",
       title: "Tool Permissions",
       words: "Choose what Aqua and its crew may use, and whether Aqua asks first."
     },
     %{
-      place: "/aqua",
+      # The default member's mark, which stands once Aqua is set up.
+      place: "/aqua#aqua-default",
       target: "#aqua-step-connect",
       # Said away from the page, whose own turns are said on it.
       title: "Aqua is ready",
@@ -186,23 +187,23 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
         },
         %{
           when: ~s(#aqua-pill[data-state="waits"]),
-          target: "#aqua-runs-on",
+          target: "#aqua-crew [data-default]",
           title: "Aqua can't answer right now",
           words:
             "It is set up, and the reason stands here. If the page says “No answer”, press Refresh. If it says “Needs sign-in”, press Sign in."
         },
         %{
           when: ~s(#aqua-pill[data-state="asking"]),
-          target: "#aqua-runs-on",
+          target: "#aqua-crew [data-default]",
           title: "Asking what Aqua runs on",
           words: "The page is waiting for it to say how it stands. Its answer shows here."
         },
         %{
           when: ~s(#aqua-pill[data-state="ready"]),
-          target: "#aqua-runs-on",
+          target: "#aqua-crew [data-default]",
           title: "Aqua is ready",
           words:
-            "It runs on the crew member named here, whose program or key answers you. With more than one, you can change it here."
+            "It runs on the crew member marked Default, whose program or key answers you. With more than one, press Make default on another to change it."
         }
       ]
     }

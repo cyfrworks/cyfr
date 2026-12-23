@@ -230,7 +230,7 @@ defmodule Aqua.Files.AgentTest do
     assert {:ok, %{member: nil}} =
              AquaAgent.parse("aqua", "---\ntitle: Aqua\nmember: \"\"\n---\n\nprompt\n")
 
-    # A name no crew member can have is kept as written, for Aqua's card to
+    # A name no crew member can have is kept as written, for the Aqua page to
     # say so (`seated/2`); a value that is not text is no name at all.
     for invalid <- ["aqua", "Not A Name"] do
       assert {:ok, %{member: ^invalid}} =
@@ -243,7 +243,7 @@ defmodule Aqua.Files.AgentTest do
              AquaAgent.parse("aqua", "---\nmember: 7\n---\n\nprompt\n")
 
     assert Prima.AgentRef.seat_has_brain() =~ "aqua/aqua.md"
-    assert Prima.AgentRef.seat_has_brain() =~ "choose the crew member Aqua runs on"
+    assert Prima.AgentRef.seat_has_brain() =~ "press Make default on the crew member"
   end
 
   # Seated, the soul takes its member's brain, model and options and

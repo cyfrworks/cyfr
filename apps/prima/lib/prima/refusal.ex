@@ -958,25 +958,25 @@ defmodule Prima.Refusal do
     do:
       {:setup_required,
        "Aqua's file names #{member} as the crew member it runs on, a name no crew member " <>
-         "can have — choose one on Aqua's card on the Aqua page"}
+         "can have — on the Aqua page, press Make default on one of your crew"}
 
   defp row({:aqua_runs_on, :missing, member}) when is_binary(member),
     do:
       {:setup_required,
-       "Aqua is set to run on #{member}, which is not in the crew — on the Aqua page, say " <>
-         "which crew member Aqua runs on, making one if there is none"}
+       "Aqua is set to run on #{member}, which is not in the crew — on the Aqua page, press " <>
+         "Make default on a crew member, making one if there is none"}
 
   defp row({:aqua_runs_on, :disabled, member}) when is_binary(member),
     do:
       {:setup_required,
-       "Aqua runs on #{member}, which is disabled — enable it on its card, or choose another " <>
-         "crew member on Aqua's card on the Aqua page"}
+       "Aqua runs on #{member}, which is disabled — enable it on the Aqua page, or press Make " <>
+         "default there on another crew member"}
 
   defp row({:aqua_runs_on, :refused, member}) when is_binary(member),
     do:
       {:setup_required,
        "Aqua runs on #{member}, whose file is refused — the Aqua page says what to change " <>
-         "in it, or choose another crew member on Aqua's card there"}
+         "in it, or press Make default there on another crew member"}
 
   # A crew member whose brain cannot take a job yet (`Aqua.Crew.ready/2`):
   # the sentence says what the person does about it.

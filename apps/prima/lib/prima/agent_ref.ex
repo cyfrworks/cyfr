@@ -83,7 +83,7 @@ defmodule Prima.AgentRef do
       "Aqua's file still names a brain of its own, and Aqua now runs on a crew member you " <>
         "choose, so Aqua can't answer. In Files, open aqua/aqua.md and delete its " <>
         "`brain_ref`, `program`, `model` and `options` lines, then on " <>
-        "the Aqua page choose the crew member Aqua runs on."
+        "the Aqua page press Make default on the crew member Aqua should run on."
 
   @doc """
   The sentence a person reads where the soul's file is refused for an

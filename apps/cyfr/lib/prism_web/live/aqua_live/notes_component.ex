@@ -3,9 +3,9 @@
 
 defmodule PrismWeb.AquaLive.NotesComponent do
   @moduledoc """
-  The page the soul reads first — `about-you`, pinned through the `notes`
-  tool — and the notes
-  kept here out of the threads. Both are written through the tool Aqua
+  What Aqua remembers, a section of Aqua's page: the page the soul reads
+  first — `about-you`, pinned through the `notes` tool — and the notes
+  kept here out of the threads, with one line that says what is kept. Both are written through the tool Aqua
   calls in a thread, so one gate answers for both; a write here
   changes nothing another section shows, so the section reloads itself.
 
@@ -259,6 +259,38 @@ defmodule PrismWeb.AquaLive.NotesComponent do
   defp about_title("about-you"), do: "About you"
   defp about_title(_page), do: "About us"
 
+  # The section's line: what is kept here, then what is amiss with it.
+  defp line_words([], []), do: "Nothing yet"
+
+  defp line_words(kept, amiss) do
+    assigns = %{kept: Enum.join(kept, ", "), amiss: Enum.join(amiss, ", ")}
+    assigns = Map.put(assigns, :both?, kept != [] and amiss != [])
+
+    ~H"""
+    {@kept}{if @both?, do: " · "}<span class="text-status-warning">{@amiss}</span>
+    """
+  end
+
+  # The page once it says something, and how many notes, "+" where more
+  # remain.
+  defp kept_words(%{notes: notes, notes_next: next} = assigns) do
+    count =
+      "#{length(notes)}#{if next, do: "+"} #{if length(notes) == 1, do: "note", else: "notes"}"
+
+    if(assigns.about != "", do: [about_title(assigns.pinned_name)], else: []) ++
+      if(notes != [], do: [count], else: [])
+  end
+
+  # What could not be read, and a page learnt in a thread since deleted.
+  defp amiss_words(%{about_note: note} = assigns) do
+    for {true, words} <- [
+          {assigns.about_unread != nil, about_title(assigns.pinned_name) <> " could not be read"},
+          {assigns.notes_unread != nil, "Notes could not be read"},
+          {note != nil and note[:from_deleted_thread] == true, "needs attention"}
+        ],
+        do: words
+  end
+
   defp by_aqua?(%{kept_by: by}), do: by == Prima.Author.agent()
   defp by_aqua?(_note), do: false
 
@@ -279,134 +311,127 @@ defmodule PrismWeb.AquaLive.NotesComponent do
   @impl true
   def render(assigns) do
     ~H"""
-    <div id="aqua-notes-section" phx-target={@myself} class="space-y-6">
-      <.section_flash flash={@flash} target={@myself} />
+    <div id="aqua-notes-section" phx-target={@myself}>
+      <.details_fold id="aqua-remembers" heading summary="What Aqua remembers">
+        <:line>
+          {if @loaded, do: line_words(kept_words(assigns), amiss_words(assigns))}
+        </:line>
+        <.section_flash flash={@flash} target={@myself} />
 
-      <%!-- The pinned page: what the soul reads first, every turn here.
+        <%!-- The pinned page: what the soul reads first, every turn here.
             Yours to write; the soul never edits it. This and the notes
             wait for the read: an empty list before it is not "nothing
             here", and must not say so. --%>
-      <section
-        :if={@loaded}
-        id="aqua-about"
-        class="rounded-lg border border-border-default bg-surface-raised p-4 space-y-2"
-      >
-        <div class="flex items-center justify-between gap-2">
-          <div>
-            <h4 class="text-note font-medium text-text-primary">{about_title(@pinned_name)}</h4>
-            <p class="text-label text-text-muted">
-              Read first on every turn here — up to {@pin_max_bytes} bytes. Aqua keeps it current; what you write here is yours.
-            </p>
-          </div>
-          <button
-            :if={not @about_editing? and @pinned_name != nil and is_nil(@about_unread)}
-            type="button"
-            phx-click="about_edit"
-            phx-target={@myself}
-            class={button_class("ghost", "sm")}
-          >
-            Edit
-          </button>
-        </div>
-        <form
-          :if={@about_editing?}
-          id="aqua-about-form"
-          phx-change="about_change"
-          phx-target={@myself}
-          phx-submit="about_save"
-          phx-target={@myself}
-          class="space-y-2"
-        >
-          <textarea
-            name="content"
-            rows="6"
-            phx-debounce="150"
-            class={["w-full", field_class()]}
-          >{@about_draft}</textarea>
+        <section :if={@loaded} id="aqua-about" class="space-y-2 pb-3">
           <div class="flex items-center justify-between gap-2">
-            <span
-              id="aqua-about-bytes"
-              class={[
-                "text-label",
-                if(byte_size(@about_draft) > @pin_max_bytes,
-                  do: "text-status-error",
-                  else: "text-text-muted"
-                )
-              ]}
-            >
-              {byte_size(@about_draft)} / {@pin_max_bytes} bytes
-            </span>
-            <div class="flex items-center gap-2">
-              <button
-                type="button"
-                phx-click="about_cancel"
-                phx-target={@myself}
-                class={button_class("ghost", "sm")}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                class={button_class("primary", "sm")}
-              >
-                Pin
-              </button>
+            <div>
+              <h4 class="text-note font-medium text-text-primary">{about_title(@pinned_name)}</h4>
+              <p class="text-label text-text-muted">
+                Read first on every turn here — up to {@pin_max_bytes} bytes. Aqua keeps it current; what you write here is yours.
+              </p>
             </div>
+            <button
+              :if={not @about_editing? and @pinned_name != nil and is_nil(@about_unread)}
+              type="button"
+              phx-click="about_edit"
+              phx-target={@myself}
+              class={button_class("ghost", "sm")}
+            >
+              Edit
+            </button>
           </div>
-        </form>
-        <p
-          :if={not @about_editing? and @about != "" and by_aqua?(@about_note)}
-          id="aqua-about-by"
-          class="text-label text-text-muted"
-        >
-          Written by Aqua. Edit it to make it yours.
-        </p>
-        <div
-          :if={(not @about_editing? and @about_note) && @about_note[:from_deleted_thread]}
-          id="aqua-about-deleted"
-          class="flex items-center justify-between gap-2 rounded-md bg-warning-surface px-2 py-1"
-        >
-          <span class="text-label text-status-warning">
-            Aqua learned this in a thread that has since been deleted.
-          </span>
-          <button
-            type="button"
-            phx-click="ask_about_remove"
+          <form
+            :if={@about_editing?}
+            id="aqua-about-form"
+            phx-change="about_change"
             phx-target={@myself}
-            class="rounded-full px-2 py-1 text-label text-status-warning hover:bg-warning-surface"
+            phx-submit="about_save"
+            phx-target={@myself}
+            class="space-y-2"
           >
-            Remove
-          </button>
-        </div>
-        <pre
-          :if={not @about_editing? and @about != ""}
-          class="whitespace-pre-wrap text-label text-text-secondary font-sans"
-        >{@about}</pre>
-        <p :if={@about_unread} id="aqua-about-unread" class="text-label text-status-error">
-          The page could not be read: {@about_unread}
-        </p>
-        <p
-          :if={not @about_editing? and @about == "" and is_nil(@about_unread)}
-          class="text-label text-text-muted"
-        >
-          Nothing pinned yet.
-        </p>
-      </section>
+            <textarea
+              name="content"
+              rows="6"
+              phx-debounce="150"
+              class={["w-full", field_class()]}
+            >{@about_draft}</textarea>
+            <div class="flex items-center justify-between gap-2">
+              <span
+                id="aqua-about-bytes"
+                class={[
+                  "text-label",
+                  if(byte_size(@about_draft) > @pin_max_bytes,
+                    do: "text-status-error",
+                    else: "text-text-muted"
+                  )
+                ]}
+              >
+                {byte_size(@about_draft)} / {@pin_max_bytes} bytes
+              </span>
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  phx-click="about_cancel"
+                  phx-target={@myself}
+                  class={button_class("ghost", "sm")}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  class={button_class("primary", "sm")}
+                >
+                  Pin
+                </button>
+              </div>
+            </div>
+          </form>
+          <p
+            :if={not @about_editing? and @about != "" and by_aqua?(@about_note)}
+            id="aqua-about-by"
+            class="text-label text-text-muted"
+          >
+            Written by Aqua. Edit it to make it yours.
+          </p>
+          <div
+            :if={(not @about_editing? and @about_note) && @about_note[:from_deleted_thread]}
+            id="aqua-about-deleted"
+            class="flex items-center justify-between gap-2 rounded-md bg-warning-surface px-2 py-1"
+          >
+            <span class="text-label text-status-warning">
+              Aqua learned this in a thread that has since been deleted.
+            </span>
+            <button
+              type="button"
+              phx-click="ask_about_remove"
+              phx-target={@myself}
+              class="rounded-full px-2 py-1 text-label text-status-warning hover:bg-warning-surface"
+            >
+              Remove
+            </button>
+          </div>
+          <pre
+            :if={not @about_editing? and @about != ""}
+            class="whitespace-pre-wrap text-label text-text-secondary font-sans"
+          >{@about}</pre>
+          <p :if={@about_unread} id="aqua-about-unread" class="text-label text-status-error">
+            The page could not be read: {@about_unread}
+          </p>
+          <p
+            :if={not @about_editing? and @about == "" and is_nil(@about_unread)}
+            class="text-label text-text-muted"
+          >
+            Nothing pinned yet.
+          </p>
+        </section>
 
-      <%!-- What was kept here, out of the threads. --%>
-      <details
-        :if={@loaded}
-        id="aqua-notes"
-        class="rounded-lg border border-border-default bg-surface-raised"
-        open={@notes != [] or @notes_unread != nil}
-      >
-        <summary class="cursor-pointer px-4 py-2 text-note font-medium text-text-primary">
-          Notes
-          <span class="text-label text-text-muted">
-            ({length(@notes)}{if @notes_next, do: "+"})
-          </span>
-        </summary>
-        <div class="border-t border-border-default px-4 py-2 space-y-2">
+        <%!-- What was kept here, out of the threads. --%>
+        <section
+          :if={@loaded}
+          id="aqua-notes"
+          class="space-y-2 border-t border-border-default pt-3"
+        >
+          <h4 class="text-note font-medium text-text-primary">Notes</h4>
           <p :if={@notes_unread} id="aqua-notes-unread" class="text-label text-status-error">
             The notes could not be read: {@notes_unread}
           </p>
@@ -463,8 +488,8 @@ defmodule PrismWeb.AquaLive.NotesComponent do
             <p class="text-label text-text-muted">{provenance_line(@note_open, @context.instance)}</p>
             <pre class="whitespace-pre-wrap text-label text-text-secondary font-sans">{@note_open.content}</pre>
           </div>
-        </div>
-      </details>
+        </section>
+      </.details_fold>
     </div>
     """
   end

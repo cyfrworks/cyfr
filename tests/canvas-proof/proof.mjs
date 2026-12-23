@@ -5144,16 +5144,16 @@ async function stepWalkthrough(page, name) {
         inSettings = up?.role?.value === "dialog" && up?.name?.value === "Aqua" && described !== "";
       }
       await cdp.detach();
-      // Advanced, folded, is the window's last stop: Tab goes on from it to
-      // the card and Shift+Tab comes back to it.
+      // System prompt and reset, folded, is the window's last stop: Tab goes
+      // on from it to the card and Shift+Tab comes back to it.
       const on = () => page.evaluate(() => document.activeElement.dataset.test || document.activeElement.closest("[id]").id);
       const order = [];
-      await page.focus('#aqua-permissions [data-test="permissions-press"]');
+      await page.focus("#aqua-permissions > summary");
       for (const key of ["Tab", "Tab", "Shift+Tab", "Shift+Tab"]) {
         await page.keyboard.press(key);
         order.push(await on());
       }
-      tabs = JSON.stringify(order) === JSON.stringify(["aqua-advanced", "walkthrough-back", "aqua-advanced", "permissions-press"]);
+      tabs = JSON.stringify(order) === JSON.stringify(["aqua-prompt", "walkthrough-back", "aqua-prompt", "aqua-permissions"]);
     }
     if (n === 3) {
       // The page beside the card is the person's: a tab of the strip takes
