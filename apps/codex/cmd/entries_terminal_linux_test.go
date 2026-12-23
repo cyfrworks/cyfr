@@ -76,6 +76,7 @@ func TestInspect_AtATerminalTakesTheNewestVersionHeld(t *testing.T) {
 	// and the inspect its declared answer, which ignores a field it does
 	// not name.
 	text := contractAnswer(t, "entry.inspect", "entry", "least", map[string]any{"total": 3,
+		"offered": []any{},
 		"entries": declaredRows(t, "entry.list", "rows", "entries",
 			map[string]any{"entry_ref": "r:acme.weather:1.0.0"},
 			map[string]any{"entry_ref": "r:acme.weather:2.0.0"},
