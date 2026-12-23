@@ -6,10 +6,12 @@
 package serve
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/admission"
+	"github.com/cyfr/locus/keeper/internal/cgroup"
 	"github.com/cyfr/locus/keeper/internal/vm"
 )
 
@@ -152,33 +154,60 @@ func (s *server) tendMemory(m *machine) {
 // The bound follows what the VM holds itself, read again as soon as the VMM
 // passes it: the thread that writes the disk also gives back what the guest
 // frees, so a VM held to its own memory could not give any back.
+//
+// What fails of it is said once, until all of it works again, and tried
+// again each slowEvery, the last bound standing meanwhile. It ends no VM:
+// what a VM may hold is tendMemory's to keep, and the pool's end the
+// kernel's.
 func (s *server) slowWrites(m *machine) {
-	alarm, err := m.vm.Alarm()
-	if err != nil {
-		s.memoryLost(m, err)
-		return
-	}
-	defer alarm.Close()
-	for {
-		// A reading that fails leaves the bound as it is.
-		if use, err := m.vm.Used(); err == nil {
-			s.mu.Lock()
-			files := s.ledger.Files(m.entry, use.Bytes)
-			s.mu.Unlock()
-			if err := m.vm.Slow(use.Bytes + files); err != nil {
-				s.memoryLost(m, err)
-				return
-			}
+	var alarm *cgroup.Alarm
+	defer func() {
+		if alarm != nil {
+			alarm.Close()
 		}
-		if err := alarm.Wait(slowEvery); err != nil {
-			s.memoryLost(m, err)
-			return
+	}()
+	failing := false
+	for {
+		var err error
+		if alarm == nil {
+			alarm, err = m.vm.Alarm()
+		}
+		if err = errors.Join(err, s.slow(m)); err == nil {
+			err = alarm.Wait(slowEvery)
+		}
+		if err != nil {
+			select {
+			case <-m.vm.Done():
+			case <-time.After(slowEvery):
+			}
 		}
 		select {
 		case <-m.vm.Done():
 			return
 		default:
 		}
+		if err != nil && !failing {
+			s.log.Warn("the bound on a person's VM's files is not followed, and is tried again each %s: %v", slowEvery, err)
+		}
+		failing = err != nil
+	}
+}
+
+// slow bounds m's files by what it holds now. The group of a VM that has
+// ended is not written to: its name may be another's by then.
+func (s *server) slow(m *machine) error {
+	use, err := m.vm.Used()
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	files := s.ledger.Files(m.entry, use.Bytes)
+	s.mu.Unlock()
+	select {
+	case <-m.vm.Done():
+		return nil
+	default:
+		return m.vm.Slow(use.Bytes + files)
 	}
 }
 

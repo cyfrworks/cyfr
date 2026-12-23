@@ -1380,8 +1380,7 @@ WRITTEN = 2048 * MIB
 
 def two_write_at_once(image):
     """Two people who each write a file larger than the pool at the same time keep their machines, whose writes are
-    slowed to what the disk takes: both files are whole, both VMs are the ones they were, and the pool had room
-    throughout."""
+    slowed to what the disk takes: both files are whole, and both VMs are the ones they were."""
     stack = wall_stack("writes", image)
     owners = [owner_of("vm-writes-a"), owner_of("vm-writes-b")]
     try:

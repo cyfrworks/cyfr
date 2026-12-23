@@ -351,7 +351,13 @@ func (l *Ledger) free(in map[*Entry]bool, now time.Time) uint64 {
 // files on the host, the cache of its person's disk: with every other VM an
 // equal part of what no one holds, and one part left for a start. It goes by
 // what each holds and not by what each may hold (Room), which together can
-// be more than W: what these leave each VM to hold together never is.
+// be more than W. Each VM's is of its own last look, so for as long as those
+// are apart (slowEvery) all of them can together be more than is free: the
+// part left, the next look and W's own bound hold that.
+//
+// bytes is no reading of the VM's (Read): looks come as often as its VMM is
+// slowed, and a VM read more often than its sessions is counted the
+// processor time that is theirs.
 func (l *Ledger) Files(m *Entry, bytes uint64) uint64 {
 	m.holding = bytes
 	in, held, parts := l.inFloor(), l.floor(), uint64(1)

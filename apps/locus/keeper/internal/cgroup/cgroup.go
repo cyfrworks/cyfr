@@ -623,9 +623,6 @@ func (g *Group) Slow(bytes uint64) error {
 	return os.WriteFile(filepath.Join(g.path, "memory.high"), []byte(strconv.FormatUint(bytes, 10)), 0o644)
 }
 
-// Alarm tells of the group's memory events (OpenAlarm).
-func (g *Group) Alarm() (*Alarm, error) { return OpenAlarm(g.path) }
-
 // Cause is what the kernel's out-of-memory killer killed processes of a
 // group for.
 type Cause int

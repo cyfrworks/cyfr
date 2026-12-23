@@ -30,6 +30,9 @@ func OpenAlarm(dir string) (*Alarm, error) {
 	return a, nil
 }
 
+// Alarm is the group's.
+func (g *Group) Alarm() (*Alarm, error) { return OpenAlarm(g.path) }
+
 // seen reads the events, which the next one is told from.
 func (a *Alarm) seen() error {
 	if _, err := unix.Pread(a.fd, make([]byte, 512), 0); err != nil {

@@ -2058,23 +2058,26 @@ const sent = surface => location.pathname.endsWith('/local/kind') ? `Promise.rac
   fetch('https://example.com/?kind-${surface}-${token}', {mode: 'no-cors'}).catch(() => {})])` : 'Promise.resolve()';
 const blob = source => URL.createObjectURL(new Blob([source], {type: 'text/javascript'}));
 const bounded = p => Promise.race([p, new Promise(r => setTimeout(() => r('timeout'), 8000))]);
-const nested = `${sent('nested')}.then(() => postMessage(${READ}))`;
-const dedicated = `const s = ${sent('dedicated')}, n = new Worker(${JSON.stringify(blob(nested))});
-  const tell = nested => s.then(() => postMessage({own: ${READ}, nested}));
+const nested = `const s = ${sent('nested')}, read = ${READ}; s.then(() => postMessage(read))`;
+const dedicated = `const s = ${sent('dedicated')}, own = ${READ}, n = new Worker(${JSON.stringify(blob(nested))});
+  const tell = nested => s.then(() => postMessage({own, nested}));
   n.onmessage = e => tell(e.data); n.onerror = () => tell('error')`;
 const sharedSource = `onconnect = e => { const s = ${sent('shared')}; navigator.userAgentData.getHighEntropyValues(['architecture',
-  'bitness', 'formFactors', 'fullVersionList', 'uaFullVersion']).then(hints => s.then(() => e.ports[0].postMessage(Object.assign(${READ}, {hints})))) }`;
+  'bitness', 'formFactors', 'fullVersionList', 'uaFullVersion']).then(hints => { const read = Object.assign(${READ}, {hints});
+  s.then(() => e.ports[0].postMessage(read)) }) }`;
 const worker = await bounded(new Promise(r => { const w = new Worker(blob(dedicated)); w.onmessage = e => r(e.data); w.onerror = () => r('error') }));
 const shared = await bounded(new Promise(r => { const w = new SharedWorker(blob(sharedSource)); w.port.onmessage = e => r(e.data); w.onerror = () => r('error') }));
 const frame = await bounded(new Promise(r => {
   addEventListener('message', function on(e) { if (e.data && e.data.frame) { removeEventListener('message', on); r(e.data.frame) } });
-  const f = document.createElement('iframe'); f.srcdoc = `<script>${sent('frame')}.then(() => parent.postMessage({frame: ${READ}}, '*'))<\/script>`;
+  const f = document.createElement('iframe');
+  f.srcdoc = `<script>const s = ${sent('frame')}, frame = ${READ}; s.then(() => parent.postMessage({frame}, '*'))<\/script>`;
   document.body.append(f) }));
 const xframe = await bounded(new Promise(r => {
   addEventListener('message', function on(e) { if (e.data && e.data.xframe) { removeEventListener('message', on); r(e.data.xframe) } });
   const f = document.createElement('iframe'); f.sandbox = 'allow-scripts';
-  f.srcdoc = `<script>${sent('xframe')}.then(() => parent.postMessage({xframe: ${READ}}, '*'))<\/script>`; document.body.append(f) }));
-await eval(sent('page'));
+  f.srcdoc = `<script>const s = ${sent('xframe')}, xframe = ${READ}; s.then(() => parent.postMessage({xframe}, '*'))<\/script>`;
+  document.body.append(f) }));
+const s = eval(sent('page'));
 const width = font => { const x = document.createElement('canvas').getContext('2d'); x.font = '32px ' + font;
   return x.measureText('Hamburgefonstiv 0123').width };
 const coloured = () => { const c = document.createElement('canvas'); c.width = c.height = 48; const x = c.getContext('2d');
@@ -2084,10 +2087,11 @@ const coloured = () => { const c = document.createElement('canvas'); c.width = c
   return false };
 const d = navigator.userAgentData; const high = d ? await d.getHighEntropyValues(['architecture', 'bitness',
   'formFactors', 'fullVersionList', 'uaFullVersion']) : null;
-document.title = 'kind ' + JSON.stringify(Object.assign(eval(READ), {ua: navigator.userAgent, webdriver: navigator.webdriver,
+const title = 'kind ' + JSON.stringify(Object.assign(eval(READ), {ua: navigator.userAgent, webdriver: navigator.webdriver,
   brands: d ? d.brands : null, fullVersionList: high ? high.fullVersionList : null, hints: high, token,
   frame, xframe, worker: worker && worker.own, nested: worker && worker.nested, shared,
   dejavu: width('"DejaVu Sans", monospace') !== width('"No Such Face", monospace'), emoji: coloured()}));
+await s; document.title = title;
 })();</script>"""
 
 
@@ -2118,8 +2122,9 @@ function popup() { if (++clicks === 2) { navigated(window.open('https://example.
   w.document.write(`<script>const s = Promise.race([new Promise(r => setTimeout(r, 5000)),
     fetch('https://example.com/?kind-popup-${token}', {mode: 'no-cors'}).catch(() => {})]);
     navigator.userAgentData.getHighEntropyValues(['architecture', 'bitness', 'formFactors', 'fullVersionList',
-      'uaFullVersion']).then(hints => s.then(() => opener.postMessage({agent: navigator.userAgent,
-      brandNames: navigator.userAgentData.brands.map(b => b.brand), hints}, '*')))<\/script>`); w.document.close() }</script>"""
+      'uaFullVersion']).then(hints => { const read = {agent: navigator.userAgent,
+      brandNames: navigator.userAgentData.brands.map(b => b.brand), hints}; s.then(() => opener.postMessage(read, '*')) })<\/script>`);
+  w.document.close() }</script>"""
 
 
 HINTS = ("architecture", "bitness", "formFactors", "fullVersionList", "uaFullVersion")

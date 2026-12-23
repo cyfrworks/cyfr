@@ -17,15 +17,16 @@ import (
 
 // A guest keeps in its page cache what its sessions read or wrote, and on
 // the host that cache is the VMM's anonymous memory: the host's keeper
-// charges it to the person and cannot take it back, and the guest lets go
-// only of what passes the alarm of its keeper's group (keepMemory). Each
-// second the first process writes the guest's dirty pages out and drops its
-// clean page cache where a drop could take more than cacheFloor; free-page
-// reporting (vm's boot arguments) then returns the freed pages to the host
-// within seconds, so the person's VM is charged what its programs hold and its own
-// system, not the files they touched. A drop takes no page a process maps,
-// nor one written after the sync and still dirty, and it changes no file:
-// a read after it reads the person's disk again.
+// charges it to the person and cannot take it back. The guest's own kernel
+// takes it back from where the alarm of its keeper's group is (keepMemory),
+// and under that never. So each second the first process also writes the
+// guest's dirty pages out and drops its clean page cache where a drop could
+// take more than cacheFloor; free-page reporting (vm's boot arguments) then
+// returns the freed pages to the host within seconds, so the person's VM is
+// charged what its programs hold and its own system, not the files they
+// touched. A drop takes no page a process maps, nor one written after the
+// sync and still dirty, and it changes no file: a read after it reads the
+// person's disk again.
 const (
 	// cacheEvery is the time from the end of one pass to the start of the
 	// next: passes never overlap, and one held by a slow sync delays the

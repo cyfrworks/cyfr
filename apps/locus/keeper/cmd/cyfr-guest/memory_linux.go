@@ -36,8 +36,8 @@ import (
 // by the memory they see, so the host shows them more than they may touch.
 const (
 	// alarmAhead is how far beyond what is held the alarm is, what a fast
-	// program takes while an ask is answered, and so the most file cache the
-	// group keeps.
+	// program takes while an ask is answered, and so where the kernel begins
+	// to take the group's file cache back.
 	alarmAhead = 192 << 20
 	// askAhead is the least an ask is beyond what is held, or a quarter of
 	// that where it is more, so a large program asks no oftener than a
@@ -81,7 +81,8 @@ type held struct{ total, free, group, cache uint64 }
 
 func (h held) used() uint64 { return h.total - min(h.free, h.total) }
 
-// needs is what is held but for the file cache.
+// needs is what is held but for the file cache. Where a program maps tmpfs
+// pages, as much file cache is counted as held (droppable), and asked for.
 func (h held) needs() uint64 { return h.used() - min(h.cache, h.used()) }
 
 // in is the group's part of machine bytes: all but what lies outside it.

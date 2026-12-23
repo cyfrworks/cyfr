@@ -4,10 +4,15 @@
 package serve
 
 import (
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/cyfr/locus/keeper/internal/admission"
+	"github.com/cyfr/locus/keeper/internal/cgroup"
+	"github.com/cyfr/locus/keeper/internal/logx"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/vm"
 )
@@ -203,6 +208,106 @@ func TestAVMMIsSlowedBeyondItsVMsPartOfWhatNoOneHolds(t *testing.T) {
 				return vms[i].slowed == (holds+free)*mib
 			})
 		}
+	}
+}
+
+// boundVM is a VM whose files are bounded by what use and slow say, its
+// alarm opened by alarm.
+type boundVM struct {
+	*fakeVM
+	use   func() (cgroup.Use, error)
+	slow  func(bytes uint64) error
+	alarm func() (*cgroup.Alarm, error)
+}
+
+func (v boundVM) Used() (cgroup.Use, error)     { return v.use() }
+func (v boundVM) Slow(bytes uint64) error       { return v.slow(bytes) }
+func (v boundVM) Alarm() (*cgroup.Alarm, error) { return v.alarm() }
+
+// slowed runs slowWrites on a VM v makes of a fake one that holds 200 MiB,
+// and answers that one, what the keeper logs and slowWrites' end.
+func slowed(v func(f *fakeVM) guestVM) (*fakeVM, *lockedLog, <-chan struct{}) {
+	f := &fakeVM{used: 200 * mib, done: make(chan struct{})}
+	log, over := &lockedLog{}, make(chan struct{})
+	s := &server{ledger: admission.New(1024*mib, false), log: logx.NewWriter(log, "cyfr-locus", false)}
+	m := &machine{entry: admission.NewMachine("backends", "ath_a", nil), vm: v(f)}
+	s.ledger.Place(m.entry, time.Now())
+	go func() {
+		s.slowWrites(m)
+		close(over)
+	}()
+	return f, log, over
+}
+
+// A VM whose files cannot be bounded for a while, the bound's write or the
+// alarm failing, lives on: it is said once, and the VM is bounded and
+// followed again as soon as it can be.
+func TestAVMWhoseFilesCannotBeBoundedLivesOn(t *testing.T) {
+	for name, fails := range map[string]struct{ slow, alarm bool }{"the bound": {slow: true}, "the alarm": {alarm: true}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var tries atomic.Int32
+			broken := func(it bool) error {
+				if it && tries.Add(1) <= 2 {
+					return unix.ENOMEM
+				}
+				return nil
+			}
+			bounded := make(chan struct{}, 16)
+			f, log, over := slowed(func(f *fakeVM) guestVM {
+				return boundVM{fakeVM: f, use: f.Used, slow: func(uint64) error {
+					err := broken(fails.slow)
+					if err == nil && (fails.slow || tries.Load() > 2) {
+						bounded <- struct{}{}
+					}
+					return err
+				}, alarm: func() (*cgroup.Alarm, error) {
+					if err := broken(fails.alarm); err != nil {
+						return nil, err
+					}
+					return f.Alarm()
+				}}
+			})
+			select {
+			case <-bounded:
+			case <-over:
+				t.Fatal("a VM whose files could not be bounded is followed no more")
+			case <-time.After(20 * time.Second):
+				t.Fatal("the VM's files are not bounded once they can be")
+			}
+			if f.ended() {
+				t.Fatal("the VM was ended")
+			}
+			f.end(vm.EndOwnExit, cgroup.NotKilled)
+			<-over
+			if said := log.lines("is not followed"); len(said) != 1 {
+				t.Fatalf("said %d times: %q", len(said), said)
+			}
+		})
+	}
+}
+
+// A VM that ends while it is read is not bounded after: its group's name may
+// be another VM's by then.
+func TestAVMThatEndedAsItWasReadIsNotBounded(t *testing.T) {
+	reading, read := make(chan struct{}), make(chan struct{})
+	var bounded atomic.Int32
+	f, _, over := slowed(func(f *fakeVM) guestVM {
+		return boundVM{fakeVM: f, alarm: f.Alarm, use: func() (cgroup.Use, error) {
+			close(reading)
+			<-read
+			return f.Used()
+		}, slow: func(uint64) error {
+			bounded.Add(1)
+			return nil
+		}}
+	})
+	<-reading
+	f.end(vm.EndOwnExit, cgroup.NotKilled)
+	close(read)
+	<-over
+	if n := bounded.Load(); n != 0 {
+		t.Fatalf("bounded %d times after its end", n)
 	}
 }
 
