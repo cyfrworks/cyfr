@@ -1,0 +1,56 @@
+{
+  "name": "github-actions",
+  "publisher": "local",
+  "version": "1.0.0",
+  "description": "Watch GitHub Actions: how the checks (CI workflow runs) of a pull request, a branch, a commit or one run stand, and what ended since the last look, a failure at once and the rest when all have ended. Set watch on a schedule to follow them. A public repository needs no key.",
+  "needs": {
+    "github": {
+      "type": "api_key:github.com",
+      "reason": "to read a private repository's runs with your GitHub key, which needs to read Actions and pull requests alone",
+      "fields": ["GITHUB_TOKEN"],
+      "attach": {"in": "header", "name": "Authorization", "template": "Bearer {value}"},
+      "hosts": ["api.github.com"],
+      "required": false
+    }
+  },
+  "caps": {
+    "egress": {
+      "domains": ["api.github.com"],
+      "methods": ["GET"]
+    },
+    "storage": {
+      "paths": ["data/github-actions/watchers.json"],
+      "actions": ["read", "write"]
+    },
+    "limits": {
+      "timeout": "1m",
+      "max_memory_bytes": 67108864,
+      "max_request_size": 1048576,
+      "max_response_size": 5242880
+    }
+  },
+  "examples": {
+    "api#look": [
+      {
+        "name": "How main stands now",
+        "args": {"repository": "python/cpython", "follow": {"branch": "main"}}
+      },
+      {
+        "name": "How a pull request stands now",
+        "args": {"repository": "python/cpython", "follow": {"pull-request": 143000}}
+      }
+    ],
+    "api#watch": [
+      {
+        "name": "Follow main",
+        "description": "For a schedule of every two minutes named cpython main.",
+        "args": {"repository": "python/cpython", "follow": {"branch": "main"}, "watcher": "cpython main"}
+      },
+      {
+        "name": "Follow a pull request with your GitHub key",
+        "description": "For a schedule of every minute named pull request 143000. A private repository needs the key.",
+        "args": {"repository": "python/cpython", "follow": {"pull-request": 143000}, "watcher": "pull request 143000", "use-key": true}
+      }
+    ]
+  }
+}

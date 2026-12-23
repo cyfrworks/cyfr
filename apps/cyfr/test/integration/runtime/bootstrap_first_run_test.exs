@@ -80,8 +80,9 @@ defmodule Cyfr.BootstrapFirstRunTest do
 
     files = SeedBundle.local_unit!("r", "files")
     http = SeedBundle.local_unit!("r", "http")
+    actions = SeedBundle.local_unit!("r", "github-actions")
 
-    for unit <- brains ++ [files, http] do
+    for unit <- brains ++ [files, http, actions] do
       assert {:ok, _} = stage_and_register(ctx, unit), unit.rel
     end
 
@@ -111,6 +112,18 @@ defmodule Cyfr.BootstrapFirstRunTest do
     # The one reagent allowed plaintext says so explicitly.
     assert Enum.sort(http_auth.resources.egress.schemes) == ["http", "https"]
     assert Prima.Authority.limits(http_auth).rate_limit == %{requests: 60, window: "1m"}
+
+    actions_auth = root!(ctx, actions.ref)
+
+    # It reads GitHub's API alone and keeps one file of its own; its key is
+    # a need CYFR attaches, asked for only by a call that names it.
+    assert actions_auth.resources.egress.domains == ["api.github.com"]
+    assert actions_auth.resources.egress.methods == ["GET"]
+    assert actions_auth.resources.storage.paths == ["data/github-actions/watchers.json"]
+    assert Enum.sort(actions_auth.resources.storage.actions) == ["read", "write"]
+
+    assert {:ok, %{attach: attach}} = Blob.Edge.need(actions_auth.resources, "github")
+    assert attach
   end
 
   test "a needs-declaring reagent runs at once, and its read of its key asks the line for it",
