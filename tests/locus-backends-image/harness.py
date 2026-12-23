@@ -1265,7 +1265,8 @@ class Stack(imagesuite.Stack):
         out = []
         for line in listing(self.exec(script, target=target), "the process listing").splitlines():
             pid, sid, uids, eff, prm, bnd, nnp, cmd = line.split("|", 7)
-            if uids:
+            # The kernel gives the session of a process it is letting go as -1: it is no process to list.
+            if uids and sid != "-1":
                 sid = imagesuite.required(sid, r"[0-9]+", f"the session of process {pid}").group(0)
                 out.append({"pid": int(pid), "sid": int(sid), "uids": [int(u) for u in uids.split(",")],
                             "cap_eff": eff, "cap_prm": prm, "cap_bnd": bnd, "no_new_privs": nnp == "1",

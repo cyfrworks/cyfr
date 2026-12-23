@@ -107,6 +107,10 @@ class Processes(Stub):
             "pid": 4242, "sid": 4000, "uids": [1001] * 4, "cap_eff": "00000000000000e0", "cap_prm": "00000000000000e0",
             "cap_bnd": "00000000000000e0", "no_new_privs": False, "cmd": "beam.smp -- backend"}])
 
+    def test_a_process_the_kernel_lets_go_as_it_is_listed_is_not_listed(self):
+        ending = PROCESS_LINE.replace("4242|4000|", "4243|-1|")
+        listed = self.container(stdout=ending + PROCESS_LINE).processes()
+        self.assertEqual([process["pid"] for process in listed], [4242])
 
     def test_a_process_whose_session_did_not_read_fails_the_listing(self):
         with self.assertRaises(SystemExit) as failed:
