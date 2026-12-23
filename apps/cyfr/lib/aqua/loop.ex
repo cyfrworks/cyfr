@@ -207,7 +207,9 @@ defmodule Aqua.Loop do
   @doc """
   Run an accepted turn: take its slot on this process, start the turn
   with its pins under its athanor's standing, and loop. `opts`: `:ctx` (the actor's
-  external-plane context), `:turn_id`. Ends the turn itself on every
+  external-plane context), `:turn_id`, and `:brain`, told the program's row the
+  turn is pinned to, or nil, before that is asked anything: it ends another
+  brain's program in the thread, or refuses. Ends the turn itself on every
   outcome but a pause: `{:unwritten, result}` is an end that could not be
   written, which its caller settles as a loop's that died. A turn another
   process on this boot holds is
@@ -224,8 +226,11 @@ defmodule Aqua.Loop do
           {:ok, state} ->
             Aqua.Loop.Stream.announce_fence(state.spec.guest, state.turn)
 
-            case open_call(state) do
+            opened = with :ok <- brain_taken(state, opts[:brain]), do: open_call(state)
+
+            case opened do
               {:ok, state} -> conclude(state, loop(state))
+              {:halt, result, state} -> conclude(state, {result, state})
               {:error, :superseded} -> conclude(state, {:cancelled, state})
               {:error, reason} -> conclude(state, {{:failed, reason}, state})
             end
@@ -238,6 +243,15 @@ defmodule Aqua.Loop do
         end
       end
     end)
+  end
+
+  defp brain_taken(%State{spec: spec, turn: turn} = state, take) do
+    with true <- take != nil and asks_model?(spec.opening),
+         {:error, reason} <- take.(turn.program) do
+      harness_ended(state, reason)
+    else
+      _taken -> :ok
+    end
   end
 
   # A turn refused before it took its slot ends failed, saying why where
@@ -371,22 +385,6 @@ defmodule Aqua.Loop do
       refused ->
         Aqua.Slots.give_back(slot)
         refused
-    end
-  end
-
-  @doc """
-  Whether the turn `turn_id`, accepted and not yet started, is to run on another
-  brain than the program of the row `row`; false where that does not read.
-  """
-  @spec another_brain?(Context.t(), String.t(), String.t()) :: boolean()
-  def another_brain?(ctx, turn_id, row) do
-    with {:ok, %{program: nil} = turn} <- Tape.turn(ctx, turn_id),
-         {:ok, %{agent: %{program: name}}} when is_binary(name) <- snapshot(ctx, turn),
-         {:ok, %{row: its}} <- Aqua.Models.program(ctx, name) do
-      its != row
-    else
-      {:error, _unread} -> false
-      {:ok, its} -> Map.get(its, :program) != row
     end
   end
 

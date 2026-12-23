@@ -7475,9 +7475,9 @@ defmodule Arca.TurnStorage do
        ) do
     # Recorded under the identity of the request it answers, which the
     # asking turn wrote: never the answering turn's own, so a damaged
-    # child row still answers. A request gone with its room is answered
-    # by nobody.
-    case asked_by(athanor_id, turn.request_id) do
+    # child row still answers, though with no more than that turn's origin.
+    # A request gone with its room is answered by nobody.
+    case asked_by(athanor_id, turn) do
       {:ok, person_id, origin} ->
         reply!(
           actor,
@@ -7519,13 +7519,15 @@ defmodule Arca.TurnStorage do
   end
 
   # arca:db-raise-ok inside the caller's transaction
-  defp asked_by(athanor_id, request_id) do
+  defp asked_by(athanor_id, %Turn{request_id: request_id, origin: its}) do
     with %Message{} = row <-
            Arca.Repo.one(
              from(m in Message, where: m.athanor_id == ^athanor_id and m.id == ^request_id)
            ),
          %{"person_id" => person_id, "origin" => wire} when is_binary(person_id) <-
            Arca.ThreadStorage.payload(row),
+         wire =
+           if(its in Prima.Origin.spellings(), do: Prima.Origin.lesser(wire, its), else: wire),
          {:ok, origin} <- Prima.Origin.from_wire(wire) do
       {:ok, person_id, origin}
     else
