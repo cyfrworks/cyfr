@@ -1116,7 +1116,7 @@ defmodule PrismWeb.AquaLiveTest do
       view |> element(program <> ~s( [data-test="set-up"])) |> render_click()
       view |> element(~s([data-test="set-up-install"])) |> render_click()
       confirmed!(ctx, "programs.create")
-      assert [row] = rows(ctx, "claude-code")
+      row = row!(ctx, "claude-code")
       settled(fn -> has_element?(view, "#set-up-install", "Installing…") end, "the install")
       view |> element(close) |> render_click()
       settled(fn -> has_element?(view, program, "Installing…") end, "the row installing")
@@ -1181,7 +1181,7 @@ defmodule PrismWeb.AquaLiveTest do
       view |> element(program <> ~s( [data-test="set-up"])) |> render_click()
       view |> element(~s([data-test="set-up-install"])) |> render_click()
       confirmed!(ctx, "programs.create")
-      assert [row] = rows(ctx, "opencode")
+      row = row!(ctx, "opencode")
       installing = fn page -> has_element?(page, program, "Installing…") end
       settled(fn -> installing.(elsewhere) end, "known on the other screen")
 
@@ -1243,8 +1243,7 @@ defmodule PrismWeb.AquaLiveTest do
       view |> element(program <> ~s( [data-test="set-up"])) |> render_click()
       view |> element(~s([data-test="set-up-install"])) |> render_click()
       confirmed!(ctx, "programs.create")
-      settled(fn -> rows(ctx, "opencode") != [] end, "the row")
-      assert [row] = rows(ctx, "opencode")
+      row = row!(ctx, "opencode")
 
       view
       |> element(~s(#set-up-window button[phx-click="close"][aria-label="Close"]))
@@ -1323,8 +1322,7 @@ defmodule PrismWeb.AquaLiveTest do
       view |> element(program <> ~s( [data-test="set-up"])) |> render_click()
       view |> element(~s([data-test="set-up-install"])) |> render_click()
       confirmed!(ctx, "programs.create")
-      settled(fn -> rows(ctx, "opencode") != [] end, "the row")
-      [row] = rows(ctx, "opencode")
+      row = row!(ctx, "opencode")
 
       view
       |> element(~s(#set-up-window button[phx-click="close"][aria-label="Close"]))
@@ -7604,7 +7602,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       view |> element(~s([data-test="set-up-install"])) |> render_click()
       confirmed!(ctx, "programs.create")
-      assert [row] = rows(ctx, "claude-code")
+      row = row!(ctx, "claude-code")
 
       installed = fn ->
         has_element?(view, ~s(#set-up-install[data-done="true"])) and
@@ -9242,6 +9240,14 @@ defmodule PrismWeb.AquaLiveTest do
   defp rows(ctx, name) do
     {:ok, rows} = Arca.ProgramStorage.list(Sanctum.Context.actor(ctx))
     Enum.filter(rows, &(&1.name == name))
+  end
+
+  # The athanor's one program row of `name`, waited for: an install writes
+  # it just after its confirmation is used (`confirmed!/2`).
+  defp row!(ctx, name) do
+    settled(fn -> rows(ctx, name) != [] end, "the row")
+    assert [row] = rows(ctx, name)
+    row
   end
 
   # The one confirmation the page opened for `operation`, proven as the
