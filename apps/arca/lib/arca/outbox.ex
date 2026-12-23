@@ -45,7 +45,6 @@ defmodule Arca.Outbox do
   alias Arca.Schemas.{ConsumerReceipt, OutboxRecord}
 
   @consumers %{
-    "schedule_outcome" => ["schedule_notes"],
     "crew_request" => ["crew_delivery"],
     "crew_reply" => ["crew_delivery"],
     "workspace_open" => ["crew_delivery"],

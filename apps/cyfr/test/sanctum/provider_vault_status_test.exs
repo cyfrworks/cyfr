@@ -97,7 +97,7 @@ defmodule Sanctum.ProviderVaultStatusTest do
           kind: "r",
           name: "status-consumer",
           line: line,
-          declaration_digest: Sanctum.Questions.line_digest(line),
+          declaration_digest: Prima.Question.Line.digest(line),
           caller: "any",
           effect: "allow",
           vault_entry_id: bound_view.id,

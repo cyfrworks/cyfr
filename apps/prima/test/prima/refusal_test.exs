@@ -262,7 +262,7 @@ defmodule Prima.RefusalTest do
     {:not_addressable, :forbidden},
     {:not_in_a_turn, :forbidden},
     {{:stale, 3}, :stale},
-    {:aqua_line_by_person, :forbidden},
+    {:schedule_turns_by_person, :forbidden},
     {:schedule_by_reagent, :forbidden},
     {:schedule_turn_not_yours, :forbidden},
     {:schedule_by_page, :forbidden},

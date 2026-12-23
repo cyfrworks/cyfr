@@ -3188,7 +3188,7 @@ runtime_case() {
       ctx = %{console | origin: :interactive}
       set = fn line ->
         {:ok, _} = PrismWeb.Ops.call_tool(ctx, \"question.set\", %{\"publisher\" => \"local\",
-          \"name\" => \"files\", \"line\" => line, \"declaration_digest\" => Sanctum.Questions.line_digest(line),
+          \"name\" => \"files\", \"line\" => line, \"declaration_digest\" => Prima.Question.Line.digest(line),
           \"standing\" => %{\"effect\" => \"allow\", \"until\" => nil, \"caller\" => \"person\"}})
         line
       end

@@ -10,27 +10,8 @@ defmodule Prima.OutboxRecord do
   consumer: each consumer keeps its own receipt of what it did with it
   (`Arca.ConsumerReceipts`) and reads nothing but the snapshot.
 
-  The kinds are closed. `schedule_outcome` is a schedule's completed
-  occurrence (`schedule_outcome/1`): its source is the occurrence, its
-  revision the schedule's `updated_at` at the finish, read in the
-  finish's own transaction, and its snapshot holds:
-
-    * `output` — the run's output as the run stored it, already masked by
-      the close that answered it, JSON-encoded when it is not a string
-      and cut to `max_output_bytes/0` on a character boundary with
-      `truncated` set; nil when the schedule did not ask to keep it;
-    * `keep_outcome` and `note_name` — the schedule's choice at the
-      finish, the pair its stored metadata states (`keep_pair/1`);
-    * `schedule_revision` — the schedule's revision, the same instant as
-      the record's `source_revision`;
-    * `schedule_id` — the schedule the run fired under;
-    * `occurrence_id`, `execution_id` and `scheduled_for` — which run it
-      was, and the time it was due for, the order its outcomes land in;
-    * `note_revision_read` — the revision of the schedule's note as the
-      run read it (0 for no note), or `"absent"` for a run that read none.
-
-  `crew_request` is a hand-off to a crew member (`crew_request/1`): its
-  source is the request row (`message`), its revision the row's
+  The kinds are closed. `crew_request` is a hand-off to a crew member
+  (`crew_request/1`): its source is the request row (`message`), its revision the row's
   insertion instant, and its snapshot holds `room_thread_id` (the thread
   that asks), `request_id` (the request row), `member` (the crew member
   asked), `task`, `options` (the brain options set for the job, an
@@ -86,9 +67,8 @@ defmodule Prima.OutboxRecord do
   value is left out of the text and reads back as nil.
   """
 
-  @kinds ~w(schedule_outcome crew_request crew_reply workspace_open card_send canvas_send brain_forget)
-  @source_kinds ~w(schedule_occurrence message turn thread)
-  @max_output_bytes 64 * 1024
+  @kinds ~w(crew_request crew_reply workspace_open card_send canvas_send brain_forget)
+  @source_kinds ~w(message turn thread)
   # A reply is delivered as a message to the asking thread, so it is cut
   # to the one bound every message passes (`Aqua.Runner.Admission`).
   @max_reply_bytes 32 * 1024
@@ -122,10 +102,6 @@ defmodule Prima.OutboxRecord do
   @spec source_kinds() :: [String.t()]
   def source_kinds, do: @source_kinds
 
-  @doc "The cap on a `schedule_outcome` snapshot's `output`, in bytes."
-  @spec max_output_bytes() :: pos_integer()
-  def max_output_bytes, do: @max_output_bytes
-
   @doc "The cap on a `crew_reply` snapshot's `text`, in bytes."
   @spec max_reply_bytes() :: pos_integer()
   def max_reply_bytes, do: @max_reply_bytes
@@ -133,47 +109,6 @@ defmodule Prima.OutboxRecord do
   @doc "The outcomes a `crew_reply` may carry, a closed roster."
   @spec reply_outcomes() :: [String.t()]
   def reply_outcomes, do: @reply_outcomes
-
-  @doc """
-  The record of a completed schedule occurrence, from what the finish
-  read in its transaction: `occurrence` (`id`, `athanor_id`,
-  `scheduled_for`, `execution_id`, `note_revision_read`), `schedule`
-  (`id`, `updated_at`), the parsed `keep` pair `{keep_outcome,
-  note_name}` and the run's raw `output`, kept only when the schedule
-  asked to keep it.
-  """
-  @spec schedule_outcome(map()) :: t()
-  def schedule_outcome(%{
-        occurrence: %{id: occurrence_id, athanor_id: athanor_id} = occurrence,
-        schedule: %{id: schedule_id, updated_at: %DateTime{} = updated},
-        keep: {keep?, note_name},
-        output: output
-      })
-      when is_binary(occurrence_id) and is_binary(athanor_id) and athanor_id != "" and
-             is_binary(schedule_id) and is_boolean(keep?) do
-    revision = instant(updated)
-    {output, truncated?} = if keep?, do: output(output), else: {nil, false}
-
-    %__MODULE__{
-      source_kind: "schedule_occurrence",
-      source_id: occurrence_id,
-      source_revision: revision,
-      athanor_id: athanor_id,
-      kind: "schedule_outcome",
-      snapshot: %{
-        "output" => output,
-        "truncated" => truncated?,
-        "keep_outcome" => keep?,
-        "note_name" => if(keep?, do: note_name(note_name)),
-        "schedule_revision" => revision,
-        "schedule_id" => schedule_id,
-        "occurrence_id" => occurrence_id,
-        "execution_id" => Map.get(occurrence, :execution_id),
-        "scheduled_for" => instant(Map.fetch!(occurrence, :scheduled_for)),
-        "note_revision_read" => revision_read(Map.get(occurrence, :note_revision_read))
-      }
-    }
-  end
 
   @doc """
   The record of a hand-off to a crew member, from what the request's
@@ -402,53 +337,10 @@ defmodule Prima.OutboxRecord do
     :ok
   end
 
-  @doc """
-  The pair a schedule's stored metadata states, `{keep_outcome,
-  note_name}`: whether its outcome is kept and under which note name
-  (nil for the schedule's id), the pair a `schedule_outcome` snapshot
-  copies. Absent, empty or not a JSON object is `{false, nil}`, and so is
-  any `keep_outcome` but `true`; JSON that does not decode is
-  `{:error, :invalid_json}`.
-  """
-  @spec keep_pair(term()) :: {:ok, {boolean(), String.t() | nil}} | {:error, :invalid_json}
-  def keep_pair(metadata) do
-    with {:ok, stored} <- stored_metadata(metadata) do
-      case stored do
-        %{"keep_outcome" => true} = wants -> {:ok, {true, note_name(wants["note_name"])}}
-        _ -> {:ok, {false, nil}}
-      end
-    end
-  end
-
-  defp stored_metadata(%{} = decoded), do: {:ok, decoded}
-  defp stored_metadata(nil), do: {:ok, %{}}
-  defp stored_metadata(""), do: {:ok, %{}}
-
-  defp stored_metadata(json) when is_binary(json) do
-    case Prima.Json.decode(json) do
-      {:ok, %{} = decoded} -> {:ok, decoded}
-      {:ok, _other} -> {:ok, %{}}
-      {:error, :invalid_json} -> {:error, :invalid_json}
-    end
-  end
-
-  defp stored_metadata(_other), do: {:ok, %{}}
-
   @doc "Which source, at which revision, `record` is about."
   @spec source(t()) :: source()
   def source(%__MODULE__{} = record),
     do: Map.take(record, [:source_kind, :source_id, :source_revision])
-
-  @doc """
-  The revision a `schedule_outcome` snapshot says its run read the note
-  at, or `:absent` for a run that read none.
-  """
-  @spec note_revision_read(t()) :: non_neg_integer() | :absent
-  def note_revision_read(%__MODULE__{snapshot: %{"note_revision_read" => read}})
-      when is_integer(read) and read >= 0,
-      do: read
-
-  def note_revision_read(%__MODULE__{}), do: :absent
 
   @doc "The snapshot as the canonical JSON text it is stored as."
   @spec encode_snapshot(t()) :: {:ok, String.t()} | {:error, :unencodable}
@@ -495,17 +387,7 @@ defmodule Prima.OutboxRecord do
 
   def from_stored(_row), do: {:error, :unreadable}
 
-  defp revision_read(read) when is_integer(read) and read >= 0, do: read
-  defp revision_read(nil), do: "absent"
-
-  defp note_name(name) when is_binary(name) and name != "", do: name
-  defp note_name(_), do: nil
-
   defp instant(%DateTime{} = at), do: DateTime.to_iso8601(at)
-
-  defp output(nil), do: {nil, false}
-  defp output(text) when is_binary(text), do: cap(text, @max_output_bytes)
-  defp output(value), do: value |> Prima.Json.safe_encode() |> cap(@max_output_bytes)
 
   defp cap(text, max) when byte_size(text) <= max, do: {text, false}
   defp cap(text, max), do: {whole(binary_part(text, 0, max)), true}

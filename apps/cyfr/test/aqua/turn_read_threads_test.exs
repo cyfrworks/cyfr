@@ -1281,7 +1281,7 @@ defmodule Aqua.TurnReadThreadsTest do
         "local",
         name,
         line,
-        Sanctum.Questions.line_digest(line),
+        Prima.Question.Line.digest(line),
         %Prima.Question.Standing{effect: :allow, caller: {:agent, Prima.AgentRef.soul_name()}}
       )
 

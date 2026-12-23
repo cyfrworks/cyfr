@@ -21,7 +21,7 @@ defmodule Cyfr.Providers.Attention do
   | `confirmation` | the person's open confirmation of a sensitive change | its ref | the title its operation's words give it (`Prima.Operation`), "Add the program", or the operation's name if it declares none | opened | opened; confirmed, consumed, cancelled, voided or expired |
   | `question` | a reagent's open question to the person before an action (`Sanctum.Questions`) | its ref | the reagent's name and the action's title: "<name> wants to <title>" | opened | opened; answered, expired, or withdrawn with its run |
   | `failed_run` | the newest failed top-level run of a reference the person ran, that no later run of it ended after | the reference | the reference | its end | failed; the reference's next top-level run's end |
-  | `failed_schedule` | a schedule of the person whose latest ended occurrence failed or is uncertain | the schedule | its name | that occurrence's due time | failed; its next completed run or its deletion |
+  | `failed_schedule` | a schedule of the person whose latest ended occurrence failed or is uncertain, or whose news was told nobody | the schedule | its name | that occurrence's due time | failed; its next completed run, its next news told or an edit that drops it, or its deletion |
   | `file_offer` | an offer to the person, offered and unexpired | the offer | its first file's name | made | offered; accepted, declined, withdrawn or expired |
 
   A failed run is one item per reference, its `id` the exact reference the

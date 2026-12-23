@@ -2250,10 +2250,17 @@ defmodule Arca.Repo.Migrations.Baseline do
       # The workspace thread its fires join; none is the person's daily
       # thread current when it fires.
       add :thread_id, :string
-      # An Aqua line's chat its fires are asked beside: the room as JSON
-      # text, or "none" for one made beside no chat; written by the server
-      # from the making turn, never by a caller (`Opus.Schedules.Provider`).
+      # The chat its turns are asked beside: the room as JSON text, or
+      # "none" for one made beside no chat; written by the server from the
+      # making turn, never by a caller (`Opus.Schedules.Provider`).
       add :beside, :text
+      # Whether a reagent's news wakes the schedule's thread, the news that
+      # waits to be told, the last told, and why news was told nobody
+      # (`Arca.CronSchedule`).
+      add :wake, :boolean, null: false, default: false
+      add :news, :text
+      add :last_news, :text
+      add :untold, :text
       add :name, :string, null: false
       add :cron_expression, :string, null: false
       # A one-time schedule: its expression names one minute, it fires once
@@ -2261,7 +2268,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :once, :boolean, null: false, default: false
       add :reference, :string, null: false
       add :input, :text
-      add :metadata, :text
       add :status, :string, null: false, default: "active"
       add :last_run_at, :utc_datetime_usec
       add :next_run_at, :utc_datetime_usec
@@ -2334,18 +2340,14 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :once, :boolean, null: false, default: false
       add :state, :string, null: false
       # The run a reagent's fire admitted, or the turn an Aqua line's fire
-      # started: by which the fire's end, its recovery and its note's
-      # first read find the occurrence.
+      # started: by which the fire's end and its recovery find the
+      # occurrence.
       add :execution_id, :string
       add :turn_id, :string
       add :attempts, :integer, null: false, default: 0
       add :claimed_by, :string
       add :claimed_at, :utc_datetime_usec, null: false
       add :ended_at, :utc_datetime_usec
-      # The revision of the schedule's note as the run first read it, 0 when
-      # there was none; null while the run has read no note. The outcome's
-      # record copies it, so delivery never re-reads the note.
-      add :note_revision_read, :integer
     end
 
     check(:schedule_occurrences, occurrence_state)
@@ -2383,7 +2385,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       known(
         "consumer_receipts_outcome_known",
         "outcome",
-        ~w(applied superseded conflict refused)
+        ~w(applied superseded refused)
       )
 
     # What one consumer did with one source revision, written in the

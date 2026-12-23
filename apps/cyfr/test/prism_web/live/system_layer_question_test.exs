@@ -2606,7 +2606,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
           "local",
           "mailer",
           line,
-          Sanctum.Questions.line_digest(line),
+          Prima.Question.Line.digest(line),
           %Prima.Question.Standing{effect: :allow, caller: :person},
           %{vault_entry_id: allowed.id}
         )
@@ -2704,7 +2704,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
               "local",
               "mailer",
               line,
-              Sanctum.Questions.line_digest(line),
+              Prima.Question.Line.digest(line),
               %Prima.Question.Standing{effect: :allow, caller: :person},
               %{vault_entry_id: entry.id}
             )

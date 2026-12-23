@@ -867,7 +867,7 @@ defmodule Sanctum.QuestionsTest do
                  "local",
                  "mailer",
                  "credential key api.example.com",
-                 Questions.line_digest("credential key api.example.com"),
+                 Prima.Question.Line.digest("credential key api.example.com"),
                  %Prima.Question.Standing{effect: :allow, caller: :person},
                  %{vault_entry_id: theirs.id}
                )
@@ -1003,7 +1003,7 @@ defmodule Sanctum.QuestionsTest do
                  "local",
                  "mailer",
                  text,
-                 Questions.line_digest(text),
+                 Prima.Question.Line.digest(text),
                  %Prima.Question.Standing{effect: :allow, caller: :person},
                  %{vault_entry_id: kept.id}
                )
@@ -1040,7 +1040,7 @@ defmodule Sanctum.QuestionsTest do
         put!(
           person.ctx,
           Map.merge(
-            %{name: "mailer", line: text, declaration_digest: Questions.line_digest(text)},
+            %{name: "mailer", line: text, declaration_digest: Prima.Question.Line.digest(text)},
             attrs
           )
         )
@@ -1126,7 +1126,7 @@ defmodule Sanctum.QuestionsTest do
           "local",
           "mailer",
           line,
-          Questions.line_digest(line),
+          Prima.Question.Line.digest(line),
           %Prima.Question.Standing{effect: :allow, caller: :person},
           entry
         )
@@ -1359,7 +1359,7 @@ defmodule Sanctum.QuestionsTest do
                    "local",
                    "mailer",
                    text,
-                   Questions.line_digest(text),
+                   Prima.Question.Line.digest(text),
                    %Prima.Question.Standing{effect: :allow, caller: :person},
                    %{vault_entry_id: entry.id}
                  )
@@ -2790,7 +2790,7 @@ defmodule Sanctum.QuestionsTest do
                    "local",
                    "mailer",
                    text,
-                   Questions.line_digest(text),
+                   Prima.Question.Line.digest(text),
                    %Prima.Question.Standing{effect: :allow, caller: :person},
                    entry
                  )
@@ -2878,7 +2878,7 @@ defmodule Sanctum.QuestionsTest do
                  "local",
                  "mailer",
                  text,
-                 Questions.line_digest(text),
+                 Prima.Question.Line.digest(text),
                  %Prima.Question.Standing{effect: :allow, caller: {:tincture, "local.board"}},
                  %{vault_entry_id: office.id}
                )

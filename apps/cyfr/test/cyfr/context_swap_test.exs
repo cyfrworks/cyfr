@@ -3,11 +3,8 @@
 
 defmodule Cyfr.ContextSwapTest do
   @moduledoc """
-  Checks context changes use Sanctum.Context.refocus/2 so membership,
-  archive state, and operator access are validated.
-
-  The chokepoint is `Sanctum.Context.refocus/2` (focus for a person,
-  archive-checked crossing for the system plane). This pins that the
+  Checks context changes use `Sanctum.Context.focus/2`, the chokepoint, so
+  membership and archive state are validated. This pins that the
   domains that narrow onto other athanors go through it: the agent
   harness, the two person-surface MCP tools, the agents page, and the
   Sanctum tree itself. The allowlist names the raw swaps that stay by
@@ -29,14 +26,14 @@ defmodule Cyfr.ContextSwapTest do
 
   # Raw swaps that stay, by file and exact count.
   @allowlisted %{
-    # focus/2's two admitting arms and refocus/2's system arm.
-    "apps/sanctum/lib/sanctum/context.ex" => 3,
+    # focus/2's two admitting arms.
+    "apps/sanctum/lib/sanctum/context.ex" => 2,
     # The tenancy-resolver override exists only when compiled with
     # `:prima, :test_seams_permitted` (test builds); production
     # compiles the branch out entirely. And revalidating an API key's
     # context whose athanor is archived or gone empties the athanor
     # (`keyless_athanor/1`): it narrows onto none, and a key never acts in
-    # an athanor other than its own, which `refocus/2` would admit.
+    # an athanor other than its own.
     "apps/sanctum/lib/sanctum/tenancy.ex" => 2,
     # `resolve/3` narrows through `focus/2`; its one swap is its open of
     # an ARCHIVED athanor for `get`/`unarchive`, hand-built under
@@ -64,7 +61,7 @@ defmodule Cyfr.ContextSwapTest do
     end)
   end
 
-  test "athanor narrowing goes through Sanctum.Context.refocus/2" do
+  test "athanor narrowing goes through Sanctum.Context.focus/2" do
     hits =
       for path <- sources(),
           rel = Path.relative_to(path, root()),
@@ -82,7 +79,7 @@ defmodule Cyfr.ContextSwapTest do
     assert offenders == [],
            """
            These narrow a context onto another athanor with a raw struct
-           update instead of `Sanctum.Context.refocus/2`:
+           update instead of `Sanctum.Context.focus/2`:
 
            #{Enum.map_join(offenders, "\n", &"  #{&1}")}
 
@@ -100,7 +97,7 @@ defmodule Cyfr.ContextSwapTest do
              """
              `#{rel}` carries #{found} raw athanor swaps where the roster
              expects #{expected}. A new one goes through
-             `Sanctum.Context.refocus/2`; a removed one shrinks the count
+             `Sanctum.Context.focus/2`; a removed one shrinks the count
              here so the roster stays honest.
              """
     end

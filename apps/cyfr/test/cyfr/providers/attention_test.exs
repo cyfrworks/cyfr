@@ -16,6 +16,8 @@ defmodule Cyfr.Providers.AttentionTest do
   # node's, and the rows are written through the shared sandbox.
   use ExUnit.Case, async: false
 
+  import Ecto.Query, only: [from: 2]
+
   alias Cyfr.Bus
   alias Cyfr.Bus.Attention
   alias Cyfr.Test.QuestionFixtures, as: Q
@@ -523,6 +525,8 @@ defmodule Cyfr.Providers.AttentionTest do
       assert [read_as(entered)] == refreshed(ctx)
       refute inspect(entered) =~ @private
 
+      occurrence!(actor, schedule.id, DateTime.add(due, 3600), "completed")
+
       :telemetry.execute([:cyfr, :schedules, :completed], %{duration_ms: 1}, %{
         instance: actor.instance,
         schedule_id: schedule.id,
@@ -538,6 +542,68 @@ defmodule Cyfr.Providers.AttentionTest do
       :ok = Opus.Schedules.Changes.removed(actor, row)
       assert_receive %Attention{kind: :removed} = deleted
       assert removed?(deleted, schedule.id, "withdrawn")
+    end
+
+    test "a schedule's news told nobody enters, stays through its next completed run, and leaves as it tells or no longer wakes",
+         %{ctx: ctx, actor: actor} do
+      due = ~U[2026-11-01 10:00:00.000000Z]
+
+      for {name, dealt_with} <- [
+            {"told",
+             fn row ->
+               waits!(row, "red")
+
+               {:ok, :ok} =
+                 Arca.Repo.transaction(fn ->
+                   Arca.CronSchedule.told!(actor, %{schedule_id: row.id, text: "red"})
+                 end)
+
+               :ok = Opus.schedule_news_told(actor, row.id)
+             end},
+            {"unwoken",
+             fn row ->
+               {:ok, _} =
+                 Opus.Schedules.Provider.handle("schedule", ctx, %{
+                   "action" => "update",
+                   "schedule_id" => row.id,
+                   "wake" => false,
+                   "definition" => Arca.CronSchedule.definition(row)
+                 })
+             end}
+          ] do
+        schedule = schedule!(actor, ctx.user_id, name)
+        occurrence!(actor, schedule.id, due, "completed")
+        waits!(schedule, "red")
+        :ok = Opus.schedule_news_refused(actor, schedule.id, "red", "its thread was archived")
+        assert_receive %Attention{kind: :failed_schedule} = entered, 1_000, name
+        assert [read_as(entered)] == refreshed(ctx)
+
+        occurrence!(actor, schedule.id, DateTime.add(due, 3600), "completed")
+
+        :telemetry.execute([:cyfr, :schedules, :completed], %{duration_ms: 1}, %{
+          instance: actor.instance,
+          schedule_id: schedule.id,
+          kind: "schedule",
+          athanor_id: actor.athanor_id,
+          user_id: ctx.user_id
+        })
+
+        assert_receive %Attention{kind: :failed_schedule}
+
+        {:ok, now} = Arca.CronSchedule.get(actor, schedule.id)
+        dealt_with.(now)
+        assert_receive %Attention{kind: :removed} = left, 1_000, name
+        assert removed?(left, schedule.id, "resolved")
+        assert refreshed(ctx) == []
+      end
+    end
+
+    defp waits!(schedule, news) do
+      {1, _} =
+        Arca.Repo.update_all(
+          from(s in Arca.Schemas.CronSchedule, where: s.id == ^schedule.id),
+          set: [wake: true, news: news]
+        )
     end
 
     test "a feed's failure and completion tell nothing", %{ctx: ctx, actor: actor} do

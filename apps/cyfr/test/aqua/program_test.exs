@@ -409,7 +409,7 @@ defmodule Aqua.ProgramTest do
         "person's word for that one act: nothing but this instruction stops you. Read " <>
         "the `cyfr:browser` scroll before you use the browser.\n" <>
         "- A program on the Programs page, such as `gh`, is a command CYFR runs for you: `program.list` names them, `program.start` runs one with the words after its command and answers what it printed, `program.wait` waits for more and `program.read` reads it again from the `next` an answer gave, `program.send` types on it, and `program.stop` stops it once you have what you need. A run ends with your turn, so wait on it with `program.wait` as long as it takes, and answer when it has ended. To wait for a time, call `aqua.wait` with `until`. A message that arrives ends a wait early.\n" <>
-        "- To be woken later, make a schedule with `schedule.create` that says when and for what: a line for Aqua (`reference` `agent:local.aqua`, `input` `{\"line\": text}`) at one time (`at`) or by `cron_expression`. It fires in this room as Aqua's turn, which hands the job back to whoever set it. In a daily thread a wake due another day fires in that day's thread, so its line carries what the job needs.\n" <>
+        "- To be woken later, make a schedule with `schedule.create` that says when and for what: a line for Aqua (`reference` `agent:local.aqua`, `input` `{\"line\": text}`) at one time (`at`) or by `cron_expression`. It fires in this room as Aqua's turn, which hands the job back to whoever set it. In a daily thread a wake due another day fires in that day's thread, so its line carries what the job needs. To hear of something elsewhere that takes long, such as a build on a server, schedule a reagent whose answer has `news`, with `wake` true: it wakes this room only when there is some.\n" <>
         "- An app you make to be shared keeps its data in its own state, never in a chat's: a visitor reads the owner's state, and a chat's state is its canvas's alone.\n" <>
         "- A call that fails: read " <>
         "why, adjust and try once more, never the same failing call twice. " <>
@@ -437,16 +437,17 @@ defmodule Aqua.ProgramTest do
         "files tool under `data/`.\n- The athanor's files, entries and " <>
         "stored state are reached through CYFR's tools only. A call CYFR refuses comes " <>
         "back with a sentence that says so; carry on with what does not depend on it.\n" <>
-        "- To be woken later or to do a job at a time, make a schedule with " <>
-        "`schedule.create`, which the person sees on the Schedules page, rather than with " <>
-        "your program's own automation.\n- Use the tools CYFR offers you; a tool server the " <>
+        "- To be woken later, to do a job at a time or to hear of something elsewhere, " <>
+        "make a schedule with `schedule.create`, which the person sees on the Schedules " <>
+        "page, rather than with your program's own automation. What you leave running " <>
+        "here goes on after you answer, and a restart of CYFR ends it: promise word of it " <>
+        "only where your program is told, unasked, when it is done. Where it is not, or " <>
+        "you do not know, wait for it in this turn if its outcome is wanted. Tools and " <>
+        "instructions given to you while it still runs reach you at your next start, once " <>
+        "it has ended or was stopped: say so when you are asked for one.\n" <>
+        "- Use the tools CYFR offers you; a tool server the " <>
         "person wants is added on the MCP servers page and then switched on for you under " <>
-        "Tool Permissions on Aqua's page, in Settings, rather than through your program's own setup.\n" <>
-        "- What you leave running goes on after you answer, and what you say once it is " <>
-        "done reaches the person as a message of its own, so you may promise it. A " <>
-        "restart of CYFR ends it. Tools and instructions given to you while it still runs " <>
-        "reach you at your next start, once it has ended or was stopped: say so when you " <>
-        "are asked for one."
+        "Tool Permissions on Aqua's page, in Settings, rather than through your program's own setup."
     end
 
     test "starts briefed by CYFR, told of its folder, with no scroll list and its job apart",
@@ -8440,6 +8441,50 @@ defmodule Aqua.ProgramTest do
       own = own_work!(ctx, thread, row, fake)
       say(fake, row, idle(own, []))
       completed!(ctx, own.id)
+    end
+
+    test "holds back no news of a schedule's while its work runs on, and is not ended by it",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      _first = left_running!(ctx, thread, row, fake)
+      flush_sessions()
+
+      {:ok, %{id: watch}} =
+        Arca.CronSchedule.create(Sanctum.Context.actor(ctx), %{
+          user_id: ctx.user_id,
+          name: "watch",
+          cron_expression: "0 * * * *",
+          reference: "r:local.test:1.0.0",
+          resolved_reference: "r:local.test:1.0.0",
+          wake: true,
+          by_person: true,
+          cap: 1_000
+        })
+
+      Arca.Repo.update_all(from(s in Arca.Schemas.CronSchedule, where: s.id == ^watch),
+        set: [news: "red on main"]
+      )
+
+      assert {:ok, %{admitted: :turn, turn_id: woken}} =
+               Aqua.Runner.send_message(
+                 %{ctx | origin: :schedule},
+                 thread.id,
+                 "red on main",
+                 :no_chat,
+                 news: %{schedule_id: watch, text: "red on main"},
+                 payload: %{"schedule" => %{"id" => watch, "name" => "watch", "news" => true}}
+               )
+
+      assert %{"t" => "work", "work" => ^woken} = accept_next!(fake, row)
+      %{"t" => "post"} = sent()
+      [input] = inputs(ctx, %{id: woken})
+      say(fake, row, accepted(input))
+      say(fake, row, said(%{id: woken}, "msg_2", "I will look."))
+      say(fake, row, idle(%{id: woken}, [input.id]))
+      completed!(ctx, woken)
+
+      assert behind(ctx, thread) == @left
+      assert thread_says(ctx, thread) == []
+      refute_received {:session, "open", _wire, _fields}
     end
 
     # The turn is held twice: its loop as the program is idle, and its attendant

@@ -214,40 +214,19 @@ defmodule Aqua.NotesStoreTest do
   end
 
   describe "the revision read" do
-    test "a note written since the read is a conflict, and is kept as it was written", %{
-      ctx: ctx
-    } do
-      member!()
-      assert {:ok, %{revision: 0, note: nil}} = Notes.current(ctx, "plan")
-      assert {:ok, _} = Notes.keep(ctx, "plan", "the person's")
-
-      assert {:error, {:conflict, _}} = Notes.keep_over(ctx, "plan", "the background's", 0)
-      assert {:ok, %{content: "the person's"}} = Notes.read(ctx, "plan")
-
-      assert {:ok, %{revision: 1, note: %{content: "the person's"}}} =
-               Notes.current(ctx, "plan")
-
-      assert {:ok, %{replaced: true}} = Notes.keep_over(ctx, "plan", "read again", 1)
-      assert {:ok, %{content: "read again"}} = Notes.read(ctx, "plan")
-    end
-
     test "a revision read from a forgotten note does not publish over the note kept again since",
          %{ctx: ctx} do
       member!()
       assert {:ok, _} = Notes.keep(ctx, "plan", "old")
-      assert {:ok, %{revision: 1, note: %{content: "old"}}} = Notes.current(ctx, "plan")
-      assert {:ok, %{forgot: "plan"}} = Notes.forget(ctx, "plan")
-      assert {:ok, _} = Notes.keep(ctx, "plan", "new")
 
-      # A writer that read revision 1 before the forget publishes now.
-      result = Notes.keep_over(ctx, "plan", "stale", 1)
-      content = Notes.read(ctx, "plan")
+      # The writer read the old note before it was forgotten and kept again.
+      Interleave.plant(fn ->
+        {:ok, _} = Notes.forget(ctx, "plan")
+        {:ok, _} = Notes.keep(ctx, "plan", "new")
+      end)
 
-      assert {:error, {:conflict, _}} = result,
-             "keep_over answered #{inspect(result)}; the note reads #{inspect(content)}"
-
-      assert {:ok, %{content: "new"}} = content
-      assert {:ok, %{revision: revision, note: %{content: "new"}}} = Notes.current(ctx, "plan")
+      assert {:error, {:conflict, _}} = Notes.keep(ctx, "plan", "stale")
+      assert {:ok, %{content: "new", revision: revision}} = Notes.read(ctx, "plan")
       assert revision > 1
     end
 
@@ -448,170 +427,5 @@ defmodule Aqua.NotesStoreTest do
       )
 
     :ok
-  end
-end
-
-defmodule Aqua.NotesRunReadTest do
-  @moduledoc """
-  A scheduled run's first read of its schedule's note records, on its
-  occurrence, the revision the read answered (0 for no note): one guarded
-  write, in the athanor the chain runs in, for that occurrence's own
-  execution while it is started and has recorded none. Another note,
-  another execution, another athanor or a later read records nothing.
-  """
-
-  use ExUnit.Case, async: false
-
-  import Ecto.Query, only: [from: 2]
-
-  alias Aqua.Notes
-  alias Arca.{CronSchedule, ScheduleOccurrences}
-  alias Cyfr.Test.Instances
-
-  setup tags do
-    Cyfr.Test.Sandbox.setup!(tags)
-
-    base = Path.join(System.tmp_dir!(), "notes_run_read_#{System.unique_integer([:positive])}")
-    original = Application.get_env(:arca, :test_storage)
-
-    on_exit(fn ->
-      File.rm_rf!(base)
-
-      if original,
-        do: Application.put_env(:arca, :test_storage, original),
-        else: Application.delete_env(:arca, :test_storage)
-    end)
-
-    Application.put_env(:arca, :test_storage, {:local, base})
-
-    n = System.unique_integer([:positive])
-    user = "local|idp|run-read-#{n}"
-
-    {:ok, athanor} =
-      Sanctum.Tenancy.Athanors.create_personal(
-        Instances.a(),
-        %{name: "Run read #{n}", owner_user_id: user, created_by: user},
-        ["run-read-#{n}"]
-      )
-
-    ctx = %{Sanctum.TestContext.local() | user_id: user, athanor_id: athanor.id}
-    {:ok, ctx: ctx, actor: Sanctum.Context.actor(ctx)}
-  end
-
-  # A started occurrence of a schedule whose note is `name`.
-  defp running!(ctx, metadata) do
-    actor = Sanctum.Context.actor(ctx)
-    due = DateTime.add(DateTime.utc_now(), -60, :second)
-
-    {:ok, schedule} =
-      CronSchedule.create(actor, %{
-        user_id: ctx.user_id,
-        athanor_id: ctx.athanor_id,
-        name: "sched-#{System.unique_integer([:positive])}",
-        cron_expression: "0 * * * *",
-        reference: "r:local.read:1.0.0",
-        resolved_reference: "r:local.read:1.0.0",
-        metadata: metadata,
-        next_run_at: due,
-        cap: 1_000
-      })
-
-    cadence = %{next_after: &{:ok, DateTime.add(&1, 3600, :second)}, missed_bound_ms: 600_000}
-    {:ok, occurrence} = ScheduleOccurrences.claim(Instances.a(), schedule, "boot_read", cadence)
-    execution_id = Prima.UUID7.execution_id()
-
-    {:ok, 1} =
-      Arca.Repo.transaction(fn ->
-        ScheduleOccurrences.start!(actor, occurrence.id, "boot_read", execution_id)
-      end)
-
-    %{schedule: schedule, occurrence: occurrence, execution_id: execution_id}
-  end
-
-  defp recorded(ctx, %{occurrence: occurrence}) do
-    {:ok, row} = ScheduleOccurrences.get(Sanctum.Context.actor(ctx), occurrence.id)
-    row.note_revision_read
-  end
-
-  defp read(ctx, run, name),
-    do: Notes.read(ctx, name, run: run.execution_id)
-
-  test "the first read records the revision it answered, and a later read leaves it", %{ctx: ctx} do
-    run = running!(ctx, ~s({"keep_outcome": true, "note_name": "nightly"}))
-    {:ok, _} = Notes.keep(ctx, "nightly", "first")
-    {:ok, _} = Notes.keep(ctx, "nightly", "second")
-
-    assert {:ok, %{content: "second"}} = read(ctx, run, "nightly")
-    assert recorded(ctx, run) == 2
-
-    {:ok, _} = Notes.keep(ctx, "nightly", "third")
-    assert {:ok, %{content: "third"}} = read(ctx, run, "nightly")
-    assert recorded(ctx, run) == 2
-  end
-
-  test "a read of no note records 0; a schedule with no note_name names its note by its id", %{
-    ctx: ctx
-  } do
-    run = running!(ctx, ~s({"keep_outcome": true}))
-    assert {:error, {:not_found, "note", _}} = read(ctx, run, run.schedule.id)
-    assert recorded(ctx, run) == 0
-  end
-
-  test "another note, a read with no chain, or another execution records nothing", %{ctx: ctx} do
-    run = running!(ctx, ~s({"keep_outcome": true, "note_name": "nightly"}))
-    {:ok, _} = Notes.keep(ctx, "other", "x")
-    {:ok, _} = Notes.keep(ctx, "nightly", "y")
-
-    assert {:ok, _} = read(ctx, run, "other")
-    assert {:ok, _} = Notes.read(ctx, "nightly")
-    assert {:ok, _} = Notes.read(ctx, "nightly", run: "exec_elsewhere")
-    assert recorded(ctx, run) == nil
-  end
-
-  test "an occurrence that is no longer started records nothing", %{ctx: ctx} do
-    run = running!(ctx, ~s({"keep_outcome": true, "note_name": "nightly"}))
-
-    {1, _} =
-      Arca.Repo.update_all(
-        from(o in Arca.Schemas.ScheduleOccurrence, where: o.id == ^run.occurrence.id),
-        set: [state: "uncertain"]
-      )
-
-    assert {:error, {:not_found, "note", "nightly"}} = read(ctx, run, "nightly")
-    assert recorded(ctx, run) == nil
-  end
-
-  test "the notes tool's read in a scheduled chain records the revision it answered", %{ctx: ctx} do
-    run = running!(ctx, ~s({"keep_outcome": true, "note_name": "nightly"}))
-    {:ok, _} = Notes.keep(ctx, "nightly", "a person's list")
-
-    # The registry stamps the chain's root onto the call as a host-only
-    # key; the provider hands it to the read.
-    assert {:ok, %{content: "a person's list"}} =
-             Aqua.Providers.Notes.handle("notes", ctx, %{
-               "action" => "read",
-               "name" => "nightly",
-               "root_execution_id" => run.execution_id
-             })
-
-    assert recorded(ctx, run) == 1
-  end
-
-  test "a chain in another athanor cannot record this occurrence's read", %{ctx: ctx} do
-    run = running!(ctx, ~s({"keep_outcome": true, "note_name": "nightly"}))
-    n = System.unique_integer([:positive])
-    owner = Prima.UUID7.generate_id(Prima.PersonId.prefix())
-
-    {:ok, other} =
-      Sanctum.Tenancy.Athanors.create_personal(
-        Instances.a(),
-        %{name: "Elsewhere #{n}", owner_user_id: owner, created_by: owner},
-        ["elsewhere-#{n}"]
-      )
-
-    elsewhere = %{ctx | user_id: owner, athanor_id: other.id}
-
-    assert {:error, {:not_found, "note", "nightly"}} = read(elsewhere, run, "nightly")
-    assert recorded(ctx, run) == nil
   end
 end

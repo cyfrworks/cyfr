@@ -671,6 +671,19 @@ defmodule Opus do
     to: Opus.Schedules.Scheduler,
     as: :end_turn
 
+  @doc "Announce a schedule whose waiting news was told. See `Opus.Schedules.Scheduler.news_told/2`."
+  @spec schedule_news_told(Prima.Actor.t(), String.t()) :: :ok
+  defdelegate schedule_news_told(actor, schedule_id),
+    to: Opus.Schedules.Scheduler,
+    as: :news_told
+
+  @doc "Say on its schedule why the news it had waiting was told nobody. See `Opus.Schedules.Scheduler.news_refused/4`."
+  @spec schedule_news_refused(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
+          :ok | {:error, term()}
+  defdelegate schedule_news_refused(actor, schedule_id, news, reason),
+    to: Opus.Schedules.Scheduler,
+    as: :news_refused
+
   @doc """
   What a fire of a schedule's line for Aqua says, from the schedule's
   `maker` (none for the person's own) and `line`: the line, opened with
@@ -690,6 +703,22 @@ defmodule Opus do
   """
   @spec cron(String.t()) :: {:ok, Opus.Schedules.Cron.t()} | {:error, String.t()}
   defdelegate cron(expr), to: Opus.Schedules.Cron, as: :parse
+
+  @doc "What a schedule's runs of a reagent would ask its person. See `Opus.Schedules.Asks.lines/4`."
+  @spec schedule_asks(Sanctum.Context.t(), String.t(), map(), String.t() | nil) ::
+          {:ok, [Opus.Schedules.Asks.row()]} | {:error, term()}
+  defdelegate schedule_asks(ctx, ref, manifest, schedule_id),
+    to: Opus.Schedules.Asks,
+    as: :lines
+
+  @doc "The workspace thread a schedule a turn asked for is made for. See `Opus.Schedules.Provider.asked_in/2`."
+  @spec schedule_asked_in(Sanctum.Context.t(), String.t()) ::
+          {:ok, String.t() | nil} | {:error, term()}
+  defdelegate schedule_asked_in(ctx, turn_id), to: Opus.Schedules.Provider, as: :asked_in
+
+  @doc "Whether a reagent's function tells news a schedule can wait for. See `Opus.Schedules.News.told_by?/2`."
+  @spec tells_news?([map()] | nil, String.t()) :: boolean()
+  defdelegate tells_news?(functions, name), to: Opus.Schedules.News, as: :told_by?
 
   @doc """
   Cancel a running execution of the context's athanor; only a running

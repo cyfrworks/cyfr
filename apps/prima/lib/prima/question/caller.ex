@@ -15,6 +15,10 @@ defmodule Prima.Question.Caller do
   `any` is reserved for a standing answer that covers every caller
   (`any/0`) and is never a run's caller.
 
+  A standing answer may be for one run of a schedule alone: its caller is
+  then the schedule's text with that run behind it (`one_run/2`), which no
+  run's caller is, so only a reader that asks for one finds it.
+
   Where two starters apply, the nearest is the caller, in the order
   `nearest/1` reads: tincture, agent, schedule, webhook, key, device,
   person.
@@ -76,6 +80,25 @@ defmodule Prima.Question.Caller do
   end
 
   def decode(other), do: {:error, {:unknown_caller, other}}
+
+  @doc """
+  The caller a standing answer for one run alone of `schedule`, a
+  schedule's text, is kept under: its next run, the first occurrence
+  claimed after the answer, until the claim (`Arca.ScheduleOccurrences`)
+  gives the answer that `occurrence`.
+  """
+  @spec one_run(String.t(), String.t()) :: String.t()
+  def one_run("schedule:" <> _id = schedule, occurrence \\ "next") when is_binary(occurrence),
+    do: schedule <> "/" <> occurrence
+
+  @doc "A schedule caller's id as its schedule's, and whether it is for one run alone."
+  @spec schedule(String.t()) :: {String.t(), one_run? :: boolean()}
+  def schedule(id) when is_binary(id) do
+    case String.split(id, "/", parts: 2) do
+      [id, _run] -> {id, true}
+      [id] -> {id, false}
+    end
+  end
 
   @doc """
   The nearest of the starters that apply: the first in the order tincture,

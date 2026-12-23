@@ -98,7 +98,7 @@ defmodule Opus.Schedules.ProviderTest do
                "cron_expression" => "*/5 * * * *",
                "reference" => "agent:local.aqua",
                "input" => %{"line" => "summarise"}
-             }) == {:error, :aqua_line_by_person}
+             }) == {:error, :schedule_turns_by_person}
     end
   end
 
@@ -169,6 +169,118 @@ defmodule Opus.Schedules.ProviderTest do
 
       # Without one, an update is refused: it carries what it read.
       assert {:error, {:invalid_argument, _}} = update.(%{"cron_expression" => "*/10 * * * *"})
+    end
+  end
+
+  describe "a schedule that wakes on its reagent's news" do
+    setup %{ctx: ctx} do
+      for version <- ["1.0.0", "2.0.0"] do
+        guest = if version == "1.0.0", do: :watch, else: :reagent
+
+        {:ok, _} =
+          Compendium.Registry.publish_bytes(
+            ctx,
+            Cyfr.Test.Guests.wasm(guest),
+            %{name: "watch", version: version},
+            unit_files: Cyfr.Test.Guests.unit_files(guest)
+          )
+      end
+
+      watch = %{
+        "reference" => "r:local.watch:1.0.0",
+        "input" => %{"function" => "api#look", "args" => %{}},
+        "wake" => true
+      }
+
+      {:ok, watch: watch}
+    end
+
+    defp create_as(ctx, args) do
+      Provider.handle(
+        "schedule",
+        ctx,
+        Map.merge(
+          %{
+            "action" => "create",
+            "name" => "wakes-#{System.unique_integer([:positive])}",
+            "cron_expression" => "*/5 * * * *"
+          },
+          args
+        )
+      )
+    end
+
+    defp update_as(ctx, person, id, args) do
+      Provider.handle(
+        "schedule",
+        ctx,
+        Map.merge(
+          %{"action" => "update", "schedule_id" => id, "definition" => read!(person, id)},
+          args
+        )
+      )
+    end
+
+    test "says so in its answer, and wakes nobody unless asked to", %{ctx: ctx, watch: watch} do
+      assert {:ok, %{wake: true, schedule_id: id}} = create_as(ctx, watch)
+
+      assert {:ok, %{wake: true}} =
+               Provider.handle("schedule", ctx, %{"action" => "get", "schedule_id" => id})
+
+      assert {:ok, %{wake: false}} = create_as(ctx, Map.delete(watch, "wake"))
+      assert {:ok, %{wake: false}} = update_as(ctx, ctx, id, %{"wake" => false})
+      assert {:ok, %{wake: true}} = update_as(ctx, ctx, id, %{"wake" => true})
+    end
+
+    test "is refused of a function that tells no news and of a line for Aqua, naming wake",
+         %{ctx: ctx, watch: watch} do
+      plain = %{"reference" => "r:local.test:1.0.0", "input" => @call}
+
+      assert {:error, %Prima.Refusal{class: :invalid_argument, reason: {_, "wake", _}} = refused} =
+               create_as(ctx, Map.put(plain, "wake", true))
+
+      assert refused.message =~ "api#run of r:local.test:1.0.0 tells no news"
+
+      assert {:error, %Prima.Refusal{reason: {_, "wake", _}}} =
+               create_as(ctx, %{
+                 "reference" => "agent:local.aqua",
+                 "input" => %{"line" => "look"},
+                 "wake" => true
+               })
+
+      # Nor may one that wakes come to run such a function, or be bound to a
+      # version without it.
+      {:ok, %{schedule_id: id}} = create_as(ctx, watch)
+      assert {:error, %Prima.Refusal{reason: {_, "wake", _}}} = update_as(ctx, ctx, id, plain)
+      assert {:ok, %{wake: false}} = update_as(ctx, ctx, id, Map.put(plain, "wake", false))
+    end
+
+    test "is its person's alone to set, to change what it runs and when, and to unset",
+         %{ctx: ctx, watch: watch} do
+      key = key(ctx)
+      page = %{ctx | auth_method: :tincture, frame: %{ref: "tincture:local.x"}}
+      mcp = Sanctum.TestContext.via(ctx, :mcp)
+      refused = {:error, :schedule_turns_by_person}
+
+      {:ok, %{schedule_id: id}} = create_as(ctx, watch)
+      {:ok, %{schedule_id: plain}} = create_as(ctx, Map.delete(watch, "wake"))
+
+      for caller <- [key, page, mcp] do
+        assert create_as(caller, watch) == refused
+        assert update_as(caller, ctx, plain, %{"wake" => true}) == refused
+
+        for change <- [
+              %{"wake" => false},
+              %{"input" => %{"function" => "api#look", "args" => %{"news" => "x"}}},
+              %{"cron_expression" => "* * * * *"}
+            ],
+            do: assert(update_as(caller, ctx, id, change) == refused, inspect(change))
+      end
+
+      assert {:ok, _} = update_as(key, ctx, id, %{"name" => "renamed-by-key"})
+
+      assert {:ok, %{wake: true}} =
+               Provider.handle("schedule", ctx, %{"action" => "get", "schedule_id" => id})
     end
   end
 
@@ -311,8 +423,7 @@ defmodule Opus.Schedules.ProviderTest do
             "name" => "answers",
             "cron_expression" => "*/5 * * * *",
             "reference" => "r:local.test:1.0.0",
-            "input" => @call,
-            "metadata" => %{"by" => "test"}
+            "input" => @call
           })
         )
 
@@ -418,43 +529,17 @@ defmodule Opus.Schedules.ProviderTest do
       assert result.schedule_id != nil
     end
 
-    test "creates with input and metadata", %{ctx: ctx} do
+    test "creates with input", %{ctx: ctx} do
       args = %{
         "action" => "create",
         "name" => "test-with-input",
         "cron_expression" => "0 * * * *",
         "reference" => "r:local.test:1.0.0",
-        "input" => %{"function" => "api#run", "args" => %{"trap" => false}},
-        "metadata" => %{"env" => "test"}
+        "input" => %{"function" => "api#run", "args" => %{"trap" => false}}
       }
 
       assert {:ok, result} = Provider.handle("schedule", ctx, args)
       assert result.input == %{"function" => "api#run", "args" => %{"trap" => false}}
-      assert result.metadata == %{"env" => "test"}
-    end
-
-    # A caller that cannot send a null clears metadata with an empty object.
-    test "an update's empty metadata clears it, and its declaration takes no null", %{ctx: ctx} do
-      {:ok, %{schedule_id: id}} =
-        Provider.handle(
-          "schedule",
-          ctx,
-          Map.put(schedule_args("cleared-metadata"), "metadata", %{"keep_outcome" => true})
-        )
-
-      clear = %{
-        "action" => "update",
-        "schedule_id" => id,
-        "metadata" => %{},
-        "definition" => read!(ctx, id)
-      }
-
-      assert {:ok, _} = cast(clear)
-      assert {:ok, %{metadata: nil}} = Provider.handle("schedule", ctx, clear)
-      {:ok, row} = Arca.CronSchedule.get_by_id_or_name(Context.actor(ctx), id)
-      assert row.metadata == nil
-
-      assert {:error, _} = cast(%{clear | "metadata" => nil})
     end
 
     test "rejects invalid cron expression", %{ctx: ctx} do
@@ -1653,7 +1738,7 @@ defmodule Opus.Schedules.ProviderTest do
       {:ok, %{schedule_id: id}} = Provider.handle("schedule", ctx, schedule_args("compared"))
 
       for {first, second} <- [
-            {%{"metadata" => %{"note_name" => "A"}}, %{"metadata" => %{"note_name" => "B"}}},
+            {%{"missed_runs" => "catch_up", "catch_up_limit" => 2}, %{"missed_runs" => "skip"}},
             {%{"concurrency" => "allow"}, %{"concurrency" => "forbid"}}
           ] do
         read = read!(ctx, id)

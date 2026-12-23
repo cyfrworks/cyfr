@@ -3,7 +3,7 @@
 
 defmodule Aqua.Supervisor do
   @moduledoc """
-  The assistant's processes: the schedule notes, the schedules' turns, the crew's delivery,
+  The assistant's processes: the schedules' turns, the crew's delivery,
   the turns' slots (`Aqua.Slots`), the loop worker with the task supervisor its steps run
   on, the thread runners with their recovery, and the status watch. `rest_for_one`,
   because the loops run their steps on `Aqua.TaskSupervisor`: a fresh worker tree
@@ -25,13 +25,6 @@ defmodule Aqua.Supervisor do
   def init(opts) do
     Supervisor.init(
       [
-        # Keeps a completed schedule's outcome as a note when the schedule
-        # asked for it, from the outbox records the finishes committed:
-        # subscribed to the completions as wake-ups before the scheduler
-        # can fire, and draining at its start and at each opening. 5 s: a
-        # drain cut short rolls its publication and receipt back together,
-        # and its claim lapses for the next opening.
-        Supervisor.child_spec(Aqua.ScheduleNotes, shutdown: 5_000),
         # Starts the turns of the Aqua lines the open activation's scheduler
         # claimed (`Aqua.ScheduleTurns`): woken by each claim, draining at
         # each opening and on a tick. 5 s: a send cut short leaves the

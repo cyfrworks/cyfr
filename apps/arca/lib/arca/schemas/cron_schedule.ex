@@ -29,25 +29,33 @@ defmodule Arca.Schemas.CronSchedule do
   turn of the person's daily thread current when it fires
   (`Aqua.ScheduleTurns`).
 
-  `maker` is the agent whose turn made the schedule, none for one its
-  person made themselves, and `thread_id` the workspace thread its fires
-  join, none for the person's daily thread current when it fires
-  (`Aqua.ScheduleTurns`). Both are written at create from the calling
+  A reagent's schedule whose `wake` is true wakes its thread when the
+  reagent finds news: `news` is what waits to be told, `last_news` the
+  last its person was told, and `untold` why news was told nobody, until
+  the schedule tells again or is dealt with (`Arca.CronSchedule`). A write
+  that changes what the schedule runs (`runs/1`) clears all three, and one
+  that turns `wake` off what waits and `untold`.
+
+  `maker` is the agent whose turn made the schedule or asked for it, none
+  for one its person made themselves, and `thread_id` the workspace thread
+  its turns join, none for the person's daily thread current when one
+  starts (`Aqua.ScheduleTurns`). Both are written at create from that
   turn (`Opus.Schedules.Provider`) and never changed.
 
-  `beside` is an Aqua line's chat, the one its fires are asked beside
+  `beside` is the chat the schedule's turns are asked beside
   (`Arca.CronSchedule.reach/1`): the making turn's, or "none" for one made beside no chat,
   by a turn or by the person themself (`Arca.CronSchedule.beside/1`). It is written by the
-  server from the turn that writes the line, at create and with each
-  new line, never from a caller's argument; a row with none reaches
-  nothing (`Aqua.ScheduleTurns`).
+  server from the turn that writes what the schedule runs, at create and
+  with each new line or call, never from a caller's argument; a row with
+  none reaches nothing (`Aqua.ScheduleTurns`).
 
   A `once` schedule's expression names one minute: its claim fires it
   however late, under any missed-run policy, marks that occurrence as its
   one fire and leaves it no cursor (`Arca.ScheduleOccurrences.claim/3`),
   and the write that records the end of that occurrence's run removes it
   while that fire is still its last (`Arca.CronSchedule.record_run/4`,
-  `record_error/4`). A pause that ends the fire before it started gives
+  `record_error/4`), or, with news left to tell or told nobody, the write
+  that leaves neither (`told!/2`, `update/4`). A pause that ends the fire before it started gives
   the row that fire's time back instead (`Arca.CronSchedule.update/4`).
   """
 
@@ -72,6 +80,10 @@ defmodule Arca.Schemas.CronSchedule do
     field :maker, :string
     field :thread_id, :string
     field :beside, :string
+    field :wake, :boolean, default: false
+    field :news, :string
+    field :last_news, :string
+    field :untold, :string
     field :name, :string
     field :cron_expression, :string
     field :once, :boolean, default: false
@@ -80,7 +92,6 @@ defmodule Arca.Schemas.CronSchedule do
     # row was created or last repointed.
     field :resolved_reference, :string
     field :input, :string
-    field :metadata, :string
     field :status, :string, default: "active"
     field :athanor_id, :string
     field :last_run_at, :utc_datetime_usec
@@ -136,13 +147,13 @@ defmodule Arca.Schemas.CronSchedule do
       :maker,
       :thread_id,
       :beside,
+      :wake,
       :name,
       :cron_expression,
       :once,
       :reference,
       :resolved_reference,
       :input,
-      :metadata,
       :status,
       :concurrency,
       :missed_runs,
@@ -228,7 +239,7 @@ defmodule Arca.Schemas.CronSchedule do
       :resolved_reference,
       :input,
       :beside,
-      :metadata,
+      :wake,
       :status,
       :concurrency,
       :missed_runs,
@@ -246,6 +257,35 @@ defmodule Arca.Schemas.CronSchedule do
     |> validate_inclusion(:concurrency, @concurrency)
     |> validate_missed_runs()
     |> close_episode()
+    |> forget_news()
+  end
+
+  # The news was of what the schedule ran, and is told only while it wakes:
+  # another reagent's or another call's is not compared with it.
+  defp forget_news(changeset) do
+    cond do
+      runs(changeset.data) != runs(apply_changes(changeset)) ->
+        change(changeset, news: nil, last_news: nil, untold: nil)
+
+      not get_field(changeset, :wake) ->
+        change(changeset, news: nil, untold: nil)
+
+      true ->
+        changeset
+    end
+  end
+
+  @doc """
+  What a schedule runs, as a run's own row keeps it: the version its
+  reference is resolved to and the hash of its input. Another name for the
+  same version, or the same input written another way, is the same call.
+  """
+  @spec runs(t()) :: {String.t() | nil, String.t() | nil}
+  def runs(%__MODULE__{resolved_reference: resolved, input: input}) do
+    case Jason.decode(input || "") do
+      {:ok, call} -> {resolved, Arca.Execution.hash_input(call)}
+      {:error, _unread} -> {resolved, input}
+    end
   end
 
   # A row is named by its id or its name in one lookup
@@ -312,5 +352,5 @@ defmodule Arca.Schemas.CronSchedule do
   @doc "The changeset a schedule is soft-deleted through."
   @spec delete_changeset(t(), DateTime.t()) :: Ecto.Changeset.t()
   def delete_changeset(%__MODULE__{} = schedule, %DateTime{} = now),
-    do: cast(schedule, %{status: "deleted", updated_at: now}, [:status, :updated_at])
+    do: change(schedule, status: "deleted", updated_at: now, news: nil)
 end

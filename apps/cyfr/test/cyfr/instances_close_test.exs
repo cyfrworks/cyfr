@@ -1878,17 +1878,13 @@ defmodule Cyfr.InstancesCloseTest do
       athanor = Sanctum.TestContext.athanor_id()
 
       record =
-        Prima.OutboxRecord.schedule_outcome(%{
-          occurrence: %{
-            id: "occ_close_#{System.unique_integer([:positive])}",
-            athanor_id: athanor,
-            scheduled_for: ~U[2026-10-16 12:00:00.000000Z],
-            execution_id: "exec_close",
-            note_revision_read: nil
-          },
-          schedule: %{id: "sched_close", updated_at: ~U[2026-10-16 12:00:01.000001Z]},
-          keep: {true, "nightly"},
-          output: %{"rows" => 1}
+        Prima.OutboxRecord.workspace_open(%{
+          athanor_id: athanor,
+          workspace_id: "thr_close_#{System.unique_integer([:positive])}",
+          opening_id: "msg_opening",
+          inserted_at: ~U[2026-10-16 12:00:00.000000Z],
+          person_id: "usr_opener",
+          origin: :interactive
         })
 
       :ok = on_file(a, fn -> Arca.Outbox.put!(Prima.Actor.in_athanor(a, athanor), record) end)
@@ -1908,7 +1904,7 @@ defmodule Cyfr.InstancesCloseTest do
   describe "a timer's work of A while A's gate closes" do
     test "writes nothing to A's file after the close's count; once the close fails it does",
          %{a: a} do
-      Prima.Test.Env.put_app_env(:cyfr, :schedule_notes_enabled, true)
+      Prima.Test.Env.put_app_env(:cyfr, :crew_delivery_enabled, true)
 
       Participant.plan!(a, %{
         outstanding: pause(:outstanding, fn -> [] end),
@@ -1920,35 +1916,31 @@ defmodule Cyfr.InstancesCloseTest do
       owner = paused!(:outstanding)
       assert Gate.state(a) == :closing
 
-      # A record pending for the schedule notes' keeper in A's outbox, as a
-      # run's finish leaves one, and the keeper ticking every 100 ms over
-      # the open CYFRs, as it does in a running server.
+      # A record pending for the crew's delivery in A's outbox, of a
+      # workspace thread gone since, and the delivery ticking every 100 ms
+      # over the open CYFRs, as it does in a running server.
       athanor = Sanctum.TestContext.athanor_id()
       actor = Prima.Actor.in_athanor(a, athanor)
       now = DateTime.utc_now()
 
       record =
-        Prima.OutboxRecord.schedule_outcome(%{
-          occurrence: %{
-            id: Prima.UUID7.generate_id("occ"),
-            athanor_id: athanor,
-            scheduled_for: now,
-            execution_id: Prima.UUID7.execution_id(),
-            note_revision_read: nil
-          },
-          schedule: %{id: "sched_unkept", updated_at: now},
-          keep: {false, nil},
-          output: "not for keeping"
+        Prima.OutboxRecord.workspace_open(%{
+          athanor_id: athanor,
+          workspace_id: Prima.UUID7.generate_id("thr"),
+          opening_id: "msg_opening",
+          inserted_at: now,
+          person_id: "usr_opener",
+          origin: :interactive
         })
 
       :ok = on_file(a, fn -> Arca.Outbox.put!(actor, record) end)
       source = Prima.OutboxRecord.source(record)
-      outcome = fn -> Arca.ConsumerReceipts.outcome(actor, "schedule_notes", source) end
+      outcome = fn -> Arca.ConsumerReceipts.outcome(actor, "crew_delivery", source) end
       assert outcome.() == :none
 
-      _keeper = start_supervised!({Aqua.ScheduleNotes, tick_ms: 100})
+      _delivery = start_supervised!({Aqua.Crew, tick_ms: 100})
 
-      # sleep-ok: ten of the keeper's ticks, each over every open CYFR, while A's gate is closing
+      # sleep-ok: ten of the delivery's ticks, each over every open CYFR, while A's gate is closing
       Process.sleep(1_000)
       during = outcome.()
 
@@ -1956,7 +1948,7 @@ defmodule Cyfr.InstancesCloseTest do
       assert Task.await(closing, 15_000) == {:error, {:failed, :flush, {Participant, :disk_full}}}
       assert Gate.state(a) == :open
 
-      Wait.wait_until(fn -> outcome.() == {:ok, "applied"} end, 5_000, "the keeper drained A")
+      Wait.wait_until(fn -> outcome.() == {:ok, "refused"} end, 5_000, "the delivery drained A")
       assert during == :none
     end
   end

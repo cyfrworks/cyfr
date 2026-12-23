@@ -402,11 +402,11 @@ defmodule Aqua.Providers.Browser do
                 [
                   field("on", :boolean, description: "The person's browser setting"),
                   field("browser", :string,
-                    enum: Map.values(@added),
+                    enum: Enum.sort(Map.values(@added)),
                     description: "The person's browser"
                   ),
                   field("apart", :string,
-                    enum: Map.values(@added),
+                    enum: Enum.sort(Map.values(@added)),
                     description: "The second browser, which a workspace thread opened apart uses"
                   ),
                   field("running", :boolean, description: "Whether either runs")

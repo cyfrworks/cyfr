@@ -35,7 +35,6 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   alias Arca.Schemas.CronSchedule, as: ScheduleRow
   alias Arca.Schemas.ScheduleOccurrence
   alias Opus.Schedules.Scheduler
-  alias Cyfr.Bus.ScheduleCompleted
   alias Cyfr.Test.ScriptedWorker
 
   @reference "r:local.test"
@@ -235,7 +234,6 @@ defmodule Opus.Schedules.OwnershipFenceTest do
        %{ctx: ctx, actor: actor} do
     script!([{:probe, self()}, %{"ran" => true}])
     watch_outcomes()
-    :ok = Cyfr.Bus.subscribe_global(instance(), Cyfr.Bus.schedule_completions())
     schedule = due!(create_schedule(ctx))
     scheduler = scheduler!()
     assert_receive {:scripted_probe, worker, _execution_id}, 10_000
@@ -265,7 +263,6 @@ defmodule Opus.Schedules.OwnershipFenceTest do
              CronSchedule.get_for_daemon(instance(), schedule.id)
 
     assert [%{state: "uncertain"}] = occurrences(actor, schedule.id)
-    refute_received %ScheduleCompleted{}
     refute_received {:schedule_outcome, _}
 
     # This member's own decision is still closed, with the run's answer.
@@ -273,13 +270,12 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     assert log =~ "stale"
   end
 
-  test "a completion whose finish is refused :not_owner records no outcome and no run, and leaves the occurrence to recovery",
+  test "a completion whose finish is refused :not_owner records no news and no run, and leaves the occurrence to recovery",
        %{ctx: ctx, actor: actor} do
     slot = claimant!()
-    script!([{:probe, self()}, %{"ran" => true}])
+    script!([{:probe, self()}, %{"news" => "red on main"}])
     watch_outcomes()
-    :ok = Cyfr.Bus.subscribe_global(instance(), Cyfr.Bus.schedule_completions())
-    schedule = due!(create_schedule(ctx))
+    schedule = due!(create_schedule(ctx, %{wake: true, by_person: true}))
     scheduler = scheduler!()
     assert_receive {:scripted_probe, worker, _execution_id}, 10_000
     _ = :sys.get_state(scheduler)
@@ -300,26 +296,18 @@ defmodule Opus.Schedules.OwnershipFenceTest do
         _ = :sys.get_state(scheduler)
       end)
 
-    # Not ended, and no outcome filed for it: the occurrence is still this
+    # Not ended: the occurrence is still this
     # member's started claim, for recovery to reach.
     boot = activation()
 
-    assert [%{id: occurrence_id, state: "started", claimed_by: ^boot, ended_at: nil}] =
+    assert [%{state: "started", claimed_by: ^boot, ended_at: nil}] =
              occurrences(actor, schedule.id)
-
-    assert [] =
-             Arca.Repo.all(
-               from(r in Arca.Schemas.OutboxRecord,
-                 where: r.source_kind == "schedule_occurrence" and r.source_id == ^occurrence_id
-               )
-             )
 
     # No run is recorded on the schedule's row and nothing is published or
     # announced; this member's own decision is closed with the run's answer.
     assert {:ok, %{run_count: 0, last_run_at: nil, last_execution_id: nil}} =
              CronSchedule.get_for_daemon(instance(), schedule.id)
 
-    refute_received %ScheduleCompleted{}
     refute_received {:schedule_outcome, _}
 
     # The decision stands as it was written before the takeover; its

@@ -114,7 +114,6 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
      ]},
     {Aqua.Supervisor,
      [
-       Aqua.ScheduleNotes,
        Aqua.ScheduleTurns,
        Aqua.Crew,
        Aqua.Nudge,
@@ -204,7 +203,6 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Aqua.Nudge,
     Aqua.Crew,
     Aqua.ScheduleTurns,
-    Aqua.ScheduleNotes,
     Opus.Memory,
     Opus.Brain.Cleanup,
     Opus.Brain.Holders,

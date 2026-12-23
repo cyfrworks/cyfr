@@ -284,13 +284,13 @@ defmodule Cyfr.TelemetryBridge do
           meta |> Map.take([:schedule_id, :execution_id, :reason]) |> classified([:reason])
         )
       end)
-    ] ++ schedule_attention(meta, :failed)
+    ] ++ schedule_attention(meta)
   end
 
-  # A schedule's run that completed settles its failing; a feed's has no
-  # item.
+  # A schedule's run that completed settles its failing, unless its person
+  # has more to look at; a feed's has no item.
   defp messages([:cyfr, :schedules, :completed], _measurements, %{kind: "schedule"} = meta),
-    do: schedule_attention(meta, :completed)
+    do: schedule_attention(meta)
 
   defp messages([:cyfr, :schedules, :completed], _measurements, %{kind: "feed"}), do: []
 
@@ -737,34 +737,28 @@ defmodule Cyfr.TelemetryBridge do
         {:ok, [{athanor_id, user_id, :removed, %{id: reference, outcome: :resolved}}]}
       end)
 
-  # A schedule's failure is its item as it stands once read; a completed
-  # run of it settles the item.
-  defp schedule_attention(meta, outcome) do
+  # A schedule's end is its item as it stands once read, and the item
+  # leaves when none stands.
+  defp schedule_attention(meta) do
     case meta do
       %{kind: "schedule", athanor_id: athanor_id, user_id: user_id, schedule_id: id}
       when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) and
              user_id != "" and is_binary(id) ->
-        [scheduled(outcome, athanor_id, user_id, id)]
+        [attention(&scheduled(&1, athanor_id, user_id, id))]
 
       _feed_or_unattributed ->
         []
     end
   end
 
-  defp scheduled(:failed, athanor_id, user_id, id) do
-    attention(fn instance ->
-      instance
-      |> Prima.Actor.in_athanor(athanor_id)
-      |> Cyfr.Providers.Attention.failed_schedule(user_id, id)
-      |> waiting(athanor_id, user_id)
-    end)
-  end
+  defp scheduled(instance, athanor_id, user_id, id) do
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
 
-  defp scheduled(:completed, athanor_id, user_id, id),
-    do:
-      attention(fn _instance ->
-        {:ok, [{athanor_id, user_id, :removed, %{id: id, outcome: :resolved}}]}
-      end)
+    case Cyfr.Providers.Attention.failed_schedule(actor, user_id, id) do
+      {:ok, []} -> {:ok, [{athanor_id, user_id, :removed, %{id: id, outcome: :resolved}}]}
+      read -> waiting(read, athanor_id, user_id)
+    end
+  end
 
   # An offer waits for its recipient in their own athanor, wherever its
   # sender is, among what waits for them and among their files: one

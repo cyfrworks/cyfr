@@ -154,7 +154,7 @@ defmodule Aqua.Runner do
 
   alias Aqua.Runner.{Admission, RecoveryTable}
   alias Aqua.Tape
-  alias Cyfr.Bus.{Notify, ThreadEvent}
+  alias Cyfr.Bus.{Notify, ScheduleTurnDue, ThreadEvent}
   alias Cyfr.Instances.Gate
   alias Sanctum.Context
   alias Sanctum.Tenancy.{Athanors, Users}
@@ -576,6 +576,14 @@ defmodule Aqua.Runner do
   options, which its start reads as the schedule's fire (`Aqua.Loop`). No other
   caller passes it: the console and the thread tool build their options
   by name.
+
+  `Aqua.ScheduleTurns` sends what a schedule's reagent found with `:news`
+  (`%{schedule_id, text}`), as the schedule's line is sent but for the
+  occurrence, which ended; it is held as told in the acceptance
+  (`Arca.CronSchedule.told!/2`). It opens a turn only where no turn runs or
+  waits and the thread's program began nothing by itself; anywhere else it
+  is refused `:busy`, and its sender hears once the thread is at rest, so
+  what waits is the newest news and never a turn that holds an older one.
   """
   @spec send_message(Context.t(), String.t(), String.t(), Tape.reach(), keyword()) ::
           {:ok, send_result()} | {:error, term()}
@@ -906,6 +914,9 @@ defmodule Aqua.Runner do
           idle_ref: nil,
           # A page's calls waiting to become steps, oldest first.
           pages: [],
+          # Whether news was refused here while a turn ran or waited: its
+          # sender hears once none does (`touch/1`).
+          news_waits: false,
           # Every page's call handed here and not yet answered: its
           # request => the browser's person, whom the answer goes to, and
           # the monitor of the browser that holds its request.
@@ -1030,6 +1041,9 @@ defmodule Aqua.Runner do
       opened_before?(state, ctx, opts) ->
         accept_turn(state, ctx, name, text, opts)
 
+      Keyword.has_key?(opts, :news) and at_work?(state) ->
+        {:reply, {:error, :busy}, %{state | news_waits: true}}
+
       # A schedule's fire and an opening are each a turn of their own,
       # never a steer of another.
       not own_turn?(opts) and steer?(state, ctx, name, opts) ->
@@ -1047,6 +1061,13 @@ defmodule Aqua.Runner do
   end
 
   defp own_turn?(opts), do: Enum.any?([:schedule, :opening], &Keyword.has_key?(opts, &1))
+
+  # A turn runs or waits here, or is owed to what the thread's program
+  # began. What the program merely left running is no turn.
+  defp at_work?(%{queue: [], pages: [], program: program} = state),
+    do: busy?(state) or match?(%{woke: woke} when woke != false, program)
+
+  defp at_work?(_state), do: true
 
   # A `client_id` that already opened a turn is offered as that turn's
   # opener again, never as a steer of it or a turn behind it: the tape
@@ -1282,7 +1303,7 @@ defmodule Aqua.Runner do
   end
 
   # A person's line is theirs; anything an agent sends is the agent's; a
-  # schedule's line, sent for its person, and any other the server writes
+  # schedule's line or news, sent for its person, and any other the server writes
   # for them (`servers?/1`) are in the server's voice.
   defp message(ctx, text, opts, addressee) do
     sent_by = Keyword.get(opts, :sent_by, Admission.person())
@@ -1303,7 +1324,7 @@ defmodule Aqua.Runner do
 
   defp author(ctx, sent_by, opts) do
     cond do
-      Keyword.has_key?(opts, :schedule) or servers?(opts) ->
+      Enum.any?([:schedule, :news], &Keyword.has_key?(opts, &1)) or servers?(opts) ->
         Prima.Author.system()
 
       sent_by == Admission.person() ->
@@ -1344,6 +1365,7 @@ defmodule Aqua.Runner do
     attrs
     |> put_present(:standing, Keyword.get(opts, :standing))
     |> put_present(:receipt, Keyword.get(opts, :receipt))
+    |> put_present(:news, Keyword.get(opts, :news))
     |> put_present(:claim, Keyword.get(opts, :claim))
     |> put_present(:answers, opts |> Keyword.get(:reply) |> answers())
     |> put_present(:reply_address, opts |> Keyword.get(:request) |> reply_address())
@@ -2665,7 +2687,23 @@ defmodule Aqua.Runner do
 
   defp broadcast(state, kind, data), do: Tape.announce(state.ctx, state.id, kind, data)
 
-  defp touch(state) do
+  # Every act here ends in this, so it is where the thread is seen to have
+  # come to rest, whatever brought it there: news refused meanwhile can be
+  # told, and its sender is woken to look.
+  defp touch(%{news_waits: true} = state) do
+    if at_work?(state) do
+      idle_later(state)
+    else
+      due = state.ctx |> Context.actor() |> ScheduleTurnDue.new()
+      _ = Cyfr.Bus.broadcast_global(state.instance, Cyfr.Bus.schedule_turns(), due)
+
+      idle_later(%{state | news_waits: false})
+    end
+  end
+
+  defp touch(state), do: idle_later(state)
+
+  defp idle_later(state) do
     if state.idle_ref, do: Process.cancel_timer(state.idle_ref)
     %{state | idle_ref: Process.send_after(self(), :idle, @idle_ms)}
   end

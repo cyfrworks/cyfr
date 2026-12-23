@@ -77,11 +77,15 @@ defmodule Sanctum.Questions do
   A standing answer covers a line with the same athanor, recipient,
   asker and line, a deadline still to come, and, for an allow, the digest
   it was given under equal to the declaration's: an `ask` line's
-  `Prima.Manifest.Asks.digest/1`, every other line's `line_digest/1`. A
+  `Prima.Manifest.Asks.digest/1`, every other line's
+  `Prima.Question.Line.digest/1`. A
   deny stays. A host line's, and a `tool` line's, covers its exact caller
   alone, so no answer stands for every caller of one; a declared `ask`
   keeps the fallback to an answer for any caller, this caller's first,
-  and an unknown caller is covered only by an answer for any.
+  and an unknown caller is covered only by an answer for any. An answer a
+  schedule's person gave for its next run alone
+  (`Prima.Question.Caller.one_run/2`) covers every question of the one
+  occurrence its claim gave it to, before what stands for all its runs.
 
   A `credential` or `secret` line's allow names the one own entry or
   share it allows, a row each; a deny names none and refuses the line.
@@ -513,13 +517,24 @@ defmodule Sanctum.Questions do
   end
 
   @doc """
-  Whether the context's recipient's standing answers allow the line
+  Whether the context's recipient's standing answers allow the line `line`
+  with no question: whether `standing/4` answers an allow.
+  """
+  @spec allows(Context.t(), String.t(), String.t(), Line.t()) ::
+          {:ok, boolean()} | {:error, :invalid | :unavailable}
+  def allows(%Context{} = ctx, reagent_ref, caller, line) do
+    with {:ok, answer} <- standing(ctx, reagent_ref, caller, line),
+         do: {:ok, match?(%{effect: "allow"}, answer)}
+  end
+
+  @doc """
+  The standing answer of the context's recipient that decides the line
   `line` (`t:Prima.Question.Line.t/0`) of a run of the reagent at the
-  release `reagent_ref` for the caller `caller` (its text) with no
-  question: the first answer `ask/4` would give that line now, for a run
-  that names no entry. `{:ok, true}` when a standing answer allows it, a
-  `credential` or `secret` line's by the one allowed entry that is live
-  and fits the need; `{:ok, false}` when it would ask or be denied, or
+  release `reagent_ref` for the caller `caller` (its text; a schedule's
+  for its next run): the first answer `ask/4` would give that line now, for
+  a run that names no entry. `{:ok, answer}`, its row: an allow's of a
+  `credential` or `secret` line that of the one allowed entry that is live
+  and fits the need; `{:ok, nil}` when it would ask, or
   the run would have no recipient. A reference that is no reagent's
   release, a caller that is no caller's text, a turn's `tool` line, an
   `ask` line whose action or a `credential` or `secret` line whose need
@@ -527,24 +542,26 @@ defmodule Sanctum.Questions do
   cannot answer `{:error, :unavailable}`. An `http` or `storage` line is
   taken as given, as `ask/4` takes it: the host holds it to the manifest
   before it asks. What a reader asks before it runs a reagent that must
-  open no card.
+  open no card, and what a page says of a line before a run asks.
   """
-  @spec allows(Context.t(), String.t(), String.t(), Line.t()) ::
-          {:ok, boolean()} | {:error, :invalid | :unavailable}
-  def allows(%Context{} = ctx, reagent_ref, caller, line)
+  @spec standing(Context.t(), String.t(), String.t(), Line.t()) ::
+          {:ok, map() | nil} | {:error, :invalid | :unavailable}
+  def standing(%Context{} = ctx, reagent_ref, caller, line)
       when is_binary(reagent_ref) and is_binary(caller) do
     with true <- Line.line?(line) and not match?({:tool, _key}, line),
-         {:ok, _caller} <- Caller.decode(caller),
+         {:ok, starter} <- Caller.decode(caller),
          {:ok, %{version: version} = reagent} when is_binary(version) <- reagent(reagent_ref),
          {:ok, recipient} <- asked(recipient(ctx)),
          {:ok, %{manifest: manifest}} <- release_row(ctx, reagent),
          {:ok, declared} <- declaration(manifest, line),
-         digest = declared.digest || line_digest(Line.encode(line)),
-         question = %{caller: caller, connection: nil},
-         {:ok, first} <- first_state(ctx, recipient, reagent, line, digest, question, declared) do
-      {:ok, match?(%{state: "allowed"}, first)}
+         digest = declared.digest || Line.digest(Line.encode(line)),
+         one_run = if(match?({:schedule, _id}, starter), do: Caller.one_run(caller)),
+         question = %{caller: caller, connection: nil, one_run: one_run},
+         {:ok, rows} <- read(standing_rows(ctx, recipient, reagent)),
+         {:ok, covered} <- covered(ctx, recipient, rows, line, digest, question, declared) do
+      {:ok, Enum.find(rows, &(&1.id == covered[:standing_answer_id]))}
     else
-      {:error, :none} -> {:ok, false}
+      {:error, :none} -> {:ok, nil}
       {:error, :unavailable} -> {:error, :unavailable}
       _invalid -> {:error, :invalid}
     end
@@ -600,17 +617,17 @@ defmodule Sanctum.Questions do
   defp installed({:ok, row}), do: {:ok, row}
 
   defp visit_use(rows, text, caller, manifest, sources) do
-    digest = line_digest(text)
+    digest = Line.digest(text)
 
     case Line.decode(text) do
       {:ok, {kind, _subject} = line} when kind in [:http, :storage] ->
-        case covering(rows, line, digest, caller) do
+        case covering(rows, line, digest, %{caller: caller}) do
           %{effect: effect} -> [%{line: text, effect: effect, entry: nil}]
           nil -> []
         end
 
       {:ok, {kind, _subject} = line} when kind in @with_entry ->
-        own = own_live(rows, line, digest, caller)
+        own = own_live(rows, line, digest, %{caller: caller})
 
         with nil <- Enum.find(own, &(&1.effect == "deny")),
              {:ok, %{need: need}} <- declaration(manifest, line) do
@@ -670,14 +687,6 @@ defmodule Sanctum.Questions do
       operation_refuses: @unprintable_but_lines
     }
   end
-
-  @doc """
-  The digest a standing answer for a line other than `ask` is given
-  under: SHA-256 of the line's text, as lowercase hexadecimal.
-  """
-  @spec line_digest(String.t()) :: String.t()
-  def line_digest(line) when is_binary(line),
-    do: :sha256 |> :crypto.hash(line) |> Base.encode16(case: :lower)
 
   @doc """
   Whether a question of the root run `root`, its own or a run's below it,
@@ -881,7 +890,7 @@ defmodule Sanctum.Questions do
   (`Prima.Manifest.Asks.digest/1`), stored only when an installed version
   of the reagent declares the action with exactly those words, read
   through the entry-facts port, and refused otherwise, or when the port
-  cannot answer. For a host line it is `line_digest/1` of the line, an
+  cannot answer. For a host line it is `Prima.Question.Line.digest/1`, an
   installed version of the reagent must be held, and the answer stands
   for one caller; a `credential` or `secret` line's allow names the own
   entry or share it allows (`t:entry/0`), one fitting the need the
@@ -1213,7 +1222,7 @@ defmodule Sanctum.Questions do
 
   defp admit(ctx, recipient, question, request, asker, declared) do
     line = Line.encode(request.line)
-    digest = declared.digest || line_digest(line)
+    digest = declared.digest || Line.digest(line)
 
     with {:ok, first} <-
            first_state(ctx, recipient, asker, request.line, digest, question, declared) do
@@ -1271,10 +1280,28 @@ defmodule Sanctum.Questions do
   # the question opens, `open` for a watched run and `left` for any other.
   defp first_state(ctx, recipient, asker, line, digest, question, declared) do
     with {:ok, rows} <- read(standing_rows(ctx, recipient, asker)),
+         {:ok, one_run} <- one_run(ctx, question, rows),
+         question = Map.put(question, :one_run, one_run),
          {:ok, covered} <- covered(ctx, recipient, rows, line, digest, question, declared) do
       {:ok, first(covered, unanswered(ctx, visit(question)))}
     end
   end
+
+  # The caller an answer for this run alone is kept under, looked up only
+  # where the schedule has one: the occurrence the run's root was started for.
+  defp one_run(ctx, %{caller: caller, root_execution_id: root}, rows) do
+    if Enum.any?(rows, &String.starts_with?(&1.caller, caller <> "/")) do
+      case Arca.ScheduleOccurrences.of_execution(Context.actor(ctx), root) do
+        {:ok, occurrence_id} -> {:ok, Caller.one_run(caller, occurrence_id)}
+        :none -> {:ok, nil}
+        {:error, _unread} -> {:error, :unavailable}
+      end
+    else
+      {:ok, nil}
+    end
+  end
+
+  defp one_run(_ctx, _step, _rows), do: {:ok, nil}
 
   # A covered line is decided; an uncovered one opens, naming the entry a
   # credential card is for when the run named one.
@@ -1307,7 +1334,7 @@ defmodule Sanctum.Questions do
   end
 
   defp covered(_ctx, _recipient, rows, line, digest, question, _declared) do
-    case covering(rows, line, digest, question.caller) do
+    case covering(rows, line, digest, question) do
       %{effect: effect, id: id} -> {:ok, %{state: decided_state(effect), standing_answer_id: id}}
       nil -> {:ok, nil}
     end
@@ -1318,14 +1345,15 @@ defmodule Sanctum.Questions do
   # given under. A declared `ask`'s falls back to an answer for any
   # caller, an unknown caller's only to that one; every other line's is
   # its exact caller's alone.
-  defp covering(rows, line, digest, caller) do
-    live = live(rows, line, digest)
-    unknown? = caller == Caller.encode(:unknown)
-    own = if unknown?, do: nil, else: Enum.find(live, &(&1.caller == caller))
+  defp covering(rows, line, digest, question) do
+    own = List.first(own_live(rows, line, digest, question))
 
     case line do
-      {:ask, _action} -> own || Enum.find(live, &(&1.caller == Caller.any()))
-      _host_or_tool -> own
+      {:ask, _action} ->
+        own || Enum.find(live(rows, line, digest), &(&1.caller == Caller.any()))
+
+      _host_or_tool ->
+        own
     end
   end
 
@@ -1348,7 +1376,7 @@ defmodule Sanctum.Questions do
   # entry is used, and none or several ask. An allowed entry counts only
   # while it fits and is live.
   defp pick(rows, line, digest, question, candidates, gone?) do
-    own = own_live(rows, line, digest, question.caller)
+    own = own_live(rows, line, digest, question)
     allowed = allowed_pairs(own, candidates)
     named = Enum.find(candidates, &(&1.source == "own" and &1.name == question.connection))
 
@@ -1383,9 +1411,19 @@ defmodule Sanctum.Questions do
 
   defp gone?(_question, _sources), do: false
 
-  # The live rows of the caller exactly.
-  defp own_live(rows, line, digest, caller),
-    do: Enum.filter(live(rows, line, digest), &(&1.caller == caller))
+  # The live rows for this run alone, else those of the caller exactly; an
+  # unknown caller has none of its own.
+  defp own_live(rows, line, digest, %{caller: caller} = question) do
+    live = live(rows, line, digest)
+
+    one_run = Enum.filter(live, &(&1.caller == Map.get(question, :one_run)))
+
+    cond do
+      one_run != [] -> one_run
+      caller == Caller.encode(:unknown) -> []
+      true -> Enum.filter(live, &(&1.caller == caller))
+    end
+  end
 
   # Each allow among `own` with the candidate it names.
   defp allowed_pairs(own, candidates),
@@ -1634,7 +1672,7 @@ defmodule Sanctum.Questions do
       sources = owned(sources, row.visitor_id)
 
       allowed =
-        for r <- live(rows, line, line_digest(row.line)),
+        for r <- live(rows, line, Line.digest(row.line)),
             r.effect == "allow" and r.caller == row.caller,
             entry = allowed_identity(r),
             do: entry
@@ -1795,7 +1833,7 @@ defmodule Sanctum.Questions do
   end
 
   defp standing_digest({:ask, action}, row), do: Asks.digest(%{name: action, title: row.title})
-  defp standing_digest(_line, row), do: line_digest(row.line)
+  defp standing_digest(_line, row), do: Line.digest(row.line)
 
   # A host or tool line's answer stands for its caller alone.
   defp covered_caller(:any_caller, {:ask, _action}, _caller), do: {:ok, Caller.any()}
@@ -1867,7 +1905,7 @@ defmodule Sanctum.Questions do
     text = Line.encode(line)
 
     cond do
-      digest != line_digest(text) ->
+      digest != Line.digest(text) ->
         {:error, :undeclared}
 
       kind in @with_entry ->
@@ -2040,7 +2078,7 @@ defmodule Sanctum.Questions do
 
     case Caller.decode(caller) do
       {:ok, {:schedule, id}} ->
-        name_of(Arca.CronSchedule.get(actor, id), more)
+        name_of(Arca.CronSchedule.get(actor, elem(Caller.schedule(id), 0)), more)
 
       {:ok, {:webhook, id}} ->
         name_of(Arca.WebhookStorage.get_created_webhook(actor, ctx.user_id, id), more)

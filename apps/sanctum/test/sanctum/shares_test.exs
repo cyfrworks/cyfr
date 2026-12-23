@@ -309,7 +309,7 @@ defmodule Sanctum.SharesTest do
       Map.merge(
         %{
           caller: "tincture:" <> tincture,
-          declaration_digest: Sanctum.Questions.line_digest(answer.line)
+          declaration_digest: Prima.Question.Line.digest(answer.line)
         },
         answer
       )
@@ -363,7 +363,7 @@ defmodule Sanctum.SharesTest do
         "acme",
         "tables",
         line,
-        Sanctum.Questions.line_digest(line),
+        Prima.Question.Line.digest(line),
         %Prima.Question.Standing{effect: :allow, caller: {:tincture, tincture}}
       )
   end

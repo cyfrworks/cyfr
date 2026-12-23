@@ -115,9 +115,8 @@ defmodule Cyfr.Telemetry.Catalog do
       note:
         "a platform-scope context was built, sanctioned or refused, for a platform-scope " <>
           "operation: a person's platform capability never enters an athanor, and an " <>
-          "internal system context that works in an athanor is built for its task or " <>
-          "narrowed by Context.refocus/2 (auth_method :system); safe to audit, since " <>
-          "the audit handler builds no context and the emit cannot recurse"
+          "internal system context that works in an athanor is built for its task; safe " <>
+          "to audit, since the audit handler builds no context and the emit cannot recurse"
     },
     [:cyfr, :sanctum, :notify] => %{
       consumers: [:bridge],
@@ -423,9 +422,7 @@ defmodule Cyfr.Telemetry.Catalog do
       consumers: [:operator, :bridge],
       note:
         "a schedule's or a feed's occurrence completed, for operator metrics, and a " <>
-          "schedule's run settling its failing for its person's attention stream; what " <>
-          "keeps the outcome as a note is the committed `Cyfr.Bus.ScheduleCompleted` " <>
-          "message, not this event"
+          "schedule's run settling its failing for its person's attention stream"
     },
     [:cyfr, :schedules, :failed] => %{consumers: [:bridge]},
     [:cyfr, :schedules, :scheduler, :load_failed] => %{

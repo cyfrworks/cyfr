@@ -436,6 +436,7 @@ defmodule Aqua.LoopTest do
     "cron_expression" => "* * * * *",
     "reference" => "r:local.http",
     "input" => %{"function" => "api#head", "args" => %{"url" => "https://x.invalid/"}},
+    "wake" => true,
     "missed_runs" => "catch_up",
     "catch_up_limit" => 3
   }
@@ -486,13 +487,17 @@ defmodule Aqua.LoopTest do
     refute Map.has_key?(link, :open)
     assert ["/schedules", query] = String.split(to, "?")
 
+    # The form names the turn that asks, so the schedule is made for its
+    # thread and its agent.
     assert URI.decode_query(query) == %{
              "new" => "",
+             "asked_by_turn" => turn.id,
              "name" => "supplier-check",
              "cron_expression" => "* * * * *",
              "reference" => "r:local.http",
              "function" => "api#head",
              "args" => ~s({"url":"https://x.invalid/"}),
+             "wake" => "true",
              "missed_runs" => "catch_up",
              "catch_up_limit" => "3"
            }
@@ -573,6 +578,7 @@ defmodule Aqua.LoopTest do
        [holds, "missed_runs is skip or catch_up"]},
       {%{@schedule_ask | "name" => "supplier\ncheck"},
        [holds, "name is one line, with no line break or other control character"]},
+      {%{@schedule_ask | "wake" => "yes"}, [holds, "wake is true or false"]},
       {Map.put(@schedule_ask, "at", "2027-01-01T09:00:00Z"),
        ["recurs by cron_expression", "a run at one time (at) is not on the form"]},
       {long.(10_000), [too_long, "on the Schedules page"]},
@@ -618,6 +624,7 @@ defmodule Aqua.LoopTest do
       |> Map.drop(["action", "input"])
       |> Map.merge(%{
         "new" => "",
+        "asked_by_turn" => Prima.UUID7.generate_id("trn"),
         "function" => input["function"],
         "args" => Jason.encode!(input["args"])
       })
@@ -805,7 +812,7 @@ defmodule Aqua.LoopTest do
           "local",
           "files",
           line,
-          Sanctum.Questions.line_digest(line),
+          Prima.Question.Line.digest(line),
           %Prima.Question.Standing{effect: :allow, caller: {:agent, Prima.AgentRef.soul_name()}}
         )
     end

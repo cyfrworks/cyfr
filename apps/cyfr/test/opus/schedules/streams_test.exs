@@ -24,7 +24,6 @@ defmodule Opus.Schedules.StreamsTest do
   alias Sanctum.Context
 
   @private_input "PRIVATE-INPUT-7d1c"
-  @private_note "PRIVATE-NOTE-41aa"
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -188,14 +187,12 @@ defmodule Opus.Schedules.StreamsTest do
       refute_received %Schedules{}
     end
 
-    test "no payload carries the row's input, metadata, pinned reference or maker",
+    test "no payload carries the row's input, pinned reference or maker",
          %{ctx: ctx} do
       {:ok, %{schedule_id: id}} =
         call(
           ctx,
-          create_args("private")
-          |> Map.put("input", private_call())
-          |> Map.put("metadata", %{"note" => @private_note})
+          Map.put(create_args("private"), "input", private_call())
         )
 
       assert_receive %Schedules{schedule_id: ^id} = payload
@@ -204,7 +201,6 @@ defmodule Opus.Schedules.StreamsTest do
       for heard <- [payload, item] do
         text = inspect(heard)
         refute text =~ @private_input
-        refute text =~ @private_note
         refute text =~ ctx.user_id
       end
     end

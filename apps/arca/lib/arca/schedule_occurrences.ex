@@ -25,16 +25,15 @@ defmodule Arca.ScheduleOccurrences do
 
   An occurrence's run is a reagent's execution, named by its id, or the
   turn an Aqua line's fire started, named `{:turn, turn_id}` (`t:run/0`):
-  the start, the end, the end of a dead runner's and the note's first
-  read each name the run they act for, and match it against the column
-  of its kind.
+  the start, the end and the end of a dead runner's each name the run
+  they act for, and match it against the column of its kind.
 
   An occurrence is ended only by the claimant that holds it, for the
   execution it intends to end, and only under the server's live slot:
   `finish/6` and `settle_dead/5` each check the slot inside their locking
   transaction (`Arca.CronSchedule.slot_fence/1`) and then
   compare-and-set the claimant and the execution, in the one transaction
-  that writes the terminal state and the outcome's record. A server whose
+  that writes the terminal state and what follows from it. A server whose
   slot a successor took over ends nothing and records nothing, however
   its cached standing reads (`:not_owner`); one whose occurrence a
   successor recovered and started ends nothing of the successor's
@@ -199,7 +198,8 @@ defmodule Arca.ScheduleOccurrences do
 
                 true ->
                   move_cursor(athanor_id, id, cursor)
-                  insert_occurrence(athanor_id, id, due_for, row.once, claimant, now)
+                  actor = Prima.Actor.in_athanor(instance, athanor_id)
+                  insert_occurrence(actor, id, due_for, row.once, claimant, now)
               end
 
             :none ->
@@ -316,11 +316,11 @@ defmodule Arca.ScheduleOccurrences do
   # `(schedule_id, scheduled_for)`) is another claim's, and this one is
   # held: the transaction rolls back with the cursor unmoved.
   # arca:db-raise-ok inside the claim transaction
-  defp insert_occurrence(athanor_id, id, due_for, once, claimant, now) do
+  defp insert_occurrence(%Prima.Actor{} = actor, id, due_for, once, claimant, now) do
     %ScheduleOccurrence{}
     |> ScheduleOccurrence.changeset(%{
       id: Prima.UUID7.generate_id("occ"),
-      athanor_id: athanor_id,
+      athanor_id: actor.athanor_id,
       schedule_id: id,
       scheduled_for: due_for,
       once: once,
@@ -330,8 +330,13 @@ defmodule Arca.ScheduleOccurrences do
     })
     |> Arca.Repo.insert()
     |> case do
-      {:ok, row} -> row
-      {:error, _changeset} -> Arca.Repo.rollback(:held)
+      {:ok, row} ->
+        # What the schedule's person answered for its next run alone.
+        :ok = Arca.Questions.one_run!(actor, id, row.id)
+        row
+
+      {:error, _changeset} ->
+        Arca.Repo.rollback(:held)
     end
   end
 
@@ -386,15 +391,18 @@ defmodule Arca.ScheduleOccurrences do
       when is_binary(athanor_id) and athanor_id != "" and is_binary(schedule_id) do
     Errors.bound!(actor)
 
-    {_ended, due} =
+    {_ended, ended} =
       from(o in ScheduleOccurrence,
         where: o.athanor_id == ^athanor_id and o.schedule_id == ^schedule_id,
         where: o.state == "claimed",
-        select: o.scheduled_for
+        select: {o.id, o.scheduled_for}
       )
       |> Arca.Repo.update_all(set: [state: "failed", ended_at: Arca.ServerMetaStorage.now!()])
 
-    due
+    for {id, due} <- ended do
+      :ok = Arca.Questions.run_over!(actor, schedule_id, id)
+      due
+    end
   end
 
   def end_unstarted!(%Prima.Actor{}, _schedule_id),
@@ -409,12 +417,9 @@ defmodule Arca.ScheduleOccurrences do
 
   `also:` (optional) is the higher owner's closure (`ARCHITECTURE.md`
   §4.4), run in the same transaction once the statement moved the row,
-  and handed what the finish read there: the occurrence as it now stands
-  (`note_revision_read` among its fields, the revision its run first read
-  the schedule's note at) and its schedule's `id`, `metadata` and
-  `updated_at`. It writes the outcome's record
-  (`Arca.Outbox.put!/2`), so the occurrence ends and its record lands
-  together or not at all. It answers `:ok`, or `{:error, reason}`, which
+  and handed the occurrence as it now stands. It writes what follows from
+  the end (`Arca.CronSchedule.record_run/4`), so both land together or
+  not at all. It answers `:ok`, or `{:error, reason}`, which
   rolls the finish back and is answered as it is; any other answer
   raises `ArgumentError`, which rolls it back too.
 
@@ -461,7 +466,7 @@ defmodule Arca.ScheduleOccurrences do
     Errors.on_file(actor, "ScheduleOccurrences.finish", fn ->
       ending(actor.instance, athanor_id, occurrence_id, fn ->
         with {:ok, 1} <- ended(query, state),
-             :ok <- ran(also, athanor_id, occurrence_id) do
+             :ok <- ran(also, actor, occurrence_id) do
           {:ok, 1}
         end
       end)
@@ -505,30 +510,18 @@ defmodule Arca.ScheduleOccurrences do
     |> Arca.Repo.one()
   end
 
-  # The owner's closure, run once the row moved and handed what the end
-  # read there; an end that carries none runs nothing.
-  defp ran(nil, _athanor_id, _occurrence_id), do: :ok
-
-  defp ran(also, athanor_id, occurrence_id) when is_function(also, 1),
-    do: also_ran(also.(finished(athanor_id, occurrence_id)))
-
-  # What the finish hands its closure, read in its transaction.
+  # What follows an occurrence's end, once its row moved: the answers its
+  # person gave for that run alone go, and the owner's closure, if the end
+  # carries one, runs, handed the occurrence as the transaction reads it.
   # arca:db-raise-ok inside the finish's transaction
-  defp finished(athanor_id, occurrence_id) do
+  defp ran(also, %Prima.Actor{athanor_id: athanor_id} = actor, occurrence_id) do
     occurrence =
       ScheduleOccurrence
       |> Arca.Repo.get_by!(athanor_id: athanor_id, id: occurrence_id)
       |> Arca.Data.project()
 
-    schedule =
-      Arca.Repo.one!(
-        from(s in CronSchedule,
-          where: s.athanor_id == ^athanor_id and s.id == ^occurrence.schedule_id,
-          select: map(s, [:id, :metadata, :updated_at])
-        )
-      )
-
-    %{occurrence: occurrence, schedule: schedule}
+    :ok = Arca.Questions.run_over!(actor, occurrence.schedule_id, occurrence_id)
+    if also, do: also_ran(also.(occurrence)), else: :ok
   end
 
   defp also_ran(:ok), do: :ok
@@ -541,139 +534,6 @@ defmodule Arca.ScheduleOccurrences do
   end
 
   @doc """
-  The started occurrence `run` (`t:run/0`) runs in the actor's athanor,
-  while its run has read no note of its schedule yet: its `id`, its
-  `schedule_id` and that schedule's stored `metadata`, which names the
-  note. `:none` for a run no such occurrence names.
-  """
-  @spec unread(Prima.Actor.t(), run()) ::
-          {:ok, %{id: String.t(), schedule_id: String.t(), metadata: String.t() | nil}}
-          | :none
-          | {:error, :no_athanor | :database_error | :instance_closed}
-  def unread(%Prima.Actor{athanor_id: athanor_id} = actor, run)
-      when is_binary(athanor_id) and athanor_id != "" do
-    Errors.on_file(actor, "ScheduleOccurrences.unread", fn ->
-      from(o in ScheduleOccurrence,
-        join: s in CronSchedule,
-        on: s.id == o.schedule_id and s.athanor_id == o.athanor_id,
-        where: o.athanor_id == ^athanor_id and o.state == "started",
-        where: is_nil(o.note_revision_read),
-        select: %{id: o.id, schedule_id: o.schedule_id, metadata: s.metadata}
-      )
-      |> of_run(run)
-      |> Arca.Repo.one()
-      |> case do
-        nil -> :none
-        row -> {:ok, row}
-      end
-    end)
-  end
-
-  def unread(%Prima.Actor{}, _run), do: {:error, :no_athanor}
-
-  @doc """
-  Record that the run `run` (`t:run/0`) of the occurrence first read its
-  schedule's note at `revision` (0 for no note): one statement, matching
-  the athanor, the occurrence and the run, while the occurrence is
-  `started` and has recorded no read. Answers `:ok` when it recorded,
-  `:unchanged` when an earlier read already had, or the run no longer
-  holds it started.
-  """
-  @spec note_read(Prima.Actor.t(), String.t(), run(), non_neg_integer()) ::
-          :ok | :unchanged | {:error, :no_athanor | :database_error | :instance_closed}
-  def note_read(
-        %Prima.Actor{athanor_id: athanor_id} = actor,
-        occurrence_id,
-        run,
-        revision
-      )
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(occurrence_id) and
-             is_integer(revision) and revision >= 0 do
-    Errors.on_file(actor, "ScheduleOccurrences.note_read", fn ->
-      from(o in ScheduleOccurrence,
-        where: o.athanor_id == ^athanor_id and o.id == ^occurrence_id,
-        where: o.state == "started" and is_nil(o.note_revision_read)
-      )
-      |> of_run(run)
-      |> Arca.Repo.update_all(set: [note_revision_read: revision])
-      |> case do
-        {1, _} -> :ok
-        {0, _} -> :unchanged
-      end
-    end)
-  end
-
-  def note_read(%Prima.Actor{}, _occurrence_id, _run, _revision),
-    do: {:error, :no_athanor}
-
-  @doc """
-  Inside the caller's locking transaction: whether the authority a
-  schedule's outcome was recorded under still stands — the athanor is
-  not archived and the schedule row exists. The rows are read under the
-  caller's write lock, so an archive or a deletion commits before this
-  read or waits for the caller's commit.
-
-  Answers `:ok` or `{:error, :authority_gone}`. Raises outside a
-  transaction and on a store that cannot answer, so the caller's
-  transaction rolls back.
-  """
-  @spec authority(Prima.Actor.t(), %{schedule_id: String.t()}) :: :ok | {:error, :authority_gone}
-  # arca:db-raise-ok a step inside the caller's locking transaction; a raise rolls it back.
-  def authority(%Prima.Actor{athanor_id: athanor_id} = actor, %{schedule_id: schedule_id})
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(schedule_id) do
-    Errors.bound!(actor)
-
-    unless Arca.Repo.in_transaction?() do
-      raise ArgumentError, "Arca.ScheduleOccurrences.authority/2 runs inside a transaction"
-    end
-
-    athanor =
-      from(a in Arca.Schemas.Athanor, where: a.id == ^athanor_id, select: a.status)
-      |> Arca.Repo.one()
-
-    schedule =
-      from(s in CronSchedule,
-        where: s.id == ^schedule_id and s.athanor_id == ^athanor_id,
-        select: s.id
-      )
-      |> Arca.Repo.one()
-
-    if athanor not in [nil, "archived"] and schedule,
-      do: :ok,
-      else: {:error, :authority_gone}
-  end
-
-  def authority(%Prima.Actor{}, %{}),
-    do: Arca.QueryHelpers.no_athanor!("Arca.ScheduleOccurrences.authority/2")
-
-  @doc """
-  When the occurrence of schedule `schedule_id` that ran `execution_id`
-  was due, in the actor's athanor, or `:none`: the order a schedule's
-  outcomes land in.
-  """
-  @spec scheduled_for(Prima.Actor.t(), String.t(), String.t()) ::
-          {:ok, DateTime.t()} | :none | {:error, :no_athanor | :database_error | :instance_closed}
-  def scheduled_for(%Prima.Actor{athanor_id: athanor_id} = actor, schedule_id, execution_id)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(schedule_id) and
-             is_binary(execution_id) do
-    Errors.on_file(actor, "ScheduleOccurrences.scheduled_for", fn ->
-      from(o in ScheduleOccurrence,
-        where: o.athanor_id == ^athanor_id and o.schedule_id == ^schedule_id,
-        where: o.execution_id == ^execution_id,
-        select: o.scheduled_for,
-        limit: 1
-      )
-      |> Arca.Repo.one()
-      |> case do
-        nil -> :none
-        at -> {:ok, at}
-      end
-    end)
-  end
-
-  def scheduled_for(%Prima.Actor{}, _schedule_id, _execution_id), do: {:error, :no_athanor}
-
-  @doc """
   End an occurrence whose runner died, only while `claimed_by` still
   holds it: one never invoked (`claimed`, with no run) `failed`, one
   started under `run` (`t:run/0`) `uncertain`, since the run may have had
@@ -683,7 +543,7 @@ defmodule Arca.ScheduleOccurrences do
   taken over, with nothing moved).
 
   `also:` is `finish/6`'s: the owner's closure, run in the same
-  transaction once the row moved, handed what the end read there, its
+  transaction once the row moved, handed the occurrence, its
   refusal rolling the end back.
 
   Answers the state written, or `{:error, :stale}` when neither matched:
@@ -728,7 +588,7 @@ defmodule Arca.ScheduleOccurrences do
           end
 
         with {:ok, state} <- settled,
-             :ok <- ran(also, athanor_id, occurrence_id),
+             :ok <- ran(also, actor, occurrence_id),
              do: {:ok, state}
       end)
     end)
@@ -828,6 +688,21 @@ defmodule Arca.ScheduleOccurrences do
 
   def get(%Prima.Actor{}, _id), do: {:error, :no_athanor}
 
+  @doc "The occurrence the run `execution_id` was started for, or `:none`."
+  @spec of_execution(Prima.Actor.t(), String.t()) ::
+          {:ok, String.t()} | :none | {:error, :no_athanor | :database_error | :instance_closed}
+  def of_execution(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(execution_id) do
+    Errors.on_file(actor, "ScheduleOccurrences.of_execution", fn ->
+      from(o in ScheduleOccurrence, where: o.athanor_id == ^athanor_id, select: o.id)
+      |> of_run(execution_id)
+      |> Arca.Repo.one()
+      |> then(&if(&1, do: {:ok, &1}, else: :none))
+    end)
+  end
+
+  def of_execution(%Prima.Actor{}, _execution_id), do: {:error, :no_athanor}
+
   @doc "The schedule's occurrences within the actor's athanor, newest first."
   @spec list(Prima.Actor.t(), String.t(), keyword()) ::
           {:ok, [map()]} | {:error, :no_athanor | :database_error | :instance_closed}
@@ -885,8 +760,10 @@ defmodule Arca.ScheduleOccurrences do
 
   @doc """
   The live schedules (kind `schedule`, not deleted) `user_id` made in the
-  actor's athanor whose latest ended occurrence, by due time (the id
-  breaks a tie), is `failed` or `uncertain`, each as the schedule's `id`
+  actor's athanor that a person has to look at: the latest ended
+  occurrence, by due time (the id breaks a tie), is `failed` or
+  `uncertain`, or its news was told nobody and it has told none since
+  (`Arca.CronSchedule.news_refused/4`). Each is the schedule's `id`
   and `name` and that occurrence's `scheduled_for`, oldest first. An
   occurrence still claimed or started has not ended, so a failing
   schedule running again still reads failing until its run ends.
@@ -916,7 +793,8 @@ defmodule Arca.ScheduleOccurrences do
         on: s.id == o.schedule_id and s.athanor_id == o.athanor_id,
         where: o.athanor_id == ^athanor_id and s.athanor_id == ^athanor_id,
         where: s.kind == "schedule" and s.status != "deleted" and s.user_id == ^user_id,
-        where: o.state in ["failed", "uncertain"] and not exists(later),
+        where: o.state in ^@terminal and not exists(later),
+        where: o.state in ["failed", "uncertain"] or not is_nil(s.untold),
         order_by: [asc: o.scheduled_for, asc: o.id],
         select: %{id: s.id, name: s.name, scheduled_for: o.scheduled_for}
       )

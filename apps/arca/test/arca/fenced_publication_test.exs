@@ -731,26 +731,26 @@ defmodule Arca.FencedPublicationTest do
     # A row the owner writes beside the publication: a receipt of a
     # source of this case's own.
     defp receipt_beside(actor, outcome \\ "applied") do
-      source = "occ_fp_#{System.unique_integer([:positive])}"
+      source = "msg_fp_#{System.unique_integer([:positive])}"
       test = self()
 
       also = fn revision ->
         send(test, {:also, revision})
 
         Arca.ConsumerReceipts.put!(actor, %{
-          consumer: "schedule_notes",
-          source_kind: "schedule_occurrence",
+          consumer: "crew_delivery",
+          source_kind: "message",
           source_id: source,
           source_revision: "r1",
           outcome: outcome
         })
       end
 
-      {also, %{source_kind: "schedule_occurrence", source_id: source, source_revision: "r1"}}
+      {also, %{source_kind: "message", source_id: source, source_revision: "r1"}}
     end
 
     defp receipted(actor, source),
-      do: Arca.ConsumerReceipts.outcome(actor, "schedule_notes", source)
+      do: Arca.ConsumerReceipts.outcome(actor, "crew_delivery", source)
 
     test "verify: is asked in the transaction, and also: writes its row beside the publication, handed its revision",
          %{actor: actor, key: key} do

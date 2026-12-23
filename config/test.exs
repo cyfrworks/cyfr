@@ -161,13 +161,9 @@ config :cyfr, tool_server_reconciler_enabled: false
 # stays within the owning test's sandbox lifetime.
 config :cyfr, cron_scheduler_enabled: false
 
-# The schedule-notes keeper drains at boot and on a timer: under the
-# shared sandbox its tick would work another test's records on the
-# connection that test lent. Its own tests start one.
-config :cyfr, schedule_notes_enabled: false
-
 # The consumer of the removals forgetting owes drains at boot and on a
-# timer, for the same reason: its own tests drain it by hand.
+# timer: under the shared sandbox its tick would work another test's
+# records on the connection that test lent. Its own tests drain it by hand.
 config :cyfr, brain_cleanup_enabled: false
 
 # The consumer of schedules' Aqua lines drains this boot's claims at boot

@@ -111,7 +111,7 @@ defmodule Cyfr.Integration.Runtime.PinnedFetchTest do
         "local",
         name,
         line,
-        Sanctum.Questions.line_digest(line),
+        Prima.Question.Line.digest(line),
         %Prima.Question.Standing{effect: :allow, caller: :person}
       )
   end

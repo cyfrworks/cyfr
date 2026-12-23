@@ -42,7 +42,6 @@ defmodule Cyfr.ApplicationTest do
     Opus.Host.Egress.Pins => 5_000,
     Opus.ToolServers.TaskSupervisor => 30_000,
     Opus.Brain.Cleanup => 5_000,
-    Aqua.ScheduleNotes => 5_000,
     Aqua.ScheduleTurns => 5_000,
     Aqua.Crew => 5_000,
     Aqua.Nudge => 5_000,
@@ -307,7 +306,6 @@ defmodule Cyfr.ApplicationTest do
              ]},
             {Aqua.Supervisor,
              [
-               Aqua.ScheduleNotes,
                Aqua.ScheduleTurns,
                Aqua.Crew,
                Aqua.Nudge,

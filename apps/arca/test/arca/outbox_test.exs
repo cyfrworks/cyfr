@@ -25,27 +25,18 @@ defmodule Arca.OutboxTest do
 
   defp actor(athanor), do: Arca.Test.Actor.in_athanor(athanor)
 
-  defp record(athanor, attrs \\ %{}) do
-    occurrence =
-      Map.merge(
-        %{
-          id: "occ_#{System.unique_integer([:positive])}",
-          athanor_id: athanor,
-          scheduled_for: ~U[2026-10-16 12:00:00.000000Z],
-          execution_id: "exec_1",
-          note_revision_read: nil
-        },
-        attrs
-      )
-
-    Prima.OutboxRecord.schedule_outcome(%{
-      occurrence: occurrence,
-      schedule: %{
-        id: "sched_1",
-        updated_at: ~U[2026-10-16 12:00:01.000001Z]
-      },
-      keep: {true, "nightly"},
-      output: %{"rows" => 42}
+  defp record(athanor) do
+    Prima.OutboxRecord.crew_request(%{
+      athanor_id: athanor,
+      request_id: "msg_#{System.unique_integer([:positive])}",
+      inserted_at: ~U[2026-10-16 12:00:00.000001Z],
+      room_thread_id: "thr_room",
+      member: "reviewer",
+      task: "read the diff",
+      tools: nil,
+      options: %{},
+      person_id: "usr_1",
+      origin: :interactive
     })
   end
 
@@ -53,13 +44,13 @@ defmodule Arca.OutboxTest do
     do:
       record
       |> Prima.OutboxRecord.source()
-      |> Map.merge(%{consumer: "schedule_notes", outcome: outcome})
+      |> Map.merge(%{consumer: "crew_delivery", outcome: outcome})
 
-  defp pending(athanor), do: Outbox.pending(actor(athanor), "schedule_notes", "schedule_outcome")
+  defp pending(athanor), do: Outbox.pending(actor(athanor), "crew_delivery", "crew_request")
 
   defp claim!(athanor, owner \\ "owner_outbox") do
     {:ok, claim} =
-      JobClaims.claim(Arca.Test.SuiteBoot.instance(), "schedule_notes", athanor, owner, 60_000)
+      JobClaims.claim(Arca.Test.SuiteBoot.instance(), "crew_delivery", athanor, owner, 60_000)
 
     claim
   end
@@ -79,19 +70,16 @@ defmodule Arca.OutboxTest do
                | snapshot: Map.reject(record.snapshot, fn {_k, v} -> is_nil(v) end)
              }
 
-      assert read.snapshot["note_revision_read"] == "absent"
-      assert read.snapshot["output"] == ~s({"rows":42})
-      assert read.source_revision == "2026-10-16T12:00:01.000001Z"
-      assert Prima.OutboxRecord.note_revision_read(read) == :absent
+      assert read.snapshot["task"] == "read the diff"
+      assert read.source_revision == "2026-10-16T12:00:00.000001Z"
     end
 
-    test "of another occurrence is another record, whatever the schedule's revision", %{
+    test "of another source is another record, whatever it says", %{
       athanor: athanor
     } do
       assert :ok = Outbox.put!(actor(athanor), record(athanor))
-      assert :ok = Outbox.put!(actor(athanor), record(athanor, %{note_revision_read: 4}))
-      assert {:ok, [_, second]} = pending(athanor)
-      assert Prima.OutboxRecord.note_revision_read(second) == 4
+      assert :ok = Outbox.put!(actor(athanor), record(athanor))
+      assert {:ok, [_, _]} = pending(athanor)
     end
 
     test "is put only in its own athanor", %{athanor: athanor, neighbour: neighbour} do
@@ -118,8 +106,8 @@ defmodule Arca.OutboxTest do
       assert {:ok, athanors} =
                Outbox.pending_athanors(
                  Arca.Test.SuiteBoot.instance(),
-                 "schedule_notes",
-                 "schedule_outcome"
+                 "crew_delivery",
+                 "crew_request"
                )
 
       assert athanor in athanors and neighbour not in athanors
@@ -137,8 +125,8 @@ defmodule Arca.OutboxTest do
       assert {:ok, athanors} =
                Outbox.pending_athanors(
                  Arca.Test.SuiteBoot.instance(),
-                 "schedule_notes",
-                 "schedule_outcome"
+                 "crew_delivery",
+                 "crew_request"
                )
 
       refute athanor in athanors
@@ -172,9 +160,8 @@ defmodule Arca.OutboxTest do
   end
 
   describe "the consumers" do
-    test "are schedule_notes, crew_delivery and brain_cleanup" do
-      assert Enum.sort(Outbox.all_consumers()) ==
-               ["brain_cleanup", "crew_delivery", "schedule_notes"]
+    test "are crew_delivery and brain_cleanup" do
+      assert Enum.sort(Outbox.all_consumers()) == ["brain_cleanup", "crew_delivery"]
     end
 
     test "of a crew record find it pending until crew_delivery receipts it", %{athanor: athanor} do
@@ -240,24 +227,24 @@ defmodule Arca.OutboxTest do
       claim = claim!(athanor)
 
       assert :ok =
-               ConsumerReceipts.record(actor(athanor), claim, :none, receipt(record, "conflict"))
+               ConsumerReceipts.record(actor(athanor), claim, :none, receipt(record, "refused"))
 
       assert {:error, :receipted} =
                ConsumerReceipts.record(actor(athanor), claim, :none, receipt(record, "applied"))
 
-      assert {:ok, "conflict"} =
+      assert {:ok, "refused"} =
                ConsumerReceipts.outcome(
                  actor(athanor),
-                 "schedule_notes",
+                 "crew_delivery",
                  Prima.OutboxRecord.source(record)
                )
     end
 
-    test "holds only the four outcomes and the declared consumers", %{
+    test "holds only the three outcomes and the declared consumers", %{
       athanor: athanor,
       record: record
     } do
-      assert ConsumerReceipts.outcomes() == ~w(applied superseded conflict refused)
+      assert ConsumerReceipts.outcomes() == ~w(applied superseded refused)
 
       assert_raise ArgumentError, fn ->
         ConsumerReceipts.put!(actor(athanor), receipt(record, "bogus"))
@@ -279,7 +266,7 @@ defmodule Arca.OutboxTest do
                  actor(athanor),
                  claim!(athanor),
                  slot,
-                 receipt(record, "conflict")
+                 receipt(record, "refused")
                )
 
       other = record(athanor)
@@ -291,13 +278,13 @@ defmodule Arca.OutboxTest do
                  actor(athanor),
                  claim!(athanor),
                  slot,
-                 receipt(other, "conflict")
+                 receipt(other, "refused")
                )
 
       assert :none =
                ConsumerReceipts.outcome(
                  actor(athanor),
-                 "schedule_notes",
+                 "crew_delivery",
                  Prima.OutboxRecord.source(other)
                )
     end
@@ -313,7 +300,7 @@ defmodule Arca.OutboxTest do
         assert :none =
                  ConsumerReceipts.outcome(
                    actor(athanor),
-                   "schedule_notes",
+                   "crew_delivery",
                    Prima.OutboxRecord.source(record)
                  )
       end
@@ -655,7 +642,7 @@ defmodule Arca.OutboxTest do
 
     {1, _} =
       Arca.Repo.update_all(
-        from(c in JobClaim, where: c.kind == "schedule_notes" and c.key == ^athanor),
+        from(c in JobClaim, where: c.kind == "crew_delivery" and c.key == ^athanor),
         set: [lease_until: past]
       )
   end
@@ -663,7 +650,7 @@ defmodule Arca.OutboxTest do
   defp lose!(athanor, :taken) do
     {1, _} =
       Arca.Repo.update_all(
-        from(c in JobClaim, where: c.kind == "schedule_notes" and c.key == ^athanor),
+        from(c in JobClaim, where: c.kind == "crew_delivery" and c.key == ^athanor),
         set: [owner: "boot_peer"],
         inc: [fence: 1]
       )

@@ -34,7 +34,7 @@ defmodule Opus.FeedsTest do
   alias Arca.Test.SuiteBoot
   alias Opus.Feeds
   alias Opus.Schedules.{Provider, Scheduler}
-  alias Cyfr.Bus.{FeedPublished, ScheduleCompleted}
+  alias Cyfr.Bus.FeedPublished
   alias Cyfr.Test.ScriptedWorker
 
   @reference "r:local.markets"
@@ -137,17 +137,14 @@ defmodule Opus.FeedsTest do
       assert Arca.Repo.get!(Arca.Schemas.Execution, scheduled).caller ==
                "schedule:" <> schedule.id
 
-      # The schedule's completion is the athanor's one: a feed's fire
-      # announces none.
-      assert_receive %ScheduleCompleted{athanor_id: completed}, 10_000
-      assert completed == actor.athanor_id
+      # The schedule's change is the athanor's one: a feed's fire announces
+      # none.
       assert_receive %Cyfr.Bus.Schedules{schedule_id: updated}, 10_000
       assert updated == schedule.id
       assert_receive {:schedule_outcome, [:cyfr, :schedules, :completed], %{schedule_id: _}}
 
       # Both runs' tasks have ended and the scheduler heard them: all they said is here.
       wait_until(fn -> :sys.get_state(Scheduler).tasks == %{} end)
-      refute_received %ScheduleCompleted{}
       refute_received %Cyfr.Bus.Schedules{schedule_id: ^id}
     end
 
@@ -1167,8 +1164,8 @@ defmodule Opus.FeedsTest do
     pid
   end
 
-  # The outcomes the scheduler emits, with their metadata, the committed
-  # completions on the global topic, and the athanor's schedule updates.
+  # The outcomes the scheduler emits, with their metadata, and the
+  # athanor's schedule updates.
   defp watch_outcomes(actor) do
     id = {__MODULE__, make_ref()}
 
@@ -1182,7 +1179,6 @@ defmodule Opus.FeedsTest do
     )
 
     on_exit(fn -> :telemetry.detach(id) end)
-    :ok = Cyfr.Bus.subscribe_global(SuiteBoot.instance(), Cyfr.Bus.schedule_completions())
     :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.schedules(actor))
   end
 

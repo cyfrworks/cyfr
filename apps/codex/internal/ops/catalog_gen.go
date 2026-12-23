@@ -5950,7 +5950,7 @@ type QuestionSetArgs struct {
 	Line string `json:"line"`
 	// set: for an ask line, the digest of the action's name and title as you were shown them; for any other line, the SHA-256 of the line's text (64 lowercase hexadecimal characters)
 	DeclarationDigest string `json:"declaration_digest"`
-	// set: {effect: allow or deny, until: null or a UTC time, caller: any or a caller; any only for an ask line}
+	// set: {effect: allow or deny, until: null or a UTC time, caller: any or a caller; any only for an ask line; schedule:<id>/next for that schedule's next run alone}
 	Standing any `json:"standing"`
 	// For a credential or secret line's allow: the entry it uses, {vault_entry_id: an own entry's id} or {share_id: a share's id}
 	Entry Field[any] `json:"entry,omitzero"`
@@ -6706,8 +6706,10 @@ type ScheduleCreateArgs struct {
 	Reference string `json:"reference"`
 	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text} (create/update)
 	Input map[string]any `json:"input"`
-	// Optional metadata (create/update); an empty object is none, and clears it at update. `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
-	Metadata Field[map[string]any] `json:"metadata,omitzero"`
+	// true wakes the thread the schedule was set from, or your daily thread, when its reagent finds news: the function answers a record with a field news, option<string>, and a text other than the last it told starts a turn there. Default false (create/update)
+	Wake Field[bool] `json:"wake,omitzero"`
+	// create, signed in: the turn of yours that asked for this schedule, whose thread and agent it is set for
+	AskedByTurn Field[string] `json:"asked_by_turn,omitzero"`
 	// Whether a due occurrence runs while another of this schedule is still open (default forbid)
 	Concurrency Field[string] `json:"concurrency,omitzero"`
 	// What becomes of due times the server missed (create/update): skip them (default), or catch_up on up to catch_up_limit of them, oldest first
@@ -6910,15 +6912,15 @@ type ScheduleUpdateArgs struct {
 	Reference Field[string] `json:"reference,omitzero"`
 	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text} (create/update)
 	Input Field[map[string]any] `json:"input,omitzero"`
-	// Optional metadata (create/update); an empty object is none, and clears it at update. `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
-	Metadata Field[map[string]any] `json:"metadata,omitzero"`
+	// true wakes the thread the schedule was set from, or your daily thread, when its reagent finds news: the function answers a record with a field news, option<string>, and a text other than the last it told starts a turn there. Default false (create/update)
+	Wake Field[bool] `json:"wake,omitzero"`
 	// Whether a due occurrence runs while another of this schedule is still open (default forbid)
 	Concurrency Field[string] `json:"concurrency,omitzero"`
 	// What becomes of due times the server missed (create/update): skip them (default), or catch_up on up to catch_up_limit of them, oldest first
 	MissedRuns Field[string] `json:"missed_runs,omitzero"`
 	// How many missed times one catch-up fires, 1 to 24 (create/update; required with catch_up, refused with skip; null is no limit)
 	CatchUpLimit Field[*int] `json:"catch_up_limit,omitzero"`
-	// The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, chat, metadata, overlapping runs or missed-run policy; a fire or a pause does not move it
+	// The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, wake, chat, overlapping runs or missed-run policy; a fire or a pause does not move it
 	Definition string `json:"definition"`
 }
 
@@ -9905,20 +9907,20 @@ func (answer *BrowserStatusAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// BrowserStatusAnswerBrowser is one of "turned off in Programs", "added", "not added", "named for another program".
+// BrowserStatusAnswerBrowser is one of "added", "named for another program", "not added", "turned off in Programs".
 type BrowserStatusAnswerBrowser string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *BrowserStatusAnswerBrowser) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "turned off in Programs", "added", "not added", "named for another program")
+	return decodeEnum(data, (*string)(value), "added", "named for another program", "not added", "turned off in Programs")
 }
 
-// BrowserStatusAnswerApart is one of "turned off in Programs", "added", "not added", "named for another program".
+// BrowserStatusAnswerApart is one of "added", "named for another program", "not added", "turned off in Programs".
 type BrowserStatusAnswerApart string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *BrowserStatusAnswerApart) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "turned off in Programs", "added", "not added", "named for another program")
+	return decodeEnum(data, (*string)(value), "added", "named for another program", "not added", "turned off in Programs")
 }
 
 // BrowserTurnOffAnswer is what browser.turn_off answers.
@@ -16656,6 +16658,7 @@ type ScheduleCreateAnswer struct {
 	Name              string  `json:"name"`
 	CronExpression    string  `json:"cron_expression"`
 	Once              bool    `json:"once"`
+	Wake              bool    `json:"wake"`
 	Maker             *string `json:"maker"`
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
@@ -16663,7 +16666,6 @@ type ScheduleCreateAnswer struct {
 	// The schedule's definition as read
 	Definition   string                          `json:"definition"`
 	Input        json.RawMessage                 `json:"input"`
-	Metadata     json.RawMessage                 `json:"metadata"`
 	Status       ScheduleCreateAnswerStatus      `json:"status"`
 	Concurrency  ScheduleCreateAnswerConcurrency `json:"concurrency"`
 	MissedRuns   ScheduleCreateAnswerMissedRuns  `json:"missed_runs"`
@@ -16675,7 +16677,10 @@ type ScheduleCreateAnswer struct {
 	LastExecutionId *string `json:"last_execution_id"`
 	RunCount        Int     `json:"run_count"`
 	ErrorCount      Int     `json:"error_count"`
-	LastError       *string `json:"last_error"`
+	// What the last run that failed said
+	LastError *string `json:"last_error"`
+	// Why its reagent's news was told nobody, until it tells again or its person deals with it
+	Untold *string `json:"untold"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
 	// ISO 8601
@@ -16741,6 +16746,7 @@ type ScheduleGetAnswer struct {
 	Name              string  `json:"name"`
 	CronExpression    string  `json:"cron_expression"`
 	Once              bool    `json:"once"`
+	Wake              bool    `json:"wake"`
 	Maker             *string `json:"maker"`
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
@@ -16748,7 +16754,6 @@ type ScheduleGetAnswer struct {
 	// The schedule's definition as read
 	Definition   string                       `json:"definition"`
 	Input        json.RawMessage              `json:"input"`
-	Metadata     json.RawMessage              `json:"metadata"`
 	Status       ScheduleGetAnswerStatus      `json:"status"`
 	Concurrency  ScheduleGetAnswerConcurrency `json:"concurrency"`
 	MissedRuns   ScheduleGetAnswerMissedRuns  `json:"missed_runs"`
@@ -16760,7 +16765,10 @@ type ScheduleGetAnswer struct {
 	LastExecutionId *string `json:"last_execution_id"`
 	RunCount        Int     `json:"run_count"`
 	ErrorCount      Int     `json:"error_count"`
-	LastError       *string `json:"last_error"`
+	// What the last run that failed said
+	LastError *string `json:"last_error"`
+	// Why its reagent's news was told nobody, until it tells again or its person deals with it
+	Untold *string `json:"untold"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
 	// ISO 8601
@@ -16826,6 +16834,7 @@ type ScheduleListAnswerSchedulesItem struct {
 	Name              string  `json:"name"`
 	CronExpression    string  `json:"cron_expression"`
 	Once              bool    `json:"once"`
+	Wake              bool    `json:"wake"`
 	Maker             *string `json:"maker"`
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
@@ -16833,7 +16842,6 @@ type ScheduleListAnswerSchedulesItem struct {
 	// The schedule's definition as read
 	Definition   string                                     `json:"definition"`
 	Input        json.RawMessage                            `json:"input"`
-	Metadata     json.RawMessage                            `json:"metadata"`
 	Status       ScheduleListAnswerSchedulesItemStatus      `json:"status"`
 	Concurrency  ScheduleListAnswerSchedulesItemConcurrency `json:"concurrency"`
 	MissedRuns   ScheduleListAnswerSchedulesItemMissedRuns  `json:"missed_runs"`
@@ -16845,7 +16853,10 @@ type ScheduleListAnswerSchedulesItem struct {
 	LastExecutionId *string `json:"last_execution_id"`
 	RunCount        Int     `json:"run_count"`
 	ErrorCount      Int     `json:"error_count"`
-	LastError       *string `json:"last_error"`
+	// What the last run that failed said
+	LastError *string `json:"last_error"`
+	// Why its reagent's news was told nobody, until it tells again or its person deals with it
+	Untold *string `json:"untold"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
 	// ISO 8601
@@ -16893,6 +16904,7 @@ type SchedulePauseAnswer struct {
 	Name              string  `json:"name"`
 	CronExpression    string  `json:"cron_expression"`
 	Once              bool    `json:"once"`
+	Wake              bool    `json:"wake"`
 	Maker             *string `json:"maker"`
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
@@ -16900,7 +16912,6 @@ type SchedulePauseAnswer struct {
 	// The schedule's definition as read
 	Definition   string                         `json:"definition"`
 	Input        json.RawMessage                `json:"input"`
-	Metadata     json.RawMessage                `json:"metadata"`
 	Status       SchedulePauseAnswerStatus      `json:"status"`
 	Concurrency  SchedulePauseAnswerConcurrency `json:"concurrency"`
 	MissedRuns   SchedulePauseAnswerMissedRuns  `json:"missed_runs"`
@@ -16912,7 +16923,10 @@ type SchedulePauseAnswer struct {
 	LastExecutionId *string `json:"last_execution_id"`
 	RunCount        Int     `json:"run_count"`
 	ErrorCount      Int     `json:"error_count"`
-	LastError       *string `json:"last_error"`
+	// What the last run that failed said
+	LastError *string `json:"last_error"`
+	// Why its reagent's news was told nobody, until it tells again or its person deals with it
+	Untold *string `json:"untold"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
 	// ISO 8601
@@ -16956,34 +16970,38 @@ func (value *SchedulePauseAnswerMissedRuns) UnmarshalJSON(data []byte) error {
 
 // ScheduleReResolveAnswer is what schedule.re_resolve answers.
 type ScheduleReResolveAnswer struct {
-	ScheduleId        string  `json:"schedule_id"`
-	Name              string  `json:"name"`
-	CronExpression    string  `json:"cron_expression"`
-	Once              bool    `json:"once"`
-	Maker             *string `json:"maker"`
-	ThreadId          *string `json:"thread_id"`
-	Reference         string  `json:"reference"`
-	ResolvedReference string  `json:"resolved_reference"`
+	ScheduleId        string         `json:"schedule_id"`
+	Name              string         `json:"name"`
+	CronExpression    Field[string]  `json:"cron_expression,omitzero"`
+	Once              Field[bool]    `json:"once,omitzero"`
+	Wake              Field[bool]    `json:"wake,omitzero"`
+	Maker             Field[*string] `json:"maker,omitzero"`
+	ThreadId          Field[*string] `json:"thread_id,omitzero"`
+	Reference         Field[string]  `json:"reference,omitzero"`
+	ResolvedReference Field[string]  `json:"resolved_reference,omitzero"`
 	// The schedule's definition as read
-	Definition   string                             `json:"definition"`
-	Input        json.RawMessage                    `json:"input"`
-	Metadata     json.RawMessage                    `json:"metadata"`
-	Status       ScheduleReResolveAnswerStatus      `json:"status"`
-	Concurrency  ScheduleReResolveAnswerConcurrency `json:"concurrency"`
-	MissedRuns   ScheduleReResolveAnswerMissedRuns  `json:"missed_runs"`
-	CatchUpLimit *Int                               `json:"catch_up_limit"`
+	Definition   Field[string]                             `json:"definition,omitzero"`
+	Input        Field[json.RawMessage]                    `json:"input,omitzero"`
+	Status       Field[ScheduleReResolveAnswerStatus]      `json:"status,omitzero"`
+	Concurrency  Field[ScheduleReResolveAnswerConcurrency] `json:"concurrency,omitzero"`
+	MissedRuns   Field[ScheduleReResolveAnswerMissedRuns]  `json:"missed_runs,omitzero"`
+	CatchUpLimit Field[*Int]                               `json:"catch_up_limit,omitzero"`
 	// ISO 8601
-	NextRunAt *string `json:"next_run_at"`
+	NextRunAt Field[*string] `json:"next_run_at,omitzero"`
 	// ISO 8601
-	LastRunAt       *string `json:"last_run_at"`
-	LastExecutionId *string `json:"last_execution_id"`
-	RunCount        Int     `json:"run_count"`
-	ErrorCount      Int     `json:"error_count"`
-	LastError       *string `json:"last_error"`
+	LastRunAt       Field[*string] `json:"last_run_at,omitzero"`
+	LastExecutionId Field[*string] `json:"last_execution_id,omitzero"`
+	RunCount        Field[Int]     `json:"run_count,omitzero"`
+	ErrorCount      Field[Int]     `json:"error_count,omitzero"`
+	// What the last run that failed said
+	LastError Field[*string] `json:"last_error,omitzero"`
+	// Why its reagent's news was told nobody, until it tells again or its person deals with it
+	Untold Field[*string] `json:"untold,omitzero"`
 	// ISO 8601
-	CreatedAt string `json:"created_at"`
+	CreatedAt Field[string] `json:"created_at,omitzero"`
 	// ISO 8601
-	UpdatedAt string `json:"updated_at"`
+	UpdatedAt Field[string] `json:"updated_at,omitzero"`
+	Deleted   Field[bool]   `json:"deleted,omitzero"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -17027,6 +17045,7 @@ type ScheduleResumeAnswer struct {
 	Name              string  `json:"name"`
 	CronExpression    string  `json:"cron_expression"`
 	Once              bool    `json:"once"`
+	Wake              bool    `json:"wake"`
 	Maker             *string `json:"maker"`
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
@@ -17034,7 +17053,6 @@ type ScheduleResumeAnswer struct {
 	// The schedule's definition as read
 	Definition   string                          `json:"definition"`
 	Input        json.RawMessage                 `json:"input"`
-	Metadata     json.RawMessage                 `json:"metadata"`
 	Status       ScheduleResumeAnswerStatus      `json:"status"`
 	Concurrency  ScheduleResumeAnswerConcurrency `json:"concurrency"`
 	MissedRuns   ScheduleResumeAnswerMissedRuns  `json:"missed_runs"`
@@ -17046,7 +17064,10 @@ type ScheduleResumeAnswer struct {
 	LastExecutionId *string `json:"last_execution_id"`
 	RunCount        Int     `json:"run_count"`
 	ErrorCount      Int     `json:"error_count"`
-	LastError       *string `json:"last_error"`
+	// What the last run that failed said
+	LastError *string `json:"last_error"`
+	// Why its reagent's news was told nobody, until it tells again or its person deals with it
+	Untold *string `json:"untold"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
 	// ISO 8601
@@ -17090,34 +17111,38 @@ func (value *ScheduleResumeAnswerMissedRuns) UnmarshalJSON(data []byte) error {
 
 // ScheduleUpdateAnswer is what schedule.update answers.
 type ScheduleUpdateAnswer struct {
-	ScheduleId        string  `json:"schedule_id"`
-	Name              string  `json:"name"`
-	CronExpression    string  `json:"cron_expression"`
-	Once              bool    `json:"once"`
-	Maker             *string `json:"maker"`
-	ThreadId          *string `json:"thread_id"`
-	Reference         string  `json:"reference"`
-	ResolvedReference string  `json:"resolved_reference"`
+	ScheduleId        string         `json:"schedule_id"`
+	Name              string         `json:"name"`
+	CronExpression    Field[string]  `json:"cron_expression,omitzero"`
+	Once              Field[bool]    `json:"once,omitzero"`
+	Wake              Field[bool]    `json:"wake,omitzero"`
+	Maker             Field[*string] `json:"maker,omitzero"`
+	ThreadId          Field[*string] `json:"thread_id,omitzero"`
+	Reference         Field[string]  `json:"reference,omitzero"`
+	ResolvedReference Field[string]  `json:"resolved_reference,omitzero"`
 	// The schedule's definition as read
-	Definition   string                          `json:"definition"`
-	Input        json.RawMessage                 `json:"input"`
-	Metadata     json.RawMessage                 `json:"metadata"`
-	Status       ScheduleUpdateAnswerStatus      `json:"status"`
-	Concurrency  ScheduleUpdateAnswerConcurrency `json:"concurrency"`
-	MissedRuns   ScheduleUpdateAnswerMissedRuns  `json:"missed_runs"`
-	CatchUpLimit *Int                            `json:"catch_up_limit"`
+	Definition   Field[string]                          `json:"definition,omitzero"`
+	Input        Field[json.RawMessage]                 `json:"input,omitzero"`
+	Status       Field[ScheduleUpdateAnswerStatus]      `json:"status,omitzero"`
+	Concurrency  Field[ScheduleUpdateAnswerConcurrency] `json:"concurrency,omitzero"`
+	MissedRuns   Field[ScheduleUpdateAnswerMissedRuns]  `json:"missed_runs,omitzero"`
+	CatchUpLimit Field[*Int]                            `json:"catch_up_limit,omitzero"`
 	// ISO 8601
-	NextRunAt *string `json:"next_run_at"`
+	NextRunAt Field[*string] `json:"next_run_at,omitzero"`
 	// ISO 8601
-	LastRunAt       *string `json:"last_run_at"`
-	LastExecutionId *string `json:"last_execution_id"`
-	RunCount        Int     `json:"run_count"`
-	ErrorCount      Int     `json:"error_count"`
-	LastError       *string `json:"last_error"`
+	LastRunAt       Field[*string] `json:"last_run_at,omitzero"`
+	LastExecutionId Field[*string] `json:"last_execution_id,omitzero"`
+	RunCount        Field[Int]     `json:"run_count,omitzero"`
+	ErrorCount      Field[Int]     `json:"error_count,omitzero"`
+	// What the last run that failed said
+	LastError Field[*string] `json:"last_error,omitzero"`
+	// Why its reagent's news was told nobody, until it tells again or its person deals with it
+	Untold Field[*string] `json:"untold,omitzero"`
 	// ISO 8601
-	CreatedAt string `json:"created_at"`
+	CreatedAt Field[string] `json:"created_at,omitzero"`
 	// ISO 8601
-	UpdatedAt string `json:"updated_at"`
+	UpdatedAt Field[string] `json:"updated_at,omitzero"`
+	Deleted   Field[bool]   `json:"deleted,omitzero"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -18986,13 +19011,15 @@ func (answer *ThreadEventsAnswer) UnmarshalJSON(data []byte) error {
 }
 
 type ThreadEventsAnswerMessagesItem struct {
-	Id        string                                 `json:"id"`
-	Seq       Int                                    `json:"seq"`
-	Author    string                                 `json:"author"`
-	Kind      string                                 `json:"kind"`
-	Content   string                                 `json:"content"`
-	Status    *string                                `json:"status"`
-	SentBy    string                                 `json:"sent_by"`
+	Id      string  `json:"id"`
+	Seq     Int     `json:"seq"`
+	Author  string  `json:"author"`
+	Kind    string  `json:"kind"`
+	Content string  `json:"content"`
+	Status  *string `json:"status"`
+	SentBy  string  `json:"sent_by"`
+	// Whether it holds words from outside: what a schedule's reagent found, its own or quoted
+	Outside   bool                                   `json:"outside"`
 	ReplyTo   *string                                `json:"reply_to"`
 	Outcome   *ThreadEventsAnswerMessagesItemOutcome `json:"outcome"`
 	Workspace *string                                `json:"workspace"`
@@ -19181,6 +19208,8 @@ type ThreadSearchAnswerResultsItem struct {
 	Message string `json:"message"`
 	Seq     Int    `json:"seq"`
 	By      string `json:"by"`
+	// Whether it holds words from outside: what a schedule's reagent found, its own or quoted
+	Outside bool `json:"outside"`
 	// ISO 8601
 	At      string `json:"at"`
 	Snippet string `json:"snippet"`

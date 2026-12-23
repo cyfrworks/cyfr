@@ -69,7 +69,6 @@ defmodule Cyfr.TestSeamsTest do
       :provisioning_boot_enabled,
       :registry_health_probe,
       :retention_scheduler_enabled,
-      :schedule_notes_enabled,
       :schedule_turns_enabled,
       :status_watch_enabled,
       :thread_recovery,

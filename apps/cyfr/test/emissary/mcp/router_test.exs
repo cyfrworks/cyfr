@@ -502,9 +502,9 @@ defmodule Emissary.MCP.RouterTest do
                  ~w(deleted name schedule_id),
                  ~w(more next_offset schedules),
                  ~w(catch_up_limit concurrency created_at cron_expression definition error_count
-                    input last_error last_execution_id last_run_at maker metadata missed_runs name
+                    input last_error last_execution_id last_run_at maker missed_runs name
                     next_run_at once reference resolved_reference run_count schedule_id status
-                    thread_id updated_at)
+                    thread_id untold updated_at wake)
                ])
 
       refute Map.has_key?(listed_tools(may_not), "schedule")

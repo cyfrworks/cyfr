@@ -614,7 +614,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
         "local",
         "ta",
         "secret key",
-        Sanctum.Questions.line_digest("secret key"),
+        Prima.Question.Line.digest("secret key"),
         %Prima.Question.Standing{effect: :allow, caller: :person},
         %{vault_entry_id: entry.id}
       )

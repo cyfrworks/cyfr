@@ -1652,7 +1652,7 @@ defmodule PrismWeb.EntryLiveTest do
               kind: "r",
               name: "reacher",
               line: line,
-              declaration_digest: Sanctum.Questions.line_digest(line),
+              declaration_digest: Prima.Question.Line.digest(line),
               caller: "person",
               effect: "allow",
               until: nil

@@ -199,7 +199,7 @@ defmodule Cyfr.SecretAuditTest do
                "local",
                "vault-probe",
                @line,
-               Sanctum.Questions.line_digest(@line),
+               Prima.Question.Line.digest(@line),
                %Prima.Question.Standing{effect: :allow, caller: :person},
                %{vault_entry_id: entry.id}
              )
@@ -598,7 +598,7 @@ defmodule Cyfr.SecretAuditTest do
                "local",
                name,
                line,
-               Sanctum.Questions.line_digest(line),
+               Prima.Question.Line.digest(line),
                %Prima.Question.Standing{effect: :allow, caller: :person},
                %{vault_entry_id: entry.id}
              )

@@ -28,7 +28,7 @@ defmodule PrismWeb.EntryLive do
   `credential`, `storage`, `secret`) is listed by what it reaches, and a
   credential or secret answer by the entry or share it allows; an answer
   is told apart by its line and its entry or share. Every host line the
-  manifest admits is listed (`reaches/1`), answered or not, since CYFR
+  manifest admits is listed (`Prima.Question.Line.reached_by/1`), answered or not, since CYFR
   asks before each. A kept line no declared one covers is apart with the
   answers for actions no longer declared: CYFR refuses it without asking.
   Only a reagent asks, so a tincture's page has none; the panel is absent
@@ -55,7 +55,7 @@ defmodule PrismWeb.EntryLive do
   @behaviour PrismWeb.SystemLayer.Hook
   on_mount PrismWeb.SystemLayer.Hook
 
-  alias Prima.Manifest.{Asks, Caps, Needs}
+  alias Prima.Manifest.Asks
   alias Prima.Question.Line
   alias PrismWeb.SystemLayer
   alias PrismWeb.SystemLayer.Question
@@ -70,7 +70,9 @@ defmodule PrismWeb.EntryLive do
   def mount(%{"ref" => ref}, _session, socket) do
     if connected?(socket) do
       actor = Sanctum.Context.actor(socket.assigns[:context])
-      Cyfr.Bus.subscribe(actor, Cyfr.Bus.entries(actor))
+
+      for topic <- [Cyfr.Bus.entries(actor), Cyfr.Bus.schedules(actor)],
+          do: Cyfr.Bus.subscribe(actor, topic)
     end
 
     {:ok,
@@ -174,7 +176,7 @@ defmodule PrismWeb.EntryLive do
            {:answers,
             call_tool(socket, "question.answers", %{"publisher" => publisher, "name" => name})} do
       declared = Asks.from_manifest(manifest)
-      reaches = reaches(manifest)
+      reaches = for %{line: line} <- Line.reached_by(manifest), do: line
 
       permissions =
         if declared == [] and reaches == [] and answers == [],
@@ -206,42 +208,6 @@ defmodule PrismWeb.EntryLive do
 
   defp load_permissions(socket),
     do: socket |> assign(:permissions, nil) |> assign(:permissions_refusal, nil)
-
-  # The host lines a reagent's calls can raise by its manifest, in the order
-  # the page lists them: each host its egress names, each host a credential
-  # is attached at (`Opus.Host.AttachedFetch`), each it reads itself, as a
-  # sign-in's token or a secret (`Opus.Host`), and each storage act on each
-  # path, which the registry held to the storage's own as it took the
-  # manifest. A host is in lower case, as a call's line names it.
-  defp reaches(manifest) do
-    caps = Caps.from_manifest(manifest, fn _held -> true end) || Caps.empty()
-
-    needs =
-      for need <- Needs.from_manifest(manifest) || [],
-          need.kind in Needs.binding_kinds(),
-          do: need
-
-    lines =
-      for(host <- caps.egress.domains, do: {:http, String.downcase(host)}) ++
-        for(
-          %{attach: %{}} = need <- needs,
-          host <- need.hosts,
-          do: {:credential, {need.name, String.downcase(host)}}
-        ) ++
-        for(need <- needs, is_nil(need.attach) or need.disclose, do: handed(need)) ++
-        for(
-          path <- caps.storage.paths,
-          act <- caps.storage.actions,
-          do: {:storage, {String.downcase(act), path}}
-        )
-
-    for line <- lines, Line.line?(line), uniq: true, do: Line.encode(line)
-  end
-
-  # What a need the reagent reads itself asks: a sign-in's token by its
-  # provider, any other by its secret.
-  defp handed(%{kind: "oauth"} = need), do: {:credential, {need.name, need.qualifier}}
-  defp handed(need), do: {:secret, need.name}
 
   # The names of the own entries and shares the answers allow, by id, read
   # only when an answer names one: an own entry by its name, a share by
@@ -486,6 +452,19 @@ defmodule PrismWeb.EntryLive do
   @impl true
   def handle_info(%Cyfr.Bus.Entries{}, socket),
     do: {:noreply, read_entry(socket, socket.assigns.entry)}
+
+  # A schedule whose answers the page shows moved: an answer for one run
+  # goes with that run.
+  def handle_info(%Cyfr.Bus.Schedules{schedule_id: id}, socket) do
+    schedule = Prima.Question.Caller.encode({:schedule, id})
+    shown = if permissions = socket.assigns.permissions, do: permissions.answers, else: []
+
+    {:noreply,
+     if(Enum.any?(shown, &String.starts_with?(&1.caller, schedule)),
+       do: load_permissions(socket),
+       else: socket
+     )}
+  end
 
   def handle_info({:report_component, :submitted}, socket) do
     {:noreply, put_flash(socket, :info, "Report submitted. Thanks.")}
@@ -874,18 +853,30 @@ defmodule PrismWeb.EntryLive do
       assign(assigns, :verb, if(assigns.answer.effect == "allow", do: "Allowed", else: "Denied"))
 
     ~H"""
-    {@verb} {when_words(@answer.caller, @names)}, {if @answer.until, do: "until", else: "always"}
+    {@verb} {when_words(@answer.caller, @names)}{lasting(@answer)}
     <.local_time at={@answer.until} data-test="permission-until" />
     """
   end
 
   # Who an answer is for, as a clause: "when you start it", "when the
-  # assistant Aqua starts it"; a schedule, webhook or API key by the name
-  # the person reads for it, as a question card names it.
+  # assistant Aqua starts it", "in one run of the schedule nightly"; a
+  # schedule, webhook or API key by the name the person reads for it, as a
+  # question card names it.
   defp when_words("person", _names), do: "when you start it"
 
-  defp when_words(caller, names),
-    do: "when #{Question.caller_words(caller, Map.get(names, caller))} starts it"
+  defp when_words(caller, names) do
+    words = Question.caller_words(caller, Map.get(names, caller))
+    if one_run?(caller), do: "in #{words}", else: "when #{words} starts it"
+  end
+
+  defp lasting(%{until: nil, caller: caller}), do: if(one_run?(caller), do: "", else: ", always")
+  defp lasting(_until), do: ", until"
+
+  defp one_run?(caller) do
+    with {:ok, {:schedule, id}} <- Prima.Question.Caller.decode(caller),
+         do: id |> Prima.Question.Caller.schedule() |> elem(1),
+         else: (_other -> false)
+  end
 
   # A declared action's line: `ask <name>`.
   defp ask_line(%{name: name}), do: Line.encode({:ask, name})

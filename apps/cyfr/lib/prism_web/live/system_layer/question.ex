@@ -516,7 +516,15 @@ defmodule PrismWeb.SystemLayer.Question do
   end
 
   defp words({:key, _id}, name) when is_binary(name), do: "the API key #{name}"
-  defp words({:schedule, _id}, name) when is_binary(name), do: "the schedule #{name}"
+
+  defp words({:schedule, id}, name) do
+    case Caller.schedule(id) do
+      {id, true} -> "one run of " <> words({:schedule, id}, name)
+      {_id, false} when is_binary(name) -> "the schedule #{name}"
+      {id, false} -> "a schedule (#{short(id)})"
+    end
+  end
+
   defp words({:webhook, _id}, name) when is_binary(name), do: "the webhook #{name}"
   defp words(caller, _name), do: words(caller)
 
@@ -526,7 +534,6 @@ defmodule PrismWeb.SystemLayer.Question do
   defp words({:tincture, name}), do: "the tincture #{name}"
   defp words({:device, id}), do: "a paired device (#{short(id)})"
   defp words({:key, id}), do: "an API key (#{short(id)})"
-  defp words({:schedule, id}), do: "a schedule (#{short(id)})"
   defp words({:webhook, id}), do: "a webhook (#{short(id)})"
 
   # The end of an id, enough to tell two apart.

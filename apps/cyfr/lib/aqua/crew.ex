@@ -41,9 +41,9 @@ defmodule Aqua.Crew do
 
   This consumer (`"crew_delivery"`) works an athanor's pending
   `crew_request` and `crew_reply` records under its job claim
-  (`Arca.JobClaims`, kind `crew_delivery`, keyed by the athanor id), as
-  `Aqua.ScheduleNotes` works its own: it drains on a wake-up
-  (`Cyfr.Bus.crew_deliveries/0`), at each opening, and on a tick that also
+  (`Arca.JobClaims`, kind `crew_delivery`, keyed by the athanor id): it
+  drains on a wake-up (`Cyfr.Bus.crew_deliveries/0`), at each opening, and
+  on a tick that also
   reaches the work a dead member's claim left once its lease lapsed, so a
   record whose source committed and died before it broadcast is still
   delivered. Each of those drains runs under a ticket of its CYFR's

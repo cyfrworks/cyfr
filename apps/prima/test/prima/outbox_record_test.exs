@@ -54,11 +54,10 @@ defmodule Prima.OutboxRecordTest do
 
   test "the rosters are closed" do
     assert OutboxRecord.kinds() ==
-             ~w(schedule_outcome crew_request crew_reply workspace_open card_send canvas_send brain_forget)
+             ~w(crew_request crew_reply workspace_open card_send canvas_send brain_forget)
 
-    assert OutboxRecord.source_kinds() == ~w(schedule_occurrence message turn thread)
+    assert OutboxRecord.source_kinds() == ~w(message turn thread)
     assert OutboxRecord.reply_outcomes() == ~w(done failed cancelled uncertain)
-    assert OutboxRecord.max_output_bytes() == 64 * 1024
     assert OutboxRecord.max_reply_bytes() == 32 * 1024
   end
 

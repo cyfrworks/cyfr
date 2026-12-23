@@ -12,8 +12,6 @@ defmodule Arca.ConsumerReceipts do
     * `applied` — the consumer did its work for the record;
     * `superseded` — a later source's work already stood there, so this
       one's was not done over it;
-    * `conflict` — someone other than the source changed what the work
-      would have replaced since the source read it, and it was kept;
     * `refused` — the authority the record was recorded under is gone, or
       what was to do the work said it is over without being done, or without
       its being known to be, and it is not asked again.
@@ -45,7 +43,7 @@ defmodule Arca.ConsumerReceipts do
   alias Arca.Repo.Errors
   alias Arca.Schemas.{ConsumerReceipt, DeliveryCopy}
 
-  @outcomes ~w(applied superseded conflict refused)
+  @outcomes ~w(applied superseded refused)
 
   @typedoc "One receipt: the consumer, the source and revision, and what it did."
   @type receipt :: %{

@@ -165,7 +165,7 @@ defmodule Cyfr.GmailOAuthSmokeTest do
                "local",
                "gmail",
                @line,
-               Sanctum.Questions.line_digest(@line),
+               Prima.Question.Line.digest(@line),
                %Prima.Question.Standing{effect: :allow, caller: caller},
                %{vault_entry_id: entry.id}
              )

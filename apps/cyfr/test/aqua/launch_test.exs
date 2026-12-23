@@ -445,7 +445,7 @@ defmodule Aqua.LaunchTest do
         publisher,
         name,
         line,
-        Sanctum.Questions.line_digest(line),
+        Prima.Question.Line.digest(line),
         %Prima.Question.Standing{effect: :allow, caller: {:agent, Prima.AgentRef.soul_name()}},
         %{vault_entry_id: entry.id}
       )

@@ -40,6 +40,10 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       "an option its program declares, one of a list, a number or plain text",
     {"live/aqua_live/agents_component.ex", ~S|{"options[" <> option["name"] <> "]"}|} =>
       "the same option, passed to the control that draws it",
+    {"live/schedule_permissions.ex", ~S|{"permit[" <> row.key <> "]"}|} =>
+      "how long an answer lasts",
+    {"live/schedule_permissions.ex", ~S|{"entry[" <> row.key <> "]"}|} =>
+      "which key in the vault, by its name",
     {"live/thread_pane_live.ex",
      ~S|{"picked[#{@field["place"]}]" <> if(@field["type"] == "enums", do: "[]", else: "")}|} =>
       "a pick among options the question's row already holds",

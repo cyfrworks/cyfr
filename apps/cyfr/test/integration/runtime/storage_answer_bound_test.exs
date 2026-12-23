@@ -76,7 +76,7 @@ defmodule Cyfr.StorageAnswerBoundTest do
         "local",
         "files",
         line,
-        Sanctum.Questions.line_digest(line),
+        Prima.Question.Line.digest(line),
         %Prima.Question.Standing{effect: :allow, caller: :person}
       )
 

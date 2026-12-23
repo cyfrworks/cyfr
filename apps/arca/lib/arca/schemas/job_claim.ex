@@ -23,8 +23,8 @@ defmodule Arca.Schemas.JobClaim do
 
   @primary_key {:id, :string, autogenerate: false}
 
-  @kinds ~w(retention seed_release oauth_refresh worker_watch program schedule_notes
-             crew_delivery aqua_nudge brain_cleanup memory)
+  @kinds ~w(retention seed_release oauth_refresh worker_watch program crew_delivery
+             aqua_nudge brain_cleanup memory)
 
   @type t :: %__MODULE__{}
 

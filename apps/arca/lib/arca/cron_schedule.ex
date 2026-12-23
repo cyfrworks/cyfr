@@ -50,10 +50,19 @@ defmodule Arca.CronSchedule do
   at the caller's cap. A paused schedule holds its place, so resuming one
   needs no count.
 
+  ## News
+
+  What a waking schedule's reagent found waits on its row (`news`) until
+  it is told or dropped, and `last_news` is the last text its person was
+  told. A run's end leaves the news (`record_run/4`), whoever sends it
+  reads what waits (`waiting_news/1`), and the message that tells it
+  moves it to `last_news` in its own transaction (`told!/2`), or a
+  refusal for good drops it and says why (`news_refused/4`).
+
   ## The generic writers
 
   The generic writers (`update/3`, `record_run/4`, `record_error/4`,
-  `soft_delete/2`) read and lock their row tenant-scoped in a transaction
+  `news_refused/4`, `soft_delete/2`) read and lock their row tenant-scoped in a transaction
   of their own, and check the server's slot in it after the read
   (`slot_fence/1`), whatever the row's kind: a server that lost its slot
   writes no row, records no run and no error, and is answered
@@ -111,8 +120,8 @@ defmodule Arca.CronSchedule do
   One locking transaction checks the server's slot, reads the athanor's
   row, counts its schedules and inserts, so creates racing for the last
   place leave one row in it. Refused with `:schedule_cap` at `cap`,
-  `:aqua_line_by_person` for a line for Aqua unless `attrs` say
-  `by_person: true` (`update/4`), `:conflict` when a live or paused
+  `:schedule_turns_by_person` for a line for Aqua or a `wake` unless
+  `attrs` say `by_person: true` (`update/4`), `:conflict` when a live or paused
   schedule of the athanor holds the name,
   `:not_owner` on a server that no longer owns its slot, `:not_found` when
   the athanor has no row, `:no_athanor` for an actor that names none,
@@ -148,15 +157,17 @@ defmodule Arca.CronSchedule do
   written only under the server's live slot (`:not_owner` otherwise).
 
   A write that touches a row's target (`reference`, `resolved_reference`
-  or `input`) where the row as it stands under its lock holds a line for
-  Aqua, or would after the write, is refused `:aqua_line_by_person`
+  or `input`) or its `wake`, where the row as it stands under its lock
+  starts turns of Aqua (it holds a line for Aqua, or wakes a thread with a
+  reagent's news), or would after the write, is refused
+  `:schedule_turns_by_person`
   unless `by_person: true` says the caller is the schedule's person, in a
-  signed-in session of their own or a turn of theirs (`aqua_target/3`,
+  signed-in session of their own or a turn of theirs (`turns_target/3`,
   decided by `Opus.Schedules.Provider`): who may write is
   decided against the row being written, never one read before.
 
-  The time of a row that holds a line for Aqua (`cron_expression`,
-  `once`) is part of what its fire reads, and is held to the same rule.
+  The time of such a row (`cron_expression`, `once`) is held to the same
+  rule: it says when those turns may start.
 
   With `definition:` (the row's `definition/1` as the caller read it), the
   write is refused `:schedule_changed` unless the row under its lock still
@@ -181,13 +192,18 @@ defmodule Arca.CronSchedule do
   (`Arca.ScheduleOccurrences.start!/4`), so no fire its person stopped
   runs, and a resume revives none. A once row whose fire it ended gets
   that fire's time back as its cursor, so a resume fires it.
+
+  A write that gives the row another call (`Row.runs/1`), or turns its
+  waking off, drops the news it had waiting and why news was told nobody.
+  A once row that waited only for those is removed by the same write
+  (`spent/1`), and answered as the deleted row it is.
   """
   @spec update(Prima.Actor.t(), String.t(), map(), keyword()) ::
           {:ok, map()}
           | {:error,
              :not_found
              | :not_owner
-             | :aqua_line_by_person
+             | :schedule_turns_by_person
              | :schedule_changed
              | {:validation, %{atom() => [String.t()]}}
              | {:invalid_argument, String.t()}
@@ -205,10 +221,11 @@ defmodule Arca.CronSchedule do
           Row.update_changeset(schedule, Map.put(attrs, :updated_at, DateTime.utc_now()))
 
         with :ok <- read_against(schedule, read),
-             :ok <- aqua_target(schedule, attrs, by_person),
+             :ok <- turns_target(schedule, attrs, by_person),
              :ok <- verified(changeset, verify),
              {:ok, updated} <- changeset |> Arca.Repo.update() |> mapped_validation() do
-          {:ok, stopped(actor, schedule.status, updated)}
+          stopped = stopped(actor, schedule.status, updated)
+          {:ok, stopped |> Ecto.Changeset.change(spent(stopped)) |> Arca.Repo.update!()}
         end
       end)
     end)
@@ -273,10 +290,10 @@ defmodule Arca.CronSchedule do
   @doc """
   A digest of which schedule a row is and of every field an update may
   write: its id, name, time (and whether it fires once), reference and
-  the version it runs, input, the chat a line was made beside, metadata,
-  overlapping runs and missed-run policy. What the scheduler records of
-  its fires (the run times and counts, the last error) and its status
-  are not part of it, so a fire or a pause between a read and a write
+  the version it runs, input, the chat it was made beside, whether its
+  reagent's news wakes, overlapping runs and missed-run policy. What the
+  scheduler records of its fires (the run times and counts, the last
+  error) and its status are not part of it, so a fire or a pause between a read and a write
   does not change it; a schedule made again under a deleted one's name
   has another id, so a read of the first never writes the second.
   """
@@ -291,7 +308,7 @@ defmodule Arca.CronSchedule do
       row.resolved_reference,
       row.input,
       Map.get(row, :beside),
-      row.metadata,
+      Map.get(row, :wake, false),
       row.concurrency,
       row.missed_runs,
       row.catch_up_limit
@@ -527,12 +544,17 @@ defmodule Arca.CronSchedule do
 
   @doc """
   Records a successful run with tenant-scoped lookup: its run is the last
-  one, and the last failure's reason is cleared. When `occurrence_id`
-  started, was claimed as the schedule's one fire and is still its last
-  (no later fire claimed, no time given since: the schedule, as it now
-  stands, fires once and awaits nothing else), the same write removes it
-  (`spent/2`). Every row, whatever its kind, is written only
-  under the server's live slot (`:not_owner` otherwise).
+  one, and the last failure's reason is cleared.
+
+  `news` is what the run found, or nil. It waits to be told, over any
+  older one, on a row that wakes, is not deleted and still runs the call
+  the run was made with (`Row.runs/1`); the text last told leaves nothing
+  waiting, and nil changes nothing.
+
+  A once schedule whose last fire this ended is removed by the same write,
+  unless it has news to tell or news told nobody (`spent/1`). Every row, whatever
+  its kind, is written only under the server's live slot (`:not_owner`
+  otherwise).
   """
   @spec record_run(Prima.Actor.t(), String.t(), String.t(), String.t() | nil) ::
           {:ok, map()}
@@ -544,10 +566,11 @@ defmodule Arca.CronSchedule do
              | :instance_closed}
   # arca:unscoped-ok the row was read and locked tenant-scoped by `guarded/4`'s locked_tenant/3.
   # Increment atomically; concurrent runs must not overwrite each other’s counts.
-  def record_run(%Prima.Actor{} = actor, id, execution_id, occurrence_id \\ nil) do
+  def record_run(%Prima.Actor{} = actor, id, execution_id, news \\ nil) do
     Errors.on_file(actor, "CronSchedule.record_run", fn ->
       guarded(actor, id, fn schedule ->
         now = DateTime.utc_now()
+        waiting = waiting(schedule, execution_id, news)
 
         from(s in Row, where: s.id == ^schedule.id)
         |> Arca.Repo.update_all(
@@ -556,8 +579,9 @@ defmodule Arca.CronSchedule do
               last_run_at: now,
               last_execution_id: execution_id,
               last_error: nil,
+              news: waiting,
               updated_at: now
-            ] ++ spent(schedule, occurrence_id),
+            ] ++ spent(%{schedule | news: waiting}),
           inc: [run_count: 1]
         )
 
@@ -567,15 +591,35 @@ defmodule Arca.CronSchedule do
     |> Arca.Data.project()
   end
 
+  # The news a row has waiting once `run` found `news`.
+  # arca:db-raise-ok inside the caller's transaction
+  defp waiting(%{wake: true, status: status} = schedule, run, news)
+       when is_binary(news) and status != "deleted" do
+    made_with =
+      from(e in Arca.Schemas.Execution,
+        where: e.id == ^run and e.athanor_id == ^schedule.athanor_id,
+        select: {e.reference, e.input_hash}
+      )
+      |> Arca.Repo.one()
+
+    cond do
+      made_with != Row.runs(schedule) -> schedule.news
+      news == schedule.last_news -> nil
+      true -> news
+    end
+  end
+
+  defp waiting(schedule, _run, _news), do: schedule.news
+
   @doc """
   Records a fire that did not succeed, with tenant-scoped lookup: `said`,
   the sentence a person reads, is kept as the last one's, and the run it
   names is the one `occurrence_id`'s row records, read in the same
   transaction, or none when the fire failed before a run started or had
   no occurrence (nil). A failure so never names an earlier run, and never
-  loses its run to a read of its own. A failed run of the occurrence
-  claimed as a once schedule's one fire removes it, as `record_run/4`
-  says; a fire that never started, or no occurrence, leaves it. Every row, whatever its kind, is
+  loses its run to a read of its own. A once schedule whose last fire
+  ran and failed is removed as `record_run/4` says; a fire that never
+  started, or no occurrence, leaves it. Every row, whatever its kind, is
   written only under the server's live slot (`:not_owner` otherwise).
   """
   @spec record_error(Prima.Actor.t(), String.t(), String.t(), String.t() | nil) ::
@@ -599,7 +643,7 @@ defmodule Arca.CronSchedule do
               last_error: said,
               last_execution_id: run_of(schedule, occurrence_id),
               updated_at: DateTime.utc_now()
-            ] ++ spent(schedule, occurrence_id),
+            ] ++ spent(schedule),
           inc: [error_count: 1]
         )
 
@@ -609,41 +653,120 @@ defmodule Arca.CronSchedule do
     |> Arca.Data.project()
   end
 
-  # What an ended occurrence leaves of its schedule: it is removed when
-  # the occurrence started (a run was admitted for it, or a turn started
-  # for an Aqua line's fire), was claimed as the
-  # row's one fire, and is still the row's last: no later fire was claimed
-  # and no time given since (the row, under its lock, still fires once
-  # with no cursor). A recurring occurrence ending after the row was made
-  # a wake, a wake's fire ending after it was given a new time or after
-  # that time's own fire was claimed, and a fire that never started leave
-  # it; so does one a pause ended, which never comes here.
+  @doc """
+  The news waiting on `instance`'s file to be told (the moduledoc's), one
+  per schedule, paused ones included: the schedule's `id`, `athanor_id`,
+  `user_id`, `name`, `news`, `maker`, `thread_id` and `beside`.
+  """
+  @spec waiting_news(Prima.Instance.t()) ::
+          {:ok, [map()]} | {:error, :database_error | :instance_closed}
+  # arca:unscoped-ok an opening's consumer reads what waits across every
+  # athanor, and acts on each under the actor its own row names.
+  def waiting_news(%Prima.Instance{} = instance) do
+    Errors.on_file(instance, "CronSchedule.waiting_news", fn ->
+      fields = [:id, :athanor_id, :user_id, :name, :news, :maker, :thread_id, :beside]
+
+      {:ok,
+       from(s in Row,
+         where: not is_nil(s.news) and s.wake and s.status != "deleted",
+         order_by: [asc: s.updated_at, asc: s.id],
+         select: map(s, ^fields)
+       )
+       |> Arca.Repo.all()}
+    end)
+  end
+
+  @doc """
+  Hold `text` as told, inside the caller's transaction, which accepts the
+  message that tells it: the schedule `id`'s waiting news becomes its
+  `last_news`, why earlier news was told nobody is forgotten, and a
+  schedule of one time that waited only for this is removed (`spent/1`).
+  Rolls the transaction back, so nothing is sent, as `:news_moved` unless
+  that text is still what waits on a row that wakes and is not deleted, and
+  as `:not_owner` on a server that lost its slot.
+  """
+  @spec told!(Prima.Actor.t(), %{schedule_id: String.t(), text: String.t()}) :: :ok
+  # arca:db-raise-ok a step inside the acceptance's transaction; a raise rolls it back.
+  def told!(%Prima.Actor{athanor_id: athanor_id} = actor, %{schedule_id: id, text: text})
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_binary(text) do
+    Errors.bound!(actor)
+
+    with {:error, reason} <- slot_fence(actor.instance), do: Arca.Repo.rollback(reason)
+
+    row = from(s in Row, where: s.id == ^id and s.athanor_id == ^athanor_id)
+
+    case Arca.Repo.one(row) do
+      %{news: ^text, wake: true, status: status} = schedule when status != "deleted" ->
+        told = %{schedule | last_news: text, news: nil, untold: nil}
+
+        {1, _rows} =
+          Arca.Repo.update_all(row,
+            set: [last_news: text, news: nil, untold: nil] ++ spent(told)
+          )
+
+        :ok
+
+      _moved ->
+        Arca.Repo.rollback(:news_moved)
+    end
+  end
+
+  @doc """
+  Records that `text`, the news waiting on the schedule `id`, was told
+  nobody, for good, and `said`, why, in one write: nothing waits any more,
+  the failure counts and reads until the schedule tells or is dealt with
+  (`untold`, apart from what a run said), and `last_news` stays, so a run that finds the text again
+  has it to tell. `:news_moved` when it is no longer what waits.
+  """
+  @spec news_refused(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
+          {:ok, map()}
+          | {:error, :news_moved | :not_found | :not_owner | :database_error | :instance_closed}
+  # arca:unscoped-ok the row was read and locked tenant-scoped by `guarded/4`'s locked_tenant/3.
+  def news_refused(%Prima.Actor{} = actor, id, text, said)
+      when is_binary(text) and is_binary(said) do
+    Errors.on_file(actor, "CronSchedule.news_refused", fn ->
+      guarded(actor, id, :live, fn
+        %{news: ^text} = schedule ->
+          from(s in Row, where: s.id == ^schedule.id)
+          |> Arca.Repo.update_all(
+            set: [news: nil, untold: said, updated_at: DateTime.utc_now()],
+            inc: [error_count: 1]
+          )
+
+          get_tenant(actor, id)
+
+        _moved ->
+          {:error, :news_moved}
+      end)
+    end)
+    |> Arca.Data.project()
+  end
+
+  # What a write leaves of its schedule, `schedule` the row as the write
+  # leaves it: a once row is over, and removed, when it waits for no time,
+  # has no news to tell and none told nobody, and its last fire ended,
+  # started (a run was admitted for it, or a turn started for an Aqua
+  # line's fire) and was claimed as its one fire. A recurring occurrence
+  # ending after the row was made a wake, a wake's fire ending after it was
+  # given a new time or after that time's own fire was claimed, and a fire
+  # that never started leave it.
   # arca:db-raise-ok inside the caller's transaction
-  defp spent(%{once: true, next_run_at: nil} = schedule, occurrence_id)
-       when is_binary(occurrence_id) do
-    last? =
+  defp spent(%{once: true, next_run_at: nil, news: nil, untold: nil} = schedule) do
+    last =
       from(o in Arca.Schemas.ScheduleOccurrence,
-        as: :ended,
         where: o.athanor_id == ^schedule.athanor_id and o.schedule_id == ^schedule.id,
-        where: o.id == ^occurrence_id and o.once == true,
-        where: not is_nil(o.execution_id) or not is_nil(o.turn_id),
-        where:
-          not exists(
-            from(later in Arca.Schemas.ScheduleOccurrence,
-              where: later.athanor_id == parent_as(:ended).athanor_id,
-              where: later.schedule_id == parent_as(:ended).schedule_id,
-              where: later.scheduled_for > parent_as(:ended).scheduled_for,
-              select: 1
-            )
-          ),
-        select: true
+        order_by: [desc: o.scheduled_for],
+        limit: 1
       )
       |> Arca.Repo.one()
 
-    if last?, do: [status: "deleted"], else: []
+    if last != nil and last.once and last.ended_at != nil and
+         (last.execution_id || last.turn_id) != nil,
+       do: [status: "deleted"],
+       else: []
   end
 
-  defp spent(_schedule, _occurrence_id), do: []
+  defp spent(_schedule), do: []
 
   # The run an occurrence of this schedule records, in its athanor.
   # arca:db-raise-ok inside the caller's transaction
@@ -761,7 +884,7 @@ defmodule Arca.CronSchedule do
     end)
   end
 
-  @doc "An Aqua line's `beside` for the room a writing turn was asked beside, or none."
+  @doc "A schedule's `beside` for the room a writing turn was asked beside, or none."
   @spec beside(%{String.t() => String.t()} | nil) :: String.t()
   def beside(nil), do: "none"
 
@@ -769,7 +892,7 @@ defmodule Arca.CronSchedule do
     do: room |> Map.take(["shared_thread_id", "title"]) |> Jason.encode!()
 
   @doc """
-  The reach an Aqua line's fire states, read from its `beside`:
+  The reach a schedule's turn states, read from its `beside`:
   `{:beside, room}`, `:no_chat` for "none", and an error for a row that
   states neither, which fires nothing.
   """
@@ -1048,22 +1171,27 @@ defmodule Arca.CronSchedule do
 
   # ---- schedule internals -----------------------------------------------------
 
-  @targets [:reference, :resolved_reference, :input, :cron_expression, :once]
+  @targets [:reference, :resolved_reference, :input, :wake, :cron_expression, :once]
 
-  # A line for Aqua runs as its person with nobody present: a write that
-  # touches what a fire of a row that holds one reads (its target, its
-  # line and its time), before or after the write, is that person's own
+  # A turn a schedule starts, by its line for Aqua or by a reagent's news,
+  # runs as its person with nobody present: a write that touches what
+  # starts one (the row's target, its line or call, whether it wakes and
+  # its time), before or after the write, is that person's own
   # act or nothing. `row` is the row as the write's
   # transaction holds it (none for a create).
-  defp aqua_target(row, attrs, by_person) do
+  defp turns_target(row, attrs, by_person) do
     touches? = Enum.any?(@targets, &Map.has_key?(attrs, &1))
 
-    aqua? =
-      Enum.any?([row && row.reference, attrs[:reference], attrs[:resolved_reference]], fn ref ->
-        ref == @aqua_line
-      end)
+    turns? =
+      (row != nil and row.wake) or attrs[:wake] == true or
+        Enum.any?(
+          [row && row.reference, attrs[:reference], attrs[:resolved_reference]],
+          &(&1 == @aqua_line)
+        )
 
-    if touches? and aqua? and not by_person, do: {:error, :aqua_line_by_person}, else: :ok
+    if touches? and turns? and not by_person,
+      do: {:error, :schedule_turns_by_person},
+      else: :ok
   end
 
   # The row a create writes, checked before any lock is taken, so a
@@ -1071,7 +1199,7 @@ defmodule Arca.CronSchedule do
   # `attrs` names.
   defp schedule_row(actor, attrs) do
     with {:ok, cap} <- schedule_cap(Map.fetch(attrs, :cap)),
-         :ok <- aqua_target(nil, Map.delete(attrs, :by_person), attrs[:by_person] == true) do
+         :ok <- turns_target(nil, Map.delete(attrs, :by_person), attrs[:by_person] == true) do
       now = DateTime.utc_now()
 
       row =

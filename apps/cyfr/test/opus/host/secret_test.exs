@@ -217,7 +217,7 @@ defmodule Opus.Host.SecretTest do
                "local",
                fixture.reagent.name,
                line,
-               Sanctum.Questions.line_digest(line),
+               Prima.Question.Line.digest(line),
                %Prima.Question.Standing{effect: :allow, caller: caller},
                %{vault_entry_id: entry.id}
              )
@@ -452,7 +452,7 @@ defmodule Opus.Host.SecretTest do
             kind: "r",
             name: fixture.reagent.name,
             line: line,
-            declaration_digest: Sanctum.Questions.line_digest(line),
+            declaration_digest: Prima.Question.Line.digest(line),
             caller: Prima.Question.Caller.encode(caller),
             effect: "allow",
             share_id: share.id,

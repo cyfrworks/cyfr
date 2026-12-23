@@ -210,20 +210,6 @@ defmodule Cyfr.TelemetryCatalogTest do
     assert metric_events == Catalog.consumed_by(:metrics)
   end
 
-  # A completed schedule's note is kept from the committed bus message
-  # (`Cyfr.Bus.ScheduleCompleted`), never from the telemetry event too: the
-  # old `:notes` consumer is gone, and the bridge, which tells a schedule's
-  # person its failing is settled, keeps no note.
-  test "a completed schedule's telemetry has no consumer that keeps a note" do
-    assert Catalog.consumed_by(:notes) == []
-    assert Catalog.all()[[:cyfr, :schedules, :completed]].consumers == [:operator, :bridge]
-
-    ids =
-      [:cyfr, :schedules, :completed] |> :telemetry.list_handlers() |> Enum.map(& &1.id)
-
-    refute Enum.any?(ids, &(is_binary(&1) and String.starts_with?(&1, "notes-")))
-  end
-
   # What a started reconciler attaches is this roster exactly, and nothing
   # once it stops (`Compendium.ProjectionReconcilerTest`, "the process").
   test "the projection roster is the storage change notification alone" do

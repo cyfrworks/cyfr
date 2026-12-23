@@ -303,7 +303,7 @@ defmodule Opus.Host.EgressTest do
                "local",
                fixture.reagent.name,
                line,
-               Sanctum.Questions.line_digest(line),
+               Prima.Question.Line.digest(line),
                %Prima.Question.Standing{effect: :allow, caller: caller}
              )
   end

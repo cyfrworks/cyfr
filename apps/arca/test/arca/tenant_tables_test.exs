@@ -96,15 +96,15 @@ defmodule Arca.TenantTablesTest do
 
     for %Prima.Actor{athanor_id: athanor_id} <- [purged, kept] do
       source = %{
-        source_kind: "schedule_occurrence",
-        source_id: "occ_#{System.unique_integer([:positive])}",
+        source_kind: "message",
+        source_id: "msg_#{System.unique_integer([:positive])}",
         source_revision: "1"
       }
 
       {1, _} =
         Arca.Repo.insert_all(OutboxRecord, [
           Map.merge(source, %{
-            kind: "schedule_outcome",
+            kind: "crew_request",
             athanor_id: athanor_id,
             snapshot: "{}",
             inserted_at: now
@@ -114,7 +114,7 @@ defmodule Arca.TenantTablesTest do
       {1, _} =
         Arca.Repo.insert_all(ConsumerReceipt, [
           Map.merge(source, %{
-            consumer: "schedule_notes",
+            consumer: "crew_delivery",
             athanor_id: athanor_id,
             outcome: "applied",
             inserted_at: now

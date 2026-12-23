@@ -1167,6 +1167,7 @@ defmodule Aqua.Providers.Thread do
         text("content"),
         text("status", nullable: true),
         text("sent_by"),
+        outside(),
         text("reply_to", nullable: true),
         text("outcome", nullable: true, enum: Prima.OutboxRecord.reply_outcomes()),
         text("workspace", nullable: true),
@@ -1191,6 +1192,13 @@ defmodule Aqua.Providers.Thread do
     )
   end
 
+  defp outside do
+    flag("outside",
+      description:
+        "Whether it holds words from outside: what a schedule's reagent found, its own or quoted"
+    )
+  end
+
   # One post found (`pointer/2`): a daily thread's by its day, any other's
   # by its title.
   defp found_post do
@@ -1202,6 +1210,7 @@ defmodule Aqua.Providers.Thread do
         text("message"),
         count("seq"),
         text("by"),
+        outside(),
         text("at", description: "ISO 8601"),
         text("snippet"),
         Prima.Arg.new("day", :string, description: "A daily thread's date, ISO 8601"),
@@ -2575,7 +2584,7 @@ defmodule Aqua.Providers.Thread do
 
         worded =
           for row <- handed, {:said, text} <- [Aqua.Reader.read(row, reading)] do
-            %{render(row) | content: text}
+            %{render(row) | content: text, outside: Aqua.Reader.outside?(row, reading)}
           end
 
         {:ok, worded, joined}
@@ -2647,7 +2656,8 @@ defmodule Aqua.Providers.Thread do
       kind: thread.kind,
       message: message.id,
       seq: message.seq,
-      by: message.sent_by,
+      by: said_by(message),
+      outside: Aqua.Reader.news_of(message) != nil,
       at: message.inserted_at,
       snippet: snippet(message.content || "", needle)
     }
@@ -3037,6 +3047,15 @@ defmodule Aqua.Providers.Thread do
   defp cursor([]), do: nil
   defp cursor(rows), do: rows |> List.last() |> Map.get(:seq)
 
+  # Whose words a post holds: a schedule's news is the schedule's, never
+  # the person's it was sent for.
+  defp said_by(msg) do
+    case Aqua.Reader.news_of(msg) do
+      nil -> msg.sent_by
+      schedule -> "the schedule \"#{schedule}\""
+    end
+  end
+
   defp render(msg) do
     %{
       id: msg.id,
@@ -3045,7 +3064,8 @@ defmodule Aqua.Providers.Thread do
       kind: msg.kind,
       content: msg.content,
       status: msg.status,
-      sent_by: msg.sent_by,
+      sent_by: said_by(msg),
+      outside: Aqua.Reader.news_of(msg) != nil,
       reply_to: msg.reply_to,
       outcome: msg.outcome,
       workspace: msg.workspace_id,

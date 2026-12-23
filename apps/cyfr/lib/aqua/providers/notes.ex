@@ -388,8 +388,8 @@ defmodule Aqua.Providers.Notes do
 
   defp dispatch(ctx, %{"action" => "list"} = args), do: Notes.list(ctx, page(args))
 
-  defp dispatch(ctx, %{"action" => "read", "name" => name} = args) when is_binary(name),
-    do: Notes.read(ctx, name, run: run(args))
+  defp dispatch(ctx, %{"action" => "read", "name" => name}) when is_binary(name),
+    do: Notes.read(ctx, name)
 
   defp dispatch(ctx, %{"action" => "search", "query" => query} = args) when is_binary(query) do
     with {:ok, %{notes: matches} = page} <- Notes.search(ctx, query, page(args)) do
@@ -398,12 +398,6 @@ defmodule Aqua.Providers.Notes do
   end
 
   defp page(args), do: [limit: args["limit"], after: args["after"]]
-
-  # The run a chain's read is made in, as the gate's lineage names it: a
-  # turn by its id, a reagent's run by its root execution.
-  defp run(%{"turn_id" => turn_id}) when is_binary(turn_id), do: {:turn, turn_id}
-  defp run(%{"root_execution_id" => root}) when is_binary(root) and root != "", do: root
-  defp run(_args), do: nil
 
   # Every pin names the revision it read.
   defp revision_read(%{"revision" => revision}) when is_integer(revision) and revision >= 0,

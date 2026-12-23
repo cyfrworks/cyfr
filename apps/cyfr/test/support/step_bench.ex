@@ -437,7 +437,7 @@ defmodule Cyfr.Test.StepBench do
         "local",
         "openai",
         line,
-        Sanctum.Questions.line_digest(line),
+        Prima.Question.Line.digest(line),
         %Prima.Question.Standing{effect: :allow, caller: caller},
         entry
       )
