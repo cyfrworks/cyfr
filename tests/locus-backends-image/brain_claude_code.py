@@ -18,6 +18,8 @@ exactly its members.
 - Without the SDK the program is there and needs an update: nothing is
   listed or started. The update fetches it at the pin's version,
   whatever registry the person's npm is set to, and leaves nothing beside it.
+- What Node compiled of the SDK is kept beside it by the first run, and the
+  next one takes it as it is.
 - `status` is answered from the program's own documented commands, and `models`
   from a query that sends nothing and keeps nothing. No process of either is
   left.
@@ -277,6 +279,12 @@ def main():
                "the listing is Claude Code's, each model with the efforts it takes, and the driver's one access", listed)
         expect(folder(c, "ls -A .claude") == ".credentials.json", "neither left a session or anything else")
         eventually(lambda: not programs(stack), "what each ran to end")
+        compiled = "find .local/share/cyfr/claude-code/compiled -type f -printf '%i %s %p\\n' | sort"
+        kept = folder(c, compiled)
+        expect(len(kept.splitlines()) >= 1, "the first run keeps the SDK's compiled code beside it", kept)
+        d.ask("models")
+        eventually(lambda: not programs(stack), "a second listing to end")
+        expect(folder(c, compiled) == kept, "and the next takes it as it is, writing none anew", kept)
 
         # ————— a start, a work and a post —————
         started = d.start(config={"model": "fake-haiku", "effort": "high"}, system=SYSTEM, tools=[FILES])

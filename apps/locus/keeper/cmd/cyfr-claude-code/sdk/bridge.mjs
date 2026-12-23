@@ -3,9 +3,9 @@
 //
 // The driver's hands on Anthropic's TypeScript Agent SDK: it makes the calls
 // the driver asks for and hands back what they answer, deciding nothing
-// (driver.go does). `node bridge.mjs SDK`, SDK the absolute path of the
-// pinned SDK's module, does one job, its first line on standard input, and
-// ends. One JSON object a line, each way:
+// (driver.go does). `node bridge.mjs SDK CACHE`, SDK the absolute path
+// of the pinned SDK's module and CACHE a folder beside it, does one job, its
+// first line on standard input, and ends. One JSON object a line, each way:
 //
 //   {op: "models", claude}                  → models
 //   {op: "forget", claude, session}         → forgot, or left (not confirmed)
@@ -33,10 +33,14 @@
 // The bridge sets, reads and logs nothing of how it is signed in.
 import { execFile } from 'node:child_process';
 import { readdir } from 'node:fs/promises';
+import { enableCompileCache } from 'node:module';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
+// Node keeps the SDK's compiled code in CACHE for the next bridge. It is this
+// process's alone: no program it starts keeps its own there.
+enableCompileCache(process.argv[3]);
 const sdk = await import(pathToFileURL(process.argv[2]).href);
 
 // A call of CYFR's may wait for a person's answer for as long as they take:
