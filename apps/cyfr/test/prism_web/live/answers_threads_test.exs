@@ -61,15 +61,15 @@ defmodule PrismWeb.AnswersThreadsTest do
 
   defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
 
-  # A daily thread of a past day under the id a least answer names, so a
-  # reader that follows the answered id reaches a row and shows it.
-  defp answered_thread!(here, id) do
+  # A daily thread under the id a least answer names, so a reader that
+  # follows the answered id reaches a row and shows it.
+  defp answered_thread!(here, id, day \\ ~D[2001-01-01]) do
     Arca.Repo.insert!(
       Arca.Schemas.Thread.changeset(%Arca.Schemas.Thread{}, %{
         id: id,
         athanor_id: here.athanor_id,
         kind: "daily",
-        day: ~D[2001-01-01],
+        day: day,
         title: "The answered thread",
         created_by: here.user_id
       })
@@ -164,14 +164,16 @@ defmodule PrismWeb.AnswersThreadsTest do
   end
 
   # The panel opening on today reads the id its today answered and shows
-  # the row under it: with no thread of today held before, the thread it
-  # shows is the one the answer named.
+  # the row under it: the row comes after the panel, which held no thread of
+  # today before, so the thread it shows is the one the answer named. The
+  # row is today's, as the panel reads it again by its date at any change.
   test "the panel opening on today, answered its least answer, shows the thread it answered",
        %{conn: conn, here: here} do
     %{id: answered} = least("today", "thread")
-    answered_thread!(here, answered)
     {desktop, _html} = mount_desktop(conn)
     panel = child!(desktop, "aqua-panel")
+    assert assigns(panel).today == nil
+    answered_thread!(here, answered, Aqua.today(here))
 
     Cyfr.Test.LeastAnswers.serve(Aqua.Providers.Thread, fn ->
       render_hook(panel, "toggle", %{})
