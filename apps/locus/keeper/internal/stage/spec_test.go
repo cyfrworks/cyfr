@@ -221,6 +221,45 @@ func TestKeptSpecValidation(t *testing.T) {
 	}
 }
 
+// A space shares the one folder of temporary files it names, which is on its
+// person's own disk, and only a kept, routed space does; and only such a
+// space's processes are numbered from elsewhere than the kernel's start.
+func TestSharedSpecValidation(t *testing.T) {
+	shared := validSpec()
+	shared.UID, shared.GID, shared.User = 40001, 40001, "40001"
+	shared.HomeRoot, shared.Home, shared.Work, shared.Kept, shared.KeptRoot = keptRoot, keptHome, keptWork, true, keptRoot
+	shared.Cgroup = "/keeper-s-0123456789abcdef0123456789abcdef"
+	shared.Reach = pool.ReachRouted
+	id := "/tmp/0123456789abcdef0123456789abcdef"
+	shared.Shared, shared.FirstPID = keptDisk+id, 500
+	if err := shared.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, mutate := range map[string]func(*Spec){
+		"another disk's folder": func(s *Spec) {
+			s.Shared = keptRoot + "/fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210" + id
+		},
+		"the person's work folder": func(s *Spec) { s.Shared = keptWork },
+		"every folder of the disk": func(s *Spec) { s.Shared = keptDisk + "/tmp" },
+		"a folder not clean":       func(s *Spec) { s.Shared += "/" },
+		"a folder below one":       func(s *Spec) { s.Shared += "/tmp" },
+		"a relay's space":          func(s *Spec) { s.Reach = pool.ReachRelay },
+		"a number and no folder":   func(s *Spec) { s.Shared = "" },
+		"a number below the first": func(s *Spec) { s.FirstPID = -1 },
+	} {
+		s := shared
+		mutate(&s)
+		if err := s.Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	scratch := validSpec()
+	scratch.Reach, scratch.Shared = pool.ReachRouted, keptDisk+id
+	if err := scratch.Validate(); err == nil {
+		t.Fatal("a pooled spawn that shares was accepted")
+	}
+}
+
 // A role's spec is its run folder under the run root, a routed space with
 // its channel, its whole environment as the keeper built it, the keeper's
 // own limits, and its role's leaf; a spawn's group may be in a role's.

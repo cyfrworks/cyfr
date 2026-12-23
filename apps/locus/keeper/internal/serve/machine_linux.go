@@ -1000,7 +1000,7 @@ func (s *server) guestStart(l *guestLink, sp *spawn, req *protocol.Request, at k
 	spawnReq := protocol.Request{V: protocol.Version, Type: protocol.TypeSpawn, ID: randomHex(16), Place: place,
 		Pool: vm.GuestPool, Argv: req.Argv, Env: req.Env, Rlimits: req.Rlimits, Control: req.Control,
 		Attach: &protocol.Attach{Path: vm.GuestAttachPath, Token: token}, HomeMode: req.HomeMode, Home: req.Home,
-		HomeMaxBytes: req.HomeMaxBytes, Pty: req.Pty, Hosts: req.Hosts, Packs: packs}
+		HomeMaxBytes: req.HomeMaxBytes, Shared: req.Shared, Pty: req.Pty, Hosts: req.Hosts, Packs: packs}
 	wait := l.expectSpawn(spawnReq.ID, sp)
 	if err := l.ctl.Send(spawnReq); err != nil {
 		l.unexpect(spawnReq.ID)

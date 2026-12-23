@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -18,7 +19,7 @@ import (
 
 func listen(t *testing.T) (string, *net.UnixListener) {
 	t.Helper()
-	return listenAs(t, fmt.Sprintf("toolsock-test-%d-%s", os.Getpid(), t.Name()))
+	return listenAs(t, filepath.Join(os.TempDir(), fmt.Sprintf("toolsock-test-%d-%s", os.Getpid(), t.Name())))
 }
 
 func listenAs(t *testing.T, name string) (string, *net.UnixListener) {

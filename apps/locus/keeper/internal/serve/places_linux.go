@@ -481,7 +481,9 @@ func (s *server) reader(stop <-chan struct{}) {
 // came before its open of memory.stat or between its open and its read: a
 // goroutine is left behind its spawn only by a read that never returns,
 // which the kernel's cgroup files do not do, so only a test's gate that
-// stays closed leaves one. It answers a wait for the reads it started,
+// stays closed leaves one. The process that holds the network a person's
+// sessions share is read with the one of them of the lowest number, so
+// what it holds is charged to the person and to the pool, once. It answers a wait for the reads it started,
 // which the reader does not wait for.
 func (s *server) read() (wait func()) {
 	// The seams are read here, on the caller's goroutine, which a test that
@@ -489,8 +491,12 @@ func (s *server) read() (wait func()) {
 	use, clock := readUse, now
 	s.mu.Lock()
 	due := make([]*spawn, 0, len(s.spawns)+len(s.unremoved))
+	holders := map[*spawn]*cgroup.Group{}
 	for _, sp := range s.spawns {
 		due = append(due, sp)
+		if h := sp.shared; h != nil && h.lowest() == sp {
+			holders[sp] = h.group
+		}
 	}
 	for sp := range s.unremoved {
 		due = append(due, sp)
@@ -544,6 +550,11 @@ func (s *server) read() (wait func()) {
 			got, err := use(sp.group)
 			if err != nil {
 				return
+			}
+			if holder := holders[sp]; holder != nil {
+				if held, err := use(holder); err == nil {
+					got.Bytes += held.Bytes
+				}
 			}
 			at := clock()
 			s.mu.Lock()

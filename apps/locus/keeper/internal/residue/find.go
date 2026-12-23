@@ -174,16 +174,25 @@ func (w *walker) dir(fd int, path string, dev uint64, depth int) error {
 	return nil
 }
 
-// readNames lists the directory open as fd, once: the listing reads through
-// a duplicate that shares fd's offset, and fd stays open for *at calls.
+// readNames lists the directory open as fd, once.
 func readNames(fd int) ([]string, error) {
+	dir, err := openNames(fd)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return dir.Readdirnames(-1)
+}
+
+// openNames opens the directory open as fd to be listed, once: the listing
+// reads through a duplicate that shares fd's offset, and fd stays open for
+// *at calls.
+func openNames(fd int) (*os.File, error) {
 	dup, err := unix.Dup(fd)
 	if err != nil {
 		return nil, err
 	}
-	dir := os.NewFile(uintptr(dup), "dir")
-	defer dir.Close()
-	return dir.Readdirnames(-1)
+	return os.NewFile(uintptr(dup), "dir"), nil
 }
 
 // unreachable reports an error meaning the entry is gone or closed to the

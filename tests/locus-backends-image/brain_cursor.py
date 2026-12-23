@@ -58,7 +58,7 @@ EVENTS = VECTORS["events"]
 OWNER = owner_of("brain-cursor")
 HOME = "mcp_brain-cursor"
 FAKE = "fake-cursor.mjs"
-PROGRAM = {"name": "brain", "command": f"cyfr-cursor node /probe/{FAKE}", "env": {}, "home": "kept"}
+PROGRAM = {"name": "brain", "command": f"cyfr-cursor node /probe/{FAKE}", "env": {}, "home": "kept", "shared": True}
 CANARIES = ("FAKE-STDERR-CANARY", "FAKE-FOLDER-CANARY", "FAKE-SIGNIN-CANARY")
 FILES = {
     "name": "files",
@@ -165,7 +165,7 @@ def main():
                linked.stdout + linked.stderr)
         c = stack.controller()
         expect(c.hello()[0] == 200, "the backends service is greeted")
-        status, synced, _ = c.sync(OWNER, [PROGRAM, probe(home="kept")])
+        status, synced, _ = c.sync(OWNER, [PROGRAM, probe(home="kept", shared=True)])
         expect(status == 200, "an owner of the brain row, kept, is synced", synced)
 
         # ————— hello, and a listing with no program running —————

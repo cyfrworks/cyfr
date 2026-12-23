@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -48,7 +49,7 @@ func asked[A any](name string, r Request) chan A {
 }
 
 func TestAServerListsHoldsAnswersAndCloses(t *testing.T) {
-	name := fmt.Sprintf("cyfr-toolsock-test-%d", os.Getpid())
+	name := filepath.Join(os.TempDir(), fmt.Sprintf("cyfr-toolsock-test-%d", os.Getpid()))
 	l := &loop{inbox: make(chan func() error)}
 	s, err := Serve(name, l.inbox, l)
 	if err != nil {

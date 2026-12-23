@@ -283,6 +283,13 @@ func (s *server) guardLost(conn uint64) {
 			routed = append(routed, sp)
 		}
 	}
+	// A network a person's sessions share whose route was over conn has
+	// none now: the next of them to start makes another (shared_linux.go).
+	for _, h := range s.shared {
+		if h.route != nil && h.route.Conn == conn {
+			s.close(h)
+		}
+	}
 	// A role's start whose route is admitted counts as the role, from
 	// before its command is released until it stands (publishRole).
 	var roles []*role

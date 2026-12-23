@@ -5,12 +5,13 @@
 
 // Package toolsock is the socket through which a harness's MCP stdio
 // server (cyfr-stub in socket mode) reaches the brain driver that holds
-// CYFR's tools for the session: an abstract Unix socket, one fixed name,
-// which lives in the network namespace of the space it was bound in. A
-// space is one spawn of the backends service and its own network and IPC
-// namespaces, so only the session's own processes reach its driver's
-// socket, and two sessions of one home never reach each other's. The
-// driver is its one listener (Server).
+// CYFR's tools for the session: a Unix socket at one fixed path in /run,
+// which every space has of its own (package stage). A space is one spawn of
+// the backends service, so only the session's own processes reach its
+// driver's socket: two sessions of one home, and two of one person that
+// share a network, never reach each other's. An abstract name would be the
+// network's, and so every one of theirs. The driver is its one listener
+// (Server).
 //
 // Each connection carries one request and its answer, one JSON object a
 // line each way: `{"op":"list"}` is answered `{"tools":[…]}`, each tool
@@ -35,8 +36,8 @@ import (
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
 
-// Name is the socket's abstract name in every space.
-const Name = "cyfr-tools"
+// Name is the socket's path in every space.
+const Name = "/run/cyfr-tools"
 
 // MaxLineBytes bounds one line each way: a call's arguments or its answer,
 // at most a wire line, and room beyond.
@@ -60,10 +61,10 @@ type Result struct {
 	IsError bool   `json:"is_error"`
 }
 
-func address(name string) *net.UnixAddr { return &net.UnixAddr{Name: "@" + name, Net: "unix"} }
+func address(name string) *net.UnixAddr { return &net.UnixAddr{Name: name, Net: "unix"} }
 
-// Listen binds the socket `name` in the caller's network namespace. A name
-// another process holds there is an error: one listener a space.
+// Listen binds the socket at the path name. One that is taken is an error:
+// one listener a space.
 func Listen(name string) (*net.UnixListener, error) {
 	return net.ListenUnix("unix", address(name))
 }
