@@ -1396,12 +1396,13 @@ def two_write_at_once(image):
         def whole():
             if c.renew(owners, lease_ms=60_000)[0] != 200:
                 sys.exit("FAIL: the two people's programs are renewed")
+            if [boot_id(c, owner) for owner in owners] != boots:
+                sys.exit(f"FAIL: a VM is not the one it was before its person wrote\n{stack.logs()[-3000:]}")
             return all(sh(c, owner, 'test -e "$HOME/whole" && stat -c %s "$HOME/big"; true')["stdout"].strip() == str(WRITTEN)
                        for owner in owners)
 
         eventually(whole, "both files to be whole", timeout_s=180)
         took = time.monotonic() - started
-        expect([boot_id(c, owner) for owner in owners] == boots, "both VMs are the ones they were", stack.logs()[-3000:])
         events = imagesuite.read_counters(stack.exec(f"cat {imagesuite.CGROUP}/work/rest/memory.events"),
                                           ("oom", "oom_kill", "max"), "the pool's memory.events")
         expect(imagesuite.no_kills(events) and VM_KILLED_SAID not in stack.logs(),
