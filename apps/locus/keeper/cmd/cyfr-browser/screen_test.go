@@ -6,6 +6,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -13,14 +14,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // fakeScreen is a display whose VNC server is the test's end of each
@@ -49,7 +54,7 @@ func (f *fakeScreen) opening() func() {
 	})
 }
 
-func (f *fakeScreen) bring(ctx context.Context, how placing, activate func() error) <-chan error {
+func (f *fakeScreen) bring(ctx context.Context, how placing, t tab) <-chan error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	before, seen, menu, done := f.last, make(chan struct{}), f.menu, make(chan error, 1)
@@ -67,14 +72,16 @@ func (f *fakeScreen) bring(ctx context.Context, how placing, activate func() err
 				return
 			}
 		}
-		err := activate()
-		if err == nil && how != behind {
-			f.chrome.mu.Lock()
-			target := f.chrome.activated[len(f.chrome.activated)-1]
-			f.chrome.mu.Unlock()
-			f.mu.Lock()
-			f.brought = append(f.brought, string(how)+" "+target)
-			f.mu.Unlock()
+		var err error
+		if how == front || how == raised {
+			if err = t.activate(ctx); err == nil {
+				f.chrome.mu.Lock()
+				target := f.chrome.activated[len(f.chrome.activated)-1]
+				f.chrome.mu.Unlock()
+				f.mu.Lock()
+				f.brought = append(f.brought, string(how)+" "+target)
+				f.mu.Unlock()
+			}
 		}
 		done <- err
 	}()
@@ -803,68 +810,225 @@ func TestAquasKeysHoldNoModifier(t *testing.T) {
 	}
 }
 
-// noted is a screen with no display behind it, whose notes the test takes as
-// the window manager does.
-func noted(t *testing.T) (*screen, func() string) {
-	s := &screen{dir: t.TempDir(), ended: make(chan struct{})}
-	return s, func() string {
-		note := filepath.Join(s.dir, "bring")
-		said, err := os.ReadFile(note)
-		if err != nil {
-			return ""
+// manager stands in for the window manager of a screen with no display behind
+// it: it reads the driver's notes as the real one does (screen/fvwm.conf),
+// each after slow, and does what they say with windows of its own. While a
+// menu stands it does none.
+type manager struct {
+	s    *screen
+	slow time.Duration
+	mu   sync.Mutex
+	menu bool
+	// told counts the times it was told something.
+	told int
+	// windows are how far from the left each stands, by its number; moved is
+	// each that was moved, and did what was done with one, in order.
+	windows map[string]int
+	moved   []string
+	did     []string
+}
+
+func managed(t *testing.T) *manager {
+	m := &manager{s: &screen{dir: t.TempDir(), ended: make(chan struct{}), numbers: map[int64]string{}},
+		windows: map[string]int{}}
+	if err := unix.Mkfifo(m.s.pipe(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	told, err := os.OpenFile(m.s.pipe(), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { told.Close() })
+	go func() {
+		for lines := bufio.NewScanner(told); lines.Scan(); {
+			time.Sleep(m.slow) // sleep-ok: how slow the window manager is
+			m.reads()
 		}
-		_ = os.Remove(note)
-		return strings.TrimSpace(string(said))
+	}()
+	return m
+}
+
+func (m *manager) reads() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.told++
+	taken := filepath.Join(m.s.dir, "taken")
+	if m.menu || os.Rename(filepath.Join(m.s.dir, "note"), taken) != nil {
+		return
+	}
+	note, _ := os.ReadFile(taken)
+	for line := range strings.Lines(string(note)) {
+		words := strings.Fields(line)
+		switch {
+		case words[0] == "Standing":
+			var said strings.Builder
+			for number, left := range m.windows {
+				fmt.Fprintln(&said, number, left)
+			}
+			_ = os.WriteFile(filepath.Join(m.s.dir, "standing"), []byte(said.String()), 0o600)
+		case words[0] == "WindowId" && words[2] == "Move":
+			by, _ := strconv.Atoi(strings.Trim(words[3], "wp"))
+			m.windows[words[1]] += by
+			m.moved = append(m.moved, words[1])
+		case words[0] == "WindowId":
+			m.did = append(m.did, words[2]+" "+words[1])
+		case words[0] == "PipeRead":
+			_ = os.Remove(taken)
+		}
 	}
 }
 
-// The window manager is asked again until it does as it is told, one window
-// after another, each told its own; one given up on is asked for no more,
-// and one that cannot be activated is not waited for.
-func TestTheWindowManagerIsAskedUntilItActs(t *testing.T) {
-	s, take := noted(t)
-	asked := make(chan string, 8)
-	ask := func(name string) func() error {
-		return func() error { asked <- name; return nil }
-	}
-	first := s.bring(context.Background(), front, ask("one"))
-	gone, give := context.WithCancel(context.Background())
-	second := s.bring(gone, front, ask("two"))
-	third := s.bring(context.Background(), raised, ask("three"))
-	fourth := s.bring(context.Background(), front, func() error { return errors.New("no such window") })
-	// The first asking is lost, as one is while a menu stands.
-	for range 2 {
-		if got := <-asked; got != "one" {
-			t.Fatalf("%s asked while one's was not taken", got)
+// with runs do while the window manager does nothing.
+func (m *manager) with(do func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	do()
+}
+
+// hears waits until the window manager was told something times more.
+func (m *manager) hears(t *testing.T, times int) {
+	t.Helper()
+	var before int
+	m.with(func() { before = m.told })
+	within(t, func() (more bool) { m.with(func() { more = m.told >= before+times }); return }, "the window manager to be told")
+}
+
+// shownTab is a tab of the window that Chrome numbers window and the display
+// number.
+type shownTab struct {
+	m       *manager
+	window  int64
+	number  string
+	refused error
+}
+
+func (s shownTab) activate(context.Context) error { return s.refused }
+
+func (s shownTab) stands(context.Context) (window int64, left int, err error) {
+	s.m.with(func() { left = s.m.windows[s.number] })
+	return s.window, left, nil
+}
+
+// What is brought is the window asked for and no other, however slow the
+// window manager is and whatever opens meanwhile: one whose number is not
+// known is found among those that are not, each of which is back where it
+// was, and one that is known is not moved.
+func TestTheWindowBroughtIsTheOneAskedFor(t *testing.T) {
+	m := managed(t)
+	m.slow = 20 * time.Millisecond
+	brought := func(how placing, tab shownTab, want string) {
+		t.Helper()
+		if err := <-m.s.bring(context.Background(), how, tab); err != nil {
+			t.Fatal(err)
 		}
+		m.with(func() {
+			if got := m.did[len(m.did)-1]; got != want {
+				t.Fatalf("the window manager was told %q, want %q", got, want)
+			}
+		})
 	}
+	person, aqua := shownTab{m: m, window: 1, number: "0xa"}, shownTab{m: m, window: 2, number: "0xb"}
+	m.with(func() { m.windows["0xa"] = 0 })
+	brought(filling, person, "Fill 0xa")
+	m.with(func() { m.windows["0xb"] = 0; m.moved = nil })
+	brought(filling, aqua, "Fill 0xb")
+	brought(front, person, "Front 0xa")
+	// Three nobody named yet, two of them at the same place.
+	m.with(func() {
+		if !slices.Equal(m.moved, []string{"0xb", "0xb"}) {
+			t.Fatalf("%v were moved to find one window", m.moved)
+		}
+		m.windows["0xc"], m.windows["0xd"], m.windows["0xe"] = 480, 480, 479
+	})
+	for i, number := range []string{"0xd", "0xe", "0xc"} {
+		brought(raised, shownTab{m: m, window: int64(3 + i), number: number}, "Raise "+number)
+	}
+	// One that is still opening: Chrome has it and the display does not.
+	late := m.s.bring(context.Background(), front, shownTab{m: m, window: 9, number: "0xf"})
+	m.hears(t, 3)
+	m.with(func() { m.windows["0xf"] = 0 })
+	if err := <-late; err != nil {
+		t.Fatal(err)
+	}
+	brought(front, person, "Front 0xa")
+	m.with(func() {
+		if want := map[string]int{"0xa": 0, "0xb": 0, "0xc": 480, "0xd": 480, "0xe": 479, "0xf": 0}; !maps.Equal(m.windows, want) {
+			t.Fatalf("the windows stand at %v, want %v", m.windows, want)
+		}
+		if got := m.did[len(m.did)-2]; got != "Front 0xf" {
+			t.Fatalf("the window that opened late was told %q", got)
+		}
+	})
+}
+
+// The window manager is told again until it does as it is told, one window
+// after another; one given up on is told nothing more, and one that Chrome
+// does not show is not waited for.
+func TestTheWindowManagerIsToldUntilItActs(t *testing.T) {
+	m := managed(t)
+	m.with(func() {
+		m.menu = true
+		m.windows = map[string]int{"0x1": 0, "0x2": 0, "0x3": 0}
+	})
+	first := m.s.bring(context.Background(), front, shownTab{m: m, window: 1, number: "0x1"})
+	gone, give := context.WithCancel(context.Background())
+	second := m.s.bring(gone, front, shownTab{m: m, window: 2, number: "0x2"})
+	third := m.s.bring(context.Background(), raised, shownTab{m: m, window: 3, number: "0x3"})
+	refused := errors.New("no such window")
+	fourth := m.s.bring(context.Background(), front, shownTab{m: m, refused: refused})
+	// The first telling is lost, as one is while a menu stands.
+	m.hears(t, 2)
 	give()
-	if got := take(); got != "Front" {
-		t.Fatalf("the first window was told %q", got)
-	}
+	m.with(func() { m.menu = false })
 	if err := <-first; err != nil {
 		t.Fatal(err)
 	}
 	if err := <-second; !errors.Is(err, context.Canceled) {
 		t.Fatalf("the window given up on ended with %v", err)
 	}
-	if got := <-asked; got != "three" {
-		t.Fatalf("%s asked third", got)
-	}
-	if got := take(); got != "Raise" {
-		t.Fatalf("the third window was told %q", got)
-	}
 	if err := <-third; err != nil {
 		t.Fatal(err)
 	}
-	if err := <-fourth; err == nil || take() != "" {
-		t.Fatalf("a window that is gone ended with %v, its note left", err)
+	if err := <-fourth; !errors.Is(err, refused) {
+		t.Fatalf("a window Chrome does not show ended with %v", err)
+	}
+	m.with(func() {
+		if want := []string{"Front 0x1", "Raise 0x3"}; !slices.Equal(m.did, want) {
+			t.Fatalf("the window manager did %q, want %q", m.did, want)
+		}
+	})
+}
+
+// What the window manager began before it was given up is waited for, since it
+// does all of it.
+func TestWhatTheWindowManagerBeganIsWaitedFor(t *testing.T) {
+	m := managed(t)
+	m.with(func() { m.menu = true })
+	ctx, give := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- m.s.tell(ctx, "WindowId 0x1 Front") }()
+	m.hears(t, 1)
+	taken := filepath.Join(m.s.dir, "taken")
+	if err := os.Rename(filepath.Join(m.s.dir, "note"), taken); err != nil {
+		t.Fatal(err)
+	}
+	give()
+	select {
+	case err := <-done:
+		t.Fatalf("it ended with %v before it was done", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := os.Remove(taken); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("what was done ended with %v", err)
 	}
 }
 
 // Windows open behind until the last that asked for it is done.
 func TestWindowsOpenBehindUntilTheLastIsDone(t *testing.T) {
-	s, _ := noted(t)
+	s := managed(t).s
 	stands := func() bool { _, err := os.Stat(filepath.Join(s.dir, "opening")); return err == nil }
 	one, two := s.opening(), s.opening()
 	one()
