@@ -228,6 +228,16 @@ config :esbuild,
     cd: Path.expand("../apps/cyfr/assets", __DIR__),
     env: %{"NODE_PATH" => Path.expand("../deps", __DIR__)}
   ],
+  # noVNC, a module of its own that a page showing Aqua's browser loads
+  # (js/novnc.js). Its banner is its notice: where its source is.
+  novnc: [
+    args:
+      ~w(js/novnc.js --bundle --format=esm --target=es2022 --outdir=../priv/static/assets) ++
+        [
+          "--banner:js=// noVNC 1.7.0, Copyright (C) The noVNC authors, MPL-2.0 (https://mozilla.org/MPL/2.0/).\n// Its source, unmodified: https://github.com/novnc/noVNC/tree/v1.7.0"
+        ],
+    cd: Path.expand("../apps/cyfr/assets", __DIR__)
+  ],
   # The tincture SDK: one self-contained script, injected into a tincture's
   # entry page and served at /sdk/cyfr.js. `mix esbuild sdk` rebuilds it;
   # the built file is tracked, since the entry page embeds it at compile

@@ -317,6 +317,28 @@ defmodule CyfrWeb.TypedSecretsTest do
       end
     end
 
+    test "of a hook's event carries a token for each marked field, and the rest as it came" do
+      hook = &%{"type" => "hook", "event" => "say", "value" => &1}
+      typed = "BAEAAAAAAGE="
+      value = %{"screen" => "a1", "taken" => 3, "typed_secret" => %{"screen" => typed}}
+
+      assert %{"screen" => "a1", "taken" => 3, "typed_secret" => %{"screen" => token}} =
+               decoded(hook.(value)).payload["value"]
+
+      assert token != typed
+      assert opened(page(), sent(%{"screen" => token})) == {:opened, %{"screen" => typed}}
+
+      # What is no text is dropped, never handed on.
+      for marked <- [
+            %{"screen" => %{"b" => "sk-raw"}},
+            %{"screen" => ["sk-raw"]},
+            "sk-raw",
+            ["sk-raw"]
+          ] do
+        refute inspect(decoded(hook.(%{value | "typed_secret" => marked}))) =~ "sk-raw"
+      end
+    end
+
     test "that does not decode is held as it stands, and the socket does not crash" do
       refute decoded(form("typed_secret%5Bvalue%5D=sk-%zz")).payload["value"] =~ "sk-%zz"
     end

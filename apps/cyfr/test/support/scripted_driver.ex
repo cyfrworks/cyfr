@@ -11,7 +11,8 @@ defmodule Cyfr.Test.ScriptedDriver do
 
   On a session's start it writes `hello`. Each request is reported to the
   test as `{:driver, :req, session, request}` and answered by `answer`
-  (a function of the request: `{:ok, map}`, `{:error, code, sentence}`
+  (a function of the request: `{:ok, map}`, `{:error, code, sentence}`,
+  `{:error, "dialog", sentence, box}` for one a page's box refused,
   or `:hold`, which holds it until `release/2`). An answer goes out in
   chunks of `chunk` bytes, base64, one frame unacknowledged at a time, the
   next only after the host's `ack` of the last; `again` rewinds a response
@@ -22,11 +23,19 @@ defmodule Cyfr.Test.ScriptedDriver do
   acknowledgements would, to force a tail. Every `again` is reported as
   `{:driver, :again, session, id, seq}`.
 
-  A cast (C12) is a request of op `cast`, reported and answered as any
-  request is; its images are the test's to write (`image/4`), and the
-  host's `seen`, `uncast` and `input` are reported as `{:driver, :seen,
-  session, cast, seq}`, `{:driver, :uncast, session, cast}` and
-  `{:driver, :input, session, cast, events}`.
+  As the driver does, it counts its windows and tells the host which stand
+  (`windows`), before the answer that changed them: a window stands from
+  an `open` or `page` answered well to a `close` answered well, or as
+  `windows/3` sets them. It tells them again when the host asks (`which`),
+  reported as `{:driver, :which, session}`.
+
+  The screen (C12) is a request of op `screen`, reported and answered as
+  any request is, and refused as the driver refuses it while its window
+  does not stand. Its bytes are the test's to write (`screen/4`), and so
+  is what it takes of the host's (`screenack/3`). The host's bytes, its
+  acknowledgements and its end are reported as `{:driver, :screen,
+  session, screen, seq, bytes}`, `{:driver, :screenack, session, screen,
+  seq}` and `{:driver, :screenend, session, screen}`.
 
   A put (C15) is a request of op `page` that says how many `part`
   messages follow it (`of`): each part is reported as `{:driver, :part,
@@ -62,18 +71,29 @@ defmodule Cyfr.Test.ScriptedDriver do
   @doc "Write `bytes` on session `session` alone, as that driver's own output."
   def write(driver, session, bytes), do: GenServer.call(driver, {:write, session, bytes})
 
-  @doc "The frame of image `seq` of cast `cast`, its JPEG `jpeg`."
-  def image_frame(cast, seq, jpeg),
+  @doc "The frame of the bytes `seq`, counted from 0, of screen `screen`."
+  def screen_frame(screen, seq, bytes),
     do:
       Frame.message(%{
-        "t" => "image",
-        "id" => cast,
+        "t" => "screen",
+        "id" => screen,
         "seq" => seq,
-        "jpeg" => Base.encode64(jpeg)
+        "bytes" => Base.encode64(bytes)
       })
 
-  @doc "Write image `seq` of cast `cast` on every session."
-  def image(driver, cast, seq, jpeg), do: write(driver, image_frame(cast, seq, jpeg))
+  @doc "Write the bytes `seq` of screen `screen` on every session."
+  def screen(driver, screen, seq, bytes), do: write(driver, screen_frame(screen, seq, bytes))
+
+  @doc "Say on every session that screen `screen` took the host's bytes up to `seq`."
+  def screenack(driver, screen, seq),
+    do: write(driver, Frame.message(%{"t" => "screenack", "id" => screen, "seq" => seq}))
+
+  @doc "End screen `screen` on every session."
+  def screenend(driver, screen),
+    do: write(driver, Frame.message(%{"t" => "screenend", "id" => screen}))
+
+  @doc "The windows of every session are `names`, beside `others` more."
+  def windows(driver, names, others \\ 0), do: GenServer.call(driver, {:windows, names, others})
 
   @doc """
   Pass up a page's call `id` from window `win` on every session: the id of
@@ -123,7 +143,7 @@ defmodule Cyfr.Test.ScriptedDriver do
 
           {request, held} ->
             state = put_in(state.sessions[session], %{s | held: held})
-            respond(state, session, id, answer_of(state, request, :released))
+            respond(state, session, id, request, answer_of(state, request, :released))
         end
       end)
 
@@ -131,6 +151,15 @@ defmodule Cyfr.Test.ScriptedDriver do
   end
 
   def handle_call({:flood, on}, _from, state), do: {:reply, :ok, %{state | flood: on}}
+
+  def handle_call({:windows, names, others}, _from, state) do
+    state =
+      Enum.reduce(Map.keys(state.sessions), state, fn session, state ->
+        stand(state, session, names, others)
+      end)
+
+    {:reply, :ok, state}
+  end
 
   def handle_call({:write, bytes}, _from, state) do
     for {session, _s} <- state.sessions,
@@ -152,7 +181,9 @@ defmodule Cyfr.Test.ScriptedDriver do
       order: [],
       outstanding: nil,
       held: %{},
-      puts: %{}
+      puts: %{},
+      windows: [],
+      others: 0
     }
 
     state = %{state | fake: fake, sessions: Map.put(state.sessions, session, session_state)}
@@ -281,19 +312,24 @@ defmodule Cyfr.Test.ScriptedDriver do
     end
   end
 
-  defp message(state, session, %{"t" => "seen", "id" => cast, "seq" => seq}) do
-    send(state.test, {:driver, :seen, session, cast, seq})
+  defp message(state, session, %{"t" => "screen", "id" => screen, "seq" => seq} = said) do
+    send(state.test, {:driver, :screen, session, screen, seq, Base.decode64!(said["bytes"])})
     state
   end
 
-  defp message(state, session, %{"t" => "uncast", "id" => cast}) do
-    send(state.test, {:driver, :uncast, session, cast})
+  defp message(state, session, %{"t" => "screenack", "id" => screen, "seq" => seq}) do
+    send(state.test, {:driver, :screenack, session, screen, seq})
     state
   end
 
-  defp message(state, session, %{"t" => "input", "id" => cast, "evs" => events}) do
-    send(state.test, {:driver, :input, session, cast, events})
+  defp message(state, session, %{"t" => "screenend", "id" => screen}) do
+    send(state.test, {:driver, :screenend, session, screen})
     state
+  end
+
+  defp message(state, session, %{"t" => "which"}) do
+    send(state.test, {:driver, :which, session})
+    say_windows(state, session)
   end
 
   defp message(state, _session, _other), do: state
@@ -305,8 +341,47 @@ defmodule Cyfr.Test.ScriptedDriver do
         update_in(state.sessions[session].held, &Map.put(&1, id, request))
 
       answered ->
+        respond(state, session, id, request, answered)
+    end
+  end
+
+  defp respond(state, session, id, request, answered) do
+    s = state.sessions[session]
+    win = request["win"]
+
+    case {request["op"], answered} do
+      {op, {:ok, _}} when op in ["open", "page"] ->
+        state
+        |> stand(session, Enum.uniq(s.windows ++ [win]), s.others)
+        |> respond(session, id, answered)
+
+      {"close", {:ok, _}} ->
+        state |> stand(session, s.windows -- [win], s.others) |> respond(session, id, answered)
+
+      {"screen", {:ok, _}} ->
+        if win in s.windows,
+          do: respond(state, session, id, answered),
+          else: respond(state, session, id, {:error, "no_window", "Open a page first."})
+
+      _another ->
         respond(state, session, id, answered)
     end
+  end
+
+  # The host hears which windows stand each time that changes.
+  defp stand(state, session, names, others) do
+    before = state.sessions[session]
+    state = put_in(state.sessions[session], %{before | windows: names, others: others})
+
+    if {before.windows, before.others} == {names, others},
+      do: state,
+      else: say_windows(state, session)
+  end
+
+  defp say_windows(state, session) do
+    s = state.sessions[session]
+    write_frame(state, session, %{"t" => "windows", "names" => s.windows, "others" => s.others})
+    state
   end
 
   defp answer_of(state, request, moment) do
@@ -324,6 +399,9 @@ defmodule Cyfr.Test.ScriptedDriver do
 
         {:error, code, sentence} ->
           Jason.encode!(%{"error" => %{"code" => code, "message" => sentence}})
+
+        {:error, code, sentence, box} ->
+          Jason.encode!(%{"error" => %{"code" => code, "message" => sentence, "box" => box}})
       end
 
     parts = chunks(text, state.chunk)

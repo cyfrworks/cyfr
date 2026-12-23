@@ -21,7 +21,7 @@ defmodule Prima.Origin do
   refuses no run, since a run reaches what its manifest declares whatever
   started it. The few acts that only a person's own surface may make read
   the path from it: an Aqua line of a schedule (`Opus.Schedules.Provider`)
-  and a watch of Aqua's browser, a page's alone (`Opus.Browser.watch/4`).
+  and a watch of Aqua's browser, a page's alone (`Opus.Browser.watch/3`).
   """
 
   @origins [:interactive, :programmatic, :schedule, :webhook]

@@ -22,6 +22,12 @@ defmodule Prima.Refusal do
   carries the revision that stands now, which the wire hands back beside
   the class so the page reads again and edits over it.
 
+  A refused action of Aqua's browser that met a box a page shows carries
+  the box in its reason, `{:page_box, %{kind: kind, words: words}}`. The
+  words are the page's content, as what `browser.read` answers is: they
+  reach the model beside the sentence, in the outside frame, and are never
+  part of the message, which is what every record, log and event holds.
+
   The authorization vocabulary is `Sanctum.Unauthorized`'s, which
   classifies its own reasons; `Sanctum.Refusals.classify/1` tries it first
   and comes here for everything else. A reason this table does not know —
@@ -442,11 +448,13 @@ defmodule Prima.Refusal do
   why it failed, `{:outside_error, message}`: what an MCP server answered
   as its error, or a tool's result it marked an error, tagged where the
   MCP client both kinds of tool server share reads its answer
-  (`Opus.Programs.Mcp`). Every other refusal is CYFR's own sentence.
+  (`Opus.Programs.Mcp`); or carries a page's, `{:page_box, box}`. Every
+  other refusal is CYFR's own sentence.
   """
   @spec outside?(term()) :: boolean()
   def outside?(%__MODULE__{reason: reason}), do: outside?(reason)
   def outside?({:outside_error, message}) when is_binary(message), do: true
+  def outside?({:page_box, %{words: _}}), do: true
   def outside?(_reason), do: false
 
   @doc "The sentence an unknown reason reads as."

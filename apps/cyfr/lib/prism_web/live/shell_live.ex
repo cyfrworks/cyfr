@@ -5069,6 +5069,7 @@ defmodule PrismWeb.ShellLive do
         <:browser_view :let={thread}>
           {live_render(@socket, PrismWeb.ShellLive.BrowserLive,
             id: "shell-browser-" <> thread,
+            container: {:div, class: "h-full"},
             session:
               Map.merge(
                 %{

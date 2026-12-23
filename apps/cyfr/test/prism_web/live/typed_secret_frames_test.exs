@@ -20,6 +20,9 @@ defmodule PrismWeb.TypedSecretFramesTest do
   so, a secret or not: its controls are read from the form as the thread
   draws it, so one a person types into that is no typed secret is found.
 
+  What a person does on the screen of Aqua's browser is sent and looked
+  for the same way, and what the screen shows beside it.
+
   The secret a page joins by (`assets/js/page_secret.js`) is sent and
   looked for the same way: by it alone a page whose connection dropped is
   handed back the change it asked for.
@@ -262,7 +265,10 @@ defmodule PrismWeb.TypedSecretFramesTest do
   # HTTP, then joined on the console's socket, whose process is the
   # test's, under the options the endpoint mounts it with. A thread's pane
   # has no address: it is drawn on its own, as the panel draws it.
-  defp browse!(conn, {:pane, thread}) do
+  defp browse!(conn, {:pane, thread}), do: browse!(conn, {:view, PrismWeb.ThreadPaneLive, thread})
+
+  # A view its page draws in itself, drawn on its own for `thread`.
+  defp browse!(conn, {:view, view, thread}) do
     conn = get(conn, athanor_path("/vault"))
 
     session =
@@ -271,7 +277,7 @@ defmodule PrismWeb.TypedSecretFramesTest do
     pane =
       conn
       |> PrismWeb.Layouts.desktop_conn()
-      |> Phoenix.Component.live_render(PrismWeb.ThreadPaneLive, session: session)
+      |> Phoenix.Component.live_render(view, session: session)
       |> Phoenix.HTML.safe_to_string()
       |> LazyHTML.from_fragment()
       |> LazyHTML.query("[data-phx-session]")
@@ -510,6 +516,13 @@ defmodule PrismWeb.TypedSecretFramesTest do
 
   @doc false
   def takes_none(@mismatch, _params, socket), do: {:cont, socket}
+
+  @doc false
+  def takes_no_bytes({Opus.Browser, _watch, message}, socket)
+      when not is_tuple(message) or elem(message, 0) != :bytes,
+      do: {:cont, socket}
+
+  def takes_no_bytes(message, socket) when not is_tuple(message), do: {:cont, socket}
 
   defp ended!(page) do
     ref = Process.monitor(page)
@@ -762,6 +775,141 @@ defmodule PrismWeb.TypedSecretFramesTest do
       assert log =~ @planted
       refute log =~ secret
       refute holds?(spans(), secret)
+    end
+  end
+
+  describe "the screen of Aqua's browser" do
+    alias Cyfr.Test.ScriptedDriver, as: Driver
+    alias Cyfr.Test.WatchedBrowser
+
+    # The page of a workspace thread's browser as a person has it once they
+    # asked to see it, with the driver it shows and its screen's number.
+    setup %{conn: conn, ctx: ctx} do
+      ctx = %{ctx | origin: :interactive}
+      driver = WatchedBrowser.start!(ctx)
+      {:ok, daily} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
+      workspace = WatchedBrowser.open!(ctx, daily, "Look it up")
+      WatchedBrowser.browse!(ctx, workspace)
+      browser = browse!(conn, {:view, PrismWeb.ShellLive.BrowserLive, workspace})
+      browser = hook!(browser, "browser_watch", %{})
+      assert_receive {:driver, :req, _s, %{"op" => "screen", "id" => id}}, 5_000
+
+      wait_until(
+        fn -> :sys.get_state(browser.page).socket.assigns.screen == id end,
+        2_000,
+        "the page to be on the screen"
+      )
+
+      %{browser: browser, driver: driver, screen: id}
+    end
+
+    # A hook's event as LiveView's client sends it.
+    defp hook!(browser, event, value),
+      do: frame!(browser, "event", %{"type" => "hook", "event" => event, "value" => value})
+
+    # What the page's script says: `typed`, as bytes for the screen.
+    defp say!(browser, typed) do
+      %{watch: {_holder, ref}, screen: screen} = :sys.get_state(browser.page).socket.assigns
+
+      hook!(browser, "browser_say", %{
+        "screen" => "#{:erlang.ref_to_list(ref)}#{screen}",
+        "taken" => 0,
+        "note" => @planted,
+        "typed_secret" => %{"screen" => Base.encode64(typed)}
+      })
+    end
+
+    # The bytes the page pushed to its browser.
+    defp shown_on_the_socket(bytes) do
+      encoded = Base.encode64(bytes)
+
+      receive do
+        {:socket_push, :text, frame} ->
+          IO.iodata_to_binary(frame) =~ encoded or shown_on_the_socket(bytes)
+      after
+        5_000 -> false
+      end
+    end
+
+    # Whether any of `texts` holds `value`, as it stands or as it travels.
+    defp either?(texts, value), do: holds?(texts, value) or holds?(texts, Base.encode64(value))
+
+    test "reaches Chrome and the person, and is in no log, assign, event, trace or message kept of either",
+         %{browser: browser, driver: driver, screen: id} do
+      {typed, shown} = {secret(), secret()}
+
+      log =
+        capture_log([level: :debug], fn ->
+          say!(browser, typed)
+          assert_receive {:driver, :screen, _s, ^id, 0, ^typed}, 5_000
+          :ok = Driver.screen(driver, id, 0, shown)
+          assert shown_on_the_socket(shown)
+          _ = :sys.get_state(browser.page)
+        end)
+
+      seen = metadata(:start) ++ metadata(:stop)
+      spans = spans()
+
+      kept = [
+        :erlang.term_to_binary(:sys.get_state(browser.page)),
+        :erlang.term_to_binary(Process.info(browser.page, [:messages, :dictionary]))
+      ]
+
+      assert holds?(seen, @planted)
+      assert log =~ @planted
+      assert holds?(spans, "handle_event#browser_say")
+
+      for secret <- [typed, shown], texts <- [seen, spans, kept, [log]] do
+        refute either?(texts, secret)
+      end
+
+      assert held() == 0
+    end
+
+    test "is in no report of a page that crashes on what the person did",
+         %{browser: browser} do
+      mismatched!(browser, %{})
+      typed = secret()
+
+      log =
+        capture_log([level: :debug], fn ->
+          say!(browser, typed)
+          ended!(browser.page)
+        end)
+
+      assert log =~ "Last message"
+      assert log =~ @planted
+      refute either?([log], typed)
+      refute either?(metadata(:exception), typed)
+      spans = spans()
+      assert holds?(spans, @planted)
+      refute either?(spans, typed)
+    end
+
+    test "is in no report of a page that crashes on what the screen shows",
+         %{browser: browser, driver: driver, screen: id} do
+      socket!(browser, %{}, fn socket ->
+        Phoenix.LiveView.attach_hook(
+          socket,
+          @mismatch,
+          :handle_info,
+          &__MODULE__.takes_no_bytes/2
+        )
+      end)
+
+      shown = secret()
+
+      log =
+        capture_log([level: :debug], fn ->
+          :ok = Driver.screen(driver, id, 0, shown)
+          ended!(browser.page)
+        end)
+
+      assert log =~ "FunctionClauseError"
+      assert log =~ "Last message"
+      assert log =~ "Opus.Programs.Output"
+      refute either?([log], shown)
+      refute either?(spans(), shown)
     end
   end
 

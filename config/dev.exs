@@ -16,6 +16,7 @@ config :cyfr, CyfrWeb.Endpoint,
   secret_key_base: "dev_secret_key_base_min_64_chars_for_aes256_key_derivation_padding!",
   watchers: [
     esbuild: {Esbuild, :install_and_run, [:prism, ~w(--sourcemap=inline --watch)]},
+    novnc: {Esbuild, :install_and_run, [:novnc, ~w(--watch)]},
     tailwind: {Tailwind, :install_and_run, [:prism, ~w(--watch)]}
   ],
   live_reload: [

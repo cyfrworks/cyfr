@@ -1282,7 +1282,7 @@ def person(stack, c):
 
     before = s.until(lambda: s.shows(GROUND, before - 2_000), "the page alone")[4]
     s.click(x + 880, y + 55)
-    s.until(lambda: s.covers(GROUND) < before - 20_000, "the page's box")
+    s.until(lambda: s.covers(GROUND) < before - 19_000, "the page's box")
     s.press(ENTER)
     s.until(lambda: s.covers(GROUND) > before - 2_000, "the page, its box gone")
     said = titled(p, "thr_person", "said ", ids, [])

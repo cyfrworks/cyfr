@@ -66,7 +66,7 @@ defmodule Opus.Browser do
   it, and the action, put or watch that would start it is refused
   `:closing` with nothing started. The holder is registered under its name before
   it reads the setting, and it reads the setting, through the check
-  `act/4` or `watch/4` was handed, before it starts anything; turning the
+  `act/4` or `watch/3` was handed, before it starts anything; turning the
   setting off writes it before it stops the holder it finds by that name
   (`stop/3`). So a holder the stop did not find registered after the
   write, reads the setting off, starts nothing and ends, answering what
@@ -78,8 +78,18 @@ defmodule Opus.Browser do
   what is running, its row changes, its person no longer stands. Every
   request waiting then is answered, and the profile stays in its folder.
   A holder that finds a session of its row it does not hold closes it
-  before it starts its own. At most four windows are open at once in each
-  Chrome; a fifth is refused (`:too_many_windows`).
+  before it starts its own.
+
+  ## The windows
+
+  The driver alone counts a Chrome's windows: it refuses a thread's window
+  past its bound, in its own words (`too_many_windows`), and tells this
+  holder which threads' windows stand and how many windows and tabs stand
+  beside them (`windows`), each time that changes, before the answer of
+  the request that changed it. The holder keeps what it was last told,
+  for the page that offers a thread's window (`windows/3`), for the
+  windows whose thread is put away, for the calls of a page whose window
+  went, and for a screen with no window on it.
 
   ## A window whose thread is put away
 
@@ -116,7 +126,8 @@ defmodule Opus.Browser do
   and each response still incomplete is asked for again from its first
   missing chunk (`again`), never sent again as a request, so no action
   runs twice; one the driver no longer holds is refused `:unavailable`,
-  as is one not answered in time.
+  as is one not answered in time. The driver is asked again which windows
+  stand (`which`).
 
   ## A put
 
@@ -173,37 +184,45 @@ defmodule Opus.Browser do
 
   ## The person's watch
 
-  `watch/4` is the person watching one window on a page of their own
-  (C12): a browser's session on the console's admission path, proved by
-  the session owner as a person, and no other caller, a paired device's
-  channel and the command line among them: it starts the
-  browser when none runs, as an action does, and asks the driver for that
-  window's cast, a request of op `cast` whose id names the cast from then
-  on. Its messages go to the process that asked, the viewer, as
-  `{Opus.Browser, watch, message}`, `watch` the handle `seen/2`,
-  `input/2` and `unwatch/1` take, the first `:watching` once it is
-  admitted. Each image of it is `{:image, n, output}`, its JPEG an
-  `Opus.Programs.Output`, handed to no other process; the next is handed
-  only once the viewer said it drew this one (`seen/2`), and only then is
-  the driver told, so a viewer that does not say so is sent no further
-  image, while every action's response still arrives whole beside it. A
-  window that does not stand, or that closed, is `:waiting`, and its
-  cast is asked again once an action opens it. The
-  viewer's input (`input/2`, events `Opus.Browser.Input` reads) goes to
-  that window alone, one batch in flight (`Opus.Browser.Input.in_flight/0`):
-  the viewer hands the next only once the holder took the last, and what
-  comes meanwhile is dropped, never queued; each write is decided by the
-  writer as a request is, just before its first byte. A watch is asked
-  with the moment its caller stops waiting, and the holder admits nothing
-  past it; a caller whose wait ran out withdraws it. A watch ends with
-  `{:ended, reason}` once, and nothing after: on
-  `unwatch/1`, the viewer's exit, a newer watch of its window
-  (`:replaced`), `stop/3`, or the session's end. Once it ended, no image
-  of its cast and no input of its viewer goes anywhere. After a
-  replacement tail every cast is ended and asked for anew, so an image
-  cut there is never shown and the cast goes on with the next. A watch
-  keeps the browser from its idle stop. At most `max_windows/0` windows
-  are watched at once (`:too_many_watches`).
+  `watch/3` is the person at the screen of one of their Chromes, on a page
+  of their own (C12), opened for a thread: a browser's session on the
+  console's admission path, proved by the session owner as a person, and
+  no other caller, a paired device's channel and the command line among
+  them. It starts the browser when none runs, as an action does, and asks
+  the driver for the screen with that thread's window in front, a request
+  of op `screen` whose id names the connection from then on. A connection
+  is one stream of bytes each way between the page's VNC client and the
+  screen's VNC server, which this holder carries and never reads.
+
+  Its messages go to the process that asked, the viewer, as
+  `{Opus.Browser, watch, message}`, `watch` the handle `say/4` and
+  `unwatch/1` take: `:watching` once it is admitted; `{:screen, id}` for
+  each connection asked for, whose stream starts afresh; `:showing` and
+  `:waiting`, whether the screen has a window on it: there is no
+  connection while the thread's window does not stand, and one is asked
+  for once it does; `{:bytes, id, n, output}`, the connection's `n`th
+  bytes from 1 up, an `Opus.Programs.Output`; `{:taken, id, n}`, that the
+  screen took the first `n` of what the viewer said; and `{:ended,
+  reason}` once, and nothing after.
+
+  The bytes to the viewer are held to a window: the driver is told what
+  arrived only as far as leaves it at most `to_page_bytes/0` ahead of
+  what the viewer says it took (`say/4`), so a page that stops taking has
+  no more than that on its way to it, this holder keeps none of it, and
+  every action's response still arrives whole beside it. What the viewer says goes to the screen in messages of at
+  most `Opus.Browser.Frame.screen_part_bytes/0`, at most
+  `Opus.Browser.Frame.screen_in_flight/0` of them not yet taken; each
+  write is decided by the writer as a request is, just before its first
+  byte, so nothing said on a connection that ended is written. A message
+  out of turn, too large or past those, either way, ends the watch
+  (`:screen_ended`), since a stream with a piece missing is none.
+
+  A Chrome has one watch: a newer one ends the older (`:replaced`). A
+  watch is asked with the moment its caller stops waiting, and the holder
+  admits nothing past it; a caller whose wait ran out withdraws it. It
+  ends too on `unwatch/1`, the viewer's exit, `stop/3` or the session's
+  end. After a replacement tail the connection is ended and another asked
+  for. A watch keeps the browser from its idle stop.
   """
 
   use Prima.InstanceParticipant
@@ -219,10 +238,8 @@ defmodule Opus.Browser do
   @holders Opus.Browser.Holders
   # The person's Chrome, and the second, for workspace threads kept apart.
   @chromes [:person, :apart]
-  @max_windows 4
   # What `act/4` runs; a page is put (`put/3`).
   @ops ~w(open read click type key screenshot close)
-  @openers ~w(open page)
   @call_ops ~w(invoke action)
   @request_ms 90_000
   # How long a start and the driver's hello may take, together.
@@ -233,10 +250,12 @@ defmodule Opus.Browser do
   # How long a watch's caller waits for its holder, which answers at once:
   # past it the holder admits nothing for that caller.
   @watch_ms 5_000
+  # The most messages of a screen's bytes on their way to its page.
+  @to_page 64
 
-  @doc "The most windows one browser holds at once."
-  @spec max_windows() :: pos_integer()
-  def max_windows, do: @max_windows
+  @doc "The most bytes of a screen on their way to its page (moduledoc)."
+  @spec to_page_bytes() :: pos_integer()
+  def to_page_bytes, do: @to_page * Frame.screen_part_bytes()
 
   @doc "The most bytes a response's text may hold (`Opus.Browser.Frame.max_response/0`)."
   @spec max_response() :: pos_integer()
@@ -312,8 +331,10 @@ defmodule Opus.Browser do
   Run `op` (`ops/0`) with `args` in the window of the caller's thread:
   the caller is a turn as `Opus.Programs.turn/2` names one, proved here.
   Answers the driver's answer, `{:error, {:driver, code, sentence}}`
-  for one the driver refused, or `{:error, reason}`: `:not_owned` for a
-  caller that is no running turn of a standing person, `:too_many_windows`,
+  for one the driver refused, `{:error, {:page_box, sentence, %{kind: kind,
+  words: words}}}` for one a box of the page's refused, `words` what the
+  page says in it, or `{:error, reason}`: `:not_owned` for a
+  caller that is no running turn of a standing person,
   `:not_added`, `:not_browser`, `:disabled`, `:unavailable` (the
   response is gone or did not come in time), `{:ended, reason}` (the
   session ended under the request), `:turned_off` (`stop/3` meanwhile),
@@ -432,61 +453,52 @@ defmodule Opus.Browser do
   end
 
   @typedoc """
-  A watch of a window: its holder, which the viewer may monitor, and the
-  reference its messages carry.
+  A watch of a Chrome's screen: its holder, which the viewer may monitor,
+  and the reference its messages carry.
   """
   @type watch :: {pid(), reference()}
 
   @doc """
-  Watch `window` of the person's browser as `ctx`, a person on a page of
-  their own, from the calling process, which is that page's view and the
-  viewer: the context a browser's session has on the console's admission
+  Show the screen of the Chrome that thread `window` works in, its window
+  in front, to the calling process, which is a page's view and the viewer,
+  as `ctx`: the context a browser's session has on the console's admission
   path (`auth_method: :session`, origin `interactive`, no frame; it is
   `CyfrWeb.ContextGuard`'s), whose person the session owner proves. The
   browser starts when none runs, after `start` (as `act/4`'s) says it
-  may, and the window's images are scaled to fit `size`. Answers the
-  watch, whose messages carry its reference (moduledoc), or `:not_owned`
-  for any other caller, which starts nothing: a key (the command line's
-  among them), a frame, a paired device's channel, a person who no longer
-  stands; `:too_many_watches`, `:turned_off`,
-  `:unavailable`, and `:closing` while its CYFR closes and no holder runs.
+  may. Answers the watch, whose messages carry its reference (moduledoc),
+  or `:not_owned` for any other caller, which starts nothing: a key (the
+  command line's among them), a frame, a paired device's channel, a person
+  who no longer stands; `:turned_off`, `:unavailable`, and `:closing`
+  while its CYFR closes and no holder runs.
   """
-  @spec watch(
-          Sanctum.Context.t(),
-          String.t(),
-          %{width: pos_integer(), height: pos_integer()},
-          start()
-        ) ::
-          {:ok, watch()} | {:error, term()}
+  @spec watch(Sanctum.Context.t(), String.t(), start()) :: {:ok, watch()} | {:error, term()}
   def watch(
         %Sanctum.Context{auth_method: :session, origin: :interactive, frame: nil} = ctx,
         window,
-        %{width: width, height: height},
         start
       )
-      when is_binary(window) and window != "" and width in 16..4096 and height in 16..4096 and
-             is_function(start, 0) do
+      when is_binary(window) and window != "" and is_function(start, 0) do
     with {:ok, {athanor_id, user_id}} <- person_of(ctx),
          {:ok, chrome} <- chrome(ctx.instance, athanor_id, window),
          {:ok, pid} <- holder(ctx.instance, athanor_id, user_id, chrome) do
-      ask(pid, window, %{width: width, height: height}, start)
+      ask(pid, window, start)
     end
   end
 
-  def watch(_ctx, _window, _size, _allowed?), do: {:error, :not_owned}
+  def watch(_ctx, _window, _start), do: {:error, :not_owned}
 
   # The watch is asked with the moment its caller stops waiting: the holder
   # admits nothing past it. A caller whose wait ran out withdraws the ask,
   # which reaches the holder after it, so a watch it was not told of is
   # ended as soon as it was admitted.
-  defp ask(pid, window, size, start) do
+  defp ask(pid, window, start) do
     ask = make_ref()
     deadline = now() + @watch_ms
 
     try do
       GenServer.call(
         pid,
-        {:watch, self(), ask, deadline, window, size, start},
+        {:watch, self(), ask, deadline, window, start},
         @watch_ms + @answer_margin_ms
       )
     catch
@@ -496,54 +508,24 @@ defmodule Opus.Browser do
     end
   end
 
-  @doc "The viewer drew image `n` of its watch; the next may come."
-  @spec seen(watch(), pos_integer()) :: :ok
-  def seen({pid, ref}, n) when is_pid(pid) and is_reference(ref) and is_integer(n),
-    do: GenServer.cast(pid, {:seen, ref, self(), n})
-
   @doc """
-  The viewer's input for the window it watches, one batch in flight: a
-  batch is handed to the holder only once the holder took the last, which
-  it says as `{Opus.Browser, watch, :input_taken}` and the viewer passes
-  to `input_taken/1`. Answers `:ok` once it is handed, `:busy` while the
-  last is in flight (the batch is dropped, not queued), or `:bad_input`
-  for events `Opus.Browser.Input` does not read. So at most one batch of
-  a watch's, `Opus.Browser.Input.max_events/0` events, ever waits for the
-  holder (`Opus.Browser.Input.in_flight/0`).
+  What the viewer says on connection `screen` of its watch: that it took
+  the first `taken` of the messages of bytes it was handed, and `bytes`,
+  the next of its own for the screen, or nil for none. What names a
+  connection that ended is passed over.
   """
-  @spec input(watch(), [map()]) :: :ok | {:error, :busy | :bad_input}
-  def input({pid, ref}, events) when is_pid(pid) and is_reference(ref) do
-    with :ok <- if(Process.get(in_flight(ref)), do: {:error, :busy}, else: :ok),
-         {:ok, events} <- Opus.Browser.Input.events(events) |> bad_input() do
-      Process.put(in_flight(ref), true)
-
-      # What the person types travels as its JSON in an
-      # `Opus.Programs.Output`, which shows its size alone.
-      GenServer.cast(
-        pid,
-        {:input, ref, self(), Enum.map(events, &Programs.Output.new(Jason.encode!(&1)))}
-      )
-    end
+  @spec say(watch(), pos_integer(), non_neg_integer(), binary() | nil) :: :ok
+  def say({pid, ref}, screen, taken, bytes)
+      when is_pid(pid) and is_reference(ref) and is_integer(screen) and is_integer(taken) and
+             (is_nil(bytes) or is_binary(bytes)) do
+    said = if bytes, do: Programs.Output.new(bytes)
+    GenServer.cast(pid, {:say, ref, self(), screen, taken, said})
   end
-
-  @doc "The holder took the watch's last batch of input: the next may go."
-  @spec input_taken(watch()) :: :ok
-  def input_taken({_pid, ref}) when is_reference(ref) do
-    Process.delete(in_flight(ref))
-    :ok
-  end
-
-  defp in_flight(ref), do: {__MODULE__, :input_in_flight, ref}
-
-  defp bad_input({:ok, events}), do: {:ok, events}
-  defp bad_input(:error), do: {:error, :bad_input}
 
   @doc "End the watch; the browser goes on."
   @spec unwatch(watch()) :: :ok
-  def unwatch({pid, ref}) when is_pid(pid) and is_reference(ref) do
-    Process.delete(in_flight(ref))
-    GenServer.cast(pid, {:unwatch, ref, self()})
-  end
+  def unwatch({pid, ref}) when is_pid(pid) and is_reference(ref),
+    do: GenServer.cast(pid, {:unwatch, ref, self()})
 
   @doc """
   The caller a call of the browser tool in a turn's chain is: its context
@@ -635,8 +617,9 @@ defmodule Opus.Browser do
   end
 
   @doc """
-  The windows the person's browsers in `instance` hold now, in either
-  Chrome, each named by its thread; none when no browser of theirs runs.
+  The threads' windows that stand now in the person's browsers in
+  `instance`, in either Chrome, each named by its thread, as each driver
+  last told; none when no browser of theirs runs.
   """
   @spec windows(Prima.Instance.t(), String.t(), String.t()) :: [String.t()]
   def windows(%Prima.Instance{} = instance, athanor_id, user_id)
@@ -880,11 +863,12 @@ defmodule Opus.Browser do
       next_id: 1,
       pending: %{},
       queued: [],
-      windows: MapSet.new(),
+      windows: [],
+      others: 0,
       puts: %{},
       calls: %{},
       call_ids: %{},
-      watches: %{},
+      watch: nil,
       last_act: now(),
       idle: nil,
       stopping: false,
@@ -916,9 +900,6 @@ defmodule Opus.Browser do
       state.stopping ->
         {:reply, {:error, :turned_off}, state}
 
-      opens_another?(state, window, op) ->
-        {:reply, {:error, :too_many_windows}, state}
-
       state.phase == :ready ->
         {:noreply, state |> send_request(request) |> idle()}
 
@@ -946,9 +927,9 @@ defmodule Opus.Browser do
       {:ok, %{kind: :close}} ->
         {:reply, true, state}
 
-      # A cast is wanted while its watch stands on it.
-      {:ok, %{kind: :cast} = request} ->
-        if watching?(state, request.watch, id),
+      # A screen is wanted while the watch stands on it.
+      {:ok, %{kind: :screen} = request} ->
+        if watching?(state, id),
           do: {:reply, true, state},
           else: {:reply, false, unwanted(state, id, request, nil)}
 
@@ -966,7 +947,7 @@ defmodule Opus.Browser do
     end
   end
 
-  def handle_call(:windows, _from, state), do: {:reply, MapSet.to_list(state.windows), state}
+  def handle_call(:windows, _from, state), do: {:reply, state.windows, state}
 
   def handle_call({:answer, request, status, %Programs.Output{bytes: body}}, _from, state) do
     case take_call(state, request) do
@@ -994,11 +975,11 @@ defmodule Opus.Browser do
     end
   end
 
-  # Input is wanted while its watch stands on the cast it was given for.
-  def handle_call({:wanted_input, ref, cast}, _from, state),
-    do: {:reply, watching?(state, ref, cast), state}
+  # What a viewer said is wanted while its connection stands.
+  def handle_call({:wanted_said, screen}, _from, state),
+    do: {:reply, watching?(state, screen), state}
 
-  def handle_call({:watch, viewer, ask, deadline, window, size, start}, _from, state) do
+  def handle_call({:watch, viewer, ask, deadline, window, start}, _from, state) do
     cond do
       # Its caller has stopped waiting: nothing is admitted for it.
       now() > deadline ->
@@ -1007,37 +988,22 @@ defmodule Opus.Browser do
       state.stopping ->
         {:reply, {:error, :turned_off}, state}
 
-      not Map.has_key?(watched(state), window) and map_size(watched(state)) >= @max_windows ->
-        {:reply, {:error, :too_many_watches}, state}
-
       true ->
-        state =
-          case watched(state)[window] do
-            nil -> state
-            older -> end_watch(state, older, :replaced)
-          end
-
-        ref = make_ref()
+        state = end_watch(state, :replaced)
 
         watch = %{
-          ref: ref,
+          ref: make_ref(),
           ask: ask,
           viewer: viewer,
           monitor: Process.monitor(viewer),
           window: window,
-          size: size,
-          cast: nil,
-          reopened: false,
-          shown: nil,
-          held: nil,
-          n: 0,
-          input: [],
-          writing: false
+          told: nil,
+          screen: nil
         }
 
-        state = %{state | watches: Map.put(state.watches, ref, watch), last_act: now()}
         tell(watch, :watching)
-        {:reply, {:ok, {self(), ref}}, state |> cast(ref, start) |> idle()}
+        state = %{state | watch: watch, last_act: now()}
+        {:reply, {:ok, {self(), watch.ref}}, state |> screen(start) |> idle()}
     end
   end
 
@@ -1050,68 +1016,42 @@ defmodule Opus.Browser do
     {:stop, :normal, :ok, close_session(state)}
   end
 
-  # The viewer drew image n: the driver is told, when it is of the cast
-  # the watch stands on, and the image held since is handed.
+  # What the viewer took lets the driver send on; what it said is written,
+  # numbered, unless the screen holds as many of its messages as it may.
   @impl true
-  def handle_cast({:seen, ref, viewer, n}, state) do
-    case state.watches[ref] do
-      %{viewer: ^viewer, shown: {^n, cast, seq}} = watch ->
-        if cast == watch.cast,
-          do: write(state, Frame.message(%{"t" => "seen", "id" => cast, "seq" => seq}), :seen)
+  def handle_cast(
+        {:say, ref, viewer, id, taken, bytes},
+        %{watch: %{ref: ref, viewer: viewer, screen: %{id: id} = screen} = watch} = state
+      ) do
+    cond do
+      taken < screen.seen or taken > screen.next or not sayable?(screen, bytes) ->
+        {:noreply, end_watch(state, :screen_ended)}
 
-        watch = %{watch | shown: nil}
+      is_nil(bytes) ->
+        {:noreply, state |> put_screen(watch, %{screen | seen: taken}) |> screen_ack()}
 
-        case watch.held do
-          {held_cast, held_seq, image} when held_cast == watch.cast ->
-            {:noreply, hand(state, %{watch | held: nil}, held_seq, image)}
+      true ->
+        write(state, screen_frame(id, screen.said, bytes), {:said, id})
 
-          _none_or_stale ->
-            {:noreply, put_watch(state, %{watch | held: nil})}
-        end
-
-      _stale_or_another ->
-        {:noreply, state}
+        {:noreply,
+         state
+         |> put_screen(watch, %{screen | seen: taken, said: screen.said + 1})
+         |> screen_ack()}
     end
   end
 
-  # A batch of the viewer's input is taken off the mailbox, kept for the
-  # watch's window (`Opus.Browser.Input.max_events/0` at most, the rest
-  # dropped), or dropped while the window waits, and the viewer is told it
-  # was taken, so it may hand the next.
-  def handle_cast({:input, ref, viewer, events}, state) do
-    case state.watches[ref] do
-      %{viewer: ^viewer} = watch ->
-        tell(watch, :input_taken)
-
-        case watch do
-          %{cast: cast} when is_integer(cast) ->
-            room = Opus.Browser.Input.max_events() - length(watch.input)
-            watch = %{watch | input: watch.input ++ Enum.take(events, max(room, 0))}
-            {:noreply, state |> put_watch(watch) |> pump_input(ref)}
-
-          _waiting ->
-            {:noreply, state}
-        end
-
-      _ended_or_another ->
-        {:noreply, state}
-    end
-  end
+  def handle_cast({:say, _ref, _viewer, _ended_screen, _taken, _bytes}, state),
+    do: {:noreply, state}
 
   # A caller that stopped waiting for its watch withdraws it.
-  def handle_cast({:withdraw, ask, viewer}, state) do
-    case Enum.find(Map.values(state.watches), &(&1.ask == ask and &1.viewer == viewer)) do
-      nil -> {:noreply, state}
-      watch -> {:noreply, end_watch(state, watch, nil)}
-    end
-  end
+  def handle_cast({:withdraw, ask, viewer}, %{watch: %{ask: ask, viewer: viewer}} = state),
+    do: {:noreply, end_watch(state, nil)}
 
-  def handle_cast({:unwatch, ref, viewer}, state) do
-    case state.watches[ref] do
-      %{viewer: ^viewer} = watch -> {:noreply, end_watch(state, watch, nil)}
-      _ended_or_another -> {:noreply, state}
-    end
-  end
+  def handle_cast({:unwatch, ref, viewer}, %{watch: %{ref: ref, viewer: viewer}} = state),
+    do: {:noreply, end_watch(state, nil)}
+
+  def handle_cast({ending, _which, _viewer}, state) when ending in [:withdraw, :unwatch],
+    do: {:noreply, state}
 
   # The session's start, made off the holder so a slow service never
   # delays a delivery.
@@ -1124,27 +1064,24 @@ defmodule Opus.Browser do
   def handle_info({:DOWN, ref, :process, _pid, _reason}, %{starting: %Task{ref: ref}} = state),
     do: {:stop, :normal, answer_all(%{state | starting: nil}, {:error, :unavailable})}
 
-  # A call's holding process, or a watch's viewer, is gone.
+  # The watch's viewer is gone.
+  def handle_info(
+        {:DOWN, monitor, :process, _pid, _reason},
+        %{watch: %{monitor: monitor}} = state
+      ),
+      do: {:noreply, end_watch(state, nil)}
+
+  # A call's holding process is gone.
   def handle_info({:DOWN, monitor, :process, _pid, _reason} = message, state) do
-    with nil <- Enum.find(state.calls, fn {_request, call} -> call.monitor == monitor end),
-         nil <- Enum.find(Map.values(state.watches), &(&1.monitor == monitor)) do
-      Prima.LoggerContext.unexpected(__MODULE__, message)
-      {:noreply, state}
-    else
+    case Enum.find(state.calls, fn {_request, call} -> call.monitor == monitor end) do
+      nil ->
+        Prima.LoggerContext.unexpected(__MODULE__, message)
+        {:noreply, state}
+
       {request, _call} ->
         {call, state} = take_call(state, request)
         state = refuse_call(state, call.id, :unavailable)
         {:noreply, announce(state, :ended, call.window, request)}
-
-      watch ->
-        {:noreply, end_watch(state, watch, nil)}
-    end
-  end
-
-  def handle_info({:written, {:input, ref, _cast}}, state) do
-    case state.watches[ref] do
-      nil -> {:noreply, state}
-      watch -> {:noreply, state |> put_watch(%{watch | writing: false}) |> pump_input(ref)}
     end
   end
 
@@ -1157,8 +1094,11 @@ defmodule Opus.Browser do
       when kind in [:bytes, :tail] and session == state.session do
     buffer = if kind == :tail, do: bytes, else: state.buffer.bytes <> bytes
     {bodies, rest} = Frame.decode(buffer)
+    # A connection's bytes cut by a tail are no stream: it ends before what
+    # the tail holds of it is read.
+    state = if kind == :tail, do: end_screen(state), else: state
     state = Enum.reduce(bodies, %{state | buffer: Programs.Output.new(rest)}, &frame/2)
-    state = if kind == :tail, do: recover(state), else: state
+    state = if kind == :tail, do: recover(state), else: state |> screen_ack() |> screen_taken()
     _ = Programs.taken(state.browser, session, delivery)
     {:noreply, idle(state)}
   end
@@ -1204,7 +1144,7 @@ defmodule Opus.Browser do
   def handle_info({:idle, token}, %{idle: {_timer, token}} = state) do
     left = idle_ms(state.instance) - (now() - state.last_act)
 
-    if state.pending == %{} and state.queued == [] and state.watches == %{} and left <= 0,
+    if state.pending == %{} and state.queued == [] and state.watch == nil and left <= 0,
       do: {:stop, :normal, close_session(%{state | idle: nil})},
       else: {:noreply, idle(%{state | idle: nil})}
   end
@@ -1230,7 +1170,7 @@ defmodule Opus.Browser do
   @impl true
   def terminate(_reason, state) do
     _ = close_session(state)
-    for watch <- Map.values(state.watches), do: tell(watch, {:ended, :unavailable})
+    if state.watch, do: tell(state.watch, {:ended, :unavailable})
     :ok
   end
 
@@ -1261,21 +1201,6 @@ defmodule Opus.Browser do
   defp scrub(other), do: other
 
   # ---------------------------------------------------------------------------
-
-  defp opens_another?(state, window, op) do
-    op in @openers and not MapSet.member?(state.windows, window) and
-      MapSet.size(opening(state) |> MapSet.put(window)) > @max_windows
-  end
-
-  # The windows open, and those a request on its way opens.
-  defp opening(state) do
-    on_the_way =
-      for request <- Map.values(state.pending) ++ state.queued,
-          request.op in @openers,
-          do: request.window
-
-    MapSet.union(state.windows, MapSet.new(on_the_way))
-  end
 
   defp start_session(state, start) do
     %{instance: instance, athanor_id: athanor_id, browser: browser, chrome: chrome} = state
@@ -1328,8 +1253,10 @@ defmodule Opus.Browser do
       {:ok, %{"t" => "hello"} = hello} -> hello(hello, state)
       {:ok, %{"t" => "res"} = res} -> response(res, state)
       {:ok, %{"t" => "gone", "id" => id}} -> gone(id, state)
-      {:ok, %{"t" => "image"} = image} -> image(image, state)
-      {:ok, %{"t" => "uncast", "id" => cast}} -> uncast(cast, state)
+      {:ok, %{"t" => "screen"} = bytes} -> drawn(bytes, state)
+      {:ok, %{"t" => "screenack", "id" => id, "seq" => seq}} -> took(id, seq, state)
+      {:ok, %{"t" => "screenend", "id" => id}} -> screen_ended(id, state)
+      {:ok, %{"t" => "windows"} = windows} -> windows(windows, state)
       {:ok, %{"t" => "call", "id" => id} = call} when is_integer(id) -> call(call, state)
       {:ok, %{"t" => "callend", "id" => id}} when is_integer(id) -> callend(id, state)
       _unknown -> state
@@ -1550,11 +1477,7 @@ defmodule Opus.Browser do
 
       write(state, IO.iodata_to_binary([frame | parts]), {:request, id})
       state = %{state | next_id: id + 1, pending: Map.put(state.pending, id, request)}
-
-      case request do
-        %{kind: :cast, watch: ref} -> update_watch(state, ref, &%{&1 | cast: id, reopened: false})
-        _action -> state
-      end
+      if request.kind == :screen, do: asked(state, id), else: state
     end
   end
 
@@ -1620,10 +1543,10 @@ defmodule Opus.Browser do
     settle(%{state | pending: Map.delete(state.pending, id)}, request, reply)
   end
 
-  # A request's answer: an action's caller is replied to; a cast's watch
-  # takes it, if it still stands on that cast; the holder's own close has
+  # A request's answer: an action's caller is replied to; the watch takes
+  # its screen's, if it still stands on it; the holder's own close has
   # nobody to tell.
-  defp settle(state, %{kind: :cast} = request, reply), do: cast_answered(state, request, reply)
+  defp settle(state, %{kind: :screen, id: id}, reply), do: screen_answered(state, id, reply)
   defp settle(state, %{kind: :close}, _reply), do: state
 
   defp settle(state, request, reply) do
@@ -1646,72 +1569,76 @@ defmodule Opus.Browser do
     Process.cancel_timer(request.timer)
     state = %{state | pending: Map.delete(state.pending, id)}
 
-    {reply, state} =
-      case text && Jason.decode(text) do
-        {:ok, %{"ok" => %{} = answer}} ->
-          {{:ok, answer}, track_windows(state, request, :ok)}
+    case text && Jason.decode(text) do
+      {:ok, %{"ok" => %{} = answer}} ->
+        state |> put_shown(request) |> settle(request, {:ok, answer})
 
-        {:ok, %{"error" => %{"code" => code, "message" => sentence}}}
-        when is_binary(code) and is_binary(sentence) ->
-          {{:error, {:driver, code, sentence}}, track_windows(state, request, code)}
+      {:ok,
+       %{
+         "error" => %{
+           "code" => "dialog",
+           "message" => sentence,
+           "box" => %{"kind" => kind, "words" => words}
+         }
+       }}
+      when is_binary(sentence) and is_binary(kind) and is_binary(words) ->
+        settle(state, request, {:error, {:page_box, sentence, %{kind: kind, words: words}}})
 
-        _unreadable ->
-          {{:error, :unavailable}, state}
-      end
+      {:ok, %{"error" => %{"code" => code, "message" => sentence}}}
+      when is_binary(code) and is_binary(sentence) ->
+        settle(state, request, {:error, {:driver, code, sentence}})
 
-    state = settle(state, request, reply)
-
-    case {request, reply} do
-      {%{op: op, window: window}, {:ok, _answer}} when op in @openers -> opened(state, window)
-      _other -> state
+      _unreadable ->
+        settle(state, request, {:error, :unavailable})
     end
   end
 
   # A put that succeeded is kept, and the window's other puts are
   # forgotten: the driver shows one put of a window at a time, the one it
   # answered last.
-  defp track_windows(state, %{op: "page", window: window, id: id} = request, :ok) do
-    state = closed(state, window)
-
-    %{
-      state
-      | windows: MapSet.put(state.windows, window),
-        puts: Map.put(state.puts, {window, id}, put_fields(request))
-    }
+  defp put_shown(state, %{op: "page", window: window, id: id} = request) do
+    puts = Map.reject(state.puts, &match?({{^window, _id}, _put}, &1))
+    %{state | puts: Map.put(puts, {window, id}, put_fields(request))}
   end
 
-  defp track_windows(state, %{op: op, window: window}, :ok) when op in @openers,
-    do: %{state | windows: MapSet.put(state.windows, window)}
+  defp put_shown(state, _request), do: state
 
-  defp track_windows(state, %{op: "close", window: window}, :ok), do: closed(state, window)
-  defp track_windows(state, %{window: window}, "no_window"), do: closed(state, window)
-
-  defp track_windows(state, _request, _answered), do: state
-
-  defp closed(state, window),
-    do: %{
+  # The windows that stand, as the driver tells them: the puts of one that
+  # went are forgotten with it, and the watch hears whether the screen has
+  # one on it, or asks for the screen its window now stands on.
+  defp windows(%{"names" => names, "others" => others}, state)
+       when is_list(names) and is_integer(others) do
+    state = %{
       state
-      | windows: MapSet.delete(state.windows, window),
-        puts: Map.reject(state.puts, &match?({{^window, _id}, _put}, &1))
+      | windows: names,
+        others: others,
+        puts: Map.filter(state.puts, fn {{window, _id}, _put} -> window in names end)
     }
+
+    case state.watch do
+      %{screen: nil, window: window} -> if window in names, do: screen(state, nil), else: state
+      %{screen: %{open: true}} -> shown(state)
+      _none_or_asked -> state
+    end
+  end
+
+  defp windows(_malformed, state), do: state
 
   # After a tail: each response still incomplete is asked for again from
   # its first missing chunk.
-  # Every cast is ended and asked for anew, so an image or an end cut by
-  # the tail never stalls it.
+  # Which windows stand is asked again, and so is the watch's screen, whose
+  # connection ended with what the tail lost.
   defp recover(state) do
-    for {id, %{kind: kind} = request} <- state.pending, kind in [:act, :close] do
+    for {id, request} <- state.pending do
       first = Enum.find(0..map_size(request.parts), &(not Map.has_key?(request.parts, &1)))
       write(state, Frame.message(%{"t" => "again", "id" => id, "seq" => first}), :again)
     end
 
-    state.watches
-    |> Map.values()
-    |> Enum.filter(& &1.cast)
-    |> Enum.reduce(state, fn watch, state ->
-      state = stop_cast(state, watch)
-      state |> update_watch(watch.ref, &%{&1 | cast: nil, held: nil}) |> cast(watch.ref, nil)
-    end)
+    write(state, Frame.message(%{"t" => "which"}), :which)
+
+    if state.phase == :ready and match?(%{screen: nil}, state.watch),
+      do: screen(state, nil),
+      else: state
   end
 
   defp acknowledge(state, id, seq) do
@@ -1719,7 +1646,7 @@ defmodule Opus.Browser do
     state
   end
 
-  # Every action waiting is answered `reply` and every watch ends with its
+  # Every action waiting is answered `reply` and the watch ends with its
   # reason. The holder stops after it, and its end announces every call
   # it still holds (`terminate/2`).
   defp answer_all(state, {:error, reason} = reply) do
@@ -1730,12 +1657,12 @@ defmodule Opus.Browser do
 
     for %{kind: :act} = request <- state.queued, do: GenServer.reply(request.from, reply)
 
-    for watch <- Map.values(state.watches) do
-      Process.demonitor(watch.monitor, [:flush])
-      tell(watch, {:ended, reason})
+    if state.watch do
+      Process.demonitor(state.watch.monitor, [:flush])
+      tell(state.watch, {:ended, reason})
     end
 
-    %{state | pending: %{}, queued: [], watches: %{}}
+    %{state | pending: %{}, queued: [], watch: nil}
   end
 
   # ---------------------------------------------------------------------------
@@ -1789,45 +1716,28 @@ defmodule Opus.Browser do
 
   defp close_session(state) do
     _ = Programs.close(state.browser, state.session)
-    %{state | session: nil, phase: :idle, windows: MapSet.new(), puts: %{}}
+    %{state | session: nil, phase: :idle, windows: [], others: 0, puts: %{}}
   end
 
   # ---------------------------------------------------------------------------
-  # Watches
+  # The person's watch
 
-  # The watches by the window each watches.
-  defp watched(state), do: Map.new(state.watches, fn {_ref, w} -> {w.window, w} end)
+  defp watching?(state, screen),
+    do: match?(%{watch: %{screen: %{id: ^screen}}}, state) and Process.alive?(state.watch.viewer)
 
-  defp watching?(state, ref, cast) do
-    case state.watches[ref] do
-      %{cast: ^cast, viewer: viewer} -> Process.alive?(viewer)
-      _ended_or_moved_on -> false
-    end
-  end
-
-  defp put_watch(state, watch), do: %{state | watches: Map.put(state.watches, watch.ref, watch)}
-
-  defp update_watch(state, ref, fun) do
-    case state.watches[ref] do
-      nil -> state
-      watch -> put_watch(state, fun.(watch))
-    end
-  end
+  defp put_screen(state, watch, screen), do: %{state | watch: %{watch | screen: screen}}
 
   defp tell(watch, message), do: send(watch.viewer, {__MODULE__, {self(), watch.ref}, message})
 
-  # Ask the driver for the watch's cast, starting the browser first when
-  # none runs (`start` as an action's): only a new watch may find none,
-  # and only it is handed `start`.
-  defp cast(state, ref, start) do
-    watch = state.watches[ref]
-
+  # Ask the driver for the screen, the watch's window in front, starting the
+  # browser first when none runs (`start` as an action's): only a new watch
+  # may find none, and only it is handed `start`.
+  defp screen(state, start) do
     request = %{
-      kind: :cast,
-      watch: ref,
-      window: watch.window,
-      op: "cast",
-      args: Programs.Output.new(Jason.encode!(watch.size)),
+      kind: :screen,
+      window: state.watch.window,
+      op: "screen",
+      args: Programs.Output.new("{}"),
       from: nil
     }
 
@@ -1838,141 +1748,161 @@ defmodule Opus.Browser do
     end
   end
 
-  # The driver's answer to a cast, taken by its watch while it stands on
-  # that cast: a window that does not stand waits, unless an action opened
-  # it meanwhile; any other refusal ends the watch.
-  defp cast_answered(state, request, reply) do
-    case state.watches[request.watch] do
-      %{cast: id} = watch when id == request.id ->
-        case reply do
-          {:ok, _casting} -> state
-          {:error, {:driver, "no_window", _sentence}} -> waiting(state, watch)
-          {:error, reason} -> end_watch(state, watch, reason)
-        end
+  # The watch stands on connection `id` from the moment it is asked for,
+  # since its bytes may come before the request's answer. `next` is how many
+  # messages of bytes came, `acked` how many the driver knows of, `seen` how
+  # many the viewer took; `said` how many of the viewer's went to the
+  # screen, `took` how many of those it took and `taken` how many of them
+  # the viewer knows of.
+  defp asked(state, id) do
+    tell(state.watch, {:screen, id})
 
-      _ended_or_moved_on ->
-        state
+    put_screen(state, state.watch, %{
+      id: id,
+      open: false,
+      next: 0,
+      acked: 0,
+      seen: 0,
+      said: 0,
+      took: 0,
+      taken: 0
+    })
+  end
+
+  # The driver's answer to the screen the watch stands on. One refused for
+  # want of the window waits until it stands, or asks again when it opened
+  # as the answer came; any other refusal ends the watch.
+  defp screen_answered(%{watch: %{screen: %{id: id} = screen} = watch} = state, id, reply) do
+    case reply do
+      {:ok, _open} ->
+        state |> put_screen(watch, %{screen | open: true}) |> shown()
+
+      {:error, {:driver, "no_window", _sentence}} ->
+        state = put_screen(state, watch, nil)
+        if watch.window in state.windows, do: screen(state, nil), else: shown(state)
+
+      {:error, reason} ->
+        end_watch(state, reason)
     end
   end
 
-  defp waiting(state, watch) do
-    watch = %{watch | cast: nil, held: nil}
+  defp screen_answered(state, _ended, _reply), do: state
 
-    if watch.reopened do
-      state |> put_watch(%{watch | reopened: false}) |> cast(watch.ref, nil)
+  # The viewer is told once whether the screen has a window on it.
+  defp shown(%{watch: watch} = state) do
+    shown =
+      if watch.screen && (state.windows != [] or state.others > 0),
+        do: :showing,
+        else: :waiting
+
+    if shown != watch.told, do: tell(watch, shown)
+    %{state | watch: %{watch | told: shown}}
+  end
+
+  # The connection's next bytes go to the viewer, and none is kept.
+  defp drawn(
+         %{"id" => id, "seq" => seq, "bytes" => bytes},
+         %{watch: %{screen: %{id: id} = screen} = watch} = state
+       ) do
+    with true <- seq == screen.next and seq < screen.acked + Frame.screen_in_flight(),
+         true <- is_binary(bytes),
+         {:ok, bytes} <- Base.decode64(bytes),
+         true <- byte_size(bytes) <= Frame.screen_part_bytes() do
+      tell(watch, {:bytes, id, seq + 1, Programs.Output.new(bytes)})
+      put_screen(state, watch, %{screen | next: seq + 1})
     else
-      tell(watch, :waiting)
-      put_watch(state, watch)
+      _out_of_turn_or_unreadable -> end_watch(state, :screen_ended)
     end
   end
 
-  # An action opened a window: a watch waiting for it asks for its cast,
-  # and one whose cast is under way remembers it.
-  defp opened(state, window) do
-    case watched(state)[window] do
-      %{cast: nil} = watch -> cast(state, watch.ref, nil)
-      %{} = watch -> put_watch(state, %{watch | reopened: true})
-      nil -> state
+  defp drawn(_of_an_ended_screen, state), do: state
+
+  # The driver is told of every message that came, once for all of them,
+  # but of none that would let it be more than `@to_page` ahead of what the
+  # viewer took.
+  defp screen_ack(%{watch: %{screen: %{} = screen} = watch} = state) do
+    upto = min(screen.next, screen.seen + @to_page - Frame.screen_in_flight())
+
+    if upto > screen.acked do
+      write(
+        state,
+        Frame.message(%{"t" => "screenack", "id" => screen.id, "seq" => upto - 1}),
+        :screenack
+      )
+
+      put_screen(state, watch, %{screen | acked: upto})
+    else
+      state
     end
   end
 
-  # The driver ended a cast, its window closed.
-  defp uncast(cast, state) when is_integer(cast) do
-    case Enum.find(Map.values(state.watches), &(&1.cast == cast)) do
-      nil -> state
-      watch -> waiting(state, watch)
-    end
+  defp screen_ack(state), do: state
+
+  # The screen took the viewer's messages up to `seq`.
+  defp took(id, seq, %{watch: %{screen: %{id: id} = screen} = watch} = state)
+       when is_integer(seq) and seq < screen.said,
+       do: put_screen(state, watch, %{screen | took: max(screen.took, seq + 1)})
+
+  defp took(_ended_or_malformed, _seq, state), do: state
+
+  # The viewer hears once of all of its messages the screen took.
+  defp screen_taken(%{watch: %{screen: %{took: took, taken: taken} = screen} = watch} = state)
+       when took > taken do
+    tell(watch, {:taken, screen.id, took})
+    put_screen(state, watch, %{screen | taken: took})
   end
 
-  defp uncast(_malformed, state), do: state
+  defp screen_taken(state), do: state
 
-  # One image of a cast: handed to its watch's viewer when it holds none
-  # unacknowledged, else held as the newest; one of a cast no watch stands
-  # on is dropped. An image whose JPEG does not read is not shown, and the
-  # driver is told it was seen so the cast goes on.
-  defp image(%{"id" => cast, "seq" => seq, "jpeg" => jpeg}, state)
-       when is_integer(cast) and is_integer(seq) and is_binary(jpeg) do
-    case Enum.find(Map.values(state.watches), &(&1.cast == cast)) do
-      nil ->
-        state
+  defp sayable?(_screen, nil), do: true
 
-      watch ->
-        case Base.decode64(jpeg) do
-          {:ok, bytes} when watch.shown == nil ->
-            hand(state, watch, seq, Programs.Output.new(bytes))
-
-          {:ok, bytes} ->
-            put_watch(state, %{watch | held: {cast, seq, Programs.Output.new(bytes)}})
-
-          :error ->
-            write(state, Frame.message(%{"t" => "seen", "id" => cast, "seq" => seq}), :seen)
-            state
-        end
-    end
+  defp sayable?(screen, %Programs.Output{bytes: bytes}) do
+    byte_size(bytes) in 1..Frame.screen_part_bytes() and
+      screen.said - screen.took < Frame.screen_in_flight()
   end
 
-  defp image(_malformed, state), do: state
-
-  defp hand(state, watch, seq, image) do
-    n = watch.n + 1
-    tell(watch, {:image, n, image})
-    put_watch(state, %{watch | n: n, shown: {n, watch.cast, seq}})
+  # Base64 needs no escaping in JSON.
+  defp screen_frame(id, seq, %Programs.Output{bytes: bytes}) do
+    Frame.encode(
+      IO.iodata_to_binary([
+        ~s({"t":"screen","id":),
+        Integer.to_string(id),
+        ~s(,"seq":),
+        Integer.to_string(seq),
+        ~s(,"bytes":"),
+        Base.encode64(bytes),
+        ~s("})
+      ])
+    )
   end
 
-  # The next input of a watch goes to the writer once the last is done.
-  defp pump_input(state, ref) do
-    case state.watches[ref] do
-      %{writing: false, input: [_ | _] = events, cast: cast} = watch when is_integer(cast) ->
-        frame =
-          Frame.encode(
-            IO.iodata_to_binary([
-              ~s({"t":"input","id":),
-              Integer.to_string(cast),
-              ~s(,"evs":[),
-              Enum.map_intersperse(events, ",", & &1.bytes),
-              "]}"
-            ])
-          )
+  # The driver ended the connection.
+  defp screen_ended(id, %{watch: %{screen: %{id: id}}} = state),
+    do: end_watch(put_screen(state, state.watch, nil), :screen_ended)
 
-        write(state, frame, {:input, ref, cast})
-        put_watch(state, %{watch | writing: true, input: []})
+  defp screen_ended(_ended, state), do: state
 
-      _nothing_or_busy ->
-        state
-    end
+  # The watch's connection ends, asked for or open: the driver is told, and
+  # a request of it still waiting is forgotten.
+  defp end_screen(%{watch: %{screen: %{id: id}} = watch} = state) do
+    write(state, Frame.message(%{"t" => "screenend", "id" => id}), :screenend)
+    {request, pending} = Map.pop(state.pending, id)
+    if request, do: Process.cancel_timer(request.timer)
+    put_screen(%{state | pending: pending}, watch, nil)
   end
 
-  defp stop_cast(state, %{cast: nil}), do: state
+  defp end_screen(state), do: state
 
-  defp stop_cast(state, watch) do
-    write(state, Frame.message(%{"t" => "uncast", "id" => watch.cast}), :uncast)
+  # The watch, if there is one, ends: its viewer is told `reason` (nothing
+  # when it asked or is gone), and the browser's idle clock runs from now.
+  defp end_watch(%{watch: nil} = state, _reason), do: state
 
-    case Map.pop(state.pending, watch.cast) do
-      {%{kind: :cast, timer: timer}, pending} ->
-        Process.cancel_timer(timer)
-        %{state | pending: pending}
-
-      {_none_or_action, _pending} ->
-        state
-    end
-  end
-
-  # A watch ends: its viewer is told `reason` (nothing when it asked or
-  # is gone), the driver ends its cast, and the browser's idle clock runs
-  # from now.
-  defp end_watch(state, watch, reason) do
+  defp end_watch(%{watch: watch} = state, reason) do
     Process.demonitor(watch.monitor, [:flush])
     if reason, do: tell(watch, {:ended, reason})
-    state = stop_cast(state, watch)
-
-    queued = Enum.reject(state.queued, &(&1.kind == :cast and &1.watch == watch.ref))
-
-    idle(%{
-      state
-      | watches: Map.delete(state.watches, watch.ref),
-        queued: queued,
-        last_act: now()
-    })
+    state = end_screen(state)
+    queued = Enum.reject(state.queued, &(&1.kind == :screen))
+    idle(%{state | watch: nil, queued: queued, last_act: now()})
   end
 
   # The idle clock runs from the last action while nothing waits.
@@ -1980,7 +1910,7 @@ defmodule Opus.Browser do
     with {timer, _token} <- state.idle, do: Process.cancel_timer(timer)
 
     if state.phase == :ready and state.pending == %{} and state.queued == [] and
-         state.watches == %{} do
+         state.watch == nil do
       token = make_ref()
       left = max(idle_ms(state.instance) - (now() - state.last_act), 0)
       %{state | idle: {Process.send_after(self(), {:idle, token}, left), token}}
@@ -2016,8 +1946,6 @@ defmodule Opus.Browser do
           end
         end
 
-        # The holder sends a watch's next input once this one is done with.
-        with {:input, _ref, _cast} <- tag, do: send(owner, {:written, tag})
         write_loop(watch, owner, browser)
 
       {:DOWN, ^watch, :process, _owner, _reason} ->
@@ -2031,8 +1959,8 @@ defmodule Opus.Browser do
     :exit, _holder_gone -> false
   end
 
-  defp wanted?(owner, {:input, ref, cast}) do
-    GenServer.call(owner, {:wanted_input, ref, cast}, @request_ms)
+  defp wanted?(owner, {:said, screen}) do
+    GenServer.call(owner, {:wanted_said, screen}, @request_ms)
   catch
     :exit, _holder_gone -> false
   end

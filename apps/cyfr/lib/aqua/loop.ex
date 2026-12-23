@@ -2155,10 +2155,17 @@ defmodule Aqua.Loop do
           })
         ),
       execution_id: step.child_execution_id,
-      error: if(error?, do: text, else: nil),
+      error: if(error?, do: step_error(result, text), else: nil),
       threads: threads
     })
   end
+
+  # A step's error is the refusal's sentence: what a page's box says is in
+  # its result alone, as what a read of the page answers is.
+  defp step_error({:error, %Prima.Refusal{reason: {:page_box, _}} = refusal}, _text),
+    do: refusal.message
+
+  defp step_error(_result, text), do: text
 
   # A page's call is answered in the wire's shape (`Aqua.PageCalls.answer/3`):
   # its result row is the answer the page is handed. A page is no model:

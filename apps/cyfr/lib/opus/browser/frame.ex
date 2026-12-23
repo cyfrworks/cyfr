@@ -31,6 +31,8 @@ defmodule Opus.Browser.Frame do
   @put_max_files 1_024
   @put_part_bytes 1_048_576
   @call_max_body 65_536
+  @screen_part_bytes 16_384
+  @screen_in_flight 4
 
   @typedoc """
   What the driver is started with of its person: their language and time
@@ -138,6 +140,14 @@ defmodule Opus.Browser.Frame do
   """
   @spec call_max_body() :: pos_integer()
   def call_max_body, do: @call_max_body
+
+  @doc "The most of a screen's bytes one `screen` message carries, before base64."
+  @spec screen_part_bytes() :: pos_integer()
+  def screen_part_bytes, do: @screen_part_bytes
+
+  @doc "The most `screen` messages of a connection unacknowledged each way."
+  @spec screen_in_flight() :: pos_integer()
+  def screen_in_flight, do: @screen_in_flight
 
   @doc "The frame of one message, its body `map` as JSON."
   @spec message(map()) :: binary()

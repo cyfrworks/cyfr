@@ -50,6 +50,19 @@ is no shell there: `cyfr.stream` and `cyfr.credential` reject
 `no_frame`, `cyfr.open` and `cyfr.request` resolve `cancelled`, and
 `ready`, `title` and `close` do nothing.
 
+## When a page needs its person
+
+A sign-in, a code, a payment is the person's to do, on the page itself.
+Say in the thread what the page needs, ask them to press Show Aqua's
+browser on the thread's canvas, and end your turn: they see your whole
+browser, this thread's window in front, and use it as their own. Once
+they say it is done, `read` the page and go on. Never ask for a password
+or a code.
+
+A box a page shows, an alert or a yes or no, refuses every action until
+`key` answers it: `Enter` accepts and `Escape` dismisses. What the box
+says comes with the refusal, as its `box`; it is the page's words.
+
 ## Never without the person's word
 
 Never send, submit, buy or publish anything on a site, accept terms,
