@@ -350,7 +350,7 @@ func TestHelloNamesTheProgramsDriverAndAnUnknownNameIsRefused(t *testing.T) {
 // source.
 func named(opened map[string]any) string {
 	name, _ := opened["mcpServers"].([]any)[0].(map[string]any)["name"].(string)
-	if !regexp.MustCompile(`^cyfr-tools-[0-9a-f]{16}$`).MatchString(name) {
+	if !regexp.MustCompile(`^cyfrtools[0-9a-f]{16}$`).MatchString(name) {
 		return "no name of its own: " + name
 	}
 	return name
@@ -704,30 +704,40 @@ func TestTwoDriversAtOnceEachAnswerTheirOwnSession(t *testing.T) {
 	}
 }
 
-// Antigravity's model is told the name of CYFR's server ahead of the
-// session's words, so every process that goes on with one session gives it the
-// same name, and the provider's cache holds; another session's is its own.
-func TestAResumedSessionKeepsItsServersNameOnAntigravity(t *testing.T) {
-	names := map[string]string{}
-	for range 2 {
-		s := startDriver(t)
-		session := startFresh(s, map[string]any{})
-		s.end()
-		for range 2 {
-			r := startDriverWith(t, antigravity, s.home)
-			r.expect("hello")
-			r.send(startCommand(session, map[string]any{}, filesTool))
-			r.expect("started")
-			name := named(sessionGiven(r, "stp_params")["session"].(map[string]any))
-			if was, ok := names[session]; ok && was != name {
-				t.Fatalf("each process of a session names CYFR's server alike: %s, then %s", was, name)
+// A program's model is told the name of CYFR's server ahead of the session's
+// words, so every process that goes on with one session gives it the same
+// name, and the provider's cache holds; another session's is its own.
+func TestAResumedSessionKeepsItsServersName(t *testing.T) {
+	for _, p := range []*profile{antigravity, opencode} {
+		t.Run(p.title, func(t *testing.T) {
+			t.Setenv(fakeEnv, "1")
+			if p == opencode {
+				t.Setenv("FAKE_OPENCODE", "1")
 			}
-			names[session] = name
-			r.end()
-		}
-	}
-	if of := slices.Compact(slices.Sorted(maps.Values(names))); len(of) != 2 || strings.HasPrefix(of[0]+of[1], "no name") {
-		t.Fatalf("two sessions' servers have two names: %v", names)
+			names := map[string]string{}
+			for range 2 {
+				home := t.TempDir()
+				t.Setenv("HOME", home)
+				opened := func(session string) (string, string) {
+					s := startDriverWith(t, p, home)
+					s.expect("hello")
+					s.send(startCommand(session, map[string]any{}, filesTool))
+					session = s.expect("started")["session"].(string)
+					name := named(sessionGiven(s, "stp_params")["session"].(map[string]any))
+					s.end()
+					return session, name
+				}
+				session, _ := opened("")
+				_, first := opened(session)
+				if _, second := opened(session); second != first {
+					t.Fatalf("each process of a session names CYFR's server alike: %s, then %s", first, second)
+				}
+				names[session] = first
+			}
+			if of := slices.Compact(slices.Sorted(maps.Values(names))); len(of) != 2 || strings.HasPrefix(of[0]+of[1], "no name") {
+				t.Fatalf("two sessions' servers have two names: %v", names)
+			}
+		})
 	}
 }
 
@@ -777,7 +787,7 @@ func TestOwnToolsAreOwnAndCYFRsCallsAreNot(t *testing.T) {
 		}
 	}
 	var want []string
-	for _, name := range []string{"view_file", "mcp:mine/reverse_text", "other", "mcp:cyfr/files", "mcp:cyfr-tools/files", "call_mcp_tool", "other", "other"} {
+	for _, name := range []string{"view_file", "mcp:mine/reverse_text", "other", "mcp:cyfr/files", "mcp:cyfrtools/files", "call_mcp_tool", "other", "other"} {
 		want = append(want, name+":start", name+":end")
 	}
 	if !reflect.DeepEqual(seen, want) || strings.Contains(s.output(), "Run m") || strings.Contains(s.output(), "File notes.md") {

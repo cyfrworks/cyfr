@@ -410,18 +410,6 @@ func TestOpenCodeRetryNoticesAreNotWork(t *testing.T) {
 	}
 }
 
-// CYFR's server has one name in OpenCode, under which a client's server
-// replaces a configured one, so a start asks the program for nothing of its
-// configuration first.
-func TestCYFRsServerHasOneNameOnOpenCode(t *testing.T) {
-	s := startOpenCode(t, "")
-	freshOpenCode(s, map[string]any{})
-	servers := sessionGiven(s, "stp_params")["session"].(map[string]any)["mcpServers"].([]any)
-	if len(servers) != 1 || servers[0].(map[string]any)["name"] != "cyfrbuiltin" {
-		t.Fatalf("CYFR's server is the one bound, by its one name: %v", servers)
-	}
-}
-
 // Each request of a listing has a bound of its own: a selection the
 // program never answers ends the efforts' reading, and still leaves the
 // listing session deleted.

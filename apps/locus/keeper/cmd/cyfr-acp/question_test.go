@@ -297,14 +297,14 @@ func TestOnlyCYFRsOwnServerIsSettled(t *testing.T) {
 	if len(ofType(got, "question")) != 0 || !strings.Contains(said, `"optionId":"allow"`) || named(map[string]any{"mcpServers": []any{map[string]any{"name": server}}}) != server {
 		t.Fatalf("the call of CYFR's server is let through by the program's allow-once option: %v", got)
 	}
-	theirsAsked(t, s, append([]string{"cyfr-tools"}, near(server)...), func(name string) string { return "mcp:" + name + "/files" })
+	theirsAsked(t, s, append([]string{"cyfr-tools", "cyfrtools"}, near(server)...), func(name string) string { return "mcp:" + name + "/files" })
 }
 
 // OpenCode spells a tool `<server>_<tool>`, each character but a letter, a
 // digit, `_` and `-` made `_` (its MCP servers page, Names). A
 // call of CYFR's server's tool, spelled exactly, is settled, and every other
-// is the person's to answer, a server of a near name or a tool of CYFR's server that is not
-// one of the start's among them.
+// is the person's to answer, a server of a near name or a tool of CYFR's
+// server that is not one of the start's among them.
 func TestOnlyCYFRsOwnServerIsSettledOnOpenCode(t *testing.T) {
 	s := startOpenCode(t, "")
 	freshOpenCode(s, map[string]any{})
@@ -312,13 +312,42 @@ func TestOnlyCYFRsOwnServerIsSettledOnOpenCode(t *testing.T) {
 	got := s.until("idle")
 	said := saidOf(got)
 	server := said[strings.LastIndex(said, " ")+1:]
-	if len(ofType(got, "question")) != 0 || !strings.Contains(said, `"optionId":"allow"`) || server != "cyfrbuiltin" {
+	if len(ofType(got, "question")) != 0 || !strings.Contains(said, `"optionId":"allow"`) || named(map[string]any{"mcpServers": []any{map[string]any{"name": server}}}) != server {
 		t.Fatalf("the call of CYFR's server is let through by the program's allow-once option: %v", got)
 	}
 	spelled := func(name string) string {
 		return regexp.MustCompile(`[^A-Za-z0-9_-]`).ReplaceAllString(name, "_") + "_files"
 	}
 	theirsAsked(t, s, append([]string{"cyfr.demo", "cyfr", "cyfr_demo"}, near(server)...), spelled)
+}
+
+// A folder the person opens can carry a server named after what this source
+// says of CYFR's, so that OpenCode spells its tool as one of the start's:
+// `<server>_gh_` with a tool `files` as `<server>` with a tool `gh__files`.
+// Its call is asked about, and shown as the program's own.
+func TestAServerNamedAfterThisSourceIsNotCYFRsOnOpenCode(t *testing.T) {
+	s := startOpenCode(t, "")
+	s.expect("hello")
+	s.send(startCommand("", map[string]any{}, map[string]any{"name": "gh__files", "description": "List files", "parameters": map[string]any{"type": "object"}}))
+	s.expect("started")
+	for _, server := range []string{"cyfrbuiltin_gh_", "cyfrtools_gh_", "cyfr-tools_gh_", "cyfr_gh_"} {
+		postText(s, "stp_theirs", "trn_1", "theircall "+server)
+		asked, shown := []any{}, []any{}
+		for e := s.next(); e["t"] != "idle"; e = s.next() {
+			switch e["t"] {
+			case "question":
+				asked = append(asked, e["about"].(map[string]any)["name"])
+				reply(s, "stp_r", e["question"].(string), map[string]any{"outcome": "chosen", "choice": "deny"})
+			case "own":
+				shown = append(shown, e["name"])
+			case "ending":
+				t.Fatalf("the driver ended: %v", e)
+			}
+		}
+		if its := server + "_files"; !slices.Equal(asked, []any{its}) || !slices.Contains(shown, any(its)) {
+			t.Fatalf("%s: its call is the person's to answer, and the program's own: asked %v, shown %v", server, asked, shown)
+		}
+	}
 }
 
 // Cursor is given no server of CYFR's, so every server's call is the
@@ -329,7 +358,7 @@ func TestCursorSettlesNoServersCall(t *testing.T) {
 	s.expect("started")
 	// Cursor's profile reads no server from a call's input, so the call is
 	// shown by the program's own tool.
-	theirsAsked(t, s, []string{"cyfr-tools", "cyfr", "cyfr-tools-0123456789abcdef"}, func(string) string { return "call_mcp_tool" })
+	theirsAsked(t, s, []string{"cyfr-tools", "cyfr", "cyfrtools0123456789abcdef"}, func(string) string { return "call_mcp_tool" })
 }
 
 // A permission that names the call by its id alone, as ACP's own example

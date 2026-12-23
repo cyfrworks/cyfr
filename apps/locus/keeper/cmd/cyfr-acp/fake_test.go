@@ -520,6 +520,8 @@ func fakeACP() int {
 			got := ask("q2", "session/request_permission", map[string]any{"sessionId": state.session, "toolCall": call, "options": fakeOptions(words)})
 			var a struct{ Result json.RawMessage }
 			_ = json.Unmarshal(got, &a)
+			call["sessionUpdate"], call["status"] = "tool_call_update", "failed"
+			update(call)
 			reply(fmt.Sprintf("the program was answered %s for server %s", a.Result, server))
 		case words == "agyfail":
 			// As agy ends a turn its model service failed: one chunk, then
@@ -538,7 +540,7 @@ func fakeACP() int {
 		case oc && strings.Contains(words, "executes"):
 			// Three calls of CYFR's, one after another, inside one execute.
 			update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call_execs", "name": "execute", "title": "execute", "status": "in_progress",
-				"kind": "other", "rawInput": map[string]any{"code": "for (const n of [1, 2, 3]) await tools.cyfrbuiltin.files({n})"}})
+				"kind": "other", "rawInput": map[string]any{"code": "for (const n of [1, 2, 3]) await tools.cyfrtools.files({n})"}})
 			answers := []string{}
 			for n := 1; n <= 3; n++ {
 				var result toolsock.Result
@@ -556,7 +558,7 @@ func fakeACP() int {
 				"kind": "other", "rawInput": map[string]any{}}
 			update(call)
 			call["sessionUpdate"], call["status"] = "tool_call_update", "in_progress"
-			call["rawInput"] = map[string]any{"code": "return await tools.cyfrbuiltin.files({path: 'notes.txt'})"}
+			call["rawInput"] = map[string]any{"code": "return await tools.cyfrtools.files({path: 'notes.txt'})"}
 			update(call)
 			var result toolsock.Result
 			if err := toolsock.Ask(state.socket, toolsock.Request{Op: "call", Name: "files", Arguments: json.RawMessage(`{"path":"notes.txt"}`)}, &result); err != nil {
@@ -772,7 +774,7 @@ func fakeACP() int {
 				{"toolCallId": "call_other", "kind": "other", "title": "Run mine_tool", "rawInput": map[string]any{}},
 				{"toolCallId": "call_cyfr", "name": "call_mcp_tool", "kind": "execute", "title": "MCP Tool files", "rawInput": map[string]any{"ServerName": state.server, "ToolName": "files"}},
 				{"toolCallId": "call_theirs", "name": "call_mcp_tool", "kind": "execute", "title": "MCP Tool files", "rawInput": map[string]any{"ServerName": "cyfr", "ToolName": "files"}},
-				{"toolCallId": "call_same", "name": "call_mcp_tool", "kind": "execute", "title": "MCP Tool files", "rawInput": map[string]any{"ServerName": "cyfr-tools", "ToolName": "files"}},
+				{"toolCallId": "call_same", "name": "call_mcp_tool", "kind": "execute", "title": "MCP Tool files", "rawInput": map[string]any{"ServerName": "cyfrtools", "ToolName": "files"}},
 				{"toolCallId": "call_odd", "name": "call_mcp_tool", "kind": "execute", "title": "MCP Tool /home/x/secret", "rawInput": map[string]any{"ServerName": "../home x", "ToolName": "t"}},
 				{"toolCallId": "call_path", "kind": "/home/x/folder", "title": "File /home/x/folder/notes.md", "rawInput": map[string]any{}},
 			} {

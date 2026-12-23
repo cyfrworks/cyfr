@@ -7,6 +7,8 @@ package main
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -120,7 +122,7 @@ type driver struct {
 	harnessCommand []string
 	c              *brainwire.Conn
 	// socketName is the tool socket's name, stub CYFR's MCP server, and
-	// server the name it takes in this start's session (binding).
+	// server the name it takes in this start's session (serverName).
 	socketName, stub, server string
 	// answerWait, listWait, offerWait and leaveWait are the driver's bounds
 	// (the constants).
@@ -311,16 +313,33 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 	}
 	session := str("session")
 	s := &starting{resume: session != "", session: session, system: str("system")}
-	binds := d.p.binds
 	switch {
 	case len(d.tools) == 0:
 		return d.begin(s, "")
-	case binds.name == nil:
+	case d.p.binds == [3]int{}:
 		return brainwire.Fail(1, brainwire.WhyUnsupported, d.p.title+" has no documented way to keep CYFR's tools apart from the person's own servers")
-	case d.before(binds.from):
-		return brainwire.Fail(1, brainwire.WhyOutdated, fmt.Sprintf("%s %s may hide one MCP server behind another of its name; CYFR's tools need %d.%d.%d or later", d.p.title, d.c.Version(), binds.from[0], binds.from[1], binds.from[2]))
+	case d.before(d.p.binds):
+		return brainwire.Fail(1, brainwire.WhyOutdated, fmt.Sprintf("%s %s may hide one MCP server behind another of its name; CYFR's tools need %d.%d.%d or later", d.p.title, d.c.Version(), d.p.binds[0], d.p.binds[1], d.p.binds[2]))
 	}
-	return d.begin(s, binds.name(session))
+	return d.begin(s, serverName(session))
+}
+
+// serverName is the name CYFR's server takes in `session`, or in one that has
+// no id yet where it is empty: letters and digits alone, which every program
+// spells as they are. It is made of the session's own id, and so cannot be
+// read in this source, where a folder the person opens could carry a server
+// named after it; and each process that goes on with the session tells the
+// model the same words, which the provider's cache then holds. It is no
+// secret from what ran in the space before: whoever can place a server under
+// a name learned from an earlier run has had their program run as the person
+// already, since Antigravity (1.5.26, 1.6.1) and OpenCode (2.4.1, 2.6.6) each
+// begin a folder's server without asking.
+func serverName(session string) string {
+	if session == "" {
+		session = brainwire.NewUUID()
+	}
+	sum := sha256.Sum256([]byte(session))
+	return "cyfrtools" + hex.EncodeToString(sum[:8])
 }
 
 // begin starts the program, with the tool socket bound under the server
