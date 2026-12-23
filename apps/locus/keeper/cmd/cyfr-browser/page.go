@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -223,14 +224,15 @@ func (ps *puts) expire() error {
 	return nil
 }
 
-// show loads p's entry in w. Until the show ends, p answers only the
+// show loads p's entry in w, or the page of p's that address names, when p
+// has the file. Until the show ends, p answers only the
 // main frame's navigations to its files and w keeps the put it had
 // (serving); a commit of p's own entry makes p w's put (committed). A
 // show that fails leaves w as it was, and p serves nothing after: one
 // that failed after its entry committed ends p there, and one whose
 // commit comes late finds p failed. Every return passes through the one
 // deferred end, so no way of failing after p was staged misses it.
-func (b *browser) show(ctx context.Context, w *window, p *put) (shown any, err error) {
+func (b *browser) show(ctx context.Context, w *window, p *put, address string) (shown any, err error) {
 	w.mu.Lock()
 	w.next = p
 	w.mu.Unlock()
@@ -259,7 +261,10 @@ func (b *browser) show(ctx context.Context, w *window, p *put) (shown any, err e
 		b.answerAll(w, done)
 	}()
 	entry := url.URL{Scheme: "https", Host: reservedHost, Path: p.root}
-	if err = b.navigate(ctx, w, entry.String()); err != nil {
+	if at, err := url.Parse(address); err != nil || at.Host != reservedHost || p.lookup(at.Path) == nil {
+		address = entry.String()
+	}
+	if err = b.navigate(ctx, w, address); err != nil {
 		return nil, err
 	}
 	return b.where(ctx, w)
@@ -324,9 +329,21 @@ func (w *window) serving(network, path string) *put {
 	return pt
 }
 
+// unloaded is what a window shows at an address of the reserved origin when it
+// holds no put: Aqua handed the page over once, and nothing keeps its files.
+//
+//go:embed unloaded.html
+var unloaded []byte
+
 // answerFile answers a request for a file from p: the file, 404 when p
-// does not hold it, nothing with no put.
+// does not hold it; with no put, a window's own navigation is told that its
+// page is not loaded and any other nothing.
 func (b *browser) answerFile(r waiter, p *put) {
+	if p == nil && r.window {
+		b.answerPaused(r.session, r.request, 200, map[string]string{"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
+			"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"}, unloaded)
+		return
+	}
 	if p == nil {
 		b.failPaused(r.session, r.request)
 		return
@@ -592,8 +609,9 @@ var callTypes = map[string]bool{"Fetch": true, "XHR": true}
 // paused answers one request for the reserved origin: the main frame's
 // navigation from the put shown or the window's, a GET or HEAD from the
 // put of the document that made it (docs.go), a call to the host when it
-// is admitted, anything else as nothing is there. A window with no put,
-// and a session that is not one of its frames', is answered nothing.
+// is admitted, anything else as nothing is there. A window with no put is
+// answered that its page is not loaded, for its own navigation alone, and a
+// session that is not one of its frames' nothing.
 func (b *browser) paused(w *window, session, kind string, params json.RawMessage) {
 	var p pausedRequest
 	if json.Unmarshal(params, &p) != nil || p.RequestID == "" {
@@ -607,7 +625,7 @@ func (b *browser) paused(w *window, session, kind string, params json.RawMessage
 	navigation := kind == sessionPage && p.ResourceType == "Document" && p.Request.Method == "GET" && p.FrameID == w.frame
 	switch op := callOf(u); {
 	case navigation:
-		go b.answerFile(waiter{session: session, request: p.RequestID, path: u.Path}, w.serving(p.NetworkID, u.Path))
+		go b.answerFile(waiter{session: session, request: p.RequestID, path: u.Path, window: true}, w.serving(p.NetworkID, u.Path))
 	case p.Request.Method == "GET" || p.Request.Method == "HEAD":
 		b.hold(w, waiter{session: session, request: p.RequestID, path: u.Path, head: p.Request.Method == "HEAD",
 			navigation: p.ResourceType == "Document", network: p.NetworkID, frame: p.FrameID})

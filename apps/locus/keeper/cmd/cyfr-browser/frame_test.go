@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 type frameVectors struct {
@@ -22,6 +23,7 @@ type frameVectors struct {
 	MaxToHost   int    `json:"max_to_host"`
 	MaxToDriver int    `json:"max_to_driver"`
 	MaxResponse int    `json:"max_response"`
+	EndMS       int    `json:"end_ms"`
 	Screen      struct {
 		PartBytes int `json:"part_bytes"`
 		InFlight  int `json:"in_flight"`
@@ -102,6 +104,26 @@ func TestFrameBounds(t *testing.T) {
 	}
 }
 
+// A window's tabs fit one frame, however long their addresses, and the last
+// look at them and Chrome's own close take less than the host waits for the
+// driver's bye.
+func TestTheTabsFitAFrameAndTheEndItsTime(t *testing.T) {
+	m := tabsMessage{T: "tabs", Win: strings.Repeat("w", 64), Front: maxOthers}
+	address := "https://example.com/?" + strings.Repeat("&", maxAddress)
+	for range maxOthers + 1 {
+		m.Tabs = append(m.Tabs, tab{URL: address[:maxAddress], By: byPerson})
+	}
+	if !kindled(m.Tabs[0].URL, byPerson) || kindled(address, byPerson) {
+		t.Fatalf("an address of %d bytes is not the longest told", maxAddress)
+	}
+	if size := len(must(marshal(m))); size > maxToHost {
+		t.Fatalf("a window's tabs take %d bytes, past the host's %d", size, maxToHost)
+	}
+	if v := loadFrameVectors(t); time.Duration(v.EndMS)*time.Millisecond < lastLook+closeWait+time.Second {
+		t.Fatalf("the driver has %d ms to end, and may take %v", v.EndMS, lastLook+closeWait)
+	}
+}
+
 // The screen's bytes are bounded as the vectors bound them, and as many as
 // may be unacknowledged, with a response's chunk, a call of the largest
 // body and what acknowledges as many of the host's, are within the 256 KiB
@@ -175,9 +197,11 @@ func TestPageMessages(t *testing.T) {
 		"screen":    screenMessage{T: "screen", ID: 12, Bytes: base64.StdEncoding.EncodeToString([]byte("RFB 003.008\n"))},
 		"screenack": screenackMessage{T: "screenack", ID: 12},
 		"screenend": screenendMessage{T: "screenend", ID: 12},
-		"windows":   windowsMessage{T: "windows", Names: []string{"thr_01"}, Others: 1},
+		"windows":   windowsMessage{T: "windows", Names: []string{"thr_01"}},
+		"tabs": tabsMessage{T: "tabs", Win: "thr_01", Tabs: []tab{{URL: "https://example.com/?q=a&n=2", By: byAqua},
+			{URL: "https://example.org/", By: byPerson}}, Front: 1},
 	} {
-		if got := string(must(json.Marshal(message))); got != examples[name] {
+		if got := string(must(marshal(message))); got != examples[name] {
 			t.Errorf("%s: marshals to %s, want %s", name, got, examples[name])
 		}
 	}
@@ -198,6 +222,9 @@ func TestPageMessages(t *testing.T) {
 	}
 	if got, ok := parse([]byte(examples["which"])); !ok || got.kind != "which" {
 		t.Errorf("the which's example parses to %+v", got)
+	}
+	if got, ok := parse([]byte(examples["end"])); !ok || got.kind != "finish" {
+		t.Errorf("the end's example parses to %+v", got)
 	}
 	got, ok := parse([]byte(examples["answer"]))
 	if !ok || got.kind != "answer" || got.id != 3 || got.status != 200 || got.body != `{"ok":true}` {

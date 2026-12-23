@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//go:build linux
+
+package main
+
+import (
+	"encoding/base64"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// tabsOf waits until the host is told win's tabs as want says them: each its
+// address and whose it is, the one in front marked by a star.
+func (h *pageHost) tabsOf(win string, want ...string) {
+	h.t.Helper()
+	var last []string
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		m := h.take(func(m map[string]any) bool { return m["t"] == "tabs" && m["win"] == win }, fmt.Sprintf("the tabs %v of %s, last told %v", want, win, last))
+		if last = told(m); slices.Equal(last, want) {
+			return
+		}
+	}
+	h.t.Fatalf("the host was told %s holds %v, not %v", win, last, want)
+}
+
+func told(m map[string]any) []string {
+	var all []string
+	for i, each := range m["tabs"].([]any) {
+		t := each.(map[string]any)
+		one := fmt.Sprint(t["by"], " ", t["url"])
+		if m["front"] == float64(i) {
+			one += " *"
+		}
+		all = append(all, one)
+	}
+	return all
+}
+
+func (h *pageHost) ask(id int, win, op string, args map[string]any) map[string]any {
+	h.t.Helper()
+	h.send(map[string]any{"t": "req", "id": id, "win": win, "op": op, "args": args})
+	return h.response(id)
+}
+
+func (h *pageHost) opens(id int, win, address string) {
+	h.t.Helper()
+	if got := h.ask(id, win, "open", map[string]any{"url": address}); got["ok"] == nil {
+		h.t.Fatalf("the open answered %v", got)
+	}
+}
+
+// tabIn has a tab open in the window of the target beside, from opener, at
+// address.
+func (f *pageChrome) tabIn(beside, target, opener, address string) {
+	f.t.Helper()
+	f.mu.Lock()
+	f.tabs[target] = f.windowOf(beside)
+	f.mu.Unlock()
+	f.attachTargetToBrowser(target, "page", opener)
+	ranWithin(f.t, f, "the tab "+target)
+	f.visits(target, address)
+}
+
+// The host is told a thread's tabs as they change: their addresses, in
+// order, whose each is and which is in front, the person's own among them.
+// A blank tab and a window a page opened apart are none, and another
+// thread's tabs are told as that one's.
+func TestTheHostIsToldAWindowsTabs(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	r.h.opens(1, "thr_01", "https://example.com/?q=a&n=2")
+	r.h.tabsOf("thr_01", "aqua https://example.com/?q=a&n=2 *")
+	r.f.tabIn("T1", "Xp", "T1", "https://example.org/a")
+	r.h.tabsOf("thr_01", "aqua https://example.com/?q=a&n=2", "page https://example.org/a *")
+	r.f.tabIn("T1", "Xm", "", "about:blank")
+	r.f.visits("Xm", "https://example.net/mine")
+	r.h.tabsOf("thr_01", "aqua https://example.com/?q=a&n=2", "page https://example.org/a", "person https://example.net/mine *")
+
+	r.h.opens(2, "thr_02", "https://example.com/other")
+	r.h.tabsOf("thr_02", "aqua https://example.com/other *")
+	r.f.tabIn("Xapart", "Xapart", "T1", "https://example.org/popup")
+	r.f.visits("T1", "https://example.com/next")
+	r.h.tabsOf("thr_01", "aqua https://example.com/next", "page https://example.org/a", "person https://example.net/mine *")
+}
+
+// A window put away is told whole and then closed with every tab in its
+// thread's name, another thread's left alone; one closed on purpose is told
+// as holding none.
+func TestAWindowPutAwayIsToldBeforeItGoes(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	r.h.opens(1, "thr_01", "https://example.com/")
+	r.h.opens(2, "thr_02", "https://example.com/other")
+	r.f.tabIn("T1", "Xm", "", "https://example.net/mine")
+	r.h.tabsOf("thr_02", "aqua https://example.com/other *")
+	r.f.mu.Lock()
+	r.f.shows[r.f.windowOf("T1")] = "T1"
+	r.f.mu.Unlock()
+	if got := r.h.ask(3, "thr_01", "putaway", nil); fmt.Sprint(got["ok"]) != "map[closed:true]" {
+		t.Fatalf("putting the window away answered %v", got)
+	}
+	// Chrome says nothing of a tab brought to the front, so that is told by
+	// the last look alone; and nothing is told of the window after it.
+	var last map[string]any
+	for _, m := range r.h.held {
+		if m["win"] == "thr_01" && m["t"] == "tabs" {
+			last = m
+		}
+	}
+	if want := []string{"aqua https://example.com/ *", "person https://example.net/mine"}; !slices.Equal(told(last), want) {
+		t.Fatalf("the window put away was last told as %v, want %v", told(last), want)
+	}
+	r.f.mu.Lock()
+	left := slices.Clone(r.f.pages)
+	r.f.mu.Unlock()
+	if !slices.Equal(left, []string{"T2"}) {
+		t.Fatalf("after one thread's window was put away stand %v", left)
+	}
+	if got := r.h.ask(4, "thr_01", "putaway", nil); fmt.Sprint(got["ok"]) != "map[closed:false]" {
+		t.Fatalf("putting away a window that is gone answered %v", got)
+	}
+	r.h.ask(5, "thr_02", "close", nil)
+	r.h.tabsOf("thr_02")
+}
+
+// A window whose page crashed is not told as closed on purpose, so what was
+// told of it last stands.
+func TestACrashedWindowIsNoCloseOnPurpose(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	r.h.opens(1, "thr_01", "https://example.com/")
+	r.h.tabsOf("thr_01", "aqua https://example.com/ *")
+	r.f.write(map[string]any{"method": "Target.targetCrashed", "params": map[string]any{"targetId": "T1"}})
+	r.h.take(func(m map[string]any) bool { return m["t"] == "windows" && len(m["names"].([]any)) == 0 }, "the crashed window's end")
+	r.h.quiet(func(m map[string]any) bool { return m["t"] == "tabs" }, "a crashed window was told as holding other tabs")
+}
+
+// The host's end has the tabs told a last time, and the driver ends.
+func TestTheHostsEndTellsTheTabsALastTime(t *testing.T) {
+	r := newPageRig(t)
+	r.h.opens(1, "thr_01", "https://example.com/")
+	r.f.tabIn("T1", "Xm", "", "https://example.net/mine")
+	r.h.tabsOf("thr_01", "aqua https://example.com/", "person https://example.net/mine *")
+	r.f.mu.Lock()
+	r.f.shows[r.f.windowOf("T1")] = "T1"
+	r.f.mu.Unlock()
+	r.h.send(map[string]any{"t": "end"})
+	r.h.tabsOf("thr_01", "aqua https://example.com/ *", "person https://example.net/mine")
+	select {
+	case err := <-r.served:
+		if err != nil {
+			t.Fatalf("the driver ended with %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the driver goes on after the host's end")
+	}
+}
+
+// restoring is a restore of three tabs of thr_01's, front in front.
+func restoring(front int) map[string]any {
+	return map[string]any{"front": front, "tabs": []map[string]any{
+		{"url": "https://example.com/", "by": "aqua"},
+		{"url": "https://example.org/a", "by": "page"},
+		{"url": "https://example.net/mine", "by": "person"},
+	}}
+}
+
+// A window is made again of its tabs: in one window, in their order, the one
+// that was in front in front, each whose it was; it answers before they have
+// loaded, and Aqua's next action waits until its own has. The person who is
+// shown it then sees the tab that was in front, and Aqua's once Aqua acted
+// there.
+func TestAWindowIsMadeAgainOfItsTabs(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	r.screen.servers = nil
+	if got := r.h.ask(1, "thr_01", "restore", restoring(2)); got["ok"] == nil {
+		t.Fatalf("the restore answered %v", got)
+	}
+	r.h.tabsOf("thr_01", "aqua https://example.com/", "page https://example.org/a", "person https://example.net/mine *")
+	r.f.mu.Lock()
+	windows := map[int]bool{}
+	for _, target := range r.f.pages {
+		windows[r.f.windowOf(target)] = true
+	}
+	r.f.mu.Unlock()
+	if len(windows) != 1 {
+		t.Fatalf("the tabs stand in %d windows", len(windows))
+	}
+	raised := func(id int, want string) {
+		t.Helper()
+		r.h.asksFor(id, "thr_01")
+		r.h.response(id)
+		if got := r.screen.done(); !strings.HasSuffix(got, "Front "+want) {
+			t.Fatalf("the person was shown %q, not %s", got, want)
+		}
+	}
+	raised(2, "O2")
+	if got := r.h.ask(3, "thr_01", "read", nil); got["ok"] == nil {
+		t.Fatalf("a read of the window made again answered %v", got)
+	}
+	raised(4, "T1")
+	raised(5, "T1")
+
+	// Aqua's close takes what was opened from its tab and leaves the person's.
+	r.h.ask(6, "thr_01", "close", nil)
+	r.h.tabsOf("thr_01", "person https://example.net/mine *")
+}
+
+// Tabs that hold none of Aqua's are made again without one, and a restore of
+// a window that stands changes nothing; one of tabs that read as none is
+// refused and makes nothing.
+func TestARestoreOfTabsWithNoneOfAquas(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	persons := map[string]any{"front": 0, "tabs": []map[string]any{{"url": "https://example.net/mine", "by": "person"}}}
+	if got := r.h.ask(1, "thr_01", "restore", persons); got["ok"] == nil {
+		t.Fatalf("the restore answered %v", got)
+	}
+	r.h.tabsOf("thr_01", "person https://example.net/mine *")
+	if got := fmt.Sprint(r.h.ask(2, "thr_01", "read", nil)); !strings.Contains(got, "no_window") {
+		t.Fatalf("a read where Aqua has no tab answered %s", got)
+	}
+	if got := r.h.ask(3, "thr_01", "restore", restoring(0)); got["ok"] == nil {
+		t.Fatalf("the restore of a standing window answered %v", got)
+	}
+	r.h.quiet(func(m map[string]any) bool { return m["t"] == "tabs" && len(m["tabs"].([]any)) > 1 }, "a standing window was made again")
+	for id, bad := range []map[string]any{
+		{"front": 0, "tabs": []any{}},
+		{"front": 1, "tabs": []map[string]any{{"url": "https://example.net/", "by": "person"}}},
+		{"front": 0, "tabs": []map[string]any{{"url": "file:///etc/passwd", "by": "person"}}},
+		{"front": 0, "tabs": []map[string]any{{"url": reservedOrigin + testRoot, "by": "page"}}},
+		{"front": 0, "tabs": []map[string]any{{"url": "https://example.net/", "by": "aqua"}, {"url": "https://example.net/", "by": "aqua"}}},
+	} {
+		if got := fmt.Sprint(r.h.ask(10+id, "thr_02", "restore", bad)); !strings.Contains(got, "bad_request") {
+			t.Fatalf("a restore of %v answered %s", bad, got)
+		}
+	}
+}
+
+// A window of Aqua's made again with its put shows that put, at the page of
+// it that was open; with none it says that the page is not loaded.
+func TestARestoreWithAPutShowsIt(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	site := append([]siteFile{{"two.html", "text/html", "<title>Two</title>"}}, testSite...)
+	at := func(page string) []map[string]any {
+		return []map[string]any{{"url": reservedOrigin + testRoot + page, "by": "aqua"}}
+	}
+	var body string
+	files := []map[string]any{}
+	for _, f := range site {
+		files = append(files, map[string]any{"path": f.path, "type": f.typ, "size": len(f.body)})
+		body += f.body
+	}
+	for id, c := range []struct{ page, want string }{{"/two.html?n=1", site[0].body}, {"/gone.html", testSite[0].body}} {
+		win := fmt.Sprintf("thr_%d", id)
+		r.h.send(map[string]any{"t": "req", "id": id + 1, "win": win, "op": "restore", "of": 1,
+			"args": map[string]any{"tabs": at(c.page), "front": 0, "root": testRoot, "entry": "index.html", "files": files}})
+		r.h.send(map[string]any{"t": "part", "id": id + 1, "seq": 0, "part": base64.StdEncoding.EncodeToString([]byte(body))})
+		if got := r.h.response(id + 1); got["ok"] == nil {
+			t.Fatalf("the restore answered %v", got)
+		}
+		if a := r.f.navigated(); a.status != 200 || string(a.body) != c.want {
+			t.Fatalf("the window made again at %s was answered %d %q", c.page, a.status, a.body)
+		}
+	}
+	if got := r.h.ask(9, "thr_9", "restore", map[string]any{"tabs": at(""), "front": 0}); got["ok"] == nil {
+		t.Fatalf("the restore answered %v", got)
+	}
+	if a := r.f.navigated(); a.status != 200 || !strings.Contains(string(a.body), "shows again when Aqua shows it again") {
+		t.Fatalf("the window made again with no put was answered %d %q", a.status, a.body)
+	}
+}

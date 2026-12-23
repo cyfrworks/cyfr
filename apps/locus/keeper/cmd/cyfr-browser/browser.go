@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,8 +35,6 @@ const (
 	stopWait   = 20 * time.Second
 	// maxResponse bounds a response's text.
 	maxResponse = 16 << 20
-	// maxWindows bounds the threads' windows that stand at once.
-	maxWindows = 4
 )
 
 // request is one `req` of the host's; a `page`'s put is assembled from
@@ -63,8 +62,6 @@ var (
 	errNoWindow = &failure{Code: "no_window", Message: "There is no browser window for this thread; open a page first."}
 	errBadRef   = &failure{Code: "bad_ref", Message: "That element is no longer on the page; read the page again."}
 	errBadURL   = &failure{Code: "bad_url", Message: "Only http and https addresses open in the browser."}
-	errTooMany  = &failure{Code: "too_many_windows", Message: fmt.Sprintf("Aqua's browser has its %d windows open, one for each thread that used it. "+
-		"Close this thread's window when done with it; the person can close Aqua's browser from what is running.", maxWindows)}
 )
 
 // browser keeps one Chrome window per host window name.
@@ -83,15 +80,26 @@ type browser struct {
 	log io.Writer
 	// making is held while Chrome makes a window of the driver's; own holds
 	// those windows' targets, and others every other window and tab
-	// (windows.go). shown is the window last brought to the person.
+	// (windows.go). shown is the thread whose window was last brought to the
+	// person.
 	making sync.Mutex
 	own    map[string]bool
 	others map[string]other
-	shown  *window
+	shown  string
 	opened int
 	// moved holds a token when windows opened or closed since the serve loop
-	// last told the host which stand.
-	moved chan struct{}
+	// last told the host which stand, and look one when a tab did or its
+	// address changed since they were last looked at; tabs carries what was
+	// seen to the serve loop, telling held from the look until it is taken
+	// (tabs.go).
+	moved, look chan struct{}
+	tabs        chan []tabsMessage
+	telling     sync.Mutex
+	// addresses holds each page's address as Chrome last said it. away names
+	// the threads whose window goes, or went, but not on purpose, and
+	// restoring those whose window is being made again.
+	addresses       map[string]string
+	away, restoring map[string]bool
 	// presses counts Aqua's presses that run, and its windows being made.
 	presses int
 	// attachWait bounds the setup of a target an attachment holds, at
@@ -129,42 +137,62 @@ type window struct {
 	// ends the action running in it when one is shown (box.go).
 	boxes     map[string]*box
 	interrupt context.CancelCauseFunc
-	// presses counts Aqua's presses that run in the window; the browser's mu
-	// guards it.
+	// presses counts Aqua's presses that run in the window, acted says that
+	// Aqua acted in it since the person was last shown it, and opens is a tab
+	// the driver opens from it (tabs.go); the browser's mu guards them.
 	presses int
+	acted   bool
+	opens   *opens
 }
 
 func newBrowser() *browser {
 	return &browser{windows: map[string]*window{}, pages: make(chan pageEvent, 64), log: os.Stderr,
-		own: map[string]bool{}, others: map[string]other{}, moved: make(chan struct{}, 1), attachWait: opWait}
+		own: map[string]bool{}, others: map[string]other{}, moved: make(chan struct{}, 1), look: make(chan struct{}, 1),
+		tabs: make(chan []tabsMessage), addresses: map[string]string{}, away: map[string]bool{}, restoring: map[string]bool{},
+		attachWait: opWait}
 }
 
-// windowsMessage tells the host which threads' windows stand, by name, and
-// how many windows and tabs stand beside them.
+// windowsMessage tells the host which threads' windows stand, by name: those
+// with a window of Aqua's or any other tab in their name.
 type windowsMessage struct {
-	T      string   `json:"t"`
-	Names  []string `json:"names"`
-	Others int      `json:"others"`
+	T     string   `json:"t"`
+	Names []string `json:"names"`
 }
 
-// move has the serve loop tell the host which windows stand.
+// move has the serve loop tell the host which windows stand, and their tabs
+// be looked at.
 func (b *browser) move() {
+	b.changed()
 	select {
 	case b.moved <- struct{}{}:
 	default:
 	}
 }
 
+// wentAway says, once, whether the window of thread name, which is gone, went
+// but not on purpose.
+func (b *browser) wentAway(name string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	away := b.away[name]
+	delete(b.away, name)
+	return away
+}
+
 func (b *browser) stand() windowsMessage {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	m := windowsMessage{T: "windows", Names: []string{}, Others: len(b.others)}
+	m := windowsMessage{T: "windows", Names: []string{}}
 	for name, w := range b.windows {
 		if made(w) {
 			m.Names = append(m.Names, name)
 		}
 	}
+	for _, o := range b.others {
+		m.Names = append(m.Names, o.name)
+	}
 	sort.Strings(m.Names)
+	m.Names = slices.Compact(m.Names)
 	return m
 }
 
@@ -179,6 +207,9 @@ func (b *browser) onTarget(method string, params json.RawMessage) {
 	case "Target.attachedToTarget":
 		b.attachedToBrowser(params)
 		return
+	case "Target.targetInfoChanged":
+		b.addressed(params)
+		return
 	case "Target.targetDestroyed", "Target.detachedFromTarget", "Target.targetCrashed":
 		if json.Unmarshal(params, &event) != nil {
 			return
@@ -189,9 +220,11 @@ func (b *browser) onTarget(method string, params json.RawMessage) {
 	b.mu.Lock()
 	delete(b.others, event.TargetID)
 	delete(b.own, event.TargetID)
+	delete(b.addresses, event.TargetID)
 	for name, w := range b.windows {
 		if made(w) && w.target == event.TargetID {
 			delete(b.windows, name)
+			b.away[name] = method == "Target.targetCrashed"
 			go b.replace(w, nil)
 			go b.closeOpened(w)
 		}
@@ -204,6 +237,27 @@ func (b *browser) onTarget(method string, params json.RawMessage) {
 			defer cancel()
 			_ = b.c.call(ctx, "", "Target.closeTarget", map[string]any{"targetId": event.TargetID}, nil)
 		}()
+	}
+}
+
+// addressed has the tabs looked at again when a page's address changed.
+func (b *browser) addressed(params json.RawMessage) {
+	var event struct {
+		TargetInfo struct {
+			TargetID string `json:"targetId"`
+			Type     string `json:"type"`
+			URL      string `json:"url"`
+		} `json:"targetInfo"`
+	}
+	if json.Unmarshal(params, &event) != nil || event.TargetInfo.Type != "page" {
+		return
+	}
+	b.mu.Lock()
+	before := b.addresses[event.TargetInfo.TargetID]
+	b.addresses[event.TargetInfo.TargetID] = event.TargetInfo.URL
+	b.mu.Unlock()
+	if before != event.TargetInfo.URL {
+		b.changed()
 	}
 }
 
@@ -262,12 +316,6 @@ func describe(err error) *failure {
 func badRequest(message string) error { return &failure{Code: "bad_request", Message: message} }
 
 func (b *browser) run(ctx context.Context, r request) (any, error) {
-	if r.Op == "close_all" {
-		if r.Win != "" {
-			return nil, badRequest("Closing every window names no window.")
-		}
-		return b.closeAll(ctx), nil
-	}
 	if r.Win == "" {
 		return nil, badRequest("The request names no window.")
 	}
@@ -333,12 +381,17 @@ func (b *browser) run(ctx context.Context, r request) (any, error) {
 		if r.put == nil {
 			return nil, errBadPut
 		}
-		return b.in(ctx, r.Win, true, func(ctx context.Context, w *window) (any, error) { return b.show(ctx, w, r.put) })
+		return b.in(ctx, r.Win, true, func(ctx context.Context, w *window) (any, error) { return b.show(ctx, w, r.put, "") })
 	case "screenshot":
 		return b.in(ctx, r.Win, false, func(ctx context.Context, w *window) (any, error) { return b.screenshot(ctx, w) })
 	case "close":
 		closed := b.closeWindow(ctx, r.Win)
 		return map[string]bool{"closed": closed}, nil
+	case "putaway":
+		closed, err := b.putAway(ctx, r.Win)
+		return map[string]bool{"closed": closed}, err
+	case "restore":
+		return b.restore(ctx, r)
 	default:
 		return nil, badRequest("The browser does not do " + strconv.Quote(r.Op) + ".")
 	}
@@ -396,6 +449,9 @@ func (b *browser) act(ctx context.Context, w *window, fn func(context.Context, *
 	w.mu.Lock()
 	w.interrupt = cancel
 	w.mu.Unlock()
+	b.mu.Lock()
+	w.acted = !b.restoring[w.name]
+	b.mu.Unlock()
 	out, err := fn(ctx, w)
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -424,8 +480,7 @@ func (b *browser) forget(ctx context.Context, name string, w *window) {
 	_ = b.c.call(ctx, "", "Target.closeTarget", map[string]any{"targetId": w.target}, nil)
 }
 
-// window answers window name, and whether this call made it; with maxWindows
-// standing or being made, it makes no more.
+// window answers window name, and whether this call made it.
 func (b *browser) window(ctx context.Context, name string, create bool) (*window, bool, error) {
 	b.mu.Lock()
 	w := b.windows[name]
@@ -434,12 +489,9 @@ func (b *browser) window(ctx context.Context, name string, create bool) (*window
 			b.mu.Unlock()
 			return nil, false, errNoWindow
 		}
-		if len(b.windows) >= maxWindows {
-			b.mu.Unlock()
-			return nil, false, errTooMany
-		}
 		w = &window{name: name, ready: make(chan struct{})}
 		b.windows[name] = w
+		delete(b.away, name)
 		b.mu.Unlock()
 		w.err = b.makeWindow(ctx, w)
 		if w.err != nil {
@@ -564,23 +616,6 @@ func (b *browser) closeWindow(ctx context.Context, name string) bool {
 	b.closeOpened(w)
 	_ = b.c.call(ctx, "", "Target.closeTarget", map[string]any{"targetId": w.target}, nil)
 	return true
-}
-
-func (b *browser) closeAll(ctx context.Context) map[string]int {
-	b.mu.Lock()
-	names := make([]string, 0, len(b.windows))
-	for name := range b.windows {
-		names = append(names, name)
-	}
-	b.mu.Unlock()
-	closed := 0
-	for _, name := range names {
-		if b.closeWindow(ctx, name) {
-			closed++
-		}
-	}
-	b.closeOthers(func(other) bool { return true })
-	return map[string]int{"closed": closed}
 }
 
 // navigate loads address in w's main frame and waits for its load event.

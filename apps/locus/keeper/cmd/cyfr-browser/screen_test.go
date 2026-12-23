@@ -455,6 +455,9 @@ func TestTheWindowsTheDriverDidNotMakeAreBounded(t *testing.T) {
 		t.Fatalf("the put answered %v", shown)
 	}
 	r.f.navigated()
+	r.b.mu.Lock()
+	r.b.shown = "thr_01"
+	r.b.mu.Unlock()
 	var last string
 	for i := range maxOthers {
 		last = r.f.attachToBrowser("page", []string{"", "T1"}[i%2])
@@ -475,55 +478,45 @@ func TestTheWindowsTheDriverDidNotMakeAreBounded(t *testing.T) {
 	}
 }
 
-// The host is told which threads' windows stand, and how many beside them,
-// before the answer of the request that changed it, as one goes, and when it
-// asks; a thread's window past the bound is refused and nothing is made.
+// The host is told which threads' windows stand before the answer of the
+// request that changed it, as one goes, and when it asks. The driver refuses
+// none: the host counts them. A tab of the person's keeps the thread's name
+// among them when Aqua's own has closed.
 func TestTheHostIsToldWhichWindowsStand(t *testing.T) {
 	r := newPageRig(t)
 	defer r.close()
-	told := func(names string, others int) {
+	told := func(want ...string) {
 		t.Helper()
 		m := r.h.take(func(m map[string]any) bool { return m["t"] == "windows" }, "the windows that stand")
-		if got, want := fmt.Sprint(m["names"], " ", m["others"]), fmt.Sprint(names, " ", others); got != want {
-			t.Fatalf("the host was told %s, not %s", got, want)
+		if got := fmt.Sprint(m["names"]); got != fmt.Sprint(want) {
+			t.Fatalf("the host was told %s, not %v", got, want)
 		}
 	}
-	open := func(id int, win string) map[string]any {
-		t.Helper()
-		r.h.sendPut(id, win, testRoot, "index.html", testSite, 64)
-		return r.h.response(id)
-	}
-	stand := "["
-	for id := 1; id <= maxWindows; id++ {
+	var stand []string
+	for id := 1; id <= 5; id++ {
 		win := fmt.Sprintf("thr_%d", id)
-		if shown := open(id, win); shown["ok"] == nil {
-			t.Fatalf("the put answered %v", shown)
-		}
-		r.f.navigated()
-		if stand != "[" {
-			stand += " "
-		}
-		stand += win
-		if len(r.h.held) != 1 {
+		r.showIn(id, win)
+		stand = append(stand, win)
+		before := slices.IndexFunc(r.h.held, func(m map[string]any) bool { return m["t"] == "windows" })
+		if before < 0 {
 			t.Fatalf("before the put's answer came %v", r.h.held)
 		}
-		told(stand+"]", 0)
+		told(stand...)
 	}
-	r.f.attachToBrowser("page", "")
-	told(stand+"]", 1)
-	refused := open(9, "thr_9")
-	if e, _ := refused["error"].(map[string]any); e["code"] != "too_many_windows" {
-		t.Fatalf("a window past the bound answered %v", refused)
-	}
-	r.h.quiet(func(m map[string]any) bool { return m["t"] == "windows" }, "a refused window moved something")
+	r.f.mu.Lock()
+	r.f.tabs["X_new"] = r.f.windowOf("T1")
+	r.f.mu.Unlock()
+	r.f.attachTargetToBrowser("X_new", "page", "")
+	ranWithin(t, r.f, "the person's tab")
 	r.h.send(map[string]any{"t": "which"})
-	told(stand+"]", 1)
-	r.h.send(map[string]any{"t": "req", "id": 10, "win": "thr_1", "op": "close", "args": map[string]any{}})
-	told("[thr_2 thr_3 thr_4]", 1)
-	if shown := open(11, "thr_9"); shown["ok"] == nil {
-		t.Fatalf("a window in a closed one's place answered %v", shown)
+	told(stand...)
+	for i, win := range []string{"thr_1", "thr_2"} {
+		r.h.send(map[string]any{"t": "req", "id": 10 + i, "win": win, "op": "close", "args": map[string]any{}})
+		if closed := r.h.response(10 + i); fmt.Sprint(closed["ok"]) != "map[closed:true]" {
+			t.Fatalf("the close answered %v", closed)
+		}
 	}
-	told("[thr_2 thr_3 thr_4 thr_9]", 1)
+	told("thr_1", "thr_3", "thr_4", "thr_5")
 }
 
 // A window that opens while a press of Aqua's runs in its opener is raised
@@ -563,7 +556,7 @@ func TestWhereAWindowOpens(t *testing.T) {
 			}
 			within(t, func() bool { return behindNow() == 0 }, "the end of the windows' making")
 			r.b.mu.Lock()
-			r.b.shown = r.b.windows["thr_01"]
+			r.b.shown = "thr_01"
 			r.b.mu.Unlock()
 			if c.tab {
 				r.f.mu.Lock()
@@ -637,13 +630,19 @@ func (r *pageRig) server() net.Listener {
 	return l
 }
 
+// showIn shows a put in win as request id.
+func (r *pageRig) showIn(id int, win string) {
+	r.h.t.Helper()
+	if shown := r.h.put(id, win, testRoot, "index.html", testSite, 64); shown["ok"] == nil {
+		r.h.t.Fatalf("the put answered %v", shown)
+	}
+	r.f.navigated()
+}
+
 func (r *pageRig) puts(windows ...string) {
 	r.h.t.Helper()
 	for i, win := range windows {
-		if shown := r.h.put(i+1, win, testRoot, "index.html", testSite, 64); shown["ok"] == nil {
-			r.h.t.Fatalf("the put answered %v", shown)
-		}
-		r.f.navigated()
+		r.showIn(i+1, win)
 	}
 }
 

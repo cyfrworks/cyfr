@@ -38,8 +38,10 @@
 // makes go up as `call`s, each fulfilled by the host's `answer` or ended by
 // the driver's `callend`, and the host's `event`s of a call's run reach the
 // document that made it before its answer (page.go). Whenever a window opens
-// or closes, and when the host asks, `windows` says which stand. Chrome or its screen
-// ending ends the driver with 1; its input ending, a hangup or a TERM
+// or closes, and when the host asks, `windows` says which stand, and `tabs`
+// the addresses of a window's tabs whenever they change (tabs.go). Chrome or
+// its screen ending ends the driver with 1; the host's `end`, before which
+// the tabs are told a last time, its input ending, a hangup or a TERM
 // closes Chrome, which then writes its profile, and its screen, and ends
 // it with 0. Either way the profile is left without what Chrome makes or
 // fetches again (copies.go).
@@ -480,16 +482,48 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 	ps := newPuts(s, func(r request) { go func() { events <- event{kind: "ready", id: r.ID, text: b.do(r)} }() })
 	cl := newCalls(b, s)
 	go readFrames(in, events)
-	told := windowsMessage{T: "windows", Names: []string{}}
+	done := make(chan struct{})
+	defer close(done)
+	go b.looks(done)
+	told, tabs := windowsMessage{T: "windows", Names: []string{}}, map[string]tabsMessage{}
 	// tell says which windows stand when that differs from what the host was
-	// last told, before a response that comes after the change.
+	// last told, before a response that comes after the change; and before it,
+	// of each window closed on purpose, that it holds no tab (tabs.go).
 	tell := func() error {
 		now := b.stand()
-		if now.Others == told.Others && slices.Equal(now.Names, told.Names) {
+		if slices.Equal(now.Names, told.Names) {
 			return nil
+		}
+		for _, name := range told.Names {
+			if slices.Contains(now.Names, name) {
+				continue
+			}
+			delete(tabs, name)
+			if !b.wentAway(name) {
+				if err := s.write(tabsMessage{T: "tabs", Win: name, Tabs: []tab{}}); err != nil {
+					return err
+				}
+			}
 		}
 		told = now
 		return s.write(now)
+	}
+	// tellTabs says the tabs of each window that stands and whose tabs are not
+	// what the host was last told.
+	tellTabs := func(now []tabsMessage) error {
+		if err := tell(); err != nil {
+			return err
+		}
+		for _, m := range now {
+			if last, ok := tabs[m.Win]; ok && last.same(m) || !slices.Contains(told.Names, m.Win) {
+				continue
+			}
+			tabs[m.Win] = m
+			if err := s.write(m); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	tick := time.NewTicker(min(max(s.keep/4, 10*time.Millisecond), time.Second))
 	defer tick.Stop()
@@ -508,6 +542,8 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 			err = cl.take(pe)
 		case <-b.moved:
 			err = tell()
+		case now := <-b.tabs:
+			err = tellTabs(now)
 		case e := <-events:
 			switch e.kind {
 			case "end":
@@ -516,7 +552,7 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 				var run bool
 				if run, err = s.take(e.req.ID); run && e.req.Op == "screen" {
 					err = vs.open(e.req)
-				} else if run && e.req.Op == "page" {
+				} else if run && (e.req.Op == "page" || e.req.Op == "restore" && e.req.Of > 0) {
 					err = ps.start(e.req)
 				} else if run {
 					go func(r request) { events <- event{kind: "ready", id: r.ID, text: b.do(r)} }(e.req)
@@ -526,8 +562,17 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 					err = s.ready(e.id, e.text)
 				}
 			case "which":
+				clear(tabs)
+				b.changed()
 				told = b.stand()
 				err = s.write(told)
+			case "finish":
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), lastLook)
+					defer cancel()
+					_ = b.tell(ctx, done, "")
+					events <- event{kind: "end"}
+				}()
 			case "part":
 				err = ps.part(e.id, e.seq, e.text, e.failed)
 			case "answer":
@@ -594,8 +639,11 @@ func parse(body []byte) (event, bool) {
 	if json.Unmarshal(body, &m) != nil {
 		return event{}, false
 	}
-	if m.T == "which" {
+	switch m.T {
+	case "which":
 		return event{kind: "which"}, true
+	case "end":
+		return event{kind: "finish"}, true
 	}
 	if m.ID == nil {
 		return event{}, false
