@@ -240,7 +240,7 @@ The gate records a decision for every admission but the reads its catalog lists 
 
 ### 6.5 Attempts and outcomes
 
-Each admitted guest's effects are fenced against its durable attempt generation. A crash past a step no contract proves replay-safe is uncertain, never replayed, a run's end settles its descendants and a turn's end the runs it started, and every exit releases its attempt's holds and stops its dependents in order. An answered program, without authority, stays two minutes, first to give way, or, while work it left runs, up to four silent hours; what it then begins is a turn of that person and origin.
+Each admitted guest's effects are fenced against its durable attempt generation. A crash past a step no contract proves replay-safe is uncertain, never replayed, a run's end settles its descendants and a turn's end the runs it started, and every exit releases its attempt's holds and stops its dependents in order. An answered program, without authority, stays two minutes, first to give way, or, while work it left runs, up to four silent hours; what it then begins is that person's, under its turns' least origin.
 
 ### 6.6 Revocation bounds
 
