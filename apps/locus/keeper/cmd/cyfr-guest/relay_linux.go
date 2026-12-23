@@ -200,8 +200,6 @@ func (c *vsockConn) Write(b []byte) (int, error) {
 	return written, nil
 }
 
-func (c *vsockConn) CloseWrite() error { return unix.Shutdown(c.fd, unix.SHUT_WR) }
-
 func (c *vsockConn) Close() error {
 	err := error(nil)
 	c.once.Do(func() { err = unix.Close(c.fd) })
@@ -215,15 +213,22 @@ type halfCloser interface {
 }
 
 // join carries bytes both ways between a and b until both directions end,
-// ending each writer when its reader does.
+// ending each writer when its reader does. The host's connection is ended
+// both ways then: the spawn's relay, or the keeper, that closed its own
+// takes no more input, and Firecracker keeps the host's side open when the
+// guest ends its writing alone.
 func join(a, b io.ReadWriteCloser) {
 	var wg sync.WaitGroup
 	carry := func(dst, src io.ReadWriteCloser) {
 		defer wg.Done()
 		_, _ = io.Copy(dst, src)
-		if hc, ok := dst.(halfCloser); ok {
-			_ = hc.CloseWrite()
-		} else {
+		switch dst := dst.(type) {
+		case *vsockConn:
+			// Closed only once both copies are done with its descriptor.
+			_ = unix.Shutdown(dst.fd, unix.SHUT_RDWR)
+		case halfCloser:
+			_ = dst.CloseWrite()
+		default:
 			_ = dst.Close()
 		}
 	}

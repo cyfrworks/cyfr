@@ -88,6 +88,38 @@ func TestOfferJoinsAHostHalfAndASpawnHalfOfOneToken(t *testing.T) {
 	}
 }
 
+// A spawn's relay that closes ends the host's connection with it, its last
+// output handed on first, though the host still holds its own side open, as
+// Firecracker does until the guest ends both ways.
+func TestAClosedSpawnHalfEndsTheHostsConnection(t *testing.T) {
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := os.NewFile(uintptr(fds[0]), "host")
+	t.Cleanup(func() { _ = host.Close() })
+	spawn, spawnInside := socketPair(t)
+	done := make(chan struct{})
+	go func() {
+		join(&vsockConn{fd: fds[1]}, spawnInside)
+		close(done)
+	}()
+	if _, err := spawn.Write([]byte("the last output")); err != nil {
+		t.Fatal(err)
+	}
+	if err := spawn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the host's connection stays open after the spawn's relay closed")
+	}
+	if got, err := io.ReadAll(host); err != nil || string(got) != "the last output" {
+		t.Fatalf("the host read %q, %v", got, err)
+	}
+}
+
 func TestOfferEndsTwoHalvesFromOneSide(t *testing.T) {
 	for _, host := range []bool{true, false} {
 		p := &pairs{waiting: map[string]*half{}}
