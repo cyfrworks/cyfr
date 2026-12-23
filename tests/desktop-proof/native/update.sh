@@ -581,7 +581,9 @@ run() {
     after=$(first_pid)
     pass reopened "the app the update closed ($before) is gone, and the app runs again ($after), its sign-in answering"
   else
-    fail reopened "the app the update closed ($before) $(alive "$before" && echo 'still runs' || echo 'is gone'), and $(running && echo 'one runs' || echo 'none runs') whose sign-in $(answers && echo answers || echo 'does not answer'); the app said: $(tail -20 "$dir/reopened.log" 2>&1 | tr -d '\r' | tr '\n' ';'); port 7340 and the app's processes: $(port_said | tr '\n' ';')"
+    fail reopened "the app the update closed ($before) $(alive "$before" && echo 'still runs' || echo 'is gone'), and $(running && echo 'one runs' || echo 'none runs') whose sign-in $(answers && echo answers || echo 'does not answer'); the app said: $(tail -20 "$dir/reopened.log" 2>&1 | tr -d '\r' | tr '\n' ';')"
+    echo "update: port 7340 and the app's processes:"
+    port_said
   fi
 
   pressed "$dir" "$arch"
