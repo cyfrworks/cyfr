@@ -550,15 +550,22 @@ func TestAPacksRequestWhoseCallerLeftStopsWaiting(t *testing.T) {
 	}
 }
 
-// A home's change asks the keeper the change alone, for its athanor, and
-// makes nothing first: a reset the keeper answers home_retired, of a home
+// A home's change asks the keeper the change alone, for its athanor and
+// under the ceiling its message names, and makes nothing first: a reset the keeper answers home_retired, of a home
 // no disk holds, is empty with nothing made; a change the keeper refuses
 // as another athanor's is conflict, its entry forgotten, so the athanor
 // whose disk holds the home may name it next.
 func TestAHomeChangeAsksTheKeeperForItsAthanorAndMakesNothingFirst(t *testing.T) {
 	r := newOwnerRig(t, given{Keeper: keeperGiven{"home_reset": json.RawMessage(`["retired", "bad_request", "made"]`)}})
-	for _, m := range []struct{ athanor, state, code string }{{"ath_a", "empty", ""}, {"ath_a", "", "conflict"}, {"ath_b", "empty", ""}} {
-		a := r.c.Control(t, "home", map[string]any{"op": "reset", "athanor": m.athanor, "home_id": "vlt_one"})
+	for _, m := range []struct {
+		athanor, state, code string
+		ceiling              uint64
+	}{{"ath_a", "empty", "", 0}, {"ath_a", "", "conflict", 0}, {"ath_b", "empty", "", 1 << 30}} {
+		message := map[string]any{"op": "reset", "athanor": m.athanor, "home_id": "vlt_one"}
+		if m.ceiling > 0 {
+			message["athanor_memory_bytes"] = m.ceiling
+		}
+		a := r.c.Control(t, "home", message)
 		if m.code != "" && a.Code() != m.code || m.code == "" && (a.Status != 200 || a.Body["state"] != m.state) {
 			t.Fatalf("a reset of %s answered %s", m.athanor, a.Raw)
 		}
@@ -566,7 +573,7 @@ func TestAHomeChangeAsksTheKeeperForItsAthanorAndMakesNothingFirst(t *testing.T)
 	r.keeper.mu.Lock()
 	asks := strings.Join(r.keeper.homeAsks, ", ")
 	r.keeper.mu.Unlock()
-	if want := "home_reset vlt_one ath_a, home_reset vlt_one ath_a, home_reset vlt_one ath_b"; asks != want {
+	if want := "home_reset vlt_one ath_a, home_reset vlt_one ath_a, home_reset vlt_one ath_b 1073741824"; asks != want {
 		t.Fatalf("the keeper was asked %q, not %q", asks, want)
 	}
 }

@@ -113,6 +113,14 @@ which hold nothing of the container's /probe mount.
   keeper's `used` alike, is again within the guest's 64 MiB floor of what it
   was before, give or take a reading's tolerance (cmd/cyfr-guest's
   giveBackCache), and the file read again from the disk is whole.
+- The memory that follows need, in a pool of 5 GiB: a session's programs
+  see 4 GiB in a VM that holds a tenth of it; one takes 3.5 GiB as fast as
+  it can and is not ended, and what it held is given back once it has
+  gone, the VM the same. One that asks for more than the pool ends alone,
+  told so as its own doing, and the VM's group never held more than its
+  ceiling. With another person's program holding 1 GiB, one that wants
+  more than the rest is ended within the half minute and the other's is
+  not touched; once that person's VM is at rest it gives way instead.
 - A removal: an administrator's removal of a person's disk kills their
   VM, which stood, before anything else, its group gone, then their image
   and record go; another person's session is the same session after it,
@@ -141,14 +149,14 @@ which hold nothing of the container's /probe mount.
   boot of its own, answers it absent and takes it out of the disk's
   record, which still holds the first; the next session in the reset home
   joins the VM the reset booted and finds the home empty under its uid.
-- Measurements, printed. At a guest of 2,560 MiB: the guest's memory and
-  processors as the keeper configured the VMM, the VMM's resident memory
+- Measurements, printed. In a pool of 2,560 MiB: the memory the guest boots
+  with and its processors as the keeper configured the VMM, the VMM's resident memory
   and its group's memory after a person's first boot and after an idle
   minute, the disk image's allocated size at each, the guard container's
   peak with one VM routed, and the VMM's memory with a session binding the
-  largest generation a set may be. Then a VM's own cost at guests of
-  2,560 MiB, 8 GiB and the shipped sizing's rest, each the pool's rest,
-  three fresh VMs each: the guest's MemTotal and the VMM group's
+  largest generation a set may be. Then a VM's own cost at pools of
+  2,560 MiB, which is its ceiling there, and 8 GiB, the most one grows to
+  where no setting says, three fresh VMs each: the guest's MemTotal and the VMM group's
   memory.current and memory.stat at rest after its first session answered,
   while a session answers and once it is released, every reading a raw line
   and their ranges a table.
@@ -404,18 +412,13 @@ SESSION_ALLOWANCE = imagesuite.ALLOWANCE_BYTES["session"]
 MIB = 1 << 20
 
 
-def first_start(work):
-    """What a person's first session holds while it starts in a pool of the work `work`: a session's allowance and
-    the VM's own, which follows its guest's size, the pool's work at most the guest's ceiling."""
-    return SESSION_ALLOWANCE + imagesuite.machine_bytes(imagesuite.guest_bytes(work))
-
-
+# What a person's first session holds while it starts: a session's allowance and the VM's own.
+FIRST_START = SESSION_ALLOWANCE + imagesuite.MACHINE_BYTES
 # The pool's work of a stack that gives the wall: two first starts at once fit it.
 WORK = 2048 * MIB
-FIRST_START = first_start(WORK)
 # The pool's work that holds one VM's first start and not a second beside a running VM: the least whole MiB that
 # holds a first start in it and 16 MiB more.
-TIGHT_WORK = next(w for w in range(first_start(0), WORK, MIB) if w >= first_start(w) + 16 * MIB)
+TIGHT_WORK = FIRST_START + 16 * MIB
 # How far apart the keeper's charge of a VM and the suite's own reading of its group may be: the two are read at
 # different instants of a guest that is idle but not still.
 CHARGE_SLACK = 16 * MIB
@@ -426,7 +429,7 @@ NO_VM_SAID = "is on a disk image, which runs only in its person's VM, and this m
 # Every boot of a person's VM, whatever it is for, and one for a folder's reset.
 BOOTED_SAID = ", its VMM pid"
 RESET_BOOT_SAID = "booted for a folder's reset, its VMM pid"
-GIVE_WAY_SAID = "a person's VM ends: it held no session, and a start needs its room"
+GIVE_WAY_SAID = "a person's VM ends: it held no session, and other work needs its room"
 STOP_ENDS_SAID = "a person's VM ends: the keeper ends"
 STOPPED_SAID = "[cyfr-locus] info: stopped"
 UNACKNOWLEDGED_SAID = "a person's VM's end was not acknowledged within"
@@ -1074,7 +1077,7 @@ def ledger_one_vm(image):
         held = [used for t, used in running if t < boot + 9]
         expect(held and min(held) >= FIRST_START,
                f"from the VMM's start on, while its allowance's time runs, used holds at least "
-               f"{SESSION_ALLOWANCE // MIB} + {imagesuite.machine_bytes(WORK) // MIB} MiB",
+               f"{SESSION_ALLOWANCE // MIB} + {imagesuite.MACHINE_BYTES // MIB} MiB",
                {"samples": [u // MIB for u in held], "least": FIRST_START // MIB})
         print(f"used before the first boot {before['used'] // MIB} MiB; during the start at least "
               f"{min(held) // MIB} MiB over {len(held)} readings; as the open answered {opened['used'] // MIB} MiB",
@@ -1140,7 +1143,7 @@ def ledger_pressure(image):
         started = time.monotonic()
         status, answer = c.open(second, "probe", key="b", home_id=row_of(second), timeout=90)
         waited = time.monotonic() - started
-        expect(status == 409 and answer.get("error") == "capacity" and answer["held"]["need"] == first_start(TIGHT_WORK)
+        expect(status == 409 and answer.get("error") == "capacity" and answer["held"]["need"] == FIRST_START
                and answer["held"]["mine"] == [] and answer["held"]["others_bytes"] > 0,
                "with the first person's session live, the second person's start is refused capacity, needing a "
                "session's allowance and a VM's", [status, answer])
@@ -1215,6 +1218,90 @@ def cache_given_back(image):
         again = sh(c, owner, 'sha256sum < "$HOME/fetched"', "a")["stdout"].split()
         expect(again == written, "the file the guest's cache held is whole when read again from the disk",
                [written, again])
+    finally:
+        stack.down()
+
+
+# The pool of memory_follows_need, which is one VM's ceiling too.
+GROW_WORK = 5120 * MIB
+
+
+def hog(c, owner, size, key):
+    """`size` bytes more held by the session of `key` of the owner's program itself, taken as fast as it can: how many
+    it holds, or how its session ended (`ended_by`)."""
+    status, answer = c.mcp(owner, "probe", key=key, home_id=row_of(owner)).call("hog", {"bytes": size})
+    expect(status == 200, "the program that takes memory answers or ends", [status, answer])
+    if "result" not in answer:
+        return answer.get("ended_by")
+    return json.loads(answer["result"]["content"][0]["text"])["held"]
+
+
+def closed(c, owner, key):
+    """Closes the session of `key` and waits for its end."""
+    session = c.mcp(owner, "probe", key=key, home_id=row_of(owner)).session
+    expect(c.close(owner, session)[0] == 200, "the session is closed")
+    eventually(lambda: ended(c, owner, session), "the session to end")
+
+
+def memory_follows_need(image):
+    """A person's VM grows as their programs take memory and gives it back after, up to its ceiling and no further;
+    one person's growth takes nothing another's program holds, and makes a VM at rest give way."""
+    stack = wall_stack("memory", image)
+    a, b = owner_of("vm-memory-a"), owner_of("vm-memory-b")
+    try:
+        up_wall(stack, GROW_WORK)
+        c = synced(stack, [(a, [vm_probe()]), (b, [vm_probe()])])
+
+        def renewed():
+            expect(c.renew([a, b], lease_ms=60_000)[0] == 200, "the two people's programs are renewed")
+
+        seen = int(sh(c, a, "awk '/^MemTotal:/ {print $2}' /proc/meminfo")["stdout"]) // 1024
+        a_boot = boot_id(c, a)
+        uid = disk_record(stack, a)["uid"]
+        small = vmm_memory(stack, uid)[1]
+        expect(seen > 3900 and small < 512 * MIB, "a session's programs see 4 GiB in a VM that holds a tenth of it",
+               [seen, small // MIB])
+
+        started = time.monotonic()
+        held = hog(c, a, 3584 * MIB, "grows")
+        took = time.monotonic() - started
+        expect(held == 3584 * MIB, "a program that takes 3.5 GiB as fast as it can is not ended", held)
+        grown = vmm_memory(stack, uid)[1]
+        closed(c, a, "grows")
+        left = time.monotonic()
+        eventually(lambda: vmm_memory(stack, uid)[1] < small + 512 * MIB, "the VM to give back what it held",
+                   timeout_s=30)
+        print(f"a VM charged {small // MIB} MiB showed its session {seen} MiB; a program took 3584 MiB in {took:.1f} "
+              f"s, charged {grown // MIB} MiB, given back {time.monotonic() - left:.1f} s after its end", flush=True)
+
+        renewed()
+        closed(c, a, "k")
+        expect(hog(c, a, GROW_WORK, "past") == "cap", "a program alone in its VM that wants more than the ceiling is "
+               "ended by its own bound")
+        peak = int(read_output(stack.exec(f"cat {vmm_group(uid)}/memory.peak"), "the VM's peak"))
+        expect(peak <= GROW_WORK, "the VM never held more than its ceiling", peak // MIB)
+        expect(boot_id(c, a) == a_boot, "the VM outlives the program that wanted too much")
+
+        renewed()
+        expect(hog(c, b, 1024 * MIB, "holds") == 1024 * MIB, "another person's program holds 1 GiB")
+        b_boot = boot_id(c, b, "holds")
+        started = time.monotonic()
+        how = hog(c, a, 4096 * MIB, "wants")
+        waited = time.monotonic() - started
+        expect(how == "machine" and waited < 45, "a program that finds no room to grow is ended for the memory it "
+               "shares", [how, waited])
+        expect(hog(c, b, 0, "holds") == 1024 * MIB and boot_id(c, b, "holds") == b_boot and boot_id(c, a) == a_boot,
+               "the other person's program holds what it held, and both VMs live on")
+        print(f"beside another person's 1 GiB a program that wanted 4 GiB was ended after {waited:.1f} s", flush=True)
+
+        renewed()
+        closed(c, b, "holds")
+        expect(hog(c, a, 4352 * MIB, "after") == 4352 * MIB and GIVE_WAY_SAID in stack.logs(),
+               "the other person's VM at rest gives way to growth", stack.logs()[-3000:])
+        events = imagesuite.read_counters(stack.exec(f"cat {imagesuite.CGROUP}/work/rest/memory.events"),
+                                          ("oom", "oom_kill"), "the pool's memory.events")
+        expect(imagesuite.no_kills(events) and VM_KILLED_SAID not in stack.logs(),
+               "the pool never ran out of memory and no VM was ended for it", events)
     finally:
         stack.down()
 
@@ -1694,8 +1781,8 @@ def memory_line(stack, uid, pid):
 
 
 def measured_at(stack, c, owner, put_largest):
-    """A person's first boot and an idle minute at the pool the stack's keeper runs, printed: the guest's memory as the
-    keeper gave it, the VMM's resident memory and its group's, the image's allocated size and the guard's peak; with
+    """A person's first boot and an idle minute at the pool the stack's keeper runs, printed: the memory the
+    guest booted with, the VMM's resident memory and its group's, the image's allocated size and the guard's peak; with
     `put_largest`, the VMM's memory once a session binds the largest generation too. `c` is the controller that
     greeted the stack's keeper."""
     pool = [line for line in stack.logs().splitlines() if "the pool: budget" in line][-1].split("info: ", 1)[-1]
@@ -1715,8 +1802,8 @@ def measured_at(stack, c, owner, put_largest):
     expect(vmm_process(stack)[0] == pid, "the idle VM runs on through its idle minute")
     idle = memory_line(stack, uid, pid)
     idle_disk = allocated(stack, owner)
-    print(f"measured, {pool}: the keeper gave the guest {config['mem_size_mib']} MiB and "
-          f"{config['vcpu_count']} processors (its MemTotal {guest} MiB). After the person's first boot, with one "
+    print(f"measured, {pool}: the guest booted with {config['mem_size_mib']} MiB and "
+          f"{config['vcpu_count']} processors (its MemTotal with a session {guest} MiB). After the person's first boot, with one "
           f"session: {booted}; the image {disk} MiB allocated; the guard's memory.peak {int(peak[0]) / MIB:.1f} MiB "
           f"(memory.current {int(peak[1]) / MIB:.1f} MiB) with one VM routed. After an idle minute with no "
           f"session: {idle}; the image {idle_disk} MiB allocated", flush=True)
@@ -1737,9 +1824,8 @@ def measured_at(stack, c, owner, put_largest):
           f"4 packs, put and started in {took:.1f} s: {memory_line(stack, uid, pid)}", flush=True)
 
 
-# The guest sizes a person's VM's own cost is measured at: the keeper gives each guest its rest, which these pools
-# make on this machine; none is the shipped sizing, the largest guest it gives.
-COST_SIZES = (2560 * MIB, 8192 * MIB, None)
+# The pools a person's VM's own cost is measured in: a VM's ceiling is its pool's rest, 8 GiB the most.
+COST_SIZES = (2560 * MIB, 8192 * MIB)
 COST_RUNS = 3
 # What of the VMM group's memory.stat each reading takes, where the kernel has it.
 COST_STAT = ("anon", "file", "kernel", "percpu", "kernel_stack", "pagetables")
@@ -1788,13 +1874,13 @@ def vm_cost(stack, c, owner, size, run_number):
 
 
 def cost_table(rows):
-    """The cost table: each guest size's range, min to max over its runs, of MemTotal and each reading's
+    """The cost table: each pool's range, min to max over its runs, of MemTotal and each reading's
     memory.current, anon and kernel, in MiB."""
     def spread(values):
         low, high = min(values) / MIB, max(values) / MIB
         return f"{low:.0f}" if round(low) == round(high) else f"{low:.0f}-{high:.0f}"
 
-    lines = ["guest size (rest, MemoryMiB) | MemTotal | (a) at rest: current/anon/kernel | "
+    lines = ["pool's rest (booted with) | MemTotal | (a) at rest: current/anon/kernel | "
              "(b) answering: current/anon/kernel | (c) released: current/anon/kernel   [MiB, min-max of "
              f"{COST_RUNS} fresh VMs]"]
     for size in dict.fromkeys(r["size"] for r in rows):
@@ -1808,8 +1894,8 @@ def cost_table(rows):
 
 
 def measurements(image):
-    """A person's VM's costs, printed: a first boot and an idle minute beside the largest generation at the first
-    guest size, and the VM's own cost at each of COST_SIZES, the shipped sizing's rest the last."""
+    """A person's VM's costs, printed: a first boot and an idle minute beside the largest generation in the first
+    pool, and the VM's own cost in each of COST_SIZES."""
     stack = wall_stack("measured", image)
     rows = []
     try:
@@ -1832,14 +1918,14 @@ def measurements(image):
                 eventually(lambda: not vmms(stack), "the first measured VM to end", timeout_s=30)
             for number in range(1, COST_RUNS + 1):
                 rows.append(vm_cost(stack, c, owner_of(f"vm-cost-{rest // MIB}-{number}"), rest, number))
-        print("measured, a person's VM's own cost by its guest's size:\n" + cost_table(rows), flush=True)
+        print("measured, a person's VM's own cost by its pool:\n" + cost_table(rows), flush=True)
     finally:
         stack.down()
 
 
 # A person's sessions in their VM, in order, the default run's but APART's; then the cases a run names alone.
 CASES = (disk_and_boot, boot_identity, routes_and_names, packs_in_vm, scratch_in_vm, ledger_one_vm, ledger_pressure,
-         cache_given_back, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start, keeper_lost, keeper_stopped,
+         cache_given_back, memory_follows_need, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start, keeper_lost, keeper_stopped,
          measurements)
 NAMED = {case.__name__: case for case in (*CASES, replay)}
 # The cases of CASES a job of their own runs by name, beside the default run, which leaves them out: test.yml's

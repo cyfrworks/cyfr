@@ -88,7 +88,7 @@ func TestAFoldersOperationBootsItsPersonsVMAndLeavesItIdle(t *testing.T) {
 // stands, and no VM of the person's is left held.
 func TestAFoldersOperationWithNoRoomChangesNothing(t *testing.T) {
 	k := newVMKeeper(t)
-	k.s.ledger = admission.New(admission.MachineBytes(k.s.machineGuest())-1, false)
+	k.s.ledger = admission.New(admission.MachineBytes-1, false)
 	k.disk(t, "ath_a", "vlt_a1")
 	if m := k.homeOp(t, protocol.TypeHomeRetire, "r1", "ath_a", "vlt_a1"); m["type"] != "error" || m["code"] != protocol.CodeCapacity {
 		t.Fatalf("a retirement with no room for its VM answered %v", m)
@@ -162,7 +162,7 @@ func TestAFoldersOperationOverAGuestOfAnotherBootSettlesNothing(t *testing.T) {
 // room as a start waits, and goes on once a place leaves.
 func TestAFoldersOperationWaitsForItsVMsRoom(t *testing.T) {
 	k := newVMKeeper(t)
-	own := admission.MachineBytes(k.s.machineGuest())
+	own := admission.MachineBytes
 	k.s.ledger = admission.New(own+383<<20, false)
 	k.disk(t, "ath_a", "vlt_a1")
 	held := &admission.Entry{Role: "backends", Kind: "program", Athanor: "ath_b", Subject: "mcp_b", Ref: placeRef{c: k.c, id: "pb"}}

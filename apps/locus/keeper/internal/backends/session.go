@@ -176,12 +176,17 @@ func (s *session) placeRequestLocked() protocol.Request {
 	if s.open.Mode == "terminal" {
 		kind = protocol.KindTerminal
 	}
-	req := protocol.Request{ID: s.id, Kind: kind, Athanor: s.owner.athanor, Subject: s.owner.server}
-	if c := s.owner.ceiling; c > 0 {
-		c = min(c, protocol.MaxAthanorBytes)
-		req.AthanorMax = &c
+	return protocol.Request{ID: s.id, Kind: kind, Athanor: s.owner.athanor, Subject: s.owner.server, AthanorMax: athanorMax(s.owner.ceiling)}
+}
+
+// athanorMax is a message's ceiling of its athanor as a keeper's request
+// names it, nil for none.
+func athanorMax(ceiling uint64) *uint64 {
+	if ceiling == 0 {
+		return nil
 	}
-	return req
+	c := min(ceiling, uint64(protocol.MaxAthanorBytes))
+	return &c
 }
 
 // handle is one of the spawn's events.

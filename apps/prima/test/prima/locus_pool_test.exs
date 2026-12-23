@@ -44,7 +44,7 @@ defmodule Prima.LocusPoolTest do
 
   test "the vector file holds the module's numbers and nothing else" do
     assert Map.keys(@vectors) |> Enum.sort() ==
-             ~w(allowance_bytes allowance_ms cap_bytes comment counter_kinds counters floor_bytes floor_runners kinds least_cap_bytes machine_bytes processors room_wait_ms stale_ms wire)
+             ~w(allowance_bytes allowance_ms cap_bytes comment counter_kinds counters floor_bytes floor_runners kinds least_cap_bytes machine_bytes machine_ceiling_bytes processors room_wait_ms stale_ms wire)
 
     assert @vectors["counters"] == %{
              "max_counters" => LocusPool.max_counters(),
@@ -55,17 +55,8 @@ defmodule Prima.LocusPoolTest do
 
     assert @vectors["floor_bytes"] == LocusPool.floor_bytes()
     assert @vectors["floor_runners"] == LocusPool.floor_runners()
-    machine = @vectors["machine_bytes"]
-    assert machine["base"] == LocusPool.machine_bytes(0)
-
-    assert machine["per_gib"] ==
-             LocusPool.machine_bytes(1024 * 1024 * 1024) - LocusPool.machine_bytes(0)
-
-    assert machine["guest_ceiling"] == LocusPool.guest_bytes(machine["guest_ceiling"] + 1)
-
-    for [guest, bytes] <- machine["cases"],
-        do: assert(LocusPool.machine_bytes(guest) == bytes, "a guest of #{guest} bytes")
-
+    assert @vectors["machine_bytes"] == LocusPool.machine_bytes()
+    assert @vectors["machine_ceiling_bytes"] == LocusPool.machine_ceiling_bytes()
     assert @vectors["room_wait_ms"] == LocusPool.room_wait_ms()
     assert @vectors["allowance_ms"] == LocusPool.allowance_ms()
     assert @vectors["stale_ms"] == LocusPool.stale_ms()
@@ -97,10 +88,8 @@ defmodule Prima.LocusPoolTest do
     # through a call of http, the largest shipped reagent, with room above it.
     assert LocusPool.floor_bytes() == 40 * mib
     assert LocusPool.floor_bytes() == 41_943_040
-    assert LocusPool.machine_bytes(8 * 1024 * mib) == 500 * mib
-    # A person's VM's guest is the pool's rest, at most 8 GiB.
-    assert LocusPool.guest_bytes(4792 * mib) == 4792 * mib
-    assert LocusPool.guest_bytes(59_322 * mib) == 8 * 1024 * mib
+    assert LocusPool.machine_bytes() == 340 * mib
+    assert LocusPool.machine_ceiling_bytes() == 8 * 1024 * mib
     assert LocusPool.allowance_bytes(:runner) == LocusPool.floor_bytes()
 
     assert {LocusPool.allowance_bytes(:build), LocusPool.allowance_bytes(:session)} ==

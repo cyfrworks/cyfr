@@ -69,7 +69,8 @@ const poolMiB = 1 << 20
 // before work's and rest's bounds are written, once, and each group holds
 // the bounds of the sizing rule and of its role's processors; F is kept
 // only where a role keeps the floor; and a pool of no work says which of
-// the machine's memory and the container's limit left it none.
+// the machine's memory and the container's limit left it none. A person's
+// machine's is sized from the memory it may grow to, whatever it has now.
 func TestThePoolIsMadeByTheSizingRuleAndBoundLast(t *testing.T) {
 	roles := func(floor bool) []*role {
 		return []*role{
@@ -84,13 +85,15 @@ func TestThePoolIsMadeByTheSizingRuleAndBoundLast(t *testing.T) {
 		floor        bool
 		work, rest   uint64
 		warning      string
+		named        uint64
 	}{
-		"an 8 GiB machine":             {"8126464", "max", true, 4832 * poolMiB, 4832*poolMiB - admission.FloorBytes, ""},
-		"a 4 GiB machine":              {"3801088", "max", true, 608 * poolMiB, 608*poolMiB - admission.FloorBytes, ""},
-		"a container's smaller limit":  {"8126464", "2147483648", true, 1248 * poolMiB, 1248*poolMiB - admission.FloorBytes, ""},
-		"no role keeping the floor":    {"3801088", "max", false, 608 * poolMiB, 608 * poolMiB, ""},
-		"a machine of no work":         {"3178496", "max", true, 0, 0, "the machine's 3104 MiB less the reserve, 2304 MiB,"},
-		"a container that leaves none": {"8126464", "629145600", true, 0, 0, "the container's own limit of 600 MiB"},
+		"an 8 GiB machine":             {"8126464", "max", true, 4832 * poolMiB, 4832*poolMiB - admission.FloorBytes, "", 0},
+		"a 4 GiB machine":              {"3801088", "max", true, 608 * poolMiB, 608*poolMiB - admission.FloorBytes, "", 0},
+		"a container's smaller limit":  {"8126464", "2147483648", true, 1248 * poolMiB, 1248*poolMiB - admission.FloorBytes, "", 0},
+		"no role keeping the floor":    {"3801088", "max", false, 608 * poolMiB, 608 * poolMiB, "", 0},
+		"a machine of no work":         {"3178496", "max", true, 0, 0, "the machine's 3104 MiB less the reserve, 2304 MiB,", 0},
+		"a container that leaves none": {"8126464", "629145600", true, 0, 0, "the container's own limit of 600 MiB", 0},
+		"a person's, that grows":       {"1500000", "1073741824", false, 5088 * poolMiB, 5088 * poolMiB, "", 8192 * poolMiB},
 	} {
 		t.Run(name, func(t *testing.T) {
 			memory := fakeNamespaceRoot(t, c.limit)
@@ -105,7 +108,7 @@ func TestThePoolIsMadeByTheSizingRuleAndBoundLast(t *testing.T) {
 			ordered := &orderedTree{tree: tree}
 			var logged bytes.Buffer
 			rs := roles(c.floor)
-			sizes, err := makePool(logx.NewWriter(&logged, "cyfr-locus", false), ordered, rs, cpus, 2, memory, meminfo, 2304*poolMiB, 800*poolMiB)
+			sizes, err := makePool(logx.NewWriter(&logged, "cyfr-locus", false), ordered, rs, cpus, 2, memory, meminfo, c.named, 2304*poolMiB, 800*poolMiB)
 			if err != nil {
 				t.Fatal(err)
 			}

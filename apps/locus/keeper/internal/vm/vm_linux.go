@@ -62,7 +62,7 @@ const (
 	retireWait = 15 * time.Second
 	// groupSlackMiB is the VMM's own memory beside its guest's, which its
 	// group's bound adds to the guest's.
-	groupSlackMiB = 64
+	groupSlackMiB = GroupSlackBytes >> 20
 	// consoleWait bounds the console's last bytes after the VMM's end.
 	consoleWait = 2 * time.Second
 	// dialAgain is the pause between two connections the guest refused
@@ -92,13 +92,16 @@ type Config struct {
 	// machine holds it, and with it the device's shared lock, until its
 	// VMM's end.
 	Device *Device
-	// VCPUs and MemoryMiB are the guest's processors and memory. The
-	// memory is a ceiling, touched only as it is used.
+	// VCPUs and MemoryMiB are the guest's processors and the most memory it
+	// may have. BootMiB is what it boots with (BootMiB, the function), the
+	// rest plugged and taken back while it runs (Plug); 0 is all of it.
 	VCPUs     int
 	MemoryMiB int
+	BootMiB   int
 	// Groups is where the machine makes its group, which holds the VMM,
 	// its stage and its space from before the VMM is executed, bounded to
-	// the guest's memory and groupSlackMiB beside it and to its processors.
+	// the most memory the guest may have and groupSlackMiB beside it and to
+	// its processors.
 	Groups *cgroup.Manager
 	// BootArgs is the guest kernel's command line, BootArgs(Console != nil)
 	// unless a measurement asks otherwise.
@@ -277,6 +280,12 @@ func start(cfg Config) (*Machine, error) {
 	}
 	if st.Gid == 0 {
 		return nil, errors.New("vm: " + KVM + "'s group is root's, and a VMM holds no group but KVM's")
+	}
+	if cfg.BootMiB == 0 {
+		cfg.BootMiB = cfg.MemoryMiB
+	}
+	if cfg.BootMiB > cfg.MemoryMiB || (cfg.MemoryMiB-cfg.BootMiB)%PlugMiB != 0 {
+		return nil, fmt.Errorf("vm: a guest that boots with %d MiB does not grow to %d by %d", cfg.BootMiB, cfg.MemoryMiB, PlugMiB)
 	}
 	if cfg.BootArgs == "" {
 		cfg.BootArgs = BootArgs(cfg.Console != nil)
@@ -677,19 +686,25 @@ func (m *Machine) dialAs(path string, timeout time.Duration) (net.Conn, error) {
 // Network is a person's VM's route, its zero for a machine with none.
 func (m *Machine) Network() Network { return m.network }
 
-// puts are the VMM's configuration, in its order: the guest's size, its
-// kernel and command line, its drives, the image's programs first and a
-// person's disk second (GuestDisk), a person's card on its tap, its vsock
-// and the balloon.
+// puts are the VMM's configuration, in its order: the guest's size at its
+// boot and what may be plugged beside it, its kernel and command line, its
+// drives, the image's programs first and a person's disk second
+// (GuestDisk), a person's card on its tap, its vsock and the balloon.
 func (m *Machine) puts(cfg Config) []put {
 	args := cfg.BootArgs
+	if cfg.Disk != "" {
+		args += " " + MemoryArg + "=" + strconv.Itoa(cfg.MemoryMiB)
+	}
 	if m.network.Inner.IsValid() {
 		args += " " + NetArg + "=" + m.network.Inner.String() + "," + m.network.Gateway.String()
 	}
 	ps := []put{
-		{"/machine-config", map[string]any{"vcpu_count": cfg.VCPUs, "mem_size_mib": cfg.MemoryMiB}},
+		{"/machine-config", map[string]any{"vcpu_count": cfg.VCPUs, "mem_size_mib": cfg.BootMiB}},
 		{"/boot-source", map[string]any{"kernel_image_path": Kernel, "boot_args": args}},
 		{"/drives/programs", map[string]any{"drive_id": "programs", "path_on_host": cfg.Device.Path, "is_root_device": true, "is_read_only": true}},
+	}
+	if plugged := cfg.MemoryMiB - cfg.BootMiB; plugged > 0 {
+		ps = append(ps, put{hotplug, map[string]any{"total_size_mib": plugged, "slot_size_mib": PlugMiB}})
 	}
 	if cfg.Disk != "" {
 		ps = append(ps, put{"/drives/disk", map[string]any{"drive_id": "disk", "path_on_host": cfg.Disk, "is_root_device": false, "is_read_only": false}})
@@ -711,20 +726,51 @@ type put struct {
 	body any
 }
 
+// hotplug is the VMM's API's own path of the guest's plugged memory.
+const hotplug = "/hotplug/memory"
+
+// call is one request of the VMM's API, within apiWait, and its answer.
+func (m *Machine) call(method, path string, body any) ([]byte, error) {
+	conn, err := m.dialAs(m.api(), apiWait)
+	if err != nil {
+		return nil, fmt.Errorf("vm: %s: %w", path, err)
+	}
+	client := &http.Client{Timeout: apiWait, Transport: &http.Transport{DisableKeepAlives: true,
+		DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil }}}
+	var sent io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		sent = bytes.NewReader(data)
+	}
+	req, err := http.NewRequest(method, "http://vmm"+path, sent)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("vm: %s: %w", path, err)
+	}
+	defer resp.Body.Close()
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if err != nil {
+		return nil, fmt.Errorf("vm: %s: %w", path, err)
+	}
+	if resp.StatusCode/100 != 2 {
+		return nil, fmt.Errorf("vm: %s: %s %s", path, resp.Status, strings.TrimSpace(string(answer)))
+	}
+	return answer, nil
+}
+
 // configure gives the VMM its guest over its API and boots it.
 func (m *Machine) configure(cfg Config) error {
 	deadline := time.Now().Add(apiWait)
-	client := &http.Client{
-		Timeout: apiWait,
-		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			left := time.Until(deadline)
-			if d, ok := ctx.Deadline(); ok && time.Until(d) < left {
-				left = time.Until(d)
-			}
-			return m.dialAs(m.api(), left)
-		}},
-	}
-	defer client.CloseIdleConnections()
 	for {
 		conn, err := m.dialAs(m.api(), apiWait)
 		if err == nil {
@@ -741,25 +787,39 @@ func (m *Machine) configure(cfg Config) error {
 		}
 		time.Sleep(dialAgain)
 	}
-	deadline = time.Now().Add(apiWait)
 	for _, put := range m.puts(cfg) {
-		body, _ := json.Marshal(put.body)
-		req, _ := http.NewRequest(http.MethodPut, "http://vmm"+put.path, bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
 		if put.path == "/actions" {
 			m.started = time.Now()
 		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return fmt.Errorf("vm: %s: %w", put.path, err)
-		}
-		answer, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		_ = resp.Body.Close()
-		if resp.StatusCode/100 != 2 {
-			return fmt.Errorf("vm: %s: %s %s", put.path, resp.Status, strings.TrimSpace(string(answer)))
+		if _, err := m.call(http.MethodPut, put.path, put.body); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// Plug asks the guest to have mib of memory plugged beside what it booted
+// with, a multiple of PlugMiB: more is there within milliseconds, less as
+// soon as the guest has moved what it holds there, and what is unplugged
+// is the host's at once. The guest never has more than was asked.
+func (m *Machine) Plug(mib int) error {
+	_, err := m.call(http.MethodPatch, hotplug, map[string]any{"requested_size_mib": mib})
+	return err
+}
+
+// Plugged is what the guest has plugged, in MiB.
+func (m *Machine) Plugged() (int, error) {
+	answer, err := m.call(http.MethodGet, hotplug, nil)
+	if err != nil {
+		return 0, err
+	}
+	var h struct {
+		Plugged int `json:"plugged_size_mib"`
+	}
+	if err := json.Unmarshal(answer, &h); err != nil {
+		return 0, fmt.Errorf("vm: %s: %w", hotplug, err)
+	}
+	return h.Plugged, nil
 }
 
 // Dial connects to port in the guest, waiting up to d for the guest to

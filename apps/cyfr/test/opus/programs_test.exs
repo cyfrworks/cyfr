@@ -944,6 +944,12 @@ defmodule Opus.ProgramsTest do
                     }, _fields},
                    2_000
 
+    # A folder's reset may be what makes its person's machine, so it names
+    # the ceiling too.
+    assert :ok = Programs.home(ctx.instance, ctx.athanor_id, "vlt_leased", :reset)
+
+    assert_receive {:control, "home", %{"athanor_memory_bytes" => 536_870_912}, _fields}, 2_000
+
     tick(controller)
     assert_receive {:control, "renew", %{"lease_ms" => 6_000}, _fields}, 2_000
 

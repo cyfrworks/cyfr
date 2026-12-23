@@ -14,7 +14,6 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -41,13 +40,14 @@ const keeperStop = 5 * time.Second
 const guardWait = 10 * time.Second
 
 // initMain is the guest's first process. It makes the guest's mounts and
-// the keeper's group, the guest's only vsock sockets, its three listeners,
+// the keeper's group, the guest's only vsock sockets, its listeners,
 // before anything else runs, starts the guest's guard and, once the guard
 // is ready, the keeper, which runs under the keeper's own system-call
 // policy (keeperMain) and so can make no vsock socket of its own; it hands
 // the relay its two listeners on vm.GuestHandoffPath, answers the end's
 // port itself, reaps every orphan, gives back the guest's page cache each
-// second (giveBackCache), and ends the machine when the keeper ends.
+// second (giveBackCache), holds a person's machine to what its host lets it
+// hold (keepMemory), and ends the machine when the keeper ends.
 // It returns only when it cannot go on, which ends the machine too
 // (panic=-1, vm's boot arguments).
 func initMain() int {
@@ -56,13 +56,13 @@ func initMain() int {
 		logf("refusing to start: %v", err)
 		return 1
 	}
-	network, person, err := personOf()
+	p, err := personOf()
 	if err != nil {
 		logf("refusing to start: %v", err)
 		return 1
 	}
-	if person {
-		if err := startPerson(network); err != nil {
+	if p != nil {
+		if err := startPerson(p); err != nil {
 			logf("refusing to start: %v", err)
 			return 1
 		}
@@ -82,6 +82,12 @@ func initMain() int {
 		logf("refusing to start: the end's port: %v", err)
 		return 1
 	}
+	if p != nil {
+		if p.memory, err = listenVsock(vm.MemoryPort); err != nil {
+			logf("refusing to start: the memory's port: %v", err)
+			return 1
+		}
+	}
 	handoff, err := handoffListener(roleUID)
 	if err != nil {
 		logf("refusing to start: the relay's handoff: %v", err)
@@ -98,7 +104,7 @@ func initMain() int {
 		logf("refusing to start: %v", err)
 		return 1
 	}
-	if err := startGuard(self, person); err != nil {
+	if err := startGuard(self, p != nil); err != nil {
 		logf("refusing to start: the guard: %v", err)
 		return 1
 	}
@@ -109,8 +115,8 @@ func initMain() int {
 	}
 	cmd := exec.Command(self, "keeper")
 	cmd.Env = []string{path, vm.GuestRoleKey + "=" + key}
-	if person {
-		cmd.Env = append(cmd.Env, vm.GuestPersonEnv+"=1")
+	if p != nil {
+		cmd.Env = append(cmd.Env, vm.GuestPersonEnv+"="+strconv.FormatUint(p.pool(), 10))
 	}
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	// Born in the keeper's group, then a cgroup namespace rooted there and a
@@ -129,6 +135,13 @@ func initMain() int {
 	_ = group.Close()
 	keeper := cmd.Process.Pid
 	go giveBackCache()
+	if p != nil {
+		go func() {
+			err := keepMemory(p.memory, p.ceiling, p.booted-p.total)
+			logf("the memory the machine may hold: %v", err)
+			_ = os.WriteFile(filepath.Join(keeperGroup, "cgroup.kill"), []byte("1"), 0o644)
+		}()
+	}
 	go func() {
 		conn, err := acceptHost(end)
 		if err != nil {
@@ -346,10 +359,11 @@ func keeperCgroup() (*os.File, error) {
 	if err := os.Mkdir(keeperGroup, 0o755); err != nil {
 		return nil, err
 	}
-	total, err := memTotal()
+	info, err := meminfo("MemTotal")
 	if err != nil {
 		return nil, err
 	}
+	total := info["MemTotal"]
 	if total <= 2*guestReserve {
 		return nil, fmt.Errorf("the guest has %d bytes of memory, too few for its keeper", total)
 	}
@@ -362,18 +376,4 @@ func keeperCgroup() (*os.File, error) {
 		}
 	}
 	return os.Open(keeperGroup)
-}
-
-func memTotal() (uint64, error) {
-	raw, err := os.ReadFile("/proc/meminfo")
-	if err != nil {
-		return 0, err
-	}
-	for _, line := range strings.Split(string(raw), "\n") {
-		if rest, ok := strings.CutPrefix(line, "MemTotal:"); ok {
-			kb, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimSpace(rest), " kB"), 10, 64)
-			return kb << 10, err
-		}
-	}
-	return 0, errors.New("/proc/meminfo has no MemTotal")
 }

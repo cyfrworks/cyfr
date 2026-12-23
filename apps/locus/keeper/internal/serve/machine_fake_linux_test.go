@@ -75,6 +75,56 @@ type fakeVM struct {
 	group        *cgroup.Group
 	// left is what its end could not clear.
 	left error
+	// memory is the guest's end of its memory's connection, whose lines
+	// are holds', closed with the VM; plugged is what it has plugged beside
+	// its boot's.
+	memory  net.Conn
+	holds   chan int
+	plugged int
+}
+
+// Plug plugs what it is asked at once.
+func (f *fakeVM) Plug(mib int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.g.noPlug {
+		f.plugged = mib
+	}
+	return nil
+}
+
+func (f *fakeVM) Plugged() (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.g.slowPlug > 0 {
+		f.g.slowPlug--
+		return 0, nil
+	}
+	return f.plugged, nil
+}
+
+// ask has the guest ask to hold mib, as its first process does.
+func (f *fakeVM) ask(t *testing.T, mib int) {
+	t.Helper()
+	f.mu.Lock()
+	conn := f.memory
+	f.mu.Unlock()
+	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	if _, err := conn.Write(vm.MemoryLine(mib)); err != nil {
+		t.Fatalf("the guest's ask: %v", err)
+	}
+}
+
+// may is the host's next line: what the machine may hold.
+func (f *fakeVM) may(t *testing.T) int {
+	t.Helper()
+	select {
+	case mib := <-f.holds:
+		return mib
+	case <-time.After(5 * time.Second):
+		t.Fatal("the host did not say what the machine may hold")
+		return 0
+	}
 }
 
 func (f *fakeVM) ConnectWithin(left time.Duration) (guestControl, error) {
@@ -93,6 +143,23 @@ func (f *fakeVM) ConnectWithin(left time.Duration) (guestControl, error) {
 }
 
 func (f *fakeVM) Dial(port uint32, within time.Duration) (net.Conn, error) {
+	if port == vm.MemoryPort {
+		host, guest := net.Pipe()
+		f.mu.Lock()
+		f.memory = guest
+		f.mu.Unlock()
+		go func() {
+			lines := vm.NewMemoryLines(guest)
+			for {
+				mib, err := lines.Next()
+				if err != nil {
+					return
+				}
+				f.holds <- mib
+			}
+		}()
+		return host, nil
+	}
 	if port != vm.AttachPort {
 		return nil, fmt.Errorf("port %d", port)
 	}
@@ -115,6 +182,9 @@ func (f *fakeVM) end(how vm.Ended, cause cgroup.Cause) {
 		controls := append([]net.Conn{}, f.controls...)
 		if f.keepControls {
 			controls = nil
+		}
+		if f.memory != nil {
+			controls = append(controls, f.memory)
 		}
 		f.mu.Unlock()
 		for _, c := range controls {
@@ -202,6 +272,13 @@ func (f *fakeVM) ended() bool {
 	}
 }
 
+// ceilingOf is the most memory, in bytes, k gives a person's VM.
+func ceilingOf(k *vmKeeper) uint64 {
+	k.s.mu.Lock()
+	defer k.s.mu.Unlock()
+	return uint64(k.s.machineCeiling(nil)) << 20
+}
+
 // fakeControl is the host's end of a control connection.
 type fakeControl struct {
 	conn  net.Conn
@@ -253,6 +330,10 @@ type fakeGuest struct {
 	part map[string]*bytes.Buffer
 	// onDial, where set, runs before a dial of the attach port answers.
 	onDial func()
+	// noPlug is guests that plug nothing they are asked to.
+	noPlug bool
+	// slowPlug is how often what is plugged is read before any is there.
+	slowPlug int
 	// attached are the tokens the host presented on the attach port.
 	attached []string
 }
@@ -281,7 +362,8 @@ func (g *fakeGuest) boot(b vmBoot) (guestVM, error) {
 	if refuse != nil {
 		return nil, refuse
 	}
-	f := &fakeVM{g: g, boot: b, pid: 9000 + n, bootID: fmt.Sprintf("%08d-4b5a-4978-8796-a5b4c3d2e1f0", n), done: make(chan struct{})}
+	f := &fakeVM{g: g, boot: b, pid: 9000 + n, bootID: fmt.Sprintf("%08d-4b5a-4978-8796-a5b4c3d2e1f0", n), done: make(chan struct{}),
+		holds: make(chan int, 64)}
 	g.mu.Lock()
 	g.vms = append(g.vms, f)
 	g.routes = append(g.routes, network)

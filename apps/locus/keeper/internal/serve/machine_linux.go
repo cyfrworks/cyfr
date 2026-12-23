@@ -121,6 +121,10 @@ type guestVM interface {
 	Group() *cgroup.Group
 	Used() (cgroup.Use, error)
 	PID() int
+	// Plug and Plugged ask and read what memory it has beside its boot's
+	// (vm.Machine.Plug).
+	Plug(mib int) error
+	Plugged() (int, error)
 }
 
 // guestControl is a VM's control connection: the relay's Hello, then the
@@ -137,6 +141,7 @@ type vmBoot struct {
 	Disk, KeptRoot string
 	UID            int
 	MemoryMiB      int
+	BootMiB        int
 	VCPUs          int
 	Groups         *cgroup.Manager
 	// Route makes the VM's route, as the VMM's uid's, from its space's
@@ -173,7 +178,7 @@ func startVM(b vmBoot) (guestVM, error) {
 	if err != nil {
 		return nil, err
 	}
-	m, err := vm.Start(vm.Config{Device: device, VCPUs: b.VCPUs, MemoryMiB: b.MemoryMiB, Groups: b.Groups,
+	m, err := vm.Start(vm.Config{Device: device, VCPUs: b.VCPUs, MemoryMiB: b.MemoryMiB, BootMiB: b.BootMiB, Groups: b.Groups,
 		Disk: b.Disk, KeptRoot: b.KeptRoot, UID: b.UID, Route: b.Route, Start: b.Start})
 	if err != nil {
 		return nil, err
@@ -232,6 +237,13 @@ type machine struct {
 	sessions map[string]*spawn
 	// idleSince is when it last held no session.
 	idleSince time.Time
+	// ceiling is the most memory it may ever have, in MiB, as the setting
+	// was when it was made (machineCeiling); a change is its next VM's.
+	ceiling int
+	// settled counts what the ledger settled of its asks for memory, and
+	// tend wakes what answers them (tendMemory).
+	settled int
+	tend    chan struct{}
 	// reading says a read of its VMM's group is out.
 	reading atomic.Bool
 	// ending says its end has begun: no session joins it; done closes at
@@ -245,8 +257,9 @@ type machine struct {
 }
 
 // machineFor is the VM a session place of athanor's names, made for it
-// where the person has none standing, or only one that ends; s.mu is held.
-func (s *server) machineFor(r *role, athanor string) *machine {
+// under the ceiling most (machineCeiling) where the person has none
+// standing, or only one that ends; s.mu is held.
+func (s *server) machineFor(r *role, athanor string, most *uint64) *machine {
 	if s.vms == nil {
 		s.vms = map[string]*machine{}
 	}
@@ -254,8 +267,8 @@ func (s *server) machineFor(r *role, athanor string) *machine {
 		return m
 	}
 	m := &machine{athanor: athanor, id: randomHex(16), sessions: map[string]*spawn{}, reach: guard.ReachNone,
-		done: make(chan struct{}), prev: s.vms[athanor]}
-	m.entry = admission.NewMachine(r.spec.Name, athanor, s.machineGuest(), machineRef{m: m})
+		done: make(chan struct{}), prev: s.vms[athanor], ceiling: s.machineCeiling(most), tend: make(chan struct{}, 1)}
+	m.entry = admission.NewMachine(r.spec.Name, athanor, machineRef{m: m})
 	s.vms[athanor] = m
 	return m
 }
@@ -381,7 +394,7 @@ func (s *server) bootMachine(m *machine, at keptAt, r *role, what string) string
 	m.id = randomHex(16)
 	s.mu.Unlock()
 	routeCode := ""
-	g, err := boot(vmBoot{Disk: image, KeptRoot: s.keptRoot(), UID: at.uid, MemoryMiB: s.machineMiB(), VCPUs: s.machineVCPUs(r),
+	g, err := boot(vmBoot{Disk: image, KeptRoot: s.keptRoot(), UID: at.uid, MemoryMiB: m.ceiling, BootMiB: vm.BootMiB(m.ceiling), VCPUs: s.machineVCPUs(r),
 		Groups: r.groups, Start: s.startTool, Route: func(uid int, netns, udp, tcp, nl *os.File) (vm.Network, error) {
 			mr, err := s.guard.AdmitMachine(m.id, uid, guard.ReachNone, nil, netns, udp, tcp, nl)
 			if err != nil {
@@ -425,6 +438,7 @@ func (s *server) bootMachine(m *machine, at keptAt, r *role, what string) string
 	removed = s.removing(m.athanor)
 	s.mu.Unlock()
 	go s.watchMachine(m)
+	go s.tendMemory(m)
 	if removed {
 		s.loseMachine(m, "its person's disk is being removed")
 		return protocol.CodeUnavailable
@@ -440,19 +454,6 @@ func (s *server) bootMachine(m *machine, at keptAt, r *role, what string) string
 	s.log.Info("the VM of a person's disk of uid %d booted for %s, its VMM pid %d", at.uid, what, g.PID())
 	return ""
 }
-
-// machineMiB is a person's VM's memory: rest, all a person's work may use,
-// at most admission.GuestCeilingBytes; the host's group over every VMM
-// holds them to rest together, and each gives back by free-page reporting
-// what it frees, its page cache among it, which its first process drops
-// each second (cmd/cyfr-guest).
-func (s *server) machineMiB() int {
-	return int(max(admission.GuestBytes(s.rest)>>20, 128))
-}
-
-// machineGuest is a person's VM's memory in bytes (machineMiB), which its
-// own allowance follows (admission.MachineBytes).
-func (s *server) machineGuest() uint64 { return uint64(s.machineMiB()) << 20 }
 
 // machineVCPUs is a person's VM's processors: as many as its role's work
 // is given, or as the machine has where that is unbounded, as a person's
@@ -790,6 +791,7 @@ func (s *server) joinMachine(m *machine, sp *spawn) string {
 		return protocol.CodeGuardUnavailable
 	}
 	m.sessions[sp.id] = sp
+	m.wake()
 	s.mu.Unlock()
 	if err := s.routeToSessions(m); err != nil {
 		s.mu.Lock()
@@ -999,6 +1001,7 @@ func (s *server) guestStart(l *guestLink, sp *spawn, req *protocol.Request, at k
 			packs = req.Packs
 		}
 	}
+	s.awaitShown(l.m)
 	token := randomHex(32)
 	spawnReq := protocol.Request{V: protocol.Version, Type: protocol.TypeSpawn, ID: randomHex(16), Place: place,
 		Pool: vm.GuestPool, Argv: req.Argv, Env: req.Env, Rlimits: req.Rlimits, Control: req.Control,
@@ -1169,14 +1172,14 @@ func (s *server) homeInMachine(c *client, req *protocol.Request, at keptAt) {
 // other idle work in its place. The hold names the VM as a place does, so
 // one not yet booted is not let go meanwhile. Where it is not admitted, it
 // is placed alone, on its own allowance, and waited for as a start waits.
-// Its person's ceiling is a session's place's, which a folder's operation
-// names none of: their VM counts toward it at their every session, as any
-// VM does. A VM not yet admitted that waits for room for one of the
-// person's sessions, or for another folder's operation, refuses this one as
-// no room. It answers the code the operation is refused with.
+// The operation names its person's ceiling as a session's place does, which
+// a VM made for it is held to. A VM not yet admitted that waits for room
+// for one of the person's sessions, or for another folder's operation,
+// refuses this one as no room. It answers the code the operation is refused
+// with.
 func (s *server) holdMachine(r *role, at keptAt, req *protocol.Request) (*machine, string) {
 	s.mu.Lock()
-	m := s.machineFor(r, at.athanor)
+	m := s.machineFor(r, at.athanor, req.AthanorMax)
 	m.places++
 	s.ledger.Hold(m.entry)
 	if m.entry.Admitted() {
@@ -1582,7 +1585,7 @@ func (s *server) readGuest(sp *spawn, clock func() time.Time) {
 	// enters the ledger, a counter or a report beyond what it holds. Its
 	// processor time is held to what a reading's number can be here, and
 	// to its VMM's by the ledger (Ledger.Read).
-	bytes := min(answer.Bytes, s.machineGuest())
+	bytes := min(answer.Bytes, uint64(sp.machine.ceiling)<<20)
 	cpu := min(answer.CPUUs, wirejson.MaxSafeInteger)
 	at := clock()
 	s.mu.Lock()

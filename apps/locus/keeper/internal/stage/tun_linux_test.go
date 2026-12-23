@@ -63,7 +63,7 @@ func tunSpace(t *testing.T) {
 	if err := unix.Mount("space-dev", Root+"/dev", "tmpfs", unix.MS_NOSUID, "mode=0755,size=64k"); err != nil {
 		t.Fatal(err)
 	}
-	if err := buildDev(false, true); err != nil {
+	if err := buildDev(false, true, 0); err != nil {
 		t.Fatalf("the space's /dev: %v", err)
 	}
 	info, err := os.Lstat(Root + "/dev/net/tun")
@@ -85,5 +85,16 @@ func tunSpace(t *testing.T) {
 	}
 	if _, err := os.Lstat(Root + "/dev/tun"); !os.IsNotExist(err) {
 		t.Fatalf("the space holds a /dev/tun: %v", err)
+	}
+}
+
+// A scratch folder on a machine that grows holds half of what the machine
+// may grow to, as one on any other holds half the machine's memory.
+func TestAScratchFolderIsSizedByWhatTheMachineMayGrowTo(t *testing.T) {
+	if got := scratchOpts(8 << 30); got != "mode=1777,size=4294967296" {
+		t.Fatal(got)
+	}
+	if got := scratchOpts(0); got != "mode=1777" {
+		t.Fatal(got)
 	}
 }
