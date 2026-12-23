@@ -222,11 +222,12 @@ func TestThePoolIsSlowedFurtherOnBeforeAVMMayHoldMore(t *testing.T) {
 	f.used = 500 * mib
 	f.mu.Unlock()
 	moveClock(t, time.Second)
-	k.s.read()()
-	k.s.slowPool()
-	if got := bound.Load(); got != work-admission.GrowSpareBytes {
-		t.Fatalf("a VM that took little of what it may hold: the pool is slowed beyond %d MiB", got/mib)
-	}
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() { k.s.reader(stop); close(stopped) }()
+	t.Cleanup(func() { close(stop); <-stopped })
+	vmEventually(t, "the pool's bound after a VM took little of what it may hold", func() bool {
+		return bound.Load() == work-admission.GrowSpareBytes
+	})
 }
 
 // Where the pool's bound cannot be written for a while it is said once, and
