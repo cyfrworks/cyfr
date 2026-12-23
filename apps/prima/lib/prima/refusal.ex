@@ -821,9 +821,7 @@ defmodule Prima.Refusal do
   # before it ends anything (`Aqua.Runner`).
   defp row(:background_unsaved),
     do:
-      {:unavailable,
-       "What still runs in the background could not be saved as ended, so nothing was " <>
-         "stopped. Try again."}
+      {:unavailable, "What still runs in the background could not be saved as ended. Try again."}
 
   # The runner's queue is full: the one `:busy`. A live peer holding the
   # thread is `:held_elsewhere`.

@@ -978,12 +978,9 @@ defmodule Aqua.Runner do
       :ok ->
         by = %{"stopped_by" => ctx.user_id}
 
-        with {:ok, state} <- said_over(state, :stopped),
-             {:ok, state} <- cancel_work(state, Tape.stopped(), :person, by) do
-          {:reply, {:ok, []}, closed(state, :stopped)}
-        else
+        case cancel_work(state, Tape.stopped(), :person, by) do
+          {:ok, state} -> stop_program(state, [])
           {:error, reason, state} -> {:stop, :normal, {:error, reason}, retire_runtime(state)}
-          refused -> {:reply, refused, state}
         end
 
       refusal ->
@@ -1642,9 +1639,9 @@ defmodule Aqua.Runner do
   defp handle_owned_info(%Notify{kind: :athanor_changed}, state) do
     case Athanors.get(state.instance, state.athanor_id) do
       {:ok, %{status: "archived"}} ->
-        with {:ok, state} <- said_over(state, :archived),
-             {:ok, state} <- cancel_work(state, "the athanor was archived", :person) do
-          {:stop, :normal, closed(state, :archived)}
+        with {:ok, cut} <- cancel_work(state, "the athanor was archived", :person),
+             {:ok, over} <- said_over(cut, :archived) do
+          {:stop, :normal, closed(over, :archived)}
         else
           _refused -> {:stop, :normal, retire_runtime(state)}
         end
@@ -1815,11 +1812,10 @@ defmodule Aqua.Runner do
   # The turns this runner holds are stopped here, and then the descendants
   # their ends settled; the caller stops the rest (`stop_cancelled/2`).
   defp stop_work(state, ctx) do
-    with {:ok, state} <- said_over(state, :stopped),
-         {:ok, %{cancelled: cancelled}} <- Tape.stop_work(ctx, state.id),
+    with {:ok, %{cancelled: cancelled}} <- Tape.stop_work(ctx, state.id),
          {own, elsewhere} = Enum.split_with(cancelled, &(&1.thread_id == state.id)),
          {:ok, stopped} <- stop_entries(state, own) |> settled_after(state.instance, own) do
-      {:reply, {:ok, elsewhere}, stopped |> drop_pages(Tape.stopped()) |> closed(:stopped)}
+      stopped |> drop_pages(Tape.stopped()) |> stop_program(elsewhere)
     else
       # A runtime that could not stop what it held retires, as does one
       # whose opening lost its slot while the stop ran, which wrote none of
@@ -1832,6 +1828,15 @@ defmodule Aqua.Runner do
 
       {:error, reason} ->
         {:reply, {:error, reason}, state}
+    end
+  end
+
+  # What the thread's program has running goes last: its turns' stop refused, it
+  # is as it was; its own refused, it runs on and the Stop is pressed again.
+  defp stop_program(state, elsewhere) do
+    case said_over(state, :stopped) do
+      {:ok, over} -> {:reply, {:ok, elsewhere}, closed(over, :stopped)}
+      {:error, _unsaved} = refused -> {:reply, refused, state}
     end
   end
 

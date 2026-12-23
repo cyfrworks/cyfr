@@ -8859,6 +8859,64 @@ defmodule Aqua.ProgramTest do
     end
 
     @tag :capture_log
+    test "is still the thread's where only its turn could be stopped: it is pressed again",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      _first = left_running!(ctx, thread, row, fake)
+      own = own_work!(ctx, thread, row, fake)
+      say(fake, row, said(own, "msg_2", "It runs."))
+      at_rest!(ctx, thread, own)
+
+      unforgotten!(fn ->
+        assert Aqua.Runner.stop_turn(ctx, thread.id) == {:error, :background_unsaved}
+        assert {:ok, %{status: "cancelled"}} = Tape.turn(ctx, own.id)
+        assert recorded(thread) == @left
+      end)
+
+      assert :ok = Aqua.Runner.stop_turn(ctx, thread.id)
+      no_session!(fake, row)
+      assert behind(ctx, thread) == []
+      assert [_line] = Enum.filter(thread_says(ctx, thread), &(&1 =~ "npm run dev"))
+    end
+
+    # What the thread's row says still runs, whether or not a runner is there.
+    defp recorded(thread),
+      do: Tape.behind(Arca.Repo.get(Arca.Schemas.Thread, thread.id))
+
+    # The runner that may not end the turn goes, and its thread's program with it.
+    for how <- [:stop, :archive] do
+      @tag :capture_log
+      test "is not said to be stopped where the turn on it could not be (#{how}): its runner's " <>
+             "next start finds it",
+           %{ctx: ctx, thread: thread, row: row, fake: fake} do
+        _first = left_running!(ctx, thread, row, fake)
+        own = own_work!(ctx, thread, row, fake)
+        say(fake, row, said(own, "msg_2", "It runs."))
+        at_rest!(ctx, thread, own)
+        watch = Process.monitor(Aqua.Runner.whereis(ctx.instance, thread.id))
+
+        refuse_end!(own.id)
+        cut!(unquote(how), ctx, thread)
+        assert_receive {:DOWN, ^watch, :process, _runner, :normal}, 10_000
+        allow_end!()
+
+        no_session!(fake, row)
+        assert recorded(thread) == @left
+        refute Enum.any?(thread_says(ctx, thread), &(&1 =~ "npm run dev"))
+      end
+    end
+
+    defp cut!(:stop, ctx, thread),
+      do: assert({:error, _refused} = Aqua.Runner.stop_turn(ctx, thread.id))
+
+    # As a person's denial archives it.
+    defp cut!(:archive, ctx, _thread) do
+      from(a in Arca.Schemas.Athanor, where: a.id == ^ctx.athanor_id)
+      |> Arca.Repo.update_all(set: [status: "archived"])
+
+      Sanctum.Notify.broadcast(ctx.instance, ctx.athanor_id, :athanor_changed)
+    end
+
+    @tag :capture_log
     test "is not ended for another brain where that cannot be saved: the turn says so",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       _first = left_running!(ctx, thread, row, fake)
@@ -9327,6 +9385,31 @@ defmodule Aqua.ProgramTest do
       assert [%{turn_id: ^woken} | stopped] = request_replies(ctx, room, request)
       assert Enum.all?(stopped, &is_nil(&1.turn_id))
       assert {:ok, []} = Tape.open_turns(ctx, room.id)
+    end
+
+    @tag :capture_log
+    test "a crew member's work whose turn a Stop may not end runs on, and the next Stop ends both",
+         %{ctx: ctx, thread: room, row: row, fake: fake} do
+      {_request, child} = asked!(ctx, room, "Build this.")
+      started!(fake, row)
+      _opening = sent()
+      job_done!(ctx, child, row, fake, "Building.", ["build"])
+      own = own_work!(ctx, child, row, fake)
+      say(fake, row, said(own, "msg_2", "Half of it is built."))
+      at_rest!(ctx, child, own)
+
+      refuse_end!(own.id)
+      assert {:error, _refused} = Aqua.Runner.stop_turn(ctx, child.id)
+      allow_end!()
+      assert [_one] = running_sessions(fake, row)
+      assert behind(ctx, child) == ["build"]
+      refute Enum.any?(thread_says(ctx, child), &(&1 =~ "in the background"))
+
+      assert :ok = Aqua.Runner.stop_turn(ctx, child.id)
+      ended!(ctx, own.id, "cancelled")
+      no_session!(fake, row)
+      assert behind(ctx, child) == []
+      assert "What still ran in the background was stopped: build." in thread_says(ctx, child)
     end
 
     test "a crew member's later turn that finds nothing of its own wakes nobody",
