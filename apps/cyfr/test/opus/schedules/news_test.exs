@@ -146,7 +146,10 @@ defmodule Opus.Schedules.NewsTest do
 
     # The run ended and its answer was kept; the server died before the
     # occurrence was ended, and the next one ends it.
-    test "ends alike when its server died before writing the end", %{ctx: ctx} do
+    test "ends alike, and is said to have, when its server died before writing the end",
+         %{ctx: ctx} do
+      hear_ends!()
+
       for {name, answer, state, change} <- [
             {"news", %{"ok" => %{"news" => "red on main"}}, "completed", nil},
             {"quiet", %{"ok" => %{"news" => nil}}, "completed", nil},
@@ -169,6 +172,8 @@ defmodule Opus.Schedules.NewsTest do
           end)
 
         assert occurrence.state == state
+        said = {String.to_existing_atom(state), occurrence.id, occurrence.execution_id}
+        assert ends_said() == [said]
         ended = summary(ctx, row)
         crashed!(row, occurrence)
 
@@ -180,6 +185,8 @@ defmodule Opus.Schedules.NewsTest do
 
         assert {name, occurrence(ctx, occurrence.id).state} == {name, state}
         assert {name, summary(ctx, row)} == {name, ended}
+        # Said as the end it stands in for was, and by one restart alone.
+        assert {name, ends_said()} == {name, [said]}
         stop_supervised!(ScriptedWorker)
       end
     end
@@ -315,6 +322,26 @@ defmodule Opus.Schedules.NewsTest do
     {:ok, row} = ScheduleOccurrences.get(actor(ctx), id)
     row
   end
+
+  # What `:completed` and `:failed` said of runs' ends since last asked.
+  defp ends_said do
+    receive do
+      {:end_said, said} -> [said | ends_said()]
+    after
+      0 -> []
+    end
+  end
+
+  defp hear_ends! do
+    id = {__MODULE__, make_ref()}
+    events = for end_said <- [:completed, :failed], do: [:cyfr, :schedules, end_said]
+    :ok = :telemetry.attach_many(id, events, &__MODULE__.heard/4, self())
+    on_exit(fn -> :telemetry.detach(id) end)
+  end
+
+  @doc false
+  def heard([_, _, said], _measured, meta, test),
+    do: send(test, {:end_said, {said, meta.occurrence_id, meta.execution_id}})
 
   # What waits to be told, and what was told last.
   defp news(ctx, row) do

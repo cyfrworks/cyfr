@@ -105,7 +105,7 @@ defmodule Arca.ScheduleOccurrences do
   A `once` schedule's due time fires however late it is, under either
   policy, and the cursor clears: nothing of it is due again, and the
   write that records that occurrence's end removes the row
-  (`Arca.CronSchedule.record_run/5`): the occurrence records that it was
+  (`Arca.CronSchedule.record_run/4`): the occurrence records that it was
   claimed as a once fire (`once`).
 
   A due time older than the bound at claim was missed. Under `skip` it
@@ -418,7 +418,7 @@ defmodule Arca.ScheduleOccurrences do
   `also:` (optional) is the higher owner's closure (`ARCHITECTURE.md`
   §4.4), run in the same transaction once the statement moved the row,
   and handed the occurrence as it now stands. It writes what follows from
-  the end (`Arca.CronSchedule.record_run/5`), so both land together or
+  the end (`Arca.CronSchedule.record_run/4`), so both land together or
   not at all. It answers `:ok`, or `{:error, reason}`, which
   rolls the finish back and is answered as it is; any other answer
   raises `ArgumentError`, which rolls it back too.

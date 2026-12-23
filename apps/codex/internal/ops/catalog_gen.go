@@ -16677,7 +16677,10 @@ type ScheduleCreateAnswer struct {
 	LastExecutionId *string `json:"last_execution_id"`
 	RunCount        Int     `json:"run_count"`
 	ErrorCount      Int     `json:"error_count"`
-	LastError       *string `json:"last_error"`
+	// What the last run that failed said
+	LastError *string `json:"last_error"`
+	// Why its reagent's news was told nobody, until it tells again or its person deals with it
+	Untold *string `json:"untold"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
 	// ISO 8601
@@ -16762,7 +16765,10 @@ type ScheduleGetAnswer struct {
 	LastExecutionId *string `json:"last_execution_id"`
 	RunCount        Int     `json:"run_count"`
 	ErrorCount      Int     `json:"error_count"`
-	LastError       *string `json:"last_error"`
+	// What the last run that failed said
+	LastError *string `json:"last_error"`
+	// Why its reagent's news was told nobody, until it tells again or its person deals with it
+	Untold *string `json:"untold"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
 	// ISO 8601
@@ -16847,7 +16853,10 @@ type ScheduleListAnswerSchedulesItem struct {
 	LastExecutionId *string `json:"last_execution_id"`
 	RunCount        Int     `json:"run_count"`
 	ErrorCount      Int     `json:"error_count"`
-	LastError       *string `json:"last_error"`
+	// What the last run that failed said
+	LastError *string `json:"last_error"`
+	// Why its reagent's news was told nobody, until it tells again or its person deals with it
+	Untold *string `json:"untold"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
 	// ISO 8601
@@ -16914,7 +16923,10 @@ type SchedulePauseAnswer struct {
 	LastExecutionId *string `json:"last_execution_id"`
 	RunCount        Int     `json:"run_count"`
 	ErrorCount      Int     `json:"error_count"`
-	LastError       *string `json:"last_error"`
+	// What the last run that failed said
+	LastError *string `json:"last_error"`
+	// Why its reagent's news was told nobody, until it tells again or its person deals with it
+	Untold *string `json:"untold"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
 	// ISO 8601
@@ -16958,34 +16970,38 @@ func (value *SchedulePauseAnswerMissedRuns) UnmarshalJSON(data []byte) error {
 
 // ScheduleReResolveAnswer is what schedule.re_resolve answers.
 type ScheduleReResolveAnswer struct {
-	ScheduleId        string  `json:"schedule_id"`
-	Name              string  `json:"name"`
-	CronExpression    string  `json:"cron_expression"`
-	Once              bool    `json:"once"`
-	Wake              bool    `json:"wake"`
-	Maker             *string `json:"maker"`
-	ThreadId          *string `json:"thread_id"`
-	Reference         string  `json:"reference"`
-	ResolvedReference string  `json:"resolved_reference"`
+	ScheduleId        string         `json:"schedule_id"`
+	Name              string         `json:"name"`
+	CronExpression    Field[string]  `json:"cron_expression,omitzero"`
+	Once              Field[bool]    `json:"once,omitzero"`
+	Wake              Field[bool]    `json:"wake,omitzero"`
+	Maker             Field[*string] `json:"maker,omitzero"`
+	ThreadId          Field[*string] `json:"thread_id,omitzero"`
+	Reference         Field[string]  `json:"reference,omitzero"`
+	ResolvedReference Field[string]  `json:"resolved_reference,omitzero"`
 	// The schedule's definition as read
-	Definition   string                             `json:"definition"`
-	Input        json.RawMessage                    `json:"input"`
-	Status       ScheduleReResolveAnswerStatus      `json:"status"`
-	Concurrency  ScheduleReResolveAnswerConcurrency `json:"concurrency"`
-	MissedRuns   ScheduleReResolveAnswerMissedRuns  `json:"missed_runs"`
-	CatchUpLimit *Int                               `json:"catch_up_limit"`
+	Definition   Field[string]                             `json:"definition,omitzero"`
+	Input        Field[json.RawMessage]                    `json:"input,omitzero"`
+	Status       Field[ScheduleReResolveAnswerStatus]      `json:"status,omitzero"`
+	Concurrency  Field[ScheduleReResolveAnswerConcurrency] `json:"concurrency,omitzero"`
+	MissedRuns   Field[ScheduleReResolveAnswerMissedRuns]  `json:"missed_runs,omitzero"`
+	CatchUpLimit Field[*Int]                               `json:"catch_up_limit,omitzero"`
 	// ISO 8601
-	NextRunAt *string `json:"next_run_at"`
+	NextRunAt Field[*string] `json:"next_run_at,omitzero"`
 	// ISO 8601
-	LastRunAt       *string `json:"last_run_at"`
-	LastExecutionId *string `json:"last_execution_id"`
-	RunCount        Int     `json:"run_count"`
-	ErrorCount      Int     `json:"error_count"`
-	LastError       *string `json:"last_error"`
+	LastRunAt       Field[*string] `json:"last_run_at,omitzero"`
+	LastExecutionId Field[*string] `json:"last_execution_id,omitzero"`
+	RunCount        Field[Int]     `json:"run_count,omitzero"`
+	ErrorCount      Field[Int]     `json:"error_count,omitzero"`
+	// What the last run that failed said
+	LastError Field[*string] `json:"last_error,omitzero"`
+	// Why its reagent's news was told nobody, until it tells again or its person deals with it
+	Untold Field[*string] `json:"untold,omitzero"`
 	// ISO 8601
-	CreatedAt string `json:"created_at"`
+	CreatedAt Field[string] `json:"created_at,omitzero"`
 	// ISO 8601
-	UpdatedAt string `json:"updated_at"`
+	UpdatedAt Field[string] `json:"updated_at,omitzero"`
+	Deleted   Field[bool]   `json:"deleted,omitzero"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -17048,7 +17064,10 @@ type ScheduleResumeAnswer struct {
 	LastExecutionId *string `json:"last_execution_id"`
 	RunCount        Int     `json:"run_count"`
 	ErrorCount      Int     `json:"error_count"`
-	LastError       *string `json:"last_error"`
+	// What the last run that failed said
+	LastError *string `json:"last_error"`
+	// Why its reagent's news was told nobody, until it tells again or its person deals with it
+	Untold *string `json:"untold"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
 	// ISO 8601
@@ -17092,34 +17111,38 @@ func (value *ScheduleResumeAnswerMissedRuns) UnmarshalJSON(data []byte) error {
 
 // ScheduleUpdateAnswer is what schedule.update answers.
 type ScheduleUpdateAnswer struct {
-	ScheduleId        string  `json:"schedule_id"`
-	Name              string  `json:"name"`
-	CronExpression    string  `json:"cron_expression"`
-	Once              bool    `json:"once"`
-	Wake              bool    `json:"wake"`
-	Maker             *string `json:"maker"`
-	ThreadId          *string `json:"thread_id"`
-	Reference         string  `json:"reference"`
-	ResolvedReference string  `json:"resolved_reference"`
+	ScheduleId        string         `json:"schedule_id"`
+	Name              string         `json:"name"`
+	CronExpression    Field[string]  `json:"cron_expression,omitzero"`
+	Once              Field[bool]    `json:"once,omitzero"`
+	Wake              Field[bool]    `json:"wake,omitzero"`
+	Maker             Field[*string] `json:"maker,omitzero"`
+	ThreadId          Field[*string] `json:"thread_id,omitzero"`
+	Reference         Field[string]  `json:"reference,omitzero"`
+	ResolvedReference Field[string]  `json:"resolved_reference,omitzero"`
 	// The schedule's definition as read
-	Definition   string                          `json:"definition"`
-	Input        json.RawMessage                 `json:"input"`
-	Status       ScheduleUpdateAnswerStatus      `json:"status"`
-	Concurrency  ScheduleUpdateAnswerConcurrency `json:"concurrency"`
-	MissedRuns   ScheduleUpdateAnswerMissedRuns  `json:"missed_runs"`
-	CatchUpLimit *Int                            `json:"catch_up_limit"`
+	Definition   Field[string]                          `json:"definition,omitzero"`
+	Input        Field[json.RawMessage]                 `json:"input,omitzero"`
+	Status       Field[ScheduleUpdateAnswerStatus]      `json:"status,omitzero"`
+	Concurrency  Field[ScheduleUpdateAnswerConcurrency] `json:"concurrency,omitzero"`
+	MissedRuns   Field[ScheduleUpdateAnswerMissedRuns]  `json:"missed_runs,omitzero"`
+	CatchUpLimit Field[*Int]                            `json:"catch_up_limit,omitzero"`
 	// ISO 8601
-	NextRunAt *string `json:"next_run_at"`
+	NextRunAt Field[*string] `json:"next_run_at,omitzero"`
 	// ISO 8601
-	LastRunAt       *string `json:"last_run_at"`
-	LastExecutionId *string `json:"last_execution_id"`
-	RunCount        Int     `json:"run_count"`
-	ErrorCount      Int     `json:"error_count"`
-	LastError       *string `json:"last_error"`
+	LastRunAt       Field[*string] `json:"last_run_at,omitzero"`
+	LastExecutionId Field[*string] `json:"last_execution_id,omitzero"`
+	RunCount        Field[Int]     `json:"run_count,omitzero"`
+	ErrorCount      Field[Int]     `json:"error_count,omitzero"`
+	// What the last run that failed said
+	LastError Field[*string] `json:"last_error,omitzero"`
+	// Why its reagent's news was told nobody, until it tells again or its person deals with it
+	Untold Field[*string] `json:"untold,omitzero"`
 	// ISO 8601
-	CreatedAt string `json:"created_at"`
+	CreatedAt Field[string] `json:"created_at,omitzero"`
 	// ISO 8601
-	UpdatedAt string `json:"updated_at"`
+	UpdatedAt Field[string] `json:"updated_at,omitzero"`
+	Deleted   Field[bool]   `json:"deleted,omitzero"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -18995,7 +19018,7 @@ type ThreadEventsAnswerMessagesItem struct {
 	Content string  `json:"content"`
 	Status  *string `json:"status"`
 	SentBy  string  `json:"sent_by"`
-	// Whether its words came from outside: what a schedule's reagent found
+	// Whether it holds words from outside: what a schedule's reagent found, its own or quoted
 	Outside   bool                                   `json:"outside"`
 	ReplyTo   *string                                `json:"reply_to"`
 	Outcome   *ThreadEventsAnswerMessagesItemOutcome `json:"outcome"`
@@ -19185,7 +19208,7 @@ type ThreadSearchAnswerResultsItem struct {
 	Message string `json:"message"`
 	Seq     Int    `json:"seq"`
 	By      string `json:"by"`
-	// Whether its words came from outside: what a schedule's reagent found
+	// Whether it holds words from outside: what a schedule's reagent found, its own or quoted
 	Outside bool `json:"outside"`
 	// ISO 8601
 	At      string `json:"at"`

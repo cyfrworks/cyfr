@@ -216,6 +216,7 @@ defmodule PrismWeb.SchedulesLive do
       |> assign(:focused_id, nil)
       |> assign(:offered, false)
       |> assign(:asked_by_turn, nil)
+      |> assign(:told_in, nil)
       |> assign(:facts, nil)
       # The row Manage opened; what the last press answered in a row,
       # `%{at: id, kind: :refused | :said, lines: [words]}`; and the row
@@ -306,8 +307,19 @@ defmodule PrismWeb.SchedulesLive do
     with refused when refused == %{} <- refusals(socket, params),
          args = update_args(socket, sched, params, cron_of(socket, params)),
          {:ok, saved} <- call_tool(socket, "schedule.update", args) do
-      # The saved schedule is marked where it stands.
-      {:noreply, stands_made(socket, saved, params)}
+      case saved do
+        # One of one time that the edit left with nothing more to do.
+        %{deleted: true, name: name} ->
+          {:noreply,
+           socket
+           |> close_form()
+           |> fetch_schedules()
+           |> put_flash(:info, "The schedule #{name} had nothing left to do and is gone")}
+
+        # The saved schedule is marked where it stands.
+        _stands ->
+          {:noreply, stands_made(socket, saved, params)}
+      end
     else
       %{} = refused -> {:noreply, assign(socket, :refused, refused)}
       {:error, :schedule_changed} -> {:noreply, reopen(socket, sched)}
@@ -374,7 +386,7 @@ defmodule PrismWeb.SchedulesLive do
   end
 
   def handle_event("refresh", _params, socket) do
-    {:noreply, socket |> pressed() |> fetch_schedules() |> fetch_feeds()}
+    {:noreply, socket |> pressed() |> fetch_schedules() |> fetch_feeds() |> refetch_facts()}
   end
 
   @impl true
@@ -442,6 +454,7 @@ defmodule PrismWeb.SchedulesLive do
         cron_preset: preset,
         cron_custom: cron,
         asked_by_turn: params["asked_by_turn"],
+        told_in: asked_in(socket, params["asked_by_turn"]),
         facts: nil,
         form: to_form(form)
       )
@@ -450,6 +463,17 @@ defmodule PrismWeb.SchedulesLive do
   end
 
   defp open_new(socket, _params), do: socket
+
+  # The workspace thread a schedule the turn asked for is made for, nil for
+  # the daily thread; a turn the save would refuse has none.
+  defp asked_in(socket, turn) when is_binary(turn) do
+    case Opus.schedule_asked_in(socket.assigns.context, turn) do
+      {:ok, thread_id} -> thread_id
+      {:error, _refused} -> nil
+    end
+  end
+
+  defp asked_in(_socket, _none), do: nil
 
   defp focused_id(id) when is_binary(id) and id != "", do: id
   defp focused_id(_id), do: nil
@@ -465,8 +489,14 @@ defmodule PrismWeb.SchedulesLive do
      |> assign(:loading, false)}
   end
 
-  def handle_info(%Cyfr.Bus.Schedules{}, socket) do
-    {:noreply, fetch_schedules(socket)}
+  # The schedule being edited moved: a run may have spent an answer its
+  # form shows, or its person given one on a card.
+  def handle_info(%Cyfr.Bus.Schedules{schedule_id: id}, socket) do
+    socket = fetch_schedules(socket)
+    editing = socket.assigns.editing
+
+    {:noreply,
+     if(editing && f(editing, :schedule_id) == id, do: refetch_facts(socket), else: socket)}
   end
 
   # A feed's result was accepted: its last result time moved.
@@ -485,7 +515,7 @@ defmodule PrismWeb.SchedulesLive do
 
   # Refresh the reagent dropdown when the registry changes, whatever changed it
   def handle_info(%Cyfr.Bus.Entries{}, socket) do
-    {:noreply, socket |> fetch_reagents() |> assign(:facts, nil) |> fetch_facts()}
+    {:noreply, socket |> fetch_reagents() |> refetch_facts()}
   end
 
   def handle_info(msg, socket) do
@@ -535,6 +565,7 @@ defmodule PrismWeb.SchedulesLive do
       cron_preset: "",
       cron_custom: "",
       asked_by_turn: nil,
+      told_in: nil,
       facts: nil,
       form: to_form(@empty_form)
     )
@@ -552,6 +583,7 @@ defmodule PrismWeb.SchedulesLive do
       refused: %{},
       cron_preset: preset,
       cron_custom: cron,
+      told_in: f(sched, :thread_id),
       facts: nil,
       form: to_form(edit_params(sched))
     )
@@ -880,6 +912,9 @@ defmodule PrismWeb.SchedulesLive do
       _another -> assign(socket, :facts, facts(socket, ref))
     end
   end
+
+  # The same read again, what the person chose and typed left as it is.
+  defp refetch_facts(socket), do: socket |> assign(:facts, nil) |> fetch_facts()
 
   defp facts(_socket, ""), do: nil
 
@@ -1318,7 +1353,7 @@ defmodule PrismWeb.SchedulesLive do
   defp errors_words(count), do: "#{count} errors"
 
   defp wake_hint(room) do
-    thread = if room, do: "the thread that asked for this", else: "your daily thread"
+    thread = if room, do: "the thread that asked for this", else: "that day's daily thread"
 
     "It is told in #{thread} once nothing else runs there, the newest only, " <>
       "and starts one turn. No news, no turn."
@@ -1471,7 +1506,7 @@ defmodule PrismWeb.SchedulesLive do
             :if={tells_news?(@facts, @form.params)}
             label="Wake Aqua when it finds news"
             for="schedule-wake"
-            hint={wake_hint(@asked_by_turn || (@editing && f(@editing, :thread_id)))}
+            hint={wake_hint(@told_in)}
             refusal={@refused[:wake]}
           >
             <input type="hidden" name="wake" value="false" />
@@ -1755,6 +1790,13 @@ defmodule PrismWeb.SchedulesLive do
                   Delete
                 </.button>
               </div>
+              <p
+                :if={f(sched, :untold)}
+                class="text-note text-status-error [overflow-wrap:anywhere]"
+                data-test="schedule-untold"
+              >
+                <.said_line id={"untold-#{f(sched, :schedule_id)}"} line={f(sched, :untold)} />
+              </p>
               <p
                 :if={f(sched, :last_error)}
                 class="text-note text-status-error [overflow-wrap:anywhere]"

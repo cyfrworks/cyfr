@@ -1162,7 +1162,7 @@ defmodule Opus.Schedules.Scheduler do
           "and its run ended without it: #{state}"
       )
 
-      end_occurrence(instance, occurrence, occurrence.claimed_by, run, state, reason, news)
+      end_occurrence(instance, occurrence, occurrence.claimed_by, run, state, reason, news: news)
     end
   end
 
@@ -1237,26 +1237,16 @@ defmodule Opus.Schedules.Scheduler do
             "active — not run"
         )
 
-        # The occurrence ends with its schedule's summary, so one that is
-        # another opening's now records no error and announces no failure.
         # One this opening re-took and did not end is left open.
-        ended =
+        left_open_unless_ended(
+          state,
+          instance,
           fail_recovered(
             occurrence,
             "Athanor or creator no longer active — run skipped",
             generation
           )
-
-        if ended != nil and not refused?(ended),
-          do:
-            emit_schedule_failed(
-              schedule,
-              context_of(instance, schedule),
-              "athanor_or_creator_inactive",
-              occurrence
-            )
-
-        left_open_unless_ended(state, instance, ended)
+        )
 
       not_run ->
         left_open_unless_ended(
@@ -1639,6 +1629,7 @@ defmodule Opus.Schedules.Scheduler do
           ref: ref,
           schedule_id: schedule.id,
           occurrence_id: occurrence.id,
+          scheduled_for: occurrence.scheduled_for,
           execution_id: execution_id,
           athanor_id: occurrence.athanor_id,
           generation: generation,
@@ -1665,11 +1656,8 @@ defmodule Opus.Schedules.Scheduler do
               claimant(ctx.instance),
               execution_id,
               "failed",
-              Sanctum.Refusals.render(:unavailable)
+              :unavailable
             )
-
-          unless refused?(ended),
-            do: emit_schedule_failed(schedule, ctx, {:spawn_failed, reason}, occurrence)
 
           schedule_timer(
             ctx.instance,
@@ -1765,15 +1753,13 @@ defmodule Opus.Schedules.Scheduler do
         claimant(ctx.instance),
         execution_id,
         "failed",
-        Sanctum.Refusals.render(reason)
+        reason
       )
 
     unless refused?(ended) do
       Logger.warning(
         "[Opus.Schedules.Scheduler] feed #{schedule.id} seq not claimed (#{inspect(reason)}) — not run"
       )
-
-      emit_schedule_failed(schedule, ctx, reason, occurrence)
     end
 
     left_to_recovery_unless_ended(ended)
@@ -1848,7 +1834,6 @@ defmodule Opus.Schedules.Scheduler do
             call_id: call_id,
             request_id: request_id,
             execution_id: execution_id,
-            reference: exec_reference,
             duration_ms: duration_ms
           }
 
@@ -1861,7 +1846,10 @@ defmodule Opus.Schedules.Scheduler do
             routed_to: Opus.service()
           }
 
-          case complete(ctx.instance, occurrence, execution_id, news) do
+          case complete(ctx.instance, occurrence, execution_id, news, %{
+                 request_id: request_id,
+                 duration_ms: duration_ms
+               }) do
             {:error, :stale} ->
               # Another opening's occurrence now: this fire's decision is
               # still closed, and nothing else is written or announced.
@@ -1876,22 +1864,6 @@ defmodule Opus.Schedules.Scheduler do
 
             finished ->
               Sanctum.Decisions.close(ctx, call_id, closed)
-
-              :telemetry.execute(
-                [:cyfr, :schedules, :completed],
-                %{system_time: System.system_time(), duration_ms: duration_ms},
-                %{
-                  request_id: request_id,
-                  schedule_id: schedule.id,
-                  kind: schedule.kind,
-                  occurrence_id: occurrence.id,
-                  reference: exec_reference,
-                  execution_id: execution_id,
-                  instance: ctx.instance,
-                  athanor_id: ctx.athanor_id,
-                  user_id: ctx.user_id
-                }
-              )
 
               Logger.debug(
                 "[Opus.Schedules.Scheduler] schedule #{schedule.id} completed (#{execution_id})"
@@ -1929,7 +1901,7 @@ defmodule Opus.Schedules.Scheduler do
               claimant(ctx.instance),
               execution_id,
               "failed",
-              Sanctum.Refusals.render(reason)
+              reason
             )
 
           Sanctum.Decisions.close(ctx, call_id, %{
@@ -1941,14 +1913,6 @@ defmodule Opus.Schedules.Scheduler do
           unless refused?(ended) do
             Logger.warning(
               "[Opus.Schedules.Scheduler] schedule #{schedule.id} failed: #{inspect(reason)}"
-            )
-
-            emit_schedule_failed(
-              schedule,
-              ctx,
-              run_refusal(ctx, execution_id, reason),
-              occurrence,
-              execution_id
             )
           end
 
@@ -2007,7 +1971,7 @@ defmodule Opus.Schedules.Scheduler do
             claimant(ctx.instance),
             fired.execution_id,
             "failed",
-            Sanctum.Refusals.render(reason)
+            reason
           )
 
         unless refused?(ended) do
@@ -2015,8 +1979,6 @@ defmodule Opus.Schedules.Scheduler do
             "[Opus.Schedules.Scheduler] feed #{schedule.id} seq #{feed.seq} failed: " <>
               Sanctum.Refusals.render(reason)
           )
-
-          emit_schedule_failed(schedule, ctx, reason, occurrence, fired.execution_id)
         end
 
         left_to_recovery_unless_ended(ended)
@@ -2029,15 +1991,13 @@ defmodule Opus.Schedules.Scheduler do
             claimant(ctx.instance),
             fired.execution_id,
             "failed",
-            Sanctum.Refusals.render(reason)
+            reason
           )
 
         unless refused?(ended) do
           Logger.warning(
             "[Opus.Schedules.Scheduler] feed #{schedule.id} seq #{feed.seq} failed: #{inspect(reason)}"
           )
-
-          emit_schedule_failed(schedule, ctx, reason, occurrence, fired.execution_id)
         end
 
         left_to_recovery_unless_ended(ended)
@@ -2061,16 +2021,11 @@ defmodule Opus.Schedules.Scheduler do
         claimant(ctx.instance),
         fired.execution_id,
         "completed",
-        nil
+        nil,
+        fired: fired
       )
 
     unless refused?(ended) do
-      :telemetry.execute(
-        [:cyfr, :schedules, :completed],
-        %{system_time: System.system_time(), duration_ms: fired.duration_ms},
-        fired_meta(schedule, occurrence, ctx, fired)
-      )
-
       Logger.debug(
         "[Opus.Schedules.Scheduler] feed #{schedule.id} seq #{feed.seq} completed " <>
           "(#{fired.execution_id}): #{outcome}"
@@ -2150,10 +2105,10 @@ defmodule Opus.Schedules.Scheduler do
   # further.
   @doc false
   # A completed run's end of its occurrence, `claimed_by` this opening, with
-  # the news it found, or nil.
-  @spec complete(Prima.Instance.t(), map(), String.t(), String.t() | nil) ::
+  # the news it found, or nil, and `fired`, what its fire knows of it.
+  @spec complete(Prima.Instance.t(), map(), String.t(), String.t() | nil, map()) ::
           {:ok, 1} | {:error, :stale | :not_owner | :no_athanor | :database_error | term()}
-  def complete(%Prima.Instance{} = instance, occurrence, execution_id, news) do
+  def complete(%Prima.Instance{} = instance, occurrence, execution_id, news, fired \\ %{}) do
     end_occurrence(
       instance,
       occurrence,
@@ -2161,7 +2116,8 @@ defmodule Opus.Schedules.Scheduler do
       execution_id,
       "completed",
       nil,
-      news
+      news: news,
+      fired: fired
     )
   end
 
@@ -2198,9 +2154,8 @@ defmodule Opus.Schedules.Scheduler do
 
   @doc """
   End the occurrence a turn of Aqua ran for a schedule's line, through the
-  one ending (`end_occurrence/7`), and say it: the completed or failed
-  event, so the schedule's attention item comes or goes as for a
-  reagent's run. `actor` is the schedule's athanor.
+  one ending (`end_occurrence/7`), which says it as it does a reagent's
+  run. `actor` is the schedule's athanor.
 
   With `turn_id`, the turn: the occurrence must be `started` under that
   turn, which must have ended; the occurrence ends `completed` when the
@@ -2233,14 +2188,11 @@ defmodule Opus.Schedules.Scheduler do
     with {:ok, occurrence} <- ScheduleOccurrences.get(actor, occurrence_id),
          {:ok, schedule} <- CronSchedule.get(actor, occurrence.schedule_id),
          :ok <- if(aqua_line?(schedule), do: :ok, else: {:error, :not_an_aqua_line}),
-         {:ok, claimed_by, state} <- turn_end(actor, occurrence, turn_id) do
-      ended =
-        end_occurrence(actor.instance, occurrence, claimed_by, turn_run(turn_id), state, reason)
-
-      with {:ok, _moved} <- ended do
-        said_ended(actor.instance, schedule, occurrence, state)
-        {:ok, state}
-      end
+         {:ok, claimed_by, state} <- turn_end(actor, occurrence, turn_id),
+         run = turn_run(turn_id),
+         {:ok, _moved} <-
+           end_occurrence(actor.instance, occurrence, claimed_by, run, state, reason) do
+      {:ok, state}
     end
   end
 
@@ -2275,37 +2227,6 @@ defmodule Opus.Schedules.Scheduler do
       _gone_or_unread ->
         {:ok, "failed"}
     end
-  end
-
-  # A turn is no execution: its events name the occurrence and no execution.
-  defp said_ended(instance, schedule, occurrence, "completed") do
-    ctx = context_of(instance, schedule)
-
-    :telemetry.execute(
-      [:cyfr, :schedules, :completed],
-      %{system_time: System.system_time(), duration_ms: 0},
-      %{
-        request_id: nil,
-        schedule_id: schedule.id,
-        kind: schedule.kind,
-        occurrence_id: occurrence.id,
-        reference: schedule.resolved_reference,
-        execution_id: nil,
-        instance: ctx.instance,
-        athanor_id: ctx.athanor_id,
-        user_id: ctx.user_id
-      }
-    )
-  end
-
-  defp said_ended(instance, schedule, occurrence, "failed") do
-    reason =
-      case CronSchedule.get(Prima.Actor.in_athanor(instance, schedule.athanor_id), schedule.id) do
-        {:ok, %{last_error: said}} when is_binary(said) -> said
-        _unread -> "turn_failed"
-      end
-
-    emit_schedule_failed(schedule, context_of(instance, schedule), reason, occurrence)
   end
 
   # An end answered `:stale` found the occurrence another opening's now,
@@ -2351,20 +2272,6 @@ defmodule Opus.Schedules.Scheduler do
   defp left_to_recovery_unless_ended({:error, :stale}), do: :ok
   defp left_to_recovery_unless_ended(_not_ended), do: left_to_recovery()
 
-  defp fired_meta(schedule, occurrence, ctx, fired) do
-    %{
-      request_id: fired.request_id,
-      schedule_id: schedule.id,
-      kind: schedule.kind,
-      occurrence_id: occurrence.id,
-      reference: fired.reference,
-      execution_id: fired.execution_id,
-      instance: ctx.instance,
-      athanor_id: ctx.athanor_id,
-      user_id: ctx.user_id
-    }
-  end
-
   # The runner died without answering: the occurrence it held ends as
   # the answer kept of its run says (`kept_end/4`), else as
   # what the row says — never invoked, or started under the execution this
@@ -2385,12 +2292,17 @@ defmodule Opus.Schedules.Scheduler do
     with {:ok, {state, reason, news}} <- kept_end(actor, schedule_id, task.execution_id, dead) do
       end_occurrence(
         instance,
-        %{id: task.occurrence_id, athanor_id: task.athanor_id, schedule_id: schedule_id},
+        %{
+          id: task.occurrence_id,
+          scheduled_for: task.scheduled_for,
+          athanor_id: task.athanor_id,
+          schedule_id: schedule_id
+        },
         claimant(instance),
         task.execution_id,
         state,
         reason,
-        news
+        news: news
       )
     end
   end
@@ -2404,20 +2316,28 @@ defmodule Opus.Schedules.Scheduler do
   # the occurrence open for the next recovery pass. The summary is read
   # there from the outcome the run's row stores (`summary/3`); `reason` is
   # the caller's, for a run that never started or a result refused after
-  # its run, and `news` what a completed one found. `run` is the
+  # its run; `news:` is what a completed one found and `fired:` what the
+  # fire that ran it knows (its `request_id` and `duration_ms`), which a
+  # recovery does not. `run` is the
   # occurrence's run: an execution's id, an Aqua
-  # line's `{:turn, turn_id}`, or nil for none. The schedule is announced
-  # once both committed.
-  defp end_occurrence(instance, occurrence, claimed_by, run, state, reason, news \\ nil)
+  # line's `{:turn, turn_id}`, or nil for none. Once both committed, the
+  # schedule and its run's end are announced, here alone, so an end is
+  # said once whoever writes it, and one that did not happen never.
+  defp end_occurrence(instance, occurrence, claimed_by, run, state, reason, opts \\ [])
 
   # No opening holds the lease: nothing is ended, as for an opening that
   # lost it.
-  defp end_occurrence(_instance, _occurrence, :none, _run, _state, _reason, _news),
+  defp end_occurrence(_instance, _occurrence, :none, _run, _state, _reason, _opts),
     do: {:error, :not_owner}
 
-  defp end_occurrence(instance, occurrence, claimed_by, run, state, reason, news) do
+  defp end_occurrence(instance, occurrence, claimed_by, run, state, reason, opts) do
     actor = Prima.Actor.in_athanor(instance, occurrence.athanor_id)
-    also = &summary(instance, &1, reason, news)
+    news = opts[:news]
+
+    said =
+      if is_nil(reason) or is_binary(reason), do: reason, else: Sanctum.Refusals.render(reason)
+
+    also = &summary(instance, &1, said, news)
 
     ended =
       case state do
@@ -2430,19 +2350,56 @@ defmodule Opus.Schedules.Scheduler do
       |> logged_stale(occurrence)
 
     with {:ok, _ended} <- ended,
-         {:ok, %{news: ^news}} when is_binary(news) <- announced(actor, occurrence.schedule_id) do
-      Cyfr.Bus.broadcast_global(
-        instance,
-        Cyfr.Bus.schedule_turns(),
-        ScheduleTurnDue.new(actor)
-      )
+         {:ok, schedule} <- announced(actor, occurrence.schedule_id) do
+      said_ended(schedule, instance, occurrence, run, state, reason, opts[:fired] || %{})
+
+      if news != nil and schedule.news == news,
+        do:
+          Cyfr.Bus.broadcast_global(
+            instance,
+            Cyfr.Bus.schedule_turns(),
+            ScheduleTurnDue.new(actor)
+          )
     end
 
     ended
   end
 
+  # A run's end, said: `completed`, or `failed` for any other end, with
+  # why. A turn is no execution, so its event names none.
+  defp said_ended(schedule, instance, occurrence, run, "completed", _reason, fired) do
+    :telemetry.execute(
+      [:cyfr, :schedules, :completed],
+      %{system_time: System.system_time(), duration_ms: fired[:duration_ms] || 0},
+      %{
+        request_id: fired[:request_id],
+        schedule_id: schedule.id,
+        kind: schedule.kind,
+        occurrence_id: occurrence.id,
+        reference: schedule.resolved_reference,
+        execution_id: if(is_binary(run), do: run),
+        instance: instance,
+        athanor_id: schedule.athanor_id,
+        user_id: schedule.user_id
+      }
+    )
+  end
+
+  defp said_ended(schedule, instance, occurrence, run, _failed_or_unknown, reason, _fired) do
+    ctx = context_of(instance, schedule)
+    said = schedule.last_error || @unknown_end
+
+    # A run with no execution is told as its schedule says it.
+    {execution_id, reason} =
+      if is_binary(run),
+        do: {run, run_refusal(ctx, run, reason || said)},
+        else: {nil, said}
+
+    emit_schedule_failed(schedule, ctx, reason, occurrence, execution_id)
+  end
+
   # A once schedule is removed by its occurrence's end (the summary's
-  # write, `Arca.CronSchedule.record_run/5`), which is announced as its
+  # write, `Arca.CronSchedule.record_run/4`), which is announced as its
   # removal; any other end as a change. A once schedule the person deleted
   # while its turn ran is announced removed a second time, which a reader
   # takes as the removal it already has.
@@ -2472,7 +2429,6 @@ defmodule Opus.Schedules.Scheduler do
             actor,
             occurrence.schedule_id,
             occurrence.execution_id,
-            occurrence.id,
             news
           )
 

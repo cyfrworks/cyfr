@@ -711,6 +711,11 @@ defmodule Opus do
     to: Opus.Schedules.Asks,
     as: :lines
 
+  @doc "The workspace thread a schedule a turn asked for is made for. See `Opus.Schedules.Provider.asked_in/2`."
+  @spec schedule_asked_in(Sanctum.Context.t(), String.t()) ::
+          {:ok, String.t() | nil} | {:error, term()}
+  defdelegate schedule_asked_in(ctx, turn_id), to: Opus.Schedules.Provider, as: :asked_in
+
   @doc "Whether a reagent's function tells news a schedule can wait for. See `Opus.Schedules.News.told_by?/2`."
   @spec tells_news?([map()] | nil, String.t()) :: boolean()
   defdelegate tells_news?(functions, name), to: Opus.Schedules.News, as: :told_by?

@@ -63,6 +63,9 @@ defmodule Opus.FacadeTest do
     # The configured ids of the services for runs: the Settings page names
     # one that has not answered by its id only where there are several.
     run_services: 0,
+    # The thread a schedule a turn asked for will be made for, which the
+    # Schedules form names before its save makes it.
+    schedule_asked_in: 2,
     # What a schedule's call would ask its person, which the Schedules form
     # shows for an answer before it runs unattended.
     schedule_asks: 4,

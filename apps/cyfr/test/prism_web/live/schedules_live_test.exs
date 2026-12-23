@@ -665,7 +665,7 @@ defmodule PrismWeb.SchedulesLiveTest do
 
       render_change(view, "change", watch)
       assert has_element?(view, "#schedule-wake[checked]")
-      assert has_element?(view, "#schedule-wake-hint", "in your daily thread")
+      assert has_element?(view, "#schedule-wake-hint", "told in that day's daily thread")
 
       render_submit(view, "create", watch)
       assert {:ok, %{wake: true, thread_id: nil} = made} = schedule(ctx, watch)
@@ -887,6 +887,89 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert Enum.any?(answers(ctx), &match?(%{effect: "deny", until: %DateTime{}}, &1))
     end
 
+    test "pages left open read how a line stands again as its run spends it, what was typed kept",
+         %{conn: conn, view: view, ctx: ctx, watch: watch} do
+      %{id: id} =
+        watched!(view, ctx, watch, %{"ask delete_table" => "once", "http example.net" => "once"})
+
+      {reagent, _html} = mount_athanor(conn, "/compendium/" <> @watch)
+      assert has_element?(reagent, "[data-test=permission-answer]", "one run of the schedule")
+      render_click(view, "edit", %{"id" => id})
+      assert stands(view, "ask delete_table") =~ "Allowed in its next run"
+
+      worker!("r:local.watch", [{:output, %{"ok" => %{"news" => nil}}}])
+      assert run!(ctx, id) == :ran
+      assert answers(ctx) == []
+
+      # Each follows the schedule by itself.
+      assert has_element?(view, ~s([data-line="ask delete_table"] select))
+      refute has_element?(reagent, "[data-test=permission-answer]")
+
+      # What the person typed and chose stays as the form reads again.
+      row = permit(view, "ask delete_table")
+      typed = Map.merge(watch, %{"name" => "typed", "permit" => %{row => "always"}})
+      render_change(view, "change", typed)
+      answer!(ctx, :deny, :any)
+      render_click(view, "refresh")
+      assert stands(view, "ask delete_table") =~ "Not allowed, always"
+      for %{id: answer} <- answers(ctx), do: :ok = Sanctum.Questions.forget(ctx, answer)
+      render_click(view, "refresh")
+      assert has_element?(view, ~s(#schedule-form input[name="name"][value="typed"]))
+      assert has_element?(view, ~s([data-line="ask delete_table"] option[value=always][selected]))
+    end
+
+    test "why news was told nobody and what its last run said are two lines",
+         %{conn: conn, view: view, ctx: ctx, watch: watch} do
+      %{id: id} = watched!(view, ctx, watch)
+      actor = Sanctum.Context.actor(ctx)
+      worker!("r:local.watch", [{:output, %{"ok" => %{"news" => "red"}}}])
+      assert run!(ctx, id) == :ran
+      {:ok, _} = Arca.CronSchedule.news_refused(actor, id, "red", "Its thread is archived.")
+      {:ok, _} = Arca.CronSchedule.record_error(actor, id, "The watch is offline.", nil)
+
+      {page, _html} = mount_athanor(conn, "/schedules")
+      row = "#schedule-#{id} "
+      assert has_element?(page, row <> "[data-test=schedule-untold]", "Its thread is archived.")
+      assert has_element?(page, row <> "[data-test=schedule-last-error]", "The watch is offline.")
+
+      get = %{"action" => "get", "schedule_id" => id}
+
+      assert {:ok, %{untold: "Its thread is archived.", last_error: "The watch is offline."}} =
+               Opus.Schedules.Provider.handle("schedule", ctx, get)
+    end
+
+    test "one of one time that ran goes with the edit that leaves it nothing to tell",
+         %{conn: conn, view: view, ctx: ctx, watch: watch} do
+      at = DateTime.utc_now() |> DateTime.add(3600) |> DateTime.to_iso8601()
+
+      {:ok, %{schedule_id: id}} =
+        Opus.Schedules.Provider.handle("schedule", ctx, %{
+          "action" => "create",
+          "name" => watch["name"],
+          "reference" => @watch,
+          "input" => %{"function" => "api#look", "args" => %{}},
+          "wake" => true,
+          "at" => at
+        })
+
+      worker!("r:local.watch", [{:output, %{"ok" => %{"news" => "green"}}}])
+      assert run!(ctx, id) == :ran
+      {other, _html} = mount_athanor(conn, "/schedules")
+      assert has_element?(other, "#schedule-#{id}")
+      actor = Sanctum.Context.actor(ctx)
+      :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.schedules(actor))
+
+      render_click(view, "refresh")
+      render_click(view, "edit", %{"id" => id})
+      view |> form("#schedule-form", %{"wake" => "false"}) |> render_submit()
+
+      assert render(view) =~ "The schedule #{watch["name"]} had nothing left to do and is gone"
+      refute has_element?(view, "#schedule-form")
+      assert_receive %Cyfr.Bus.Schedules{schedule_id: ^id, kind: :removed}
+      refute has_element?(view, "#schedule-#{id}")
+      refute has_element?(other, "#schedule-#{id}")
+    end
+
     test "a line whose key more than one fits is refused until one is named",
          %{view: view, ctx: ctx, watch: watch} do
       _work = watch_key!(ctx, "work key")
@@ -915,16 +998,24 @@ defmodule PrismWeb.SchedulesLiveTest do
   end
 
   # The form a turn's `schedule.create` opened makes the schedule for the
-  # thread and the agent that asked, whatever it runs.
-  test "a schedule Aqua asked for is made for its thread and its agent", %{
+  # thread and the agent that asked, whatever it runs: a workspace's own
+  # thread, and no thread for the daily one, whose day passes.
+  test "a schedule Aqua asked for is made for its agent, and its thread as its hint says", %{
     conn: conn,
-    ctx: ctx,
-    params: params
+    ctx: ctx
   } do
-    thread = Prima.UUID7.generate_id("thread")
+    {:ok, _} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:watch),
+        %{name: "watch", version: "1.0.0"},
+        unit_files: Cyfr.Test.Guests.unit_files(:watch)
+      )
+
+    workspace = Prima.UUID7.generate_id("thread")
 
     Arca.Repo.insert!(%Arca.Schemas.Thread{
-      id: thread,
+      id: workspace,
       athanor_id: ctx.athanor_id,
       created_by: ctx.user_id,
       kind: "workspace",
@@ -932,17 +1023,37 @@ defmodule PrismWeb.SchedulesLiveTest do
       workspace_state: "open"
     })
 
-    {:ok, %{turn: turn}} =
-      Arca.TurnStorage.accept_message(Sanctum.Context.actor(ctx), thread, %{
-        message: %{author: ctx.user_id, sent_by: "person", content: "watch it"},
-        turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
-      })
+    {:ok, %{id: today}} = Aqua.Day.current(ctx)
 
-    offer = params |> offer() |> Map.put("asked_by_turn", turn.id)
-    {view, _html} = mount_athanor(conn, "/schedules?" <> URI.encode_query(offer))
-    view |> form("#schedule-form") |> render_submit()
+    for {name, thread, made_for, hint} <- [
+          {"deploy", workspace, workspace, "told in the thread that asked for this"},
+          {"daily", today, nil, "told in that day's daily thread"}
+        ] do
+      {:ok, %{turn: turn}} =
+        Arca.TurnStorage.accept_message(Sanctum.Context.actor(ctx), thread, %{
+          message: %{author: ctx.user_id, sent_by: "person", content: "watch it"},
+          turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
+        })
 
-    assert {:ok, %{maker: "aqua", thread_id: ^thread}} = schedule(ctx, params)
+      watch = %{
+        "name" => name,
+        "reference" => "r:local.watch:1.0.0",
+        "function" => "api#look",
+        "args" => "{}"
+      }
+
+      asked = %{"wake" => "true", "asked_by_turn" => turn.id}
+      offer = watch |> offer() |> Map.merge(asked)
+      {view, _html} = mount_athanor(conn, "/schedules?" <> URI.encode_query(offer))
+      assert has_element?(view, "#schedule-wake-hint", hint)
+      view |> form("#schedule-form") |> render_submit()
+
+      assert {:ok, %{maker: "aqua", wake: true, thread_id: ^made_for, id: id}} =
+               schedule(ctx, watch)
+
+      render_click(view, "edit", %{"id" => id})
+      assert has_element?(view, "#schedule-wake-hint", hint)
+    end
   end
 
   # The shipped watcher of GitHub's checks, asked for as its own example asks.

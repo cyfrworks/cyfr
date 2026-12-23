@@ -139,8 +139,10 @@ defmodule Opus.Schedules.Provider do
   row holds the cron expression naming that minute in UTC and `once`. It
   fires once, however late (`Arca.ScheduleOccurrences.claim/3`), and is
   removed when that occurrence's run ends, unless the schedule was given
-  another time since (`Arca.CronSchedule.record_run/5`), or
-  left news, which is told first. An update naming
+  another time since (`Arca.CronSchedule.record_run/4`), or has news to
+  tell or news told nobody: the telling, or the edit that drops the last of
+  these, removes it then, and such an edit answers the receipt a delete
+  does. An update naming
   neither keeps a once schedule's cursor and a `cron_expression` makes it
   recurring. A pause ends a fire claimed and not yet started and puts its
   time back (`Arca.CronSchedule.update/4`), and a resume fires a once
@@ -372,7 +374,7 @@ defmodule Opus.Schedules.Provider do
             kind: :write,
             planes: [:external, :in_chain],
             permission: :execute,
-            answers: [schedule_answer()]
+            answers: [schedule_answer(), receipt_answer()]
           ),
           Operation.new(
             "schedule",
@@ -439,7 +441,7 @@ defmodule Opus.Schedules.Provider do
             kind: :write,
             planes: [:external],
             permission: :execute,
-            answers: [schedule_answer()]
+            answers: [schedule_answer(), receipt_answer()]
           )
         ],
         description:
@@ -516,7 +518,12 @@ defmodule Opus.Schedules.Provider do
       text.("last_execution_id", nullable: true),
       Prima.Arg.new("run_count", :integer, required: true),
       Prima.Arg.new("error_count", :integer, required: true),
-      text.("last_error", nullable: true),
+      text.("last_error", nullable: true, description: "What the last run that failed said"),
+      text.("untold",
+        nullable: true,
+        description:
+          "Why its reagent's news was told nobody, until it tells again or its person deals with it"
+      ),
       text.("created_at", description: "ISO 8601"),
       text.("updated_at", description: "ISO 8601")
     ]
@@ -641,13 +648,7 @@ defmodule Opus.Schedules.Provider do
                verify: &fire_fits/1
              ) do
           {:ok, updated} ->
-            Opus.Schedules.Scheduler.update(ctx.instance, updated.id)
-            Changes.changed(Sanctum.Context.actor(ctx), updated.id)
-
-            if schedule.untold && is_nil(updated.untold),
-              do: Changes.settled(Sanctum.Context.actor(ctx), updated)
-
-            {:ok, format_schedule(updated)}
+            {:ok, edited(ctx, schedule, updated)}
 
           {:error, reason} ->
             store_refusal(reason, id)
@@ -1186,6 +1187,7 @@ defmodule Opus.Schedules.Provider do
       run_count: schedule.run_count,
       error_count: schedule.error_count,
       last_error: schedule.last_error,
+      untold: schedule.untold,
       created_at: DateTime.to_iso8601(schedule.created_at),
       updated_at: DateTime.to_iso8601(schedule.updated_at)
     }
@@ -1275,14 +1277,29 @@ defmodule Opus.Schedules.Provider do
              by_person: by_person?(ctx)
            ) do
         {:ok, updated} ->
-          Opus.Schedules.Scheduler.update(ctx.instance, updated.id)
-          Changes.changed(Sanctum.Context.actor(ctx), updated.id)
-          {:ok, format_schedule(updated)}
+          {:ok, edited(ctx, schedule, updated)}
 
         {:error, reason} ->
           store_refusal(reason, id)
       end
     end
+  end
+
+  # What follows a committed edit of `before`, and its answer: the schedule
+  # as it stands, or the receipt of one of one time that the edit left with
+  # nothing more to do, which its write removed (`Arca.CronSchedule.update/4`).
+  defp edited(ctx, _before, %{status: "deleted"} = over) do
+    Opus.Schedules.Scheduler.remove(ctx.instance, over.id)
+    Changes.removed(Sanctum.Context.actor(ctx), over)
+    %{deleted: true, schedule_id: over.id, name: over.name}
+  end
+
+  defp edited(ctx, before, updated) do
+    actor = Sanctum.Context.actor(ctx)
+    Opus.Schedules.Scheduler.update(ctx.instance, updated.id)
+    Changes.changed(actor, updated.id)
+    if before.untold && is_nil(updated.untold), do: Changes.settled(actor, updated)
+    format_schedule(updated)
   end
 
   # That the reagent is there and has the function the call names, one that
@@ -1338,6 +1355,15 @@ defmodule Opus.Schedules.Provider do
     end
   end
 
+  @doc """
+  The workspace thread a schedule asked for by the turn `turn_id` is made
+  for (`asked_by_turn`), nil for the daily thread current when it fires;
+  refused as the create that names the turn is.
+  """
+  @spec asked_in(Context.t(), String.t()) :: {:ok, String.t() | nil} | {:error, term()}
+  def asked_in(%Context{} = ctx, turn_id) when is_binary(turn_id),
+    do: with({:ok, _turn, room} <- asked_by(ctx, turn_id), do: {:ok, room})
+
   # ---- a line for Aqua ---------------------------------------------------------
 
   # Who calls a write, decided once for all five writes: `person?`,
@@ -1364,6 +1390,23 @@ defmodule Opus.Schedules.Provider do
   # A schedule a turn asked its person for on the Schedules form: the
   # person makes it, for the thread and the agent of that turn of theirs.
   defp writer(%Context{} = ctx, %{"asked_by_turn" => turn_id}) when is_binary(turn_id) do
+    with {:ok, turn, room} <- asked_by(ctx, turn_id),
+         do: {:ok, Map.put(set_for(turn, room), :person?, true)}
+  end
+
+  defp writer(%Context{} = ctx, _args),
+    do:
+      {:ok,
+       %{
+         person?: aqua_writer(ctx) == :ok,
+         maker: nil,
+         room: nil,
+         beside: Arca.CronSchedule.beside(nil)
+       }}
+
+  # The person's turn that asked for a schedule, and the room it works
+  # under.
+  defp asked_by(ctx, turn_id) do
     actor = Sanctum.Context.actor(ctx)
 
     with :ok <- aqua_writer(ctx),
@@ -1371,7 +1414,7 @@ defmodule Opus.Schedules.Provider do
          true <- turn.requested_by == ctx.user_id and begun_by_person?(turn),
          {:ok, thread} <- Arca.ThreadStorage.get(actor, turn.thread_id),
          {:ok, room} <- room(actor, thread) do
-      {:ok, Map.put(set_for(turn, room), :person?, true)}
+      {:ok, turn, room}
     else
       {:error, :schedule_turns_by_person} = refused ->
         refused
@@ -1387,16 +1430,6 @@ defmodule Opus.Schedules.Provider do
         )
     end
   end
-
-  defp writer(%Context{} = ctx, _args),
-    do:
-      {:ok,
-       %{
-         person?: aqua_writer(ctx) == :ok,
-         maker: nil,
-         room: nil,
-         beside: Arca.CronSchedule.beside(nil)
-       }}
 
   # What a schedule keeps of the turn it was made or asked for in: its
   # agent, the thread it works under and the chat it was asked beside.

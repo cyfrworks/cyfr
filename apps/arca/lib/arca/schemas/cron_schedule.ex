@@ -33,8 +33,8 @@ defmodule Arca.Schemas.CronSchedule do
   reagent finds news: `news` is what waits to be told, `last_news` the
   last its person was told, and `untold` why news was told nobody, until
   the schedule tells again or is dealt with (`Arca.CronSchedule`). A write
-  that changes what the schedule runs (its `reference` or `input`) clears
-  all three, and one that turns `wake` off what waits and `untold`.
+  that changes what the schedule runs (`runs/1`) clears all three, and one
+  that turns `wake` off what waits and `untold`.
 
   `maker` is the agent whose turn made the schedule or asked for it, none
   for one its person made themselves, and `thread_id` the workspace thread
@@ -53,9 +53,9 @@ defmodule Arca.Schemas.CronSchedule do
   however late, under any missed-run policy, marks that occurrence as its
   one fire and leaves it no cursor (`Arca.ScheduleOccurrences.claim/3`),
   and the write that records the end of that occurrence's run removes it
-  while that fire is still its last (`Arca.CronSchedule.record_run/5`,
-  `record_error/4`), or, with news left waiting, once that is told
-  (`told!/2`). A pause that ends the fire before it started gives
+  while that fire is still its last (`Arca.CronSchedule.record_run/4`,
+  `record_error/4`), or, with news left to tell or told nobody, the write
+  that leaves neither (`told!/2`, `update/4`). A pause that ends the fire before it started gives
   the row that fire's time back instead (`Arca.CronSchedule.update/4`).
   """
 
@@ -264,22 +264,28 @@ defmodule Arca.Schemas.CronSchedule do
   # another reagent's or another call's is not compared with it.
   defp forget_news(changeset) do
     cond do
-      changed?(changeset, :reference) or changed?(changeset, :input) ->
-        forgotten(changeset, news: nil, last_news: nil, untold: nil)
+      runs(changeset.data) != runs(apply_changes(changeset)) ->
+        change(changeset, news: nil, last_news: nil, untold: nil)
 
       not get_field(changeset, :wake) ->
-        forgotten(changeset, news: nil, untold: nil)
+        change(changeset, news: nil, untold: nil)
 
       true ->
         changeset
     end
   end
 
-  # Why news was told nobody leaves with it, and is no longer the last error.
-  defp forgotten(%{data: row} = changeset, forgotten) do
-    if row.untold != nil and row.last_error == row.untold,
-      do: change(changeset, [last_error: nil] ++ forgotten),
-      else: change(changeset, forgotten)
+  @doc """
+  What a schedule runs, as a run's own row keeps it: the version its
+  reference is resolved to and the hash of its input. Another name for the
+  same version, or the same input written another way, is the same call.
+  """
+  @spec runs(t()) :: {String.t() | nil, String.t() | nil}
+  def runs(%__MODULE__{resolved_reference: resolved, input: input}) do
+    case Jason.decode(input || "") do
+      {:ok, call} -> {resolved, Arca.Execution.hash_input(call)}
+      {:error, _unread} -> {resolved, input}
+    end
   end
 
   # A row is named by its id or its name in one lookup

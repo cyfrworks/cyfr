@@ -265,7 +265,7 @@ defmodule Arca.CronScheduleTest do
         status: "completed"
       })
 
-      {:ok, row} = CronSchedule.record_run(actor, id, run, nil, news)
+      {:ok, row} = CronSchedule.record_run(actor, id, run, news)
       {row.news, row.last_news}
     end
 
@@ -343,11 +343,15 @@ defmodule Arca.CronScheduleTest do
     test "drops what waits with its wake, its call or itself, and finds it anew after",
          %{actor: actor} do
       by = [by_person: true]
+      other = %{reference: "r:local.other:1.0.0", resolved_reference: "r:local.other:1.0.0"}
 
       for {change, last} <- [
             {&CronSchedule.update(actor, &1, %{wake: false}, by), "green"},
             {&CronSchedule.update(actor, &1, %{input: ~s({"n":2})}, by), nil},
-            {&CronSchedule.update(actor, &1, %{reference: "r:local.other:1.0.0"}, by), nil},
+            {&CronSchedule.update(actor, &1, other, by), nil},
+            # The same name, resolved to another version.
+            {&CronSchedule.update(actor, &1, %{resolved_reference: "r:local.test:2.0.0"}, by),
+             nil},
             {&CronSchedule.soft_delete(actor, &1), "green"}
           ] do
         {:ok, %{id: id} = made} = CronSchedule.create(actor, wakes())
@@ -355,10 +359,14 @@ defmodule Arca.CronScheduleTest do
         tell(actor, id, "green")
         found(actor, id, "red")
 
-        # Another name or time says nothing of what was found.
+        # Another name or time says nothing of what was found, nor does
+        # another way to write the version and the input it runs.
         {:ok, _} = CronSchedule.update(actor, id, %{name: made.name <> "-b"})
         {:ok, _} = CronSchedule.update(actor, id, %{cron_expression: "*/10 * * * *"}, by)
+        {:ok, _} = CronSchedule.update(actor, id, %{reference: "r:local.test"}, by)
+        {:ok, _} = CronSchedule.update(actor, id, %{input: ~s({ "n": 1 })}, by)
         assert waiting(actor, id) == ["red"]
+        assert {:ok, %{last_news: "green"}} = CronSchedule.get(actor, id)
 
         {:ok, _} = change.(id)
 
@@ -389,8 +397,11 @@ defmodule Arca.CronScheduleTest do
       found(actor, id, "red")
       assert {:error, :news_moved} = CronSchedule.news_refused(actor, id, "amber", "Archived.")
 
-      assert {:ok, %{news: nil, last_news: "green", error_count: 1, last_error: "Archived."}} =
+      assert {:ok, %{news: nil, last_news: "green", error_count: 1} = refused} =
                CronSchedule.news_refused(actor, id, "red", "Archived.")
+
+      # No run failed, so none said anything.
+      assert %{untold: "Archived.", last_error: nil} = refused
 
       # Refused by another sender too, it counts once.
       assert {:error, :news_moved} = CronSchedule.news_refused(actor, id, "red", "Archived.")
@@ -398,15 +409,24 @@ defmodule Arca.CronScheduleTest do
       # A run that finds nothing new leaves the reason said; one that finds
       # it again has it to tell, which ends the reason.
       found(actor, id, nil)
-      assert {:ok, %{error_count: 1, last_error: "Archived."}} = CronSchedule.get(actor, id)
+
+      assert {:ok, %{error_count: 1, untold: "Archived.", last_error: nil}} =
+               CronSchedule.get(actor, id)
+
+      # What a later run said stands beside it.
+      {:ok, _} = CronSchedule.record_error(actor, id, "Offline.", nil)
+
+      assert {:ok, %{untold: "Archived.", last_error: "Offline."}} =
+               CronSchedule.get(actor, id)
+
       assert found(actor, id, "red") == {"red", "green"}
       assert tell(actor, id, "red") == :told
-      assert {:ok, %{last_error: nil}} = CronSchedule.get(actor, id)
+      assert {:ok, %{untold: nil}} = CronSchedule.get(actor, id)
 
       found(actor, id, "amber")
       {:ok, _} = CronSchedule.news_refused(actor, id, "amber", "Archived.")
       {:ok, off} = CronSchedule.update(actor, id, %{wake: false}, by_person: true)
-      assert off.last_error == nil
+      assert %{untold: nil, status: "active"} = off
     end
   end
 

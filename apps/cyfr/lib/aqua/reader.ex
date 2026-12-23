@@ -533,6 +533,14 @@ defmodule Aqua.Reader do
     end
   end
 
+  @doc """
+  Whether `row`, as `reading` reads it (`read/2`), holds words that came
+  from outside: a schedule's news, its own or in a post it quotes.
+  """
+  @spec outside?(Tape.row(), reading()) :: boolean()
+  def outside?(row, reading),
+    do: Enum.any?([row | Enum.map(quotes(row, reading), &elem(&1, 0))], &(news_of(&1) != nil))
+
   # A schedule's line, which its fire wrote for the person, names the
   # schedule (`Aqua.ScheduleTurns`), and so does its news, which is what
   # its reagent brought from outside (`news_of/1`); a canvas's message
@@ -614,9 +622,7 @@ defmodule Aqua.Reader do
     asker = reading.display.(payload["asked_by"] || row.author)
 
     refs =
-      for id <- List.wrap(payload["refs"]),
-          %{} = cited <- [reading.refs[id]],
-          {:said, text} <- [quoted(cited, reading)] do
+      for {cited, text} <- quotes(row, reading) do
         "\n\n[Post #{cited.id} of the daily thread, by #{sender(cited, reading)}]\n#{text}"
       end
 
@@ -631,6 +637,17 @@ defmodule Aqua.Reader do
     "[#{asker} asked, in this workspace thread \"#{title}\" (#{row.thread_id})]\n" <>
       line(row, reading) <> Enum.join(refs) <> files
   end
+
+  # The posts a workspace thread's opening quotes, each with its words; any
+  # other row quotes none.
+  defp quotes(%{kind: "opening"} = row, reading) do
+    for id <- List.wrap(Tape.payload(row)["refs"]),
+        %{} = cited <- [reading.refs[id]],
+        {:said, text} <- [quoted(cited, reading)],
+        do: {cited, text}
+  end
+
+  defp quotes(_row, _reading), do: []
 
   # A cited post in the words it reads in by itself, which keep a warning
   # it has. The line above it names who sent it, so an agent's words do
@@ -676,6 +693,7 @@ defmodule Aqua.Reader do
 
   defp sender(row, reading) do
     cond do
+      schedule = news_of(row) -> "the schedule \"#{schedule}\""
       # A line in the server's voice, whoever's turn wrote it.
       server?(row) -> "the server"
       agent?(row) -> row.sent_by

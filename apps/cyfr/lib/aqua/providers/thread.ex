@@ -1194,7 +1194,8 @@ defmodule Aqua.Providers.Thread do
 
   defp outside do
     flag("outside",
-      description: "Whether its words came from outside: what a schedule's reagent found"
+      description:
+        "Whether it holds words from outside: what a schedule's reagent found, its own or quoted"
     )
   end
 
@@ -2583,7 +2584,7 @@ defmodule Aqua.Providers.Thread do
 
         worded =
           for row <- handed, {:said, text} <- [Aqua.Reader.read(row, reading)] do
-            %{render(row) | content: text}
+            %{render(row) | content: text, outside: Aqua.Reader.outside?(row, reading)}
           end
 
         {:ok, worded, joined}

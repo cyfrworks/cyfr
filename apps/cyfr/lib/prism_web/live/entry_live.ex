@@ -70,7 +70,9 @@ defmodule PrismWeb.EntryLive do
   def mount(%{"ref" => ref}, _session, socket) do
     if connected?(socket) do
       actor = Sanctum.Context.actor(socket.assigns[:context])
-      Cyfr.Bus.subscribe(actor, Cyfr.Bus.entries(actor))
+
+      for topic <- [Cyfr.Bus.entries(actor), Cyfr.Bus.schedules(actor)],
+          do: Cyfr.Bus.subscribe(actor, topic)
     end
 
     {:ok,
@@ -450,6 +452,19 @@ defmodule PrismWeb.EntryLive do
   @impl true
   def handle_info(%Cyfr.Bus.Entries{}, socket),
     do: {:noreply, read_entry(socket, socket.assigns.entry)}
+
+  # A schedule whose answers the page shows moved: an answer for one run
+  # goes with that run.
+  def handle_info(%Cyfr.Bus.Schedules{schedule_id: id}, socket) do
+    schedule = Prima.Question.Caller.encode({:schedule, id})
+    shown = if permissions = socket.assigns.permissions, do: permissions.answers, else: []
+
+    {:noreply,
+     if(Enum.any?(shown, &String.starts_with?(&1.caller, schedule)),
+       do: load_permissions(socket),
+       else: socket
+     )}
+  end
 
   def handle_info({:report_component, :submitted}, socket) do
     {:noreply, put_flash(socket, :info, "Report submitted. Thanks.")}

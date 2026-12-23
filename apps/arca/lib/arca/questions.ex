@@ -73,7 +73,7 @@ defmodule Arca.Questions do
   answer for every run of a schedule those for one run alone
   (`Prima.Question.Caller.one_run/2`), which is given its run by the claim
   of the schedule's next occurrence (`one_run!/3`) and goes at its end
-  (`run_over!/2`). An entry's answers
+  (`run_over!/3`). An entry's answers
   go in the transaction of its person's uninstall of its last installed
   release of its kind (`Arca.EntryStorage.delete_entry/5`); an entry that
   only stops registering (its manifest or folder deleted, its unit pruned)
