@@ -42,7 +42,7 @@ var searchCmd = &cobra.Command{
 	Use:     "search <query>",
 	Short:   "Search the Compendium and the registry",
 	GroupID: "entries",
-	Long:    "Search the entries installed here and on the registry by keyword, and list the matching references.\n\n" + ops.Glossary["reference"],
+	Long:    "Search the entries installed here, those that come with CYFR and those on the registry by keyword, and list the matching references.\n\n" + ops.Glossary["reference"],
 	Example: `  cyfr search sentiment
   cyfr search weather --kind t
   cyfr search indicators --embeddable
@@ -72,7 +72,7 @@ var searchCmd = &cobra.Command{
 			output.JSON(result)
 			return nil
 		}
-		if len(found.Entries) == 0 {
+		if len(found.Entries) == 0 && len(found.Offered) == 0 {
 			fmt.Println("Nothing found.")
 		}
 
@@ -138,6 +138,12 @@ var searchCmd = &cobra.Command{
 				}
 			}
 		}
+
+		offered := make([]map[string]string, 0, len(found.Offered))
+		for _, entry := range found.Offered {
+			offered = append(offered, offeredRow(entry.EntryRef, string(entry.Kind), entry.Description, entry.Held))
+		}
+		printOffered(offered)
 
 		// The registry's half: its failure is the answer's note; an answer
 		// with no note and no drawn row of the registry's is a registry that
@@ -214,7 +220,7 @@ var pullCmd = &cobra.Command{
 	Use:     "pull <reference>",
 	Short:   "Fetch an entry from the registry",
 	GroupID: "entries",
-	Long:    "Fetch an entry from the registry and install it here, with the dependencies its manifest requires. Leave the version out to fetch the newest: CYFR resolves it, and the reference it pulled is printed.",
+	Long:    "Fetch an entry from the registry, or from what comes with CYFR, and install it here, with the dependencies its manifest requires. Leave the version out to fetch the newest: CYFR resolves it, and the reference it pulled is printed.",
 	Example: `  cyfr pull r:acme.weather
   cyfr pull r:acme.sentiment:1.0.0`,
 	Args: cobra.ExactArgs(1),
