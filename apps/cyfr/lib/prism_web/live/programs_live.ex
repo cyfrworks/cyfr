@@ -27,7 +27,8 @@ defmodule PrismWeb.ProgramsLive do
   address with another admitting that other too; none named, every public
   host. The list says nothing of the private hosts a deployment lets its
   programs reach. The program forms set it, and an expanded program row
-  changes it (`programs.update` with the row's config and the new list).
+  changes it (`programs.update` with the row's config and the new list);
+  both say what a brain with a kept folder no longer shares under a list.
 
   A row says the program, who uses it, its state and its memory, with
   its next step's button where it has one, **Open terminal** and
@@ -1247,6 +1248,20 @@ defmodule PrismWeb.ProgramsLive do
     end
   end
 
+  # What a list of hosts takes from the one program whose sessions
+  # share with the person's others, a brain with a kept folder.
+  defp hosts_apart(assigns) do
+    ~H"""
+    <p
+      :if={@talk == "brain" and @home == "kept"}
+      class="mt-1 max-w-prose-line text-note text-text-muted"
+      data-test="hosts-apart"
+    >
+      With hosts listed, its sessions share no local servers or temporary files with each other or with your other programs.
+    </p>
+    """
+  end
+
   # A stored network list as the page shows it. A list the keeper would not
   # take is answered as its stored text, which is shown as unreadable and
   # never as every public host, and the form starts empty so it can be
@@ -2399,6 +2414,7 @@ defmodule PrismWeb.ProgramsLive do
         </.form_field>
         <.button type="submit" variant="secondary" disabled={@working != nil}>Save hosts</.button>
       </form>
+      <.hosts_apart talk={@server[:talk]} home={@server[:home]} />
       <div :if={@detail && programs(@detail) != []} class="space-y-2">
         <h4 class="text-read font-medium text-text-secondary mb-2">Programs</h4>
         <div
@@ -2727,6 +2743,7 @@ defmodule PrismWeb.ProgramsLive do
       <p class="mt-1 max-w-prose-line text-note text-text-muted" data-test="hosts-help">
         List public hosts by name, separated by commas, or leave this blank to allow all public hosts.
       </p>
+      <.hosts_apart talk={@prefill["talk"]} home={@prefill["home"]} />
     </div>
     <div>
       <.form_field
