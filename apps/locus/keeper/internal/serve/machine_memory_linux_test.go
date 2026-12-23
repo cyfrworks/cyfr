@@ -52,25 +52,38 @@ func TestAPersonsVMMayHoldWhatItAsksUpToItsCeiling(t *testing.T) {
 	}
 }
 
-// The ceiling is the operator's where the session's place names one, lower
-// or higher than the one of none set, and the VM is made for it.
-func TestAPersonsVMsCeilingIsTheOperators(t *testing.T) {
-	for _, ceiling := range []uint64{3072, 12288} {
-		k := newVMKeeper(t)
-		k.disk(t, "ath_a", "vlt_a1")
-		most := ceiling * mib
-		k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypePlace, ID: "p-s1", Kind: "program", Athanor: "ath_a", Subject: "mcp_s1", AthanorMax: &most})
-		k.expect(t, "placed")
-		k.s.handleSpawn(k.c, k.spawnReq("s1", "p-s1", "vlt_a1", nil))
-		k.expect(t, "spawned")
-		f := k.guest.booted()[0]
-		f.may(t)
-		f.ask(t, 1<<20)
-		if got := f.may(t); got != f.boot.MemoryMiB {
-			t.Fatalf("made for %d MiB the VM may hold %d", f.boot.MemoryMiB, got)
-		}
-		if got := k.usedNow(); got != most {
-			t.Fatalf("with a ceiling of %d MiB the pool holds %d for all the VM may be", ceiling, got/mib)
+// The ceiling is the operator's, lower or higher than the one of none set,
+// whatever the VM is made for: a session's start, or a reset or a
+// retirement of a folder that comes before any, whose VM the session joins.
+func TestAPersonsVMsCeilingIsTheOperatorsWhateverMakesIt(t *testing.T) {
+	idleFor(t, time.Hour)
+	for _, first := range []string{"", protocol.TypeHomeReset, protocol.TypeHomeRetire} {
+		for _, ceiling := range []uint64{3072, 12288} {
+			k := newVMKeeper(t)
+			k.disk(t, "ath_a", "vlt_a1", "vlt_a2")
+			most := ceiling * mib
+			if first != "" {
+				k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: first, ID: "r1", Home: "vlt_a2", Athanor: "ath_a", AthanorMax: &most})
+				if m := k.next(t); m["type"] == "error" {
+					t.Fatalf("%s: %v", first, m)
+				}
+			}
+			k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypePlace, ID: "p-s1", Kind: "program", Athanor: "ath_a", Subject: "mcp_s1", AthanorMax: &most})
+			k.expect(t, "placed")
+			k.s.handleSpawn(k.c, k.spawnReq("s1", "p-s1", "vlt_a1", nil))
+			k.expect(t, "spawned")
+			if n := len(k.guest.booted()); n != 1 {
+				t.Fatalf("%s, then a session: %d VMs", first, n)
+			}
+			f := k.guest.booted()[0]
+			f.may(t)
+			f.ask(t, 1<<20)
+			if got := f.may(t); got != f.boot.MemoryMiB {
+				t.Fatalf("%s: made for %d MiB the VM may hold %d", first, f.boot.MemoryMiB, got)
+			}
+			if got := k.usedNow(); got != most {
+				t.Fatalf("%s: with a ceiling of %d MiB the pool holds %d for all the VM may be", first, ceiling, got/mib)
+			}
 		}
 	}
 }

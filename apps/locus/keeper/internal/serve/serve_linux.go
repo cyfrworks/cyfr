@@ -970,10 +970,6 @@ type server struct {
 	vms       map[string]*machine
 	vmsEnding map[*machine]bool
 	bootVM    func(vmBoot) (guestVM, error)
-	// athanorMax is the ceiling on one person's sessions that the last
-	// session's place named, 0 for none: a VM made next is given it
-	// (machineCeiling).
-	athanorMax uint64
 
 	// boot is this start's id, 16 random bytes in hex, minted at the start
 	// and of nothing else: every report carries it, its counters' revs

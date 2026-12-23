@@ -136,7 +136,7 @@ type scriptKeeper struct {
 	placesHeld  map[string]bool
 	releases    int
 	graces      []int64  // the grace of each release asked, in order
-	homeAsks    []string // each home ask: its type, home and athanor
+	homeAsks    []string // each home ask: its type, home, athanor and ceiling
 	signals     []string
 	resizes     [][2]uint64
 	packs       int
@@ -330,7 +330,11 @@ func (k *scriptKeeper) Ask(ctx context.Context, req protocol.Request) (any, erro
 	homeAsk := strings.HasPrefix(req.Type, "home_") || strings.HasPrefix(req.Type, "packs_") || req.Type == protocol.TypeDiskRemove
 	if strings.HasPrefix(req.Type, "home_") && req.Type != protocol.TypeHomeList {
 		k.mu.Lock()
-		k.homeAsks = append(k.homeAsks, strings.TrimSpace(req.Type+" "+req.Home+" "+req.Athanor))
+		ask := strings.TrimSpace(req.Type + " " + req.Home + " " + req.Athanor)
+		if req.AthanorMax != nil {
+			ask = fmt.Sprintf("%s %d", ask, *req.AthanorMax)
+		}
+		k.homeAsks = append(k.homeAsks, ask)
 		k.mu.Unlock()
 	}
 	if homeAsk && !k.homesKept {

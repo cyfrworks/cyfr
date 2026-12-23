@@ -164,6 +164,9 @@ func messageWire(t *testing.T, m any) map[string]any {
 		w["owners"] = owners
 	case *Home:
 		w["op"], w["athanor"], w["home_id"] = m.Op, m.Athanor, m.HomeID
+		if m.AthanorMemoryBytes != 0 {
+			w["athanor_memory_bytes"] = m.AthanorMemoryBytes
+		}
 	case *Homes:
 	case *RemoveDisk:
 		w["athanor"] = m.Athanor

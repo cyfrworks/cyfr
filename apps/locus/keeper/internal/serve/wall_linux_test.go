@@ -286,7 +286,11 @@ func TestAPersonsVMMayHaveTheOperatorsCeiling(t *testing.T) {
 		rest, set uint64
 		want      int
 	}{{58 * gib, 0, 8128}, {58 * gib, 4 * gib, 4032}, {58 * gib, 16 * gib, 16320}, {5 * gib, 0, 5056}, {5 * gib, 16 * gib, 5056}, {64 << 20, 0, 128}} {
-		if got := (&server{rest: c.rest, athanorMax: c.set}).machineCeiling(); got != c.want {
+		most := &c.set
+		if c.set == 0 {
+			most = nil
+		}
+		if got := (&server{rest: c.rest}).machineCeiling(most); got != c.want {
 			t.Errorf("a rest of %d MiB and a ceiling of %d: %d MiB, want %d", c.rest>>20, c.set>>20, got, c.want)
 		}
 	}

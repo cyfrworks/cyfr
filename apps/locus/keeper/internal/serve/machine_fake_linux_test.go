@@ -272,7 +272,7 @@ func (f *fakeVM) ended() bool {
 func ceilingOf(k *vmKeeper) uint64 {
 	k.s.mu.Lock()
 	defer k.s.mu.Unlock()
-	return uint64(k.s.machineCeiling()) << 20
+	return uint64(k.s.machineCeiling(nil)) << 20
 }
 
 // fakeControl is the host's end of a control connection.

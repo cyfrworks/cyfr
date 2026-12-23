@@ -26,8 +26,8 @@
 //	{"v":13,"type":"pool","id":…,"pool":…}
 //	{"v":13,"type":"home_make","id":…,"home":…,"athanor":…}
 //	{"v":13,"type":"home_measure","id":…,"home":…,"athanor":…}
-//	{"v":13,"type":"home_reset","id":…,"home":…,"athanor":…}
-//	{"v":13,"type":"home_retire","id":…,"home":…,"athanor":…}
+//	{"v":13,"type":"home_reset","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
+//	{"v":13,"type":"home_retire","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
 //	{"v":13,"type":"home_list","id":…,"after":…}
 //	{"v":13,"type":"disk_remove","id":…,"athanor":…}
 //	{"v":13,"type":"report","id":…,"after":…}
@@ -115,7 +115,8 @@
 // subject only of places of the asking role) and the sum of all others'.
 // A session's place may carry `athanor_max_bytes`, the ceiling of its
 // athanor's sessions here, which it is admitted within; where each person's
-// sessions run in a VM of their own, a VM made next grows to it at most.
+// sessions run in a VM of their own, a VM made for it grows to it at most,
+// as does one made for a `home_reset` or a `home_retire` that carries it.
 //
 // A spawn names no bound: the keeper sets each one's by its place's kind
 // (admission.LimitsOf), a build's memory fixed, a runner's and a session's
@@ -772,7 +773,9 @@ type Request struct {
 	Kind    string `json:"kind,omitempty"`
 	Athanor string `json:"athanor,omitempty"`
 	Subject string `json:"subject,omitempty"`
-	// AthanorMax is a session's place's ceiling of its athanor's sessions.
+	// AthanorMax is the ceiling of its athanor's sessions, a session's
+	// place's and a home's reset's or retirement's, each of which may make
+	// its person's VM.
 	AthanorMax *uint64 `json:"athanor_max_bytes,omitempty"`
 	SpawnID    string  `json:"spawn_id,omitempty"`
 	Sig        string  `json:"sig,omitempty"`
@@ -1006,9 +1009,9 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 			if req.Kind != KindProgram && req.Kind != KindTerminal || !req.present["athanor"] {
 				return nil, refuse("athanor_max_bytes is a session's place's, of its athanor")
 			}
-			if *m == 0 || *m > MaxAthanorBytes {
-				return nil, refuse(fmt.Sprintf("athanor_max_bytes must be within 1..%d", uint64(MaxAthanorBytes)))
-			}
+		}
+		if err := validateAthanorMax(&req); err != nil {
+			return nil, refuse(err.Error())
 		}
 	case TypeAssign:
 		if !req.only("id", "place", "kind", "athanor", "subject") {
@@ -1041,7 +1044,11 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 			return nil, refuse("pool must match " + poolPattern.String())
 		}
 	case TypeHomeMake, TypeHomeMeasure, TypeHomeReset, TypeHomeRetire:
-		if !req.only("id", "home", "athanor") {
+		if req.Type == TypeHomeReset || req.Type == TypeHomeRetire {
+			if !req.only("id", "home", "athanor", "athanor_max_bytes") {
+				return nil, refuse(req.Type + " carries only id, home, athanor and athanor_max_bytes")
+			}
+		} else if !req.only("id", "home", "athanor") {
 			return nil, refuse(req.Type + " carries only id, home and athanor")
 		}
 		if !idPattern.MatchString(req.ID) {
@@ -1052,6 +1059,9 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 		}
 		if !athanorPattern.MatchString(req.Athanor) {
 			return nil, refuse("athanor must match " + athanorPattern.String())
+		}
+		if err := validateAthanorMax(&req); err != nil {
+			return nil, refuse(err.Error())
 		}
 	case TypeHomeList:
 		if !req.only("id", "after") {
@@ -1149,6 +1159,14 @@ func validateWhose(req *Request) error {
 	}
 	if req.present["subject"] && !idPattern.MatchString(req.Subject) {
 		return errors.New("subject must match " + idPattern.String())
+	}
+	return nil
+}
+
+// validateAthanorMax checks the ceiling a request names, where it names one.
+func validateAthanorMax(req *Request) error {
+	if m := req.AthanorMax; m != nil && (*m == 0 || *m > MaxAthanorBytes) {
+		return fmt.Errorf("athanor_max_bytes must be within 1..%d", uint64(MaxAthanorBytes))
 	}
 	return nil
 }

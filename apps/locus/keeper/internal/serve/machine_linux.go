@@ -257,8 +257,9 @@ type machine struct {
 }
 
 // machineFor is the VM a session place of athanor's names, made for it
-// where the person has none standing, or only one that ends; s.mu is held.
-func (s *server) machineFor(r *role, athanor string) *machine {
+// under the ceiling most (machineCeiling) where the person has none
+// standing, or only one that ends; s.mu is held.
+func (s *server) machineFor(r *role, athanor string, most *uint64) *machine {
 	if s.vms == nil {
 		s.vms = map[string]*machine{}
 	}
@@ -266,7 +267,7 @@ func (s *server) machineFor(r *role, athanor string) *machine {
 		return m
 	}
 	m := &machine{athanor: athanor, id: randomHex(16), sessions: map[string]*spawn{}, reach: guard.ReachNone,
-		done: make(chan struct{}), prev: s.vms[athanor], ceiling: s.machineCeiling(), tend: make(chan struct{}, 1)}
+		done: make(chan struct{}), prev: s.vms[athanor], ceiling: s.machineCeiling(most), tend: make(chan struct{}, 1)}
 	m.entry = admission.NewMachine(r.spec.Name, athanor, machineRef{m: m})
 	s.vms[athanor] = m
 	return m
@@ -1171,14 +1172,14 @@ func (s *server) homeInMachine(c *client, req *protocol.Request, at keptAt) {
 // other idle work in its place. The hold names the VM as a place does, so
 // one not yet booted is not let go meanwhile. Where it is not admitted, it
 // is placed alone, on its own allowance, and waited for as a start waits.
-// Its person's ceiling is a session's place's, which a folder's operation
-// names none of: their VM counts toward it at their every session, as any
-// VM does. A VM not yet admitted that waits for room for one of the
-// person's sessions, or for another folder's operation, refuses this one as
-// no room. It answers the code the operation is refused with.
+// The operation names its person's ceiling as a session's place does, which
+// a VM made for it is held to. A VM not yet admitted that waits for room
+// for one of the person's sessions, or for another folder's operation,
+// refuses this one as no room. It answers the code the operation is refused
+// with.
 func (s *server) holdMachine(r *role, at keptAt, req *protocol.Request) (*machine, string) {
 	s.mu.Lock()
-	m := s.machineFor(r, at.athanor)
+	m := s.machineFor(r, at.athanor, req.AthanorMax)
 	m.places++
 	s.ledger.Hold(m.entry)
 	if m.entry.Admitted() {
