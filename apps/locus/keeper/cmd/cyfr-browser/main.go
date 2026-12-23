@@ -500,7 +500,7 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 			}
 			delete(tabs, name)
 			if !b.wentAway(name) {
-				if err := s.write(tabsMessage{T: "tabs", Win: name, Tabs: []tab{}}); err != nil {
+				if err := s.write(tabsMessage{T: "tabs", Win: name, Tabs: []openTab{}}); err != nil {
 					return err
 				}
 			}

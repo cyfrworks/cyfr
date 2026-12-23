@@ -47,7 +47,7 @@ const (
 	byPerson = "person"
 )
 
-type tab struct {
+type openTab struct {
 	URL string `json:"url"`
 	By  string `json:"by"`
 }
@@ -55,10 +55,10 @@ type tab struct {
 // tabsMessage tells the host the tabs of the window of thread Win; Front is
 // the place of the one in front among them.
 type tabsMessage struct {
-	T     string `json:"t"`
-	Win   string `json:"win"`
-	Tabs  []tab  `json:"tabs"`
-	Front int    `json:"front"`
+	T     string    `json:"t"`
+	Win   string    `json:"win"`
+	Tabs  []openTab `json:"tabs"`
+	Front int       `json:"front"`
 }
 
 func (m tabsMessage) same(as tabsMessage) bool {
@@ -132,11 +132,8 @@ func (b *browser) spots(ctx context.Context) (map[string]spot, error) {
 }
 
 func (b *browser) windowOf(ctx context.Context, target string) (int64, error) {
-	var held struct {
-		WindowID int64 `json:"windowId"`
-	}
-	err := b.c.call(ctx, "", "Browser.getWindowForTarget", map[string]any{"targetId": target}, &held)
-	return held.WindowID, err
+	window, _, err := page{b, target}.stands(ctx)
+	return window, err
 }
 
 // placed is one tab of a thread's, where it stands.
@@ -191,7 +188,7 @@ func (b *browser) strips(ctx context.Context) (map[string][]placed, error) {
 
 // kept is what the host is told of a thread's tabs.
 func kept(name string, strip []placed) tabsMessage {
-	m := tabsMessage{T: "tabs", Win: name, Tabs: []tab{}}
+	m := tabsMessage{T: "tabs", Win: name, Tabs: []openTab{}}
 	for _, p := range strip {
 		if !kindled(p.url, p.by) {
 			continue
@@ -199,7 +196,7 @@ func kept(name string, strip []placed) tabsMessage {
 		if p.front && p.window == strip[0].window {
 			m.Front = len(m.Tabs)
 		}
-		m.Tabs = append(m.Tabs, tab{URL: p.url, By: p.by})
+		m.Tabs = append(m.Tabs, openTab{URL: p.url, By: p.by})
 	}
 	return m
 }
@@ -289,8 +286,8 @@ func (b *browser) putAway(ctx context.Context, name string) (bool, error) {
 // again is what a window is made of again: a `restore`'s args beside its
 // put's.
 type again struct {
-	Tabs  []tab `json:"tabs"`
-	Front int   `json:"front"`
+	Tabs  []openTab `json:"tabs"`
+	Front int       `json:"front"`
 }
 
 var errBadTabs = badRequest("A window is opened again of its tabs, each an address of the web and whose it is, and the one in front.")
@@ -307,7 +304,7 @@ func (b *browser) restore(ctx context.Context, r request) (any, error) {
 	if json.Unmarshal(r.Args, &to) != nil || len(to.Tabs) == 0 || to.Front < 0 || to.Front >= len(to.Tabs) {
 		return nil, errBadTabs
 	}
-	aqua := slices.IndexFunc(to.Tabs, func(t tab) bool { return t.By == byAqua })
+	aqua := slices.IndexFunc(to.Tabs, func(t openTab) bool { return t.By == byAqua })
 	for i, t := range to.Tabs {
 		if !kindled(t.URL, t.By) || i != aqua && t.By != byPage && t.By != byPerson {
 			return nil, errBadTabs
@@ -366,7 +363,7 @@ func (b *browser) restore(ctx context.Context, r request) (any, error) {
 
 // openFrom opens t from w's tab, beside it, with nothing of w's page known to
 // it, and answers its target once it stands.
-func (b *browser) openFrom(ctx context.Context, w *window, t tab) (string, error) {
+func (b *browser) openFrom(ctx context.Context, w *window, t openTab) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, closeWait)
 	defer cancel()
 	opened := make(chan string, 1)

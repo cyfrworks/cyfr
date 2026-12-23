@@ -10,11 +10,13 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,10 +42,13 @@ const (
 	// bringWait is how long a screen that opens waits for its window to be at
 	// the front, and for the older one's server to have taken what was typed.
 	bringWait = time.Second
-	// askWait is how long the window manager is given to do as it is asked
-	// before it is asked again. While a menu or a list stands open it tries
-	// for a second and gives up, so one asking never outlasts its turn.
-	askWait = 1500 * time.Millisecond
+	// tellWait is how long the window manager is given to do as it is told
+	// before it is told again: while a menu or a list stands open it tries for
+	// a second and gives up.
+	tellWait = 1500 * time.Millisecond
+	// findWait is how long a window is looked for once the window manager has
+	// said which stand.
+	findWait = 3 * time.Second
 	// pictureRate is how many pictures a second Chrome makes of a page that
 	// moves, whatever the screen's size: as many as on the server's first.
 	pictureRate = 60
@@ -83,10 +88,12 @@ type placing string
 
 const (
 	// front raises the window and gives it the keyboard, raised only raises
-	// it, and behind leaves it where it is.
-	front  placing = "Front"
-	raised placing = "Raise"
-	behind placing = "Nop"
+	// it, behind leaves it where it is, and filling leaves it there and has it
+	// fill the screen, which Chrome's first window opens too small for.
+	front   placing = "Front"
+	raised  placing = "Raise"
+	behind  placing = "Nop"
+	filling placing = "Fill"
 )
 
 //go:embed screen/fvwm.conf
@@ -97,17 +104,26 @@ type display interface {
 	// opening has windows that open from now on open behind the person's,
 	// until every caller has called what it was answered.
 	opening() func()
-	// bring does what how says with the window activate has Chrome activate,
+	// bring has the window t is in show t, and does with it what how says,
 	// after what was brought before it, as soon as the window manager can. The
-	// channel says when it is done, or why it will not be: activate failed, or
-	// ctx ended first.
-	bring(ctx context.Context, how placing, activate func() error) <-chan error
+	// channel says when it is done, or why it will not be: Chrome refused, no
+	// such window came, or ctx ended first.
+	bring(ctx context.Context, how placing, t tab) <-chan error
 	// resize gives the screen, and the windows that fill it, another size, in
 	// its turn among what is brought. It raises none, and leaves the keyboard
 	// and every tab where they are.
 	resize(ctx context.Context, to size) <-chan error
 	// dial opens a connection to the screen's VNC server.
 	dial() (net.Conn, error)
+}
+
+// tab is a page of Chrome's, as Chrome knows it.
+type tab interface {
+	// activate has Chrome show it in its window.
+	activate(ctx context.Context) error
+	// stands is Chrome's number of the window it is in, and how far from the
+	// screen's left that begins.
+	stands(ctx context.Context) (window int64, left int, err error)
 }
 
 // screen is a running display.
@@ -126,6 +142,9 @@ type screen struct {
 	// since the server started; only what has its turn touches them.
 	now   size
 	sized bool
+	// numbers is the display's own number of each of Chrome's windows found so
+	// far, by Chrome's; only what has its turn touches it.
+	numbers map[int64]string
 	// mu guards how many callers of opening have not said they are done, and
 	// last, which closes once the last turn was done.
 	mu       sync.Mutex
@@ -184,7 +203,7 @@ func startScreen(ctx context.Context) (*screen, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &screen{dir: dir, ended: make(chan struct{}), now: unwatched}
+	s := &screen{dir: dir, ended: make(chan struct{}), now: unwatched, numbers: map[int64]string{}}
 	s.end = sync.OnceFunc(func() { close(s.ended) })
 	if err := s.start(ctx); err != nil {
 		s.close()
@@ -237,28 +256,68 @@ func (s *screen) start(ctx context.Context) error {
 			s.end()
 		}()
 	}
-	if err := s.waitFor(ctx, func() bool { _, err := os.Stat(s.tell()); return err == nil }); err != nil {
+	if err := s.waitFor(ctx, func() bool { return there(s.pipe()) }); err != nil {
 		return err
 	}
 	return s.place(ctx, s.now)
 }
 
 // place tells the window manager the screen's size, which was another, was, when
-// its windows were last placed, and waits until each is where it belongs on it.
+// its windows were last placed, and answers once each is where it belongs on it.
 func (s *screen) place(ctx context.Context, was size) error {
-	placed := filepath.Join(s.dir, "placed")
-	_ = os.Remove(placed)
-	// The window manager holds the pipe open, so nothing waits for a reader.
-	pipe, err := os.OpenFile(s.tell(), os.O_WRONLY|unix.O_NONBLOCK, 0)
+	return s.tell(ctx, fmt.Sprintf("SetEnv CYFR_WAS %d", was.width), fmt.Sprintf("SetEnv CYFR_WIDTH %d", s.now.width),
+		fmt.Sprintf("SetEnv CYFR_HEIGHT %d", s.now.height), "Sized")
+}
+
+// tell has the window manager do each of commands, in order, and answers once
+// it has. It is told again until it does, and once ctx ends it does none of
+// them, or has begun and does them all.
+func (s *screen) tell(ctx context.Context, commands ...string) error {
+	note, taken := filepath.Join(s.dir, "note"), filepath.Join(s.dir, "taken")
+	commands = append(commands, "PipeRead 'rm $[CYFR_SCREEN]/taken'", "")
+	// Written whole under another name first, so the window manager never
+	// reads half of it.
+	if err := os.WriteFile(note+".new", []byte(strings.Join(commands, "\n")), 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(note+".new", note); err != nil {
+		return err
+	}
+	done := func() bool { return !there(note) && !there(taken) }
+	for {
+		if err := s.say("Told"); err != nil {
+			return err
+		}
+		asked, cancel := context.WithTimeout(ctx, tellWait)
+		err := s.waitFor(asked, done)
+		cancel()
+		if err == nil || !errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			if os.Remove(note) == nil {
+				return context.Cause(ctx)
+			}
+			return s.waitFor(context.Background(), done)
+		}
+	}
+}
+
+// say writes one command to the window manager, which holds the pipe open, so
+// nothing waits for a reader.
+func (s *screen) say(command string) error {
+	pipe, err := os.OpenFile(s.pipe(), os.O_WRONLY|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return err
 	}
 	defer pipe.Close()
-	if _, err := fmt.Fprintf(pipe, "SetEnv CYFR_WAS %d\nSetEnv CYFR_WIDTH %d\nSetEnv CYFR_HEIGHT %d\nSized\n",
-		was.width, s.now.width, s.now.height); err != nil {
-		return err
-	}
-	return s.waitFor(ctx, func() bool { _, err := os.Stat(placed); return err == nil })
+	_, err = fmt.Fprintln(pipe, command)
+	return err
+}
+
+func there(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // waitFor waits until done says so, ctx ends or the screen does.
@@ -279,8 +338,8 @@ func (s *screen) waitFor(ctx context.Context, done func() bool) error {
 
 func (s *screen) socket() string { return filepath.Join(s.dir, "vnc") }
 
-// tell is the pipe the window manager's FvwmCommandS reads commands from.
-func (s *screen) tell() string { return filepath.Join(s.dir, "tellC") }
+// pipe is where the window manager's FvwmCommandS reads commands.
+func (s *screen) pipe() string { return filepath.Join(s.dir, "tellC") }
 
 func (s *screen) opening() func() {
 	s.mu.Lock()
@@ -297,8 +356,132 @@ func (s *screen) opening() func() {
 	})
 }
 
-func (s *screen) bring(ctx context.Context, how placing, activate func() error) <-chan error {
-	return s.turn(func() error { return s.ask(ctx, how, activate) })
+func (s *screen) bring(ctx context.Context, how placing, t tab) <-chan error {
+	return s.turn(func() error {
+		if err := context.Cause(ctx); err != nil {
+			return err
+		}
+		if err := t.activate(ctx); err != nil {
+			return err
+		}
+		number, err := s.numberOf(ctx, t)
+		if err != nil {
+			return err
+		}
+		return s.tell(ctx, "WindowId "+number+" "+string(how))
+	})
+}
+
+// numberOf is the display's number of the window t is in. Neither Chrome nor
+// the display says which of its windows is which of the other's, so one not
+// known yet is found by moving it: each window not known is moved left by a
+// few pixels, to where none of them stood or goes, and Chrome is asked where
+// t's went, before all go back. A window that is still opening stands on no
+// list, so it is looked for again, for findWait.
+func (s *screen) numberOf(ctx context.Context, t tab) (string, error) {
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	var until time.Time
+	for {
+		window, _, err := t.stands(ctx)
+		if err != nil {
+			return "", err
+		}
+		if s.numbers[window] == "" {
+			if err := s.find(ctx, t, window); err != nil {
+				return "", err
+			}
+		}
+		if number := s.numbers[window]; number != "" {
+			return number, nil
+		}
+		if until.IsZero() {
+			until = time.Now().Add(findWait)
+		} else if time.Now().After(until) {
+			return "", errors.New("the window manager has no window that is Chrome's")
+		}
+		select {
+		case <-tick.C:
+		case <-ctx.Done():
+			return "", context.Cause(ctx)
+		}
+	}
+}
+
+// find looks once for the display's number of Chrome's window, which t is in,
+// and forgets the windows that are gone.
+func (s *screen) find(ctx context.Context, t tab, window int64) error {
+	standing := filepath.Join(s.dir, "standing")
+	_ = os.Remove(standing)
+	if err := s.tell(ctx, "Standing"); err != nil {
+		return err
+	}
+	said, err := os.ReadFile(standing)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	at := map[string]int{}
+	for line := range strings.Lines(string(said)) {
+		var number string
+		var left int
+		if _, err := fmt.Sscan(line, &number, &left); err != nil {
+			return fmt.Errorf("the window manager said %q of a window", line)
+		}
+		at[number] = left
+	}
+	for known, number := range s.numbers {
+		if _, ok := at[number]; !ok {
+			delete(s.numbers, known)
+		}
+		delete(at, number)
+	}
+	if len(at) == 0 {
+		return nil
+	}
+	stood, goes := map[int]bool{}, map[int]string{}
+	for _, left := range at {
+		stood[left] = true
+	}
+	var away, back []string
+	for _, number := range slices.Sorted(maps.Keys(at)) {
+		left, by := at[number], 1
+		for stood[left-by] || goes[left-by] != "" {
+			by++
+		}
+		goes[left-by] = number
+		away = append(away, fmt.Sprintf("WindowId %s Move w-%dp w+0p", number, by))
+		back = append(back, fmt.Sprintf("WindowId %s Move w+%dp w+0p", number, by))
+	}
+	if err := s.tell(ctx, away...); err != nil {
+		return err
+	}
+	within, cancel := context.WithTimeout(ctx, tellWait)
+	defer cancel()
+	// stands waits until t's window stands where wanted says.
+	stands := func(wanted func(left int) bool) bool {
+		held := false
+		_ = s.waitFor(within, func() bool {
+			in, left, err := t.stands(within)
+			held = err == nil && in == window && wanted(left)
+			return held || err != nil || in != window
+		})
+		return held
+	}
+	found := ""
+	moved := stands(func(left int) bool {
+		found = goes[left]
+		return found != ""
+	})
+	// They go back whatever comes of it.
+	if err := s.tell(context.Background(), back...); err != nil {
+		return err
+	}
+	if moved && stands(func(left int) bool { return left == at[found] }) {
+		s.numbers[window] = found
+	}
+	return nil
 }
 
 func (s *screen) resize(ctx context.Context, to size) <-chan error {
@@ -311,7 +494,7 @@ func (s *screen) resize(ctx context.Context, to size) <-chan error {
 			return fmt.Errorf("its screen took no other size (%w)", err)
 		}
 		s.now = to
-		within, cancel := context.WithTimeout(context.Background(), askWait)
+		within, cancel := context.WithTimeout(context.Background(), tellWait)
 		defer cancel()
 		return s.place(within, was)
 	})
@@ -361,37 +544,6 @@ func (s *screen) turn(do func() error) <-chan error {
 		done <- do()
 	}()
 	return done
-}
-
-// ask leaves the window manager a note of what is to be done with the window
-// that next asks to be active, and has that window ask, until the note is
-// taken. An asking the window manager gave up on is heard no more, so the
-// next window's note is never taken for this one.
-func (s *screen) ask(ctx context.Context, how placing, activate func() error) error {
-	note := filepath.Join(s.dir, "bring")
-	defer os.Remove(note)
-	for {
-		if err := context.Cause(ctx); err != nil {
-			return err
-		}
-		// Written whole under another name first, so the window manager never
-		// reads half of it.
-		if err := os.WriteFile(note+".new", []byte(string(how)+"\n"), 0o600); err != nil {
-			return err
-		}
-		if err := os.Rename(note+".new", note); err != nil {
-			return err
-		}
-		if err := activate(); err != nil {
-			return err
-		}
-		asked, cancel := context.WithTimeout(context.Background(), askWait)
-		err := s.waitFor(asked, func() bool { _, err := os.Stat(note); return err != nil })
-		cancel()
-		if !errors.Is(err, context.DeadlineExceeded) {
-			return err
-		}
-	}
 }
 
 func (s *screen) dial() (net.Conn, error) { return net.Dial("unix", s.socket()) }

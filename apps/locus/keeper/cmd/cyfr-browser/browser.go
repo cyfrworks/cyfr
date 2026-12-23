@@ -537,9 +537,9 @@ func (b *browser) makeWindow(ctx context.Context, w *window) error {
 		made()
 		return err
 	}
-	// The window manager has seen the new window once it takes a word about
-	// it, so none opens in front meanwhile.
-	seen := b.bring(context.Background(), target.TargetID, behind)
+	// The window manager has seen the new window once the screen has found it
+	// there, so none opens in front meanwhile.
+	seen := b.bring(context.Background(), target.TargetID, filling)
 	go func() {
 		<-seen
 		made()

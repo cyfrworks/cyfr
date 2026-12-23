@@ -112,7 +112,7 @@ func TestTheTabsFitAFrameAndTheEndItsTime(t *testing.T) {
 	m := tabsMessage{T: "tabs", Win: strings.Repeat("w", 64), Front: maxOthers}
 	address := "https://example.com/?" + strings.Repeat("&", maxAddress)
 	for range maxOthers + 1 {
-		m.Tabs = append(m.Tabs, tab{URL: address[:maxAddress], By: byPerson})
+		m.Tabs = append(m.Tabs, openTab{URL: address[:maxAddress], By: byPerson})
 	}
 	if !kindled(m.Tabs[0].URL, byPerson) || kindled(address, byPerson) {
 		t.Fatalf("an address of %d bytes is not the longest told", maxAddress)
@@ -201,7 +201,7 @@ func TestPageMessages(t *testing.T) {
 		"screenack": screenackMessage{T: "screenack", ID: 12},
 		"screenend": screenendMessage{T: "screenend", ID: 12},
 		"windows":   windowsMessage{T: "windows", Names: []string{"thr_01"}},
-		"tabs": tabsMessage{T: "tabs", Win: "thr_01", Tabs: []tab{{URL: "https://example.com/?q=a&n=2", By: byAqua},
+		"tabs": tabsMessage{T: "tabs", Win: "thr_01", Tabs: []openTab{{URL: "https://example.com/?q=a&n=2", By: byAqua},
 			{URL: "https://example.org/", By: byPerson}}, Front: 1},
 	} {
 		if got := string(must(marshal(message))); got != examples[name] {
