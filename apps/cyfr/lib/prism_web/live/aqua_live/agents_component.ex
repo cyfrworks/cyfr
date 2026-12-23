@@ -534,9 +534,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         {:ok, _} ->
           {:noreply, update(socket, :said, &Map.delete(&1, {:member, name}))}
 
+        # One that is gone has no row to say it on.
         {:error, reason} ->
-          {:noreply,
-           say(socket, {:member, name}, :error, "Not changed: #{error_message(reason)}")}
+          place = if match?({:not_found, _, _}, reason), do: "crew", else: {:member, name}
+          {:noreply, say(socket, place, :error, "Not changed: #{error_message(reason)}")}
       end
     end)
   end
@@ -1659,6 +1660,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       assigns
       |> assign(:known, known)
       |> assign(:rows, rows)
+      # Why Aqua cannot run on a default that has no row.
+      |> assign(
+        :rowless,
+        if(default && not Enum.any?(rows, & &1.default?), do: assigns.soul["member_refusal"])
+      )
       |> assign(
         :brains,
         brains(
@@ -1682,6 +1688,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         </:line>
         <p class="pb-3 text-label text-text-secondary">
           Each crew member is a model on one of your programs or keys. Aqua runs on the default one.
+        </p>
+        <p :if={@rowless} data-test="default-refused" class="pb-3 text-label text-status-warning">
+          {@rowless}
         </p>
 
         <div class="divide-y divide-border-default border-t border-border-default">
@@ -1960,7 +1969,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         </span>
         <%!-- On a phone the name has the row to itself but for Edit, and under
               it stand the state, what the member runs on, and the mark or
-              Make default. --%>
+              Make default, whose press leaves the focus on Edit, since the
+              mark takes its place. --%>
         <span class="contents @xl:flex @xl:justify-self-center">
           <span
             :if={@default?}
@@ -1972,9 +1982,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           <button
             :if={@can_default?}
             type="button"
-            phx-click="make_default"
+            phx-click={
+              JS.push("make_default", target: @myself)
+              |> JS.focus(to: "#aqua-card-#{@agent["name"]}-edit")
+            }
             phx-value-name={@agent["name"]}
-            phx-target={@myself}
             aria-label={"Make #{title(@agent)} the default"}
             data-test="make-default"
             class={[

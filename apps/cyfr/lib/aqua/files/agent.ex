@@ -300,7 +300,14 @@ defmodule Aqua.Files.Agent do
     if member_name?(member), do: member_read(ctx, member), else: {:ok, :invalid}
   end
 
-  defp member_read(ctx, member) do
+  @doc """
+  The crew member `member` (`member_name?/1`) as the tree holds it now:
+  its file parsed, `:missing`, or `{:refused, reason}` for one whose file
+  is refused; an error only where the store cannot answer.
+  """
+  @spec member_read(Context.t(), String.t()) ::
+          {:ok, {:ok, t()} | :missing | {:refused, term()}} | {:error, term()}
+  def member_read(%Context{} = ctx, member) do
     case Arca.get(Sanctum.Context.actor(ctx), AquaPath.agent_file(member)) do
       {:ok, bytes} ->
         case parse(member, bytes) do

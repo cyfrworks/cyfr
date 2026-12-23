@@ -141,6 +141,13 @@ defmodule Aqua.SeatTest do
     :ok
   end
 
+  defp crew!(ctx, action, name, args \\ %{}) do
+    {:ok, _} =
+      Cyfr.Test.AquaTool.call(ctx, Map.merge(args, %{"action" => action, "name" => name}))
+
+    :ok
+  end
+
   defp seat_prompt do
     {:ok, %{prompt: prompt}} = Aqua.Files.Template.shipped_agent(Instances.a(), "aqua")
     String.trim_trailing(prompt)
@@ -718,7 +725,11 @@ defmodule Aqua.SeatTest do
 
     cases = [
       {fn -> aqua!(ctx, %{"member" => nil}) end, {:aqua_runs_on, :none, nil}},
-      {fn -> aqua!(ctx, %{"member" => "ghost"}) end, {:aqua_runs_on, :missing, "ghost"}},
+      {fn ->
+         crew!(ctx, "create", "ghost")
+         aqua!(ctx, %{"member" => "ghost"})
+         crew!(ctx, "delete", "ghost")
+       end, {:aqua_runs_on, :missing, "ghost"}},
       {fn ->
          aqua!(ctx, %{"member" => holder})
 
@@ -828,6 +839,32 @@ defmodule Aqua.SeatTest do
     assert {:failed, :seat_has_brain} = run(ctx, turn)
     assert system_lines(ctx, room) == [sentence]
     assert chats(ctx, "aqua") == []
+  end
+
+  # A page drawn before may name a member that is gone or turned off since.
+  test "Aqua is put on no member that is gone or disabled, and on one that is not ready",
+       %{ctx: ctx, holder: holder} do
+    put = &%{"action" => "update", "name" => "aqua", "member" => &1}
+    runs_on = fn -> Cyfr.Test.AquaTool.call(ctx, %{"action" => "get", "name" => "aqua"}) end
+    :ok = aqua!(ctx, %{"member" => holder})
+
+    crew!(ctx, "create", "lookout", %{"title" => "Lookout"})
+    crew!(ctx, "update", "lookout", %{"disabled" => true})
+
+    assert {:error, {:conflict, "Lookout is disabled: enable it before Aqua runs on it"}} =
+             Aqua.Providers.Aqua.handle(ctx, put.("lookout"))
+
+    crew!(ctx, "delete", "lookout")
+
+    assert {:error, {:not_found, "crew member", "lookout"}} =
+             Aqua.Providers.Aqua.handle(ctx, put.("lookout"))
+
+    assert {:ok, %{"member" => ^holder}} = runs_on.()
+
+    # No brain yet.
+    crew!(ctx, "create", "novice")
+    assert {:ok, _} = Aqua.Providers.Aqua.handle(ctx, put.("novice"))
+    assert {:ok, %{"member" => "novice"}} = runs_on.()
   end
 
   # The door names the member Aqua runs on and gives it no brain of its own.

@@ -689,7 +689,45 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "with its only crew member deleted, Aqua's page stands at its steps again, no member the default",
+    # Pressed on a page that has not read the crew since: the page says the
+    # refusal and draws the crew as it is.
+    test "Make default on a member turned off or deleted since leaves the default and says why",
+         %{conn: conn, ctx: ctx} do
+      on_exit(fn ->
+        Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "member" => nil})
+      end)
+
+      for name <- ["explorer", "opencode"], do: :ok = member!(ctx, name)
+      put = %{"action" => "update", "name" => "aqua", "member" => "explorer"}
+      {:ok, _} = Cyfr.Test.AquaTool.call(ctx, put)
+      {view, _html} = mount_athanor(conn, "/aqua")
+      other = "#aqua-card-opencode"
+      press = element(view, other <> ~s( [data-test="make-default"]))
+      assert has_element?(press)
+      off = %{"action" => "update", "name" => "opencode", "disabled" => true}
+
+      {:ok, _} = Cyfr.Test.AquaTool.call(ctx, off)
+      render_click(press)
+      state = other <> ~s( [data-test="member-state"])
+      settled(fn -> has_element?(view, state, "Disabled") end, "the crew read again")
+      assert has_element?(view, other, "is disabled: enable it before Aqua runs on it")
+      refute has_element?(press)
+
+      {:ok, _} = Cyfr.Test.AquaTool.call(ctx, %{off | "disabled" => false})
+      send_update_agents(view, load: true)
+      assert has_element?(press)
+      gone = %{"action" => "delete", "name" => "opencode"}
+      {:ok, _} = Cyfr.Test.AquaTool.call(ctx, gone)
+      render_click(press)
+      settled(fn -> not has_element?(view, other) end, "the crew read again")
+      assert has_element?(view, "#aqua-crew", "Not changed: crew member not found: opencode")
+
+      assert has_element?(view, "#aqua-card-explorer #aqua-default")
+      assert {:ok, %{"member" => "explorer"}} = get_agent(ctx, "aqua")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "with its only crew member deleted, Aqua's page stands at its steps again and Crew says why",
          %{conn: conn, ctx: ctx} do
       :ok = member!(ctx, "explorer")
 
@@ -708,6 +746,11 @@ defmodule PrismWeb.AquaLiveTest do
       refute has_element?(view, ~s([data-test="crew-row"]))
       assert has_element?(view, "#aqua-steps")
       assert words(view, ~s(#aqua-crew [data-test="section-line"])) == ["No members yet"]
+
+      assert texts(view, ~s(#aqua-crew [data-test="default-refused"])) == [
+               Prima.Refusal.message({:aqua_runs_on, :missing, "explorer"})
+             ]
+
       Cyfr.Test.Sandbox.end_views()
     end
 

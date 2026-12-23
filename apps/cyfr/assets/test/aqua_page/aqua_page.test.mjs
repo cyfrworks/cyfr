@@ -104,6 +104,23 @@ test("an address of nothing on the page, or none, opens nothing; one set later o
   assert.equal(parts["aqua-connections"].open, true)
 })
 
+test("a press on a link to a section opens it each time, the address moved or not; any other press opens nothing", () => {
+  const {listeners} = page("#aqua-permissions")
+  const fold = parts["aqua-permissions"]
+  const link = {closest: () => ({getAttribute: () => "#aqua-permissions"})}
+  for (const press of ["the first", "the second"]) {
+    fold.open = false
+    scrolled = []
+    listeners["win:pointerdown"]()
+    listeners.click({target: link})
+    assert.equal(fold.open, true, press)
+    assert.deepEqual(scrolled, ["aqua-permissions"], press)
+  }
+  fold.open = false
+  listeners.click({target: {closest: () => null}})
+  assert.equal(fold.open, false)
+})
+
 test("Tool Permissions says it was opened, by a press or again after a reconnect, and no other fold does", () => {
   const {hook, pushed, listeners} = page("")
   listeners.toggle({target: Object.assign(parts["aqua-connections"], {open: true})})
