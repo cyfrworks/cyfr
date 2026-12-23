@@ -1954,7 +1954,7 @@ defmodule PrismWeb.VaultLive do
             </div>
           </.details_fold>
           <div class="flex flex-wrap items-center gap-2">
-            <.button type="submit" phx-disable-with="Adding…">Add key</.button>
+            <.button type="submit">Add key</.button>
             <.button type="button" variant="ghost" phx-click="show_add" phx-value-mode="fields">
               Cancel
             </.button>
@@ -2072,7 +2072,7 @@ defmodule PrismWeb.VaultLive do
             </button>
           </p>
           <div class="flex flex-wrap items-center gap-2">
-            <.button type="submit" phx-disable-with="Starting…">Start sign-in</.button>
+            <.button type="submit">Start sign-in</.button>
             <.button type="button" variant="ghost" phx-click="show_add" phx-value-mode="oauth">
               Cancel
             </.button>
@@ -2089,7 +2089,7 @@ defmodule PrismWeb.VaultLive do
 
       <%!-- The keys --%>
       <section class="rounded-lg border border-border-default bg-surface-raised">
-        <div :if={@loading} class="px-5 py-8 text-center text-read text-text-muted">Loading...</div>
+        <.live_loading :if={@loading} />
         <p
           :if={!@loading && @entries_error}
           role="alert"
@@ -2387,7 +2387,7 @@ defmodule PrismWeb.VaultLive do
                   Only the value changes: what uses this key goes on using it.
                 </p>
                 <div class="flex flex-wrap items-center gap-2">
-                  <.button type="submit" size="sm" phx-disable-with="Replacing…">Replace key</.button>
+                  <.button type="submit" size="sm">Replace key</.button>
                   <.button
                     type="button"
                     variant="ghost"
@@ -2429,7 +2429,7 @@ defmodule PrismWeb.VaultLive do
                   disclosed={entry.attach_only == false}
                 />
                 <div class="flex flex-wrap items-center gap-2">
-                  <.button type="submit" size="sm" phx-disable-with="Changing…">
+                  <.button type="submit" size="sm">
                     Change destination
                   </.button>
                   <.button
@@ -2756,7 +2756,7 @@ defmodule PrismWeb.VaultLive do
             </.tick_field>
           </.typed>
           <div class="flex flex-wrap items-center gap-2">
-            <.button type="submit" phx-disable-with="Storing…">Store the app</.button>
+            <.button type="submit">Store the app</.button>
             <.button type="button" variant="ghost" phx-click="show_add" phx-value-mode="client">
               Cancel
             </.button>

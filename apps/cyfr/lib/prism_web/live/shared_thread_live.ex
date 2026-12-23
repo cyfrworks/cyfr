@@ -1052,13 +1052,15 @@ defmodule PrismWeb.SharedThreadLive do
               aria-label="Add someone by @name"
               class={["min-w-0 flex-1", field_class()]}
             />
-            <button
+            <.button
               type="submit"
-              disabled={@adding?}
-              class={button_class("secondary", "sm")}
+              variant="secondary"
+              size="sm"
+              busy={@adding?}
+              busy_label="Adding…"
             >
-              {if @adding?, do: "Adding…", else: "Add"}
-            </button>
+              Add
+            </.button>
           </form>
 
           <ul :if={@people != []} id="shared-people" aria-label="People">

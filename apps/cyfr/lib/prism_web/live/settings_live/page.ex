@@ -43,9 +43,7 @@ defmodule PrismWeb.SettingsLive.Page do
       >
         Only an administrator of this CYFR can open this page.
       </p>
-      <div :if={@loading and not @refused} class="py-12 text-center text-read text-text-muted">
-        Loading…
-      </div>
+      <.live_loading :if={@loading and not @refused} />
       <%!-- A link to one of the page's sections lands once they are drawn. The
             id makes the body a new element, never the loading line changed. --%>
       <div

@@ -820,7 +820,7 @@ defmodule PrismWeb.ActivitiesLive do
       </div>
 
       <div :if={!@loading && !@error && @more} class="flex justify-center">
-        <.button size="sm" variant="secondary" phx-click="older" phx-disable-with="Loading older…">
+        <.button size="sm" variant="secondary" phx-click="older">
           Load older
         </.button>
       </div>

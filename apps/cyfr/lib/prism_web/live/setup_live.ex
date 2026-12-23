@@ -172,7 +172,9 @@ defmodule PrismWeb.SetupLive do
           data-account="setup"
           class="rounded-2xl bg-surface-raised shadow-xl p-6 space-y-4"
         >
-          <p :if={@step == :reading} class="text-note text-text-secondary">Reading the setup link.</p>
+          <p :if={@step == :reading} class="waits text-note text-text-secondary">
+            Reading the setup link.
+          </p>
           <p :if={@error} role="alert" data-test="setup-error" class="text-note text-status-error">
             {@error}
           </p>

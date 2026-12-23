@@ -448,7 +448,7 @@ defmodule PrismWeb.CompendiumLive do
   end
 
   # With a search open, a change on the bus is taken as the person's own
-  # write is: the list gives way to Loading... until it is read again, so
+  # write is: the list gives way to Loading… until it is read again, so
   # it never stands beside search rows read after the change.
   def handle_info(%Cyfr.Bus.Entries{}, socket) do
     cause = if socket.assigns.search_query == "", do: :shown, else: :written
@@ -727,7 +727,7 @@ defmodule PrismWeb.CompendiumLive do
   # The page's read of what the athanor holds (`ask/2`). What a refresh
   # shows while it reads is decided here, by its cause. One that follows
   # the person's own write (`:written`: a remove, a reset, a pull) knows
-  # the list shown is out of date, so the list gives way to Loading...
+  # the list shown is out of date, so the list gives way to Loading…
   # until the read lands; any other (the first read, a filter, a change
   # announced on the bus) keeps the list until then. Each closes the open
   # row, as every refresh always has; a row opened while the read is out
@@ -1105,31 +1105,8 @@ defmodule PrismWeb.CompendiumLive do
             placeholder="Search for entries... (e.g. openai, http, json)"
             class="flex-1"
           />
-          <.button type="submit" variant="primary" disabled={@search_searching}>
-            <span :if={!@search_searching}>Search</span>
-            <span :if={@search_searching} class="inline-flex items-center gap-1.5">
-              <svg
-                class="animate-spin h-4 w-4"
-                xmlns="http://www.w3.org/2000/svg"
-                fill="none"
-                viewBox="0 0 24 24"
-              >
-                <circle
-                  class="opacity-25"
-                  cx="12"
-                  cy="12"
-                  r="10"
-                  stroke="currentColor"
-                  stroke-width="4"
-                />
-                <path
-                  class="opacity-75"
-                  fill="currentColor"
-                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                />
-              </svg>
-              Searching
-            </span>
+          <.button type="submit" busy={@search_searching} busy_label="Searching…">
+            Search
           </.button>
           <.button
             :if={@search_results != nil || @search_note != nil}
@@ -1143,9 +1120,7 @@ defmodule PrismWeb.CompendiumLive do
       </div>
 
       <!-- Search Results -->
-      <div :if={@search_searching} class="text-center text-text-muted py-8">
-        Searching registry...
-      </div>
+      <.live_loading :if={@search_searching} message="Searching the registry…" />
 
       <div
         :if={@search_note}
@@ -1250,20 +1225,15 @@ defmodule PrismWeb.CompendiumLive do
                     </td>
                     <td class="ml-auto text-right @3xl:table-cell @3xl:px-4 @3xl:py-3">
                       <.button
-                        :if={status == :not_installed && !MapSet.member?(@pulling, latest_ref)}
-                        variant="primary"
+                        :if={status == :not_installed || MapSet.member?(@pulling, latest_ref)}
+                        busy={MapSet.member?(@pulling, latest_ref)}
+                        busy_label="Pulling…"
                         class="text-label px-3 py-1"
                         phx-click="pull"
                         phx-value-ref={latest_ref}
                       >
                         Pull
                       </.button>
-                      <span
-                        :if={MapSet.member?(@pulling, latest_ref)}
-                        class="text-label text-text-secondary"
-                      >
-                        Pulling...
-                      </span>
                       <span
                         :if={
                           status == :installed && is_binary(group.latest[:remote_latest]) &&
@@ -1299,22 +1269,18 @@ defmodule PrismWeb.CompendiumLive do
                               </span>
                               <.button
                                 :if={
-                                  ver_status == :not_installed &&
-                                    !MapSet.member?(@pulling, ver_ref)
+                                  ver_status == :not_installed ||
+                                    MapSet.member?(@pulling, ver_ref)
                                 }
                                 variant="ghost"
+                                busy={MapSet.member?(@pulling, ver_ref)}
+                                busy_label="Pulling…"
                                 class="text-label px-2 py-0.5"
                                 phx-click="pull"
                                 phx-value-ref={ver_ref}
                               >
                                 Pull
                               </.button>
-                              <span
-                                :if={MapSet.member?(@pulling, ver_ref)}
-                                class="text-label text-text-secondary"
-                              >
-                                Pulling...
-                              </span>
                             </div>
                           </div>
                         <% end %>
@@ -1352,7 +1318,7 @@ defmodule PrismWeb.CompendiumLive do
         </div>
       </div>
 
-      <div :if={@loading} class="text-center text-text-muted py-12">Loading...</div>
+      <.live_loading :if={@loading} />
 
       <p
         :if={!@loading && @entries_refusal}
@@ -1548,15 +1514,11 @@ defmodule PrismWeb.CompendiumLive do
                                       <td class="text-right @3xl:table-cell @3xl:px-3 @3xl:py-2">
                                         <div class="flex flex-wrap items-center justify-end gap-1 @3xl:flex-nowrap">
                                           <% newer_ref = newer_shipped_ref(ver) %>
-                                          <span
-                                            :if={newer_ref && MapSet.member?(@pulling, newer_ref)}
-                                            class="text-label text-status-success animate-pulse"
-                                          >
-                                            Updating...
-                                          </span>
                                           <.button
-                                            :if={newer_ref && !MapSet.member?(@pulling, newer_ref)}
+                                            :if={newer_ref}
                                             variant="ghost"
+                                            busy={MapSet.member?(@pulling, newer_ref)}
+                                            busy_label="Updating…"
                                             class="text-label px-2 py-0.5 text-status-success"
                                             phx-click="pull"
                                             phx-value-ref={newer_ref}
@@ -1564,18 +1526,14 @@ defmodule PrismWeb.CompendiumLive do
                                           >
                                             Update to {shipped_version(newer_ref)}
                                           </.button>
-                                          <span
-                                            :if={@pushing == ver_ref}
-                                            class="text-label text-text-primary animate-pulse"
-                                          >
-                                            Pushing...
-                                          </span>
                                           <.button
                                             :if={
                                               entry_field(ver, :publisher) == @local_publisher &&
-                                                !@pushing
+                                                @pushing in [nil, ver_ref]
                                             }
                                             variant="ghost"
+                                            busy={@pushing == ver_ref}
+                                            busy_label="Pushing…"
                                             class="text-label px-2 py-0.5"
                                             phx-click="ask_push"
                                             phx-value-ref={ver_ref}
@@ -1651,12 +1609,7 @@ defmodule PrismWeb.CompendiumLive do
                             line={error_message(@expanded_detail_refusal)}
                           />
                         </div>
-                        <div
-                          :if={!@expanded_detail && !@expanded_detail_refusal}
-                          class="text-center text-text-muted py-4 text-note"
-                        >
-                          Loading...
-                        </div>
+                        <.live_loading :if={!@expanded_detail && !@expanded_detail_refusal} />
                       </td>
                     </tr>
                   <% end %>

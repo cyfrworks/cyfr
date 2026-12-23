@@ -723,8 +723,6 @@ defmodule PrismWeb.AquaLive.ToolsComponentTest do
         "docs"
       )
 
-      assert has_element?(view, switch <> "[phx-disable-with]")
-
       assert has_element?(
                view,
                entry_box("#aqua-group-server-docs", "docs:search") <> "[phx-disable-with]"
