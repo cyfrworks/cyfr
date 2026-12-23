@@ -84,7 +84,7 @@ defmodule Arca.ThreadStorage do
 
   # The rows a person reads as posts: what a turn writes for itself
   # (`tool_call`, `tool_result`, `compaction`, `turn_aborted`, `page_call`,
-  # `page_result`) is none.
+  # `page_result`, `woke`) is none.
   @post_kinds ~w(text error system opening pointer report)
   # Search reads a card's rows too, whose text holds the title and the
   # text each sets; nothing else that chooses posts does.

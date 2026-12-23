@@ -32,7 +32,8 @@ type Handler interface {
 	Listed() error
 	// Called shows the holder the call `ask` of a tool with its arguments,
 	// one object, as the wire's `ask` (Shown), and answers "": the server
-	// holds the call until Answer. A call that cannot be shown is answered
+	// holds the call until Answer, one made while the program waits for its
+	// next work until that work's holder answers it. A call that cannot be shown is answered
 	// the sentence it returns, as an error the program's model reads.
 	Called(ask, name string, arguments json.RawMessage) (refusal string, err error)
 }
@@ -120,12 +121,11 @@ func (s *Server) request(h Handler, conn net.Conn, r Request) error {
 	return err
 }
 
-// Shown is a call as the wire's `ask`, of the generation and the work it is
-// made in ("" for none), or the sentence that refuses one past a line.
-func Shown(gen uint64, work, ask, name string, arguments json.RawMessage) (*brainwire.Event, string) {
-	e := brainwire.NewEvent("ask").Set("gen", gen).SetOptional("work", work).
-		Set("ask", ask).Set("name", name).Set("arguments", arguments)
-	if _, err := brainwire.EncodeEvent(e); err != nil {
+// Shown is a call as the wire's `ask` on `c`, or the sentence that refuses one
+// past a line.
+func Shown(c *brainwire.Conn, ask, name string, arguments json.RawMessage) (*brainwire.Event, string) {
+	e := brainwire.NewEvent("ask").Set("ask", ask).Set("name", name).Set("arguments", arguments)
+	if !c.Carries(e) {
 		return nil, "This call's arguments are past what CYFR takes in one call; make it smaller."
 	}
 	return e, ""

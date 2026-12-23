@@ -88,6 +88,8 @@ defmodule Aqua.Loop.Turn do
     # opening post (`Aqua.Loop.Request.beside_block/1`).
     :beside,
     :attachments,
+    # The row that opened the turn (`opening/2`).
+    :opening,
     soul?: true
   ]
 
@@ -141,6 +143,7 @@ defmodule Aqua.Loop.Turn do
          {:ok, brain, model} <- model(ctx, turn, agent),
          {brain_ref, program} = brain,
          {:ok, turn} <- brain(ctx, turn, agent, brain),
+         {:ok, opening} <- Keyword.get_lazy(opts, :opening, fn -> opening(ctx, turn) end),
          asks? = asks_model?(turn),
          {:ok, capabilities} <-
            brain_said(agent, brain_ref, asked(asks?, ctx, brain_ref, model, turn)),
@@ -167,6 +170,7 @@ defmodule Aqua.Loop.Turn do
         brain_options: brain_options,
         beside: beside(turn),
         attachments: attachments(ctx, turn, capabilities.media_types),
+        opening: opening,
         soul?: soul?
       }
 
@@ -189,6 +193,12 @@ defmodule Aqua.Loop.Turn do
 
       {:ok, %{spec | system: prompt.instructions, facts: prompt.facts, zone: prompt.zone}}
     end
+  end
+
+  @doc "The row that opened `turn`, or nil where it is gone: read once for a turn's start."
+  @spec opening(Context.t(), Tape.turn()) :: {:ok, map() | nil} | {:error, term()}
+  def opening(ctx, turn) do
+    with {:error, :not_found} <- Tape.message(ctx, turn.message_id), do: {:ok, nil}
   end
 
   # The digest of each server's revision `reading` read, by name: only a

@@ -6,6 +6,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,8 +45,6 @@ var (
 	askedWait  = 3 * time.Second
 )
 
-type post struct{ id, work string }
-
 // starting is a start the bridge has not opened yet, or whose tools have not
 // reached Claude Code yet (`opened` and `bound`).
 type starting struct {
@@ -75,7 +74,6 @@ type driver struct {
 	// due is when what the driver waits on is overdue: a start, or the end
 	// of a turn stopped for a question; zero for nothing.
 	due     time.Time
-	gen     uint64
 	session string
 	listing []listedModel
 	tools   []brainwire.Tool
@@ -92,20 +90,14 @@ type driver struct {
 	waiting   map[string]*question
 	questions int
 	replies   map[string]string
-	// admitted is the work the session was given last, "" for none: a post is
-	// of it or is refused.
-	admitted string
 
 	// What the native turns under way name: each post by its uuid, whether a
-	// turn is under way, its work and its message, and Claude Code's own tools
-	// running. A post written while none is starts one, so a call of its that
-	// comes through the socket before the turn's first message is of its work.
-	posts    map[string]post
-	turning  bool
-	turnWork string
-	message  string
-	own      map[string]string
-	results  int
+	// turn is under way, its message, and Claude Code's own tools running.
+	posts   map[string]string
+	turning bool
+	message string
+	own     map[string]string
+	results int
 	// errKind and errWords are of the errored message of the turn under way,
 	// and limit the limit Claude Code last said in it was reached.
 	errored  bool
@@ -113,9 +105,6 @@ type driver struct {
 	errWords string
 	limit    *rateLimit
 	spent    ledger
-	// behind says a task of Claude Code's runs in its background: a
-	// subagent, a command or a watcher.
-	behind bool
 }
 
 func newDriver(command []string, c *brainwire.Conn, home string) brainwire.Driver {
@@ -126,7 +115,7 @@ func newDriver(command []string, c *brainwire.Conn, home string) brainwire.Drive
 		socketName: toolsock.Name,
 		inbox:      make(chan func() error),
 		closed:     make(chan struct{}),
-		posts:      map[string]post{},
+		posts:      map[string]string{},
 		waiting:    map[string]*question{},
 		replies:    map[string]string{},
 		own:        map[string]string{},
@@ -164,7 +153,7 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 	case "start":
 		return d.start(members, str)
 	case "work":
-		return d.work(str("id"), str("work"))
+		return d.work(str("id"))
 	case "post":
 		return d.post(str("id"), str("work"), members)
 	case "answer":
@@ -177,8 +166,6 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 		return d.reply(brainwire.ReadReply(members))
 	case "forget":
 		return d.forget(str("id"), str("session"))
-	case "rest":
-		return d.left()
 	}
 	return brainwire.Fail(2, brainwire.WhyBroken, "a command of no kind")
 }
@@ -211,7 +198,6 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 	d.tools = nil
 	_ = json.Unmarshal(members["tools"], &d.tools)
 	_ = json.Unmarshal(members["config"], &config)
-	_ = json.Unmarshal(members["gen"], &d.gen)
 	_ = json.Unmarshal(members["pending"], &pending)
 	access, listed := brainwire.Choose(accessChoices, config.Access)
 	if !listed {
@@ -264,11 +250,10 @@ func (d *driver) running() bool {
 	return d.h != nil && d.starting == nil && !d.h.Expected && !d.asked
 }
 
-func (d *driver) work(id, work string) error {
+func (d *driver) work(id string) error {
 	if !d.running() {
 		return d.c.Refuse(id, "No session runs: a work follows a start.")
 	}
-	d.admitted = work
 	return d.c.Accept(id)
 }
 
@@ -276,17 +261,15 @@ func (d *driver) post(id, work string, members map[string]json.RawMessage) error
 	if !d.running() {
 		return d.c.Refuse(id, "No session runs: a post follows a start.")
 	}
-	if work != d.admitted {
+	if work != d.c.Work() {
 		return d.c.Refuse(id, "This post is of a work the session was not given.")
 	}
 	var content, context []brainwire.Block
 	_ = json.Unmarshal(members["content"], &content)
 	_ = json.Unmarshal(members["context"], &context)
 	uuid := brainwire.PostUUID(id)
-	d.posts[uuid] = post{id: id, work: work}
-	if !d.turning {
-		d.turning, d.turnWork = true, work
-	}
+	d.posts[uuid] = id
+	d.turning = true
 	if err := d.h.Write(job(map[string]any{"op": "post", "uuid": uuid, "content": append(apiBlocks(context), apiBlocks(content)...)})); err != nil {
 		return err
 	}
@@ -448,10 +431,45 @@ func (d *driver) Line(line []byte) error {
 		return d.withdrawn(r.ID)
 	case "failed":
 		return brainwire.Fail(1, brainwire.WhyEnded, r.Words)
+	case "timers":
+		timers := make([]brainwire.Left, len(r.Timers))
+		for i, t := range r.Timers {
+			timers[i].Words = "a timer: " + t.Prompt
+		}
+		return d.c.Behind("timers", timers...)
 	case "message":
 		return d.sdkMessage(r.Message)
 	}
 	return nil
+}
+
+// Begins is a question, and what a native turn of the session's writes: its
+// `init` first. A subagent's messages, and what Claude Code says beside its
+// turns, begin none.
+func (d *driver) Begins(line []byte) bool {
+	var r reply
+	if json.Unmarshal(line, &r) != nil {
+		return false
+	}
+	var m sdkMessage
+	_ = json.Unmarshal(r.Message, &m)
+	switch m.Type {
+	case "system":
+		return m.Subtype == "init"
+	case "stream_event", "assistant":
+		return m.main()
+	case "result":
+		return true
+	}
+	return r.T == "question"
+}
+
+func (d *driver) Quiet() bool {
+	return d.running() && !d.turning && len(d.own) == 0 && len(d.waiting) == 0 && (d.sock == nil || !d.sock.Holding())
+}
+
+func (d *driver) Over() error {
+	return d.c.Emit(brainwire.NewEvent("idle").Set("answered", []string{}).Set("stop", stopEndTurn))
 }
 
 func (d *driver) opened(r *reply) error {
@@ -522,24 +540,24 @@ func (d *driver) sdkMessage(raw json.RawMessage) error {
 		if m.Type != "result" {
 			return nil
 		}
-		if err := d.usage(m, d.workOf(m.UserMessageIDs)); err != nil {
+		if err := d.usage(m); err != nil {
 			return err
 		}
 		return askedEnd()
 	}
-	if m.works() {
-		if err := d.c.Stirs("sent a message of its " + m.Type + " type"); err != nil {
-			return err
-		}
-	}
 	switch m.Type {
 	case "system":
 		if m.Subtype == "background_tasks_changed" {
-			d.behind = slices.ContainsFunc(m.Tasks, func(t backgroundTask) bool { return !t.Ambient })
-			return d.left()
+			var tasks []brainwire.Left
+			for _, t := range m.Tasks {
+				if !t.Ambient {
+					tasks = append(tasks, brainwire.Left{Words: t.Description})
+				}
+			}
+			return d.c.Behind("tasks", tasks...)
 		}
 		if m.Subtype == "init" {
-			d.turning, d.turnWork = true, d.workOf(m.UserMessageIDs)
+			d.turning = true
 			d.spent.model = m.Model
 			// A limit is the turn's that reports it.
 			d.limit = nil
@@ -563,15 +581,6 @@ func (d *driver) sdkMessage(raw json.RawMessage) error {
 		return d.result(m)
 	}
 	return nil
-}
-
-// left ends a driver whose program waits with a task in its background, which
-// may be a subagent and so no process of its own.
-func (d *driver) left() error {
-	if !d.behind {
-		return nil
-	}
-	return d.c.Stirs("runs a task in its background")
 }
 
 // stillAlone ends the session when a server that is not CYFR's has come to
@@ -606,14 +615,11 @@ func (d *driver) streamEvent(m sdkMessage) error {
 	if json.Unmarshal(m.Event, &e) != nil {
 		return nil
 	}
-	if len(m.UserMessageIDs) > 0 {
-		d.turnWork = d.workOf(m.UserMessageIDs)
-	}
 	switch {
 	case e.Type == "message_start" && brainwire.IsID(e.Message.ID):
 		d.message = e.Message.ID
 	case e.Type == "content_block_delta" && e.Delta.Type == "text_delta" && e.Delta.Text != "":
-		return d.c.Stream(brainwire.NewEvent("text").Set("gen", d.gen).SetOptional("work", d.turnWork).Set("message", d.messageID("")), e.Delta.Text)
+		return d.c.Stream(brainwire.NewEvent("text").Set("message", d.messageID("")), e.Delta.Text)
 	}
 	return nil
 }
@@ -623,7 +629,7 @@ func (d *driver) streamEvent(m sdkMessage) error {
 // acts on, else the input. Only its input is read: its result can carry
 // whole files (`tool_use_result`), so an end says nothing more.
 func (d *driver) startOwn(id, name string, input json.RawMessage) error {
-	return d.c.Emit(brainwire.NewEvent("own").Set("gen", d.gen).SetOptional("work", d.turnWork).Set("call", brainwire.CallID(id)).
+	return d.c.Emit(brainwire.NewEvent("own").Set("call", brainwire.CallID(id)).
 		Set("name", name).Set("kind", ownKind(name)).Set("phase", "start").SetOptional("detail", brainwire.InputDetail(input, "command", "file_path")))
 }
 
@@ -706,7 +712,7 @@ func (d *driver) assistant(m sdkMessage) error {
 	if text.Len() == 0 {
 		return nil
 	}
-	return d.c.EmitText(brainwire.NewEvent("said").Set("gen", d.gen).SetOptional("work", d.turnWork).Set("message", d.messageID(message.ID)), "text", text.String())
+	return d.c.EmitText(brainwire.NewEvent("said").Set("message", d.messageID(message.ID)), "text", text.String())
 }
 
 // toolResults ends each own tool a user line carries the result of.
@@ -726,7 +732,7 @@ func (d *driver) toolResults(raw json.RawMessage) error {
 			continue
 		}
 		delete(d.own, block.ToolUseID)
-		if err := d.c.Emit(brainwire.NewEvent("own").Set("gen", d.gen).SetOptional("work", d.turnWork).Set("call", brainwire.CallID(block.ToolUseID)).
+		if err := d.c.Emit(brainwire.NewEvent("own").Set("call", brainwire.CallID(block.ToolUseID)).
 			Set("name", name).Set("kind", ownKind(name)).Set("phase", "end")); err != nil {
 			return err
 		}
@@ -734,14 +740,14 @@ func (d *driver) toolResults(raw json.RawMessage) error {
 	return nil
 }
 
-func (d *driver) usage(m sdkMessage, work string) error {
+func (d *driver) usage(m sdkMessage) error {
 	result := m.UUID
 	d.results++
 	if !brainwire.IsID(result) {
 		result = fmt.Sprintf("result-%s-%d", d.c.Boot, d.results)
 	}
 	read, models := d.spent.result(m)
-	e := brainwire.NewEvent("usage").Set("gen", d.gen).SetOptional("work", work).Set("result", result).Set("accounting", read)
+	e := brainwire.NewEvent("usage").Set("result", result).Set("accounting", read)
 	if read != "unavailable" {
 		e.Set("models", models)
 	}
@@ -749,11 +755,10 @@ func (d *driver) usage(m sdkMessage, work string) error {
 }
 
 func (d *driver) result(m sdkMessage) error {
-	work := d.workOf(m.UserMessageIDs)
 	// The native turn ended: none of its own tools runs any more, those it
 	// gave no result for among them, which Aqua settles at the idle.
-	d.own, d.turning, d.turnWork = map[string]string{}, false, ""
-	if err := d.usage(m, work); err != nil {
+	d.own, d.turning = map[string]string{}, false
+	if err := d.usage(m); err != nil {
 		return err
 	}
 	stop := stopEndTurn
@@ -765,18 +770,22 @@ func (d *driver) result(m sdkMessage) error {
 	case m.IsError || d.errored || m.StopReason == "refusal" || m.Subtype != "success":
 		stop = stopError
 		kind, message := d.failure(m)
-		if err := d.c.Emit(brainwire.NewEvent("error").Set("gen", d.gen).SetOptional("work", work).Set("type", kind).Set("message", message)); err != nil {
+		if err := d.c.Emit(brainwire.NewEvent("error").Set("type", kind).Set("message", message)); err != nil {
 			return err
 		}
 	}
 	d.errored, d.errKind, d.errWords = false, "", ""
 	answered := []string{}
 	for _, uuid := range m.UserMessageIDs {
-		if p, ok := d.posts[uuid]; ok && !slices.Contains(answered, p.id) && len(answered) < brainwire.MaxList {
-			answered = append(answered, p.id)
+		if id, ok := d.posts[uuid]; ok && !slices.Contains(answered, id) && len(answered) < brainwire.MaxList {
+			answered = append(answered, id)
 		}
 	}
-	return d.c.Emit(brainwire.NewEvent("idle").Set("gen", d.gen).SetOptional("work", work).Set("answered", answered).Set("stop", stop))
+	idle := brainwire.NewEvent("idle").Set("answered", answered).Set("stop", stop)
+	if o := m.Origin; o.Kind == "peer" {
+		idle.SetFrom(cmp.Or(o.Name, o.From), o.Body)
+	}
+	return d.c.Emit(idle)
 }
 
 // failure is the type and the words of a turn that ended in error, by typed
@@ -807,16 +816,6 @@ func (d *driver) failure(m sdkMessage) (string, string) {
 	return kind, brainwire.Reason(said, []byte(words))
 }
 
-// workOf is the work of the first post a message's uuids name, or none.
-func (d *driver) workOf(uuids []string) string {
-	for _, uuid := range uuids {
-		if p, ok := d.posts[uuid]; ok {
-			return p.work
-		}
-	}
-	return ""
-}
-
 // ---------------------------------------------------------------------------
 // CYFR's tools (toolsock.Handler)
 
@@ -831,11 +830,11 @@ func (d *driver) Called(ask, name string, arguments json.RawMessage) (string, er
 	if !d.running() {
 		return "CYFR takes no call now.", nil
 	}
-	e, refusal := toolsock.Shown(d.gen, d.turnWork, ask, name, arguments)
+	e, refusal := toolsock.Shown(d.c, ask, name, arguments)
 	if refusal != "" {
 		return refusal, nil
 	}
-	return "", d.c.Emit(e)
+	return "", d.c.Begun(func() error { return d.c.Emit(e) })
 }
 
 // ---------------------------------------------------------------------------
@@ -856,8 +855,7 @@ func (d *driver) stop() {
 	}
 	d.h, d.starting, d.due = nil, nil, time.Time{}
 	d.server, d.listed, d.listing, d.session = "", false, nil, ""
-	d.own, d.posts, d.turning, d.turnWork = map[string]string{}, map[string]post{}, false, ""
-	d.behind = false
+	d.own, d.posts, d.turning = map[string]string{}, map[string]string{}, false
 }
 
 // Ended is the bridge's own end, which leaves nothing of what it started.

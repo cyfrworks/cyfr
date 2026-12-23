@@ -263,11 +263,11 @@ func TestAQuestionEndsWithItsWork(t *testing.T) {
 // What the wire cannot carry ends the driver `asked`, answered by nobody:
 // Codex's experimental question, a form by address, a form of a field no
 // program documents or one with a member Codex does not document, a limit
-// beside a type the wire takes none of or a format it does not name, a form
-// tied to no work, an approval with no offered choices or one this driver
-// has no words for, and a request it does not know.
+// beside a type the wire takes none of or a format it does not name, an
+// approval with no offered choices or one this driver has no words for, and a
+// request it does not know.
 func TestWhatTheWireCannotCarryEndsAsked(t *testing.T) {
-	for _, kind := range []string{"input", "url", "odd form", "patterned form", "misplaced limit", "odd format", "late form", "undecided", "new decision", "item/aNewKind/ask"} {
+	for _, kind := range []string{"input", "url", "odd form", "patterned form", "misplaced limit", "odd format", "undecided", "new decision", "item/aNewKind/ask"} {
 		t.Run(kind, func(t *testing.T) {
 			s := startDriver(t)
 			startFresh(s, map[string]any{})

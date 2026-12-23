@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package brainwire is the brain wire, version 19, a driver's side, for
+// Package brainwire is the brain wire, version 20, a driver's side, for
 // every brain driver (cmd/cyfr-claude-code, cmd/cyfr-codex, cmd/cyfr-acp):
 // tests/fixtures/brain_wire.json defines it (its "comment") and binds this
 // package and the holder (Opus.Brain.Wire) to the same lines. Commands come
@@ -9,8 +9,8 @@
 // one JSON object per line, each read strictly. Beside the wire it holds
 // what every driver does the same way: a line reader with its bound, the
 // harness's process, the loop that serves the wire (serve.go), the
-// terminal on which a driver runs its harness, the watch of a program that
-// waits for its next work (rest.go), the program's version,
+// terminal on which a driver runs its harness, what a program that waits
+// for its next work leaves running and begins by itself (rest.go), the program's version,
 // floor, install and update (program.go), how it stands (status.go), and
 // its sign-in (signin.go).
 package brainwire
@@ -30,7 +30,7 @@ import (
 )
 
 const (
-	Version      = 19
+	Version      = 20
 	MaxLineBytes = 1 << 20
 	MaxIDBytes   = 256
 	MaxList      = 1000
@@ -120,6 +120,7 @@ const (
 	tAbout
 	tForm
 	tOutcome
+	tFrom
 )
 
 // Spec is one message: the members it always carries, those it may, and
@@ -218,7 +219,6 @@ var Commands = map[string]Spec{
 	"forget": {[]string{"t", "id", "session"}, nil, map[string]fieldType{"id": tID, "session": tID}},
 	"update": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 	"status": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
-	"rest":   {[]string{"t"}, nil, map[string]fieldType{}},
 	"reply": {[]string{"t", "id", "question", "outcome"}, []string{"choice", "form"},
 		map[string]fieldType{"id": tID, "question": tID, "outcome": tOutcome, "choice": tID, "form": tObject}},
 }
@@ -249,8 +249,8 @@ var Events = map[string]Spec{
 		map[string]fieldType{"gen": tCount, "work": tID, "question": tID}},
 	"usage": {[]string{"t", "gen", "accounting"}, []string{"work", "result", "total", "models"},
 		map[string]fieldType{"gen": tCount, "work": tID, "result": tID, "total": tID, "accounting": tAccounting, "models": tModelCounts}},
-	"idle": {[]string{"t", "gen", "answered", "stop"}, []string{"work"},
-		map[string]fieldType{"gen": tCount, "work": tID, "answered": tIDs, "stop": tStop}},
+	"idle": {[]string{"t", "gen", "answered", "stop"}, []string{"work", "from"},
+		map[string]fieldType{"gen": tCount, "work": tID, "answered": tIDs, "stop": tStop, "from": tFrom}},
 	"error": {[]string{"t", "gen", "type", "message"}, []string{"work"},
 		map[string]fieldType{"gen": tCount, "work": tID, "type": tErrorType, "message": tString}},
 	"models": {[]string{"t", "id", "models", "access"}, []string{"default"},
@@ -260,7 +260,9 @@ var Events = map[string]Spec{
 	"forgot": {[]string{"t", "id", "session"}, nil, map[string]fieldType{"id": tID, "session": tID}},
 	"updated": {[]string{"t", "id", "change"}, []string{"before", "after"},
 		map[string]fieldType{"id": tID, "change": tChange, "before": tID, "after": tID}},
-	"ending": {[]string{"t", "why"}, nil, map[string]fieldType{"why": tWhy}},
+	"woke":       {[]string{"t"}, nil, map[string]fieldType{}},
+	"background": {[]string{"t", "on"}, nil, map[string]fieldType{"on": tIDs}},
+	"ending":     {[]string{"t", "why"}, nil, map[string]fieldType{"why": tWhy}},
 }
 
 // ReadLine reads one line as a message of `messages`: its members raw,
@@ -637,6 +639,9 @@ func ofType(ft fieldType, raw json.RawMessage) bool {
 		return boundedList(raw, MaxOptions, "id", optionOK)
 	case tAbout:
 		return aboutOK(raw)
+	case tFrom:
+		m, ok := objectOf(raw, "name", "text")
+		return ok && ofType(tID, m["name"]) && isString(m["text"])
 	case tForm:
 		m, ok := objectOf(raw, "fields")
 		return ok && boundedList(m["fields"], MaxOptions, "name", fieldOK)
@@ -681,11 +686,15 @@ func CallID(native string) string {
 // between two characters to at most MaxDetailBytes bytes. Text that is
 // not UTF-8 reads with each stray byte as U+FFFD first.
 func Detail(text string) string {
-	text = strings.ToValidUTF8(text, "\uFFFD")
-	if len(text) <= MaxDetailBytes {
+	return cutAt(strings.ToValidUTF8(text, "\uFFFD"), MaxDetailBytes)
+}
+
+// cutAt is text, cut between two characters to at most `bound` bytes.
+func cutAt(text string, bound int) string {
+	if len(text) <= bound {
 		return text
 	}
-	cut := MaxDetailBytes
+	cut := bound
 	for cut > 0 && !utf8.RuneStart(text[cut]) {
 		cut--
 	}
@@ -1102,6 +1111,16 @@ func (e *Event) SetOptional(name, value string) *Event {
 		e.Set(name, value)
 	}
 	return e
+}
+
+// get is a member's value, nil for one not set.
+func (e *Event) get(name string) any {
+	for _, m := range e.members {
+		if m.name == name {
+			return m.value
+		}
+	}
+	return nil
 }
 
 func (e *Event) MarshalJSON() ([]byte, error) {

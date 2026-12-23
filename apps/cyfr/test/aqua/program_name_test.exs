@@ -172,12 +172,7 @@ defmodule Aqua.ProgramNameTest do
 
   defp sent(timeout \\ 10_000) do
     assert_receive {:session, "send", %{"lines" => [line]}, _fields}, timeout
-
-    # A completed turn's program is told to wait for the next.
-    case Jason.decode!(line) do
-      %{"t" => "rest"} -> sent(timeout)
-      command -> command
-    end
+    Jason.decode!(line)
   end
 
   # The turn built again as a resumed loop builds it: from its row alone.

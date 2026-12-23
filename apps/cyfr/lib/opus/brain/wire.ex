@@ -3,7 +3,7 @@
 
 defmodule Opus.Brain.Wire do
   @moduledoc """
-  The brain wire, version 19, the holder's side (`Opus.Brain`): one JSON
+  The brain wire, version 20, the holder's side (`Opus.Brain`): one JSON
   object per line over a brain driver's `run` session, commands from the
   holder and events from the driver. `tests/fixtures/brain_wire.json` binds
   this module and every driver's side (`apps/locus/keeper/internal/brainwire`,
@@ -21,7 +21,7 @@ defmodule Opus.Brain.Wire do
   read.
   """
 
-  @version 19
+  @version 20
   @max_line_bytes 1_048_576
   @max_id_bytes 256
   @max_list 1_000
@@ -85,7 +85,7 @@ defmodule Opus.Brain.Wire do
   # What a driver's `ending` may say of its end, its own finding and never
   # the program's words (`endings/0`).
   @endings ~w(unanswered uncertain asked servers_unlisted refused outdated unsupported ended
-              unrunnable unreadable unfit too_many_tools broken restless)
+              unrunnable unreadable unfit too_many_tools broken)
 
   @commands %{
     "start" =>
@@ -109,7 +109,6 @@ defmodule Opus.Brain.Wire do
     "forget" => {~w(t id session), [], %{"id" => :id, "session" => :id}},
     "update" => {~w(t id), [], %{"id" => :id}},
     "status" => {~w(t id), [], %{"id" => :id}},
-    "rest" => {~w(t), [], %{}},
     "reply" =>
       {~w(t id question outcome), ~w(choice form),
        %{
@@ -191,8 +190,14 @@ defmodule Opus.Brain.Wire do
          "models" => :model_counts
        }},
     "idle" =>
-      {~w(t gen answered stop), ~w(work),
-       %{"gen" => :count, "work" => :id, "answered" => :ids, "stop" => :stop}},
+      {~w(t gen answered stop), ~w(work from),
+       %{
+         "gen" => :count,
+         "work" => :id,
+         "answered" => :ids,
+         "stop" => :stop,
+         "from" => :from
+       }},
     "error" =>
       {~w(t gen type message), ~w(work),
        %{"gen" => :count, "work" => :id, "type" => :error_type, "message" => :string}},
@@ -214,6 +219,8 @@ defmodule Opus.Brain.Wire do
     "updated" =>
       {~w(t id change), ~w(before after),
        %{"id" => :id, "change" => :change, "before" => :id, "after" => :id}},
+    "background" => {~w(t on), [], %{"on" => :ids}},
+    "woke" => {~w(t), [], %{}},
     "ending" => {~w(t why), [], %{"why" => :why}}
   }
 
@@ -597,6 +604,10 @@ defmodule Opus.Brain.Wire do
   defp of_type?(:outcome, value), do: value in @outcomes
   defp of_type?(:options, value), do: bounded?(value, "id", &option?/1)
   defp of_type?(:about, value), do: about?(value)
+
+  # The program's other session a turn answered, by its name, and its words.
+  defp of_type?(:from, %{"name" => name, "text" => text} = from) when map_size(from) == 2,
+    do: id?(name) and is_binary(text)
 
   defp of_type?(:form, %{"fields" => fields} = form) when map_size(form) == 1,
     do: bounded?(fields, "name", &field?/1)

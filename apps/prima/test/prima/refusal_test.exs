@@ -513,6 +513,9 @@ defmodule Prima.RefusalTest do
      "Aqua was interrupted after it was handed your last message, and it is not handed that " <>
        "message again. Send a message to go on."},
     {{:harness, "Aqua", :ended}, :unavailable, "Aqua stopped before it finished."},
+    {{:harness, "Aqua", :unheard}, :unavailable,
+     "What Aqua went on with by itself ended before it said anything: its program ended, or " <>
+       "its sign-in or settings changed."},
     {{:harness, "Aqua", {:ended, "limit"}}, :unavailable,
      "Aqua stopped before it finished (limit)."},
     {{:harness, "Aqua", {:silent, 30}}, :timeout,

@@ -27,6 +27,9 @@ func (d *failing) Close()                                           {}
 func (d *failing) Deadline() <-chan time.Time                       { return nil }
 func (d *failing) Expired() error                                   { return nil }
 func (d *failing) Inbox() <-chan func() error                       { return nil }
+func (d *failing) Begins([]byte) bool                               { return false }
+func (d *failing) Quiet() bool                                      { return false }
+func (d *failing) Over() error                                      { return nil }
 
 // A driver's end tells the holder its Why alone, as its last line, and its
 // reason, which may carry a path or the program's words, only its standard
@@ -98,11 +101,15 @@ func TestADriverWithNoHarnessEndsUnrunnable(t *testing.T) {
 	}
 }
 
-// streaming is a driver whose loop runs what a test hands it.
+// streaming is a driver whose loop runs what a test hands it, and whose
+// program says what a test has it say (rest_test.go).
 type streaming struct {
 	failing
-	inbox  chan func() error
-	handed atomic.Int64
+	c       *Conn
+	inbox   chan func() error
+	handed  atomic.Int64
+	program *Process
+	busy    bool
 }
 
 func (d *streaming) Inbox() <-chan func() error { return d.inbox }
@@ -122,6 +129,7 @@ func serveStreaming(t *testing.T) *streamed {
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	s := &streamed{t: t, c: NewConn("cyfr-test", outW, io.Discard), d: &streaming{inbox: make(chan func() error)}, in: inW, lines: make(chan map[string]any, 4096)}
+	s.d.c = s.c
 	go func() {
 		defer close(s.lines)
 		lines := NewLineReader(outR, MaxLineBytes)
@@ -192,11 +200,11 @@ func (s *streamed) until(message, t string) (string, int) {
 }
 
 func text(message string) *Event {
-	return NewEvent("text").Set("gen", uint64(1)).Set("message", message)
+	return NewEvent("text").Set("message", message)
 }
 
 func own(call string) *Event {
-	return NewEvent("own").Set("gen", uint64(1)).Set("call", call).Set("name", "Bash").Set("kind", KindRun).Set("phase", "start")
+	return NewEvent("own").Set("call", call).Set("name", "Bash").Set("kind", KindRun).Set("phase", "start")
 }
 
 // A message's first piece is written at once, and the pieces that follow it
@@ -235,7 +243,7 @@ func TestAMessagesTextIsGatheredInItsOrder(t *testing.T) {
 		if err := stream(s.c, "b"); err != nil {
 			return err
 		}
-		return s.c.EmitText(NewEvent("said").Set("gen", uint64(1)).Set("message", "b"), "text", want)
+		return s.c.EmitText(NewEvent("said").Set("message", "b"), "text", want)
 	})
 	gathered(s, "b", "said")
 	s.run(func() error {
@@ -290,7 +298,7 @@ func TestWaitingTextIsWrittenWithNothingAfterIt(t *testing.T) {
 // A text whose line is exactly as long as the wire takes is whole, and one a
 // byte longer is cut to fit.
 func TestTextIsCutOnlyPastTheWiresLine(t *testing.T) {
-	bare, err := EncodeEvent(text("a").Set("delta", ""))
+	bare, err := EncodeEvent(NewEvent("text").Set("gen", 0).Set("message", "a").Set("delta", ""))
 	if err != nil {
 		t.Fatal(err)
 	}

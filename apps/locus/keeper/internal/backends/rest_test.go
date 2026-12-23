@@ -19,7 +19,10 @@ import (
 
 func (r *ownerRig) sendLine(t *testing.T, o lb.Owner, id, line string, rests bool) backendstest.Answer {
 	t.Helper()
-	m := map[string]any{"session": id, "lines": []string{line}}
+	m := map[string]any{"session": id, "lines": []string{}}
+	if line != "" {
+		m["lines"] = []string{line}
+	}
 	if rests {
 		m["rests"] = true
 	}
@@ -28,7 +31,7 @@ func (r *ownerRig) sendLine(t *testing.T, o lb.Owner, id, line string, rests boo
 
 func (r *ownerRig) waits(t *testing.T, o lb.Owner, id string) {
 	t.Helper()
-	if a := r.sendLine(t, o, id, `{"t":"rest"}`, true); a.Status != 200 {
+	if a := r.sendLine(t, o, id, "", true); a.Status != 200 {
 		t.Fatalf("the send its program waits after: %s", a.Raw)
 	}
 }

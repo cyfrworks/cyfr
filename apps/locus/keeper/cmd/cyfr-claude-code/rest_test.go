@@ -6,10 +6,12 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // settled waits until the driver has read every command before it: it holds
@@ -27,30 +29,60 @@ func stir(s *wireSession) {
 	}
 }
 
-// restless reads a waiting program's end, with nothing written before it.
-func restless(s *wireSession) {
+// started is a driver whose program answered `words` in the work trn_a, and
+// waits.
+func answeredOnce(t *testing.T, words string) *wireSession {
+	t.Helper()
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	posted(s, "a", words)
+	s.until("idle")
+	return s
+}
+
+// ownWork gives the work trn_b to what the program began by itself, reads it to
+// its idle and says what it said: every event of it is that work's, and it
+// answers no post.
+func ownWork(s *wireSession) string {
 	s.t.Helper()
-	if e := s.expect("ending"); e["why"] != "restless" {
-		s.t.Fatalf("a program that does something while it waits ends for that: %v", e)
+	s.expect("woke")
+	worked(s, "b")
+	got := s.until("idle")
+	for _, e := range got {
+		if e["t"] != "background" && e["work"] != "trn_b" {
+			s.t.Fatalf("what the program began by itself is of the work it was given: %v", e)
+		}
 	}
-	if s.exit() != 1 || !strings.Contains(s.stderr.String(), "waits for its next work and ") {
-		s.t.Fatalf("its driver says what it did: %s", s.stderr.String())
+	if idle := got[len(got)-1]; len(idle["answered"].([]any)) != 0 {
+		s.t.Fatalf("a turn of its own answers no post: %v", idle)
 	}
+	return saidOf(got)
+}
+
+func worked(s *wireSession, id string) {
+	s.t.Helper()
+	s.send(map[string]any{"t": "work", "id": "wrk_" + id, "work": "trn_" + id})
+	s.expect("accepted")
+}
+
+func posted(s *wireSession, id, words string) {
+	s.t.Helper()
+	worked(s, id)
+	s.send(map[string]any{"t": "post", "id": "stp_" + id, "work": "trn_" + id, "content": []any{map[string]any{"type": "text", "text": words}}})
+	s.expect("accepted")
 }
 
 // A program that waits takes the next work in the process and the session it
-// has, and what it says beside its turns is no work of its own.
+// has, and what it says beside its turns begins none.
 func TestAWaitingProgramTakesTheNextWork(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
 	for i, words := range []string{"is noticed", "own", "hello"} {
 		id := string(rune('a' + i))
-		given(s, "wrk_"+id, "trn_"+id)
-		postOf(s, "stp_"+id, "trn_"+id, words)
+		posted(s, id, words)
 		if idle := s.until("idle"); idle[len(idle)-1]["work"] != "trn_"+id || idle[len(idle)-1]["stop"] != "end_turn" {
 			t.Fatalf("the turn is its work's: %v", idle)
 		}
-		s.send(map[string]any{"t": "rest"})
 		settled(s)
 		stir(s)
 	}
@@ -60,35 +92,108 @@ func TestAWaitingProgramTakesTheNextWork(t *testing.T) {
 	}
 }
 
-// One that does something while it waits, or left something running, ends,
-// and nothing of it is written.
-func TestAWaitingProgramThatDoesSomethingEnds(t *testing.T) {
-	for _, words := range []string{"stirs a turn", "stirs a subagent", "stirs a task", "stirs a call", "leaves a command", "leaves a task"} {
-		t.Run(words, func(t *testing.T) {
-			s := startDriver(t)
-			startFresh(s, map[string]any{})
-			id := "a"
-			given(s, "wrk_a", "trn_a")
-			postOf(s, "stp_"+id, "trn_"+id, words)
-			s.until("idle")
-			s.send(map[string]any{"t": "rest"})
-			if strings.HasPrefix(words, "stirs") {
-				settled(s)
-				stir(s)
-			}
-			restless(s)
-		})
+// A command it let go of is told before the idle; a helper it starts late, a
+// slow tool server of the person's, is its own and never is.
+func TestACommandLeftRunningIsToldAndAHelperIsNot(t *testing.T) {
+	s := answeredOnce(t, "starts a helper late")
+	stir(s)
+	for end := time.Now().Add(10 * time.Second); ; {
+		if _, err := os.Stat(filepath.Join(s.home, "helped")); err == nil {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the helper did not start")
+		}
+		time.Sleep(5 * time.Millisecond) // sleep-ok: a bounded condition's poll
+	}
+	posted(s, "b", "leaves a command")
+	got := s.until("idle")
+	if told := ofType(got, "background"); len(told) != 1 || fmt.Sprint(told[0]["on"]) != "[sleep 30]" {
+		t.Fatalf("the command alone runs on: %v", told)
 	}
 }
 
-func given(s *wireSession, id, turn string) {
-	s.t.Helper()
-	s.send(map[string]any{"t": "work", "id": id, "work": turn})
-	s.expect("accepted")
+// A turn Claude Code begins by itself, a call of CYFR's in one and a question
+// are its next work's, whole.
+func TestWhatClaudeCodeBeginsByItselfIsItsNextWork(t *testing.T) {
+	t.Run("a turn", func(t *testing.T) {
+		s := answeredOnce(t, "stirs a turn")
+		stir(s)
+		if said := ownWork(s); said != "by itself" {
+			t.Fatalf("it says its words: %q", said)
+		}
+	})
+	t.Run("a call", func(t *testing.T) {
+		s := answeredOnce(t, "stirs a call")
+		stir(s)
+		s.expect("woke")
+		worked(s, "b")
+		ask := s.expect("ask")
+		if ask["work"] != "trn_b" {
+			t.Fatalf("its call is the work's: %v", ask)
+		}
+		s.send(map[string]any{"t": "answer", "id": "ans", "ask": ask["ask"], "content": "three lines", "is_error": false})
+		if said := saidOf(s.until("idle")); said != "answered three lines" {
+			t.Fatalf("the call waited for its answer: %q", said)
+		}
+	})
+	t.Run("a question", func(t *testing.T) {
+		s := answeredOnce(t, "stirs a question")
+		stir(s)
+		s.expect("woke")
+		worked(s, "b")
+		if q := s.expect("question"); q["work"] != "trn_b" {
+			t.Fatalf("its question is the work's: %v", q)
+		}
+	})
 }
 
-func postOf(s *wireSession, id, turn, text string) {
-	s.t.Helper()
-	s.send(map[string]any{"t": "post", "id": id, "work": turn, "content": []any{map[string]any{"type": "text", "text": text}}})
-	s.expect("accepted")
+// A turn that answers a message of another session says whom it came from and
+// what it said.
+func TestAnotherSessionsMessageIsNamed(t *testing.T) {
+	s := answeredOnce(t, "stirs a message")
+	stir(s)
+	s.expect("woke")
+	worked(s, "b")
+	got := s.until("idle")
+	if from := fmt.Sprint(got[len(got)-1]["from"]); from != "map[name:reviewer text:are you there?]" {
+		t.Fatalf("the turn's idle names the message it answered: %s", from)
+	}
+}
+
+// Claude Code's own list names its tasks and its timers, none of them its own
+// helpers, and a subagent's words past the turn begin nothing.
+func TestClaudeCodesTasksAndTimersAreTold(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	posted(s, "a", "leaves a task")
+	if told := ofType(s.until("idle"), "background"); len(told) != 1 || fmt.Sprint(told[0]["on"]) != "[a timer: look again watch the build]" {
+		t.Fatalf("what runs on is told: %v", told)
+	}
+	stir(s)
+	if on := s.expect("background")["on"]; fmt.Sprint(on) != "[a timer: look again]" {
+		t.Fatalf("a task ended: %v", on)
+	}
+	if on := s.expect("background")["on"]; len(on.([]any)) != 0 {
+		t.Fatalf("nothing runs on: %v", on)
+	}
+}
+
+// saidOf is the last message said whole among events.
+func saidOf(events []map[string]any) string {
+	said := ""
+	for _, e := range ofType(events, "said") {
+		said = e["text"].(string)
+	}
+	return said
+}
+
+func ofType(events []map[string]any, t string) []map[string]any {
+	var out []map[string]any
+	for _, e := range events {
+		if e["t"] == t {
+			out = append(out, e)
+		}
+	}
+	return out
 }

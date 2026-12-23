@@ -94,14 +94,11 @@ var (
 	// command the wire does not read or does not allow, or an output that
 	// could not be written.
 	WhyBroken = Why{"broken"}
-	// WhyRestless: the program did something by itself, or left something
-	// running, while it waited for its next work.
-	WhyRestless = Why{"restless"}
 )
 
 // Whys are the codes an `ending` may name, in the wire's order.
 var Whys = []Why{WhyUnanswered, WhyUncertain, WhyAsked, WhyServersUnlisted, WhyRefused, WhyOutdated, WhyUnsupported,
-	WhyEnded, WhyUnrunnable, WhyUnreadable, WhyUnfit, WhyTooManyTools, WhyBroken, WhyRestless}
+	WhyEnded, WhyUnrunnable, WhyUnreadable, WhyUnfit, WhyTooManyTools, WhyBroken}
 
 func whyCodes() []string {
 	codes := make([]string, len(Whys))
@@ -148,13 +145,13 @@ type Conn struct {
 
 // NewConn writes the wire's events to out, for the driver `name`.
 func NewConn(name string, out, errOut io.Writer) *Conn {
-	return &Conn{name: name, out: out, ErrOut: errOut, Boot: RandomHex(16)}
+	return &Conn{name: name, out: out, ErrOut: errOut, Boot: RandomHex(16), rest: rest{asked: map[string]bool{}}}
 }
 
 // Emit writes one event, once it reads as the wire's, after the streamed
-// text that waits.
+// text that waits: a native one as of the work the program has (rest.go).
 func (c *Conn) Emit(e *Event) error {
-	if err := c.native(e); err != nil {
+	if written, err := c.of(e); err != nil || !written {
 		return err
 	}
 	if err := c.flush(); err != nil {
@@ -181,7 +178,7 @@ const TextCutNote = "…[CYFR cut this text to fit one line of the wire.]"
 // streamed text that waits, cut to fit one line when it would not, with a
 // note saying so.
 func (c *Conn) EmitText(e *Event, name, text string) error {
-	if err := c.native(e); err != nil {
+	if written, err := c.of(e); err != nil || !written {
 		return err
 	}
 	if err := c.flush(); err != nil {
@@ -226,7 +223,7 @@ const (
 // (Serve). Another message's piece and any other event write what waits
 // first, so the wire's order is the driver's.
 func (c *Conn) Stream(e *Event, delta string) error {
-	if err := c.native(e); err != nil {
+	if written, err := c.of(e); err != nil || !written {
 		return err
 	}
 	same := c.streaming != nil && slices.Equal(c.streaming.members, e.members)
@@ -300,6 +297,15 @@ type Driver interface {
 	// Line handles one line of the running process's output; nil is one
 	// past its bound.
 	Line(line []byte) error
+	// Begins says whether a line begins something of the program's own, a
+	// turn, words, a tool or a question: asked of each line while the program
+	// waits for a work, it changes nothing.
+	Begins(line []byte) bool
+	// Quiet says that nothing of the program's is under way in its work: no
+	// turn whose end it tells, no tool, no question and no call of CYFR's.
+	// Over ends such a work, one the program began by itself, with an `idle`.
+	Quiet() bool
+	Over() error
 	// Ended handles the running process's end.
 	Ended() error
 	// Close closes the harness, if one runs.
@@ -328,6 +334,11 @@ func Serve(c *Conn, d Driver, in io.Reader, stop <-chan os.Signal) int {
 		var exited chan struct{}
 		if p := d.Process(); p != nil {
 			lines, exited = p.Lines, p.Done
+			// While something of the program's own is held, nothing after it is
+			// read.
+			if len(c.rest.held) > 0 {
+				lines = nil
+			}
 		}
 		var asideEnded chan struct{}
 		if c.aside != nil {
@@ -342,6 +353,7 @@ func Serve(c *Conn, d Driver, in io.Reader, stop <-chan os.Signal) int {
 				d.Close()
 				return 0
 			}
+			c.rest.heard = time.Now()
 			err = c.command(d, line)
 		case <-asideEnded:
 			err = c.asideEnded()
@@ -349,19 +361,30 @@ func Serve(c *Conn, d Driver, in io.Reader, stop <-chan os.Signal) int {
 			err = c.flush()
 		case <-c.rest.look:
 			err = c.looked()
+		case <-c.quiet(d):
+			err = d.Over()
 		case line := <-lines:
-			err = d.Line(line)
+			c.rest.heard = time.Now()
+			if does := func() error { return d.Line(line) }; c.rest.waiting && d.Begins(line) {
+				err = c.Begun(does)
+			} else {
+				err = does()
+			}
 		case <-exited:
 			err = d.Ended()
 		case <-d.Deadline():
 			err = d.Expired()
 		case handed := <-d.Inbox():
+			c.rest.heard = time.Now()
 			err = handed()
 		case <-stop:
 			_ = c.flush()
 			c.stopAside()
 			d.Close()
 			return 0
+		}
+		if err == nil {
+			err = c.goOn()
 		}
 		var fatal Fatal
 		if errors.As(err, &fatal) {
@@ -426,15 +449,8 @@ func (c *Conn) command(d Driver, line []byte) error {
 	case "status":
 		return c.startStatus(Str(members, "id"))
 	case "start":
-		c.rest = rest{}
-	case "work":
-		if err := c.works(); err != nil {
-			return err
-		}
-	case "rest":
-		if err := c.rests(); err != nil {
-			return err
-		}
+		c.rest = rest{asked: map[string]bool{}}
+		_ = json.Unmarshal(members["gen"], &c.rest.gen)
 	}
 	if c.program != nil && !c.checkedOnce {
 		c.checkedOnce = true
@@ -468,7 +484,19 @@ func (c *Conn) checked(d Driver, t string, members map[string]json.RawMessage) e
 			return c.refuseStanding(Str(members, "id"), p.Title+" is in its folder and cannot be run.", Blocked, "")
 		}
 	}
-	return d.Command(t, members)
+	id := Str(members, "id")
+	switch t {
+	case "work":
+		c.given(Str(members, "work"))
+	case "post":
+		c.rest.asked[id] = true
+	}
+	err := d.Command(t, members)
+	// One it took is of the work the program has, or had last.
+	if t == "post" && c.rest.waiting && c.rest.asked[id] {
+		c.given(c.rest.work)
+	}
+	return err
 }
 
 // Main runs a driver as its command: `args` is the harness's own command,
