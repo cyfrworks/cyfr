@@ -152,6 +152,8 @@ defmodule Compendium.ProvenanceTest do
     end
 
     defp offered(ctx) do
+      # What the tree holds is registered as every reader has it, first.
+      {:ok, _rows} = Registry.search(ctx)
       {:ok, offers} = Provenance.offers(ctx)
       Enum.map(offers, &{&1.entry_ref, &1.held})
     end
@@ -192,15 +194,34 @@ defmodule Compendium.ProvenanceTest do
       assert offered(ctx) == []
     end
 
+    test "an unbuilt draft holds back its own version and no other", %{ctx: ctx} do
+      draft = fn version ->
+        Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", "bundled-tool", version,
+          manifest: %{"version" => version},
+          wasm: false
+        )
+      end
+
+      # It runs nothing, so what is held is still the installed 1.0.0.
+      draft.("2.0.0")
+      ship!("bundled-tool", "1.1.0")
+      assert offered(ctx) == [{"r:local.bundled-tool:1.1.0", "1.0.0"}]
+
+      # A pull of the version it stands at is refused, so none is offered.
+      draft.("1.1.0")
+      assert offered(ctx) == []
+    end
+
     test "a shipped manifest that cannot be read fails the answer, never shortens it", %{ctx: ctx} do
       ship!("good-tool", "1.0.0")
       File.write!(Path.join(ship!("bad-tool", "1.0.0"), "cyfr-manifest.json"), "{")
       assert {:error, _} = Provenance.offers(ctx)
-      assert {:error, _} = Provenance.overview(ctx)
+      # What reads names and versions alone still answers.
+      assert {:ok, [%{name: "bad-tool"}, %{name: "good-tool"}]} = Provenance.waiting(ctx)
     end
   end
 
-  test "overview/1 answers the whole athanor and what it is offered", %{ctx: ctx} do
+  test "overview/1 answers the whole athanor, whatever the seed ships beside it", %{ctx: ctx} do
     Arca.Test.UnitFixtures.seed_entry!("r", "local", "bundled-tool", "1.1.0",
       manifest: %{"version" => "1.1.0"},
       wasm: @valid_wasm
@@ -211,14 +232,12 @@ defmodule Compendium.ProvenanceTest do
         unit_files: @guest_wit
       )
 
-    {:ok, %{rows: rows, offered: offered}} = Provenance.overview(ctx)
+    {:ok, rows} = Provenance.overview(ctx)
 
     assert rows |> Enum.map(&{&1.entry.name, &1.provenance}) |> Enum.sort() == [
              {"bundled-tool", :bundled},
              {"remote-tool", :remote}
            ]
-
-    assert [%{entry_ref: "r:local.bundled-tool:1.1.0", held: "1.0.0"}] = offered
   end
 
   test "status/2 answers drift pristine and modified honestly", %{ctx: ctx, bundled: bundled} do
@@ -443,7 +462,7 @@ defmodule Compendium.ProvenanceTest do
              upstream_superseded: true
            } = Provenance.upstream_status(ctx, fork)
 
-    {:ok, %{rows: [entry]}} = Provenance.annotate(ctx, [fork])
+    {:ok, [entry]} = Provenance.annotate(ctx, [fork])
     assert entry.forked_from == "r:acme.base:1.0.0"
     assert entry.upstream_superseded
 
@@ -460,7 +479,7 @@ defmodule Compendium.ProvenanceTest do
         unit_files: @guest_wit
       )
 
-    {:ok, %{rows: [current]}} = Provenance.annotate(ctx, [current_fork])
+    {:ok, [current]} = Provenance.annotate(ctx, [current_fork])
     refute current.upstream_superseded
 
     # Malformed lineage answers nothing, never a raise.
@@ -477,7 +496,7 @@ defmodule Compendium.ProvenanceTest do
       )
 
     assert Provenance.upstream_status(ctx, weird) == nil
-    {:ok, %{rows: [w]}} = Provenance.annotate(ctx, [weird])
+    {:ok, [w]} = Provenance.annotate(ctx, [weird])
     assert w.forked_from == nil
     refute w.upstream_superseded
   end

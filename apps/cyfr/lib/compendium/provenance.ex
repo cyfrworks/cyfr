@@ -32,10 +32,23 @@ defmodule Compendium.Provenance do
   @type t :: :bundled | :bundled_modified | :user | :remote
 
   @typedoc """
-  One shipped entry the athanor is offered (`offers/1`): its newest
-  shipped version by its pinned reference, what its manifest says of it,
-  and `held`, the newest version the athanor holds of the same name, nil
-  when it holds none.
+  One shipped entry the athanor could take (`waiting/1`): its newest
+  shipped version by its pinned reference, and `held`, the newest version
+  of the same name the athanor could run, nil when there is none.
+  """
+  @type waiting :: %{
+          entry_ref: String.t(),
+          kind: String.t(),
+          publisher: String.t(),
+          name: String.t(),
+          version: String.t(),
+          held: String.t() | nil
+        }
+
+  @typedoc """
+  One of `waiting/1` with what its shipped manifest says of it
+  (`offers/1`): the row's columns registering it would read from it, and
+  whether it is a canvas.
   """
   @type offer :: %{
           entry_ref: String.t(),
@@ -48,7 +61,7 @@ defmodule Compendium.Provenance do
           tags: [term()],
           category: String.t() | nil,
           license: String.t() | nil,
-          manifest: map()
+          canvas: boolean()
         }
 
   @doc """
@@ -85,90 +98,75 @@ defmodule Compendium.Provenance do
 
   @doc """
   What the server ships and the athanor could take: of each shipped name,
-  its newest shipped version where the athanor's tree holds nothing of
-  that version nor of a newer one. A name it lacks and a newer version of
-  a name it holds are the same offer, told apart by `held`, whatever the
-  held copy's own provenance; `entry.pull` of its reference takes it, and
-  nothing here is taken by itself. Read from the athanor's tree and the
-  seed alone, by reference. A tree or a shipped manifest that cannot be
-  read answers `{:error, term}`, never a shorter list.
+  its newest shipped version, where the athanor can run none as new
+  (`held`, by its registry rows, so a draft without its build holds
+  nothing back) and its tree holds nothing of that very version, which a
+  pull would refuse. A name it lacks and a newer version of a name it
+  holds are the same offer, whatever the held copy's own provenance;
+  `entry.pull` of its reference takes it, and nothing here is taken by
+  itself. Names and versions alone: no shipped manifest is read.
+  """
+  @spec waiting(Context.t()) :: {:ok, [waiting()]} | {:error, term()}
+  def waiting(%Context{} = ctx) do
+    local = EntryPath.default_publisher()
+
+    with {:ok, statuses} <- statuses(ctx),
+         {:ok, rows} <-
+           Arca.EntryStorage.list_entries(Context.actor(ctx), publisher: local, limit: :none) do
+      held = Enum.group_by(rows, &{&1.kind, &1.name}, & &1.version)
+
+      shipped =
+        for {path, status} when status in [:available, :shipped] <- statuses,
+            {:ok, %{publisher: ^local} = unit} <- [EntryPath.parse(path)],
+            reduce: %{} do
+          lines -> Map.update(lines, {unit.kind, unit.name}, [unit.version], &[unit.version | &1])
+        end
+
+      {:ok,
+       for {{kind, name} = line, versions} <- Enum.sort(shipped),
+           [version | _] = sort_versions_desc(versions),
+           newest <- [held |> Map.get(line, []) |> sort_versions_desc() |> List.first()],
+           newest == nil or Compendium.Semver.strictly_newer?(version, newest),
+           statuses[EntryPath.version_dir(kind, local, name, version)] == :available do
+         %{
+           entry_ref: Prima.EntryRef.build(kind, local, name, version),
+           kind: kind,
+           publisher: local,
+           name: name,
+           version: version,
+           held: newest
+         }
+       end}
+    end
+  end
+
+  @doc """
+  `waiting/1` with what each shipped manifest says of its entry. A tree or
+  a shipped manifest that cannot be read answers `{:error, term}`, never a
+  shorter list.
   """
   @spec offers(Context.t()) :: {:ok, [offer()]} | {:error, term()}
   def offers(%Context{} = ctx) do
-    with {:ok, statuses} <- statuses(ctx), do: offers(ctx, statuses)
-  end
-
-  defp offers(ctx, statuses) do
     system = Prima.Actor.system(ctx.instance)
 
-    statuses
-    |> local_lines()
-    |> Enum.sort()
-    |> Enum.reduce_while({:ok, []}, fn {{kind, name}, versions}, {:ok, offers} ->
-      with %{} = offer <- waiting(kind, name, versions),
-           {:ok, manifest} <- Arca.get_json(system, seed_path(manifest_path(offer))) do
-        {:cont, {:ok, [Map.merge(offer, said(manifest)) | offers]}}
-      else
-        nil -> {:cont, {:ok, offers}}
-        {:error, _} = error -> {:halt, error}
+    with {:ok, waiting} <- waiting(ctx) do
+      waiting
+      |> Enum.reduce_while([], fn entry, offers ->
+        case Arca.get_json(system, seed_path(version_dir(entry)) ++ [EntryPath.manifest_name()]) do
+          {:ok, manifest} ->
+            said = Compendium.Registry.manifest_metadata(manifest)
+            {:cont, [entry |> Map.merge(said) |> Map.put(:canvas, canvas?(manifest)) | offers]}
+
+          {:error, _} = error ->
+            {:halt, error}
+        end
+      end)
+      |> case do
+        {:error, _} = error -> error
+        offers -> {:ok, Enum.reverse(offers)}
       end
-    end)
-    |> case do
-      {:ok, offers} -> {:ok, Enum.reverse(offers)}
-      {:error, _} = error -> error
     end
   end
-
-  # The local entries of the tree and the seed, each name's versions with
-  # what the overlay says of them.
-  defp local_lines(statuses) do
-    local = EntryPath.default_publisher()
-
-    for {path, status} <- statuses,
-        {:ok, %{publisher: ^local, kind: kind, name: name, version: version}} <-
-          [EntryPath.parse(path)],
-        reduce: %{} do
-      lines -> Map.update(lines, {kind, name}, [{version, status}], &[{version, status} | &1])
-    end
-  end
-
-  # The newest shipped version of a name, where the athanor holds neither
-  # it nor a newer one, else nil.
-  defp waiting(kind, name, versions) do
-    newest = fn states ->
-      versions
-      |> Enum.filter(fn {_version, status} -> status in states end)
-      |> Enum.map(&elem(&1, 0))
-      |> sort_versions_desc()
-      |> List.first()
-    end
-
-    shipped = newest.([:available, :shipped])
-    held = newest.([:shipped, :own])
-
-    if shipped != nil and (held == nil or Compendium.Semver.strictly_newer?(shipped, held)) do
-      publisher = EntryPath.default_publisher()
-
-      %{
-        entry_ref: Prima.EntryRef.build(kind, publisher, name, shipped),
-        kind: kind,
-        publisher: publisher,
-        name: name,
-        version: shipped,
-        held: held
-      }
-    end
-  end
-
-  # What a shipped manifest says of its entry, as registering it reads it.
-  defp said(manifest) do
-    manifest
-    |> Compendium.Registry.manifest_metadata()
-    |> Map.put(:manifest, manifest)
-  end
-
-  defp manifest_path(%{kind: kind, publisher: publisher, name: name, version: version}),
-    do: EntryPath.manifest_path(kind, publisher, name, version)
 
   defp statuses(ctx),
     do: Arca.Overlay.unit_statuses(Sanctum.Context.actor(ctx), EntryPath.root())
@@ -245,51 +243,43 @@ defmodule Compendium.Provenance do
   end
 
   @doc """
-  Registry rows and what is offered beside them, in one pass: each row
-  with its `provenance` and its fork lineage — `forked_from` (read from
-  the row's manifest, where the fork stamped it) with
-  `upstream_superseded` (a newer version of the fork's upstream line is
-  known locally) — and `offered`, the whole athanor's (`offers/1`),
-  whichever rows were given. One overlay walk, one targeted row query per
-  forked row (forks are rare).
+  Registry rows, each with its `provenance` and its fork lineage:
+  `forked_from` (read from the row's manifest, where the fork stamped it)
+  with `upstream_superseded` (a newer version of the fork's upstream line
+  is known locally). One overlay walk, one targeted row query per forked
+  row (forks are rare).
   """
   @spec annotate(Context.t(), [map()]) ::
           {:ok,
-           %{
-             rows: [
-               %{
-                 entry: map(),
-                 provenance: t(),
-                 forked_from: String.t() | nil,
-                 upstream_superseded: boolean()
-               }
-             ],
-             offered: [offer()]
-           }}
+           [
+             %{
+               entry: map(),
+               provenance: t(),
+               forked_from: String.t() | nil,
+               upstream_superseded: boolean()
+             }
+           ]}
           | {:error, term()}
   def annotate(%Context{} = ctx, rows) when is_list(rows) do
-    with {:ok, statuses} <- statuses(ctx),
-         {:ok, offered} <- offers(ctx, statuses) do
-      annotated =
-        Enum.map(rows, fn row ->
-          provenance =
-            if remote_row?(row),
-              do: :remote,
-              else: statuses |> Map.get(version_dir(row), :absent) |> of_status()
+    with {:ok, statuses} <- statuses(ctx) do
+      {:ok,
+       Enum.map(rows, fn row ->
+         provenance =
+           if remote_row?(row),
+             do: :remote,
+             else: statuses |> Map.get(version_dir(row), :absent) |> of_status()
 
-          lineage =
-            case upstream_status(ctx, row) do
-              nil ->
-                %{forked_from: nil, upstream_superseded: false}
+         lineage =
+           case upstream_status(ctx, row) do
+             nil ->
+               %{forked_from: nil, upstream_superseded: false}
 
-              %{forked_from: forked, upstream_superseded: superseded} ->
-                %{forked_from: forked, upstream_superseded: superseded}
-            end
+             %{forked_from: forked, upstream_superseded: superseded} ->
+               %{forked_from: forked, upstream_superseded: superseded}
+           end
 
-          Map.merge(%{entry: row, provenance: provenance}, lineage)
-        end)
-
-      {:ok, %{rows: annotated, offered: offered}}
+         Map.merge(%{entry: row, provenance: provenance}, lineage)
+       end)}
     end
   end
 
@@ -332,10 +322,10 @@ defmodule Compendium.Provenance do
   end
 
   @doc """
-  Every registry row annotated (`annotate/2`), with what is offered: the
-  whole athanor in one answer.
+  Every registry row annotated (`annotate/2`): the whole athanor in one
+  answer.
   """
-  @spec overview(Context.t()) :: {:ok, %{rows: [map()], offered: [offer()]}} | {:error, term()}
+  @spec overview(Context.t()) :: {:ok, [map()]} | {:error, term()}
   def overview(%Context{} = ctx) do
     with {:ok, rows} <-
            Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx), limit: :none) do
@@ -414,7 +404,8 @@ defmodule Compendium.Provenance do
                  system,
                  seed_path(EntryPath.manifest_path("t", publisher, name, newest))
                ) do
-          {:cont, {:ok, canvases ++ canvas(manifest, name, newest)}}
+          canvas = if canvas?(manifest), do: [%{name: name, version: newest}], else: []
+          {:cont, {:ok, canvases ++ canvas}}
         else
           {:ok, []} -> {:cont, {:ok, canvases}}
           {:error, _} = error -> {:halt, error}
@@ -423,15 +414,10 @@ defmodule Compendium.Provenance do
     end
   end
 
-  defp canvas(manifest, name, version) do
+  defp canvas?(manifest) do
     case Compendium.tincture_declaration(manifest) do
-      {:ok, declaration} ->
-        if Prima.Manifest.Tincture.canvas?(declaration),
-          do: [%{name: name, version: version}],
-          else: []
-
-      {:error, _no_canvas} ->
-        []
+      {:ok, declaration} -> Prima.Manifest.Tincture.canvas?(declaration)
+      {:error, _no_canvas} -> false
     end
   end
 

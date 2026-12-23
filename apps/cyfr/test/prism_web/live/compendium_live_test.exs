@@ -1044,6 +1044,27 @@ defmodule PrismWeb.CompendiumLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "a kind with something to install is not said to be empty", %{conn: conn} do
+    Arca.Test.UnitFixtures.seed_entry!("t", "local", "new-view", "1.0.0",
+      manifest: %{"version" => "1.0.0", "tincture" => %{"entry" => "index.html"}},
+      files: [{"index.html", "<html></html>"}]
+    )
+
+    {view, _html} = listed_page(conn)
+    row = @offered <> ~s( li[data-ref="t:local.new-view:1.0.0"])
+
+    render_click(view, "filter_kind", %{"kind" => "t"})
+    refute listed(view) =~ "No entries found"
+    assert has_element?(view, row, "Install")
+
+    # It is no canvas, and there is none to install.
+    render_click(view, "filter_kind", %{"kind" => "canvas"})
+    assert listed(view) =~ "No entries found"
+    refute has_element?(view, row)
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   # A pull's receipt is the owner's answer: the reference it resolved, and
   # a dependency it could not pull said as a warning beside what it did
   # pull, never a bare success.
@@ -1609,6 +1630,31 @@ defmodule PrismWeb.CompendiumLiveTest do
       Prima.Test.Wait.wait_until(fn ->
         has_element?(view, row, "Installed") and not has_element?(view, row, "Comes with CYFR")
       end)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The installed 1.0.0 does not say "lantern"; the version CYFR ships
+    # beside it does.
+    test "a search finds a newer version by what it says of itself", %{conn: conn, seed: seed} do
+      ship_version!(seed, "1.1.0")
+
+      File.write!(
+        Path.join(seed, "entries/local/r/shelf-tool/1.1.0/cyfr-manifest.json"),
+        Jason.encode!(%{"version" => "1.1.0", "description" => "Now with a lantern"})
+      )
+
+      {view, _html} = listed_page(conn)
+      refute search!(view, "lantern") =~ "No results for"
+
+      row = ~s(tr[phx-value-name="shelf-tool"])
+      assert has_element?(view, row, "Comes with CYFR")
+
+      assert has_element?(
+               view,
+               row <> ~s( button[phx-value-ref="r:local.shelf-tool:1.1.0"]),
+               "Update"
+             )
 
       Cyfr.Test.Sandbox.end_views()
     end

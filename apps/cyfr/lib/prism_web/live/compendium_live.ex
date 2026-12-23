@@ -672,14 +672,14 @@ defmodule PrismWeb.CompendiumLive do
     case answer do
       {:ok, result} ->
         entries = result[:entries] || []
-        lacking = Enum.filter(result[:offered] || [], &is_nil(&1.held))
+        offered = result[:offered] || []
         note = result[:note]
 
         # The registry's half failed when the answer carries a note; with
         # none and no drawn row of the registry's, it answered nothing.
         socket
-        |> assign(:search_results, group_search_results(lacking ++ entries))
-        |> assign(:search_offered, MapSet.new(lacking, & &1.entry_ref))
+        |> assign(:search_results, group_search_results(offered ++ entries))
+        |> assign(:search_offered, MapSet.new(offered, & &1.entry_ref))
         |> assign(:search_note, note)
         |> assign(
           :search_registry_empty,
@@ -840,7 +840,7 @@ defmodule PrismWeb.CompendiumLive do
     # its entry's own row, and the entries held in no version by themselves.
     lacking =
       for %{held: nil} = offer <- socket.assigns.offered,
-          kind = section(%{kind: offer.kind, latest: offer}),
+          kind = if(offer.canvas, do: "canvas", else: offer.kind),
           socket.assigns.kind_filter in [nil, kind],
           do: {kind, offer}
 
@@ -1247,7 +1247,11 @@ defmodule PrismWeb.CompendiumLive do
                         phx-click="pull"
                         phx-value-ref={latest_ref}
                       >
-                        {if comes_with, do: "Install", else: "Pull"}
+                        {cond do
+                          comes_with && group.latest.held -> "Update"
+                          comes_with -> "Install"
+                          true -> "Pull"
+                        end}
                       </.button>
                       <span
                         :if={
@@ -1382,7 +1386,10 @@ defmodule PrismWeb.CompendiumLive do
         Your entries could not be read: {@entries_refusal}
       </p>
 
-      <div :if={!@loading && !@entries_refusal && @sorted_groups == []} class="py-8">
+      <div
+        :if={!@loading && !@entries_refusal && @sorted_groups == [] && @lacking == []}
+        class="py-8"
+      >
         <.empty_state message="No entries found" />
       </div>
 

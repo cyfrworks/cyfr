@@ -108,6 +108,9 @@ defmodule Compendium.Providers.EntryToolTest do
         assert {:ok, %{entries: entries, offered: [offer]}} = entry(ctx, args)
         assert %{entry_ref: @offer, kind: "r", version: "1.0.0", held: nil} = offer
         assert offer.description == "Follows a pull request's checks"
+        # What a reader uses, and never the whole manifest.
+        assert offer.canvas == false
+        refute Map.has_key?(offer, :manifest)
         refute Enum.any?(entries, &((&1[:entry_ref] || &1[:reference]) == @offer))
       end
 
@@ -135,9 +138,24 @@ defmodule Compendium.Providers.EntryToolTest do
         "{"
       )
 
-      for args <- [%{"action" => "list"}, %{"action" => "search", "query" => "forecast"}] do
+      for args <- [
+            %{"action" => "list"},
+            %{"action" => "search", "query" => "forecast"},
+            %{"action" => "status"}
+          ] do
         assert {{:error, _said}, _log} = with_log(fn -> entry(ctx, args) end)
       end
+
+      # What carries no offer does not read it.
+      for args <- [
+            %{"action" => "list", "embeddable" => true},
+            %{"action" => "search", "query" => "clock", "embeddable" => true},
+            %{"action" => "search", "query" => "clock", "source" => "local", "embeddable" => true}
+          ] do
+        assert {:ok, %{offered: []}} = entry(ctx, args)
+      end
+
+      assert {:ok, [_ | _]} = Compendium.Providers.Entry.installed(ctx, nil)
     end
 
     test "that is a canvas is the same offer in Preferences and in the list", %{ctx: ctx} do
@@ -154,7 +172,7 @@ defmodule Compendium.Providers.EntryToolTest do
         {:ok, %{entries: held, offered: offered}} =
           entry(ctx, %{"action" => "list", "kind" => "t"})
 
-        {Enum.map(offered, & &1.entry_ref),
+        {for(%{canvas: true} = offer <- offered, do: offer.entry_ref),
          Enum.map(Compendium.Canvas.offers(ctx, held), & &1.ref)}
       end
 

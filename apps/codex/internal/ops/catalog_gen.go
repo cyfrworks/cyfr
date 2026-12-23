@@ -12530,14 +12530,11 @@ type EntryListAnswerOfferedItem struct {
 	Publisher string                         `json:"publisher"`
 	Name      string                         `json:"name"`
 	Version   string                         `json:"version"`
-	// The newest version held here, null when none is
-	Held        *string           `json:"held"`
-	Description string            `json:"description"`
-	Tags        []json.RawMessage `json:"tags"`
-	Category    *string           `json:"category"`
-	License     *string           `json:"license"`
-	// Its manifest as shipped
-	Manifest json.RawMessage `json:"manifest"`
+	// The newest version installed here, null when none is
+	Held        *string `json:"held"`
+	Description string  `json:"description"`
+	// Whether it is a tincture that is a canvas
+	Canvas bool `json:"canvas"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -12839,14 +12836,11 @@ type EntrySearchAnswerOfferedItem struct {
 	Publisher string                           `json:"publisher"`
 	Name      string                           `json:"name"`
 	Version   string                           `json:"version"`
-	// The newest version held here, null when none is
-	Held        *string           `json:"held"`
-	Description string            `json:"description"`
-	Tags        []json.RawMessage `json:"tags"`
-	Category    *string           `json:"category"`
-	License     *string           `json:"license"`
-	// Its manifest as shipped
-	Manifest json.RawMessage `json:"manifest"`
+	// The newest version installed here, null when none is
+	Held        *string `json:"held"`
+	Description string  `json:"description"`
+	// Whether it is a tincture that is a canvas
+	Canvas bool `json:"canvas"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -12966,14 +12960,11 @@ type EntryStatusAnswerOfferedItem struct {
 	Publisher string                           `json:"publisher"`
 	Name      string                           `json:"name"`
 	Version   string                           `json:"version"`
-	// The newest version held here, null when none is
-	Held        *string           `json:"held"`
-	Description string            `json:"description"`
-	Tags        []json.RawMessage `json:"tags"`
-	Category    *string           `json:"category"`
-	License     *string           `json:"license"`
-	// Its manifest as shipped
-	Manifest json.RawMessage `json:"manifest"`
+	// The newest version installed here, null when none is
+	Held        *string `json:"held"`
+	Description string  `json:"description"`
+	// Whether it is a tincture that is a canvas
+	Canvas bool `json:"canvas"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.

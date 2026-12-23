@@ -549,13 +549,13 @@ defmodule Compendium.Providers.Entry do
         text("version"),
         text("held",
           nullable: true,
-          description: "The newest version held here, null when none is"
+          description: "The newest version installed here, null when none is"
         ),
         text("description"),
-        Prima.Arg.new("tags", {:array, Prima.Arg.new(nil, :json)}, required: true),
-        text("category", nullable: true),
-        text("license", nullable: true),
-        Prima.Arg.new("manifest", :json, required: true, description: "Its manifest as shipped")
+        Prima.Arg.new("canvas", :boolean,
+          required: true,
+          description: "Whether it is a tincture that is a canvas"
+        )
       ],
       required: true,
       description:
@@ -1011,10 +1011,11 @@ defmodule Compendium.Providers.Entry do
         refused
 
       _answered ->
-        with {:ok, offered} <- offered(ctx, filters, source),
+        # A search of the registry alone asks for nothing CYFR ships.
+        with {:ok, offered} <- if(source == "remote", do: {:ok, []}, else: offered(ctx, filters)),
              {:ok, answer} <- search_with(filters, source, local_result),
              {:ok, answer} <- ctx |> with_holdings(answer) |> searched() do
-          {:ok, Map.put(answer, :offered, offered)}
+          {:ok, Map.put(answer, :offered, Enum.take(offered, filters.limit))}
         end
     end
   end
@@ -1191,8 +1192,8 @@ defmodule Compendium.Providers.Entry do
     # its provenance, and what is offered comes with them, so the UI needs
     # no second call.
     with {:ok, result} <- Registry.search(ctx, filters),
-         {:ok, %{rows: annotated, offered: offered}} <-
-           Compendium.Provenance.annotate(ctx, result.entries) do
+         {:ok, annotated} <- Compendium.Provenance.annotate(ctx, result.entries),
+         {:ok, offered} <- offered(ctx, filters) do
       entries =
         Enum.map(annotated, fn annotation ->
           annotation.entry
@@ -1202,10 +1203,13 @@ defmodule Compendium.Providers.Entry do
         end)
 
       listed = enrich_tincture_media(ctx, %{result | entries: entries})
-      {:ok, Map.put(listed, :offered, Enum.filter(offered, &offered?(&1, filters)))}
+      {:ok, Map.put(listed, :offered, offered)}
     else
       {:error, :projection_unavailable} ->
         index_unavailable()
+
+      {:error, {:unavailable, _what}} = unread ->
+        unread
 
       {:error, reason} ->
         Logger.error("[Compendium.Providers.Entry] entry.list failed: #{inspect(reason)}")
@@ -1420,43 +1424,46 @@ defmodule Compendium.Providers.Entry do
   # Status overview — no reference: the whole athanor at once, provenance
   # per entry and what CYFR ships that it does not hold.
   def handle(%Context{} = ctx, %{"action" => "status"}) do
-    case Compendium.Provenance.overview(ctx) do
+    with {:ok, rows} <- Compendium.Provenance.overview(ctx),
+         {:ok, offered} <- offered(ctx, %{}) do
+      entries =
+        Enum.map(rows, fn annotation ->
+          row = annotation.entry
+
+          reference =
+            Prima.EntryRef.build(
+              row.kind,
+              Compendium.EntryPath.normalize_publisher(Map.get(row, :publisher)),
+              row.name,
+              row.version
+            )
+
+          %{
+            reference: reference,
+            provenance: Compendium.Provenance.label(annotation.provenance),
+            forked_from: annotation.forked_from,
+            upstream_superseded: annotation.upstream_superseded
+          }
+        end)
+
+      counts =
+        Enum.reduce(
+          rows,
+          %{bundled: 0, user: 0, remote: 0},
+          fn entry, acc -> Map.update!(acc, entry.provenance, &(&1 + 1)) end
+        )
+
+      {:ok, %{entries: Enum.sort_by(entries, & &1.reference), offered: offered, counts: counts}}
+    else
+      {:error, {:unavailable, _what}} = unread ->
+        unread
+
       {:error, reason} ->
         Logger.error(
           "[Compendium.Providers.Entry] status overview read failed: #{inspect(reason)}"
         )
 
         {:error, {:unavailable, "Entry status"}}
-
-      {:ok, %{rows: rows, offered: offered}} ->
-        entries =
-          Enum.map(rows, fn annotation ->
-            row = annotation.entry
-
-            reference =
-              Prima.EntryRef.build(
-                row.kind,
-                Compendium.EntryPath.normalize_publisher(Map.get(row, :publisher)),
-                row.name,
-                row.version
-              )
-
-            %{
-              reference: reference,
-              provenance: Compendium.Provenance.label(annotation.provenance),
-              forked_from: annotation.forked_from,
-              upstream_superseded: annotation.upstream_superseded
-            }
-          end)
-
-        counts =
-          Enum.reduce(
-            rows,
-            %{bundled: 0, user: 0, remote: 0},
-            fn entry, acc -> Map.update!(acc, entry.provenance, &(&1 + 1)) end
-          )
-
-        {:ok, %{entries: Enum.sort_by(entries, & &1.reference), offered: offered, counts: counts}}
     end
   end
 
@@ -1593,14 +1600,20 @@ defmodule Compendium.Providers.Entry do
   defp searched({:error, :projection_unavailable}), do: index_unavailable()
   defp searched(answer), do: answer
 
-  # What CYFR ships that the athanor lacks, of what the search asks for: a
-  # search of the registry alone asks for none.
-  defp offered(_ctx, _filters, "remote"), do: {:ok, []}
+  # What CYFR ships that the athanor lacks, of what `filters` ask for. A
+  # library is embedded only from the athanor's own entries, so none is
+  # offered and the seed is not read.
+  defp offered(_ctx, %{embeddable: true}), do: {:ok, []}
 
-  defp offered(ctx, filters, _source) do
+  defp offered(ctx, filters) do
     case Compendium.Provenance.offers(ctx) do
       {:ok, offers} ->
-        {:ok, offers |> Enum.filter(&offered?(&1, filters)) |> Enum.take(filters.limit)}
+        {:ok,
+         for(
+           offer <- offers,
+           offered?(offer, filters),
+           do: Map.drop(offer, [:tags, :category, :license])
+         )}
 
       {:error, reason} ->
         Logger.error("[Compendium.Providers.Entry] shipped entries unread: #{inspect(reason)}")
@@ -1609,10 +1622,7 @@ defmodule Compendium.Providers.Entry do
   end
 
   # One offer by the filters `Compendium.Registry.search/2` holds a row to:
-  # the query within its name or description, ASCII case folded. A library
-  # is embedded only from the athanor's own entries, so none is offered.
-  defp offered?(_offer, %{embeddable: true}), do: false
-
+  # the query within its name or description, ASCII case folded.
   defp offered?(offer, filters) do
     query = String.downcase(filters[:query] || "", :ascii)
 
@@ -2359,15 +2369,15 @@ defmodule Compendium.Providers.Entry do
     began = DateTime.utc_now()
 
     with {:ok, result} <- Registry.search(ctx, %{kind: nil, limit: 1000}),
-         {:ok, %{rows: rows, offered: offered}} <-
-           Compendium.Provenance.annotate(ctx, result.entries) do
-      {:ok, Enum.map(rows, &Prima.Provider.Stream.stamped(installed_item(&1, offered), began))}
+         {:ok, rows} <- Compendium.Provenance.annotate(ctx, result.entries),
+         {:ok, waiting} <- Compendium.Provenance.waiting(ctx) do
+      {:ok, Enum.map(rows, &Prima.Provider.Stream.stamped(installed_item(&1, waiting), began))}
     end
   end
 
   def installed(%Context{}, _subject), do: {:error, :no_athanor}
 
-  defp installed_item(%{entry: row} = annotation, offered) do
+  defp installed_item(%{entry: row} = annotation, waiting) do
     line = {row.kind, row.publisher, row.name}
 
     %{
@@ -2378,7 +2388,7 @@ defmodule Compendium.Providers.Entry do
       version: row.version,
       update_available:
         annotation.upstream_superseded or
-          Enum.any?(offered, &({&1.kind, &1.publisher, &1.name} == line))
+          Enum.any?(waiting, &({&1.kind, &1.publisher, &1.name} == line))
     }
   end
 
