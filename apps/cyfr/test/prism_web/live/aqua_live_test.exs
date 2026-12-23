@@ -2975,15 +2975,20 @@ defmodule PrismWeb.AquaLiveTest do
       ScriptedBackends.hold(fake, "open")
       view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
       assert_receive {:held, "open", service}, 5_000
+      before = asks(fake, row)
       view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
       view |> element(~s(#set-up-window [data-test="set-up-sign-in"])) |> render_click()
       send(service, :go)
 
-      # The program is asked of the one that ended, before the next or after.
+      # The program is asked of the one that ended, before the next shows or
+      # after, and is answered either way.
       lists!(
         fake,
         row,
-        fn -> has_element?(view, ~s(#set-up-window [id$="-screen"][data-session])) end,
+        fn ->
+          has_element?(view, ~s(#set-up-window [id$="-screen"][data-session])) and
+            asks(fake, row) > before and idle?(view)
+        end,
         {:signed_out, @signed_out}
       )
 
