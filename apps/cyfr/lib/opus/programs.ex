@@ -1057,7 +1057,9 @@ defmodule Opus.Programs do
   `held_by`, the process that holds the session for the person
   (`Opus.Browser`): the session lives as long as that process, from the
   moment it is asked for, starting or started, and ends `:closed` when it
-  is gone (`:invalid_args` without one); `args` are at most
+  is gone (`:invalid_args` without one), and may name a `farewell`, the
+  bytes its program ends by itself on, said to it before the session
+  closes (`Opus.Programs.Terminal`); `args` are at most
   #{Prima.LocusBackends.max_argv()} words, each readable text
   (`Opus.Programs.Words.readable?/1`) of at most 4096 bytes, as an `Opus.Programs.Words` (a plain list is
   wrapped here), which the session holds wrapped: a person's words are
@@ -1085,7 +1087,8 @@ defmodule Opus.Programs do
           required(:args) => Opus.Programs.Words.t() | [String.t()],
           optional(:epoch) => pos_integer() | nil,
           optional(:deadline) => integer(),
-          optional(:held_by) => pid()
+          optional(:held_by) => pid(),
+          optional(:farewell) => binary()
         }) :: {:ok, String.t()} | {:error, term()}
   def start(caller, row_id, %{rows: rows, cols: cols, args: args} = opts)
       when is_binary(row_id) do
@@ -1123,6 +1126,7 @@ defmodule Opus.Programs do
         argv: args,
         by: by(principal),
         held_by: held_by,
+        farewell: Map.get(opts, :farewell),
         rows: rows,
         cols: cols,
         sign_in:
@@ -1471,7 +1475,8 @@ defmodule Opus.Programs do
   end
 
   defp close_terminal(pid, instance, principal, session_id) do
-    GenServer.call(pid, {:close, principal}, Box.close_timeout_ms() + @answer_margin_ms)
+    wait = Terminal.farewell_ms() + Box.close_timeout_ms() + @answer_margin_ms
+    GenServer.call(pid, {:close, principal}, wait)
   catch
     :exit, {:timeout, _} -> {:error, :unanswered}
     :exit, _ -> close_gone(instance, session_id, principal)

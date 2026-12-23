@@ -15,6 +15,7 @@ import (
 	"hash/crc32"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -57,17 +58,38 @@ type pageChrome struct {
 	// to a window's session or to the browser's (person.go);
 	// holdChildPlacing answers none; refuseChildRun refuses to let one run.
 	refuseChildPlacing, holdChildPlacing, refuseChildRun bool
+	// comes holds, by session, what a tab opened with no way back to its
+	// opener does once it is let run: answers what it was told before, and
+	// goes to its address.
+	comes map[string][]func()
 	// loaders holds each frame's document's loader, which a request it
 	// makes is reported with; callerOrigin, the Origin a frame's caller
 	// sends when it is not the frame's document's, as a sandboxed frame's.
 	loaders, callerOrigin map[string]string
-	// order holds each telling of the locale and each run, as "place
-	// <session>" and "run <session>", in the order the driver asked them;
-	// closed, the targets it closed.
+	// order holds each telling of the locale, each run and each close, as
+	// "place <session>", "run <session>" and "close <target>", in the order
+	// the driver asked them; closed, the targets it closed.
 	order, closed []string
 	// tabs says which window a target is a tab of; one it does not name is a
 	// window of its own.
 	tabs map[string]int
+	// pages holds each page that stands with its address, in the order they
+	// opened, which is their order in a strip; shows, by window, the one in
+	// front there.
+	pages []string
+	urls  map[string]string
+	shows map[int]string
+	// opens, when set, is asked what an address the driver has a window open
+	// does in place of opening.
+	opens func(address string) bool
+	// settles takes each command that ends an ask, which is answered then.
+	settles chan struct{}
+	// closes, when set, holds the answer to a close until it closes.
+	closes    chan struct{}
+	evaluated int
+	// stalls, when set, holds Chrome's answers of where its tabs stand until
+	// it closes.
+	stalls chan struct{}
 	// makes, when set, is asked before a window made is answered.
 	makes func(target string)
 	// boxes holds, by session, what answers the box shown there; stuck, the
@@ -128,7 +150,7 @@ func newPageChrome(t *testing.T, commands io.Reader, answers io.Writer) *pageChr
 	f := &pageChrome{t: t, w: answers, origins: map[string]map[string][2]string{}, address: map[string]string{},
 		navs: map[string]navigation{}, open: map[string]bool{}, answers: make(chan pageAnswer, 64), runs: make(chan string, 16),
 		left: map[string]string{}, fails: map[string]navFail{}, loaders: map[string]string{},
-		callerOrigin: map[string]string{}, tabs: map[string]int{}, stuck: map[string]bool{}, boxed: make(chan string, 8), worlds: map[int64][2]string{}, handed: make(chan pageHanded, 64)}
+		callerOrigin: map[string]string{}, comes: map[string][]func(){}, tabs: map[string]int{}, urls: map[string]string{}, shows: map[int]string{}, stuck: map[string]bool{}, boxed: make(chan string, 8), worlds: map[int64][2]string{}, handed: make(chan pageHanded, 64)}
 	go f.serve(commands)
 	return f
 }
@@ -354,11 +376,54 @@ func (f *pageChrome) attachTargetToBrowser(target, kind, opener string) string {
 	if target == "" {
 		target = "X" + child
 	}
+	if kind == "page" {
+		f.opened(target)
+	}
 	f.mu.Unlock()
 	f.write(map[string]any{"method": "Target.attachedToTarget", "params": map[string]any{
 		"sessionId": child, "waitingForDebugger": true,
 		"targetInfo": map[string]any{"targetId": target, "type": kind, "url": "", "openerId": opener}}})
 	return child
+}
+
+// told answers a command to session: once it runs, for a tab that has no
+// way back to its opener.
+func (f *pageChrome) told(session string, answer func()) {
+	f.mu.Lock()
+	_, waits := f.comes[session]
+	if waits {
+		f.comes[session] = append(f.comes[session], answer)
+	}
+	f.mu.Unlock()
+	if !waits {
+		answer()
+	}
+}
+
+// opened has target stand; f's mu is held.
+func (f *pageChrome) opened(target string) {
+	if slices.Contains(f.pages, target) {
+		return
+	}
+	f.pages = append(f.pages, target)
+	f.shows[f.windowOf(target)] = target
+}
+
+// windowOf is the window target is a tab of; f's mu is held.
+func (f *pageChrome) windowOf(target string) int {
+	if window, ok := f.tabs[target]; ok {
+		return window
+	}
+	return int(crc32.ChecksumIEEE([]byte(target)))
+}
+
+// visits has target show address, as a page that navigated.
+func (f *pageChrome) visits(target, address string) {
+	f.mu.Lock()
+	f.urls[target] = address
+	f.mu.Unlock()
+	f.write(map[string]any{"method": "Target.targetInfoChanged", "params": map[string]any{
+		"targetInfo": map[string]any{"targetId": target, "type": "page", "url": address}}})
 }
 
 // event writes an event of session.
@@ -493,6 +558,8 @@ func (f *pageChrome) serve(commands io.Reader) {
 			f.targets++
 			n := f.targets
 			makes := f.makes
+			f.opened(fmt.Sprintf("T%d", n))
+			f.urls[fmt.Sprintf("T%d", n)] = "about:blank"
 			f.mu.Unlock()
 			if makes != nil {
 				makes(fmt.Sprintf("T%d", n))
@@ -502,12 +569,15 @@ func (f *pageChrome) serve(commands io.Reader) {
 			session := "S" + strings.TrimPrefix(p.TargetID, "T")
 			f.frame(session, "M"+strings.TrimPrefix(p.TargetID, "T"), "", "://")
 			reply(map[string]any{"sessionId": session})
-		case "Page.enable", "Page.setLifecycleEventsEnabled", "Emulation.setFocusEmulationEnabled", "Network.enable", "Fetch.enable",
+		case "Page.enable":
+			f.told(m.SessionID, func() { reply(map[string]any{}) })
+		case "Page.setLifecycleEventsEnabled", "Emulation.setFocusEmulationEnabled", "Network.enable", "Fetch.enable",
 			"Target.setAutoAttach", "DOM.scrollIntoViewIfNeeded":
 			reply(map[string]any{})
 		case "Target.activateTarget":
 			f.mu.Lock()
 			f.activated = append(f.activated, p.TargetID)
+			f.shows[f.windowOf(p.TargetID)] = p.TargetID
 			f.mu.Unlock()
 			reply(map[string]any{})
 		case "DOM.getContentQuads":
@@ -526,12 +596,67 @@ func (f *pageChrome) serve(commands io.Reader) {
 			reply(map[string]any{})
 		case "Browser.getWindowForTarget":
 			f.mu.Lock()
-			window, ok := f.tabs[p.TargetID]
+			window := f.windowOf(strings.TrimPrefix(p.TargetID, "tab-"))
 			f.mu.Unlock()
-			if !ok {
-				window = int(crc32.ChecksumIEEE([]byte(p.TargetID)))
-			}
 			reply(map[string]any{"windowId": window})
+		case "Target.getTargets":
+			f.mu.Lock()
+			stalls := f.stalls
+			f.mu.Unlock()
+			if stalls != nil {
+				go func() {
+					<-stalls
+					reply(map[string]any{"targetInfos": []any{}})
+				}()
+				continue
+			}
+			f.mu.Lock()
+			infos, at := []any{}, map[int]int{}
+			for _, target := range f.pages {
+				window := f.windowOf(target)
+				infos = append(infos, map[string]any{"targetId": target, "type": "page", "url": f.urls[target]},
+					map[string]any{"targetId": "tab-" + target, "type": "tab", "url": f.urls[target], "embedderData": map[string]any{
+						"tabActive": f.shows[window] == target, "tabStripIndex": at[window]}})
+				at[window]++
+			}
+			f.mu.Unlock()
+			reply(map[string]any{"targetInfos": infos})
+		case "Runtime.evaluate":
+			var q struct {
+				Expression  string `json:"expression"`
+				UserGesture bool   `json:"userGesture"`
+			}
+			_ = json.Unmarshal(m.Params, &q)
+			if q.Expression == "0" {
+				f.mu.Lock()
+				settles := f.settles
+				f.mu.Unlock()
+				go func() {
+					settles <- struct{}{}
+					reply(map[string]any{"result": map[string]any{"type": "number"}})
+				}()
+				continue
+			}
+			var address string
+			opens, _ := strings.CutPrefix(q.Expression, "window.open(")
+			opens, ok := strings.CutSuffix(strings.TrimSpace(opens), ", '_blank', 'noopener')")
+			if !ok || !q.UserGesture || json.Unmarshal([]byte(opens), &address) != nil {
+				f.t.Errorf("the driver ran %s", q.Expression)
+			}
+			reply(map[string]any{"result": map[string]any{"type": "object"}})
+			f.mu.Lock()
+			does := f.opens
+			f.mu.Unlock()
+			if does == nil || !does(address) {
+				opener := "T" + strings.TrimPrefix(m.SessionID, "S")
+				f.mu.Lock()
+				f.evaluated++
+				target := fmt.Sprintf("O%d", f.evaluated)
+				f.tabs[target] = f.windowOf(opener)
+				f.comes[fmt.Sprintf("C%d", f.children+1)] = []func(){func() { f.visits(target, address) }}
+				f.mu.Unlock()
+				f.attachTargetToBrowser(target, "page", opener)
+			}
 		case "Accessibility.getFullAXTree":
 			f.mu.Lock()
 			stuck := f.stuck[m.SessionID]
@@ -562,7 +687,7 @@ func (f *pageChrome) serve(commands io.Reader) {
 			f.mu.Lock()
 			f.order = append(f.order, "place "+m.SessionID)
 			f.mu.Unlock()
-			reply(map[string]any{})
+			f.told(m.SessionID, func() { reply(map[string]any{}) })
 		case "Runtime.runIfWaitingForDebugger":
 			f.mu.Lock()
 			refuseRun := f.refuseChildRun && strings.HasPrefix(m.SessionID, "C")
@@ -574,6 +699,13 @@ func (f *pageChrome) serve(commands io.Reader) {
 				f.write(map[string]any{"id": m.ID, "sessionId": m.SessionID,
 					"error": map[string]any{"code": -32000, "message": "Not allowed"}})
 				continue
+			}
+			f.mu.Lock()
+			comes := f.comes[m.SessionID]
+			delete(f.comes, m.SessionID)
+			f.mu.Unlock()
+			for _, does := range comes {
+				does()
 			}
 			reply(map[string]any{})
 			f.runs <- m.SessionID
@@ -605,6 +737,10 @@ func (f *pageChrome) serve(commands io.Reader) {
 					f.commit(m.SessionID, how.commit, "Lfailed-"+p.URL)
 				}
 				reply(map[string]any{"frameId": main, "errorText": how.errorText})
+				continue
+			}
+			if failing && !strings.HasPrefix(p.URL, reservedOrigin+"/") {
+				// Its server says nothing.
 				continue
 			}
 			// A navigation to a fragment of the page stays in its document:
@@ -730,7 +866,17 @@ func (f *pageChrome) serve(commands io.Reader) {
 			session := "S" + strings.TrimPrefix(p.TargetID, "T")
 			f.mu.Lock()
 			f.closed = append(f.closed, p.TargetID)
+			f.order = append(f.order, "close "+p.TargetID)
+			f.pages = slices.DeleteFunc(f.pages, func(each string) bool { return each == p.TargetID })
+			closes := f.closes
 			f.mu.Unlock()
+			if closes != nil {
+				go func() {
+					<-closes
+					reply(map[string]any{"success": true})
+				}()
+				continue
+			}
 			reply(map[string]any{"success": true})
 			f.write(map[string]any{"method": "Target.detachedFromTarget", "params": map[string]any{
 				"sessionId": session, "targetId": p.TargetID}})
@@ -764,6 +910,7 @@ func (f *pageChrome) commitOnly(session, address, loader string) {
 	f.mu.Unlock()
 	f.event(session, "Page.frameNavigated", map[string]any{"frame": map[string]any{
 		"id": main, "loaderId": loader, "url": address, "securityOrigin": origin}, "type": "Navigation"})
+	f.visits("T"+strings.TrimPrefix(session, "S"), address)
 }
 
 func (f *pageChrome) tree(session string) map[string]any {
@@ -1006,14 +1153,17 @@ func TestPutIsAnsweredFromItsFiles(t *testing.T) {
 		}
 	}
 
-	// A window with no put is answered nothing: its open of the reserved
-	// origin fails, and leaves no window.
+	// A window with no put says at the reserved origin that its page is not
+	// loaded, in place of any file, and is answered nothing else there.
 	r.h.send(map[string]any{"t": "req", "id": 2, "win": "thr_02", "op": "open", "args": map[string]any{"url": reservedOrigin + testRoot}})
-	if got := r.h.response(2); !jsonEqual(got, `{"error":{"code":"unreachable","message":"The page could not be loaded (net::ERR_BLOCKED_BY_CLIENT)."}}`) {
+	if got := r.h.response(2); got["ok"] == nil {
 		t.Fatalf("an open of the reserved origin in a window with no put answered %v", got)
 	}
-	if a := r.f.navigated(); a.method != "Fetch.failRequest" {
+	if a := r.f.navigated(); a.status != 200 || !strings.Contains(string(a.body), "This page is not loaded") {
 		t.Fatalf("the open's navigation was answered %+v", a)
+	}
+	if a := r.f.answer(r.f.pause("S2", "GET", reservedOrigin+testRoot+"/app.js", "M2", true, "")); a.method != "Fetch.failRequest" {
+		t.Fatalf("a file asked for in a window with no put was answered %+v", a)
 	}
 
 	// An open in the put's window shows another page: its files are gone.
@@ -2316,6 +2466,7 @@ func TestAWindowIsPlacedBeforeItRuns(t *testing.T) {
 	if run := ranWithin(t, r.f, "the window the opened window opened"); run != inner {
 		t.Fatalf("%s ran in place of the window the opened window opened, %s", run, inner)
 	}
+	r.shown("thr_01")
 	persons := r.f.attachToBrowser("page", "")
 	if run := ranWithin(t, r.f, "a window with no opener"); run != persons {
 		t.Fatalf("%s ran in place of a window with no opener, %s", run, persons)
@@ -2375,8 +2526,8 @@ func TestAWindowIsPlacedBeforeItRuns(t *testing.T) {
 	}
 }
 
-// A window a page opens that Chrome refuses to tell the locale never runs:
-// it is closed, and the window that opened it says so at its next action.
+// A window a page opens that Chrome refuses to tell the locale is closed,
+// and the window that opened it says so at its next action.
 func TestAWindowAPageOpensThatCannotBePlacedIsClosed(t *testing.T) {
 	r := newPageRig(t)
 	defer r.close()
@@ -2389,11 +2540,7 @@ func TestAWindowAPageOpensThatCannotBePlacedIsClosed(t *testing.T) {
 	r.f.refuseChildPlacing = true
 	r.f.mu.Unlock()
 	popup := r.f.attachToBrowser("page", "T1")
-	select {
-	case run := <-r.f.runs:
-		t.Fatalf("%s ran though the window %s was not told its locale", run, popup)
-	case <-time.After(300 * time.Millisecond):
-	}
+	closedWithin(t, r.f, "X"+popup)
 	r.h.send(map[string]any{"t": "req", "id": 2, "win": "thr_01", "op": "read", "args": map[string]any{}})
 	read := r.h.response(2)
 	failure, _ := read["error"].(map[string]any)
@@ -2402,6 +2549,32 @@ func TestAWindowAPageOpensThatCannotBePlacedIsClosed(t *testing.T) {
 	r.f.mu.Unlock()
 	if failure["code"] != "unplaced" || closed != "X"+popup {
 		t.Fatalf("the window's next action answered %v, and the driver closed %q", read, closed)
+	}
+}
+
+// A tab whose page is long in coming, which answers what it was told only
+// then, is let run at once and stands however long that takes.
+func TestATabWhosePageIsLongInComingStands(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	r.b.person, r.b.attachWait = person{Locale: "ja-JP"}, 50*time.Millisecond
+	if shown := r.h.put(1, "thr_01", testRoot, "index.html", testSite, 64); shown["ok"] == nil {
+		t.Fatalf("the put answered %v", shown)
+	}
+	r.f.navigated()
+	r.f.mu.Lock()
+	r.f.holdChildPlacing = true
+	r.f.mu.Unlock()
+	tab := r.f.attachToBrowser("page", "T1")
+	if run := ranWithin(t, r.f, "the tab"); run != tab {
+		t.Fatalf("%s ran in place of the tab %s", run, tab)
+	}
+	time.Sleep(4 * r.b.attachWait) // sleep-ok: past the bound of the tab's setup, after which nothing may have closed it
+	r.f.mu.Lock()
+	closed := r.f.closed
+	r.f.mu.Unlock()
+	if len(closed) != 0 {
+		t.Fatalf("the driver closed %v", closed)
 	}
 }
 
@@ -2439,8 +2612,7 @@ func closedWithin(t *testing.T, f *pageChrome, target string) []string {
 	}
 }
 
-// A window of the driver's that closes, by its own close or by every
-// window's, closes first every window opened from it and from those, and
+// A window of the driver's that closes closes first every window opened from it and from those, and
 // forgets them; another window of the driver's, and what was opened from
 // it, stay until it closes.
 func TestClosingAWindowClosesTheWindowsOpenedFromIt(t *testing.T) {
@@ -2476,28 +2648,26 @@ func TestClosingAWindowClosesTheWindowsOpenedFromIt(t *testing.T) {
 	if opened != 1 || windows != 1 {
 		t.Fatalf("the driver holds %d opened windows and %d of its own after the first closed", opened, windows)
 	}
-	r.h.send(map[string]any{"t": "req", "id": 4, "op": "close_all", "args": map[string]any{}})
+	r.h.send(map[string]any{"t": "req", "id": 4, "win": "thr_02", "op": "close", "args": map[string]any{}})
 	r.h.response(4)
 	r.f.mu.Lock()
 	closed = strings.Join(r.f.closed, " ")
 	r.f.mu.Unlock()
 	if !strings.HasSuffix(closed, " X"+other+" T2") {
-		t.Fatalf("closing every window closed %q", closed)
+		t.Fatalf("closing the other window closed %q", closed)
 	}
 	r.b.mu.Lock()
 	opened = len(r.b.others)
 	r.b.mu.Unlock()
 	if opened != 0 {
-		t.Fatalf("the driver holds %d opened windows after every window closed", opened)
+		t.Fatalf("the driver holds %d opened windows after both closed", opened)
 	}
 }
 
 // Nothing the browser's attachment holds stays held: a target is told its
-// locale and let run within the bound, or closed by a bound of its own. A
-// shared worker Chrome refuses to tell or to run is closed; a window a page
-// opened whose telling Chrome does not answer within the bound, or whose
-// run it refuses, is closed; one whose opener is gone is closed, not let
-// run.
+// locale and let run, or closed. A shared worker Chrome refuses to tell or
+// to run is closed, and so is a window a page opened whose run it refuses;
+// one whose opener is gone is closed before it is let go.
 func TestNothingTheBrowsersAttachmentHoldsStaysHeld(t *testing.T) {
 	for _, c := range []struct {
 		what, kind string
@@ -2506,7 +2676,6 @@ func TestNothingTheBrowsersAttachmentHoldsStaysHeld(t *testing.T) {
 	}{
 		{"a shared worker Chrome refuses to tell", "shared_worker", false, func(f *pageChrome) { f.refuseChildPlacing = true }},
 		{"a shared worker Chrome refuses to run", "shared_worker", false, func(f *pageChrome) { f.refuseChildRun = true }},
-		{"a window whose telling is never answered", "page", true, func(f *pageChrome) { f.holdChildPlacing = true }},
 		{"a window Chrome refuses to run", "page", true, func(f *pageChrome) { f.refuseChildRun = true }},
 		{"a window whose opener is gone", "page", false, func(*pageChrome) {}},
 	} {
@@ -2534,7 +2703,8 @@ func TestNothingTheBrowsersAttachmentHoldsStaysHeld(t *testing.T) {
 			r.f.mu.Lock()
 			order := strings.Join(r.f.order, ", ")
 			r.f.mu.Unlock()
-			if strings.Contains(order, "run "+strings.TrimPrefix(target, "X")) {
+			before, _, _ := strings.Cut(order, "close "+target)
+			if strings.Contains(before, "run "+strings.TrimPrefix(target, "X")) {
 				t.Fatalf("%s ran before it was closed: %s", target, order)
 			}
 		})

@@ -2437,8 +2437,9 @@ defmodule Arca.Repo.Migrations.Baseline do
     # and its retirement, and a crew thread is never archived. A shared
     # thread or a pair has no athanor and every other kind one; a pair
     # names its two people in `pair_of` and has no title, a shared thread a
-    # title; and neither holds a turn, an agent, a brain, an arrangement
-    # or a read mark, since its people's marks are their seats'.
+    # title; and neither holds a turn, an agent, a brain, an arrangement,
+    # a browser's tabs or a read mark, since its people's marks are their
+    # seats'.
     thread_whole = %{
       name: "threads_kind_whole",
       expr:
@@ -2447,8 +2448,8 @@ defmodule Arca.Repo.Migrations.Baseline do
           "(kind = 'pair') = (pair_of IS NOT NULL) AND " <>
           "(kind NOT IN ('shared', 'pair') OR (active_turn_id IS NULL AND " <>
           "agent IS NULL AND brain_session IS NULL AND brain_progress IS NULL AND " <>
-          "arrangement IS NULL AND turn_seq = 0 AND brain_generation = 0 AND " <>
-          "read_seq = 0)) AND " <>
+          "arrangement IS NULL AND browser_tabs IS NULL AND turn_seq = 0 AND " <>
+          "brain_generation = 0 AND read_seq = 0)) AND " <>
           "(kind = 'daily') = (day IS NOT NULL) AND " <>
           "(kind = 'workspace') = (workspace_state IS NOT NULL) AND " <>
           "(kind = 'workspace' OR opened_from IS NULL) AND " <>
@@ -2513,6 +2514,10 @@ defmodule Arca.Repo.Migrations.Baseline do
       # `revision`, its apps by posture and its browser's placement, written
       # whole over the revision its writer read.
       add :arrangement, :text
+      # The tabs its browser window last had, one JSON document
+      # (`Arca.BrowserTabs`): addresses, which can carry a secret, so
+      # nothing reads this column with the row.
+      add :browser_tabs, :text
       # The canvas a workspace thread names, a tincture's versionless
       # reference in its canonical spelling; null draws the person's
       # default for workspace threads. Its Aqua writes it, never the

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"time"
 )
 
@@ -67,14 +68,14 @@ type screenendMessage struct {
 	ID int64  `json:"id"`
 }
 
-// viewer is one connection. done closes when it ends and wrote once nothing
-// more of the host's is written to it; room holds a token for each message to
-// the host not yet acknowledged, and typed the bytes of the host's not yet
-// written. end has what brings its window to the front given up.
+// viewer is one connection, to see thread win. done closes when it ends and
+// wrote once nothing more of the host's is written to it; room holds a token
+// for each message to the host not yet acknowledged, and typed the bytes of
+// the host's not yet written.
 type viewer struct {
 	id            int64
+	win           string
 	conn          net.Conn
-	end           context.CancelFunc
 	done, wrote   chan struct{}
 	room          chan struct{}
 	typed         chan []byte
@@ -101,10 +102,11 @@ type viewers struct {
 
 // opening is a connection being made, waited for until it is made, ended or
 // superseded, or the screen taking another size; end has it given up, with what
-// brings its window to the front until the connection takes that over, and done
-// closes once it has finished either way.
+// brings its window to the front, and done closes once it has finished either
+// way.
 type opening struct {
 	id     int64
+	win    string
 	waited bool
 	// later is the size its view took while it was being made, if any.
 	later *size
@@ -127,7 +129,7 @@ func (vs *viewers) open(r request) error {
 		return vs.s.ready(r.ID, answer(nil, badRequest("The request says no size to show the screen at.")))
 	}
 	err := vs.end()
-	vs.next(&opening{id: r.ID, waited: true}, func(ctx context.Context) {
+	vs.next(&opening{id: r.ID, win: r.Win, waited: true}, func(ctx context.Context) {
 		conn, err := vs.b.watch(ctx, r.Win, size{view.Width, view.Height})
 		vs.events <- event{kind: "opened", id: r.ID, conn: conn, err: err}
 	})
@@ -200,12 +202,9 @@ func (vs *viewers) opened(e event) error {
 		e.conn.Close()
 		return err
 	}
-	v := &viewer{id: e.id, conn: e.conn, end: vs.last.end, done: make(chan struct{}), wrote: make(chan struct{}),
+	v := &viewer{id: e.id, win: vs.last.win, conn: e.conn, done: make(chan struct{}), wrote: make(chan struct{}),
 		room: make(chan struct{}, screenInFlight), typed: make(chan []byte, screenInFlight)}
 	vs.now = v
-	// Its window may still be on its way to the front: from here on that ends
-	// with the connection, and by no change of size.
-	vs.last.end = func() {}
 	go v.read(vs.events)
 	go v.write(vs.events)
 	if later := vs.last.later; later != nil {
@@ -304,6 +303,17 @@ func (vs *viewers) of(id int64) *viewer {
 	return vs.now
 }
 
+// keep ends the connection unless the thread it shows is one of names, those
+// that have a window: another's would be what the person sees there next.
+func (vs *viewers) keep(names []string) error {
+	if vs.now == nil || slices.Contains(names, vs.now.win) {
+		return nil
+	}
+	err := vs.end()
+	vs.rest()
+	return err
+}
+
 // end ends the connection and says so.
 func (vs *viewers) end() error {
 	v := vs.now
@@ -321,7 +331,6 @@ func (vs *viewers) stop() {
 		return
 	}
 	vs.now = nil
-	v.end()
 	close(v.done)
 	retired := make(chan struct{})
 	vs.retired = retired
@@ -333,7 +342,7 @@ func (vs *viewers) stop() {
 
 // retire ends the connection with everything written to it taken: it says
 // that no more comes, and waits for the server, which reads what came before
-// that, to end it, for bringWait at most.
+// that, to end it, for retireWait at most.
 func (v *viewer) retire() {
 	defer v.conn.Close()
 	_ = v.conn.SetWriteDeadline(time.Now())
@@ -343,7 +352,7 @@ func (v *viewer) retire() {
 		return
 	}
 	rest := make([]byte, screenPart)
-	for until := time.Now().Add(bringWait); ; {
+	for until := time.Now().Add(retireWait); ; {
 		_ = v.conn.SetReadDeadline(until)
 		_, err := v.conn.Read(rest)
 		if err != nil && (!errors.Is(err, os.ErrDeadlineExceeded) || time.Now().After(until)) {

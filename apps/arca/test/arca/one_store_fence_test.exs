@@ -7,7 +7,7 @@ defmodule Arca.OneStoreFenceTest do
   `messages` hold a person's own threads, rows of their athanor, and the
   shared threads people talk in, rows of no athanor. The athanor side
   (`Arca.ThreadStorage`, `Arca.TurnStorage`, `Arca.Cards`,
-  `Arca.ThreadArrangements`) reaches a row only by the actor's athanor;
+  `Arca.ThreadArrangements`, `Arca.BrowserTabs`) reaches a row only by the actor's athanor;
   the seat side (`Arca.SharedThreads`, `Arca.SharedThreadMembers`,
   `Arca.SharedMessages`, `Arca.Shares`) only by a person's seat in a
   thread of no athanor. Each side answers an id of the other, or another
@@ -28,6 +28,7 @@ defmodule Arca.OneStoreFenceTest do
   import Ecto.Query, only: [from: 2]
 
   alias Arca.{
+    BrowserTabs,
     Cards,
     SharedMessages,
     SharedThreadMembers,
@@ -364,7 +365,7 @@ defmodule Arca.OneStoreFenceTest do
   end
 
   describe "the athanor side answers another's ids as ones it may not see: " <>
-             "ThreadStorage, ThreadArrangements, Cards" do
+             "ThreadStorage, ThreadArrangements, BrowserTabs, Cards" do
     test "ThreadStorage's functions of a thread by its id", %{a: a, b: b} = ctx do
       {ann_crew, bob_crew} = ii_a_crews!(ctx)
 
@@ -535,6 +536,25 @@ defmodule Arca.OneStoreFenceTest do
            &ThreadArrangements.put(a, &1, arrangement, revision.(&1))}
         ],
         ii_a_ids(ctx, bob_crew)
+      )
+    end
+
+    test "BrowserTabs' read and write of what a thread keeps of its browser window",
+         %{a: a} = ctx do
+      {_ann_crew, bob_crew} = ii_a_crews!(ctx)
+      ids = ii_a_ids(ctx, bob_crew)
+      bobs = [ctx.theirs.daily.id, ctx.theirs.workspace.id, bob_crew.id]
+      kept = %{"tabs" => [%{"url" => "https://example.com/?key=1"}], "front" => 0}
+
+      # A thread that is not the actor's is answered as one that is gone.
+      for id <- ids, do: assert(unwritten(fn -> BrowserTabs.put(a, id, kept) end) == :ok)
+
+      :ok = BrowserTabs.put(a, ctx.mine.workspace.id, kept)
+      for id <- bobs, do: ii_a_set!(id, browser_tabs: Jason.encode!(kept))
+
+      ii_a_fenced(
+        [{"BrowserTabs.get/2", ctx.mine.workspace.id, {:ok, nil}, &BrowserTabs.get(a, &1)}],
+        bobs
       )
     end
 

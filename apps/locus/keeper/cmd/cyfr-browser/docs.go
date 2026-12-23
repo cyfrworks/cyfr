@@ -91,11 +91,12 @@ type documents struct {
 // waiter is a paused request of a window's pages: for a file of a put, a
 // GET or a HEAD that is not the main frame's navigation, or a call, by its
 // session and id, with its decoded path, its network id and the frame
-// Chrome names. navigation says it is a frame's navigation; named, that
-// its loader is known.
+// Chrome names. navigation says it is a frame's navigation, window the
+// window's own, which never waits; named, that its loader is known.
 type waiter struct {
 	session, request, path string
 	head, navigation       bool
+	window                 bool
 	network, frame, loader string
 	named                  bool
 	call                   *callArgs

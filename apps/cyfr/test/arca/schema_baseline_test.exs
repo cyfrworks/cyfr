@@ -310,7 +310,7 @@ defmodule Arca.SchemaBaselineTest do
     end
 
     for name <- ~w(card_id card_rev), do: nullable.("messages", name)
-    for name <- ~w(arrangement canvas), do: nullable.("threads", name)
+    for name <- ~w(arrangement browser_tabs canvas), do: nullable.("threads", name)
     nullable.("frame_credentials", "thread")
 
     # A card's rows in revision order, and a thread's cards by their first

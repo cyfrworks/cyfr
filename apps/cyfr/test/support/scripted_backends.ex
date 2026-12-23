@@ -398,6 +398,16 @@ defmodule Cyfr.Test.ScriptedBackends do
     end)
   end
 
+  @doc "End the terminal session `session` as its program exiting by itself, with status 0."
+  def exited(%{agent: agent}, session) do
+    Agent.update(agent, fn st ->
+      case st.sessions[session] do
+        %{} = s -> put_in(st.sessions[session], %{s | running: false, exit_code: 0})
+        nil -> st
+      end
+    end)
+  end
+
   defp raw_chunks(bytes) do
     max = LocusBackends.max_chunk_bytes()
 
@@ -1713,7 +1723,12 @@ defmodule Cyfr.Test.ScriptedBackends do
             if type == :input and is_pid(Map.get(st, :terminal)),
               do: send(st.terminal, {:terminal_input, %{agent: agent}, id, message.bytes})
 
-            {:running, %{st | sessions: Map.put(st.sessions, id, %{s | active: now()})}}
+            # A script that is gone, its test over, is a program that exited.
+            running =
+              not match?(%{terminal: pid} when is_pid(pid), st) or Process.alive?(st.terminal)
+
+            s = %{s | active: now(), running: running}
+            {:running, %{st | sessions: Map.put(st.sessions, id, s)}}
         end
       end)
 

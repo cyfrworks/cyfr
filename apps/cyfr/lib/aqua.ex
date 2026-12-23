@@ -364,6 +364,10 @@ defmodule Aqua do
   @spec browser_turned_off() :: String.t()
   defdelegate browser_turned_off(), to: Aqua.Providers.Browser, as: :turned_off
 
+  @doc "What a person reads when no window of the browser can be opened. See `Aqua.Providers.Browser.too_many_windows/0`."
+  @spec browser_too_many_windows() :: String.t()
+  defdelegate browser_too_many_windows(), to: Aqua.Providers.Browser, as: :too_many_windows
+
   @doc """
   A thread's steps across its turns, newest first, each a sentence of
   what Aqua did (`Aqua.Steps.steps/3`).

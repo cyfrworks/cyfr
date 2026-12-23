@@ -149,6 +149,7 @@ defmodule Arca do
       Cache.Epoch,
       Cache.Keys,
       Cards,
+      BrowserTabs,
       CanvasPrefs,
       CanvasVersions,
       CipherRotation,

@@ -324,6 +324,14 @@ test("the view hears how large the screen stands at once, and again once a chang
   stands("closed", 0, 0)
   stands("starting", 6000, 522)
   assert.deepEqual(pushed.slice(2), [["browser_view", {width: 4096, height: 522}]])
+
+  // Waiting for a page it shows none, and says its size once one is asked for.
+  stands("waiting", 640, 522)
+  stands("waiting", 0, 0)
+  env.pass(SETTLE_MS)
+  assert.equal(pushed.length, 3)
+  stands("starting", 640, 522)
+  assert.deepEqual(pushed.slice(3), [["browser_view", {width: 640, height: 522}]])
 })
 
 test("a screen whose size changes keeps the connection that draws it", async () => {
