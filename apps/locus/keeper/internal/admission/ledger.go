@@ -422,10 +422,10 @@ func (l *Ledger) admit(e *Entry, now time.Time) {
 }
 
 // Grow asks at now that the VM m hold bytes, its latest ask alone, which is
-// settled once: less than it may hold is so at once; more, once there is
-// room (growable), before any start that waits, since it is running work;
+// settled once: less than it may hold is so at once; more, as soon as there
+// is room (growable), before any start that waits, since it is running work;
 // where there is not room for all of it, for as much as there is, at least
-// GrowStepBytes; and where there is none within RoomWait it may hold what it
+// GrowStepBytes; and where no room is coming (settle) it may hold what it
 // could before. Idle work is asked to give way for it as for a start.
 func (l *Ledger) Grow(m *Entry, bytes uint64, now time.Time) Events {
 	if !m.admitted || m.ending {
@@ -436,46 +436,45 @@ func (l *Ledger) Grow(m *Entry, bytes uint64, now time.Time) Events {
 }
 
 // growable is the most the VM m may be let hold: what W has left beside
-// every other charge and GrowSpareBytes. Another VM with a session in it
-// counts as all it may hold, more than its reading, since its programs may
-// take that with no ask answered: so growth never takes what another's
-// running work was let hold.
+// every other charge, as for a start, and GrowSpareBytes.
 func (l *Ledger) growable(m *Entry, in map[*Entry]bool, now time.Time) uint64 {
-	others := GrowSpareBytes
-	for _, e := range l.admitted {
-		if in[e] || e == m {
-			continue
-		}
-		held := l.charge(e, now)
-		if e.vm && !e.ending && !l.Rests(e) {
-			held = max(held, e.room)
-		}
-		others += held
-	}
-	return sub(sub(l.work, l.floor()), others)
+	return sub(l.work, l.floor()+l.used(in, now)-l.charge(m, now)+GrowSpareBytes)
 }
 
-// grow settles every VM's ask that can be, in the order they came.
+// grow settles every VM's ask there is room for.
 func (l *Ledger) grow(now time.Time) []*Entry {
-	var asking, settled []*Entry
+	var settled []*Entry
 	for _, m := range l.admitted {
-		if m.asks > 0 && !m.ending {
-			asking = append(asking, m)
+		if m.asks == 0 || m.ending {
+			continue
 		}
-	}
-	slices.SortStableFunc(asking, func(a, b *Entry) int { return a.asksAt.Compare(b.asksAt) })
-	for _, m := range asking {
 		room := min(m.asks, l.growable(m, l.inFloor(), now))
 		switch {
 		case m.asks <= m.room:
 			m.room = m.asks
 		case room == m.asks || room >= m.room+GrowStepBytes:
 			m.room, m.roomAt = room, now
-		case now.Sub(m.asksAt) < RoomWait:
+		default:
 			continue
 		}
 		m.asks = 0
 		settled = append(settled, m)
+	}
+	return settled
+}
+
+// settle ends, once idle work has been asked to give way, the asks no room
+// is coming for: an ask stands while work that leaves room behind is still
+// leaving, as long as a start would wait for it. Its machine's programs are
+// held up meanwhile.
+func (l *Ledger) settle(now time.Time) []*Entry {
+	leaving := slices.ContainsFunc(l.admitted, func(e *Entry) bool { return e.asked || e.ending && e.Machine == nil })
+	var settled []*Entry
+	for _, m := range l.admitted {
+		if m.asks > 0 && !m.ending && !(leaving && now.Sub(m.asksAt) < RoomWait) {
+			m.asks = 0
+			settled = append(settled, m)
+		}
 	}
 	return settled
 }
@@ -684,6 +683,7 @@ func (l *Ledger) step(now time.Time, second bool) Events {
 	}
 	l.waiting = waiting
 	ev.merge(Events{GiveWay: l.giveWay(in, now, second)})
+	ev.merge(Events{Settled: l.settle(now)})
 	return ev
 }
 

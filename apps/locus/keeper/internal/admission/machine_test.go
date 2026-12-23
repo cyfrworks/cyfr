@@ -743,34 +743,30 @@ func TestAVMGrowsAheadOfAStartAndNeverIntoAnothersRoom(t *testing.T) {
 	if ev := l.Grow(m, 1050*mib, at(20)); !slices.Equal(ev.Settled, []*Entry{m}) || m.Room() != 1050*mib || len(ev.Admitted) != 0 {
 		t.Fatalf("growth beside a waiting start: %+v, may hold %d", ev, m.Room())
 	}
-	// Less than a step of growth is free, and the other's room stands.
-	if ev := l.Grow(m, 1600*mib, at(21)); len(ev.Settled) != 0 || m.Room() != 1050*mib {
-		t.Fatalf("growth into another person's room: %+v, may hold %d", ev, m.Room())
+	// Less than a step of growth is free, and what the other holds stands.
+	if ev := l.Grow(m, 1600*mib, at(21)); !slices.Equal(ev.Settled, []*Entry{m}) || m.Room() != 1050*mib {
+		t.Fatalf("growth into what another person's VM holds: %+v, may hold %d", ev, m.Room())
 	}
 	if got := l.charge(other, at(21)); got != 900*mib {
 		t.Fatalf("the other person's VM is charged %d", got)
 	}
 }
 
-// What another person's running programs were let hold is theirs though they
-// do not hold it yet; a VM at rest has none to take it, and leaves it.
-func TestAVMGrowsBesideWhatAnotherMayHoldNotWhatItHolds(t *testing.T) {
+// Another person's work counts at what it is charged, as for a start, not at
+// all it may hold: what no one holds is there for a program that needs it.
+// Two that grow in the same moment never take the same room.
+func TestAVMGrowsByWhatNoOneHolds(t *testing.T) {
 	l := New(4096*mib, false)
 	m := running(t, l, "ath_a", 500*mib)
 	other := running(t, l, "ath_b", 400*mib)
-	l.Grow(other, 1500*mib, at(20))
+	l.Grow(other, 3000*mib, at(20))
+	if ev := l.Grow(m, 1500*mib, at(20)); m.Room() != 4096*mib-3000*mib-GrowSpareBytes {
+		t.Fatalf("beside a VM just let hold 3,000 MiB: %+v, may hold %d", ev, m.Room())
+	}
 	l.Read(m, 500*mib, false, 0, at(35))
 	l.Read(other, 400*mib, false, 0, at(35))
-	if ev := l.Grow(m, 4096*mib, at(35)); len(ev.Settled) != 1 || m.Room() != 4096*mib-1500*mib-GrowSpareBytes {
-		t.Fatalf("beside a VM that may hold 1,500 MiB and holds 400: %+v, may hold %d", ev, m.Room())
-	}
-	for _, e := range slices.Clone(l.admitted) {
-		if e.Machine == other {
-			l.Drop(e, at(35))
-		}
-	}
-	if ev := l.Grow(m, 4096*mib-400*mib-GrowSpareBytes, at(35)); len(ev.Settled) != 1 || m.Room() != 4096*mib-400*mib-GrowSpareBytes {
-		t.Fatalf("beside a VM at rest that holds 400 MiB: %+v, may hold %d", ev, m.Room())
+	if ev := l.Grow(m, 3500*mib, at(35)); !slices.Equal(ev.Settled, []*Entry{m}) || m.Room() != 3500*mib {
+		t.Fatalf("beside a VM that may hold 3,000 MiB and holds 400: %+v, may hold %d", ev, m.Room())
 	}
 }
 
@@ -810,20 +806,32 @@ func TestIdleWorkGivesWayToAVMThatGrows(t *testing.T) {
 	}
 }
 
-// An ask no room comes for is settled once a start would be refused, and
-// changes nothing.
-func TestAnAskNoRoomComesForLeavesTheVMWhatItCouldHold(t *testing.T) {
+// An ask no room is coming for is settled at once and changes nothing, so
+// its person's other programs are not held up with the one that needs more.
+// While idle work asked to give way is still leaving it waits, as long as a
+// start would.
+func TestAnAskWaitsOnlyWhileIdleWorkIsLeaving(t *testing.T) {
 	l := New(1500*mib, false)
 	m := running(t, l, "ath_a", 700*mib)
 	running(t, l, "ath_b", 760*mib)
 	before := m.Room()
-	if ev := l.Grow(m, 1400*mib, at(20)); len(ev.Settled) != 0 {
-		t.Fatalf("an ask with 40 MiB free: %+v", ev)
+	if ev := l.Grow(m, 1400*mib, at(20)); !slices.Equal(ev.Settled, []*Entry{m}) || m.Room() != before {
+		t.Fatalf("an ask with 40 MiB free and nothing at rest: %+v, may hold %d, want %d", ev, m.Room(), before)
 	}
+
+	l = New(1500*mib, false)
+	m = running(t, l, "ath_a", 700*mib)
+	idle := running(t, l, "ath_b", 760*mib)
+	last := l.admitted[slices.IndexFunc(l.admitted, func(e *Entry) bool { return e.Machine == idle })]
+	l.Drop(last, at(20))
+	if ev := l.Grow(m, 1400*mib, at(20)); len(ev.Settled) != 0 || !slices.Equal(ev.GiveWay, []*Entry{idle}) {
+		t.Fatalf("an ask beside a VM at rest: %+v, want it asked to give way", ev)
+	}
+	l.Ending(idle, at(21))
 	if ev := l.Tick(at(20 + RoomWait.Seconds() - 1)); len(ev.Settled) != 0 {
-		t.Fatalf("within the wait: %+v", ev)
+		t.Fatalf("while the VM at rest is still leaving: %+v", ev)
 	}
 	if ev := l.Tick(at(20 + RoomWait.Seconds())); !slices.Equal(ev.Settled, []*Entry{m}) || m.Room() != before {
-		t.Fatalf("at the wait's end: %+v, may hold %d, want %d", ev, m.Room(), before)
+		t.Fatalf("a start's wait later: %+v, may hold %d, want %d", ev, m.Room(), before)
 	}
 }
