@@ -103,6 +103,10 @@ defmodule Aqua do
   @spec model_status(Context.t() | nil, [map()]) :: %{String.t() => {atom(), String.t()}}
   defdelegate model_status(ctx, agents), to: Models
 
+  @doc "Why a brain of that status takes no job, or `:ready`. See `Aqua.Crew.unready/1`."
+  @spec unready(Models.status() | nil) :: Aqua.Crew.unready() | :ready
+  defdelegate unready(status), to: Aqua.Crew
+
   @doc "The options an agent's brain declares. See `Aqua.Models.brain_options/2`."
   @spec brain_options(Context.t(), map()) :: {:ok, [map()]} | {:error, term()}
   defdelegate brain_options(ctx, agent), to: Models
@@ -214,6 +218,10 @@ defmodule Aqua do
   @doc "Whether a row is a request to a crew member (`Aqua.Tape.request?/1`)."
   @spec request?(Aqua.Tape.row()) :: boolean()
   defdelegate request?(row), to: Aqua.Tape
+
+  @doc "The crew member a thread names for its Aqua, or nil (`Aqua.Tape.thread_member/2`)."
+  @spec thread_member(Context.t(), String.t()) :: {:ok, String.t() | nil} | {:error, term()}
+  defdelegate thread_member(ctx, thread_id), to: Aqua.Tape
 
   @doc """
   A message row's attachment refs, each whose bytes the person deleted

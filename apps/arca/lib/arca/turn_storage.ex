@@ -2780,7 +2780,9 @@ defmodule Arca.TurnStorage do
   `:agent_capability_digest`), its recovery limit (`:recovery_limit`, a
   positive count, required), the brain it runs on when it asks a
   reagent brain's model (`:brain_ref`, the release, written here and
-  nowhere else), and the consumption boundary set
+  nowhere else), the crew member its thread names for Aqua (`:member`, nil
+  for none, kept in the turn's options), so a thread moved to another
+  changes no turn that started, and the consumption boundary set
   to the highest seq the turn may read now. A grant of another athanor
   is `{:error, :not_standing}`, and the check's refusal is answered as
   itself, with nothing written.
@@ -2825,7 +2827,7 @@ defmodule Arca.TurnStorage do
               recovery_limit: limit,
               runner_id: Arca.ControlPlane.claimant!(actor.instance, nil),
               window_upto_seq: window
-            ] ++ brain_pin!(attrs)
+            ] ++ brain_pin!(attrs) ++ member_pin(turn, attrs)
 
           moved =
             from(t in Turn,
@@ -2867,6 +2869,28 @@ defmodule Arca.TurnStorage do
   defp brain_pin!(%{brain_ref: ref}) when is_binary(ref), do: [brain_ref: ref]
   defp brain_pin!(%{brain_ref: _not_a_release}), do: Arca.Repo.rollback(:illegal_transition)
   defp brain_pin!(_none), do: []
+
+  # A turn's options are kept as they are but for the member it starts on.
+  defp member_pin(turn, %{member: member}) do
+    options = decode_options(turn.options)
+
+    cond do
+      member -> [options: encode(Map.put(options, "member", member))]
+      is_map_key(options, "member") -> [options: encode(Map.delete(options, "member"))]
+      true -> []
+    end
+  end
+
+  defp member_pin(_turn, _attrs), do: []
+
+  defp decode_options(json) when is_binary(json) do
+    case Jason.decode(json) do
+      {:ok, %{} = options} -> options
+      _ -> %{}
+    end
+  end
+
+  defp decode_options(_none), do: %{}
 
   @doc """
   Pin the program row a turn's brain runs on, once: the same row again is

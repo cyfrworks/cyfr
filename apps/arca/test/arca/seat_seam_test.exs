@@ -238,6 +238,10 @@ defmodule Arca.SeatSeamTest do
        "the thread's newest lines and its unread count, by the seated row's thread, mark " <>
          "and person",
        [messages: [:thread_id, :kind], messages: [:thread_id, :kind, :seq, :author]]},
+    "Arca.ThreadStorage.changed!/3" =>
+      {:athanor_side,
+       "the one workspace held_row/2 read under the actor's athanor, written by its id",
+       [threads: []]},
     "Arca.ThreadStorage.delete_rows/5" =>
       {:athanor_side,
        "a deleted thread's messages, by the ids read under the actor's athanor first",
@@ -249,10 +253,6 @@ defmodule Arca.SeatSeamTest do
     "Arca.ThreadStorage.update/3" =>
       {:athanor_side,
        "the one thread thread_row/2 read under the actor's athanor, written by its id",
-       [threads: []]},
-    "Arca.ThreadStorage.name_workspace/4" =>
-      {:athanor_side,
-       "the one workspace held_row/2 read under the actor's athanor, written by its id",
        [threads: []]},
     "Arca.ThreadStorage.put!/3" =>
       {:athanor_side, "the one thread its head matched to the actor's athanor, written by its id",

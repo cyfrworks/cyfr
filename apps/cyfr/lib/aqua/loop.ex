@@ -293,6 +293,9 @@ defmodule Aqua.Loop do
   def unrun_line({:crew_unready, _member, _state} = reason),
     do: Tape.end_line(turn_words(reason))
 
+  def unrun_line({:thread_runs_on, _member, _state} = reason),
+    do: Tape.end_line(turn_words(reason))
+
   def unrun_line({:tools_invalid_entry, _entry} = reason),
     do: Tape.end_line(turn_words(reason))
 
@@ -621,6 +624,7 @@ defmodule Aqua.Loop do
                  Map.merge(brain, %{
                    agent_revision_digest: snapshot.revision_digest,
                    agent_capability_digest: snapshot.capability_digest,
+                   member: if(snapshot.agent.of_thread, do: snapshot.agent.member),
                    recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts(),
                    grant: grant
                  })
@@ -643,8 +647,10 @@ defmodule Aqua.Loop do
   # The member's file as the turn pins it; a refusal says the soul's line
   # where the soul's file is the cause (`unread_file/2`).
   defp snapshot(ctx, turn) do
-    case Aqua.Files.Index.snapshot(ctx, turn.agent) do
-      {:ok, snapshot} -> {:ok, snapshot}
+    with {:ok, member} <- Tape.thread_member(ctx, turn.thread_id),
+         {:ok, snapshot} <- Aqua.Files.Index.snapshot(ctx, turn.agent, member) do
+      {:ok, snapshot}
+    else
       {:error, reason} -> {:error, unread_file(ctx, reason)}
     end
   end
@@ -977,7 +983,7 @@ defmodule Aqua.Loop do
   end
 
   defp harness_end(%State{} = state, {_refused_or_lost, reason}) do
-    sentence = Prima.Refusal.message(reason)
+    sentence = Prima.Refusal.message(Turn.refused(state.spec.agent, reason))
 
     case admission(state) do
       {:ok, %{dispatch_state: "dispatched"} = start} ->
@@ -3168,6 +3174,8 @@ defmodule Aqua.Loop do
   def describe({:aqua_runs_on, _state, _member} = reason), do: Prima.Refusal.message(reason)
 
   def describe({:crew_unready, _member, _state} = reason), do: Prima.Refusal.message(reason)
+
+  def describe({:thread_runs_on, _member, _state} = reason), do: Prima.Refusal.message(reason)
 
   def describe({:tools_invalid_entry, entry}),
     do: Prima.AgentRef.tools_entry_invalid(entry)

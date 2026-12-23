@@ -6,7 +6,8 @@ defmodule Aqua.Loop.Turn do
   What a loop runs, rebuilt from rows: the turn and its thread, the
   agent as the turn pinned it — the revision bytes, resolved as the agent
   runs (a crew member offered the soul's tools, the soul seated on the
-  crew member its bytes name, `Aqua.Files.Agent.resolve/3`), whose
+  crew member its options pin of its thread, else the one its bytes name,
+  `Aqua.Files.Agent.resolve/4`), whose
   capability digest must equal the
   one the turn started under — the roster, the member's options and the
   set it is offered (`Aqua.Offered`), the same on every job, the resolved
@@ -115,7 +116,9 @@ defmodule Aqua.Loop.Turn do
 
   Refuses Aqua whose crew member does not stand (`{:aqua_runs_on,
   state, member}`, `Aqua.Files.Agent.seated/2`), a program brain
-  whose row does not (`{:crew_unready, title, state}`), an agent that
+  whose row does not (`{:crew_unready, title, state}`; both are
+  `{:thread_runs_on, member, state}` where the thread names that
+  member, `unready/2`), an agent that
   names no model (`:no_model`), a brain that is none of Aqua's brains
   (`{:not_a_brain, ref}`, `Aqua.Models.brains/0`) or has no such release
   installed (`{:brain_not_installed, ref}`), a model its brain cannot
@@ -330,7 +333,9 @@ defmodule Aqua.Loop.Turn do
   defp agent(_ctx, _turn), do: {:error, :no_pin}
 
   defp pinned_agent(ctx, turn, bytes) do
-    with {:ok, parsed} <- Aqua.Files.Agent.resolve(ctx, turn.agent, bytes),
+    member = decode(turn.options)["member"]
+
+    with {:ok, parsed} <- Aqua.Files.Agent.resolve(ctx, turn.agent, bytes, member),
          {:ok, digest} <- Aqua.Files.Agent.capability_digest(parsed) do
       if digest == turn.agent_capability_digest,
         do: {:ok, agent_map(parsed)},
@@ -338,9 +343,12 @@ defmodule Aqua.Loop.Turn do
     end
   end
 
-  # Aqua runs on the crew member its pinned bytes name, which must supply
-  # its brain; a crew member holds no one.
+  # Aqua runs on the crew member its options or its pinned bytes name, which
+  # must supply its brain; a crew member holds no one.
   defp held(%{"holder" => %{state: :held}}), do: :ok
+
+  defp held(%{"holder" => %{state: state}, "of_thread" => true} = agent),
+    do: {:error, unready(agent, state)}
 
   defp held(%{"holder" => %{state: state, name: member}}),
     do: {:error, {:aqua_runs_on, state, member}}
@@ -351,6 +359,7 @@ defmodule Aqua.Loop.Turn do
     %{
       "name" => name,
       "holder" => parsed.holder,
+      "of_thread" => parsed.of_thread,
       "title" => parsed.title,
       "description" => parsed.description,
       "avoid" => parsed.avoid,
@@ -397,16 +406,20 @@ defmodule Aqua.Loop.Turn do
   # it, naming whose brain it is: Aqua's is its member's, whose card
   # installs or opens it.
   defp program_model(_turn, agent, {:error, {state, _name}}),
-    do: {:error, {:crew_unready, brain_title(agent), state}}
+    do: {:error, unready(agent, state)}
 
   defp program_model(_turn, _agent, {:error, :unavailable}), do: {:error, :unavailable}
 
   defp program_model(_turn, agent, {:error, state}),
-    do: {:error, {:crew_unready, brain_title(agent), state}}
+    do: {:error, unready(agent, state)}
 
   defp reagent_model(ctx, turn, agent) do
     with {:ok, release, model} <- release(ctx, turn, agent) do
-      if is_binary(model), do: {:ok, {release, nil}, model}, else: {:error, :no_model}
+      cond do
+        is_binary(model) -> {:ok, {release, nil}, model}
+        agent["of_thread"] -> {:error, unready(agent, :no_model)}
+        true -> {:error, :no_model}
+      end
     end
   end
 
@@ -441,6 +454,47 @@ defmodule Aqua.Loop.Turn do
   def brain_title(agent), do: title(agent)
 
   defp title(agent), do: agent["title"] || agent["name"]
+
+  @doc """
+  Why the agent's brain cannot run its turn, as the refusal a person reads:
+  the crew member's own (`{:crew_unready, title, state}`), or, where the
+  thread names that member, one that says so and where to change it
+  (`{:thread_runs_on, member, state}`), since choosing another for Aqua
+  changes nothing there.
+  """
+  @spec unready(map(), atom()) :: {:crew_unready | :thread_runs_on, String.t(), atom()}
+  def unready(%{"of_thread" => true, "holder" => %{name: name, title: title}}, state),
+    do: {:thread_runs_on, title || name, state}
+
+  def unready(agent, state), do: {:crew_unready, brain_title(agent), state}
+
+  # What a provider refuses the account or the key for, not the request.
+  @account_met ~w(rate_limited rate-limited usage_limited authentication)
+
+  @doc """
+  `reason`, a harness's end, as it is said where the thread names the crew
+  member: one that member's account or key meets, its limit, its key or its
+  sign-in, says whose it is and where to choose another
+  (`{:thread_runs_on, member, reason}`). Any other is said as it came.
+  """
+  @spec refused(map(), term()) :: term()
+  def refused(%{"of_thread" => true, "holder" => %{name: name, title: title}}, reason) do
+    case reason do
+      {:harness, _aqua, {:provider, type, _text}} when type in @account_met ->
+        {:thread_runs_on, title || name, reason}
+
+      {:model_key_refused, _text} ->
+        {:thread_runs_on, title || name, reason}
+
+      {:crew_unready, _aqua, state} ->
+        {:thread_runs_on, title || name, state}
+
+      _other ->
+        reason
+    end
+  end
+
+  def refused(_agent, reason), do: reason
 
   @doc """
   The brain `turn`, about to start, pins with its start
@@ -486,7 +540,7 @@ defmodule Aqua.Loop.Turn do
         {:ok, %{}}
 
       {:error, {unresolved, _ref}} when unresolved in [:brain_not_installed, :not_a_brain] ->
-        {:error, {:crew_unready, brain_title(agent), unresolved(ctx, agent)}}
+        {:error, unready(agent, unresolved(ctx, agent))}
 
       {:error, _refused} = refused ->
         refused
@@ -537,14 +591,14 @@ defmodule Aqua.Loop.Turn do
   defp ready(ctx, agent, release) do
     case brain_state(ctx, release) do
       :ready -> :ok
-      state -> {:error, {:crew_unready, brain_title(agent), state}}
+      state -> {:error, unready(agent, state)}
     end
   end
 
   # A brain that declines for want of its key is a key to enter.
   defp brain_said(agent, release, {:error, {:model_refused, release, %{"kind" => kind}}})
        when kind in @key_refusals,
-       do: {:error, {:crew_unready, brain_title(agent), :no_key}}
+       do: {:error, unready(agent, :no_key)}
 
   defp brain_said(_agent, _release, answered), do: answered
 

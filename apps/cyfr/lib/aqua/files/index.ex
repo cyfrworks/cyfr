@@ -117,11 +117,12 @@ defmodule Aqua.Files.Index do
 
   @doc """
   One read of the agent's file: keep the bytes, resolve the same bytes
-  as the agent runs (`Aqua.Files.Agent.resolve/3`, a crew member
-  under the soul's policy), and answer the revision and capability
-  digests a turn pins.
+  as the agent runs (`Aqua.Files.Agent.resolve/4`, a crew member
+  under the soul's policy, the soul on `member` where its thread names
+  one), and answer the revision and capability digests a turn
+  pins.
   """
-  @spec snapshot(Context.t(), String.t()) ::
+  @spec snapshot(Context.t(), String.t(), String.t() | nil) ::
           {:ok,
            %{
              agent: AquaAgent.t(),
@@ -129,10 +130,10 @@ defmodule Aqua.Files.Index do
              capability_digest: String.t()
            }}
           | {:error, term()}
-  def snapshot(%Context{} = ctx, name) when is_binary(name) do
+  def snapshot(%Context{} = ctx, name, member \\ nil) when is_binary(name) do
     with {:ok, bytes} <- Arca.get(Sanctum.Context.actor(ctx), AquaPath.agent_file(name)),
          {:ok, revision} <- Arca.AgentRevisions.put(Context.actor(ctx), bytes),
-         {:ok, agent} <- AquaAgent.resolve(ctx, name, bytes),
+         {:ok, agent} <- AquaAgent.resolve(ctx, name, bytes, member),
          {:ok, capability} <- AquaAgent.capability_digest(agent) do
       {:ok, %{agent: agent, revision_digest: revision, capability_digest: capability}}
     end

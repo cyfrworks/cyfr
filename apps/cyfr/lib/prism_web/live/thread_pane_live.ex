@@ -36,7 +36,8 @@ defmodule PrismWeb.ThreadPaneLive do
   pane turns to it and asks its host to show it, `{:open_thread, id}`.
   New work is a pane on no thread that the host turns to with
   `{:switch_thread, :new}`, or mounts with `new_work` in the session, and
-  that reports itself `:new`: the box asks what is to be done and takes
+  that reports itself `:new`: the box asks what is to be done, offers the
+  crew member its Aqua runs on where there is one to choose, and takes
   words alone, and their send opens a workspace thread of its own on the
   person's road (`workspace.open` naming no daily thread, no post and no
   title, which the provider makes of their first line) and tagged with
@@ -318,12 +319,16 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:roster, roster)
       |> assign(:faces, %{})
       |> assign(:preparing?, preparing?)
+      # The crew member the thread shown names, or the one chosen for new
+      # work, by name; nil for the one Aqua runs on.
+      |> assign(:member, nil)
+      |> assign(:drafting, false)
       # Before the socket connects the model's status is not read, and is
       # pending: no status is made up from agents never asked for.
-      |> assign(
-        :model_ready,
-        if(connected?(socket), do: model_ready(ctx, agents(ctx)), else: :pending)
-      )
+      |> assign(:agents, :unread)
+      |> assign(:choice, [])
+      |> assign(:model_ready, :pending)
+      |> then(&if(connected?(socket), do: read_agents(&1), else: &1))
       |> assign(:own?, Users.own_athanor?(ctx.instance, ctx.user_id, ctx.athanor_id))
       |> assign(:links, leading(Map.get(session, "links", %{}), &linked(ctx, &1)))
       |> assign(:held_send, nil)
@@ -367,7 +372,8 @@ defmodule PrismWeb.ThreadPaneLive do
   # New work, before it is sent: no thread, the box ready, and a send opens
   # a workspace thread of its own (`open_work/2`). Nothing is made until
   # then.
-  defp draft(socket), do: socket |> open_thread(nil) |> assign(:drafting, true)
+  defp draft(socket),
+    do: socket |> open_thread(nil) |> assign(:drafting, true) |> offer_choice()
 
   # The athanor's own topic. `Sanctum.Provisioning` broadcasts
   # `:athanor_changed` when a fill completes, which is what clears the
@@ -390,10 +396,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp readiness_moved(%{assigns: %{preparing?: true}} = socket), do: {:noreply, socket}
 
-  defp readiness_moved(socket) do
-    ctx = socket.assigns.context
-    {:noreply, assign(socket, :model_ready, model_ready(ctx, agents(ctx)))}
-  end
+  defp readiness_moved(socket), do: {:noreply, read_agents(socket)}
 
   defp preparing?(%{provisioned_at: nil}), do: true
   defp preparing?(_athanor), do: false
@@ -450,6 +453,8 @@ defmodule PrismWeb.ThreadPaneLive do
       |> carry_after_delete()
       |> assign(:thread, thread)
       |> assign(:drafting, false)
+      |> run_on(member_of(socket.assigns.context, thread))
+      |> offer_choice()
       |> assign(:assistant, nil)
       |> assign(:input, "")
       |> drop_files()
@@ -972,6 +977,25 @@ defmodule PrismWeb.ThreadPaneLive do
     end
   end
 
+  # Whom Aqua runs on, empty for its own crew member: new work's, kept here
+  # till its send, or the thread's its form was drawn for, from its next
+  # turn (`thread.runs_on`).
+  def handle_event("choose_member", %{"thread" => id, "member" => name}, socket)
+      when is_binary(name) do
+    cond do
+      id != shown_id(socket) ->
+        {:noreply, socket}
+
+      socket.assigns.drafting ->
+        {:noreply, run_on(socket, if(name != "", do: name))}
+
+      true ->
+        args = %{"thread" => id, "member" => name}
+        socket = run(socket, &PrismWeb.Ops.call_tool(&1, "thread.runs_on", args))
+        {:noreply, follow_member(socket)}
+    end
+  end
+
   def handle_event("retry_send", _params, %{assigns: %{held_send: %{} = held}} = socket),
     do: deliver(socket, held)
 
@@ -1318,6 +1342,7 @@ defmodule PrismWeb.ThreadPaneLive do
       socket
       |> assign(:thread, thread)
       |> assign(:stop_ends, stop_ends(socket.assigns.context, thread))
+      |> follow_member()
 
     if kind == :workspace, do: {:noreply, reread_works(socket, [id])}, else: {:noreply, socket}
   end
@@ -1460,7 +1485,7 @@ defmodule PrismWeb.ThreadPaneLive do
             socket
             |> assign(:preparing?, false)
             |> assign(:roster, roster)
-            |> assign(:model_ready, model_ready(ctx, agents(ctx)))
+            |> read_agents()
             |> load_models()
 
           # The send held for the fill goes now, once; a refusal holds it
@@ -1773,7 +1798,11 @@ defmodule PrismWeb.ThreadPaneLive do
              ctx,
              "workspace.open",
              Map.reject(
-               %{"ask" => message, "time_zone" => socket.assigns.time_zone},
+               %{
+                 "ask" => message,
+                 "member" => socket.assigns.member,
+                 "time_zone" => socket.assigns.time_zone
+               },
                fn {_k, v} -> is_nil(v) end
              )
            ) do
@@ -2126,15 +2155,103 @@ defmodule PrismWeb.ThreadPaneLive do
   # still names a brain of its own among them, says the sentence the
   # list refuses it with, which the Aqua page says too.
   # An agents list that could not be read is not a room with no model.
-  defp model_ready(_ctx, :unread), do: :agents_unavailable
-  defp model_ready(_ctx, {:refused, sentence}), do: {:unseated, sentence}
+  # `member` is the crew member the thread, or new work, runs on in place of
+  # Aqua's: whether it can answer is then that member's to say, in the
+  # sentence a turn there is refused with. New work has no menu yet: its
+  # own line says it (`render/1`).
+  defp model_ready(_ctx, :unread, _member), do: :agents_unavailable
+  defp model_ready(_ctx, _agents, :unread), do: :agents_unavailable
+  defp model_ready(_ctx, {:refused, sentence}, _member), do: {:unseated, sentence}
 
-  defp model_ready(ctx, agents) do
-    case Enum.find_value(agents, & &1["member_refusal"]) do
+  defp model_ready(ctx, %{soul: soul}, nil) do
+    case Enum.find_value(soul, & &1["member_refusal"]) do
       sentence when is_binary(sentence) -> {:unseated, sentence}
-      nil -> model_status_ready(ctx, agents)
+      nil -> model_status_ready(ctx, soul)
     end
   end
+
+  defp model_ready(ctx, %{crew: crew}, name) do
+    member = named(crew, name)
+
+    case member_state(ctx, member) do
+      :ready ->
+        :ready
+
+      :unavailable ->
+        :model_unavailable
+
+      state ->
+        {:unseated, Prima.Refusal.message({:thread_runs_on, member["title"], state})}
+    end
+  end
+
+  defp member_state(_ctx, %{"disabled" => true}), do: :disabled
+
+  defp member_state(ctx, %{"disabled" => false, "name" => name} = member),
+    do: Aqua.unready(Aqua.model_status(ctx, [member])[name])
+
+  defp member_state(_ctx, _not_in_the_crew), do: :missing
+
+  # Aqua and its crew read again, and what they decide of the pane.
+  defp read_agents(socket) do
+    socket
+    |> assign(:agents, agents(socket.assigns.context))
+    |> run_on(socket.assigns.member)
+    |> offer_choice()
+  end
+
+  # The crew's member of that name; one gone from it is its name alone.
+  defp named(crew, name),
+    do: Enum.find(crew, %{"name" => name, "title" => name}, &(&1["name"] == name))
+
+  # The pane on the crew member `member`, nil for Aqua's own. A model chosen
+  # for one member's sends is let go with it: another runs its own.
+  defp run_on(%{assigns: %{member: from}} = socket, member) when member != from,
+    do: socket |> assign(member: member, model_override: nil) |> run_on(member)
+
+  defp run_on(%{assigns: %{agents: agents, context: ctx}} = socket, member) do
+    if connected?(socket),
+      do: assign(socket, member: member, model_ready: model_ready(ctx, agents, member)),
+      else: assign(socket, :member, member)
+  end
+
+  # The thread shown, on the crew member it names now.
+  defp follow_member(%{assigns: %{context: ctx, thread: thread}} = socket),
+    do: socket |> run_on(member_of(ctx, thread)) |> offer_choice()
+
+  defp member_of(ctx, %{kind: "workspace", id: id}) do
+    case Aqua.thread_member(ctx, id) do
+      {:ok, member} -> member
+      {:error, _unread} -> :unread
+    end
+  end
+
+  defp member_of(_ctx, _thread), do: nil
+
+  # The crew members new work and a workspace thread may run on: those that
+  # can take work now. A daily thread runs on Aqua's own.
+  defp offer_choice(%{assigns: %{agents: %{crew: crew}} = assigns} = socket) do
+    offers? = assigns.drafting or match?(%{kind: "workspace"}, assigns.thread)
+    ready? = &(offers? and member_state(assigns.context, &1) == :ready)
+    assign(socket, :choice, Enum.filter(crew, ready?))
+  end
+
+  defp offer_choice(socket), do: assign(socket, :choice, [])
+
+  # The crew member Aqua runs on where nothing else is chosen.
+  defp default_member(%{soul: [%{"member" => name} | _], crew: crew}) when is_binary(name),
+    do: Enum.find(crew, &(&1["name"] == name))
+
+  defp default_member(_agents), do: nil
+
+  # Whom the thread's Aqua runs on, for its menu; nil where nobody is known.
+  defp runs_on(agents, nil) do
+    with %{"title" => title} <- default_member(agents), do: title <> " (default)"
+  end
+
+  defp runs_on(%{crew: crew}, name), do: named(crew, name)["title"]
+
+  defp runs_on(_unread, name), do: name
 
   defp model_status_ready(ctx, agents) do
     case Aqua.model_status(ctx, agents) do
@@ -2152,30 +2269,40 @@ defmodule PrismWeb.ThreadPaneLive do
   # The athanor's soul with its model, read through the `aqua` tool's list
   # with detail, as the Aqua page's agents panel reads it: the roster names
   # who can be addressed and carries no model, so a model's status read
-  # from it would always be none. Whether Aqua can answer is the soul's to
-  # say, so the crew is left out but for the title of the member it runs
-  # on. The soul is put in the roster's string-keyed projection, its
+  # from it would always be none. Each is put in the roster's string-keyed projection, its
   # brain or the name of its program, which `Aqua.model_status/2`
-  # reads, with the sentence the list says while its member does not
-  # stand. A list that refuses the soul's file is `{:refused, sentence}`,
+  # reads, the soul with its member and the sentence the list says while
+  # that member does not stand. The crew's members that are disabled are
+  # with it, since a thread may run on one. A list that refuses the soul's file is `{:refused, sentence}`,
   # in the sentence that says what to change; one that cannot be read is
   # `:unread`, never no agents.
   defp agents(ctx) do
     soul = Aqua.agent_soul_type()
 
-    case PrismWeb.Ops.call_tool(ctx, "aqua.list", %{"detail" => true}) do
+    crew = Aqua.agent_crew_type()
+    asked = %{"detail" => true, "include_disabled" => true}
+
+    case PrismWeb.Ops.call_tool(ctx, "aqua.list", asked) do
       {:ok, %{guides: guides}} when is_list(guides) ->
-        for %{type: ^soul} = guide <- guides do
-          %{
-            "name" => guide.name,
-            "type" => guide.type,
-            "brain_ref" => guide[:brain_ref],
-            "model" => guide[:model],
-            "program" => guide[:program],
-            "member_refusal" => guide[:member_refusal],
-            "member_title" => Enum.find_value(guides, &(&1.name == guide[:member] && &1[:title]))
-          }
-        end
+        agents =
+          for %{type: type} = guide when type in [soul, crew] <- guides do
+            %{
+              "name" => guide.name,
+              "title" => guide.title,
+              "type" => type,
+              "disabled" => guide[:disabled] == true,
+              "brain_ref" => guide[:brain_ref],
+              "model" => guide[:model],
+              "program" => guide[:program],
+              "member" => guide[:member],
+              "member_refusal" => guide[:member_refusal],
+              "member_title" =>
+                Enum.find_value(guides, &(&1.name == guide[:member] && &1[:title]))
+            }
+          end
+
+        {souls, members} = Enum.split_with(agents, &(&1["type"] == soul))
+        %{soul: Enum.reject(souls, & &1["disabled"]), crew: members}
 
       {:error, {:conflict, sentence}} when is_binary(sentence) ->
         {:refused, sentence}
@@ -2573,6 +2700,28 @@ defmodule PrismWeb.ThreadPaneLive do
               else: assistant_label(current_assistant(@assistant, @roster))}
           </span>
         </div>
+        <div
+          :if={
+            @thread != nil and not crew?(@thread) and @member != :unread and
+              (runs_on(@agents, @member) || @choice != [])
+          }
+          id={@dom <> "-runs-on"}
+          class="aqua-panel-menu-row"
+          title="The crew member Aqua runs on in this thread"
+        >
+          <span>Runs on</span>
+          <.member_choice
+            :if={others(@choice, @agents, @member) != []}
+            id={@dom <> "-member"}
+            thread={@thread.id}
+            choice={@choice}
+            agents={@agents}
+            member={@member}
+          />
+          <span :if={others(@choice, @agents, @member) == []} class="truncate">
+            {runs_on(@agents, @member)}
+          </span>
+        </div>
         <div :if={@thread} class="aqua-panel-menu-row">
           <span
             :if={room?(@thread) and @thread.archived_at}
@@ -2699,6 +2848,10 @@ defmodule PrismWeb.ThreadPaneLive do
             <%= cond do %>
               <% @model_ready == :pending -> %>
                 <span data-test="model-pending">Reading the model…</span>
+              <% @drafting and is_binary(@member) and match?({:unseated, _}, @model_ready) -> %>
+                <span data-test="model-unseated">
+                  {runs_on(@agents, @member)} cannot take work now. Choose another crew member below.
+                </span>
               <% match?({:unseated, _}, @model_ready) -> %>
                 <span data-test="model-unseated">{elem(@model_ready, 1)}</span>
                 <.link
@@ -2960,6 +3113,19 @@ defmodule PrismWeb.ThreadPaneLive do
         <.stop_button cancel_requested={@cancel_requested} />
       </div>
 
+      <div
+        :if={@drafting and others(@choice, @agents, @member) != []}
+        class="flex shrink-0 items-center gap-2 px-5 pt-3 text-label text-text-secondary"
+      >
+        <span>Runs on</span>
+        <.member_choice
+          id={@dom <> "-member"}
+          thread=""
+          choice={@choice}
+          agents={@agents}
+          member={@member}
+        />
+      </div>
       <form
         :if={not crew?(@thread)}
         id={@dom <> "-composer"}
@@ -3628,6 +3794,68 @@ defmodule PrismWeb.ThreadPaneLive do
     </form>
     """
   end
+
+  attr :id, :string, required: true
+  attr :thread, :string, required: true
+  attr :choice, :list, required: true
+  attr :agents, :any, required: true
+  attr :member, :any, required: true
+
+  # Whom Aqua runs on in new work or in a workspace thread. The first line
+  # is Aqua's own crew member, which leaves the thread on whichever that is;
+  # new work does not offer it while it can take no work. The one chosen is
+  # always a line, able or not. A form of its own, naming the thread it was
+  # drawn for, as the model's is.
+  defp member_choice(assigns) do
+    default = default_member(assigns.agents)
+    ready? = default != nil and Enum.any?(assigns.choice, &(&1["name"] == default["name"]))
+
+    own =
+      cond do
+        ready? or (default != nil and assigns.thread != "") ->
+          default["title"] <> " (default)"
+
+        is_nil(assigns.member) ->
+          "Choose a crew member"
+
+        true ->
+          nil
+      end
+
+    assigns =
+      assign(assigns,
+        own: own,
+        others: others(assigns.choice, assigns.agents, assigns.member)
+      )
+
+    ~H"""
+    <form id={@id} phx-change="choose_member" class="contents">
+      <input type="hidden" name="thread" value={@thread} />
+      <select
+        data-menu-choice={@thread != ""}
+        name="member"
+        class="min-w-0 max-w-[12rem] cursor-pointer truncate rounded-[7px] border border-border-default bg-surface-base px-1.5 py-0.5 text-label text-text-primary"
+        title="The crew member Aqua runs on"
+        aria-label="The crew member Aqua runs on"
+      >
+        <option :if={@own} value="" selected={is_nil(@member)}>{@own}</option>
+        <option :for={m <- @others} value={m["name"]} selected={@member == m["name"]}>
+          {m["title"]}
+        </option>
+      </select>
+    </form>
+    """
+  end
+
+  # The lines of the choice beside Aqua's own: every member that can take
+  # work, but for Aqua's own where it is not the one chosen by name.
+  defp others(choice, %{crew: crew} = agents, member) do
+    default = default_member(agents)["name"]
+    chosen = if member && !Enum.any?(choice, &(&1["name"] == member)), do: [named(crew, member)]
+    List.wrap(chosen) ++ Enum.reject(choice, &(&1["name"] == default and member != default))
+  end
+
+  defp others(_choice, _unread, _member), do: []
 
   # The model the turn ran when its usage names it (a program's), else the
   # assistant's own; while a turn runs and none is told, not known yet,

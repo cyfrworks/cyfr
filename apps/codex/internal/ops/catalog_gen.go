@@ -287,6 +287,7 @@ const (
 	ThreadGet               = "get"
 	ThreadList              = "list"
 	ThreadReply             = "reply"
+	ThreadRunsOn            = "runs_on"
 	ThreadSearch            = "search"
 	ThreadSend              = "send"
 	ThreadStartAfresh       = "start_afresh"
@@ -353,7 +354,7 @@ var Actions = map[string][]string{
 	"shared_thread": {"add", "archive", "attach", "create", "get", "leave", "list", "messages", "pair", "people", "people_here", "post", "remove", "rename", "tell_aqua", "unarchive"},
 	"state":         {"put"},
 	"system":        {"notify", "status"},
-	"thread":        {"aloud", "archive", "attach", "delete", "deletion", "discard", "events", "get", "list", "reply", "search", "send", "start_afresh", "stop", "tags", "today"},
+	"thread":        {"aloud", "archive", "attach", "delete", "deletion", "discard", "events", "get", "list", "reply", "runs_on", "search", "send", "start_afresh", "stop", "tags", "today"},
 	"tincture":      {"invoke_protected"},
 	"tools":         {"list"},
 	"vault":         {"authorize", "create", "delete", "list", "rebind", "rename", "revoke", "rotate", "set_default", "status"},
@@ -898,6 +899,8 @@ func ArgsFor(tool, action string) any {
 		return &ThreadListArgs{}
 	case "thread.reply":
 		return &ThreadReplyArgs{}
+	case "thread.runs_on":
+		return &ThreadRunsOnArgs{}
 	case "thread.search":
 		return &ThreadSearchArgs{}
 	case "thread.send":
@@ -1420,6 +1423,8 @@ func AnswerFor(tool, action string) any {
 		return &ThreadListAnswer{}
 	case "thread.reply":
 		return &ThreadReplyAnswer{}
+	case "thread.runs_on":
+		return &ThreadRunsOnAnswer{}
 	case "thread.search":
 		return &ThreadSearchAnswer{}
 	case "thread.send":
@@ -8311,6 +8316,34 @@ func (args *ThreadReplyArgs) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ThreadRunsOnArgs carries arguments for thread.runs_on.
+type ThreadRunsOnArgs struct {
+	// Thread id (all actions except today and list)
+	Thread string `json:"thread"`
+	// runs_on: the crew member, by name, a workspace thread's Aqua runs on from its next turn; an empty name for the one Aqua runs on everywhere else
+	Member string `json:"member"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ThreadRunsOnArgs) MarshalJSON() ([]byte, error) {
+	type fields ThreadRunsOnArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ThreadRunsOn, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ThreadRunsOnArgs) UnmarshalJSON(data []byte) error {
+	type fields ThreadRunsOnArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ThreadRunsOnArgs(value)
+	return nil
+}
+
 // ThreadSearchArgs carries arguments for thread.search.
 type ThreadSearchArgs struct {
 	// search: the words to find in past posts and cards of the daily and workspace threads, matched as written, case ignored (at most 200 bytes)
@@ -9246,6 +9279,8 @@ type WorkspaceOpenArgs struct {
 	Scrolls Field[[]string] `json:"scrolls,omitzero"`
 	// open: keep this work's browser apart from the person's other work
 	Apart Field[bool] `json:"apart,omitzero"`
+	// open: the crew member, by name, a new workspace thread's Aqua runs on; left out, the one Aqua runs on everywhere else
+	Member Field[string] `json:"member,omitzero"`
 	// open, the person's own: the time zone of the screen the ask was written on, such as Asia/Singapore, which the times it names are read in
 	TimeZone Field[string] `json:"time_zone,omitzero"`
 }
@@ -18981,6 +19016,40 @@ func (answer *ThreadReplyAnswer) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*answer = ThreadReplyAnswer(value)
+	return nil
+}
+
+// ThreadRunsOnAnswer is what thread.runs_on answers.
+type ThreadRunsOnAnswer struct {
+	Id    string   `json:"id"`
+	Title string   `json:"title"`
+	Kind  string   `json:"kind"`
+	Tags  []string `json:"tags"`
+	// A daily thread's date, ISO 8601
+	Day      *string `json:"day"`
+	ParentId *string `json:"parent_id"`
+	// A crew member's thread's member
+	Agent *string `json:"agent"`
+	// ISO 8601
+	ArchivedAt *string `json:"archived_at"`
+	// ISO 8601
+	RetiredAt *string `json:"retired_at"`
+	CreatedBy string  `json:"created_by"`
+	// ISO 8601
+	LastMessageAt *string `json:"last_message_at"`
+	// When it was made, ISO 8601
+	At     string  `json:"at"`
+	Member *string `json:"member"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ThreadRunsOnAnswer) UnmarshalJSON(data []byte) error {
+	type fields ThreadRunsOnAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ThreadRunsOnAnswer(value)
 	return nil
 }
 

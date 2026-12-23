@@ -978,6 +978,18 @@ defmodule Prima.Refusal do
        "Aqua runs on #{member}, whose file is refused — the Aqua page says what to change " <>
          "in it, or choose another crew member on Aqua's card there"}
 
+  # Aqua in a thread that names a crew member of its own
+  # (`Aqua.Tape.thread_member/2`), which Aqua's card does not change: how
+  # that member stands, or what its account or key met, after whose it is
+  # and where another is chosen.
+  defp row({:thread_runs_on, member, why}) when is_binary(member) do
+    with {class, sentence} <- thread_member(member, why) do
+      {class,
+       "This thread runs on #{member}. To go on with another crew member, choose it under " <>
+         "Runs on in this thread's menu. #{sentence}"}
+    end
+  end
+
   # A crew member whose brain cannot take a job yet (`Aqua.Crew.ready/2`):
   # the sentence says what the person does about it.
   defp row({:crew_unready, member, :no_brain}) when is_binary(member),
@@ -2406,6 +2418,20 @@ defmodule Prima.Refusal do
        "#{member} stopped: it reached the most steps one turn may take. Send a message to go on."}
 
   defp harness(_member, _unknown), do: nil
+
+  # Why the crew member a thread names cannot answer there: its place in
+  # the crew, its brain, or its harness's end.
+  defp thread_member(member, :disabled),
+    do: {:setup_required, "#{member} is disabled."}
+
+  defp thread_member(member, :refused),
+    do: {:setup_required, "#{member}'s file is refused: the Aqua page says what to change in it."}
+
+  defp thread_member(member, gone) when gone in [:missing, :invalid],
+    do: {:setup_required, "#{member} is not in the crew any more."}
+
+  defp thread_member(member, state) when is_atom(state), do: row({:crew_unready, member, state})
+  defp thread_member(_member, reason), do: row(reason)
 
   # What a failed start says, by its reason, and the action that follows
   # it: `:again` for whatever starts the member again where it is read
