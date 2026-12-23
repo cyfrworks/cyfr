@@ -79,7 +79,8 @@ world reagent {
             /// null while there is nothing: what failed, as soon as a run
             /// has, and what it all came to, once every run has ended. The
             /// same standing gives the same text, so a caller that keeps the
-            /// last one it told sees by comparing whether this is new.
+            /// last one it told sees by comparing whether this is new; a
+            /// second pass of what had passed reads as the first.
             news: option<string>,
             /// How things stand now, in one line.
             says: string,
@@ -93,10 +94,11 @@ world reagent {
         /// waits for `news`. It remembers nothing.
         ///
         /// `repository` is written `owner/name`. `workflow` is one workflow's
-        /// name as GitHub shows it: its runs alone count then, and without it all
-        /// do. When GitHub lists no run of that name, `says` names the workflows
-        /// it does list and `news` is null, so look once before a schedule waits
-        /// for one. `use-key` (false when none is given) sends the person's
+        /// whole name as GitHub shows it (here a longer one than 60 characters is
+        /// told shortened): its runs alone count then, and without it all do.
+        /// When GitHub lists no run of that name, `says` names the workflows it
+        /// does list and `news` is null, so look once before a schedule waits for
+        /// one. `use-key` (false when none is given) sends the person's
         /// GitHub key, which a private repository needs.
         ///
         /// It speaks of the Actions runs GitHub lists by then. Every run has
@@ -110,9 +112,12 @@ world reagent {
         ///
         /// Of a branch, `says` and `runs` are its newest commit's, and `news`
         /// that of the newest commit that has any: an older commit that ends
-        /// after a newer one is not told, and the first look may tell one that
-        /// ended before it. To wait for one commit, follow it. With `workflow`, a
-        /// commit it did not run on is passed over.
+        /// after a newer one is not told, the first look may tell one that ended
+        /// before it, and a run that starts late on the newer one brings the
+        /// older one's text back until it ends. To wait for one commit, follow
+        /// it. A branch's text says how many runs passed and never that none
+        /// failed, since an older run than the 100 looked at may be of any
+        /// commit. With `workflow`, a commit it did not run on is passed over.
         ///
         /// GitHub takes 60 requests an hour from one address without a key and
         /// 5,000 with one. A look costs one request, a pull request's two.

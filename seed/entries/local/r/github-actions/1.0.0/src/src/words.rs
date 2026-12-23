@@ -4,7 +4,7 @@
 //! How runs stand, in sentences, and when that is news.
 
 use crate::exports::api::{Run as Row, Standing, State};
-use crate::github::{Asked, Follow, Found, Run, short};
+use crate::github::{Asked, Follow, Found, Run, quoted, short};
 
 /// The most workflows a sentence names of one kind, and the most addresses
 /// it is followed by: the longest news is under 4,000 characters by these
@@ -31,11 +31,14 @@ impl Group<'_> {
     /// Whether every run listed is over, and has been for a while. One run
     /// or one workflow followed by itself is over as it ends.
     fn over(&self, asked: &Asked, at: Option<u64>) -> bool {
-        let last = self.runs.iter().filter_map(|run| run.changed).max();
+        let settled = |run: &&Run| {
+            at.zip(run.changed)
+                .is_some_and(|(at, changed)| at >= changed + SETTLED)
+        };
         self.count(State::UnderWay) == 0
             && (asked.workflow.is_some()
                 || matches!(asked.follow, Follow::Run(_))
-                || at.zip(last).is_none_or(|(at, last)| at >= last + SETTLED))
+                || self.runs.iter().all(settled))
     }
 }
 
@@ -70,7 +73,7 @@ fn none(asked: &Asked, found: &Found) -> String {
     let of = format!("{} of {}", asked.followed(), asked.repository);
     let mut names: Vec<String> = Vec::new();
     for run in &found.runs {
-        let name = format!("`{}`", run.name);
+        let name = quoted(&run.name);
         if !names.contains(&name) {
             names.push(name);
         }
@@ -79,8 +82,9 @@ fn none(asked: &Asked, found: &Found) -> String {
         Some(workflow) if !names.is_empty() => {
             let unlisted = found.unlisted.as_ref();
             format!(
-                "GitHub lists no run of `{workflow}` for {of}; it lists runs of {}{}.",
-                listed(names, OFFERED),
+                "GitHub lists no run of {} for {of}; it lists runs of {}{}.",
+                quoted(workflow),
+                listed(names, 0, OFFERED),
                 unlisted.map_or(String::new(), |unlisted| format!("; {unlisted}"))
             )
         }
@@ -107,7 +111,7 @@ fn groups<'a>(asked: &Asked, found: &'a Found) -> Vec<Group<'a>> {
     }
     if let Some(workflow) = &asked.workflow {
         for group in &mut groups {
-            group.runs.retain(|run| run.name == *workflow);
+            group.runs.retain(|run| run.workflow == *workflow);
         }
         groups.retain(|group| !group.runs.is_empty());
     }
@@ -181,8 +185,10 @@ fn sentence(asked: &Asked, group: &Group, told: Told) -> String {
             }
         }
         if !names.is_empty() {
-            let verb = if names.len() == 1 { one } else { many };
-            troubles.push(format!("{} {verb}", listed(names, NAMED)));
+            let count = group.count(state);
+            let verb = if count == 1 { one } else { many };
+            let same = count - names.len();
+            troubles.push(format!("{} {verb}", listed(names, same, NAMED)));
         }
     }
     let at = place(asked, group.commit);
@@ -209,8 +215,11 @@ fn sentence(asked: &Asked, group: &Group, told: Told) -> String {
         let run = group.runs.iter().find(|run| run.state == State::Passed);
         format!("{} passed", run.map_or(String::new(), |run| label(run)))
     } else if passed > 0 {
-        // Said of all of them only where all of them were seen to end.
-        let whole = under_way == 0 && group.unlisted.is_none();
+        // Said of all of them only where all of them were seen to end: any
+        // commit of a branch may have runs past the ones GitHub listed.
+        let whole = under_way == 0
+            && group.unlisted.is_none()
+            && !matches!(asked.follow, Follow::Branch(_));
         format!(
             "{} passed{}",
             counted(asked, passed),
@@ -253,7 +262,7 @@ fn sentence(asked: &Asked, group: &Group, told: Told) -> String {
 fn counted(asked: &Asked, count: usize) -> String {
     let runs = if count == 1 { "run" } else { "runs" };
     match &asked.workflow {
-        Some(workflow) => format!("{count} {runs} of `{workflow}`"),
+        Some(workflow) => format!("{count} {runs} of {}", quoted(workflow)),
         None => format!("{count} Actions {runs}"),
     }
 }
@@ -270,21 +279,24 @@ fn place(asked: &Asked, commit: &str) -> String {
     }
 }
 
-/// A run's name as a sentence tells it: in backticks, between which
-/// Markdown opens no link and reads no sign, and which `cut` left out of it.
 fn label(run: &Run) -> String {
     if run.attempt > 1 {
-        format!("`{}` (attempt {})", run.name, run.attempt)
+        format!("{} (attempt {})", quoted(&run.name), run.attempt)
     } else {
-        format!("`{}`", run.name)
+        quoted(&run.name)
     }
 }
 
-fn listed(mut names: Vec<String>, most: usize) -> String {
-    let rest = names.len().saturating_sub(most);
+/// At most `most` of `names`, and how many there are beside those, the
+/// `same` that go by a name among them already counted in.
+fn listed(mut names: Vec<String>, same: usize, most: usize) -> String {
+    let rest = same + names.len().saturating_sub(most);
     names.truncate(most);
     if rest > 0 {
-        names.push(format!("{rest} more"));
+        names.push(format!(
+            "{rest} {}",
+            if rest == 1 { "other" } else { "others" }
+        ));
     }
     match names.pop() {
         Some(last) if !names.is_empty() => format!("{} and {last}", names.join(", ")),

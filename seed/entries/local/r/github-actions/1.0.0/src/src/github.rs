@@ -34,7 +34,7 @@ const ELSEWHERE: [&str; 9] = [
 pub struct Asked {
     pub repository: String,
     pub follow: Follow,
-    /// The one workflow whose runs count, its name cut as a run's is.
+    /// The one workflow whose runs count, its whole name.
     pub workflow: Option<String>,
     key: bool,
 }
@@ -93,8 +93,11 @@ impl Asked {
             }
             Subject::Run(id) => Follow::Run(*id),
         };
-        let workflow = workflow.map(|name| cut(name, NAME));
-        if workflow.as_deref() == Some("") {
+        let workflow = workflow.map(|name| name.trim().to_string());
+        if workflow
+            .as_ref()
+            .is_some_and(|name| cut(name, NAME).is_empty())
+        {
             return Err(Failure::Invalid(
                 "workflow is a workflow's name as GitHub shows it, as Tests".into(),
             ));
@@ -111,11 +114,17 @@ impl Asked {
     pub fn followed(&self) -> String {
         match &self.follow {
             Follow::PullRequest(number) => format!("pull request {number}"),
-            Follow::Branch(branch) => cut(branch, NAME),
+            Follow::Branch(branch) => quoted(branch),
             Follow::Commit(commit) => format!("commit {}", short(commit)),
             Follow::Run(id) => format!("run {id}"),
         }
     }
+}
+
+/// A name as a sentence tells it: cut, and in backticks, between which
+/// Markdown opens no link and reads no sign.
+pub fn quoted(name: &str) -> String {
+    format!("`{}`", cut(name, NAME))
 }
 
 pub fn short(commit: &str) -> &str {
@@ -128,6 +137,8 @@ pub struct Run {
     pub id: u64,
     pub attempt: u32,
     pub name: String,
+    /// The workflow's whole name, to compare and never to show.
+    pub workflow: String,
     pub title: String,
     pub commit: String,
     pub state: State,
@@ -192,7 +203,8 @@ impl From<Told> for Run {
             (Some("completed"), _) => State::Ended,
             _ => State::UnderWay,
         };
-        let name = cut(told.name.as_deref().unwrap_or(""), NAME);
+        let workflow = told.name.unwrap_or_default().trim().to_string();
+        let name = cut(&workflow, NAME);
         Self {
             id: told.id,
             attempt: told.run_attempt.unwrap_or(1),
@@ -201,6 +213,7 @@ impl From<Told> for Run {
             } else {
                 name
             },
+            workflow,
             title: cut(told.display_title.as_deref().unwrap_or(""), TITLE),
             commit: cut(&told.head_sha, 40),
             state,

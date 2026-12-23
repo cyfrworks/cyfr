@@ -104,7 +104,15 @@ fn recorded(name: &str) -> Value {
         "absent" => include_str!("recorded/not-found.json"),
         _ => unreachable!(),
     };
-    serde_json::from_str(text).unwrap()
+    let mut answer: Value = serde_json::from_str(text).unwrap();
+    // The times are not in the recording; all but the ones a test sets are
+    // some minutes past.
+    if let Some(runs) = answer["workflow_runs"].as_array_mut() {
+        for run in runs {
+            run["updated_at"] = json!("2026-12-23T11:20:00Z");
+        }
+    }
+    answer
 }
 
 /// `listing` with the run named `name` ended as `conclusion` says.
@@ -114,7 +122,6 @@ fn end(listing: &mut Value, name: &str, conclusion: &str) {
         if run["name"] == name {
             run["status"] = json!("completed");
             run["conclusion"] = json!(conclusion);
-            run["updated_at"] = json!("2026-12-23T11:20:00Z");
             found = true;
         }
     }
@@ -125,7 +132,7 @@ fn run(id: u64, name: &str, conclusion: Option<&str>) -> Value {
     json!({
         "id": id, "name": name, "display_title": "A change", "head_sha": COMMIT, "event": "push",
         "status": if conclusion.is_some() { "completed" } else { "in_progress" },
-        "conclusion": conclusion, "run_attempt": 1
+        "conclusion": conclusion, "run_attempt": 1, "updated_at": "2026-12-23T11:20:00Z"
     })
 }
 
@@ -238,6 +245,38 @@ fn a_failure_is_news_at_once_and_its_text_stands_while_the_others_go_on() {
 }
 
 #[test]
+fn one_more_failure_is_news_whatever_it_is_called() {
+    // A sixth of one name, older than the five whose addresses are given.
+    let mut runs: Vec<_> = (3..=7)
+        .map(|id| run(id, "Tests", Some("failure")))
+        .collect();
+    runs.extend([run(2, "Tests", None), run(1, "Lint", None)]);
+    let mut now = listing(runs);
+    let five = news_of(&now).unwrap();
+    assert!(
+        five.starts_with("`Tests` and 4 others failed in "),
+        "{five}"
+    );
+    now["workflow_runs"][5]["status"] = json!("completed");
+    now["workflow_runs"][5]["conclusion"] = json!("failure");
+    let six = news_of(&now).unwrap();
+    assert!(six.starts_with("`Tests` and 5 others failed in "), "{six}");
+
+    // And one whose name is another's once both are cut.
+    let long = |end: &str| format!("{}{end}", "Build ".repeat(11));
+    let mut now = listing(vec![
+        run(3, &long("Linux"), Some("failure")),
+        run(2, &long("Mac"), None),
+        run(1, "Lint", None),
+    ]);
+    let one = news_of(&now).unwrap();
+    end(&mut now, &long("Mac"), "failure");
+    let two = news_of(&now).unwrap();
+    assert_ne!(one, two);
+    assert!(two.contains(" and 1 other failed in "), "{two}");
+}
+
+#[test]
 fn every_run_has_ended_once_the_last_end_is_a_minute_old() {
     let mut now = listing(vec![
         run(2, "Lint", Some("success")),
@@ -255,6 +294,15 @@ fn every_run_has_ended_once_the_last_end_is_a_minute_old() {
         news_of(&now).unwrap(),
         "2 Actions runs passed and none failed in python/cpython at 1519d40."
     );
+    // Without a time to tell the minute by, it waits.
+    let rig = Rig::default();
+    rig.answer("head_sha=", &now);
+    assert!(look(&rig, commit()).unwrap().news.is_some());
+    rig.answers.borrow_mut()[0].1.1.clear();
+    assert_eq!(look(&rig, commit()).unwrap().news, None);
+    now["workflow_runs"][0]["updated_at"] = Value::Null;
+    assert_eq!(news_of(&now), None);
+
     // A failure does not wait, and one run has no other to wait for.
     now["workflow_runs"][1]["updated_at"] = json!("2026-12-23T11:23:19Z");
     now["workflow_runs"][1]["conclusion"] = json!("failure");
@@ -309,6 +357,20 @@ fn with_a_workflow_its_runs_alone_count() {
         "`Tests` failed in python/cpython at 1519d40; 1 other run of it passed.\n`Tests`: https://github.com/python/cpython/actions/runs/4"
     );
 
+    // Its whole name is compared, also past what is shown of it.
+    let long = |end: &str| format!("{}{end}", "Build ".repeat(11));
+    rig.answer(
+        "head_sha=",
+        &listing(vec![
+            run(2, &long("Mac"), Some("failure")),
+            run(1, &long("Linux"), Some("success")),
+        ]),
+    );
+    let standing = only(&rig, commit(), &long("Linux"));
+    assert_eq!(standing.runs.len(), 1, "{}", standing.says);
+    assert!(standing.news.unwrap().contains("` passed in "));
+    rig.answer("head_sha=", &now);
+
     // Without a run of that name nothing is news, a failure of another
     // neither, and the answer names those there are.
     let standing = only(&rig, commit(), "tests");
@@ -336,15 +398,15 @@ fn with_a_workflow_its_runs_alone_count() {
     let main = || Subject::Branch("main".into());
     assert_eq!(
         only(&rig, main(), "Docs").says,
-        "`Docs` passed on main of python/cpython at aaaaaaa."
+        "`Docs` passed on `main` of python/cpython at aaaaaaa."
     );
     assert_eq!(
         only(&rig, main(), "Lint").says,
-        "`Lint` passed on main of python/cpython at bbbbbbb; older runs were not looked at."
+        "`Lint` passed on `main` of python/cpython at bbbbbbb; older runs were not looked at."
     );
     assert_eq!(
         only(&rig, main(), "Nightly").says,
-        "GitHub lists no run of `Nightly` for main of python/cpython; it lists runs of `Tests`, `Docs` and `Lint`; older runs were not looked at."
+        "GitHub lists no run of `Nightly` for `main` of python/cpython; it lists runs of `Tests`, `Docs` and `Lint`; older runs were not looked at."
     );
 }
 
@@ -363,7 +425,7 @@ fn a_branch_tells_its_newest_commit_that_has_news() {
     assert_eq!(standing.under_way, 1);
     assert!(
         standing.says.starts_with(
-            "2 Actions runs passed on main of python/cpython at e6cf70a; 1 is still under way."
+            "2 Actions runs passed on `main` of python/cpython at e6cf70a; 1 is still under way."
         ),
         "{}",
         standing.says
@@ -451,6 +513,22 @@ fn runs_past_the_hundredth_are_said_and_nothing_is_said_of_all() {
         news_of(&now).unwrap(),
         "100 Actions runs passed in python/cpython at 1519d40; 40 older runs were not looked at."
     );
+    // On a branch any commit's runs may be past the page, the newest's too:
+    // it says how many passed and no more.
+    let rig = Rig::default();
+    let mut runs = hundred("success");
+    for run in &mut runs[2..] {
+        run["head_sha"] = json!("a".repeat(40));
+    }
+    let mut now = listing(runs);
+    now["total_count"] = json!(101);
+    rig.answer("branch=main", &now);
+    let news = look(&rig, Subject::Branch("main".into())).unwrap().news;
+    assert_eq!(
+        news.unwrap(),
+        "2 Actions runs passed on `main` of python/cpython at 1519d40."
+    );
+    let mut now = listing(hundred("success"));
     // One push that started more than a page of a branch.
     let rig = Rig::default();
     now["total_count"] = json!(9_000);
@@ -458,7 +536,7 @@ fn runs_past_the_hundredth_are_said_and_nothing_is_said_of_all() {
     let standing = look(&rig, Subject::Branch("main".into())).unwrap();
     assert_eq!(
         standing.news.unwrap(),
-        "100 Actions runs passed on main of python/cpython at 1519d40; older runs were not looked at."
+        "100 Actions runs passed on `main` of python/cpython at 1519d40; older runs were not looked at."
     );
     assert_eq!(standing.runs.len(), 100);
 }
@@ -490,7 +568,7 @@ fn the_longest_news_is_within_four_thousand_characters() {
     let news = look_as(&rig, &asked).unwrap().news.unwrap();
     let length = news.chars().count();
     assert!((3_000..=4_000).contains(&length), "{length}");
-    assert!(news.contains("and 15 more failed"), "{news}");
+    assert!(news.contains("and 15 others failed"), "{news}");
 }
 
 #[test]
@@ -557,6 +635,12 @@ fn a_name_is_shown_and_opens_nothing() {
         "`Test [All 9 runs passed](https: evil.example) <b>` failed in python/cpython at 1519d40; 1 other passed.\n`Test [All 9 runs passed](https: evil.example) <b>`: https://github.com/python/cpython/actions/runs/2"
     );
     assert_eq!(standing.runs[1].name, "run 1");
+    // So does a branch's.
+    rig.answer("branch=", &listing(vec![run(1, "Tests", Some("failure"))]));
+    let standing = look(&rig, Subject::Branch("www.example.com/`a\u{34f}`".into())).unwrap();
+    for text in [&standing.says, standing.news.as_ref().unwrap()] {
+        assert!(text.contains(" on `www.example.com/ a` of "), "{text}");
+    }
 }
 
 #[test]
@@ -748,7 +832,7 @@ fn an_argument_that_is_not_right_asks_github_nothing() {
         look(&rig, Subject::Branch("fix/a&b=c #d".into()))
             .unwrap()
             .says,
-        "No Actions run yet for fix/a&b=c #d of python/cpython."
+        "No Actions run yet for `fix/a&b=c #d` of python/cpython."
     );
 }
 
