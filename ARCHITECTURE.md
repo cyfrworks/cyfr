@@ -1,6 +1,6 @@
 # CYFR architecture
 
-This document outlines CYFR's architecture in the present tense of its end state, and why. A **Not built yet** line names what the code lacks, so a sentence without one describes the code as built. A sentence belongs here only if it says who owns a thing, who may reach or trust whom, which channel joins two parts, or a guarantee two parts must keep; the rest lives once, in its owner's documentation. Names, directories, binaries and prefixes are in [`README.md`'s glossary](README.md#glossary).
+This document outlines CYFR's architecture in the present tense, and why. A **Not built yet** line names what the code lacks; every other sentence describes it as built. A sentence belongs here only if it says who owns a thing, who may reach or trust whom, which channel joins two parts, or a guarantee two parts must keep; the rest lives once, in its owner's documentation. Names, directories, binaries and prefixes are in [`README.md`'s glossary](README.md#glossary).
 
 ## 1. Purpose and principles
 
@@ -47,7 +47,7 @@ L1  Foundations     Cyfr (Host)  >  Sanctum  >  Arca
 L0  Prima           types, wire shapes, behaviours, pure primitives, the actor
 ```
 
-The order describes dependencies, not a request's path. Codex shares no code with the control plane. Only Host's composition modules (`Cyfr.Application`, `CyfrWeb.Endpoint`, `CyfrWeb.Router`) name the layers above them, beside the boundary catalog (`Cyfr.Boundaries`), which names every module it judges. A new concern goes in the lowest layer whose neighbours do not need it. Builds and scans, not review, keep it so.
+The order describes dependencies, not a request's path. Codex shares no code with the control plane. Only Host's composition modules (`Cyfr.Application`, `CyfrWeb.Endpoint`, `CyfrWeb.Router`) name the layers above them, beside the boundary catalog (`Cyfr.Boundaries`), which names every module it judges. A new concern goes in the lowest layer whose neighbours do not need it.
 
 ## 3. Modules
 
@@ -306,6 +306,6 @@ Work runs unattended on what its manifest declares and what its person answered 
 
 ## 12. How the architecture is held
 
-Edges between applications are Mix dependencies. Edges inside `arca`, `sanctum` and `cyfr` are Boundary declarations, which the compiler checks in every build but the test build. The rest is a roster of `Cyfr.Boundaries`, held by scans of the source and the compiled modules. Seam tests hold actor-first arguments, the markers and the security-read seam. Drift tests hold every derived view to its owner. One set of examples generated from the operation catalog runs through every caller to its owner, and each owner's tests hold its real answers to their declarations. One vector file per protocol two languages implement is read by a test on every side, and containment suites run the shipped image in each role.
+Edges between applications are Mix dependencies. Edges inside `arca`, `sanctum` and `cyfr` are Boundary declarations, which the compiler checks in every build but the test's. The rest is a roster of `Cyfr.Boundaries`, each row with its reason, held by scans of the source and the compiled modules. Seam tests hold actor-first arguments, the markers and the security-read seam. Drift tests hold every derived view to its owner. One set of examples generated from the operation catalog runs through every caller to its owner, comparing what arrived, where it was refused and what it returned, and each owner's tests hold its real answers to their declarations. One vector file per protocol two languages implement is read by a test on every side, and containment suites run the shipped image in each role.
 
 A change to a principle, a layer edge, a port, a channel or an invariant two or more parts keep changes this document with it.

@@ -67,6 +67,8 @@ type fakeVM struct {
 	silent  bool
 	stuck   bool
 	onEnd   func()
+	// deaf is a guest whose relay greets no further connection.
+	deaf bool
 	// killGate, where set, holds a kill until it closes.
 	killGate chan struct{}
 	// keepControls leaves its control connections standing at its end, as
@@ -132,6 +134,12 @@ func (f *fakeVM) ConnectWithin(left time.Duration) (guestControl, error) {
 	case <-f.done:
 		return nil, errors.New("the machine ended")
 	default:
+	}
+	f.mu.Lock()
+	deaf := f.deaf
+	f.mu.Unlock()
+	if deaf {
+		return nil, errors.New("the guest's hello: i/o timeout")
 	}
 	host, guest := net.Pipe()
 	f.mu.Lock()
@@ -296,7 +304,9 @@ func (c *fakeControl) Send(v any) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	_ = c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	_, err = c.conn.Write(append(b, '\n'))
+	if _, err = c.conn.Write(append(b, '\n')); err != nil {
+		_ = c.conn.Close()
+	}
 	return err
 }
 func (c *fakeControl) Next(deadline time.Time) ([]byte, error) {

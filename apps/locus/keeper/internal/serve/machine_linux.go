@@ -446,7 +446,6 @@ func (s *server) bootMachine(m *machine, at keptAt, r *role, what string) string
 		return protocol.CodeGuardUnavailable
 	}
 	if _, code := s.machineLink(m); code != "" {
-		s.loseMachine(m, "its relay did not greet it")
 		return code
 	}
 	s.log.Info("the VM of a person's disk of uid %d booted for %s, its VMM pid %d", at.uid, what, g.PID())
@@ -469,7 +468,7 @@ func (s *server) machineVCPUs(r *role) int {
 const maxVCPUs = 32
 
 // machineLink is m's control connection, made where none stands: within
-// guestWait, its Hello from the boot m first heard, or m is lost.
+// vm.ReadyWait, its Hello from the boot m first heard, or m is lost.
 func (s *server) machineLink(m *machine) (*guestLink, string) {
 	m.linkMu.Lock()
 	defer m.linkMu.Unlock()
@@ -484,7 +483,7 @@ func (s *server) machineLink(m *machine) (*guestLink, string) {
 	}
 	c, err := g.ConnectWithin(vm.ReadyWait)
 	if err != nil {
-		s.log.Warn("a person's VM's control connection: %v", err)
+		s.loseMachine(m, fmt.Sprintf("its relay did not greet it: %v", err))
 		return nil, protocol.CodeUnavailable
 	}
 	if bootID != "" && c.BootID() != bootID {
@@ -1545,9 +1544,9 @@ func (s *server) guestSignal(sp *spawn, req *protocol.Request) {
 	s.mu.Lock()
 	l, guest := sp.link, sp.guest
 	s.mu.Unlock()
-	if err := l.ctl.Send(protocol.Request{V: protocol.Version, Type: protocol.TypeSignal, SpawnID: guest, Sig: req.Sig}); err != nil {
+	l.tell(protocol.Request{V: protocol.Version, Type: protocol.TypeSignal, SpawnID: guest, Sig: req.Sig}, func() {
 		s.send(sp.client, protocol.NewError("", req.SpawnID, protocol.CodeNotRunning))
-	}
+	})
 }
 
 // guestResize passes a resize to a session in a VM.
@@ -1555,21 +1554,25 @@ func (s *server) guestResize(sp *spawn, req *protocol.Request) {
 	s.mu.Lock()
 	l, guest := sp.link, sp.guest
 	s.mu.Unlock()
-	if err := l.ctl.Send(protocol.Request{V: protocol.Version, Type: protocol.TypeResize, SpawnID: guest, Rows: req.Rows, Cols: req.Cols}); err != nil {
+	l.tell(protocol.Request{V: protocol.Version, Type: protocol.TypeResize, SpawnID: guest, Rows: req.Rows, Cols: req.Cols}, func() {
 		s.send(sp.client, protocol.NewError("", req.SpawnID, protocol.CodeInternal))
-	}
+	})
 }
 
 // readGuest reads a session in a VM as its guest measures it, outside
-// s.mu: its reading is the guest's, a subject under its VM's charge.
+// s.mu: its reading is the guest's, a subject under its VM's charge. Each
+// asking says whether the session's program waits now, so the guest's keeper
+// knows it within a reading however often it changed between two.
 func (s *server) readGuest(sp *spawn, clock func() time.Time) {
 	s.mu.Lock()
 	l, place := sp.link, sp.guestPlace
+	p := sp.client.places[sp.place]
+	rests := p != nil && s.ledger.Rests(p.entry)
 	s.mu.Unlock()
 	if l == nil || place == "" {
 		return
 	}
-	answer, err := l.ask(protocol.Request{V: protocol.Version, Type: protocol.TypeMeasure, ID: randomHex(16), Place: place}, readEvery*3)
+	answer, err := l.ask(protocol.Request{V: protocol.Version, Type: protocol.TypeMeasure, ID: randomHex(16), Place: place, Rests: &rests}, readEvery*3)
 	if err != nil || answer.Type != "measured" {
 		return
 	}
@@ -1602,6 +1605,8 @@ type guestLink struct {
 	waiters map[string]chan []byte
 	pending map[string]*spawn
 	spawns  map[string]*spawn
+	// told are the lines tell has yet to write, the first one being written.
+	told    []func()
 	ended   chan struct{}
 	endOnce sync.Once
 	memory  *string
@@ -1664,6 +1669,34 @@ func (l *guestLink) ask(req protocol.Request, d time.Duration) (guestAnswer, err
 		return guestAnswer{}, err
 	}
 	return l.wait(ch, req.ID, d)
+}
+
+// tell writes req to the guest after what was told it before, and never on
+// its caller, which reads the requests of everyone's sessions: a guest that
+// stops reading holds up its own person alone. failed runs if it is not
+// written.
+func (l *guestLink) tell(req protocol.Request, failed func()) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.told = append(l.told, func() {
+		if l.ctl.Send(req) != nil {
+			failed()
+		}
+	})
+	if len(l.told) > 1 {
+		return
+	}
+	go func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		for len(l.told) > 0 {
+			send := l.told[0]
+			l.mu.Unlock()
+			send()
+			l.mu.Lock()
+			l.told = l.told[1:]
+		}
+	}()
 }
 
 // expectSpawn waits for the answer to the spawn of id, sp's: whatever spawn

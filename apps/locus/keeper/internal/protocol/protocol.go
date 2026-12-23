@@ -23,7 +23,7 @@
 //	{"v":13,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
 //	{"v":13,"type":"resize","spawn_id":…,"rows":…,"cols":…}
 //	{"v":13,"type":"release","spawn_id":…,"grace_ms":…}
-//	{"v":13,"type":"measure","id":…,"place":…}
+//	{"v":13,"type":"measure","id":…,"place":…,"rests":…}
 //	{"v":13,"type":"pool","id":…,"pool":…}
 //	{"v":13,"type":"home_make","id":…,"home":…,"athanor":…}
 //	{"v":13,"type":"home_measure","id":…,"home":…,"athanor":…}
@@ -77,6 +77,8 @@
 // says of a session's place whether its program waits for its next work
 // (`rests`), which makes it work at rest, or is at work again; it is never
 // answered, and one of a place the keeper does not hold does nothing. A
+// `measure` may say the same beside its question, as a keeper's of a session
+// in a person's VM does to the VM's own keeper each second. A
 // `spawn` names its place, which no other spawn may name: one naming a
 // place the keeper does not hold, one still waiting for room, or one
 // another spawn named, is refused as CodeBadRequest. Only the keeper frees a place a spawn named: a spawn refused before the keeper
@@ -773,7 +775,8 @@ type Request struct {
 	// Place names a spawn's and a measure's place, and the place a drop, an
 	// assign or a rest acts on.
 	Place string `json:"place,omitempty"`
-	// Rests says of a rest's place whether its program waits.
+	// Rests says of a rest's place, and of a measure's that carries it,
+	// whether its program waits.
 	Rests *bool `json:"rests,omitempty"`
 	// Kind, Athanor and Subject are whose a place or an assign says it is.
 	Kind    string `json:"kind,omitempty"`
@@ -992,8 +995,8 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 			return nil, refuse(fmt.Sprintf("grace_ms must be within 0..%d", MaxGraceMs))
 		}
 	case TypeMeasure:
-		if !req.only("id", "place") {
-			return nil, refuse("measure carries only id and place")
+		if !req.only("id", "place", "rests") {
+			return nil, refuse("measure carries only id, place and rests")
 		}
 		if !idPattern.MatchString(req.ID) {
 			return nil, refuse("id must match " + idPattern.String())

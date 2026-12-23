@@ -178,17 +178,47 @@ func TestAnAskForMemoryWaitsForAProgramThatWaited(t *testing.T) {
 }
 
 // One that cannot end holds no start up for its whole wait: past GiveWayFor
-// the next that waits is asked.
+// the next that waits is asked, and only what has gone is room for the start.
+// So it is on the host and where each person's programs are in a VM of theirs.
 func TestAProgramThatDoesNotEndIsNotWaitedForForever(t *testing.T) {
-	l := New(1500*mib, false)
-	stuck := waiting(t, l, nil, "ath_a", "p1", 5, 700*mib)
-	next := waiting(t, l, nil, "ath_b", "p2", 6, 700*mib)
-	l.Read(stuck, 700*mib, false, 0, at(20))
-	l.Read(next, 700*mib, false, 0, at(20))
-	gaveWay(t, l.Place(session("ath_c", "p3"), at(20)), stuck)
-	l.Ending(stuck, at(20))
-	gaveWay(t, l.Tick(at(29)))
-	gaveWay(t, l.Tick(at(20+GiveWayFor.Seconds())), next)
+	for _, vms := range []bool{false, true} {
+		l := New(1500*mib, false)
+		place := func(athanor, subject string, s float64) (holds, waits *Entry) {
+			if !vms {
+				e := waiting(t, l, nil, athanor, subject, s, 700*mib)
+				return e, e
+			}
+			m := NewMachine("backends", athanor, "vm-"+athanor)
+			e := waiting(t, l, m, athanor, subject, s, 100*mib)
+			l.Spawned(m, at(0))
+			return m, e
+		}
+		holdsStuck, stuck := place("ath_a", "p1", 5)
+		holdsNext, next := place("ath_b", "p2", 6)
+		read := func(s float64) {
+			l.Read(holdsStuck, 700*mib, false, 0, at(s))
+			l.Read(holdsNext, 700*mib, false, 0, at(s))
+		}
+		read(20)
+		start := session("ath_c", "p3")
+		gaveWay(t, l.Place(start, at(20)), stuck)
+		l.Ending(stuck, at(20))
+		read(29)
+		gaveWay(t, l.Tick(at(29)))
+		read(20 + GiveWayFor.Seconds())
+		ev := l.Tick(at(20 + GiveWayFor.Seconds()))
+		gaveWay(t, ev, next)
+		admitted(t, ev)
+		l.Ending(next, at(31))
+		ev = l.Drop(next, at(32))
+		if vms {
+			admitted(t, ev)
+			gaveWay(t, ev, holdsNext)
+			l.Ending(holdsNext, at(32))
+			ev = l.Drop(holdsNext, at(33))
+		}
+		admitted(t, ev, start)
+	}
 }
 
 // A machine nearly full asks no program that waits to go while no one needs

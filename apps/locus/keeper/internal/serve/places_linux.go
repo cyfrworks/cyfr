@@ -317,21 +317,20 @@ func (s *server) handleAssign(c *client, req *protocol.Request) {
 }
 
 // handleRest makes the session of a place work at rest, or work again
-// (admission's Rest), and passes it to the guest of a session in a person's
-// VM, whose own keeper admits by the same rule. It answers nothing.
+// (admission's Rest). The guest of a session in a person's VM, whose own
+// keeper admits by the same rule, has it with the next reading of the session
+// (readGuest). It answers nothing.
 func (s *server) handleRest(c *client, req *protocol.Request) {
 	s.mu.Lock()
-	var l *guestLink
-	guest := ""
-	if p := c.places[req.Place]; p != nil && p.spawn != nil {
-		s.admit(s.ledger.Rest(p.entry, *req.Rests, now()))
-		l, guest = p.spawn.link, p.spawn.guestPlace
-	}
+	s.placeRests(c, req)
 	s.mu.Unlock()
 	s.drain(c)
-	if l != nil && guest != "" {
-		// A send that fails is the link's end, which its reader meets.
-		_ = l.ctl.Send(protocol.Request{V: protocol.Version, Type: protocol.TypeRest, Place: guest, Rests: req.Rests})
+}
+
+// placeRests applies what req says of its place's program; s.mu is held.
+func (s *server) placeRests(c *client, req *protocol.Request) {
+	if p := c.places[req.Place]; p != nil && p.spawn != nil && req.Rests != nil {
+		s.admit(s.ledger.Rest(p.entry, *req.Rests, now()))
 	}
 }
 
@@ -419,9 +418,11 @@ func (s *server) madeIn(id string, sp *spawn) {
 
 // handleMeasure answers whose a place is, its last reading and that
 // reading's age, from what the reader stored: it never reads a group itself.
+// What it says of the place's program is a rest's word.
 func (s *server) handleMeasure(c *client, req *protocol.Request) {
 	var reply any = protocol.NewError(req.ID, "", protocol.CodeUnmeasured)
 	s.mu.Lock()
+	s.placeRests(c, req)
 	if p := c.places[req.Place]; p != nil && !p.readAt.IsZero() {
 		reply = protocol.NewMeasured(req.ID, p.whose, p.reading, uint64(now().Sub(p.readAt).Milliseconds()))
 	}

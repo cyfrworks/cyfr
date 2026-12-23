@@ -1835,6 +1835,17 @@ defmodule Opus.BrainTest do
       )
     end
 
+    test "is ended before the next turn's opens once its session was forgotten",
+         %{fake: fake, ctx: ctx, row: row, thread: thread, binding: binding} do
+      waiting!(fake, row, binding)
+      set_generation(thread, binding.generation + 1)
+      next = %{next!(ctx, binding, row) | generation: binding.generation + 1}
+      flush_opens_and_closes()
+      assert {:ok, _brain} = Brain.open(next, @start)
+      assert [{"close", _first}, {"open", _second}] = opens_and_closes(2)
+      assert [_one] = running_sessions(fake, row)
+    end
+
     test "that does something by itself is ended, its thread and its attendant told nothing",
          %{fake: fake, row: row, binding: binding} do
       for line <- [

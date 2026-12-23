@@ -103,11 +103,11 @@ which hold nothing of the container's /probe mount.
   the person joins and `used` is still the VM's reading, not the VM's and
   the session's. In a pool that holds
   one VM's start and not two, a second person's start is refused
-  `capacity` while the first person's session lives on; once that session
-  has ended, the second person's start makes the first person's idle VM
-  give way and is admitted, and with the first VM released `used` and
-  `free` are what they were before its boot, beside the second VM's own
-  charge.
+  `capacity` while the first person's program works; once it waits for its
+  next work, the second person's start ends it, then the first person's VM,
+  and is admitted, and with the first VM released `used` and `free` are what
+  they were before its boot, beside the second VM's own charge. That VM,
+  its own session ended, gives way in turn.
 - The cache given back: a session writes 256 MiB to its kept folder and reads
   it back; within seconds the VM's charge, the VMM group's reading and the
   keeper's `used` alike, is again within the guest's 64 MiB floor of what it

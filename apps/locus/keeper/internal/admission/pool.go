@@ -19,8 +19,9 @@ const (
 	// StaleAfter is how long a place may go without a reading before it is
 	// charged no less than its last charge.
 	StaleAfter = 3 * time.Second
-	// GiveWayFor is how long after its ask work that ends to give way is
-	// waited for before other work is asked in its place.
+	// GiveWayFor is how long after it was first asked to give way work is
+	// waited for, on the host or in a VM, before other work is asked in its
+	// place.
 	GiveWayFor = 10 * time.Second
 )
 

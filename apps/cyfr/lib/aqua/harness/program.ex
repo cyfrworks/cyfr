@@ -635,7 +635,7 @@ defmodule Aqua.Harness.Program do
   # The backends refused for want of room, at the session's open with what
   # holds the memory, or for want of a program's place at its owner's
   # hold: the person reads why, their own holdings by the names the brain
-  # read for them (`Opus.Brain.open/1`), not that the program is away.
+  # read for them (`Opus.Brain.open/2`), not that the program is away.
   defp refused_open(work, {:no_room, held, names}),
     do: {:refused, {:program_full, work.title, held, names}}
 

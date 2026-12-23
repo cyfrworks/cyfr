@@ -53,7 +53,8 @@ type Entry struct {
 	ending   bool
 	// rests says a session's program waits for its next work (Rest).
 	rests bool
-	// asked says it was asked, at askedAt, to give way.
+	// asked says it was asked to give way, and askedAt when it first was since
+	// it is at rest: a VM's from the ask of its sessions on, zero for none.
 	asked     bool
 	askedAt   time.Time
 	placedAt  time.Time
@@ -506,7 +507,7 @@ func (l *Ledger) Drop(e *Entry, now time.Time) Events {
 	if m := e.Machine; m != nil && was {
 		switch {
 		case !rested && l.Rests(m):
-			m.assignedAt, m.asked = now, false
+			m.rested(now)
 		case !rested && e.asked:
 			if now.Sub(m.leftAt) >= StaleAfter {
 				m.left = 0
@@ -534,6 +535,11 @@ func (l *Ledger) Rests(e *Entry) bool {
 		!slices.ContainsFunc(l.admitted, func(o *Entry) bool { return in(o) && !o.rests })
 }
 
+// rested has e at rest from now, asked for nothing yet.
+func (e *Entry) rested(now time.Time) {
+	e.assignedAt, e.asked, e.askedAt = now, false, time.Time{}
+}
+
 // RestsFor is how long e has been at rest at now, 0 for one that is not: a
 // VM since its last session's work was over.
 func (l *Ledger) RestsFor(e *Entry, now time.Time) time.Duration {
@@ -552,9 +558,9 @@ func (l *Ledger) Rest(e *Entry, rests bool, now time.Time) Events {
 	}
 	e.rests, e.asked = rests, false
 	if rests {
-		e.assignedAt = now
+		e.rested(now)
 		if m := e.Machine; m != nil && l.Rests(m) {
-			m.assignedAt, m.asked = now, false
+			m.rested(now)
 		}
 	}
 	return l.step(now, false)
@@ -570,7 +576,7 @@ func (l *Ledger) Hold(m *Entry) { m.holds++ }
 func (l *Ledger) LetGo(m *Entry, now time.Time) {
 	m.holds--
 	if l.Rests(m) {
-		m.assignedAt, m.asked = now, false
+		m.rested(now)
 	}
 }
 
@@ -637,7 +643,7 @@ func (l *Ledger) Assign(e *Entry, kind, athanor, subject string, now time.Time) 
 		return false
 	}
 	e.Kind, e.Athanor, e.Subject = kind, athanor, subject
-	e.assignedAt, e.asked = now, false
+	e.rested(now)
 	l.counters.move(e, now)
 	return true
 }
@@ -799,26 +805,38 @@ func (l *Ledger) idle(in map[*Entry]bool) []*Entry {
 // ask asks of idle, in its order, enough to cover short, and answers those
 // not asked before. A VM is asked only once no session is left in it: until
 // then its sessions are, each of which its role ends only if it still waits.
+// Work that has not gone GiveWayFor after it was first asked covers nothing
+// more, so the next is asked in its place.
 func (l *Ledger) ask(idle []*Entry, short uint64, now time.Time) []*Entry {
 	var asked []*Entry
 	for _, e := range idle {
 		if short == 0 {
 			break
 		}
-		short = sub(short, l.yields(e, now))
 		of := []*Entry{e}
 		if e.vm && l.sessionsIn(e) > 0 {
 			of = slices.DeleteFunc(slices.Clone(l.admitted), func(o *Entry) bool { return o.Machine != e || o.ending })
 		}
+		for _, o := range append(of, e) {
+			if o.askedAt.IsZero() {
+				o.askedAt = now
+			}
+		}
+		if e.goes(now) {
+			short = sub(short, l.yields(e, now))
+		}
 		for _, o := range of {
 			if !o.asked {
-				o.asked, o.askedAt = true, now
+				o.asked = true
 				asked = append(asked, o)
 			}
 		}
 	}
 	return asked
 }
+
+// goes says that e, asked to give way, is still expected to have gone soon.
+func (e *Entry) goes(now time.Time) bool { return now.Sub(e.askedAt) < GiveWayFor }
 
 // yields is what e leaves behind by its end: its charge, or, for a session
 // in a VM, which is charged nothing of its own, its reading.
@@ -830,8 +848,8 @@ func (l *Ledger) yields(e *Entry, now time.Time) uint64 {
 }
 
 // leaving is what work asked to give way is still to leave behind, athanor's
-// alone where one is named: what each that ends for it yields, until
-// GiveWayFor after its ask, and what those gone held in a VM at work, until
+// alone where one is named: what each that ends for it yields, while it goes,
+// and what those gone held in a VM at work, until
 // its readings show it.
 func (l *Ledger) leaving(athanor string, now time.Time) uint64 {
 	var bytes uint64
@@ -839,7 +857,7 @@ func (l *Ledger) leaving(athanor string, now time.Time) uint64 {
 		if athanor != "" && e.Athanor != athanor {
 			continue
 		}
-		if e.asked && e.ending && now.Sub(e.askedAt) < GiveWayFor && (e.Machine == nil || !l.Rests(e.Machine)) {
+		if e.asked && e.ending && e.goes(now) && (e.Machine == nil || !l.Rests(e.Machine)) {
 			bytes += l.yields(e, now)
 		}
 		if now.Sub(e.leftAt) < StaleAfter {
