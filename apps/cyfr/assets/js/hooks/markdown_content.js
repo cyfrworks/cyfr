@@ -12,7 +12,7 @@
 // prose wrapped at its source, whose single line breaks are spaces, so its
 // paragraphs flow to the width they are read at.
 
-import {marked} from "../../vendor/marked.esm.js"
+import {Lexer, marked} from "../../vendor/marked.esm.js"
 import DOMPurify from "../../vendor/purify.es.mjs"
 import hljs from "../../vendor/highlight.min.js"
 
@@ -45,8 +45,8 @@ function ensureMarkedConfig() {
       },
       link({ href, title, tokens }) {
         const text = this.parser.parseInline(tokens)
-        const titleAttr = title ? ` title="${title}"` : ""
-        return `<a href="${href}"${titleAttr} target="_blank" rel="noopener noreferrer">${text}</a>`
+        const titleAttr = title ? ` title="${escapeHTML(title)}"` : ""
+        return `<a href="${escapeHTML(href)}"${titleAttr} target="_blank" rel="noopener noreferrer">${text}</a>`
       }
     }
   })
@@ -54,15 +54,34 @@ function ensureMarkedConfig() {
 
 // The configured parse step: marked's HTML with highlighted code and links
 // that open apart, before the sanitizer. Its output is never put in the
-// page; renderMarkdownToHTML sanitizes it first. `flow` reads a single
-// line break as a space rather than a break.
-export function parseMarkdown(raw, {flow = false} = {}) {
+// page; cleanHTML sanitizes it first. `flow` reads a single line break as a
+// space rather than a break. `links` are the link definitions made before
+// `raw`, and `later` those that may follow it, which its references read
+// too; the answer's `links` are the first and `raw`'s own. The first
+// definition of a name stands. `open` says that `raw` left a tag open that
+// changes how marked reads what follows (`<a>`, `<pre>`, `<code>`).
+export function parseLinked(raw, {flow = false, links = {}, later = {}} = {}) {
   ensureMarkedConfig()
-  return marked.parse(raw, {breaks: !flow})
+  const options = {...marked.defaults, breaks: !flow}
+  const lexer = new Lexer(options)
+  Object.assign(lexer.tokens.links, links)
+  // The blocks first, which make the definitions, then what they hold.
+  lexer.blockTokens(raw.replace(/\r\n|\r/g, "\n"), lexer.tokens)
+  const own = lexer.tokens.links
+  lexer.tokens.links = Object.assign(Object.create(null), later, own)
+  const html = marked.parser(lexer.lex(""), options)
+  return {html, links: own, open: lexer.state.inLink || lexer.state.inRawBlock}
 }
 
-function renderMarkdownToHTML(raw, options) {
-  return DOMPurify.sanitize(parseMarkdown(raw, options), {
+export function parseMarkdown(raw, options) {
+  return parseLinked(raw, options).html
+}
+
+// The sanitized HTML of a message, or of a part of one: read as what stands
+// in a body, so it comes out the same wherever in a message it stands.
+export function cleanHTML(html) {
+  return DOMPurify.sanitize(html, {
+    FORCE_BODY: true,
     ALLOWED_TAGS: [
       "h1","h2","h3","h4","h5","h6","p","br","hr","blockquote",
       "ul","ol","li","a","strong","em","del","code","pre",
@@ -98,7 +117,7 @@ const MarkdownContent = {
     const raw = this.el.getAttribute("data-raw-content")
     if (!raw) return
     try {
-      this.el.innerHTML = renderMarkdownToHTML(raw, {flow: this.el.hasAttribute("data-flow")})
+      this.el.innerHTML = cleanHTML(parseMarkdown(raw, {flow: this.el.hasAttribute("data-flow")}))
       const base = this.el.getAttribute("data-link-base")
       if (base) resolveLinks(this.el, base)
     } catch (e) {

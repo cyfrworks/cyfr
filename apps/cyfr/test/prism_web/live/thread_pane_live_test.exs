@@ -6139,8 +6139,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       told.(:delta, answer.(2, "is 42."))
       told.(:tool_activity, listed(turn.id, 1, [ran("Read a file", :running)]))
 
+      # Drawn with the text it began with, it is sent what it grew by alone.
       streaming = ~s([id$="-streaming-msg_1"])
-      assert pane |> element(streaming) |> render() =~ "The answer is 42."
+      assert has_element?(pane, streaming <> ~s([data-raw-content="The answer "][data-size="11"]))
+      assert_push_event(pane, "aqua:written", %{id: id, at: 11, size: 17, text: "is 42."} = piece)
+      assert map_size(piece) == 4
+      assert String.ends_with?(id, "-streaming-msg_1")
+      assert has_element?(pane, "#" <> id)
       assert has_element?(pane, @rows, "Read a file")
       refute has_element?(pane, "details")
 
@@ -6161,6 +6166,39 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       again = open_pane(conn, athanor, today)
       assert has_element?(again, answered)
       refute has_element?(again, @rows)
+    end
+
+    test "an answer being written is drawn whole, as the model wrote it, when the browser asks " <>
+           "because a piece did not follow what it holds",
+         %{conn: conn, athanor: athanor, thread: thread, user: user} do
+      pane = open_pane(conn, athanor, thread)
+      told = told(pane, thread)
+      runs(told, user, "trn_half")
+
+      for {text, seq} <- Enum.with_index(["Half ", "a ", "thought é", " more "], 1) do
+        told.(:delta, %{
+          turn_id: "trn_half",
+          fence: 1,
+          source: "trn_half",
+          step_id: "msg_half",
+          ordinal: 0,
+          role: nil,
+          seq: {0, seq},
+          text: text
+        })
+      end
+
+      assert_push_event(pane, "aqua:written", %{at: 5, size: 7, text: "a "})
+      assert_push_event(pane, "aqua:written", %{at: 7, size: 17, text: "thought é"})
+      assert_push_event(pane, "aqua:written", %{at: 17, size: 23, text: " more "})
+
+      # Its last space with it: the next piece follows.
+      whole =
+        ~s([id$="-streaming-msg_half"][data-raw-content="Half a thought é more "][data-size="23"])
+
+      refute has_element?(pane, whole)
+      render_hook(pane, "draw_answers", %{})
+      assert has_element?(pane, whole)
     end
   end
 
