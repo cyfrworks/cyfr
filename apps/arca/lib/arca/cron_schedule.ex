@@ -604,8 +604,6 @@ defmodule Arca.CronSchedule do
              | {:validation, %{atom() => [String.t()]}}
              | :database_error
              | :instance_closed}
-  # arca:unscoped-ok the row was read and locked tenant-scoped by `guarded/4`'s locked_tenant/3.
-  # Atomic increment, for the reason spelled out at `record_run/4`.
   def record_error(%Prima.Actor{} = actor, id, said, occurrence_id)
       when is_binary(said) and (is_binary(occurrence_id) or is_nil(occurrence_id)),
       do: said_failed(actor, id, said, occurrence_id, fn _schedule -> [] end)
@@ -626,6 +624,7 @@ defmodule Arca.CronSchedule do
         end)
 
   # arca:unscoped-ok the row was read and locked tenant-scoped by `guarded/4`'s locked_tenant/3.
+  # Atomic increment, for the reason spelled out at `record_run/4`.
   defp said_failed(actor, id, said, occurrence_id, also) do
     Errors.on_file(actor, "CronSchedule.record_error", fn ->
       guarded(actor, id, fn schedule ->
