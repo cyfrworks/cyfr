@@ -24,8 +24,9 @@ signed as CYFR signs them (harness.py):
   connection takes its route's mark only as it is made: a later route that
   takes the address and is allowed the same destination makes its own
   exchange on the same tuple, under its own mark alone.
-- Two sessions of one kept folder have a route each, of their own start,
-  and closing one leaves the other's as it was.
+- Two sessions of a kept program whose row names hosts have a route each,
+  of their own start, though its sessions would share one with none
+  named, and closing one leaves the other's as it was.
 - An open whose hosts resolve to no address is refused `hosts_unresolved`
   and starts nothing.
 - The guard's health check proves what the guard recorded, not a snapshot
@@ -257,7 +258,7 @@ def main():
         c = stack.controller()
         expect(c.hello()[0] == 200, "the service is greeted")
         for owner, programs in [(LISTED, [probe(hosts=[LISTED_HOST])]), (OPEN, [probe()]),
-                                (KEPT, [probe(home="kept", hosts=[LISTED_HOST])]),
+                                (KEPT, [probe(home="kept", shared=True, hosts=[LISTED_HOST])]),
                                 (NOWHERE, [probe(hosts=["nothing.invalid"])])]:
             status, answer, _ = c.sync(owner, programs)
             expect(status == 200, f"{owner['athanor']} is synced", answer)

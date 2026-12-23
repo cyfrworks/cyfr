@@ -231,8 +231,9 @@ func TestSharedValidRequestsParse(t *testing.T) {
 	}
 }
 
-// The keeper accepts every home request as valid: a kept spawn, a pty
-// spawn, the four home requests and a home list with and without after.
+// The keeper accepts every home request as valid: a kept spawn, one that is
+// shared, a pty spawn, the four home requests and a home list with and
+// without after.
 func TestSharedHomeRequestsParse(t *testing.T) {
 	requests := loadVectors(t).HomeRequests
 	types := map[string]int{}
@@ -244,7 +245,7 @@ func TestSharedHomeRequestsParse(t *testing.T) {
 		}
 		types[req.Type]++
 	}
-	want := map[string]int{TypeSpawn: 2, TypeHomeMake: 1, TypeHomeMeasure: 1, TypeHomeRetire: 1, TypeHomeReset: 1, TypeHomeList: 2, TypeDiskRemove: 1}
+	want := map[string]int{TypeSpawn: 3, TypeHomeMake: 1, TypeHomeMeasure: 1, TypeHomeRetire: 1, TypeHomeReset: 1, TypeHomeList: 2, TypeDiskRemove: 1}
 	if !reflect.DeepEqual(types, want) {
 		t.Fatalf("vectors: request types %v, want %v", types, want)
 	}
@@ -344,8 +345,15 @@ func TestHomeFieldsAreDecoded(t *testing.T) {
 		t.Fatal(err)
 	}
 	if kept.HomeMode != HomeKept || kept.Home != "0f1e2d3c4b5a69788796a5b4c3d2e1f0" ||
-		kept.HomeMaxBytes == nil || *kept.HomeMaxBytes != 1<<30 || kept.Pty != nil {
+		kept.HomeMaxBytes == nil || *kept.HomeMaxBytes != 1<<30 || kept.Pty != nil || kept.Shared {
 		t.Fatalf("kept spawn decoded to %+v", kept)
+	}
+	shared, err := ParseRequest(v.HomeRequests[9])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !shared.Shared || shared.Home != kept.Home {
+		t.Fatalf("shared spawn decoded to %+v", shared)
 	}
 	pty, err := ParseRequest(v.HomeRequests[1])
 	if err != nil {

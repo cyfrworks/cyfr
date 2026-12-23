@@ -285,6 +285,34 @@ func TestOnlyALifetimesIDIsKeptOfSessionsOpenedAndReleased(t *testing.T) {
 	}
 }
 
+// A sync at the version an owner has says the same of each program: one that
+// says anything else of it is refused, whatever it is.
+func TestASyncAtTheSameVersionChangesNoProgram(t *testing.T) {
+	r := newOwnerRig(t, given{})
+	o := r.c.Owner("ath_a", "mcp_a", 1)
+	sync := func(extra map[string]any) int {
+		programs, env := program("kept", extra), map[string]string{}
+		for _, name := range programs[0]["env_names"].([]string) {
+			env[name] = canary
+		}
+		return r.c.Sync(t, o, 60_000, 600_000, programs, map[string]map[string]string{programs[0]["name"].(string): env}).Status
+	}
+	if got := sync(nil); got != 200 {
+		t.Fatalf("the first sync answered %d", got)
+	}
+	for name, value := range map[string]any{
+		"name": "other", "command": "false", "env_names": []string{}, "home": "scratch", "home_max_bytes": 1 << 20,
+		"hosts": []string{"api.example.com"}, "packs": true, "shared": true,
+	} {
+		if got := sync(map[string]any{name: value}); got != 409 {
+			t.Errorf("a sync at the same version with another %s answered %d, want 409", name, got)
+		}
+	}
+	if got := sync(nil); got != 200 {
+		t.Errorf("the same sync again answered %d", got)
+	}
+}
+
 // A lifetime that ran stays over for the boot: its version retired, by a
 // release or a disk's removal, and synced again at the same version, its
 // open again is lifetime_over and starts nothing.

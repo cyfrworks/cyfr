@@ -85,7 +85,7 @@ EVENTS = VECTORS["events"]
 OWNER = owner_of("brain-opencode")
 HOME = "mcp_brain-opencode"
 FAKE = "fake-opencode.mjs"
-PROGRAM = {"name": "brain", "command": f"cyfr-opencode node /probe/{FAKE}", "env": {}, "home": "kept"}
+PROGRAM = {"name": "brain", "command": f"cyfr-opencode node /probe/{FAKE}", "env": {}, "home": "kept", "shared": True}
 # The name CYFR's server takes: made up for a new session, made of its id for one gone on with.
 TOOLS = r"tools tools\.cyfr[0-9a-f]{12}\.files, "
 PREAMBLE = "Your current instructions, in place of any given earlier in this session:\n"
@@ -201,7 +201,7 @@ def main():
                linked.stdout + linked.stderr)
         c = stack.controller()
         expect(c.hello()[0] == 200, "the backends service is greeted")
-        status, synced, _ = c.sync(OWNER, [PROGRAM, probe(home="kept")])
+        status, synced, _ = c.sync(OWNER, [PROGRAM, probe(home="kept", shared=True)])
         expect(status == 200, "an owner of the brain row, kept, is synced", synced)
 
         # ————— hello, and a listing with no program running —————

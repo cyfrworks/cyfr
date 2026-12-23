@@ -141,6 +141,19 @@ func TestAHelpersSpecNamesAHomeOnADisk(t *testing.T) {
 			t.Errorf("path %q was accepted", bad)
 		}
 	}
+	// Of a disk's other folders a removal alone takes one of its temporary
+	// files, never all of them.
+	shared := filepath.Join(disk, SharedDir, "0123456789abcdef0123456789abcdef")
+	for _, op := range []string{OpMake, OpMeasure, OpReset, OpRemove} {
+		if err := (HelperSpec{Op: op, Path: shared, UID: uid}).Validate(); (err == nil) != (op == OpRemove) {
+			t.Errorf("%s of a folder of temporary files: %v", op, err)
+		}
+	}
+	for _, bad := range []string{filepath.Dir(shared), filepath.Join(shared, "tmp"), filepath.Join(disk, WorkDir, "x"), "/" + Person("a") + "/tmp/x"} {
+		if err := (HelperSpec{Op: OpRemove, Path: bad, UID: uid}).Validate(); err == nil {
+			t.Errorf("a removal of %q was accepted", bad)
+		}
+	}
 	if err := (HelperSpec{Op: OpMake, Path: path, UID: 0}).Validate(); err == nil {
 		t.Fatal("uid 0 was accepted")
 	}

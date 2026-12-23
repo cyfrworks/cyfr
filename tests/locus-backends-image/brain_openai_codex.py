@@ -80,7 +80,7 @@ EVENTS = VECTORS["events"]
 OWNER = owner_of("brain-openai-codex")
 HOME = "mcp_brain-openai-codex"
 FAKE = "fake-openai-codex.mjs"
-PROGRAM = {"name": "brain", "command": f"cyfr-codex node /probe/{FAKE}", "env": {}, "home": "kept", "packs": True}
+PROGRAM = {"name": "brain", "command": f"cyfr-codex node /probe/{FAKE}", "env": {}, "home": "kept", "shared": True, "packs": True}
 CANARIES = ("FAKE-STDERR-CANARY", "FAKE-FOLDER-CANARY", "FAKE-ACCOUNT-CANARY")
 # A tool row shows its command and its diff, so the name of a credentials
 # file may appear as an own start's detail and nowhere else; its contents
@@ -215,7 +215,7 @@ def main():
                "ps can inspect a process in the backends image for Codex's terminal", processes.stderr)
         c = stack.controller()
         expect(c.hello()[0] == 200, "the backends service is greeted")
-        status, synced, _ = c.sync(OWNER, [PROGRAM, probe(home="kept")])
+        status, synced, _ = c.sync(OWNER, [PROGRAM, probe(home="kept", shared=True)])
         expect(status == 200, "an owner of the brain row, kept, is synced", synced)
 
         # ————— hello, and a listing with no harness running —————

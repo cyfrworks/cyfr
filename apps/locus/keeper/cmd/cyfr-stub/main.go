@@ -7,8 +7,8 @@
 //
 //	cyfr-stub --socket <name>
 //
-// The tools are the brain driver's, asked of its socket, the abstract Unix
-// socket <name> (production passes the toolsock package's Name). Each
+// The tools are the brain driver's, asked of its socket, the Unix socket at
+// the path <name> (production passes the toolsock package's Name). Each
 // `tools/list` asks the socket for its list, the wire's own tools, and
 // answers them in MCP's form; a `tools/call` passes the call's
 // name and arguments whole to the socket, and answers its result as text
