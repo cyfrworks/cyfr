@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -488,6 +489,32 @@ func (f *fake) turn(uuid, words string) {
 		time.Sleep(50 * time.Millisecond) // sleep-ok: the background end comes after the turn's, as the program's does
 		f.init(nil)
 		f.reply(nil, "a background task ended")
+	case "leaves a command":
+		leave()
+		f.reply(uuids, "left it")
+	case "leaves a task":
+		f.message(object{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{object{"task_id": "a1", "ambient": false}}})
+		f.reply(uuids, "left it")
+	case "stirs a turn", "stirs a subagent", "stirs a task", "stirs a call":
+		f.reply(uuids, "ok")
+		stirred()
+		switch words {
+		case "stirs a turn":
+			f.init(nil)
+			f.reply(nil, "by itself")
+		case "stirs a subagent":
+			f.assistant("toolu_task", "msg_child", object{"type": "text", "text": "CHILD-WORDS"})
+		case "stirs a task":
+			f.message(object{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{object{"task_id": "a1"}}})
+		case "stirs a call":
+			_ = toolsock.Ask(f.socket, toolsock.Request{Op: "call", Name: "files"}, &toolsock.Result{})
+		}
+	case "is noticed":
+		f.reply(uuids, "ok")
+		stirred()
+		f.message(object{"type": "system", "subtype": "session_state_changed", "state": "idle"})
+		f.message(object{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{object{"task_id": "a1", "ambient": true}}})
+		f.message(object{"type": "rate_limit_event", "rate_limit_info": object{"status": "allowed"}})
 	case "big":
 		f.reply(uuids, strings.Repeat("x", 2<<20))
 	case "together":
@@ -526,5 +553,23 @@ func (f *fake) turn(uuid, words string) {
 		f.reply(uuids, "still here")
 	default:
 		f.reply(uuids, "ok")
+	}
+}
+
+// stirred waits for a test to say, by `$HOME/stir`, that the program does
+// something by itself.
+func stirred() {
+	for {
+		if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), "stir")); err == nil {
+			return
+		}
+		time.Sleep(5 * time.Millisecond) // sleep-ok: a poll of the test's word
+	}
+}
+
+// leave starts a command and leaves it running.
+func leave() {
+	if err := exec.Command("/bin/sleep", "30").Start(); err != nil {
+		panic(err)
 	}
 }

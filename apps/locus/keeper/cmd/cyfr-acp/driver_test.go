@@ -46,6 +46,10 @@ func TestMain(m *testing.M) {
 	// Under the race detector a process sleeps a second as it exits, which
 	// every stand-in started here would.
 	_ = os.Setenv("GORACE", "atexit_sleep_ms=0")
+	// A space holds its session's processes alone, and here those the tests
+	// start.
+	_ = os.Setenv("CYFR_TEST_SPACE", fmt.Sprint(os.Getpid()))
+	brainwire.Marked = fmt.Sprintf("CYFR_TEST_SPACE=%d", os.Getpid())
 	os.Exit(m.Run())
 }
 

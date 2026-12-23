@@ -94,11 +94,14 @@ var (
 	// command the wire does not read or does not allow, or an output that
 	// could not be written.
 	WhyBroken = Why{"broken"}
+	// WhyRestless: the program did something by itself, or left something
+	// running, while it waited for its next work.
+	WhyRestless = Why{"restless"}
 )
 
 // Whys are the codes an `ending` may name, in the wire's order.
 var Whys = []Why{WhyUnanswered, WhyUncertain, WhyAsked, WhyServersUnlisted, WhyRefused, WhyOutdated, WhyUnsupported,
-	WhyEnded, WhyUnrunnable, WhyUnreadable, WhyUnfit, WhyTooManyTools, WhyBroken}
+	WhyEnded, WhyUnrunnable, WhyUnreadable, WhyUnfit, WhyTooManyTools, WhyBroken, WhyRestless}
 
 func whyCodes() []string {
 	codes := make([]string, len(Whys))
@@ -139,6 +142,8 @@ type Conn struct {
 	streamed  time.Time
 	waiting   string
 	due       <-chan time.Time
+
+	rest rest
 }
 
 // NewConn writes the wire's events to out, for the driver `name`.
@@ -149,6 +154,9 @@ func NewConn(name string, out, errOut io.Writer) *Conn {
 // Emit writes one event, once it reads as the wire's, after the streamed
 // text that waits.
 func (c *Conn) Emit(e *Event) error {
+	if err := c.native(e); err != nil {
+		return err
+	}
 	if err := c.flush(); err != nil {
 		return err
 	}
@@ -173,6 +181,9 @@ const TextCutNote = "…[CYFR cut this text to fit one line of the wire.]"
 // streamed text that waits, cut to fit one line when it would not, with a
 // note saying so.
 func (c *Conn) EmitText(e *Event, name, text string) error {
+	if err := c.native(e); err != nil {
+		return err
+	}
 	if err := c.flush(); err != nil {
 		return err
 	}
@@ -215,6 +226,9 @@ const (
 // (Serve). Another message's piece and any other event write what waits
 // first, so the wire's order is the driver's.
 func (c *Conn) Stream(e *Event, delta string) error {
+	if err := c.native(e); err != nil {
+		return err
+	}
 	same := c.streaming != nil && slices.Equal(c.streaming.members, e.members)
 	if !same || len(c.waiting)+len(delta) > gatherMax {
 		if err := c.flush(); err != nil {
@@ -333,6 +347,8 @@ func Serve(c *Conn, d Driver, in io.Reader, stop <-chan os.Signal) int {
 			err = c.asideEnded()
 		case <-c.due:
 			err = c.flush()
+		case <-c.rest.look:
+			err = c.looked()
 		case line := <-lines:
 			err = d.Line(line)
 		case <-exited:
@@ -409,6 +425,16 @@ func (c *Conn) command(d Driver, line []byte) error {
 		return nil
 	case "status":
 		return c.startStatus(Str(members, "id"))
+	case "start":
+		c.rest = rest{}
+	case "work":
+		if err := c.works(); err != nil {
+			return err
+		}
+	case "rest":
+		if err := c.rests(); err != nil {
+			return err
+		}
 	}
 	if c.program != nil && !c.checkedOnce {
 		c.checkedOnce = true

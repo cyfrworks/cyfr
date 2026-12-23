@@ -118,10 +118,28 @@ type sdkMessage struct {
 	APIErrorStatus int             `json:"api_error_status"`
 	Usage          json.RawMessage `json:"usage"`
 	ModelUsage     json.RawMessage `json:"modelUsage"`
+	// A `background_tasks_changed`'s: every task that runs there now.
+	Tasks []backgroundTask `json:"tasks"`
+}
+
+// backgroundTask is one of Claude Code's background tasks: ambient, by its own
+// word, when it is no activity.
+type backgroundTask struct {
+	Ambient bool `json:"ambient"`
 }
 
 // main is a message of the main session, not of a subagent's.
 func (m *sdkMessage) main() bool { return m.ParentToolUseID == "" }
+
+// works is a message of a turn, a subagent's among them, and no notice beside
+// one.
+func (m *sdkMessage) works() bool {
+	switch m.Type {
+	case "stream_event", "assistant", "user", "result":
+		return true
+	}
+	return m.Type == "system" && m.Subtype == "init"
+}
 
 // cyfrServer is the name CYFR's server takes unless a server of the person's
 // own holds it (serverFor).

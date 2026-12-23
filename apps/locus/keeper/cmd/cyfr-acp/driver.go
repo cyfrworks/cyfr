@@ -285,6 +285,8 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 		return d.models(str("id"))
 	case "forget":
 		return d.forget(str("id"), str("session"))
+	case "rest":
+		return nil
 	}
 	return brainwire.Fail(2, brainwire.WhyBroken, "a command of no kind")
 }
@@ -491,6 +493,11 @@ func (d *driver) Line(line []byte) error {
 	var m rpc
 	if json.Unmarshal(line, &m) != nil {
 		return nil
+	}
+	if m.Method != "" && len(m.ID) > 0 {
+		if err := d.c.Stirs("asked for " + m.Method); err != nil {
+			return err
+		}
 	}
 	switch {
 	case m.Method == "" && len(m.ID) > 0:
@@ -738,7 +745,7 @@ func (d *driver) update(params json.RawMessage) error {
 			return d.configure(s)
 		}
 	}
-	if !d.running() || d.turn == nil {
+	if !d.running() {
 		return nil
 	}
 	var u struct {
@@ -747,11 +754,20 @@ func (d *driver) update(params json.RawMessage) error {
 		Message string                     `json:"messageId"`
 		Meta    map[string]json.RawMessage `json:"_meta"`
 	}
+	if json.Unmarshal(n.Update, &u) != nil {
+		return nil
+	}
+	switch u.Update {
+	case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan":
+		if err := d.c.Stirs("sent " + u.Update); err != nil {
+			return err
+		}
+	}
 	// A sub-agent's frames are none of the turn's (a program that passes
 	// them on marks each one, profile's childMeta): the tool call that
 	// started it is the turn's one row of it, and its result reaches the
 	// person in the member's own words.
-	if json.Unmarshal(n.Update, &u) != nil || d.p.childMeta != "" && u.Meta[d.p.childMeta] != nil {
+	if d.turn == nil || d.p.childMeta != "" && u.Meta[d.p.childMeta] != nil {
 		return nil
 	}
 	switch u.Update {

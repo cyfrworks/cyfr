@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package brainwire is the brain wire, version 18, a driver's side, for
+// Package brainwire is the brain wire, version 19, a driver's side, for
 // every brain driver (cmd/cyfr-claude-code, cmd/cyfr-codex, cmd/cyfr-acp):
 // tests/fixtures/brain_wire.json defines it (its "comment") and binds this
 // package and the holder (Opus.Brain.Wire) to the same lines. Commands come
@@ -9,7 +9,8 @@
 // one JSON object per line, each read strictly. Beside the wire it holds
 // what every driver does the same way: a line reader with its bound, the
 // harness's process, the loop that serves the wire (serve.go), the
-// terminal on which a driver runs its harness, the program's version,
+// terminal on which a driver runs its harness, the watch of a program that
+// waits for its next work (rest.go), the program's version,
 // floor, install and update (program.go), how it stands (status.go), and
 // its sign-in (signin.go).
 package brainwire
@@ -29,7 +30,7 @@ import (
 )
 
 const (
-	Version      = 18
+	Version      = 19
 	MaxLineBytes = 1 << 20
 	MaxIDBytes   = 256
 	MaxList      = 1000
@@ -217,6 +218,7 @@ var Commands = map[string]Spec{
 	"forget": {[]string{"t", "id", "session"}, nil, map[string]fieldType{"id": tID, "session": tID}},
 	"update": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 	"status": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
+	"rest":   {[]string{"t"}, nil, map[string]fieldType{}},
 	"reply": {[]string{"t", "id", "question", "outcome"}, []string{"choice", "form"},
 		map[string]fieldType{"id": tID, "question": tID, "outcome": tOutcome, "choice": tID, "form": tObject}},
 }
