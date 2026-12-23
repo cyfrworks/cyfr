@@ -66,7 +66,7 @@ defmodule Aqua.Files.Agent do
   value}`). A seat that names no member, a name no crew member can have
   (`member_name?/1`), or a member that is gone, disabled or refused,
   still resolves, with no brain and its holder's state, which a turn
-  refuses with its sentence and Aqua's card says (`Prima.Refusal`).
+  refuses with its sentence and the Aqua page says (`Prima.Refusal`).
   The member that holds the seat is still a crew member under its own
   name, in threads of its own, and gains no power to hand out work
   (`Aqua.Runner.Admission.request/4`); on a program row, the soul's
@@ -300,7 +300,14 @@ defmodule Aqua.Files.Agent do
     if member_name?(member), do: member_read(ctx, member), else: {:ok, :invalid}
   end
 
-  defp member_read(ctx, member) do
+  @doc """
+  The crew member `member` (`member_name?/1`) as the tree holds it now:
+  its file parsed, `:missing`, or `{:refused, reason}` for one whose file
+  is refused; an error only where the store cannot answer.
+  """
+  @spec member_read(Context.t(), String.t()) ::
+          {:ok, {:ok, t()} | :missing | {:refused, term()}} | {:error, term()}
+  def member_read(%Context{} = ctx, member) do
     case Arca.get(Sanctum.Context.actor(ctx), AquaPath.agent_file(member)) do
       {:ok, bytes} ->
         case parse(member, bytes) do
@@ -615,7 +622,7 @@ defmodule Aqua.Files.Agent do
 
   # The crew member the soul runs on, by its file's name, kept as written:
   # a name no crew member can have seats the soul on no one, said as
-  # Aqua's card says it (`seated/2`), so the card that puts it right still
+  # the Aqua page says it (`seated/2`), so the row that puts it right still
   # shows. A blank line names no one. Read on the soul alone.
   defp member_of(name, meta) do
     case {AquaPath.soul?(name), meta["member"]} do

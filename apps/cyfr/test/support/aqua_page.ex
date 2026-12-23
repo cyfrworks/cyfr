@@ -16,16 +16,13 @@ defmodule Cyfr.Test.AquaPage do
   @endpoint CyfrWeb.Endpoint
 
   @doc """
-  Aqua's page with Tool Permissions opened by its button, answered as
+  Aqua's page with Tool Permissions opened, answered as
   `PrismWeb.ConnCase.mount_athanor/3` answers a page.
   """
   def mount_permissions(conn, athanor \\ nil) do
     {view, _html} = mount_athanor(conn, "/aqua", athanor)
 
-    view
-    |> element(~s(#aqua-permissions [data-test="permissions-press"]), "Open")
-    |> render_click()
-
+    render_hook(view, "permissions_open", %{})
     {view, render(view)}
   end
 

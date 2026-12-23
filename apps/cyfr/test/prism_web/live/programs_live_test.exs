@@ -1917,7 +1917,9 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       {view, _html} = mount_athanor(conn, "/programs", athanor)
 
-      assert cell(view, "claude-code", "used-by") == "coder, reviewer · Aqua runs on coder"
+      assert cell(view, "claude-code", "used-by") ==
+               "coder, reviewer · coder is your assistant, Aqua"
+
       assert cell(view, "openai-codex", "used-by") == "no crew member yet"
     end
 

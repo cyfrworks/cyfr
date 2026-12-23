@@ -123,18 +123,6 @@ defmodule PrismWeb.AquaLive.AvatarComponentTest do
     assert avatar(ctx) == nil
   end
 
-  test "the face beside what Aqua runs on is drawn at its own size, without the lines its row's keeps",
-       %{view: view, ctx: ctx} do
-    aqua!(ctx, "update", %{"name" => "web", "avatar" => %{"hat" => "cyfr:cap"}})
-    aqua!(ctx, "update", %{"name" => "aqua", "member" => "web"})
-    seat = ~s(#aqua-runs-on [data-test="aqua-runs-on"] img)
-    Prima.Test.Wait.wait_until(fn -> has_element?(view, seat) end, 3_000, "Aqua's member's face")
-
-    assert face(ctx, 36) != face(ctx, 48)
-    assert has_element?(view, ~s(#{seat}[src="#{face(ctx, 36)}"]))
-    assert has_element?(view, ~s(#aqua-card-web img[src="#{face(ctx, 48)}"]))
-  end
-
   test "each choice is written as it is pressed and keeps the rest, a colour of the person's own among them, and Start over takes it off",
        %{view: view, ctx: ctx} do
     picker!(view)

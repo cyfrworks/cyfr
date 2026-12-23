@@ -1111,12 +1111,49 @@ defmodule PrismWeb.CoreComponents do
   under "Details", the rest of a form under "Advanced". It stays as the
   person left it, open or closed, while the page draws again; `open`
   draws it open from the start.
+
+  With `heading` it is a section of its page: a card whose title is the
+  summary, with one line under it (`line`) that stays open or closed.
   """
   attr :id, :string, required: true
   attr :summary, :string, default: "Details"
   attr :open, :boolean, default: false
+  attr :heading, :boolean, default: false
   attr :class, :string, default: nil
+  slot :line
   slot :inner_block, required: true
+
+  def details_fold(%{heading: true} = assigns) do
+    ~H"""
+    <details
+      id={@id}
+      open={@open}
+      phx-mounted={JS.ignore_attributes(["open"])}
+      class={[
+        "group/section scroll-mt-6 rounded-lg border border-border-default bg-surface-raised @3xl:scroll-mt-16",
+        @class
+      ]}
+    >
+      <summary class="flex cursor-pointer list-none items-center gap-2 rounded-lg px-5 py-4 select-none hover:bg-surface-overlay [&::-webkit-details-marker]:hidden">
+        <.icon
+          name="right"
+          class="-ml-1 h-[18px] w-[18px] shrink-0 text-text-secondary transition-transform group-open/section:rotate-90"
+        />
+        <div class="min-w-0">
+          <h3 class="text-heading font-semibold text-text-primary">{@summary}</h3>
+          <p
+            :if={@line != []}
+            data-test="section-line"
+            class="min-h-[1lh] text-note text-text-secondary"
+          >
+            {render_slot(@line)}
+          </p>
+        </div>
+      </summary>
+      <div class="border-t border-border-default px-5 py-3">{render_slot(@inner_block)}</div>
+    </details>
+    """
+  end
 
   def details_fold(assigns) do
     ~H"""

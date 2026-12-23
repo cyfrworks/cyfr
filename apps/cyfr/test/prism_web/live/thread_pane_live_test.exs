@@ -2419,7 +2419,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     thread: thread
   } do
     html = render(open_pane(conn, athanor, thread))
-    assert html =~ "Aqua or the crew member this thread is on"
+    assert html =~ "Its posts, attached files and turns are removed"
     refute html =~ "autofocus"
     refute html =~ ~r/\bagent\b/
     refute html =~ "A.Q.U.A."
@@ -3124,7 +3124,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     end
 
     # Aqua with no crew member, or one that does not stand, has no model
-    # to connect: the pane says why in the sentence Aqua's card says and
+    # to connect: the pane says why in the sentence the Aqua page says and
     # its turn is refused with (`Prima.Refusal`), with the way to the
     # Aqua page.
     test "Aqua with no member, or one that does not stand, says why, never no model", %{
@@ -3711,13 +3711,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   end
 
   # The Aqua page's agents panel over the same: no model to install, no
-  # key to connect or change, on the soul's card.
+  # key to connect or change, on the default member's row.
   defp panel_reads_unread!(conn, athanor) do
     {panel, _html} = mount_athanor(conn, "/aqua", athanor)
-    assert has_element?(panel, "#aqua-card-aqua span", @model_unread)
-    refute has_element?(panel, "#aqua-card-aqua", "not installed here yet")
-    refute has_element?(panel, "#aqua-card-aqua button[phx-click=install_brain]")
-    refute has_element?(panel, "#aqua-card-aqua button[phx-click=open_consent]")
+    assert has_element?(panel, "#aqua-crew [data-default] span", @model_unread)
+    refute has_element?(panel, "#aqua-crew [data-default]", "not installed here yet")
+    refute has_element?(panel, "#aqua-crew [data-default] button[phx-click=install_brain]")
+    refute has_element?(panel, "#aqua-crew [data-default] button[phx-click=open_consent]")
   end
 
   describe "a model whose release cannot be read" do
@@ -4628,7 +4628,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     end
 
     test "a form draws a yes or no's explanation, a date and time to pick on this screen's " <>
-           "clock, a text's length in words, and Send that reads as sending" do
+           "clock, a text's length in words, and Send that shows its wait" do
       doc =
         drawn(
           %{
@@ -4670,7 +4670,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert one.(~s(input[type="datetime-local"])) == 1
       # The holder counts characters; a browser's box would count otherwise.
       assert one.("input[maxlength], input[minlength]") == 0
-      assert one.(~s(button[type="submit"][phx-disable-with="Sending…"])) == 1
+      assert one.(~s(button[type="submit"] .btn-wait)) == 1
     end
 
     test "a form's fields keep the bounds their program documents, as the browser takes them" do
@@ -4958,6 +4958,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert render(pane) =~ "Reading the plan."
       refute has_element?(pane, ~s([id$="-composer"]))
       refute has_element?(pane, "textarea")
+      # Its menu says whom the thread is on.
+      assert has_element?(pane, ~s([id$="-menu"]), "Aqua or crew member")
 
       # A line that still reaches the pane, from a page drawn before, is
       # refused where every send is taken, and writes nothing.

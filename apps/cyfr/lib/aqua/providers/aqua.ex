@@ -1109,7 +1109,7 @@ defmodule Aqua.Providers.Aqua do
          :ok <- no_crew_prompt(name, args),
          :ok <- prompt_read(args),
          :ok <- no_seat_brain(name, args),
-         :ok <- validate_member(name, args),
+         :ok <- validate_member(ctx, name, args),
          :ok <- one_tools_argument(args),
          :ok <- validate_tools(args["tools"]),
          :ok <- validate_tools(args["tools_add"]),
@@ -1881,7 +1881,7 @@ defmodule Aqua.Providers.Aqua do
       end
 
     if unseats,
-      do: gone <> " Aqua also stops until you choose what it runs on.",
+      do: gone <> " Aqua also stops until you choose another default crew member.",
       else: gone
   end
 
@@ -1892,7 +1892,7 @@ defmodule Aqua.Providers.Aqua do
     goes =
       Enum.map(restores, &restores(String.split(&1, "/"))) ++
         Enum.map(deletes, &"#{&1} is deleted") ++
-        if(plan.unseats, do: ["Aqua no longer runs on #{plan.unseats}"], else: [])
+        if(plan.unseats, do: ["#{plan.unseats} is no longer your assistant, Aqua"], else: [])
 
     details = %{"consequences" => nothing_or(goes)}
     if keeps == [], do: details, else: Map.put(details, "keeps", keeps)
@@ -2341,22 +2341,37 @@ defmodule Aqua.Providers.Aqua do
 
       not AquaPath.soul?(name) and not is_nil(args["member"]) ->
         {:error,
-         {:invalid_argument, "Only Aqua runs on a crew member: member is set on 'aqua' alone"}}
+         {:invalid_argument, "Only Aqua has a default crew member: member is set on 'aqua' alone"}}
 
       true ->
         :ok
     end
   end
 
-  # The member the soul runs on is named as the tree names a crew
-  # member's file, and is never the soul itself.
-  defp validate_member(name, %{"member" => member}) when is_binary(member) do
-    if AquaPath.soul?(name) and AquaAgent.member_name?(member),
-      do: :ok,
-      else: {:error, {:invalid_argument, "member names a crew member, by its file's name"}}
+  # The member the soul runs on is one of the crew, as the tree holds it
+  # now, and not disabled: a page drawn before may name one that is gone
+  # or turned off since. One whose brain is not ready is taken.
+  defp validate_member(ctx, name, %{"member" => member}) when is_binary(member) do
+    if AquaPath.soul?(name) and AquaAgent.member_name?(member) do
+      case AquaAgent.member_read(ctx, member) do
+        {:ok, :missing} ->
+          {:error, {:not_found, "crew member", member}}
+
+        {:ok, {:ok, %{disabled: true, title: title}}} ->
+          {:error, {:conflict, "#{title} is disabled: enable it before making it the default"}}
+
+        {:ok, _held} ->
+          :ok
+
+        {:error, _} = unread ->
+          unread
+      end
+    else
+      {:error, {:invalid_argument, "member names a crew member, by its file's name"}}
+    end
   end
 
-  defp validate_member(_name, _args), do: :ok
+  defp validate_member(_ctx, _name, _args), do: :ok
 
   # An agent names its brain once (`Aqua.Files.Agent.check_brain/1`):
   # a write that would name both a reagent and a program is refused here,

@@ -10,7 +10,7 @@ defmodule Aqua.SeatTest do
   member chosen while a turn is open does not retarget it, recovery
   included, and the next turn runs on the new one, asking nothing; a
   member that does not stand
-  refuses Aqua's turn with the sentence Aqua's card says; a file that
+  refuses Aqua's turn with the sentence the Aqua page says; a file that
   names a brain of its own is refused; and the member Aqua runs on is
   still a worker under its own name, briefed as one, which asks nobody.
   """
@@ -138,6 +138,13 @@ defmodule Aqua.SeatTest do
       Cyfr.Test.AquaTool.call(ctx, Map.merge(args, %{"action" => "update", "name" => "aqua"}))
 
     {:ok, _} = Aqua.Files.Index.sync(ctx)
+    :ok
+  end
+
+  defp crew!(ctx, action, name, args \\ %{}) do
+    {:ok, _} =
+      Cyfr.Test.AquaTool.call(ctx, Map.merge(args, %{"action" => action, "name" => name}))
+
     :ok
   end
 
@@ -708,7 +715,7 @@ defmodule Aqua.SeatTest do
   end
 
   # Each way the member can fail to stand, said as the turn refuses it
-  # and as Aqua's card says it (`aqua.get`'s `member_refusal`), one
+  # and as the Aqua page says it (`aqua.get`'s `member_refusal`), one
   # sentence (`Prima.Refusal`).
   test "a member that is unnamed, misnamed, gone, disabled or refused refuses Aqua's turn with its card's sentence",
        %{ctx: ctx, room: room, holder: holder} do
@@ -718,7 +725,11 @@ defmodule Aqua.SeatTest do
 
     cases = [
       {fn -> aqua!(ctx, %{"member" => nil}) end, {:aqua_runs_on, :none, nil}},
-      {fn -> aqua!(ctx, %{"member" => "ghost"}) end, {:aqua_runs_on, :missing, "ghost"}},
+      {fn ->
+         crew!(ctx, "create", "ghost")
+         aqua!(ctx, %{"member" => "ghost"})
+         crew!(ctx, "delete", "ghost")
+       end, {:aqua_runs_on, :missing, "ghost"}},
       {fn ->
          aqua!(ctx, %{"member" => holder})
 
@@ -778,14 +789,14 @@ defmodule Aqua.SeatTest do
 
     assert sentence ==
              "Aqua isn't set up yet. On your Aqua page, connect a program or a key, then choose " <>
-               "what Aqua runs on."
+               "the default crew member."
 
     assert {:ok, %{status: "failed", error: ^sentence}} = Tape.turn(ctx, turn.id)
     assert system_lines(ctx, room) == [sentence]
   end
 
   # A member whose brain is a program not installed here refuses Aqua's
-  # turn in the sentence Aqua's card says, naming the member, whose own
+  # turn in the sentence the Aqua page says, naming the member, whose own
   # card installs it.
   test "Aqua on a member whose program is not installed refuses with that member's sentence",
        %{ctx: ctx, room: room} do
@@ -828,6 +839,32 @@ defmodule Aqua.SeatTest do
     assert {:failed, :seat_has_brain} = run(ctx, turn)
     assert system_lines(ctx, room) == [sentence]
     assert chats(ctx, "aqua") == []
+  end
+
+  # A page drawn before may name a member that is gone or turned off since.
+  test "Aqua is put on no member that is gone or disabled, and on one that is not ready",
+       %{ctx: ctx, holder: holder} do
+    put = &%{"action" => "update", "name" => "aqua", "member" => &1}
+    runs_on = fn -> Cyfr.Test.AquaTool.call(ctx, %{"action" => "get", "name" => "aqua"}) end
+    :ok = aqua!(ctx, %{"member" => holder})
+
+    crew!(ctx, "create", "lookout", %{"title" => "Lookout"})
+    crew!(ctx, "update", "lookout", %{"disabled" => true})
+
+    assert {:error, {:conflict, "Lookout is disabled: enable it before making it the default"}} =
+             Aqua.Providers.Aqua.handle(ctx, put.("lookout"))
+
+    crew!(ctx, "delete", "lookout")
+
+    assert {:error, {:not_found, "crew member", "lookout"}} =
+             Aqua.Providers.Aqua.handle(ctx, put.("lookout"))
+
+    assert {:ok, %{"member" => ^holder}} = runs_on.()
+
+    # No brain yet.
+    crew!(ctx, "create", "novice")
+    assert {:ok, _} = Aqua.Providers.Aqua.handle(ctx, put.("novice"))
+    assert {:ok, %{"member" => "novice"}} = runs_on.()
   end
 
   # The door names the member Aqua runs on and gives it no brain of its own.

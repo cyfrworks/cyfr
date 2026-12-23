@@ -2655,8 +2655,8 @@ defmodule PrismWeb.ThreadPaneLive do
         </div>
       </header>
 
-      <%!-- The thread's menu: the model override, the soul or crew member and
-            the thread's usage. Its host's toggle shows it, so its `hidden`
+      <%!-- The thread's menu: the model override, whose it is in a crew
+            member's own, else what Aqua runs on, and the thread's usage. Its host's toggle shows it, so its `hidden`
             is the browser's to keep; the panel's hook closes it, as each
             act of it is pressed (`data-menu-act`) or chosen
             (`data-menu-choice`) too, and an act names the thread it was
@@ -2687,7 +2687,7 @@ defmodule PrismWeb.ThreadPaneLive do
                 {model_label(@assistant, @token_usage, @running)}
               </span>
             <% true -> %>
-              <span>Reading the models…</span>
+              <span class="waits">Reading the models…</span>
           <% end %>
         </div>
         <%!-- Not a menu row: a row's first child keeps its width, and the
@@ -2698,7 +2698,11 @@ defmodule PrismWeb.ThreadPaneLive do
             Try again
           </button>
         </p>
-        <div class="aqua-panel-menu-row" title="Aqua or the crew member this thread is on">
+        <div
+          :if={crew?(@thread)}
+          class="aqua-panel-menu-row"
+          title="Aqua or the crew member this thread is on"
+        >
           <span>Aqua or crew member</span>
           <span class="truncate">
             {if @roster == [],
@@ -2853,7 +2857,7 @@ defmodule PrismWeb.ThreadPaneLive do
           <% else %>
             <%= cond do %>
               <% @model_ready == :pending -> %>
-                <span data-test="model-pending">Reading the model…</span>
+                <span class="waits" data-test="model-pending">Reading the model…</span>
               <% @drafting and is_binary(@member) and match?({:unseated, _}, @model_ready) -> %>
                 <span data-test="model-unseated">
                   {runs_on(@agents, @member)} cannot take work now. Choose another crew member below.
@@ -3293,14 +3297,7 @@ defmodule PrismWeb.ThreadPaneLive do
               </div>
             </div>
             <div class="flex flex-wrap gap-2">
-              <button
-                type="submit"
-                disabled={not @answerable or @sending}
-                phx-disable-with="Sending…"
-                class={button_class("primary", "sm")}
-              >
-                Send
-              </button>
+              <.button type="submit" size="sm" disabled={not @answerable or @sending}>Send</.button>
               <button
                 :if={@declines?}
                 type="button"
@@ -3316,21 +3313,18 @@ defmodule PrismWeb.ThreadPaneLive do
           </form>
         <% true -> %>
           <div class="flex flex-wrap gap-2">
-            <button
+            <.button
               :for={option <- @q["options"] || []}
-              type="button"
+              variant={if(option["id"] == @primary, do: "primary", else: "secondary")}
+              size="sm"
               phx-click="answer_question"
               phx-value-question={@msg.id}
               phx-value-choice={option["id"]}
               disabled={not @answerable or @sending}
-              phx-disable-with="Sending…"
-              class={
-                button_class(if(option["id"] == @primary, do: "primary", else: "secondary"), "sm")
-              }
               data-option={option["is"]}
             >
               {option["label"]}
-            </button>
+            </.button>
             <button
               :if={@declines?}
               type="button"

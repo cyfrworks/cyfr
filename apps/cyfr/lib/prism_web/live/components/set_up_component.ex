@@ -940,9 +940,13 @@ defmodule PrismWeb.SetUpComponent do
             <.step n={1} title="Install" done={@installed?} id="set-up-install">
               <:state :if={@installed? and @version}>{@version}</:state>
               <:state :if={@installing?}>
-                {if @first == :update, do: "Updating…", else: "Installing…"}
+                <span class="waits">
+                  {if @first == :update, do: "Updating…", else: "Installing…"}
+                </span>
               </:state>
-              <:state :if={@asked? and not @installed?}>Checking…</:state>
+              <:state :if={@asked? and not @installed?}>
+                <span class="waits">Checking…</span>
+              </:state>
               <p :if={@installed?} class="text-label text-text-secondary">
                 Installed on your CYFR with its vendor's own installer, in a folder of its own.
               </p>
@@ -977,23 +981,19 @@ defmodule PrismWeb.SetUpComponent do
                 :if={@first in [:install, :update]}
                 class="mt-2 flex flex-wrap items-center gap-3"
               >
-                <button
-                  type="button"
+                <.button
+                  size="sm"
                   phx-click="install"
                   phx-target={@myself}
                   phx-value-id={@row && elem(@row, 0)}
                   phx-value-epoch={@row && elem(@row, 1)}
                   disabled={@install_off?}
+                  busy={@installing?}
+                  busy_label={if @first == :update, do: "Updating…", else: "Installing…"}
                   data-test="set-up-install"
-                  class={button_class("primary", "sm")}
                 >
-                  {cond do
-                    @installing? and @first == :update -> "Updating…"
-                    @installing? -> "Installing…"
-                    @first == :update -> "Update"
-                    true -> "Install"
-                  end}
-                </button>
+                  {if @first == :update, do: "Update", else: "Install"}
+                </.button>
                 <span
                   :if={@install == :asked}
                   class="text-label text-text-secondary"
@@ -1123,7 +1123,7 @@ defmodule PrismWeb.SetUpComponent do
             <TerminalComponent.frame :if={@own_terminal} terminal={@terminal} />
             <p
               :if={not @own_terminal}
-              class="text-label text-text-secondary"
+              class={["text-label text-text-secondary", !@facts[:terminal_refused] && "waits"]}
               data-test="set-up-opening"
             >
               {@facts[:terminal_refused] || "Opening its terminal…"}
