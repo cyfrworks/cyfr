@@ -545,6 +545,13 @@ class Host:
         expect(status == 200, "the ended browser's session is closed", closed)
         return took
 
+    def drop(self):
+        """Closes the session with nothing said to the driver first, as one whose row changed is: the keeper gives the
+        driver a moment to end."""
+        self.screens.clear()
+        status, closed = self.c.close(self.owner, self.session)
+        expect(status == 200, "the browser's session is closed with nothing said first", closed)
+
 
 def ok(answer, what):
     expect("ok" in answer, what, answer)
@@ -2526,9 +2533,9 @@ document.title = 'holds ' + [document.cookie || 'none', token || 'none', app ? (
 def kept_sign_ins(stack, c):
     """What a page set three seconds before the browser's session ended is there when the browser starts again, a cookie,
     a database and a cache the page filled, as a sign-in made just before the end is kept: the end lets the driver close
-    Chrome, which writes the cookie to its profile, where Chrome by itself writes it only within about 30 s. What Chrome
-    keeps for itself is not. The host tells the browser to end the same way whatever it ends for, so this end stands for
-    each."""
+    Chrome, which writes the cookie to its profile, where Chrome by itself writes it only within about 30 s. The session
+    ends here with nothing said to the driver first, the least time it is given. What Chrome keeps for itself is gone
+    once a browser was told to end."""
     ids = iter(range(1, 400))
     first = Host(stack, c, COOKIE_HOME)
     expect("error" not in first.hello(), "a browser in a home of its own says hello")
@@ -2540,13 +2547,7 @@ def kept_sign_ins(stack, c):
     titled(second, "thr_cookie", "signed in", ids, [])
     time.sleep(3)  # sleep-ok: the session ends seconds after the cookie is set, before Chrome writes it by itself
     used = home_bytes(stack, COOKIE_HOME)
-    second.close()
-    left = home_bytes(stack, COOKIE_HOME)
-    print(f"measure: a home held {fresh / 1e6:.1f} MB after a start with no page, {used / 1e6:.1f} MB with 20 MB a page put in "
-          f"its cache and {left / 1e6:.1f} MB once the browser stopped", flush=True)
-    names = as_home(stack, COOKIE_HOME, f"cd {home_of(OWNER, COOKIE_HOME)}/chrome && ls . Default", "the profile's folders").split()
-    expect("Cookies" in names and not {"Cache", "Code Cache", "GPUCache", "ShaderCache", "GrShaderCache", "Code"} & set(names),
-           "a stopped browser's home keeps none of what Chrome makes or fetches again", names)
+    second.drop()
     third = Host(stack, c, COOKIE_HOME)
     expect("error" not in third.hello(), "the browser starts once more")
     ok(third.put_html(next(ids), "thr_cookie", SIGNED_IN_PAGE, "signed-in"), "a page of the same origin is shown")
@@ -2554,6 +2555,12 @@ def kept_sign_ins(stack, c):
     expect(held == "cyfr=kept ann 20000000", "the browser started again holds the cookie, the database's token and the cache a "
            "page set three seconds before the last session ended", held)
     third.close()
+    left = home_bytes(stack, COOKIE_HOME)
+    print(f"measure: a home held {fresh / 1e6:.1f} MB after a start with no page, {used / 1e6:.1f} MB with 20 MB a page put in "
+          f"its cache and {left / 1e6:.1f} MB once the browser stopped", flush=True)
+    names = as_home(stack, COOKIE_HOME, f"cd {home_of(OWNER, COOKIE_HOME)}/chrome && ls . Default", "the profile's folders").split()
+    expect("Cookies" in names and not {"Cache", "Code Cache", "GPUCache", "ShaderCache", "GrShaderCache", "Code"} & set(names),
+           "a stopped browser's home keeps none of what Chrome makes or fetches again", names)
 
 
 def put_away_and_back(stack, c):
