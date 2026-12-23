@@ -551,7 +551,7 @@ func (d *driver) notification(method string, params json.RawMessage) error {
 		}
 	case "item/agentMessage/delta":
 		if n.Delta != "" {
-			return d.c.EmitText(brainwire.NewEvent("text").Set("gen", d.gen).SetOptional("work", work).Set("message", d.messageID(n.ItemID)), "delta", n.Delta)
+			return d.c.Stream(brainwire.NewEvent("text").Set("gen", d.gen).SetOptional("work", work).Set("message", d.messageID(n.ItemID)), n.Delta)
 		}
 	case "item/completed":
 		switch {

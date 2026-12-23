@@ -823,7 +823,7 @@ func (d *driver) chunk(id, text string) error {
 	d.broken = false
 	d.message = id
 	d.text.WriteString(text)
-	return d.c.EmitText(d.event("text").Set("message", id), "delta", text)
+	return d.c.Stream(d.event("text").Set("message", id), text)
 }
 
 // event is an event of the native turn under way.
