@@ -301,7 +301,7 @@ defmodule PrismWeb.BuildsLive do
         explain="Build an entry from its source, or check a finished WASM file."
       />
 
-      <p :if={@in_flight != []} id="builds-in-flight" class="text-read text-text-secondary">
+      <p :if={@in_flight != []} id="builds-in-flight" class="waits text-read text-text-secondary">
         Building now: {Enum.map_join(@in_flight, ", ", &(&1.reference || &1.build_id))}
       </p>
 
@@ -382,7 +382,10 @@ defmodule PrismWeb.BuildsLive do
             >
               {validate_words(@build_output)}
             </p>
-            <div :if={@building} class="flex items-center gap-2 text-label text-text-primary pt-1">
+            <div
+              :if={@building}
+              class="waits flex items-center gap-2 text-label text-text-primary pt-1"
+            >
               <span class="inline-block w-2 h-2 rounded-full bg-accent-primary animate-pulse" />
               Building...
             </div>

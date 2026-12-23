@@ -286,8 +286,9 @@ defmodule PrismWeb.CoreComponents do
 
   `busy` is a press still being worked on, for as long as the server says
   so: the button takes no second press and turns a spinner, with
-  `busy_label` ("Checking the code…") in place of its words. Between a
-  press and the server's answer every button turns the spinner by itself.
+  `busy_label` ("Checking the code…") in place of its words and as its
+  name. Between a press and the server's answer every button turns the
+  spinner by itself, and keeps its name.
   Either shows only once the wait has lasted a moment (`waits`, app.css).
   """
   attr :type, :string, default: "button"
@@ -312,6 +313,7 @@ defmodule PrismWeb.CoreComponents do
       disabled={@disabled}
       data-busy={@busy}
       aria-busy={@busy && "true"}
+      aria-label={@busy && @busy_label}
       class={[button_class(@variant, @size), @class]}
       {@rest}
     >

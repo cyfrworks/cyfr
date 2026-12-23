@@ -253,9 +253,7 @@ defmodule PrismWeb.McpServersLiveTest do
       |> LazyHTML.from_fragment()
       |> LazyHTML.query(~s(form#add-mcp-server button[type="submit"][data-busy]))
 
-    assert busy |> LazyHTML.query(".btn-wait") |> LazyHTML.text() |> String.trim() ==
-             "Adding remote…"
-
+    assert LazyHTML.attribute(busy, "aria-label") == ["Adding remote…"]
     assert LazyHTML.attribute(busy, "disabled") == [""]
   end
 

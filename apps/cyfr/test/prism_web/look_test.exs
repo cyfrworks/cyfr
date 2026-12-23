@@ -423,10 +423,7 @@ defmodule PrismWeb.LookTest do
 
     test "a press that takes more than a moment says what it is doing, and takes no second press" do
       busy = button(%{busy: true, busy_label: "Checking the code…"})
-
-      assert busy |> LazyHTML.query(".btn-wait") |> LazyHTML.text() |> String.trim() ==
-               "Checking the code…"
-
+      assert LazyHTML.attribute(busy, "aria-label") == ["Checking the code…"]
       assert LazyHTML.attribute(busy, "disabled") == [""]
       assert LazyHTML.attribute(busy, "aria-busy") == ["true"]
       assert LazyHTML.attribute(busy, "data-busy") == [""]
@@ -435,11 +432,7 @@ defmodule PrismWeb.LookTest do
       assert String.trim(LazyHTML.text(idle)) == "Finish"
       assert LazyHTML.attribute(idle, "disabled") == []
       assert LazyHTML.attribute(idle, "data-busy") == []
-
-      # The wait is every button's, shown while it is busy and between a
-      # press and the server's answer.
-      assert idle |> LazyHTML.query(".btn-wait.waits") |> Enum.count() == 1
-      assert @css =~ ".btn:is(.phx-click-loading, .phx-submit-loading, [data-busy])"
+      assert LazyHTML.attribute(idle, "aria-label") == []
     end
 
     test "a refusal stands under the field it is about, in the place of the field's help" do

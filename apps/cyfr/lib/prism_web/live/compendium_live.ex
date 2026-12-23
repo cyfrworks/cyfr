@@ -1120,9 +1120,7 @@ defmodule PrismWeb.CompendiumLive do
       </div>
 
       <!-- Search Results -->
-      <div :if={@search_searching} class="text-center text-text-muted py-8">
-        Searching registry...
-      </div>
+      <.live_loading :if={@search_searching} message="Searching the registry…" />
 
       <div
         :if={@search_note}
@@ -1227,20 +1225,15 @@ defmodule PrismWeb.CompendiumLive do
                     </td>
                     <td class="ml-auto text-right @3xl:table-cell @3xl:px-4 @3xl:py-3">
                       <.button
-                        :if={status == :not_installed && !MapSet.member?(@pulling, latest_ref)}
-                        variant="primary"
+                        :if={status == :not_installed || MapSet.member?(@pulling, latest_ref)}
+                        busy={MapSet.member?(@pulling, latest_ref)}
+                        busy_label="Pulling…"
                         class="text-label px-3 py-1"
                         phx-click="pull"
                         phx-value-ref={latest_ref}
                       >
                         Pull
                       </.button>
-                      <span
-                        :if={MapSet.member?(@pulling, latest_ref)}
-                        class="text-label text-text-secondary"
-                      >
-                        Pulling...
-                      </span>
                       <span
                         :if={
                           status == :installed && is_binary(group.latest[:remote_latest]) &&
@@ -1276,22 +1269,18 @@ defmodule PrismWeb.CompendiumLive do
                               </span>
                               <.button
                                 :if={
-                                  ver_status == :not_installed &&
-                                    !MapSet.member?(@pulling, ver_ref)
+                                  ver_status == :not_installed ||
+                                    MapSet.member?(@pulling, ver_ref)
                                 }
                                 variant="ghost"
+                                busy={MapSet.member?(@pulling, ver_ref)}
+                                busy_label="Pulling…"
                                 class="text-label px-2 py-0.5"
                                 phx-click="pull"
                                 phx-value-ref={ver_ref}
                               >
                                 Pull
                               </.button>
-                              <span
-                                :if={MapSet.member?(@pulling, ver_ref)}
-                                class="text-label text-text-secondary"
-                              >
-                                Pulling...
-                              </span>
                             </div>
                           </div>
                         <% end %>

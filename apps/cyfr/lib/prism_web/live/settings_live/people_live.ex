@@ -1344,11 +1344,14 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
               <div class="min-w-0 flex-1">
                 <p class="truncate text-read font-medium text-text-primary">{entry_name(b)}</p>
                 <p class="text-note text-text-secondary">
-                  <%= if b[:person] && removing?(@removing_disk, b.person) do %>
-                    <span data-test="door-removing-disk">Removing {entry_name(b)}'s disk…</span>
-                  <% else %>
-                    Blocked <.local_time at={b.created_at} day />
-                  <% end %>
+                  Blocked <.local_time at={b.created_at} day />
+                  <span
+                    :if={b[:person] && removing?(@removing_disk, b.person)}
+                    data-test="door-removing-disk"
+                    class="waits block"
+                  >
+                    Removing {entry_name(b)}'s disk…
+                  </span>
                 </p>
               </div>
               <div class="relative">

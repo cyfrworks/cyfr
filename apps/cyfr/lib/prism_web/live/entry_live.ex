@@ -616,7 +616,12 @@ defmodule PrismWeb.EntryLive do
             >{@args}</textarea>
             <.button type="submit" busy={@running} busy_label="Running…">Run</.button>
           </form>
-          <p :if={@running} id="run-going" role="status" class="mt-3 text-note text-text-secondary">
+          <p
+            :if={@running}
+            id="run-going"
+            role="status"
+            class="waits mt-3 text-note text-text-secondary"
+          >
             The run is going. A question it asks you appears in front of this page.
           </p>
           <p :if={@run_error} id="run-error" class="mt-3 text-note text-status-error">{@run_error}</p>
