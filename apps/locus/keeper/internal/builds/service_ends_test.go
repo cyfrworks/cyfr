@@ -457,11 +457,15 @@ func TestAReaderThatStopsReadingEndsTheBuildAtItsDeadline(t *testing.T) {
 	}
 	sp.events <- attached()
 	fed := feedOutput(sp, outputOf(t, 48<<20))
-	time.Sleep(1500 * time.Millisecond) // sleep-ok: what the build takes from its relay while its reader reads nothing
-	if taken, _, _ := sp.state(); taken*frame.MaxPayload > 16<<20 {
-		t.Errorf("a reader that read nothing had %d bytes of output taken from the relay", taken*frame.MaxPayload)
-	}
 	waitFor(t, "the release", func() bool { return len(sp.releasedWith()) > 0 })
+	// Once released, a build takes and drops what its relay still carries:
+	// what it held to is what it had taken by then.
+	sp.mu.Lock()
+	held := sp.heldTo * frame.MaxPayload
+	sp.mu.Unlock()
+	if held > 16<<20 {
+		t.Errorf("a reader that read nothing had %d bytes of output taken from the relay", held)
+	}
 	if got := sp.releasedWith(); got[0] != 0 || r.s.slots.taken() != 1 {
 		t.Fatalf("released with %v, %d slots held", got, r.s.slots.taken())
 	}

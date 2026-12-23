@@ -25,7 +25,10 @@ const SpecFD = 3
 
 const (
 	pollInterval = 20 * time.Millisecond
-	killAttempts = 100
+	// killWait bounds the wait for the uid's processes to be gone once
+	// killed: one that deletes a large file ends only once the file is gone.
+	// It is well within the bound its caller has for the whole retirement.
+	killWait = 10 * time.Second
 )
 
 // Main runs `cyfr-locus retire`.
@@ -84,7 +87,7 @@ func kill(uid int, grace time.Duration) bool {
 			time.Sleep(pollInterval)
 		}
 	}
-	for i := 0; i < killAttempts; i++ {
+	for deadline := time.Now().Add(killWait); time.Now().Before(deadline); {
 		_ = unix.Kill(-1, unix.SIGKILL)
 		if live() == 0 {
 			return true
