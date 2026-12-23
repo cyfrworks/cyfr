@@ -19,6 +19,10 @@
 // field changes and at no other time: the browser keeps the value, and
 // the page never hears it.
 //
+// A field in a closed fold that is refused opens it: by the browser
+// (`invalid`), which could not show its own word there and would send
+// nothing, and by the server (`unfold`, with the fold's id).
+//
 // The crew's rows move from the set-up's second step into their section as a
 // default is chosen, and the browser takes the focus off an element that
 // moves: what held it before a drawing holds it after.
@@ -37,6 +41,8 @@ const AquaPage = {
       if (provider) this.pushEvent("key_touched", {provider})
     }
     this.onToggle = (event) => this.opened(event.target)
+    // Refused fields say so without bubbling too.
+    this.onInvalid = (event) => this.unfold(event.target)
     this.onMove = () => { this.named = null }
     this.window().addEventListener("hashchange", this.onHash)
     for (const type of MOVES) this.window().addEventListener(type, this.onMove, {capture: true, passive: true})
@@ -44,6 +50,8 @@ const AquaPage = {
     this.el.addEventListener("input", this.onInput)
     // A fold's toggle does not bubble.
     this.el.addEventListener("toggle", this.onToggle, {capture: true})
+    this.el.addEventListener("invalid", this.onInvalid, {capture: true})
+    this.handleEvent("unfold", ({id}) => this.unfold(document.getElementById(id)))
     this.handleEvent("part_drawn", () => this.show())
     this.onHash()
   },
@@ -62,6 +70,7 @@ const AquaPage = {
     this.el.removeEventListener("click", this.onClick)
     this.el.removeEventListener("input", this.onInput)
     this.el.removeEventListener("toggle", this.onToggle, {capture: true})
+    this.el.removeEventListener("invalid", this.onInvalid, {capture: true})
   },
   // The page's own window; a test hands the hook its own (`win`).
   window() {
@@ -75,13 +84,16 @@ const AquaPage = {
     this.held = document.activeElement
     this.show()
   },
+  unfold(part) {
+    for (let fold = part?.closest("details"); fold; fold = fold.parentElement.closest("details")) fold.open = true
+  },
   // Never after the person moved the page or something on it took the focus,
   // a pack's sheet that asks to be read.
   show() {
     const part = this.named && document.getElementById(this.named)
     const at = document.activeElement
     if (!part || (at !== this.held && this.el.contains(at))) return
-    for (let fold = part.closest("details"); fold; fold = fold.parentElement.closest("details")) fold.open = true
+    this.unfold(part)
     part.scrollIntoView({block: "start"})
   }
 }

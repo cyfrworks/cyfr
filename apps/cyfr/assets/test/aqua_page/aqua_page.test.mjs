@@ -171,3 +171,17 @@ test("what held the focus holds it after a drawing that moved it, and one that l
   draw(document.body, document.body)
   assert.deepEqual(focused, ["edit"])
 })
+
+test("a field in a closed fold opens it when the browser or the server refuses it", () => {
+  const {listeners} = page("")
+  const fold = parts["aqua-connections"]
+  listeners.invalid({target: parts["aqua-keys"]})
+  assert.equal(fold.open, true)
+  fold.open = false
+  listeners["server:unfold"]({id: "aqua-connections"})
+  assert.equal(fold.open, true)
+  // A field under no fold, or a fold gone since, opens nothing.
+  listeners.invalid({target: {closest: () => null}})
+  listeners["server:unfold"]({id: "gone"})
+  assert.deepEqual(scrolled, [])
+})

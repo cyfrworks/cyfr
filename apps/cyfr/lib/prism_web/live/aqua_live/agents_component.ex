@@ -88,6 +88,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   @not_connected "That program or key is not connected here."
   @not_offered "That program or key does not offer what was chosen — choose again."
+  # The new member form's fold.
+  @more "aqua-new-member-more"
   @unlisted "Its list of choices did not come, so nothing was changed. Try again."
 
   @impl true
@@ -290,7 +292,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             draft
         end
 
-      socket = assign(socket, :draft, draft)
+      # Changed, the form is the person's: it stays open until they add.
+      socket = assign(socket, draft: draft, making: true)
 
       if picked(draft) == picked(was),
         do: {:noreply, socket},
@@ -644,7 +647,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   # The form as it stands: closed it holds nothing, and while Aqua has no
   # default an open one is filled in, on the first of what is connected
-  # until the person chooses, so one press adds the member.
+  # until the person changes it, so one press adds the member.
   defp filled(%{assigns: %{loaded: false}} = socket), do: socket
 
   defp filled(%{assigns: %{setup: setup, connected: connected, draft: draft} = assigns} = socket) do
@@ -652,7 +655,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       not open?(assigns) ->
         assign(socket, :draft, %{})
 
-      not setup or connected == [] or Enum.any?(connected, &(&1.value == draft["brain"])) ->
+      not setup or connected == [] or (assigns.making and is_map_key(draft, "brain")) or
+          Enum.any?(connected, &(&1.value == draft["brain"])) ->
         socket
 
       true ->
@@ -1194,7 +1198,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   defp offered(options, declared) do
     case Prima.Model.check_chat_request(%{"options" => options}, declared) do
       :ok -> :ok
-      {:error, {:invalid, _member}} -> :not_offered
+      {:error, {:invalid, _member}} -> :option_not_offered
     end
   end
 
@@ -1387,13 +1391,19 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       :unlisted ->
         {:noreply, say(socket, "new_member", :error, @unlisted)}
 
-      :not_offered ->
+      refused when refused in [:not_offered, :option_not_offered] ->
         draft =
           params
           |> Map.take(~w(name brain model description avoid))
           |> Map.put("options", %{})
 
         socket = assign(socket, :draft, draft)
+
+        # An option stands in the form's fold, which opens for it.
+        socket =
+          if refused == :option_not_offered,
+            do: push_event(socket, "unfold", %{id: @more}),
+            else: socket
 
         {:noreply,
          socket
@@ -1434,11 +1444,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       {option, value}, {:ok, kept} when is_binary(value) ->
         case cast_option(Enum.find(declared, &(&1["name"] == option)), value) do
           {:ok, cast} -> {:cont, {:ok, Map.put(kept, option, cast)}}
-          {:refused, _sentence} -> {:halt, :not_offered}
+          {:refused, _sentence} -> {:halt, :option_not_offered}
         end
 
       _other, _kept ->
-        {:halt, :not_offered}
+        {:halt, :option_not_offered}
     end)
   end
 
@@ -1687,7 +1697,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         title={if @members?, do: "Choose the default crew member", else: "Add a crew member"}
         explain="It will be your assistant, Aqua."
         waits={@connected == []}
-        holds={@members? or @connected != [] or @rowless != nil or @said["crew"] != nil}
+        holds={@members? or @connected != [] or @making or @rowless != nil or @said["crew"] != nil}
       >
         {crew(assigns)}
       </.step>
@@ -1981,6 +1991,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       id={"aqua-card-#{@agent["name"]}"}
       data-test="crew-row"
       data-made={@made}
+      phx-mounted={@made && JS.focus(to: "#aqua-card-#{@agent["name"]}-edit")}
       data-default={@default?}
       class={["py-3", made_class(@made)]}
     >
@@ -2120,19 +2131,20 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           phx-change="editor_update_field"
           phx-submit="editor_update_field"
           phx-target={@myself}
-          class="space-y-1"
         >
           <input type="hidden" name="name" value={@agent["name"]} />
           <input type="hidden" name="field" value={field} />
-          <label class="block text-label text-text-muted">{label}</label>
-          <input
-            type="text"
-            name="value"
-            value={@agent[field]}
-            phx-debounce="blur"
-            placeholder={placeholder}
-            class={["w-full", field_class()]}
-          />
+          <.form_field label={label} for={"aqua-card-#{@agent["name"]}-#{field}-value"}>
+            <input
+              type="text"
+              id={"aqua-card-#{@agent["name"]}-#{field}-value"}
+              name="value"
+              value={@agent[field]}
+              phx-debounce="blur"
+              placeholder={placeholder}
+              class={["w-full", field_class()]}
+            />
+          </.form_field>
         </form>
 
         <%!-- What a crew member runs on, among the programs and keys
@@ -2146,23 +2158,24 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           phx-target={@myself}
         >
           <input type="hidden" name="name" value={@agent["name"]} />
-          <p class="block text-label text-text-muted mb-1">Program or key</p>
-          <select
-            name="harness"
-            aria-label="Program or key"
-            class={["w-full md:w-1/2", field_class()]}
-          >
-            <option :if={is_nil(@shown)} value="" selected>Choose a program or key</option>
-            <option
-              :if={@harness && not Enum.any?(@brains, &(&1.value == @harness))}
-              value={@harness}
-              selected={@harness == @shown}
+          <.form_field label="Program or key" for={"aqua-card-#{@agent["name"]}-harness-value"}>
+            <select
+              id={"aqua-card-#{@agent["name"]}-harness-value"}
+              name="harness"
+              class={["w-full md:w-1/2", field_class()]}
             >
-              {@harness_title}
-            </option>
-            <.withdrawn :if={@moving_to && @chosen_program} brains={@brains} value={@moving_to} />
-            <.brain_choices brains={@brains} chosen={@shown} />
-          </select>
+              <option :if={is_nil(@shown)} value="" selected>Choose a program or key</option>
+              <option
+                :if={@harness && not Enum.any?(@brains, &(&1.value == @harness))}
+                value={@harness}
+                selected={@harness == @shown}
+              >
+                {@harness_title}
+              </option>
+              <.withdrawn :if={@moving_to && @chosen_program} brains={@brains} value={@moving_to} />
+              <.brain_choices brains={@brains} chosen={@shown} />
+            </select>
+          </.form_field>
           <SetUp.not_offered />
         </form>
 
@@ -2182,24 +2195,25 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           <input type="hidden" name="name" value={@agent["name"]} />
           <input type="hidden" name="brain" value="program" />
           <input type="hidden" name="program" value={@chosen_program} />
-          <p class="block text-label text-text-muted mb-1">Model</p>
-          <select
-            name="value"
-            aria-label="Model"
-            class={["w-full md:w-1/2", field_class()]}
-          >
-            <option :if={@moving_to} value="-" selected>Choose a model</option>
-            <option value="" selected={is_nil(@moving_to) and is_nil(@agent["model"])}>
-              The program's default
-            </option>
-            <option
-              :for={m <- program_choices(@program_models, @chosen_model, @known[@chosen_program])}
-              value={m.id}
-              selected={@chosen_model == m.id}
+          <.form_field label="Model" for={"aqua-card-#{@agent["name"]}-model-value"}>
+            <select
+              id={"aqua-card-#{@agent["name"]}-model-value"}
+              name="value"
+              class={["w-full md:w-1/2", field_class()]}
             >
-              {m.name}{if m.id == @program_default, do: " (the program's default)"}
-            </option>
-          </select>
+              <option :if={@moving_to} value="-" selected>Choose a model</option>
+              <option value="" selected={is_nil(@moving_to) and is_nil(@agent["model"])}>
+                The program's default
+              </option>
+              <option
+                :for={m <- program_choices(@program_models, @chosen_model, @known[@chosen_program])}
+                value={m.id}
+                selected={@chosen_model == m.id}
+              >
+                {m.name}{if m.id == @program_default, do: " (the program's default)"}
+              </option>
+            </select>
+          </.form_field>
         </form>
 
         <%!-- A key's models are the ones its provider listed, and the
@@ -2212,21 +2226,22 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           phx-target={@myself}
         >
           <input type="hidden" name="name" value={@agent["name"]} />
-          <p class="block text-label text-text-muted mb-1">Model</p>
-          <select
-            name="value"
-            aria-label="Model"
-            class={["w-full md:w-1/2", field_class()]}
-          >
-            <option :if={is_nil(@chosen_model)} value="-" selected>Choose a model</option>
-            <option
-              :for={m <- key_choices(@models_by_provider[@chosen_key], @chosen_model)}
-              value={Catalog.model_choice(@chosen_key, m)}
-              selected={@chosen_model == m}
+          <.form_field label="Model" for={"aqua-card-#{@agent["name"]}-model-value"}>
+            <select
+              id={"aqua-card-#{@agent["name"]}-model-value"}
+              name="value"
+              class={["w-full md:w-1/2", field_class()]}
             >
-              {m}
-            </option>
-          </select>
+              <option :if={is_nil(@chosen_model)} value="-" selected>Choose a model</option>
+              <option
+                :for={m <- key_choices(@models_by_provider[@chosen_key], @chosen_model)}
+                value={Catalog.model_choice(@chosen_key, m)}
+                selected={@chosen_model == m}
+              >
+                {m}
+              </option>
+            </select>
+          </.form_field>
         </form>
 
         <div :if={@options_here != []} id={"aqua-card-#{@agent["name"]}-options"}>
@@ -2236,19 +2251,18 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
               — what every request may set; empty keeps the default.
             </span>
           </p>
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+          <div class="grid gap-3 md:grid-cols-2">
             <form
               :for={option <- @options_here}
               id={"aqua-card-#{@agent["name"]}-option-#{option["name"]}"}
               phx-change="editor_set_option"
               phx-auto-recover="ignore"
               phx-target={@myself}
-              class="flex items-center gap-2"
             >
               <input type="hidden" name="name" value={@agent["name"]} />
               <input type="hidden" name="option" value={option["name"]} />
-              <label class="text-label font-mono text-text-secondary w-32 shrink-0">{option["name"]}</label>
-              <.option_input
+              <.option_field
+                id={"aqua-card-#{@agent["name"]}-option-#{option["name"]}-value"}
                 option={option}
                 name="value"
                 value={Map.get(@agent["options"] || %{}, option["name"])}
@@ -2264,14 +2278,15 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           phx-change="editor_set_option"
           phx-auto-recover="ignore"
           phx-target={@myself}
+          class="md:w-1/2"
         >
           <input type="hidden" name="name" value={@agent["name"]} />
           <input type="hidden" name="option" value="access" />
-          <.access_select
+          <.access_field
+            id={"aqua-card-#{@agent["name"]}-access-value"}
             access={@access}
             value={Map.get(@agent["options"] || %{}, "access")}
             name="value"
-            label={"Access for " <> (@agent["title"] || @agent["name"])}
             disabled={@access_closed}
           />
         </form>
@@ -2599,6 +2614,25 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     """
   end
 
+  attr :id, :string, required: true
+  attr :option, :map, required: true
+  attr :name, :string, required: true
+  attr :value, :any, default: nil
+
+  # One option as a field, under the brain's own name for it, shown from a
+  # capital.
+  defp option_field(%{option: %{"name" => name}} = assigns) do
+    {first, rest} = String.split_at(name, 1)
+    assigns = assign(assigns, :label, String.upcase(first) <> rest)
+
+    ~H"""
+    <.form_field label={@label} for={@id}>
+      <.option_input id={@id} option={@option} name={@name} value={@value} />
+    </.form_field>
+    """
+  end
+
+  attr :id, :string, required: true
   attr :option, :map, required: true
   attr :name, :string, required: true
   attr :value, :any, default: nil
@@ -2616,10 +2650,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
     ~H"""
     <select
+      id={@id}
       name={@name}
-      aria-label={@option["name"]}
       disabled={@choices == []}
-      class={["flex-1 disabled:cursor-not-allowed", field_class()]}
+      class={["w-full min-w-0 disabled:cursor-not-allowed", field_class()]}
     >
       <option value="" selected={is_nil(@value)}>default{default_label(@option)}</option>
       <option :for={choice <- @choices} value={choice} selected={to_string(@value) == choice}>
@@ -2636,12 +2670,12 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     ~H"""
     <input
       type={if @option["kind"] == "integer", do: "number", else: "text"}
+      id={@id}
       name={@name}
       value={@value}
       phx-debounce="blur"
-      aria-label={@option["name"]}
       placeholder={"default" <> default_label(@option)}
-      class={["flex-1", field_class()]}
+      class={["w-full min-w-0", field_class()]}
     />
     """
   end
@@ -2690,7 +2724,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   while there is no member: its name, the program or key it runs on
   (`brains/4`), a model that one lists or a program's own default, each
   option it declares for that model, a program's Access selection
-  (`access_select/1`), and what it is good at and should avoid. `listings`
+  (`access_field/1`), and what it is good at and should avoid. `listings`
   is what each program asked answered, and `draft` what the form holds, as
   the roster keeps it. While a program chosen is asked, the models it listed
   last (`known`, `Aqua.known_program/2`) are shown: they name a choice and
@@ -2770,6 +2804,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       |> assign(:access_stands, brain != nil and offer != nil)
       |> assign(:access_closed, offer != nil and offer.access_closed)
       |> assign(:chosen, params["options"] || %{})
+      |> assign(:more, @more)
 
     ~H"""
     <form
@@ -2778,94 +2813,100 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       phx-submit="make_member"
       phx-auto-recover="ignore"
       phx-target="#aqua-agents"
-      class="space-y-1"
+      class="space-y-3"
     >
-      <p :if={@titled} class="font-medium text-text-primary">New crew member</p>
-      <%!-- Each control keeps its place, and its width, whatever the list
-            brings: the model's stands before it came, what a list may add
-            comes last, and what is said of the list stands under them all. --%>
-      <div class="grid grid-cols-1 items-center gap-2 @lg:grid-cols-2 @3xl:grid-cols-3">
-        <input
-          type="text"
-          name="name"
-          value={@params["name"]}
-          aria-label="Name"
-          placeholder="Name, such as Opus"
-          pattern="[A-Za-z0-9][A-Za-z0-9_-]*"
-          title="Letters, digits, - and _"
-          required
-          class={["w-full min-w-0", field_class()]}
-        />
-        <select
-          name="brain"
-          aria-label="Program or key"
-          class={["w-full min-w-0", field_class()]}
-        >
-          <%!-- Each select marks the option it shows: LiveView blurs a
-                focused select whose page copy differs from the render,
-                which closes its open list, and the page marks the one
-                shown. --%>
-          <option :if={not @setup} value="" selected={@params["brain"] in [nil, ""]}>
-            Choose a program or key
-          </option>
-          <.withdrawn :if={@program} brains={@brains} value={@params["brain"]} />
-          <.brain_choices brains={@brains} chosen={@params["brain"]} />
-        </select>
-        <select
-          name="model"
-          aria-label="Model"
-          disabled={is_nil(@models)}
-          class={["w-full min-w-0 disabled:cursor-not-allowed", field_class()]}
-        >
-          <option
-            :if={@program || not @setup}
-            value=""
-            selected={@params["model"] not in Enum.map(@models || [], &elem(&1, 0))}
+      <p :if={@titled} class="text-read font-semibold text-text-primary">New crew member</p>
+      <%!-- What one press needs stands in sight, filled in or waiting; the
+            rest is folded under it, where what a list brings later moves
+            nothing. --%>
+      <div class="grid gap-3 @2xl:grid-cols-3">
+        <.form_field label="Name" for={@id <> "-name"}>
+          <input
+            type="text"
+            id={@id <> "-name"}
+            name="name"
+            value={@params["name"]}
+            placeholder="Such as Opus"
+            pattern="[A-Za-z0-9][A-Za-z0-9_-]*"
+            title="Letters, digits, - and _"
+            required
+            class={["w-full min-w-0", field_class()]}
+          />
+        </.form_field>
+        <.form_field label="Program or key" for={@id <> "-brain"}>
+          <select id={@id <> "-brain"} name="brain" class={["w-full min-w-0", field_class()]}>
+            <%!-- Each select marks the option it shows: LiveView blurs a
+                  focused select whose page copy differs from the render,
+                  which closes its open list, and the page marks the one
+                  shown. --%>
+            <option :if={not @setup} value="" selected={@params["brain"] in [nil, ""]}>
+              Choose a program or key
+            </option>
+            <.withdrawn :if={@program} brains={@brains} value={@params["brain"]} />
+            <.brain_choices brains={@brains} chosen={@params["brain"]} />
+          </select>
+        </.form_field>
+        <.form_field label="Model" for={@id <> "-model"}>
+          <select
+            id={@id <> "-model"}
+            name="model"
+            disabled={is_nil(@models)}
+            class={["w-full min-w-0 disabled:cursor-not-allowed", field_class()]}
           >
-            {if @program, do: "Its default model", else: "Choose a model"}
-          </option>
-          <option :for={{id, name} <- @models || []} value={id} selected={id == @params["model"]}>
-            {name}
-          </option>
-        </select>
-        <input
-          type="text"
-          name="description"
-          value={@params["description"]}
-          aria-label="Good at"
-          placeholder="Good at (optional)"
-          class={["w-full min-w-0", field_class()]}
-        />
-        <input
-          type="text"
-          name="avoid"
-          value={@params["avoid"]}
-          aria-label="Avoid"
-          placeholder="Avoid (optional)"
-          class={["w-full min-w-0", field_class()]}
-        />
-        <label
-          :for={option <- @options}
-          class="flex min-w-0 items-center gap-2 text-label text-text-secondary"
-        >
-          <span class="text-label text-text-muted">{option["name"]}</span>
-          <.option_input
+            <option
+              :if={@program || not @setup}
+              value=""
+              selected={@params["model"] not in Enum.map(@models || [], &elem(&1, 0))}
+            >
+              {if @program, do: "Its default model", else: "Choose a model"}
+            </option>
+            <option :for={{id, name} <- @models || []} value={id} selected={id == @params["model"]}>
+              {name}
+            </option>
+          </select>
+        </.form_field>
+      </div>
+      <%!-- The set-up's first step has said it. --%>
+      <SetUp.not_offered :if={not @setup} />
+      <.details_fold id={@more} summary="More options">
+        <div class="grid gap-3 @2xl:grid-cols-2">
+          <.form_field label="Good at" for={@id <> "-description"}>
+            <input
+              type="text"
+              id={@id <> "-description"}
+              name="description"
+              value={@params["description"]}
+              placeholder="What Aqua hands this member…"
+              class={["w-full min-w-0", field_class()]}
+            />
+          </.form_field>
+          <.form_field label="Avoid" for={@id <> "-avoid"}>
+            <input
+              type="text"
+              id={@id <> "-avoid"}
+              name="avoid"
+              value={@params["avoid"]}
+              placeholder="What Aqua should never hand it…"
+              class={["w-full min-w-0", field_class()]}
+            />
+          </.form_field>
+          <.option_field
+            :for={option <- @options}
+            id={"#{@id}-option-#{option["name"]}"}
             option={option}
             name={"options[" <> option["name"] <> "]"}
             value={@chosen[option["name"]]}
           />
-        </label>
-        <.access_select
-          :if={@access_stands}
-          access={@access}
-          value={@chosen["access"]}
-          name="options[access]"
-          label="Access"
-          disabled={@access_closed}
-        />
-      </div>
-      <%!-- The set-up's first step has said it. --%>
-      <SetUp.not_offered :if={not @setup} />
+          <.access_field
+            :if={@access_stands}
+            id={@id <> "-access"}
+            access={@access}
+            value={@chosen["access"]}
+            name="options[access]"
+            disabled={@access_closed}
+          />
+        </div>
+      </.details_fold>
       <.form_foot program={@program} listing={@listings[@program]}>
         <button
           type="submit"
@@ -2894,22 +2935,21 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   the member's stored one chosen, else the first, the driver's own
   default.
   """
+  attr :id, :string, required: true
   attr :access, :list, required: true
   attr :value, :string, default: nil
   attr :name, :string, required: true
-  attr :label, :string, required: true
   attr :disabled, :boolean, default: false
 
-  def access_select(assigns) do
+  def access_field(assigns) do
     ~H"""
-    <label class="flex items-center gap-2 text-label text-text-secondary">
-      <span class="text-label text-text-muted">Access</span>
+    <.form_field label="Access" for={@id}>
       <select
+        id={@id}
         name={@name}
-        aria-label={@label}
         data-test="access"
         disabled={@disabled}
-        class={["disabled:cursor-not-allowed", field_class()]}
+        class={["w-full min-w-0 disabled:cursor-not-allowed", field_class()]}
       >
         <option :if={@access == []} value="" selected>default</option>
         <option
@@ -2920,7 +2960,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           {choice.name}
         </option>
       </select>
-    </label>
+    </.form_field>
     """
   end
 end

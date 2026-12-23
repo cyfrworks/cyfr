@@ -5164,12 +5164,14 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert has_element?(
                view,
-               new <> ~s| input[name="description"][placeholder="Good at (optional)"]|
+               new <> ~s| label[for="aqua-new-member-description"]|,
+               "Good at"
              )
 
       assert has_element?(
                view,
-               new <> ~s| input[name="avoid"][placeholder="Avoid (optional)"]|
+               new <> ~s| label[for="aqua-new-member-avoid"]|,
+               "Avoid"
              )
 
       view
@@ -5308,6 +5310,12 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, budget <> ~s|[placeholder="default (4)"]|)
       assert has_element?(view, new <> ~s( option[value="open-1"][selected]))
 
+      # Each stands in the fold, its label the brain's name for it from a
+      # capital, and is sent by that name as it is.
+      fold = new <> " #aqua-new-member-more"
+      assert texts(view, fold <> " label") == ["Good at", "Avoid", "Effort", "Budget"]
+      assert has_element?(view, fold <> ~s( [name="options[effort]"]))
+
       view |> form(new, Map.put(pick, "model", "open-2")) |> render_change()
       settled(fn -> not has_element?(view, effort) end, "no options for open-2")
       refute has_element?(view, budget)
@@ -5316,13 +5324,20 @@ defmodule PrismWeb.AquaLiveTest do
       settled(fn -> has_element?(view, effort) end, "open-1's options again")
 
       view
-      |> form(new, Map.merge(pick, %{"options" => %{"effort" => "high", "budget" => "9"}}))
+      |> form(
+        new,
+        Map.merge(pick, %{
+          "options" => %{"effort" => "high", "budget" => "9"},
+          "avoid" => "Long jobs"
+        })
+      )
       |> render_submit()
 
       assert {:ok,
               %{
                 "brain_ref" => "r:local.openai",
                 "model" => "open-1",
+                "avoid" => "Long jobs",
                 "options" => %{"effort" => "high", "budget" => 9}
               }} = get_agent(ctx, "Opus")
 
@@ -5455,9 +5470,9 @@ defmodule PrismWeb.AquaLiveTest do
       # Each control a form shows, in the order it stands, by its label;
       # what its foot says of the ask apart.
       controls = fn view, form ->
-        view
-        |> render()
-        |> LazyHTML.from_fragment()
+        drawn = view |> render() |> LazyHTML.from_fragment()
+
+        drawn
         |> LazyHTML.query(
           Enum.map_join(
             ["select", "input:not([type=hidden])", "button:not([data-test])"],
@@ -5466,11 +5481,15 @@ defmodule PrismWeb.AquaLiveTest do
           )
         )
         |> Enum.map(fn control ->
-          Enum.find_value(
-            ["aria-label", "placeholder", "id"],
-            String.trim(LazyHTML.text(control)),
-            &List.first(LazyHTML.attribute(control, &1))
+          id = control |> LazyHTML.attribute("id") |> List.first("none")
+          label = drawn |> LazyHTML.query(~s(label[for="#{id}"])) |> LazyHTML.text()
+
+          Enum.find(
+            [label | LazyHTML.attribute(control, "aria-label")] ++
+              [LazyHTML.text(control)],
+            &(String.trim(&1) != "")
           )
+          |> String.trim()
         end)
       end
 
@@ -5490,13 +5509,23 @@ defmodule PrismWeb.AquaLiveTest do
       asked = %{new => controls.(view, new), card => controls.(view, card)}
 
       assert asked[new] ==
-               ["Name", "Program or key", "Model", "Good at", "Avoid", "effort", "Access"] ++
+               ["Name", "Program or key", "Model", "Good at", "Avoid", "Effort", "Access"] ++
                  ["Add crew member"]
 
-      assert ["Program or key", "Model", "effort", "Access for OpenCode"] -- asked[card] == []
+      assert ["Program or key", "Model", "Effort", "Access"] -- asked[card] == []
+
+      # The form's first three stand in sight, and the rest in its fold.
+      fold = new <> " details:not([open])#aqua-new-member-more"
+      assert controls.(view, fold) == ["Good at", "Avoid", "Effort", "Access"]
 
       for form <- [new, card] do
-        assert has_element?(view, form <> ~s( select[aria-label="effort"][disabled]))
+        assert has_element?(
+                 view,
+                 form <>
+                   ~s( select[id$="-option-effort"][disabled], ) <>
+                   form <> ~s( select[id$="-option-effort-value"][disabled])
+               )
+
         assert has_element?(view, form <> ~s( select[data-test="access"][disabled]))
         assert has_element?(view, foot.(form) <> " > button:first-child")
         assert has_element?(view, foot.(form) <> " p.truncate", "Asking OpenCode")
@@ -5705,7 +5734,9 @@ defmodule PrismWeb.AquaLiveTest do
           Map.merge(pick, %{"model" => "open-2", "options" => %{"effort" => "high"}})
         )
 
+      # An option stands in the form's fold, which opens for it.
       assert html =~ "That program or key does not offer what was chosen — choose again."
+      assert_push_event(view, "unfold", %{id: "aqua-new-member-more"})
       refute has_element?(view, "[data-made]")
       assert {:error, _} = get_agent(ctx, "Opus")
       assert has_element?(view, new <> ~s( option[value="open-2"][selected]))
@@ -7545,11 +7576,11 @@ defmodule PrismWeb.AquaLiveTest do
       end
 
       send_update_agents(view, brain_options: %{"explorer" => declared})
-      assert has_element?(view, "#aqua-card-explorer-options select[aria-label=effort]")
+      assert has_element?(view, "#aqua-card-explorer-options label", "Effort")
 
       assert has_element?(
                view,
-               ~s{#aqua-card-explorer-options input[aria-label=budget][placeholder="default (4)"]}
+               ~s{#aqua-card-explorer-option-budget-value[placeholder="default (4)"]}
              )
 
       for {option, value, want} <- [{"effort", "high", "high"}, {"budget", "8", 8}] do
@@ -8089,6 +8120,8 @@ defmodule PrismWeb.AquaLiveTest do
                "model" => "open-9"
              }) =~ "That program or key does not offer what was chosen — choose again."
 
+      # A model stands in sight, so the fold is left as it is.
+      refute_push_event(view, "unfold", %{}, 0)
       assert {:error, _none} = get_agent(ctx, "openai-2")
 
       view
@@ -8175,6 +8208,69 @@ defmodule PrismWeb.AquaLiveTest do
       )
 
       assert {:ok, %{"member" => nil}} = get_agent(ctx, "aqua")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The set-up's form stands open by itself until a member is there. Once
+    # the person changed it, it is theirs: it stays, with what it holds,
+    # where a member is added elsewhere, and only Add closes it.
+    test "a form the person changed keeps what they typed when a member is added elsewhere",
+         %{conn: conn, ctx: ctx} do
+      :ok = open_brain!(ctx)
+      {typed, _html} = mount_athanor(conn, "/aqua")
+      {untouched, _html} = mount_athanor(conn, "/aqua")
+      new = "#aqua-new-member"
+
+      for view <- [typed, untouched],
+          do: settled(fn -> has_element?(view, new) end, "the form open")
+
+      typed
+      |> form(new, %{"name" => "Planner", "description" => "Plans"})
+      |> render_change()
+
+      elsewhere = %{"action" => "create", "name" => "Other", "brain_ref" => "r:local.openai"}
+      {:ok, _} = Cyfr.Test.AquaTool.call(ctx, elsewhere)
+      card = "#aqua-card-Other"
+
+      for view <- [typed, untouched],
+          do: settled(fn -> has_element?(view, card) end, "the other's member")
+
+      refute has_element?(untouched, new)
+      assert has_element?(typed, new <> ~s( input[name="name"][value="Planner"]))
+      assert has_element?(typed, new <> ~s( input[name="description"][value="Plans"]))
+
+      add!(typed)
+      assert {:ok, %{"description" => "Plans"}} = get_agent(ctx, "Planner")
+      made!(typed, "Planner")
+      refute has_element?(typed, new)
+
+      # The new row takes the focus the form left, to its Edit; no other does.
+      assert has_element?(typed, ~s(#aqua-card-Planner[phx-mounted*="#aqua-card-Planner-edit"]))
+      refute has_element?(typed, "#aqua-card-Other[phx-mounted]")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A program that signs out under a form the person changed is neither
+    # swapped for another nor taken with what they typed.
+    test "a form the person changed keeps its program when that one signs out",
+         %{conn: conn, ctx: ctx} do
+      :ok = open_brain!(ctx)
+      fake = backends!()
+      row = brain_row!(ctx, "claude-code")
+      new = "#aqua-new-member"
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+
+      view
+      |> form(new, %{"name" => "Planner", "brain" => "program:claude-code"})
+      |> render_change()
+
+      render_click(view, "ask_program", %{"program" => "claude-code"})
+      loaded!(view, fake, [{row, {:signed_out, @signed_out}}])
+      state = "#aqua-program-claude-code"
+      settled(fn -> has_element?(view, state, "Needs sign-in") end, "signed out")
+      assert has_element?(view, new <> ~s( input[name="name"][value="Planner"]))
+      assert has_element?(view, new <> ~s( option[value="program:claude-code"][selected]))
       Cyfr.Test.Sandbox.end_views()
     end
 
