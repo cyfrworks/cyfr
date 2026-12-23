@@ -470,7 +470,7 @@ func buildFiles(spec Spec) error {
 		},
 		func() error {
 			for _, t := range []struct{ dir, opts string }{
-				{"tmp", "mode=1777"}, {"var/tmp", "mode=1777"}, {"run", "mode=0755,size=16m"}, {"dev", "mode=0755,size=64k"},
+				{"tmp", scratchOpts(spec.Memory)}, {"var/tmp", scratchOpts(spec.Memory)}, {"run", "mode=0755,size=16m"}, {"dev", "mode=0755,size=64k"},
 			} {
 				flags := uintptr(unix.MS_NOSUID | unix.MS_NODEV)
 				if t.dir == "dev" {
@@ -482,7 +482,9 @@ func buildFiles(spec Spec) error {
 			}
 			return nil
 		},
-		func() error { return buildDev(machine != "", machine != "" && spec.Reach == pool.ReachRouted) },
+		func() error {
+			return buildDev(machine != "", machine != "" && spec.Reach == pool.ReachRouted, spec.Memory)
+		},
 		func() error {
 			if own == "" {
 				return nil
@@ -658,11 +660,21 @@ func bindFile(source string, writable bool) error {
 	return setAttr(target, set, false)
 }
 
+// scratchOpts are the options of a tmpfs of the space's own, on a machine of
+// memory bytes (Spec.Memory).
+func scratchOpts(memory uint64) string {
+	opts := "mode=1777"
+	if memory > 0 {
+		opts += ",size=" + strconv.FormatUint(memory/2, 10)
+	}
+	return opts
+}
+
 // buildDev fills the space's /dev: the container's null, zero, full,
 // random, urandom and tty nodes, a machine's kvm and a person's machine's
 // net/tun, a terminal instance of its own with its ptmx, its own /dev/shm,
 // and the usual links into /proc.
-func buildDev(machine, tun bool) error {
+func buildDev(machine, tun bool, memory uint64) error {
 	nodes := devices
 	if machine {
 		nodes = append(append([]string{}, devices...), machineDevice)
@@ -700,7 +712,7 @@ func buildDev(machine, tun bool) error {
 	if err := mount("devpts", Root+"/dev/pts", "devpts", unix.MS_NOSUID|unix.MS_NOEXEC, "newinstance,ptmxmode=0666,mode=0620"); err != nil {
 		return err
 	}
-	if err := mount("space-shm", Root+"/dev/shm", "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "mode=1777"); err != nil {
+	if err := mount("space-shm", Root+"/dev/shm", "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, scratchOpts(memory)); err != nil {
 		return err
 	}
 	for name, to := range map[string]string{"ptmx": "pts/ptmx", "fd": "/proc/self/fd", "stdin": "/proc/self/fd/0",

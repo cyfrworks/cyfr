@@ -23,8 +23,7 @@ import (
 // KVM (vm.KVM) and tun (tunDevice), the image carries the guest
 // (vm.Firecracker, vm.Kernel), its guard routes a person's VM (the hello's
 // machines member, guard.Client.Machines), and a first session in a VM
-// fits rest beside the floor: a session's allowance and the VM's own,
-// which follows the guest's size, rest at most 8 GiB (machineGuest). Each
+// fits rest beside the floor: a session's allowance and the VM's own. Each
 // device is read by its numbers, as docker-compose.yml gives /dev/null at
 // a path whose device the machine lacks, by the bits a VMM's own open
 // needs, and opened: a VMM opens KVM through its group, which is never
@@ -87,7 +86,7 @@ func (s *server) wallOf() (string, string) {
 	if why := s.guard.Machines(); why != "" {
 		return protocol.WallLacking, why
 	}
-	if need := admission.Allowance(admission.Session) + admission.MachineBytes(s.machineGuest()); s.rest < need {
+	if need := admission.Allowance(admission.Session) + admission.MachineBytes; s.rest < need {
 		return protocol.WallNoRoom, "a first session in a VM, " + describeBytes(need) + ", does not fit the work pool's " + describeBytes(s.rest) + " beside the floor"
 	}
 	return protocol.WallGiven, ""

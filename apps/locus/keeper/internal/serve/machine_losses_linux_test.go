@@ -91,7 +91,7 @@ func TestAnEndedVMsChargeIsFrozenUntilItsRelease(t *testing.T) {
 	k.session(t, "s1", "ath_a", "vlt_a1", nil)
 	m := k.machineOfAthanor("ath_a")
 	held := k.usedNow()
-	if want := admission.Allowance(admission.Session) + admission.MachineBytes(k.s.machineGuest()); held != want {
+	if want := admission.Allowance(admission.Session) + admission.MachineBytes; held != want {
 		t.Fatalf("a first start holds %d, want %d", held, want)
 	}
 	k.guard.mu.Lock()

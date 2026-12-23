@@ -12,9 +12,6 @@ import (
 )
 
 // inVM is a session of athanor's placed in its VM m.
-// testGuest is the tests' VMs' memory, whose own allowance is 370 MiB.
-const testGuest = 1536 * mib
-
 func inVM(m *Entry, subject string) *Entry {
 	e := session(m.Athanor, subject)
 	e.Machine = m
@@ -30,7 +27,7 @@ func used(l *Ledger, s float64) uint64 { return l.used(l.inFloor(), at(s)) }
 func TestAFirstSessionInAVMReservesItsAllowanceAndTheVMsOwn(t *testing.T) {
 	work := uint64(4096 * mib)
 	l := New(work, false)
-	m := NewMachine("backends", "ath_a", testGuest, nil)
+	m := NewMachine("backends", "ath_a", nil)
 	a := inVM(m, "p1")
 	if ev := l.Place(a, at(0)); !slices.Equal(ev.Admitted, []*Entry{a}) {
 		t.Fatalf("admitted %v, want the session alone: a VM is never answered placed", ev.Admitted)
@@ -38,7 +35,7 @@ func TestAFirstSessionInAVMReservesItsAllowanceAndTheVMsOwn(t *testing.T) {
 	if !m.Admitted() {
 		t.Fatal("the VM was not admitted with its first session")
 	}
-	if got, want := used(l, 0), 384*mib+MachineBytes(testGuest); got != want {
+	if got, want := used(l, 0), 384*mib+MachineBytes; got != want {
 		t.Fatalf("a booting VM's first start holds %d, want %d", got, want)
 	}
 	// The VMM starts at 1 s and reads 200 MiB; the session spawns at 2 s
@@ -48,7 +45,7 @@ func TestAFirstSessionInAVMReservesItsAllowanceAndTheVMsOwn(t *testing.T) {
 	l.Read(m, 200*mib, false, 0, at(1))
 	l.Spawned(a, at(2))
 	l.Read(a, 90*mib, false, 0, at(2))
-	if got, want := used(l, 5), 384*mib+MachineBytes(testGuest); got != want {
+	if got, want := used(l, 5), 384*mib+MachineBytes; got != want {
 		t.Fatalf("during both allowances' time the VM holds %d, want %d", got, want)
 	}
 	// Past the VM's own allowance (11 s) only the session's is held.
@@ -83,7 +80,7 @@ func TestAFirstSessionInAVMReservesItsAllowanceAndTheVMsOwn(t *testing.T) {
 // at its admission and its allowance, never the VM's own again.
 func TestASecondSessionJoinsItsVMsCharge(t *testing.T) {
 	l := New(4096*mib, false)
-	m := NewMachine("backends", "ath_a", testGuest, nil)
+	m := NewMachine("backends", "ath_a", nil)
 	a := inVM(m, "p1")
 	spawned(t, l, a, 0, 80*mib)
 	l.Spawned(m, at(0))
@@ -107,7 +104,7 @@ func TestASecondSessionJoinsItsVMsCharge(t *testing.T) {
 // ceiling is refused a start in their VM as they would be on the host.
 func TestAPersonAtTheirCeilingIsRefusedAStartInTheirVM(t *testing.T) {
 	l := New(8192*mib, false)
-	m := NewMachine("backends", "ath_a", testGuest, nil)
+	m := NewMachine("backends", "ath_a", nil)
 	a := inVM(m, "p1")
 	a.AthanorMax = 1200 * mib
 	spawned(t, l, a, 0, 100*mib)
@@ -140,7 +137,7 @@ func TestAPersonAtTheirCeilingIsRefusedAStartInTheirVM(t *testing.T) {
 // refused; a VM that holds a session, or one a waiting start needs, is not.
 func TestAnIdleVMGivesWayToAStartAtAFullPool(t *testing.T) {
 	l := New(2048*mib, false)
-	m := NewMachine("backends", "ath_a", testGuest, "vm-a")
+	m := NewMachine("backends", "ath_a", "vm-a")
 	a := inVM(m, "p1")
 	spawned(t, l, a, 0, 100*mib)
 	l.Spawned(m, at(0))
@@ -181,7 +178,7 @@ func TestAnIdleVMGivesWayToAStartAtAFullPool(t *testing.T) {
 // another's.
 func TestARefusalCountsAPersonsVMAsTheirsBesideTheirSessions(t *testing.T) {
 	l := New(2048*mib, false)
-	m := NewMachine("backends", "ath_a", testGuest, nil)
+	m := NewMachine("backends", "ath_a", nil)
 	a, b := inVM(m, "p1"), inVM(m, "p2")
 	spawned(t, l, a, 0, 100*mib)
 	spawned(t, l, b, 0, 50*mib)
@@ -216,14 +213,14 @@ func TestARefusalCountsAPersonsVMAsTheirsBesideTheirSessions(t *testing.T) {
 // already admitted needs its allowance alone.
 func TestABootingStartNeedsTheVMsOwnRoomBesideItsAllowance(t *testing.T) {
 	small := New(600*mib, false)
-	if ev := small.Place(inVM(NewMachine("backends", "ath_a", testGuest, nil), "p1"), at(0)); len(ev.Refused) != 1 {
+	if ev := small.Place(inVM(NewMachine("backends", "ath_a", nil), "p1"), at(0)); len(ev.Refused) != 1 {
 		t.Fatalf("a booting start no pool of 600 MiB holds was not refused at once: %+v", ev)
 	}
 	l := New(1150*mib, false)
 	held := session("ath_b", "q1")
 	spawned(t, l, held, 0, 500*mib)
 	l.Read(held, 500*mib, false, 0, at(20))
-	m := NewMachine("backends", "ath_a", testGuest, nil)
+	m := NewMachine("backends", "ath_a", nil)
 	boot := inVM(m, "p1")
 	if ev := l.Place(boot, at(20)); len(ev.Admitted) != 0 {
 		t.Fatalf("a booting start was admitted with %d free beside its %d: %+v", free(l, 20), boot.startNeed(), ev)
@@ -236,12 +233,12 @@ func TestABootingStartNeedsTheVMsOwnRoomBesideItsAllowance(t *testing.T) {
 	// person's booting start does not.
 	join := inVM(m, "p2")
 	admitted(t, l.Place(join, at(22)), join)
-	other := inVM(NewMachine("backends", "ath_c", testGuest, nil), "r1")
+	other := inVM(NewMachine("backends", "ath_c", nil), "r1")
 	if ev := l.Place(other, at(22)); len(ev.Admitted) != 0 {
 		t.Fatalf("another person's booting start was admitted: %+v", ev)
-	} // The VM's own allowance follows its guest's size.
-	if got, want := inVM(NewMachine("backends", "ath_d", 8192*mib, nil), "s1").startNeed(), uint64((384+500)*mib); got != want {
-		t.Fatalf("a booting start of an 8 GiB guest needs %d, want %d", got, want)
+	}
+	if got, want := inVM(NewMachine("backends", "ath_d", nil), "s1").startNeed(), uint64((384+340)*mib); got != want {
+		t.Fatalf("a booting start needs %d, want %d", got, want)
 	}
 }
 
@@ -251,14 +248,14 @@ func TestABootingStartNeedsTheVMsOwnRoomBesideItsAllowance(t *testing.T) {
 // allowances alone. Its charge counts toward its person's ceiling as any
 // VM's does.
 func TestAVMPlacedAloneNeedsItsOwnAndCountsToItsPersonsCeiling(t *testing.T) {
-	own := MachineBytes(testGuest)
-	if ev := New(own-mib, false).Place(NewMachine("backends", "ath_a", testGuest, nil), at(0)); len(ev.Refused) != 1 {
+	own := MachineBytes
+	if ev := New(own-mib, false).Place(NewMachine("backends", "ath_a", nil), at(0)); len(ev.Refused) != 1 {
 		t.Fatalf("a VM no pool of W holds was not refused at once: %+v", ev)
 	}
 	l := New(own+383*mib, false)
 	held := session("ath_b", "q1")
 	spawned(t, l, held, 0, 384*mib)
-	m := NewMachine("backends", "ath_a", testGuest, nil)
+	m := NewMachine("backends", "ath_a", nil)
 	if ev := l.Place(m, at(1)); len(ev.Admitted) != 0 {
 		t.Fatalf("a VM was admitted with %d free beside its own %d: %+v", free(l, 1), own, ev)
 	}
@@ -276,7 +273,7 @@ func TestAVMPlacedAloneNeedsItsOwnAndCountsToItsPersonsCeiling(t *testing.T) {
 	// Its person's ceiling: a session of theirs on the host that would fit
 	// beside nothing is refused beside the VM.
 	l2 := New(8192*mib, false)
-	m2 := NewMachine("backends", "ath_c", testGuest, nil)
+	m2 := NewMachine("backends", "ath_c", nil)
 	admitted(t, l2.Place(m2, at(0)), m2)
 	capped := session("ath_c", "r1")
 	capped.AthanorMax = own + 100*mib
@@ -291,7 +288,7 @@ func TestAVMPlacedAloneNeedsItsOwnAndCountsToItsPersonsCeiling(t *testing.T) {
 // own, holds its 384 MiB above what the VM read then.
 func TestALaterStartHoldsTheReadingAtItsOwnAdmission(t *testing.T) {
 	l := New(8192*mib, false)
-	m := NewMachine("backends", "ath_a", testGuest, nil)
+	m := NewMachine("backends", "ath_a", nil)
 	z := inVM(m, "p0")
 	spawned(t, l, z, 0, 50*mib)
 	l.Spawned(m, at(0))
@@ -329,7 +326,7 @@ func TestTheSameStartsOnTheHostHoldAsInTheVM(t *testing.T) {
 // later start in a VM holds (@Fable3's, 4742 fail 3).
 func TestAnotherPersonIsNotAdmittedIntoALaterStartsRoom(t *testing.T) {
 	l := New((1450+384+300)*mib, false)
-	m := NewMachine("backends", "ath_a", testGuest, nil)
+	m := NewMachine("backends", "ath_a", nil)
 	z := inVM(m, "p0")
 	spawned(t, l, z, 0, 50*mib)
 	l.Spawned(m, at(0))
@@ -353,7 +350,7 @@ func TestAnotherPersonIsNotAdmittedIntoALaterStartsRoom(t *testing.T) {
 // lesser, is charged 1,000.
 func TestAVMsLesserReadingStaysAtItsLastCharge(t *testing.T) {
 	l := New(8192*mib, false)
-	m := NewMachine("backends", "ath_a", testGuest, nil)
+	m := NewMachine("backends", "ath_a", nil)
 	a := inVM(m, "p1")
 	spawned(t, l, a, 0, 50*mib)
 	l.Spawned(m, at(0))
@@ -372,7 +369,7 @@ func TestAVMsLesserReadingStaysAtItsLastCharge(t *testing.T) {
 // at their ceiling is told their VM holds what it holds.
 func TestARefusalCountsThePersonsVMAtRestAsTheirs(t *testing.T) {
 	l := New(8192*mib, false)
-	m := NewMachine("backends", "ath_a", testGuest, nil)
+	m := NewMachine("backends", "ath_a", nil)
 	z := inVM(m, "p0")
 	spawned(t, l, z, 0, 50*mib)
 	l.Spawned(m, at(0))
@@ -398,10 +395,10 @@ func TestARefusalCountsThePersonsVMAtRestAsTheirs(t *testing.T) {
 // holdings may carry (Prima.LocusPool.read_held refuses any other).
 func TestARefusalNamesAVMPlacedAloneAsTheirComputer(t *testing.T) {
 	l := New(8192*mib, false)
-	m := NewMachine("backends", "ath_a", testGuest, nil)
+	m := NewMachine("backends", "ath_a", nil)
 	admitted(t, l.Place(m, at(0)), m)
 	b := inVM(m, "p1")
-	b.AthanorMax = MachineBytes(testGuest)
+	b.AthanorMax = MachineBytes
 	ev := l.Place(b, at(1))
 	if len(ev.Admitted) != 0 {
 		t.Fatalf("a start past its person's ceiling was admitted: %+v", ev)
@@ -424,7 +421,7 @@ func TestARefusalNamesAVMPlacedAloneAsTheirComputer(t *testing.T) {
 // starts on the host hold 384 twice.
 func TestTwoStartsInARunningVMHoldBothAllowances(t *testing.T) {
 	l := New(8192*mib, false)
-	m := NewMachine("backends", "ath_a", testGuest, nil)
+	m := NewMachine("backends", "ath_a", nil)
 	z := inVM(m, "p0")
 	spawned(t, l, z, 0, 50*mib)
 	l.Spawned(m, at(0))
@@ -445,8 +442,8 @@ func TestTwoStartsInARunningVMHoldBothAllowances(t *testing.T) {
 // it is at rest from then, so the VM that has rested longer is asked first.
 func TestAHeldVMIsNotAtRestAndRestsFromItsLetGo(t *testing.T) {
 	l := New(4096*mib, false)
-	a := NewMachine("backends", "ath_a", testGuest, "vm-a")
-	b := NewMachine("backends", "ath_b", testGuest, "vm-b")
+	a := NewMachine("backends", "ath_a", "vm-a")
+	b := NewMachine("backends", "ath_b", "vm-b")
 	for i, m := range []*Entry{a, b} {
 		s := inVM(m, "p1")
 		spawned(t, l, s, float64(i), 100*mib)
@@ -489,8 +486,7 @@ func TestAHeldVMIsNotAtRestAndRestsFromItsLetGo(t *testing.T) {
 // VM released, free is what it was before the first boot.
 func TestTheLedgerOfAPersonsVMBesideTheFloor(t *testing.T) {
 	work := uint64(1536 * mib)
-	guest := work - FloorBytes
-	first := Allowance(Session) + MachineBytes(guest)
+	first := Allowance(Session) + MachineBytes
 	l := New(work, true)
 	floor := runner("runtime")
 	spawned(t, l, floor, 0, 30*mib)
@@ -518,7 +514,7 @@ func TestTheLedgerOfAPersonsVMBesideTheFloor(t *testing.T) {
 
 	// A first session boots the person's VM: it holds a session's
 	// allowance and the VM's own, then the VM's reading alone.
-	m := NewMachine("backends", "ath_a", guest, "vm-a")
+	m := NewMachine("backends", "ath_a", "vm-a")
 	a := inVM(m, "p1")
 	places = append(places, m, a)
 	admitted(t, l.Place(a, at(1)), a)
@@ -547,7 +543,7 @@ func TestTheLedgerOfAPersonsVMBesideTheFloor(t *testing.T) {
 	// Pressure: another person's first start does not fit beside the VM
 	// while its sessions live, is refused at the wait's end, and the busy
 	// VM is never asked to give way.
-	o := NewMachine("backends", "ath_b", guest, "vm-b")
+	o := NewMachine("backends", "ath_b", "vm-b")
 	c := inVM(o, "q1")
 	if ev := l.Place(c, at(26)); len(ev.Admitted) != 0 || len(ev.GiveWay) != 0 {
 		t.Fatalf("another person's start beside a busy VM: %+v", ev)
@@ -590,12 +586,12 @@ func TestTheLedgerOfAPersonsVMBesideTheFloor(t *testing.T) {
 // computer or its sessions, is in the asking person's account.
 func TestARefusalHoldsAnotherPersonsComputerInOthersAlone(t *testing.T) {
 	l := New(2048*mib, false)
-	ma := NewMachine("backends", "ath_a", testGuest, nil)
+	ma := NewMachine("backends", "ath_a", nil)
 	a := inVM(ma, "pa")
 	spawned(t, l, a, 0, 100*mib)
 	l.Spawned(ma, at(0))
 	l.Read(ma, 900*mib, false, 0, at(20))
-	mb := NewMachine("backends", "ath_b", testGuest, nil)
+	mb := NewMachine("backends", "ath_b", nil)
 	b := inVM(mb, "pb")
 	spawned(t, l, b, 20, 60*mib)
 	l.Spawned(mb, at(20))
@@ -625,7 +621,7 @@ func TestARefusalHoldsAnotherPersonsComputerInOthersAlone(t *testing.T) {
 // allowance as its bytes now.
 func TestAComputersDayMeasuresItsUseNotItsStartsRoom(t *testing.T) {
 	l := New(4096*mib, false)
-	m := NewMachine("backends", "ath_a", testGuest, nil)
+	m := NewMachine("backends", "ath_a", nil)
 	a := inVM(m, "pa")
 	admitted(t, l.Place(a, at(0)), a)
 	l.Spawned(m, at(0))
@@ -653,7 +649,7 @@ func TestAComputersDayMeasuresItsUseNotItsStartsRoom(t *testing.T) {
 // session released first, the person's counters are still its charge.
 func TestAnEndingComputersCounterHoldsItsChargeUntilItsRelease(t *testing.T) {
 	l := New(4096*mib, false)
-	m := NewMachine("backends", "ath_a", testGuest, nil)
+	m := NewMachine("backends", "ath_a", nil)
 	a := inVM(m, "pa")
 	admitted(t, l.Place(a, at(0)), a)
 	l.Spawned(m, at(0))
@@ -676,7 +672,7 @@ func TestAnEndingComputersCounterHoldsItsChargeUntilItsRelease(t *testing.T) {
 // its VM's charge, in the asking person's account, takes nothing from them.
 func TestARefusalsOthersAreTheOthersChargesAlone(t *testing.T) {
 	l := New(4096*mib, false)
-	m := NewMachine("backends", "ath_a", testGuest, nil)
+	m := NewMachine("backends", "ath_a", nil)
 	a := inVM(m, "pa")
 	admitted(t, l.Place(a, at(0)), a)
 	l.Spawned(m, at(0))
@@ -694,5 +690,140 @@ func TestARefusalsOthersAreTheOthersChargesAlone(t *testing.T) {
 	}
 	if h := ev.Refused[0].Held; h.Others != 200*mib {
 		t.Fatalf("the neighbour is charged 200 MiB, and the refusal says others hold %d MiB: %+v", h.Others/mib, h)
+	}
+}
+
+// running is a person's VM with a session in it, its starts' time past at
+// 20 s and its reading bytes.
+func running(t *testing.T, l *Ledger, athanor string, bytes uint64) *Entry {
+	t.Helper()
+	m := NewMachine("backends", athanor, "vm-"+athanor)
+	e := inVM(m, "p-"+athanor)
+	admitted(t, l.Place(e, at(0)), e)
+	l.Spawned(m, at(0))
+	l.Spawned(e, at(0))
+	l.Read(m, bytes, false, 0, at(20))
+	return m
+}
+
+// A VM grows by its ask, once what it asks to hold fits beside every
+// charge: it is charged that for a start's allowance's time, then its
+// reading, and may hold it still. Less it may hold at once.
+func TestAVMGrowsToWhatItAsksAndIsChargedByItsReadingAfter(t *testing.T) {
+	l := New(4096*mib, false)
+	m := running(t, l, "ath_a", 400*mib)
+	if got, want := m.Room(), 384*mib+MachineBytes; got != want {
+		t.Fatalf("a VM started with one session may hold %d, want its start's %d", got, want)
+	}
+	if ev := l.Grow(m, 2048*mib, at(20)); !slices.Equal(ev.Settled, []*Entry{m}) || m.Room() != 2048*mib {
+		t.Fatalf("an ask there is room for: %+v, may hold %d", ev, m.Room())
+	}
+	if got := used(l, 29); got != 2048*mib {
+		t.Fatalf("while its programs take what it was given the VM is charged %d", got)
+	}
+	l.Read(m, 500*mib, false, 0, at(30.5))
+	if got := used(l, 30.5); got != 500*mib {
+		t.Fatalf("after its time the VM is charged %d, want its reading", got)
+	}
+	if ev := l.Grow(m, 1024*mib, at(31)); !slices.Equal(ev.Settled, []*Entry{m}) || m.Room() != 1024*mib || used(l, 31) != 500*mib {
+		t.Fatalf("giving back: %+v, may hold %d, charged %d", ev, m.Room(), used(l, 31))
+	}
+}
+
+// Growth is running work's: it is settled ahead of a start that waits, by
+// what no one holds, and never by what another's work does.
+func TestAVMGrowsAheadOfAStartAndNeverIntoAnothersRoom(t *testing.T) {
+	l := New(2048*mib, false)
+	m := running(t, l, "ath_a", 500*mib)
+	other := running(t, l, "ath_b", 900*mib)
+	waits := inVM(NewMachine("backends", "ath_c", nil), "p1")
+	if ev := l.Place(waits, at(20)); len(ev.Admitted) != 0 {
+		t.Fatalf("a start with %d free was admitted", free(l, 20))
+	}
+	if ev := l.Grow(m, 1050*mib, at(20)); !slices.Equal(ev.Settled, []*Entry{m}) || m.Room() != 1050*mib || len(ev.Admitted) != 0 {
+		t.Fatalf("growth beside a waiting start: %+v, may hold %d", ev, m.Room())
+	}
+	// Less than a step of growth is free, and the other's room stands.
+	if ev := l.Grow(m, 1600*mib, at(21)); len(ev.Settled) != 0 || m.Room() != 1050*mib {
+		t.Fatalf("growth into another person's room: %+v, may hold %d", ev, m.Room())
+	}
+	if got := l.charge(other, at(21)); got != 900*mib {
+		t.Fatalf("the other person's VM is charged %d", got)
+	}
+}
+
+// What another person's running programs were let hold is theirs though they
+// do not hold it yet; a VM at rest has none to take it, and leaves it.
+func TestAVMGrowsBesideWhatAnotherMayHoldNotWhatItHolds(t *testing.T) {
+	l := New(4096*mib, false)
+	m := running(t, l, "ath_a", 500*mib)
+	other := running(t, l, "ath_b", 400*mib)
+	l.Grow(other, 1500*mib, at(20))
+	l.Read(m, 500*mib, false, 0, at(35))
+	l.Read(other, 400*mib, false, 0, at(35))
+	if ev := l.Grow(m, 4096*mib, at(35)); len(ev.Settled) != 1 || m.Room() != 4096*mib-1500*mib-GrowSpareBytes {
+		t.Fatalf("beside a VM that may hold 1,500 MiB and holds 400: %+v, may hold %d", ev, m.Room())
+	}
+	for _, e := range slices.Clone(l.admitted) {
+		if e.Machine == other {
+			l.Drop(e, at(35))
+		}
+	}
+	if ev := l.Grow(m, 4096*mib-400*mib-GrowSpareBytes, at(35)); len(ev.Settled) != 1 || m.Room() != 4096*mib-400*mib-GrowSpareBytes {
+		t.Fatalf("beside a VM at rest that holds 400 MiB: %+v, may hold %d", ev, m.Room())
+	}
+}
+
+// Where there is not room for all a VM asks, it may hold as much more as
+// there is.
+func TestAVMGrowsByWhatThereIs(t *testing.T) {
+	l := New(2048*mib, false)
+	m := running(t, l, "ath_a", 500*mib)
+	running(t, l, "ath_b", 1000*mib)
+	if ev := l.Grow(m, 1600*mib, at(20)); len(ev.Settled) != 1 || m.Room() != 1048*mib-GrowSpareBytes {
+		t.Fatalf("growth past what is free: %+v, may hold %d, want all the other leaves but the pool's own", ev, m.Room())
+	}
+}
+
+// With no room, idle work is asked to give way, and the VM grows once it
+// has.
+func TestIdleWorkGivesWayToAVMThatGrows(t *testing.T) {
+	l := New(2048*mib, false)
+	m := running(t, l, "ath_a", 1000*mib)
+	idle := NewMachine("backends", "ath_b", "vm-b")
+	last := inVM(idle, "p2")
+	l.Read(m, 1000*mib, false, 0, at(20))
+	admitted(t, l.Place(last, at(20)), last)
+	l.Spawned(idle, at(20))
+	l.Spawned(last, at(20))
+	l.Read(idle, 1000*mib, false, 0, at(21))
+	l.Drop(last, at(22))
+	if ev := l.Grow(m, 1800*mib, at(31)); len(ev.Settled) != 1 || m.Room() != 1048*mib-GrowSpareBytes {
+		t.Fatalf("growth with 48 MiB free: %+v, may hold %d", ev, m.Room())
+	}
+	if ev := l.Grow(m, 1800*mib, at(31)); len(ev.Settled) != 0 || !slices.Equal(ev.GiveWay, []*Entry{idle}) {
+		t.Fatalf("growth in a full pool: %+v, want the idle VM asked to give way", ev)
+	}
+	l.Ending(idle, at(31))
+	if ev := l.Drop(idle, at(33)); !slices.Equal(ev.Settled, []*Entry{m}) || m.Room() != 1800*mib {
+		t.Fatalf("once the idle VM has gone: %+v, may hold %d", ev, m.Room())
+	}
+}
+
+// An ask no room comes for is settled once a start would be refused, and
+// changes nothing.
+func TestAnAskNoRoomComesForLeavesTheVMWhatItCouldHold(t *testing.T) {
+	l := New(1500*mib, false)
+	m := running(t, l, "ath_a", 700*mib)
+	running(t, l, "ath_b", 760*mib)
+	before := m.Room()
+	if ev := l.Grow(m, 1400*mib, at(20)); len(ev.Settled) != 0 {
+		t.Fatalf("an ask with 40 MiB free: %+v", ev)
+	}
+	if ev := l.Tick(at(20 + RoomWait.Seconds() - 1)); len(ev.Settled) != 0 {
+		t.Fatalf("within the wait: %+v", ev)
+	}
+	if ev := l.Tick(at(20 + RoomWait.Seconds())); !slices.Equal(ev.Settled, []*Entry{m}) || m.Room() != before {
+		t.Fatalf("at the wait's end: %+v, may hold %d, want %d", ev, m.Room(), before)
 	}
 }

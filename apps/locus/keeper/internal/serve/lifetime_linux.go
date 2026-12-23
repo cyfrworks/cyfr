@@ -124,7 +124,7 @@ func (s *server) endMachines() {
 
 // giveWay ends an idle VM the admission asked room of.
 func (s *server) giveWay(m *machine) {
-	s.endMachine(m, "it held no session, and a start needs its room")
+	s.endMachine(m, "it held no session, and other work needs its room")
 }
 
 // endIdleMachines ends every VM idle for machineIdleFor, of those at rest

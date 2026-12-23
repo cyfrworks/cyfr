@@ -88,7 +88,7 @@ func TestAPersonsSessionsRunInTheirOwnVM(t *testing.T) {
 	k.s.mu.Lock()
 	used := k.s.ledger.Report("backends", 0, now()).Used
 	k.s.mu.Unlock()
-	if want := 2*(2*384<<20+admission.MachineBytes(k.s.machineGuest())) - 384<<20; used != want {
+	if want := 2*(2*384<<20+admission.MachineBytes) - 384<<20; used != want {
 		t.Fatalf("the pool holds %d, want two VMs' charges %d", used, want)
 	}
 }
@@ -621,12 +621,8 @@ func TestTheWallIsGivenOnlyWhereAFirstSessionInAVMFits(t *testing.T) {
 	wallSeams(t)
 	guestFiles = files
 	openDevice = func(string) error { return nil }
-	// The least rest, by whole MiB, that holds a first session and its VM's
-	// own allowance, which follows the guest's size, that same rest.
-	fits := admission.Allowance(admission.Session) + admission.MachineBaseBytes
-	for fits < admission.Allowance(admission.Session)+admission.MachineBytes(fits) {
-		fits += 1 << 20
-	}
+	// The least rest that holds a first session and its VM's own allowance.
+	fits := admission.Allowance(admission.Session) + admission.MachineBytes
 	base := func() *server {
 		s := &server{cfg: Config{Kept: &home.Kept{Root: dev}}, rest: fits, guard: &fakeRouteGuard{}}
 		s.roles = []*role{{spec: RoleSpec{Name: "backends", Kept: true}}}

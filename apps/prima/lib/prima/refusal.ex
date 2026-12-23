@@ -1067,10 +1067,9 @@ defmodule Prima.Refusal do
   # Work the machine ended for memory, by the cause the kernel's counts
   # gave: its own cap, a limit above it, or one of the two where the
   # counts cannot say which. A limit above it is the memory it shares: all
-  # of CYFR's work, or a person's computer, whose programs share at most
-  # Prima.LocusPool.guest_bytes/1 on a machine with room for more, so its
-  # sentence names neither. `what` is the work as the person knows it, a
-  # sentence's subject.
+  # of CYFR's work, or a person's computer, which had grown as far as it may
+  # or found no room to grow, so its sentence names neither. `what` is the
+  # work as the person knows it, a sentence's subject.
   defp row({:memory, what, :cap}) when is_binary(what),
     do:
       {:unavailable,

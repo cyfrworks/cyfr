@@ -114,14 +114,15 @@
 // needs, what is free, the charges of its own athanor's places (the
 // subject only of places of the asking role) and the sum of all others'.
 // A session's place may carry `athanor_max_bytes`, the ceiling of its
-// athanor's sessions here, which it is admitted within.
+// athanor's sessions here, which it is admitted within; where each person's
+// sessions run in a VM of their own, a VM made next grows to it at most.
 //
 // A spawn names no bound: the keeper sets each one's by its place's kind
 // (admission.LimitsOf), a build's memory fixed, a runner's and a session's
-// half of W, never under its least, each with its class's processors, a
-// runner's those the keeper was given for its runners
-// (LOCUS_<NAME>_RUNNER_PROCESSORS), and a spawn
-// carrying `memory_bytes` or `cpu_quota` is refused as CodeBadRequest. The
+// half of W, never under its least, or a session's on its person's own
+// machine all of W, each with its class's processors, a runner's those the
+// keeper was given for its runners (LOCUS_<NAME>_RUNNER_PROCESSORS), and a
+// spawn carrying `memory_bytes` or `cpu_quota` is refused as CodeBadRequest. The
 // keeper puts the command in a cgroup of its own limited to that many bytes
 // with no swap, so its processes, the pages of what it writes to a tmpfs
 // home and the kernel memory charged to it never exceed the bound

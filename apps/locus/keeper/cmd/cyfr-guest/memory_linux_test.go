@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package main
+
+import "testing"
+
+const (
+	mib = uint64(1) << 20
+	gib = 1024 * mib
+)
+
+// at is a machine of total memory whose programs hold group, and all else
+// 100 MiB.
+func at(total, group uint64) held {
+	return held{total: total, free: total - group - 100*mib, group: group}
+}
+
+// machine is one of 8 GiB that may hold room.
+func machine(room uint64) *memory { return &memory{ceiling: 8 * gib, reserved: 100 * mib, room: room} }
+
+// A program that nears what its machine may hold is slowed no longer than
+// this process takes to wake: it is let on to all the machine may hold,
+// more is asked for, and nothing is stopped while the host has not
+// answered, however far past it the program is.
+func TestAProgramIsNotStoppedWhileMoreIsAskedFor(t *testing.T) {
+	m := machine(1 * gib)
+	calm, ask, _ := m.step(at(4*gib, 400*mib), false)
+	if ask != 0 || calm.high != 1*gib-alarmAhead-100*mib {
+		t.Fatalf("a program far from the bound: high %d MiB, an ask of %d", calm.high/mib, ask/mib)
+	}
+	for _, group := range []uint64{800 * mib, 2 * gib} {
+		m := machine(1 * gib)
+		b, ask, _ := m.step(at(4*gib, group), false)
+		if b.high != 1*gib-100*mib {
+			t.Fatalf("at %d MiB: high %d MiB, want all it may hold", group/mib, b.high/mib)
+		}
+		if b.max < 3*gib {
+			t.Fatalf("at %d MiB a program is stopped at %d", group/mib, b.max/mib)
+		}
+		if used := group + 100*mib; ask < used+askAhead {
+			t.Fatalf("at %d MiB used it asks for %d", used/mib, ask/mib)
+		}
+	}
+}
+
+// One ask stands at a time, and never beyond the ceiling.
+func TestAnAskIsMadeOnceAndNeverPastTheCeiling(t *testing.T) {
+	m := machine(7 * gib)
+	if _, ask, _ := m.step(at(8*gib, 7*gib), false); ask != 8*gib {
+		t.Fatalf("near the ceiling it asks for %d MiB", ask/mib)
+	}
+	if _, ask, _ := m.step(at(8*gib, 7*gib), true); ask != 0 {
+		t.Fatal("it asked again before it was answered")
+	}
+}
+
+// Where the host has no more, the machine is held to what it could hold
+// already and nothing it holds is taken; it asks again each second, and is
+// held so no longer once it is given more or no longer needs it.
+func TestAMachineRefusedMoreIsHeldToWhatItCouldHold(t *testing.T) {
+	refused := func() *memory {
+		m := machine(1 * gib)
+		h := at(4*gib, 900*mib)
+		m.step(h, false)
+		m.answered(1*gib, h)
+		return m
+	}
+	m := refused()
+	if b, ask, _ := m.step(at(4*gib, 900*mib), false); b.max != 1*gib-100*mib || ask != 0 {
+		t.Fatalf("refused: stopped at %d MiB, an ask of %d", b.max/mib, ask/mib)
+	}
+	if _, ask, _ := m.step(at(4*gib, 900*mib), true); ask == 0 {
+		t.Fatal("it did not ask again after a second")
+	}
+	m.answered(2*gib, at(4*gib, 900*mib))
+	if b, _, _ := m.step(at(4*gib, 900*mib), false); b.max < 3*gib {
+		t.Fatalf("given more it is still stopped at %d MiB", b.max/mib)
+	}
+	m = refused()
+	if b, _, _ := m.step(at(4*gib, 300*mib), false); b.max < 3*gib {
+		t.Fatalf("its programs grown small it is still stopped at %d MiB", b.max/mib)
+	}
+	// Free pages on their way to the host are neither free nor held.
+	m = refused()
+	reporting := at(4*gib, 900*mib)
+	reporting.free -= 128 * mib
+	if b, _, _ := m.step(reporting, false); b.max < 900*mib {
+		t.Fatalf("while free pages are reported a program holding 900 MiB is stopped at %d", b.max/mib)
+	}
+	// It may hold more than it was let when it is refused.
+	m = machine(1 * gib)
+	h := at(4*gib, 2*gib)
+	m.step(h, false)
+	m.answered(1*gib, h)
+	if b, _, _ := m.step(h, false); b.max < h.group {
+		t.Fatalf("a refusal takes what is held: %d MiB of %d", b.max/mib, h.group/mib)
+	}
+}
+
+// What programs no longer hold is given back once it has lain unused for
+// three seconds, less what the next ones may take at once.
+func TestWhatLiesUnusedIsGivenBack(t *testing.T) {
+	m := machine(6 * gib)
+	h := at(8*gib, 500*mib)
+	for second := 1; ; second++ {
+		_, ask, _ := m.step(h, true)
+		if second < calmTicks && ask != 0 {
+			t.Fatalf("given back after %d s", second)
+		}
+		if second == calmTicks {
+			if ask != 1024*mib {
+				t.Fatalf("it asks to hold %d MiB, using 600", ask/mib)
+			}
+			break
+		}
+	}
+	m.answered(1024*mib, h)
+	for i := 0; i < 2*calmTicks; i++ {
+		if _, ask, _ := m.step(h, true); ask != 0 {
+			t.Fatalf("at rest it asks again, for %d MiB", ask/mib)
+		}
+	}
+}
+
+// Programs wait for memory they may hold and the host has not yet plugged,
+// slowed short of the last of what is there.
+func TestProgramsWaitForWhatIsNotYetPlugged(t *testing.T) {
+	m := machine(6 * gib)
+	b, _, plugging := m.step(at(4*gib, 3700*mib), false)
+	if !plugging || b.high+100*mib >= 4*gib-leastFree(4*gib) || b.max+100*mib != 4*gib-leastFree(4*gib) {
+		t.Fatalf("near the last of what is plugged: waits %t, high %d MiB, max %d", plugging, b.high/mib, b.max/mib)
+	}
+	whole := machine(8 * gib)
+	if b, _, plugging := whole.step(at(8*gib-100*mib, 7*gib), false); plugging || b.high != unbounded {
+		t.Fatalf("with all its memory plugged it waits %t, high %d", plugging, b.high)
+	}
+}
+
+// Near its ceiling, all its memory plugged, a machine's programs are held to
+// what it may hold and no less: one between the two would be slowed with
+// nothing asked for.
+func TestAMachineNearItsCeilingIsSlowedOnlyWhereItAsks(t *testing.T) {
+	for used := 5 * gib; used < 8*gib-300*mib; used += 16 * mib {
+		m := machine(8*gib - 256*mib)
+		b, ask, _ := m.step(at(8*gib-100*mib, used-100*mib), false)
+		if b.high+100*mib < used && ask == 0 {
+			t.Fatalf("holding %d MiB of %d its programs are slowed at %d and nothing is asked", used/mib, m.room/mib, b.high/mib)
+		}
+	}
+}
+
+// What the kernel sized by the memory it booted with it has by the ceiling.
+func TestTheKernelsLimitsFollowTheCeiling(t *testing.T) {
+	if got, err := scaled("11962\n", 1536*mib, 8*gib); err != nil || got != "63797" {
+		t.Fatalf("%q %v", got, err)
+	}
+	if got, err := scaled("17000\t22000\t34000\n", 2*gib, 8*gib); err != nil || got != "68000 88000 136000" {
+		t.Fatalf("%q %v", got, err)
+	}
+}

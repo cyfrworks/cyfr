@@ -512,6 +512,18 @@ func TestPoolAccountsNamesEveryPooledUidAndGid(t *testing.T) {
 	}
 }
 
+// --memory names, in bytes, what the pool is sized from in place of the
+// machine's own memory, which a person's machine is given more of later.
+func TestParseArgsMemory(t *testing.T) {
+	cfg, err := ParseArgs(strings.Fields(theRoles + " --memory 8000000000 -- run"))
+	if err != nil || cfg.Memory != 8000000000 {
+		t.Fatalf("%d, %v", cfg.Memory, err)
+	}
+	if cfg, err := ParseArgs(strings.Fields(theRoles + " -- run")); err != nil || cfg.Memory != 0 {
+		t.Fatalf("with none given: %d, %v", cfg.Memory, err)
+	}
+}
+
 // --resolver names the resolver a routed spawn's hosts are asked of: an
 // IPv4 address and port in their one form, or nothing, the namespace's own.
 func TestParseArgsResolver(t *testing.T) {

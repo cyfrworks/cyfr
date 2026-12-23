@@ -107,25 +107,20 @@ func LimitsOf(kind string, work, runner uint64) Limits {
 	return Limits{MemoryBytes: memory, Processors: processors}
 }
 
-// MachineBaseBytes and MachinePerGiBBytes make a person's VM's own
-// allowance beside its first session's (MachineBytes).
 const (
-	MachineBaseBytes   uint64 = 340 << 20
-	MachinePerGiBBytes uint64 = 20 << 20
+	// MachineBytes is a person's VM's own allowance beside its first
+	// session's (Prima.LocusPool's machine_bytes/0, which holds the
+	// measurements).
+	MachineBytes uint64 = 340 << 20
+	// MachineCeilingBytes is the most memory a person's VM may have where
+	// no setting says (Prima.LocusPool's machine_ceiling_bytes/0).
+	MachineCeilingBytes uint64 = 8 << 30
+	// GrowStepBytes is the least a VM is let grow by where there is not
+	// room for all it asks.
+	GrowStepBytes uint64 = 64 << 20
+	// GrowSpareBytes is what growth leaves of W: a program that is slowed
+	// at what its VM may hold still takes a little more (33 MiB measured),
+	// and at the pool group's own bound the kernel ends the largest VM
+	// whole.
+	GrowSpareBytes uint64 = 64 << 20
 )
-
-// GuestCeilingBytes is the most memory a person's VM's guest is given
-// (Prima.LocusPool's guest_bytes/1, which holds its reason).
-const GuestCeilingBytes uint64 = 8 << 30
-
-// GuestBytes is a person's VM's guest memory on a pool of rest bytes: all
-// of it, at most GuestCeilingBytes.
-func GuestBytes(rest uint64) uint64 { return min(rest, GuestCeilingBytes) }
-
-// MachineBytes is a person's VM's own allowance for a guest of guest bytes
-// (Prima.LocusPool's machine_bytes/1, which holds the measurements):
-// MachineBaseBytes, and MachinePerGiBBytes a GiB of the guest, by the
-// guest's whole MiB, so no guest's size overflows it.
-func MachineBytes(guest uint64) uint64 {
-	return MachineBaseBytes + MachinePerGiBBytes/1024*(guest>>20)
-}

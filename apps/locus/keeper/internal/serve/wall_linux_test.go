@@ -12,7 +12,6 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/logx"
 	"github.com/cyfr/locus/keeper/internal/protocol"
@@ -278,18 +277,17 @@ func TestAReportCarriesTheWallTheKeepersStartDecided(t *testing.T) {
 	}
 }
 
-// A person's VM is given the pool's rest at most 8 GiB, never under 128
-// MiB, and its own allowance and the wall's first session follow that
-// size: on a machine whose rest is 58 GiB its guest is 8 GiB and its own
-// allowance 500 MiB.
-func TestAPersonsVMIsGivenTheRestAtMostEightGiB(t *testing.T) {
-	for rest, want := range map[uint64]int{59322 << 20: 8192, 8192 << 20: 8192, 4792 << 20: 4792, 64 << 20: 128} {
-		s := &server{rest: rest}
-		if got := s.machineMiB(); got != want {
-			t.Errorf("a rest of %d MiB: a guest of %d MiB, want %d", rest>>20, got, want)
+// A person's VM may have the operator's ceiling, lower or higher than the
+// 8 GiB it may have where they set none, and never more than the pool's
+// rest nor less than 128 MiB.
+func TestAPersonsVMMayHaveTheOperatorsCeiling(t *testing.T) {
+	const gib = 1 << 30
+	for _, c := range []struct {
+		rest, set uint64
+		want      int
+	}{{58 * gib, 0, 8128}, {58 * gib, 4 * gib, 4032}, {58 * gib, 16 * gib, 16320}, {5 * gib, 0, 5056}, {5 * gib, 16 * gib, 5056}, {64 << 20, 0, 128}} {
+		if got := (&server{rest: c.rest, athanorMax: c.set}).machineCeiling(); got != c.want {
+			t.Errorf("a rest of %d MiB and a ceiling of %d: %d MiB, want %d", c.rest>>20, c.set>>20, got, c.want)
 		}
-	}
-	if own := admission.MachineBytes((&server{rest: 59322 << 20}).machineGuest()); own != 500<<20 {
-		t.Errorf("a VM's own allowance on a rest of 59,322 MiB is %d MiB, want 500", own>>20)
 	}
 }

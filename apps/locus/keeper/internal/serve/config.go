@@ -54,6 +54,11 @@ type Config struct {
 	// is given the host's guard's (guard.MachineNames): its namespace has
 	// none, and the 127.0.0.11 its spaces read is their own name sockets'.
 	Resolver string
+	// Memory is what the pool is sized from, in bytes, in place of the
+	// machine's own MemTotal and limit; 0 is those. A person's VM's keeper
+	// is given it: its machine grows to that memory, which is the one
+	// person's, so any session of theirs may hold all its pool.
+	Memory uint64
 }
 
 // RoleSpec is one --role: a process the keeper starts when its key is set,
@@ -170,7 +175,7 @@ func (n *nameFlags) Set(value string) error {
 }
 
 // Usage is the command line `serve` accepts.
-const Usage = "cyfr-locus serve --role <name>:<uid>:<port>:<pool>[:private][:kept] [--role …] [--self-role <name> …] --pool <name>:<first>-<last>:<relay|routed> [--pool …] --home-root <dir> [--kept-homes <dir>:<first>-<last>] --guard <socket> [--resolver <ipv4>:<port>] [-- <command> [args…]]"
+const Usage = "cyfr-locus serve --role <name>:<uid>:<port>:<pool>[:private][:kept] [--role …] [--self-role <name> …] --pool <name>:<first>-<last>:<relay|routed> [--pool …] --home-root <dir> [--kept-homes <dir>:<first>-<last>] --guard <socket> [--resolver <ipv4>:<port>] [--memory <bytes>] [-- <command> [args…]]"
 
 // ParseArgs parses the arguments after `serve`. Pools and roles may repeat:
 // pools with distinct names and disjoint ranges, roles with distinct names,
@@ -194,6 +199,7 @@ func ParseArgs(args []string) (Config, error) {
 	fs.StringVar(&kept, "kept-homes", "", "the kept-homes root and the uids its homes own, <dir>:<first>-<last>")
 	fs.StringVar(&cfg.Guard, "guard", "", "the socket of the island's egress guard's control")
 	fs.StringVar(&cfg.Resolver, "resolver", "", "the resolver a routed spawn's hosts are asked of, <ipv4>:<port>")
+	fs.Uint64Var(&cfg.Memory, "memory", 0, "the bytes the pool is sized from on a person's machine, which grows to them")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
