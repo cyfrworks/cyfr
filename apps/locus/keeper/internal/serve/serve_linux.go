@@ -1583,8 +1583,6 @@ func (s *server) handleSpawn(c *client, req *protocol.Request) {
 		}
 		s.send(c, refusal)
 		made.exitOnce.Do(func() {})
-		// The follower of one in a VM may release it only from here: a
-		// `released` before its refusal names a spawn its role never heard of.
 		if made.announced != nil {
 			close(made.announced)
 		}

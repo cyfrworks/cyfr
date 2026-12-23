@@ -96,6 +96,12 @@ func (f *fakeVM) Dial(port uint32, within time.Duration) (net.Conn, error) {
 	if port != vm.AttachPort {
 		return nil, fmt.Errorf("port %d", port)
 	}
+	f.g.mu.Lock()
+	onDial := f.g.onDial
+	f.g.mu.Unlock()
+	if onDial != nil {
+		onDial()
+	}
 	host, guest := net.Pipe()
 	go f.g.attach(guest)
 	return host, nil
@@ -245,6 +251,8 @@ type fakeGuest struct {
 	puts map[string][]byte
 	held map[string]bool
 	part map[string]*bytes.Buffer
+	// onDial, where set, runs before a dial of the attach port answers.
+	onDial func()
 	// attached are the tokens the host presented on the attach port.
 	attached []string
 }

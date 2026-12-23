@@ -1450,10 +1450,7 @@ func (s *server) followGuest(sp *spawn) {
 // said of the end is read first (exitOf).
 func (s *server) guestExit(sp *spawn, code *int, signal, memory *string) {
 	code, signal, memory = exitOf(code, signal, memory)
-	select {
-	case <-sp.announced:
-	case <-sp.retired:
-	}
+	<-sp.announced
 	sp.exitOnce.Do(func() {
 		if memory != nil {
 			s.mu.Lock()
@@ -1537,6 +1534,10 @@ func (s *server) retireGuest(sp *spawn, grace time.Duration, notify bool) {
 			s.leaveMachine(sp, removal{notify: notify})
 			s.log.Info("spawn %s: released in its person's VM", sp.id)
 			if notify {
+				// Its guest may end it while its start is still being
+				// refused: a `released` before that refusal names a spawn
+				// its role never heard of.
+				<-sp.announced
 				s.send(sp.client, protocol.NewReleased(sp.id))
 			}
 		}()
