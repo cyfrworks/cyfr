@@ -60,6 +60,12 @@ const (
 
 type comObject struct{ vtable *[10]uintptr }
 
+// call calls o's method. A pointer among args is held on the heap until it
+// returns (uintptrescapes), as Proc.Call holds its own: on the stack, which
+// can move as the call is made, the method would write its answer where the
+// caller no longer reads.
+//
+//go:uintptrescapes
 func (o *comObject) call(method int, args ...uintptr) error {
 	hr, _, _ := syscall.SyscallN(o.vtable[method], append([]uintptr{uintptr(unsafe.Pointer(o))}, args...)...)
 	return hresult(hr)

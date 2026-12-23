@@ -420,7 +420,11 @@ var errNoDisplayToReopen = errors.New("this session has no display")
 // startInstalledApp opens the installed app, not waiting for it, as
 // cyfr setup opens it; in a session with no display it opens nothing
 // (errNoDisplayToReopen).
-func startInstalledApp() error {
+func startInstalledApp() error { return startAppSaying(nil) }
+
+// startAppSaying is startInstalledApp with what the app says written to
+// said, nowhere where that is nil.
+func startAppSaying(said io.Writer) error {
 	if !hasDisplay() {
 		return errNoDisplayToReopen
 	}
@@ -429,6 +433,7 @@ func startInstalledApp() error {
 		return err
 	}
 	c := exec.Command(app)
+	c.Stdout, c.Stderr = said, said
 	if err := c.Start(); err != nil {
 		return err
 	}
