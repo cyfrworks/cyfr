@@ -304,7 +304,7 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 		}
 		a = s.t.open(ctx, inv, m)
 	case *lb.Send:
-		a = s.reached(inv, m.Owner, m.E, m.Session, "run", func(ss *session) answer { return s.t.write(ctx, ss, sendLines(m.Lines)) })
+		a = s.reached(inv, m.Owner, m.E, m.Session, "run", func(ss *session) answer { return s.t.send(ctx, ss, sendLines(m.Lines), m.Rests) })
 	case *lb.Input:
 		a = s.reached(inv, m.Owner, m.E, m.Session, "terminal", func(ss *session) answer { return s.t.write(ctx, ss, m.Bytes) })
 	case *lb.Resize:

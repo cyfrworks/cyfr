@@ -113,6 +113,9 @@ type driver struct {
 	errWords string
 	limit    *rateLimit
 	spent    ledger
+	// behind says a task of Claude Code's runs in its background: a
+	// subagent, a command or a watcher.
+	behind bool
 }
 
 func newDriver(command []string, c *brainwire.Conn, home string) brainwire.Driver {
@@ -174,6 +177,8 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 		return d.reply(brainwire.ReadReply(members))
 	case "forget":
 		return d.forget(str("id"), str("session"))
+	case "rest":
+		return d.left()
 	}
 	return brainwire.Fail(2, brainwire.WhyBroken, "a command of no kind")
 }
@@ -240,10 +245,19 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 	}
 	d.h, d.starting, d.due = h, s, time.Now().Add(answerWait)
 	d.spent = ledger{known: !s.resume}
-	return d.h.Write(job(map[string]any{
+	return d.writeStart(job(map[string]any{
 		"op": "start", "claude": claude, "session": s.session, "resume": s.resume, "model": config.Model, "effort": config.Effort,
 		"mode": access.Native, "system": str("system"), "packs": packs, "pending": uuids,
 	}))
+}
+
+// writeStart writes a line of a start by the start's own bound.
+func (d *driver) writeStart(line []byte) error {
+	inTime, err := d.h.WriteBy(d.due, line)
+	if !inTime {
+		return d.Expired()
+	}
+	return err
 }
 
 func (d *driver) running() bool {
@@ -453,7 +467,7 @@ func (d *driver) opened(r *reply) error {
 		return brainwire.Fail(1, brainwire.WhyServersUnlisted, "Claude Code did not list its MCP servers, so no name for CYFR's could be chosen beside the person's own")
 	}
 	d.server = serverFor(r.Servers)
-	return d.h.Write(job(map[string]any{"op": "bind", "name": d.server, "command": stubBinary, "args": []string{"--socket", d.socketName},
+	return d.writeStart(job(map[string]any{"op": "bind", "name": d.server, "command": stubBinary, "args": []string{"--socket", d.socketName},
 		"allow": allowCYFRsServer}))
 }
 
@@ -513,8 +527,17 @@ func (d *driver) sdkMessage(raw json.RawMessage) error {
 		}
 		return askedEnd()
 	}
+	if m.works() {
+		if err := d.c.Stirs("sent a message of its " + m.Type + " type"); err != nil {
+			return err
+		}
+	}
 	switch m.Type {
 	case "system":
+		if m.Subtype == "background_tasks_changed" {
+			d.behind = slices.ContainsFunc(m.Tasks, func(t backgroundTask) bool { return !t.Ambient })
+			return d.left()
+		}
 		if m.Subtype == "init" {
 			d.turning, d.turnWork = true, d.workOf(m.UserMessageIDs)
 			d.spent.model = m.Model
@@ -540,6 +563,15 @@ func (d *driver) sdkMessage(raw json.RawMessage) error {
 		return d.result(m)
 	}
 	return nil
+}
+
+// left ends a driver whose program waits with a task in its background, which
+// may be a subagent and so no process of its own.
+func (d *driver) left() error {
+	if !d.behind {
+		return nil
+	}
+	return d.c.Stirs("runs a task in its background")
 }
 
 // stillAlone ends the session when a server that is not CYFR's has come to
@@ -825,6 +857,7 @@ func (d *driver) stop() {
 	d.h, d.starting, d.due = nil, nil, time.Time{}
 	d.server, d.listed, d.listing, d.session = "", false, nil, ""
 	d.own, d.posts, d.turning, d.turnWork = map[string]string{}, map[string]post{}, false, ""
+	d.behind = false
 }
 
 // Ended is the bridge's own end, which leaves nothing of what it started.

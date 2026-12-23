@@ -12,11 +12,11 @@ To the person it is a reagent. The first time you name one to them, say what it 
 
 ### Steps
 
-1. `entry(action: "list", kind: "r")` — the reagents installed
-2. If not installed: `entry(action: "search", query: "...", kind: "r")` — each result carries its `entry_ref`
-3. If found: `entry(action: "pull", reference: "<entry_ref from search>")`
+1. `entry(action: "list", kind: "r")` — the reagents installed as `entries`, and as `offered` those that come with CYFR and are not installed yet
+2. If neither has it: `entry(action: "search", query: "...", kind: "r")` — each result carries its `entry_ref`. The query is one phrase looked for in names and descriptions, so search one word
+3. If one is `offered` or found: `entry(action: "pull", reference: "<its entry_ref>")`
 4. Run it: `execution(action: "run", reference: "<its reference without the version>", function: "...", args: {...})`. What it needs that the person has not allowed — a key, a host — it asks them for on their screen as it runs
-5. If nothing found in the registry: build a new reagent by the `cyfr:builder` scroll (`aqua.skill_get(name: "cyfr:builder")`) — scaffold, compile and verify it — or hand the build to a crew member good at coding, naming the `cyfr:builder` scroll in its task
+5. If none is installed, offered or found: build a new reagent by the `cyfr:builder` scroll (`aqua.skill_get(name: "cyfr:builder")`) — scaffold, compile and verify it — or hand the build to a crew member good at coding, naming the `cyfr:builder` scroll in its task
 
 ### What Can Be Installed
 
@@ -39,8 +39,8 @@ A reference is `kind:publisher.name` (versionless, preferred) or `kind:publisher
 
 ```
 Step 1: entry(action: "list", kind: "r")
-→ Check if an airtable reagent is already installed
-→ Not found locally
+→ Check if an airtable reagent is installed or offered
+→ Neither
 
 Step 2: entry(action: "search", query: "airtable", kind: "r")
 → Result includes: { entry_ref: "r:moonmoon69.airtable:0.1.0", ... }

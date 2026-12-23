@@ -14,12 +14,13 @@ import (
 )
 
 // A person's VM's lifetime (plan V2). It boots at the first session of
-// theirs the keeper admits and outlives their last: a program lives for one
-// turn, and a VM that ended with its last session would boot at every turn.
-// It ends once it has held no session for machineIdleFor, or sooner where a
-// start needs its room: a VM that holds no session is idle work, which gives
-// way before any start is refused, as idle runners do (admission's
-// giveWay); a VM that holds a session is never ended for room. Every VM
+// theirs the keeper admits and outlives their last: a program that waited
+// its time out ends, and a VM that ended with its last session would boot at
+// every later turn. It ends once no session has been at work in it for
+// machineIdleFor, or sooner where a start needs its room: a VM with none at
+// work is work at rest, which gives way before any start is refused, as idle
+// runners do (admission's giveWay), the sessions that wait in it first; a VM
+// that holds a session is never ended. Every VM
 // ends at the keeper's end too, once its sessions are retired
 // (endMachines). Its end is asked of the guest's first process, which
 // acknowledges it, stops the guest's keeper, writes what the guest has not
@@ -28,8 +29,8 @@ import (
 // is killed, and loses what its guest had not written. Its release follows
 // as at any end of a VM (machineEnded).
 
-// machineIdleFor is how long a person's VM may hold no session before it
-// ends: one constant, no setting. A variable its tests shorten.
+// machineIdleFor is how long a person's VM may be at rest before it ends,
+// far past what a program waits: one constant, no setting. A variable its tests shorten.
 var machineIdleFor = 10 * time.Minute
 
 // machineCloseWait bounds a VM's asked end, the close's own wait
@@ -38,13 +39,12 @@ var machineIdleFor = 10 * time.Minute
 var machineCloseWait = admission.RoomWait
 
 // endMachine ends m, at rest, for why: only one at rest in the ledger
-// (admission's Rests: no session's place in it or waiting for it, and no
-// folder's operation holding it), whose end has not begun, so no session or
+// (admission's Rests) and with no session left in it, whose end has not begun, so no session or
 // operation of the person is cut short, and a start of theirs from here
 // boots a VM of its own once this one is released.
 func (s *server) endMachine(m *machine, why string) {
 	s.mu.Lock()
-	idle := m.vm != nil && !m.ending && s.ledger.Rests(m.entry)
+	idle := m.vm != nil && !m.ending && s.ledger.Rests(m.entry) && s.ledger.Sessions(m.entry) == 0
 	if idle {
 		m.ending, m.asked = true, why
 	}
@@ -127,13 +127,13 @@ func (s *server) giveWay(m *machine) {
 	s.endMachine(m, "it held no session, and other work needs its room")
 }
 
-// endIdleMachines ends every VM idle for machineIdleFor, of those at rest
-// (endMachine decides).
+// endIdleMachines ends every VM at rest for machineIdleFor (endMachine
+// decides).
 func (s *server) endIdleMachines() {
 	s.mu.Lock()
 	var idle []*machine
 	for _, m := range s.vms {
-		if m.vm != nil && !m.ending && now().Sub(m.idleSince) >= machineIdleFor {
+		if m.vm != nil && !m.ending && s.ledger.RestsFor(m.entry, now()) >= machineIdleFor {
 			idle = append(idle, m)
 		}
 	}

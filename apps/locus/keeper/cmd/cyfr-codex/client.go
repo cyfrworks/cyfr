@@ -93,7 +93,7 @@ var answerWait = 150 * time.Second
 func (c *client) answer(build func(id string) []byte, then ...[]byte) (json.RawMessage, *refusal, error) {
 	c.n++
 	id := fmt.Sprintf("cyfr-once-%d", c.n)
-	overdue, inTime := c.bound()
+	overdue, inTime := c.p.Bound(time.Now().Add(answerWait), c.stop)
 	c.p.WriteUnchecked(build(id))
 	m, err := c.answerTo(id, overdue)
 	if err == nil {
@@ -123,32 +123,6 @@ func (c *client) answerTo(id string, overdue <-chan struct{}) (rpc, error) {
 			return m, nil
 		case m.Method != "" && len(m.ID) == 0:
 			c.kept = append(c.kept, line)
-		}
-	}
-}
-
-// bound closes `overdue` once answerWait has passed, or the asking is to
-// stop, and then stops the app-server: one that does not read would hold a
-// write to it for ever. `inTime`, called once, ends the bound and says whether
-// it was before that: the app-server is stopped only where it says no.
-func (c *client) bound() (overdue <-chan struct{}, inTime func() bool) {
-	late, done, over := make(chan struct{}), make(chan struct{}), time.After(answerWait)
-	go func() {
-		select {
-		case done <- struct{}{}:
-			return
-		case <-over:
-		case <-c.stop:
-		}
-		close(late)
-		c.p.Stop()
-	}()
-	return late, func() bool {
-		select {
-		case <-done:
-			return true
-		case <-late:
-			return false
 		}
 	}
 }

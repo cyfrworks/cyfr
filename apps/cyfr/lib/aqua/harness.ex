@@ -14,7 +14,9 @@ defmodule Aqua.Harness do
   The engine holds a handle, a process of the harness's that lives while
   the loop holds the turn and stops when that loop returns or dies. The
   loop puts it in its holder's registration (`Aqua.Loop.holder/2`), so a
-  Stop reaches it before the loop stops.
+  Stop reaches it before the loop stops. `stop/2` says whether the turn is
+  completed (`:done`); a harness of a turn that is not (`:ended`) leaves
+  nothing of it running.
 
   `open/1` returns once the harness's process exists and never waits for
   the model or the program. `{:admit, call}` asks the engine to decide
@@ -102,7 +104,7 @@ defmodule Aqua.Harness do
 
   @callback open(work()) :: {:ok, handle(), facts()} | {:admit, map()} | {:end, finish()}
   @callback moved(handle()) :: :ok
-  @callback stop(handle()) :: :ok
+  @callback stop(handle(), how :: :done | :ended) :: :ok
   @callback facts(Turn.t()) :: facts()
 
   @doc """

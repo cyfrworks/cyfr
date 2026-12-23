@@ -377,6 +377,32 @@ func TestTheRelaysEndEndsItsSessionsAndTheVMStays(t *testing.T) {
 	}
 }
 
+// A VM whose connection ended and whose guest greets no other is lost: the
+// person's next start is refused once, and the one after has a VM of its own.
+func TestAVMThatGreetsNoSecondConnectionEnds(t *testing.T) {
+	saved := vmEndWait
+	vmEndWait = 10 * time.Millisecond
+	t.Cleanup(func() { vmEndWait = saved })
+	k := newVMKeeper(t)
+	k.disk(t, "ath_a", "vlt_a1")
+	k.session(t, "s1", "ath_a", "vlt_a1", nil)
+	f := k.guest.booted()[0]
+	f.mu.Lock()
+	f.deaf = true
+	control := f.controls[0]
+	f.mu.Unlock()
+	_ = control.Close()
+	k.expect(t, "released")
+	k.place(t, "p-s2", "ath_a")
+	k.s.handleSpawn(k.c, k.spawnReq("s2", "p-s2", "vlt_a1", nil))
+	k.refusedThenReleased(t, protocol.CodeUnavailable)
+	vmEventually(t, "the VM's end", func() bool { return f.ended() && k.machineOfAthanor("ath_a") == nil })
+	k.session(t, "s3", "ath_a", "vlt_a1", nil)
+	if n := len(k.guest.booted()); n != 2 {
+		t.Fatalf("the person's next start is in the %d. VM booted, want a second", n)
+	}
+}
+
 // A guest that does not answer within its bound, or does not release a
 // session, leaves the VM in no known state for it: the VM ends.
 func TestAGuestThatDoesNotAnswerEndsItsVM(t *testing.T) {

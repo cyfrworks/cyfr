@@ -3,7 +3,7 @@
 
 defmodule Opus.Brain.Wire do
   @moduledoc """
-  The brain wire, version 18, the holder's side (`Opus.Brain`): one JSON
+  The brain wire, version 19, the holder's side (`Opus.Brain`): one JSON
   object per line over a brain driver's `run` session, commands from the
   holder and events from the driver. `tests/fixtures/brain_wire.json` binds
   this module and every driver's side (`apps/locus/keeper/internal/brainwire`,
@@ -21,7 +21,7 @@ defmodule Opus.Brain.Wire do
   read.
   """
 
-  @version 18
+  @version 19
   @max_line_bytes 1_048_576
   @max_id_bytes 256
   @max_list 1_000
@@ -85,7 +85,7 @@ defmodule Opus.Brain.Wire do
   # What a driver's `ending` may say of its end, its own finding and never
   # the program's words (`endings/0`).
   @endings ~w(unanswered uncertain asked servers_unlisted refused outdated unsupported ended
-              unrunnable unreadable unfit too_many_tools broken)
+              unrunnable unreadable unfit too_many_tools broken restless)
 
   @commands %{
     "start" =>
@@ -109,6 +109,7 @@ defmodule Opus.Brain.Wire do
     "forget" => {~w(t id session), [], %{"id" => :id, "session" => :id}},
     "update" => {~w(t id), [], %{"id" => :id}},
     "status" => {~w(t id), [], %{"id" => :id}},
+    "rest" => {~w(t), [], %{}},
     "reply" =>
       {~w(t id question outcome), ~w(choice form),
        %{

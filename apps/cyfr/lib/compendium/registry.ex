@@ -588,7 +588,7 @@ defmodule Compendium.Registry do
          :ok <- validate_name(name),
          :ok <- validate_version(version),
          {:ok, validation} <- validate_artifact_arca(ctx, segments, kind, manifest) do
-      metadata = build_metadata_from_manifest(manifest)
+      metadata = manifest_metadata(manifest)
       {:ok, manifest_json} = Jason.encode(manifest)
 
       with {:ok, entry} <-
@@ -1988,7 +1988,15 @@ defmodule Compendium.Registry do
     end
   end
 
-  defp build_metadata_from_manifest(manifest) do
+  @doc false
+  # What a manifest says of its entry, the row's columns read from it.
+  @spec manifest_metadata(map()) :: %{
+          description: String.t(),
+          tags: [term()],
+          category: String.t() | nil,
+          license: String.t() | nil
+        }
+  def manifest_metadata(manifest) do
     %{
       description: manifest["description"] || "",
       tags: manifest_tags(manifest),

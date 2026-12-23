@@ -2767,7 +2767,7 @@ defmodule Opus.Programs.Box do
     state = %{state | opens: opens}
 
     case result do
-      {:ok, %{session: session, resumed: resumed}} ->
+      {:ok, opened} ->
         cond do
           now_ms() > open.deadline or not holds?(state, open) ->
             not_given(state, open, :deadline)
@@ -2777,7 +2777,7 @@ defmodule Opus.Programs.Box do
 
           true ->
             Process.cancel_timer(open.timer)
-            GenServer.reply(open.from, {:ok, %{session: session, resumed: resumed}})
+            GenServer.reply(open.from, {:ok, opened})
 
             given = %{
               instance: state.owners[owner_of(open.lifetime)].instance,

@@ -296,6 +296,10 @@ defmodule Opus.Programs.Terminal do
 
   @impl true
   def handle_call({:open, deadline}, from, %{session: nil, opening: nil} = state) do
+    # The person may change the account in it, and works in the program's
+    # folder: no program that only waits is kept beside it.
+    if state.account, do: Opus.Brain.end_waiting(state.owner)
+
     case with(:ok <- turn_running(state), do: hold(state, deadline)) do
       {:ok, state} ->
         holder = self()

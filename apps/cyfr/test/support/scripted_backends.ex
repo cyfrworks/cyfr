@@ -346,6 +346,22 @@ defmodule Cyfr.Test.ScriptedBackends do
   end
 
   @doc """
+  Ask every session of `server`'s owner for its place, as the service does
+  for other work: one whose last send said that its program waits is let go,
+  and every later send to it is refused, with nothing written.
+  """
+  def give_way(%{agent: agent}, server) do
+    Agent.update(agent, fn st ->
+      sessions =
+        Map.new(st.sessions, fn {id, s} ->
+          {id, if(elem(s.owner, 1) == server and s.rests, do: %{s | leaving: true}, else: s)}
+        end)
+
+      %{st | sessions: sessions}
+    end)
+  end
+
+  @doc """
   End every session of `server`'s owner as memory would, by `cause`
   (`:cap`, `:machine` or `:either`): every later answer of each says it
   ended and carries `ended_by`, as the service's does.
@@ -1647,6 +1663,8 @@ defmodule Cyfr.Test.ScriptedBackends do
       running: true,
       exit_code: nil,
       ended_by: nil,
+      rests: false,
+      leaving: false,
       active: System.monotonic_time(:millisecond)
     }
 
@@ -1663,12 +1681,15 @@ defmodule Cyfr.Test.ScriptedBackends do
     {{:ok, opened(id, false)}, st}
   end
 
-  defp handle_mode(conn, agent, fields, %{type: :send, session: id, lines: lines}) do
+  defp handle_mode(conn, agent, fields, %{type: :send, session: id, lines: lines} = message) do
     status =
       Agent.get_and_update(agent, fn st ->
         case st.sessions[id] do
           %{running: false} = s ->
             {{:ended, s.ended_by}, st}
+
+          %{leaving: true} ->
+            {:leaving, st}
 
           s ->
             for line <- lines,
@@ -1676,11 +1697,16 @@ defmodule Cyfr.Test.ScriptedBackends do
                 do: send(st.test, {:invoke, method, fields})
 
             s = Enum.reduce(lines, s, &program_line(st, elem(s.owner, 1), &2, &1))
-            {:running, %{st | sessions: Map.put(st.sessions, id, %{s | active: now()})}}
+            s = %{s | active: now(), rests: message.rests == true}
+            {:running, %{st | sessions: Map.put(st.sessions, id, s)}}
         end
       end)
 
-    session_answer(conn, Agent.get(agent, & &1), written(status))
+    st = Agent.get(agent, & &1)
+
+    if status == :leaving,
+      do: refuse(conn, st, :unknown_session),
+      else: session_answer(conn, st, written(status))
   end
 
   defp handle_mode(conn, agent, _fields, %{type: type, session: id} = message)

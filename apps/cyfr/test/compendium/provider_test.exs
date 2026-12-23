@@ -1501,11 +1501,13 @@ defmodule Compendium.ProviderTest do
       assert "list-test-a" in names
       assert "list-test-b" in names
 
-      # Every listed row carries its provenance and update facts — the
-      # one data path the Compendium page consumes.
+      # Every listed row carries its provenance and its fork's upstream, and
+      # what CYFR ships beyond them comes apart: the one data path the
+      # Compendium page consumes.
+      assert is_list(result.offered)
+
       for entry <- result.entries do
         assert entry[:provenance] in ["bundled", "user", "remote"]
-        assert is_boolean(entry[:superseded])
         assert is_boolean(entry[:upstream_superseded])
       end
     end
@@ -1727,13 +1729,12 @@ defmodule Compendium.ProviderTest do
 
       {:ok, _} = Registry.register_from_arca(ctx, segments)
 
-      {:ok, %{entries: entries, counts: counts}} =
+      {:ok, %{entries: entries, counts: counts} = result} =
         Provider.handle("entry", ctx, %{"action" => "status"})
 
       entry = Enum.find(entries, &(&1.reference =~ "ov-tool"))
       assert entry.provenance == "user"
-      assert entry.shipped_versions == []
-      assert entry.superseded == false
+      refute Enum.any?(result.offered, &(&1.name == "ov-tool"))
       assert counts.user >= 1
     end
   end
