@@ -103,6 +103,11 @@ type Spec struct {
 	// wherever the container's directories would otherwise bind it, so no
 	// space sees a disk, a record or a home but its own (buildFiles).
 	KeptRoot string `json:"kept_root,omitempty"`
+	// Memory is what the machine's memory grows to, in bytes, where that is
+	// not what the kernel sees now (a person's VM): the space's /tmp,
+	// /var/tmp and /dev/shm each hold half of it, as each holds half of the
+	// machine's own where it is 0.
+	Memory uint64 `json:"memory,omitempty"`
 }
 
 var generationName = regexp.MustCompile(`^[0-9a-f]{64}$`)

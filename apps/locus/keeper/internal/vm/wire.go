@@ -29,6 +29,8 @@
 //   - EndPort, once: the guest's first process answers it alone with
 //     EndAck, stops the guest's keeper, which ends its role and every
 //     space, and resets the machine, on which its VMM ends.
+//   - MemoryPort, once: the first process and the host's keeper settle
+//     what the machine may hold (MemoryLine).
 //   - AttachPort, once for each spawn: the host's first frame is the
 //     spawn's attach token (frame.StreamAttach), the relay pairs it with
 //     the spawn's relay that presented the same token on GuestAttachPath,
@@ -45,9 +47,13 @@
 package vm
 
 import (
+	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/cyfr/locus/keeper/internal/logx"
@@ -59,6 +65,7 @@ const (
 	ControlPort uint32 = 1024
 	AttachPort  uint32 = 1025
 	EndPort     uint32 = 1026
+	MemoryPort  uint32 = 1027
 	// EndAck is the first process's answer on EndPort, the machine's end
 	// acknowledged: what follows is the VMM's exit.
 	EndAck = "ending\n"
@@ -93,10 +100,11 @@ const (
 	// GuestHomeRoot is the guest keeper's home root; the role's homes are
 	// a tmpfs of the guest's own at GuestHomeRoot/GuestRole.
 	GuestHomeRoot = "/var/lib/locus/homes"
-	// GuestPersonEnv, set to 1 in the guest keeper's step, says the guest
-	// is a person's VM: its first process found the person's disk,
-	// GuestDisk, and mounted it at GuestKeptRoot, and its card set up
-	// (NetArg). Its keeper's one role then keeps homes, its pool is routed
+	// GuestPersonEnv, set in the guest keeper's step to the memory its
+	// keeper sizes its pool from, in bytes, says the guest is a person's
+	// VM: its first process found the person's disk, GuestDisk, and
+	// mounted it at GuestKeptRoot, and its card set up (NetArg). Its
+	// keeper's one role then keeps homes, its pool is routed
 	// by the guest's guard, and its kept homes are the disk's, drawn from
 	// GuestKeptUIDs (GuestPersonRoleSpec, GuestPersonPoolSpec).
 	GuestPersonEnv = "CYFR_GUEST_PERSON"
@@ -115,6 +123,9 @@ const (
 	// command line, NetArg=<inner>,<gateway>, which its first process sets
 	// its card to (guard.GuestLink).
 	NetArg = "cyfr.net"
+	// MemoryArg names the most memory a person's VM may have, in MiB, on
+	// the same command line, which its boot's own does not say.
+	MemoryArg = "cyfr.memory"
 	// GuestRunDir is the role's run folder, its uid's own, 0700, where the
 	// keeper's relays reach the attach socket it listens on.
 	GuestRunDir = "/run/locus/" + GuestRole
@@ -141,6 +152,29 @@ const (
 	// runs the guest's guard as well (`cyfr-locus guard-control`).
 	GuestKeeper = "/usr/local/bin/cyfr-locus"
 )
+
+// A person's VM's memory. It boots with little (BootMiB) and has the rest
+// plugged as its programs come to need it (Machine.Plug).
+const (
+	// PlugMiB is the step memory is plugged by: the VMM's slot, which it
+	// takes from the guest whole.
+	PlugMiB = 128
+	// bootLeastMiB is the least a guest that grows boots with. The kernel's
+	// own memory, the map of every plugged page among it, comes from the
+	// boot's alone, so a guest that may grow far boots with an eighth of it.
+	bootLeastMiB = 1536
+	// GroupSlackBytes is a VMM's own memory beside its guest's.
+	GroupSlackBytes = 64 << 20
+)
+
+// BootMiB is what a guest that may have ceiling MiB boots with.
+func BootMiB(ceiling int) int {
+	boot := max(bootLeastMiB, ceiling/8)
+	if ceiling-boot < PlugMiB {
+		return ceiling
+	}
+	return ceiling - (ceiling-boot)/PlugMiB*PlugMiB
+}
 
 // The guest's files in the Locus image.
 const (
@@ -233,11 +267,14 @@ func ParseHello(line []byte) (Hello, error) {
 //     wall is its own kernel. Yama is built in (apps/locus/guest).
 //   - panic=-1: a guest whose first process dies resets at once, so its
 //     machine ends rather than waits.
+//   - memhp_default_state=online_movable: memory plugged while the guest
+//     runs (Machine.Plug) is its programs' at once, and only what can be
+//     moved is put there, so it can be taken back.
 //   - console=ttyS0 only with console, for guest-check's diagnosis: a
 //     machine that serves has none.
 func bootArgs(reportFromOrder0, console bool) string {
 	args := []string{"quiet", "reboot=k", "panic=-1", "lsm=landlock,yama",
-		"i8042.noaux", "i8042.nomux", "i8042.nopnp", "i8042.dumbkbd"}
+		"i8042.noaux", "i8042.nomux", "i8042.nopnp", "i8042.dumbkbd", "memhp_default_state=online_movable"}
 	if console {
 		args = append([]string{"console=ttyS0"}, args...)
 	}
@@ -250,3 +287,28 @@ func bootArgs(reportFromOrder0, console bool) string {
 // BootArgs is the guest kernel's command line, with a serial console only
 // for a machine whose output is kept (Config.Console).
 func BootArgs(console bool) string { return bootArgs(true, console) }
+
+// MemoryLine is one line on MemoryPort: a count of MiB, in decimal. The
+// guest's asks to hold that much; the host's says what it may hold, once
+// before anything is asked and once for each ask, which is what it could
+// hold before where there is no room for more.
+func MemoryLine(mib int) []byte { return append(strconv.AppendInt(nil, int64(mib), 10), '\n') }
+
+// MemoryLines reads lines of MemoryLine's form, each within what one may be.
+type MemoryLines struct{ r *bufio.Reader }
+
+// NewMemoryLines reads the lines of r.
+func NewMemoryLines(r io.Reader) *MemoryLines { return &MemoryLines{bufio.NewReaderSize(r, 16)} }
+
+// Next is the next line's MiB, never negative.
+func (l *MemoryLines) Next() (int, error) {
+	line, err := l.r.ReadSlice('\n')
+	if err != nil {
+		return 0, err
+	}
+	mib, err := strconv.ParseUint(string(line[:len(line)-1]), 10, 31)
+	if err != nil {
+		return 0, errors.New("a line that is no count of MiB")
+	}
+	return int(mib), nil
+}

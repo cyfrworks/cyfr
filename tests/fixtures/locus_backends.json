@@ -3956,8 +3956,8 @@
   },
   "home": {
     "answer": "{\"home_id\":\"vlt_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1b\",\"state\":\"empty\",\"version\":10}",
-    "body": "{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"home_id\":\"vlt_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1b\",\"op\":\"reset\",\"type\":\"home\",\"version\":10}",
-    "canonical": "cyfr-locus/v1/backends/control\n3\n7\nboot_01a09fea-f260-7d7d-9fa5-03bfc30f6653\nbb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e\n1789305249707\n3ba179a912523fdb97cfeb28210eed5be8f2dccc602c1407f70d44cd923cd57f",
+    "body": "{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"athanor_memory_bytes\":1073741824,\"home_id\":\"vlt_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1b\",\"op\":\"reset\",\"type\":\"home\",\"version\":10}",
+    "canonical": "cyfr-locus/v1/backends/control\n3\n7\nboot_01a09fea-f260-7d7d-9fa5-03bfc30f6653\nbb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e\n1789305249707\n9e2b9fcae41579bb4e5ba9bdf45aeecf64bf9fb733a734be482ecffb5f070674",
     "fields": {
       "boot": "bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e",
       "cyfr_boot": "boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653",
@@ -3965,8 +3965,8 @@
       "seq": 7,
       "ts": 1789305249707
     },
-    "header": "v1 kind=control gen=3 seq=7 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305249707 body=3ba179a912523fdb97cfeb28210eed5be8f2dccc602c1407f70d44cd923cd57f mac=3UdHrDqTbht7DpZiNBn2DCK8Rl2kPwpncmy6ENzeyDQ",
-    "mac": "3UdHrDqTbht7DpZiNBn2DCK8Rl2kPwpncmy6ENzeyDQ",
+    "header": "v1 kind=control gen=3 seq=7 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305249707 body=9e2b9fcae41579bb4e5ba9bdf45aeecf64bf9fb733a734be482ecffb5f070674 mac=z12yJ0j4ZhbqUwT1scjK50S4oX-k0Xy7UKNws67zG6k",
+    "mac": "z12yJ0j4ZhbqUwT1scjK50S4oX-k0Xy7UKNws67zG6k",
     "ts": 1789305249707
   },
   "homes": {

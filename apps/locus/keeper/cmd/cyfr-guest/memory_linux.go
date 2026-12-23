@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package main
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/cyfr/locus/keeper/internal/vm"
+)
+
+// A person's VM holds what its host's keeper has let it: the first process
+// asks for more over vm.MemoryPort before its programs need it and gives
+// back what they no longer do, and holds the keeper's group to the answer.
+// The group's memory.high is an alarm: programs that pass it are slowed at
+// once and this process woken, which lifts it to what the machine may hold
+// and asks for more. So a program that takes memory faster than an answer
+// comes is slowed for that moment and not ended. Only where the host has no
+// room is what the machine may hold a memory.max, at which the kernel ends
+// the largest program.
+//
+// What it may hold and what is plugged are apart: programs size themselves
+// by the memory they see, so the host shows them more than they may touch.
+const (
+	// alarmAhead is how far under what the machine may hold the alarm is:
+	// what a fast program takes while an ask is answered.
+	alarmAhead = 192 << 20
+	// askAhead is the least an ask is beyond what is held, or a quarter of
+	// that where it is more, so a large program asks no oftener than a
+	// small one. What stays unused is given back to askAhead.
+	askAhead = 384 << 20
+	// askStep is what an ask is rounded up to, and spare what may lie unused
+	// beyond askAhead before it is given back, after calmTicks of it.
+	askStep   = 64 << 20
+	spare     = 128 << 20
+	calmTicks = 3
+	// leastGroup is the least bound the group is given.
+	leastGroup = 64 << 20
+
+	memoryTick = time.Second
+	// plugPoll is how often what is plugged is read while a program waits
+	// for it.
+	plugPoll = time.Millisecond
+
+	unbounded = math.MaxUint64
+)
+
+// memory is what a person's VM may hold.
+type memory struct {
+	// ceiling is the most it may ever hold, and reserved what of its
+	// memory the kernel took before MemTotal.
+	ceiling, reserved uint64
+	// room is what it may hold, by the host's last line, and asked an ask
+	// not yet answered, 0 for none.
+	room, asked uint64
+	// wall is what the group is held to since the host refused the machine
+	// more, 0 while it did not. It is set once at the refusal: MemFree
+	// falls by up to 128 MiB for a moment while free pages are reported to
+	// the host, and a bound that followed it would end a program for that.
+	wall uint64
+	calm int
+}
+
+// held is one reading: MemTotal, MemFree and the keeper's group's own.
+type held struct{ total, free, group uint64 }
+
+func (h held) used() uint64 { return h.total - min(h.free, h.total) }
+
+// in is the group's part of machine bytes: all but what lies outside it.
+func (h held) in(machine uint64) uint64 {
+	outside := h.used() - min(h.group, h.used())
+	return max(machine-min(outside, machine), leastGroup)
+}
+
+// bounds are the group's memory.high and memory.max.
+type bounds struct{ high, max uint64 }
+
+// step is what one reading asks for: the group's bounds, more or less of
+// the host (0 for nothing), and whether a program waits for memory the host
+// has let it hold and not yet plugged. tick says a second has passed.
+func (m *memory) step(h held, tick bool) (b bounds, ask uint64, plugging bool) {
+	used := h.used()
+	whole := h.total+m.reserved+askStep > m.ceiling
+	// Near its last free page the kernel slows everyone: programs are
+	// stopped well before what is plugged runs out.
+	plugged := h.total - min(h.total, 2*guestReserve+h.total/32)
+	short := used+alarmAhead > m.room && m.room < m.ceiling
+	b.max = h.in(h.total - min(h.total, guestReserve))
+	switch {
+	case short && m.wall > 0:
+		b.high, b.max = unbounded, min(b.max, m.wall)
+	case m.room >= m.ceiling && whole:
+		b.high = unbounded
+	default:
+		top := m.room
+		if !whole {
+			top = min(top, plugged)
+			plugging = used+alarmAhead > plugged
+		}
+		if !short && !plugging && m.asked <= m.room {
+			top -= min(top, alarmAhead)
+		}
+		b.high = h.in(top)
+	}
+	if !short {
+		m.wall = 0
+	}
+	if m.asked > 0 {
+		return b, 0, plugging
+	}
+	up := func(n uint64) uint64 { return min((n+askStep-1)/askStep*askStep, m.ceiling) }
+	switch least := up(used + askAhead); {
+	case short && (m.wall == 0 || tick):
+		m.asked = up(used + max(askAhead, used/4))
+	case short || !tick:
+	case least+spare >= m.room:
+		m.calm = 0
+	default:
+		if m.calm++; m.calm >= calmTicks {
+			m.asked = least
+		}
+	}
+	return b, m.asked, plugging
+}
+
+// answered is the host's line: what the machine may hold from now, h being
+// what it holds. An ask for more that brought none is a refusal, which
+// takes nothing already held.
+func (m *memory) answered(room uint64, h held) {
+	if m.asked > m.room && room <= m.room {
+		m.wall = max(h.in(m.room), h.group+16<<20)
+	} else {
+		m.wall = 0
+	}
+	m.room, m.asked, m.calm = room, 0, 0
+}
+
+// keepMemory holds a person's VM to what its host lets it, for the guest's
+// life: over the connection on listener, by the keeper's group's bounds. It
+// answers only when it cannot, which ends the machine: a guest that no
+// longer asks would hold what its host has given to others.
+func keepMemory(listener int, ceiling, reserved uint64) error {
+	conn, err := acceptHost(listener)
+	if err != nil {
+		return err
+	}
+	lines, failed := make(chan uint64), make(chan error, 2)
+	go func() {
+		r := vm.NewMemoryLines(conn)
+		for {
+			mib, err := r.Next()
+			if err != nil {
+				failed <- fmt.Errorf("the host's line: %w", err)
+				return
+			}
+			lines <- uint64(mib) << 20
+		}
+	}()
+	m := &memory{ceiling: ceiling, reserved: reserved}
+	select {
+	case m.room = <-lines:
+	case err := <-failed:
+		return err
+	}
+	alarm := make(chan struct{}, 1)
+	go func() { failed <- watchAlarm(filepath.Join(keeperGroup, "memory.events.local"), alarm) }()
+	var set bounds
+	next := time.Now().Add(memoryTick)
+	tick := false
+	for {
+		h, err := holds()
+		if err != nil {
+			return err
+		}
+		b, ask, plugging := m.step(h, tick)
+		// Raised before anything else, so what the alarm slowed goes on.
+		if b.high != set.high {
+			if err := bound("memory.high", b.high); err != nil {
+				return err
+			}
+		}
+		if b.max != set.max {
+			if err := bound("memory.max", b.max); err != nil {
+				return err
+			}
+		}
+		set = b
+		if ask > 0 {
+			if _, err := conn.Write(vm.MemoryLine(int(ask >> 20))); err != nil {
+				return fmt.Errorf("asking the host: %w", err)
+			}
+		}
+		wait := time.Until(next)
+		if plugging {
+			wait = min(wait, plugPoll)
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-alarm:
+		case <-timer.C:
+		case room := <-lines:
+			if h, err = holds(); err != nil {
+				return err
+			}
+			m.answered(room, h)
+		case err := <-failed:
+			return err
+		}
+		timer.Stop()
+		if tick = !time.Now().Before(next); tick {
+			next = time.Now().Add(memoryTick)
+		}
+	}
+}
+
+// bound writes one of the keeper's group's bounds.
+func bound(file string, n uint64) error {
+	value := "max"
+	if n != unbounded {
+		value = strconv.FormatUint(n, 10)
+	}
+	return os.WriteFile(filepath.Join(keeperGroup, file), []byte(value), 0o644)
+}
+
+// alarmRest is the least time between two alarms: a group held at a wall
+// counts one for every page it is refused.
+const alarmRest = 5 * time.Millisecond
+
+// watchAlarm tells alarm of each change of the group's own event counts,
+// the group's passing of memory.high among them.
+func watchAlarm(events string, alarm chan<- struct{}) error {
+	fd, err := unix.Open(events, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	buf := make([]byte, 512)
+	for {
+		// A read is what a next change is told from.
+		if _, err := unix.Pread(fd, buf, 0); err != nil {
+			return fmt.Errorf("the memory's events: %w", err)
+		}
+		if _, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLPRI}}, -1); err != nil {
+			if err == unix.EINTR {
+				continue
+			}
+			return fmt.Errorf("the memory's events: %w", err)
+		}
+		select {
+		case alarm <- struct{}{}:
+		default:
+		}
+		time.Sleep(alarmRest) // a rest between alarms, not a wait for an event
+	}
+}
+
+// holds reads what the guest holds now.
+func holds() (held, error) {
+	info, err := meminfo("MemTotal", "MemFree")
+	if err != nil {
+		return held{}, err
+	}
+	raw, err := os.ReadFile(filepath.Join(keeperGroup, "memory.current"))
+	if err != nil {
+		return held{}, err
+	}
+	group, err := strconv.ParseUint(strings.TrimSpace(string(raw)), 10, 64)
+	if err != nil {
+		return held{}, fmt.Errorf("the keeper's memory.current: %w", err)
+	}
+	return held{total: info["MemTotal"], free: info["MemFree"], group: group}, nil
+}
+
+// bootSized are what the kernel sizes once, by the memory it boots with,
+// and a person's programs meet: the files a person's programs may watch,
+// the threads the guest may run and the pages its connections may hold.
+var bootSized = []string{"fs/inotify/max_user_watches", "kernel/threads-max", "net/ipv4/tcp_mem"}
+
+// sizeToCeiling sets what the kernel sized by total, the memory it booted
+// with, as it would for ceiling, and has it grant a mapping larger than
+// what is plugged now: the memory comes as the mapping is touched.
+func sizeToCeiling(total, ceiling uint64) error {
+	if err := os.WriteFile("/proc/sys/vm/overcommit_memory", []byte("1"), 0o644); err != nil {
+		return err
+	}
+	for _, name := range bootSized {
+		path := filepath.Join("/proc/sys", name)
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		sized, err := scaled(string(raw), total, ceiling)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		if err := os.WriteFile(path, []byte(sized), 0o644); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// scaled is each number of values times ceiling over total.
+func scaled(values string, total, ceiling uint64) (string, error) {
+	fields := strings.Fields(values)
+	for i, f := range fields {
+		n, err := strconv.ParseUint(f, 10, 32)
+		if err != nil {
+			return "", err
+		}
+		fields[i] = strconv.FormatUint(n*(ceiling>>20)/(total>>20), 10)
+	}
+	return strings.Join(fields, " "), nil
+}

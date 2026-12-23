@@ -109,7 +109,7 @@ defmodule Prima.LocusBackends do
   | `renew` | `lease_ms`, `owners[{athanor, server, e}]` | `renewed[{athanor, server, e, state}]`, `unknown[{athanor, server, e}]` |
   | `release` | `owners[{athanor, server, e}]` | `released[{athanor, server, g, e}]` |
   | `status` | `owners[{athanor, server}]` | `owners[{athanor, server, g, e, state, lease_ms_left, programs[]}]` |
-  | `home` | `op`, `athanor`, `home_id` | `home_id`, `state` |
+  | `home` | `op`, `athanor`, `home_id`, `athanor_memory_bytes?` | `home_id`, `state` |
   | `homes` | none | `homes[{athanor, home_id}]` |
   | `remove_disk` | `athanor` | `athanor`, `state` |
 
@@ -132,10 +132,11 @@ defmodule Prima.LocusBackends do
   `seal/5` sealed to the owner and the service's lifetime.
 
   A session's memory is admitted by the machine's one pool alone
-  (`Prima.LocusPool`), and nothing here reports it. A sync's
-  `athanor_memory_bytes`, a positive count of bytes, is the ceiling of the
-  owner's athanor on what its sessions hold in that pool (absent: none but
-  the pool's). An open the pool finds no room for within its wait, or
+  (`Prima.LocusPool`), and nothing here reports it. A sync's and a `home`
+  message's `athanor_memory_bytes`, a positive count of bytes, is the
+  ceiling of its athanor on what its sessions hold in that pool (absent:
+  none but the pool's), and so of the person's VM either may be the first
+  to make. An open the pool finds no room for within its wait, or
   whose person's VM has no room for it within the VM's own wait, is
   refused `capacity` with `held` (for the VM, the person's own work in it
   and what it leaves free, no one else's), whose one definition is
@@ -788,7 +789,7 @@ defmodule Prima.LocusBackends do
     homes: ~w(version type),
     remove_disk: ~w(version type athanor)
   }
-  @control_optional %{sync: ~w(athanor_memory_bytes)}
+  @control_optional %{sync: ~w(athanor_memory_bytes), home: ~w(athanor_memory_bytes)}
   @answer_fields %{
     hello: ~w(version boot pool),
     reconcile: ~w(version released),
@@ -969,7 +970,13 @@ defmodule Prima.LocusBackends do
           | %{type: :renew, lease_ms: pos_integer(), owners: [owner_epoch()]}
           | %{type: :release, owners: [owner_epoch()]}
           | %{type: :status, owners: [owner_ref()]}
-          | %{type: :home, op: home_op(), athanor: String.t(), home_id: String.t()}
+          | %{
+              type: :home,
+              op: home_op(),
+              athanor: String.t(),
+              home_id: String.t(),
+              athanor_memory_bytes: pos_integer() | nil
+            }
           | %{type: :homes}
           | %{type: :remove_disk, athanor: String.t()}
 
@@ -1662,8 +1669,7 @@ defmodule Prima.LocusBackends do
 
   defp read_control_typed(:sync, wire) do
     with {:ok, owner} <- owner(wire["owner"], "owner", []),
-         {:ok, ceiling} <-
-           optional(wire, "athanor_memory_bytes", &positive_value(&1, "athanor_memory_bytes")),
+         {:ok, ceiling} <- athanor_memory(wire),
          {:ok, e} <- positive(wire, "e", ""),
          {:ok, lease_ms} <- period(wire, "lease_ms", @max_lease_ms),
          {:ok, idle_ms} <- period(wire, "idle_ms", @max_idle_ms),
@@ -1705,8 +1711,16 @@ defmodule Prima.LocusBackends do
   defp read_control_typed(:home, wire) do
     with {:ok, op} <- roster(wire, "op", @home_ops, ""),
          {:ok, athanor} <- field_text(wire, "athanor", ""),
-         {:ok, home_id} <- home_id_member(wire, "home_id", "") do
-      {:ok, %{type: :home, op: op, athanor: athanor, home_id: home_id}}
+         {:ok, home_id} <- home_id_member(wire, "home_id", ""),
+         {:ok, ceiling} <- athanor_memory(wire) do
+      {:ok,
+       %{
+         type: :home,
+         op: op,
+         athanor: athanor,
+         home_id: home_id,
+         athanor_memory_bytes: ceiling
+       }}
     end
   end
 
@@ -1714,6 +1728,9 @@ defmodule Prima.LocusBackends do
     with {:ok, athanor} <- field_text(wire, "athanor", ""),
          do: {:ok, %{type: :remove_disk, athanor: athanor}}
   end
+
+  defp athanor_memory(wire),
+    do: optional(wire, "athanor_memory_bytes", &positive_value(&1, "athanor_memory_bytes"))
 
   defp home_id_member(wire, name, at) do
     value = wire[name]

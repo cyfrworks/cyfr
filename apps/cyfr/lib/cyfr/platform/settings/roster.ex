@@ -859,7 +859,7 @@ defmodule Cyfr.Platform.Settings.Roster do
         default: nil,
         validator: byte_count(1..@max_bytes),
         doc:
-          "Bytes the program sessions of one athanor may hold on one machine together, as the memory all of Locus's work shares counts them: each at least 384 MiB for its first ten seconds, then what it uses, from its start until its process is gone. A start past it waits for room, up to 17 seconds, and is then refused. Unset, the machine's own memory is the only limit; 0 is refused."
+          "Bytes the program sessions of one athanor may hold on one machine together, as the memory all of Locus's work shares counts them: each at least 384 MiB for its first ten seconds, then what it uses, from its start until its process is gone. A start past it waits for room, up to 17 seconds, and is then refused. Where each person's programs run in a virtual machine of their own, that machine starts small and grows as they need memory, to this at most; a change reaches it at its next start. When many of them at once take memory they were already let hold and the machine has none left, the largest is ended, and its person's programs with it. Unset, a person's virtual machine grows to 8 GiB at most, and the machine's own memory is the only other limit; 0 is refused."
       },
       # The buckets keyed by a client address (`CyfrWeb.Plugs.ApiRateLimit`,
       # `CyfrWeb.Plugs.WebhookRateLimit`); the API pair, unset, reads the

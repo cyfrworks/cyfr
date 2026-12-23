@@ -130,7 +130,11 @@ type Release struct{ Owners []OwnerEpoch }
 type StatusMessage struct{ Owners []OwnerRef }
 
 // Home resets or retires one kept home: Op is "reset" or "retire".
-type Home struct{ Op, Athanor, HomeID string }
+// AthanorMemoryBytes is as Sync's.
+type Home struct {
+	Op, Athanor, HomeID string
+	AthanorMemoryBytes  uint64
+}
 
 // Homes asks for every kept home's id.
 type Homes struct{}
@@ -281,7 +285,7 @@ var (
 		"homes":       {"version", "type"},
 		"remove_disk": {"version", "type", "athanor"},
 	}
-	controlOptional = map[string][]string{"sync": {"athanor_memory_bytes"}}
+	controlOptional = map[string][]string{"sync": {"athanor_memory_bytes"}, "home": {"athanor_memory_bytes"}}
 
 	sessionFields = map[string][]string{
 		"open":       {"version", "type", "owner", "e", "program", "key", "mode", "lifetime", "argv"},
@@ -349,10 +353,7 @@ func ReadControl(body []byte) (ControlMessage, *ReadError) {
 	case "reconcile":
 		m = &Reconcile{Keep: c.ownerEpochs(wire, "keep")}
 	case "sync":
-		s := &Sync{Owner: c.owner(wire["owner"], "owner")}
-		if v, present := wire["athanor_memory_bytes"]; present {
-			s.AthanorMemoryBytes = c.positiveValue(v, "athanor_memory_bytes")
-		}
+		s := &Sync{Owner: c.owner(wire["owner"], "owner"), AthanorMemoryBytes: c.athanorMemory(wire)}
 		s.E = c.positive(wire, "e", "")
 		s.LeaseMs = c.period(wire, "lease_ms", MaxLeaseMs)
 		s.IdleMs = c.period(wire, "idle_ms", MaxIdleMs)
@@ -369,7 +370,7 @@ func ReadControl(body []byte) (ControlMessage, *ReadError) {
 	case "home":
 		op := c.roster(wire, "op", homeOps, "")
 		athanor := c.text(wire, "athanor", "")
-		m = &Home{Op: op, Athanor: athanor, HomeID: c.homeID(wire["home_id"], "home_id")}
+		m = &Home{Op: op, Athanor: athanor, HomeID: c.homeID(wire["home_id"], "home_id"), AthanorMemoryBytes: c.athanorMemory(wire)}
 	case "homes":
 		m = &Homes{}
 	case "remove_disk":
@@ -379,6 +380,15 @@ func ReadControl(body []byte) (ControlMessage, *ReadError) {
 		return nil, c.err
 	}
 	return m, nil
+}
+
+// athanorMemory is a message's ceiling of its athanor, 0 where it names none.
+func (c *checker) athanorMemory(wire map[string]any) uint64 {
+	v, present := wire["athanor_memory_bytes"]
+	if !present {
+		return 0
+	}
+	return c.positiveValue(v, "athanor_memory_bytes")
 }
 
 // ReadSession reads a session message's body strictly, as Prima's

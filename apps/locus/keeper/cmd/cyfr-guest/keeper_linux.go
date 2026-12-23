@@ -67,7 +67,7 @@ func keeperMain() int {
 		logf("refusing to start the keeper: installing its system-call policy: %v", err)
 		return 1
 	}
-	argv := keeperArgs(os.Getenv(vm.GuestPersonEnv) == "1")
+	argv := keeperArgs(os.Getenv(vm.GuestPersonEnv))
 	err = syscall.Exec(argv[0], argv, os.Environ())
 	logf("refusing to start the keeper: %v", err)
 	return 1

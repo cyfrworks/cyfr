@@ -302,7 +302,7 @@ func Main(args []string) int {
 		})
 		roleCPUs = append(roleCPUs, cpus[i])
 	}
-	sizes, err := makePool(log, tree, s.roles, roleCPUs, runner, memory, "/proc/meminfo", reserve, share)
+	sizes, err := makePool(log, tree, s.roles, roleCPUs, runner, memory, "/proc/meminfo", cfg.Memory, reserve, share)
 	if err != nil {
 		log.Error("refusing to start: %v", err)
 		return ExitConfig
@@ -589,10 +589,11 @@ type containerLimit interface {
 // processors each, runner, and only once every group is made, since the
 // kernel makes no group under one already bounded to 0, work's and rest's
 // memory bounds by the sizing rule, from the meminfo file's MemTotal, the
-// container's own limit, the reserve and the share, F kept where a role
-// keeps the floor. It sets each role's groups and answers the sizes.
+// container's own limit, or named in place of both where it is not 0
+// (Config.Memory), the reserve and the share, F kept where a role keeps the
+// floor. It sets each role's groups and answers the sizes.
 func makePool(log *logx.Logger, tree poolTree, roles []*role, cpus []uint64, runner uint64, container containerLimit, meminfo string,
-	reserve, share uint64) (admission.Sizes, error) {
+	named, reserve, share uint64) (admission.Sizes, error) {
 	floor := false
 	for i, r := range roles {
 		var err error
@@ -615,6 +616,9 @@ func makePool(log *logx.Logger, tree poolTree, roles []*role, cpus []uint64, run
 	limit, limited, err := container.Limit()
 	if err != nil {
 		return admission.Sizes{}, fmt.Errorf("the pool's memory: %w", err)
+	}
+	if named > 0 {
+		total, limited = named, false
 	}
 	sizes := admission.Size(total, limit, limited, reserve, share, floor)
 	if err := tree.Bound(sizes.Work, sizes.Rest); err != nil {
@@ -1862,6 +1866,7 @@ func (s *server) launch(sp *spawn, req *protocol.Request, e egress) (string, err
 		Cgroup:   group.Path(),
 		Packs:    packs,
 		KeptRoot: s.keptRoot(),
+		Memory:   s.cfg.Memory,
 	})
 	if err != nil {
 		return protocol.CodeInternal, err

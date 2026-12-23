@@ -180,7 +180,7 @@
     },
     { "v": 13, "type": "home_make", "id": "22", "home": "0f1e2d3c4b5a69788796a5b4c3d2e1f0", "athanor": "ath_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1b" },
     { "v": 13, "type": "home_measure", "id": "23", "home": "0f1e2d3c4b5a69788796a5b4c3d2e1f0", "athanor": "ath_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1b" },
-    { "v": 13, "type": "home_retire", "id": "24", "home": "0f1e2d3c4b5a69788796a5b4c3d2e1f0", "athanor": "ath_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1b" },
+    { "v": 13, "type": "home_retire", "id": "24", "home": "0f1e2d3c4b5a69788796a5b4c3d2e1f0", "athanor": "ath_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1b", "athanor_max_bytes": 2147483648 },
     { "v": 13, "type": "home_reset", "id": "25", "home": "0f1e2d3c4b5a69788796a5b4c3d2e1f0", "athanor": "ath_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1b" },
     { "v": 13, "type": "home_list", "id": "26" },
     { "v": 13, "type": "home_list", "id": "27", "after": "0f1e2d3c4b5a69788796a5b4c3d2e1f0" },
@@ -319,6 +319,8 @@
     { "why": "a place whose athanor ceiling is fractional", "code": "bad_request", "request": { "v": 13, "type": "place", "id": "pl-1", "kind": "program", "athanor": "ath_one", "athanor_max_bytes": 1073741824.5 } },
     { "why": "an athanor ceiling on a place that is not a session's", "code": "bad_request", "id": "pl-1", "request": { "v": 13, "type": "place", "id": "pl-1", "kind": "build", "athanor": "ath_one", "athanor_max_bytes": 2147483648 } },
     { "why": "an athanor ceiling on a place that names no athanor", "code": "bad_request", "id": "pl-1", "request": { "v": 13, "type": "place", "id": "pl-1", "kind": "program", "athanor_max_bytes": 2147483648 } },
+    { "why": "a home_retire whose athanor ceiling is zero", "code": "bad_request", "id": "24", "request": { "v": 13, "type": "home_retire", "id": "24", "home": "0f1e2d3c4b5a69788796a5b4c3d2e1f0", "athanor": "ath_one", "athanor_max_bytes": 0 } },
+    { "why": "an athanor ceiling on a home_measure", "code": "bad_request", "id": "24", "request": { "v": 13, "type": "home_measure", "id": "24", "home": "0f1e2d3c4b5a69788796a5b4c3d2e1f0", "athanor": "ath_one", "athanor_max_bytes": 2147483648 } },
     { "why": "an athanor ceiling on an assign", "code": "bad_request", "id": "as-1", "request": { "v": 13, "type": "assign", "id": "as-1", "place": "pl-1", "kind": "run", "athanor": "ath_one", "athanor_max_bytes": 2147483648 } }
   ],
   "replies": [

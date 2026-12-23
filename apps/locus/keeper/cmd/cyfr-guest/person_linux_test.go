@@ -33,13 +33,14 @@ func TestTheGuestReadsItsAddressFromItsCommandLine(t *testing.T) {
 // guest-check's keeper serves one relay role with no kept homes, as
 // before; a person's keeps their homes on their disk, its pool routed.
 func TestAPersonsKeeperKeepsTheirHomesOnTheirDisk(t *testing.T) {
-	check := keeperArgs(false)
+	check := keeperArgs("")
 	if want := []string{vm.GuestKeeper, "serve", "--role", vm.GuestRoleSpec, "--pool", vm.GuestPoolSpec, "--home-root", vm.GuestHomeRoot,
 		"--guard", vm.GuestGuardControl, "--", vm.GuestAgent, "relay"}; !reflect.DeepEqual(check, want) {
 		t.Fatalf("guest-check's keeper: %v", check)
 	}
-	person := strings.Join(keeperArgs(true), " ")
+	person := strings.Join(keeperArgs("8000000000"), " ")
 	for _, want := range []string{"--role backends:10013:4101:backends:kept", "--pool backends:20001-20032:routed", "--kept-homes /var/lib/locus/kept:40001-49999",
+		"--memory 8000000000",
 		"--resolver 169.254.0.53:53 --"} {
 		if !strings.Contains(person, want) {
 			t.Errorf("a person's keeper lacks %q: %s", want, person)

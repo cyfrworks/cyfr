@@ -132,10 +132,12 @@ func TestAPersonsVMThatHandsNoRouteUpIsRefusedAtItsBound(t *testing.T) {
 
 // guest-check's machine is configured as before: the image's programs
 // alone, no card. A person's VM has their disk second, writable, its card
-// on the guard's tap, and its address on the kernel's command line.
+// on the guard's tap, and its address on the kernel's command line. It
+// boots with a share of its memory and may be given the rest, which its
+// guest reads there too.
 func TestAPersonsVMHasItsDiskCardAndAddress(t *testing.T) {
 	device := &Device{Path: "/var/lib/locus/guest/" + strings.Repeat("a", 64) + ".sqfs"}
-	check := Config{Device: device, VCPUs: 1, MemoryMiB: 256, BootArgs: "quiet"}
+	check := Config{Device: device, VCPUs: 1, MemoryMiB: 256, BootMiB: 256, BootArgs: "quiet"}
 	m := &Machine{dir: "/run/locus/machines/30201-x"}
 	var paths []string
 	for _, p := range m.puts(check) {
@@ -146,6 +148,7 @@ func TestAPersonsVMHasItsDiskCardAndAddress(t *testing.T) {
 	}
 	person := check
 	person.Disk = "/var/lib/locus/kept/" + strings.Repeat("b", 64) + ".img"
+	person.MemoryMiB, person.BootMiB = 8192, 1536
 	m.network = Network{Inner: netip.MustParseAddr("10.213.0.6"), Gateway: netip.MustParseAddr("10.213.0.5")}
 	got := map[string]any{}
 	paths = nil
@@ -153,8 +156,14 @@ func TestAPersonsVMHasItsDiskCardAndAddress(t *testing.T) {
 		paths = append(paths, p.path)
 		got[p.path] = p.body
 	}
-	if want := []string{"/machine-config", "/boot-source", "/drives/programs", "/drives/disk", "/network-interfaces/eth0", "/vsock", "/balloon", "/actions"}; !reflect.DeepEqual(paths, want) {
+	if want := []string{"/machine-config", "/boot-source", "/drives/programs", "/hotplug/memory", "/drives/disk", "/network-interfaces/eth0", "/vsock", "/balloon", "/actions"}; !reflect.DeepEqual(paths, want) {
 		t.Fatalf("a person's VM is configured by %v", paths)
+	}
+	if size := got["/machine-config"].(map[string]any)["mem_size_mib"]; size != 1536 {
+		t.Fatalf("it boots with %v MiB", size)
+	}
+	if more := got["/hotplug/memory"].(map[string]any)["total_size_mib"]; more != 8192-1536 {
+		t.Fatalf("it may be given %v MiB more", more)
 	}
 	if disk := got["/drives/disk"].(map[string]any); disk["path_on_host"] != person.Disk || disk["is_read_only"] != false || disk["is_root_device"] != false {
 		t.Fatalf("the disk: %v", disk)
@@ -162,7 +171,7 @@ func TestAPersonsVMHasItsDiskCardAndAddress(t *testing.T) {
 	if card := got["/network-interfaces/eth0"].(map[string]any); card["host_dev_name"] != "tap0" || card["guest_mac"] != "06:00:0a:00:00:02" {
 		t.Fatalf("the card: %v", card)
 	}
-	if args := got["/boot-source"].(map[string]any)["boot_args"]; args != "quiet cyfr.net=10.213.0.6,10.213.0.5" {
+	if args := got["/boot-source"].(map[string]any)["boot_args"]; args != "quiet cyfr.memory=8192 cyfr.net=10.213.0.6,10.213.0.5" {
 		t.Fatalf("the command line: %v", args)
 	}
 }

@@ -154,10 +154,11 @@ defmodule Opus.Programs.Box do
   the box may hold (`athanor_memory_bytes`, the operator's
   `CYFR_ATHANOR_PROGRAM_MEMORY_BYTES`, one value for every owner; unset,
   the sync names none and the athanor has no ceiling but the machine's
-  memory). The lease and idle periods and the ceiling are the machine's,
-  read at boot (`Cyfr.RuntimeConfig`) and by the controller as it starts,
-  so every sync names the one ceiling, and a session opens only under an
-  owner a sync has admitted.
+  memory), as does every reset and retirement of a kept folder. The lease
+  and idle periods and the ceiling are the machine's, read at boot
+  (`Cyfr.RuntimeConfig`) and by the controller as it starts, so each names
+  the one ceiling, and a session opens only under an owner a sync has
+  admitted.
 
   The box greets the service, renews and releases whether or not a CYFR
   is open. An owner, home, disk, terminal or status of a CYFR is asked
@@ -1611,7 +1612,13 @@ defmodule Opus.Programs.Box do
         :skip
 
       %{op: op, waiters: waiters} ->
-        body = %{type: :home, op: op, athanor: athanor, home_id: home_id}
+        body = %{
+          type: :home,
+          op: op,
+          athanor: athanor,
+          home_id: home_id,
+          athanor_memory_bytes: state.athanor_memory_bytes
+        }
 
         spec =
           Map.merge(base_spec(state, :home), %{

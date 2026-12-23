@@ -31,6 +31,20 @@ var (
 // (admission.LimitsOf); a test sets the bound its spawns' work needs.
 var limitsOf = admission.LimitsOf
 
+// aloneSpare is how far under its person's machine's pool a session's bound
+// is, so one alone in it meets its own bound before the pool's.
+const aloneSpare = 32 << 20
+
+// limits is limitsOf's for this keeper's pool. One person's machine's is
+// theirs alone, so a session there may hold all of it but aloneSpare.
+func (s *server) limits(kind string) admission.Limits {
+	l := limitsOf(kind, s.ledger.Work(), s.runner)
+	if s.cfg.Memory > 0 && admission.Kinds[kind] == admission.Session {
+		l.MemoryBytes = s.ledger.Work() - min(s.ledger.Work(), aloneSpare)
+	}
+	return l
+}
+
 // place is one piece of work the keeper follows from before its preparation
 // to its release (the protocol's package doc says how): whose it is, whether
 // a spawn has named it, the spawn made in it and that spawn's last reading.
@@ -112,7 +126,7 @@ func (s *server) handlePlace(c *client, req *protocol.Request) {
 		// On a keeper that gives the wall every session of a person runs in
 		// their VM, charged once by it.
 		if s.wall && c.role.spec.Kept && admission.Kinds[req.Kind] == admission.Session && req.Athanor != "" {
-			p.machine = s.machineFor(c.role, req.Athanor)
+			p.machine = s.machineFor(c.role, req.Athanor, req.AthanorMax)
 			p.machine.places++
 			e.Machine = p.machine.entry
 		}
@@ -186,19 +200,25 @@ func (s *server) ending(sp *spawn) {
 
 // admit queues, with s.mu held, what a step of the admission asks the
 // keeper to send, on each client's own queue in its order (client.queue):
+// each VM's ask for memory is answered (tendMemory),
 // each place admitted is answered `placed` with its spawn's memory bound,
 // each start refused is freed and answered `no_memory` with what holds the
 // memory, and each idle runner asked to give way is named to its role. No
 // step waits for a line to be written: a client that stops reading holds
 // only its own lines.
 func (s *server) admit(ev admission.Events) {
+	for _, e := range ev.Settled {
+		m := e.Ref.(machineRef).m
+		m.settled++
+		m.wake()
+	}
 	for _, e := range ev.Admitted {
 		if vm, ok := e.Ref.(machineRef); ok {
 			s.aloneAnswered(vm.m, true)
 			continue
 		}
 		ref := e.Ref.(placeRef)
-		limits := limitsOf(e.Kind, s.ledger.Work(), s.runner)
+		limits := s.limits(e.Kind)
 		ref.c.queue(protocol.NewPlaced(ref.id, limits.MemoryBytes))
 	}
 	for _, r := range ev.Refused {
@@ -251,6 +271,9 @@ func heldOf(h admission.Held) protocol.Held {
 func (s *server) admitTick() {
 	s.mu.Lock()
 	s.admit(s.ledger.Tick(now()))
+	for _, m := range s.vms {
+		m.wake()
+	}
 	uncounted := s.ledger.Uncounted()
 	grew := uncounted > s.uncounted
 	s.uncounted = uncounted
@@ -343,7 +366,7 @@ func (s *server) claimPlace(c *client, req *protocol.Request) (claim, admission.
 		}
 		s.named[a]++
 	}
-	return claimed, limitsOf(p.whose.Kind, s.ledger.Work(), s.runner)
+	return claimed, s.limits(p.whose.Kind)
 }
 
 // madeIn makes sp the spawn made in the place id it claimed: from here its

@@ -35,15 +35,18 @@ type Entry struct {
 	// of ComputerKind, its counter its charge less its sessions' readings,
 	// admitted with its first session.
 	vm bool
-	// own is, for a VM's place, its own allowance (MachineBytes of its
-	// guest's size), which its first session's start holds beside its own.
-	own uint64
+	// room is, for a VM's place, what it may hold (Room): what its start
+	// held at first, then what it was last given, at roomAt. asks is what
+	// it waits to hold since asksAt, 0 for nothing.
+	room, asks     uint64
+	roomAt, asksAt time.Time
 	// holds counts, for a VM's place, the folder operations that hold it
 	// (Hold): a VM held is not at rest.
 	holds int
 	// base is, for a session in a VM, the VM's reading at the session's
-	// admission: while its allowance's time runs, the VM is charged at
-	// least that and the allowances of its sessions still starting.
+	// admission, or the lowest whole one since: while its allowance's time
+	// runs, the VM is charged at least that and the allowances of its
+	// sessions still starting.
 	base       uint64
 	admittedAt time.Time
 
@@ -77,6 +80,10 @@ type Entry struct {
 // Admitted says the place was given room.
 func (e *Entry) Admitted() bool { return e.admitted }
 
+// Room is what a VM may hold: what it was admitted with, and since then what
+// it last asked to hold that there was room for (Ledger.Grow).
+func (e *Entry) Room() uint64 { return e.room }
+
 // NewMachine is the place of athanor's VM, which role's sessions of that
 // athanor run in: each such session's place names it as its Machine before
 // it is placed. It may be placed alone, for a folder's reset or
@@ -87,12 +94,12 @@ func (e *Entry) Admitted() bool { return e.admitted }
 // it, and its own counter and a refusal's holding of it are its charge
 // less those readings (computerBytes), so the person's counters together
 // are the VM's charge. It is admitted with the first of
-// its sessions that is, its own allowance, MachineBytes of guest, its
-// guest's memory, beside that session's, charged from then until
-// AllowanceFor after its Spawned, the VMM's start; Drop takes it out at the
-// VM's release.
-func NewMachine(role, athanor string, guest uint64, ref any) *Entry {
-	return &Entry{Role: role, Kind: ComputerKind, Athanor: athanor, Ref: ref, vm: true, own: MachineBytes(guest)}
+// its sessions that is, its own allowance, MachineBytes, beside that
+// session's, charged from then until AllowanceFor after its Spawned, the
+// VMM's start; from there it grows by Grow. Drop takes it out at the VM's
+// release.
+func NewMachine(role, athanor string, ref any) *Entry {
+	return &Entry{Role: role, Kind: ComputerKind, Athanor: athanor, Ref: ref, vm: true}
 }
 
 // IsMachine says the place is a person's VM's own.
@@ -106,11 +113,11 @@ func (e *Entry) class() Class { return Kinds[e.Kind] }
 // retirement, its own alone.
 func (e *Entry) startNeed() uint64 {
 	if e.vm {
-		return e.own
+		return MachineBytes
 	}
 	need := Allowance(e.class())
 	if e.Machine != nil && !e.Machine.admitted {
-		need += e.Machine.own
+		need += MachineBytes
 	}
 	return need
 }
@@ -145,16 +152,19 @@ type Refusal struct {
 	Held  Held
 }
 
-// Events are what one step of the ledger asks the keeper to send: places
-// admitted, starts refused, and idle runners asked to give way, each in
-// order.
+// Events are what one step of the ledger asks the keeper to send: VMs whose
+// ask to hold more or less is settled, which each may now hold its Room;
+// places admitted, starts refused, and idle runners asked to give way, each
+// in order.
 type Events struct {
+	Settled  []*Entry
 	Admitted []*Entry
 	Refused  []Refusal
 	GiveWay  []*Entry
 }
 
 func (ev *Events) merge(o Events) {
+	ev.Settled = append(ev.Settled, o.Settled...)
 	ev.Admitted = append(ev.Admitted, o.Admitted...)
 	ev.Refused = append(ev.Refused, o.Refused...)
 	ev.GiveWay = append(ev.GiveWay, o.GiveWay...)
@@ -212,13 +222,15 @@ func (l *Ledger) charge(e *Entry, now time.Time) uint64 {
 }
 
 // machineCharge is a VM's charge at now: the larger of its reading and
-// what its starts under way hold. Each start holds its allowance above the
-// VM's reading at its own admission (its base), with the allowances of
-// every start of the VM admitted with or after it, so two starts in a VM
-// hold what the same two hold on the host; the VM's own start holds its
-// own allowance above nothing, with every session's start beside it, from
-// its admission until AllowanceFor after its VMM's start. A start is under
-// way from its admission until AllowanceFor after its Spawned. A reading
+// what its starts under way hold. Each start holds, above its base, its
+// allowance and those of every start of the VM admitted with or after it, so
+// two starts in a VM hold what the same two hold on the host. Its base is
+// the VM's reading at its own admission, or the lowest whole one since: what
+// a program that ended held is no part of it from the VM's next reading. The
+// VM's own start holds its own allowance above nothing, with every session's
+// start beside it, from its admission until AllowanceFor after its VMM's
+// start. A start is under way from its admission until AllowanceFor after its
+// Spawned. A VM given room to grow holds that room for AllowanceFor. A reading
 // that is lesser, or none for StaleAfter, is never under its last charge.
 func (l *Ledger) machineCharge(m *Entry, now time.Time) uint64 {
 	var starting []*Entry
@@ -239,7 +251,10 @@ func (l *Ledger) machineCharge(m *Entry, now time.Time) uint64 {
 	}
 	var held uint64
 	if m.spawnedAt.IsZero() || now.Before(m.spawnedAt.Add(AllowanceFor)) {
-		held = m.own + since(m.admittedAt)
+		held = MachineBytes + since(m.admittedAt)
+	}
+	if !m.roomAt.IsZero() && now.Before(m.roomAt.Add(AllowanceFor)) {
+		held = max(held, m.room)
 	}
 	for _, e := range starting {
 		held = max(held, e.base+since(e.admittedAt))
@@ -395,13 +410,75 @@ func (l *Ledger) Place(e *Entry, now time.Time) Events {
 func (l *Ledger) admit(e *Entry, now time.Time) {
 	if m := e.Machine; m != nil {
 		if !m.admitted {
+			m.room = e.startNeed()
 			m.admitted, m.admittedAt, m.assignedAt = true, now, now
 			l.admitted = append(l.admitted, m)
 		}
 		e.base = m.reading
 	}
+	if e.vm {
+		e.room = e.startNeed()
+	}
 	e.admitted, e.admittedAt = true, now
 	l.admitted = append(l.admitted, e)
+}
+
+// Grow asks at now that the VM m hold bytes, its latest ask alone, which is
+// settled once: less than it may hold is so at once; more, as soon as there
+// is room (growable), before any start that waits, since it is running work;
+// where there is not room for all of it, for as much as there is, at least
+// GrowStepBytes; and where no room is coming (settle) it may hold what it
+// could before. Idle work is asked to give way for it as for a start.
+func (l *Ledger) Grow(m *Entry, bytes uint64, now time.Time) Events {
+	if !m.admitted || m.ending {
+		return Events{}
+	}
+	m.asks, m.asksAt = bytes, now
+	return l.step(now, false)
+}
+
+// growable is the most the VM m may be let hold: what W has left beside
+// every other charge, as for a start, and GrowSpareBytes.
+func (l *Ledger) growable(m *Entry, in map[*Entry]bool, now time.Time) uint64 {
+	return sub(l.work, l.floor()+l.used(in, now)-l.charge(m, now)+GrowSpareBytes)
+}
+
+// grow settles every VM's ask there is room for.
+func (l *Ledger) grow(now time.Time) []*Entry {
+	var settled []*Entry
+	for _, m := range l.admitted {
+		if m.asks == 0 || m.ending {
+			continue
+		}
+		room := min(m.asks, l.growable(m, l.inFloor(), now))
+		switch {
+		case m.asks <= m.room:
+			m.room = m.asks
+		case room == m.asks || room >= m.room+GrowStepBytes:
+			m.room, m.roomAt = room, now
+		default:
+			continue
+		}
+		m.asks = 0
+		settled = append(settled, m)
+	}
+	return settled
+}
+
+// settle ends, once idle work has been asked to give way, the asks no room
+// is coming for: an ask stands while work that leaves room behind is still
+// leaving, as long as a start would wait for it. Its machine's programs are
+// held up meanwhile.
+func (l *Ledger) settle(now time.Time) []*Entry {
+	leaving := slices.ContainsFunc(l.admitted, func(e *Entry) bool { return e.asked || e.ending && e.Machine == nil })
+	var settled []*Entry
+	for _, m := range l.admitted {
+		if m.asks > 0 && !m.ending && !(leaving && now.Sub(m.asksAt) < RoomWait) {
+			m.asks = 0
+			settled = append(settled, m)
+		}
+	}
+	return settled
 }
 
 // Drop takes e out, waiting or admitted, at its drop or its release, its
@@ -484,6 +561,13 @@ func (l *Ledger) Read(e *Entry, bytes uint64, lesser bool, cpu uint64, now time.
 		e.cpuOwn += ran
 		e.cpuSeen = max(e.cpuSeen, cpu)
 		e.reading, e.lesser, e.readAt = bytes, lesser, now
+		if !lesser {
+			for _, o := range l.admitted {
+				if o.Machine == e {
+					o.base = min(o.base, bytes)
+				}
+			}
+		}
 		e.last = l.charge(e, now)
 		l.counters.read(e, l.computerBytes(e, now), l.computerMeasured(e), gap, ran, now)
 		return
@@ -566,7 +650,7 @@ func (l *Ledger) Tick(now time.Time) Events {
 }
 
 func (l *Ledger) step(now time.Time, second bool) Events {
-	var ev Events
+	ev := Events{Settled: l.grow(now)}
 	// In arrival order for room in W: none passes a start that waits for W
 	// before it. A start that fits W but not its athanor's own ceiling
 	// steps aside, holding no one, and is admitted when its athanor's
@@ -608,12 +692,14 @@ func (l *Ledger) step(now time.Time, second bool) Events {
 	}
 	l.waiting = waiting
 	ev.merge(Events{GiveWay: l.giveWay(in, now, second)})
+	ev.merge(Events{Settled: l.settle(now)})
 	return ev
 }
 
 // giveWay asks, of the idle work not yet asked, enough to cover what the
-// waiting starts need beyond what is free and what those already asked
-// will give: kept runners and VMs at rest (Rests), oldest at rest first,
+// waiting starts need beyond what is free, what the VMs that wait to grow
+// ask beyond what they may be let, and what those already asked will give:
+// kept runners and VMs at rest (Rests), oldest at rest first,
 // then fresh runners above the floor. A VM a waiting start would run in, or
 // a folder's operation holds, is not at rest. A second with less than a
 // program's allowance free asks alike.
@@ -631,11 +717,15 @@ func (l *Ledger) giveWay(in map[*Entry]bool, now time.Time, second bool) []*Entr
 	if second {
 		need = max(need, Allowance(Session))
 	}
-	free := l.free(in, now)
-	if need <= free {
+	short := sub(need, l.free(in, now))
+	for _, m := range l.admitted {
+		if m.asks > 0 && !m.ending && !l.Rests(m) {
+			short += sub(m.asks, l.growable(m, in, now))
+		}
+	}
+	if short == 0 {
 		return nil
 	}
-	short := need - free
 	var kept, fresh []*Entry
 	for _, e := range l.admitted {
 		switch {

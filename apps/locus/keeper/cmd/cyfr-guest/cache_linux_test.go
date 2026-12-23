@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func meminfoOf(cached, buffers, shmem, mapped uint64) []byte {
+func cacheOf(cached, buffers, shmem, mapped uint64) []byte {
 	return fmt.Appendf(nil, "MemTotal:        4765952 kB\nMemFree:         3067104 kB\nBuffers:         %8d kB\n"+
 		"Cached:          %8d kB\nShmem:           %8d kB\nMapped:          %8d kB\nAnonPages:         77824 kB\n",
 		buffers, cached, shmem, mapped)
@@ -18,7 +18,7 @@ func meminfoOf(cached, buffers, shmem, mapped uint64) []byte {
 func TestDroppableIsTheFileCacheLessTmpfsAndMappedPages(t *testing.T) {
 	// The guest after a 1,216 MiB fetch (the probe's figures): 1,291 MiB
 	// cached, 5 MiB buffers, 53 MiB mapped, nothing in tmpfs.
-	got, err := droppable(meminfoOf(1291<<10, 5<<10, 20, 53<<10))
+	got, err := droppable(cacheOf(1291<<10, 5<<10, 20, 53<<10))
 	if err != nil || got != (1291+5-53)<<20-20<<10 {
 		t.Fatalf("droppable = %d, %v", got, err)
 	}
@@ -33,7 +33,7 @@ func TestAMappedOrTmpfsCacheIsNothingToDrop(t *testing.T) {
 		{cached: 900 << 10, shmem: 890 << 10},                    // a scratch home on the guest's tmpfs
 		{cached: 30 << 10, buffers: 8 << 10, mapped: 50 << 10},   // more mapped than cached: nothing
 	} {
-		got, err := droppable(meminfoOf(c.cached, c.buffers, c.shmem, c.mapped))
+		got, err := droppable(cacheOf(c.cached, c.buffers, c.shmem, c.mapped))
 		if err != nil || got > cacheFloor {
 			t.Fatalf("%+v: droppable = %d, %v: a pass would drop", c, got, err)
 		}
@@ -58,12 +58,12 @@ func TestAPassSyncsThenDropsThePageCacheAlone(t *testing.T) {
 		done = append(done, "drop "+string(mode))
 		return nil
 	}
-	if err := giveBack(meminfoOf(1291<<10, 5<<10, 20, 53<<10), sync, drop); err != nil ||
+	if err := giveBack(cacheOf(1291<<10, 5<<10, 20, 53<<10), sync, drop); err != nil ||
 		!slices.Equal(done, []string{"sync", "drop 1"}) {
 		t.Fatalf("a fetch's cache: %v, %v; want a sync, then a drop of mode 1", done, err)
 	}
 	done = nil
-	if err := giveBack(meminfoOf(60<<10, 4<<10, 0, 50<<10), sync, drop); err != nil || done != nil {
+	if err := giveBack(cacheOf(60<<10, 4<<10, 0, 50<<10), sync, drop); err != nil || done != nil {
 		t.Fatalf("a cache under the floor: %v, %v; want nothing done", done, err)
 	}
 }

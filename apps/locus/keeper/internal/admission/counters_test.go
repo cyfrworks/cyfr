@@ -352,7 +352,7 @@ func TestAReadingCountsTheProcessorTimeItsGroupUsedSinceTheLast(t *testing.T) {
 // the VMM's time to that session beyond the VMM's own.
 func TestAVMsProcessorTimeIsItsVMMsCountedOnce(t *testing.T) {
 	l := New(4096*mib, false)
-	m := NewMachine("backends", "ath_a", testGuest, nil)
+	m := NewMachine("backends", "ath_a", nil)
 	a := inVM(m, "pa")
 	admitted(t, l.Place(a, at(0)), a)
 	l.Spawned(m, at(0))

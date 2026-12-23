@@ -65,8 +65,8 @@ func TestAGuestsReadingStaysWithinTheReportsNumbers(t *testing.T) {
 				t.Errorf("counter of %v: %s is %.0f, past %d, in a report that carries %v's counters", c["athanor"], n, v, uint64(protocol.MaxRev), athanors)
 			}
 		}
-		if v, ok := c["peak_bytes"].(float64); ok && c["athanor"] == "ath_a" && v > float64(k.s.machineGuest()) {
-			t.Errorf("person A's peak is %.0f, past their VM's %d bytes", v, k.s.machineGuest())
+		if v, ok := c["peak_bytes"].(float64); ok && c["athanor"] == "ath_a" && v > float64(ceilingOf(k)) {
+			t.Errorf("person A's peak is %.0f, past their VM's %d bytes", v, ceilingOf(k))
 		}
 	}
 	if !athanors["ath_a"] || !athanors["ath_b"] {

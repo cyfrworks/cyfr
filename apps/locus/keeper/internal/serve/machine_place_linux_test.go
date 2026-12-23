@@ -156,7 +156,7 @@ func TestAScratchSessionsPlaceNeedsNoSecondVM(t *testing.T) {
 	k.s.mu.Lock()
 	used := k.s.ledger.Report("backends", 0, now()).Used
 	k.s.mu.Unlock()
-	if want := admission.Allowance(admission.Session)*2 + admission.MachineBytes(k.s.machineGuest()); used != want {
+	if want := admission.Allowance(admission.Session)*2 + admission.MachineBytes; used != want {
 		t.Fatalf("the pool holds %d with the two starts under way in one VM, want %d: the VM's own once", used, want)
 	}
 }
@@ -164,15 +164,15 @@ func TestAScratchSessionsPlaceNeedsNoSecondVM(t *testing.T) {
 // A scratch program's place is a start in its person's VM, so it needs the
 // VM's own room beside its allowance where the VM is not yet admitted; the
 // reviewer's test (4742 fail 1), inverted by ruling 1's shape (a): a pool
-// of two sessions' allowances holds no start that boots a VM.
+// smaller than both holds no start that boots a VM.
 func TestAPlaceOfAScratchSessionNeedsItsVMsRoom(t *testing.T) {
 	k := newVMKeeper(t)
-	k.s.ledger = admission.New(2*admission.Allowance(admission.Session), false)
+	k.s.ledger = admission.New(admission.Allowance(admission.Session)+admission.MachineBytes-1, false)
 	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypePlace, ID: "p1", Kind: "program", Athanor: "ath_a", Subject: "mcp_scratch"})
 	m := k.next(t)
 	held, _ := m["held"].(map[string]any)
 	if m["type"] != "error" || m["code"] != protocol.CodeNoMemory || held == nil ||
-		uint64(held["need"].(float64)) != admission.Allowance(admission.Session)+admission.MachineBytes(k.s.machineGuest()) {
+		uint64(held["need"].(float64)) != admission.Allowance(admission.Session)+admission.MachineBytes {
 		t.Fatalf("a scratch program's place in a pool too small for its VM answered %v", m)
 	}
 }

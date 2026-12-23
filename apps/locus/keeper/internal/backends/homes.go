@@ -108,7 +108,7 @@ func (t *table) homeLocked(m *lb.Home, fx *later) (answer, <-chan answer) {
 	h.change = true
 	h.era++
 	gone := t.endHomeLocked(h, causeHome, fx)
-	return answer{}, t.job(fx, func() answer { return t.changeHome(h, m.Op, gone) })
+	return answer{}, t.job(fx, func() answer { return t.changeHome(h, m, gone) })
 }
 
 // changeHome resets or retires h once every session in it is released,
@@ -116,7 +116,7 @@ func (t *table) homeLocked(m *lb.Home, fx *later) (answer, <-chan answer) {
 // athanor's disk holds: then it is answered conflict, its entry forgotten
 // where not made. A home no disk holds is made by neither: a retirement
 // answers absent, and a reset empty, the home still not made.
-func (t *table) changeHome(h *home, op string, gone []<-chan struct{}) answer {
+func (t *table) changeHome(h *home, m *lb.Home, gone []<-chan struct{}) answer {
 	for _, ch := range gone {
 		select {
 		case <-ch:
@@ -124,8 +124,8 @@ func (t *table) changeHome(h *home, op string, gone []<-chan struct{}) answer {
 			return refuse("unavailable")
 		}
 	}
-	req := protocol.Request{Type: protocol.TypeHomeReset, Home: h.id, Athanor: h.athanor}
-	if op == "retire" {
+	req := protocol.Request{Type: protocol.TypeHomeReset, Home: h.id, Athanor: h.athanor, AthanorMax: athanorMax(m.AthanorMemoryBytes)}
+	if m.Op == "retire" {
 		req.Type = protocol.TypeHomeRetire
 	}
 	reply, err := t.keeper.Ask(t.ctx, req)
@@ -141,7 +141,7 @@ func (t *table) changeHome(h *home, op string, gone []<-chan struct{}) answer {
 		return refuse("conflict")
 	case err != nil:
 		return refuse("unavailable")
-	case op == "retire":
+	case m.Op == "retire":
 		if t.homes[h.id] == h {
 			delete(t.homes, h.id)
 		}

@@ -4036,9 +4036,8 @@ defmodule PrismWeb.SettingsLiveTest do
       end
 
       # A first session boots the VM: its start holds its allowance and
-      # the VM's own, 384 MiB and the own of a guest of the work less the
-      # floor, 4,760 MiB (432 MiB, whole), and its guest reads it at 90 MiB.
-      first = 384 + div(Prima.LocusPool.machine_bytes(4_800 * @mib - floor), @mib)
+      # the VM's own, 384 MiB and 340, and its guest reads it at 90 MiB.
+      first = 384 + div(Prima.LocusPool.machine_bytes(), @mib)
       record!([used(1, o, subject: "srv_a", mib: 90)], names)
       charged.(first)
       {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/memory")

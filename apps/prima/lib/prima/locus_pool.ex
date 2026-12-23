@@ -37,8 +37,21 @@ defmodule Prima.LocusPool do
   Where a machine runs each person's sessions in a VM of their own, the
   keeper charges that VM once, by its reading: its sessions are charged
   nothing of their own, and the start that boots it holds the VM's own
-  allowance (`machine_bytes/1`), which follows the guest's size, the
-  pool's rest at most 8 GiB (`guest_bytes/1`), beside its session's. The
+  allowance (`machine_bytes/0`) beside its session's. The VM starts small
+  and grows as its sessions need it: its guest asks the keeper to let it
+  hold more before its programs take it, which is admitted by the same
+  ledger as a start, ahead of every start that waits, and gives back what
+  they no longer need. An ask is charged for `allowance_ms/0` as a start's
+  allowance is, then the reading, so what a VM was let hold and does not
+  hold is there for others, and VMs that all take theirs at once can pass W:
+  the kernel then ends the largest. Idle work is asked to give way for an
+  ask, which waits, the VM's programs slowed meanwhile, only while such work
+  is still leaving, `room_wait_ms/0` at most; one no room is coming for is
+  refused at once, after which the guest's kernel ends the person's largest
+  program if it takes more. No VM grows past its ceiling,
+  `machine_ceiling_bytes/0` where the operator's
+  `CYFR_ATHANOR_PROGRAM_MEMORY_BYTES` sets none, nor past the pool's rest,
+  and a session in one may hold all of it, being that person's own. The
   VM is the person's computer: its counter and a refusal's holding of it,
   of kind `computer` (`counter_kinds/0`), are its charge less its
   sessions' readings, beside which each session is counted and held at its
@@ -187,13 +200,8 @@ defmodule Prima.LocusPool do
   # A runner's least's base: the most it holds of its own beside a guest at
   # the ceiling (the moduledoc's figures, 157.2 MiB), rounded up.
   @runner_base_bytes 160 * @mib
-  @machine_base_bytes 340 * @mib
-  @machine_per_gib_bytes 20 * @mib
-  # A person's VM's guest is never more than this: a VM holds 18.9 MiB a
-  # GiB of its guest with no session in it (the image suite's readings, 349
-  # MiB at 8 GiB against 1,271 at a 58 GiB pool), and every person's VM on
-  # a large machine paid that for memory none of their sessions asked for.
-  @guest_ceiling_bytes 8 * 1024 * @mib
+  @machine_bytes 340 * @mib
+  @machine_ceiling_bytes 8 * 1024 * @mib
   @kinds %{
     "warm" => :runner,
     "run" => :runner,
@@ -299,12 +307,12 @@ defmodule Prima.LocusPool do
   def floor_bytes, do: @floor_bytes
 
   @doc """
-  A person's VM's own allowance for a guest of `guest_bytes` of memory,
-  `guest_bytes/1` of the pool's rest in a keeper: 340 MiB, and 20 MiB a GiB
-  of the guest, by the guest's whole MiB (20 KiB a MiB). It is what a VM holds above its first
-  session: the image suite's measurements of a VMM's anonymous memory and
-  the kernel's for it, at guests of 2,560 MiB, 8 GiB and 58 GiB, came within
-  it, as a guest at `guest_bytes/1`'s ceiling does.
+  A person's VM's own allowance: 340 MiB. It is what a VM holds beside its
+  first session, by the image suite's measurements of a VMM's anonymous
+  memory and the kernel's for it, 320 MiB as that session answers. A VM
+  whose ceiling is above 12 GiB boots with more, an eighth of its ceiling,
+  and holds about 28 MiB a GiB of that above it: it is charged so from the
+  keeper's first reading.
   Where a person's sessions run in their own VM, the start that boots it is
   admitted when its session's allowance and this one fit together, and the
   VM holds this one until `allowance_ms/0` after its VMM's start. The keeper
@@ -312,20 +320,12 @@ defmodule Prima.LocusPool do
   sessions are charged nothing of their own, and their readings, the
   guest's, are counted under their subjects alone, never added to it.
   """
-  @spec machine_bytes(non_neg_integer()) :: pos_integer()
-  def machine_bytes(guest_bytes) when is_integer(guest_bytes) and guest_bytes >= 0,
-    do: @machine_base_bytes + div(@machine_per_gib_bytes, 1024) * div(guest_bytes, @mib)
+  @spec machine_bytes() :: pos_integer()
+  def machine_bytes, do: @machine_bytes
 
-  @doc """
-  A person's VM's guest memory on a pool whose `rest` is `rest_bytes`: all
-  of it, at most 8 GiB. The ceiling bounds what one person's sessions hold
-  together in their VM, and the VM's own allowance (`machine_bytes/1`)
-  follows the guest; on a machine whose rest is less, the rest is the
-  bound.
-  """
-  @spec guest_bytes(non_neg_integer()) :: non_neg_integer()
-  def guest_bytes(rest_bytes) when is_integer(rest_bytes) and rest_bytes >= 0,
-    do: min(rest_bytes, @guest_ceiling_bytes)
+  @doc "The most memory a person's VM grows to where the operator sets no ceiling: 8 GiB."
+  @spec machine_ceiling_bytes() :: pos_integer()
+  def machine_ceiling_bytes, do: @machine_ceiling_bytes
 
   @doc "How many fresh runners the warm floor keeps: one."
   @spec floor_runners() :: pos_integer()

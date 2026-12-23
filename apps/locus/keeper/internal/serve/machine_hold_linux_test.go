@@ -25,7 +25,7 @@ func twoIdleVMs(t *testing.T) (*vmKeeper, *fakeVM, *fakeVM) {
 	t.Helper()
 	idleFor(t, time.Hour)
 	k := newVMKeeper(t)
-	own := admission.MachineBytes(k.s.machineGuest())
+	own := admission.MachineBytes
 	allowance := admission.Allowance(admission.Kinds["program"])
 	const reading = 64 << 20
 	k.s.ledger = admission.New(own+allowance+2*reading-1, false)
@@ -234,7 +234,7 @@ func TestAFoldersOperationIsRefusedWhileItsPersonsVMWaitsForRoom(t *testing.T) {
 			k := newVMKeeper(t)
 			log := &lockedLog{}
 			k.s.log = logx.NewWriter(log, "cyfr-locus", false)
-			k.s.ledger = admission.New(admission.MachineBytes(k.s.machineGuest())+c.beside, false)
+			k.s.ledger = admission.New(admission.MachineBytes+c.beside, false)
 			k.disk(t, "ath_a", "vlt_a1", "vlt_a2")
 			held := &admission.Entry{Role: "backends", Kind: "program", Athanor: "ath_b", Subject: "mcp_b", Ref: placeRef{c: k.c, id: "pb"}}
 			k.s.mu.Lock()

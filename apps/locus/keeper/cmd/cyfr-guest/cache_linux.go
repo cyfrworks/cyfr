@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,12 +17,12 @@ import (
 
 // A guest keeps in its page cache everything its sessions read or wrote, and
 // on the host that cache is the VMM's anonymous memory: the host's keeper
-// charges it to the person, cannot take it back, and a guest the size of the
-// pool is never short of memory itself, so it never lets go. Each second the
-// first process writes the guest's dirty pages out and drops its clean page
-// cache where a drop could take more than cacheFloor; free-page reporting
-// (vm's boot arguments) then returns the freed pages to the host within
-// seconds, so the person's VM is charged what its programs hold and its own
+// charges it to the person and cannot take it back, and a guest that may
+// hold more is never short of memory itself, so it never lets go. Each
+// second the first process writes the guest's dirty pages out and drops its
+// clean page cache where a drop could take more than cacheFloor; free-page
+// reporting (vm's boot arguments) then returns the freed pages to the host
+// within seconds, so the person's VM is charged what its programs hold and its own
 // system, not the files they touched. A drop takes no page a process maps,
 // nor one written after the sync and still dirty, and it changes no file:
 // a read after it reads the person's disk again.
@@ -82,33 +83,45 @@ func giveBack(meminfo []byte, sync func(), drop func(mode []byte) error) error {
 // droppable is what a drop of the page cache could take, from a
 // /proc/meminfo: the file cache, less tmpfs's pages and the pages processes
 // map, which a drop leaves.
-func droppable(meminfo []byte) (uint64, error) {
-	kb := map[string]uint64{}
-	for _, line := range strings.Split(string(meminfo), "\n") {
-		name, rest, ok := strings.Cut(line, ":")
-		if !ok {
-			continue
-		}
-		switch name {
-		case "Cached", "Buffers", "Shmem", "Mapped":
-			n, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimSpace(rest), " kB"), 10, 64)
-			if err != nil {
-				return 0, fmt.Errorf("/proc/meminfo's %s: %w", name, err)
-			}
-			kb[name] = n
-		}
-	}
-	for _, name := range []string{"Cached", "Buffers", "Shmem", "Mapped"} {
-		if _, ok := kb[name]; !ok {
-			return 0, errors.New("/proc/meminfo has no " + name)
-		}
+func droppable(raw []byte) (uint64, error) {
+	of, err := meminfoOf(raw, "Cached", "Buffers", "Shmem", "Mapped")
+	if err != nil {
+		return 0, err
 	}
 	// A mapped tmpfs page (a session's /dev/shm, a browser's) is in Shmem and
 	// in Mapped both, so up to that much clean cache more stays: it never
 	// drops for nothing.
-	cache, held := kb["Cached"]+kb["Buffers"], kb["Shmem"]+kb["Mapped"]
-	if cache <= held {
-		return 0, nil
+	cache, held := of["Cached"]+of["Buffers"], of["Shmem"]+of["Mapped"]
+	return cache - min(held, cache), nil
+}
+
+// meminfo reads names of the guest's /proc/meminfo, in bytes.
+func meminfo(names ...string) (map[string]uint64, error) {
+	raw, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return nil, err
 	}
-	return (cache - held) << 10, nil
+	return meminfoOf(raw, names...)
+}
+
+// meminfoOf is each of names as raw, a /proc/meminfo, says it, in bytes.
+func meminfoOf(raw []byte, names ...string) (map[string]uint64, error) {
+	of := map[string]uint64{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		name, rest, _ := strings.Cut(line, ":")
+		if !slices.Contains(names, name) {
+			continue
+		}
+		kb, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimSpace(rest), " kB"), 10, 54)
+		if err != nil {
+			return nil, fmt.Errorf("/proc/meminfo's %s: %w", name, err)
+		}
+		of[name] = kb << 10
+	}
+	for _, name := range names {
+		if _, ok := of[name]; !ok {
+			return nil, errors.New("/proc/meminfo has no " + name)
+		}
+	}
+	return of, nil
 }
