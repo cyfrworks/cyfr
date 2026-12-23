@@ -8,24 +8,76 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"sort"
-	"time"
+	"strings"
 )
 
 // A window or tab the driver did not make, whether a page opened it or the
 // person did, is held at its start, told its person's language, answered
-// nothing for the reserved origin, and let run; at most maxOthers stand,
-// and one more is closed as it opens. One opened from a thread's window
-// belongs to that window and closes with it; any other is the person's.
+// nothing for the reserved origin, and let run; at most maxOthers stand of
+// one thread's, and one more is closed as it opens. One a page opened or
+// asked for belongs where that page does, and with a thread's window it
+// closes; any other is the person's, and the thread's they are shown, while
+// that has a window.
 const maxOthers = 12
 
 // other is such a window or tab: the thread's window it belongs to, nil
-// for the person's, and its turn among them as they opened.
+// for the person's, the thread's name, its turn among them as they opened,
+// and the address the driver opened it at, "" for one it did not open.
 type other struct {
 	of   *window
+	name string
 	turn int
+	url  string
+}
+
+// ask is an address a page asked for in a tab or window of its own.
+type ask struct{ page, url string }
+
+// watched watches session, of the page target or of a frame in it, for what
+// serveSession answers, and notes each tab or window asked for there. Chrome
+// names no opener of one a press with a key held asks for, but says the ask
+// first, and this is done as it says it. What comes of an ask attaches before
+// the session answers a command given after it, and the ask stands no longer:
+// one that Chrome blocked takes no later window.
+func (b *browser) watched(session, target string) *watch {
+	return b.c.watch(session, func(method string, params json.RawMessage) bool {
+		var to struct{ URL, Disposition string }
+		if method != "Page.frameRequestedNavigation" || json.Unmarshal(params, &to) != nil || !strings.HasPrefix(to.Disposition, "new") {
+			return intercepted(method, params)
+		}
+		a := &ask{target, to.URL}
+		b.mu.Lock()
+		b.asks[a] = true
+		b.mu.Unlock()
+		go func() {
+			_ = b.c.call(context.Background(), session, "Runtime.evaluate", map[string]any{"expression": "0"}, nil)
+			b.mu.Lock()
+			delete(b.asks, a)
+			b.mu.Unlock()
+		}()
+		return false
+	})
+}
+
+// asker takes the ask target came of and answers the page that asked, "" for
+// none. The address it opens at is forgotten, so that target's coming there is
+// a change of it.
+func (b *browser) asker(target string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	address := b.addresses[target]
+	delete(b.addresses, target)
+	for a := range b.asks {
+		if a.url == address {
+			delete(b.asks, a)
+			return a.page
+		}
+	}
+	return ""
 }
 
 // browserTargets are what the browser's own attachment holds at their
@@ -53,18 +105,36 @@ func (b *browser) attachedToBrowser(params json.RawMessage) {
 		return
 	}
 	session, info := attached.SessionID, attached.TargetInfo
+	if info.Type == "page" && info.OpenerID == "" {
+		info.OpenerID = b.asker(info.TargetID)
+	}
 	if info.Type == "page" && info.OpenerID != "" {
 		// Its opener is looked up here, in the order Chrome reports windows'
 		// starts and ends.
-		w, stands := b.openedFrom(info.OpenerID)
-		if !stands || !b.takeOther(info.TargetID, w) {
-			go b.closeTarget(info.TargetID)
+		o, opens, stands := b.openedFrom(info.OpenerID)
+		place := b.place(o)
+		if !stands || !b.takeOther(info.TargetID, o) {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), b.attachWait)
+				defer cancel()
+				closed := b.c.send(ctx, "", "Target.closeTarget", map[string]any{"targetId": info.TargetID})
+				// Held as it closes, it would hold its opener's page too.
+				b.c.send(ctx, session, "Runtime.runIfWaitingForDebugger", nil)
+				_ = closed(ctx, nil)
+				place(info.TargetID)
+			}()
 			return
 		}
-		go b.setUpOther(w, session, info.TargetID, b.place(w))
+		if opens != nil {
+			opens.target <- info.TargetID
+		}
+		go b.setUpOther(o.of, session, info.TargetID, place)
 		return
 	}
-	place := b.place(nil)
+	b.mu.Lock()
+	persons := other{name: b.shown}
+	b.mu.Unlock()
+	place := b.place(persons)
 	go func() {
 		if info.Type == "page" {
 			// Chrome names the window it made once it has made it.
@@ -74,7 +144,7 @@ func (b *browser) attachedToBrowser(params json.RawMessage) {
 			b.mu.Unlock()
 			b.making.Unlock()
 			if !own {
-				if !b.takeOther(info.TargetID, nil) {
+				if !b.takeOther(info.TargetID, persons) {
 					b.closeTarget(info.TargetID)
 					return
 				}
@@ -98,32 +168,50 @@ func (b *browser) attachedToBrowser(params json.RawMessage) {
 	}()
 }
 
-// openedFrom answers the window what opener opens belongs to, nil for the
-// person's, and whether opener still stands.
-func (b *browser) openedFrom(opener string) (*window, bool) {
+// openedFrom answers whose what opener opens is, whether opener still
+// stands, and, for a tab the driver opens from its own window (tabs.go),
+// that.
+func (b *browser) openedFrom(opener string) (other, *opens, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if o, ok := b.others[opener]; ok {
-		return o.of, true
+		return o, nil, true
 	}
-	for _, w := range b.windows {
+	for name, w := range b.windows {
 		if made(w) && w.target == opener {
-			return w, true
+			opens := w.opens
+			w.opens = nil
+			o := other{of: w, name: name}
+			if opens != nil {
+				if o.url = opens.url; opens.by == byPerson {
+					o.of = nil
+				}
+			}
+			return o, opens, true
 		}
 	}
-	return nil, false
+	return other{}, nil, false
 }
 
-// takeOther counts target among the windows the driver did not make, as
-// w's; false when as many stand as may.
-func (b *browser) takeOther(target string, w *window) bool {
+// takeOther counts target among the windows the driver did not make, as o
+// says; false for a thread that has no window, and when as many of its stand
+// as may.
+func (b *browser) takeOther(target string, o other) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.others) >= maxOthers {
+	stand := 0
+	for _, each := range b.others {
+		if each.name == o.name {
+			stand++
+		}
+	}
+	if !b.holds(o.name) || stand >= maxOthers {
 		return false
 	}
 	b.opened++
-	b.others[target] = other{of: w, turn: b.opened}
+	o.turn = b.opened
+	b.others[target] = o
+	delete(b.away, o.name)
 	b.move()
 	return true
 }
@@ -135,29 +223,28 @@ func (b *browser) setUpOther(w *window, session, target string, place func(strin
 	if of == nil {
 		of = &window{}
 	}
-	b.attachChild(of, session, "page", target)
+	b.attachChild(of, session, "page", target, "")
 	place(target)
 }
 
-// place says, as a window of w's opens, or one of the person's for nil,
-// where it belongs, and answers what brings it there. The window manager
-// gives a new window the front and the keyboard, as any does, but while a
-// press of Aqua's runs, or a window of its own is being made, every window
-// opens behind. One that opens from the window Aqua is pressing in is
-// Aqua's: it is raised if the person was last shown that window, and never
-// takes the keyboard. Any other is the person's and takes both.
-func (b *browser) place(w *window) func(target string) {
+// place says, as the window o opens, where it belongs, and answers what
+// brings it there. The window manager gives a new window the front and the
+// keyboard, as any does, but while a press of Aqua's runs, or a window of its
+// own is being made, every window opens behind. One of a thread the person is
+// not shown stays there. One that opens from the window Aqua is pressing in is
+// Aqua's: it is raised, and never takes the keyboard. Any other is the
+// person's and takes both.
+func (b *browser) place(o other) func(target string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	how, done := front, func() {}
 	switch {
+	case o.name != b.shown:
+		how, done = behind, b.screen.opening()
 	case b.presses == 0:
 		return func(string) {}
-	case w != nil && w.presses > 0:
-		how, done = behind, b.screen.opening()
-		if b.shown == w {
-			how = raised
-		}
+	case o.of != nil && o.of.presses > 0:
+		how, done = raised, b.screen.opening()
 	}
 	return func(target string) {
 		defer done()
@@ -192,15 +279,8 @@ func (b *browser) pressing(w *window) func() {
 // alone says whether target is in a window of Chrome's that holds no other
 // tab.
 func (b *browser) alone(ctx context.Context, target string) bool {
-	in := func(target string) int64 {
-		window, _, err := page{b, target}.stands(ctx)
-		if err != nil {
-			return 0
-		}
-		return window
-	}
-	own := in(target)
-	if own == 0 {
+	own, err := b.windowOf(ctx, target)
+	if err != nil {
 		return false
 	}
 	b.mu.Lock()
@@ -213,7 +293,7 @@ func (b *browser) alone(ctx context.Context, target string) bool {
 	}
 	b.mu.Unlock()
 	for _, each := range rest {
-		if each != target && in(each) == own {
+		if in, err := b.windowOf(ctx, each); each != target && err == nil && in == own {
 			return false
 		}
 	}
@@ -251,50 +331,107 @@ func (p page) stands(ctx context.Context) (int64, int, error) {
 }
 
 // watch gives the screen the size a view of that size asks for (screenFor)
-// and brings window name to the front, with the windows opened from it
-// over it as they opened, and connects to the screen. It waits for no
-// action of the window's, so a person sees a page that is still loading, and
-// a moment only for the window manager, which moves no window while a menu or
-// a list stands open: the person sees that one and closes it, and the window
-// comes to the front then, unless ctx has ended.
+// and brings window name to the front, over the others the person opened in
+// that thread, which come up with it, and under those opened from it, as they
+// opened, and connects to the screen. The tab in front there is Aqua's when
+// Aqua acted in it since the person last saw it, and else the one that was. It
+// waits for no action of the window's, so a person sees a page that is still
+// loading, and connects only once all of them are where they belong: until
+// then another thread's may be what the screen shows.
 func (b *browser) watch(ctx context.Context, name string, view size) (net.Conn, error) {
-	within, cancel := context.WithTimeout(ctx, opWait)
+	ctx, cancel := context.WithTimeout(ctx, opWait)
 	defer cancel()
-	w, _, err := b.window(within, name, false)
-	if err != nil {
+	if err := b.showOnly(ctx, name, view); errors.Is(err, context.DeadlineExceeded) {
+		return nil, errNotShown
+	} else if err != nil {
 		return nil, err
 	}
+	return b.screen.dial()
+}
+
+var errNotShown = &failure{Code: "not_shown", Message: "This thread's window did not come to the front of the screen in time. It can be shown again."}
+
+func (b *browser) showOnly(ctx context.Context, name string, view size) error {
 	b.mu.Lock()
-	b.shown = w
+	making := b.windows[name] != nil
+	b.mu.Unlock()
+	var w *window
+	if making {
+		var err error
+		if w, _, err = b.window(ctx, name, nil); err != nil {
+			return err
+		}
+	}
+	facing, under, err := b.facing(ctx, name, w)
+	if err != nil {
+		return err
+	}
+	b.mu.Lock()
+	b.shown = name
+	if w != nil {
+		w.acted = false
+	}
 	var over []string
 	for target, o := range b.others {
-		if o.of == w {
+		if w != nil && o.of == w && target != facing {
 			over = append(over, target)
 		}
 	}
 	sort.Slice(over, func(i, j int) bool { return b.others[over[i]].turn < b.others[over[j]].turn })
 	b.mu.Unlock()
-	brought := []<-chan error{b.screen.resize(ctx, screenFor(view)), b.bring(ctx, w.target, front)}
+	brought := []<-chan error{b.screen.resize(ctx, screenFor(view)), nil}
+	for _, target := range under {
+		brought = append(brought, b.bring(ctx, target, front))
+	}
+	brought[1] = b.bring(ctx, facing, front)
 	for _, target := range over {
-		if b.alone(within, target) {
+		if b.alone(ctx, target) {
 			brought = append(brought, b.bring(ctx, target, front))
 		}
 	}
-	moment := time.After(bringWait)
 	for i, done := range brought {
 		select {
 		case err := <-done:
+			// The rest may have closed meanwhile.
 			if i < 2 && err != nil {
-				return nil, err
+				return err
 			}
-			continue
-		case <-moment:
-		case <-within.Done():
-			return nil, context.Cause(within)
+		case <-ctx.Done():
+			return ctx.Err()
 		}
-		break
 	}
-	return b.screen.dial()
+	return ctx.Err()
+}
+
+// facing answers the tab of thread name's that is brought to the person: w's
+// own, w being Aqua's window for the thread, if Aqua acted there since, or
+// nothing says which is in front; else the one in front. under is the tab in
+// front of each other window the person opened in that thread.
+func (b *browser) facing(ctx context.Context, name string, w *window) (facing string, under []string, err error) {
+	if w != nil {
+		facing = w.target
+	}
+	b.mu.Lock()
+	acted := w != nil && w.acted
+	b.mu.Unlock()
+	strips, err := b.strips(ctx)
+	if err != nil && w == nil {
+		return "", nil, err
+	}
+	strip := strips[name]
+	for _, p := range strip {
+		switch {
+		case !p.front:
+		case p.window != strip[0].window:
+			under = append(under, p.target)
+		case !acted:
+			facing = p.target
+		}
+	}
+	if facing == "" {
+		return "", nil, errNoWindow
+	}
+	return facing, under, nil
 }
 
 // closeTarget closes target, by a bound of its own, so a close that follows

@@ -68,10 +68,15 @@ defmodule Cyfr.Test.WatchedBrowser do
   """
   def browse!(ctx, workspace), do: browse!(ctx, workspace, work!(ctx, workspace))
 
-  @doc "The turn of the workspace thread that `browse!/2` left running opens another page."
+  @doc """
+  The turn of the workspace thread that `browse!/2` left running opens
+  another page, and says that it did, as the loop does.
+  """
   def browse_again!(ctx, workspace) do
     [turn] = Arca.Repo.all(from(t in Arca.Schemas.Turn, where: t.thread_id == ^workspace.id))
     browse!(ctx, workspace, turn)
+    said = %{turn_id: turn.id, fence: turn.fence, entries: []}
+    Aqua.Tape.announce(ctx, workspace.id, :tool_activity, said)
   end
 
   # The turn its opening opens, as its delivery opens it: accepted, and

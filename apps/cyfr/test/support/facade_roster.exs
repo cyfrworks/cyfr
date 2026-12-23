@@ -10,6 +10,7 @@
 # in the same change.
 %{
   "Arca" => [
+    "Arca.BrowserTabs",
     "Arca.CanvasPrefs",
     "Arca.CanvasVersions",
     "Arca.Cards",

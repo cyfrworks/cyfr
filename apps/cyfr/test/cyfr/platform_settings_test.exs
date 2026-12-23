@@ -246,7 +246,7 @@ defmodule Cyfr.PlatformSettingsTest do
 
     test "each setting's name, sentence, part and its value as a person reads it, and the parts in order",
          %{ctx: ctx, instance: instance} do
-      assert {:ok, _} = Settings.set(ctx, "browser_idle_ms", "90500")
+      assert {:ok, _} = Settings.set(ctx, "program_silence_ms", "90500")
       assert {:ok, listing} = Settings.list(instance)
 
       assert [%{group: "people", title: "People and chats"} | _] = listing.groups
@@ -267,7 +267,7 @@ defmodule Cyfr.PlatformSettingsTest do
 
       # No whole number of minutes: it reads in the unit it is stored in.
       assert %{value: 90_500, shown_value: 90_500, shown_unit: "milliseconds"} =
-               by_key["browser_idle_ms"]
+               by_key["program_silence_ms"]
 
       assert %{unit: nil, shown_value: 10_000, shown_unit: nil, empty: "10,000"} =
                by_key["max_athanors"]
@@ -407,9 +407,9 @@ defmodule Cyfr.PlatformSettingsTest do
 
     test "written in the stored unit, or with no unit named, is the value itself", %{ctx: ctx} do
       assert {:ok, %{value: 90_500}} =
-               Settings.set(ctx, "browser_idle_ms", "90500", unit: "milliseconds")
+               Settings.set(ctx, "program_silence_ms", "90500", unit: "milliseconds")
 
-      assert {:ok, %{value: 120_000}} = Settings.set(ctx, "browser_idle_ms", "120000")
+      assert {:ok, %{value: 120_000}} = Settings.set(ctx, "program_silence_ms", "120000")
     end
 
     test "a decimal that comes to a whole stored number is taken, exactly", %{ctx: ctx} do
@@ -467,8 +467,8 @@ defmodule Cyfr.PlatformSettingsTest do
 
       # The range is the validator's still, on the converted value, and is
       # said in the unit the value was written in.
-      assert Settings.set(ctx, "browser_idle_ms", "0", unit: "minutes") ==
-               {:error, {:invalid, "browser_idle_ms", "must be from 1 to 1,440 minutes"}}
+      assert Settings.set(ctx, "program_silence_ms", "0", unit: "minutes") ==
+               {:error, {:invalid, "program_silence_ms", "must be from 1 to 1,440 minutes"}}
 
       assert Settings.set(ctx, "session_ttl_hours", "999999", unit: "days") ==
                {:error, {:invalid, "session_ttl_hours", "must be from 0 to 36,500 days"}}

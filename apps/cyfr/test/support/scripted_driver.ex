@@ -23,11 +23,16 @@ defmodule Cyfr.Test.ScriptedDriver do
   acknowledgements would, to force a tail. Every `again` is reported as
   `{:driver, :again, session, id, seq}`.
 
-  As the driver does, it counts its windows and tells the host which stand
-  (`windows`), before the answer that changed them: a window stands from
-  an `open` or `page` answered well to a `close` answered well, or as
-  `windows/3` sets them. It tells them again when the host asks (`which`),
-  reported as `{:driver, :which, session}`.
+  As the driver does, it tells the host which windows stand (`windows`),
+  before the answer that changed them: a window stands from an `open`,
+  `page` or `restore` answered well to a `close` or `putaway` answered
+  well, or as `windows/2` sets them. It tells each window's tabs too
+  (`tabs`): the one an `open` or a `page` answered, those a `restore`
+  named, or those `tabs/4` sets, and none of a window it closes. It tells
+  both again when the host asks (`which`), reported as `{:driver, :which,
+  session}`. Told to `end`, reported as `{:driver, :end, session}`, it runs
+  `farewell`, a function of the session, says `bye` and exits, unless its
+  `exits` option is false.
 
   The screen (C12) is a request of op `screen`, reported and answered as
   any request is, and refused as the driver refuses it while its window
@@ -54,7 +59,7 @@ defmodule Cyfr.Test.ScriptedDriver do
 
   alias Opus.Browser.Frame
 
-  @doc "Start a driver reporting to `test`; options: `answer`, `chunk`, `keep_ms`, `hello`."
+  @doc "Start a driver reporting to `test`; options: `answer`, `chunk`, `keep_ms`, `hello`, `exits`."
   def start(test, opts \\ []) do
     {:ok, pid} = GenServer.start_link(__MODULE__, {test, opts})
     pid
@@ -93,8 +98,23 @@ defmodule Cyfr.Test.ScriptedDriver do
   def screenend(driver, screen),
     do: write(driver, Frame.message(%{"t" => "screenend", "id" => screen}))
 
-  @doc "The windows of every session are `names`, beside `others` more."
-  def windows(driver, names, others \\ 0), do: GenServer.call(driver, {:windows, names, others})
+  @doc "The windows of every session are `names`."
+  def windows(driver, names), do: GenServer.call(driver, {:windows, names})
+
+  @doc """
+  The tabs of window `win` of every session are `tabs`, each an address and
+  whose it is, `front` the place of the one in front.
+  """
+  def tabs(driver, win, tabs, front \\ 0),
+    do:
+      GenServer.call(driver, {
+        :tabs,
+        win,
+        %{"tabs" => for({url, by} <- tabs, do: %{"url" => url, "by" => by}), "front" => front}
+      })
+
+  @doc "What window `win` is told with as the driver ends, in place of what stands."
+  def last_tabs(driver, win, tabs), do: GenServer.call(driver, {:last_tabs, win, tabs})
 
   @doc """
   Pass up a page's call `id` from window `win` on every session: the id of
@@ -128,6 +148,8 @@ defmodule Cyfr.Test.ScriptedDriver do
        chunk: Keyword.get(opts, :chunk, 49_152),
        keep_ms: Keyword.get(opts, :keep_ms, 120_000),
        hello: Keyword.get(opts, :hello, %{}),
+       exits: Keyword.get(opts, :exits, true),
+       last: %{},
        flood: false,
        fake: nil,
        sessions: %{}
@@ -153,13 +175,23 @@ defmodule Cyfr.Test.ScriptedDriver do
 
   def handle_call({:flood, on}, _from, state), do: {:reply, :ok, %{state | flood: on}}
 
-  def handle_call({:windows, names, others}, _from, state) do
+  def handle_call({:windows, names}, _from, state) do
     state =
       Enum.reduce(Map.keys(state.sessions), state, fn session, state ->
-        stand(state, session, names, others)
+        stand(state, session, names)
       end)
 
     {:reply, :ok, state}
+  end
+
+  def handle_call({:tabs, win, tabs}, _from, state) do
+    state = Enum.reduce(Map.keys(state.sessions), state, &told(&2, &1, win, tabs))
+    {:reply, :ok, state}
+  end
+
+  def handle_call({:last_tabs, win, tabs}, _from, state) do
+    tabs = %{"tabs" => for({url, by} <- tabs, do: %{"url" => url, "by" => by}), "front" => 0}
+    {:reply, :ok, put_in(state.last[win], tabs)}
   end
 
   def handle_call({:write, bytes}, _from, state) do
@@ -184,7 +216,7 @@ defmodule Cyfr.Test.ScriptedDriver do
       held: %{},
       puts: %{},
       windows: [],
-      others: 0
+      tabs: %{}
     }
 
     state = %{state | fake: fake, sessions: Map.put(state.sessions, session, session_state)}
@@ -335,7 +367,22 @@ defmodule Cyfr.Test.ScriptedDriver do
 
   defp message(state, session, %{"t" => "which"}) do
     send(state.test, {:driver, :which, session})
-    say_windows(state, session)
+    s = state.sessions[session]
+    state = say_windows(state, session)
+    Enum.reduce(s.tabs, state, fn {win, tabs}, state -> told(state, session, win, tabs) end)
+  end
+
+  defp message(state, session, %{"t" => "end"}) do
+    send(state.test, {:driver, :end, session})
+
+    if state.exits do
+      state = Enum.reduce(state.last, state, fn {win, tabs}, s -> told(s, session, win, tabs) end)
+      write_frame(state, session, %{"t" => "bye"})
+      Cyfr.Test.ScriptedBackends.exited(state.fake, session)
+      %{state | sessions: Map.delete(state.sessions, session)}
+    else
+      state
+    end
   end
 
   defp message(state, _session, _other), do: state
@@ -356,13 +403,28 @@ defmodule Cyfr.Test.ScriptedDriver do
     win = request["win"]
 
     case {request["op"], answered} do
-      {op, {:ok, _}} when op in ["open", "page"] ->
+      {op, {:ok, answer}} when op in ["open", "page"] ->
+        tab = %{"url" => answer["url"] || request["args"]["url"], "by" => "aqua"}
+
         state
-        |> stand(session, Enum.uniq(s.windows ++ [win]), s.others)
+        |> stand(session, Enum.uniq(s.windows ++ [win]))
+        |> told(session, win, %{"tabs" => [tab], "front" => 0})
+        |> respond(session, id, answered)
+
+      {"restore", {:ok, _}} ->
+        state
+        |> stand(session, Enum.uniq(s.windows ++ [win]))
+        |> told(session, win, Map.take(request["args"], ["tabs", "front"]))
         |> respond(session, id, answered)
 
       {"close", {:ok, _}} ->
-        state |> stand(session, s.windows -- [win], s.others) |> respond(session, id, answered)
+        state
+        |> told(session, win, %{"tabs" => [], "front" => 0})
+        |> stand(session, s.windows -- [win])
+        |> respond(session, id, answered)
+
+      {"putaway", {:ok, _}} ->
+        state |> stand(session, s.windows -- [win]) |> respond(session, id, answered)
 
       {"screen", {:ok, _}} ->
         if win in s.windows,
@@ -375,19 +437,21 @@ defmodule Cyfr.Test.ScriptedDriver do
   end
 
   # The host hears which windows stand each time that changes.
-  defp stand(state, session, names, others) do
+  defp stand(state, session, names) do
     before = state.sessions[session]
-    state = put_in(state.sessions[session], %{before | windows: names, others: others})
-
-    if {before.windows, before.others} == {names, others},
-      do: state,
-      else: say_windows(state, session)
+    tabs = Map.take(before.tabs, names)
+    state = put_in(state.sessions[session], %{before | windows: names, tabs: tabs})
+    if before.windows == names, do: state, else: say_windows(state, session)
   end
 
   defp say_windows(state, session) do
-    s = state.sessions[session]
-    write_frame(state, session, %{"t" => "windows", "names" => s.windows, "others" => s.others})
+    write_frame(state, session, %{"t" => "windows", "names" => state.sessions[session].windows})
     state
+  end
+
+  defp told(state, session, win, tabs) do
+    write_frame(state, session, Map.merge(tabs, %{"t" => "tabs", "win" => win}))
+    put_in(state.sessions[session].tabs[win], tabs)
   end
 
   defp answer_of(state, request, moment) do
