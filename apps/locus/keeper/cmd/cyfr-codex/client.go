@@ -43,7 +43,7 @@ func openClient(spawn func(words ...string) (*brainwire.Process, error), stop <-
 		return nil, err
 	}
 	c := &client{p: p, stop: stop}
-	_, refusal, err := c.answer(initializeLine)
+	_, refusal, err := c.answer(initializeLine, initializedLine())
 	if refusal != nil {
 		err = errRefusedStart
 	}
@@ -51,7 +51,6 @@ func openClient(spawn func(words ...string) (*brainwire.Process, error), stop <-
 		c.close()
 		return nil, err
 	}
-	c.p.WriteUnchecked(initializedLine())
 	return c, nil
 }
 
@@ -88,26 +87,40 @@ func (c *client) read(build func(id string) []byte, result any) (*refusal, error
 // shorten it.
 var answerWait = 150 * time.Second
 
-// answer writes the request `build` makes and reads to its answer, within
-// answerWait, keeping the notifications before it. A request of Codex's that
-// asks the person something ends it, unanswered. A write that fails is not
-// the end of the asking: the app-server's own end is, or the bound.
-func (c *client) answer(build func(id string) []byte) (json.RawMessage, *refusal, error) {
+// answer writes the request `build` makes, reads to its answer and writes
+// the lines `then` that follow one, all within answerWait. A write that fails
+// is not the end of the asking: the app-server's own end is, or the bound.
+func (c *client) answer(build func(id string) []byte, then ...[]byte) (json.RawMessage, *refusal, error) {
 	c.n++
 	id := fmt.Sprintf("cyfr-once-%d", c.n)
-	overdue, answered := c.bound()
-	defer answered()
+	overdue, inTime := c.bound()
 	c.p.WriteUnchecked(build(id))
+	m, err := c.answerTo(id, overdue)
+	if err == nil {
+		for _, line := range then {
+			c.p.WriteUnchecked(line)
+		}
+	}
+	if !inTime() {
+		return nil, nil, brainwire.ErrUnanswered
+	}
+	return m.Result, m.Error, err
+}
+
+// answerTo reads to the answer of the request `id`, keeping the notifications
+// before it. A request of Codex's that asks the person something ends it,
+// unanswered.
+func (c *client) answerTo(id string, overdue <-chan struct{}) (rpc, error) {
 	for {
 		m, line, err := c.next(overdue)
 		if err != nil {
-			return nil, nil, err
+			return rpc{}, err
 		}
 		var got string
 		_ = json.Unmarshal(m.ID, &got)
 		switch {
 		case m.Method == "" && got == id:
-			return m.Result, m.Error, nil
+			return m, nil
 		case m.Method != "" && len(m.ID) == 0:
 			c.kept = append(c.kept, line)
 		}
@@ -115,13 +128,14 @@ func (c *client) answer(build func(id string) []byte) (json.RawMessage, *refusal
 }
 
 // bound closes `overdue` once answerWait has passed, or the asking is to
-// stop, unless `answered` is called first, and then stops the app-server: one
-// that does not read would hold a write to it for ever.
-func (c *client) bound() (overdue <-chan struct{}, answered func()) {
+// stop, and then stops the app-server: one that does not read would hold a
+// write to it for ever. `inTime`, called once, ends the bound and says whether
+// it was before that: the app-server is stopped only where it says no.
+func (c *client) bound() (overdue <-chan struct{}, inTime func() bool) {
 	late, done, over := make(chan struct{}), make(chan struct{}), time.After(answerWait)
 	go func() {
 		select {
-		case <-done:
+		case done <- struct{}{}:
 			return
 		case <-over:
 		case <-c.stop:
@@ -129,7 +143,14 @@ func (c *client) bound() (overdue <-chan struct{}, answered func()) {
 		close(late)
 		c.p.Stop()
 	}()
-	return late, func() { close(done) }
+	return late, func() bool {
+		select {
+		case <-done:
+			return true
+		case <-late:
+			return false
+		}
+	}
 }
 
 // next is Codex's next line that reads, its requests refused or, when one
@@ -156,13 +177,7 @@ func (c *client) next(overdue <-chan struct{}) (rpc, []byte, error) {
 		case <-overdue:
 			return rpc{}, nil, brainwire.ErrUnanswered
 		case <-c.p.Done:
-			select {
-			case <-overdue:
-				// Its end is the bound's doing.
-				return rpc{}, nil, brainwire.ErrUnanswered
-			default:
-				return rpc{}, nil, errEnded
-			}
+			return rpc{}, nil, errEnded
 		}
 	}
 }

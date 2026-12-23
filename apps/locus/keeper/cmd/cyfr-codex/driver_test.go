@@ -1217,13 +1217,14 @@ func TestAStartCodexDoesNotAnswerInTimeEnds(t *testing.T) {
 
 // Codex that reads nothing more is as one that does not answer: the bound
 // covers a request larger than its input holds, the refusals written back to
-// it, and an input it closed while it goes on living; and a start under way
-// ends with the driver's input.
+// it, an input it closed while it goes on living, and the line that follows
+// an answer, whose start has then not come in time though the answer had; and
+// a start under way ends with the driver's input.
 func TestAStartCodexDoesNotReadEnds(t *testing.T) {
 	start := map[string]any{"t": "start", "gen": 0, "config": map[string]any{}, "system": strings.Repeat("x", 128<<10), "tools": []any{filesTool}}
 	was := answerWait
 	t.Cleanup(func() { answerWait = was })
-	for _, deaf := range []string{"still", "shut", "asking"} {
+	for _, deaf := range []string{"still", "shut", "asking", "full"} {
 		t.Run(deaf, func(t *testing.T) {
 			t.Setenv("FAKE_DEAF", deaf)
 			answerWait = 300 * time.Millisecond
