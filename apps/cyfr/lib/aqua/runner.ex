@@ -1043,8 +1043,8 @@ defmodule Aqua.Runner do
       Keyword.has_key?(opts, :news) and at_work?(state) ->
         {:reply, {:error, :busy}, %{state | news_waits: true}}
 
-      # A schedule's fire, its news and an opening are each a turn of
-      # their own, never a steer of another.
+      # A schedule's fire and an opening are each a turn of their own,
+      # never a steer of another.
       not own_turn?(opts) and steer?(state, ctx, name, opts) ->
         steer(state, ctx, name, text, opts)
 
@@ -1059,7 +1059,7 @@ defmodule Aqua.Runner do
     end
   end
 
-  defp own_turn?(opts), do: Enum.any?([:schedule, :news, :opening], &Keyword.has_key?(opts, &1))
+  defp own_turn?(opts), do: Enum.any?([:schedule, :opening], &Keyword.has_key?(opts, &1))
 
   # A turn runs or waits here, or is owed to what the thread's program
   # began. What the program merely left running is no turn.
