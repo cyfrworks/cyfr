@@ -293,9 +293,11 @@ async function start(job, commands) {
 
 // CYFR's server under the name the driver chose beside the person's own, and,
 // with `allow`, its calls allowed by that name alone, since CYFR's gate decides
-// each: no other call is.
+// each: no other call is. Its tools are in the prompt from the first turn
+// (`alwaysLoad`), never left for a search to find first, as those of a server
+// of the person's own may be.
 async function bind(query, { name, command, args, allow }) {
-  const set = await query.setMcpServers({ [name]: { type: 'stdio', command, args, timeout: TOOL_WAIT_MS } });
+  const set = await query.setMcpServers({ [name]: { type: 'stdio', command, args, timeout: TOOL_WAIT_MS, alwaysLoad: true } });
   if (set.errors?.[name]) throw new Error(set.errors[name]);
   if (allow) await query.applyFlagSettings({ permissions: { allow: [`mcp__${name}__*`] } });
   for (;;) {

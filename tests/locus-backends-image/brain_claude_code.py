@@ -26,7 +26,8 @@ exactly its members.
 - A start carries its model, effort, instructions and packs, a post is
   streamed and said whole, its usage each model's, and `idle` names it.
 - CYFR's tools are one server beside the person's own, named as none of
-  theirs is and holding the start's tools alone; its call is passed up as an
+  theirs is and holding the start's tools alone, which are in the prompt
+  without a search, as no other server's are; its call is passed up as an
   ask, whose answer reaches Claude Code through `cyfr-stub`.
 - What Claude Code asks the person is carried to them as a question and
   waits: a tool of its own, allowed once and run, or rejected and Claude going
@@ -323,8 +324,8 @@ def main():
 
         # ————— the person's own servers stay beside CYFR's —————
         _, said = d.turn("stp_tools", "tools")
-        expect(said == ["Tools: mcp__cyfr-2__files, mcp__cyfr__echo_env, mcp__mine__echo_env."],
-               "their tools are listed beside CYFR's, and one named cyfr keeps its name", said)
+        expect(said == ["Tools in the prompt: mcp__cyfr-2__files. Found by a search: mcp__cyfr__echo_env, mcp__mine__echo_env."],
+               "CYFR's tools alone are always in the prompt; theirs are beside them, and one named cyfr keeps its name", said)
         d.post("stp_theirs", "theirs")
         events = d.until("question")
         expect(not any(e["t"] in ("ask", "idle") for e in events) and events[-1]["kind"] == "permission"
