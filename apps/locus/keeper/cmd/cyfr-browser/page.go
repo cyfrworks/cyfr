@@ -10,6 +10,7 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"path"
@@ -531,16 +532,18 @@ func (b *browser) serveSession(w *window, session, kind string, events *watch) {
 func (b *browser) attachChild(w *window, session, kind, target string) {
 	ctx, cancel := context.WithTimeout(context.Background(), b.attachWait)
 	defer cancel()
+	if kind == "page" {
+		b.attachOpened(ctx, w, session, target)
+		return
+	}
 	// A service worker answers its network's commands only once it runs, so
 	// it is told the locale after it is let run, and one that has ended by
 	// then runs with Chrome's own: the one limit. Every other target is told
 	// before it runs, and one Chrome refuses to tell, or does not within the
-	// bound, is not let run: a window it opened is closed, and the window's
-	// next action says so. A window it opened whose run is refused is closed
-	// too.
+	// bound, is not let run: the window's next action says so.
 	if kind != "service_worker" {
 		if err := b.person.placeIn(ctx, b.c, session); err != nil {
-			b.refused(w, kind, target)
+			w.refused()
 			return
 		}
 	}
@@ -551,15 +554,9 @@ func (b *browser) attachChild(w *window, session, kind, target string) {
 		_ = b.interceptOn(ctx, session)
 	default:
 		go b.serveSession(w, session, sessionForeign, b.c.watch(session, intercepted))
-		if kind == "page" {
-			_ = b.c.call(ctx, session, "Page.enable", nil, nil)
-		}
 		_ = b.c.call(ctx, session, "Fetch.enable", fetchPatterns, nil)
 	}
-	if err := b.c.call(ctx, session, "Runtime.runIfWaitingForDebugger", nil, nil); err != nil && kind == "page" {
-		b.closeTarget(target)
-		return
-	}
+	_ = b.c.call(ctx, session, "Runtime.runIfWaitingForDebugger", nil, nil)
 	if kind == "service_worker" {
 		if err := b.person.placeIn(ctx, b.c, session); err != nil {
 			fmt.Fprintf(b.log, "cyfr-browser: a service worker of window %s was not told its person's locale once it ran: %v\n", w.name, err)
@@ -567,20 +564,46 @@ func (b *browser) attachChild(w *window, session, kind, target string) {
 	}
 }
 
+// attachOpened sets up a window or tab w's page opened. One opened with no
+// way back to its opener, as a link to a new tab is, answers what it is told
+// only once its page has come, which waits until it is let run: so it is
+// told everything and let run at once, in that order, and what Chrome
+// answers is seen to when it answers, however long its page takes. One
+// Chrome refuses to tell the locale or to run is closed, and of the first
+// the window's next action says so. It returns once the window runs, or ctx
+// ends.
+func (b *browser) attachOpened(ctx context.Context, w *window, session, target string) {
+	go b.serveSession(w, session, sessionForeign, b.c.watch(session, intercepted))
+	told := b.person.tell(ctx, b.c, session)
+	b.c.send(ctx, session, "Page.enable", nil)
+	b.c.send(ctx, session, "Fetch.enable", fetchPatterns)
+	ran := b.c.send(ctx, session, "Runtime.runIfWaitingForDebugger", nil)
+	runs := make(chan struct{})
+	go func() {
+		defer close(runs)
+		var refused *cdpError
+		if errors.As(told(context.Background()), &refused) {
+			w.refused()
+			b.closeTarget(target)
+		} else if errors.As(ran(context.Background(), nil), &refused) {
+			b.closeTarget(target)
+		}
+	}()
+	select {
+	case <-runs:
+	case <-ctx.Done():
+	}
+}
+
 // errUnplaced answers the action of a window one of whose targets Chrome
 // refused to tell the person's locale.
 var errUnplaced = &failure{Code: "unplaced", Message: "The browser could not give a frame, worker or window of this page its person's language, so it did not let it run."}
 
-// refused marks w unplaced for a target Chrome refused to tell the locale,
-// and closes it when it is a window, which can be closed apart from its
-// opener.
-func (b *browser) refused(w *window, kind, target string) {
+// refused marks w unplaced for a target Chrome refused to tell the locale.
+func (w *window) refused() {
 	w.mu.Lock()
 	w.unplaced = true
 	w.mu.Unlock()
-	if kind == "page" {
-		b.closeTarget(target)
-	}
 }
 
 type pausedRequest struct {

@@ -508,22 +508,30 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 		told = now
 		return s.write(now)
 	}
-	// tellTabs says the tabs of each window that stands and whose tabs are not
-	// what the host was last told.
+	// tellTabs says the tabs of each window the host was told stands, when
+	// they are not what it was last told: before what stands now is looked at,
+	// since a window put away goes as soon as its tabs are taken here, and
+	// after, of those that opened since.
 	tellTabs := func(now []tabsMessage) error {
+		differ := func() error {
+			for _, m := range now {
+				if last, ok := tabs[m.Win]; ok && last.same(m) || !slices.Contains(told.Names, m.Win) {
+					continue
+				}
+				tabs[m.Win] = m
+				if err := s.write(m); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if err := differ(); err != nil {
+			return err
+		}
 		if err := tell(); err != nil {
 			return err
 		}
-		for _, m := range now {
-			if last, ok := tabs[m.Win]; ok && last.same(m) || !slices.Contains(told.Names, m.Win) {
-				continue
-			}
-			tabs[m.Win] = m
-			if err := s.write(m); err != nil {
-				return err
-			}
-		}
-		return nil
+		return differ()
 	}
 	tick := time.NewTicker(min(max(s.keep/4, 10*time.Millisecond), time.Second))
 	defer tick.Stop()

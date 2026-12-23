@@ -155,6 +155,10 @@ func (b *browser) strips(ctx context.Context) (map[string][]placed, error) {
 	strips, main := map[string][]placed{}, map[string]int64{}
 	add := func(name, target, by string) {
 		if s, ok := spots[target]; ok {
+			// Until its page has come a tab is at the address it was opened at.
+			if s.url == "" {
+				s.url = b.others[target].url
+			}
 			strips[name] = append(strips[name], placed{spot: s, target: target, by: by})
 		}
 	}
@@ -356,13 +360,13 @@ func (b *browser) restore(ctx context.Context, r request) (any, error) {
 }
 
 // openFrom opens t from w's tab, beside it, with nothing of w's page known to
-// it, and answers its target once it runs.
+// it, and answers its target once it stands.
 func (b *browser) openFrom(ctx context.Context, w *window, t tab) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, closeWait)
 	defer cancel()
 	opened := make(chan string, 1)
 	b.mu.Lock()
-	w.opens = &opens{by: t.By, target: opened}
+	w.opens = &opens{by: t.By, url: t.URL, target: opened}
 	b.mu.Unlock()
 	defer func() {
 		b.mu.Lock()
@@ -383,9 +387,9 @@ func (b *browser) openFrom(ctx context.Context, w *window, t tab) (string, error
 	}
 }
 
-// opens is a tab the driver opens from a window of its own, whose it is and
-// where its target is said.
+// opens is a tab the driver opens from a window of its own: whose it is, its
+// address and where its target is said.
 type opens struct {
-	by     string
-	target chan<- string
+	by, url string
+	target  chan<- string
 }

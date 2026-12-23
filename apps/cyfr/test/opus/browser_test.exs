@@ -3052,6 +3052,24 @@ defmodule Opus.BrowserTest do
       assert browser_sessions(ctx) == []
     end
 
+    test "a window kept apart that was put away comes back in the second Chrome, for Aqua and for the person",
+         %{ctx: ctx, apart: apart} do
+      win = apart["thread_id"]
+      assert {:ok, _} = call(ctx, apart, "open", %{"url" => "https://example.com/"})
+
+      for comes_back <- [
+            fn -> assert {:ok, _} = call(ctx, apart, "read") end,
+            fn -> watch!(ctx, win) end
+          ] do
+        unused!(ctx, [win], :apart)
+        eventually(fn -> holder(ctx, :apart) == nil end, "the second Chrome to stop")
+        comes_back.()
+        assert_receive {:driver, :req, _s, %{"op" => "restore", "win" => ^win}}, 5_000
+        assert running_rows(ctx) == ["aqua-browser-apart"]
+        assert holder(ctx, :person) == nil
+      end
+    end
+
     test "the person watches a window kept apart and acts in it, in the second Chrome",
          %{ctx: ctx, driver: driver, apart: apart} do
       win = apart["thread_id"]

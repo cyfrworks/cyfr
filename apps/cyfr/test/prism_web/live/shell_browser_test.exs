@@ -105,6 +105,43 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       refute_received {:driver, :req, _session, %{"op" => "screen"}}
     end
 
+    test "a thread that kept the tabs of a window put away is offered it as one with a window, and showing it opens them again",
+         %{conn: conn, me: me, daily: daily} do
+      work = open!(me, daily, "Look it up")
+      tab = %{"url" => "https://bank.test/in?key=s3cr3t", "by" => "person"}
+
+      :ok =
+        Arca.BrowserTabs.put(Sanctum.Context.actor(me), work.id, %{"tabs" => [tab], "front" => 0})
+
+      {view, browser} = browser!(conn, work)
+      assert has_element?(browser, "#workspace-browser-watch", "Show Aqua's browser")
+      refute_received {:driver, :opened, _session}
+
+      watch!(browser)
+      assert_received {:driver, :req, _s, %{"op" => "restore", "args" => %{"tabs" => [^tab]}}}
+
+      wait_until(
+        fn -> has_element?(browser, "#workspace-browser[data-stream=showing]") end,
+        2_000,
+        "the window on the screen"
+      )
+
+      refute render(view) =~ "s3cr3t"
+    end
+
+    test "a thread that no window can be opened for says why, and is offered it again",
+         %{conn: conn, me: me, daily: daily} do
+      work = open!(me, daily, "Look it up")
+      browse!(me, work)
+      {_view, browser} = browser!(conn, work)
+      watch!(browser)
+      %{watch: watch} = :sys.get_state(browser.pid).socket.assigns
+      send(browser.pid, {Opus.Browser, watch, {:ended, :too_many_windows}})
+
+      assert has_element?(browser, "#workspace-browser-ended", "4 windows open")
+      assert has_element?(browser, "#workspace-browser-watch")
+    end
+
     test "in the hand the browser view is full, as every tincture there, and is minimised and restored as one",
          %{conn: conn, me: me, daily: daily} do
       work = open!(me, daily, "Look it up")
@@ -351,8 +388,8 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
         "the screen to end in the turned-off sentence"
       )
 
-      # The browser stopped: no window stands to offer.
-      refute has_element?(browser, "#workspace-browser-watch")
+      # The thread kept its tabs, which are offered still, and refused so.
+      assert has_element?(browser, "#workspace-browser-watch")
 
       show!(browser)
 

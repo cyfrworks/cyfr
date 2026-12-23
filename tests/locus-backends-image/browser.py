@@ -89,7 +89,7 @@ container starts:
   way; a window the driver did not put, of the page's own origin, opened
   by the person's click, makes no call; a link between two pages of one
   put keeps the put, and a link away from it ends it; a window with no put
-  is answered nothing for the reserved origin; a plain page with no head tag, handed
+  is told the page at such an address is not loaded; a plain page with no head tag, handed
   as the host hands it (the vector file's plain_entry), has window.cyfr
   and loads a file named relative to its <base>; a put past its bound in
   bytes or files is refused; and over the session nothing left the box, no
@@ -125,6 +125,14 @@ container starts:
   browser's session ended are there when the browser starts again, a page
   of its origin reading them, and the cache the page filled is not: the
   stopped browser's home is as large as before any page.
+- A window put away and made again of the tabs it was told with, in order
+  and the same one in front, holds the sign-in made in it, and a link that
+  opens a tab opens one beside it: while Chrome
+  runs on, and when Chrome was told to end right after a sign-in. Made
+  again without its files, a put page says it is not loaded. A fifth
+  thread's window stands in the place of one put away, whose memory is
+  measured; and of two athanors' windows of one name, each put away tells
+  its own athanor's addresses alone.
 - A driver asked to end before its hello, while its Chrome starts, says
   hello once Chrome answers, then its bye, and exits 0.
   Every closed session reads to the driver's bye,
@@ -221,6 +229,9 @@ ATHANOR = "ath_browser"
 def root_of(name):
     return f"/t/{ATHANOR}/local/{name}"
 
+# The title of what a window shows at a put's address when it holds no such put.
+NOT_LOADED = "Page not loaded"
+
 OWNER = owner_of("browser")
 # A second athanor, which is another person's.
 NEIGHBOUR = owner_of("neighbour")
@@ -229,8 +240,8 @@ NEIGHBOUR = owner_of("neighbour")
 # leaves no room for it there unless the driver names that folder short.
 BROWSER_HOME = "mcp_01890000-0000-7000-8000-00000000b005"
 NEIGHBOUR_HOME = "mcp_01890000-0000-7000-8000-00000000b006"
-BROKEN_HOME, OTHER_HOME, OFFLINE_HOME, TOOLS_HOME, FULL_HOME, COOKIE_HOME, TERM_HOME, WATCHED_HOME = (
-    f"mcp_browser-{name}" for name in ("broken", "other", "offline", "tools", "full", "cookie", "term", "watched"))
+BROKEN_HOME, OTHER_HOME, OFFLINE_HOME, TOOLS_HOME, FULL_HOME, COOKIE_HOME, TERM_HOME, WATCHED_HOME, AWAY_HOME = (
+    f"mcp_browser-{name}" for name in ("broken", "other", "offline", "tools", "full", "cookie", "term", "watched", "away"))
 # The bound Opus.Programs.Definition.browser/0 gives the browser's home.
 HOME_MAX_BYTES = 2 << 30
 BROWSER = {"name": "browser", "command": "cyfr-browser", "env": {}, "home": "kept", "home_max_bytes": HOME_MAX_BYTES}
@@ -496,6 +507,41 @@ class Host:
     def put_html(self, id, win, html, name="page"):
         """A page of one file, its entry."""
         return self.put(id, win, [("index.html", "text/html", html.encode())], root_of(name))
+
+    def told(self, kind, win=None):
+        """The last of what the driver told of its windows, or of the tabs of window `win`."""
+        said = [m for m in self.inbox if m["t"] == kind and m.get("win") == win]
+        return said[-1] if said else None
+
+    def put_away(self, id, win):
+        """Puts window `win` away; answers the tabs it was last told with."""
+        ok(self.ask(id, win, "putaway"), f"window {win} is put away")
+        expect(win not in self.told("windows")["names"], "a window put away stands no more", self.told("windows"))
+        return self.told("tabs", win)
+
+    def restore(self, id, win, told, html=None):
+        """Makes window `win` again of the tabs it was told with, its page's put beside them when given."""
+        args = {"tabs": told["tabs"], "front": told["front"]}
+        if html is None:
+            return ok(self.ask(id, win, "restore", args), f"window {win} is made again")
+        body = html.encode()
+        root = told["tabs"][0]["url"].removeprefix(RESERVED)
+        self.send({"t": "req", "id": id, "win": win, "op": "restore", "of": 1, "args": {
+            **args, "root": root, "entry": "index.html", "files": [{"path": "index.html", "type": "text/html",
+                                                                    "size": len(body)}]}})
+        self.send({"t": "part", "id": id, "seq": 0, "part": base64.b64encode(body).decode()})
+        return ok(self.response(id)[0], f"window {win} is made again with its page")
+
+    def end(self):
+        """Tells the driver to end and reads it to its bye, as its host does, then closes the session."""
+        self.screens.clear()
+        self.send({"t": "end"})
+        started = time.monotonic()
+        self.take(lambda m: m["t"] == "bye", "the bye of a driver told to end", FRAMES["end_ms"] / 1000)
+        took = time.monotonic() - started
+        status, closed = self.c.close(self.owner, self.session)
+        expect(status == 200, "the ended browser's session is closed", closed)
+        return took
 
     def close(self):
         """Closes the session and reads it to its end, the driver's bye: its Chrome has exited, so what Chrome
@@ -1541,8 +1587,8 @@ def whose_keyboard(stack, c):
     s.click(x + 160, y + 55)
     s.until(lambda: s.shows(OPENED, 60_000), "the window the person's press opened, over the page")
     told = [m for m in p.inbox if m["t"] == "windows"][-1]
-    expect(told == {"t": "windows", "names": ["thr_aqua", "thr_person"], "others": 1},
-           "the host is told which threads' windows stand, and how many beside them", told)
+    expect(told == {"t": "windows", "names": ["thr_aqua", "thr_person"]},
+           "the host is told which threads' windows stand, one a page opened under its thread's name", told)
     s.type("theirs")
     eventually(lambda: held() == {"page": "", "popup": "theirs"},
                "what a person types in a window they opened just after Aqua pressed in the page to be in that window alone")
@@ -1847,6 +1893,15 @@ def two_athanors(stack, c):
     c.close(NEIGHBOUR, probe_of.session)
     a.close()
     b.close()
+
+    # Addresses: each host is told its own athanor's, of windows of one name too.
+    for host, own, others in ((first, "widgets", "under"), (second, "under", "widgets")):
+        said = json.dumps([m for m in host.inbox if m["t"] == "tabs"])
+        away = host.put_away(next(ids), "thr_one")
+        expect(away["tabs"] == [{"url": RESERVED + root_of(own), "by": "aqua"}] and root_of(others) not in said,
+               "a window put away in one athanor tells that one's addresses alone", [away, said])
+    expect(first.told("windows")["names"] == second.told("windows")["names"] == ["thr_cookie"],
+           "and no other window went with it", [first.told("windows"), second.told("windows")])
     for host in both.values():
         host.close()
     _leased.remove(NEIGHBOUR)
@@ -2250,17 +2305,14 @@ def pages(stack, c, uid):
     ok(p.ask(next(ids), "thr_pages", "click", {"ref": ref_of(page["text"], "link", "Away")}), "its link away is clicked")
     eventually(lambda: ok(p.ask(next(ids), "thr_pages", "read"), "the page is read")["url"] == "about:blank",
                "the window to leave the put")
-    gone = p.ask(next(ids), "thr_pages", "open", {"url": f"{RESERVED}{root}/second.html"})
-    refused(gone, "unreachable", "a window that left its put is answered nothing for it")
-    expect("net::ERR_BLOCKED_BY_CLIENT" in gone["error"]["message"], "the put's file was failed, with no response",
-           gone)
+    gone = ok(p.ask(next(ids), "thr_pages", "open", {"url": f"{RESERVED}{root}/second.html"}), "its put's address is opened")
+    expect(gone["title"] == NOT_LOADED, "a window that left its put is told its page is not loaded", gone)
 
-    # A window with no put is answered nothing for the reserved origin: its request fails, as no response would
-    # (an empty 404 fails the open too, but as a response).
-    nothing = p.ask(next(ids), "thr_noput", "open", {"url": RESERVED + root_of("site")})
-    refused(nothing, "unreachable", "a window with no put is answered nothing for the reserved origin")
-    expect("net::ERR_BLOCKED_BY_CLIENT" in nothing["error"]["message"],
-           "its request was failed, with no response", nothing)
+    # A window with no put is shown nothing of another's at the reserved origin, but that the page is not loaded.
+    nothing = ok(p.ask(next(ids), "thr_noput", "open", {"url": RESERVED + root_of("site")}), "a put's address is opened")
+    text = ok(p.ask(next(ids), "thr_noput", "read"), "the page is read")["text"]
+    expect(nothing["title"] == NOT_LOADED and "This page is not loaded" in text,
+           "a window with no put is told the page is not loaded", [nothing, text])
 
     # The put's bound, and what the session carries within it.
     refused(p.ask(next(ids), "thr_measure", "page", {"root": root_of("over"), "entry": "index.html", "files": [
@@ -2301,7 +2353,6 @@ def pages(stack, c, uid):
            "a put at its bound in files loads, and its last file is answered", [len(many), last])
     print(f"measure: a put of {len(many)} files, the bound, was handed over and loaded in {put_s:.2f} s", flush=True)
 
-    closed = ok(p.ask(next(ids), "", "close_all"), "every window of the session is closed")
     p.close()
     eventually(lambda: not stack.under_uid(uid), "the page session's processes to end")
     left, urls, asked, udp = net_log_of_pages(as_home(stack, BROWSER_HOME, f"cat {net_log}", "Chrome's network log"))
@@ -2453,6 +2504,70 @@ def kept_sign_ins(stack, c):
     third.close()
 
 
+def put_away_and_back(stack, c):
+    """A thread's window put away and made again of the tabs it was told with, in order and the same one in front, with a
+    sign-in made just before still held: while Chrome runs on, and once it was told to end the moment the window was
+    away. A page made again without its files says it is not loaded."""
+    ids = iter(range(1, 400))
+    page, beside = RESERVED + root_of("signed-in"), ["https://example.com/?first", "https://example.com/?second"]
+    whose = [("aqua", page), ("person", beside[0]), ("page", beside[1])]
+    tabs = {"tabs": [{"url": url, "by": by} for by, url in whose], "front": 1}
+
+    def back(host, what):
+        started = time.monotonic()
+        host.restore(next(ids), "thr_away", tabs, SIGNED_IN_PAGE)
+        stood = time.monotonic() - started
+        held = titled(host, "thr_away", "holds ", ids, [])
+        expect(held.startswith("cyfr=kept ann "), f"a sign-in is held in a window put away and made again {what}", held)
+        read = time.monotonic() - started
+        host.quiet(2, lambda m: False)  # the tabs are told a moment after they changed
+        told = host.told("tabs", "thr_away")
+        expect({k: told[k] for k in tabs} == tabs, f"made again {what} it holds its tabs, in order and the same one in front", told)
+        return stood, read
+
+    first = Host(stack, c, AWAY_HOME)
+    expect("error" not in first.hello(), "a browser in a home of its own says hello")
+    ok(first.put_html(next(ids), "thr_other", ONE_PAGE), "another thread's window stands")
+    ok(first.put_html(next(ids), "thr_away", SIGNING_IN_PAGE, "signed-in"), "a page that signs a person in is shown")
+    titled(first, "thr_away", "signed in", ids, [])
+    first.put_away(next(ids), "thr_away")
+    stood, held = back(first, "while Chrome runs")
+    told = first.put_away(next(ids), "thr_away")
+    expect({k: told[k] for k in tabs} == tabs, "put away again, it tells the same tabs", told)
+    print(f"measure: a window of three tabs made again with Chrome running stood in {stood:.2f} s, its page read in {held:.2f} s",
+          flush=True)
+
+    # ————— a link that opens a tab —————
+    ok(first.put_html(next(ids), "thr_link", '<title>Links</title><a href="https://example.com/?linked" target="_blank">On</a>', "links"),
+       "a page with a link to a new tab is put")
+    ref = ref_of(ok(first.ask(next(ids), "thr_link", "read"), "it is read")["text"], "link", "On")
+    ok(first.ask(next(ids), "thr_link", "click", {"ref": ref}), "Aqua clicks the link")
+    first.quiet(2, lambda m: False)  # the tabs are told a moment after they changed
+    told = first.told("tabs", "thr_link")
+    expect(told["tabs"] == [{"url": RESERVED + root_of("links"), "by": "aqua"}, {"url": "https://example.com/?linked", "by": "page"}],
+           "a link to a new tab opens it, at once, beside the page it is on", told)
+
+    # ————— signed in afresh, and Chrome ended at once —————
+    ok(first.put_html(next(ids), "thr_away", SIGNING_IN_PAGE.replace("kept", "late"), "signed-in"), "the person signs in again")
+    titled(first, "thr_away", "signed in", ids, [])
+    first.put_away(next(ids), "thr_away")
+    took = first.end()
+    started = time.monotonic()
+    second = Host(stack, c, AWAY_HOME)
+    expect("error" not in second.hello(), "the browser starts again")
+    second.restore(next(ids), "thr_away", tabs, SIGNED_IN_PAGE)
+    stood = time.monotonic() - started
+    held = titled(second, "thr_away", "holds ", ids, [])
+    expect(held.startswith("cyfr=late ann "), "a sign-in made just before Chrome was told to end is held", held)
+    print(f"measure: Chrome told to end was gone in {took:.2f} s; started again, the window's three tabs stood in {stood:.2f} s",
+          flush=True)
+    second.put_away(next(ids), "thr_away")
+    second.restore(next(ids), "thr_away", tabs)
+    eventually(lambda: ok(second.ask(next(ids), "thr_away", "read"), "the page is read")["title"] == NOT_LOADED,
+               "a page made again without its files to say it is not loaded")
+    second.end()
+
+
 def ended_before_ready(stack, c):
     """A driver asked to end before its hello, while its Chrome starts, ends as one asked later does: it says hello
     once Chrome answers, then closes Chrome and says bye, and exits 0. Its end is taken before it announces it is
@@ -2574,6 +2689,7 @@ def main():
             return
 
         kept_sign_ins(stack, c)
+        put_away_and_back(stack, c)
         ended_before_ready(stack, c)
 
         # ————— the first exchange —————
@@ -2729,9 +2845,15 @@ def main():
             time.sleep(2)
             print(f"measure: Chrome with {count} window{'s' if count > 1 else ''} of a realistic page: "
                   f"{memory(stack, uid, driver)}", flush=True)
-        refused(b.put_html(199, "thr_m4", ONE_PAGE), "too_many_windows", "a fifth thread's window is refused")
-        closed = ok(b.ask(200, "", "close_all"), "every window is closed")
-        expect(closed == {"closed": 4}, "closing every window answers how many there were", closed)
+        # ————— a fifth thread's window, in the place of one put away —————
+        before = memory(stack, uid, driver)
+        told = b.put_away(199, "thr_m0")
+        expect(told["tabs"] == [{"url": RESERVED + root_of("page"), "by": "aqua"}], "a window put away tells its tabs", told)
+        time.sleep(2)  # sleep-ok: the closed window's memory is given back a moment after it
+        print(f"measure: a window of four put away: from {before} to {memory(stack, uid, driver)}", flush=True)
+        ok(b.put_html(200, "thr_m4", ONE_PAGE), "a fifth thread's page is put")
+        expect(b.told("windows")["names"] == [f"thr_m{n}" for n in range(1, 5)], "its window stands beside the three left",
+               b.told("windows"))
         b.close()
         eventually(lambda: not stack.under_uid(uid), "the browser's processes to end with its session")
 

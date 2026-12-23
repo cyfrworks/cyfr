@@ -24,12 +24,13 @@ import (
 const maxOthers = 12
 
 // other is such a window or tab: the thread's window it belongs to, nil
-// for the person's, the thread's name, and its turn among them as they
-// opened.
+// for the person's, the thread's name, its turn among them as they opened,
+// and the address the driver opened it at, "" for one it did not open.
 type other struct {
 	of   *window
 	name string
 	turn int
+	url  string
 }
 
 // browserTargets are what the browser's own attachment holds at their
@@ -65,13 +66,11 @@ func (b *browser) attachedToBrowser(params json.RawMessage) {
 			go b.closeTarget(info.TargetID)
 			return
 		}
+		if opens != nil {
+			opens.target <- info.TargetID
+		}
 		place := b.place(o.of)
-		go func() {
-			b.setUpOther(o.of, session, info.TargetID, place)
-			if opens != nil {
-				opens.target <- info.TargetID
-			}
-		}()
+		go b.setUpOther(o.of, session, info.TargetID, place)
 		return
 	}
 	place := b.place(nil)
@@ -121,10 +120,13 @@ func (b *browser) openedFrom(opener string) (other, *opens, bool) {
 		if made(w) && w.target == opener {
 			opens := w.opens
 			w.opens = nil
-			if opens != nil && opens.by == byPerson {
-				return other{name: name}, opens, true
+			o := other{of: w, name: name}
+			if opens != nil {
+				if o.url = opens.url; opens.by == byPerson {
+					o.of = nil
+				}
 			}
-			return other{of: w, name: name}, opens, true
+			return o, opens, true
 		}
 	}
 	return other{}, nil, false
