@@ -2626,7 +2626,10 @@ defmodule Opus.BrowserTest do
       assert kept(ctx, win) == nil
       refute window?(ctx, win)
 
+      # One that had been put away and stood again keeps none of what it had.
       open!(ctx, lineage, "https://example.com/")
+      put_away!(ctx, [win])
+      assert {:ok, _} = call(ctx, lineage, "read")
       :ok = Driver.tabs(driver, win, [])
       :ok = Driver.windows(driver, [])
       eventually(fn -> not window?(ctx, win) end, "the window to go")
