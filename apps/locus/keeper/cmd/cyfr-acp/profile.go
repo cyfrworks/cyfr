@@ -6,6 +6,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"regexp"
 	"time"
@@ -81,9 +83,10 @@ type nativeAccess struct{ mode string }
 
 // binding is how CYFR's server is kept apart from the person's own.
 type binding struct {
-	// name is CYFR's server's in a start, nil for a program with no
-	// documented way to keep the two apart.
-	name func() string
+	// name is CYFR's server's in a start that goes on with `session`, or
+	// makes one where it is empty; nil for a program with no documented way
+	// to keep the two apart.
+	name func(session string) string
 	// from is the first version whose own documented rule keeps a client's
 	// server and one of the person's from hiding each other. An earlier
 	// version is given no tools.
@@ -114,7 +117,7 @@ func programOf(p *profile) brainwire.Program {
 // its `default` mode it asks the person before a call of any MCP tool,
 // CYFR's among them, unless their own settings allow it, and its request
 // names the server in the call's input (`ServerName`), CYFR's by the name
-// this process made. A removed session leaves its logs and artifacts.
+// this process gave. A removed session leaves its logs and artifacts.
 var antigravity = &profile{
 	name:  "cyfr-antigravity",
 	title: drivers.Named("cyfr-antigravity").Title,
@@ -127,10 +130,11 @@ var antigravity = &profile{
 		SignIn: brainwire.SignIn{Words: []string{"acp", "--login"}}},
 	steers: true,
 	// Beside a server of its name the program renames CYFR's and tells no
-	// client the name it gave (1.5.26, 1.6.1), so CYFR's takes one no other
-	// server can hold, made up for each process: a call is CYFR's by exactly
-	// that name (mcpCall), and never one of the person's.
-	binds:   binding{from: [3]int{1, 5, 26}, name: func() string { return "cyfr-tools-" + brainwire.RandomHex(8) }},
+	// client the name it gave (1.5.26, 1.6.1), so CYFR's takes one that
+	// cannot be read in this source (agyServer), where a folder the person
+	// opens could carry a server of it: a call is CYFR's by exactly the name
+	// this process gave (mcpCall).
+	binds:   binding{from: [3]int{1, 5, 26}, name: agyServer},
 	forget:  agyForget,
 	forgets: [3]int{1, 5, 19},
 	mcpCall: func(_ *driver, name string, input json.RawMessage) (string, string, bool) {
@@ -148,6 +152,20 @@ var antigravity = &profile{
 	access: []brainwire.Access[nativeAccess]{
 		{Choice: brainwire.Choice{ID: "full-access", Name: "Default"}, Native: nativeAccess{mode: "default"}},
 	},
+}
+
+// agyServer is the name CYFR's server takes in Antigravity, which tells its
+// model the name ahead of the session's words. It is made of the session's own
+// id, which only the person's space and CYFR hold, so each process that goes
+// on with the session sends the same words and the provider's cache of them
+// holds. A session that has no id yet has one made up.
+func agyServer(session string) string {
+	of := brainwire.RandomHex(8)
+	if session != "" {
+		sum := sha256.Sum256([]byte(session))
+		of = hex.EncodeToString(sum[:8])
+	}
+	return "cyfr-tools-" + of
 }
 
 // opencode is OpenCode 2's `opencode acp`, which its v2 installer puts in
@@ -178,7 +196,7 @@ var opencode = &profile{
 	// A client's server replaces a configured one of its name (2.4.1,
 	// 2.6.7), and the name is letters and digits alone, which OpenCode spells
 	// as they are (openCodeName): what is bound under it is CYFR's.
-	binds: binding{name: func() string { return openCodeServer }},
+	binds: binding{name: func(string) string { return openCodeServer }},
 	// A call of CYFR's is one whose name is, exactly, the name OpenCode
 	// spells for one of the start's tools on CYFR's server (openCodeName);
 	// any other, a person's server's whatever its name, is not.

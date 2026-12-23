@@ -113,7 +113,7 @@ SIGNIN = ".gemini/oauth_creds.json"
 PREAMBLE = "Your current instructions, in place of any given earlier in this session:\n"
 LEVELS = ["low", "medium", "high", "xhigh"]
 LISTED = [("gemini-4-neon", LEVELS), ("gemini-3.8-flash", LEVELS), ("gpt-oss-120b-medium", LEVELS)]
-# The name CYFR's server takes, made up for each process.
+# The name CYFR's server takes: made up for a new session, made of its id for one gone on with.
 TOOLS = r"tools cyfr-tools-[0-9a-f]{16}/files, "
 TIMEOUT_S = 60
 

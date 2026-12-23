@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -345,8 +346,8 @@ func TestHelloNamesTheProgramsDriverAndAnUnknownNameIsRefused(t *testing.T) {
 	}
 }
 
-// named is the name CYFR's server took in the session, one made up for the
-// process.
+// named is the name CYFR's server took in the session, one that is in no
+// source.
 func named(opened map[string]any) string {
 	name, _ := opened["mcpServers"].([]any)[0].(map[string]any)["name"].(string)
 	if !regexp.MustCompile(`^cyfr-tools-[0-9a-f]{16}$`).MatchString(name) {
@@ -357,7 +358,7 @@ func named(opened map[string]any) string {
 
 // A new session names CYFR's server, the stub on the socket, and its first
 // prompt leads with the instructions as embedded context; a resume in a
-// second process names it anew and leads with that start's
+// second process names it by the session and leads with that start's
 // instructions, and the stub's listing there is that start's tools, a set
 // changed since.
 func TestASessionNamesTheSocketsServerAndAResumeListsTheNewSet(t *testing.T) {
@@ -406,7 +407,7 @@ func TestASessionNamesTheSocketsServerAndAResumeListsTheNewSet(t *testing.T) {
 	}
 	again := regiven["session"].(map[string]any)
 	if named(again) == name {
-		t.Fatalf("each process's server has a name of its own: %s", name)
+		t.Fatalf("a resume names CYFR's server by the session, which the new one had no id of: %s", name)
 	}
 	server[0].(map[string]any)["name"], server[0].(map[string]any)["args"] = named(again), []any{"--socket", r.d.socketName}
 	if !reflect.DeepEqual(again["mcpServers"], server) || again["sessionId"] != session {
@@ -700,6 +701,33 @@ func TestTwoDriversAtOnceEachAnswerTheirOwnSession(t *testing.T) {
 	}
 	if said := saidOf(b.until("idle")); said != `the tool answered "for b", error false` {
 		t.Fatalf("the second session's call gets its own answer: %q", said)
+	}
+}
+
+// Antigravity's model is told the name of CYFR's server ahead of the
+// session's words, so every process that goes on with one session gives it the
+// same name, and the provider's cache holds; another session's is its own.
+func TestAResumedSessionKeepsItsServersNameOnAntigravity(t *testing.T) {
+	names := map[string]string{}
+	for range 2 {
+		s := startDriver(t)
+		session := startFresh(s, map[string]any{})
+		s.end()
+		for range 2 {
+			r := startDriverWith(t, antigravity, s.home)
+			r.expect("hello")
+			r.send(startCommand(session, map[string]any{}, filesTool))
+			r.expect("started")
+			name := named(sessionGiven(r, "stp_params")["session"].(map[string]any))
+			if was, ok := names[session]; ok && was != name {
+				t.Fatalf("each process of a session names CYFR's server alike: %s, then %s", was, name)
+			}
+			names[session] = name
+			r.end()
+		}
+	}
+	if of := slices.Compact(slices.Sorted(maps.Values(names))); len(of) != 2 || strings.HasPrefix(of[0]+of[1], "no name") {
+		t.Fatalf("two sessions' servers have two names: %v", names)
 	}
 }
 

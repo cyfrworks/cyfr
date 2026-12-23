@@ -320,7 +320,7 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 	case d.before(binds.from):
 		return brainwire.Fail(1, brainwire.WhyOutdated, fmt.Sprintf("%s %s may hide one MCP server behind another of its name; CYFR's tools need %d.%d.%d or later", d.p.title, d.c.Version(), binds.from[0], binds.from[1], binds.from[2]))
 	}
-	return d.begin(s, binds.name())
+	return d.begin(s, binds.name(session))
 }
 
 // begin starts the program, with the tool socket bound under the server
