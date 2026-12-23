@@ -532,8 +532,10 @@ class Host:
         self.send({"t": "part", "id": id, "seq": 0, "part": base64.b64encode(body).decode()})
         return ok(self.response(id)[0], f"window {win} is made again with its page")
 
-    def end(self):
-        """Tells the driver to end and reads it to its bye, as its host does, then closes the session."""
+    def close(self):
+        """Tells the driver to end and reads it to its bye, as its host does, then closes the session: its Chrome has
+        exited, so what Chrome writes as it closes, its profile and a network log, is written. Answers how long the
+        driver took."""
         self.screens.clear()
         self.send({"t": "end"})
         started = time.monotonic()
@@ -542,19 +544,6 @@ class Host:
         status, closed = self.c.close(self.owner, self.session)
         expect(status == 200, "the ended browser's session is closed", closed)
         return took
-
-    def close(self):
-        """Closes the session and reads it to its end, the driver's bye: its Chrome has exited, so what Chrome
-        writes as it closes, its profile and a network log, is written."""
-        self.screens.clear()
-        status, closed = self.c.close(self.owner, self.session)
-        expect(status == 200, "the browser's session is closed", closed)
-        while not any(m["t"] == "bye" for m in self.inbox):
-            after = self.after
-            self.read()
-            if not self.running and self.after == after and not any(m["t"] == "bye" for m in self.inbox):
-                sys.exit(f"FAIL: the closed session ended without the driver's bye: the driver was ended before "
-                         f"its Chrome, with exit {self.exit_code}: {self.inbox[-5:]}")
 
 
 def ok(answer, what):
@@ -2538,8 +2527,8 @@ def kept_sign_ins(stack, c):
     """What a page set three seconds before the browser's session ended is there when the browser starts again, a cookie,
     a database and a cache the page filled, as a sign-in made just before the end is kept: the end lets the driver close
     Chrome, which writes the cookie to its profile, where Chrome by itself writes it only within about 30 s. What Chrome
-    keeps for itself is not. A close, the idle close and a row's change end a kept
-    session through one path at the keeper, its leader first, so this close stands for all three."""
+    keeps for itself is not. The host tells the browser to end the same way whatever it ends for, so this end stands for
+    each."""
     ids = iter(range(1, 400))
     first = Host(stack, c, COOKIE_HOME)
     expect("error" not in first.hello(), "a browser in a home of its own says hello")
@@ -2614,7 +2603,7 @@ def put_away_and_back(stack, c):
     ok(first.put_html(next(ids), "thr_away", SIGNING_IN_PAGE.replace("kept", "late"), "signed-in"), "the person signs in again")
     titled(first, "thr_away", "signed in", ids, [])
     first.put_away(next(ids), "thr_away")
-    took = first.end()
+    took = first.close()
     started = time.monotonic()
     second = Host(stack, c, AWAY_HOME)
     expect("error" not in second.hello(), "the browser starts again")
@@ -2628,7 +2617,7 @@ def put_away_and_back(stack, c):
     second.restore(next(ids), "thr_away", tabs)
     eventually(lambda: ok(second.ask(next(ids), "thr_away", "read"), "the page is read")["title"] == NOT_LOADED,
                "a page made again without its files to say it is not loaded")
-    second.end()
+    second.close()
 
 
 def ended_before_ready(stack, c):
