@@ -973,7 +973,7 @@ defmodule PrismWeb.SystemLayerShareTest do
             publisher: "acme",
             kind: "r",
             name: "weather",
-            declaration_digest: Sanctum.Questions.line_digest(answer.line),
+            declaration_digest: Prima.Question.Line.digest(answer.line),
             caller: "tincture:local.atlas",
             effect: "allow",
             until: nil

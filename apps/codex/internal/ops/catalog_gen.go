@@ -6706,6 +6706,10 @@ type ScheduleCreateArgs struct {
 	Reference string `json:"reference"`
 	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text} (create/update)
 	Input map[string]any `json:"input"`
+	// true wakes the thread the schedule was set from, or your daily thread, when its reagent finds news: the function answers a record with a field news, option<string>, and a text other than the last it told starts a turn there. Default false (create/update)
+	Wake Field[bool] `json:"wake,omitzero"`
+	// create, signed in: the turn of yours that asked for this schedule, whose thread and agent it is set for
+	AskedByTurn Field[string] `json:"asked_by_turn,omitzero"`
 	// Optional metadata (create/update); an empty object is none, and clears it at update. `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
 	Metadata Field[map[string]any] `json:"metadata,omitzero"`
 	// Whether a due occurrence runs while another of this schedule is still open (default forbid)
@@ -6910,6 +6914,8 @@ type ScheduleUpdateArgs struct {
 	Reference Field[string] `json:"reference,omitzero"`
 	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text} (create/update)
 	Input Field[map[string]any] `json:"input,omitzero"`
+	// true wakes the thread the schedule was set from, or your daily thread, when its reagent finds news: the function answers a record with a field news, option<string>, and a text other than the last it told starts a turn there. Default false (create/update)
+	Wake Field[bool] `json:"wake,omitzero"`
 	// Optional metadata (create/update); an empty object is none, and clears it at update. `keep_outcome: true` files every completed run's output as a note in the schedule's athanor, named by `note_name` or, when unset, by the schedule's id; each run replaces the note before it.
 	Metadata Field[map[string]any] `json:"metadata,omitzero"`
 	// Whether a due occurrence runs while another of this schedule is still open (default forbid)
@@ -9905,20 +9911,20 @@ func (answer *BrowserStatusAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// BrowserStatusAnswerBrowser is one of "turned off in Programs", "added", "not added", "named for another program".
+// BrowserStatusAnswerBrowser is one of "added", "named for another program", "not added", "turned off in Programs".
 type BrowserStatusAnswerBrowser string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *BrowserStatusAnswerBrowser) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "turned off in Programs", "added", "not added", "named for another program")
+	return decodeEnum(data, (*string)(value), "added", "named for another program", "not added", "turned off in Programs")
 }
 
-// BrowserStatusAnswerApart is one of "turned off in Programs", "added", "not added", "named for another program".
+// BrowserStatusAnswerApart is one of "added", "named for another program", "not added", "turned off in Programs".
 type BrowserStatusAnswerApart string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *BrowserStatusAnswerApart) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "turned off in Programs", "added", "not added", "named for another program")
+	return decodeEnum(data, (*string)(value), "added", "named for another program", "not added", "turned off in Programs")
 }
 
 // BrowserTurnOffAnswer is what browser.turn_off answers.
@@ -16553,6 +16559,7 @@ type ScheduleCreateAnswer struct {
 	Name              string  `json:"name"`
 	CronExpression    string  `json:"cron_expression"`
 	Once              bool    `json:"once"`
+	Wake              bool    `json:"wake"`
 	Maker             *string `json:"maker"`
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
@@ -16638,6 +16645,7 @@ type ScheduleGetAnswer struct {
 	Name              string  `json:"name"`
 	CronExpression    string  `json:"cron_expression"`
 	Once              bool    `json:"once"`
+	Wake              bool    `json:"wake"`
 	Maker             *string `json:"maker"`
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
@@ -16723,6 +16731,7 @@ type ScheduleListAnswerSchedulesItem struct {
 	Name              string  `json:"name"`
 	CronExpression    string  `json:"cron_expression"`
 	Once              bool    `json:"once"`
+	Wake              bool    `json:"wake"`
 	Maker             *string `json:"maker"`
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
@@ -16790,6 +16799,7 @@ type SchedulePauseAnswer struct {
 	Name              string  `json:"name"`
 	CronExpression    string  `json:"cron_expression"`
 	Once              bool    `json:"once"`
+	Wake              bool    `json:"wake"`
 	Maker             *string `json:"maker"`
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
@@ -16857,6 +16867,7 @@ type ScheduleReResolveAnswer struct {
 	Name              string  `json:"name"`
 	CronExpression    string  `json:"cron_expression"`
 	Once              bool    `json:"once"`
+	Wake              bool    `json:"wake"`
 	Maker             *string `json:"maker"`
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
@@ -16924,6 +16935,7 @@ type ScheduleResumeAnswer struct {
 	Name              string  `json:"name"`
 	CronExpression    string  `json:"cron_expression"`
 	Once              bool    `json:"once"`
+	Wake              bool    `json:"wake"`
 	Maker             *string `json:"maker"`
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
@@ -16991,6 +17003,7 @@ type ScheduleUpdateAnswer struct {
 	Name              string  `json:"name"`
 	CronExpression    string  `json:"cron_expression"`
 	Once              bool    `json:"once"`
+	Wake              bool    `json:"wake"`
 	Maker             *string `json:"maker"`
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`

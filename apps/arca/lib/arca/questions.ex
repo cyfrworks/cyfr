@@ -933,6 +933,23 @@ defmodule Arca.Questions do
   def delete_standing(%Prima.Actor{}, _id), do: {:error, :no_athanor}
 
   @doc """
+  Remove, inside the caller's transaction, the standing answers for the
+  caller `caller` (its text) that end at a time: a schedule's "one time"
+  covers its first run by ending when its second is due, so a schedule
+  given another time (`Arca.CronSchedule.update/4`) asks again.
+  """
+  @spec end_timed!(Prima.Actor.t(), String.t()) :: :ok
+  # arca:db-raise-ok inside the caller's transaction
+  def end_timed!(actor, caller) when athanor(actor) and is_binary(caller) do
+    QuestionAnswer
+    |> QueryHelpers.where_tenant(actor)
+    |> where([a], a.caller == ^caller and not is_nil(a.until))
+    |> Arca.Repo.delete_all()
+
+    :ok
+  end
+
+  @doc """
   Take the lock of the entries named `publisher` and `name` in the actor's
   athanor, of every kind (`Arca.Repo.transaction_lock/1`), until the
   caller's transaction ends, before it reads or writes anything else of

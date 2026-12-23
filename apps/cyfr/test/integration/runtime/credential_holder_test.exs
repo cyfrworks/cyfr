@@ -183,7 +183,7 @@ defmodule Cyfr.CredentialHolderTest do
                "local",
                "cr-holder",
                line,
-               Sanctum.Questions.line_digest(line),
+               Prima.Question.Line.digest(line),
                %Prima.Question.Standing{effect: :allow, caller: caller},
                %{vault_entry_id: entry.id}
              )
@@ -365,7 +365,7 @@ defmodule Cyfr.CredentialHolderTest do
                "local",
                "cr-holder",
                @token_line,
-               Sanctum.Questions.line_digest(@token_line),
+               Prima.Question.Line.digest(@token_line),
                %Prima.Question.Standing{effect: :allow, caller: :person},
                %{vault_entry_id: attached_entry.id}
              )

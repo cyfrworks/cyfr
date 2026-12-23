@@ -46,6 +46,7 @@ defmodule Arca.Outbox do
 
   @consumers %{
     "schedule_outcome" => ["schedule_notes"],
+    "schedule_news" => ["crew_delivery"],
     "crew_request" => ["crew_delivery"],
     "crew_reply" => ["crew_delivery"],
     "workspace_open" => ["crew_delivery"],

@@ -77,7 +77,8 @@ defmodule Sanctum.Questions do
   A standing answer covers a line with the same athanor, recipient,
   asker and line, a deadline still to come, and, for an allow, the digest
   it was given under equal to the declaration's: an `ask` line's
-  `Prima.Manifest.Asks.digest/1`, every other line's `line_digest/1`. A
+  `Prima.Manifest.Asks.digest/1`, every other line's
+  `Prima.Question.Line.digest/1`. A
   deny stays. A host line's, and a `tool` line's, covers its exact caller
   alone, so no answer stands for every caller of one; a declared `ask`
   keeps the fallback to an answer for any caller, this caller's first,
@@ -539,7 +540,7 @@ defmodule Sanctum.Questions do
          {:ok, recipient} <- asked(recipient(ctx)),
          {:ok, %{manifest: manifest}} <- release_row(ctx, reagent),
          {:ok, declared} <- declaration(manifest, line),
-         digest = declared.digest || line_digest(Line.encode(line)),
+         digest = declared.digest || Line.digest(Line.encode(line)),
          question = %{caller: caller, connection: nil},
          {:ok, first} <- first_state(ctx, recipient, reagent, line, digest, question, declared) do
       {:ok, match?(%{state: "allowed"}, first)}
@@ -600,7 +601,7 @@ defmodule Sanctum.Questions do
   defp installed({:ok, row}), do: {:ok, row}
 
   defp visit_use(rows, text, caller, manifest, sources) do
-    digest = line_digest(text)
+    digest = Line.digest(text)
 
     case Line.decode(text) do
       {:ok, {kind, _subject} = line} when kind in [:http, :storage] ->
@@ -670,14 +671,6 @@ defmodule Sanctum.Questions do
       operation_refuses: @unprintable_but_lines
     }
   end
-
-  @doc """
-  The digest a standing answer for a line other than `ask` is given
-  under: SHA-256 of the line's text, as lowercase hexadecimal.
-  """
-  @spec line_digest(String.t()) :: String.t()
-  def line_digest(line) when is_binary(line),
-    do: :sha256 |> :crypto.hash(line) |> Base.encode16(case: :lower)
 
   @doc """
   Whether a question of the root run `root`, its own or a run's below it,
@@ -881,7 +874,7 @@ defmodule Sanctum.Questions do
   (`Prima.Manifest.Asks.digest/1`), stored only when an installed version
   of the reagent declares the action with exactly those words, read
   through the entry-facts port, and refused otherwise, or when the port
-  cannot answer. For a host line it is `line_digest/1` of the line, an
+  cannot answer. For a host line it is `Prima.Question.Line.digest/1`, an
   installed version of the reagent must be held, and the answer stands
   for one caller; a `credential` or `secret` line's allow names the own
   entry or share it allows (`t:entry/0`), one fitting the need the
@@ -1213,7 +1206,7 @@ defmodule Sanctum.Questions do
 
   defp admit(ctx, recipient, question, request, asker, declared) do
     line = Line.encode(request.line)
-    digest = declared.digest || line_digest(line)
+    digest = declared.digest || Line.digest(line)
 
     with {:ok, first} <-
            first_state(ctx, recipient, asker, request.line, digest, question, declared) do
@@ -1634,7 +1627,7 @@ defmodule Sanctum.Questions do
       sources = owned(sources, row.visitor_id)
 
       allowed =
-        for r <- live(rows, line, line_digest(row.line)),
+        for r <- live(rows, line, Line.digest(row.line)),
             r.effect == "allow" and r.caller == row.caller,
             entry = allowed_identity(r),
             do: entry
@@ -1795,7 +1788,7 @@ defmodule Sanctum.Questions do
   end
 
   defp standing_digest({:ask, action}, row), do: Asks.digest(%{name: action, title: row.title})
-  defp standing_digest(_line, row), do: line_digest(row.line)
+  defp standing_digest(_line, row), do: Line.digest(row.line)
 
   # A host or tool line's answer stands for its caller alone.
   defp covered_caller(:any_caller, {:ask, _action}, _caller), do: {:ok, Caller.any()}
@@ -1867,7 +1860,7 @@ defmodule Sanctum.Questions do
     text = Line.encode(line)
 
     cond do
-      digest != line_digest(text) ->
+      digest != Line.digest(text) ->
         {:error, :undeclared}
 
       kind in @with_entry ->

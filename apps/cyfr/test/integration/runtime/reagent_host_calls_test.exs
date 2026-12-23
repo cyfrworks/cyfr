@@ -262,7 +262,7 @@ defmodule Cyfr.ReagentHostCallsTest do
                "local",
                name,
                "secret api",
-               Sanctum.Questions.line_digest("secret api"),
+               Prima.Question.Line.digest("secret api"),
                %Prima.Question.Standing{effect: :allow, caller: caller},
                %{vault_entry_id: entry.id}
              )
@@ -750,7 +750,7 @@ defmodule Cyfr.ReagentHostCallsTest do
                  "local",
                  name,
                  line,
-                 Sanctum.Questions.line_digest(line),
+                 Prima.Question.Line.digest(line),
                  %Prima.Question.Standing{effect: :allow, caller: caller},
                  %{vault_entry_id: home.id}
                )
@@ -1011,7 +1011,7 @@ defmodule Cyfr.ReagentHostCallsTest do
                "local",
                name,
                line,
-               Sanctum.Questions.line_digest(line),
+               Prima.Question.Line.digest(line),
                %Prima.Question.Standing{effect: :allow, caller: :person},
                %{vault_entry_id: entry.id}
              )

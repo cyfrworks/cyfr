@@ -137,7 +137,7 @@ defmodule Sanctum.VaultTest do
           kind: "r",
           name: name,
           line: line,
-          declaration_digest: Sanctum.Questions.line_digest(line),
+          declaration_digest: Prima.Question.Line.digest(line),
           caller: caller,
           effect: "allow",
           vault_entry_id: entry_id,

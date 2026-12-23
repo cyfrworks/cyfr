@@ -385,7 +385,7 @@ defmodule Aqua.HandsLaunchAccountsTest do
           "local",
           name,
           "secret api_key",
-          Sanctum.Questions.line_digest("secret api_key"),
+          Prima.Question.Line.digest("secret api_key"),
           %Prima.Question.Standing{effect: :allow, caller: {:agent, "aqua"}},
           %{vault_entry_id: view.id}
         )

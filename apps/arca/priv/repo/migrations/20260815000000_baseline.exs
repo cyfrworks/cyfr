@@ -2250,10 +2250,14 @@ defmodule Arca.Repo.Migrations.Baseline do
       # The workspace thread its fires join; none is the person's daily
       # thread current when it fires.
       add :thread_id, :string
-      # An Aqua line's chat its fires are asked beside: the room as JSON
-      # text, or "none" for one made beside no chat; written by the server
-      # from the making turn, never by a caller (`Opus.Schedules.Provider`).
+      # The chat its turns are asked beside: the room as JSON text, or
+      # "none" for one made beside no chat; written by the server from the
+      # making turn, never by a caller (`Opus.Schedules.Provider`).
       add :beside, :text
+      # Whether a reagent's news wakes the schedule's thread, and the last
+      # news it told (`Arca.CronSchedule.tell_news!/3`).
+      add :wake, :boolean, null: false, default: false
+      add :last_news, :text
       add :name, :string, null: false
       add :cron_expression, :string, null: false
       # A one-time schedule: its expression names one minute, it fires once

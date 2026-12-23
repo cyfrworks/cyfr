@@ -243,6 +243,132 @@ defmodule Arca.CronScheduleTest do
     end
   end
 
+  describe "a schedule whose reagent's news wakes its thread" do
+    defp wakes(overrides \\ %{}),
+      do: valid_attrs(Map.merge(%{wake: true, by_person: true, input: ~s({"n":1})}, overrides))
+
+    defp tell(actor, id, news) do
+      {:ok, told} =
+        Arca.Repo.transaction(fn -> CronSchedule.tell_news!(actor, id, news) end)
+
+      told
+    end
+
+    test "is made, and what wakes it changed, by its person alone", %{actor: actor} do
+      assert {:error, :schedule_turns_by_person} =
+               CronSchedule.create(actor, Map.delete(wakes(), :by_person))
+
+      {:ok, plain} = CronSchedule.create(actor, valid_attrs())
+      assert plain.wake == false
+
+      assert {:error, :schedule_turns_by_person} =
+               CronSchedule.update(actor, plain.id, %{wake: true})
+
+      {:ok, row} = CronSchedule.create(actor, wakes())
+
+      for change <- [
+            %{wake: false},
+            %{input: ~s({"n":2})},
+            %{reference: "r:local.other:1.0.0"},
+            %{cron_expression: "*/10 * * * *"},
+            %{once: true}
+          ] do
+        assert {:error, :schedule_turns_by_person} ==
+                 CronSchedule.update(actor, row.id, change),
+               inspect(change)
+      end
+
+      # Its name and its pause start no turn.
+      assert {:ok, _} = CronSchedule.update(actor, row.id, %{name: row.name <> "-b"})
+      assert {:ok, _} = CronSchedule.update(actor, row.id, %{status: "paused"})
+
+      assert {:ok, %{wake: false}} =
+               CronSchedule.update(actor, row.id, %{wake: false}, by_person: true)
+    end
+
+    test "is told a text once, and again only once another was told between", %{actor: actor} do
+      {:ok, %{id: id}} = CronSchedule.create(actor, wakes())
+
+      assert tell(actor, id, "red on main")
+      refute tell(actor, id, "red on main")
+      assert tell(actor, id, "green on main")
+      assert tell(actor, id, "red on main")
+    end
+
+    test "is told nothing once it no longer wakes or is deleted, and no other athanor tells it",
+         %{actor: actor} do
+      {:ok, %{id: id}} = CronSchedule.create(actor, wakes())
+      refute tell(%{actor | athanor_id: "ath_other"}, id, "red")
+
+      {:ok, _} = CronSchedule.update(actor, id, %{wake: false}, by_person: true)
+      refute tell(actor, id, "red")
+
+      {:ok, _} = CronSchedule.update(actor, id, %{wake: true}, by_person: true)
+      {:ok, _} = CronSchedule.soft_delete(actor, id)
+      refute tell(actor, id, "red")
+    end
+
+    test "given another call, is told the same text anew; given another name, it is not",
+         %{actor: actor} do
+      {:ok, %{id: id}} = CronSchedule.create(actor, wakes())
+      assert tell(actor, id, "red")
+
+      {:ok, _} = CronSchedule.update(actor, id, %{name: "renamed-watch"})
+      refute tell(actor, id, "red")
+
+      {:ok, _} = CronSchedule.update(actor, id, %{input: ~s({"n":2})}, by_person: true)
+      assert tell(actor, id, "red")
+    end
+  end
+
+  # "One time" on the Schedules form ends when the second run is due.
+  test "another time removes the answers given for its first run alone, and no other",
+       %{actor: actor} do
+    {:ok, %{id: id}} = CronSchedule.create(actor, valid_attrs())
+    {:ok, %{id: other}} = CronSchedule.create(actor, valid_attrs(%{name: "another-one"}))
+    later = DateTime.add(DateTime.utc_now(), 3600)
+
+    for {schedule, line, until} <- [
+          {id, "ask once", later},
+          {id, "ask always", nil},
+          {other, "ask once", later}
+        ] do
+      {:ok, _} =
+        Arca.Questions.put_standing(
+          actor,
+          %{
+            publisher: "local",
+            kind: "r",
+            name: "test",
+            line: line,
+            declaration_digest: String.duplicate("a", 64),
+            caller: "schedule:" <> schedule,
+            effect: "allow",
+            until: until
+          },
+          verify: fn -> :ok end
+        )
+    end
+
+    stand = fn ->
+      {:ok, rows} = Arca.Questions.standing(actor, actor.user_id, "local", "r", "test")
+      rows |> Enum.map(&{&1.caller, &1.line}) |> Enum.sort()
+    end
+
+    all =
+      Enum.sort([
+        {"schedule:" <> id, "ask always"},
+        {"schedule:" <> id, "ask once"},
+        {"schedule:" <> other, "ask once"}
+      ])
+
+    {:ok, _} = CronSchedule.update(actor, id, %{name: "renamed", cron_expression: "*/5 * * * *"})
+    assert stand.() == all
+
+    {:ok, _} = CronSchedule.update(actor, id, %{cron_expression: "*/10 * * * *"})
+    assert stand.() == all -- [{"schedule:" <> id, "ask once"}]
+  end
+
   describe "update/4 against a definition" do
     test "writes while the row has the definition read, and refuses it once the definition moved",
          %{actor: actor} do
@@ -261,10 +387,11 @@ defmodule Arca.CronScheduleTest do
             %{cron_expression: "*/10 * * * *"},
             %{reference: "r:local.other:1.0.0"},
             %{input: ~s({"n":2})},
-            %{missed_runs: "catch_up", catch_up_limit: 2}
+            %{missed_runs: "catch_up", catch_up_limit: 2},
+            %{wake: true}
           ] do
         {:ok, before} = CronSchedule.get(actor, row.id)
-        {:ok, _} = CronSchedule.update(actor, row.id, change)
+        {:ok, _} = CronSchedule.update(actor, row.id, change, by_person: true)
         {:ok, moved} = CronSchedule.get(actor, row.id)
         refute CronSchedule.definition(moved) == CronSchedule.definition(before), inspect(change)
       end

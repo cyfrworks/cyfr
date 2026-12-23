@@ -222,7 +222,7 @@ defmodule Opus.Host.ToolReadThreadsTest do
                "local",
                name,
                line,
-               Sanctum.Questions.line_digest(line),
+               Prima.Question.Line.digest(line),
                %Prima.Question.Standing{effect: :allow, caller: caller}
              )
   end

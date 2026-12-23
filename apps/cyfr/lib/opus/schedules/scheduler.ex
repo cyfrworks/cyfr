@@ -229,6 +229,7 @@ defmodule Opus.Schedules.Scheduler do
   alias Cyfr.Bus.{FeedPublished, ScheduleCompleted, ScheduleTurnDue}
   alias Opus.Schedules.Changes
   alias Opus.Schedules.Cron
+  alias Opus.Schedules.News
 
   @db_errors Arca.Repo.Errors.db_errors()
 
@@ -1842,6 +1843,7 @@ defmodule Opus.Schedules.Scheduler do
         class: :background,
         retention_class: "schedule"
       )
+      |> answered(schedule)
 
     duration_ms =
       System.convert_time_unit(System.monotonic_time() - start_native, :native, :millisecond)
@@ -2111,6 +2113,16 @@ defmodule Opus.Schedules.Scheduler do
     end
   end
 
+  # A schedule that waits for news is told so by its reagent's answer, and
+  # an error in its place (`Opus.Schedules.News.read/1`) is a fire that
+  # failed: its person waits for a word that would never come. Any other
+  # schedule's answer is the run's result, whatever its case.
+  defp answered({:ok, %{output: output}} = answer, %{wake: true}) do
+    with {:ok, _news} <- News.read(output), do: answer
+  end
+
+  defp answered(result, _schedule), do: result
+
   # This opening's end of its own occurrence: its claim, and the execution
   # it minted for the run, or the claim with none when the run never
   # started. `:stale` is logged once here, and its caller writes nothing
@@ -2124,6 +2136,8 @@ defmodule Opus.Schedules.Scheduler do
   # the run fired under and the note revision the occurrence recorded at
   # the run's read. The note is never read here. The record's delivery is
   # `Aqua.ScheduleNotes`'s; the completion broadcast after it only wakes it.
+  # The news of a schedule that wakes its thread is recorded there too
+  # (`record_news/4`).
   #
   # `schedule` is the row as this opening read it before the run. A read's
   # revision is the revision of the note the schedule named when the run
@@ -2138,9 +2152,69 @@ defmodule Opus.Schedules.Scheduler do
           {:ok, 1} | {:error, :stale | :not_owner | :no_athanor | :database_error | term()}
   def complete(%Prima.Instance{} = instance, schedule, occurrence, execution_id, output) do
     end_occurrence(instance, occurrence, claimant(instance), execution_id, "completed", nil,
-      also: &record_outcome(instance, &1, schedule, output)
+      also: fn finished ->
+        with :ok <- record_outcome(instance, finished, schedule, output),
+             do: record_news(instance, finished, schedule, output)
+      end
     )
   end
+
+  # The news a run of a waking schedule found, recorded once for the
+  # thread it wakes: with the text held as the last told, so the same news
+  # found again records nothing (`Arca.CronSchedule.tell_news!/3`). A
+  # schedule given another reagent or call while the run went on is told
+  # nothing of the one before.
+  defp record_news(
+         instance,
+         %{occurrence: occurrence, schedule: %{wake: true} = schedule},
+         %{reference: reference, input: input},
+         output
+       )
+       when schedule.reference == reference and schedule.input == input do
+    actor = Prima.Actor.in_athanor(instance, occurrence.athanor_id)
+
+    with {:ok, news} when is_binary(news) <- News.read(output),
+         true <- CronSchedule.tell_news!(actor, schedule.id, news) do
+      # A record already there is this finish's own, as the outcome's is.
+      _ =
+        Arca.Outbox.put!(
+          actor,
+          Prima.OutboxRecord.schedule_news(%{
+            occurrence: occurrence,
+            schedule: schedule,
+            news: news
+          })
+        )
+
+      :ok
+    else
+      _nothing_new -> :ok
+    end
+  end
+
+  defp record_news(_instance, _finished, _read_before, _output), do: :ok
+
+  # The answer of a waking schedule's run that completed while nothing was
+  # left to end its occurrence, as the payload store keeps it: news found
+  # before a crash is told after it. Read before the end's transaction,
+  # which waits on no storage.
+  defp unreported_answer(actor, %{schedule_id: schedule_id}, run, state)
+       when is_binary(run) and state in [:dead, "uncertain"] do
+    with {:ok, %{wake: true} = schedule} <- CronSchedule.get(actor, schedule_id),
+         {:ok, _row, bytes} <- Arca.ExecutionPayloads.get(actor, run, "result"),
+         {:ok, output} <- Prima.Json.decode(bytes) do
+      {schedule, output}
+    else
+      _none -> nil
+    end
+  end
+
+  defp unreported_answer(_actor, _occurrence, _run, _state), do: nil
+
+  defp tell_unreported(_instance, _finished, nil), do: :ok
+
+  defp tell_unreported(instance, finished, {schedule, output}),
+    do: record_news(instance, finished, schedule, output)
 
   @doc """
   End the occurrence a turn of Aqua ran for a schedule's line, through the
@@ -2389,9 +2463,12 @@ defmodule Opus.Schedules.Scheduler do
   defp end_occurrence(instance, occurrence, claimed_by, run, state, reason, opts) do
     actor = Prima.Actor.in_athanor(instance, occurrence.athanor_id)
     own = Keyword.get(opts, :also, fn _finished -> :ok end)
+    unreported = unreported_answer(actor, occurrence, run, state)
 
     also = fn finished ->
-      with :ok <- own.(finished), do: summary(instance, finished, reason)
+      with :ok <- own.(finished),
+           :ok <- tell_unreported(instance, finished, unreported),
+           do: summary(instance, finished, reason)
     end
 
     ended =

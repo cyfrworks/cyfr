@@ -12,6 +12,9 @@ defmodule Cyfr.Test.Guests do
     * `:echo` (`guests/echo.wat`) imports nothing; `api#echo(number: f64,
       count: option<u32>, flag: option<bool>)` answers the arguments it
       received.
+    * `:watch` (`guests/watch.wat`) imports nothing; `api#look(news:
+      option<string>, error: option<string>)` answers a record of the
+      `news`, or the error in its place.
     * `:chat_fixture` (`chat_fixture/`) exports `model:chat/chat@1.0.0` and
       plays the script its request carries (`Cyfr.Test.ChatFixture`).
     * `:step_stub` (`step_stub/`) exports `model:chat/chat@1.0.0` and
@@ -31,6 +34,7 @@ defmodule Cyfr.Test.Guests do
   @dirs %{
     reagent: {Path.join(@test_wasm, "guests"), "reagent.wasm", "wit/reagent"},
     echo: {Path.join(@test_wasm, "guests"), "echo.wasm", "wit/echo"},
+    watch: {Path.join(@test_wasm, "guests"), "watch.wasm", "wit/watch"},
     chat_fixture: {Path.join(@test_wasm, "chat_fixture"), "chat_fixture.wasm", "wit"},
     step_stub: {Path.join(@test_wasm, "step_stub"), "step_stub.wasm", "wit"},
     nested_probe:
@@ -57,7 +61,7 @@ defmodule Cyfr.Test.Guests do
          end)
 
   @typedoc "A guest of the suite."
-  @type guest :: :reagent | :echo | :chat_fixture | :step_stub | :nested_probe
+  @type guest :: :reagent | :echo | :watch | :chat_fixture | :step_stub | :nested_probe
 
   @doc """
   The directory the guest is built in: its source, its binary and its WIT

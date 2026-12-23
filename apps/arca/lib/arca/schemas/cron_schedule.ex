@@ -29,18 +29,24 @@ defmodule Arca.Schemas.CronSchedule do
   turn of the person's daily thread current when it fires
   (`Aqua.ScheduleTurns`).
 
-  `maker` is the agent whose turn made the schedule, none for one its
-  person made themselves, and `thread_id` the workspace thread its fires
-  join, none for the person's daily thread current when it fires
-  (`Aqua.ScheduleTurns`). Both are written at create from the calling
+  A reagent's schedule whose `wake` is true wakes its thread when the
+  reagent finds news. `last_news` is the last news it told: a finish
+  writes it with the record that wakes (`Arca.CronSchedule.tell_news!/3`),
+  so the same text wakes once, and a write that changes what the schedule
+  runs (its `reference` or `input`) clears it.
+
+  `maker` is the agent whose turn made the schedule or asked for it, none
+  for one its person made themselves, and `thread_id` the workspace thread
+  its turns join, none for the person's daily thread current when one
+  starts (`Aqua.ScheduleTurns`). Both are written at create from that
   turn (`Opus.Schedules.Provider`) and never changed.
 
-  `beside` is an Aqua line's chat, the one its fires are asked beside
+  `beside` is the chat the schedule's turns are asked beside
   (`Arca.CronSchedule.reach/1`): the making turn's, or "none" for one made beside no chat,
   by a turn or by the person themself (`Arca.CronSchedule.beside/1`). It is written by the
-  server from the turn that writes the line, at create and with each
-  new line, never from a caller's argument; a row with none reaches
-  nothing (`Aqua.ScheduleTurns`).
+  server from the turn that writes what the schedule runs, at create and
+  with each new line or call, never from a caller's argument; a row with
+  none reaches nothing (`Aqua.ScheduleTurns`).
 
   A `once` schedule's expression names one minute: its claim fires it
   however late, under any missed-run policy, marks that occurrence as its
@@ -72,6 +78,8 @@ defmodule Arca.Schemas.CronSchedule do
     field :maker, :string
     field :thread_id, :string
     field :beside, :string
+    field :wake, :boolean, default: false
+    field :last_news, :string
     field :name, :string
     field :cron_expression, :string
     field :once, :boolean, default: false
@@ -136,6 +144,7 @@ defmodule Arca.Schemas.CronSchedule do
       :maker,
       :thread_id,
       :beside,
+      :wake,
       :name,
       :cron_expression,
       :once,
@@ -228,6 +237,7 @@ defmodule Arca.Schemas.CronSchedule do
       :resolved_reference,
       :input,
       :beside,
+      :wake,
       :metadata,
       :status,
       :concurrency,
@@ -246,6 +256,15 @@ defmodule Arca.Schemas.CronSchedule do
     |> validate_inclusion(:concurrency, @concurrency)
     |> validate_missed_runs()
     |> close_episode()
+    |> forget_news()
+  end
+
+  # The news told was of what the schedule ran: another reagent's or
+  # another call's is not compared with it.
+  defp forget_news(changeset) do
+    if changed?(changeset, :reference) or changed?(changeset, :input),
+      do: change(changeset, last_news: nil),
+      else: changeset
   end
 
   # A row is named by its id or its name in one lookup

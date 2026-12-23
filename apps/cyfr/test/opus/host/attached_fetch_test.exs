@@ -632,7 +632,7 @@ defmodule Opus.Host.AttachedFetchTest do
                "local",
                name,
                line,
-               Sanctum.Questions.line_digest(line),
+               Prima.Question.Line.digest(line),
                %Prima.Question.Standing{effect: :allow, caller: caller},
                %{vault_entry_id: entry_id}
              )
@@ -1722,7 +1722,7 @@ defmodule Opus.Host.AttachedFetchTest do
                  "local",
                  scenario.name,
                  @line,
-                 Sanctum.Questions.line_digest(@line),
+                 Prima.Question.Line.digest(@line),
                  %Prima.Question.Standing{effect: :allow, caller: :person},
                  %{share_id: share.id}
                )

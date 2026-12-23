@@ -524,7 +524,21 @@ defmodule Arca.ScheduleOccurrences do
       Arca.Repo.one!(
         from(s in CronSchedule,
           where: s.athanor_id == ^athanor_id and s.id == ^occurrence.schedule_id,
-          select: map(s, [:id, :metadata, :updated_at])
+          select:
+            map(s, [
+              :id,
+              :name,
+              :user_id,
+              :maker,
+              :thread_id,
+              :beside,
+              :once,
+              :wake,
+              :reference,
+              :input,
+              :metadata,
+              :updated_at
+            ])
         )
       )
 

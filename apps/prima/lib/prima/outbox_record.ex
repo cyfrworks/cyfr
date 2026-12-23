@@ -29,6 +29,13 @@ defmodule Prima.OutboxRecord do
     * `note_revision_read` — the revision of the schedule's note as the
       run read it (0 for no note), or `"absent"` for a run that read none.
 
+  `schedule_news` is the news a reagent's run found for a schedule that
+  wakes its thread (`schedule_news/1`), written only when it differs from
+  the last the schedule told: its source is the occurrence, its revision
+  the time it was due for, and its snapshot holds `schedule_id`, `name`
+  and `once`, who and where the wake is for (`person_id`, `maker`,
+  `thread_id`, `beside`, as the schedule's row holds them) and `news`.
+
   `crew_request` is a hand-off to a crew member (`crew_request/1`): its
   source is the request row (`message`), its revision the row's
   insertion instant, and its snapshot holds `room_thread_id` (the thread
@@ -86,7 +93,7 @@ defmodule Prima.OutboxRecord do
   value is left out of the text and reads back as nil.
   """
 
-  @kinds ~w(schedule_outcome crew_request crew_reply workspace_open card_send canvas_send brain_forget)
+  @kinds ~w(schedule_outcome schedule_news crew_request crew_reply workspace_open card_send canvas_send brain_forget)
   @source_kinds ~w(schedule_occurrence message turn thread)
   @max_output_bytes 64 * 1024
   # A reply is delivered as a message to the asking thread, so it is cut
@@ -171,6 +178,44 @@ defmodule Prima.OutboxRecord do
         "execution_id" => Map.get(occurrence, :execution_id),
         "scheduled_for" => instant(Map.fetch!(occurrence, :scheduled_for)),
         "note_revision_read" => revision_read(Map.get(occurrence, :note_revision_read))
+      }
+    }
+  end
+
+  @doc """
+  The record of news a schedule's run found, from what the finish read in
+  its transaction: `occurrence` (`id`, `athanor_id`, `scheduled_for`),
+  `schedule` (`id`, `name`, `once`, `user_id`, `maker`, `thread_id`,
+  `beside`) and the `news`.
+  """
+  @spec schedule_news(map()) :: t()
+  def schedule_news(%{
+        occurrence: %{
+          id: occurrence_id,
+          athanor_id: athanor_id,
+          scheduled_for: %DateTime{} = scheduled_for
+        },
+        schedule: %{id: schedule_id, name: name, user_id: person_id} = schedule,
+        news: news
+      })
+      when is_binary(occurrence_id) and is_binary(athanor_id) and athanor_id != "" and
+             is_binary(schedule_id) and is_binary(name) and is_binary(person_id) and
+             person_id != "" and is_binary(news) and news != "" do
+    %__MODULE__{
+      source_kind: "schedule_occurrence",
+      source_id: occurrence_id,
+      source_revision: instant(scheduled_for),
+      athanor_id: athanor_id,
+      kind: "schedule_news",
+      snapshot: %{
+        "schedule_id" => schedule_id,
+        "name" => name,
+        "once" => schedule.once,
+        "person_id" => person_id,
+        "maker" => schedule.maker,
+        "thread_id" => schedule.thread_id,
+        "beside" => schedule.beside,
+        "news" => news
       }
     }
   end

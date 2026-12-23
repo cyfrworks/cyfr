@@ -703,7 +703,7 @@ defmodule Cyfr.Test.TwoServices do
           publisher,
           name,
           line,
-          Sanctum.Questions.line_digest(line),
+          Prima.Question.Line.digest(line),
           %Prima.Question.Standing{effect: :allow, caller: :person},
           %{vault_entry_id: entry.id}
         )

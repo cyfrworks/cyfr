@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+/// A guest built from `watch.wat` by `build.sh`.
+package local:watch@0.1.0;
+
+/// A reagent that tells news, as a schedule waits for it: what it is asked
+/// to tell is what it tells.
+world watch {
+    include cyfr:host/reagent@1.0.0;
+
+    export api: interface {
+        /// How things stand.
+        record standing {
+            /// What to tell a person who waits, or null for nothing.
+            news: option<string>,
+        }
+
+        /// Answer `news`, or `error` in its place when one is given.
+        look: func(news: option<string>, error: option<string>) -> result<standing, string>;
+    }
+}

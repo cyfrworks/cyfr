@@ -365,7 +365,7 @@ defmodule Opus.AttemptMaskingTest do
         "local",
         name,
         "credential gh google",
-        Sanctum.Questions.line_digest("credential gh google"),
+        Prima.Question.Line.digest("credential gh google"),
         %Prima.Question.Standing{effect: :allow, caller: caller},
         %{vault_entry_id: oauth.id}
       )

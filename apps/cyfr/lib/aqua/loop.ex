@@ -141,9 +141,9 @@ defmodule Aqua.Loop do
   # A turn's schedule of a reagent: what the Schedules form holds, and the
   # answer once it is offered (`schedule_form/2`).
   @aqua_line Arca.CronSchedule.aqua_line()
-  @schedule_form_args ~w(name cron_expression reference input missed_runs catch_up_limit)
+  @schedule_form_args ~w(name cron_expression reference input wake missed_runs catch_up_limit)
   @schedule_form_holds "The person's Schedules form holds name, cron_expression, reference, " <>
-                         "input {\"function\": name, \"args\": {…}}, and missed_runs " <>
+                         "input {\"function\": name, \"args\": {…}}, wake, and missed_runs " <>
                          "(skip, or catch_up with a whole catch_up_limit)"
   @schedule_form_once "A reagent's schedule made through the person's Schedules form recurs by " <>
                         "cron_expression: a run at one time (at) is not on the form"
@@ -1935,7 +1935,7 @@ defmodule Aqua.Loop do
   # form they press Create on: a link, as any page pointed at is.
   defp schedule_form(%State{} = state, args) do
     with :ok <- form_holds(args),
-         path = "/schedules?" <> URI.encode_query(form_query(args), :www_form),
+         path = "/schedules?" <> URI.encode_query(form_query(state, args), :www_form),
          :ok <- form_fits(state, path),
          {:ok, link} <- Aqua.Intents.validate(%{"kind" => "ui.navigate", "path" => path}) do
       announce(state, :intents, %{intents: [link], user_id: ctx(state).user_id})
@@ -1976,6 +1976,9 @@ defmodule Aqua.Loop do
   defp form_value("input", _input, _args),
     do: {:error, "input must be exactly {\"function\": name, \"args\": {…}}"}
 
+  defp form_value("wake", value, _args) when is_boolean(value), do: nil
+  defp form_value("wake", _value, _args), do: {:error, "wake is true or false"}
+
   defp form_value("missed_runs", value, _args) when value in ["skip", "catch_up"], do: nil
   defp form_value("missed_runs", _value, _args), do: {:error, "missed_runs is skip or catch_up"}
 
@@ -1996,17 +1999,20 @@ defmodule Aqua.Loop do
   defp form_value(key, _value, _args), do: {:error, "#{key} is text"}
 
   # The form's query for an ask `form_holds/1` passed, each value as the
-  # form shows it.
-  defp form_query(args) do
+  # form shows it, and the turn that asks, whose thread and agent the
+  # schedule is made for (`Opus.Schedules.Provider`).
+  defp form_query(%State{turn: turn}, args) do
     input = Map.get(args, "input", %{})
 
     [
       {"new", ""},
+      {"asked_by_turn", turn.id},
       {"name", args["name"]},
       {"cron_expression", args["cron_expression"]},
       {"reference", args["reference"]},
       {"function", input["function"]},
       {"args", input["args"] && Jason.encode!(input["args"])},
+      {"wake", if(is_boolean(args["wake"]), do: to_string(args["wake"]))},
       {"missed_runs", args["missed_runs"]},
       {"catch_up_limit", args["catch_up_limit"] && Integer.to_string(args["catch_up_limit"])}
     ]

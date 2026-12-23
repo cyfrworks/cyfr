@@ -691,6 +691,21 @@ defmodule Opus do
   @spec cron(String.t()) :: {:ok, Opus.Schedules.Cron.t()} | {:error, String.t()}
   defdelegate cron(expr), to: Opus.Schedules.Cron, as: :parse
 
+  @doc "The first time after an instant that a cron expression fires. See `Opus.Schedules.Cron.fires_after/2`."
+  @spec fires_after(String.t(), DateTime.t()) :: {:ok, DateTime.t()} | {:error, String.t()}
+  defdelegate fires_after(expr, from), to: Opus.Schedules.Cron
+
+  @doc "What a schedule's runs of a reagent would ask its person. See `Opus.Schedules.Asks.lines/4`."
+  @spec schedule_asks(Sanctum.Context.t(), map(), [map()], String.t() | nil) ::
+          {:ok, [Opus.Schedules.Asks.row()]} | {:error, term()}
+  defdelegate schedule_asks(ctx, manifest, answers, schedule_id),
+    to: Opus.Schedules.Asks,
+    as: :lines
+
+  @doc "Whether a reagent's function tells news a schedule can wait for. See `Opus.Schedules.News.told_by?/2`."
+  @spec tells_news?([map()] | nil, String.t()) :: boolean()
+  defdelegate tells_news?(functions, name), to: Opus.Schedules.News, as: :told_by?
+
   @doc """
   Cancel a running execution of the context's athanor; only a running
   execution can be cancelled. See `Opus.Dispatch.cancel/2`.

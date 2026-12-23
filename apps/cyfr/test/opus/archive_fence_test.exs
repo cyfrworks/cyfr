@@ -162,7 +162,7 @@ defmodule Opus.ArchiveFenceTest do
             kind: "r",
             name: name,
             line: line,
-            declaration_digest: Sanctum.Questions.line_digest(line),
+            declaration_digest: Prima.Question.Line.digest(line),
             caller: Prima.Question.Caller.encode(caller),
             effect: "allow",
             until: nil

@@ -913,7 +913,7 @@ defmodule Cyfr.QuestionTest do
 
     line = "http 127.0.0.1"
     always = %Prima.Question.Standing{effect: :allow, caller: :person}
-    digest = Sanctum.Questions.line_digest(line)
+    digest = Prima.Question.Line.digest(line)
     {:ok, _standing} = Sanctum.Questions.set(ctx, "local", name, line, digest, always)
 
     fetch = %{
@@ -1194,7 +1194,7 @@ defmodule Cyfr.QuestionTest do
                "local",
                name,
                line,
-               Sanctum.Questions.line_digest(line),
+               Prima.Question.Line.digest(line),
                %Prima.Question.Standing{effect: :allow, caller: :person},
                %{vault_entry_id: entry.id}
              )

@@ -24,6 +24,8 @@ defmodule Prima.Question.Line do
   holds none, so a text reads back as the one line it was written from.
   """
 
+  alias Prima.Manifest.{Caps, Needs}
+
   @kinds [:http, :credential, :storage, :secret, :ask, :tool]
   @pairs [:credential, :storage]
   @by_spelling Map.new(@kinds, &{Atom.to_string(&1), &1})
@@ -69,6 +71,61 @@ defmodule Prima.Question.Line do
   end
 
   def decode(other), do: {:error, {:unknown_line, other}}
+
+  @doc """
+  The host lines a reagent's calls can raise by its `manifest`, each with
+  the need a credential or secret line answers (`Prima.Manifest.Needs`,
+  nil for the others), in the order a page lists them: each host its
+  egress names, each host a credential is attached at, each credential it
+  reads itself, as a sign-in's token by its provider or as a secret, and
+  each storage act on each path. A host is in lower case, as a call's line
+  names it; one declared by a pattern stands as the pattern, which is no
+  call's line (`pattern?/1`).
+  """
+  @spec reached_by(map()) :: [%{line: String.t(), need: map() | nil}]
+  def reached_by(manifest) when is_map(manifest) do
+    caps = Caps.from_manifest(manifest, fn _held -> true end) || Caps.empty()
+
+    needs =
+      for need <- Needs.from_manifest(manifest) || [],
+          need.kind in Needs.binding_kinds(),
+          do: need
+
+    lines =
+      for(host <- caps.egress.domains, do: {{:http, String.downcase(host)}, nil}) ++
+        for(
+          %{attach: %{}} = need <- needs,
+          host <- need.hosts,
+          do: {{:credential, {need.name, String.downcase(host)}}, need}
+        ) ++
+        for(need <- needs, is_nil(need.attach) or need.disclose, do: {handed(need), need}) ++
+        for(
+          path <- caps.storage.paths,
+          act <- caps.storage.actions,
+          do: {{:storage, {String.downcase(act), path}}, nil}
+        )
+
+    for {line, need} <- lines, line?(line), uniq: true, do: %{line: encode(line), need: need}
+  end
+
+  # What a need the reagent reads itself asks.
+  defp handed(%{kind: "oauth"} = need), do: {:credential, {need.name, need.qualifier}}
+  defp handed(need), do: {:secret, need.name}
+
+  @doc "Whether a declared line names its host by a pattern, so no call's line is it."
+  @spec pattern?(t()) :: boolean()
+  def pattern?({:http, host}), do: String.starts_with?(host, "*")
+  def pattern?({:credential, {_need, target}}), do: String.starts_with?(target, "*")
+  def pattern?(_line), do: false
+
+  @doc """
+  The digest a standing answer for a line other than `ask` is given under:
+  SHA-256 of the line's text, as lowercase hexadecimal. An `ask` line's is
+  its action's (`Prima.Manifest.Asks.digest/1`).
+  """
+  @spec digest(String.t()) :: String.t()
+  def digest(text) when is_binary(text),
+    do: :sha256 |> :crypto.hash(text) |> Base.encode16(case: :lower)
 
   @doc "What the line asks, as a clause after \"wants to\"."
   @spec wants(t()) :: String.t()

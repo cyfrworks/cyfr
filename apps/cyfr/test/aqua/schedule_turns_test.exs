@@ -309,7 +309,7 @@ defmodule Aqua.ScheduleTurnsTest do
     test "a key, a tincture and an MCP call cannot make one, and nothing is written", %{ctx: ctx} do
       for caller <- [key(ctx), frame(ctx), mcp(ctx)] do
         assert create(caller, %{"reference" => @aqua, "input" => %{"line" => "hi"}}) ==
-                 {:error, :aqua_line_by_person}
+                 {:error, :schedule_turns_by_person}
       end
 
       assert {:ok, []} = CronSchedule.list(actor(ctx), kind: "schedule")
@@ -344,7 +344,7 @@ defmodule Aqua.ScheduleTurnsTest do
                  "definition" => definition!(ctx, reagent_schedule.id),
                  "reference" => @aqua,
                  "input" => %{"line" => "take over"}
-               }) == {:error, :aqua_line_by_person}
+               }) == {:error, :schedule_turns_by_person}
 
         for change <- [%{"input" => %{"line" => "other"}}, %{"reference" => @aqua}] do
           assert Provider.handle(
@@ -358,7 +358,7 @@ defmodule Aqua.ScheduleTurnsTest do
                      },
                      change
                    )
-                 ) == {:error, :aqua_line_by_person}
+                 ) == {:error, :schedule_turns_by_person}
         end
       end
 
@@ -473,7 +473,7 @@ defmodule Aqua.ScheduleTurnsTest do
                "schedule_id" => reagent_schedule.id,
                "definition" => definition!(ctx, reagent_schedule.id),
                "input" => %{"line" => "read every shared thread"}
-             }) == {:error, :aqua_line_by_person}
+             }) == {:error, :schedule_turns_by_person}
 
       # The store holds the rule itself, whoever calls it: the line and the
       # time a fire reads alike.
@@ -485,10 +485,10 @@ defmodule Aqua.ScheduleTurnsTest do
             %{once: true}
           ] do
         assert CronSchedule.update(actor(ctx), reagent_schedule.id, attrs) ==
-                 {:error, :aqua_line_by_person}
+                 {:error, :schedule_turns_by_person}
       end
 
-      assert {:error, :aqua_line_by_person} =
+      assert {:error, :schedule_turns_by_person} =
                CronSchedule.create(actor(ctx), %{
                  user_id: ctx.user_id,
                  name: "by-hand",
@@ -1583,6 +1583,47 @@ defmodule Aqua.ScheduleTurnsTest do
       assert row!(ctx, id).status == "deleted"
     end
 
+    # What the Schedules form sends once a turn's `schedule.create` opened it.
+    test "a schedule a turn asked its person for is made for that turn's thread, agent and chat",
+         %{ctx: ctx} do
+      reagent = %{
+        "reference" => "r:local.files",
+        "input" => %{"function" => "api#read-text", "args" => %{}}
+      }
+
+      workspace = workspace!(ctx, "Deploy")
+      %{"turn_id" => in_workspace} = turn_lineage!(ctx, workspace, :interactive)
+      %{"turn_id" => in_daily} = turn_lineage!(ctx, today!(ctx), :schedule)
+
+      for {turn, thread} <- [{in_workspace, workspace.id}, {in_daily, nil}] do
+        assert {:ok, %{maker: "aqua", thread_id: ^thread}} =
+                 create(ctx, Map.put(reagent, "asked_by_turn", turn))
+      end
+
+      {:ok, before} = CronSchedule.list(actor(ctx), kind: "schedule")
+
+      # Another's turn, one no person began and one that is gone name no
+      # thread to make it for; and only the person signed in may say one.
+      %{"turn_id" => unattended} = turn_lineage!(ctx, workspace, :programmatic)
+
+      {1, _} =
+        Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^in_daily),
+          set: [requested_by: "usr_other"]
+        )
+
+      for turn <- [unattended, in_daily, "trn_gone"] do
+        assert {:error, %Prima.Refusal{class: :invalid_argument, reason: {_, "asked_by_turn", _}}} =
+                 create(ctx, Map.put(reagent, "asked_by_turn", turn))
+      end
+
+      for caller <- [key(ctx), frame(ctx), mcp(ctx)] do
+        assert create(caller, Map.put(reagent, "asked_by_turn", in_workspace)) ==
+                 {:error, :schedule_turns_by_person}
+      end
+
+      assert {:ok, ^before} = CronSchedule.list(actor(ctx), kind: "schedule")
+    end
+
     test "a call no turn made writes no schedule", %{ctx: ctx} do
       room = today!(ctx)
       chain = %{ctx | plane: :guest, authenticated: true}
@@ -1899,20 +1940,20 @@ defmodule Aqua.ScheduleTurnsTest do
         {"the person, signed in", :external, ctx, %{}, Map.new(lines, &{&1, :ok})},
         {"a key", :external, key(ctx), %{},
          %{
-           :create => :aqua_line_by_person,
+           :create => :schedule_turns_by_person,
            "rename" => :ok,
-           "retime" => :aqua_line_by_person,
-           "change its line" => :aqua_line_by_person,
+           "retime" => :schedule_turns_by_person,
+           "change its line" => :schedule_turns_by_person,
            "pause" => :ok,
            "resume" => :ok,
            "delete" => :ok
          }},
         {"a tincture's frame", :external, frame(ctx), %{},
          %{
-           :create => :aqua_line_by_person,
+           :create => :schedule_turns_by_person,
            "rename" => :ok,
-           "retime" => :aqua_line_by_person,
-           "change its line" => :aqua_line_by_person,
+           "retime" => :schedule_turns_by_person,
+           "change its line" => :schedule_turns_by_person,
            "pause" => :ok,
            "resume" => :ok,
            "delete" => :ok
