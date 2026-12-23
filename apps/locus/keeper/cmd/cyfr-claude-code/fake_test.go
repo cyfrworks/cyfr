@@ -11,12 +11,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/cyfr/locus/keeper/internal/toolsock"
 )
@@ -38,7 +41,7 @@ import (
 // A start is opened with the servers FAKE_SERVERS names (`none` lists none)
 // and the posts `$HOME/posts` keeps, by uuid, as its history; a resume of a
 // session `$HOME/sessions` lacks is gone, and FAKE_START answers `unopened`
-// or `silence` instead. A bind lists the tools of the driver's socket as
+// or `silence` instead, or, with `deaf`, reads nothing. A bind lists the tools of the driver's socket as
 // cyfr-stub does, FAKE_BOUND changing what it says of the server. A post's
 // last words are its turn.
 const fakeEnv = "CYFR_FAKE_CLAUDE"
@@ -175,6 +178,12 @@ func (f *fake) write(v object) {
 
 func (f *fake) message(m object) { f.write(object{"t": "message", "message": m}) }
 
+// untilClosed reads nothing and ends once its input is closed.
+func untilClosed() int {
+	_, _ = unix.Poll([]unix.PollFd{{Fd: int32(os.Stdin.Fd())}}, 60_000)
+	return 0
+}
+
 func fakeBridge() int {
 	in := bufio.NewReaderSize(os.Stdin, 1<<20)
 	read := func() object {
@@ -189,6 +198,9 @@ func fakeBridge() int {
 	}
 	f := &fake{total: map[string][4]int{}, work: make(chan [2]string, 16), answers: map[string]chan json.RawMessage{}, stopped: make(chan struct{})}
 	fmt.Fprintln(os.Stderr, stderrCanary)
+	if os.Getenv("FAKE_START") == "deaf" {
+		return untilClosed()
+	}
 	work := read()
 	models := []any{
 		object{"value": "default", "resolvedModel": "claude-fake-opus-1", "displayName": "Default", "supportedEffortLevels": []string{"low", "high"}},
@@ -477,6 +489,32 @@ func (f *fake) turn(uuid, words string) {
 		time.Sleep(50 * time.Millisecond) // sleep-ok: the background end comes after the turn's, as the program's does
 		f.init(nil)
 		f.reply(nil, "a background task ended")
+	case "leaves a command":
+		leave()
+		f.reply(uuids, "left it")
+	case "leaves a task":
+		f.message(object{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{object{"task_id": "a1", "ambient": false}}})
+		f.reply(uuids, "left it")
+	case "stirs a turn", "stirs a subagent", "stirs a task", "stirs a call":
+		f.reply(uuids, "ok")
+		stirred()
+		switch words {
+		case "stirs a turn":
+			f.init(nil)
+			f.reply(nil, "by itself")
+		case "stirs a subagent":
+			f.assistant("toolu_task", "msg_child", object{"type": "text", "text": "CHILD-WORDS"})
+		case "stirs a task":
+			f.message(object{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{object{"task_id": "a1"}}})
+		case "stirs a call":
+			_ = toolsock.Ask(f.socket, toolsock.Request{Op: "call", Name: "files"}, &toolsock.Result{})
+		}
+	case "is noticed":
+		f.reply(uuids, "ok")
+		stirred()
+		f.message(object{"type": "system", "subtype": "session_state_changed", "state": "idle"})
+		f.message(object{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{object{"task_id": "a1", "ambient": true}}})
+		f.message(object{"type": "rate_limit_event", "rate_limit_info": object{"status": "allowed"}})
 	case "big":
 		f.reply(uuids, strings.Repeat("x", 2<<20))
 	case "together":
@@ -515,5 +553,23 @@ func (f *fake) turn(uuid, words string) {
 		f.reply(uuids, "still here")
 	default:
 		f.reply(uuids, "ok")
+	}
+}
+
+// stirred waits for a test to say, by `$HOME/stir`, that the program does
+// something by itself.
+func stirred() {
+	for {
+		if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), "stir")); err == nil {
+			return
+		}
+		time.Sleep(5 * time.Millisecond) // sleep-ok: a poll of the test's word
+	}
+}
+
+// leave starts a command and leaves it running.
+func leave() {
+	if err := exec.Command("/bin/sleep", "30").Start(); err != nil {
+		panic(err)
 	}
 }

@@ -316,6 +316,25 @@ func fakeCodex() int {
 	// runTurn runs a turn of `words`, `params` its `turn/start`'s.
 	runTurn := func(turn, words string, params map[string]any) {
 		switch {
+		case strings.Contains(words, "leaves a command"):
+			leave()
+			reply(turn, "left it")
+		case strings.HasPrefix(words, "stirs "):
+			reply(turn, "ok")
+			complete(turn, "completed", nil)
+			stirred()
+			switch words {
+			case "stirs a turn":
+				notify("turn/started", map[string]any{"threadId": thread.id, "turn": map[string]any{"id": "turn_itself", "items": []any{}, "status": "inProgress"}})
+			case "stirs a subagent":
+				notify("item/started", map[string]any{"threadId": fakeChildThread, "turnId": "turn_child", "item": map[string]any{"type": "reasoning", "id": "r1"}})
+			case "stirs a call":
+				tool(thread.id, "turn_itself", "call_x", `{}`)
+			case "stirs a notice":
+				notify("thread/status/changed", map[string]any{"threadId": thread.id, "status": map[string]any{"type": "idle"}})
+				notify("account/rateLimits/updated", map[string]any{"rateLimits": map[string]any{}})
+			}
+			return
 		case strings.HasPrefix(words, "asks "):
 			kind := strings.TrimPrefix(words, "asks ")
 			if pid := os.Getenv("FAKE_CHILD_PID"); pid != "" {
@@ -1032,4 +1051,22 @@ var fakeThreads = 0
 func newFakeThreadID() string {
 	fakeThreads++
 	return fmt.Sprintf("019a%04x-%04x-7000-8000-%012x", os.Getpid()&0xffff, fakeThreads, time.Now().UnixNano()&0xffffffffffff)
+}
+
+// stirred waits for a test to say, by `$HOME/stir`, that the program does
+// something by itself.
+func stirred() {
+	for {
+		if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), "stir")); err == nil {
+			return
+		}
+		time.Sleep(5 * time.Millisecond) // sleep-ok: a poll of the test's word
+	}
+}
+
+// leave starts a command and leaves it running.
+func leave() {
+	if err := exec.Command("/bin/sleep", "30").Start(); err != nil {
+		panic(err)
+	}
 }

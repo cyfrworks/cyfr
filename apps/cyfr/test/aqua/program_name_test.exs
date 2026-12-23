@@ -69,13 +69,15 @@ defmodule Aqua.ProgramNameTest do
     assert Scripted.sessions(fake, theirs.id) == %{}
 
     # The row is replaced under the same name, as the Programs page
-    # removes one, once the turn's session ended with it.
-    assert Enum.all?(Scripted.sessions(fake, first.id), fn {_id, session} ->
-             not session.running
-           end)
-
+    # removes one: the program that waits for the next turn ends with it.
     assert {:ok, _} = ProgramStorage.delete(Sanctum.Context.actor(ctx), "claude")
     :ok = Opus.Programs.end_mounts(Instances.a(), ctx.athanor_id, first.id)
+
+    Prima.Test.Wait.wait_until(
+      fn -> Enum.all?(Scripted.sessions(fake, first.id), fn {_id, s} -> not s.running end) end,
+      5_000,
+      "the removed row's program to end"
+    )
 
     second = row!(ctx)
     refute second.id == first.id
@@ -170,7 +172,12 @@ defmodule Aqua.ProgramNameTest do
 
   defp sent(timeout \\ 10_000) do
     assert_receive {:session, "send", %{"lines" => [line]}, _fields}, timeout
-    Jason.decode!(line)
+
+    # A completed turn's program is told to wait for the next.
+    case Jason.decode!(line) do
+      %{"t" => "rest"} -> sent(timeout)
+      command -> command
+    end
   end
 
   # The turn built again as a resumed loop builds it: from its row alone.

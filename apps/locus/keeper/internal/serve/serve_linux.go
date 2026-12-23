@@ -1313,12 +1313,12 @@ func (s *server) serveChannel(c *client) {
 			s.send(c, rerr.Reply())
 			continue
 		}
-		// A place, a drop and an assign are applied here, before the next
+		// A place, a drop, an assign and a rest are applied here, before the next
 		// line is read, in the order the client sent them: a spawn finds the
 		// place sent before it, and a drop or an assign what came before it.
 		// Every other request runs on a goroutine of its own.
 		switch req.Type {
-		case protocol.TypePlace, protocol.TypeDrop, protocol.TypeAssign:
+		case protocol.TypePlace, protocol.TypeDrop, protocol.TypeAssign, protocol.TypeRest:
 			s.handle(c, req)
 		default:
 			go s.handle(c, req)
@@ -1404,6 +1404,8 @@ func (s *server) handle(c *client, req *protocol.Request) {
 		s.handleDrop(c, req)
 	case protocol.TypeAssign:
 		s.handleAssign(c, req)
+	case protocol.TypeRest:
+		s.handleRest(c, req)
 	case protocol.TypeSpawn:
 		s.handleSpawn(c, req)
 	case protocol.TypeSignal:

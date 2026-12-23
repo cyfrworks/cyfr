@@ -559,7 +559,6 @@
 0.3	apps/cyfr/test/opus/brain/wire_test.exs
 88.1	apps/cyfr/test/opus/brain_test.exs
 0.0	apps/cyfr/test/opus/browser/frame_test.exs
-0.0	apps/cyfr/test/opus/browser/input_test.exs
 30.2	apps/cyfr/test/opus/browser_owner_boundary_test.exs
 44.3	apps/cyfr/test/opus/browser_test.exs
 0.4	apps/cyfr/test/opus/call_document_test.exs

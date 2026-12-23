@@ -6265,8 +6265,8 @@ defmodule Arca.TurnStorage do
     max(DateTime.diff(now, at, :millisecond), 0)
   end
 
-  # Whether the program owes something: never with no turn open, since a
-  # program lives for one turn; with one, whenever a delivery sent to it
+  # Whether the program owes something: never with no turn open, when a
+  # program only waits for one; with one, whenever a delivery sent to it
   # is not acknowledged, whatever waits behind it, since nothing more is
   # written until it answers. Else when a delivery was taken
   # since its last `idle`, or a post or notice of the turn it took is

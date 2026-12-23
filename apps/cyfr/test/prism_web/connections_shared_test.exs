@@ -53,7 +53,11 @@ defmodule PrismWeb.ConnectionsSharedTest do
   end
 
   # Where a script writes the clipboard for no button a page draws.
-  @no_button %{"hooks/thread.js" => "Aqua's copy intent, sent from a turn and pressed nowhere"}
+  @no_button %{
+    "hooks/thread.js" => "Aqua's copy intent, sent from a turn and pressed nowhere",
+    "hooks/browser_screen.js" =>
+      "a copy made inside Aqua's browser, pressed in a page or menu of its own; a refusal is said over its screen"
+  }
 
   describe "the Copy button" do
     test "is quiet, copies its text at a press and names what it copies" do

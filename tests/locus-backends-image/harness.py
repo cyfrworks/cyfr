@@ -716,9 +716,12 @@ class Controller:
                 break
         return answers
 
-    def send(self, owner, session, lines, **options):
-        status, answer, _boot, _request = self.session(owner, {"type": "send", "session": session,
-                                                               "lines": list(lines)}, **options)
+    def send(self, owner, session, lines, rests=False, **options):
+        """Writes `lines` to the session; `rests` says that its program waits for its next work after them."""
+        message = {"type": "send", "session": session, "lines": list(lines)}
+        if rests:
+            message["rests"] = True
+        status, answer, _boot, _request = self.session(owner, message, **options)
         return status, answer
 
     def recv(self, owner, session, after=0, max_wait_ms=5_000, **options):

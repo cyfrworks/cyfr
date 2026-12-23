@@ -48,7 +48,12 @@ defmodule Cyfr.MixProject do
     [
       test: [&test_after_database/1],
       "cyfr.bench.step": [&create_database/1, "cyfr.bench.step"],
-      "assets.deploy": ["tailwind prism --minify", "esbuild prism --minify", "phx.digest"],
+      "assets.deploy": [
+        "tailwind prism --minify",
+        "esbuild prism --minify",
+        "esbuild novnc --minify",
+        "phx.digest"
+      ],
       esbuild: [&install_esbuild/1, "esbuild"],
       "phx.server": [&install_esbuild/1, "phx.server"]
     ]

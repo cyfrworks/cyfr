@@ -203,7 +203,7 @@ func (s *server) ending(sp *spawn) {
 // each VM's ask for memory is answered (tendMemory),
 // each place admitted is answered `placed` with its spawn's memory bound,
 // each start refused is freed and answered `no_memory` with what holds the
-// memory, and each idle runner asked to give way is named to its role. No
+// memory, and each work at rest asked to give way is named to its role. No
 // step waits for a line to be written: a client that stops reading holds
 // only its own lines.
 func (s *server) admit(ev admission.Events) {
@@ -265,7 +265,7 @@ func heldOf(h admission.Held) protocol.Held {
 }
 
 // admitTick is the admission's second: starts admitted as room came,
-// those that waited their time refused, idle runners asked to give way.
+// those that waited their time refused, work at rest asked to give way.
 // A second in which uses went uncounted, every counter held, logs their
 // count alone: no athanor, subject or role of theirs.
 func (s *server) admitTick() {
@@ -314,6 +314,42 @@ func (s *server) handleAssign(c *client, req *protocol.Request) {
 		return
 	}
 	s.send(c, protocol.NewError(req.ID, "", protocol.CodeBadRequest))
+}
+
+// handleRest makes the session of a place work at rest, or work again
+// (admission's Rest). The guest of a session in a person's VM, whose own
+// keeper admits by the same rule, has it with the next reading of the session
+// (readGuest). It answers nothing.
+func (s *server) handleRest(c *client, req *protocol.Request) {
+	s.mu.Lock()
+	s.placeRests(c, req)
+	s.mu.Unlock()
+	s.drain(c)
+}
+
+// placeRests applies what req says of its place's program; s.mu is held.
+func (s *server) placeRests(c *client, req *protocol.Request) {
+	if p := c.places[req.Place]; p != nil && p.spawn != nil && req.Rests != nil {
+		s.admit(s.ledger.Rest(p.entry, *req.Rests, now()))
+	}
+}
+
+// guestGivesWay passes to a session's role its guest's keeper's ask that it
+// give way: the person's own VM is short of room.
+func (s *server) guestGivesWay(l *guestLink, place string) {
+	l.mu.Lock()
+	sessions := make([]*spawn, 0, len(l.spawns))
+	for _, sp := range l.spawns {
+		sessions = append(sessions, sp)
+	}
+	l.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, sp := range sessions {
+		if sp.guestPlace == place {
+			sp.client.queue(protocol.NewGiveWay(sp.place))
+		}
+	}
 }
 
 // What a spawn's claim of its place came to.
@@ -382,9 +418,11 @@ func (s *server) madeIn(id string, sp *spawn) {
 
 // handleMeasure answers whose a place is, its last reading and that
 // reading's age, from what the reader stored: it never reads a group itself.
+// What it says of the place's program is a rest's word.
 func (s *server) handleMeasure(c *client, req *protocol.Request) {
 	var reply any = protocol.NewError(req.ID, "", protocol.CodeUnmeasured)
 	s.mu.Lock()
+	s.placeRests(c, req)
 	if p := c.places[req.Place]; p != nil && !p.readAt.IsZero() {
 		reply = protocol.NewMeasured(req.ID, p.whose, p.reading, uint64(now().Sub(p.readAt).Milliseconds()))
 	}

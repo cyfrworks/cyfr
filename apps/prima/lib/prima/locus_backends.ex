@@ -294,7 +294,7 @@ defmodule Prima.LocusBackends do
   | Type | Members | Answer (`read_session_answer/2`) |
   |---|---|---|
   | `open` | `owner`, `e`, `program`, `home_id?`, `key`, `mode`, `lifetime`, `argv[]`, `rows?`, `cols?`, `packs?` | `status`, `session`, `resumed` |
-  | `send` | `owner`, `e`, `session`, `lines[]` | `status`, `ended_by?` |
+  | `send` | `owner`, `e`, `session`, `lines[]`, `rests?` | `status`, `ended_by?` |
   | `recv` | `owner`, `e`, `session`, `after`, `max_wait_ms` | `lines[{seq, text}]`, `dropped`, `running`, `exit_code?`, `ended_by?` |
   | `input` | `owner`, `e`, `session`, `bytes` | `status`, `ended_by?` |
   | `output` | `owner`, `e`, `session`, `after`, `max_wait_ms` | `chunks[{seq, bytes}]`, `dropped`, `running`, `exit_code?`, `ended_by?` |
@@ -440,6 +440,19 @@ defmodule Prima.LocusBackends do
   ended. A `recv` or an `output` counts as a use when it is asked, not
   while it waits.
 
+  ### A program that waits
+
+  A `send` whose `rests` is true says that the session's program waits for
+  its next work after those lines, and the next without it that it is at
+  work again. One that waits is work at rest: it gives its place to other
+  work before any start waits or is refused, the one that waits longest
+  first. The service ends it when the machine's pool, its athanor's ceiling
+  or its person's VM is short (`Prima.LocusPool`), and when an open finds its
+  owner at `max_sessions/0`, which then waits for its end as an open waits
+  for its key. One given work first is not ended. One ended so has taken
+  nothing since and takes no more: a later `send` is refused
+  `unknown_session`, with nothing written.
+
   ### The buffer
 
   In mode `run` the process's stdout is split on `\\n`; a line's trailing
@@ -497,12 +510,13 @@ defmodule Prima.LocusBackends do
 
   ## Crashes
 
-  A crash is a session's process that ran and ended by itself with a
-  status other than 0 or by a signal, a kill for memory among them, or
+  A crash is a session's process that ran and ended by itself, not while
+  it waited ("A program that waits"), with a status other than 0 or by a signal, a kill for memory among them, or
   that wrote a line past `max_line_bytes/0`. Nothing else is: a place or a
   spawn the keeper refused, and a process the service ended (a close,
   idle, its owner retired, its home reset or retired, its disk removed,
-  its relay not attached or lost), blame no program.
+  its relay not attached or lost, its place given to other work), blame no
+  program.
 
   A crash counts against its row's session key `(program, home_id, key,
   mode)` within `crash_window_ms/0`. The key's next spawn waits, from the
@@ -831,7 +845,8 @@ defmodule Prima.LocusBackends do
   @session_optional %{
     open: ~w(home_id rows cols packs),
     packs_hold: ~w(home_id),
-    packs_put: ~w(home_id)
+    packs_put: ~w(home_id),
+    send: ~w(rests)
   }
   @session_answer_optional %{
     send: ~w(ended_by),
@@ -1050,7 +1065,8 @@ defmodule Prima.LocusBackends do
               owner: owner_ref(),
               e: pos_integer(),
               session: String.t(),
-              lines: [String.t()]
+              lines: [String.t()],
+              rests: boolean() | nil
             }
           | %{
               type: :recv,
@@ -2177,8 +2193,9 @@ defmodule Prima.LocusBackends do
 
   defp read_session_typed(:send, wire, message) do
     with {:ok, session} <- session_id(wire["session"]),
-         {:ok, lines} <- lines(wire["lines"]) do
-      {:ok, Map.merge(message, %{session: session, lines: lines})}
+         {:ok, lines} <- lines(wire["lines"]),
+         {:ok, rests} <- optional(wire, "rests", &boolean_value(&1, "rests")) do
+      {:ok, Map.merge(message, %{session: session, lines: lines, rests: rests})}
     end
   end
 
@@ -2698,12 +2715,10 @@ defmodule Prima.LocusBackends do
   defp text_value(value, _at) when is_binary(value), do: {:ok, value}
   defp text_value(_value, at), do: {:error, {:invalid_field, at}}
 
-  defp boolean(wire, name, at) do
-    case wire[name] do
-      value when is_boolean(value) -> {:ok, value}
-      _ -> {:error, {:invalid_field, at <> name}}
-    end
-  end
+  defp boolean(wire, name, at), do: boolean_value(wire[name], at <> name)
+
+  defp boolean_value(value, _at) when is_boolean(value), do: {:ok, value}
+  defp boolean_value(_value, at), do: {:error, {:invalid_field, at}}
 
   defp roster(wire, name, roster, at) do
     value = wire[name]

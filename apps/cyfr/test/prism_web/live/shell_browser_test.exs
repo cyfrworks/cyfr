@@ -4,19 +4,19 @@
 defmodule PrismWeb.ShellLive.BrowserLiveTest do
   # Aqua's browser view of a workspace thread, in its window on that
   # thread's canvas (`PrismWeb.ShellLive.BrowserLive`, which the shell
-  # renders while the thread is shown): what it offers, the stream it
-  # shows on the person's ask, their input to it, and every way the
-  # stream ends. Driven against a scripted browser program.
+  # renders while the thread is shown): what it offers, the screen it
+  # shows on the person's ask, what they do on it, and every way it ends.
+  # Driven against a scripted browser program. What of it reaches a log or
+  # a report is `PrismWeb.TypedSecretFramesTest`'s.
   use PrismWeb.ConnCase, async: false
 
+  import Cyfr.Test.WatchedBrowser
   import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
 
-  alias Aqua.Providers.Workspace
-  alias Arca.ThreadStorage, as: Threads
-  alias Arca.TurnStorage
-  alias Cyfr.Test.ScriptedBackends, as: Scripted
   alias Cyfr.Test.ScriptedDriver, as: Driver
+
+  @away_button ~s([data-canvas-frame="browser"] [data-canvas-action="minimise"])
 
   setup %{conn: conn} do
     test_path = Path.join(System.tmp_dir!(), "shell_browser_#{:rand.uniform(1_000_000)}")
@@ -42,47 +42,6 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
 
     {:ok, daily} = Aqua.Day.current(me)
     {:ok, conn: conn, user: user, me: me, daily: daily}
-  end
-
-  defp actor(ctx), do: Sanctum.Context.actor(ctx)
-
-  # The person opens a workspace thread from a post of the daily thread.
-  defp open!(me, daily, title) do
-    {:ok, %{message: asked}} =
-      TurnStorage.accept_message(actor(me), daily.id, %{
-        message: %{author: me.user_id, sent_by: "person", content: "please #{title}"}
-      })
-
-    {:ok, %{workspace: id}} =
-      Workspace.handle("workspace", me, %{
-        "action" => "open",
-        "thread" => daily.id,
-        "refs" => [asked.id],
-        "title" => title,
-        "ask" => title
-      })
-
-    {:ok, workspace} = Threads.get(actor(me), id)
-    workspace
-  end
-
-  # The turn its opening opens, as its delivery opens it: accepted, and
-  # never run here.
-  defp work!(me, workspace) do
-    [opening | _] =
-      Enum.filter(
-        Threads.messages(actor(me), workspace.id),
-        &(&1.kind == "opening" and is_nil(&1.turn_id))
-      )
-
-    {:ok, %{turn: turn}} =
-      TurnStorage.accept_message(actor(me), workspace.id, %{
-        message: %{author: me.user_id, sent_by: "person", content: opening.content},
-        opening_id: opening.id,
-        turn: %{agent: "aqua", requested_by: me.user_id, origin: :interactive}
-      })
-
-    turn
   end
 
   # A nested view mounts after its host renders; look again until it has.
@@ -119,30 +78,9 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
   end
 
   describe "Aqua's browser on a workspace thread's canvas" do
-    setup %{me: me} do
-      root = :crypto.strong_rand_bytes(32)
-      fake = Scripted.start(self(), root)
-      _controller = Scripted.supervise_controller(url: fake.url, root: root, tick_ms: 3_600_000)
-      assert_receive {:control, "reconcile", _message, _fields}, 2_000
+    setup %{me: me}, do: {:ok, driver: start!(me)}
 
-      answers = :ets.new(:answers, [:public])
-      driver = Driver.start(self(), answer: &browser_answer(answers, &1))
-      Scripted.set(fake, :terminal, driver)
-
-      {:ok, _row} =
-        Arca.ProgramStorage.insert(actor(me), %{
-          cap: 0,
-          name: Opus.Programs.Definition.browser_name(),
-          talk: "browser",
-          home: "kept",
-          command: "cyfr-browser",
-          env: %{}
-        })
-
-      {:ok, driver: driver, answers: answers}
-    end
-
-    test "a thread whose work uses the browser offers its window, and nothing streams before it is asked",
+    test "a thread whose work uses the browser offers its window, and no screen opens before it is asked",
          %{conn: conn, me: me, daily: daily} do
       bare = open!(me, daily, "Nothing browsed")
       {view, browser} = browser!(conn, bare)
@@ -162,7 +100,9 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       )
 
       assert has_element?(view, ~s([data-canvas-grip="browser"]))
-      refute_received {:driver, :req, _session, %{"op" => "cast"}}
+      # The screen is fitted to the view, so the view is as high as its window.
+      assert has_element?(view, "#shell-browser-#{work.id}.h-full")
+      refute_received {:driver, :req, _session, %{"op" => "screen"}}
     end
 
     test "in the hand the browser view is full, as every tincture there, and is minimised and restored as one",
@@ -190,73 +130,121 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       assert has_element?(view, ~s(#{full}[data-canvas-shown="true"]))
     end
 
-    test "asked, the window shows the stream, each image drawn before the next, the person's input goes to it, and closing ends it",
+    test "asked, the page has the screen's bytes in order, what the person does goes to the screen, and putting its window away ends it",
+         %{conn: conn, me: me, daily: daily, driver: driver} do
+      work = open!(me, daily, "Look it up")
+      browse!(me, work)
+      {view, browser} = browser!(conn, work)
+      work_id = work.id
+
+      show!(browser)
+
+      assert_receive {:driver, :req, _s, %{"op" => "screen", "id" => id, "win" => ^work_id}},
+                     5_000
+
+      :ok = Driver.screen(driver, id, 0, "RFB 003.008\n")
+      :ok = Driver.screen(driver, id, 1, <<0, 255, 1>>)
+      first = Base.encode64("RFB 003.008\n")
+      assert_push_event(browser, "browser_screen", %{screen: on, n: 1, bytes: ^first}, 5_000)
+      second = Base.encode64(<<0, 255, 1>>)
+      assert_push_event(browser, "browser_screen", %{screen: ^on, n: 2, bytes: ^second}, 5_000)
+      assert has_element?(browser, "#workspace-browser[data-stream=showing]")
+      assert on == screen_of(browser)
+
+      say(browser, on, 2, <<4, 1, 0, 0, 0, 0, 0, ?a>>)
+      assert_receive {:driver, :screen, _s, ^id, 0, <<4, 1, 0, 0, 0, 0, 0, ?a>>}, 5_000
+
+      # The page hears that the screen took them once it has.
+      refute_push_event(browser, "browser_taken", %{}, 100)
+      :ok = Driver.screenack(driver, id, 0)
+      assert_push_event(browser, "browser_taken", %{screen: ^on, n: 1}, 5_000)
+
+      put_away(view)
+      assert_receive {:driver, :screenend, _s, ^id}, 5_000
+      assert screen_of(browser) == nil
+    end
+
+    test "put away in the dock the browser shows nothing; opened from there it is live at once, with no more to press",
+         %{conn: conn, me: me, daily: daily, user: user} do
+      work = open!(me, daily, "Look it up")
+      browse!(me, work)
+      {view, browser} = browser!(conn, work)
+      assert has_element?(browser, "#workspace-browser-watch")
+      id = watch!(browser)
+      # The window's own button is the one control of it.
+      assert view |> controls() |> length() == 1
+      refute has_element?(browser, "#workspace-browser button:not([data-browser-act])")
+
+      put_away(view)
+      assert_receive {:driver, :screenend, _s, ^id}, 5_000
+
+      take_out(view)
+      assert has_element?(browser, "#workspace-browser[data-stream=starting]")
+      refute has_element?(browser, "#workspace-browser-watch")
+      again = watched!(browser)
+      assert again != id
+
+      # Put away on another page of theirs, it is put away here too, and
+      # opening it there is no asking of this one's.
+      other = log_in_user(Phoenix.ConnTest.build_conn(), user)
+      {second, _elsewhere} = browser!(other, work)
+      wait_until(fn -> has_element?(second, @away_button) end, 2_000, "the window there")
+      put_away(second)
+      assert_receive {:driver, :screenend, _s, ^again}, 5_000
+      take_out(second)
+
+      wait_until(
+        fn -> has_element?(view, ~s([data-canvas-frame="browser"][data-canvas-shown="true"])) end,
+        5_000,
+        "the window back on the first page"
+      )
+
+      assert has_element?(browser, "#workspace-browser-watch")
+    end
+
+    test "the browser is asked for once, at the size it stands on the page, and takes each size after as it stands",
+         %{conn: conn, me: me, daily: daily, driver: driver} do
+      work = open!(me, daily, "Look it up")
+      browse!(me, work)
+      {view, browser} = browser!(conn, work)
+
+      render_hook(browser, "browser_watch", %{})
+      assert has_element?(browser, "#workspace-browser-starting")
+      refute_receive {:driver, :req, _s, %{"op" => "screen"}}, 100
+
+      stands(browser, 366, 650)
+      assert_receive {:driver, :req, _s, %{"op" => "screen", "id" => screen} = asked}, 5_000
+      assert asked["args"] == %{"width" => 366, "height" => 650}
+      wait_until(fn -> screen_of(browser) != nil end, 2_000, "the page to be on the screen")
+      on = screen_of(browser)
+
+      # The phone is turned, twice, on the one screen.
+      for {width, height} <- [{700, 300}, {366, 650}] do
+        stands(browser, width, height)
+        assert_receive {:driver, :screensize, _s, ^screen, ^width, ^height}, 5_000
+      end
+
+      :ok = Driver.screen(driver, screen, 0, "RFB 003.008\n")
+      assert_push_event(browser, "browser_screen", %{screen: ^on, n: 1}, 5_000)
+      assert has_element?(browser, "#workspace-browser[data-stream=showing]")
+      refute_received {:driver, :screenend, _s, _screen}
+      refute_received {:driver, :req, _s, %{"op" => "screen"}}
+
+      put_away(view)
+      assert_receive {:driver, :screenend, _s, ^screen}, 5_000
+
+      # A page that shows it no more asks for none.
+      stands(browser, 900, 500)
+      refute_receive {:driver, :req, _s, %{"op" => "screen"}}, 200
+    end
+
+    test "with no window on the screen the page says so in words, and shows the next one Aqua opens",
          %{conn: conn, me: me, daily: daily, driver: driver} do
       work = open!(me, daily, "Look it up")
       browse!(me, work)
       {_view, browser} = browser!(conn, work)
-      work_id = work.id
-
-      render_hook(browser, "browser_watch", %{"width" => 780, "height" => 780})
-
-      assert_receive {:driver, :req, _s,
-                      %{"op" => "cast", "id" => cast, "win" => ^work_id, "args" => args}},
-                     5_000
-
-      assert args == %{"width" => 780, "height" => 780}
-
-      jpeg = <<0xFF, 0xD8, "first", 0xFF, 0xD9>>
-      :ok = Driver.image(driver, cast, 1, jpeg)
-      encoded = Base.encode64(jpeg)
-      assert_push_event(browser, "browser_image", %{watch: watch, n: 1, jpeg: ^encoded}, 5_000)
-      assert has_element?(browser, "#workspace-browser[data-stream=showing]")
-      refute_received {:driver, :seen, _s, ^cast, _seq}
-
-      render_hook(browser, "browser_drawn", %{"watch" => watch, "n" => 1})
-      assert_receive {:driver, :seen, _s, ^cast, 1}, 5_000
-
-      press = %{
-        "k" => "mouse",
-        "type" => "down",
-        "x" => 0.5,
-        "y" => 0.25,
-        "button" => "left",
-        "clicks" => 1,
-        "mods" => 0
-      }
-
-      assert watch == watch_of(browser)
-      render_hook(browser, "browser_input", %{"watch" => watch, "browser_input" => [press]})
-      assert_receive {:driver, :input, _s, ^cast, [^press]}, 5_000
-      assert_push_event(browser, "browser_input_taken", %{watch: ^watch}, 5_000)
-
-      # What does not read as events is dropped, and the hook may go on.
-      render_hook(browser, "browser_input", %{
-        "watch" => watch,
-        "browser_input" => [%{press | "x" => 7}]
-      })
-
-      refute_receive {:driver, :input, _s, ^cast, _events}, 200
-      assert_push_event(browser, "browser_input_taken", %{watch: ^watch}, 5_000)
-
-      browser |> element("#workspace-browser-close") |> render_click()
-      assert_receive {:driver, :uncast, _s, ^cast}, 5_000
-      assert has_element?(browser, "#workspace-browser-watch")
-    end
-
-    test "a window Aqua has no page open in says so in words, and shows once Aqua opens one",
-         %{conn: conn, me: me, daily: daily, answers: answers} do
-      work = open!(me, daily, "Look it up")
-      browse!(me, work)
-
-      :ets.insert(
-        answers,
-        {"cast",
-         {:error, "no_window", "There is no browser window for this thread; open a page first."}}
-      )
-
-      {_view, browser} = browser!(conn, work)
-      render_hook(browser, "browser_watch", %{"width" => 640, "height" => 640})
+      watch!(browser)
+      :ok = Driver.windows(driver, [])
 
       wait_until(
         fn -> has_element?(browser, "#workspace-browser-waiting") end,
@@ -264,16 +252,95 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
         "the waiting words"
       )
 
-      assert render(browser) =~ "Aqua has no page open in this thread yet."
+      assert render(browser) =~ "Aqua has no page open now."
+
+      browse_again!(me, work)
+
+      wait_until(
+        fn -> has_element?(browser, "#workspace-browser[data-stream=showing]") end,
+        2_000,
+        "the screen once a window stands"
+      )
     end
 
-    test "while the setting is off the stream is refused in the provider's words; turned off while it runs, it ends in them",
+    test "a screen that ends by itself is said, and offered again",
+         %{conn: conn, me: me, daily: daily, driver: driver} do
+      work = open!(me, daily, "Look it up")
+      browse!(me, work)
+      {_view, browser} = browser!(conn, work)
+      id = watch!(browser)
+      :ok = Driver.screenend(driver, id)
+
+      wait_until(
+        fn -> has_element?(browser, "#workspace-browser-ended", "stopped showing here") end,
+        2_000,
+        "the page to say the screen ended"
+      )
+
+      assert has_element?(browser, "#workspace-browser-watch")
+      assert watch!(browser) != id
+    end
+
+    test "a page that cannot draw what came, or lost what the person did, ends its screen",
          %{conn: conn, me: me, daily: daily} do
       work = open!(me, daily, "Look it up")
       browse!(me, work)
       {_view, browser} = browser!(conn, work)
-      render_hook(browser, "browser_watch", %{"width" => 640, "height" => 640})
-      assert_receive {:driver, :req, _s, %{"op" => "cast"}}, 5_000
+
+      for broken <- [
+            &render_hook(browser, "browser_failed", %{"screen" => &1}),
+            &render_hook(browser, "browser_say", %{
+              "screen" => &1,
+              "taken" => 0,
+              "typed_secret" => %{"screen" => "a token nothing is held for"}
+            })
+          ] do
+        id = watch!(browser)
+        broken.(screen_of(browser))
+        assert_receive {:driver, :screenend, _s, ^id}, 5_000
+        assert has_element?(browser, "#workspace-browser-ended")
+      end
+    end
+
+    test "a person of another athanor is refused this one's browser: its thread, its window and its screen",
+         %{conn: conn, me: me, daily: daily} do
+      work = open!(me, daily, "Look it up")
+      browse!(me, work)
+      {_view, browser} = browser!(conn, work)
+      watch!(browser)
+
+      stranger = test_user()
+      theirs = Sanctum.Test.People.athanor!(stranger.user_id)
+      {:ok, theirs} = Sanctum.TestContext.mark_provisioned(theirs)
+      ready_athanor!(theirs.id, stranger.user_id)
+
+      them = %{
+        Sanctum.TestContext.local(:prism)
+        | user_id: stranger.user_id,
+          athanor_id: theirs.id,
+          origin: :interactive,
+          via: :screen
+      }
+
+      assert {:error, refusal} =
+               PrismWeb.Ops.call_tool(them, "browser.watch", %{
+                 "thread" => work.id,
+                 "width" => 620,
+                 "height" => 522
+               })
+
+      assert Sanctum.Refusals.render(refusal) =~ "not found"
+      assert Opus.Browser.windows(them.instance, them.athanor_id, them.user_id) == []
+      refute_receive {:driver, :req, _s, %{"op" => "screen"}}, 200
+      assert has_element?(browser, "#workspace-browser[data-stream=showing]")
+    end
+
+    test "while the setting is off the screen is refused in the provider's words; turned off while it shows, it ends in them",
+         %{conn: conn, me: me, daily: daily} do
+      work = open!(me, daily, "Look it up")
+      browse!(me, work)
+      {_view, browser} = browser!(conn, work)
+      watch!(browser)
 
       assert {:ok, %{on: false}} =
                Aqua.Providers.Browser.handle("browser", me, %{"action" => "turn_off"})
@@ -281,13 +348,13 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       wait_until(
         fn -> render(browser) =~ Aqua.Providers.Browser.turned_off() end,
         2_000,
-        "the stream to end in the turned-off sentence"
+        "the screen to end in the turned-off sentence"
       )
 
       # The browser stopped: no window stands to offer.
       refute has_element?(browser, "#workspace-browser-watch")
 
-      render_hook(browser, "browser_watch", %{"width" => 640, "height" => 640})
+      show!(browser)
 
       assert has_element?(
                browser,
@@ -295,207 +362,241 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
                Aqua.Providers.Browser.turned_off()
              )
 
-      refute_receive {:driver, :req, _s, %{"op" => "cast"}}, 200
+      refute_receive {:driver, :req, _s, %{"op" => "screen"}}, 200
     end
 
-    test "another page of the person's takes the window; this one says so and offers to take it back",
+    test "another page of the person's takes the screen; this one says so, and takes it back",
          %{conn: conn, me: me, daily: daily, user: user} do
       work = open!(me, daily, "Look it up")
       browse!(me, work)
       {_view, browser} = browser!(conn, work)
-      render_hook(browser, "browser_watch", %{"width" => 640, "height" => 640})
-      assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => first}}, 5_000
+      first = watch!(browser)
 
       other = log_in_user(Phoenix.ConnTest.build_conn(), user)
       {_second, elsewhere} = browser!(other, work)
-      render_hook(elsewhere, "browser_watch", %{"width" => 640, "height" => 640})
-      assert_receive {:driver, :uncast, _s, ^first}, 5_000
+      second = watch!(elsewhere)
+      assert_receive {:driver, :screenend, _s, ^first}, 5_000
 
       wait_until(
         fn -> has_element?(browser, "#workspace-browser-taken") end,
         2_000,
-        "the first page to say the window went elsewhere"
+        "the first page to say the screen went elsewhere"
       )
 
       assert render(browser) =~ "showing on another page of yours now"
-      assert has_element?(browser, "#workspace-browser-taken button", "Show it here instead")
+
+      browser
+      |> element("#workspace-browser-taken button", "Show it here instead")
+      |> render_click()
+
+      stands(browser, 620, 522)
+      assert_receive {:driver, :screenend, _s, ^second}, 5_000
+
+      wait_until(
+        fn -> has_element?(elsewhere, "#workspace-browser-taken") end,
+        2_000,
+        "the second page to say so in its turn"
+      )
     end
 
-    test "a reopened stream takes no input meant for the watch before it",
-         %{conn: conn, me: me, daily: daily} do
+    test "a page whose size changed late takes the browser back from no other page",
+         %{conn: conn, me: me, daily: daily, user: user} do
       work = open!(me, daily, "Look it up")
       browse!(me, work)
       {_view, browser} = browser!(conn, work)
-      render_hook(browser, "browser_watch", %{"width" => 640, "height" => 640})
-      assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => old}}, 5_000
-      before = watch_of(browser)
+      first = watch!(browser)
 
-      browser |> element("#workspace-browser-close") |> render_click()
-      assert_receive {:driver, :uncast, _s, ^old}, 5_000
-      assert watch_of(browser) == nil
+      other = log_in_user(Phoenix.ConnTest.build_conn(), user)
+      {_second, elsewhere} = browser!(other, work)
 
-      render_hook(browser, "browser_watch", %{"width" => 640, "height" => 640})
-      assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => new}}, 5_000
-      now = watch_of(browser)
+      # The browser is held up as the second page asks for it, and the first
+      # changes its size before it hears that it lost it.
+      %{watch: {holder, _ref}} = :sys.get_state(browser.pid).socket.assigns
+      :ok = :sys.suspend(holder)
+      takes = Task.async(fn -> show!(elsewhere) end)
+      wait_until(fn -> waiting(holder) == 1 end, 2_000, "the second page to ask")
+      late = Task.async(fn -> stands(browser, 701, 461) end)
+      wait_until(fn -> waiting(holder) == 2 end, 2_000, "the size to wait")
+      :ok = :sys.resume(holder)
+      assert_receive {:driver, :req, _s, %{"op" => "screen", "id" => second}}, 5_000
+      assert_receive {:driver, :screenend, _s, ^first}, 5_000
+      for each <- [takes, late], do: Task.await(each)
+
+      wait_until(
+        fn -> has_element?(browser, "#workspace-browser-taken") end,
+        2_000,
+        "the first page to say the screen went elsewhere"
+      )
+
+      refute_receive {:driver, :screenend, _s, ^second}, 200
+      refute_received {:driver, :req, _s, %{"op" => "screen"}}
+      assert has_element?(elsewhere, "#workspace-browser[data-stream=showing]")
+    end
+
+    test "a deleted thread's screen ends on its page though the shell has not left it, and says so",
+         %{conn: conn, me: me, daily: daily} do
+      work = open!(me, daily, "Look it up")
+      browse!(me, work)
+      browse!(me, open!(me, daily, "Go on"))
+      {view, browser} = browser!(conn, work)
+      screen = watch!(browser)
+      on = screen_of(browser)
+
+      Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.thread_id == ^work.id),
+        set: [status: "completed"]
+      )
+
+      :ok = :sys.suspend(view.pid)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(me, work.id)
+      assert_receive {:driver, :screenend, _s, ^screen}, 5_000
+
+      wait_until(
+        fn -> has_element?(browser, "#workspace-browser-ended", "archived or deleted") end,
+        2_000,
+        "the page to say its thread is gone"
+      )
+
+      say(browser, on, 0, "typed on")
+      refute_receive {:driver, :screen, _s, _screen, _seq, _bytes}, 200
+      :ok = :sys.resume(view.pid)
+    end
+
+    test "a screen shown again takes nothing meant for the one before it, and stands though that came too late to open",
+         %{conn: conn, me: me, daily: daily} do
+      work = open!(me, daily, "Look it up")
+      browse!(me, work)
+      {view, browser} = browser!(conn, work)
+      old = watch!(browser)
+      before = screen_of(browser)
+
+      put_away(view)
+      assert_receive {:driver, :screenend, _s, ^old}, 5_000
+
+      take_out(view)
+      new = watched!(browser)
+      now = screen_of(browser)
       assert is_binary(now) and now != before
 
-      key = %{
-        "k" => "key",
-        "type" => "down",
-        "key" => "x",
-        "code" => "KeyX",
-        "text" => "x",
-        "vk" => 88,
-        "mods" => 0
-      }
+      say(browser, before, 0, "for the one before")
 
-      render_hook(browser, "browser_input", %{"watch" => before, "browser_input" => [key]})
-      refute_receive {:driver, :input, _s, ^new, _events}, 200
+      render_hook(browser, "browser_say", %{
+        "screen" => before,
+        "taken" => 0,
+        "typed_secret" => %{"screen" => "held no more"}
+      })
 
-      render_hook(browser, "browser_input", %{"watch" => now, "browser_input" => [key]})
-      assert_receive {:driver, :input, _s, ^new, [^key]}, 5_000
+      refute_receive {:driver, :screen, _s, ^new, _seq, _bytes}, 200
+      refute_received {:driver, :screenend, _s, ^new}
+
+      say(browser, now, 0, "for this one")
+      assert_receive {:driver, :screen, _s, ^new, 0, "for this one"}, 5_000
     end
 
-    test "an old image's acknowledgement does not acknowledge the image of the watch after it",
-         %{conn: conn, me: me, daily: daily, driver: driver} do
-      work = open!(me, daily, "Replaced image")
-      browse!(me, work)
-      {_view, browser} = browser!(conn, work)
-      render_hook(browser, "browser_watch", %{"width" => 640, "height" => 640})
-      assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => old}}, 5_000
-      :ok = Driver.image(driver, old, 1, <<0xFF, 0xD8, "old", 0xFF, 0xD9>>)
-      assert_push_event(browser, "browser_image", %{watch: before, n: 1}, 5_000)
-
-      browser |> element("#workspace-browser-close") |> render_click()
-      assert_receive {:driver, :uncast, _s, ^old}, 5_000
-      render_hook(browser, "browser_watch", %{"width" => 640, "height" => 640})
-      assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => new}}, 5_000
-      :ok = Driver.image(driver, new, 1, <<0xFF, 0xD8, "new", 0xFF, 0xD9>>)
-      assert_push_event(browser, "browser_image", %{watch: now, n: 1}, 5_000)
-      assert now != before
-
-      # The first watch's image finishes drawing only now.
-      render_hook(browser, "browser_drawn", %{"watch" => before, "n" => 1})
-      refute_receive {:driver, :seen, _s, ^new, 1}, 500
-
-      render_hook(browser, "browser_drawn", %{"watch" => now, "n" => 1})
-      assert_receive {:driver, :seen, _s, ^new, 1}, 5_000
-    end
-
-    test "closing the stream leaves no monitor of the browser behind",
+    test "putting the browser away leaves no monitor of the browser behind",
          %{conn: conn, me: me, daily: daily} do
       work = open!(me, daily, "Stop monitoring")
       browse!(me, work)
-      {_view, browser} = browser!(conn, work)
-      {:monitors, before} = Process.info(browser.pid, :monitors)
+      {view, browser} = browser!(conn, work)
 
       for _ <- 1..3 do
-        render_hook(browser, "browser_watch", %{"width" => 640, "height" => 640})
-        assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => cast}}, 5_000
-        browser |> element("#workspace-browser-close") |> render_click()
-        assert_receive {:driver, :uncast, _s, ^cast}, 5_000
+        id = watch!(browser)
+        %{watch: {holder, _ref}} = :sys.get_state(browser.pid).socket.assigns
+        assert {:process, holder} in monitors(browser)
+        put_away(view)
+        assert_receive {:driver, :screenend, _s, ^id}, 5_000
+        refute {:process, holder} in monitors(browser)
+        take_out(view)
       end
-
-      assert {:monitors, ^before} = Process.info(browser.pid, :monitors)
     end
 
-    test "LiveView's line for the person's input carries nothing they typed",
-         %{conn: conn, me: me, daily: daily} do
-      work = open!(me, daily, "Private input")
-      browse!(me, work)
-      {_view, browser} = browser!(conn, work)
-      render_hook(browser, "browser_watch", %{"width" => 640, "height" => 640})
-      assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => cast}}, 5_000
-      watch = watch_of(browser)
-      typed = "typed-canary-7"
-
-      key = %{
-        "k" => "key",
-        "type" => "down",
-        "key" => "x",
-        "code" => "KeyX",
-        "text" => typed,
-        "vk" => 88,
-        "mods" => 0
-      }
-
-      Prima.Test.Env.configure_logger(level: :debug)
-
-      log =
-        ExUnit.CaptureLog.capture_log([level: :debug], fn ->
-          render_hook(browser, "browser_input", %{"watch" => watch, "browser_input" => [key]})
-          assert_receive {:driver, :input, _s, ^cast, [%{"text" => ^typed}]}, 5_000
-        end)
-
-      assert log =~ ~s(HANDLE EVENT "browser_input")
-      assert log =~ ~s("browser_input" => "[FILTERED]")
-      refute log =~ typed
-    end
-
-    test "the shell ending ends its stream", %{conn: conn, me: me, daily: daily} do
+    test "the shell ending ends its screen", %{conn: conn, me: me, daily: daily} do
       work = open!(me, daily, "Look it up")
       browse!(me, work)
       {view, browser} = browser!(conn, work)
-      render_hook(browser, "browser_watch", %{"width" => 640, "height" => 640})
-      assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => cast}}, 5_000
+      id = watch!(browser)
 
       GenServer.stop(view.pid)
-      assert_receive {:driver, :uncast, _s, ^cast}, 5_000
+      assert_receive {:driver, :screenend, _s, ^id}, 5_000
     end
 
-    test "showing another thread ends its stream", %{conn: conn, me: me, daily: daily} do
+    test "showing another thread ends its screen", %{conn: conn, me: me, daily: daily} do
       work = open!(me, daily, "Look it up")
       browse!(me, work)
       {view, browser} = browser!(conn, work)
-      render_hook(browser, "browser_watch", %{"width" => 640, "height" => 640})
-      assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => cast}}, 5_000
+      id = watch!(browser)
 
       Cyfr.Test.ShellAddress.address(view, %{"canvas" => "daily"})
-      assert_receive {:driver, :uncast, _s, ^cast}, 5_000
+      assert_receive {:driver, :screenend, _s, ^id}, 5_000
       refute find_live_child(view, "shell-browser-" <> work.id)
     end
   end
 
-  # The watch the view names on the page, as the hook reads it, or nil.
-  defp watch_of(browser) do
+  # The window's own button, and its item in the dock.
+  defp put_away(view), do: view |> element(@away_button) |> render_click()
+
+  defp take_out(view),
+    do: view |> element(~s(#canvas-dock [data-canvas-dock-app="browser"])) |> render_click()
+
+  defp controls(view) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(~s([data-canvas-frame="browser"] [role="toolbar"] button))
+    |> Enum.to_list()
+  end
+
+  # The person asks to see the browser: the id of the screen the driver is
+  # asked for, once the page is on it.
+  defp watch!(browser) do
+    render_hook(browser, "browser_watch", %{})
+    watched!(browser)
+  end
+
+  # And once they have asked, however they did.
+  defp watched!(browser) do
+    render(browser)
+    stands(browser, 620, 522)
+    assert_receive {:driver, :req, _s, %{"op" => "screen", "id" => id}}, 5_000
+    wait_until(fn -> screen_of(browser) != nil end, 2_000, "the page to be on the screen")
+    id
+  end
+
+  # The person asks for the browser, and the hook says how large it stands.
+  defp show!(browser) do
+    render_hook(browser, "browser_watch", %{})
+    stands(browser, 620, 522)
+  end
+
+  defp stands(browser, width, height),
+    do: render_hook(browser, "browser_view", %{"width" => width, "height" => height})
+
+  # How many messages wait for `pid` to come to them.
+  defp waiting(pid), do: pid |> Process.info(:message_queue_len) |> elem(1)
+
+  defp monitors(browser) do
+    {:monitors, monitors} = Process.info(browser.pid, :monitors)
+    monitors
+  end
+
+  # What the hook says, `bytes` as the console's serializer hands them on.
+  defp say(browser, screen, taken, bytes) do
+    %{transport_pid: transport, id: id} = :sys.get_state(browser.pid).socket
+    token = CyfrWeb.TypedSecrets.hold(transport, "lv:" <> id, Base.encode64(bytes))
+
+    render_hook(browser, "browser_say", %{
+      "screen" => screen,
+      "taken" => taken,
+      "typed_secret" => %{"screen" => token}
+    })
+  end
+
+  # The connection the view names on the page, as the hook reads it, or nil.
+  defp screen_of(browser) do
     browser
     |> render()
     |> LazyHTML.from_fragment()
     |> LazyHTML.query("#workspace-browser")
-    |> LazyHTML.attribute("data-watch")
+    |> LazyHTML.attribute("data-screen")
     |> List.first()
-  end
-
-  defp browser_answer(answers, %{"op" => op}) do
-    case :ets.lookup(answers, op) do
-      [{^op, answer}] -> answer
-      [] -> {:ok, %{"url" => "https://example.com/", "title" => "Example"}}
-    end
-  end
-
-  # A turn of the workspace thread opens a page in Aqua's browser, so the
-  # person's browser holds a window for it.
-  defp browse!(me, workspace) do
-    turn = work!(me, workspace)
-
-    {1, _} =
-      Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
-        set: [status: "running"]
-      )
-
-    lineage = %{
-      "thread_id" => workspace.id,
-      "turn_id" => turn.id,
-      "fence" => turn.fence
-    }
-
-    assert {:ok, _} =
-             Aqua.Providers.Browser.handle(
-               "browser",
-               Sanctum.Context.enter_guest(me),
-               Map.merge(lineage, %{"action" => "open", "url" => "https://example.com/"})
-             )
-
-    assert_receive {:driver, :req, _session, %{"op" => "open"}}, 5_000
   end
 end

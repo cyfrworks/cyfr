@@ -18,11 +18,12 @@
 //	{"v":13,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
 //	{"v":13,"type":"drop","place":…}
 //	{"v":13,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
+//	{"v":13,"type":"rest","place":…,"rests":…}
 //	{"v":13,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
 //	{"v":13,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
 //	{"v":13,"type":"resize","spawn_id":…,"rows":…,"cols":…}
 //	{"v":13,"type":"release","spawn_id":…,"grace_ms":…}
-//	{"v":13,"type":"measure","id":…,"place":…}
+//	{"v":13,"type":"measure","id":…,"place":…,"rests":…}
 //	{"v":13,"type":"pool","id":…,"pool":…}
 //	{"v":13,"type":"home_make","id":…,"home":…,"athanor":…}
 //	{"v":13,"type":"home_measure","id":…,"home":…,"athanor":…}
@@ -66,17 +67,21 @@
 // warm and run, and every other role only build, program and terminal. A `drop` frees a place no
 // spawn has named, as when its preparation fails, its waiter cancels or
 // whom it was for dies, one still waiting for room among them; it is
-// never answered, and a place the keeper no
-// longer holds leaves it with nothing to do. An `assign` has an `id` of its
+// never answered, and a place the keeper no longer holds leaves it with
+// nothing to do. An `assign` has an `id` of its
 // own beside the `place` it names and gives that place another kind,
 // athanor and subject, as a runner given work or back at rest; it is
 // answered under that id alone, `assigned` once applied, or refused as
 // CodeBadRequest where the keeper holds no such place, or where a spawn
-// naming packs claimed it and the assign names another athanor. A `spawn` names its
-// place, which no other spawn may name: one naming a place the keeper does
-// not hold, one still waiting for room, or one another spawn named, is
-// refused as CodeBadRequest. Only
-// the keeper frees a place a spawn named: a spawn refused before the keeper
+// naming packs claimed it and the assign names another athanor. A `rest`
+// says of a session's place whether its program waits for its next work
+// (`rests`), which makes it work at rest, or is at work again; it is never
+// answered, and one of a place the keeper does not hold does nothing. A
+// `measure` may say the same beside its question, as a keeper's of a session
+// in a person's VM does to the VM's own keeper each second. A
+// `spawn` names its place, which no other spawn may name: one naming a
+// place the keeper does not hold, one still waiting for room, or one
+// another spawn named, is refused as CodeBadRequest. Only the keeper frees a place a spawn named: a spawn refused before the keeper
 // made anything of it is refused under its `id` alone and frees its place
 // before the refusal is sent, and every other place is free at its spawn's
 // `released`. A spawn refused after the keeper made it, as one whose
@@ -106,12 +111,12 @@
 // admission, plan 2.9): every role's places are charged against one memory
 // bound, W, the warm floor's F kept apart where a role keeps it. A place is
 // answered `placed` once it fits, in arrival order, with the `memory_bytes`
-// its spawn will be bounded to; while it does not, the idle runners that
-// cover what it needs are each sent a `give_way` naming their place, on
-// the floor's role's channel, and that role releases each one only if it
-// is still idle. A place that finds no room within RoomWait, or that no
-// pool of W could hold, is refused CodeNoMemory with `held`: what it
-// needs, what is free, the charges of its own athanor's places (the
+// its spawn will be bounded to; while it does not, the work at rest that
+// covers what it needs, idle runners and sessions whose programs wait, is
+// each sent a `give_way` naming its place, on its own role's channel, and
+// that role releases each only if it is still at rest. A place that finds
+// no room within RoomWait, or that no pool of W could hold, is refused
+// CodeNoMemory with `held`: what it needs, what is free, the charges of its own athanor's places (the
 // subject only of places of the asking role) and the sum of all others'.
 // A session's place may carry `athanor_max_bytes`, the ceiling of its
 // athanor's sessions here, which it is admitted within; where each person's
@@ -424,6 +429,7 @@ const (
 	TypePlace        = "place"
 	TypeDrop         = "drop"
 	TypeAssign       = "assign"
+	TypeRest         = "rest"
 	TypePlaced       = "placed"
 	TypeAssigned     = "assigned"
 	TypeSpawn        = "spawn"
@@ -772,9 +778,12 @@ type Request struct {
 	Rlimits *Rlimits          `json:"rlimits,omitempty"`
 	Control bool              `json:"control,omitempty"`
 	Attach  *Attach           `json:"attach,omitempty"`
-	// Place names a spawn's and a measure's place, and the place a drop or
-	// an assign acts on.
+	// Place names a spawn's and a measure's place, and the place a drop, an
+	// assign or a rest acts on.
 	Place string `json:"place,omitempty"`
+	// Rests says of a rest's place, and of a measure's that carries it,
+	// whether its program waits.
+	Rests *bool `json:"rests,omitempty"`
 	// Kind, Athanor and Subject are whose a place or an assign says it is.
 	Kind    string `json:"kind,omitempty"`
 	Athanor string `json:"athanor,omitempty"`
@@ -995,8 +1004,8 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 			return nil, refuse(fmt.Sprintf("grace_ms must be within 0..%d", MaxGraceMs))
 		}
 	case TypeMeasure:
-		if !req.only("id", "place") {
-			return nil, refuse("measure carries only id and place")
+		if !req.only("id", "place", "rests") {
+			return nil, refuse("measure carries only id, place and rests")
 		}
 		if !idPattern.MatchString(req.ID) {
 			return nil, refuse("id must match " + idPattern.String())
@@ -1034,6 +1043,16 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 		}
 		if err := validateWhose(&req); err != nil {
 			return nil, refuse(err.Error())
+		}
+	case TypeRest:
+		if !req.only("place", "rests") {
+			return nil, refuse("rest carries only place and rests")
+		}
+		if !idPattern.MatchString(req.Place) {
+			return nil, refuse("place must match " + idPattern.String())
+		}
+		if req.Rests == nil {
+			return nil, refuse("rest says whether its place rests")
 		}
 	case TypeDrop:
 		if !req.only("place") {
@@ -1423,7 +1442,8 @@ func NewNoMemory(id string, held Held) ErrorReply {
 	return ErrorReply{V: Version, Type: TypeError, ID: id, Code: CodeNoMemory, Held: &held}
 }
 
-// GiveWay asks the floor's role to release the idle runner of its place.
+// GiveWay asks a role to release the work at rest of its place: an idle
+// runner, or a session whose program waits.
 type GiveWay struct {
 	V     int    `json:"v"`
 	Type  string `json:"type"`

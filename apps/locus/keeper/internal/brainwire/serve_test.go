@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -100,7 +101,8 @@ func TestADriverWithNoHarnessEndsUnrunnable(t *testing.T) {
 // streaming is a driver whose loop runs what a test hands it.
 type streaming struct {
 	failing
-	inbox chan func() error
+	inbox  chan func() error
+	handed atomic.Int64
 }
 
 func (d *streaming) Inbox() <-chan func() error { return d.inbox }

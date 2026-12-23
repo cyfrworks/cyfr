@@ -184,12 +184,15 @@ type Open struct {
 	Packs                                string
 }
 
-// Send writes lines to a run session.
+// Send writes lines to a run session; Rests says its program waits for its
+// next work after them (Prima's text, "A program that waits"), false where
+// absent.
 type Send struct {
 	Owner   OwnerRef
 	E       uint64
 	Session string
 	Lines   []string
+	Rests   bool
 }
 
 // Recv reads a run session's lines after After.
@@ -303,6 +306,7 @@ var (
 		"open":       {"home_id", "rows", "cols", "packs"},
 		"packs_hold": {"home_id"},
 		"packs_put":  {"home_id"},
+		"send":       {"rests"},
 	}
 
 	closeFields     = []string{"version", "owner", "e", "program", "key", "mode", "lifetime"}
@@ -440,7 +444,9 @@ func ReadSession(body []byte) (SessionMessage, *ReadError) {
 			Lifetime: n.lifetime, Digest: digest, Seq: seq, Last: last, Part: c.part(wire["part"])}
 	case "send":
 		session := c.sessionID(wire["session"])
-		m = &Send{Owner: owner, E: e, Session: session, Lines: c.lines(wire["lines"])}
+		lines := c.lines(wire["lines"])
+		_, rests := wire["rests"]
+		m = &Send{Owner: owner, E: e, Session: session, Lines: lines, Rests: rests && c.boolean(wire, "rests", "")}
 	case "recv":
 		session := c.sessionID(wire["session"])
 		after := c.count(wire, "after", "")

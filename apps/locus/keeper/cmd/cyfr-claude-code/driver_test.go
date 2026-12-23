@@ -47,6 +47,10 @@ func TestMain(m *testing.M) {
 	os.Setenv("GORACE", "atexit_sleep_ms=0")
 	// No test sees the host's packs: a test that plants some sets its own.
 	brainwire.PacksRoot = "/nonexistent/cyfr/scrolls"
+	// A space holds its session's processes alone, and here those the tests
+	// start.
+	os.Setenv("CYFR_TEST_SPACE", fmt.Sprint(os.Getpid()))
+	brainwire.Marked = fmt.Sprintf("CYFR_TEST_SPACE=%d", os.Getpid())
 	os.Exit(m.Run())
 }
 
@@ -579,6 +583,21 @@ func TestAStartClaudeCodeDoesNotAnswerInTimeEnds(t *testing.T) {
 	s.send(map[string]any{"t": "start", "gen": 3, "config": map[string]any{}, "system": "be brief"})
 	if status := s.exit(); status != 1 || s.why() != "unanswered" || !strings.Contains(s.stderr.String(), "Claude Code did not answer its start in time") {
 		t.Fatalf("the start ends unanswered, saying why on the standard error: %d %s %q", status, s.output(), s.stderr.String())
+	}
+}
+
+// The start's bound covers its writing: a bridge that reads nothing holds a
+// start larger than its input for no longer than that.
+func TestAStartClaudeCodeDoesNotReadEnds(t *testing.T) {
+	was := answerWait
+	answerWait = 300 * time.Millisecond
+	t.Cleanup(func() { answerWait = was })
+	t.Setenv("FAKE_START", "deaf")
+	s := startDriver(t)
+	s.expect("hello")
+	s.send(map[string]any{"t": "start", "gen": 3, "config": map[string]any{}, "system": strings.Repeat("x", 128<<10)})
+	if status := s.exit(); status != 1 || s.why() != "unanswered" {
+		t.Fatalf("the start ends unanswered: %d %s %q", status, s.output(), s.stderr.String())
 	}
 }
 
