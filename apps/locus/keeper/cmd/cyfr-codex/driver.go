@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
@@ -166,6 +167,8 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 		return d.reply(brainwire.ReadReply(members))
 	case "forget":
 		return d.forget(str("id"), str("session"))
+	case "rest":
+		return nil
 	}
 	return brainwire.Fail(2, brainwire.WhyBroken, "a command of no kind")
 }
@@ -454,6 +457,9 @@ func signedOut(standing string) string {
 // request is a request of Codex's: one that asks the person something is
 // their question (questions.go), and any other is refused.
 func (d *driver) request(m rpc) error {
+	if err := d.c.Stirs("asked for " + m.Method); err != nil {
+		return err
+	}
 	if asksThePerson(m.Method) {
 		return d.asked(m)
 	}
@@ -485,6 +491,12 @@ func (d *driver) turnOf(id string) *turn {
 func (d *driver) notification(method string, params json.RawMessage) error {
 	if !d.running() {
 		return nil
+	}
+	// A turn, its items and what they say, a sub-agent's among them.
+	if strings.HasPrefix(method, "turn/") || strings.HasPrefix(method, "item/") {
+		if err := d.c.Stirs("sent " + method); err != nil {
+			return err
+		}
 	}
 	// The account's limits name no thread.
 	if method == "account/rateLimits/updated" {

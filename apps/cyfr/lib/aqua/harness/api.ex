@@ -35,7 +35,7 @@ defmodule Aqua.Harness.Api do
   turn and its step. A newer post supersedes the
   calls not yet started (`supersedes?`). A Stop while the call runs stops
   its worker, cancels its child, joins what the child read and closes the
-  step as stopped (`stop/1`).
+  step as stopped (`stop/2`).
   """
 
   @behaviour Aqua.Harness
@@ -112,7 +112,7 @@ defmodule Aqua.Harness.Api do
   gone.
   """
   @impl Aqua.Harness
-  def stop(harness) when is_pid(harness) do
+  def stop(harness, _how) when is_pid(harness) do
     monitor = Process.monitor(harness)
     send(harness, :stop)
 

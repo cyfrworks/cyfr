@@ -112,7 +112,7 @@ func TestAVMShowsASessionMoreThanItHoldsAndGivesItBackAtRest(t *testing.T) {
 	if f.shown() < 4096 {
 		t.Fatalf("a VM whose session has just left shows %d MiB", f.shown())
 	}
-	k.idleLongAgo(k.machineOfAthanor("ath_a"))
+	moveClock(t, time.Hour)
 	k.s.admitTick()
 	vmEventually(t, "a VM at rest unplugged", func() bool { return f.shown() == 1600 })
 	k.session(t, "s2", "ath_a", "vlt_a1", nil)

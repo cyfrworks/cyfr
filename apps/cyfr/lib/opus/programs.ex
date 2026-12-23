@@ -1864,7 +1864,8 @@ defmodule Opus.Programs do
   there is (a tool server's, a brain's and a terminal's), with `params`
   (`argv`, a terminal's `rows` and `cols`, and `alone` for one that may
   run beside no other of its owner's), answered by `deadline`
-  (Unix milliseconds). Answers the lifetime's session, `{:error,
+  (Unix milliseconds). Answers the lifetime's session, with the digest of
+  the packs it was started with (`Opus.Programs.Session.open/3`), `{:error,
   :deadline}` past it, `{:error, :control_plane_lost}` for a BEAM
   without its slot, `:packs_unready` or `:packs_moved` for a program that
   loads the person's packs whose copy could not be made ready before it
@@ -1876,7 +1877,8 @@ defmodule Opus.Programs do
   its lifetime closed (`Opus.Programs.Box`, "Sessions").
   """
   @spec box_open(Box.lifetime(), pid(), map(), integer()) ::
-          {:ok, %{session: String.t(), resumed: boolean()}} | {:error, term()}
+          {:ok, %{session: String.t(), resumed: boolean(), packs: String.t() | nil}}
+          | {:error, term()}
   def box_open(lifetime, holder, params, deadline) do
     wait = max(deadline - System.system_time(:millisecond), 0) + @answer_margin_ms
     message = {:session_open, lifetime, holder, params, deadline}

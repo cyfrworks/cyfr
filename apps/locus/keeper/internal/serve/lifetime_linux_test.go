@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +19,19 @@ import (
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/vm"
 )
+
+// moved is how far a test has moved the keeper's clock ahead (moveClock).
+var moved atomic.Int64
+
+func init() {
+	now = func() time.Time { return time.Now().Add(time.Duration(moved.Load())) }
+}
+
+// moveClock moves the keeper's clock ahead by d, until t ends.
+func moveClock(t *testing.T, d time.Duration) {
+	moved.Add(int64(d))
+	t.Cleanup(func() { moved.Store(0) })
+}
 
 // idleFor shortens the idle bound for one test.
 func idleFor(t *testing.T, d time.Duration) {

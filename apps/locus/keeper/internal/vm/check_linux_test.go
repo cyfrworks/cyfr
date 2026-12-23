@@ -4,7 +4,9 @@
 package vm
 
 import (
+	"io"
 	"net"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -88,6 +90,44 @@ func TestExpectTakesTheExitOfItsOwnSpawnAlone(t *testing.T) {
 	if got := strings.TrimSpace(string(line)); got != want {
 		t.Fatalf("expect returned %s, want %s", got, want)
 	}
+}
+
+// A line the guest did not take whole ends the connection: what followed it
+// would be read as its rest.
+func TestALineTheGuestDoesNotTakeWholeEndsTheConnection(t *testing.T) {
+	host, guest := net.Pipe()
+	t.Cleanup(func() { _ = host.Close(); _ = guest.Close() })
+	c := &Control{conn: cut{host}, lines: protocol.NewLineReader(host)}
+	read := make(chan []byte, 1)
+	go func() {
+		all, _ := io.ReadAll(guest)
+		read <- all
+	}()
+	if err := c.Send(map[string]string{"type": "measure"}); err == nil {
+		t.Fatal("a line half written was sent")
+	}
+	if err := c.Send(map[string]string{"type": "drop"}); err == nil {
+		t.Fatal("a line was sent after half a line")
+	}
+	select {
+	case got := <-read:
+		if string(got) != `{"typ` {
+			t.Fatalf("the guest read %q, want the half line and the end", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the connection goes on after half a line")
+	}
+}
+
+// cut is a connection that takes five bytes of a write before its deadline.
+type cut struct{ net.Conn }
+
+func (c cut) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b[:5])
+	if err == nil {
+		err = os.ErrDeadlineExceeded
+	}
+	return n, err
 }
 
 // One deadline holds the whole exchange: a guest that keeps sending well

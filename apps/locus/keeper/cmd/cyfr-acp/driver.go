@@ -231,7 +231,19 @@ func (d *driver) running() bool { return d.h != nil && d.starting == nil && d.se
 // send writes a request of the driver's and answers its key.
 func (d *driver) send(method string, params any) (string, error) {
 	d.requests++
-	return strconv.Itoa(d.requests), d.h.Write(request(d.requests, method, params))
+	return strconv.Itoa(d.requests), d.write(request(d.requests, method, params))
+}
+
+// write writes one line to the program, by its start's bound while it starts.
+func (d *driver) write(line []byte) error {
+	if d.starting == nil {
+		return d.h.Write(line)
+	}
+	inTime, err := d.h.WriteBy(d.starting.due, line)
+	if !inTime {
+		return d.Expired()
+	}
+	return err
 }
 
 // ---------------------------------------------------------------------------
@@ -273,6 +285,8 @@ func (d *driver) Command(t string, members map[string]json.RawMessage) error {
 		return d.models(str("id"))
 	case "forget":
 		return d.forget(str("id"), str("session"))
+	case "rest":
+		return nil
 	}
 	return brainwire.Fail(2, brainwire.WhyBroken, "a command of no kind")
 }
@@ -372,8 +386,9 @@ func (d *driver) begin(s *starting, server string) error {
 
 // ask writes the start's next request and waits on its answer.
 func (d *driver) ask(s *starting, stage, method string, params any) error {
+	s.stage, s.due = stage, time.Now().Add(d.answerWait)
 	key, err := d.send(method, params)
-	s.stage, s.request, s.due = stage, key, time.Now().Add(d.answerWait)
+	s.request = key
 	return err
 }
 
@@ -479,6 +494,11 @@ func (d *driver) Line(line []byte) error {
 	if json.Unmarshal(line, &m) != nil {
 		return nil
 	}
+	if m.Method != "" && len(m.ID) > 0 {
+		if err := d.c.Stirs("asked for " + m.Method); err != nil {
+			return err
+		}
+	}
 	switch {
 	case m.Method == "" && len(m.ID) > 0:
 		return d.response(idKey(m.ID), m)
@@ -487,7 +507,7 @@ func (d *driver) Line(line []byte) error {
 	case m.Method == "$/cancel_request":
 		return d.withdrawn(m.Params)
 	case m.Method != "" && len(m.ID) > 0:
-		return d.h.Write(refuseLine(m.ID, m.Method))
+		return d.write(refuseLine(m.ID, m.Method))
 	case m.Method == "session/update":
 		return d.update(m.Params)
 	}
@@ -725,7 +745,7 @@ func (d *driver) update(params json.RawMessage) error {
 			return d.configure(s)
 		}
 	}
-	if !d.running() || d.turn == nil {
+	if !d.running() {
 		return nil
 	}
 	var u struct {
@@ -734,11 +754,20 @@ func (d *driver) update(params json.RawMessage) error {
 		Message string                     `json:"messageId"`
 		Meta    map[string]json.RawMessage `json:"_meta"`
 	}
+	if json.Unmarshal(n.Update, &u) != nil {
+		return nil
+	}
+	switch u.Update {
+	case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan":
+		if err := d.c.Stirs("sent " + u.Update); err != nil {
+			return err
+		}
+	}
 	// A sub-agent's frames are none of the turn's (a program that passes
 	// them on marks each one, profile's childMeta): the tool call that
 	// started it is the turn's one row of it, and its result reaches the
 	// person in the member's own words.
-	if json.Unmarshal(n.Update, &u) != nil || d.p.childMeta != "" && u.Meta[d.p.childMeta] != nil {
+	if d.turn == nil || d.p.childMeta != "" && u.Meta[d.p.childMeta] != nil {
 		return nil
 	}
 	switch u.Update {

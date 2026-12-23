@@ -124,6 +124,40 @@ func (p *Process) WriteUnchecked(line []byte) {
 	_, _ = p.stdin.Write(append(line, '\n'))
 }
 
+// Bound closes `overdue` once `due` has passed or `stop` is closed, and then
+// stops the harness: one that does not read would hold a write to it for
+// ever. `inTime`, called once, ends the bound and says whether it was before
+// that: the harness is stopped only where it says no.
+func (p *Process) Bound(due time.Time, stop <-chan struct{}) (overdue <-chan struct{}, inTime func() bool) {
+	late, done, over := make(chan struct{}), make(chan struct{}), time.After(time.Until(due))
+	go func() {
+		select {
+		case done <- struct{}{}:
+			return
+		case <-over:
+		case <-stop:
+		}
+		close(late)
+		p.Stop()
+	}()
+	return late, func() bool {
+		select {
+		case <-done:
+			return true
+		case <-late:
+			return false
+		}
+	}
+}
+
+// WriteBy writes one line to the harness as Write does, stopping one that has
+// not taken it by `due`; `inTime` says whether it did.
+func (p *Process) WriteBy(due time.Time, line []byte) (inTime bool, err error) {
+	_, within := p.Bound(due, nil)
+	err = p.Write(line)
+	return within(), err
+}
+
 // Stop closes the harness's input and waits for its end, then ends its
 // process group, so a server it started ends with it. A harness still
 // running termAfter later is asked to end, a TERM to its group (Claude Code

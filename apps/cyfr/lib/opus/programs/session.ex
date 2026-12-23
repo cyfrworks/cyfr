@@ -99,7 +99,8 @@ defmodule Opus.Programs.Session do
   it names, with the person's packs held first when `loads_packs` (see
   the moduledoc). `:timeout_ms` (default #{@open_timeout_ms}) bounds the
   wait for each answer, and `:within_ms` (default the same) the wait for
-  another put of the person's.
+  another put of the person's. Its `packs` is the digest of the packs the
+  session was started with, nil for one that loads none.
   """
   @spec open(Prima.Instance.t(), grant(), %{
           required(:lifetime) => Opus.Programs.Box.lifetime(),
@@ -111,7 +112,7 @@ defmodule Opus.Programs.Session do
           optional(:within_ms) => non_neg_integer(),
           optional(atom()) => term()
         }) ::
-          {:ok, %{session: String.t(), resumed: boolean()}}
+          {:ok, %{session: String.t(), resumed: boolean(), packs: String.t() | nil}}
           | {:error, refusal() | :packs_unready | :packs_moved}
   def open(%Prima.Instance{} = instance, grant, %{lifetime: lifetime} = params) do
     timeout_ms = Map.get(params, :timeout_ms, @open_timeout_ms)
@@ -131,7 +132,7 @@ defmodule Opus.Programs.Session do
              packs: packs
            }),
          {:ok, answer} <- post(grant, message, timeout_ms) do
-      {:ok, Map.take(answer, [:session, :resumed])}
+      {:ok, answer |> Map.take([:session, :resumed]) |> Map.put(:packs, packs)}
     end
   end
 
@@ -255,12 +256,20 @@ defmodule Opus.Programs.Session do
 
   @doc """
   Write `lines` to the session's process; `:ended` once it no longer runs.
-  The answer is awaited `timeout_ms` (default #{@send_timeout_ms}).
+  The answer is awaited `timeout_ms` (default #{@send_timeout_ms}). `rests?`
+  says that the program waits for its next work after them, and so may be
+  ended for other work (`Prima.LocusBackends`, "A program that waits").
   """
-  @spec send(grant(), String.t(), [String.t()], pos_integer()) ::
+  @spec send(grant(), String.t(), [String.t()], pos_integer(), boolean()) ::
           {:ok, written()} | {:error, refusal()}
-  def send(grant, session, lines, timeout_ms \\ @send_timeout_ms) when is_list(lines) do
-    message = Map.merge(base(:send, grant), %{session: session, lines: lines})
+  def send(grant, session, lines, timeout_ms \\ @send_timeout_ms, rests? \\ false)
+      when is_list(lines) and is_boolean(rests?) do
+    message =
+      Map.merge(base(:send, grant), %{
+        session: session,
+        lines: lines,
+        rests: if(rests?, do: true)
+      })
 
     with {:ok, answer} <- post(grant, message, timeout_ms),
          do: {:ok, written(answer)}

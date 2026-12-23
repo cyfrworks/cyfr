@@ -141,6 +141,7 @@ type scriptKeeper struct {
 	resizes     [][2]uint64
 	packs       int
 	diskRemoves int
+	rests       []string // each word of a place's rest, in order: its id and what it said
 }
 
 type heldAsk struct {
@@ -264,6 +265,12 @@ func (k *scriptKeeper) Place(ctx context.Context, req protocol.Request) error {
 	k.placesHeld[req.ID] = true
 	k.mu.Unlock()
 	return nil
+}
+
+func (k *scriptKeeper) Rest(id string, rests bool) {
+	k.mu.Lock()
+	k.rests = append(k.rests, fmt.Sprintf("%s %t", id, rests))
+	k.mu.Unlock()
 }
 
 func (k *scriptKeeper) Drop(id string) {

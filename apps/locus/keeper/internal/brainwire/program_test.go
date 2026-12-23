@@ -28,6 +28,7 @@ import (
 const terminalEnv = "BRAINWIRE_TEST_TERMINAL"
 
 func TestMain(m *testing.M) {
+	markSpace()
 	if os.Getenv(terminalEnv) != "" {
 		p := Program{Title: "Stand-in", Word: os.Getenv("STANDIN_WORD"), Install: os.Getenv("STANDIN_INSTALL"),
 			SignIn: SignIn{Words: []string{"auth", "login"}, Env: []string{"NO_OPEN_BROWSER=1"}}}

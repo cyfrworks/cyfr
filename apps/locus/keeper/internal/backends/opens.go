@@ -23,7 +23,7 @@ type openStep struct {
 	answer answer
 	join   *session        // a session whose start the open waits for
 	admit  bool            // join is the session this open admitted
-	hold   <-chan struct{} // the key's change the open waits for
+	hold   <-chan struct{} // the key's change, or the session's end, the open waits for
 	mint   bool            // the open would admit a session, and has no id for it yet
 }
 
@@ -126,11 +126,7 @@ func (t *table) openLocked(inv lb.Invoke, m *lb.Open, queued **heldOpen, id *str
 		}
 	}
 	if q := t.held[gk]; t.gate[gk] != nil || len(q) > 0 && q[0] != *queued {
-		if *queued == nil {
-			*queued = &heldOpen{}
-			t.held[gk] = append(q, *queued)
-			t.heldKey[*queued] = gk
-		}
+		t.queueLocked(gk, queued)
 		return openStep{hold: t.gateChangeLocked(gk)}
 	}
 	if h := t.homes[m.HomeID]; m.HomeID != "" && h != nil {
@@ -145,16 +141,18 @@ func (t *table) openLocked(inv lb.Invoke, m *lb.Open, queued **heldOpen, id *str
 		}
 	}
 	if len(own.sessions) >= lb.MaxSessions && !t.canForgetLocked(own) {
-		return openStep{answer: refuse("capacity")}
+		s := longestWaiting(own)
+		if s == nil {
+			return openStep{answer: refuse("capacity")}
+		}
+		t.endLocked(s, causeRoom, lb.StopGraceMs, fx)
+		t.queueLocked(gk, queued)
+		return openStep{hold: s.released}
 	}
 	if *id == "" {
 		// Minted with the lock let go, the open holding the key's queue's
 		// head meanwhile, so no open that came after it takes the key first.
-		if *queued == nil {
-			*queued = &heldOpen{}
-			t.held[gk] = append(t.held[gk], *queued)
-			t.heldKey[*queued] = gk
-		}
+		t.queueLocked(gk, queued)
 		return openStep{mint: true}
 	}
 	if *queued != nil {
@@ -174,6 +172,27 @@ func (t *table) openLocked(inv lb.Invoke, m *lb.Open, queued **heldOpen, id *str
 		}()
 	})
 	return openStep{join: s, admit: true}
+}
+
+// queueLocked puts an open at the end of its key's queue, once.
+func (t *table) queueLocked(gk gateKey, queued **heldOpen) {
+	if *queued == nil {
+		*queued = &heldOpen{}
+		t.held[gk] = append(t.held[gk], *queued)
+		t.heldKey[*queued] = gk
+	}
+}
+
+// longestWaiting is own's session whose program has waited longest, nil for
+// none.
+func longestWaiting(own *owner) *session {
+	var longest *session
+	for _, s := range own.sessions {
+		if !s.waits.IsZero() && s.stage == stageRunning && s.cause == causeNone && (longest == nil || s.waits.Before(longest.waits)) {
+			longest = s
+		}
+	}
+	return longest
 }
 
 func (own *owner) program(name string) (lb.Program, bool) {
@@ -530,8 +549,8 @@ func (t *table) lineTooLong(s *session) {
 }
 
 // exited is the process's end: its lifetime is over, and an end the
-// service did not make, with a status other than 0, a signal or a line
-// past its bound, is a crash of its key.
+// service did not make, of a program that did not wait, with a status other
+// than 0, a signal or a line past its bound, is a crash of its key.
 func (t *table) exited(s *session, exit protocol.Exited) {
 	defer fatal("table.exited")
 	t.mu.Lock()
@@ -550,7 +569,7 @@ func (t *table) exited(s *session, exit protocol.Exited) {
 	if s.idle != nil {
 		s.idle.Stop()
 	}
-	if s.cause != causeNone {
+	if s.cause != causeNone || !s.waits.IsZero() {
 		return
 	}
 	crash := s.crash
@@ -686,6 +705,55 @@ func (t *table) reach(inv lb.Invoke, id, mode string) (*session, string) {
 		t.usedLocked(s)
 	}
 	return s, code
+}
+
+// send writes lines to s's stdin, after which its program waits for its next
+// work where rests says so, else is at work. A session ended for room has
+// taken nothing and takes no more (Prima's text,
+// "A program that waits").
+func (t *table) send(ctx context.Context, s *session, lines []byte, rests bool) answer {
+	if !t.sending(s, rests) {
+		return refuse("unknown_session")
+	}
+	return t.write(ctx, s, lines)
+}
+
+// sending is whether s takes lines, after which its program waits or works,
+// as rests says: decided before they are written, under the lock an ask to
+// give way is met under, so a program is never ended for room with work sent
+// to it. The keeper is told of a change.
+func (t *table) sending(s *session, rests bool) bool {
+	defer fatal("table.sending")
+	t.mu.Lock()
+	if s.cause == causeRoom {
+		t.mu.Unlock()
+		return false
+	}
+	changed := s.waits.IsZero() == rests
+	switch {
+	case !rests:
+		s.waits = time.Time{}
+	case changed:
+		s.waits = t.clock.Now()
+	}
+	t.mu.Unlock()
+	if changed {
+		t.keeper.Rest(s.id, rests)
+	}
+	return true
+}
+
+// giveWay is the keeper's ask that s's program give its place to other work:
+// one that still waits is ended, and one given work since is not.
+func (t *table) giveWay(s *session) {
+	defer fatal("table.giveWay")
+	var fx later
+	t.mu.Lock()
+	if !s.waits.IsZero() {
+		t.endLocked(s, causeRoom, lb.StopGraceMs, &fx)
+	}
+	t.mu.Unlock()
+	fx.run()
 }
 
 // write writes data to s's stdin within ctx, and answers the session's

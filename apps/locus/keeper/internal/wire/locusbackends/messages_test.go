@@ -181,6 +181,9 @@ func messageWire(t *testing.T, m any) map[string]any {
 		}
 	case *Send:
 		w["owner"], w["e"], w["session"], w["lines"] = owner(m.Owner), m.E, m.Session, m.Lines
+		if m.Rests {
+			w["rests"] = true
+		}
 	case *Recv:
 		w["owner"], w["e"], w["session"], w["after"], w["max_wait_ms"] = owner(m.Owner), m.E, m.Session, m.After, m.MaxWaitMs
 	case *Input:
