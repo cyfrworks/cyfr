@@ -462,12 +462,6 @@ defmodule PrismWeb.AquaLive do
     end
   end
 
-  # A status another page asked is read as it ends: its owner's notice.
-  defp watching(socket, :status, _name, {_pid, monitor}) do
-    Process.demonitor(monitor, [:flush])
-    socket
-  end
-
   # What waits to ask a program being installed goes: its end asks it.
   defp watching(%{assigns: %{installs: out}} = socket, :update, name, watch)
        when not is_map_key(out, name) do
@@ -483,15 +477,16 @@ defmodule PrismWeb.AquaLive do
     if {:list, name} in mine, do: update(socket, :listings, &Map.delete(&1, name)), else: socket
   end
 
-  # Waited on already.
+  # An install waited on already, or a status, which is read as it ends by its
+  # owner's notice.
   defp watching(socket, _what, _name, {_pid, monitor}) do
     Process.demonitor(monitor, [:flush])
     socket
   end
 
   # An install is over, however it ended: its program is asked how it
-  # stands, and how one that
-  # did not end well ended is the owner's (`Opus.Brain`).
+  # stands, and how one that did not end well ended is the owner's
+  # (`Opus.Brain`).
   defp install_over(socket, name) do
     socket
     |> update(:installs, &Map.delete(&1, name))
@@ -2165,23 +2160,12 @@ defmodule PrismWeb.AquaLive do
   # The states of Aqua's member (`AgentsComponent.aqua_state/4`) that read
   # Ready: its program said it is signed in, has a key or needs neither, or
   # has no way to say, or its key is saved.
-  @ready [:ready, :key_saved, :no_key_needed, :key_configured, :no_sign_in, :cannot_tell]
+  @ready [:key_saved, :no_key_needed, "signed_in", "key", "not_needed", "unknown"]
 
-  # An Aqua that is set up and does not answer now, each with the pill's
-  # words; any other state is one not set up.
-  @waits %{
-    asking: "Checking…",
-    installing: "Installing…",
-    install_failed: "Install failed",
-    not_installed: "Not installed",
-    blocked: "Cannot run",
-    outdated: "Needs an update",
-    unread_version: "Cannot tell its version",
-    not_known: "Not known yet",
-    no_answer: "No answer",
-    signed_out: "Needs sign-in",
-    down: "Not ready"
-  }
+  # The states of a program an Aqua that is set up waits on, each said in the
+  # pill as the program's row says it.
+  @waits ~w(asking installing install_failed not_installed blocked outdated unread_version
+            not_known no_answer signed_out)
 
   @doc """
   How Aqua of `ctx`'s athanor stands, as the pill of its page would read it
@@ -2223,24 +2207,23 @@ defmodule PrismWeb.AquaLive do
   end
 
   defp pill(state) when state in @ready, do: "Ready"
-  defp pill(state), do: Map.get(@waits, state, "Not set up")
+  defp pill(state) when state in @waits, do: Opus.program_word(state, :required)
+  defp pill(:down), do: "Not ready"
+  defp pill(_unset), do: "Not set up"
 
-  # Every word the pill can say (`pill/1`).
-  @pill_words Enum.uniq(["Ready", "Not set up" | Map.values(@waits)])
+  # Every word the pill can say.
+  defp pill_words, do: ["Ready", "Not set up" | Enum.map([:down | @waits], &pill/1)]
 
-  defp set_up?(state), do: state in @ready or is_map_key(@waits, state)
+  defp set_up?(state), do: state == :down or state in @ready or state in @waits
 
   # A program a member can be put on now: it is there, says nothing against a
   # turn, and did not last fail to answer. While it is asked, it stands as it
   # did before, so step 2 keeps its place through the ask.
   defp connected?(programs, known, name) do
     shipped = Enum.find(programs || [], &(&1.name == name))
-    known = Map.merge(known[name], %{asking: false})
 
-    (shipped == nil or shipped.state == :ready) and not known.installing and
-      known.install == nil and known.program == :available and
-      known.account in [:signed_in, :key, :not_needed, :unknown] and
-      Opus.program_unanswered(known) == nil
+    (shipped == nil or shipped.state == :ready) and
+      Opus.program_state(%{known[name] | asking: false}) in ~w(signed_in key not_needed unknown)
   end
 
   # What Aqua can be put on in step 2, as the crew's form offers them
@@ -2338,7 +2321,7 @@ defmodule PrismWeb.AquaLive do
       |> assign(:read, read != nil)
       |> assign(:ready, state in @ready)
       |> assign(:aqua_state, state)
-      |> assign(:pill_words, @pill_words)
+      |> assign(:pill_words, pill_words())
       |> assign(:set?, set_up?(state))
       |> assign(:names, connected_names(answered, state in @ready && aqua_on(read)))
       # The first step names what step 2 offers, a program being asked among
@@ -2400,7 +2383,7 @@ defmodule PrismWeb.AquaLive do
                 data-state={
                   cond do
                     @ready -> "ready"
-                    @aqua_state == :asking -> "asking"
+                    @aqua_state == "asking" -> "asking"
                     @set? -> "waits"
                     true -> "not-set-up"
                   end
@@ -2433,7 +2416,7 @@ defmodule PrismWeb.AquaLive do
           <.button
             :if={@set?}
             id="aqua-ask"
-            disabled={not (@ready or @aqua_state == :asking)}
+            disabled={not (@ready or @aqua_state == "asking")}
             phx-click={
               Phoenix.LiveView.JS.push("open", target: "#aqua-panel-root")
               |> Phoenix.LiveView.JS.push("show_canvas", target: "#shell-page")

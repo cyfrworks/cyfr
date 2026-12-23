@@ -217,8 +217,8 @@ defmodule Opus.Brain do
 
   An install that failed is known with its time and the driver's sentence
   (`install`), until an install ends well or a status finds the program
-  there. A discovery of a program known not to be there, by it or by a
-  status, is refused (`:not_installed`) and asks nothing.
+  there. A discovery of a program whose install failed, or that a status
+  found missing, is refused (`:not_installed`) and asks nothing.
 
   This module is the one writer of all three, in `Arca.Cache` by the
   athanor, the row and its epoch, for a day, the last report winning; a part

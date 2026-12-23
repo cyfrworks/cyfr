@@ -362,6 +362,10 @@ defmodule Opus do
   @spec program_state(Opus.Brain.known()) :: String.t()
   defdelegate program_state(known), to: Opus.Programs.Standing, as: :state
 
+  @doc "The word of such a state. See `Opus.Programs.Standing.word/2`."
+  @spec program_word(String.t(), :required | :optional) :: String.t()
+  defdelegate program_word(state, sign_in), to: Opus.Programs.Standing, as: :word
+
   @doc "That state in the words every page gives it. See `Opus.Programs.Standing.words/2`."
   @spec program_words(Opus.Brain.known(), :required | :optional) ::
           String.t() | {String.t(), DateTime.t(), String.t()}

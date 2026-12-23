@@ -733,11 +733,12 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   @doc """
   How Aqua stands, read from the roster's last read (`read`, as the page
   holds it) and what the page knows now: `:none` while it names no crew
-  member that stands in the crew, else the state its member's row reads
-  (`:ready`, `:key_saved`, `:signed_out`, `:not_ready` and the rest), but
-  `:down` for one whose key's provider refused or gave no answer.
+  member that stands in the crew, else the state its member's row reads (its
+  program's own, `Opus.program_state/1`, or `:key_saved`, `:not_ready` and
+  the rest of a member's), but `:down` for one whose key's provider refused
+  or gave no answer.
   """
-  @spec aqua_state(map() | nil, map(), term(), map()) :: atom()
+  @spec aqua_state(map() | nil, map(), term(), map()) :: atom() | String.t()
   def aqua_state(%{aqua: %{} = soul, holder: %{} = holder} = read, known, providers, down) do
     down = down[holder["name"]]
     standing = standing(read.holder_status, holder, known, providers)
@@ -1089,47 +1090,18 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   # How a brain stands on its card: one not ready, nothing; a ready reagent
   # as the page's read of its key row says (`key_standing/2`); a ready
-  # program as its own row says (`SetUp.state/2`), and that it last did not
-  # answer in place of that.
+  # program as its own row says (`SetUp.state/2`).
   defp standing(status, agent, known, providers) do
     program = program_of(agent)
     ready? = match?({:ready, _name}, status)
 
     cond do
-      ready? and program != nil -> program_standing(known, program)
-      signed_out?(known, program) -> :signed_out
+      ready? and program != nil -> SetUp.state(%{state: :ready, name: program}, known)
+      signed_out?(known, program) -> "signed_out"
       not ready? -> nil
       true -> key_standing(agent, providers)
     end
   end
-
-  # A program row's states, as a member on it stands.
-  @standings %{
-    "installing" => :installing,
-    "asking" => :asking,
-    "install_failed" => :install_failed,
-    "not_installed" => :not_installed,
-    "blocked" => :blocked,
-    "outdated" => :outdated,
-    "unread_version" => :unread_version,
-    "not_known" => :not_known,
-    "signed_in" => :signed_in,
-    "key" => :key_configured,
-    "signed_out" => :signed_out,
-    "not_needed" => :no_sign_in
-  }
-
-  defp program_standing(known, program) do
-    if Opus.program_unanswered(known[program]),
-      do: :no_answer,
-      else: stands(SetUp.state(%{state: :ready, name: program}, known), known[program])
-  end
-
-  # A program that has no way to say, one CYFR ships knowing its own models
-  # need no sign-in apart.
-  defp stands("unknown", %{shipped: %{sign_in: :optional}}), do: :no_sign_in
-  defp stands("unknown", _known), do: :cannot_tell
-  defp stands(state, _known), do: Map.fetch!(@standings, state)
 
   # A reagent member's key as the page last read its brain's row
   # (`Aqua.providers/1`): a brain that declares no need needs no key, one
@@ -1978,45 +1950,28 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   defp member_title(crew, name),
     do: Enum.find_value(crew, name, &(&1["name"] == name && (&1["title"] || &1["name"])))
 
-  # How a crew member, or Aqua through the member it runs on, stands, in
-  # the words its row or the page's header shows: Ready only for a program
-  # whose own ask said signed in; a member on a key says only that its key
-  # is saved, since a provider may list its models to any key.
-  defp member_words(agent, standing, down) do
-    case member_state(agent, standing, down) do
-      :ready -> "Ready"
-      :key_saved -> "Key saved"
-      :no_key_needed -> "No key needed"
-      :signed_out -> "Needs sign-in"
-      :no_sign_in -> "No sign-in needed"
-      :no_answer -> "No answer"
-      :key_configured -> "Key configured"
-      :cannot_tell -> "Cannot tell"
-      :blocked -> "Cannot run"
-      :outdated -> "Needs an update"
-      :unread_version -> "Cannot tell its version"
-      :asking -> "Checking…"
-      :installing -> "Installing…"
-      :install_failed -> "Install failed"
-      :not_installed -> "Not installed"
-      :not_known -> "Not known yet"
-      :disabled -> "Disabled"
-      :not_ready -> "Not ready"
-    end
-  end
+  # How a crew member stands, in the words its row shows: its program's
+  # state in its row's word (`Opus.program_word/2`), or what only a member
+  # has. One on a key says only that its key is saved, since a provider may
+  # list its models to any key.
+  defp member_words(:key_saved, _known), do: "Key saved"
+  defp member_words(:no_key_needed, _known), do: "No key needed"
+  defp member_words(:disabled, _known), do: "Disabled"
+  defp member_words(:not_ready, _known), do: "Not ready"
+
+  defp member_words(state, %{shipped: %{sign_in: sign_in}}),
+    do: Opus.program_word(state, sign_in)
+
+  defp member_words(state, _unshipped), do: Opus.program_word(state, :required)
 
   defp member_state(agent, standing, down) do
     cond do
       agent["disabled"] == true -> :disabled
       agent["member_refusal"] != nil -> :not_ready
       down != nil -> :not_ready
-      true -> standing_state(standing)
+      true -> standing || :not_ready
     end
   end
-
-  defp standing_state(:signed_in), do: :ready
-  defp standing_state(nil), do: :not_ready
-  defp standing_state(standing), do: standing
 
   # A crew member's program or key and model, as its row shows them: the
   # model by the name last known for it and by its id while none is.
@@ -2055,7 +2010,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :soul, :map, default: nil
   attr :models_by_provider, :map, required: true
   attr :status, :any, default: nil
-  attr :standing, :atom, default: nil
+  attr :standing, :any, default: nil
   attr :down, :string, default: nil
   attr :brain_options, :list, default: []
   attr :installing, :any, default: nil
@@ -2123,7 +2078,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           ]}
           data-test="member-state"
         >
-          {member_words(@agent, @standing, @down)}
+          {member_words(member_state(@agent, @standing, @down), @known[@program])}
         </span>
         <%!-- On a phone what Aqua runs on stands under the member's state, and
               its name has the row to itself but for Edit. --%>
@@ -2395,15 +2350,15 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     """
   end
 
-  defp state_class(:ready), do: "text-status-success"
+  defp state_class("signed_in"), do: "text-status-success"
 
   defp state_class(state)
        when state in [
               :not_ready,
-              :signed_out,
-              :no_answer,
-              :install_failed,
-              :not_installed
+              "signed_out",
+              "no_answer",
+              "install_failed",
+              "not_installed"
             ],
        do: "text-status-warning"
 
@@ -2413,7 +2368,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :agent, :map, required: true
   attr :is_soul, :boolean, required: true
   attr :status, :any, default: nil
-  attr :standing, :atom, default: nil
+  attr :standing, :any, default: nil
   attr :down, :string, default: nil
   attr :installing, :any, default: nil
   attr :athanor, :any, default: nil
@@ -2451,11 +2406,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       <span :if={@down} data-test="member-down" class="text-status-warning">{@down}</span>
       <%!-- A real sign-out alone, as its driver read it: Sign in opens
             the program's Set up at its sign-in step. --%>
-      <span :if={@standing == :signed_out} class="text-status-warning" data-test="program-signed-out">
+      <span :if={@standing == "signed_out"} class="text-status-warning" data-test="program-signed-out">
         {@whose}'s program is signed out. Sign it in, or choose another.
       </span>
       <button
-        :if={@standing == :signed_out}
+        :if={@standing == "signed_out"}
         type="button"
         phx-click="set_up"
         phx-value-program={@program}
@@ -2563,14 +2518,14 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # it how it stands, is its next step. Where Aqua's card says the program's
   # words (`told`) the line leaves them, and the button beside them.
   defp shown_line(%{standing: standing, program: program, told: told?} = assigns) do
-    unanswered = if standing == :no_answer, do: Opus.program_unanswered(assigns.known[program])
+    unanswered = if standing == "no_answer", do: Opus.program_unanswered(assigns.known[program])
 
     [
       why:
-        if(standing in [:no_answer, :not_known] and not told?,
+        if(standing in ["no_answer", "not_known"] and not told?,
           do: assigns.heard[program] || unanswered
         ),
-      ask?: standing in [:not_known, :unread_version] or (unanswered != nil and not told?)
+      ask?: standing in ["not_known", "unread_version"] or (unanswered != nil and not told?)
     ]
   end
 

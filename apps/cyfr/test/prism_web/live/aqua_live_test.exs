@@ -1363,6 +1363,63 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A program that needs no sign-in is set up once it said how it stands:
+    # not while it is asked, and not while its version cannot be told, which
+    # Refresh asks again.
+    test "Set up is done with a program that needs no sign-in only once it said how it stands",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      close = ~s(#set-up-window [data-test="set-up-close"])
+      step = "#set-up-sign-in"
+      said = step <> ~s( [data-test="set-up-state"])
+      refresh = step <> ~s( [data-test="set-up-refresh"])
+      stands!(ctx, row, unanswered: %{at: DateTime.utc_now(), reason: "Not now."})
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, {:refused, "Not now."}}])
+      render_click(view, "set_up", %{"program" => "opencode"})
+      assert words(view, said) == ["No answer"]
+
+      view |> element(refresh, "Refresh") |> render_click()
+      assert words(view, said) == ["Checking…"]
+      assert has_element?(view, step <> "[data-done=false]")
+      assert has_element?(view, refresh <> "[disabled]")
+      assert words(view, close) == ["Close, finish later"]
+
+      unread = &%{"t" => "status", "id" => &1["id"], "program" => "unknown", "offers" => []}
+      drives!(fake, row, fn -> words(view, said) != ["Checking…"] end, %{"status" => unread})
+      assert words(view, said) == ["Cannot tell its version"]
+      assert has_element?(view, step <> "[data-done=false]")
+      assert words(view, close) == ["Close, finish later"]
+
+      view |> element(refresh, "Refresh") |> render_click()
+      loaded!(view, fake, [{row, listing()}])
+      assert words(view, said) == ["No sign-in needed"]
+      assert has_element?(view, step <> "[data-done=true]")
+      assert words(view, close) == ["Done"]
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A program last known not to be there, whose next status did not answer,
+    # is still not there: its row, its member and Aqua's pill say the same.
+    test "a missing program that did not answer reads the same on its row, its member and Aqua",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = aqua_on_opencode!(ctx)
+      stands!(ctx, row, program: :missing)
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, {:refused, "Not now."}}])
+
+      for place <- [
+            ~s(#aqua-program-opencode [data-test="program-state"]),
+            ~s(#aqua-card-opencode [data-test="member-state"]),
+            "#aqua-pill"
+          ],
+          do: assert({place, words(view, place)} == {place, ["Not installed"]})
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # A program that could not be asked offers its member Refresh. While
     # it is asked again the member's line offers no button; why it was not
     # asked, an earlier failure's words, is nowhere; and a press that
@@ -1417,7 +1474,7 @@ defmodule PrismWeb.AquaLiveTest do
     # row and calls nothing.
     for facts <- [
           %{row: :program_missing, installing: true},
-          %{row: :ready, installed: true}
+          %{row: :ready, installed: true, account: nil}
         ] do
       test "Set up's Install that arrives while it is disabled changes nothing: #{inspect(facts)}" do
         {:ok, socket} =

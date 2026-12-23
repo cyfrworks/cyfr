@@ -2400,7 +2400,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       # Its terminal first, and Sign in, the way back to Set up, beside it.
       assert row_buttons(view, "cursor") == ["Open terminal", "Sign in", "Settings"]
       refute has_element?(view, ~s(#set-up-window [data-test="terminal-ended"]))
-      assert has_element?(view, "#set-up-sign-in", "Sign-in finished at")
+      assert has_element?(view, "#set-up-sign-in[data-done=true]", "Sign-in finished at")
       close = view |> element(~s(#set-up-window [data-test="set-up-close"])) |> render()
       assert close |> LazyHTML.from_fragment() |> LazyHTML.text() =~ ~r/\A\s*Done/
 
