@@ -31,13 +31,13 @@ const (
 )
 
 // The server draws at most screenRate pictures a second, and its bytes go
-// up in turns, as often at the most, each of
-// as many messages as may be on their way: the host takes a turn's in a
-// call or two and acknowledges them in one, and the service that carries
-// its calls takes a bounded number of one person's for all their programs
-// (Prima.LocusBackends.max_nonces/0), which a screen drawn piece by piece
-// as its server writes it would use up. What the server writes within
-// screenPause of its last goes in the same message.
+// up in turns, no more often, each of as many messages as may be on their
+// way: the host takes a turn's in a call or two and acknowledges them in
+// one. The service that carries its calls takes a bounded number of one
+// person's for all their programs (Prima.LocusBackends.max_nonces/0), which
+// a screen sent on piece by piece, as its server writes it, would use up.
+// What the server writes within screenPause of its last goes in the same
+// message.
 const (
 	screenRate  = 30
 	screenTurn  = time.Second / screenRate
