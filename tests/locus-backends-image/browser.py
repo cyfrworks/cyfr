@@ -961,14 +961,15 @@ def net_log_of_pages(text):
 SCREEN = FRAMES["screen"]
 # RFB's encodings and pseudo-encodings this client asks for: ZRLE, updates that come unasked, the fences the server
 # paces them by, and the clipboard that carries any text.
-ZRLE, UNASKED, FENCES, CLIPBOARD = 16, -313, -312, 0xC0A1E5CE - (1 << 32)
+ZRLE, RESIZED, UNASKED, FENCES, CLIPBOARD = 16, -223, -313, -312, 0xC0A1E5CE - (1 << 32)
 CUT_TEXT, CUT_CAPS, CUT_ASK, CUT_TELL, CUT_GIVE = 1, 1 << 24, 1 << 25, 1 << 27, 1 << 28
 CTRL, ALT, SHIFT, F12, ENTER, ESCAPE, DOWN, RIGHT = 0xFFE3, 0xFFE9, 0xFFE1, 0xFFC9, 0xFF0D, 0xFF1B, 0xFF54, 0xFF53
 
 
 class Screen:
     """A person's screen of the browser, brought to window `win`: a VNC client whose connection request `id` opens for a
-    view of size `view` and whose bytes the session's `screen` messages carry. `pixels` holds what the server has drawn, three bytes a pixel."""
+    view of size `view` and whose bytes the session's `screen` messages carry. `pixels` holds what the server has drawn
+    since the screen took its size, `width` by `height`, three bytes a pixel."""
 
     def __init__(self, host, id, win, view=(1280, 900)):
         self.host, self.id = host, id
@@ -988,7 +989,7 @@ class Screen:
         self.take(struct.unpack(">I", self.take(4))[0])
         self.pixels = bytearray(self.width * self.height * 3)
         self.send(struct.pack(">BxxxBBBBHHHBBBxxx", 0, 32, 24, 0, 1, 255, 255, 255, 0, 8, 16)
-                  + struct.pack(">BxH4i", 2, 4, ZRLE, UNASKED, FENCES, CLIPBOARD)
+                  + struct.pack(">BxH5i", 2, 5, ZRLE, RESIZED, UNASKED, FENCES, CLIPBOARD)
                   + struct.pack(">BBHHHH", 3, 0, 0, 0, self.width, self.height))
         self.until(lambda: self.pictures, "the screen's first picture")
 
@@ -1041,10 +1042,14 @@ class Screen:
         kind = self.take(1)[0]
         if kind == 0:
             for _ in range(struct.unpack(">xH", self.take(3))[0]):
-                x, y, w, h, encoding, length = struct.unpack(">HHHHiI", self.take(16))
+                x, y, w, h, encoding = struct.unpack(">HHHHi", self.take(12))
+                if encoding == RESIZED:
+                    self.width, self.height, self.pixels = w, h, bytearray(w * h * 3)
+                    self.send(struct.pack(">BBHHHH", 150, 1, 0, 0, w, h) + struct.pack(">BBHHHH", 3, 0, 0, 0, w, h))
+                    continue
                 if encoding != ZRLE:
                     sys.exit(f"FAIL: the screen draws in encoding {encoding}, not the one asked for")
-                self.draw(x, y, w, h, self.unzip.decompress(self.take(length)))
+                self.draw(x, y, w, h, self.unzip.decompress(self.take(struct.unpack(">I", self.take(4))[0])))
             self.pictures += 1
         elif kind == 3:
             length, = struct.unpack(">xxxi", self.take(7))
@@ -1181,6 +1186,11 @@ class Screen:
         self.clip = text
         self.cut(CUT_TELL | CUT_TEXT)
         self.press(CTRL, "v")
+
+    def resize(self, view, screen):
+        """Says that the person's view is `view` large now, and takes the screen's size for it, `screen`."""
+        self.host.send({"t": "screensize", "id": self.id, "width": view[0], "height": view[1]})
+        self.until(lambda: (self.width, self.height) == screen, f"a screen of {screen} for a view of {view}")
 
     def close(self):
         self.host.send({"t": "screenend", "id": self.id})
@@ -1640,7 +1650,8 @@ def whose_keyboard(stack, c):
 
 
 def sized(stack, c):
-    """The screen as large as the view a person sees it in: a VNC client at views of several sizes, over one session."""
+    """The screen as large as the view a person sees it in, on one connection as the view changes: a VNC client over one
+    session."""
     p = Host(stack, c, BROWSER_HOME)
     expect("error" not in p.hello(), "a session seen in views of several sizes says hello")
     ids = iter(range(400, 900))
@@ -1648,14 +1659,11 @@ def sized(stack, c):
     driver = next(q["pid"] for q in stack.under_uid(uid) if q["cmd"].startswith("cyfr-browser"))
     ok(p.put_html(next(ids), "thr_person", LARGE_PAGE, "large"), "a page a person will use is put")
 
-    def seen(view, screen):
-        """The screen in a view of size `view`, which is `screen` large, its page filling it."""
+    def sees(s, view, screen):
+        """The person's view of `s` is `view` large now, and the screen `screen`."""
         started = time.monotonic()
-        s = Screen(p, next(ids), "thr_person", view)
-        lasted = time.monotonic() - started
-        expect((s.width, s.height) == screen, f"a view of {view} has a screen of {screen}", [s.width, s.height])
-        print(f"measure: a screen of {screen[0]} by {screen[1]} opened in {lasted * 1000:.0f} ms", flush=True)
-        return s
+        s.resize(view, screen)
+        print(f"measure: the screen was {screen[0]} by {screen[1]} after {(time.monotonic() - started) * 1000:.0f} ms", flush=True)
 
     def fills(s, what):
         found = s.until(lambda: (g := s.shows(GROUND, s.width * s.height // 2)) and g[0] == 0 and g[2:4]
@@ -1670,52 +1678,98 @@ def sized(stack, c):
                f"{what}: no larger than the screen, its title in reach", found)
 
     # ————— the page fills it, and a person's words go on where they were —————
-    s = seen((366, 650), (500, 888))
+    s = Screen(p, next(ids), "thr_person", (366, 650))
+    expect((s.width, s.height) == (500, 888), "a phone's view opens a screen of its shape", [s.width, s.height])
     top = fills(s, "the page, on a phone's screen")[1]
     s.click(120, top + 135)
     s.type("one-")
     eventually(lambda: (s.rest(0.1), titled(p, "thr_person", "holds ", ids, []) == "one-")[1], "what a person types on a phone")
-    s = seen((620, 522), (620, 522))
+    sees(s, (620, 522), (620, 522))
     fills(s, "the page, on a desk's screen")
     s.type("two")
     eventually(lambda: (s.rest(0.1), titled(p, "thr_person", "holds ", ids, []) == "one-two")[1],
                "what a person types as the view changed size, in the field they were in")
 
     # ————— a window larger than the screen —————
-    s = seen((500, 400), (500, 400))
+    sees(s, (500, 400), (500, 400))
     fills(s, "the page, on the least screen")
     s.click(120, top + 55)
     stands(s, "a larger window, opened on the least screen")
     s.click(485, 15)
     s.until(lambda: s.spot(OPENED) is None, "the larger window's end, by its cross")
-    s = seen((2560, 1600), (1280, 800))
+    sees(s, (2560, 1600), (1280, 800))
     fills(s, "the page, on the widest screen")
     s.click(120, top + 55)
     found = s.until(lambda: s.shows(OPENED, 500_000), "the window at its own size")
     expect(880 < found[2] - found[0] < 902, "a window the screen holds stands at the size its page asked", found)
-    stands(seen((500, 400), (500, 400)), "the window, once the screen is smaller than it")
-    s = seen((1280, 900), (1280, 900))
+    sees(s, (500, 400), (500, 400))
+    stands(s, "the window, once the screen is smaller than it")
+    sees(s, (1280, 900), (1280, 900))
     found = s.until(lambda: s.shows(OPENED, 90_000), "the window, once the screen is larger again")
     expect(s.shows(GROUND, 600_000) and found[2] - found[0] < 502, "it stands over the page, which fills the screen", found)
     s.press(CTRL, "w")
     s.until(lambda: s.spot(OPENED) is None, "the window's end")
 
+    # ————— another size moves no window, no tab and no key —————
+    ok(p.put_html(next(ids), "thr_person", SIGN_IN_PAGE, "sign-in"), "a page that opens a sign-in window is put")
+    x, y = ground_of(s)
+    s.click(x + 160, y + 55)
+    s.until(lambda: s.shows(OPENED, 60_000), "the window the person's press opened, over the page")
+    s.type("pop")
+    s.click(x + 145, y + 415)
+    s.until(lambda: s.spot(OPENED) is None, "the page the person went back to, over that window")
+    typed = []
+
+    def letter():
+        typed.append("abcdefghijklmnopqrstuvwxyz"[len(typed) % 26])
+        s.press(typed[-1])
+
+    def held():
+        return json.loads(titled(p, "thr_person", "holds ", ids, []))
+
+    p.meanwhile = letter
+    s.rest(0.3)
+    sees(s, (990, 760), (990, 760))
+    fills(s, "the page the person was in, at another size")
+    s.rest(0.3)
+    p.meanwhile = None
+    eventually(lambda: (s.rest(0.1), held() == {"page": "".join(typed), "popup": "pop"})[1],
+               "every letter a person types as the view changes size to be in the field they were in")
+    expect(len(typed) > 10 and s.spot(OPENED) is None, "and the window they left stays behind", len(typed))
+    ok(p.put_html(next(ids), "thr_person", WIDGETS_PAGE, "widgets"), "a page with a field is put")
+    ground_of(s)
+    s.click(x + 400, y + 415)
+    s.type("before")
+    eventually(lambda: (s.rest(0.1), titled(p, "thr_person", "holds ", ids, []) == "before")[1], "what a person types in a tab")
+    s.press(CTRL, "t")
+    s.until(lambda: s.covers(GROUND) == 0, "the tab the person opened, over the first")
+    s.type("new")
+    sees(s, (955, 752), (955, 752))
+    s.type("tab")
+    s.rest(1)
+    expect(s.covers(GROUND) == 0 and titled(p, "thr_person", "holds ", ids, []) == "before",
+           "at another size the person is still in the tab they opened, and types there")
+    s.press(CTRL, "w")
+    ground_of(s)
+
     # ————— Aqua's pages are not a phone's —————
-    seen((366, 650), (500, 888)).close()
+    s.resize((366, 650), (500, 888))
+    s.close()
     eventually(lambda: ok(p.ask(next(ids), "thr_person", "screenshot"), "Aqua's picture")["width"] == 1281,
                "Aqua's pictures to be as wide as ever once nobody watches", 10)
 
     # ————— a moving page is drawn as smoothly at any size —————
     ok(p.put_html(next(ids), "thr_person", MOVING_PAGE, "moving"), "a page that moves all of the time is put")
+    s = Screen(p, next(ids), "thr_person")
     for view in ((500, 400), (1280, 900)):
-        s = seen(view, view)
+        sees(s, view, view)
         eventually(lambda: (s.rest(0.2), int(titled(p, "thr_person", "drew ", ids, []) or 0) >= 20)[1],
                    f"Chrome to draw a moving page 20 times a second or more on a screen of {view}")
 
     # ————— memory at the least and the largest —————
     ok(p.put_html(next(ids), "thr_person", article(1)), "a realistic page is put")
     for view in ((500, 400), (1280, 900)):
-        s = seen(view, view)
+        sees(s, view, view)
         s.rest(3)
         print(f"measure: Chrome with 1 window on a screen of {view[0]} by {view[1]}: {memory(stack, uid, driver)}", flush=True)
     p.close()
@@ -2362,14 +2416,15 @@ document.cookie = 'cyfr=kept; Max-Age=86400; Path=/; Secure'; await store('readw
 await (await caches.open('v1')).put('/app', new Response(new Uint8Array(20e6))); document.title = 'signed in' })()</script>"""
 SIGNED_IN_PAGE = "<title>reading</title>" + STORE + """(async () => {
 const token = await store('readonly', s => s.get('token'));
-document.title = 'holds ' + [document.cookie || 'none', token || 'none', (await caches.keys()).length].join(' ') })()</script>"""
+const app = await (await caches.open('v1')).match('/app');
+document.title = 'holds ' + [document.cookie || 'none', token || 'none', app ? (await app.blob()).size : 0].join(' ') })()</script>"""
 
 
 def kept_sign_ins(stack, c):
-    """What a page set three seconds before the browser's session ended is there when the browser starts again, a cookie
-    and a database both, as a sign-in made just before the end is kept: the end lets the driver close Chrome, which
-    writes the cookie to its profile, where Chrome by itself writes it only within about 30 s. The cache the page
-    filled is not, and the home is near its size before any page. A close, the idle close and a row's change end a kept
+    """What a page set three seconds before the browser's session ended is there when the browser starts again, a cookie,
+    a database and a cache the page filled, as a sign-in made just before the end is kept: the end lets the driver close
+    Chrome, which writes the cookie to its profile, where Chrome by itself writes it only within about 30 s. What Chrome
+    keeps for itself is not. A close, the idle close and a row's change end a kept
     session through one path at the keeper, its leader first, so this close stands for all three."""
     ids = iter(range(1, 400))
     first = Host(stack, c, COOKIE_HOME)
@@ -2384,16 +2439,17 @@ def kept_sign_ins(stack, c):
     used = home_bytes(stack, COOKIE_HOME)
     second.close()
     left = home_bytes(stack, COOKIE_HOME)
-    print(f"measure: a home held {fresh / 1e6:.1f} MB after a start with no page, {used / 1e6:.1f} MB with a site's cache in "
-          f"use and {left / 1e6:.1f} MB once the browser stopped", flush=True)
-    expect(used > 20e6 and left < fresh + 1e6, "a stopped browser's home keeps none of the copies its sites gave it",
-           [fresh, used, left])
+    print(f"measure: a home held {fresh / 1e6:.1f} MB after a start with no page, {used / 1e6:.1f} MB with 20 MB a page put in "
+          f"its cache and {left / 1e6:.1f} MB once the browser stopped", flush=True)
+    names = as_home(stack, COOKIE_HOME, f"cd {home_of(OWNER, COOKIE_HOME)}/chrome && ls . Default", "the profile's folders").split()
+    expect("Cookies" in names and not {"Cache", "Code Cache", "GPUCache", "ShaderCache", "GrShaderCache", "Code"} & set(names),
+           "a stopped browser's home keeps none of what Chrome makes or fetches again", names)
     third = Host(stack, c, COOKIE_HOME)
     expect("error" not in third.hello(), "the browser starts once more")
     ok(third.put_html(next(ids), "thr_cookie", SIGNED_IN_PAGE, "signed-in"), "a page of the same origin is shown")
     held = titled(third, "thr_cookie", "holds ", ids, [])
-    expect(held == "cyfr=kept ann 0", "the browser started again holds the cookie and the database's token a page set three "
-           "seconds before the last session ended, and not its cache", held)
+    expect(held == "cyfr=kept ann 20000000", "the browser started again holds the cookie, the database's token and the cache a "
+           "page set three seconds before the last session ended", held)
     third.close()
 
 

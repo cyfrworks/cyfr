@@ -31,7 +31,8 @@ defmodule PrismWeb.ShellLive.BrowserLive do
   The browser's screen takes the size of its view here, so a page in it is
   read at its own size. The hook says how large that is once the view
   stands, which is when the watch is asked for, and each time it settles
-  at another size, which asks for another in its place.
+  at another size, which is said on that watch (`Opus.Browser.say/2`): it
+  asks for nothing, so it takes the browser from no other page.
 
   Neither is in a log, an assign, a telemetry event, a trace or a crash
   report: the screen's bytes come as an `Opus.Programs.Output`, which shows
@@ -44,7 +45,8 @@ defmodule PrismWeb.ShellLive.BrowserLive do
   thread) or its context no longer stands, when the
   browser setting goes off, when the browser stops, and when another page
   of the person's shows the same browser, which this page says, offering
-  to take it back. While no window stands on the screen the page says so.
+  to take it back. It ends with its thread, archived or deleted, whatever
+  else the browser shows. While no window stands on the screen the page says so.
   """
 
   use PrismWeb, :live_view
@@ -68,7 +70,6 @@ defmodule PrismWeb.ShellLive.BrowserLive do
       |> assign(:watch, nil)
       |> assign(:screen, nil)
       |> assign(:monitor, nil)
-      |> assign(:asked, 0)
       |> assign(:window?, false)
       |> assign(:told, nil)
       |> attach_hook(:shown, :after_render, &tell_shown/1)
@@ -114,37 +115,50 @@ defmodule PrismWeb.ShellLive.BrowserLive do
   @impl true
   def handle_event("browser_watch", _params, socket), do: {:noreply, open(socket)}
 
-  # How large the browser's screen stands on the page: it is watched at it.
-  def handle_event("browser_view", size, %{assigns: %{stream: stream}} = socket)
+  # How large the browser's screen stands on the page: it is watched at it,
+  # and its watch told of each size after.
+  def handle_event("browser_view", size, %{assigns: %{watch: nil, stream: stream}} = socket)
       when stream in @open do
     args = size |> Map.take(["width", "height"]) |> Map.put("thread", socket.assigns.thread_id)
 
     case PrismWeb.Ops.call_tool(socket.assigns.context, "browser.watch", args) do
       {:ok, _watching} ->
-        {:noreply, update(socket, :asked, &(&1 + 1))}
+        {:noreply, admitted(socket)}
 
       {:error, reason} ->
-        {:noreply,
-         socket |> stop() |> assign(:stream, {:refused, Sanctum.Refusals.render(reason)})}
+        {:noreply, assign(socket, :stream, {:refused, Sanctum.Refusals.render(reason)})}
     end
+  end
+
+  def handle_event(
+        "browser_view",
+        %{"width" => width, "height" => height},
+        %{assigns: %{stream: stream}} = socket
+      )
+      when stream in @open and is_integer(width) and is_integer(height) and width > 0 and
+             height > 0 do
+    :ok = Opus.Browser.say(socket.assigns.watch, %{width: width, height: height})
+    {:noreply, socket}
   end
 
   def handle_event("browser_view", _size, socket), do: {:noreply, socket}
 
   # What the page took of the screen, and what the person did there. A
-  # connection this page no longer holds is said nothing. One that lost a
-  # piece of what the person did is of no more use.
+  # connection this page no longer holds is said nothing, and what was meant
+  # for it stays unopened. One that lost a piece of what the person did is of
+  # no more use.
   def handle_event("browser_say", %{"screen" => name, "taken" => taken} = params, socket)
       when is_integer(taken) do
-    said =
-      TypedSecrets.open(socket, params, fn typed ->
-        with true <- name == screen_name(socket.assigns),
-             {:ok, bytes} <- bytes(typed) do
-          Opus.Browser.say(socket.assigns.watch, socket.assigns.screen, taken, bytes)
-        end
-      end)
-
-    if said in [:ok, false], do: {:noreply, socket}, else: {:noreply, broken(socket)}
+    with true <- name == screen_name(socket.assigns),
+         said when said != :ok <-
+           TypedSecrets.open(socket, params, fn typed ->
+             with {:ok, bytes} <- bytes(typed),
+                  do: Opus.Browser.say(socket.assigns.watch, socket.assigns.screen, taken, bytes)
+           end) do
+      {:noreply, broken(socket)}
+    else
+      _said_or_ended -> {:noreply, socket}
+    end
   end
 
   # The page could not draw what came.
@@ -164,22 +178,6 @@ defmodule PrismWeb.ShellLive.BrowserLive do
   @impl true
   def handle_info(:browser_opened, socket), do: {:noreply, open(socket)}
   def handle_info(:browser_put_away, socket), do: {:noreply, stop(socket)}
-
-  def handle_info({Opus.Browser, {holder, _ref} = watch, :watching}, socket) do
-    socket = update(socket, :asked, &(&1 - 1))
-
-    if socket.assigns.stream in @open do
-      {:noreply,
-       socket
-       |> forget()
-       |> assign(:watch, watch)
-       |> assign(:monitor, Process.monitor(holder))}
-    else
-      # Its window was put away before it was admitted: it ends at once.
-      :ok = Opus.Browser.unwatch(watch)
-      {:noreply, socket}
-    end
-  end
 
   # Another connection, whose bytes start afresh.
   def handle_info({Opus.Browser, watch, {:screen, screen}}, %{assigns: %{watch: watch}} = socket),
@@ -209,14 +207,6 @@ defmodule PrismWeb.ShellLive.BrowserLive do
       when shown in [:showing, :waiting],
       do: {:noreply, assign(socket, :stream, shown)}
 
-  # The next watch this page asked for, at another size, took its place.
-  def handle_info(
-        {Opus.Browser, watch, {:ended, :replaced}},
-        %{assigns: %{watch: watch, asked: asked}} = socket
-      )
-      when asked > 0,
-      do: {:noreply, socket}
-
   def handle_info({Opus.Browser, watch, {:ended, reason}}, %{assigns: %{watch: watch}} = socket),
     do: {:noreply, ended(socket, reason)}
 
@@ -235,6 +225,18 @@ defmodule PrismWeb.ShellLive.BrowserLive do
   def handle_info(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
     {:noreply, socket}
+  end
+
+  # The watch the browser admitted, which it says before it answers. The last
+  # said is this one: one before it was withdrawn as this page stopped waiting.
+  defp admitted(socket, watch \\ nil) do
+    receive do
+      {Opus.Browser, watch, :watching} -> admitted(socket, watch)
+    after
+      0 ->
+        {holder, _ref} = watch
+        socket |> assign(:watch, watch) |> assign(:monitor, Process.monitor(holder))
+    end
   end
 
   defp open(%{assigns: %{stream: stream}} = socket) when stream in @open, do: socket
@@ -273,6 +275,10 @@ defmodule PrismWeb.ShellLive.BrowserLive do
   # What the page says when the stream ended.
   defp ended(:replaced), do: :taken
   defp ended(:turned_off), do: {:ended, Aqua.browser_turned_off()}
+
+  defp ended(:put_away),
+    do: {:ended, "This thread was archived or deleted, and its window in Aqua's browser closed."}
+
   defp ended(:screen_ended), do: {:ended, "Aqua's browser stopped showing here. Show it again."}
   defp ended({:driver, _code, sentence}), do: {:ended, sentence}
 
@@ -374,7 +380,7 @@ defmodule PrismWeb.ShellLive.BrowserLive do
                 spellcheck="false"
                 inputmode="none"
                 rows="1"
-                class="pointer-events-none absolute top-0 left-0 h-6 w-6 resize-none text-base opacity-0"
+                class="pointer-events-none absolute top-0 left-0 h-6 w-6 resize-none text-read opacity-0"
               ></textarea>
             </div>
           </div>

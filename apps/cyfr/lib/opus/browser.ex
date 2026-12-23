@@ -104,7 +104,9 @@ defmodule Opus.Browser do
   decided from the announcement or from a row read before it, so a
   late announcement of an archive that new work has since undone closes
   nothing, and a read that fails keeps the window. Nothing starts for
-  it: a browser that does not run holds no window.
+  it: a browser that does not run holds no window. The person's watch
+  that was opened for such a thread ends then too, whatever else stands in
+  that Chrome (`:put_away`).
 
   ## The driver's protocol
 
@@ -193,7 +195,9 @@ defmodule Opus.Browser do
   of op `screen` whose id names the connection from then on, and which
   says how large the page shows it, so the driver gives the screen that
   size (`screenFor`, screen.go) before it connects. A page that shows it
-  at another size watches again. A connection
+  at another size says so (`say/2`) and the connection goes on: the driver
+  is told the last size alone of those that wait for the writer
+  (`screensize`). A connection
   is one stream of bytes each way between the page's VNC client and the
   screen's VNC server, which this holder carries and never reads.
 
@@ -218,7 +222,8 @@ defmodule Opus.Browser do
   write is decided by the writer as a request is, just before its first
   byte, so nothing said on a connection that ended is written. A message
   out of turn, too large or past those, either way, ends the watch
-  (`:screen_ended`), since a stream with a piece missing is none.
+  (`:screen_ended`), since a stream with a piece missing is none, and so
+  does one the driver could not be handed.
 
   A Chrome has one watch: a newer one ends the older (`:replaced`). A
   watch is asked with the moment its caller stops waiting, and the holder
@@ -532,6 +537,12 @@ defmodule Opus.Browser do
     said = if bytes, do: Programs.Output.new(bytes)
     GenServer.cast(pid, {:say, ref, self(), screen, taken, said})
   end
+
+  @doc "What the viewer says of its watch: how large it shows the screen now."
+  @spec say(watch(), %{width: pos_integer(), height: pos_integer()}) :: :ok
+  def say({pid, ref}, %{width: width, height: height} = view)
+      when is_pid(pid) and is_reference(ref) and is_integer(width) and is_integer(height),
+      do: GenServer.cast(pid, {:view, ref, self(), Map.take(view, [:width, :height])})
 
   @doc "End the watch; the browser goes on."
   @spec unwatch(watch()) :: :ok
@@ -990,6 +1001,16 @@ defmodule Opus.Browser do
   def handle_call({:wanted_said, screen}, _from, state),
     do: {:reply, watching?(state, screen), state}
 
+  # So is its view's size, which is the one it has as the writer asks.
+  def handle_call({:wanted_size, id}, _from, state) do
+    if watching?(state, id) do
+      %{watch: %{screen: screen, view: view} = watch} = state
+      {:reply, view, put_screen(state, watch, %{screen | sizing: false})}
+    else
+      {:reply, false, state}
+    end
+  end
+
   def handle_call({:watch, viewer, ask, deadline, window, view, start}, _from, state) do
     cond do
       # Its caller has stopped waiting: nothing is admitted for it.
@@ -1015,7 +1036,16 @@ defmodule Opus.Browser do
 
         tell(watch, :watching)
         state = %{state | watch: watch, last_act: now()}
-        {:reply, {:ok, {self(), watch.ref}}, state |> screen(start) |> idle()}
+
+        state =
+          case state.phase do
+            :ready -> screen(state)
+            # Its screen is asked for once the browser says hello.
+            :starting -> state
+            :idle -> start_session(state, start)
+          end
+
+        {:reply, {:ok, {self(), watch.ref}}, idle(state)}
     end
   end
 
@@ -1054,6 +1084,12 @@ defmodule Opus.Browser do
 
   def handle_cast({:say, _ref, _viewer, _ended_screen, _taken, _bytes}, state),
     do: {:noreply, state}
+
+  # The view's size, which a screen asked for later is asked for at.
+  def handle_cast({:view, ref, viewer, view}, %{watch: %{ref: ref, viewer: viewer}} = state),
+    do: {:noreply, sized(put_in(state.watch.view, view))}
+
+  def handle_cast({:view, _ref, _viewer, _view}, state), do: {:noreply, state}
 
   # A caller that stopped waiting for its watch withdraws it.
   def handle_cast({:withdraw, ask, viewer}, %{watch: %{ask: ask, viewer: viewer}} = state),
@@ -1151,6 +1187,14 @@ defmodule Opus.Browser do
     end
   end
 
+  # What a screen's connection was not handed is a piece it misses.
+  def handle_info(
+        {:write_failed, {kind, id}, _reason},
+        %{watch: %{screen: %{id: id}}} = state
+      )
+      when kind in [:said, :size, :screenack],
+      do: {:noreply, end_watch(state, :screen_ended)}
+
   def handle_info({:write_failed, _control, _reason}, state), do: {:noreply, state}
 
   def handle_info({:idle, token}, %{idle: {_timer, token}} = state) do
@@ -1167,7 +1211,7 @@ defmodule Opus.Browser do
   # read again, then, and those whose thread is put away are closed.
   def handle_info(%ThreadListed{} = listed, state) do
     if listed.kind == :removed or listed.archived == true,
-      do: {:noreply, close_put_away(state)},
+      do: {:noreply, state |> end_put_away() |> close_put_away()},
       else: {:noreply, state}
   end
 
@@ -1438,7 +1482,8 @@ defmodule Opus.Browser do
   defp hello(_hello, %{phase: :starting} = state) do
     state = %{state | phase: :ready}
 
-    Enum.reduce(state.queued, %{state | queued: []}, &send_request(&2, &1))
+    state = Enum.reduce(state.queued, %{state | queued: []}, &send_request(&2, &1))
+    if state.watch, do: screen(state), else: state
   end
 
   defp hello(_hello, state), do: state
@@ -1628,7 +1673,7 @@ defmodule Opus.Browser do
     }
 
     case state.watch do
-      %{screen: nil, window: window} -> if window in names, do: screen(state, nil), else: state
+      %{screen: nil, window: window} -> if window in names, do: screen(state), else: state
       %{screen: %{open: true}} -> shown(state)
       _none_or_asked -> state
     end
@@ -1649,7 +1694,7 @@ defmodule Opus.Browser do
     write(state, Frame.message(%{"t" => "which"}), :which)
 
     if state.phase == :ready and match?(%{screen: nil}, state.watch),
-      do: screen(state, nil),
+      do: screen(state),
       else: state
   end
 
@@ -1667,7 +1712,7 @@ defmodule Opus.Browser do
       if request.kind == :act, do: GenServer.reply(request.from, reply)
     end
 
-    for %{kind: :act} = request <- state.queued, do: GenServer.reply(request.from, reply)
+    for request <- state.queued, do: GenServer.reply(request.from, reply)
 
     if state.watch do
       Process.demonitor(state.watch.monitor, [:flush])
@@ -1701,6 +1746,15 @@ defmodule Opus.Browser do
   end
 
   defp close_put_away(state), do: state
+
+  # The watch opened for such a thread, whether or not a window of it stands.
+  defp end_put_away(%{watch: %{window: window}} = state) do
+    if put_away?(state.instance, state.athanor_id, window),
+      do: end_watch(state, :put_away),
+      else: state
+  end
+
+  defp end_put_away(state), do: state
 
   # Whether the thread a window is named by is put away, read now: gone or
   # archived, or, for a crew member's thread, its room gone or archived.
@@ -1741,31 +1795,33 @@ defmodule Opus.Browser do
 
   defp tell(watch, message), do: send(watch.viewer, {__MODULE__, {self(), watch.ref}, message})
 
-  # Ask the driver for the screen, the watch's window in front, starting the
-  # browser first when none runs (`start` as an action's): only a new watch
-  # may find none, and only it is handed `start`.
-  defp screen(state, start) do
-    request = %{
+  # Ask the running driver for the screen, the watch's window in front.
+  defp screen(state) do
+    send_request(state, %{
       kind: :screen,
       window: state.watch.window,
       op: "screen",
       args: state.watch.view |> Jason.encode!() |> Programs.Output.new(),
       from: nil
-    }
-
-    case state.phase do
-      :ready -> send_request(state, request)
-      :starting -> %{state | queued: state.queued ++ [request]}
-      :idle when is_function(start, 0) -> start_session(%{state | queued: [request]}, start)
-    end
+    })
   end
+
+  # The driver is told the view's size, once however often it changes before
+  # the writer comes to it (`{:wanted_size, id}`).
+  defp sized(%{watch: %{screen: %{sizing: false} = screen} = watch} = state) do
+    write(state, "", {:size, screen.id})
+    put_screen(state, watch, %{screen | sizing: true})
+  end
+
+  defp sized(state), do: state
 
   # The watch stands on connection `id` from the moment it is asked for,
   # since its bytes may come before the request's answer. `next` is how many
   # messages of bytes came, `acked` how many the driver knows of, `seen` how
   # many the viewer took; `said` how many of the viewer's went to the
   # screen, `took` how many of those it took and `taken` how many of them
-  # the viewer knows of.
+  # the viewer knows of; `sizing` whether its view's size waits for the
+  # writer.
   defp asked(state, id) do
     tell(state.watch, {:screen, id})
 
@@ -1777,7 +1833,8 @@ defmodule Opus.Browser do
       seen: 0,
       said: 0,
       took: 0,
-      taken: 0
+      taken: 0,
+      sizing: false
     })
   end
 
@@ -1791,7 +1848,7 @@ defmodule Opus.Browser do
 
       {:error, {:driver, "no_window", _sentence}} ->
         state = put_screen(state, watch, nil)
-        if watch.window in state.windows, do: screen(state, nil), else: shown(state)
+        if watch.window in state.windows, do: screen(state), else: shown(state)
 
       {:error, reason} ->
         end_watch(state, reason)
@@ -1839,7 +1896,7 @@ defmodule Opus.Browser do
       write(
         state,
         Frame.message(%{"t" => "screenack", "id" => screen.id, "seq" => upto - 1}),
-        :screenack
+        {:screenack, screen.id}
       )
 
       put_screen(state, watch, %{screen | acked: upto})
@@ -1913,8 +1970,7 @@ defmodule Opus.Browser do
     Process.demonitor(watch.monitor, [:flush])
     if reason, do: tell(watch, {:ended, reason})
     state = end_screen(state)
-    queued = Enum.reject(state.queued, &(&1.kind == :screen))
-    idle(%{state | watch: nil, queued: queued, last_act: now()})
+    idle(%{state | watch: nil, last_act: now()})
   end
 
   # The idle clock runs from the last action while nothing waits.
@@ -1951,7 +2007,7 @@ defmodule Opus.Browser do
   defp write_loop(watch, owner, browser) do
     receive do
       {:write, session, %Programs.Output{bytes: frame}, tag} ->
-        if wanted?(owner, tag) do
+        if frame = wanted(owner, tag, frame) do
           case write_all(browser, session, frame) do
             :ok -> :ok
             {:error, reason} -> send(owner, {:write_failed, tag, reason})
@@ -1965,19 +2021,22 @@ defmodule Opus.Browser do
     end
   end
 
-  defp wanted?(owner, {:request, id}) do
-    GenServer.call(owner, {:wanted, id}, @request_ms)
+  defp wanted(owner, {:request, id}, frame), do: asked_of(owner, {:wanted, id}) && frame
+  defp wanted(owner, {:said, screen}, frame), do: asked_of(owner, {:wanted_said, screen}) && frame
+
+  # A size is the view's as it is written.
+  defp wanted(owner, {:size, screen}, _none) do
+    with %{} = view <- asked_of(owner, {:wanted_size, screen}),
+         do: Frame.message(Map.merge(view, %{"t" => "screensize", "id" => screen}))
+  end
+
+  defp wanted(_owner, _control, frame), do: frame
+
+  defp asked_of(owner, question) do
+    GenServer.call(owner, question, @request_ms)
   catch
     :exit, _holder_gone -> false
   end
-
-  defp wanted?(owner, {:said, screen}) do
-    GenServer.call(owner, {:wanted_said, screen}, @request_ms)
-  catch
-    :exit, _holder_gone -> false
-  end
-
-  defp wanted?(_owner, _control), do: true
 
   defp write_all(_browser, _session, ""), do: :ok
 

@@ -33,9 +33,10 @@ defmodule Cyfr.Test.ScriptedDriver do
   any request is, and refused as the driver refuses it while its window
   does not stand. Its bytes are the test's to write (`screen/4`), and so
   is what it takes of the host's (`screenack/3`). The host's bytes, its
-  acknowledgements and its end are reported as `{:driver, :screen,
+  acknowledgements, its view's size and its end are reported as `{:driver, :screen,
   session, screen, seq, bytes}`, `{:driver, :screenack, session, screen,
-  seq}` and `{:driver, :screenend, session, screen}`.
+  seq}`, `{:driver, :screensize, session, screen, width, height}` and
+  `{:driver, :screenend, session, screen}`.
 
   A put (C15) is a request of op `page` that says how many `part`
   messages follow it (`of`): each part is reported as `{:driver, :part,
@@ -319,6 +320,11 @@ defmodule Cyfr.Test.ScriptedDriver do
 
   defp message(state, session, %{"t" => "screenack", "id" => screen, "seq" => seq}) do
     send(state.test, {:driver, :screenack, session, screen, seq})
+    state
+  end
+
+  defp message(state, session, %{"t" => "screensize", "id" => screen} = view) do
+    send(state.test, {:driver, :screensize, session, screen, view["width"], view["height"]})
     state
   end
 

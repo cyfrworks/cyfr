@@ -325,15 +325,20 @@ test("the view hears how large the screen stands at once, and again once a chang
   assert.deepEqual(pushed.slice(2), [["browser_view", {width: 4096, height: 522}]])
 })
 
-test("the screen stands as it was drawn while its next connection is on its way", async () => {
-  const {clients, show, stands} = view()
+test("a screen whose size changes keeps the connection that draws it", async () => {
+  const {env, clients, pushed, show, stands} = view()
   stands("showing", 620, 522)
   await show("a1")
-  await show(null)
+  stands("showing", 366, 650)
+  env.pass(SETTLE_MS)
+  assert.deepEqual(pushed.at(-1), ["browser_view", {width: 366, height: 650}])
+  await show("a1")
+  assert.equal(clients.length, 1)
   assert.equal(clients[0].gone, undefined)
-  await show("b1")
+
+  // One that ended is drawn no more, whatever the view shows next.
+  await show(null)
   assert.equal(clients[0].gone, true)
-  assert.equal(clients.length, 2)
 })
 
 test("a screen noVNC cannot draw is said to have failed, and one the page let go of is not", async () => {

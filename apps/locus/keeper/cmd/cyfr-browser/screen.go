@@ -18,7 +18,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -104,7 +103,8 @@ type display interface {
 	// ctx ended first.
 	bring(ctx context.Context, how placing, activate func() error) <-chan error
 	// resize gives the screen, and the windows that fill it, another size, in
-	// its turn among what is brought.
+	// its turn among what is brought. It raises none, and leaves the keyboard
+	// and every tab where they are.
 	resize(ctx context.Context, to size) <-chan error
 	// dial opens a connection to the screen's VNC server.
 	dial() (net.Conn, error)
@@ -117,11 +117,9 @@ type screen struct {
 	dir    string
 	name   string
 	server *process
-	// manager is the window manager that runs, nil while one takes over from
-	// another.
-	manager atomic.Pointer[process]
-	// ended closes when the server or the window manager has, but for a
-	// manager another takes over from.
+	// manager is the window manager.
+	manager *process
+	// ended closes when the server or the window manager has.
 	ended chan struct{}
 	end   func()
 	// now is the screen's size, and sized says that the driver gave it one
@@ -228,53 +226,49 @@ func (s *screen) start(ctx context.Context) error {
 	if err := os.WriteFile(config, managerConfig, 0o600); err != nil {
 		return err
 	}
-	go func() {
-		<-s.server.exited
-		s.end()
-	}()
-	return s.manage(ctx, s.now)
-}
-
-// manage starts a window manager, in place of the one that runs, and waits
-// until it has every window where it belongs on the screen as it is now; was
-// is the size the screen had when they were last placed. A window manager
-// learns its screen's size only as it starts.
-func (s *screen) manage(ctx context.Context, was size) error {
-	ready := filepath.Join(s.dir, "ready")
-	if before := s.manager.Swap(nil); before != nil {
-		_ = os.Remove(ready)
-		_ = before.cmd.Process.Signal(unix.SIGTERM)
-		select {
-		case <-before.exited:
-		case <-time.After(closeWait):
-			before.kill()
-		}
-	}
-	cmd := exec.Command(managerPath, "-f", filepath.Join(s.dir, "fvwm.conf"))
-	cmd.Env = append(s.environment(), "DISPLAY="+s.name, "CYFR_WAS="+strconv.Itoa(was.width))
-	manager, err := start(cmd)
-	if err != nil {
-		s.end()
+	manager := exec.Command(managerPath, "-f", config)
+	manager.Env = append(s.environment(), "DISPLAY="+s.name)
+	if s.manager, err = start(manager); err != nil {
 		return err
 	}
-	s.manager.Store(manager)
-	go func() {
-		<-manager.exited
-		if s.manager.Load() == manager {
+	for _, p := range []*process{s.server, s.manager} {
+		go func() {
+			<-p.exited
 			s.end()
-		}
-	}()
-	return waitFor(ctx, func() bool { _, err := os.Stat(ready); return err == nil }, s.ended)
+		}()
+	}
+	if err := s.waitFor(ctx, func() bool { _, err := os.Stat(s.tell()); return err == nil }); err != nil {
+		return err
+	}
+	return s.place(ctx, s.now)
 }
 
-// waitFor waits until done says so, ctx ends or ended closes.
-func waitFor(ctx context.Context, done func() bool, ended <-chan struct{}) error {
+// place tells the window manager the screen's size, which was another, was, when
+// its windows were last placed, and waits until each is where it belongs on it.
+func (s *screen) place(ctx context.Context, was size) error {
+	placed := filepath.Join(s.dir, "placed")
+	_ = os.Remove(placed)
+	// The window manager holds the pipe open, so nothing waits for a reader.
+	pipe, err := os.OpenFile(s.tell(), os.O_WRONLY|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer pipe.Close()
+	if _, err := fmt.Fprintf(pipe, "SetEnv CYFR_WAS %d\nSetEnv CYFR_WIDTH %d\nSetEnv CYFR_HEIGHT %d\nSized\n",
+		was.width, s.now.width, s.now.height); err != nil {
+		return err
+	}
+	return s.waitFor(ctx, func() bool { _, err := os.Stat(placed); return err == nil })
+}
+
+// waitFor waits until done says so, ctx ends or the screen does.
+func (s *screen) waitFor(ctx context.Context, done func() bool) error {
 	tick := time.NewTicker(5 * time.Millisecond)
 	defer tick.Stop()
 	for !done() {
 		select {
 		case <-tick.C:
-		case <-ended:
+		case <-s.ended:
 			return errors.New("it ended")
 		case <-ctx.Done():
 			return ctx.Err()
@@ -284,6 +278,9 @@ func waitFor(ctx context.Context, done func() bool, ended <-chan struct{}) error
 }
 
 func (s *screen) socket() string { return filepath.Join(s.dir, "vnc") }
+
+// tell is the pipe the window manager's FvwmCommandS reads commands from.
+func (s *screen) tell() string { return filepath.Join(s.dir, "tellC") }
 
 func (s *screen) opening() func() {
 	s.mu.Lock()
@@ -314,7 +311,9 @@ func (s *screen) resize(ctx context.Context, to size) <-chan error {
 			return fmt.Errorf("its screen took no other size (%w)", err)
 		}
 		s.now = to
-		return s.manage(context.Background(), was)
+		within, cancel := context.WithTimeout(context.Background(), askWait)
+		defer cancel()
+		return s.place(within, was)
 	})
 }
 
@@ -387,7 +386,7 @@ func (s *screen) ask(ctx context.Context, how placing, activate func() error) er
 			return err
 		}
 		asked, cancel := context.WithTimeout(context.Background(), askWait)
-		err := waitFor(asked, func() bool { _, err := os.Stat(note); return err != nil }, s.ended)
+		err := s.waitFor(asked, func() bool { _, err := os.Stat(note); return err != nil })
 		cancel()
 		if !errors.Is(err, context.DeadlineExceeded) {
 			return err
@@ -400,8 +399,8 @@ func (s *screen) dial() (net.Conn, error) { return net.Dial("unix", s.socket()) 
 // close ends the window manager and the server, which removes its display's
 // own files on a TERM, and removes the screen's folder.
 func (s *screen) close() {
-	if manager := s.manager.Load(); manager != nil {
-		manager.kill()
+	if s.manager != nil {
+		s.manager.kill()
 	}
 	if s.server != nil {
 		_ = s.server.cmd.Process.Signal(unix.SIGTERM)

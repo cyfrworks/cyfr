@@ -935,3 +935,69 @@ func TestTheScreenFollowsItsView(t *testing.T) {
 		t.Fatalf("the screen did %q, want %q", got, want)
 	}
 }
+
+// turns holds what the screen does until what it answers is called.
+func (f *fakeScreen) turns() func() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	held, before := make(chan struct{}), f.last
+	f.last = held
+	return sync.OnceFunc(func() {
+		if before != nil {
+			<-before
+		}
+		close(held)
+	})
+}
+
+func (h *pageHost) sees(id, width, height int) {
+	h.t.Helper()
+	h.send(map[string]any{"t": "screensize", "id": id, "width": width, "height": height})
+}
+
+// A view that changes size has the screen take that and nothing else: its
+// connection goes on, and nothing is raised or given the keyboard. Of sizes
+// that wait the last alone is taken, as is one said while the connection
+// opens, and none once it has ended.
+func TestAViewThatChangesSizeKeepsItsConnection(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	r.screen.servers = make(chan net.Conn, 4)
+	r.puts("thr_01")
+	want := []string{"900x500", "Front T1"}
+	does := func(what string, more ...string) {
+		t.Helper()
+		want = append(want, more...)
+		within(t, func() bool { return len(r.screen.placed()) >= len(want) }, what)
+		if got := r.screen.placed(); !slices.Equal(got, want) {
+			t.Fatalf("%s: the screen did %q, want %q", what, got, want)
+		}
+	}
+	server := r.watchAt(1001, 900, 500)
+	turn := r.screen.turns()
+	for n := range 80 {
+		r.h.sees(1001, 621+n, 500)
+	}
+	r.h.send(map[string]any{"t": "which"})
+	r.h.take(func(m map[string]any) bool { return m["t"] == "windows" }, "the word after the sizes")
+	turn()
+	does("the last size", "700x500")
+	if _, err := server.Write([]byte("on")); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(r.h.drawn(1001, 0)); got != "on" {
+		t.Fatalf("the connection that stood gave %q", got)
+	}
+
+	turn = r.screen.turns()
+	r.h.sees(1001, 640, 480)
+	r.h.send(map[string]any{"t": "screenend", "id": 1001})
+	r.h.sees(1001, 650, 490)
+	r.h.asksFor(1002, "thr_01")
+	r.h.sees(1002, 800, 600)
+	turn()
+	if got := r.h.response(1002); got["ok"] == nil {
+		t.Fatalf("the screen answered %v", got)
+	}
+	does("the next view's own sizes", "1280x900", "Front T1", "800x600")
+}

@@ -20,7 +20,8 @@ import (
 // VNC server at a time (screen.go), whose bytes the driver carries both
 // ways and never reads. A `req` of op `screen` ends the connection that stands,
 // brings its window to the front and opens its own, and its id names it from
-// then on. Each way the bytes go in order, numbered from 0, each
+// then on. Its `screensize` says that the person sees it at another size: the
+// screen takes that, and the connection goes on. Each way the bytes go in order, numbered from 0, each
 // message at most screenPart of them, and at most screenInFlight messages
 // are unacknowledged: the vectors' screen. That is what keeps the driver's
 // output within the tail its session keeps, with a response's chunk and a
@@ -85,7 +86,8 @@ type viewer struct {
 // server has let go of it, and an opening before it has finished, does the
 // window come to the front and its connection open. So nothing typed for one
 // window reaches another. The screen takes the size of each one's view in
-// that same order, and its own once nobody sees it.
+// that same order, as it changes the last alone, and its own once nobody sees
+// it.
 type viewers struct {
 	b      *browser
 	s      *slot
@@ -97,11 +99,13 @@ type viewers struct {
 }
 
 // opening is a connection being made, waited for until it is made, ended or
-// superseded; end has it and what brings its window to the front given up,
-// and done closes once it has finished either way.
+// superseded, or the screen taking another size; end has it and what brings its
+// window to the front given up, and done closes once it has finished either way.
 type opening struct {
 	id     int64
 	waited bool
+	// later is the size its view took while it was being made, if any.
+	later *size
 	// rest says that it is no connection, but the screen going back to its
 	// unwatched size.
 	rest bool
@@ -129,8 +133,7 @@ func (vs *viewers) open(r request) error {
 }
 
 // rest has the screen go back to its unwatched size once nobody has seen it
-// for restWait, in which a view that changed size, or another, opens it
-// again.
+// for restWait, in which another page may take it over.
 func (vs *viewers) rest() {
 	if vs.now != nil || vs.last == nil || vs.last.waited || vs.last.rest {
 		return
@@ -141,10 +144,20 @@ func (vs *viewers) rest() {
 		case <-ctx.Done():
 			return
 		}
-		if err := <-vs.b.screen.resize(ctx, unwatched); err != nil && ctx.Err() == nil {
-			fmt.Fprintf(vs.b.log, "cyfr-browser: %v\n", err)
-		}
+		vs.give(ctx, unwatched)
 	})
+}
+
+// fit gives the screen the size of its connection's view, now view. One that
+// still waits for its turn gives way to it, and it to the connection's end.
+func (vs *viewers) fit(view size) {
+	vs.next(&opening{}, func(ctx context.Context) { vs.give(ctx, screenFor(view)) })
+}
+
+func (vs *viewers) give(ctx context.Context, to size) {
+	if err := <-vs.b.screen.resize(ctx, to); err != nil && ctx.Err() == nil {
+		fmt.Fprintf(vs.b.log, "cyfr-browser: %v\n", err)
+	}
 }
 
 // next runs do, which makes o, beside the serve loop once the connection
@@ -190,6 +203,9 @@ func (vs *viewers) opened(e event) error {
 	vs.now = v
 	go v.read(vs.events)
 	go v.write(vs.events)
+	if later := vs.last.later; later != nil {
+		vs.fit(*later)
+	}
 	return nil
 }
 
@@ -333,9 +349,14 @@ func (v *viewer) retire() {
 // take acts on one event of a connection's; one of a connection that has
 // ended is passed over.
 func (vs *viewers) take(e event) error {
-	if e.kind == "screenend" && vs.opening(e.id) {
-		vs.last.waited = false
-		vs.last.end()
+	if vs.opening(e.id) {
+		switch e.kind {
+		case "screenend":
+			vs.last.waited = false
+			vs.last.end()
+		case "screensize":
+			vs.last.later = &e.view
+		}
 		return nil
 	}
 	v := vs.of(e.id)
@@ -362,6 +383,8 @@ func (vs *viewers) take(e event) error {
 		for ; v.acked <= e.seq && v.acked < v.sent; v.acked++ {
 			<-v.room
 		}
+	case "screensize":
+		vs.fit(e.view)
 	case "screenend":
 		vs.stop()
 	case "closed":

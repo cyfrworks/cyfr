@@ -31,7 +31,8 @@
 // chunks through the one send slot (slot.go), which the host acknowledges
 // chunk by chunk and may ask to send again. A `req` of op `screen` brings
 // its window to the front and connects the person to the screen, whose
-// bytes pass both ways beside the responses (viewer.go). A `req` of op
+// bytes pass both ways beside the responses and which takes the size they
+// see it at (viewer.go). A `req` of op
 // `page` is a put, which runs once the `part`s that follow it have brought
 // its files; the window's page is answered from them, and the calls it
 // makes go up as `call`s, each fulfilled by the host's `answer` or ended by
@@ -40,8 +41,8 @@
 // or closes, and when the host asks, `windows` says which stand. Chrome or its screen
 // ending ends the driver with 1; its input ending, a hangup or a TERM
 // closes Chrome, which then writes its profile, and its screen, and ends
-// it with 0. Either way the profile is left without the copies of what a
-// site gives again (copies.go).
+// it with 0. Either way the profile is left without what Chrome makes or
+// fetches again (copies.go).
 package main
 
 import (
@@ -464,6 +465,7 @@ type event struct {
 	failed bool
 	conn   net.Conn
 	err    error
+	view   size
 	status int
 	body   string
 	ev     string
@@ -541,7 +543,7 @@ func serve(in io.Reader, s *slot, b *browser, exited <-chan struct{}, stop <-cha
 					err = vs.opened(e)
 				}
 				vs.rest()
-			case "drawn", "written", "closed", "screen", "screenack", "screenend":
+			case "drawn", "written", "closed", "screen", "screenack", "screensize", "screenend":
 				err = vs.take(e)
 				vs.rest()
 			}
@@ -582,6 +584,8 @@ func parse(body []byte) (event, bool) {
 		Of     int64           `json:"of"`
 		Bytes  *string         `json:"bytes"`
 		Part   *string         `json:"part"`
+		Width  int             `json:"width"`
+		Height int             `json:"height"`
 		Status *int            `json:"status"`
 		Body   *string         `json:"body"`
 		Ev     *string         `json:"ev"`
@@ -626,6 +630,8 @@ func parse(body []byte) (event, bool) {
 			return event{}, false
 		}
 		return event{kind: m.T, id: *m.ID, seq: *m.Seq}, true
+	case "screensize":
+		return event{kind: "screensize", id: *m.ID, view: size{m.Width, m.Height}}, m.Width > 0 && m.Height > 0
 	case "screenend":
 		return event{kind: "screenend", id: *m.ID}, true
 	}

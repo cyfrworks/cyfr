@@ -11,6 +11,7 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
   use PrismWeb.ConnCase, async: false
 
   import Cyfr.Test.WatchedBrowser
+  import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
 
   alias Cyfr.Test.ScriptedDriver, as: Driver
@@ -201,7 +202,7 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       assert has_element?(browser, "#workspace-browser-watch")
     end
 
-    test "the browser is asked for at the size it stands on the page, and again when that changes, the page showing it all along",
+    test "the browser is asked for once, at the size it stands on the page, and takes each size after as it stands",
          %{conn: conn, me: me, daily: daily, driver: driver} do
       work = open!(me, daily, "Look it up")
       browse!(me, work)
@@ -212,35 +213,25 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       refute_receive {:driver, :req, _s, %{"op" => "screen"}}, 100
 
       stands(browser, 366, 650)
-      assert_receive {:driver, :req, _s, %{"op" => "screen", "id" => first} = asked}, 5_000
+      assert_receive {:driver, :req, _s, %{"op" => "screen", "id" => screen} = asked}, 5_000
       assert asked["args"] == %{"width" => 366, "height" => 650}
       wait_until(fn -> screen_of(browser) != nil end, 2_000, "the page to be on the screen")
-      before = screen_of(browser)
-
-      # The phone is turned, twice.
-      stands(browser, 700, 300)
-      stands(browser, 366, 650)
-      assert_receive {:driver, :screenend, _s, ^first}, 5_000
-
-      assert_receive {:driver, :req, _s, %{"op" => "screen", "args" => %{"width" => 700}}}, 5_000
-
-      assert_receive {:driver, :req, _s,
-                      %{"op" => "screen", "id" => last, "args" => %{"width" => 366}}},
-                     5_000
-
-      wait_until(
-        fn -> screen_of(browser) not in [nil, before] end,
-        2_000,
-        "the page to be on the screen of its new size"
-      )
-
-      :ok = Driver.screen(driver, last, 0, "RFB 003.008\n")
       on = screen_of(browser)
+
+      # The phone is turned, twice, on the one screen.
+      for {width, height} <- [{700, 300}, {366, 650}] do
+        stands(browser, width, height)
+        assert_receive {:driver, :screensize, _s, ^screen, ^width, ^height}, 5_000
+      end
+
+      :ok = Driver.screen(driver, screen, 0, "RFB 003.008\n")
       assert_push_event(browser, "browser_screen", %{screen: ^on, n: 1}, 5_000)
       assert has_element?(browser, "#workspace-browser[data-stream=showing]")
+      refute_received {:driver, :screenend, _s, _screen}
+      refute_received {:driver, :req, _s, %{"op" => "screen"}}
 
       put_away(view)
-      assert_receive {:driver, :screenend, _s, ^last}, 5_000
+      assert_receive {:driver, :screenend, _s, ^screen}, 5_000
 
       # A page that shows it no more asks for none.
       stands(browser, 900, 500)
@@ -408,7 +399,66 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       )
     end
 
-    test "a screen shown again takes nothing meant for the one before it",
+    test "a page whose size changed late takes the browser back from no other page",
+         %{conn: conn, me: me, daily: daily, user: user} do
+      work = open!(me, daily, "Look it up")
+      browse!(me, work)
+      {_view, browser} = browser!(conn, work)
+      first = watch!(browser)
+
+      other = log_in_user(Phoenix.ConnTest.build_conn(), user)
+      {_second, elsewhere} = browser!(other, work)
+
+      # The first page is held up, its new size waiting, as the second takes
+      # the browser.
+      :ok = :sys.suspend(browser.pid)
+      late = Task.async(fn -> stands(browser, 701, 461) end)
+      wait_until(fn -> waits?(browser.pid) end, 2_000, "the size to wait")
+      second = watch!(elsewhere)
+      assert_receive {:driver, :screenend, _s, ^first}, 5_000
+      :ok = :sys.resume(browser.pid)
+      Task.await(late)
+
+      wait_until(
+        fn -> has_element?(browser, "#workspace-browser-taken") end,
+        2_000,
+        "the first page to say the screen went elsewhere"
+      )
+
+      refute_receive {:driver, :screenend, _s, ^second}, 200
+      refute_received {:driver, :req, _s, %{"op" => "screen"}}
+      assert has_element?(elsewhere, "#workspace-browser[data-stream=showing]")
+    end
+
+    test "a deleted thread's screen ends on its page though the shell has not left it, and says so",
+         %{conn: conn, me: me, daily: daily} do
+      work = open!(me, daily, "Look it up")
+      browse!(me, work)
+      browse!(me, open!(me, daily, "Go on"))
+      {view, browser} = browser!(conn, work)
+      screen = watch!(browser)
+      on = screen_of(browser)
+
+      Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.thread_id == ^work.id),
+        set: [status: "completed"]
+      )
+
+      :ok = :sys.suspend(view.pid)
+      assert {:ok, _} = Cyfr.Test.Deletion.delete_thread(me, work.id)
+      assert_receive {:driver, :screenend, _s, ^screen}, 5_000
+
+      wait_until(
+        fn -> has_element?(browser, "#workspace-browser-ended", "archived or deleted") end,
+        2_000,
+        "the page to say its thread is gone"
+      )
+
+      say(browser, on, 0, "typed on")
+      refute_receive {:driver, :screen, _s, _screen, _seq, _bytes}, 200
+      :ok = :sys.resume(view.pid)
+    end
+
+    test "a screen shown again takes nothing meant for the one before it, and stands though that came too late to open",
          %{conn: conn, me: me, daily: daily} do
       work = open!(me, daily, "Look it up")
       browse!(me, work)
@@ -425,7 +475,15 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
       assert is_binary(now) and now != before
 
       say(browser, before, 0, "for the one before")
+
+      render_hook(browser, "browser_say", %{
+        "screen" => before,
+        "taken" => 0,
+        "typed_secret" => %{"screen" => "held no more"}
+      })
+
       refute_receive {:driver, :screen, _s, ^new, _seq, _bytes}, 200
+      refute_received {:driver, :screenend, _s, ^new}
 
       say(browser, now, 0, "for this one")
       assert_receive {:driver, :screen, _s, ^new, 0, "for this one"}, 5_000
@@ -508,6 +566,8 @@ defmodule PrismWeb.ShellLive.BrowserLiveTest do
 
   defp stands(browser, width, height),
     do: render_hook(browser, "browser_view", %{"width" => width, "height" => height})
+
+  defp waits?(pid), do: Process.info(pid, :message_queue_len) != {:message_queue_len, 0}
 
   defp monitors(browser) do
     {:monitors, monitors} = Process.info(browser.pid, :monitors)

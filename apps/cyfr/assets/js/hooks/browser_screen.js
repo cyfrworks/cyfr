@@ -6,12 +6,13 @@
 // noVNC draws it and turns their pointer into what the screen takes, over
 // this view's own events. The view names the connection the page is on
 // (data-screen). A new name is a new stream from its start, so the hook
-// begins again with nothing of the one before; no name ends it, but while
-// the view still shows the screen, whose next connection is on its way.
+// begins again with nothing of the one before; no name ends it. The screen's
+// size may change under a connection that stands, which noVNC follows.
 //
 // How large the screen stands here goes as "browser_view" {width, height},
 // in CSS pixels: at once when the view first shows it, which is what the
-// view asks for the screen with, and again SETTLE_MS after it last changed.
+// view asks for the screen with, and again SETTLE_MS after it last changed,
+// which the screen takes as it stands.
 //
 // Bytes come as "browser_screen" {screen, n, bytes}, the connection's nth
 // message. What the page says goes as "browser_say" {screen, taken}: how
@@ -361,7 +362,6 @@ export const BrowserScreen = (env) => ({
   follow() {
     const name = this.el.dataset.screen || null
     if (name === (this.channel?.name ?? null)) return
-    if (!name && this.el.dataset.stream === "showing") return
     this.end()
     if (name) this.begin(name)
   },

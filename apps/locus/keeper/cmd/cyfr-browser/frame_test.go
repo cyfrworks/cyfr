@@ -190,6 +190,12 @@ func TestPageMessages(t *testing.T) {
 			t.Errorf("the %s's example parses to %+v", name, got)
 		}
 	}
+	if got, ok := parse([]byte(examples["screensize"])); !ok || got.kind != "screensize" || got.id != 12 || got.view != (size{990, 760}) {
+		t.Errorf("the screensize's example parses to %+v", got)
+	}
+	if _, ok := parse([]byte(`{"t":"screensize","id":12,"width":990}`)); ok {
+		t.Error("a screensize of no height parses")
+	}
 	if got, ok := parse([]byte(examples["which"])); !ok || got.kind != "which" {
 		t.Errorf("the which's example parses to %+v", got)
 	}

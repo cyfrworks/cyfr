@@ -920,8 +920,8 @@ defmodule Cyfr.Boundaries do
           "`close/2`, `running/1`) under the person's own context, prefills the program " <>
           "form with Aqua's browser's definition (`Opus.Programs.Definition.browser/0`), " <>
           "shows the person's browser windows in the workspace's browser view through the " <>
-          "browser's facade (`Opus.Browser.windows/3`, `say/4`, `unwatch/1`, and " <>
-          "the `{Opus.Browser, watch, event}` messages it sends), and names none of " <>
+          "browser's facade (`Opus.Browser.windows/3`, `say/2`, `say/4`, `unwatch/1`, " <>
+          "and the `{Opus.Browser, watch, event}` messages it sends), and names none of " <>
           "their internals. " <>
           "Boundary's exports are global, and `Opus` exports `Brain`, `Browser`, `Host.Children`, " <>
           "`Keys`, `Packs`, `Programs`, `Programs.Definition`, `Programs.Session`, " <>
