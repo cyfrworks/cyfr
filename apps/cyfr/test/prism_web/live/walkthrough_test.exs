@@ -122,7 +122,8 @@ defmodule PrismWeb.WalkthroughTest do
     assert List.last(page).unset.title == "Let's set up Aqua"
 
     assert Enum.map(page, & &1.place) ==
-             ["/aqua", "/aqua", "/aqua#aqua-permissions", "/aqua"]
+             ["/aqua#aqua-crew", "/aqua#aqua-remembers"] ++
+               ["/aqua#aqua-permissions", "/aqua#aqua-default"]
 
     # Aqua's page's own are those same steps, so the first goes on there
     # under its one count.
@@ -148,13 +149,13 @@ defmodule PrismWeb.WalkthroughTest do
     press(view, "next")
     assert has_element?(view, "#walkthrough-title", "The crew")
     assert has_element?(view, ".walkthrough-count", "7 of 10")
-    assert root.("data-page") == [athanor_path("/aqua")]
+    assert root.("data-page") == [athanor_path("/aqua#aqua-crew")]
 
-    # A folded part's step leads to its own address, which opens it.
+    # A section's step leads to its own address, which opens it.
     for {title, n, page} <- [
-          {"What Aqua remembers", 8, "/aqua"},
+          {"What Aqua remembers", 8, "/aqua#aqua-remembers"},
           {"Tool Permissions", 9, "/aqua#aqua-permissions"},
-          {"Let's set up Aqua", 10, "/aqua"}
+          {"Let's set up Aqua", 10, "/aqua#aqua-default"}
         ] do
       press(view, "next")
       assert has_element?(view, "#walkthrough-title", title)

@@ -80,10 +80,10 @@ defmodule Prima.AgentRef do
   @spec seat_has_brain() :: String.t()
   def seat_has_brain,
     do:
-      "Aqua's file still names a brain of its own, and Aqua now runs on a crew member you " <>
-        "choose, so Aqua can't answer. In Files, open aqua/aqua.md and delete its " <>
+      "Aqua's file still names a brain of its own, and Aqua is now the default crew member, " <>
+        "so Aqua can't answer. In Files, open aqua/aqua.md and delete its " <>
         "`brain_ref`, `program`, `model` and `options` lines, then on " <>
-        "the Aqua page choose the crew member Aqua runs on."
+        "the Aqua page press Make default on the crew member to be your assistant."
 
   @doc """
   The sentence a person reads where the soul's file is refused for an

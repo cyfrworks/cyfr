@@ -68,9 +68,9 @@ defmodule PrismWeb.TipsLive do
 
       <.tip id="aqua" title="Aqua's first answer" athanor_route={@athanor_route}>
         <p>
-          Aqua answers once it runs on a program or a key. On Aqua's page, connect a program
+          Your assistant, Aqua, is the default crew member. On Aqua's page, connect a program
           with its <strong>Set up</strong>
-          or add a key, then press <strong>Run Aqua on</strong> it in the second step.
+          or add a key, then press <strong>Add and make default</strong> in the second step.
         </p>
         <p>
           With no key and no plan of your own, set up OpenCode: its own free models need no key

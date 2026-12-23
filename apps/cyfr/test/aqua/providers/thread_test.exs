@@ -798,7 +798,7 @@ defmodule Aqua.Providers.ThreadTest do
       # the grant first.
       assert said ==
                "Aqua isn't set up yet. On your Aqua page, connect a program or a key, then choose " <>
-                 "what Aqua runs on."
+                 "the default crew member."
     end
 
     test "a send naming no thread joins today's daily thread and answers its id", %{

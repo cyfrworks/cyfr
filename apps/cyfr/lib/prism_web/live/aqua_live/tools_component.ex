@@ -519,7 +519,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
     <div id="aqua-may-use" class="space-y-3">
       <div>
         <p class="mt-0.5 text-label text-text-secondary">
-          These switches bind CYFR's tools and your MCP servers, not a program's own tools or setup.
+          Offered to Aqua and every crew member. These switches bind CYFR's tools and your MCP servers, not a program's own tools or setup.
         </p>
         <p class="mt-0.5 text-label text-text-secondary">
           A program can still reach a host you said no to on a card. To limit that, set its Hosts in Programs, under Settings.

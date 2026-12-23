@@ -14,7 +14,9 @@ defmodule PrismWeb.AquaLive.Section do
   wears is here: the provenance chip a card and a scroll both carry, the
   flash a section shows beside what it changed (a component's flash
   never reaches the page's, so each shows its own), and the notice a
-  press leaves beside its button (`notice/1`).
+  press leaves beside its button (`notice/1`). One step of the page's
+  set-up is here too (`step/1`), the first drawn by the page and the second
+  by its crew.
   """
 
   use Phoenix.Component
@@ -97,6 +99,57 @@ defmodule PrismWeb.AquaLive.Section do
   end
 
   def notice(assigns), do: ~H""
+
+  attr :id, :string, required: true
+  attr :n, :integer, required: true
+  attr :title, :string, required: true
+  attr :explain, :string, required: true
+  attr :done, :boolean, default: false
+  attr :waits, :boolean, default: false
+  attr :holds, :boolean, default: true
+  slot :inner_block, required: true
+
+  @doc """
+  One step of the set-up: its number and name, one line under them, and
+  what it holds, if it holds anything yet. One that `waits` on the step
+  before is not the person's next.
+  """
+  def step(assigns) do
+    ~H"""
+    <section
+      id={@id}
+      data-step={
+        cond do
+          @waits -> "waits"
+          @done -> "done"
+          true -> "open"
+        end
+      }
+      class="@container scroll-mt-6 rounded-lg border border-border-default bg-surface-raised p-5 @3xl:scroll-mt-16"
+    >
+      <div class="flex items-baseline gap-3">
+        <span
+          aria-hidden="true"
+          class="flex h-6 w-6 shrink-0 items-center justify-center self-center rounded-full bg-surface-overlay text-label font-semibold text-text-secondary"
+        >
+          {@n}
+        </span>
+        <div class="min-w-0">
+          <h3 class={[
+            "text-heading font-semibold",
+            if(@waits, do: "text-text-muted", else: "text-text-primary")
+          ]}>
+            <span class="sr-only">Step {@n}: </span>{@title}
+          </h3>
+          <p data-explain class="mt-1 max-w-prose-line text-note text-text-secondary">
+            {@explain}
+          </p>
+        </div>
+      </div>
+      <div :if={@holds} class="mt-4">{render_slot(@inner_block)}</div>
+    </section>
+    """
+  end
 
   @doc "What a provenance state reads as on a card: `{label, classes}`, or nil."
   @spec provenance_label(term()) :: {String.t(), String.t()} | nil

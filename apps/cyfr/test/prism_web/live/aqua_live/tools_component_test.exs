@@ -157,68 +157,35 @@ defmodule PrismWeb.AquaLive.ToolsComponentTest do
     end
 
     # Folded, the part says how it stands and nothing of it is read or
-    # asked; the event an address that names it sends opens it, and never
-    # folds it.
-    test "it is folded with one line that says how it stands, and an address that names it opens it",
+    # asked; what opens it is the browser's, which says so.
+    test "it says Automatic or Manual under its title, open or closed, and is read once opened",
          %{conn: conn} do
       {view, _html} = mount_athanor(conn, "/aqua")
-      stands = ~s(#aqua-permissions [data-test="permissions-stand"])
-      press = ~s(#aqua-permissions [data-test="permissions-press"])
-
-      settled(
-        fn ->
-          texts(view, stands) == ["Automatic: Aqua uses what is switched on without asking."]
-        end,
-        "how it stands"
-      )
-
-      assert has_element?(view, press <> ~s([aria-expanded="false"]), "Open")
+      stands = ~s(#aqua-permissions summary [data-test="section-line"])
+      settled(fn -> texts(view, stands) == ["Automatic"] end, "how it stands")
       refute has_element?(view, "#aqua-may-use")
 
-      for _twice <- 1..2 do
-        render_hook(view, "permissions_open", %{})
-        assert has_element?(view, press <> ~s([aria-expanded="true"]), "Close")
-        assert has_element?(view, "#aqua-may-use #aqua-tools-mode")
-        assert has_element?(view, "#aqua-may-use #aqua-scrolls")
-        # Told once, behind the part's own reads.
-        assert_push_event(view, "part_drawn", %{})
-        refute has_element?(view, "#aqua-permissions [hidden] #aqua-may-use")
-      end
+      for _twice <- 1..2, do: render_hook(view, "permissions_open", %{})
+      assert has_element?(view, "#aqua-may-use #aqua-tools-mode")
+      assert has_element?(view, "#aqua-may-use #aqua-scrolls")
+      assert_push_event(view, "part_drawn", %{})
 
-      assert texts(view, stands) == ["Offered to Aqua and every crew member."]
       view |> element("#aqua-tools-mode-switch") |> render_click()
-
-      # Folded, it stays drawn, so nothing typed or opened in it is lost,
-      # and its line follows what was chosen in it.
-      view |> element(press) |> render_click()
-
-      settled(
-        fn -> texts(view, stands) == ["Manual: Aqua asks first."] end,
-        "the line follows the mode"
-      )
-
-      assert has_element?(view, press <> ~s([aria-expanded="false"]), "Open")
-      assert has_element?(view, "#aqua-permissions [hidden] #aqua-may-use")
+      settled(fn -> texts(view, stands) == ["Manual"] end, "the line follows the mode")
     end
 
-    # The browser may name the part before the page's reads ran. What the
-    # crew's read tells the page draws the steps above the part, so the
-    # browser is told the part stands only after it. The page's callbacks
-    # run here over this process's own mailbox, so the order is the queue's.
-    test "the part an address named is said to stand after what the crew's read draws above it",
-         %{conn: conn} do
+    # The browser may name a part before the page's reads ran. What the
+    # crew's read tells the page draws the steps above the sections, so the
+    # browser is told the page stands only after it.
+    test "the page is said to stand after what the crew's read draws", %{conn: conn} do
       {view, _html} = mount_athanor(conn, "/aqua")
       socket = :sys.get_state(view.pid).socket
 
-      send(self(), :the_crew_is_read)
-      {:noreply, socket} = PrismWeb.AquaLive.handle_event("permissions_open", %{}, socket)
+      send(self(), :what_the_crew_tells_the_page)
+      {:noreply, _socket} = PrismWeb.AquaLive.handle_info(:loaded, socket)
 
-      assert_received :the_crew_is_read
-      send(self(), :what_it_tells_the_page)
-
-      {:noreply, _socket} = hand_on(:reads_out, socket)
-      assert next_of([:what_it_tells_the_page, :drawn]) == :what_it_tells_the_page
-      assert next_of([:what_it_tells_the_page, :drawn]) == :drawn
+      assert next_of([:what_the_crew_tells_the_page, :drawn]) == :what_the_crew_tells_the_page
+      assert next_of([:what_the_crew_tells_the_page, :drawn]) == :drawn
     end
 
     test "S32 with just the second browser added the person can turn it off",
@@ -1083,13 +1050,6 @@ defmodule PrismWeb.AquaLive.ToolsComponentTest do
   defp aqua_updates(ctx) do
     {:ok, decisions} = Arca.DecisionLog.list(Sanctum.Context.actor(ctx), limit: 500)
     Enum.count(decisions, &(&1.tool == "aqua" and &1.action == "update"))
-  end
-
-  # The page's own message, handled as the page would once it is its turn;
-  # none waiting is one the page does not send.
-  defp hand_on(message, socket) do
-    assert_received ^message
-    PrismWeb.AquaLive.handle_info(message, socket)
   end
 
   # The first of `messages` the mailbox holds, in its order.

@@ -19,7 +19,7 @@ defmodule Cyfr.DocsDriftTest do
   @readme Path.join(@repo_root, "README.md")
   @configuration_guide Path.join(@repo_root, "configuration-guide.md")
 
-  test "README's crew sentence says a member is made from the Aqua page's New crew member and Make crew member, the form's own buttons, and offers none by itself" do
+  test "README's crew sentence says a member is made from the Aqua page's New crew member and Add crew member, the form's own buttons, and offers none by itself" do
     doc = SourceTree.read(@readme)
 
     form =
@@ -30,21 +30,22 @@ defmodule Cyfr.DocsDriftTest do
     [sentence] = Regex.run(~r/No crew member ships[^\n]*/, doc)
     assert sentence =~ "**New crew member** opens the form that makes one"
     assert form =~ ~r/phx-click="new_member"[^>]*>\s*New crew member\s*</
-    assert sentence =~ "press **Make crew member**"
-    assert form =~ ~r/type="submit"[^>]*>\s*Make crew member\s*</
+    assert sentence =~ "press **Add crew member**"
+    assert form =~ ~s({if @setup, do: "Add and make default", else: "Add crew member"})
     refute sentence =~ "offers one for each brain"
     refute sentence =~ "+ New crew member"
 
     # The paragraph names the page's controls as the page draws them: a
-    # program row's Set up, the first step by its title, and the second
-    # step's Run Aqua on.
+    # program row's Set up, the two steps by their titles, and the
+    # second's press.
     page = SourceTree.read(Path.join(@repo_root, "apps/cyfr/lib/prism_web/live/aqua_live.ex"))
     [paragraph] = Regex.run(~r/\*\*Set Aqua up\.\*\*[^\n]*/, doc)
     assert paragraph =~ "press **Set up** on OpenCode's row"
     assert paragraph =~ "the first step, **Connect a program or a key**,"
     assert page =~ ~s(title="Connect a program or a key")
-    assert paragraph =~ "press **Run Aqua on OpenCode**"
-    assert page =~ ~r/id="aqua-run-on-press"[^>]*>\s*Run Aqua on \{@chosen\.title\}\s*</
+    assert paragraph =~ "the second step, **Add a crew member**,"
+    assert form =~ ~s(else: "Add a crew member"})
+    assert paragraph =~ "press **Add and make default**"
     refute paragraph =~ "Set up Aqua"
     refute paragraph =~ "tick OpenCode"
   end
