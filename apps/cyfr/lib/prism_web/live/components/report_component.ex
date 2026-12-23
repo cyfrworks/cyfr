@@ -290,14 +290,15 @@ defmodule PrismWeb.ReportComponent do
               >
                 Cancel
               </button>
-              <button
+              <.button
                 type="submit"
-                disabled={@submitting}
-                phx-disable-with="Sending…"
-                class={button_class("danger", "sm")}
+                variant="danger"
+                size="sm"
+                busy={@submitting}
+                busy_label="Sending…"
               >
-                {if @submitting, do: "Sending…", else: "Submit report"}
-              </button>
+                Submit report
+              </.button>
             </div>
           </form>
         </div>

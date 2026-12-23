@@ -657,11 +657,10 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
           aria-checked={to_string(@manual)}
           aria-label="Ask first"
           phx-click="tools_mode_set"
-          phx-disable-with="Saving…"
           phx-value-mode={if @manual, do: "automatic", else: "manual"}
           phx-target={@target}
           class={[
-            "min-w-12 shrink-0 rounded-full px-3 py-1 text-label font-medium [&.phx-click-loading]:animate-pulse",
+            "min-w-12 shrink-0 rounded-full px-3 py-1 text-label font-medium",
             if(@manual,
               do: "bg-work-surface text-status-success hover:bg-surface-overlay",
               else: "bg-surface-overlay text-text-secondary"
@@ -789,6 +788,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
             </span>
             <span class={[
               "ml-1 text-label tabular-nums",
+              @group.state == :asking && "waits",
               if(@group.state in [:silent, :gone, :unread] or @switch[:missing],
                 do: "text-status-warning",
                 else: "text-text-muted"
@@ -906,12 +906,11 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
           data-test={@switch && @switch.event == "browser_set" && "aqua-browser-switch"}
           disabled={is_nil(@switch) and (@group.keys == [] or @group.state == :asking)}
           phx-click={if @switch, do: @switch.event, else: "group_toggle"}
-          phx-disable-with="Saving…"
           phx-value-group={@group.id}
           phx-value-on={to_string(@on != :on)}
           phx-target={@target}
           class={[
-            "min-w-12 shrink-0 rounded-md px-3 py-1 text-label font-medium disabled:cursor-not-allowed disabled:bg-surface-overlay disabled:text-text-muted [&.phx-click-loading]:animate-pulse",
+            "min-w-12 shrink-0 rounded-md px-3 py-1 text-label font-medium disabled:cursor-not-allowed disabled:bg-surface-overlay disabled:text-text-muted",
             cond do
               @on == :on -> "bg-work-surface text-status-success hover:bg-surface-overlay"
               @on == :some -> "bg-work-surface text-status-success"

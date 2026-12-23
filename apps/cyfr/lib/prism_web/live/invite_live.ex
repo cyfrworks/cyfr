@@ -194,7 +194,9 @@ defmodule PrismWeb.InviteLive do
           data-account="invite"
           class="rounded-2xl bg-surface-raised shadow-xl p-6 space-y-4"
         >
-          <p :if={@step == :reading} class="text-note text-text-secondary">Reading the invitation.</p>
+          <p :if={@step == :reading} class="waits text-note text-text-secondary">
+            Reading the invitation.
+          </p>
           <p :if={@error} role="alert" data-test="invite-error" class="text-note text-status-error">
             {@error}
           </p>

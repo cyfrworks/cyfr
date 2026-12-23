@@ -656,7 +656,7 @@ defmodule PrismWeb.LoginLive do
             :if={@checking}
             role="status"
             data-test="answer-checking"
-            class="text-note text-text-secondary text-center"
+            class="waits text-note text-text-secondary text-center"
           >
             Checking what you signed.
           </p>

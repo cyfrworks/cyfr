@@ -225,7 +225,7 @@ defmodule PrismWeb.CompendiumLiveTest do
   end
 
   # The page reads what the athanor holds beside its own process: held in
-  # its query, the read leaves the page answering, with Loading... until
+  # its query, the read leaves the page answering, with Loading… until
   # the read lands.
   test "the page answers while its read of the entries is held", %{
     conn: conn
@@ -260,11 +260,11 @@ defmodule PrismWeb.CompendiumLiveTest do
     assert_receive {:read_held, reader}, @listed_ms
     refute reader == view.pid
 
-    assert render(view) =~ "Loading..."
+    assert has_element?(view, "#page-content .waits", "Loading…")
 
     send(reader, :release)
     html = listed(view)
-    refute html =~ "Loading..."
+    refute has_element?(view, "#page-content .waits", "Loading…")
     assert html =~ "shelf-tool"
 
     Cyfr.Test.Sandbox.end_views()
@@ -287,7 +287,7 @@ defmodule PrismWeb.CompendiumLiveTest do
 
       html = render(view)
       assert html =~ "Removed own-tool 1.0.0."
-      assert html =~ "Loading..."
+      assert has_element?(view, "#page-content .waits", "Loading…")
       refute has_element?(view, row)
 
       release_read(reader)
@@ -318,7 +318,7 @@ defmodule PrismWeb.CompendiumLiveTest do
 
       html = render(view)
       assert html =~ "Reset shelf-tool 1.0.0:"
-      assert html =~ "Loading..."
+      assert has_element?(view, "#page-content .waits", "Loading…")
       refute html =~ "editing locally"
 
       release_read(reader)
@@ -394,7 +394,7 @@ defmodule PrismWeb.CompendiumLiveTest do
 
       assert html =~ "Your session could not be checked just now."
       assert has_element?(view, ~s([data-test="entries-refusal"][role="alert"]))
-      refute html =~ "Loading..."
+      refute has_element?(view, "#page-content .waits", "Loading…")
 
       render_click(view, "filter_kind", %{"kind" => "r"})
       release_read(held_read(view))
@@ -1641,7 +1641,7 @@ defmodule PrismWeb.CompendiumLiveTest do
 
     # A change announced on the bus asks the search again: while it is out
     # its rows stay, with no status and no Pull, and the list shows
-    # Loading... as after the person's own write.
+    # Loading… as after the person's own write.
     test "a search asked again after a change offers no Pull while it is out", %{
       conn: conn,
       ctx: ctx
@@ -1652,7 +1652,7 @@ defmodule PrismWeb.CompendiumLiveTest do
       readers = held_reads(view)
       assert length(readers) == 2
       # The list gives way as it does after the person's own write.
-      assert render(view) =~ "Loading..."
+      assert has_element?(view, "#page-content .waits", "Loading…")
       assert has_element?(view, @row, "shelf-tool")
       refute has_element?(view, ~s(button[phx-click="pull"]))
       refute has_element?(view, @row, "Installed")

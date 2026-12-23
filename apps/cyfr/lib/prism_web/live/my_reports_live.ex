@@ -142,7 +142,7 @@ defmodule PrismWeb.MyReportsLive do
         </button>
       </div>
 
-      <div :if={@loading && @reports == []} class="text-note text-text-muted">Loading…</div>
+      <.live_loading :if={@loading && @reports == []} />
 
       <div
         :if={@error}
@@ -209,15 +209,15 @@ defmodule PrismWeb.MyReportsLive do
       </ul>
 
       <div :if={@has_more} class="text-center">
-        <button
-          type="button"
+        <.button
+          variant="secondary"
+          size="sm"
           phx-click="load-more"
-          disabled={@loading}
-          class={button_class("secondary", "sm")}
+          busy={@loading}
+          busy_label="Loading…"
         >
-          <span :if={@loading}>Loading…</span>
-          <span :if={!@loading}>Load more</span>
-        </button>
+          Load more
+        </.button>
       </div>
 
       <.live_component

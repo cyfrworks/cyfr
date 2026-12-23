@@ -393,7 +393,7 @@ defmodule PrismWeb.ApiKeysLive do
             data-test="api-key-submit-row"
             class="page-bar bg-surface-base flex flex-wrap items-center gap-2"
           >
-            <.button type="submit" disabled={@checked_scopes == []} phx-disable-with="Creating…">
+            <.button type="submit" disabled={@checked_scopes == []}>
               Create key
             </.button>
             <.button type="button" variant="ghost" phx-click="toggle_create">Cancel</.button>
@@ -403,7 +403,7 @@ defmodule PrismWeb.ApiKeysLive do
 
       <%!-- The keys. --%>
       <.card>
-        <div :if={@loading} class="py-8 text-center text-read text-text-muted">Loading...</div>
+        <.live_loading :if={@loading} />
         <p
           :if={!@loading && @keys_unread}
           class="py-8 text-read text-status-error"
