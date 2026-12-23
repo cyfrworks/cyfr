@@ -109,7 +109,6 @@ func startFailed(c *client, err error, why brainwire.Why, words string) error {
 	case errors.Is(err, errEnded):
 		status := 1
 		if c != nil {
-			<-c.p.Done
 			status = max(c.p.Status, 1)
 		}
 		return brainwire.Fail(status, brainwire.WhyEnded, words+": "+err.Error())

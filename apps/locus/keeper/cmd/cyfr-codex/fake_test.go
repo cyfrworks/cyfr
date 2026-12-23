@@ -89,7 +89,9 @@ import (
 // its roots for the process, and is refused while FAKE_ROOTS_REFUSE is set.
 //
 // It never answers the method FAKE_SILENT_ON names, and waits FAKE_SLOW
-// before it reads each line.
+// before it reads each line. Once it has answered config/read it
+// reads nothing more with FAKE_DEAF: `still` does nothing else, `shut` closes
+// its input, and `asking` goes on writing requests of its own.
 //
 // The person's own MCP servers are FAKE_SERVERS' names, and a thread takes
 // one server more, of its own configuration, whose tools it lists on the
@@ -651,6 +653,15 @@ func fakeCodex() int {
 					servers[name] = map[string]any{"command": "npx", "env": map[string]any{"TOKEN": "FAKE-SERVER-CANARY"}}
 				}
 				ok(map[string]any{"config": map[string]any{"model": nil, "mcp_servers": servers}, "origins": map[string]any{}, "layers": nil})
+				if deaf := os.Getenv("FAKE_DEAF"); deaf != "" {
+					if deaf == "shut" {
+						_ = os.Stdin.Close()
+					}
+					for n := 0; deaf == "asking"; n++ {
+						write(map[string]any{"id": n, "method": "currentTime/read", "params": map[string]any{}})
+					}
+					time.Sleep(time.Minute) // sleep-ok: it goes on living, for the driver to end
+				}
 			case m.Method == "mcpServerStatus/list":
 				tools := map[string]any{}
 				for _, name := range thread.tools {

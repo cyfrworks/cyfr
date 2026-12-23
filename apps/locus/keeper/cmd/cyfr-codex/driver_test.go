@@ -1215,6 +1215,44 @@ func TestAStartCodexDoesNotAnswerInTimeEnds(t *testing.T) {
 	}
 }
 
+// Codex that reads nothing more is as one that does not answer: the bound
+// covers a request larger than its input holds, the refusals written back to
+// it, and an input it closed while it goes on living; and a start under way
+// ends with the driver's input.
+func TestAStartCodexDoesNotReadEnds(t *testing.T) {
+	start := map[string]any{"t": "start", "gen": 0, "config": map[string]any{}, "system": strings.Repeat("x", 128<<10), "tools": []any{filesTool}}
+	was := answerWait
+	t.Cleanup(func() { answerWait = was })
+	for _, deaf := range []string{"still", "shut", "asking"} {
+		t.Run(deaf, func(t *testing.T) {
+			t.Setenv("FAKE_DEAF", deaf)
+			answerWait = 300 * time.Millisecond
+			s := startDriver(t)
+			s.expect("hello")
+			began := time.Now()
+			s.send(start)
+			if e := s.next(); e["t"] != "ending" || e["why"] != "unanswered" || time.Since(began) > 2*time.Second {
+				t.Fatalf("the start ends unanswered at its bound, in %s: %v %q", time.Since(began), e, s.stderr.String())
+			}
+			s.exit()
+		})
+	}
+	t.Run("closed", func(t *testing.T) {
+		t.Setenv("FAKE_DEAF", "still")
+		answerWait = time.Hour
+		s := startDriver(t)
+		s.expect("hello")
+		s.send(start)
+		asked := filepath.Join(s.home, "asked")
+		for raw := []byte(nil); !strings.Contains(string(raw), "config/read"); raw, _ = os.ReadFile(asked) {
+			time.Sleep(10 * time.Millisecond) // sleep-ok: polls for the stand-in's own record
+		}
+		if status := s.end(); status != 0 {
+			t.Fatalf("a driver closed while Codex does not read ends: %d", status)
+		}
+	})
+}
+
 // A start whose every answer comes in time goes on past answerWait: a slow
 // one that resumes a thread and reads its posts back is not ended.
 func TestASlowStartThatGoesOnIsNotEnded(t *testing.T) {
