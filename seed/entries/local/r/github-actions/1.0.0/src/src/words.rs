@@ -4,7 +4,7 @@
 //! How runs stand, in sentences, and when that is news.
 
 use crate::exports::api::{Run as Row, Standing, State};
-use crate::github::{Asked, Follow, Found, Run, quoted, short};
+use crate::github::{Asked, Follow, Found, Run, quoted, short, shown};
 
 /// The most workflows a sentence names of one kind, and the most addresses
 /// it is followed by: the longest news is under 4,000 characters by these
@@ -83,7 +83,7 @@ fn none(asked: &Asked, found: &Found) -> String {
             let unlisted = found.unlisted.as_ref();
             format!(
                 "GitHub lists no run of {} for {of}; it lists runs of {}{}.",
-                quoted(workflow),
+                quoted(&shown(workflow)),
                 listed(names, 0, OFFERED),
                 unlisted.map_or(String::new(), |unlisted| format!("; {unlisted}"))
             )
@@ -262,7 +262,7 @@ fn sentence(asked: &Asked, group: &Group, told: Told) -> String {
 fn counted(asked: &Asked, count: usize) -> String {
     let runs = if count == 1 { "run" } else { "runs" };
     match &asked.workflow {
-        Some(workflow) => format!("{count} {runs} of {}", quoted(workflow)),
+        Some(workflow) => format!("{count} {runs} of {}", quoted(&shown(workflow))),
         None => format!("{count} Actions {runs}"),
     }
 }

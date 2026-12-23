@@ -94,10 +94,7 @@ impl Asked {
             Subject::Run(id) => Follow::Run(*id),
         };
         let workflow = workflow.map(|name| name.trim().to_string());
-        if workflow
-            .as_ref()
-            .is_some_and(|name| cut(name, NAME).is_empty())
-        {
+        if workflow.as_ref().is_some_and(|name| shown(name).is_empty()) {
             return Err(Failure::Invalid(
                 "workflow is a workflow's name as GitHub shows it, as Tests".into(),
             ));
@@ -114,17 +111,23 @@ impl Asked {
     pub fn followed(&self) -> String {
         match &self.follow {
             Follow::PullRequest(number) => format!("pull request {number}"),
-            Follow::Branch(branch) => quoted(branch),
+            Follow::Branch(branch) => quoted(&shown(branch)),
             Follow::Commit(commit) => format!("commit {}", short(commit)),
             Follow::Run(id) => format!("run {id}"),
         }
     }
 }
 
-/// A name as a sentence tells it: cut, and in backticks, between which
+/// The whole name of a workflow or a branch as it is shown, cut once: the
+/// mark of a cut is no sign a second one would keep.
+pub fn shown(whole: &str) -> String {
+    cut(whole, NAME)
+}
+
+/// A name `shown` gave, as a sentence tells it: in backticks, between which
 /// Markdown opens no link and reads no sign.
 pub fn quoted(name: &str) -> String {
-    format!("`{}`", cut(name, NAME))
+    format!("`{name}`")
 }
 
 pub fn short(commit: &str) -> &str {
@@ -204,7 +207,7 @@ impl From<Told> for Run {
             _ => State::UnderWay,
         };
         let workflow = told.name.unwrap_or_default().trim().to_string();
-        let name = cut(&workflow, NAME);
+        let name = shown(&workflow);
         Self {
             id: told.id,
             attempt: told.run_attempt.unwrap_or(1),

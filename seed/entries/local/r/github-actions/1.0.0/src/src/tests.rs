@@ -368,7 +368,27 @@ fn with_a_workflow_its_runs_alone_count() {
     );
     let standing = only(&rig, commit(), &long("Linux"));
     assert_eq!(standing.runs.len(), 1, "{}", standing.says);
-    assert!(standing.news.unwrap().contains("` passed in "));
+    // Shown shortened, it keeps the mark that says so, a branch's too.
+    let short = format!("`{}Buil…`", "Build ".repeat(9));
+    let told = format!("{short} passed in python/cpython at 1519d40.");
+    assert_eq!(standing.says, told);
+    assert!(standing.news.unwrap().starts_with(&told));
+    assert_eq!(
+        only(&rig, commit(), &long("Windows")).says,
+        format!(
+            "GitHub lists no run of {short} for commit 1519d40 of python/cpython; it lists runs of {short}."
+        )
+    );
+    let other = Rig::default();
+    other.answer("branch=", &listing(vec![]));
+    let branch = Subject::Branch("b".repeat(61));
+    assert_eq!(
+        look(&other, branch).unwrap().says,
+        format!(
+            "No Actions run yet for `{}…` of python/cpython.",
+            "b".repeat(59)
+        )
+    );
     rig.answer("head_sha=", &now);
 
     // Without a run of that name nothing is news, a failure of another
