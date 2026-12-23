@@ -3224,6 +3224,93 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "new work offers the crew members that can take it, and its thread says whom it runs on",
+         %{conn: conn, athanor: athanor, here: here} do
+      Sanctum.TestContext.key!(here, "r:local.openai", %{"OPENAI_API_KEY" => "sk-test"})
+      actor = Sanctum.Context.actor(here)
+
+      member = fn name, fields ->
+        file = "---\ntitle: #{String.capitalize(name)}\n#{fields}---\n"
+        :ok = Arca.put(actor, Aqua.Files.Path.crew_file(name), file)
+        {:ok, _} = Aqua.Files.Index.sync(here)
+      end
+
+      new_work = fn ->
+        {:ok, pane, _} =
+          live_isolated(conn, PrismWeb.ThreadPaneLive,
+            session: view_session(%{"athanor_id" => athanor.id, "new_work" => true})
+          )
+
+        pane
+      end
+
+      :ok =
+        PrismWeb.ModelCatalog.remember(here.instance, athanor.id, %{
+          "models" => %{"kept" => ["kept-model-1"]}
+        })
+
+      on_exit(fn -> PrismWeb.ModelCatalog.forget(here.instance, athanor.id) end)
+
+      # With one crew member that can take work there is nothing to choose.
+      member.("coder", "program: claude\n")
+      refute has_element?(new_work.(), ~s(select[name="member"]))
+
+      member.("scout", "brain_ref: r:local.openai\nmodel: claude-opus-5-5\n")
+      pane = new_work.()
+      choice = ~s(select[name="member"])
+      assert has_element?(pane, choice <> ~s( option[value=""][selected]), "Claude (default)")
+      assert has_element?(pane, choice <> ~s( option[value="scout"]), "Scout")
+      refute has_element?(pane, choice <> ~s( option[value="coder"]))
+
+      pane |> element("#" <> pane.id <> "-member") |> render_change(%{"member" => "scout"})
+      assert has_element?(pane, choice <> ~s( option[value="scout"][selected]))
+
+      # The one chosen, turned off before the send, is what cannot answer.
+      member.("scout", "brain_ref: r:local.openai\nmodel: claude-opus-5-5\ndisabled: true\n")
+
+      Prima.Test.Wait.wait_until(
+        fn -> render(pane) =~ "Scout cannot take work now. Choose another" end,
+        2_000,
+        "the chosen member turned off"
+      )
+
+      member.("scout", "brain_ref: r:local.openai\nmodel: claude-opus-5-5\n")
+
+      Prima.Test.Wait.wait_until(
+        fn -> render(pane) =~ "Write what you want" end,
+        2_000,
+        "back on"
+      )
+
+      pane |> form("#" <> pane.id <> "-composer", %{"message" => "plan it"}) |> render_submit()
+      assert [%{id: id}] = Threads.list(actor, kind: "workspace")
+      assert {:ok, "scout"} = Aqua.thread_member(here, id)
+
+      # The open thread's menu holds the choice, and its change is the
+      # thread's; the model chosen for the other member's sends is let go.
+      choice = "#" <> pane.id <> "-runs-on select[name=member]"
+      assert has_element?(pane, choice <> ~s( option[value="scout"][selected]), "Scout")
+      model = ~s(form[phx-change="select_model"])
+      pane |> form(model, %{"model" => "kept-model-1"}) |> render_change()
+      assert has_element?(pane, model <> ~s( option[value="kept-model-1"][selected]))
+      pane |> element("#" <> pane.id <> "-member") |> render_change(%{"member" => ""})
+      assert {:ok, nil} = Aqua.thread_member(here, id)
+      assert has_element?(pane, choice <> ~s( option[value=""][selected]), "Claude (default)")
+      assert has_element?(pane, model <> ~s( option[value=""][selected]))
+
+      # Changed elsewhere, Aqua's own doing among them, the menu follows.
+      {:ok, _} =
+        PrismWeb.Ops.call_tool(here, "thread.runs_on", %{"thread" => id, "member" => "scout"})
+
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(pane, choice <> ~s( option[value="scout"][selected])) end,
+        2_000,
+        "the change made elsewhere"
+      )
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a key makes a pane ready without reopening", %{conn: conn, athanor: athanor, here: here} do
       pane = empty_pane(conn, athanor)
       assert render(pane) =~ "has no model yet"

@@ -58,7 +58,8 @@ defmodule Aqua.Files.Agent do
   `Aqua.Loop.Policy`; a switch, like an edit of `tools`, holds from the
   next turn), `disabled`, and `member`, the name of the
   crew member that holds it, whose brain, model and options the soul
-  runs with (`resolve/3`, `seated/2`). A soul file that names a brain, a
+  runs with (`resolve/4`, `seated/2`), but in a thread given a
+  member of its own, which holds it there. A soul file that names a brain, a
   model or options of its own is refused
   (`:seat_has_brain`), with the sentence `Prima.AgentRef.seat_has_brain/0`
   says, and so is a `member` that is not text (`{:member_invalid,
@@ -110,12 +111,13 @@ defmodule Aqua.Files.Agent do
           tools_mode: :automatic | :manual,
           prompt: String.t() | nil,
           member: String.t() | nil,
+          of_thread: boolean(),
           holder: holder() | nil
         }
 
   @typedoc """
-  Who a resolved soul runs on (`seated/2`): the crew member its file
-  names, by name and title, and how that member stands — `:held` when it
+  Who a resolved soul runs on (`seated/2`): the crew member its file, or
+  its thread (`of_thread`), names, by name and title, and how that member stands — `:held` when it
   supplies the soul's brain, `:none` when the file names no one,
   `:invalid` when the name is one no crew member can have
   (`member_name?/1`), `:missing` when no crew file has that name,
@@ -152,8 +154,8 @@ defmodule Aqua.Files.Agent do
   than parsing to something the runtime would have to guess at.
 
   A crew member parsed here is offered nothing; what it is offered is the
-  soul's list (`resolve/3`, `under_soul/2`); a soul parsed here has no
-  brain and no holder, which `resolve/3` gives it (`seated/2`). The list
+  soul's list (`resolve/4`, `under_soul/2`); a soul parsed here has no
+  brain and no holder, which `resolve/4` gives it (`seated/2`). The list
   is kept sorted and without repeats, so a file's tools have one form.
   The soul's body is its prompt; a crew member's `prompt` is nil.
   """
@@ -182,6 +184,7 @@ defmodule Aqua.Files.Agent do
            tools_mode: tools_mode,
            prompt: prompt,
            member: member,
+           of_thread: false,
            holder: nil
          },
          :ok <- check_brain(agent) do
@@ -217,11 +220,20 @@ defmodule Aqua.Files.Agent do
   read as it stands, as the soul's tools are for a crew member, and a
   brain or options moved since the turn started moves the digest the
   turn checks.
+
+  `member` is the crew member the soul's thread names
+  (`Aqua.Tape.thread_member/2`, and from a turn's start the one its
+  options pin), which holds the soul there in place of the one its bytes
+  name; nil for a thread that names none.
   """
-  @spec resolve(Context.t(), String.t(), binary()) :: {:ok, t()} | {:error, term()}
-  def resolve(%Context{} = ctx, name, binary) when is_binary(name) and is_binary(binary) do
+  @spec resolve(Context.t(), String.t(), binary(), String.t() | nil) ::
+          {:ok, t()} | {:error, term()}
+  def resolve(%Context{} = ctx, name, binary, member \\ nil)
+      when is_binary(name) and is_binary(binary) do
     with {:ok, agent} <- parse(name, binary) do
       if AquaPath.soul?(name) do
+        agent = if member, do: %{agent | member: member, of_thread: true}, else: agent
+
         with {:ok, holder} <- holder_read(ctx, agent.member), do: {:ok, seated(agent, holder)}
       else
         with {:ok, {tools, mode}} <- soul_tools(ctx),
@@ -567,7 +579,7 @@ defmodule Aqua.Files.Agent do
 
   @doc """
   One agent by name — the soul or a crew member, whichever the name is —
-  through the overlay union, as it runs (`resolve/3`).
+  through the overlay union, as it runs (`resolve/4`).
   """
   @spec get(Context.t(), String.t()) :: {:ok, t()} | {:error, term()}
   def get(%Context{} = ctx, name) when is_binary(name) do

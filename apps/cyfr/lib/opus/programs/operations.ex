@@ -1941,9 +1941,6 @@ defmodule Opus.Programs.Operations do
   defp brain_refusal(:installing, %{name: name}, _act),
     do: {:conflict, "#{name} is being installed. Try again once that is over."}
 
-  defp brain_refusal(:not_installed, %{name: name}, _act),
-    do: {:conflict, "#{name} is not installed. Install it first."}
-
   defp brain_refusal(reason, %{name: name}, act),
     do: programs_refusal(reason, "#{act_doing(act)} #{name}")
 

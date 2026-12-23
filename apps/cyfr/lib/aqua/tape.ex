@@ -1663,6 +1663,11 @@ defmodule Aqua.Tape do
   def message(%Context{} = ctx, message_id),
     do: Threads.get_message(Sanctum.Context.actor(ctx), message_id)
 
+  @doc "The crew member a thread names for its Aqua, or nil (`Arca.ThreadStorage.workspace_member/2`)."
+  @spec thread_member(Context.t(), String.t()) :: {:ok, String.t() | nil} | {:error, term()}
+  def thread_member(%Context{} = ctx, thread_id),
+    do: Threads.workspace_member(Context.actor(ctx), thread_id)
+
   @doc "The thread a turn belongs to."
   @spec thread(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
   def thread(%Context{} = ctx, thread_id), do: Threads.get(Sanctum.Context.actor(ctx), thread_id)
@@ -1739,10 +1744,15 @@ defmodule Aqua.Tape do
        when is_binary(message_id) do
     turn.agent == Map.get(wanted, :agent) and
       turn.model == Map.get(wanted, :model) and
-      turn.options == encode(Map.get(wanted, :options))
+      asked_options(turn.options) == asked_options(encode(Map.get(wanted, :options)))
   end
 
   defp same_work?(_turn, _wanted, _steer), do: false
+
+  # The options a turn was asked for: the crew member its start pinned
+  # among them is none (`TurnStorage.start/3`).
+  defp asked_options(nil), do: %{}
+  defp asked_options(json), do: json |> Jason.decode!() |> Map.delete("member")
 
   defp encode(nil), do: nil
   defp encode(value), do: Jason.encode!(value)

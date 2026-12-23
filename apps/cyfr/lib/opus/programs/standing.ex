@@ -24,33 +24,55 @@ defmodule Opus.Programs.Standing do
   def state(%{account: nil}), do: "not_known"
   def state(%{account: account}), do: to_string(account)
 
+  @words %{
+    "installing" => "Installing…",
+    "asking" => "Checking…",
+    "install_failed" => "Install failed",
+    "not_installed" => "Not installed",
+    "blocked" => "Cannot run",
+    "outdated" => "Needs an update",
+    "unread_version" => "Cannot tell its version",
+    "no_answer" => "No answer",
+    "not_known" => "Not known yet",
+    "signed_in" => "Ready",
+    "key" => "Key configured",
+    "signed_out" => "Needs sign-in",
+    "not_needed" => "No sign-in needed",
+    "unknown" => "Cannot tell"
+  }
+
   @doc """
-  That state in words: Ready only once the program said signed in, its plan a
-  label. One with no way to say cannot tell, or, when its own sign-in last
-  ended well, says so with the time, between the words before and after it;
-  one that needs no sign-in (`sign_in`, what CYFR ships of its driver) says
-  that instead.
+  A state's word: Ready only once the program said signed in. One with no way
+  to say cannot tell, but one that needs no sign-in (`sign_in`, what CYFR
+  ships of its driver) says that instead.
+  """
+  @spec word(String.t(), :required | :optional) :: String.t()
+  def word("unknown", :optional), do: word("not_needed", :optional)
+  def word(state, _sign_in), do: Map.fetch!(@words, state)
+
+  @doc """
+  A program's state in words: its word, with the plan or the providers it
+  named, or, of one that cannot tell and whose own sign-in last ended well,
+  that with the time, between the words before and after it.
   """
   @spec words(Opus.Brain.known(), :required | :optional) ::
           String.t() | {String.t(), DateTime.t(), String.t()}
   def words(known, sign_in) do
-    case {state(known), known} do
-      {"signed_in", %{plan: plan}} -> labelled("Ready", plan)
-      {"key", %{connections: named}} -> labelled("Key configured", Enum.join(named, ", "))
-      {"signed_out", _known} -> "Needs sign-in"
-      {"not_needed", _known} -> "No sign-in needed"
-      {"unknown", _known} when sign_in == :optional -> "No sign-in needed"
-      {"unknown", %{sign_in_finished: nil}} -> "Cannot tell"
-      {"unknown", %{sign_in_finished: at}} -> {"Sign-in finished at ", at, ""}
-      {"no_answer", _known} -> "No answer"
-      {"not_known", _known} -> "Not known yet"
-      {"asking", _known} -> "Checking…"
-      {"installing", _known} -> "Installing…"
-      {"install_failed", _known} -> "Install failed"
-      {"not_installed", _known} -> "Not installed"
-      {"blocked", _known} -> "Cannot run"
-      {"outdated", _known} -> "Needs an update"
-      {"unread_version", _known} -> "Cannot tell its version"
+    state = state(known)
+    word = word(state, sign_in)
+
+    case {state, known} do
+      {"signed_in", %{plan: plan}} ->
+        labelled(word, plan)
+
+      {"key", %{connections: named}} ->
+        labelled(word, Enum.join(named, ", "))
+
+      {"unknown", %{sign_in_finished: at}} when at != nil and sign_in != :optional ->
+        {"Sign-in finished at ", at, ""}
+
+      _plain ->
+        word
     end
   end
 

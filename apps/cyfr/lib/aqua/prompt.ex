@@ -504,7 +504,8 @@ defmodule Aqua.Prompt do
         "to you. Answer quick things here; open a workspace thread for real work " <>
         "(`workspace.open`). Give that thread a tag only when the person's other threads " <>
         "already carry one that fits it, and a new tag only when they ask for one in their " <>
-        "own words. Send a further ask to one already open with `workspace.open` and its " <>
+        "own words. Name a crew member in its `member` only when the person asks for a thread " <>
+        "to run on one. Send a further ask to one already open with `workspace.open` and its " <>
         "`workspace`.\n\n" <>
         "Nothing of a workspace thread comes back here by itself. From here you see across " <>
         "them: `workspace.list` says how each stands, and `thread.events` and `card.read` with " <>

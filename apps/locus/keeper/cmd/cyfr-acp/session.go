@@ -6,6 +6,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -304,23 +305,6 @@ const (
 	removalWait = 9 * time.Second
 )
 
-// within closes its channel once `wait` has passed or `stop` closes.
-func within(wait time.Duration, stop <-chan struct{}) (<-chan struct{}, func()) {
-	out, done := make(chan struct{}), make(chan struct{})
-	timer := time.NewTimer(wait)
-	go func() {
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-			close(out)
-		case <-stop:
-			close(out)
-		case <-done:
-		}
-	}()
-	return out, func() { close(done) }
-}
-
 // discard removes a session a command made for itself in the folder `cwd`,
 // however the command ended, and says whether the program then shows it
 // gone: by the profile's own removal, once the program that made it has
@@ -328,9 +312,9 @@ func within(wait time.Duration, stop <-chan struct{}) (<-chan struct{}, func()) 
 func (d *driver) discard(o *oneOff, session, cwd string) bool {
 	if d.p.forget != nil {
 		o.close()
-		stop, over := within(removalWait, nil)
+		bound, over := context.WithTimeout(context.Background(), removalWait)
 		defer over()
-		return d.p.forget(d, stop, session) == left{}
+		return d.p.forget(d, bound.Done(), session) == left{}
 	}
 	o.stop, o.wait = nil, cleanupWait
 	if m, err := o.call("session/delete", map[string]any{"sessionId": session}); err != nil || !deletes(m) {

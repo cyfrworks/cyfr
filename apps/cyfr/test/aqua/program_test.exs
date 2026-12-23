@@ -1281,6 +1281,39 @@ defmodule Aqua.ProgramTest do
       assert :completed = Task.await(loop, 30_000)
     end
 
+    test "what Aqua answered on a key while the session was away reaches it once, as Aqua's " <>
+           "own earlier words, and what the session said is not given back to it",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      first = accept!(ctx, thread, row, "first")
+      loop = run(ctx, first)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, first)
+      say(fake, row, accepted(input))
+      say(fake, row, text(first, "msg_0", "The session's own words."))
+      say(fake, row, idle(first, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+
+      _asked = on_api!(ctx, thread)
+      person = Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)
+      missed = @missed <> "#{person}: on the key\n\n[aqua]\nNoted."
+
+      for {text, boot, context} <- [
+            {"what did you say?", "boot-two", [%{"type" => "text", "text" => missed}]},
+            {"and now?", "boot-three", []}
+          ] do
+        turn = accept!(ctx, thread, row, text)
+        loop = run(ctx, turn)
+        post = resumed_to_post!(fake, row, boot)
+        [handed] = inputs(ctx, turn)
+        assert post == posted(handed, turn, text) |> Map.put("context", context) |> with_facts()
+        say(fake, row, accepted(handed))
+        say(fake, row, text(turn, "msg_" <> boot, "Answered."))
+        say(fake, row, idle(turn, [handed.id]))
+        assert :completed = Task.await(loop, 30_000)
+      end
+    end
+
     test "one that joins Aqua's turn as the program answers its last post is carried before " <>
            "the turn ends, and answered in that turn",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
@@ -7155,7 +7188,8 @@ defmodule Aqua.ProgramTest do
             sent_by: "aqua",
             addressee: "planner",
             status: "pending",
-            content: "Price the flights"
+            content: "Price the flights",
+            payload: %{"from_turn" => turn.id}
           }
         })
 
@@ -7241,6 +7275,54 @@ defmodule Aqua.ProgramTest do
   end
 
   describe "a program that says it is signed out" do
+    test "is left out of whom new work may run on until it is signed in, and of no thread that " <>
+           "runs on it",
+         %{conn: conn, ctx: ctx, row: row, fake: fake, user: user} do
+      conn = log_in_user(conn, user, athanor_id: ctx.athanor_id)
+      ctx = %{ctx | origin: :interactive}
+
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(ctx, %{
+          "action" => "create",
+          "name" => "coder",
+          "title" => "Coder",
+          "program" => row.name
+        })
+
+      {:ok, _} = Aqua.Files.Index.sync(ctx)
+      coder = ~s(select[name="member"] option[value="coder"])
+
+      open = fn session ->
+        {:ok, pane, _html} =
+          conn
+          |> CyfrWeb.ConnCase.admitted(ctx.instance)
+          |> live_isolated(PrismWeb.ThreadPaneLive,
+            session:
+              PrismWeb.ConnCase.view_session(Map.put(session, "athanor_id", ctx.athanor_id))
+          )
+
+        pane
+      end
+
+      # One not yet asked stays offered.
+      assert has_element?(open.(%{"new_work" => true}), coder)
+
+      {:ok, %{workspace: id}} =
+        PrismWeb.Ops.call_tool(ctx, "workspace.open", %{"ask" => "write it", "member" => "coder"})
+
+      Scripted.stands!(ctx, row, account: :signed_out)
+      new = open.(%{"new_work" => true})
+      refute has_element?(new, coder)
+      assert has_element?(open.(%{"thread_id" => id}), coder <> "[selected]")
+
+      # Its person signed in: its next status says so, and it is back.
+      asked = Task.async(fn -> Opus.Brain.status(ctx, row.id, row.epoch) end)
+      says = %{"status" => &Scripted.status(&1["id"])}
+      Scripted.drives!(fake, row, fn -> has_element?(new, coder) end, says)
+      assert {:ok, %{account: :signed_in}} = Task.await(asked, 10_000)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     @signed_out "Aqua's program is signed out. Sign it in, or choose another, on the Aqua page."
 
     test "at its start carries no post and keeps no session, and the turn after the sign-in " <>

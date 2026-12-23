@@ -67,6 +67,8 @@ defmodule Aqua.FacadeTest do
     # and hosts, or `:not_shipped`. It reads the seed and the brain's
     # installed release; nothing of a stored key.
     shipped_key: 2,
+    # Whether a brain's program is known signed out; not asked yet is no.
+    signed_out?: 1,
     skill: 2,
     skill_bound: 0,
     steps: 2,
@@ -85,11 +87,15 @@ defmodule Aqua.FacadeTest do
     sync_seeds: 1,
     tell_day: 1,
     thread_canvas: 2,
+    # The crew member a thread names for its Aqua to run on.
+    thread_member: 2,
     thread_state: 3,
     threads: 2,
     today: 1,
     tool_title: 1,
     turn_reachable?: 2,
+    # Why a brain's status takes no job, or `:ready`.
+    unready: 1,
     virtual_tool_catalog: 0,
     wardrobe: 3,
     watch_program: 2,

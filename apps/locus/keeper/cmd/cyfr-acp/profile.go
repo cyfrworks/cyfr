@@ -182,10 +182,6 @@ var opencode = &profile{
 	// masked, and leaves no server of its own running. A client's server
 	// replaces a configured one of its name.
 	binds: binding{servers: []string{"debug", "config", "--standalone"}, names: openCodeServers},
-	// An agent's own rules come after every other, and the last one that
-	// matches wins: this one is denied every tool, whatever the person's
-	// configuration allows. The title is a second request, to a model of
-	// OpenCode's choosing. `.opencode` is read after every folder's own file.
 	// A call of CYFR's is one whose name is, exactly, the name OpenCode
 	// spells for one of the start's tools on CYFR's server (openCodeName);
 	// any other, a person's server's whatever its name, is not.

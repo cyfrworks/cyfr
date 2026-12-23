@@ -1426,7 +1426,7 @@ defmodule Aqua.PromptTest do
       assert Prompt.where(ctx, workspace) ==
                %{kind: :workspace, title: "Moon report", tags: [], ask: "write the moon report"}
 
-      {:ok, tagged} = Arca.ThreadStorage.tag_workspace(actor, id, ["moon", "weekly"])
+      {:ok, tagged} = Arca.ThreadStorage.change_workspace(actor, id, %{tags: ["moon", "weekly"]})
       where = Prompt.where(ctx, tagged)
 
       assert where ==

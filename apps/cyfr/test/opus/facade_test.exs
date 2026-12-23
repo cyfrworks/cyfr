@@ -51,6 +51,7 @@ defmodule Opus.FacadeTest do
     # not answer (`Opus.Programs.Standing`).
     program_state: 1,
     program_unanswered: 1,
+    program_word: 2,
     program_words: 2,
     # What follows a turn's end, after its commit, for the step questions
     # its terminal write closed: Aqua's turn-end sites (`Aqua.Tape`,

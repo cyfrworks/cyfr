@@ -327,9 +327,9 @@ defmodule PrismWeb.AnswersRunsTest do
       Prima.Operation.example_answer(operation, entry, :least)
     end
 
-    # The Set up window of `program` as its page hands it `facts`, its
-    # step `step` answered `answer`, drawn as the window draws it.
-    defp set_up_answered(view, program, facts, step, answer) do
+    # The Set up window of Claude Code, of which nothing is known, its
+    # install answered `answer`, drawn as the window draws it.
+    defp install_answered(view, answer) do
       ctx = assigns(view).context
       myself = %{__changed__: %{}, myself: %Phoenix.LiveComponent.CID{cid: 1}}
       {:ok, socket} = PrismWeb.SetUpComponent.mount(%Phoenix.LiveView.Socket{assigns: myself})
@@ -339,8 +339,8 @@ defmodule PrismWeb.AnswersRunsTest do
           %{
             id: "set-up",
             context: ctx,
-            program: Opus.Programs.Definition.brain(program),
-            facts: facts,
+            program: Opus.Programs.Definition.brain("claude-code"),
+            facts: PrismWeb.SetUpComponent.facts(:ready, nil, nil),
             terminal: nil,
             keys: "/aqua#aqua-keys"
           },
@@ -350,7 +350,11 @@ defmodule PrismWeb.AnswersRunsTest do
       tag = CyfrWeb.ContextGuard.capture(ctx)
 
       {:noreply, socket} =
-        PrismWeb.SetUpComponent.handle_async(step, {:ok, {tag, {:ok, answer}}}, socket)
+        PrismWeb.SetUpComponent.handle_async(
+          {:install, {"claude-code", nil}},
+          {:ok, {tag, {:ok, answer}}},
+          socket
+        )
 
       socket.assigns |> PrismWeb.SetUpComponent.render() |> rendered_to_string()
     end
@@ -393,14 +397,7 @@ defmodule PrismWeb.AnswersRunsTest do
 
     test "Set up's install answered its least answer says what it did",
          %{conn: conn, athanor: athanor} do
-      html =
-        set_up_answered(
-          aqua(conn, athanor),
-          "claude-code",
-          %{},
-          {:install, {"claude-code", nil}},
-          least("upgrade", "versions")
-        )
+      html = install_answered(aqua(conn, athanor), least("upgrade", "versions"))
 
       # Whether it is done is the program's status to say, which follows.
       assert [did] = text(html, ~s([data-test="set-up-did"]))

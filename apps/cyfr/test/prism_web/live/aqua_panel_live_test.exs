@@ -5174,7 +5174,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       # Aqua's own word for it, as a turn of hers gives it.
       {:ok, _} =
-        Arca.ThreadStorage.tag_workspace(Sanctum.Context.actor(me), boxes.id, ["home"])
+        Arca.ThreadStorage.change_workspace(Sanctum.Context.actor(me), boxes.id, %{tags: ["home"]})
 
       wait_until(fn -> {"travel", true, [kyoto.id]} in listed(panel) end)
       tag!(me, kyoto, [])

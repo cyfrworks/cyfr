@@ -239,7 +239,7 @@ defmodule Aqua.Providers.ThreadTest do
            "post is a chain's alone, and the two reads are the person's and a chain's" do
       actions = Tool.definition().annotations.actions
 
-      assert map_size(actions) == 17
+      assert map_size(actions) == 18
       assert %{planes: [:external], consent: :interactive, kind: :write} = actions["reply"]
 
       for {name, spec} <- Map.drop(actions, ["post", "search", "events"]) do
