@@ -594,13 +594,40 @@ func newVMKeeper(t *testing.T) *vmKeeper {
 	go s.writer(c, make(chan struct{}))
 	saved := guestWait
 	t.Cleanup(func() {
+		// No VM's end runs on into the next test, which sets the same clock
+		// and bounds: each is let go as the keeper's sweep lets it.
+		eventually(t, "the test's VMs to be released", func() bool {
+			for _, f := range g.booted() {
+				f.Kill()
+			}
+			s.retryClears()
+			s.finishMachines()
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			for _, m := range s.vms {
+				for ; m != nil; m = m.prev {
+					if (m.booting || m.vm != nil) && !letGo(m) {
+						return false
+					}
+				}
+			}
+			return true
+		})
 		guestWait = saved
 		ln.Close()
-		for _, f := range g.booted() {
-			f.Kill()
-		}
 	})
 	return k
+}
+
+// letGo says whether the keeper let m go, or holds it for what its end
+// left; the keeper's lock is held.
+func letGo(m *machine) bool {
+	select {
+	case <-m.done:
+		return true
+	default:
+		return m.left != nil
+	}
 }
 
 // testLog is where a VM keeper's log goes: standard error with
