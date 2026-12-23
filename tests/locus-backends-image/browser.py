@@ -1404,7 +1404,12 @@ def person(stack, c):
     s.acknowledge()
     before, taken = p.printed, s.taken
     p.send({"t": "req", "id": asked, "win": "thr_long", "op": "read", "args": {}})
-    p.quiet(4, lambda m: False)
+    until = time.monotonic() + 4
+    while time.monotonic() < until:
+        p.read(200)
+        # The server's fences are answered: it stops at one that is not, before its bound.
+        while s.arrived[:1] == b"\xf8" and len(s.arrived) >= 9 + s.arrived[8]:
+            s.pump()
     expect(p.printed - before < TAIL_BYTES and s.taken - taken == SCREEN["in_flight"]
            and [m["seq"] for m in p.inbox if m["t"] == "res" and m["id"] == asked] == [0],
            "with the host acknowledging nothing, the screen stops at its bound, a response after its first chunk, and "
