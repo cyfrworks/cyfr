@@ -95,8 +95,8 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 var errGone = errors.New("the session is gone")
 
 // startFailed ends the driver for a start's step that did not come: `why`
-// and `words`, but for an app-server that never ran, ended or asked the
-// person something.
+// and `words`, but for an app-server that never ran, ended, did not answer
+// in time or asked the person something.
 func startFailed(c *client, err error, why brainwire.Why, words string) error {
 	switch {
 	case errors.Is(err, brainwire.ErrNotStarted):
@@ -104,6 +104,8 @@ func startFailed(c *client, err error, why brainwire.Why, words string) error {
 		return brainwire.Fail(1, brainwire.WhyUnrunnable, "")
 	case errors.Is(err, errAsked):
 		why = brainwire.WhyAsked
+	case errors.Is(err, brainwire.ErrUnanswered):
+		why = brainwire.WhyUnanswered
 	case errors.Is(err, errEnded):
 		status := 1
 		if c != nil {

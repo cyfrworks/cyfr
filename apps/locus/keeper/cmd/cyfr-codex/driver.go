@@ -125,8 +125,8 @@ func newDriver(command []string, c *brainwire.Conn, home string) brainwire.Drive
 
 func (d *driver) Process() *brainwire.Process { return d.h }
 
-// Deadline is none: Codex's answers are bounded by the holder's clock
-// alone.
+// Deadline is none: each answer waited on is bounded where it is read, away
+// from the loop (answerWait), and a turn's by the holder's clock.
 func (d *driver) Deadline() <-chan time.Time { return nil }
 
 // Expired is never called, with no deadline.
@@ -256,7 +256,7 @@ func (d *driver) models(id string) error {
 	failed := func(err error) error {
 		return d.c.Refuse(id, brainwire.Reason("OpenAI Codex did not list its models", []byte(err.Error())))
 	}
-	return d.once(oneOffWait, failed, func(c *client) func() error {
+	return d.once(failed, func(c *client) func() error {
 		listing, refused, err := c.pages("model/list", map[string]any{})
 		if refused != nil {
 			err = errors.New("it refused to list them")

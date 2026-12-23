@@ -88,6 +88,9 @@ import (
 // FAKE_DELETE_DIES ends the process in one. `skills/extraRoots/set` keeps
 // its roots for the process, and is refused while FAKE_ROOTS_REFUSE is set.
 //
+// It never answers the method FAKE_SILENT_ON names, and waits FAKE_SLOW
+// before it reads each line.
+//
 // The person's own MCP servers are FAKE_SERVERS' names, and a thread takes
 // one server more, of its own configuration, whose tools it lists on the
 // socket the stub would; with FAKE_BINDING it says something else of it.
@@ -585,7 +588,11 @@ func fakeCodex() int {
 					log.Close()
 				}
 			}
+			if slow, err := time.ParseDuration(os.Getenv("FAKE_SLOW")); err == nil {
+				time.Sleep(slow) // sleep-ok: the stand-in's own slowness, which the test bounds
+			}
 			switch {
+			case m.Method != "" && m.Method == os.Getenv("FAKE_SILENT_ON"):
 			case m.Method == "" && len(m.ID) > 0:
 				if held, err := os.OpenFile(filepath.Join(os.Getenv("HOME"), "answered"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 					held.Write(append(bytes.TrimSpace(line), '\n'))
