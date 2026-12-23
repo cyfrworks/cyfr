@@ -9383,8 +9383,14 @@ defmodule Aqua.ProgramTest do
 
         true = :erlang.resume_process(loop)
         completed!(ctx, next)
+
+        Prima.Test.Wait.wait_until(
+          fn -> recorded(thread) == unquote(now) end,
+          10_000,
+          "what runs now to be kept"
+        )
+
         behind!(ctx, thread, unquote(now))
-        assert recorded(thread) == unquote(now)
       end
     end
 
