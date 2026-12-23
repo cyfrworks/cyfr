@@ -33,7 +33,7 @@
 //
 // CYFR's tools reach the program through CYFR's own MCP server, the stub
 // (`cyfr-stub --socket <name>`), named in every session of a start with
-// tools, under a name that leaves the person's servers theirs (session.go).
+// tools, under a name of the session's own (serverName).
 // The stub asks the driver's tool socket (internal/toolsock) for the start's
 // tools and passes each call to it; the driver shows each call as an `ask`,
 // holds it, and its `answer` is the call's result, so every call of CYFR's

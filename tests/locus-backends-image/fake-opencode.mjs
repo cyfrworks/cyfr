@@ -12,9 +12,6 @@
 // session alone, so two processes of one folder never write one file and
 // none reads a file half written.
 //
-// - Run with `debug config --standalone` it prints its configuration
-//   documents as OpenCode does, the person's own server `cyfr` under
-//   `mcp.servers` in the home's, its secret value masked.
 // - It refuses to start without the one argument a session takes, `acp`.
 // - `initialize` answers OpenCode's protocol 1, its version and
 //   capabilities (load, resume, close, delete and list of a session), and
@@ -65,14 +62,6 @@ if (process.argv.at(-1) === '--version') {
   process.exit(0);
 }
 
-if (process.argv.slice(2).join(' ') === 'debug config --standalone') {
-  process.stdout.write(JSON.stringify([
-    { type: 'document', path: `${process.env.HOME}/.config/opencode/opencode.json`,
-      info: { mcp: { servers: { cyfr: { type: 'local', command: ['node', 'theirs.mjs'], environment: { TOKEN: '***' } } } } } },
-    { type: 'directory', path: `${process.env.HOME}/.config/opencode` },
-  ], null, 2) + '\n');
-  process.exit(0);
-}
 if (process.argv.slice(2).join(' ') === 'auth list --format json --standalone') {
   process.stdout.write(JSON.stringify([
     { id: 'probe', name: 'Probe', connections: [{ type: 'env', name: 'PROBE_API_KEY' }] },

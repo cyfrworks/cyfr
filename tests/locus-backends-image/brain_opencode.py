@@ -25,9 +25,8 @@ exactly its members.
   at a time and gone after: that it is there, its version, and
   the providers it lists a key of.
 - A start makes a session of OpenCode's own id form with CYFR's server,
-  named `cyfr-2` since the program lists a server of the person's own
-  named `cyfr`, its model and effort set as the session's config options,
-  and `started` names it once the stub has listed the start's tools; the
+  under a name of the session's own, its model and effort set as the
+  session's config options, and `started` names it once the stub has listed the start's tools; the
   session keeps the start's instructions whole, a block for the assistant
   alone, and then the job, in that order, in its first prompt; a post is a
   prompt,
@@ -87,9 +86,8 @@ OWNER = owner_of("brain-opencode")
 HOME = "mcp_brain-opencode"
 FAKE = "fake-opencode.mjs"
 PROGRAM = {"name": "brain", "command": f"cyfr-opencode node /probe/{FAKE}", "env": {}, "home": "kept"}
-# The person's own server `cyfr`, as fake-opencode.mjs lists it, so CYFR's
-# takes the next name.
-RELAY = "cyfr-2"
+# The name CYFR's server takes: made up for a new session, made of its id for one gone on with.
+TOOLS = r"tools tools\.cyfr[0-9a-f]{12}\.files, "
 PREAMBLE = "Your current instructions, in place of any given earlier in this session:\n"
 CANARIES = ("FAKE-STDERR-CANARY", "FAKE-FOLDER-CANARY", "FAKE-SIGNIN-CANARY")
 FILES = {
@@ -243,10 +241,10 @@ def main():
         streamed = "".join(e["delta"] for e in turn if e["t"] == "text")
         said = [e["text"] for e in turn if e["t"] == "said"]
         expect(said and streamed == said[0]
-               and f"session {first}, opened by new, model probe/think, effort medium, mode build, tools tools.{RELAY}.files, "
-                   f"earlier 0, texts {json.dumps(['[assistant] ' + PREAMBLE + SYSTEM, 'say hello'], separators=(',', ':'))}." in said[0],
+               and re.search(f"session {first}, opened by new, model probe/think, effort medium, mode build, " + TOOLS + re.escape(
+                   f"earlier 0, texts {json.dumps(['[assistant] ' + PREAMBLE + SYSTEM, 'say hello'], separators=(',', ':'))}."), said[0]),
                "the reply streams and is said whole; the session runs the start's model and effort, the build mode, "
-               "CYFR's tools through its server under a name the person's own server does not have, and the session "
+               "CYFR's tools through its server, and the session "
                "keeps the instructions whole, for the assistant alone, and then the job, in that order", said)
         expect([(e["name"], e["phase"]) for e in turn if e["t"] == "own"] == [("read", "start"), ("read", "end")],
                "the program's own tool is shown by its name", turn)
@@ -353,8 +351,8 @@ def main():
         expect(resumed == {"t": "started", "session": first, "fresh": False, "held": [], "version": "2.4.1"},
                "the resumed session is the same, and held names none", resumed)
         said = [e["text"] for e in fresh_turn(d, "trn_brain_2", "stp_post_7", "say hello") if e["t"] == "said"]
-        expect(said and f"session {first}, opened by resume, model probe/plain, effort default, mode build, tools tools.{RELAY}.files, "
-                        f"earlier 6, texts {json.dumps(['[assistant] ' + PREAMBLE + SYSTEM, 'say hello'], separators=(',', ':'))}." in said[0],
+        expect(said and re.search(f"session {first}, opened by resume, model probe/plain, effort default, mode build, " + TOOLS + re.escape(
+                   f"earlier 6, texts {json.dumps(['[assistant] ' + PREAMBLE + SYSTEM, 'say hello'], separators=(',', ':'))}."), said[0]),
                "the new process holds the session's history, with the new model, the start's tools and its "
                "instructions as they are now", said)
 

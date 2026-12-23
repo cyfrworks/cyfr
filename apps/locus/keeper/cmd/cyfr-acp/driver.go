@@ -7,8 +7,9 @@ package main
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -121,7 +122,7 @@ type driver struct {
 	harnessCommand []string
 	c              *brainwire.Conn
 	// socketName is the tool socket's name, stub CYFR's MCP server, and
-	// server the name it takes in this start's session (session.go).
+	// server the name it takes in this start's session (serverName).
 	socketName, stub, server string
 	// answerWait, listWait, offerWait and leaveWait are the driver's bounds
 	// (the constants).
@@ -283,7 +284,7 @@ func (d *driver) unlistedAccess() string {
 }
 
 // start holds the start to what the program takes, names CYFR's server
-// beside the person's own where it has tools, and then starts the program
+// where it has tools, and then starts the program
 // and in it the session (begin). A configuration the program cannot honour
 // ends the driver: an access the driver does not list, tools past the
 // profile's budget, tools at a version that cannot keep them apart from the
@@ -312,31 +313,33 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 	}
 	session := str("session")
 	s := &starting{resume: session != "", session: session, system: str("system")}
-	binds := d.p.binds
 	switch {
 	case len(d.tools) == 0:
 		return d.begin(s, "")
-	case binds.servers != nil:
-		return d.apart(func(stop <-chan struct{}) func() error {
-			servers, err := d.personsServers(stop)
-			return func() error {
-				switch {
-				case errors.Is(err, brainwire.ErrNotStarted):
-					// The listing is the program's first run: Spawn has said why
-					// on the driver's standard error.
-					return brainwire.Fail(1, brainwire.WhyUnrunnable, "")
-				case err != nil:
-					return brainwire.Fail(1, brainwire.WhyServersUnlisted, d.p.title+" did not list its MCP servers, so no name for CYFR's could be chosen beside the person's own: "+err.Error())
-				}
-				return d.begin(s, serverFor(servers))
-			}
-		})
-	case binds.prefix == "":
+	case d.p.binds == [3]int{}:
 		return brainwire.Fail(1, brainwire.WhyUnsupported, d.p.title+" has no documented way to keep CYFR's tools apart from the person's own servers")
-	case d.before(binds.from):
-		return brainwire.Fail(1, brainwire.WhyOutdated, fmt.Sprintf("%s %s may hide one MCP server behind another of its name; CYFR's tools need %d.%d.%d or later", d.p.title, d.c.Version(), binds.from[0], binds.from[1], binds.from[2]))
+	case d.before(d.p.binds):
+		return brainwire.Fail(1, brainwire.WhyOutdated, fmt.Sprintf("%s %s may hide one MCP server behind another of its name; CYFR's tools need %d.%d.%d or later", d.p.title, d.c.Version(), d.p.binds[0], d.p.binds[1], d.p.binds[2]))
 	}
-	return d.begin(s, binds.prefix+brainwire.RandomHex(8))
+	return d.begin(s, serverName(session))
+}
+
+// serverName is the name CYFR's server takes in `session`, or in one that has
+// no id yet where it is empty: letters and digits alone, which every program
+// spells as they are. It is made of the session's own id, and so cannot be
+// read in this source, where a folder the person opens could carry a server
+// named after it; and each process that goes on with the session tells the
+// model the same words, which the provider's cache then holds. It is no
+// secret from what ran in the space before: whoever can place a server under
+// a name learned from an earlier run has had their program run as the person
+// already, since Antigravity (1.5.26, 1.6.1) and OpenCode (2.4.1, 2.6.6) each
+// begin a folder's server without asking.
+func serverName(session string) string {
+	if session == "" {
+		session = brainwire.NewUUID()
+	}
+	sum := sha256.Sum256([]byte(session))
+	return "cyfr" + hex.EncodeToString(sum[:6])
 }
 
 // begin starts the program, with the tool socket bound under the server
@@ -823,7 +826,7 @@ func (d *driver) chunk(id, text string) error {
 	d.broken = false
 	d.message = id
 	d.text.WriteString(text)
-	return d.c.EmitText(d.event("text").Set("message", id), "delta", text)
+	return d.c.Stream(d.event("text").Set("message", id), text)
 }
 
 // event is an event of the native turn under way.

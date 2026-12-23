@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -345,11 +346,11 @@ func TestHelloNamesTheProgramsDriverAndAnUnknownNameIsRefused(t *testing.T) {
 	}
 }
 
-// named is the name CYFR's server took in the session, one made up for the
-// process.
+// named is the name CYFR's server took in the session, one that is in no
+// source.
 func named(opened map[string]any) string {
 	name, _ := opened["mcpServers"].([]any)[0].(map[string]any)["name"].(string)
-	if !regexp.MustCompile(`^cyfr-tools-[0-9a-f]{16}$`).MatchString(name) {
+	if !regexp.MustCompile(`^cyfr[0-9a-f]{12}$`).MatchString(name) {
 		return "no name of its own: " + name
 	}
 	return name
@@ -357,7 +358,7 @@ func named(opened map[string]any) string {
 
 // A new session names CYFR's server, the stub on the socket, and its first
 // prompt leads with the instructions as embedded context; a resume in a
-// second process names it anew and leads with that start's
+// second process names it by the session and leads with that start's
 // instructions, and the stub's listing there is that start's tools, a set
 // changed since.
 func TestASessionNamesTheSocketsServerAndAResumeListsTheNewSet(t *testing.T) {
@@ -406,7 +407,7 @@ func TestASessionNamesTheSocketsServerAndAResumeListsTheNewSet(t *testing.T) {
 	}
 	again := regiven["session"].(map[string]any)
 	if named(again) == name {
-		t.Fatalf("each process's server has a name of its own: %s", name)
+		t.Fatalf("a resume names CYFR's server by the session, which the new one had no id of: %s", name)
 	}
 	server[0].(map[string]any)["name"], server[0].(map[string]any)["args"] = named(again), []any{"--socket", r.d.socketName}
 	if !reflect.DeepEqual(again["mcpServers"], server) || again["sessionId"] != session {
@@ -703,19 +704,64 @@ func TestTwoDriversAtOnceEachAnswerTheirOwnSession(t *testing.T) {
 	}
 }
 
+// A program's model is told the name of CYFR's server ahead of the session's
+// words, so every process that goes on with one session gives it the same
+// name, and the provider's cache holds; another session's is its own.
+func TestAResumedSessionKeepsItsServersName(t *testing.T) {
+	for _, p := range []*profile{antigravity, opencode} {
+		t.Run(p.title, func(t *testing.T) {
+			t.Setenv(fakeEnv, "1")
+			if p == opencode {
+				t.Setenv("FAKE_OPENCODE", "1")
+			}
+			names := map[string]string{}
+			for range 2 {
+				home := t.TempDir()
+				t.Setenv("HOME", home)
+				opened := func(session string) (string, string) {
+					s := startDriverWith(t, p, home)
+					s.expect("hello")
+					s.send(startCommand(session, map[string]any{}, filesTool))
+					session = s.expect("started")["session"].(string)
+					name := named(sessionGiven(s, "stp_params")["session"].(map[string]any))
+					s.end()
+					return session, name
+				}
+				session, _ := opened("")
+				_, first := opened(session)
+				if _, second := opened(session); second != first {
+					t.Fatalf("each process of a session names CYFR's server alike: %s, then %s", first, second)
+				}
+				names[session] = first
+			}
+			if of := slices.Compact(slices.Sorted(maps.Values(names))); len(of) != 2 || strings.HasPrefix(of[0]+of[1], "no name") {
+				t.Fatalf("two sessions' servers have two names: %v", names)
+			}
+		})
+	}
+}
+
 // A stub that never lists CYFR's tools fails the start, saying so on the
 // driver's standard error, at the listing's bound.
 func TestAStubThatNeverListsFailsTheStart(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv(fakeEnv, "1")
-	t.Setenv("FAKE_NO_LIST", "1")
-	s := startDriverWith(t, antigravity, home, func(d *driver) { d.listWait = 300 * time.Millisecond })
-	s.expect("hello")
-	s.send(startCommand("", map[string]any{}, filesTool))
-	if status := s.exit(); status != 1 || strings.Contains(s.output(), `"started"`) ||
-		!strings.Contains(s.stderr.String(), "CYFR's tools did not reach Antigravity") {
-		t.Fatalf("no listing ends the driver with its words: %d %q", status, s.stderr.String())
+	for _, c := range []struct {
+		p    *profile
+		fake string
+	}{{antigravity, ""}, {opencode, "1"}} {
+		t.Run(c.p.title, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv(fakeEnv, "1")
+			t.Setenv("FAKE_OPENCODE", c.fake)
+			t.Setenv("FAKE_NO_LIST", "1")
+			s := startDriverWith(t, c.p, home, func(d *driver) { d.listWait = 300 * time.Millisecond })
+			s.expect("hello")
+			s.send(startCommand("", map[string]any{}, filesTool))
+			if status := s.exit(); status != 1 || strings.Contains(s.output(), `"started"`) || s.why() != "unanswered" ||
+				!strings.Contains(s.stderr.String(), "CYFR's tools did not reach "+c.p.title) {
+				t.Fatalf("no listing ends the driver with its words: %d %q", status, s.stderr.String())
+			}
+		})
 	}
 }
 
@@ -741,7 +787,7 @@ func TestOwnToolsAreOwnAndCYFRsCallsAreNot(t *testing.T) {
 		}
 	}
 	var want []string
-	for _, name := range []string{"view_file", "mcp:mine/reverse_text", "other", "mcp:cyfr/files", "mcp:cyfr-tools/files", "call_mcp_tool", "other", "other"} {
+	for _, name := range []string{"view_file", "mcp:mine/reverse_text", "other", "mcp:cyfr/files", "mcp:cyfr0123456789ab/files", "call_mcp_tool", "other", "other"} {
 		want = append(want, name+":start", name+":end")
 	}
 	if !reflect.DeepEqual(seen, want) || strings.Contains(s.output(), "Run m") || strings.Contains(s.output(), "File notes.md") {

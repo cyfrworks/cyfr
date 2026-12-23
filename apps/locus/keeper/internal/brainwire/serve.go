@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -130,6 +131,14 @@ type Conn struct {
 	stands      string
 	refusal     *checked
 	aside       *aside
+
+	// The message whose text streams (Stream), as its event without the
+	// text; when its last line was written; its text that waits, and when
+	// that is due.
+	streaming *Event
+	streamed  time.Time
+	waiting   string
+	due       <-chan time.Time
 }
 
 // NewConn writes the wire's events to out, for the driver `name`.
@@ -137,12 +146,20 @@ func NewConn(name string, out, errOut io.Writer) *Conn {
 	return &Conn{name: name, out: out, ErrOut: errOut, Boot: RandomHex(16)}
 }
 
-// Emit writes one event, once it reads as the wire's.
+// Emit writes one event, once it reads as the wire's, after the streamed
+// text that waits.
 func (c *Conn) Emit(e *Event) error {
+	if err := c.flush(); err != nil {
+		return err
+	}
 	line, err := EncodeEvent(e)
 	if err != nil {
 		return Fail(1, WhyBroken, err.Error())
 	}
+	return c.write(line)
+}
+
+func (c *Conn) write(line []byte) error {
 	if _, err := c.out.Write(append(line, '\n')); err != nil {
 		return Fail(1, WhyBroken, "its output: "+err.Error())
 	}
@@ -152,20 +169,80 @@ func (c *Conn) Emit(e *Event) error {
 // TextCutNote ends a text cut to fit one line of the wire.
 const TextCutNote = "…[CYFR cut this text to fit one line of the wire.]"
 
-// EmitText writes an event carrying text as its member `name`, cut to fit
-// one line when it would not, with a note saying so.
+// EmitText writes an event carrying text as its member `name`, after the
+// streamed text that waits, cut to fit one line when it would not, with a
+// note saying so.
 func (c *Conn) EmitText(e *Event, name, text string) error {
-	full := *e
-	full.members = append(append([]member{}, e.members...), member{name, text})
-	if line, err := EncodeEvent(&full); err == nil && len(line) < MaxLineBytes {
-		return c.Emit(&full)
+	if err := c.flush(); err != nil {
+		return err
+	}
+	return c.writeText(e, name, text)
+}
+
+func (c *Conn) writeText(e *Event, name, text string) error {
+	with := func(text string) *Event {
+		return &Event{members: append(slices.Clip(e.members), member{name, text})}
+	}
+	if line, err := EncodeEvent(with(text)); err == nil && len(line) <= MaxLineBytes {
+		return c.write(line)
 	}
 	room := MaxLineBytes/2 - len(TextCutNote)
 	cut := []rune(text)
 	for len(string(cut)) > room {
 		cut = cut[:len(cut)*3/4]
 	}
-	return c.Emit(e.Set(name, string(cut)+TextCutNote))
+	line, err := EncodeEvent(with(string(cut) + TextCutNote))
+	if err != nil {
+		return Fail(1, WhyBroken, err.Error())
+	}
+	return c.write(line)
+}
+
+const (
+	// gatherWait is how long a message's streamed text waits for more of it,
+	// from its last line on, where nothing else is to be written: each line
+	// costs its readers the same however short it is, and a person sees no
+	// step this small.
+	gatherWait = 50 * time.Millisecond
+	// gatherMax bounds the text that waits: a byte takes at most six in its
+	// line, so no text is cut that would not be alone.
+	gatherMax = MaxLineBytes / 8
+)
+
+// Stream writes a piece of a message's text, `e` its `text` event without
+// the `delta`: at once when it is the message's first or gatherWait has
+// passed since the last, and otherwise with what follows it until then
+// (Serve). Another message's piece and any other event write what waits
+// first, so the wire's order is the driver's.
+func (c *Conn) Stream(e *Event, delta string) error {
+	same := c.streaming != nil && slices.Equal(c.streaming.members, e.members)
+	if !same || len(c.waiting)+len(delta) > gatherMax {
+		if err := c.flush(); err != nil {
+			return err
+		}
+	}
+	if !same {
+		c.streaming, c.streamed = e, time.Time{}
+	}
+	c.waiting += delta
+	left := gatherWait - time.Since(c.streamed)
+	if left <= 0 {
+		return c.flush()
+	}
+	if c.due == nil {
+		c.due = time.After(left)
+	}
+	return nil
+}
+
+// flush writes the streamed text that waits, if any.
+func (c *Conn) flush() error {
+	if c.waiting == "" {
+		return nil
+	}
+	delta := c.waiting
+	c.waiting, c.due, c.streamed = "", nil, time.Now()
+	return c.writeText(c.streaming, "delta", delta)
 }
 
 // Refuse answers the command `id`: it was not written, for `reason`.
@@ -246,6 +323,7 @@ func Serve(c *Conn, d Driver, in io.Reader, stop <-chan os.Signal) int {
 		select {
 		case line, ok := <-commands:
 			if !ok {
+				_ = c.flush()
 				c.stopAside()
 				d.Close()
 				return 0
@@ -253,6 +331,8 @@ func Serve(c *Conn, d Driver, in io.Reader, stop <-chan os.Signal) int {
 			err = c.command(d, line)
 		case <-asideEnded:
 			err = c.asideEnded()
+		case <-c.due:
+			err = c.flush()
 		case line := <-lines:
 			err = d.Line(line)
 		case <-exited:
@@ -262,6 +342,7 @@ func Serve(c *Conn, d Driver, in io.Reader, stop <-chan os.Signal) int {
 		case handed := <-d.Inbox():
 			err = handed()
 		case <-stop:
+			_ = c.flush()
 			c.stopAside()
 			d.Close()
 			return 0

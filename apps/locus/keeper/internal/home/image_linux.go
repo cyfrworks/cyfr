@@ -108,9 +108,10 @@ func CheckImage(path string, uid int) error {
 
 // makeFilesystem runs mke2fs, started by start, as uid on the file at path,
 // uid's, in a process group of its own killed whole past MakeImageWait:
-// ext4, no blocks reserved, its inode tables and journal left to the
-// guest's first mount to initialize, and the file not discarded, so it
-// stays sparse.
+// ext4, no blocks reserved, and the file not discarded. The file was just
+// made and has held nothing, so all of it reads as zero: neither mke2fs nor
+// the guest zeroes its inode tables and journal, and it stays sparse. On a
+// file that held anything they would read what it held.
 func makeFilesystem(path string, uid int, start proc.Start) error {
 	sys := &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	if uid != os.Getuid() {
@@ -118,7 +119,7 @@ func makeFilesystem(path string, uid int, start proc.Start) error {
 	}
 	var out bytes.Buffer
 	err := proc.Run(start, Mke2fs, []string{"mke2fs", "-q", "-F", "-t", "ext4", "-m", "0",
-		"-E", "lazy_itable_init=1,lazy_journal_init=1,nodiscard", path}, []string{}, sys, &out, MakeImageWait, mke2fsOutputWait)
+		"-E", "assume_storage_prezeroed=1,nodiscard", path}, []string{}, sys, &out, MakeImageWait, mke2fsOutputWait)
 	switch {
 	case errors.Is(err, proc.ErrDeadline):
 		return fmt.Errorf("mke2fs did not finish within %s", MakeImageWait)

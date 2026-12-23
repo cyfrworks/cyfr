@@ -20,6 +20,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/cyfr/locus/keeper/internal/toolsock"
 )
 
@@ -87,6 +89,13 @@ import (
 // a removal, by FAKE_DELETE_REFUSE and FAKE_DELETE_FAIL, while
 // FAKE_DELETE_DIES ends the process in one. `skills/extraRoots/set` keeps
 // its roots for the process, and is refused while FAKE_ROOTS_REFUSE is set.
+//
+// It never answers the method FAKE_SILENT_ON names, and waits FAKE_SLOW
+// before it reads each line. Once it has answered config/read it
+// reads nothing more with FAKE_DEAF: `still` does nothing else, `shut` closes
+// its input, and `asking` goes on writing requests of its own. With `full` it
+// answers initialize and reads nothing more, its input already as full as the
+// refusal of one request of its own makes it, and ends once that is closed.
 //
 // The person's own MCP servers are FAKE_SERVERS' names, and a thread takes
 // one server more, of its own configuration, whose tools it lists on the
@@ -585,7 +594,11 @@ func fakeCodex() int {
 					log.Close()
 				}
 			}
+			if slow, err := time.ParseDuration(os.Getenv("FAKE_SLOW")); err == nil {
+				time.Sleep(slow) // sleep-ok: the stand-in's own slowness, which the test bounds
+			}
 			switch {
+			case m.Method != "" && m.Method == os.Getenv("FAKE_SILENT_ON"):
 			case m.Method == "" && len(m.ID) > 0:
 				if held, err := os.OpenFile(filepath.Join(os.Getenv("HOME"), "answered"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 					held.Write(append(bytes.TrimSpace(line), '\n'))
@@ -601,7 +614,16 @@ func fakeCodex() int {
 			case m.Method == "initialize":
 				caps, _ := m.Params["capabilities"].(map[string]any)
 				initialized = caps["experimentalApi"] != true
+				if os.Getenv("FAKE_DEAF") == "full" {
+					size, _ := unix.FcntlInt(os.Stdin.Fd(), unix.F_SETPIPE_SZ, os.Getpagesize())
+					id := strings.Repeat("9", size-1-len(refuseLine(json.RawMessage(`""`), "currentTime/read")))
+					write(map[string]any{"id": id, "method": "currentTime/read", "params": map[string]any{}})
+				}
 				ok(map[string]any{"userAgent": "fake-codex/0.179.0", "codexHome": home})
+				if os.Getenv("FAKE_DEAF") == "full" {
+					_, _ = unix.Poll([]unix.PollFd{{Fd: int32(os.Stdin.Fd())}}, 60_000)
+					return 0
+				}
 			case !initialized:
 				fail(-32600, "fake-codex answers no client of the experimental API")
 			case m.Method == "initialized":
@@ -644,6 +666,15 @@ func fakeCodex() int {
 					servers[name] = map[string]any{"command": "npx", "env": map[string]any{"TOKEN": "FAKE-SERVER-CANARY"}}
 				}
 				ok(map[string]any{"config": map[string]any{"model": nil, "mcp_servers": servers}, "origins": map[string]any{}, "layers": nil})
+				if deaf := os.Getenv("FAKE_DEAF"); deaf != "" {
+					if deaf == "shut" {
+						_ = os.Stdin.Close()
+					}
+					for n := 0; deaf == "asking"; n++ {
+						write(map[string]any{"id": n, "method": "currentTime/read", "params": map[string]any{}})
+					}
+					time.Sleep(time.Minute) // sleep-ok: it goes on living, for the driver to end
+				}
 			case m.Method == "mcpServerStatus/list":
 				tools := map[string]any{}
 				for _, name := range thread.tools {

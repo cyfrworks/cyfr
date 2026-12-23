@@ -62,7 +62,8 @@ func TestTheBridgeIsStartedByTheImagesOwnPaths(t *testing.T) {
 	nodePath = imageNode
 	t.Cleanup(func() { nodePath = was })
 	want := []string{"/usr/local/bin/node", "/opt/cyfr/lib/claude-code/bridge.mjs",
-		"/work/.local/share/cyfr/claude-code/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs"}
+		"/work/.local/share/cyfr/claude-code/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs",
+		"/work/.local/share/cyfr/claude-code/compiled"}
 	if got := bridgeArgv("/work"); !reflect.DeepEqual(got, want) || stubBinary != "/opt/cyfr/bin/cyfr-stub" {
 		t.Fatalf("the bridge is started as %q, its stub %q", got, stubBinary)
 	}

@@ -5,11 +5,7 @@
 
 package main
 
-import (
-	"time"
-
-	"github.com/cyfr/locus/keeper/internal/brainwire"
-)
+import "github.com/cyfr/locus/keeper/internal/brainwire"
 
 // A native session is a Codex thread, which Codex keeps in its own folder
 // and the driver never looks for there: it asks Codex to read, list and
@@ -20,9 +16,6 @@ import (
 // thread's commands ran in, may remain (`leaves`, package drivers). The one
 // file of the driver's own is the record of the thread's instructions
 // (instructions.go).
-
-// oneOffWait bounds a removal's and a listing's app-server.
-const oneOffWait = 150 * time.Second
 
 // forget has Codex delete the thread `session`, and nothing else: another
 // thread, and the sign-in, stay. The thread that runs here is not removed:
@@ -37,7 +30,7 @@ func (d *driver) forget(id, session string) error {
 	failed := func(err error) error {
 		return d.c.Refuse(id, "OpenAI Codex could not be asked to remove the session's thread: "+err.Error()+".")
 	}
-	return d.once(oneOffWait, failed, func(c *client) func() error {
+	return d.once(failed, func(c *client) func() error {
 		refuse := func(why, reason string) func() error {
 			return func() error {
 				if why == "" {

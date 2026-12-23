@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1177,6 +1178,101 @@ func TestAStartWhoseToolsAreNotBoundEndsTheDriver(t *testing.T) {
 				again.exit()
 			}
 		})
+	}
+}
+
+// A start of which Codex leaves any step unanswered ends the driver within
+// answerWait, saying so, whether it starts a thread or goes on with one.
+func TestAStartCodexDoesNotAnswerInTimeEnds(t *testing.T) {
+	s := startDriver(t)
+	session := startFresh(s, map[string]any{})
+	work(s, "stp_work", "trn_1")
+	postText(s, "stp_post", "trn_1", "hello")
+	s.until("idle")
+	s.end()
+	was := answerWait
+	answerWait = 300 * time.Millisecond
+	t.Cleanup(func() { answerWait = was })
+	for _, step := range []struct {
+		method string
+		start  map[string]any
+	}{
+		{"initialize", nil}, {"account/read", nil}, {"config/read", nil}, {"thread/start", nil}, {"mcpServerStatus/list", nil},
+		{"thread/resume", map[string]any{"session": session}},
+		{"thread/turns/list", map[string]any{"session": session, "pending": []any{"stp_post"}}},
+	} {
+		t.Run(step.method, func(t *testing.T) {
+			t.Setenv("FAKE_SILENT_ON", step.method)
+			start := map[string]any{"t": "start", "gen": 0, "config": map[string]any{}, "tools": []any{filesTool}}
+			maps.Copy(start, step.start)
+			again := startDriverIn(t, s.home)
+			again.expect("hello")
+			again.send(start)
+			if status := again.exit(); status != 1 || again.why() != "unanswered" || !strings.Contains(again.stderr.String(), "it did not answer in time") {
+				t.Fatalf("the start ends unanswered, saying why on the standard error: %d %s %q", status, again.output(), again.stderr.String())
+			}
+		})
+	}
+}
+
+// Codex that reads nothing more is as one that does not answer: the bound
+// covers a request larger than its input holds, the refusals written back to
+// it, an input it closed while it goes on living, and the line that follows
+// an answer, whose start has then not come in time though the answer had; and
+// a start under way ends with the driver's input.
+func TestAStartCodexDoesNotReadEnds(t *testing.T) {
+	start := map[string]any{"t": "start", "gen": 0, "config": map[string]any{}, "system": strings.Repeat("x", 128<<10), "tools": []any{filesTool}}
+	was := answerWait
+	t.Cleanup(func() { answerWait = was })
+	for _, deaf := range []string{"still", "shut", "asking", "full"} {
+		t.Run(deaf, func(t *testing.T) {
+			t.Setenv("FAKE_DEAF", deaf)
+			answerWait = 300 * time.Millisecond
+			s := startDriver(t)
+			s.expect("hello")
+			began := time.Now()
+			s.send(start)
+			if e := s.next(); e["t"] != "ending" || e["why"] != "unanswered" || time.Since(began) > 2*time.Second {
+				t.Fatalf("the start ends unanswered at its bound, in %s: %v %q", time.Since(began), e, s.stderr.String())
+			}
+			s.exit()
+		})
+	}
+	t.Run("closed", func(t *testing.T) {
+		t.Setenv("FAKE_DEAF", "still")
+		answerWait = time.Hour
+		s := startDriver(t)
+		s.expect("hello")
+		s.send(start)
+		asked := filepath.Join(s.home, "asked")
+		for raw := []byte(nil); !strings.Contains(string(raw), "config/read"); raw, _ = os.ReadFile(asked) {
+			time.Sleep(10 * time.Millisecond) // sleep-ok: polls for the stand-in's own record
+		}
+		if status := s.end(); status != 0 {
+			t.Fatalf("a driver closed while Codex does not read ends: %d", status)
+		}
+	})
+}
+
+// A start whose every answer comes in time goes on past answerWait: a slow
+// one that resumes a thread and reads its posts back is not ended.
+func TestASlowStartThatGoesOnIsNotEnded(t *testing.T) {
+	s := startDriver(t)
+	session := startFresh(s, map[string]any{})
+	work(s, "stp_work", "trn_1")
+	postText(s, "stp_post", "trn_1", "hello")
+	s.until("idle")
+	s.end()
+	was := answerWait
+	answerWait = 3 * time.Second
+	t.Cleanup(func() { answerWait = was })
+	t.Setenv("FAKE_SLOW", "700ms")
+	again := startDriverIn(t, s.home)
+	again.expect("hello")
+	began := time.Now()
+	again.send(map[string]any{"t": "start", "gen": 0, "config": map[string]any{}, "tools": []any{filesTool}, "session": session, "pending": []any{"stp_post"}})
+	if e := again.expect("started"); fmt.Sprint(e["held"]) != "[stp_post]" || time.Since(began) < answerWait {
+		t.Fatalf("the slow start goes on with the thread and its post, in %s: %v", time.Since(began), e)
 	}
 }
 
