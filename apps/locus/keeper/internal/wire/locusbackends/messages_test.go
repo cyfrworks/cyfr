@@ -149,6 +149,9 @@ func messageWire(t *testing.T, m any) map[string]any {
 			if p.Packs {
 				program["packs"] = true
 			}
+			if p.Shared {
+				program["shared"] = true
+			}
 			programs = append(programs, program)
 		}
 		w["programs"] = programs
@@ -181,6 +184,9 @@ func messageWire(t *testing.T, m any) map[string]any {
 		}
 	case *Send:
 		w["owner"], w["e"], w["session"], w["lines"] = owner(m.Owner), m.E, m.Session, m.Lines
+		if m.Rests {
+			w["rests"] = true
+		}
 	case *Recv:
 		w["owner"], w["e"], w["session"], w["after"], w["max_wait_ms"] = owner(m.Owner), m.E, m.Session, m.After, m.MaxWaitMs
 	case *Input:

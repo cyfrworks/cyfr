@@ -1,6 +1,6 @@
 # CYFR architecture
 
-This document outlines CYFR's architecture in the present tense of its end state, and why. A **Not built yet** line names what the code lacks, so a sentence without one describes the code as built. A sentence belongs here only if it says who owns a thing, who may reach or trust whom, which channel joins two parts, or a guarantee two parts must keep; the rest lives once, in its owner's documentation. Names, directories, binaries and prefixes are in [`README.md`'s glossary](README.md#glossary).
+This document outlines CYFR's architecture in the present tense, and why. A **Not built yet** line names what the code lacks; every other sentence describes it as built. A sentence belongs here only if it says who owns a thing, who may reach or trust whom, which channel joins two parts, or a guarantee two parts must keep; the rest lives once, in its owner's documentation. Names, directories, binaries and prefixes are in [`README.md`'s glossary](README.md#glossary).
 
 ## 1. Purpose and principles
 
@@ -47,7 +47,7 @@ L1  Foundations     Cyfr (Host)  >  Sanctum  >  Arca
 L0  Prima           types, wire shapes, behaviours, pure primitives, the actor
 ```
 
-The order describes dependencies, not a request's path. Codex shares no code with the control plane. Only Host's composition modules (`Cyfr.Application`, `CyfrWeb.Endpoint`, `CyfrWeb.Router`) name the layers above them, beside the boundary catalog (`Cyfr.Boundaries`), which names every module it judges. A new concern goes in the lowest layer whose neighbours do not need it. Builds and scans, not review, keep it so.
+The order describes dependencies, not a request's path. Codex shares no code with the control plane. Only Host's composition modules (`Cyfr.Application`, `CyfrWeb.Endpoint`, `CyfrWeb.Router`) name the layers above them, beside the boundary catalog (`Cyfr.Boundaries`), which names every module it judges. A new concern goes in the lowest layer whose neighbours do not need it.
 
 ## 3. Modules
 
@@ -214,7 +214,7 @@ Guest egress is a HostAPI operation: Opus decides it under the attempt's authori
 
 ### 5.7 Isolation of untrusted processes
 
-Untrusted processes run apart from the control plane, with restricted privileges and bounded resources. Every role process, runner, build and program session runs in its own space: user, network, IPC, pid, mount and cgroup namespaces, ids mapped to themselves, no capability and a filter refusing every namespace and mount; a runner adds one allowing only its own calls. It sees only its own processes, ending with its command, its home and system files, and the image read-only. A runner's space has no route or resolver: its relay is its one way out. Any other has its own loopback and one route, made by the egress guard before the start, held to the island's rules and, for a start naming hosts, to addresses resolved then; the guard answers its names. No space reaches another or has IPv6 egress; each session keeps its start's route. A person's kept programs share one uid, no other person's, and `/work`, trusting one another; each session sees its kept folder alone, uncleaned between sessions. The assistant's browser runs without its engine's sandbox: a page breaking its renderer gets that process: its profile's sign-ins, route and the driver's protocol. Where KVM and memory allow, each person's sessions and disk run in their own VM; the guard allows it their live sessions' reach alone. Its memory follows their use under a ceiling, admitted beside what others' work uses.
+Untrusted processes run apart from the control plane, their resources bounded. Every role process, runner, build and program session runs in its own space: user, network, IPC, pid, mount and cgroup namespaces, ids mapped to themselves, no capability and a filter refusing every namespace and mount; a runner adds one allowing only its own calls. It sees only its own processes, ending with its command, its home and system files, and the image read-only. A runner's space has no route or resolver, only its relay. Any other has a loopback and one route, made by the egress guard before the start, held to the island's rules and, for a start naming hosts, to addresses resolved then; the guard answers its names. None has IPv6 egress or reaches another, save a person's sessions with brains naming no hosts, which share one network, route and `/tmp` until the last ends. A person's kept programs share one uid, no other person's, and `/work`, trusting one another; each session sees its kept folder alone, uncleaned between sessions. The assistant's browser runs without its engine's sandbox: a page breaking its renderer gets its profile's sign-ins, route and the driver's protocol. Where KVM and memory allow, each person's sessions and disk run in their own VM, allowed their live sessions' reach alone. Its memory follows their use under a ceiling, admitted beside others' work.
 
 ### 5.8 Separate meanings
 
@@ -240,7 +240,7 @@ The gate records a decision for every admission but the reads its catalog lists 
 
 ### 6.5 Attempts and outcomes
 
-Each admitted guest's effects are fenced against its durable attempt generation. A crash past a step that is not replay-safe is uncertain, a possibly completed effect replays only under a contract proving it safe, a run's end settles its descendants and a turn's end the runs it started, and every exit releases its attempt's holds and stops its dependents in order.
+Each admitted guest's effects are fenced against its durable attempt generation. A crash past a step that is not replay-safe is uncertain, a possibly completed effect replays only under a contract proving it safe, a run's end settles its descendants and a turn's end the runs it started, and every exit releases its attempt's holds and stops its dependents in order. An answered program waits two minutes for its thread's next turn, without authority, first to give way.
 
 ### 6.6 Revocation bounds
 
@@ -306,6 +306,6 @@ Work runs unattended on what its manifest declares and what its person answered 
 
 ## 12. How the architecture is held
 
-Edges between applications are Mix dependencies. Edges inside `arca`, `sanctum` and `cyfr` are Boundary declarations, which the compiler checks in every build but the test build. The rest is a roster of `Cyfr.Boundaries`, each row with its reason, held by scans of the source and the compiled modules. Seam tests hold actor-first arguments, the markers and the security-read seam. Drift tests hold every derived view to its owner. One set of examples generated from the operation catalog runs through every caller to its owner, comparing what arrived, where it was refused and what it returned, and each owner's tests hold its real answers to their declarations. One vector file per protocol two languages implement is read by a test on every side, and containment suites run the shipped image in each role.
+Edges between applications are Mix dependencies. Edges inside `arca`, `sanctum` and `cyfr` are Boundary declarations, which the compiler checks in every build but the test's. The rest is a roster of `Cyfr.Boundaries`, each row with its reason, held by scans of the source and the compiled modules. Seam tests hold actor-first arguments, the markers and the security-read seam. Drift tests hold every derived view to its owner. One set of examples generated from the operation catalog runs through every caller to its owner, comparing what arrived, where it was refused and what it returned, and each owner's tests hold its real answers to their declarations. One vector file per protocol two languages implement is read by a test on every side, and containment suites run the shipped image in each role.
 
 A change to a principle, a layer edge, a port, a channel or an invariant two or more parts keep changes this document with it.

@@ -78,7 +78,8 @@ type OwnerEpoch struct {
 
 // Program is one program a sync defines. HomeMaxBytes is nil when absent
 // (the homes volume is the only bound), and Hosts nil when absent (public
-// hosts); Home is "scratch" or "kept".
+// hosts); Home is "scratch" or "kept", and Shared a kept one's alone: its
+// sessions share their person's network and temporary files.
 type Program struct {
 	Name         string
 	Command      string
@@ -87,6 +88,7 @@ type Program struct {
 	HomeMaxBytes *uint64
 	Hosts        []string
 	Packs        bool
+	Shared       bool
 }
 
 // ControlMessage is a control message read: a *Hello, *Reconcile, *Sync,
@@ -182,12 +184,15 @@ type Open struct {
 	Packs                                string
 }
 
-// Send writes lines to a run session.
+// Send writes lines to a run session; Rests says its program waits for its
+// next work after them (Prima's text, "A program that waits"), false where
+// absent.
 type Send struct {
 	Owner   OwnerRef
 	E       uint64
 	Session string
 	Lines   []string
+	Rests   bool
 }
 
 // Recv reads a run session's lines after After.
@@ -301,12 +306,13 @@ var (
 		"open":       {"home_id", "rows", "cols", "packs"},
 		"packs_hold": {"home_id"},
 		"packs_put":  {"home_id"},
+		"send":       {"rests"},
 	}
 
 	closeFields     = []string{"version", "owner", "e", "program", "key", "mode", "lifetime"}
 	closeOptional   = []string{"home_id"}
 	programFields   = []string{"name", "command", "env_names", "home"}
-	programOptional = []string{"home_max_bytes", "hosts", "packs"}
+	programOptional = []string{"home_max_bytes", "hosts", "packs", "shared"}
 
 	ownerStates     = []string{"running", "draining"}
 	programStatuses = []string{"idle", "running", "failed"}
@@ -438,7 +444,9 @@ func ReadSession(body []byte) (SessionMessage, *ReadError) {
 			Lifetime: n.lifetime, Digest: digest, Seq: seq, Last: last, Part: c.part(wire["part"])}
 	case "send":
 		session := c.sessionID(wire["session"])
-		m = &Send{Owner: owner, E: e, Session: session, Lines: c.lines(wire["lines"])}
+		lines := c.lines(wire["lines"])
+		_, rests := wire["rests"]
+		m = &Send{Owner: owner, E: e, Session: session, Lines: lines, Rests: rests && c.boolean(wire, "rests", "")}
 	case "recv":
 		session := c.sessionID(wire["session"])
 		after := c.count(wire, "after", "")
@@ -824,6 +832,13 @@ func (c *checker) program(v any, at string) Program {
 			c.fail("invalid_field", p+"packs")
 		}
 		out.Packs = true
+	}
+	// So does one whose sessions share, which keeps its home.
+	if v, present := m["shared"]; present {
+		if v != true || out.Home != "kept" {
+			c.fail("invalid_field", p+"shared")
+		}
+		out.Shared = true
 	}
 	return out
 }

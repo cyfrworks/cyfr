@@ -46,6 +46,10 @@ func TestMain(m *testing.M) {
 	// Under the race detector a process sleeps a second as it exits, which
 	// every stand-in started here would.
 	_ = os.Setenv("GORACE", "atexit_sleep_ms=0")
+	// A space holds its session's processes alone, and here those the tests
+	// start.
+	_ = os.Setenv("CYFR_TEST_SPACE", fmt.Sprint(os.Getpid()))
+	brainwire.Marked = fmt.Sprintf("CYFR_TEST_SPACE=%d", os.Getpid())
 	os.Exit(m.Run())
 }
 
@@ -106,7 +110,7 @@ func startDriverWith(t *testing.T, p *profile, home string, set ...func(*driver)
 	c := brainwire.NewConn(p.name, outW, s.stderr)
 	s.d = newDriver(p, c.Runs(programOf(p), []string{os.Args[0]}, home), c)
 	s.d.offerWait = time.Second
-	s.d.socketName = fmt.Sprintf("cyfr-acp-test-%d-%d", os.Getpid(), sockets.Add(1))
+	s.d.socketName = filepath.Join(os.TempDir(), fmt.Sprintf("cyfr-acp-test-%d-%d", os.Getpid(), sockets.Add(1)))
 	for _, f := range set {
 		f(s.d)
 	}
@@ -738,6 +742,24 @@ func TestAResumedSessionKeepsItsServersName(t *testing.T) {
 				t.Fatalf("two sessions' servers have two names: %v", names)
 			}
 		})
+	}
+}
+
+// The start's bound covers its writing: a program that reads nothing more
+// holds a request larger than its input for no longer than that.
+func TestAStartTheProgramDoesNotReadEnds(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv(fakeEnv, "1")
+	t.Setenv("FAKE_SYSTEM_PROMPT", "1")
+	t.Setenv("FAKE_DEAF", "1")
+	s := startDriverWith(t, antigravity, home, func(d *driver) { d.answerWait = 500 * time.Millisecond })
+	s.expect("hello")
+	start := startCommand("", map[string]any{})
+	start["system"] = strings.Repeat("x", 128<<10)
+	s.send(start)
+	if status := s.exit(); status != 1 || s.why() != "unanswered" {
+		t.Fatalf("the start ends unanswered: %d %s %q", status, s.output(), s.stderr.String())
 	}
 }
 
@@ -1695,7 +1717,7 @@ func TestAListingNotHandedDoesNotStart(t *testing.T) {
 	s.send(startCommand("", map[string]any{}, big))
 	var conn net.Conn
 	for deadline := time.Now().Add(10 * time.Second); conn == nil && time.Now().Before(deadline); {
-		if c, err := net.Dial("unix", "@"+s.d.socketName); err == nil {
+		if c, err := net.Dial("unix", s.d.socketName); err == nil {
 			conn = c
 		}
 	}

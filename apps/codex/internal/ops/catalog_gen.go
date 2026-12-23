@@ -3289,7 +3289,7 @@ func (args *EntryCreateArgs) UnmarshalJSON(data []byte) error {
 
 // EntryDeleteArgs carries arguments for entry.delete.
 type EntryDeleteArgs struct {
-	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (each entry's provenance, and what CYFR ships that is not held here).
 	Reference string `json:"reference"`
 	// What the person was shown goes with the entry (read it with action=removal first): only those registrations are taken, and the standing answers are forgotten only when `answers` is true and no version of the name remains.
 	Shown EntryDeleteArgsShown `json:"shown"`
@@ -3337,7 +3337,7 @@ func (args *EntryDeleteArgsShown) UnmarshalJSON(data []byte) error {
 
 // EntryDeprecateArgs carries arguments for entry.deprecate.
 type EntryDeprecateArgs struct {
-	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (each entry's provenance, and what CYFR ships that is not held here).
 	Reference string `json:"reference"`
 	// Human-readable explanation surfaced to pullers (deprecate/yank). Required for deprecate; optional for yank. Max 256 chars.
 	Reason string `json:"reason"`
@@ -3393,7 +3393,7 @@ func (args *EntryDiscoverArgs) UnmarshalJSON(data []byte) error {
 
 // EntryForkArgs carries arguments for entry.fork.
 type EntryForkArgs struct {
-	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (each entry's provenance, and what CYFR ships that is not held here).
 	Reference string `json:"reference"`
 	// Entry name, lowercase alphanumeric with hyphens (create/fork action)
 	Name Field[string] `json:"name,omitzero"`
@@ -3449,7 +3449,7 @@ func (args *EntryGetBlobArgs) UnmarshalJSON(data []byte) error {
 
 // EntryInspectArgs carries arguments for entry.inspect.
 type EntryInspectArgs struct {
-	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (each entry's provenance, and what CYFR ships that is not held here).
 	Reference string `json:"reference"`
 	// Include README.md content in inspect result (default false)
 	IncludeReadme Field[bool] `json:"include_readme,omitzero"`
@@ -3507,7 +3507,7 @@ func (args *EntryListArgs) UnmarshalJSON(data []byte) error {
 
 // EntryPullArgs carries arguments for entry.pull.
 type EntryPullArgs struct {
-	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (each entry's provenance, and what CYFR ships that is not held here).
 	Reference string `json:"reference"`
 	// Correlation ID for transfer progress events
 	ProgressId Field[string] `json:"progress_id,omitzero"`
@@ -3535,7 +3535,7 @@ func (args *EntryPullArgs) UnmarshalJSON(data []byte) error {
 
 // EntryPushArgs carries arguments for entry.push.
 type EntryPushArgs struct {
-	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (each entry's provenance, and what CYFR ships that is not held here).
 	Reference string `json:"reference"`
 	// OCI registry hostname for push (e.g., ghcr.io)
 	Registry Field[string] `json:"registry,omitzero"`
@@ -3591,7 +3591,7 @@ func (args *EntryReadResourceArgs) UnmarshalJSON(data []byte) error {
 
 // EntryRemovalArgs carries arguments for entry.removal.
 type EntryRemovalArgs struct {
-	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (each entry's provenance, and what CYFR ships that is not held here).
 	Reference string `json:"reference"`
 }
 
@@ -3617,7 +3617,7 @@ func (args *EntryRemovalArgs) UnmarshalJSON(data []byte) error {
 
 // EntryResetArgs carries arguments for entry.reset.
 type EntryResetArgs struct {
-	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (each entry's provenance, and what CYFR ships that is not held here).
 	Reference string `json:"reference"`
 }
 
@@ -3683,7 +3683,7 @@ func (args *EntrySearchArgs) UnmarshalJSON(data []byte) error {
 
 // EntryStatusArgs carries arguments for entry.status.
 type EntryStatusArgs struct {
-	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (each entry's provenance, and what CYFR ships that is not held here).
 	Reference Field[string] `json:"reference,omitzero"`
 }
 
@@ -3709,7 +3709,7 @@ func (args *EntryStatusArgs) UnmarshalJSON(data []byte) error {
 
 // EntryYankArgs carries arguments for entry.yank.
 type EntryYankArgs struct {
-	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
+	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (each entry's provenance, and what CYFR ships that is not held here).
 	Reference string `json:"reference"`
 	// Human-readable explanation surfaced to pullers (deprecate/yank). Required for deprecate; optional for yank. Max 256 chars.
 	Reason Field[string] `json:"reason,omitzero"`
@@ -5355,7 +5355,7 @@ type ProgramsCreateArgsConfig struct {
 	Home Field[string] `json:"home,omitzero"`
 	// A kept home's disk bound in bytes (default: none beyond the homes volume). An update without it keeps what stands; null is the default.
 	HomeMaxBytes Field[*int] `json:"home_max_bytes,omitzero"`
-	// The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host. An update without it keeps what stands; null is the default.
+	// The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. A kept brain with a list no longer shares localhost and /tmp with the person's other programs. Default: every public host. An update without it keeps what stands; null is the default.
 	Hosts Field[*[]string] `json:"hosts,omitzero"`
 }
 
@@ -5785,7 +5785,7 @@ type ProgramsUpdateArgsConfig struct {
 	Home Field[string] `json:"home,omitzero"`
 	// A kept home's disk bound in bytes (default: none beyond the homes volume). An update without it keeps what stands; null is the default.
 	HomeMaxBytes Field[*int] `json:"home_max_bytes,omitzero"`
-	// The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. Default: every public host. An update without it keeps what stands; null is the default.
+	// The program's network list: the only hosts it reaches beside the deployment's private hosts, at most 32 exact hostnames (no wildcard, scheme or port), resolved each time it starts. A name sharing an address with another admits that other. A kept brain with a list no longer shares localhost and /tmp with the person's other programs. Default: every public host. An update without it keeps what stands; null is the default.
 	Hosts Field[*[]string] `json:"hosts,omitzero"`
 }
 
@@ -12432,6 +12432,8 @@ func (value *EntryInspectAnswerDependenciesItemDepKind) UnmarshalJSON(data []byt
 type EntryListAnswer struct {
 	Entries []EntryListAnswerEntriesItem `json:"entries"`
 	Total   Int                          `json:"total"`
+	// Entries that come with CYFR and are not installed here: a name this athanor lacks, or a newer version of one it holds. Pulling its entry_ref installs one
+	Offered []EntryListAnswerOfferedItem `json:"offered"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -12479,13 +12481,10 @@ type EntryListAnswerEntriesItem struct {
 	// ISO 8601
 	InsertedAt string `json:"inserted_at"`
 	// ISO 8601
-	UpdatedAt  string                               `json:"updated_at"`
-	Provenance EntryListAnswerEntriesItemProvenance `json:"provenance"`
-	// Newest first
-	ShippedVersions    []string `json:"shipped_versions"`
-	Superseded         bool     `json:"superseded"`
-	ForkedFrom         *string  `json:"forked_from"`
-	UpstreamSuperseded bool     `json:"upstream_superseded"`
+	UpdatedAt          string                               `json:"updated_at"`
+	Provenance         EntryListAnswerEntriesItemProvenance `json:"provenance"`
+	ForkedFrom         *string                              `json:"forked_from"`
+	UpstreamSuperseded bool                                 `json:"upstream_superseded"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -12521,6 +12520,40 @@ type EntryListAnswerEntriesItemProvenance string
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *EntryListAnswerEntriesItemProvenance) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "bundled", "user", "remote")
+}
+
+type EntryListAnswerOfferedItem struct {
+	// Its reference; pulling it installs it
+	EntryRef string `json:"entry_ref"`
+	// r a reagent, t a tincture
+	Kind      EntryListAnswerOfferedItemKind `json:"kind"`
+	Publisher string                         `json:"publisher"`
+	Name      string                         `json:"name"`
+	Version   string                         `json:"version"`
+	// The newest version installed here, null when none is
+	Held        *string `json:"held"`
+	Description string  `json:"description"`
+	// Whether it is a tincture that is a canvas
+	Canvas bool `json:"canvas"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *EntryListAnswerOfferedItem) UnmarshalJSON(data []byte) error {
+	type fields EntryListAnswerOfferedItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = EntryListAnswerOfferedItem(value)
+	return nil
+}
+
+// EntryListAnswerOfferedItemKind is one of "r", "t".
+type EntryListAnswerOfferedItemKind string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *EntryListAnswerOfferedItemKind) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "r", "t")
 }
 
 // EntryPullAnswer is what entry.pull answers.
@@ -12705,8 +12738,10 @@ func (value *EntryResetAnswerStatus) UnmarshalJSON(data []byte) error {
 
 // EntrySearchAnswer is what entry.search answers.
 type EntrySearchAnswer struct {
-	Entries     []EntrySearchAnswerEntriesItem `json:"entries"`
-	Total       Int                            `json:"total"`
+	Entries []EntrySearchAnswerEntriesItem `json:"entries"`
+	Total   Int                            `json:"total"`
+	// Entries that come with CYFR and are not installed here: a name this athanor lacks, or a newer version of one it holds. Pulling its entry_ref installs one
+	Offered     []EntrySearchAnswerOfferedItem `json:"offered"`
 	LocalCount  Field[Int]                     `json:"local_count,omitzero"`
 	RemoteCount Field[Int]                     `json:"remote_count,omitzero"`
 	Incomplete  Field[bool]                    `json:"incomplete,omitzero"`
@@ -12793,6 +12828,40 @@ func (value *EntrySearchAnswerEntriesItemSource) UnmarshalJSON(data []byte) erro
 	return decodeEnum(data, (*string)(value), "filesystem", "oci")
 }
 
+type EntrySearchAnswerOfferedItem struct {
+	// Its reference; pulling it installs it
+	EntryRef string `json:"entry_ref"`
+	// r a reagent, t a tincture
+	Kind      EntrySearchAnswerOfferedItemKind `json:"kind"`
+	Publisher string                           `json:"publisher"`
+	Name      string                           `json:"name"`
+	Version   string                           `json:"version"`
+	// The newest version installed here, null when none is
+	Held        *string `json:"held"`
+	Description string  `json:"description"`
+	// Whether it is a tincture that is a canvas
+	Canvas bool `json:"canvas"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *EntrySearchAnswerOfferedItem) UnmarshalJSON(data []byte) error {
+	type fields EntrySearchAnswerOfferedItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = EntrySearchAnswerOfferedItem(value)
+	return nil
+}
+
+// EntrySearchAnswerOfferedItemKind is one of "r", "t".
+type EntrySearchAnswerOfferedItemKind string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *EntrySearchAnswerOfferedItemKind) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "r", "t")
+}
+
 // EntryStatusAnswer is what entry.status answers.
 type EntryStatusAnswer struct {
 	Reference Field[string] `json:"reference,omitzero"`
@@ -12808,6 +12877,8 @@ type EntryStatusAnswer struct {
 	// The paths the edits changed
 	Diff    Field[EntryStatusAnswerDiff]          `json:"diff,omitzero"`
 	Entries Field[[]EntryStatusAnswerEntriesItem] `json:"entries,omitzero"`
+	// Entries that come with CYFR and are not installed here: a name this athanor lacks, or a newer version of one it holds. Pulling its entry_ref installs one
+	Offered Field[[]EntryStatusAnswerOfferedItem] `json:"offered,omitzero"`
 	Counts  Field[EntryStatusAnswerCounts]        `json:"counts,omitzero"`
 }
 
@@ -12858,8 +12929,6 @@ func (answer *EntryStatusAnswerDiff) UnmarshalJSON(data []byte) error {
 type EntryStatusAnswerEntriesItem struct {
 	Reference          string                                 `json:"reference"`
 	Provenance         EntryStatusAnswerEntriesItemProvenance `json:"provenance"`
-	ShippedVersions    []string                               `json:"shipped_versions"`
-	Superseded         bool                                   `json:"superseded"`
 	ForkedFrom         *string                                `json:"forked_from"`
 	UpstreamSuperseded bool                                   `json:"upstream_superseded"`
 }
@@ -12881,6 +12950,40 @@ type EntryStatusAnswerEntriesItemProvenance string
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *EntryStatusAnswerEntriesItemProvenance) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "bundled", "user", "remote")
+}
+
+type EntryStatusAnswerOfferedItem struct {
+	// Its reference; pulling it installs it
+	EntryRef string `json:"entry_ref"`
+	// r a reagent, t a tincture
+	Kind      EntryStatusAnswerOfferedItemKind `json:"kind"`
+	Publisher string                           `json:"publisher"`
+	Name      string                           `json:"name"`
+	Version   string                           `json:"version"`
+	// The newest version installed here, null when none is
+	Held        *string `json:"held"`
+	Description string  `json:"description"`
+	// Whether it is a tincture that is a canvas
+	Canvas bool `json:"canvas"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *EntryStatusAnswerOfferedItem) UnmarshalJSON(data []byte) error {
+	type fields EntryStatusAnswerOfferedItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = EntryStatusAnswerOfferedItem(value)
+	return nil
+}
+
+// EntryStatusAnswerOfferedItemKind is one of "r", "t".
+type EntryStatusAnswerOfferedItemKind string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *EntryStatusAnswerOfferedItemKind) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "r", "t")
 }
 
 type EntryStatusAnswerCounts struct {

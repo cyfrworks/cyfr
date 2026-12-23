@@ -19,6 +19,10 @@ const (
 	// StaleAfter is how long a place may go without a reading before it is
 	// charged no less than its last charge.
 	StaleAfter = 3 * time.Second
+	// GiveWayFor is how long after it was first asked to give way work is
+	// waited for, on the host or in a VM, before other work is asked in its
+	// place.
+	GiveWayFor = 10 * time.Second
 )
 
 // Class is what a kind is charged and bounded as.

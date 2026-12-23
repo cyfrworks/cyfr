@@ -127,8 +127,8 @@ func TestAVMDoesNotEndIdleWhileItsLastSessionLeavesIt(t *testing.T) {
 	k.disk(t, "ath_a", "vlt_a1")
 	id, _ := k.session(t, "s1", "ath_a", "vlt_a1", nil)
 	m := k.machineOfAthanor("ath_a")
+	moveClock(t, 2*time.Hour)
 	k.s.mu.Lock()
-	m.idleSince = now().Add(-2 * time.Hour)
 	sp := k.s.spawns[id]
 	k.s.mu.Unlock()
 	// The release is held where its session leaves the VM's sessions, at
@@ -166,7 +166,7 @@ func TestAVMDoesNotEndIdleWhileItsLastSessionLeavesIt(t *testing.T) {
 	k.expect(t, "released")
 	k.s.endIdleMachines()
 	k.s.mu.Lock()
-	idle := now().Sub(m.idleSince)
+	idle := k.s.ledger.RestsFor(m.entry, now())
 	k.s.mu.Unlock()
 	if ending() || idle > time.Minute {
 		t.Fatalf("after its last session left, the VM ended %t, idle for %s: its idle time starts as that session leaves", ending(), idle)
@@ -185,9 +185,7 @@ func TestAHeldVMEndsNotIdleAndRestsFromItsOperationsEnd(t *testing.T) {
 	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: id, GraceMs: &ms})
 	k.expect(t, "released")
 	m := k.machineOfAthanor("ath_a")
-	k.s.mu.Lock()
-	m.idleSince = now().Add(-2 * time.Hour)
-	k.s.mu.Unlock()
+	moveClock(t, 2*time.Hour)
 	open := gateResets(t, k)
 	go k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeReset, ID: "r1", Home: "vlt_a1", Athanor: "ath_a"})
 	guestAsked(t, k, protocol.TypeHomeReset)

@@ -73,7 +73,7 @@ HOME, OTHER_HOME = "mcp_brain-claude-code", "mcp_brain-claude-other"
 FAKE = "/probe/fake-claude.mjs"
 SDK = "@anthropic-ai/claude-agent-sdk"
 CLAUDE = ".local/bin/claude"
-PROGRAM = {"name": "brain", "command": "cyfr-claude-code claude", "env": {}, "home": "kept", "packs": True}
+PROGRAM = {"name": "brain", "command": "cyfr-claude-code claude", "env": {}, "home": "kept", "shared": True, "packs": True}
 # Rows whose program is not Claude Code, or is not there.
 WRONG = {"nowhere": "/probe/no-such-claude", "another": "/bin/true"}
 CANARIES = ("FAKE-STDERR-CANARY", "FAKE-FOLDER-CANARY", "FAKE-SIGNIN-CANARY", "FAKE-ACCOUNT-CANARY")
@@ -228,7 +228,7 @@ def main():
         expect(c.hello()[0] == 200, "the backends service is greeted")
         wrong = [{**PROGRAM, "name": name, "command": f"cyfr-claude-code {command}"} for name, command in WRONG.items()]
         for owner in (OWNER, OTHER):
-            status, synced, _ = c.sync(owner, [PROGRAM, probe(home="kept"), *wrong])
+            status, synced, _ = c.sync(owner, [PROGRAM, probe(home="kept", shared=True), *wrong])
             expect(status == 200, "an owner of the brain row, kept, is synced", synced)
 
         # ————— no session without the SDK, which an update fetches —————

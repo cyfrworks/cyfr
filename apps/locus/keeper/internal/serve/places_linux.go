@@ -203,7 +203,7 @@ func (s *server) ending(sp *spawn) {
 // each VM's ask for memory is answered (tendMemory),
 // each place admitted is answered `placed` with its spawn's memory bound,
 // each start refused is freed and answered `no_memory` with what holds the
-// memory, and each idle runner asked to give way is named to its role. No
+// memory, and each work at rest asked to give way is named to its role. No
 // step waits for a line to be written: a client that stops reading holds
 // only its own lines.
 func (s *server) admit(ev admission.Events) {
@@ -265,7 +265,7 @@ func heldOf(h admission.Held) protocol.Held {
 }
 
 // admitTick is the admission's second: starts admitted as room came,
-// those that waited their time refused, idle runners asked to give way.
+// those that waited their time refused, work at rest asked to give way.
 // A second in which uses went uncounted, every counter held, logs their
 // count alone: no athanor, subject or role of theirs.
 func (s *server) admitTick() {
@@ -314,6 +314,42 @@ func (s *server) handleAssign(c *client, req *protocol.Request) {
 		return
 	}
 	s.send(c, protocol.NewError(req.ID, "", protocol.CodeBadRequest))
+}
+
+// handleRest makes the session of a place work at rest, or work again
+// (admission's Rest). The guest of a session in a person's VM, whose own
+// keeper admits by the same rule, has it with the next reading of the session
+// (readGuest). It answers nothing.
+func (s *server) handleRest(c *client, req *protocol.Request) {
+	s.mu.Lock()
+	s.placeRests(c, req)
+	s.mu.Unlock()
+	s.drain(c)
+}
+
+// placeRests applies what req says of its place's program; s.mu is held.
+func (s *server) placeRests(c *client, req *protocol.Request) {
+	if p := c.places[req.Place]; p != nil && p.spawn != nil && req.Rests != nil {
+		s.admit(s.ledger.Rest(p.entry, *req.Rests, now()))
+	}
+}
+
+// guestGivesWay passes to a session's role its guest's keeper's ask that it
+// give way: the person's own VM is short of room.
+func (s *server) guestGivesWay(l *guestLink, place string) {
+	l.mu.Lock()
+	sessions := make([]*spawn, 0, len(l.spawns))
+	for _, sp := range l.spawns {
+		sessions = append(sessions, sp)
+	}
+	l.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, sp := range sessions {
+		if sp.guestPlace == place {
+			sp.client.queue(protocol.NewGiveWay(sp.place))
+		}
+	}
 }
 
 // What a spawn's claim of its place came to.
@@ -382,9 +418,11 @@ func (s *server) madeIn(id string, sp *spawn) {
 
 // handleMeasure answers whose a place is, its last reading and that
 // reading's age, from what the reader stored: it never reads a group itself.
+// What it says of the place's program is a rest's word.
 func (s *server) handleMeasure(c *client, req *protocol.Request) {
 	var reply any = protocol.NewError(req.ID, "", protocol.CodeUnmeasured)
 	s.mu.Lock()
+	s.placeRests(c, req)
 	if p := c.places[req.Place]; p != nil && !p.readAt.IsZero() {
 		reply = protocol.NewMeasured(req.ID, p.whose, p.reading, uint64(now().Sub(p.readAt).Milliseconds()))
 	}
@@ -443,7 +481,9 @@ func (s *server) reader(stop <-chan struct{}) {
 // came before its open of memory.stat or between its open and its read: a
 // goroutine is left behind its spawn only by a read that never returns,
 // which the kernel's cgroup files do not do, so only a test's gate that
-// stays closed leaves one. It answers a wait for the reads it started,
+// stays closed leaves one. The process that holds the network a person's
+// sessions share is read with the one of them of the lowest number, so
+// what it holds is charged to the person and to the pool, once. It answers a wait for the reads it started,
 // which the reader does not wait for.
 func (s *server) read() (wait func()) {
 	// The seams are read here, on the caller's goroutine, which a test that
@@ -451,8 +491,12 @@ func (s *server) read() (wait func()) {
 	use, clock := readUse, now
 	s.mu.Lock()
 	due := make([]*spawn, 0, len(s.spawns)+len(s.unremoved))
+	holders := map[*spawn]*cgroup.Group{}
 	for _, sp := range s.spawns {
 		due = append(due, sp)
+		if h := sp.shared; h != nil && h.lowest() == sp {
+			holders[sp] = h.group
+		}
 	}
 	for sp := range s.unremoved {
 		due = append(due, sp)
@@ -506,6 +550,11 @@ func (s *server) read() (wait func()) {
 			got, err := use(sp.group)
 			if err != nil {
 				return
+			}
+			if holder := holders[sp]; holder != nil {
+				if held, err := use(holder); err == nil {
+					got.Bytes += held.Bytes
+				}
 			}
 			at := clock()
 			s.mu.Lock()

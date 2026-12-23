@@ -58,7 +58,8 @@ var maxMeasured = 2_000_000
 var ErrUnmeasured = errors.New("the home was not walked whole")
 
 // HelperSpec is what the keeper hands `cyfr-locus home`: the op, the path
-// of a home on a person's disk (<root>/<a>/programs/<id>) and the uid it
+// of a home on a person's disk (<root>/<a>/programs/<id>), or for a removal
+// of a folder of its temporary files (<root>/<a>/tmp/<id>), and the uid it
 // runs as, which is the disk's.
 type HelperSpec struct {
 	Op   string `json:"op"`
@@ -66,8 +67,8 @@ type HelperSpec struct {
 	UID  int    `json:"uid"`
 }
 
-// Validate checks a known op, a clean absolute path of a home on a disk,
-// and a non-root uid.
+// Validate checks a known op, a clean absolute path of a home on a disk, or
+// of a folder of temporary files to remove, and a non-root uid.
 func (s HelperSpec) Validate() error {
 	if s.Op != OpMake && s.Op != OpMeasure && s.Op != OpReset && s.Op != OpRemove {
 		return fmt.Errorf("op %q is not %s, %s, %s or %s", s.Op, OpMake, OpMeasure, OpReset, OpRemove)
@@ -75,8 +76,11 @@ func (s HelperSpec) Validate() error {
 	if !filepath.IsAbs(s.Path) || filepath.Clean(s.Path) != s.Path {
 		return fmt.Errorf("path %q is not clean and absolute", s.Path)
 	}
-	disk := filepath.Dir(filepath.Dir(s.Path))
-	if err := (Kept{Root: filepath.Dir(disk)}).ValidateHome(s.Path, filepath.Join(disk, WorkDir)); err != nil || filepath.Dir(disk) == "/" {
+	disk, at := filepath.Dir(filepath.Dir(s.Path)), s.Path
+	if s.Op == OpRemove && filepath.Dir(at) == filepath.Join(disk, SharedDir) {
+		at = filepath.Join(disk, ProgramsDir, filepath.Base(at))
+	}
+	if err := (Kept{Root: filepath.Dir(disk)}).ValidateHome(at, filepath.Join(disk, WorkDir)); err != nil || filepath.Dir(disk) == "/" {
 		return fmt.Errorf("path %q is not a home on a disk", s.Path)
 	}
 	if s.UID <= 0 {
@@ -91,8 +95,9 @@ func (s HelperSpec) Validate() error {
 // the bytes the home holds to the result pipe, counting each entry's
 // allocated blocks and never following a symbolic link, zero for a home
 // not made; `reset` removes the home and makes it again empty; `remove`
-// removes the home. Neither of the last two touches the disk's other homes
-// or its work folder. Nothing it reads is logged.
+// removes the home, or the folder of temporary files. Neither of the last two
+// touches the disk's other homes or its work folder. Of what it reads it logs
+// the name alone of the first entry a removal could not take.
 func HelperMain() int {
 	log := logx.New("cyfr-locus")
 	data, err := io.ReadAll(io.LimitReader(os.NewFile(HelperSpecFD, "spec"), 4096))

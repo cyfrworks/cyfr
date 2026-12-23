@@ -23,13 +23,6 @@ import (
 // (4742 fail 5, breaks R3, R4, R6, R7, R10 and R13): each test fails
 // without the behaviour it names.
 
-// idleLongAgo sets m's idle clock an hour back, as a VM at rest that long.
-func (k *vmKeeper) idleLongAgo(m *machine) {
-	k.s.mu.Lock()
-	m.idleSince = now().Add(-time.Hour)
-	k.s.mu.Unlock()
-}
-
 // The idle clock starts again at a VM's last session's release (R3): a VM
 // booted long ago whose one session is released now is not idle past its
 // bound.
@@ -39,7 +32,7 @@ func TestTheIdleClockStartsAtTheLastSessionsRelease(t *testing.T) {
 	k.disk(t, "ath_a", "vlt_a1")
 	id, _ := k.session(t, "s1", "ath_a", "vlt_a1", nil)
 	m := k.machineOfAthanor("ath_a")
-	k.idleLongAgo(m)
+	moveClock(t, time.Hour)
 	ms := int64(0)
 	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: id, GraceMs: &ms})
 	k.expect(t, "released")
@@ -71,13 +64,14 @@ func TestAVMAPlaceNamesIsNotEndedAtRest(t *testing.T) {
 	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeDrop, Place: "p-s1"})
 	k.place(t, "p-s2", "ath_a")
 	m := k.machineOfAthanor("ath_a")
-	k.idleLongAgo(m)
+	moveClock(t, time.Hour)
 	k.s.endIdleMachines()
 	k.s.giveWay(m)
 	if endBegun(k, m) {
 		t.Fatal("a VM a waiting place of its person names was ended at rest")
 	}
 	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeDrop, Place: "p-s2"})
+	moveClock(t, time.Hour)
 	k.s.endIdleMachines()
 	vmEventually(t, "the VM's end once no place names it", k.guest.booted()[0].ended)
 }

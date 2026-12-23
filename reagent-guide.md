@@ -122,10 +122,11 @@ The fastest way to start is `cyfr new`, which creates the version directory, the
 ```bash
 cyfr new reagent my-api
 cyfr new tincture stock-dashboard                # vanilla HTML/JS/CSS
-cyfr new tincture stock-chart --template react   # React + Vite (requires build step)
+cyfr new tincture stock-chart --template react   # React, built by Vite
+cyfr new tincture stock-chart --template vite    # HTML, JS and CSS, built by Vite
 ```
 
-This creates everything under `data/athanors/{athanor}/entries/local/{kind}/{name}/0.1.0/` (the `entry` tool's `create`, with `kind` `r` or `t`). Use `--version` to override the default version. A vanilla tincture gets `index.html`, `app.js`, `style.css` and the card pieces, `cards.js`; a React tincture gets `package.json`, `tsconfig.json`, `vite.config.ts`, `src/App.tsx`, the card pieces, `src/cards.js`, and a manifest with a `build` field. A reagent gets `cyfr-manifest.json` and its crate: `src/Cargo.toml`, `src/src/lib.rs`, CYFR's WIT under `src/wit/deps/cyfr-host/`, and `src/wit/world.wit`, whose world exports one plain-named interface with one example function, `api#greet`:
+This creates everything under `data/athanors/{athanor}/entries/local/{kind}/{name}/0.1.0/` (the `entry` tool's `create`, with `kind` `r` or `t`). Use `--version` to override the default version. A vanilla tincture gets `index.html`, `app.js`, `style.css` and the card pieces, `cards.js`; a Vite one gets `package.json`, `vite.config.js`, `src/main.js`, `src/style.css`, the card pieces and a manifest with a `build` field; a React tincture gets `package.json`, `tsconfig.json`, `vite.config.ts`, `src/App.tsx`, the card pieces, `src/cards.js`, and a manifest with a `build` field. A reagent gets `cyfr-manifest.json` and its crate: `src/Cargo.toml`, `src/src/lib.rs`, CYFR's WIT under `src/wit/deps/cyfr-host/`, and `src/wit/world.wit`, whose world exports one plain-named interface with one example function, `api#greet`:
 
 ```wit
 package local:reagent;
@@ -171,7 +172,6 @@ crate-type = ["cdylib"]
 [dependencies]
 wit-bindgen = { version = "=0.64.0", default-features = false, features = ["macros", "realloc", "async", "std"] }
 futures = "0.3.31"
-serde_json = "1.0"
 
 [profile.release]
 opt-level = "s"
@@ -180,7 +180,7 @@ codegen-units = 1
 strip = true
 ```
 
-It names no world: `src/lib.rs` does, in `wit_bindgen::generate!`. wit-bindgen's `async` feature generates the Component Model's native async calls, and `futures` joins them. A crate may add dependencies of its own (the shipped http reagent adds `htmd` and `base64`), each pinned by its `Cargo.lock`. The builder uses a crate's own `Cargo.toml`, and this template only when the source carries none.
+It names no world: `src/lib.rs` does, in `wit_bindgen::generate!`. wit-bindgen's `async` feature generates the Component Model's native async calls, and `futures` joins them. A crate may add dependencies of its own (`serde_json` for JSON, as the example of children below uses; the shipped http reagent adds `htmd` and `base64`), each pinned by its `Cargo.lock`. The builder uses a crate's own `Cargo.toml`, and this template only when the source carries none.
 
 ### The World
 
@@ -429,7 +429,7 @@ The run's ceiling, under the platform's: a run reaches what `caps` declares and 
 | `egress.methods` | string[] | HTTP methods (e.g. `["GET", "POST"]`) |
 | `egress.schemes` | string[] | URL schemes. Omitted = `["https"]` |
 | `egress.private_ips` | string[] | Private IPs/CIDRs to reach (SSRF exception; `169.254.0.0/16` always blocked) |
-| `storage.paths` | string[] | Storage paths for `cyfr:host/storage`. `"data/"` is the reagent-private scope; `"entries/"` reaches the athanor's real entry trees (a write edits a file of an existing version directory in place, in its current revision, against the storage cap; a version directory is made by scaffold, pull, fork or publish, never by a write) — declare it only when the reagent genuinely manages entries. Writes land only under `local/`: pulled publishers are fork-to-modify, refused at the boundary. A `local/` write is code-mutation power — a rewrite re-registers on the next scan and runs at the same version |
+| `storage.paths` | string[] | Storage paths for `cyfr:host/storage`. `"data/"` is the athanor's open space, which every reagent that declares it shares, so keep to a folder named for yours (`"data/my-reagent/"`); `"entries/"` reaches the athanor's real entry trees (a write edits a file of an existing version directory in place, in its current revision, against the storage cap; a version directory is made by scaffold, pull, fork or publish, never by a write) — declare it only when the reagent genuinely manages entries. Writes land only under `local/`: pulled publishers are fork-to-modify, refused at the boundary. A `local/` write is code-mutation power — a rewrite re-registers on the next scan and runs at the same version |
 | `storage.actions` | string[] | Storage actions (`read`, `write`, `append`, `list`, `delete`, `exists`) |
 | `tools` | string[] | Catalog tool patterns a reagent calls through `cyfr:host/invoke.tool`: `"*"`, exact (`"execution.run"`), or prefix glob (`"entry.*"`). `feed.bind`, `feed.remove`, `layout.arrange`, `layout.edit`, `schedule.create` and `schedule.update` are an agent's alone, by exact name: a reagent's manifest naming one is refused, and no pattern reaches them |
 | `limits.timeout` | string | A duration like `"30s"`, `"3m"` |
@@ -1401,10 +1401,12 @@ The rules:
 - **A release never changes an athanor's copy.** A newer shipped version
   reads as available: the Compendium page offers **Update to x.y.z** beside
   the shipped version you hold, also when a later release has retired that
-  version from its bundle, `entry list` carries `shipped_versions`,
-  and `entry pull r:local.name` (or `:version`) copies the shipped
-  version in beside what you hold — the same pull as a registry entry,
-  from the seed instead of a registry. Nothing is pulled behind your back,
+  version from its bundle. An entry a later release adds is offered too:
+  the page lists it under **Comes with CYFR, not installed**, with
+  **Install**. `entry list` and `entry search` carry both as `offered`,
+  apart from what is installed, and `entry pull` of an offer's reference
+  copies the shipped version in beside what you hold — the same pull as a
+  registry entry, from the seed instead of a registry. Nothing is pulled behind your back,
   and nothing is pulled over your work: a version you already hold
   anything of, a draft included, is refused with nothing written. Runs
   that name no version use the newest installed copy; your older copy

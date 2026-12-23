@@ -80,6 +80,12 @@ which hold nothing of the container's /probe mount.
   VM's card and the host's guard (Docker's answer for the stack's own
   service name), and another person's session finds nothing of the first
   person's disk, image or homes.
+- One computer: what shared.py's walk finds of a person's sessions in
+  the Locus container is so in their VM, the keeper's loss included, after
+  which their disk holds none of the temporary files. Temporary files that
+  fill the disk leave every program of the person's no space, until they
+  go or the last session ends; the next session starts on a disk
+  filled by them or by the person's own files.
 - Packs in a VM: a generation put for a session in a VM is its space's
   read-only folder at the path a host gives it, byte for byte: its
   executable runs from there, and nothing there is written, made or
@@ -103,11 +109,11 @@ which hold nothing of the container's /probe mount.
   the person joins and `used` is still the VM's reading, not the VM's and
   the session's. In a pool that holds
   one VM's start and not two, a second person's start is refused
-  `capacity` while the first person's session lives on; once that session
-  has ended, the second person's start makes the first person's idle VM
-  give way and is admitted, and with the first VM released `used` and
-  `free` are what they were before its boot, beside the second VM's own
-  charge.
+  `capacity` while the first person's program works; once it waits for its
+  next work, the second person's start ends it, then the first person's VM,
+  and is admitted, and with the first VM released `used` and `free` are what
+  they were before its boot, beside the second VM's own charge. That VM,
+  its own session ended, gives way in turn.
 - The cache given back: a session writes 256 MiB to its kept folder and reads
   it back; within seconds the VM's charge, the VMM group's reading and the
   keeper's `used` alike, is again within the guest's 64 MiB floor of what it
@@ -196,6 +202,7 @@ from harness import (  # noqa: E402
 import imagesuite  # noqa: E402
 from imagesuite import PROJECT_PREFIX, read_output, run  # noqa: E402
 import packs  # noqa: E402
+import shared  # noqa: E402
 
 KVM = "/dev/kvm"
 # The machines' folder, the guest volume's mount point, as the role table names it.
@@ -790,6 +797,56 @@ def routes_and_names(image):
         stack.down()
 
 
+def used_bytes(c, owner):
+    """What the disk under the session's /tmp holds."""
+    blocks, free, size = map(int, shared.say(c, owner, "stat -f -c '%b %f %S' /tmp").split())
+    return (blocks - free) * size
+
+
+def filled(c, owner, folder):
+    """Every block of the person's disk taken by the session, in a file of `folder`."""
+    return shared.say(c, owner, f"fallocate -l $(($(stat -f -c '%a * %S' {folder}) - 64 * 1024 * 1024)) {folder}/big && "
+                                f"cat /dev/zero 2>/dev/null > {folder}/rest; "
+                                f"while head -c 4096 /dev/zero 2>&1 >> {folder}/rest; do :; done; "
+                                f"stat -f -c 'left %a' {folder}")
+
+
+def shared_in_vm(image):
+    """In their VM too a person's sessions are on one computer (shared.py's walk), and nothing they shared is on
+    the disk after the keeper's loss. Temporary files that fill the disk leave every program of the person's no
+    space, until they go, as they do after the last session's end; the next session starts on a disk filled either
+    way."""
+    offline = os.environ.get("CYFR_TEST_OFFLINE") == "1"
+    stack = wall_stack("shared", image)
+    one, other = shared.ONE, shared.OTHER
+    try:
+        up_wall(stack)
+        c = shared.walk(stack, vm_probe, offline)
+        c = shared.keeper_lost(stack, c, vm_probe)
+        eventually(lambda: used_bytes(c, one) < 512 * MIB, "the temporary files the killed keeper left to go")
+
+        said = filled(c, one, "/tmp")
+        expect("No space left on device" in said and said.endswith("left 0"),
+               "one session's temporary files fill the person's disk", said)
+        expect("No space left on device" in shared.say(c, other, "head -c 4096 /dev/zero 2>&1 > /work/note || true"),
+               "and their other session writes no more in /work")
+        shared.closed(c, one)
+        shared.say(c, one, "true")
+        print(f"a session starts on a full disk, the other open: {used_bytes(c, one)} bytes held", flush=True)
+        shared.closed(c, one)
+        shared.closed(c, other)
+        eventually(lambda: used_bytes(c, one) < 512 * MIB, "the disk to be given back after the last session's end")
+        shared.say(c, one, "echo mine > /work/note")
+
+        said = filled(c, one, "/work")
+        expect(said.endswith("left 0"), "the person's own files fill their disk", said)
+        shared.closed(c, one)
+        shared.say(c, other, "rm /work/big /work/rest; echo again > /work/note")
+        expect(used_bytes(c, other) < 512 * MIB, "their next session starts on it all the same, and makes room")
+    finally:
+        stack.down()
+
+
 PACKS_ROW = "mcp_vm-packs"
 # A newer generation of the same packs: one file's bytes changed.
 NEWER = {**packs.FILES,
@@ -1123,9 +1180,9 @@ def ledger_one_vm(image):
 
 
 def ledger_pressure(image):
-    """In a pool holding one VM's start, a second person's start is refused while the first person's session lives,
-    and makes their idle VM give way once it has ended; with that VM released the pool is as before but for the new
-    VM."""
+    """In a pool holding one VM's start, a second person's start is refused while the first person's program works,
+    and takes its place once it waits for its next work: their session ends, then their VM. With that VM released the
+    pool is as before but for the new VM, which, its own session ended, gives way in turn."""
     stack = wall_stack("pressure", image)
     first, second = owner_of("vm-press-a"), owner_of("vm-press-b")
     try:
@@ -1145,7 +1202,7 @@ def ledger_pressure(image):
         waited = time.monotonic() - started
         expect(status == 409 and answer.get("error") == "capacity" and answer["held"]["need"] == FIRST_START
                and answer["held"]["mine"] == [] and answer["held"]["others_bytes"] > 0,
-               "with the first person's session live, the second person's start is refused capacity, needing a "
+               "with the first person's program at work, the second person's start is refused capacity, needing a "
                "session's allowance and a VM's", [status, answer])
         print(f"the second start was refused after {waited:.1f} s: {answer['held']}", flush=True)
         expect(boot_id(c, first, "a") == a_boot and vmms(stack) == a_vmm,
@@ -1153,13 +1210,16 @@ def ledger_pressure(image):
 
         said = stack.logs().count(RELEASED_SAID)
         session = c.mcp(first, "probe", key="a", home_id=row_of(first)).session
-        expect(c.close(first, session)[0] == 200, "the first person's session is closed")
-        eventually(lambda: ended(c, first, session), "the first person's session to end")
-        expect(vmms(stack) == a_vmm, "the first person's VM outlives their last session")
+        waits = json.dumps({"jsonrpc": "2.0", "method": "notifications/waits"})
+        expect(c.send(first, session, [waits], rests=True)[0] == 200, "the first person's program waits")
+        expect(vmms(stack) == a_vmm and not ended(c, first, session), "it goes on while nobody needs its place")
+        started = time.monotonic()
         b_boot = boot_id(c, second, "b")
+        print(f"the second start took the waiting program's place in {time.monotonic() - started:.1f} s", flush=True)
+        eventually(lambda: ended(c, first, session), "the first person's session to end")
         logs = stack.logs()
         expect(GIVE_WAY_SAID in logs and logs.count(RELEASED_SAID) > said and not any(p in vmms(stack) for p in a_vmm),
-               "the second person's start makes the first person's idle VM give way, which is released",
+               "the second person's start makes the first person's VM give way, its program with it",
                logs[-3000:])
         expect(b_boot != a_boot, "the second person's start is admitted, in a VM of their own", [a_boot, b_boot])
         b_uid = disk_record(stack, second)["uid"]
@@ -1176,6 +1236,12 @@ def ledger_pressure(image):
                and abs(free - (free_before - reading)) <= CHARGE_SLACK,
                "with the first VM released, used and free are what they were before its boot, beside the second "
                "VM's own charge", {"before": before, "after": report, "reading": reading})
+
+        b_vmm = vmms(stack)
+        closed(c, second, "b")
+        expect(vmms(stack) == b_vmm, "the second person's VM outlives their last session")
+        expect(boot_id(c, first, "again") not in (a_boot, b_boot) and not any(p in vmms(stack) for p in b_vmm),
+               "the first person's next start makes that VM give way in turn")
     finally:
         stack.down()
 
@@ -1924,7 +1990,7 @@ def measurements(image):
 
 
 # A person's sessions in their VM, in order, the default run's but APART's; then the cases a run names alone.
-CASES = (disk_and_boot, boot_identity, routes_and_names, packs_in_vm, scratch_in_vm, ledger_one_vm, ledger_pressure,
+CASES = (disk_and_boot, boot_identity, routes_and_names, shared_in_vm, packs_in_vm, scratch_in_vm, ledger_one_vm, ledger_pressure,
          cache_given_back, memory_follows_need, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start, keeper_lost, keeper_stopped,
          measurements)
 NAMED = {case.__name__: case for case in (*CASES, replay)}

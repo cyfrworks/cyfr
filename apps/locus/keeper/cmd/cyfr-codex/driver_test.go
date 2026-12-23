@@ -44,6 +44,10 @@ func TestMain(m *testing.M) {
 	os.Setenv("GORACE", "atexit_sleep_ms=0")
 	// No test sees the host's packs: a test that plants some sets its own.
 	brainwire.PacksRoot = "/nonexistent/cyfr/scrolls"
+	// A space holds its session's processes alone, and here those the tests
+	// start.
+	os.Setenv("CYFR_TEST_SPACE", fmt.Sprint(os.Getpid()))
+	brainwire.Marked = fmt.Sprintf("CYFR_TEST_SPACE=%d", os.Getpid())
 	os.Exit(m.Run())
 }
 
@@ -108,7 +112,7 @@ func startDriverWith(t *testing.T, home string, command []string, set ...func(*b
 		f(c)
 	}
 	d := newDriver(command, c, home).(*driver)
-	d.socketName = fmt.Sprintf("cyfr-codex-test-%d-%d", os.Getpid(), sockets.Add(1))
+	d.socketName = filepath.Join(os.TempDir(), fmt.Sprintf("cyfr-codex-test-%d-%d", os.Getpid(), sockets.Add(1)))
 	s.d = d
 	stop := make(chan os.Signal)
 	over := make(chan struct{})

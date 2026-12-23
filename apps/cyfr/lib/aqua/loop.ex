@@ -51,10 +51,11 @@ defmodule Aqua.Loop do
   on what it says. The loop never asks which harness it holds. It
   lives while a loop holds the turn, a launch's wait and a steer at the
   finish included: whatever way the loop returns, an end or a pause, it
-  is stopped and its session's close waited on first
-  (`c:Aqua.Harness.stop/1`). A close that was not answered is Opus's: it
-  owes it and retries it, and the next start is admitted or refused on
-  what is true then. Aqua knows nothing else of a process.
+  is stopped first (`c:Aqua.Harness.stop/2`), and told whether the turn
+  completed; the session of one that did not is closed, and that close
+  waited on. A close that was not answered is Opus's: it owes it and
+  retries it, and the next start is admitted or refused on what is true
+  then. Aqua knows nothing else of a process.
 
   ## A scheduled turn
 
@@ -395,9 +396,12 @@ defmodule Aqua.Loop do
     case Registry.register(@holders, key, nil) do
       {:ok, _} ->
         try do
-          fun.()
+          result = fun.()
+          # A turn completed lets go of its harness; every other end stops it.
+          if result == :completed, do: :ok = stop_harness(instance, turn_id, :done)
+          result
         after
-          :ok = stop_harness(instance, turn_id)
+          :ok = stop_harness(instance, turn_id, :ended)
           Registry.unregister(@holders, key)
         end
 
@@ -416,11 +420,11 @@ defmodule Aqua.Loop do
     end
   end
 
-  # The turn's harness on this boot is stopped (`c:Aqua.Harness.stop/1`):
-  # its session is closed, its writes first.
-  defp stop_harness(instance, turn_id) do
+  # The turn's harness on this boot is stopped (`c:Aqua.Harness.stop/2`),
+  # its writes first: `:done` for a turn completed, `:ended` for any other.
+  defp stop_harness(instance, turn_id, how) do
     case held_harness(instance, turn_id) do
-      {module, handle} -> module.stop(handle)
+      {module, handle} -> module.stop(handle, how)
       nil -> :ok
     end
   end
@@ -467,7 +471,7 @@ defmodule Aqua.Loop do
 
     with :ok <- acting(ctx, activation),
          {:ok, superseded} <- Tape.supersede(guest, turn),
-         :ok <- stop_harness(ctx.instance, turn.id),
+         :ok <- stop_harness(ctx.instance, turn.id, :ended),
          :ok <- stop_aborted(stop, holder),
          :ok <- acting(ctx, activation),
          :ok <- settle_aborted(ctx, superseded, reason, activation) do
@@ -493,7 +497,7 @@ defmodule Aqua.Loop do
       when is_binary(turn_id) and is_list(steps) and is_function(stop, 0) do
     parts =
       [
-        fn -> stop_harness(ctx.instance, turn_id) end,
+        fn -> stop_harness(ctx.instance, turn_id, :ended) end,
         fn -> stop_aborted(stop, holder(ctx.instance, turn_id)) end
       ] ++
         Enum.flat_map(steps, fn step ->
@@ -2400,9 +2404,9 @@ defmodule Aqua.Loop do
   # running are cancelled and settled against it, and the pause rides out
   # of the dispatch.
   # The turn's harness is stopped first: a call it runs is stopped and its
-  # step closed before the pause is written (`c:Aqua.Harness.stop/1`).
+  # step closed before the pause is written (`c:Aqua.Harness.stop/2`).
   defp stop_uncertain(%State{} = state, step, reason, rest) do
-    :ok = stop_harness(ctx(state).instance, state.turn.id)
+    :ok = stop_harness(ctx(state).instance, state.turn.id, :ended)
 
     case pause_uncertain(state, step, reason) do
       {:ok, state} ->

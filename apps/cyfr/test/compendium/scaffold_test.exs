@@ -297,7 +297,7 @@ defmodule Compendium.ScaffoldTest do
       assert [
                "The files are under entries/local/r/steps-transform/0.1.0/ in the " <>
                  "athanor's storage: edit them on the console's Files page or at a terminal with " <>
-                 "cyfr call file; Aqua edits them with its files tool",
+                 "cyfr call file; Aqua edits them with its source tool",
                "Describe what the reagent exports in src/wit/world.wit — each function's doc " <>
                  "comment is the description its callers read — and implement it in " <>
                  "src/src/lib.rs",

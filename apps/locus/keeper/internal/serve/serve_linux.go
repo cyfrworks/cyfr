@@ -63,8 +63,6 @@ const (
 	leaderExitGrace = 2 * time.Second
 	// lostGrace is the grace given to every spawn when the channel is lost.
 	lostGrace = time.Second
-	// stageTimeout bounds a stage from start to exec.
-	stageTimeout = 10 * time.Second
 	// clearTimeout bounds the wait for a retired uid's last zombies.
 	clearTimeout = 2 * time.Second
 	// sweepInterval is how often quarantined uids are retried.
@@ -79,13 +77,14 @@ const (
 	retireTimeout = 30 * time.Second
 )
 
-// restartAfter is how long a role's process waits after its end before it
-// starts again; startsTimeout bounds the wait of a role's end for its
+// stageTimeout bounds a stage from start to exec. restartAfter is how long a
+// role's process waits after its end before it starts again; startsTimeout bounds the wait of a role's end for its
 // spawns' starts in flight, longer than a start takes: its hosts'
 // resolution, a kept uid's retirement and its stage are each bounded
 // within it. Past it the keeper ends, its last act the kill of every
 // role's group (serve). Variables so a test can shorten them.
 var (
+	stageTimeout  = 10 * time.Second
 	restartAfter  = time.Second
 	startsTimeout = 2 * time.Minute
 )
@@ -703,8 +702,13 @@ type spawn struct {
 	// keptHome, work and disk are a kept spawn's home's id, its disk's work
 	// folder, bound at /work, and its disk.
 	keptHome, work, disk string
-	leader               *child
-	relay                *child
+	// shared is what a session shares with its person's others
+	// (shared_linux.go), nil for a spawn with a network of its own, and slot
+	// its number among them. s.mu guards shared once the spawn is in spawns.
+	shared *shared
+	slot   int
+	leader *child
+	relay  *child
 	// group is the spawn's memory-bounded cgroup, nil until it is created,
 	// with limits, its place's kind's at its claim.
 	group  *cgroup.Group
@@ -886,6 +890,9 @@ type server struct {
 	// that ended, so an admit answered over one is never recorded.
 	routing    map[string]*spawn
 	lostRoutes map[uint64]bool
+	// shared is what each person's sessions share now, by their uid
+	// (shared_linux.go).
+	shared map[int]*shared
 	// uncleared holds every withdrawn route the guard has not yet said
 	// cleared, by its spawn id, asked again at each sweep.
 	uncleared map[string]unclearedRoute
@@ -901,6 +908,9 @@ type server struct {
 	// measuring is called at a kept home's measure, under its uid's lock:
 	// tests hold a kept spawn's start there.
 	measuring func(path string)
+	// homeHelper, nil in production, is what a test runs in the place of
+	// `cyfr-locus home`, its arguments: one that waits, then becomes it.
+	homeHelper []string
 	// retiring stands in for `cyfr-locus retire` (runRetire) where a test
 	// runs as the one uid its disks are given, which a real retirement
 	// would end; nil in production.
@@ -941,6 +951,9 @@ type server struct {
 	// runs at a time (removeDisk, finishRemoval); taken before any home's
 	// lock.
 	removals map[string]*homeLock
+	// clearings holds each person's removals of temporary files, by their
+	// athanor, so one runs at a time (removeTemporary).
+	clearings map[string]*homeLock
 	// named counts the places of each person, by athanor, that a spawn of a
 	// kept role named: each a start of theirs in flight or a session, from
 	// its claim (claimPlace) to its place's freeing (freePlace), the two
@@ -1032,9 +1045,9 @@ func (s *server) run() int {
 // no session ran and no VM stands.
 func (s *server) serve(stop <-chan os.Signal) int {
 	defer s.killRoleGroups()
-	// The wall is decided, a disk of the directory form retired as its uid
-	// where it is given, and every removal a keeper killed part way left
-	// finished, once the reaper runs and before any role (giveWall).
+	// The wall is decided, and a disk of the directory form retired as its
+	// uid where it is given, once the reaper runs and before any role
+	// (giveWall).
 	s.giveWall()
 	if !s.bootRoles() {
 		s.markClosing()
@@ -1306,12 +1319,12 @@ func (s *server) serveChannel(c *client) {
 			s.send(c, rerr.Reply())
 			continue
 		}
-		// A place, a drop and an assign are applied here, before the next
+		// A place, a drop, an assign and a rest are applied here, before the next
 		// line is read, in the order the client sent them: a spawn finds the
 		// place sent before it, and a drop or an assign what came before it.
 		// Every other request runs on a goroutine of its own.
 		switch req.Type {
-		case protocol.TypePlace, protocol.TypeDrop, protocol.TypeAssign:
+		case protocol.TypePlace, protocol.TypeDrop, protocol.TypeAssign, protocol.TypeRest:
 			s.handle(c, req)
 		default:
 			go s.handle(c, req)
@@ -1397,6 +1410,8 @@ func (s *server) handle(c *client, req *protocol.Request) {
 		s.handleDrop(c, req)
 	case protocol.TypeAssign:
 		s.handleAssign(c, req)
+	case protocol.TypeRest:
+		s.handleRest(c, req)
 	case protocol.TypeSpawn:
 		s.handleSpawn(c, req)
 	case protocol.TypeSignal:
@@ -1801,8 +1816,10 @@ func (s *server) launch(sp *spawn, req *protocol.Request, e egress) (string, err
 	// relay.RelayFD, so control lines and relay frames never share a
 	// socket. The keeper keeps no end of either. A routed space's route
 	// socket is a third, at the stage's stage.RouteFD, whose other end,
-	// keeperRoute, the keeper holds until the command executes.
+	// keeperRoute, the keeper holds until the command executes; a space
+	// started in its person's network has none, its route being made.
 	relayed := sp.reach == pool.ReachRelay
+	routes := !relayed && sp.shared == nil
 	var commandCtl, relayCtl, commandRelay, helperRelay, stageRoute, keeperRoute *os.File
 	if req.Control {
 		if commandCtl, relayCtl, err = socketpair("control"); err != nil {
@@ -1813,9 +1830,11 @@ func (s *server) launch(sp *spawn, req *protocol.Request, e egress) (string, err
 		if commandRelay, helperRelay, err = socketpair("relay"); err != nil {
 			return protocol.CodeInternal, err
 		}
-	} else if stageRoute, keeperRoute, err = keeperPair("route"); err != nil {
-		return protocol.CodeInternal, err
-	} else {
+	}
+	if routes {
+		if stageRoute, keeperRoute, err = keeperPair("route"); err != nil {
+			return protocol.CodeInternal, err
+		}
 		opened = append(opened, stageRoute, keeperRoute)
 	}
 
@@ -1849,7 +1868,7 @@ func (s *server) launch(sp *spawn, req *protocol.Request, e egress) (string, err
 		}
 	}
 
-	spec, err := json.Marshal(stage.Spec{
+	stageSpec := stage.Spec{
 		UID:      sp.account.UID,
 		GID:      sp.account.GID,
 		User:     sp.account.Name,
@@ -1867,7 +1886,11 @@ func (s *server) launch(sp *spawn, req *protocol.Request, e egress) (string, err
 		Packs:    packs,
 		KeptRoot: s.keptRoot(),
 		Memory:   s.cfg.Memory,
-	})
+	}
+	if sp.shared != nil {
+		stageSpec.Shared, stageSpec.FirstPID = sp.shared.folder, sp.firstPID()
+	}
+	spec, err := json.Marshal(stageSpec)
 	if err != nil {
 		return protocol.CodeInternal, err
 	}
@@ -1905,12 +1928,15 @@ func (s *server) launch(sp *spawn, req *protocol.Request, e egress) (string, err
 	} else {
 		stageFiles = append(stageFiles, ^uintptr(0))
 	}
-	if relayed {
+	switch {
+	case relayed:
 		stageFiles = append(stageFiles, commandRelay.Fd())
 		stageOwned = append(stageOwned, commandRelay)
-	} else {
+	case routes:
 		stageFiles = append(stageFiles, stageRoute.Fd())
 		stageOwned = append(stageOwned, stageRoute)
+	default:
+		stageFiles = append(stageFiles, ^uintptr(0))
 	}
 	if pty {
 		stageFiles = append(stageFiles, stageTerminal.Fd())
@@ -1926,7 +1952,12 @@ func (s *server) launch(sp *spawn, req *protocol.Request, e egress) (string, err
 		s.routing[sp.id] = sp
 		s.mu.Unlock()
 	}
-	leader, err := s.startStage(stageFiles, sp.account, sp.group)
+	var leader *child
+	if sp.shared != nil {
+		leader, err = s.startShared(sp.shared, stageFiles, sp.group)
+	} else {
+		leader, err = s.startStage(stageFiles, sp.account, sp.group)
+	}
 	for _, f := range stageOwned {
 		_ = f.Close()
 	}
@@ -1954,11 +1985,18 @@ func (s *server) launch(sp *spawn, req *protocol.Request, e egress) (string, err
 	// comes between the check and the send. A routed space's stage waits
 	// for its route's word too, held to the same rule in the same section
 	// (admitRoute): the relay space's send and the routed one's word are
-	// one check under s.mu.
+	// one check under s.mu. One in its person's network waits for the spec
+	// alone, and has that network's route from this section on (routed).
 	s.mu.Lock()
 	if !s.owns(sp.client) {
 		s.mu.Unlock()
 		return protocol.CodeInternal, errNotOwned
+	}
+	if sp.shared != nil {
+		if code, err := s.routed(sp); err != nil {
+			s.mu.Unlock()
+			return code, err
+		}
 	}
 	_ = specW.SetWriteDeadline(time.Now().Add(stageTimeout))
 	_, err = specW.Write(spec)
@@ -1967,7 +2005,7 @@ func (s *server) launch(sp *spawn, req *protocol.Request, e egress) (string, err
 		return protocol.CodeExecFailed, err
 	}
 	_ = specW.Close()
-	if !relayed {
+	if routes {
 		if code, err := s.admitSpawn(sp, keeperRoute, e); err != nil {
 			return code, err
 		}
@@ -2045,7 +2083,12 @@ func (s *server) launch(sp *spawn, req *protocol.Request, e egress) (string, err
 // It answers the stage once started, which its caller kills on an error,
 // this one's too; nil when none was started.
 func (s *server) startStage(files []uintptr, acct Account, group *cgroup.Group) (*child, error) {
-	leader, err := s.startWith(s.self, []string{"cyfr-locus", "stage"}, nil, files, "/", stage.SpaceAttr())
+	return s.startSpace([]string{"cyfr-locus", "stage"}, stage.SpaceAttr(), files, acct, group)
+}
+
+// startSpace is startStage of a stage started as argv and attr say.
+func (s *server) startSpace(argv []string, attr *syscall.SysProcAttr, files []uintptr, acct Account, group *cgroup.Group) (*child, error) {
+	leader, err := s.startWith(s.self, argv, nil, files, "/", attr)
 	if err != nil {
 		return nil, err
 	}
@@ -2059,7 +2102,12 @@ func (s *server) startStage(files []uintptr, acct Account, group *cgroup.Group) 
 // second the keeper holds itself: non-blocking, so that a deadline set on
 // it bounds the keeper's wait on the stage.
 func keeperPair(name string) (stageEnd, keeperEnd *os.File, err error) {
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	return keeperPairOf(unix.SOCK_STREAM, name)
+}
+
+// keeperPairOf is keeperPair of sockets of kind.
+func keeperPairOf(kind int, name string) (stageEnd, keeperEnd *os.File, err error) {
+	fds, err := unix.Socketpair(unix.AF_UNIX, kind|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -975,7 +975,8 @@ func (m *Machine) ConnectWithin(left time.Duration) (*Control, error) {
 }
 
 // Send writes one keeper protocol line, within sendWait: a guest that stops
-// reading holds no sender past it.
+// reading holds no sender past it. One that fails may have left half a line,
+// after which nothing the guest reads is whole, so it ends the connection.
 func (c *Control) Send(v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -984,7 +985,9 @@ func (c *Control) Send(v any) error {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
 	_ = c.conn.SetWriteDeadline(time.Now().Add(sendWait))
-	_, err = c.conn.Write(append(b, '\n'))
+	if _, err = c.conn.Write(append(b, '\n')); err != nil {
+		_ = c.conn.Close()
+	}
 	return err
 }
 

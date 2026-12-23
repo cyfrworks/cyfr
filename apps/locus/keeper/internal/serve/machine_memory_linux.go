@@ -29,8 +29,8 @@ const (
 	// plugged; restAheadMiB that of a VM at rest.
 	aheadMiB     = 1024
 	restAheadMiB = 512
-	// shownFor is how long after its last session a VM is still shown so,
-	// so the next message of a thread finds it as it was.
+	// shownFor is how long after its last session's work a VM is still shown
+	// so, so the next message of a thread finds it as it was.
 	shownFor = 5 * time.Second
 	// shownWait bounds a session's wait for the memory it is to see.
 	shownWait = time.Second
@@ -65,9 +65,9 @@ func (m *machine) wake() {
 // shows is the memory m is to have plugged in all, in MiB: what it may
 // hold and beyond, and shownMiB where a session is in it or just left; s.mu
 // is held.
-func (m *machine) shows() int {
+func (s *server) shows(m *machine) int {
 	holds := guestMiB(m.entry.Room())
-	if len(m.sessions) == 0 && now().Sub(m.idleSince) >= shownFor {
+	if len(m.sessions) == 0 && s.ledger.RestsFor(m.entry, now()) >= shownFor {
 		return min(holds+restAheadMiB, m.ceiling)
 	}
 	return min(max(holds+aheadMiB, shownMiB), m.ceiling)
@@ -109,7 +109,7 @@ func (s *server) tendMemory(m *machine) {
 	answered, plugged := -1, 0
 	for {
 		s.mu.Lock()
-		settled, holds, plug := m.settled, guestMiB(m.entry.Room()), m.plug(m.shows())
+		settled, holds, plug := m.settled, guestMiB(m.entry.Room()), m.plug(s.shows(m))
 		s.mu.Unlock()
 		if settled != answered {
 			_ = conn.SetWriteDeadline(time.Now().Add(memoryWait))

@@ -21,8 +21,8 @@ defmodule Compendium.Providers.EntryToolTest do
   # answer names its entry by entry_ref and kind and by no other key.
   @listed_keys ~w(athanor_id category description digest entry_ref exports forked_from
                   functions id imports inserted_at kind license manifest name provenance
-                  publisher publisher_id release_digest shipped_versions signature_verified
-                  signer_identity signer_issuer size source superseded tags updated_at
+                  publisher publisher_id release_digest signature_verified
+                  signer_identity signer_issuer size source tags updated_at
                   upstream_superseded version)a
   @inspected_keys ~w(athanor_id category description digest entry_ref exports functions id
                      imports inserted_at kind license manifest name publisher publisher_id
@@ -62,6 +62,125 @@ defmodule Compendium.Providers.EntryToolTest do
   end
 
   defp entry(ctx, args), do: Provider.handle("entry", ctx, args)
+
+  describe "an entry a later release adds" do
+    setup %{ctx: ctx} do
+      seed = Path.join(System.tmp_dir!(), "entry_tool_seed_#{System.unique_integer([:positive])}")
+      on_exit(fn -> File.rm_rf!(seed) end)
+      Prima.Test.Env.put_app_env(:arca, :seed_path, seed)
+
+      # The athanor is filled from the seed of its day, then the next one
+      # ships an entry more.
+      Arca.Test.UnitFixtures.seed_entry!("r", "local", "clock", "1.0.0",
+        manifest: %{"name" => "clock", "version" => "1.0.0"},
+        wasm: Cyfr.Test.Guests.wasm(:reagent)
+      )
+
+      {:ok, athanor} = Arca.Athanors.get(Prima.Actor.system(ctx.instance), ctx.athanor_id)
+      {:ok, _filled} = Sanctum.Provisioning.provision(ctx.instance, athanor, ctx)
+      {:ok, %{offered: []}} = entry(ctx, %{"action" => "list"})
+
+      Arca.Test.UnitFixtures.seed_entry!("r", "local", "pr-watch", "1.0.0",
+        manifest: %{
+          "name" => "pr-watch",
+          "version" => "1.0.0",
+          "description" => "Follows a pull request's checks"
+        },
+        wasm: Cyfr.Test.Guests.wasm(:reagent)
+      )
+
+      {:ok, seed: seed}
+    end
+
+    @offer "r:local.pr-watch:1.0.0"
+
+    # The registry of the test's configuration is a port with no listener.
+    test "is found by list, search and status with no registry, apart from what is installed", %{
+      ctx: ctx
+    } do
+      for args <- [
+            %{"action" => "list"},
+            %{"action" => "list", "kind" => "r"},
+            %{"action" => "search", "query" => "Pull Request"},
+            %{"action" => "search", "query" => "pr-watch", "kind" => "r", "source" => "local"},
+            %{"action" => "status"}
+          ] do
+        assert {:ok, %{entries: entries, offered: [offer]}} = entry(ctx, args)
+        assert %{entry_ref: @offer, kind: "r", version: "1.0.0", held: nil} = offer
+        assert offer.description == "Follows a pull request's checks"
+        # What a reader uses, and never the whole manifest.
+        assert offer.canvas == false
+        refute Map.has_key?(offer, :manifest)
+        refute Enum.any?(entries, &((&1[:entry_ref] || &1[:reference]) == @offer))
+      end
+
+      for args <- [
+            %{"action" => "list", "kind" => "t"},
+            %{"action" => "list", "embeddable" => true},
+            %{"action" => "search", "query" => "forecast"},
+            %{"action" => "search", "query" => "pr-watch", "kind" => "t"}
+          ] do
+        assert {:ok, %{offered: []}} = entry(ctx, args)
+      end
+    end
+
+    test "is installed by the pull of its reference, and is then no offer", %{ctx: ctx} do
+      assert {:ok, %{entry_ref: @offer}} =
+               entry(ctx, %{"action" => "pull", "reference" => @offer})
+
+      assert {:ok, %{entries: entries, offered: []}} = entry(ctx, %{"action" => "list"})
+      assert %{provenance: "bundled"} = Enum.find(entries, &(&1.entry_ref == @offer))
+    end
+
+    test "that cannot be read is said, never left out", %{ctx: ctx, seed: seed} do
+      File.write!(
+        Path.join(seed, "entries/local/r/pr-watch/1.0.0/cyfr-manifest.json"),
+        "{"
+      )
+
+      for args <- [
+            %{"action" => "list"},
+            %{"action" => "search", "query" => "forecast"},
+            %{"action" => "status"}
+          ] do
+        assert {{:error, _said}, _log} = with_log(fn -> entry(ctx, args) end)
+      end
+
+      # What carries no offer does not read it.
+      for args <- [
+            %{"action" => "list", "embeddable" => true},
+            %{"action" => "search", "query" => "clock", "embeddable" => true},
+            %{"action" => "search", "query" => "clock", "source" => "local", "embeddable" => true}
+          ] do
+        assert {:ok, %{offered: []}} = entry(ctx, args)
+      end
+
+      assert {:ok, [_ | _]} = Compendium.Providers.Entry.installed(ctx, nil)
+    end
+
+    test "that is a canvas is the same offer in Preferences and in the list", %{ctx: ctx} do
+      Arca.Test.UnitFixtures.seed_entry!("t", "local", "board", "1.0.0",
+        manifest: %{
+          "name" => "board",
+          "version" => "1.0.0",
+          "tincture" => %{"entry" => "index.html", "canvas" => %{}}
+        },
+        files: [{"index.html", "<html></html>"}]
+      )
+
+      offers = fn ->
+        {:ok, %{entries: held, offered: offered}} =
+          entry(ctx, %{"action" => "list", "kind" => "t"})
+
+        {for(%{canvas: true} = offer <- offered, do: offer.entry_ref),
+         Enum.map(Compendium.Canvas.offers(ctx, held), & &1.ref)}
+      end
+
+      assert offers.() == {["t:local.board:1.0.0"], ["t:local.board:1.0.0"]}
+      {:ok, _} = entry(ctx, %{"action" => "pull", "reference" => "t:local.board:1.0.0"})
+      assert offers.() == {[], []}
+    end
+  end
 
   test "list filters by kind, and names each row by its reference and kind", %{ctx: ctx} do
     for {kind, description} <- [{"r", "Forecasts"}, {"t", "The forecast's page"}] do

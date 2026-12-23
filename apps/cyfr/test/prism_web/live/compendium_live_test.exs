@@ -27,6 +27,9 @@ defmodule PrismWeb.CompendiumLiveTest do
   @kept "Your copies and their edits stay in the versions you hold; " <>
           "runs that name no version use the newest installed copy."
 
+  # What CYFR ships and the athanor holds in no version.
+  @offered ~s([data-test="offered"])
+
   # The seed ships `version` of `name` beside what it already ships.
   defp ship_version!(seed, version, name \\ "shelf-tool") do
     dir = Path.join([seed, "entries", "local", "r", name, version])
@@ -1000,6 +1003,68 @@ defmodule PrismWeb.CompendiumLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # An entry a later release adds stands on the page of an athanor set up
+  # before it, in a list of its own; one press takes it, and it is then an
+  # entry like any other.
+  test "an entry a later release adds is offered, and Install takes it", %{
+    conn: conn,
+    ctx: ctx,
+    seed: seed
+  } do
+    {view, _html} = listed_page(conn)
+    refute has_element?(view, @offered)
+
+    ship_version!(seed, "0.9.0", "new-lamp")
+    ship_version!(seed, "1.0.0", "new-lamp")
+    ship_version!(seed, "1.1.0")
+
+    {view, _html} = listed_page(conn)
+    row = @offered <> ~s( li[data-ref="r:local.new-lamp:1.0.0"])
+    assert has_element?(view, @offered, "Comes with CYFR, not installed")
+    assert has_element?(view, row, "shipped")
+    # The newest version alone, and a newer version of what is held is its
+    # own row's Update.
+    refute has_element?(view, @offered <> " li + li")
+    refute has_element?(view, ~s(tr[phx-value-ref="r:local.new-lamp"]))
+    # The filter holds it to its kind.
+    render_click(view, "filter_kind", %{"kind" => "t"})
+    listed(view)
+    refute has_element?(view, @offered)
+    render_click(view, "filter_kind", %{"kind" => ""})
+    listed(view)
+
+    view |> element(row <> " button", "Install") |> render_click()
+    Prima.Test.Wait.wait_until(fn -> render(view) =~ "Pulled new-lamp 1.0.0" end)
+    listed(view)
+
+    refute has_element?(view, @offered)
+    assert has_element?(view, ~s(tr[phx-value-ref="r:local.new-lamp"]))
+    assert {:ok, _} = Compendium.Registry.get(ctx, "new-lamp", "1.0.0", "local", "r")
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "a kind with something to install is not said to be empty", %{conn: conn} do
+    Arca.Test.UnitFixtures.seed_entry!("t", "local", "new-view", "1.0.0",
+      manifest: %{"version" => "1.0.0", "tincture" => %{"entry" => "index.html"}},
+      files: [{"index.html", "<html></html>"}]
+    )
+
+    {view, _html} = listed_page(conn)
+    row = @offered <> ~s( li[data-ref="t:local.new-view:1.0.0"])
+
+    render_click(view, "filter_kind", %{"kind" => "t"})
+    refute listed(view) =~ "No entries found"
+    assert has_element?(view, row, "Install")
+
+    # It is no canvas, and there is none to install.
+    render_click(view, "filter_kind", %{"kind" => "canvas"})
+    assert listed(view) =~ "No entries found"
+    refute has_element?(view, row)
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   # A pull's receipt is the owner's answer: the reference it resolved, and
   # a dependency it could not pull said as a warning beside what it did
   # pull, never a bare success.
@@ -1538,6 +1603,58 @@ defmodule PrismWeb.CompendiumLiveTest do
       assert has_element?(view, ~s(tr[phx-click="toggle_search_expand"]), "weather")
       assert has_element?(view, ~s(button[phx-click="pull"][phx-value-ref="r:alice.weather"]))
       refute has_element?(view, ~s([data-test="registry-empty"]))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # config/test.exs points the registry at a port with no listener: what
+    # CYFR ships is found with no network.
+    test "a search finds what comes with CYFR and is not installed, and installs it", %{
+      conn: conn,
+      seed: seed
+    } do
+      ship_version!(seed, "1.0.0", "new-lamp")
+      {view, _html} = listed_page(conn)
+      search!(view, "lamp")
+
+      row = ~s(tr[phx-value-name="new-lamp"])
+      assert has_element?(view, row, "Comes with CYFR")
+
+      view
+      |> element(row <> ~s( button[phx-value-ref="r:local.new-lamp:1.0.0"]), "Install")
+      |> render_click()
+
+      Prima.Test.Wait.wait_until(fn -> render(view) =~ "Pulled new-lamp 1.0.0" end)
+      listed(view)
+
+      Prima.Test.Wait.wait_until(fn ->
+        has_element?(view, row, "Installed") and not has_element?(view, row, "Comes with CYFR")
+      end)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The installed 1.0.0 does not say "lantern"; the version CYFR ships
+    # beside it does.
+    test "a search finds a newer version by what it says of itself", %{conn: conn, seed: seed} do
+      ship_version!(seed, "1.1.0")
+
+      File.write!(
+        Path.join(seed, "entries/local/r/shelf-tool/1.1.0/cyfr-manifest.json"),
+        Jason.encode!(%{"version" => "1.1.0", "description" => "Now with a lantern"})
+      )
+
+      {view, _html} = listed_page(conn)
+      refute search!(view, "lantern") =~ "No results for"
+
+      row = ~s(tr[phx-value-name="shelf-tool"])
+      assert has_element?(view, row, "Comes with CYFR")
+
+      assert has_element?(
+               view,
+               row <> ~s( button[phx-value-ref="r:local.shelf-tool:1.1.0"]),
+               "Update"
+             )
 
       Cyfr.Test.Sandbox.end_views()
     end
