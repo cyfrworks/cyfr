@@ -1599,9 +1599,13 @@ defmodule Aqua.Harness.Program do
 
     Enum.filter(
       rows,
-      &(match?({:said, _text}, Reader.read(&1, reading)) or &1.turn_id not in given.turns)
+      &(match?({:said, _text}, Reader.read(&1, reading)) or turn_of(&1) not in given.turns)
     )
   end
+
+  # The turn a row was written in: a request joins none, and names the turn
+  # that asked it.
+  defp turn_of(row), do: row.turn_id || Tape.payload(row)["from_turn"]
 
   # A post of the turn no delivery carried yet (`Aqua.Tape.post?/2`): it is
   # handed as itself.

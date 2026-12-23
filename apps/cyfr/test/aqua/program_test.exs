@@ -7188,7 +7188,8 @@ defmodule Aqua.ProgramTest do
             sent_by: "aqua",
             addressee: "planner",
             status: "pending",
-            content: "Price the flights"
+            content: "Price the flights",
+            payload: %{"from_turn" => turn.id}
           }
         })
 
