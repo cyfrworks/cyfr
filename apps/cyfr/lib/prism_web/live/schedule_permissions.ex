@@ -25,7 +25,7 @@ defmodule PrismWeb.SchedulePermissions do
   @always "always"
   @once "once"
 
-  @type t :: %{publisher: String.t(), name: String.t(), rows: [Opus.Schedules.Asks.row()]}
+  @type t :: %{publisher: String.t(), name: String.t(), rows: [map()]}
 
   @doc """
   The lines of the reagent `entry` (`entry.inspect`'s answer) at `ref`, for

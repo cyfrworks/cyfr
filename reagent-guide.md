@@ -184,7 +184,7 @@ It names no world: `src/lib.rs` does, in `wit_bindgen::generate!`. wit-bindgen's
 
 ### The World
 
-`src/wit/world.wit` says what your reagent exports, and includes `cyfr:host` for what it imports. Its doc comments are what a caller reads: every reagent version carries its WIT folder, `entry inspect` shows each function's comment as its description, and registration refuses a folder whose exported types differ from the binary's. An optional parameter's default is your reagent's own, so say it in the comment.
+`src/wit/world.wit` says what your reagent exports, and includes `cyfr:host` for what it imports. Its doc comments are what a caller reads: every reagent version carries its WIT folder, `entry inspect` shows each function's comment as its description and the comments of the types and fields it takes and answers, never the interface's own, and registration refuses a folder whose exported types differ from the binary's. An optional parameter's default is your reagent's own, so say it in the comment.
 
 ```wit
 package local:weather@0.1.0;
@@ -1296,6 +1296,48 @@ A run reaches what its version's manifest declares and nothing else: a call outs
 **A run nobody watches.** A run started from the screen (origin `interactive`: Prism, a paired device, a tincture's frame), and its children, wait on the card until the run's deadline. Any other run, started by a key over MCP or the API, by a schedule or by a webhook, is one nobody watches: at a line no answer covers, a declared `ask` included, the run ends there, failed, and its card stays, `left`, for the person; a line in a child of such a run ends the root so. A watched run whose deadline passes leaves its card too. A left card takes *always* or *no* alone, says the attempt ended at the question, waits on the person's screens past the run's end, and closes when answered or covered; a card the person put away stays away on that screen while its question waits. An always lets matching calls through from now on, if any come, on a credential or `secret` line those that use the entry it allowed; a no holds for this run only, so a later run that meets the line asks again, on a new card.
 
 **Secrets.** Only the host hands a secret to a run, after the person's answer and the entry's checks, adding the value to the run's masked set and marking the run as holding a credential before it answers. A run that read a credential, or was dispensed a token, calls no reagent, itself included, and no tool (`credential_holder`).
+
+## A Reagent on a Schedule
+
+A person puts any function of a reagent on a schedule (see the [Integration Guide](integration-guide.md)); the reagent declares nothing for it and is not told that a schedule runs it, nor whose. Its runs are ones nobody watches, so a line no answer covers stops the run there. The Schedules form therefore asks each line the manifest reaches, and each action it declares, before the first run: always for that schedule, or one time. A line whose host the manifest names by a pattern, and what a child reaches, are asked in the run.
+
+**News.** A schedule can wake the thread it was set from, once for each piece of news its reagent finds. The function says so by its type alone: its answer is a record with a field `news: option<string>`, by itself or as the `ok` of a `result`.
+
+```wit
+record standing {
+    /// What to tell whoever waits, or null while there is nothing to say.
+    news: option<string>,
+    /// How things stand now, in one line.
+    says: string,
+}
+
+/// How the build of `branch` stands, and the news in it.
+look: async func(branch: string) -> result<standing, failure>;
+```
+
+- **`news` says how things stand now, whole**, not the last event. A newer text takes the place of one that still waits to be told, so whoever reads it must be able to act on it alone.
+- **The same standing gives the same text.** The schedule keeps the last text it told and tells only another one: a time, a count that moves or an order that changes in it wakes the thread at every run.
+- **Null while there is nothing to act on.** A null wakes nobody and forgets nothing: the text told before it is not told again after it.
+- **An `err` is no news.** It is why there is no answer, and it fails the run on the schedule, where its person sees it.
+- At most 4,000 characters are told. Aqua reads them as text from outside, never as the person's word.
+
+```rust
+async fn look(branch: String) -> Result<Standing, Failure> {
+    let build = ci::newest(&branch).await?;
+    let news = match build.state {
+        State::UnderWay => None,
+        State::Passed => Some(format!("The build of {} on {branch} passed.", build.commit)),
+        State::Failed => Some(format!("The build of {} on {branch} failed: {}", build.commit, build.address)),
+    };
+    Ok(Standing { news, says: build.in_a_line() })
+}
+```
+
+**Remembering between runs.** A run starts with nothing of the one before. To say what is new, keep nothing: answer how things stand, and the schedule compares. For anything else keep a file under `data/`: all of the athanor's runs of the reagent share it, two of them may overlap, and there is no write that depends on what was read, so give each thing followed a file of its own and write it whole.
+
+**Time and chance.** Rust's `std::time` reads the clock of the machine the run is on, and the usual crates get real randomness; neither is a guarded call. To judge how old something of another service is, compare its times with that service's own (its answer's `Date` header), not with this clock.
+
+**Tests.** Put what the reagent needs from outside behind a trait of your own (`async fn send(&self, …)`), implement it once over `cyfr:host` and once with recorded answers, and test the rest on your machine with `cargo test --lib`.
 
 ## Needs & the Vault
 

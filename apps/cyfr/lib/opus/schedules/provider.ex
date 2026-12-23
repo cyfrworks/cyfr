@@ -69,6 +69,15 @@ defmodule Opus.Schedules.Provider do
   (`Sanctum.ApiKey.admit_tool/2`), whatever the update changes, and so no
   line for Aqua; it lists, pauses and deletes any.
 
+  ## A reagent that tells news
+
+  A schedule whose function tells news (`Opus.Schedules.News`) may wake a
+  thread with it (`wake`): the news a run finds is recorded with the end
+  of that run, once for each new text (`Opus.Schedules.Scheduler`), and
+  starts a turn as a line for Aqua does. So its reagent, call, time and
+  `wake` are its person's alone to change, as a line's are. `wake` of any
+  other function is refused, at a create, an update and a re-resolve.
+
   ## A line for Aqua
 
   A schedule may hold a line for Aqua instead of a reagent's call: reference
@@ -115,7 +124,14 @@ defmodule Opus.Schedules.Provider do
   A schedule a turn makes records the turn's agent as its `maker` and,
   when the turn works under a workspace thread, that thread as its
   `thread_id`, where its fires land (`Aqua.ScheduleTurns`); both come from
-  the lineage and the turn's row, never the arguments.
+  the lineage and the turn's row, never the arguments. It keeps the chat
+  the turn was asked beside too (`beside`).
+
+  A turn's `create` of a reagent's schedule makes none itself: it opens
+  the person's Schedules form (`Aqua.Loop`), and what the form then
+  creates names that turn (`asked_by_turn`) and is made for its agent,
+  thread and chat. Only the person signed in names one, and only a turn of
+  theirs that they or a schedule began.
 
   ## One time
 
