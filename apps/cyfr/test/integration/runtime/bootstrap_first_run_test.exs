@@ -115,12 +115,11 @@ defmodule Cyfr.BootstrapFirstRunTest do
 
     actions_auth = root!(ctx, actions.ref)
 
-    # It reads GitHub's API alone and keeps one file of its own; its key is
-    # a need CYFR attaches, asked for only by a call that names it.
+    # It reads GitHub's API alone and keeps nothing; its key is a need CYFR
+    # attaches, asked for only by a call that names it.
     assert actions_auth.resources.egress.domains == ["api.github.com"]
     assert actions_auth.resources.egress.methods == ["GET"]
-    assert actions_auth.resources.storage.paths == ["data/github-actions/watchers.json"]
-    assert Enum.sort(actions_auth.resources.storage.actions) == ["read", "write"]
+    assert actions_auth.resources.storage.paths == []
 
     assert {:ok, %{attach: attach}} = Blob.Edge.need(actions_auth.resources, "github")
     assert attach

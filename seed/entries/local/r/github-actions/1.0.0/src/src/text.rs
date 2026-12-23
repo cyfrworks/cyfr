@@ -1,20 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Text from outside made safe to show, and times written out.
+//! Text from outside made safe to show, and times read and written.
 
-/// `text` on one line, with no control or invisible formatting character,
-/// at most `max` characters.
+/// `text` on one line, at most `max` characters, of what can be seen: the
+/// letters and digits of any script and ASCII's own signs. Anything else (a
+/// mark that shows nothing, a direction, a picture) is a gap, and so are two
+/// slashes together, which an address needs to open, and a backtick, which
+/// would end the quotes a name is told in.
 pub fn cut(text: &str, max: usize) -> String {
     let mut out = String::new();
     let mut length = 0;
     let mut gap = false;
-    for c in text.chars() {
-        if c.is_whitespace() || c.is_control() {
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '/' && chars.peek() == Some(&'/') {
+            while chars.next_if_eq(&'/').is_some() {}
             gap = length > 0;
             continue;
         }
-        if hidden(c) {
+        if !shown(c) {
+            gap = length > 0;
             continue;
         }
         if length + usize::from(gap) + 1 > max {
@@ -34,11 +40,55 @@ pub fn cut(text: &str, max: usize) -> String {
     out
 }
 
-/// Zero-width characters and direction overrides, which show nothing and
-/// can make a line read as another.
-fn hidden(c: char) -> bool {
-    matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
-        | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+fn shown(c: char) -> bool {
+    // Unicode's Hangul fillers are letters by class and blank by design.
+    (c.is_alphanumeric() && !matches!(c, '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}'))
+        || (c.is_ascii_graphic() && c != '`')
+}
+
+/// The seconds since 1970 of a time as GitHub writes one of a run's,
+/// `2026-12-23T11:23:20Z`.
+pub fn stamped(text: &str) -> Option<u64> {
+    let (date, clock) = text.strip_suffix('Z')?.split_once('T')?;
+    let mut parts = date.split('-').map(str::parse);
+    let (year, month, day) = (
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+    );
+    seconds(year, month, day, clock)
+}
+
+/// The seconds since 1970 of an answer's `Date`,
+/// `Wed, 23 Dec 2026 11:23:20 GMT`.
+pub fn dated(text: &str) -> Option<u64> {
+    const MONTHS: &str = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    let mut parts = text.split_once(", ")?.1.split(' ');
+    let day = parts.next()?.parse().ok()?;
+    let month = MONTHS.find(parts.next()?)? as u64 / 3 + 1;
+    let year = parts.next()?.parse().ok()?;
+    seconds(year, month, day, parts.next()?)
+}
+
+fn seconds(year: u64, month: u64, day: u64, clock: &str) -> Option<u64> {
+    let mut parts = clock.split(':').map(str::parse::<u64>);
+    let (hour, minute, second) = (
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+    );
+    if !(1970..10_000).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    // The year counted from 1 March, so that a leap day is its last.
+    let (year, month) = if month > 2 {
+        (year, month - 3)
+    } else {
+        (year - 1, month + 9)
+    };
+    let days =
+        365 * year + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + day - 1 - 719_468;
+    Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
 }
 
 /// A time as RFC 3339 writes it, in UTC.

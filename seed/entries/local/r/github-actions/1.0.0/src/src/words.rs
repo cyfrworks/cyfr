@@ -1,37 +1,95 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! How runs stand, in sentences.
+//! How runs stand, in sentences, and when that is news.
 
 use crate::exports::api::{Run as Row, Standing, State};
 use crate::github::{Asked, Follow, Found, Run, short};
 
-/// The most characters of a news text.
-pub const NEWS: usize = 4_000;
 /// The most workflows a sentence names of one kind, and the most addresses
-/// it is followed by.
+/// it is followed by: the longest news is under 4,000 characters by these
+/// and by the length of a name.
 const NAMED: usize = 5;
-const ADDRESSES: usize = 10;
+/// The most workflows named where the one asked for has no run.
+const OFFERED: usize = 20;
+/// How long every run has to have been over, in seconds, before that is
+/// said: GitHub starts some workflows only when others end.
+const SETTLED: u64 = 60;
 
 /// One commit's runs, newest first.
-pub struct Group<'a> {
-    pub commit: &'a str,
-    pub runs: Vec<&'a Run>,
-    /// Runs of the commit GitHub counts and did not list.
-    more: usize,
+struct Group<'a> {
+    commit: &'a str,
+    runs: Vec<&'a Run>,
+    unlisted: Option<&'a str>,
 }
 
 impl Group<'_> {
-    pub fn under_way(&self) -> usize {
-        self.runs
-            .iter()
-            .filter(|run| run.state == State::UnderWay)
-            .count()
+    fn count(&self, state: State) -> usize {
+        self.runs.iter().filter(|run| run.state == state).count()
+    }
+
+    /// Whether every run listed is over, and has been for a while. One run
+    /// or one workflow followed by itself is over as it ends.
+    fn over(&self, asked: &Asked, at: Option<u64>) -> bool {
+        let last = self.runs.iter().filter_map(|run| run.changed).max();
+        self.count(State::UnderWay) == 0
+            && (asked.workflow.is_some()
+                || matches!(asked.follow, Follow::Run(_))
+                || at.zip(last).is_none_or(|(at, last)| at >= last + SETTLED))
     }
 }
 
-/// The runs by commit, the newest commit first.
-pub fn groups(found: &Found) -> Vec<Group<'_>> {
+/// How much a sentence says.
+#[derive(Clone, Copy, PartialEq)]
+enum Told {
+    /// Everything as it stands now.
+    Now,
+    /// What went wrong, while others may go on.
+    Early,
+    /// What it all came to.
+    Final,
+}
+
+pub fn standing(asked: &Asked, found: &Found) -> Standing {
+    let groups = groups(asked, found);
+    let newest = groups.first();
+    Standing {
+        news: news(asked, &groups, found.at),
+        says: match newest {
+            Some(group) => format!("{}.", sentence(asked, group, Told::Now)),
+            None => none(asked, found),
+        },
+        under_way: newest.map_or(0, |group| group.count(State::UnderWay)) as u32,
+        runs: newest.map_or(Vec::new(), |group| rows(asked, &group.runs)),
+    }
+}
+
+/// That there is no run to speak of, and which workflows there are when the
+/// one asked for is not among them.
+fn none(asked: &Asked, found: &Found) -> String {
+    let of = format!("{} of {}", asked.followed(), asked.repository);
+    let mut names: Vec<String> = Vec::new();
+    for run in &found.runs {
+        let name = format!("`{}`", run.name);
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    match &asked.workflow {
+        Some(workflow) if !names.is_empty() => {
+            let unlisted = found.unlisted.as_ref();
+            format!(
+                "GitHub lists no run of `{workflow}` for {of}; it lists runs of {}{}.",
+                listed(names, OFFERED),
+                unlisted.map_or(String::new(), |unlisted| format!("; {unlisted}"))
+            )
+        }
+        _ => format!("No Actions run yet for {of}."),
+    }
+}
+
+/// The runs that count by commit, the newest commit first.
+fn groups<'a>(asked: &Asked, found: &'a Found) -> Vec<Group<'a>> {
     let mut groups: Vec<Group> = Vec::new();
     for run in &found.runs {
         match groups.iter_mut().find(|group| group.commit == run.commit) {
@@ -39,17 +97,63 @@ pub fn groups(found: &Found) -> Vec<Group<'_>> {
             None => groups.push(Group {
                 commit: &run.commit,
                 runs: vec![run],
-                more: found.more,
+                unlisted: None,
             }),
         }
+    }
+    // What was not listed is older than all of it.
+    if let Some(oldest) = groups.last_mut() {
+        oldest.unlisted = found.unlisted.as_deref();
+    }
+    if let Some(workflow) = &asked.workflow {
+        for group in &mut groups {
+            group.runs.retain(|run| run.name == *workflow);
+        }
+        groups.retain(|group| !group.runs.is_empty());
     }
     groups
 }
 
+/// The news of the newest commit that has any, from how things stand alone:
+/// the same standing gives the same text. A commit whose run was started
+/// again had its say, and no older commit speaks in its place meanwhile.
+fn news(asked: &Asked, groups: &[Group], at: Option<u64>) -> Option<String> {
+    for group in groups {
+        let told = if group.over(asked, at) {
+            Told::Final
+        } else if group.runs.iter().any(|run| urgent(run.state)) {
+            Told::Early
+        } else if group
+            .runs
+            .iter()
+            .any(|run| run.state == State::UnderWay && run.attempt > 1)
+        {
+            return None;
+        } else {
+            continue;
+        };
+        let mut text = format!("{}.", sentence(asked, group, told));
+        let alone = group.runs.len() == 1;
+        let shown = group.runs.iter().filter(|run| alone || urgent(run.state));
+        for run in shown.take(NAMED) {
+            text.push_str(&format!("\n{}: {}", label(run), address(asked, run)));
+        }
+        return Some(text);
+    }
+    None
+}
+
+/// What a person may act on before the other runs have ended.
+fn urgent(state: State) -> bool {
+    matches!(
+        state,
+        State::Failed | State::TimedOut | State::NeedsApproval
+    )
+}
+
 /// How a commit's runs stand, in one sentence: what did not pass by name,
 /// then the others by number.
-pub fn sentence(asked: &Asked, group: &Group) -> String {
-    let of = |state: State| group.runs.iter().filter(move |run| run.state == state);
+fn sentence(asked: &Asked, group: &Group, told: Told) -> String {
     let mut troubles = Vec::new();
     for (state, one, many) in [
         (State::Failed, "failed", "failed"),
@@ -66,8 +170,11 @@ pub fn sentence(asked: &Asked, group: &Group) -> String {
             "ended without a result",
         ),
     ] {
+        if told == Told::Early && !urgent(state) {
+            continue;
+        }
         let mut names: Vec<String> = Vec::new();
-        for run in of(state) {
+        for run in group.runs.iter().filter(|run| run.state == state) {
             let name = label(run);
             if !names.contains(&name) {
                 names.push(name);
@@ -75,106 +182,107 @@ pub fn sentence(asked: &Asked, group: &Group) -> String {
         }
         if !names.is_empty() {
             let verb = if names.len() == 1 { one } else { many };
-            troubles.push(format!("{} {verb}", listed(names)));
+            troubles.push(format!("{} {verb}", listed(names, NAMED)));
         }
     }
-    let (passed, skipped, under_way) = (
-        of(State::Passed).count(),
-        of(State::Skipped).count(),
-        group.under_way(),
-    );
-    let at = format!("{} at {}", place(asked), short(group.commit));
-    let mut counts = Vec::new();
+    let at = place(asked, group.commit);
+    if told == Told::Early {
+        return format!("{}{at}; others may still be under way", troubles.join(", "));
+    }
+    let [passed, skipped, under_way] =
+        [State::Passed, State::Skipped, State::UnderWay].map(|state| group.count(state));
+    let mut more = Vec::new();
     let head = if !troubles.is_empty() {
         if passed > 0 {
-            counts.push(format!(
+            more.push(format!(
                 "{passed} {} passed",
-                if passed == 1 { "other" } else { "others" }
+                match (&asked.workflow, passed) {
+                    (None, 1) => "other",
+                    (None, _) => "others",
+                    (Some(_), 1) => "other run of it",
+                    (Some(_), _) => "other runs of it",
+                }
             ));
         }
-        format!("{}{at}", troubles.join(", "))
+        troubles.join(", ")
+    } else if passed == 1 {
+        let run = group.runs.iter().find(|run| run.state == State::Passed);
+        format!("{} passed", run.map_or(String::new(), |run| label(run)))
     } else if passed > 0 {
-        let whole = under_way == 0 && group.more == 0;
-        match of(State::Passed).next() {
-            Some(run) if passed == 1 => format!("{} passed{at}", label(run)),
-            _ if whole && passed == 2 => format!("Both runs passed{at}"),
-            _ if whole => format!("All {passed} runs passed{at}"),
-            _ => format!("{passed} runs passed{at}"),
-        }
+        // Said of all of them only where all of them were seen to end.
+        let whole = under_way == 0 && group.unlisted.is_none();
+        format!(
+            "{} passed{}",
+            counted(asked, passed),
+            if whole { " and none failed" } else { "" }
+        )
     } else if under_way > 0 {
-        let head = format!(
-            "{}{at}",
-            counted(under_way, "is still under way", "are still under way")
-        );
-        return finish(head, skipped, 0, group.more);
+        format!(
+            "{} {} under way",
+            counted(asked, under_way),
+            if under_way == 1 { "is" } else { "are" }
+        )
     } else {
-        return finish(
-            format!("{}{at}", counted(skipped, "was skipped", "were skipped")),
-            0,
-            0,
-            group.more,
-        );
+        format!(
+            "{} {} skipped",
+            counted(asked, skipped),
+            if skipped == 1 { "was" } else { "were" }
+        )
     };
-    let head = if counts.is_empty() {
-        head
-    } else {
-        format!("{head}; {}", counts.join(", "))
-    };
-    finish(head, skipped, under_way, group.more)
-}
-
-fn finish(mut out: String, skipped: usize, under_way: usize, more: usize) -> String {
-    let mut add = |text: String| {
-        out.push_str(if out.contains("; ") { ", " } else { "; " });
-        out.push_str(&text);
-    };
-    if skipped > 0 {
-        add(format!(
+    let nothing_ended = troubles.is_empty() && passed == 0;
+    if told == Told::Now && skipped > 0 && !(nothing_ended && under_way == 0) {
+        more.push(format!(
             "{skipped} {} skipped",
             if skipped == 1 { "was" } else { "were" }
         ));
     }
-    if under_way > 0 {
-        add(format!(
+    if under_way > 0 && !nothing_ended {
+        more.push(format!(
             "{under_way} {} still under way",
             if under_way == 1 { "is" } else { "are" }
         ));
     }
-    if more > 0 {
-        add(format!(
-            "{more} older {} not looked at",
-            if more == 1 { "run was" } else { "runs were" }
-        ));
-    }
-    out
-}
-
-fn counted(count: usize, one: &str, many: &str) -> String {
-    if count == 1 {
-        format!("1 run {one}")
+    more.extend(group.unlisted.map(String::from));
+    if more.is_empty() {
+        format!("{head}{at}")
     } else {
-        format!("{count} runs {many}")
+        format!("{head}{at}; {}", more.join(", "))
     }
 }
 
-fn place(asked: &Asked) -> String {
+fn counted(asked: &Asked, count: usize) -> String {
+    let runs = if count == 1 { "run" } else { "runs" };
+    match &asked.workflow {
+        Some(workflow) => format!("{count} {runs} of `{workflow}`"),
+        None => format!("{count} Actions {runs}"),
+    }
+}
+
+fn place(asked: &Asked, commit: &str) -> String {
+    let (repository, commit) = (&asked.repository, short(commit));
     match asked.follow {
-        Follow::Commit(_) | Follow::Run(_) => format!(" in {}", asked.repository),
-        _ => format!(" on {} of {}", asked.followed(), asked.repository),
+        Follow::Commit(_) | Follow::Run(_) => format!(" in {repository} at {commit}"),
+        Follow::Branch(_) => format!(" on {} of {repository} at {commit}", asked.followed()),
+        Follow::PullRequest(_) => format!(
+            " on {commit}, the newest commit of {} of {repository}",
+            asked.followed()
+        ),
     }
 }
 
+/// A run's name as a sentence tells it: in backticks, between which
+/// Markdown opens no link and reads no sign, and which `cut` left out of it.
 fn label(run: &Run) -> String {
     if run.attempt > 1 {
-        format!("{} (attempt {})", run.name, run.attempt)
+        format!("`{}` (attempt {})", run.name, run.attempt)
     } else {
-        run.name.clone()
+        format!("`{}`", run.name)
     }
 }
 
-fn listed(mut names: Vec<String>) -> String {
-    let rest = names.len().saturating_sub(NAMED);
-    names.truncate(NAMED);
+fn listed(mut names: Vec<String>, most: usize) -> String {
+    let rest = names.len().saturating_sub(most);
+    names.truncate(most);
     if rest > 0 {
         names.push(format!("{rest} more"));
     }
@@ -185,82 +293,7 @@ fn listed(mut names: Vec<String>) -> String {
     }
 }
 
-/// The news of each commit in `told` (its runs, and those of them to tell):
-/// its sentence, then the address of each run told that did not pass, or
-/// of the one run there is. A commit that no longer fits is counted.
-pub fn news(asked: &Asked, told: &[(&Group, Vec<&Run>)]) -> Option<String> {
-    let mut out = String::new();
-    let mut length = 0;
-    for (index, (group, runs)) in told.iter().enumerate() {
-        let mut part = format!("{}.", sentence(asked, group));
-        let alone = group.runs.len() == 1;
-        let shown = runs
-            .iter()
-            .filter(|run| alone || !matches!(run.state, State::Passed | State::Skipped));
-        for run in shown.take(ADDRESSES) {
-            part.push_str(&format!("\n{}: {}", label(run), address(asked, run)));
-        }
-        let size = part.chars().count() + 1;
-        // Forty characters are kept for the line that counts the rest.
-        if length + size > NEWS - 40 {
-            let rest = told.len() - index;
-            let line = if rest == 1 {
-                "1 more commit has news.".into()
-            } else {
-                format!("{rest} more commits have news.")
-            };
-            out.push_str(&line);
-            break;
-        }
-        out.push_str(&part);
-        out.push('\n');
-        length += size;
-    }
-    let out = out.trim_end();
-    (!out.is_empty()).then(|| out.to_string())
-}
-
-/// What a look says when it has no news.
-pub fn quiet(asked: &Asked, groups: &[Group], first: bool) -> String {
-    let start = if first {
-        "Watching from now, nothing to tell yet"
-    } else {
-        "Nothing new"
-    };
-    let earlier: usize = groups.iter().skip(1).map(Group::under_way).sum();
-    let earlier = match earlier {
-        0 => String::new(),
-        _ => format!(
-            " At earlier commits, {}.",
-            counted(earlier, "is still under way", "are still under way")
-        ),
-    };
-    format!("{start}. {}.{earlier}", newest(asked, groups))
-}
-
-/// How the newest commit's runs stand.
-fn newest(asked: &Asked, groups: &[Group]) -> String {
-    match groups.first() {
-        Some(group) => sentence(asked, group),
-        None => format!(
-            "No run yet for {} of {}",
-            asked.followed(),
-            asked.repository
-        ),
-    }
-}
-
-pub fn standing(asked: &Asked, found: &Found) -> Standing {
-    let groups = groups(found);
-    let runs = groups.first().map_or(&[][..], |group| &group.runs);
-    Standing {
-        says: format!("{}.", newest(asked, &groups)),
-        under_way: groups.first().map_or(0, Group::under_way) as u32,
-        runs: rows(asked, runs),
-    }
-}
-
-pub fn rows(asked: &Asked, runs: &[&Run]) -> Vec<Row> {
+fn rows(asked: &Asked, runs: &[&Run]) -> Vec<Row> {
     runs.iter()
         .map(|run| Row {
             name: run.name.clone(),
