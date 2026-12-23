@@ -196,9 +196,9 @@ defmodule Aqua.Loop do
           | {:paused, :uncertain}
           | {:failed, term()}
           | :cancelled
+          | {:cancelled, reason :: String.t()}
           | {:uncertain, term()}
           | {:unwritten, result()}
-          | :withdrawn
 
   # ---------------------------------------------------------------------------
   # Entry points
@@ -782,9 +782,8 @@ defmodule Aqua.Loop do
         :cancelled
 
       # A write on the turn's path that failed is never dropped: the runner
-      # settles the turn as a loop's that died (`Aqua.Runner`). One taken back
-      # (`Aqua.Tape.withdraw/2`) has nothing left to write.
-      result when result == :withdrawn or elem(result, 0) == :unwritten ->
+      # settles the turn as a loop's that died (`Aqua.Runner`).
+      {:unwritten, _} = result ->
         unwatch(ended)
         release(ended)
         result
@@ -860,6 +859,7 @@ defmodule Aqua.Loop do
 
   defp terminal(:completed), do: {"completed", nil}
   defp terminal(:cancelled), do: {"cancelled", "stopped"}
+  defp terminal({:cancelled, reason}), do: {"cancelled", reason}
   defp terminal({:failed, reason}), do: {"failed", turn_words(reason)}
   defp terminal({:uncertain, reason}), do: {"uncertain", turn_words(reason)}
 
@@ -994,7 +994,12 @@ defmodule Aqua.Loop do
   defp harness_end(%State{} = state, {:lost, {:harness, _member, :write_failed}}),
     do: unkept(state)
 
-  defp harness_end(%State{} = state, :withdrawn), do: {:halt, :withdrawn, state}
+  # Its program had nothing of its own for the turn any more: it failed at
+  # nothing, and ends stopped, saying so.
+  defp harness_end(%State{} = state, {:lost, {:harness, _member, :unheard} = reason}) do
+    with {:halt, {:failed, said}, state} <- harness_end(state, {:refused, reason}),
+         do: {:halt, {:cancelled, said}, state}
+  end
 
   defp harness_end(%State{} = state, {:done, behind}),
     do: harness_end(%{state | behind: behind}, :done)

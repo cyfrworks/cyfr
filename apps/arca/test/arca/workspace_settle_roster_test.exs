@@ -74,8 +74,7 @@ defmodule Arca.WorkspaceSettleRosterTest do
               {"Arca.TurnStorage", "skip_steps/4"},
               {"Arca.TurnStorage", "start/3"},
               {"Arca.TurnStorage", "stop_work/3"},
-              {"Arca.TurnStorage", "takeover/3"},
-              {"Arca.TurnStorage", "withdraw/3"}
+              {"Arca.TurnStorage", "takeover/3"}
             ])
 
   @shared "a shared or pair thread's, which is no athanor's: no room's"

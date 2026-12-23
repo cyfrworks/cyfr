@@ -47,8 +47,8 @@ defmodule Aqua.Harness.Program do
   hands it nothing: its first `idle` is the turn's end, as another's is that
   answers its posts. A post its person writes meanwhile joins it as it joins
   any. Its program gone, or with nothing begun any more, there is nothing to go
-  on with: the turn is taken back (`Aqua.Tape.withdraw/2`) or, with such a post,
-  goes on as that post's.
+  on with: the turn ends stopped, saying so, or with such a post goes on as that
+  post's.
   The first post a turn or a process is written carries the turn's facts
   (`Aqua.Prompt`), since its instructions hold nothing that moves by
   itself. The turn's loop decides and runs the steps this process
@@ -617,7 +617,7 @@ defmodule Aqua.Harness.Program do
 
       # Nothing the program began by itself is there any more.
       {:error, :gone} ->
-        untaken(state)
+        alone(state, if(work.admitted.dispatch_state == "dispatched", do: :unheard, else: :ended))
 
       # The thread's program waited: it is told nothing again but what this
       # turn's first post carries, as a resumed session is.
@@ -652,25 +652,13 @@ defmodule Aqua.Harness.Program do
     Opus.Brain.open(bound(work), start)
   end
 
-  # A turn of what its program began by itself, with none of that any more: a
-  # post written to it meanwhile is its work now, and without one it is taken
-  # back. One that had begun goes on as after its program's end.
-  defp untaken(%{work: work} = state) do
-    with %{dispatch_state: "dispatched"} <- work.admitted,
-         :ok <- Tape.withdraw(work.guest, work.turn) do
-      fail(state, :withdrawn)
-    else
-      {:error, reason} when reason != :steer_pending -> unkept(state)
-      _begun_or_joined -> alone(state)
-    end
-  end
-
-  # What the program began by itself died with it: a post its turn has is that
-  # turn's work now, and without one it is over.
-  defp alone(%{work: work} = state) do
+  # What the program began by itself is gone, before the turn had any of it
+  # (`:unheard`) or with the program (`:ended`): a post the turn has is its work
+  # now, and without one it is over.
+  defp alone(%{work: work} = state, why \\ :ended) do
     case asked?(work) do
       {:ok, true} -> open_session(%{state | phase: :closed, work: %{work | own?: false}})
-      {:ok, false} -> fail(state, lost(work, :ended))
+      {:ok, false} -> fail(state, lost(work, why))
       {:error, _unread} -> unkept(state)
     end
   end

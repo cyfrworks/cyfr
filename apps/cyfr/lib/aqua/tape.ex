@@ -864,23 +864,6 @@ defmodule Aqua.Tape do
   @spec behind(map()) :: [String.t()]
   defdelegate behind(thread), to: TurnStorage
 
-  @doc """
-  Take back `turn`, opened for what a program began by itself, which has it no
-  more (`Arca.TurnStorage.withdraw/3`).
-  """
-  @spec withdraw(Context.t(), turn()) :: :ok | {:error, term()}
-  def withdraw(%Context{} = ctx, turn) do
-    with {:ok, gone} <-
-           TurnStorage.withdraw(
-             Sanctum.Context.actor(ctx),
-             turn.id,
-             standing(%{fence: turn.fence}, :retiring)
-           ) do
-      announce_lists(ctx, turn.thread_id, {:ended, %{gone | status: "cancelled"}})
-      broadcast(ctx, turn.thread_id, :turn_finished, %{status: "cancelled"})
-    end
-  end
-
   @doc "The threads of `instance` a program has something running in (`Arca.TurnStorage.kept_behind/1`)."
   @spec kept_behind(Prima.Instance.t()) ::
           {:ok, [{String.t(), String.t()}]} | {:error, :unavailable}

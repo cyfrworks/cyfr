@@ -2118,14 +2118,16 @@ defmodule Aqua.Runner do
   defp settled(%{program: %{ended: why}} = state) when why != nil do
     case said_over(state, why) do
       {:ok, state} -> %{state | program: nil}
-      unsaved -> kept(state, unsaved)
+      {:error, _unsaved} -> throw(unsaved(state))
     end
   end
 
   defp settled(state), do: state
 
   defp kept(state, :ok), do: state
-  defp kept(state, {:error, _unsaved}), do: throw({:stop, :normal, retire_runtime(state)})
+  defp kept(state, {:error, _unsaved}), do: throw(unsaved(state))
+
+  defp unsaved(state), do: {:stop, :normal, retire_runtime(state)}
 
   defp shown(state, on) do
     if on != state.behind, do: broadcast(state, :background, on)
@@ -2133,9 +2135,10 @@ defmodule Aqua.Runner do
   end
 
   # The end of what it has running is written, with the line that says it,
-  # before anything of it is ended.
+  # before anything of it is ended. What it began is the word of the turn that
+  # was opened for it.
   defp said_over(state, why) do
-    begun? = match?(%{woke: woke} when woke != false, state.program)
+    begun? = match?(%{woke: true}, state.program)
 
     if begun? or state.behind != [] or match?(%{on: [_ | _]}, state.program) do
       case Tape.keep_behind(state.ctx, state.id, [], &behind_line(&1, begun?, why)) do
@@ -2175,7 +2178,7 @@ defmodule Aqua.Runner do
   defp end_program(state, why) do
     case said_over(state, why) do
       {:ok, state} -> state |> closed(why) |> next()
-      unsaved -> kept(state, unsaved)
+      {:error, _unsaved} -> throw(unsaved(state))
     end
   end
 

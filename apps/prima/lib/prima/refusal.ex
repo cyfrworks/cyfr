@@ -2385,6 +2385,13 @@ defmodule Prima.Refusal do
 
   defp harness(member, :ended), do: {:unavailable, "#{member} stopped before it finished."}
 
+  # A turn of what a program began by itself that found none of it.
+  defp harness(member, :unheard),
+    do:
+      {:unavailable,
+       "What #{member} went on with by itself ended before it said anything: its program " <>
+         "ended, or its sign-in or settings changed."}
+
   defp harness(member, {:ended, stop}) when is_binary(stop),
     do: {:unavailable, "#{member} stopped before it finished (#{stop})."}
 

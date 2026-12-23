@@ -444,7 +444,9 @@ defmodule Aqua.ProgramTest do
         "Tool Permissions on Aqua's page, in Settings, rather than through your program's own setup.\n" <>
         "- What you leave running goes on after you answer, and what you say once it is " <>
         "done reaches the person as a message of its own, so you may promise it. A " <>
-        "restart of CYFR ends it."
+        "restart of CYFR ends it. Tools and instructions given to you while it still runs " <>
+        "reach you at your next start, once it has ended or was stopped: say so when you " <>
+        "are asked for one."
     end
 
     test "starts briefed by CYFR, told of its folder, with no scroll list and its job apart",
@@ -8689,9 +8691,14 @@ defmodule Aqua.ProgramTest do
     @changed "What still ran in the background ended as the program's sign-in or settings " <>
                "changed: npm run dev."
 
+    defp unheard(who),
+      do:
+        "What #{who} went on with by itself ended before it said anything: its program " <>
+          "ended, or its sign-in or settings changed."
+
     for what <- [:another_brain, :signed_in] do
-      test "leaves no turn and asks no other model where it may be used no more " <>
-             "(#{what}), and the thread says why once",
+      test "leaves a stopped turn that says so and asks no other model where it may be used no " <>
+             "more (#{what}), and the thread says apart what still ran",
            %{ctx: ctx, thread: thread, row: row, fake: fake} do
         _first = left_running!(ctx, thread, row, fake)
         ScriptedWorker.fresh_limits!(ctx, [@model])
@@ -8699,11 +8706,67 @@ defmodule Aqua.ProgramTest do
         used_no_more!(unquote(what), ctx, row)
         say(fake, row, woke())
         no_session!(fake, row)
-        says!(ctx, thread, [@changed])
-        assert own_turns(ctx, thread) == []
+        says!(ctx, thread, [unheard("Aqua"), @changed])
+        assert [%{status: "cancelled"} = own] = own_turns(ctx, thread)
+        assert start_step(ctx, own).usage == nil
         assert behind(ctx, thread) == []
         assert chats() == []
       end
+    end
+
+    # The program began something and may be used no more before the turn opened
+    # for it has any of it: its holder is held from the one to the other.
+    defp lost_turn!(ctx, thread, row, fake, meanwhile) do
+      runner = Aqua.Runner.whereis(ctx.instance, thread.id)
+      holder = Opus.Brain.whereis(ctx.instance, ctx.athanor_id, thread.id)
+      :ok = :sys.suspend(runner)
+      say(fake, row, woke())
+
+      Prima.Test.Wait.wait_until(
+        fn -> :sys.get_state(holder).woke end,
+        10_000,
+        "the program to have begun something"
+      )
+
+      :ok = :sys.suspend(holder)
+      used_no_more!(:signed_in, ctx, row)
+      :ok = :sys.resume(runner)
+      waits_for!(holder, &match?({:"$gen_call", _from, _request}, &1))
+      [own] = own_turns(ctx, thread)
+      meanwhile.()
+      :ok = :sys.resume(holder)
+      own
+    end
+
+    test "says once that it is lost where nothing else still ran",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      _first = left_running!(ctx, thread, row, fake, [])
+      own = lost_turn!(ctx, thread, row, fake, fn -> :ok end)
+      no_session!(fake, row)
+      ended!(ctx, own.id, "cancelled")
+      _ = :sys.get_state(Aqua.Runner.whereis(ctx.instance, thread.id))
+      assert thread_says(ctx, thread) == [unheard("Aqua")]
+    end
+
+    test "has a post that joined the turn it was lost to answered there, in a session of its own",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      _first = left_running!(ctx, thread, row, fake, [])
+      flush_sessions()
+
+      own =
+        lost_turn!(ctx, thread, row, fake, fn ->
+          assert {:ok, %{admitted: :steer}} =
+                   Aqua.Runner.send_message(ctx, thread.id, "is it done?", :no_chat, [])
+        end)
+
+      started!(fake, row, "boot-two")
+      _opening = sent()
+      [input] = inputs(ctx, own)
+      say(fake, row, accepted(input))
+      say(fake, row, said(own, "msg_2", "It is."))
+      say(fake, row, idle(own, [input.id]))
+      completed!(ctx, own.id)
+      assert thread_says(ctx, thread) == []
     end
 
     defp used_no_more!(:another_brain, ctx, _row),
@@ -9263,6 +9326,29 @@ defmodule Aqua.ProgramTest do
 
       assert [%{turn_id: ^woken} | stopped] = request_replies(ctx, room, request)
       assert Enum.all?(stopped, &is_nil(&1.turn_id))
+      assert {:ok, []} = Tape.open_turns(ctx, room.id)
+    end
+
+    test "a crew member's later turn that finds nothing of its own wakes nobody",
+         %{ctx: ctx, thread: room, row: row, fake: fake} do
+      ScriptedWorker.fresh_limits!(ctx, [@model])
+      start_supervised!({ScriptedWorker, ref: @model, script: [answer("It tests.")]})
+      seat!(ctx, Cyfr.Test.SeedBundle.seat_member())
+      {request, child} = asked!(ctx, room, "Test this.")
+      started!(fake, row)
+      _opening = sent()
+      job_done!(ctx, child, row, fake, "Testing.", [])
+      assert [{"Testing.", _, "done"}] = replies(ctx, room)
+      assert [%{turn_id: woken}] = request_replies(ctx, room, request)
+      completed!(ctx, woken)
+
+      lost = lost_turn!(ctx, child, row, fake, fn -> :ok end)
+      ended!(ctx, lost.id, "cancelled")
+      says!(ctx, child, [unheard("Claude Code")])
+      assert [_testing | lost] = replies(ctx, room)
+      assert Enum.all?(lost, &(elem(&1, 0) == unheard("Claude Code")))
+      assert [%{turn_id: ^woken} | unheard] = request_replies(ctx, room, request)
+      assert Enum.all?(unheard, &is_nil(&1.turn_id))
       assert {:ok, []} = Tape.open_turns(ctx, room.id)
     end
 

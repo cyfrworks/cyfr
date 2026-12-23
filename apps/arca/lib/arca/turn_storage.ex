@@ -3114,35 +3114,6 @@ defmodule Arca.TurnStorage do
 
   def finish(%Prima.Actor{}, _turn_id, _status, _attrs), do: {:error, :no_athanor}
 
-  @doc """
-  Take back the turn `turn_id` of what a program began by itself, which has it
-  no more: cancelled as `finish/4` cancels one, with `attrs` as it takes them,
-  it goes with its rows and its start, as if it had not been opened. Answers the
-  turn as it stood, or `{:error, :steer_pending}` where a post joined it.
-  """
-  @spec withdraw(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
-  def withdraw(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
-      when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.withdraw", fn ->
-      Arca.Repo.locking_transaction(fn ->
-        turn = own!(athanor_id, turn_id, attrs)
-        if steer_rows(athanor_id, turn) != [], do: Arca.Repo.rollback(:steer_pending)
-        only = Map.put(attrs, :only, [turn.id])
-        cancelled = cancel_open!(actor, turn.thread_id, only, :silent)
-        _ = settle_reservations!(Prima.Actor.in_athanor(actor.instance, athanor_id), cancelled)
-        rows = from(m in Message, where: m.athanor_id == ^athanor_id and m.turn_id == ^turn.id)
-        _ = Arca.Repo.delete_all(rows)
-        gone = from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^turn.id)
-        {1, _} = Arca.Repo.delete_all(gone)
-        :ok = settled!(actor, turn.thread_id)
-        turn
-      end)
-    end)
-    |> Arca.Data.project()
-  end
-
-  def withdraw(%Prima.Actor{}, _turn_id, _attrs), do: {:error, :no_athanor}
-
   # The one terminal write of a turn whose row the caller's transaction has
   # taken and whose standing it judged: the turn's open runs ended
   # (`Arca.Execution.end_turn_runs!/2`), its waits on its person ended
