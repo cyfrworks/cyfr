@@ -17,6 +17,7 @@ import (
 	"maps"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -1245,4 +1246,24 @@ func TestAViewThatChangesSizeKeepsItsConnection(t *testing.T) {
 		t.Fatalf("the screen answered %v", got)
 	}
 	does("the next view's own sizes", "1280x900", "Front T1", "800x600")
+}
+
+func TestAServerThatMissesItsFirstEndIsAskedAgain(t *testing.T) {
+	cmd := exec.Command("/bin/sh", "-c", "trap 'trap - TERM' TERM; echo up; while :; do sleep 0.01; done")
+	up, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := start(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := up.Read(make([]byte, 3)); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	(&screen{server: server, dir: t.TempDir()}).close()
+	if took := time.Since(began); took >= closeWait {
+		t.Fatalf("the screen took %v to close, until its server was killed", took)
+	}
 }

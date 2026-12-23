@@ -49,6 +49,8 @@ const (
 	// findWait is how long a window is looked for once the window manager has
 	// said which stand.
 	findWait = 3 * time.Second
+	// endWait is how long the server has to end before it is asked again.
+	endWait = 100 * time.Millisecond
 	// pictureRate is how many pictures a second Chrome makes of a page that
 	// moves, whatever the screen's size: as many as on the server's first.
 	pictureRate = 60
@@ -194,6 +196,24 @@ func start(cmd *exec.Cmd) (*process, error) {
 func (p *process) kill() {
 	_ = unix.Kill(-p.cmd.Process.Pid, unix.SIGKILL)
 	<-p.exited
+}
+
+// end asks the process to end, and kills it when it has not within closeWait.
+// It asks again every endWait: the server acts on a TERM that comes just as it
+// falls asleep only once something else wakes it.
+func (p *process) end() {
+	late := time.After(closeWait)
+	for {
+		_ = p.cmd.Process.Signal(unix.SIGTERM)
+		select {
+		case <-p.exited:
+			return
+		case <-time.After(endWait):
+		case <-late:
+			p.kill()
+			return
+		}
+	}
 }
 
 // startScreen starts the server and, once it says its display's number,
@@ -555,12 +575,7 @@ func (s *screen) close() {
 		s.manager.kill()
 	}
 	if s.server != nil {
-		_ = s.server.cmd.Process.Signal(unix.SIGTERM)
-		select {
-		case <-s.server.exited:
-		case <-time.After(closeWait):
-			s.server.kill()
-		}
+		s.server.end()
 	}
 	_ = os.RemoveAll(s.dir)
 }
