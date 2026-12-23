@@ -235,8 +235,6 @@ type machine struct {
 	// sessions are the spawns in it, by spawn id, from their start to their
 	// release.
 	sessions map[string]*spawn
-	// idleSince is when it last held no session.
-	idleSince time.Time
 	// ceiling is the most memory it may ever have, in MiB, as the setting
 	// was when it was made (machineCeiling); a change is its next VM's.
 	ceiling int
@@ -432,7 +430,7 @@ func (s *server) bootMachine(m *machine, at keptAt, r *role, what string) string
 	// removal's to kill, and one set after it is killed here, its release
 	// finishing the removal (settleDisk).
 	s.mu.Lock()
-	m.vm, m.idleSince = g, now()
+	m.vm = g
 	s.ledger.Spawned(m.entry, now())
 	lost := m.route == nil || s.lostRoutes[m.route.Conn]
 	removed = s.removing(m.athanor)
@@ -715,9 +713,6 @@ func (s *server) reroute(m *machine, leave *spawn) error {
 	}
 	s.mu.Lock()
 	delete(m.sessions, leave.id)
-	if len(m.sessions) == 0 {
-		m.idleSince = now()
-	}
 	s.mu.Unlock()
 	err := s.routeToSessions(m)
 	if err != nil && !errors.Is(err, errRouteLost) {
@@ -1219,9 +1214,6 @@ func (s *server) releaseMachine(m *machine) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.letGo(m)
-	if s.ledger.Rests(m.entry) {
-		m.idleSince = now()
-	}
 }
 
 // letGo takes a folder operation's hold off m, in the ledger and as a place
@@ -1630,6 +1622,7 @@ type guestAnswer struct {
 	SpawnID string          `json:"spawn_id"`
 	Raw     json.RawMessage `json:"code"`
 	PID     int             `json:"pid"`
+	Place   string          `json:"place"`
 	State   string          `json:"state"`
 	Bytes   uint64          `json:"bytes"`
 	Lesser  bool            `json:"lesser"`
@@ -1771,6 +1764,8 @@ func (l *guestLink) dispatch(line []byte) bool {
 	case ch != nil:
 		ch <- line
 		return true
+	case a.Type == protocol.TypeGiveWay:
+		l.s.guestGivesWay(l, a.Place)
 	case sp != nil && (a.Type == "exited" || a.Type == "released"):
 		select {
 		case sp.guestEvents <- bytes.Clone(line):

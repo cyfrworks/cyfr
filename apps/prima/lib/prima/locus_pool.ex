@@ -44,9 +44,16 @@ defmodule Prima.LocusPool do
   they no longer need. An ask is charged for `allowance_ms/0` as a start's
   allowance is, then the reading, so what a VM was let hold and does not
   hold is there for others, and VMs that all take theirs at once can pass W:
-  the kernel then ends the largest. Idle work is asked to give way for an
-  ask, which waits, the VM's programs slowed meanwhile, only while such work
-  is still leaving, `room_wait_ms/0` at most; one no room is coming for is
+  the kernel then ends the largest.
+
+  Work at rest gives its place to other work: a runner given none, a
+  session whose program waits for its next, and a VM with no session at
+  work, at rest since its last one was at work. Before a start waits, or an
+  ask is refused, it is asked to give way, the longest at rest first; for a
+  start over its own athanor's ceiling only that athanor's own is. A VM is
+  shut only once its sessions are gone. An ask waits, the VM's programs
+  slowed meanwhile, only while such work is still leaving,
+  `room_wait_ms/0` at most; one no room is coming for is
   refused at once, after which the guest's kernel ends the person's largest
   program if it takes more. No VM grows past its ceiling,
   `machine_ceiling_bytes/0` where the operator's

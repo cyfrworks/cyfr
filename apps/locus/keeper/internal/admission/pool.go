@@ -19,6 +19,9 @@ const (
 	// StaleAfter is how long a place may go without a reading before it is
 	// charged no less than its last charge.
 	StaleAfter = 3 * time.Second
+	// GiveWayFor is how long after its ask work that ends to give way is
+	// waited for before other work is asked in its place.
+	GiveWayFor = 10 * time.Second
 )
 
 // Class is what a kind is charged and bounded as.

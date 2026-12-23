@@ -13,8 +13,7 @@ import (
 // keeper's lock, as every Ledger method runs.
 type Entry struct {
 	// Role is the name of the role whose place it is, and Floor whether
-	// that role keeps the warm floor: only its runners are the floor's,
-	// and only its places are asked to give way.
+	// that role keeps the warm floor: only its runners are the floor's.
 	Role  string
 	Floor bool
 	// Kind, Athanor and Subject are whose the place is at the moment.
@@ -50,16 +49,25 @@ type Entry struct {
 	base       uint64
 	admittedAt time.Time
 
-	admitted  bool
-	ending    bool
+	admitted bool
+	ending   bool
+	// rests says a session's program waits for its next work (Rest).
+	rests bool
+	// asked says it was asked, at askedAt, to give way.
 	asked     bool
+	askedAt   time.Time
 	placedAt  time.Time
 	spawnedAt time.Time
-	// assignedAt is its last assign, or its place while it had none.
+	// assignedAt is its last assign, or its place while it had none; a
+	// session's and a VM's at rest, since when it is.
 	assignedAt time.Time
-	reading    uint64
-	lesser     bool
-	readAt     time.Time
+	// left is what the sessions that last gave way in a VM at work held, at
+	// leftAt: its readings may not show yet that it is given back.
+	left    uint64
+	leftAt  time.Time
+	reading uint64
+	lesser  bool
+	readAt  time.Time
 	// last is its last charge at a reading, which a place without a fresh
 	// one is never charged under; frozen is an ending's charge.
 	last   uint64
@@ -126,9 +134,6 @@ func (e *Entry) startNeed() uint64 {
 // and no athanor's.
 func (e *Entry) fresh() bool { return e.Floor && e.Kind == "warm" && e.Athanor == "" }
 
-// kept says it is a runner at rest kept for its athanor.
-func (e *Entry) kept() bool { return e.Floor && e.Kind == "warm" && e.Athanor != "" }
-
 // Held says what holds a pool that refuses a start: what the start needs,
 // what is free, the charges of the start's athanor (its subject only where
 // the place is the asking role's) and the sum of everyone else's.
@@ -154,7 +159,7 @@ type Refusal struct {
 
 // Events are what one step of the ledger asks the keeper to send: VMs whose
 // ask to hold more or less is settled, which each may now hold its Room;
-// places admitted, starts refused, and idle runners asked to give way, each
+// places admitted, starts refused, and work at rest asked to give way, each
 // in order.
 type Events struct {
 	Settled  []*Entry
@@ -387,8 +392,8 @@ func (l *Ledger) everFits(e *Entry) bool {
 // is admitted at once, outside the queue, since F holds it; any other
 // start goes behind every start already waiting: admitted at once if it
 // fits and nothing waiting for W is before it, refused at once if it could
-// never fit, else left waiting, and the idle runners that cover what is
-// short are asked to give way.
+// never fit, else left waiting, and the work at rest that covers what is
+// short is asked to give way.
 func (l *Ledger) Place(e *Entry, now time.Time) Events {
 	e.placedAt, e.assignedAt = now, now
 	if !l.everFits(e) {
@@ -470,7 +475,9 @@ func (l *Ledger) grow(now time.Time) []*Entry {
 // leaving, as long as a start would wait for it. Its machine's programs are
 // held up meanwhile.
 func (l *Ledger) settle(now time.Time) []*Entry {
-	leaving := slices.ContainsFunc(l.admitted, func(e *Entry) bool { return e.asked || e.ending && e.Machine == nil })
+	leaving := slices.ContainsFunc(l.admitted, func(e *Entry) bool {
+		return e.asked || e.ending && e.Machine == nil || now.Sub(e.leftAt) < StaleAfter
+	})
 	var settled []*Entry
 	for _, m := range l.admitted {
 		if m.asks > 0 && !m.ending && !(leaving && now.Sub(m.asksAt) < RoomWait) {
@@ -484,37 +491,73 @@ func (l *Ledger) settle(now time.Time) []*Entry {
 // Drop takes e out, waiting or admitted, at its drop or its release, its
 // bytes out of their counter with it, a VM's last processor time no one
 // was counted into its own, and admits what then fits.
-// A session in a VM leaves it at rest from now when it was the VM's last,
-// which then may be asked to give way. A VM is dropped at its release,
-// after every session in it.
+// A session in a VM leaves it at rest from now when it was the last at work
+// there; one that waited leaves the VM at rest since it was. A VM is dropped
+// at its release, after every session in it.
 func (l *Ledger) Drop(e *Entry, now time.Time) Events {
 	l.waiting = slices.DeleteFunc(l.waiting, func(o *Entry) bool { return o == e })
-	was := e.admitted
+	was, rested := e.admitted, e.Machine != nil && l.Rests(e.Machine)
 	l.admitted = slices.DeleteFunc(l.admitted, func(o *Entry) bool { return o == e })
 	if e.vm {
 		l.counters.ran(e, sub(e.cpuSeen, e.cpuSessions+e.cpuOwn), now)
 		e.cpuOwn = e.cpuSeen - e.cpuSessions
 	}
 	l.counters.withdraw(e, now)
-	if m := e.Machine; m != nil && was && l.Rests(m) {
-		m.assignedAt, m.asked = now, false
+	if m := e.Machine; m != nil && was {
+		switch {
+		case !rested && l.Rests(m):
+			m.assignedAt, m.asked = now, false
+		case !rested && e.asked:
+			if now.Sub(m.leftAt) >= StaleAfter {
+				m.left = 0
+			}
+			m.left, m.leftAt = m.left+e.reading, now
+		}
 	}
 	return l.step(now, false)
 }
 
-// Sessions is how many places are admitted in the VM m: none is a VM at
-// rest.
+// Sessions is how many places are admitted in the VM m, at work or waiting.
 func (l *Ledger) Sessions(m *Entry) int { return l.sessionsIn(m) }
 
-// Rests says the VM m is at rest: admitted, with no session's place
-// admitted in it or waiting for it, and no folder's operation holding it.
-// It is the one test of a VM's rest: only a VM at rest is asked to give way
-// to a start, and the keeper ends only one at rest, for room or idle.
-func (l *Ledger) Rests(m *Entry) bool {
-	if !m.vm || !m.admitted || m.holds > 0 || l.sessionsIn(m) > 0 {
-		return false
+// Rests says e is at rest: a runner kept for its athanor, a session whose
+// program waits, or a VM admitted with no session at work in it or waiting
+// for it and no folder's operation holding it. It is the one test of rest:
+// only work at rest is asked to give way, and the keeper ends only a VM at
+// rest, for room or idle.
+func (l *Ledger) Rests(e *Entry) bool {
+	if !e.vm {
+		return e.rests || e.Floor && e.Kind == "warm" && e.Athanor != ""
 	}
-	return !slices.ContainsFunc(l.waiting, func(e *Entry) bool { return e.Machine == m })
+	in := func(o *Entry) bool { return o.Machine == e }
+	return e.admitted && e.holds == 0 && !slices.ContainsFunc(l.waiting, in) &&
+		!slices.ContainsFunc(l.admitted, func(o *Entry) bool { return in(o) && !o.rests })
+}
+
+// RestsFor is how long e has been at rest at now, 0 for one that is not: a
+// VM since its last session's work was over.
+func (l *Ledger) RestsFor(e *Entry, now time.Time) time.Duration {
+	if !l.Rests(e) {
+		return 0
+	}
+	return now.Sub(e.assignedAt)
+}
+
+// Rest says at now whether e's program waits for its next work: a session
+// whose program does is at rest since, and so is its VM once every session of
+// it is. One at work again is asked for nothing.
+func (l *Ledger) Rest(e *Entry, rests bool, now time.Time) Events {
+	if e.class() != Session || e.rests == rests {
+		return Events{}
+	}
+	e.rests, e.asked = rests, false
+	if rests {
+		e.assignedAt = now
+		if m := e.Machine; m != nil && l.Rests(m) {
+			m.assignedAt, m.asked = now, false
+		}
+	}
+	return l.step(now, false)
 }
 
 // Hold holds the VM m for a folder's operation, admitted or not yet: until
@@ -636,7 +679,7 @@ func (l *Ledger) Ending(e *Entry, now time.Time) {
 }
 
 // Tick is the ledger's second: starts admitted as room came, those that
-// waited RoomWait refused, and idle runners asked for what is still short,
+// waited RoomWait refused, and work at rest asked for what is still short,
 // a pool with less than a program's allowance free among it. At a day's
 // end each admitted place's bytes go to its counter of the new day, so a
 // counter holding bytes changes at least daily, and only then are the
@@ -676,9 +719,10 @@ func (l *Ledger) step(now time.Time, second bool) Events {
 	l.waiting = kept
 	if second {
 		// An ask covers what is short only in the tick it was sent: one
-		// still standing at the next may be asked again.
+		// still standing at the next may be asked again. One that leaves
+		// for it stays asked (leaving).
 		for _, e := range l.admitted {
-			e.asked = false
+			e.asked = e.asked && e.ending
 		}
 	}
 	in := l.inFloor()
@@ -696,23 +740,25 @@ func (l *Ledger) step(now time.Time, second bool) Events {
 	return ev
 }
 
-// giveWay asks, of the idle work not yet asked, enough to cover what the
-// waiting starts need beyond what is free, what the VMs that wait to grow
-// ask beyond what they may be let, and what those already asked will give:
-// kept runners and VMs at rest (Rests), oldest at rest first,
-// then fresh runners above the floor. A VM a waiting start would run in, or
-// a folder's operation holds, is not at rest. A second with less than a
-// program's allowance free asks alike.
+// giveWay asks work at rest (Rests) to give way, longest at rest first,
+// then fresh runners above the floor: enough of it to cover what the waiting
+// starts need beyond what is free and what the VMs that wait to grow ask
+// beyond what they may be let. A start over its athanor's own ceiling asks
+// only that athanor's own programs that wait: no one else's goes for a start
+// its own limit holds, whether W is short too or not. A second with less than
+// a program's allowance free asks alike.
 func (l *Ledger) giveWay(in map[*Entry]bool, now time.Time, second bool) []*Entry {
+	idle := l.idle(in)
+	var asked []*Entry
 	var need uint64
 	for _, e := range l.waiting {
-		// A start over its athanor's ceiling asks no one: no runner of
-		// another athanor goes for a start its own limit holds, whether W
-		// is short too or not.
-		if !l.withinCeiling(e, now) {
+		if l.withinCeiling(e, now) {
+			need += l.need(e, in)
 			continue
 		}
-		need += l.need(e, in)
+		own := slices.DeleteFunc(slices.Clone(idle), func(o *Entry) bool { return o.Athanor != e.Athanor || o.class() != Session })
+		over := l.sessions(e.Athanor, now) + e.startNeed() - e.AthanorMax
+		asked = append(asked, l.ask(own, sub(over, l.leaving(e.Athanor, now)), now)...)
 	}
 	if second {
 		need = max(need, Allowance(Session))
@@ -723,32 +769,78 @@ func (l *Ledger) giveWay(in map[*Entry]bool, now time.Time, second bool) []*Entr
 			short += sub(m.asks, l.growable(m, in, now))
 		}
 	}
-	if short == 0 {
-		return nil
-	}
-	var kept, fresh []*Entry
 	for _, e := range l.admitted {
-		switch {
-		case e.ending || in[e]:
-		case e.kept(), l.Rests(e):
-			kept = append(kept, e)
-		case e.fresh():
-			fresh = append(fresh, e)
+		if e.fresh() && !e.ending && !in[e] {
+			idle = append(idle, e)
 		}
 	}
-	slices.SortStableFunc(kept, func(a, b *Entry) int { return a.assignedAt.Compare(b.assignedAt) })
+	return append(asked, l.ask(idle, sub(short, l.leaving("", now)), now)...)
+}
+
+// idle is the work at rest that is not yet ending, longest at rest first. A
+// VM at rest is one piece of it, its waiting sessions with it.
+func (l *Ledger) idle(in map[*Entry]bool) []*Entry {
+	var idle []*Entry
+	for _, e := range l.admitted {
+		if !e.ending && !in[e] && l.Rests(e) && (e.Machine == nil || !l.Rests(e.Machine)) {
+			idle = append(idle, e)
+		}
+	}
+	slices.SortStableFunc(idle, func(a, b *Entry) int { return a.assignedAt.Compare(b.assignedAt) })
+	return idle
+}
+
+// ask asks of idle, in its order, enough to cover short, and answers those
+// not asked before. A VM is asked only once no session is left in it: until
+// then its sessions are, each of which its role ends only if it still waits.
+func (l *Ledger) ask(idle []*Entry, short uint64, now time.Time) []*Entry {
 	var asked []*Entry
-	for _, e := range append(kept, fresh...) {
+	for _, e := range idle {
 		if short == 0 {
 			break
 		}
-		short = sub(short, l.charge(e, now))
-		if !e.asked {
-			e.asked = true
-			asked = append(asked, e)
+		short = sub(short, l.yields(e, now))
+		of := []*Entry{e}
+		if e.vm && l.sessionsIn(e) > 0 {
+			of = slices.DeleteFunc(slices.Clone(l.admitted), func(o *Entry) bool { return o.Machine != e || o.ending })
+		}
+		for _, o := range of {
+			if !o.asked {
+				o.asked, o.askedAt = true, now
+				asked = append(asked, o)
+			}
 		}
 	}
 	return asked
+}
+
+// yields is what e leaves behind by its end: its charge, or, for a session
+// in a VM, which is charged nothing of its own, its reading.
+func (l *Ledger) yields(e *Entry, now time.Time) uint64 {
+	if e.Machine != nil {
+		return e.reading
+	}
+	return l.charge(e, now)
+}
+
+// leaving is what work asked to give way is still to leave behind, athanor's
+// alone where one is named: what each that ends for it yields, until
+// GiveWayFor after its ask, and what those gone held in a VM at work, until
+// its readings show it.
+func (l *Ledger) leaving(athanor string, now time.Time) uint64 {
+	var bytes uint64
+	for _, e := range l.admitted {
+		if athanor != "" && e.Athanor != athanor {
+			continue
+		}
+		if e.asked && e.ending && now.Sub(e.askedAt) < GiveWayFor && (e.Machine == nil || !l.Rests(e.Machine)) {
+			bytes += l.yields(e, now)
+		}
+		if now.Sub(e.leftAt) < StaleAfter {
+			bytes += e.left
+		}
+	}
+	return bytes
 }
 
 // held is the account of the pool a refusal of e carries: each place of

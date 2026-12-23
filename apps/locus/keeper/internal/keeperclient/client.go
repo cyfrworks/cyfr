@@ -618,7 +618,7 @@ type Place struct {
 	giveWay     chan struct{}
 }
 
-// GiveWay has a value each time the keeper asks the place's idle runner to
+// GiveWay has a value each time the keeper asks the place's work at rest to
 // give way, while no spawn has named the place; asks not yet read are one.
 func (p *Place) GiveWay() <-chan struct{} {
 	defer fatal("Place.GiveWay")
@@ -713,6 +713,15 @@ func (c *Client) Drop(id string) {
 		waiting.done <- answer{err: ErrDropped}
 	}
 	if line, err := encode(protocol.Request{Type: protocol.TypeDrop, Place: id}); err == nil {
+		_ = c.send(line)
+	}
+}
+
+// Rest says whether the program of the session's place id waits for its next
+// work. The keeper never answers it.
+func (c *Client) Rest(id string, rests bool) {
+	defer fatal("Client.Rest")
+	if line, err := encode(protocol.Request{Type: protocol.TypeRest, Place: id, Rests: &rests}); err == nil {
 		_ = c.send(line)
 	}
 }
