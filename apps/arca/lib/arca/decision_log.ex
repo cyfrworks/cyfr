@@ -702,7 +702,9 @@ defmodule Arca.DecisionLog do
   row's operation
   (`tool.action`), refusal class, completion class or refusal sentence holds,
   case ignored, at most #{@max_search} characters of it read, or the id its
-  request or the row itself begins with; and
+  request or the row itself begins with; `:doors`, for the calls that came
+  in by one of those doors (its call row's `via`, which each decision
+  answers as `via`); and
   `:hide`, a list of `%{doors: [String.t()], prefixes: [String.t()],
   operations: [String.t()]}`, which leaves out every call admitted on the
   external plane, and not ended failed, that came in by one of a rule's
@@ -720,12 +722,14 @@ defmodule Arca.DecisionLog do
       rows =
         Row
         |> Arca.QueryHelpers.where_tenant(actor)
+        |> doored()
         |> filtered(opts)
         |> order_by([r], desc: r.inserted_at, desc: r.call_id)
         |> limit(^limit(opts))
+        |> select([r, door: c], {r, c.via})
         |> Arca.Repo.all()
 
-      {:ok, Enum.map(rows, &to_decision/1)}
+      {:ok, Enum.map(rows, fn {row, via} -> %{to_decision(row) | via: via} end)}
     end)
   end
 
@@ -746,6 +750,7 @@ defmodule Arca.DecisionLog do
       {:ok,
        Row
        |> Arca.QueryHelpers.where_tenant(actor)
+       |> doored()
        |> filtered(opts)
        |> Arca.Repo.aggregate(:count)}
     end)
@@ -851,6 +856,7 @@ defmodule Arca.DecisionLog do
       rows =
         Row
         |> host_rows()
+        |> doored()
         |> filtered(opts)
         |> order_by([r], desc: r.inserted_at, desc: r.call_id)
         |> limit(^limit(opts))
@@ -864,6 +870,16 @@ defmodule Arca.DecisionLog do
 
   defp host_rows(query), do: where(query, [r], is_nil(r.athanor_id))
 
+  # Each decision beside its call's own row, which keeps the door the call
+  # came in by (`call_logs.via`, written with the decision under its call
+  # id), read in the decision's own tenant.
+  defp doored(query) do
+    join(query, :left, [r], c in Arca.Schemas.CallLog,
+      as: :door,
+      on: c.id == r.call_id and c.athanor_id == r.athanor_id
+    )
+  end
+
   defp filtered(query, opts) do
     Enum.reduce(opts, query, fn
       {:request_id, v}, q when is_binary(v) -> where(q, [r], r.request_id == ^v)
@@ -876,6 +892,7 @@ defmodule Arca.DecisionLog do
       {:since, %DateTime{} = v}, q -> where(q, [r], r.inserted_at >= ^v)
       {:before, {%DateTime{} = at, id}}, q when is_binary(id) -> older(q, at, id)
       {:search, v}, q when is_binary(v) -> searched(q, v)
+      {:doors, [_ | _] = v}, q -> where(q, [door: c], c.via in ^v)
       {:hide, [_ | _] = v}, q -> hidden(q, v)
       _other, q -> q
     end)
@@ -934,9 +951,7 @@ defmodule Arca.DecisionLog do
   # Calls admitted on the external plane that a rule of `hide` names, by
   # the door they came in by and their tool or operation, are left out; a
   # refusal, a call that failed and a call a run made stay, and so does a
-  # call that came in by another door, whatever it read. The door is the
-  # call's own row's (`call_logs.via`, written with the decision under its
-  # call id), read in the decision's own tenant.
+  # call that came in by another door, whatever it read.
   defp hidden(q, rules) when is_list(rules) do
     named =
       Enum.reduce(rules, dynamic(false), fn
@@ -964,12 +979,7 @@ defmodule Arca.DecisionLog do
                (is_nil(r.completion) or r.completion != "failed") and ^named)
       )
 
-    q
-    |> join(:left, [r], c in Arca.Schemas.CallLog,
-      as: :door,
-      on: c.id == r.call_id and c.athanor_id == r.athanor_id
-    )
-    |> where(^kept)
+    where(q, ^kept)
   end
 
   defp limit(opts) do

@@ -302,7 +302,7 @@ defmodule PrismWeb.ActivitiesLive do
   @spec list_filters(map()) :: keyword()
   def list_filters(assigns) do
     []
-    |> put_opt(:tool, assigns[:source_filter])
+    |> put_opt(:doors, source_doors(assigns[:source_filter]))
     |> Keyword.merge(decided(assigns[:admission_filter]))
     |> put_opt(:since, since(assigns[:time_filter]))
     |> put_opt(:search, assigns[:search])
@@ -484,6 +484,29 @@ defmodule PrismWeb.ActivitiesLive do
   defp operation_label(%{tool: tool}) when tool not in [nil, ""], do: tool
   defp operation_label(_decision), do: "-"
 
+  # Who asked, by the doors a call comes in by (`Prima.Via`): the filter's
+  # choices, and a row's word for its own.
+  defp sources,
+    do: [
+      {"screen", "Your screens", ["screen"]},
+      {"device", "Your devices", ["device"]},
+      {"aqua", "Aqua", ["assistant", "turn"]},
+      {"tincture", "Tinctures", ["frame"]},
+      {"reagent", "Reagents", ["run"]},
+      {"schedule", "Schedules", ["schedule"]},
+      {"webhook", "Webhooks", ["webhook"]},
+      {"mcp", "MCP and API", ["mcp", "api"]}
+    ]
+
+  # A name outside the list filters nothing.
+  defp source_doors(source) do
+    with {_source, _label, doors} <- List.keyfind(sources(), source, 0), do: doors
+  end
+
+  defp source_label(via) do
+    Enum.find_value(sources(), "—", fn {_source, label, doors} -> via in doors && label end)
+  end
+
   defp plane_label(:in_chain), do: "in-chain"
   defp plane_label(plane), do: to_string(plane || "-")
 
@@ -575,12 +598,13 @@ defmodule PrismWeb.ActivitiesLive do
             aria-label="Source"
             class={field_class()}
           >
-            <option value="" selected={is_nil(@source_filter)}>All Sources</option>
-            <option value="tincture" selected={@source_filter == "tincture"}>Tinctures</option>
-            <option value="schedule" selected={@source_filter == "schedule"}>Cron</option>
-            <option value="webhook" selected={@source_filter == "webhook"}>Webhooks</option>
-            <option value="execution" selected={@source_filter == "execution"}>
-              Execution
+            <option value="" selected={is_nil(source_doors(@source_filter))}>All sources</option>
+            <option
+              :for={{source, label, _doors} <- sources()}
+              value={source}
+              selected={@source_filter == source}
+            >
+              {label}
             </option>
           </select>
           <select
@@ -678,7 +702,7 @@ defmodule PrismWeb.ActivitiesLive do
         <%!-- A table while the page (its main, a size container) holds its
               columns, each as wide as its longest word: Operation takes the
               rest. Narrower, each row stacks: when and the operation, then
-              how it was decided and how it ended; Plane, Execs and Request
+              its source, how it was decided and how it ended; Execs and Request
               ID are the row's detail's to say. A name wraps after its marks
               (`machine_name/1`), so no word is cut in two and no row runs
               past the card. A day of another year takes one line from
@@ -694,7 +718,7 @@ defmodule PrismWeb.ActivitiesLive do
                 Operation
               </th>
               <th class="w-[5.5rem] px-3 py-2 text-left text-label font-medium text-text-muted">
-                Plane
+                Source
               </th>
               <th class="w-[9.5rem] px-3 py-2 text-left text-label font-medium text-text-muted">
                 Admission
@@ -740,8 +764,11 @@ defmodule PrismWeb.ActivitiesLive do
                     <.machine_name text={operation_label(decision)} />
                   </.row_open>
                 </td>
-                <td class="hidden px-3 py-2 text-label text-text-secondary @min-[52rem]:table-cell">
-                  {plane_label(decision.plane)}
+                <td
+                  class="text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:px-3 @min-[52rem]:py-2"
+                  data-test="activity-source"
+                >
+                  {source_label(decision.via)}
                 </td>
                 <td
                   class="min-w-0 text-note @min-[52rem]:table-cell @min-[52rem]:px-3 @min-[52rem]:py-2"
@@ -1031,7 +1058,7 @@ defmodule PrismWeb.ActivitiesLive do
         <div class="rounded-lg border border-border-default bg-surface-raised overflow-hidden">
           <%= for plog <- @tree.policy_logs do %>
             <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 text-note border-t border-border-default first:border-t-0">
-              <.status_indicator status={policy_decision_status(f(plog, :decision))} />
+              <.status_indicator status={f(plog, :decision) || "—"} />
               <span class="text-text-secondary font-mono text-label">{f(plog, :event_type) || "-"}</span>
               <span class="min-w-0 break-words text-label text-text-muted">
                 <.machine_name text={f(plog, :entry_ref) || ""} />
@@ -1122,8 +1149,4 @@ defmodule PrismWeb.ActivitiesLive do
 
   defp focus_why(_tree, shown),
     do: "This request's row is not among the #{shown} newest shown."
-
-  defp policy_decision_status("allowed"), do: "ok"
-  defp policy_decision_status("denied"), do: "failed"
-  defp policy_decision_status(_), do: "pending"
 end

@@ -28,6 +28,10 @@ defmodule Prima.Decision do
   how long it ran. A decision with no completion has an unknown outcome,
   never a success, and a failed execution never rewrites its admission as
   a refusal.
+
+  `via` is the door the call came in by (`Prima.Via`), by its wire name, as
+  the call's own row keeps it: a list reads it beside the decision, and
+  everywhere else it is nil.
   """
 
   @enforce_keys [:call_id, :plane, :admission, :inserted_at]
@@ -47,7 +51,8 @@ defmodule Prima.Decision do
     :completion,
     :completion_class,
     :completed_at,
-    :duration_ms
+    :duration_ms,
+    :via
   ]
 
   @type plane :: :external | :in_chain
@@ -81,7 +86,8 @@ defmodule Prima.Decision do
           completion: completion() | nil,
           completion_class: Prima.Refusal.class() | nil,
           completed_at: DateTime.t() | nil,
-          duration_ms: non_neg_integer() | nil
+          duration_ms: non_neg_integer() | nil,
+          via: String.t() | nil
         }
 
   @planes [:external, :in_chain]

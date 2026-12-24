@@ -85,10 +85,16 @@ defmodule PrismWeb.ActivitiesLiveTest do
     assert has_element?(view, row)
     refute has_element?(view, ~s(tr[phx-value-id="#{decision.call_id}"]))
 
-    # The row is the decision: its operation, plane and admission, and no
-    # completion yet.
+    # The row is the decision: its operation, who asked and admission, and
+    # no completion yet.
     assert has_element?(view, ~s(tr[data-call-id="#{decision.call_id}"]), "execution.run")
-    assert has_element?(view, ~s(tr[data-call-id="#{decision.call_id}"]), "external")
+
+    assert has_element?(
+             view,
+             ~s(tr[data-call-id="#{decision.call_id}"] [data-test="activity-source"]),
+             "Your screens"
+           )
+
     assert has_element?(view, ~s(tr[data-call-id="#{decision.call_id}"]), "admitted")
     assert has_element?(view, ~s(tr[data-call-id="#{decision.call_id}"]), "unknown")
 
@@ -209,7 +215,7 @@ defmodule PrismWeb.ActivitiesLiveTest do
   end
 
   # A row's words stand whole at every width: its names wrap after their
-  # marks alone. Narrower than the table, the row stacks, and Plane, Execs
+  # marks alone. Narrower than the table, the row stacks, and Execs
   # and Request ID are left to its detail.
   test "no word of a row is cut in two, and a narrow page stacks it", %{conn: conn} do
     ctx = athanor_context()
@@ -233,8 +239,10 @@ defmodule PrismWeb.ActivitiesLiveTest do
     # When, then Operation, at every width: the order read is the one seen.
     refute Enum.any?(List.flatten(classes), &(&1 =~ ~r/(^|:)-?order-/))
 
-    assert page_text(view) =~ ~r/just now\s+stream\.schedule_runs\.changes\s+external\s+admitted/
-    assert Enum.count(classes, &("hidden" in &1 and "@min-[52rem]:table-cell" in &1)) == 3
+    assert page_text(view) =~
+             ~r/just now\s+stream\.schedule_runs\.changes\s+Your screens\s+admitted/
+
+    assert Enum.count(classes, &("hidden" in &1 and "@min-[52rem]:table-cell" in &1)) == 2
 
     for anywhere <- ["[overflow-wrap:anywhere]", "break-all"], do: refute(html =~ anywhere)
   end
@@ -592,7 +600,7 @@ defmodule PrismWeb.ActivitiesLiveTest do
       :ok = Sanctum.Decisions.open(ctx, refusal, %{})
       oldest = hd(written)
 
-      {view, _html} = mount_athanor(conn, "/activities?source=execution")
+      {view, _html} = mount_athanor(conn, "/activities?source=screen")
       settled_render(view)
 
       assert rows(view) == 50
@@ -607,6 +615,33 @@ defmodule PrismWeb.ActivitiesLiveTest do
       # A refresh keeps what was loaded.
       render_click(view, "refresh")
       assert rows(view) == 56
+    end
+
+    test "a row says who asked for its call, and the source filter keeps those of one", %{
+      conn: conn
+    } do
+      calls =
+        for {via, said} <- [frame: "Tinctures", schedule: "Schedules", assistant: "Aqua"] do
+          ctx = %{athanor_context() | via: via}
+          row = decision(ctx, tool: "schedule", action: "delete")
+          :ok = Sanctum.Decisions.open(ctx, row, %{})
+          {row.call_id, said}
+        end
+
+      {view, _html} = mount_athanor(conn, "/activities")
+      settled_render(view)
+
+      for {call, said} <- calls do
+        source = ~s(tr[data-call-id="#{call}"] [data-test="activity-source"])
+        assert has_element?(view, source, said)
+      end
+
+      [{of_an_app, _said} | others] = calls
+      render_change(view, "filter", %{"source" => "tincture", "admission" => ""})
+      assert_patch(view)
+      settled_render(view)
+      assert has_element?(view, ~s(tr[data-call-id="#{of_an_app}"]))
+      for {call, _said} <- others, do: refute(has_element?(view, ~s(tr[data-call-id="#{call}"])))
     end
 
     test "a search takes the request id a row shows, and the one its detail holds", %{conn: conn} do

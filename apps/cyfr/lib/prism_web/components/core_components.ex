@@ -639,12 +639,13 @@ defmodule PrismWeb.CoreComponents do
   end
 
   # Indicator colors are mapped per semantic state, not per status string,
-  # so /activities (CallLog: pending/success/error) and /executions (Execution:
-  # running/completed/failed/cancelled) render the same state identically.
+  # so /activities (CallLog: pending/success/error), /executions (Execution:
+  # running/completed/failed/cancelled) and /enforcements (PolicyLog:
+  # allowed/denied/default) render the same state identically.
   #
   # Green pulse — in flight (running, pending)
-  # Green       — terminal success (completed, success, ok, healthy)
-  # Red         — terminal failure (failed, error)
+  # Green       — terminal success (completed, success, ok, healthy, allowed)
+  # Red         — terminal failure (failed, error, denied)
   # Amber       — non-error termination or warning (cancelled, degraded)
   # Gray        — unknown
   defp status_dot_class("running"), do: "bg-status-success animate-pulse"
@@ -653,8 +654,10 @@ defmodule PrismWeb.CoreComponents do
   defp status_dot_class("success"), do: "bg-status-success"
   defp status_dot_class("ok"), do: "bg-status-success"
   defp status_dot_class("healthy"), do: "bg-status-success"
+  defp status_dot_class("allowed"), do: "bg-status-success"
   defp status_dot_class("failed"), do: "bg-status-error"
   defp status_dot_class("error"), do: "bg-status-error"
+  defp status_dot_class("denied"), do: "bg-status-error"
   defp status_dot_class("cancelled"), do: "bg-status-warning"
   defp status_dot_class("degraded"), do: "bg-status-warning"
   defp status_dot_class(_), do: "bg-text-muted"
