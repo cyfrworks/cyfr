@@ -411,17 +411,19 @@ defmodule Cyfr.Test.Sandbox do
   # A child stopped can take work it started that the pass already walked
   # past (a runner's loop is killed as the runner ends): passes repeat, at
   # most three, until one finds nothing left. The test's own processes go
-  # first on every pass, so none of them starts work behind the sweep.
-  defp stop_work(test, spared, passes \\ 3)
+  # first on every pass, so none of them starts work behind the sweep. What
+  # a process ended by one pass leaves behind leads back to nothing alive,
+  # so the pids of a pass are roots of the next beside the test.
+  defp stop_work(test, spared, gone \\ [], passes \\ 3)
 
-  defp stop_work(_test, _spared, 0), do: :ok
+  defp stop_work(_test, _spared, _gone, 0), do: :ok
 
-  defp stop_work(test, spared, passes) do
+  defp stop_work(test, spared, gone, passes) do
     sweeping(test)
 
     ended =
       holding_runners(fn ->
-        between_queries(fn -> end_descendants(test, spared, killed_roots(), swept()) end)
+        between_queries(fn -> end_descendants([test | gone], spared, killed_roots(), swept()) end)
       end)
 
     stopped =
@@ -437,7 +439,10 @@ defmodule Cyfr.Test.Sandbox do
 
     between_queries(&close_connections/0)
 
-    if stopped == [] and ended == [], do: :ok, else: stop_work(test, spared, passes - 1)
+    case ended ++ stopped do
+      [] -> :ok
+      gone -> stop_work(test, spared, Enum.filter(gone, &is_pid/1), passes - 1)
+    end
   end
 
   @doc """
@@ -563,7 +568,10 @@ defmodule Cyfr.Test.Sandbox do
   not known.
   """
   @spec stop_descendants(pid(), [pid()]) :: [pid()]
-  def stop_descendants(test, spared), do: end_descendants(test, spared, [], [])
+  def stop_descendants(test, spared) do
+    sweeping(test)
+    end_descendants([test], spared, [], [])
+  end
 
   # The first step of each pass of a sync test's sweep too, which ends with
   # the descendants what leads back to one of the `beside`, the supervisors
@@ -573,11 +581,10 @@ defmodule Cyfr.Test.Sandbox do
   # test left unknown, whoever asked for it: a request a killed process had
   # sent its supervisor is answered all the same, and the child names the
   # process that asked.
-  defp end_descendants(test, spared, beside, swept) do
-    sweeping(test)
+  defp end_descendants(roots, spared, beside, swept) do
     listed = Process.list()
 
-    case listed |> origins(spared) |> trace({MapSet.new([test | beside]), []}) do
+    case listed |> origins(spared) |> trace({MapSet.new(roots ++ beside), []}) do
       {_reached, []} ->
         []
 
@@ -593,7 +600,7 @@ defmodule Cyfr.Test.Sandbox do
 
         await(killed)
 
-        case unknown(test, spared, swept, killed, {0, []}, @reads) do
+        case unknown(roots ++ killed, spared, swept, {0, []}, @reads) do
           {0, [], _left} ->
             killed
 
@@ -769,15 +776,15 @@ defmodule Cyfr.Test.Sandbox do
     )
   end
 
-  # Kills and awaits what leads back to the test or to anything `killed`,
-  # the children of the `swept` supervisors apart, and reads again with
-  # those among the killed, until a read finds none (`:none`) or the reads
-  # run out (`:unread`). Answers how many it found and the first five as
-  # they were before it killed them.
-  defp unknown(_test, _spared, _swept, _killed, {count, first}, 0), do: {count, first, :unread}
+  # Kills and awaits what leads back to one of the `roots`, the children of
+  # the `swept` supervisors apart, and reads again with those among the
+  # roots, until a read finds none (`:none`) or the reads run out
+  # (`:unread`). Answers how many it found and the first five as they were
+  # before it killed them.
+  defp unknown(_roots, _spared, _swept, {count, first}, 0), do: {count, first, :unread}
 
-  defp unknown(test, spared, swept, killed, {count, first}, reads) do
-    case Enum.reject(found([test | killed], spared), &child_of?(&1, swept)) do
+  defp unknown(roots, spared, swept, {count, first}, reads) do
+    case Enum.reject(found(roots, spared), &child_of?(&1, swept)) do
       [] ->
         {count, first, :none}
 
@@ -786,7 +793,7 @@ defmodule Cyfr.Test.Sandbox do
         kill(left)
         await(left)
         found = {count + length(left), first ++ named}
-        unknown(test, spared, swept, left ++ killed, found, reads - 1)
+        unknown(left ++ roots, spared, swept, found, reads - 1)
     end
   end
 

@@ -881,8 +881,11 @@ defmodule Cyfr.Test.SandboxTest do
       on_exit(fn ->
         send(collector, {:reports, self()})
         assert_receive {:reports, reports}, 5_000
-        assert [{started, :started}] = Map.to_list(reports)
+        assert %{started: started, left: left} = reports
         refute Process.alive?(started), "what the supervisor started outlived the sweep"
+        outlived? = Process.alive?(left)
+        Process.exit(left, :kill)
+        refute outlived?, "what the supervisor's child left behind outlived the sweep"
       end)
 
       Sandbox.setup!()
@@ -893,8 +896,9 @@ defmodule Cyfr.Test.SandboxTest do
     # the request it finds, and the child names the process that asked. The
     # sweep waits for the end of everything it killed before it reads again,
     # and a process with a large table is long in ending, so the child runs
-    # by then.
-    test "is stopped in its supervisor's turn, and is nothing the test left unknown",
+    # by then. It waits for the connection, which the sweep holds, and once
+    # it has it leaves a process that nothing but the child leads back to.
+    test "is stopped in its supervisor's turn with what it leaves, and is nothing the test left unknown",
          %{collector: collector, release: release} do
       supervisor = Process.whereis(Sanctum.ProvisioningSupervisor)
       :ok = :sys.suspend(supervisor)
@@ -902,8 +906,12 @@ defmodule Cyfr.Test.SandboxTest do
       asking =
         spawn(fn ->
           Task.Supervisor.start_child(supervisor, fn ->
-            send(collector, {:report, self(), :started})
-            Process.sleep(:infinity)
+            Process.flag(:trap_exit, true)
+            send(collector, {:report, :started, self()})
+            {:ok, _answer} = last_query()
+            left = spawn(fn -> Process.sleep(:infinity) end)
+            send(collector, {:report, :left, left})
+            receive do: ({:EXIT, _supervisor, _reason} -> :ok)
           end)
         end)
 
