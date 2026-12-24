@@ -103,8 +103,7 @@ defmodule Sanctum.ApiKey do
        ~w(call_log.list call_log.get call_log.stats call_log.correlate decision.list
           decision.get decision.correlate decision.list_global decision.get_global
           policy_log.list policy_log.get policy_log.correlate)},
-      {"Read your webhooks' settings, never a secret, and how long records are kept",
-       ~w(webhook.list webhook.get retention.get)}
+      {"Read how long records are kept", ~w(retention.get)}
     ],
     "entry_manage" => [
       {"Add, reset and delete reagents and tinctures; publishing one takes you, signed in",
@@ -120,8 +119,8 @@ defmodule Sanctum.ApiKey do
     "admin" => [
       {"Make, replace and revoke API keys, and read which keys there are, never a key itself",
        ~w(key.create key.rotate key.revoke key.list key.get)},
-      {"Make, change and revoke webhooks, and replace a webhook's secret",
-       ~w(webhook.create webhook.update webhook.revoke webhook.rotate)},
+      {"Make, change and revoke webhooks, replace a webhook's secret, and read their settings, never a secret",
+       ~w(webhook.create webhook.update webhook.revoke webhook.rotate webhook.list webhook.get)},
       {"Read, check, refresh, enable, disable and remove your saved programs and MCP servers, and restart a program; adding or changing one takes you, signed in",
        ~w(programs.get programs.test programs.refresh programs.enable programs.disable
           programs.delete programs.restart connections.get connections.test

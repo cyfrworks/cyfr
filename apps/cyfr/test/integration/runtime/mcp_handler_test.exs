@@ -129,14 +129,14 @@ defmodule Cyfr.ReagentCatalogCallsTest do
     } do
       # The edge grant clears the authority conjunct, but the dispatch
       # still carries the caller's identity: an identity without
-      # :storage_read is refused by the provider itself. Reaching the
+      # :admin is refused by the provider itself. Reaching the
       # provider through the registry never bypasses the identity conjunct.
       restricted = %{ctx | permissions: MapSet.new([:execute])}
 
       assert {:error, "guest_error", %{"type" => "dispatch_error", "message" => message}} =
                call!(restricted, authority(tools: ["webhook.list"]), "webhook", "list")
 
-      assert message =~ "storage_read"
+      assert message =~ "admin"
     end
 
     test "routes execution.list through the catalog", %{ctx: ctx} do
