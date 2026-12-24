@@ -331,8 +331,13 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       assert fieldset |> find("button") |> Enum.map(label) ==
                ["This time only", "For the next", "Always"]
 
-      # The middle one's number is the person's to change, beside its button.
+      # The middle one's number is picked beside its button, 10 at first; the
+      # card read again leaves what the browser holds there.
       assert has_element?(view, ~s{form:has([data-test="question-minutes"])}, "minutes")
+      picks = ~s([phx-update="ignore"] > select[data-test="question-minutes"] > option)
+      assert html |> find(picks) |> Enum.map(label) == ~w(2 5 10 30 60)
+      assert [ten] = find(html, picks <> "[selected]")
+      assert LazyHTML.attribute(ten, "value") == ["10"]
 
       # No card offers an answer for every caller.
       refute has_element?(view, ~s([data-test="question-any-caller"]))
@@ -444,7 +449,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       # browser half focuses first, then each stop.
       stops =
         render(view)
-        |> find("#system-layer-dialog :is(button, summary, input[type=number], [tabindex])")
+        |> find("#system-layer-dialog :is(button, summary, select, [tabindex])")
         |> Enum.map(&(List.first(LazyHTML.attribute(&1, "data-test")) || hd(LazyHTML.tag(&1))))
 
       assert stops == [
@@ -1428,31 +1433,25 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       id = Prompt.question_id(ref)
       shows!(view, id)
-      assert has_element?(view, ~s([data-test="question-minutes"][value="10"]))
 
-      # No whole number of minutes within a day: said, and nothing answered.
-      for minutes <- ["", "0", "1441", "2.5", "-3"] do
-        allow_for(view, minutes)
-
-        assert has_element?(
-                 view,
-                 ~s([data-test="question-said"]),
-                 "Enter a whole number of minutes, from 1 to 1440."
-               ),
-               minutes
-
+      # Minutes the card does not offer, forged: nothing is answered.
+      for minutes <- ["45", "", nil] do
+        press = %{"id" => id, "choice" => "allow_minutes_this_caller", "minutes" => minutes}
+        view |> with_target("#system-layer") |> render_click("question_answer", press)
+        refute_received :answer_dispatched
         assert Q.row(setup.ctx, ref).state == "open"
       end
 
+      assert Q.standing(setup.ctx) == []
       before = DateTime.utc_now()
-      allow_for(view, "45")
+      allow_for(view, "30")
       assert_receive {:answered, ^ref}
       assert open_prompt(view) == nil
 
       assert [%{effect: "allow", caller: "person", until: until} = standing] =
                Q.standing(setup.ctx)
 
-      assert_in_delta DateTime.diff(until, before), 45 * 60, 5
+      assert_in_delta DateTime.diff(until, before), 30 * 60, 5
 
       ask = fn ->
         Sanctum.Questions.ask(

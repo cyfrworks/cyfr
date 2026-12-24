@@ -280,7 +280,7 @@ defmodule PrismWeb.SystemLayer do
   choice sends its answer through `question.answer`, a `credential` or
   `secret` line's allow naming the entry chosen on the card
   (`question_entry`), and one that lasts for the next minutes the number
-  its field holds, counted here from the answer; the card's "Don't allow"
+  picked in its list, counted here from the answer; the card's "Don't allow"
   is no, once. No answer the card offers needs a fresh confirmation. A card reports to the page
   `:confirmed` once its answer is kept, and `:dismissed` on its "Don't
   allow", so a page that lists permissions reads them again; every other
@@ -2021,16 +2021,10 @@ defmodule PrismWeb.SystemLayer do
   def handle_event("question_answer", %{"id" => id, "choice" => choice} = press, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       with {:ok, prompt} <- open(socket, id, [:question]),
-           true <- choice in question_offered(socket.assigns) do
+           true <- choice in question_offered(socket.assigns),
+           {:ok, answer} <- Question.answer(choice, press["minutes"]) do
         prompt = Map.delete(prompt, :said)
-
-        case Question.answer(choice, press["minutes"]) do
-          {:ok, answer} ->
-            {:noreply, socket |> assign(:current, prompt) |> question_answer(prompt, answer)}
-
-          {:error, sentence} ->
-            {:noreply, assign(socket, :current, Map.put(prompt, :said, sentence))}
-        end
+        {:noreply, socket |> assign(:current, prompt) |> question_answer(prompt, answer)}
       else
         _unanswerable -> {:noreply, socket}
       end

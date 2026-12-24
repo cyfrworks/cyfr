@@ -72,8 +72,8 @@ defmodule PrismWeb.SystemLayer.Question do
   `answer/1`), under "Allow this?", in a group named for the caller that
   started the run ("For you", "For *q-asker*"): "This time only", which
   lets this one call through and keeps nothing; "For the next … minutes",
-  the number the person's to change, which covers what "Always" does
-  until they are over, counted from the answer; and "Always", which
+  the number picked from five (`@lengths`), which covers what "Always"
+  does until they are over, counted from the answer; and "Always", which
   covers this caller alone. No card offers an answer for every caller.
   Under them, where "Always" is offered, one line says what it covers and
   where it is taken back (`lasting_words/2`); on a line for which another
@@ -90,7 +90,7 @@ defmodule PrismWeb.SystemLayer.Question do
   (`said/1`), so a card read again as left says what is left. The card's "Don't
   allow" is no, once (`dismissal/0`). A card whose last read
   failed decides nothing: it offers no answer, "Don't allow" included,
-  and its footer offers to read it again.
+  and its footer closes it or reads it again.
 
   No button is drawn filled, so no answer, the one that lasts least of
   all, looks like the card's default.
@@ -109,8 +109,10 @@ defmodule PrismWeb.SystemLayer.Question do
   @minutes "allow_minutes_this_caller"
   @always "allow_always_this_caller"
 
-  # The most minutes an allow may last that ends after them: a day.
-  @most_minutes 1440
+  # The minutes an allow that ends after them may last, and the one picked
+  # as the card is drawn.
+  @lengths [2, 5, 10, 30, 60]
+  @length 10
 
   # A left card's words for its Don't allow (`left_words/1`).
   @left_no "Don't allow keeps nothing."
@@ -260,24 +262,23 @@ defmodule PrismWeb.SystemLayer.Question do
   @doc """
   The `question.answer` JSON a choice `offered/1` names
   (`Prima.Question.Answer`): this time only, for the next `minutes`, as
-  the card's field sent them, counted from now, or always for this
-  caller. Minutes that are no whole number the card takes are an error,
-  as the card says it.
+  the card's list sent them, counted from now, or always for this
+  caller. `:error` for minutes the card does not offer.
   """
-  @spec answer(String.t(), term()) :: {:ok, map()} | {:error, String.t()}
+  @spec answer(String.t(), term()) :: {:ok, map()} | :error
   def answer(choice, minutes \\ nil)
 
   def answer(@once, _minutes), do: {:ok, %{"effect" => "allow", "lasts" => "once"}}
   def answer(@always, _minutes), do: {:ok, lasting("always")}
 
   def answer(@minutes, minutes) do
-    case is_binary(minutes) and Integer.parse(minutes) do
-      {minutes, ""} when minutes in 1..@most_minutes ->
-        until = DateTime.utc_now() |> DateTime.add(minutes, :minute) |> DateTime.to_iso8601()
-        {:ok, lasting(%{"until" => until})}
+    case Enum.find(@lengths, &(Integer.to_string(&1) == minutes)) do
+      nil ->
+        :error
 
-      _untaken ->
-        {:error, "Enter a whole number of minutes, from 1 to #{@most_minutes}."}
+      length ->
+        until = DateTime.utc_now() |> DateTime.add(length, :minute) |> DateTime.to_iso8601()
+        {:ok, lasting(%{"until" => until})}
     end
   end
 
@@ -975,10 +976,10 @@ defmodule PrismWeb.SystemLayer.Question do
   attr :myself, :any, required: true
 
   # An allow for the next minutes: the button that gives it and, joined to
-  # it, the field that says how many. What the person typed there is the
-  # browser's, kept through every patch of the card.
+  # it, the list that says how many. What the person picked there is the
+  # browser's, kept through every patch of the card, and answers nothing.
   defp minutes(assigns) do
-    assigns = assign(assigns, choice: @minutes, most: @most_minutes)
+    assigns = assign(assigns, choice: @minutes, lengths: @lengths, length: @length)
 
     ~H"""
     <form
@@ -1003,20 +1004,17 @@ defmodule PrismWeb.SystemLayer.Question do
         phx-update="ignore"
         class="flex min-w-0 flex-1 items-center gap-2 rounded-r-full border border-l-0 border-border-control pr-5 pl-2 text-read"
       >
-        <input
+        <select
           id={"#{@id}-minutes-field"}
           name="minutes"
-          type="number"
-          inputmode="numeric"
-          min="1"
-          max={@most}
-          step="1"
-          value="10"
-          required
           aria-labelledby={"#{@id}-minutes-unit"}
           data-test="question-minutes"
           class={["min-w-0 flex-1 py-1.5!", field_class()]}
-        />
+        >
+          <option :for={length <- @lengths} value={length} selected={length == @length}>
+            {length}
+          </option>
+        </select>
         <span id={"#{@id}-minutes-unit"}>minutes</span>
       </span>
     </form>
