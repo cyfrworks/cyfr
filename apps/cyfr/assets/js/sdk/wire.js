@@ -2,8 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 // The wire between a tincture's frame, the endpoint and the shell, as
-// `Prima.TinctureWire` defines it: the frame posts `invoke` and `action`
-// requests to the endpoint under its credential, reads its streams over one
+// `Prima.TinctureWire` defines it: the frame posts its `invoke` requests
+// to the endpoint under its credential, reads its streams over one
 // WebSocket, its stream connection, and sends shell verbs to the shell over
 // its MessagePort. `tests/fixtures/tincture_wire.json` pins both sides; the
 // SDK's tests read it.
@@ -22,10 +22,7 @@ export const VERSION = 1
 
 export const BEARER_HEADER = "authorization"
 
-export const ROUTES = Object.freeze({
-  invoke: "/_f/v1/invoke",
-  action: "/_f/v1/action"
-})
+export const ROUTE = "/_f/v1/invoke"
 
 export const VERBS = Object.freeze([
   "open",
@@ -51,7 +48,7 @@ export const CANVAS_VERBS = Object.freeze(["failed", "prefs", "settings", "show"
 export const KEY_DIRECTIONS = Object.freeze(["previous", "next"])
 
 // The kinds of subject a tincture is opened on (`Prima.Manifest.Tincture`).
-export const SUBJECT_KINDS = Object.freeze(["run", "thread", "schedule", "entry", "file"])
+export const SUBJECT_KINDS = Object.freeze(["file"])
 
 // What an open comes to: opened, refused (a refusal's class) or cancelled.
 export const OPEN_OUTCOMES = Object.freeze(["opened", "refused", "cancelled"])
@@ -299,22 +296,12 @@ export function bearer(credential) {
   return "Bearer " + credential
 }
 
-// The JSON body of a `kind` request, from the kind's fields; an invoke whose
-// page hears its run's events carries its event token as `ev`; a public
-// page's request also names the tincture (`publicIdentity/1`) as `public`.
-export function request(kind, fields, publicIdentity = null) {
-  let body
-  switch (kind) {
-    case "invoke":
-      body = {v: VERSION, ref: fields.ref, function: fields.function, args: fields.args}
-      if (fields.ev !== undefined) body.ev = fields.ev
-      break
-    case "action":
-      body = {v: VERSION, operation: fields.operation, args: fields.args}
-      break
-    default:
-      throw new TypeError("unknown request kind: " + kind)
-  }
+// The JSON body of an invoke, from its fields; one whose page hears its run's
+// events carries its event token as `ev`; a public page's also names the
+// tincture (`publicIdentity/1`) as `public`.
+export function request(fields, publicIdentity = null) {
+  const body = {v: VERSION, ref: fields.ref, function: fields.function, args: fields.args}
+  if (fields.ev !== undefined) body.ev = fields.ev
   if (publicIdentity) body.public = publicIdentity
   return body
 }
@@ -361,9 +348,9 @@ const isRefusal = (error) =>
 // An answer read back: {ok: true, value} for a result, {ok: false, refusal}
 // for a refusal the frame may read, and {ok: false, invalid: true} for
 // anything else.
-export function decodeAnswer(kind, body) {
+export function decodeAnswer(body) {
   const invalid = {ok: false, invalid: true}
-  if (!isObject(body) || body.v !== VERSION || !(kind in ROUTES)) return invalid
+  if (!isObject(body) || body.v !== VERSION) return invalid
   if (sameKeys(body, ["v", "ok", "result"]) && body.ok === true) return {ok: true, value: body.result}
   if (sameKeys(body, ["v", "ok", "error"]) && body.ok === false && isRefusal(body.error)) {
     const {class: cls, message, stage} = body.error
@@ -382,7 +369,7 @@ export function decodeAnswer(kind, body) {
 // reads it. `end()` answers what a last line with no newline holds. A line
 // that is no JSON object, or one after the answer, reads as an answer that
 // is not the wire's.
-export function answerLines(kind) {
+export function answerLines() {
   let rest = ""
   let answered = false
   const invalid = {answer: {ok: false, invalid: true}}
@@ -398,7 +385,7 @@ export function answerLines(kind) {
     if (!isObject(object)) return invalid
     if (!Object.prototype.hasOwnProperty.call(object, "ok")) return {event: object}
     answered = true
-    return {answer: decodeAnswer(kind, object)}
+    return {answer: decodeAnswer(object)}
   }
 
   return {

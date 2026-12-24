@@ -28,9 +28,9 @@
 #       Answers the reference.
 #
 #   schedule TOKEN NAME
-#       A schedule NAME of the person's, paused so no fire of it ever runs,
-#       written as `Arca.CronSchedule` keeps one: the `request` step's
-#       app asks the person to rename it. Answers its id and its
+#       A schedule NAME the app `canvas-full` set, paused so no fire of it
+#       ever runs, written as `Arca.CronSchedule` keeps one: the `request`
+#       step's app asks the person to rename it. Answers its id and its
 #       definition (`Arca.CronSchedule.definition/1`), which the app's
 #       request carries as the update's read.
 #
@@ -449,7 +449,7 @@ fn args ->
         {:ok, row} =
           Arca.CronSchedule.create(actor, %{
             user_id: ctx.user_id,
-            set_by: "person",
+            set_by: "tincture:local.canvas-full",
             athanor_id: ctx.athanor_id,
             name: name,
             cron_expression: "0 3 * * *",

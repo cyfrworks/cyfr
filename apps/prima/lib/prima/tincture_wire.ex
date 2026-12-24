@@ -8,18 +8,14 @@ defmodule Prima.TinctureWire do
 
   ## Frame to endpoint
 
-  Two requests, each an HTTP `POST` of a JSON body to its route
-  (`route/1`) carrying the frame credential as a bearer
+  One request, `invoke`: an HTTP `POST` of a JSON body to `route/0`
+  carrying the frame credential as a bearer
   (`authorization: Bearer <credential>`, `bearer_header/0`), never in the
-  URL or the body:
-
-    * `invoke` — call a reagent the tincture declares: `ref` (a reagent's
-      reference, `Prima.EntryRef`), `function` (its canonical name,
-      `function_name?/1`) and `args` (an object of its arguments by
-      name). The reagent runs the call document
-      `{"function": <function>, "args": <args>}` (`Prima.Call`);
-    * `action` — run a system action the tincture declares: `operation`
-      (`tool.action`) and `args`.
+  URL or the body. It calls a reagent the tincture declares: `ref` (a
+  reagent's reference, `Prima.EntryRef`), `function` (its canonical name,
+  `function_name?/1`) and `args` (an object of its arguments by name).
+  The reagent runs the call document
+  `{"function": <function>, "args": <args>}` (`Prima.Call`).
 
   A tincture's page opened at its address as a top-level page, as Aqua's
   browser opens one, has no frame credential: its requests carry no
@@ -49,9 +45,9 @@ defmodule Prima.TinctureWire do
   carries it, its `sequence` `<durable>` or `<durable>.<n>`: in that
   stream's order, each once, every event up to the run's terminal one.
   The last line is the answer, the only line that carries `ok`. Any
-  other answer, a refusal before admission, a public page's invoke or
-  an action, is the one answer object, which reads as a stream of that
-  one line (`decode_stream/2`).
+  other answer, a refusal before admission or a public page's invoke, is
+  the one answer object, which reads as a stream of that
+  one line (`decode_stream/1`).
 
   ## The stream connection
 
@@ -169,7 +165,7 @@ defmodule Prima.TinctureWire do
       (`page?/1`), and optionally `args.ref` (`subject_id?/1`), the record
       on that page to open at; which pages exist, and which take a record,
       are Prism's;
-    * `request` — an app's: ask the person for an act only they may do:
+    * `request` — an app's: ask the person about a schedule of the app's:
       `args.operation`, an operation's name (`tool.action`,
       `request_operation?/1`), `args.args`, its arguments (an object),
       and `args.call`, the number its answers carry back (`call?/1`).
@@ -289,8 +285,8 @@ defmodule Prima.TinctureWire do
   An app's frame is answered `requested` and `decided` over its port, and
   none of a canvas's messages.
 
-  `tests/fixtures/tincture_wire.json` holds one example of each request,
-  one public request, one refusal, the stream connection's messages each
+  `tests/fixtures/tincture_wire.json` holds one example of an invoke,
+  one public one, one refusal, the stream connection's messages each
   way and the messages refused, a scope's state and tells (`state`: each
   `put` with each answer, a `tell`, an item of `frame.state` and of
   `frame.told`, and pictures' `snapshot` with their revision), a shared
@@ -306,10 +302,7 @@ defmodule Prima.TinctureWire do
   @bearer_header "authorization"
   @stream_type "application/x-ndjson"
 
-  @routes %{
-    invoke: "/_f/v1/invoke",
-    action: "/_f/v1/action"
-  }
+  @route "/_f/v1/invoke"
 
   @socket_path "/_f/v1/socket"
   @socket_route "socket"
@@ -377,8 +370,6 @@ defmodule Prima.TinctureWire do
   @control_characters ~r/[\x{0}-\x{1F}\x{7F}-\x{9F}]/u
   @max_title 120
 
-  @typedoc "A request the frame makes of the endpoint."
-  @type kind :: :invoke | :action
   @typedoc "Why a stream connection ends (`close_code/1`)."
   @type close_reason :: :unreadable | :too_big | :replaced | :idle | :closing
 
@@ -402,25 +393,14 @@ defmodule Prima.TinctureWire do
   @type public_identity :: %{athanor: String.t(), publisher: String.t(), name: String.t()}
 
   @typedoc """
-  A decoded request: the kind's fields, atom-keyed, with `public` only
-  when the body names a tincture by its address. An invoke names a reagent's
-  function and its arguments; an action names a system operation.
+  A decoded invoke: the reagent, its function and the arguments, with
+  `public` only when the body names a tincture by its address.
   """
-  @type request :: invoke_request() | action_request()
-
-  @typedoc "A decoded invoke: the reagent, its function and the arguments."
-  @type invoke_request :: %{
+  @type request :: %{
           required(:ref) => String.t(),
           required(:function) => String.t(),
           required(:args) => map(),
           optional(:ev) => String.t(),
-          optional(:public) => public_identity()
-        }
-
-  @typedoc "A decoded action: the system operation and its arguments."
-  @type action_request :: %{
-          required(:operation) => String.t(),
-          required(:args) => map(),
           optional(:public) => public_identity()
         }
 
@@ -438,17 +418,9 @@ defmodule Prima.TinctureWire do
   @spec bearer_header() :: String.t()
   def bearer_header, do: @bearer_header
 
-  @doc "The route of each request kind."
-  @spec routes() :: %{kind() => String.t()}
-  def routes, do: @routes
-
-  @doc "The route `kind` is posted to."
-  @spec route(kind()) :: String.t()
-  def route(kind) when is_map_key(@routes, kind), do: Map.fetch!(@routes, kind)
-
-  @doc "The request kinds."
-  @spec kinds() :: [kind()]
-  def kinds, do: Map.keys(@routes) |> Enum.sort()
+  @doc "The route an invoke is posted to."
+  @spec route() :: String.t()
+  def route, do: @route
 
   @doc "The shell verbs."
   @spec verbs() :: [verb()]
@@ -668,63 +640,43 @@ defmodule Prima.TinctureWire do
   # ---- requests --------------------------------------------------------------
 
   @doc """
-  The JSON body of a `kind` request with `fields` (atom-keyed, as
-  `decode_request/2` answers), naming the tincture by its address when
+  The JSON body of an invoke with `fields` (atom-keyed, as
+  `decode_request/1` answers), naming the tincture by its address when
   `fields` carry `public`.
   """
-  @spec request(kind(), map()) :: map()
-  def request(kind, %{public: %{athanor: athanor, publisher: publisher, name: name}} = fields) do
-    kind
-    |> request(Map.delete(fields, :public))
+  @spec request(request()) :: map()
+  def request(%{public: %{athanor: athanor, publisher: publisher, name: name}} = fields) do
+    fields
+    |> Map.delete(:public)
+    |> request()
     |> Map.put("public", %{"athanor" => athanor, "publisher" => publisher, "name" => name})
   end
 
-  def request(:invoke, %{ev: ev} = fields),
-    do: fields |> Map.delete(:ev) |> then(&request(:invoke, &1)) |> Map.put("ev", ev)
+  def request(%{ev: ev} = fields),
+    do: fields |> Map.delete(:ev) |> request() |> Map.put("ev", ev)
 
-  def request(:invoke, %{ref: ref, function: function, args: args}),
+  def request(%{ref: ref, function: function, args: args}),
     do: %{"v" => @version, "ref" => ref, "function" => function, "args" => args}
 
-  def request(:action, %{operation: operation, args: args}),
-    do: %{"v" => @version, "operation" => operation, "args" => args}
-
   @doc """
-  A decoded `kind` request body, or `{:error, sentence}`: a body at no
-  version or another, a missing or malformed field, a field the kind
-  does not carry, an invoke's `ev` that is no event token, or a `public`
-  that names no tincture by its address.
+  A decoded invoke's body, or `{:error, sentence}`: a body at no version
+  or another, a missing or malformed field, a field an invoke does not
+  carry, an `ev` that is no event token, or a `public` that names no
+  tincture by its address.
   """
-  @spec decode_request(kind(), term()) :: {:ok, request()} | {:error, String.t()}
-  def decode_request(kind, %{"v" => @version} = body) when is_map_key(@routes, kind) do
-    with :ok <- only(body, ["public" | fields(kind)]),
-         {:ok, fields} <- fields(kind, body) do
+  @spec decode_request(term()) :: {:ok, request()} | {:error, String.t()}
+  def decode_request(%{"v" => @version} = body) do
+    with :ok <- only(body, ~w(v ref function args ev public)),
+         {:ok, ref} <- reagent_ref(body["ref"]),
+         {:ok, function} <- function(body["function"]),
+         {:ok, args} <- args(body),
+         {:ok, fields} <- ev(%{ref: ref, function: function, args: args}, body) do
       public(fields, body)
     end
   end
 
-  def decode_request(kind, %{}) when is_map_key(@routes, kind),
-    do: {:error, "the body carries no wire version #{@version}"}
-
-  def decode_request(kind, _body) when is_map_key(@routes, kind),
-    do: {:error, "the body must be an object"}
-
-  defp fields(:invoke), do: ~w(v ref function args ev)
-  defp fields(:action), do: ~w(v operation args)
-
-  defp fields(:invoke, body) do
-    with {:ok, ref} <- reagent_ref(body["ref"]),
-         {:ok, function} <- function(body["function"]),
-         {:ok, args} <- args(body) do
-      ev(%{ref: ref, function: function, args: args}, body)
-    end
-  end
-
-  defp fields(:action, body) do
-    with {:ok, operation} <- system_operation(body["operation"]),
-         {:ok, args} <- args(body) do
-      {:ok, %{operation: operation, args: args}}
-    end
-  end
+  def decode_request(%{}), do: {:error, "the body carries no wire version #{@version}"}
+  def decode_request(_body), do: {:error, "the body must be an object"}
 
   defp ev(fields, %{"ev" => ev}) do
     if event_token?(ev),
@@ -772,12 +724,6 @@ defmodule Prima.TinctureWire do
       else: {:error, "function must be a function's canonical name"}
   end
 
-  defp system_operation(operation) do
-    if Prima.OperationName.parse(operation) != :error,
-      do: {:ok, operation},
-      else: {:error, "operation must be an operation name (tool.action)"}
-  end
-
   defp args(body) do
     case Map.get(body, "args", %{}) do
       %{} = args -> {:ok, args}
@@ -787,11 +733,11 @@ defmodule Prima.TinctureWire do
 
   # ---- answers ---------------------------------------------------------------
 
-  @doc "The answer to an `invoke` or `action` request that succeeded."
+  @doc "The answer to an invoke that succeeded."
   @spec result(term()) :: map()
   def result(value), do: %{"v" => @version, "ok" => true, "result" => value}
 
-  @doc "The answer to a request that was refused: the refusal's class, message and stage."
+  @doc "The answer to an invoke that was refused: the refusal's class, message and stage."
   @spec refusal(Prima.Refusal.t()) :: map()
   def refusal(%Prima.Refusal{} = refusal),
     do: %{"v" => @version, "ok" => false, "error" => projection(refusal)}
@@ -809,21 +755,21 @@ defmodule Prima.TinctureWire do
   refusal whose class is one of `Prima.Refusal`'s, and
   `{:error, :invalid_answer}` for anything else.
   """
-  @spec decode_answer(kind(), term()) ::
+  @spec decode_answer(term()) ::
           {:ok, term()} | {:refused, refusal_projection()} | {:error, :invalid_answer}
-  def decode_answer(kind, %{"v" => @version, "ok" => true, "result" => value} = answer)
-      when is_map_key(@routes, kind) and map_size(answer) == 3,
+  def decode_answer(%{"v" => @version, "ok" => true, "result" => value} = answer)
+      when map_size(answer) == 3,
       do: {:ok, value}
 
-  def decode_answer(kind, %{"v" => @version, "ok" => false, "error" => error} = answer)
-      when is_map_key(@routes, kind) and map_size(answer) == 3 do
+  def decode_answer(%{"v" => @version, "ok" => false, "error" => error} = answer)
+      when map_size(answer) == 3 do
     case read_projection(error) do
       {:ok, projection} -> {:refused, projection}
       :error -> {:error, :invalid_answer}
     end
   end
 
-  def decode_answer(kind, _answer) when is_map_key(@routes, kind), do: {:error, :invalid_answer}
+  def decode_answer(_answer), do: {:error, :invalid_answer}
 
   defp read_projection(%{"class" => class, "message" => message, "stage" => stage} = error)
        when map_size(error) == 3 and is_binary(message) and stage in ["admission", "execution"] do
@@ -845,18 +791,18 @@ defmodule Prima.TinctureWire do
   @doc """
   An answer read back as the stream of lines it is: `{:ok, events,
   answer}`, the objects of every line before the last, none of which
-  carries `ok`, and the last read as `decode_answer/2` reads it. A body
+  carries `ok`, and the last read as `decode_answer/1` reads it. A body
   with a line that is not a JSON object, an event that carries `ok`, or
   a last line that is no answer is `{:error, :invalid_answer}`.
   """
-  @spec decode_stream(kind(), String.t()) ::
+  @spec decode_stream(String.t()) ::
           {:ok, [map()], {:ok, term()} | {:refused, refusal_projection()}}
           | {:error, :invalid_answer}
-  def decode_stream(kind, body) when is_map_key(@routes, kind) and is_binary(body) do
+  def decode_stream(body) when is_binary(body) do
     with {:ok, objects} <- objects(String.split(body, "\n"), []),
          {events, [last]} <- Enum.split(objects, -1),
          false <- Enum.any?(events, &is_map_key(&1, "ok")) do
-      case decode_answer(kind, last) do
+      case decode_answer(last) do
         {:error, :invalid_answer} -> {:error, :invalid_answer}
         answer -> {:ok, events, answer}
       end

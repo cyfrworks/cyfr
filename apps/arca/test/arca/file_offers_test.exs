@@ -371,7 +371,6 @@ defmodule Arca.FileOffersTest do
           }
         ])
 
-      assert {:error, :not_a_person} = FileOffers.offering(sender, nobody, ["data/docs/a.txt"])
       assert {:error, :not_a_person} = FileOffers.offer(sender, nobody, ["data/docs/a.txt"])
       assert {:ok, []} = FileOffers.outbox(sender)
     end

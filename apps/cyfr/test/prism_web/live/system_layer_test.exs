@@ -1364,116 +1364,6 @@ defmodule PrismWeb.SystemLayerTest do
   end
 
   # ---------------------------------------------------------------------------
-  # A frame's request never the one step
-  # ---------------------------------------------------------------------------
-
-  describe "a frame's request the person approves" do
-    # A programs controller against the scripted backends service, its
-    # control plane put back however the test ends.
-    defp backends! do
-      on_exit(fn ->
-        Arca.ControlPlane.forget_generation(Arca.Test.SuiteBoot.instance())
-        Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
-      end)
-
-      root = :crypto.strong_rand_bytes(32)
-      fake = Cyfr.Test.ScriptedBackends.start(self(), root)
-
-      Cyfr.Test.ScriptedBackends.supervise_controller(
-        url: fake.url,
-        root: root,
-        tick_ms: 3_600_000
-      )
-
-      assert_receive {:control, "reconcile", _reconcile, _fields}, 2_000
-      fake
-    end
-
-    # The review's F2 relative: an approved frame's request runs under the
-    # page's own session, through the screen, naming the frame
-    # (`request_run`). Adding exactly the brain CYFR ships that way is
-    # asked as any change is: its record is not `known`, so no client
-    # takes it in one step.
-    test "to add a program exactly as CYFR ships it opens a record that is not the one step",
-         %{conn: conn} do
-      _fake = backends!()
-      conn = log_in_user(conn, test_user())
-      athanor = seated_athanor()
-
-      {:ok, view, _html} =
-        live_isolated(conn, Host,
-          session: view_session(%{"athanor_id" => athanor.id, "test" => self()})
-        )
-
-      %{socket: %{assigns: %{context: page}}} = :sys.get_state(view.pid)
-
-      args = %{
-        "name" => "claude-code",
-        "config" => Opus.Programs.Definition.brain_config("claude-code")
-      }
-
-      request = Prima.UUID7.request_id()
-      test = self()
-
-      send(
-        view.pid,
-        {:run,
-         fn socket ->
-           send(
-             test,
-             {:opened, Cyfr.Requests.open(socket.assigns.context, request, "programs.create")}
-           )
-         end}
-      )
-
-      assert_receive {:opened, :ok}, 2_000
-
-      {:ok, preview} =
-        Sanctum.Consent.Authz.request_preview(page, "programs.create", args, "claude-code")
-
-      prompt(view, %{
-        id: "frame-request",
-        kind: :request,
-        action: :approval,
-        subject: %{
-          operation: "programs.create",
-          args: args,
-          preview: Prima.Confirmation.Preview.encode(preview),
-          asker: %{name: "Planner", ref: "t:local.planner"},
-          request: request,
-          frame_thread: :unbound,
-          frame_ref: %{publisher: "local", name: "planner", version: "1.0.0"},
-          bound: [],
-          described: %{},
-          sentence: nil
-        }
-      })
-
-      view |> layer() |> render_hook("request_approve", %{"id" => "frame-request"})
-
-      wait_until(
-        fn ->
-          match?(
-            {:ok, [_]},
-            Arca.PendingConfirmations.list_open(Context.actor(page), page.user_id)
-          )
-        end,
-        2_000,
-        "the frame's request asking for its confirmation"
-      )
-
-      {:ok, [record]} = Arca.PendingConfirmations.list_open(Context.actor(page), page.user_id)
-      assert record.operation == "programs.create"
-      refute Map.has_key?(Jason.decode!(record.preview), "known")
-
-      {:ok, %{confirmations: [entry]}} =
-        PrismWeb.Ops.call_tool(page, "confirmation.pending", %{"request" => record.ref})
-
-      refute entry.one_step
-    end
-  end
-
-  # ---------------------------------------------------------------------------
   # A page's repeat the operation refuses
   # ---------------------------------------------------------------------------
 
@@ -3890,7 +3780,7 @@ defmodule PrismWeb.SystemLayerTest do
           frame_ref: %{publisher: "local", name: "planner", version: "1.0.0"},
           bound: [],
           described: %{},
-          sentence: nil
+          sentence: "What is not listed stays as it is."
         }
       }
     end
@@ -3966,7 +3856,7 @@ defmodule PrismWeb.SystemLayerTest do
            },
            "Offer this key to everyone on this CYFR or to one of your threads. They allow it " <>
              "to what they run, and confirming it here is a fresh confirmation."},
-        request: {request_prompt("k-request"), "Nothing runs until you approve."},
+        request: {request_prompt("k-request"), "What is not listed stays as it is."},
         # A confirmation's sentence is its operation's declared one.
         confirmation: {confirmation, "Whoever holds it acts as you, within its scope"},
         # A question's card says what it asks in its heading alone.

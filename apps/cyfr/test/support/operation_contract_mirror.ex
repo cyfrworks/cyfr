@@ -18,9 +18,7 @@ defmodule Cyfr.Test.OperationContractMirror do
   planes is simplified alike for every action: each is a change
   (`kind: :write`) with no permission, consent or scope of its own, so
   every caller its planes reach meets the cast and the handler under one
-  declaration. `Asked` declares the same actions as acts the person
-  confirms (`consent: :interactive`) under `mirror_ask_t`, the one shape a
-  tincture's request asks for; nothing calls it through the gate.
+  declaration.
 
   Planted for one block with `Sanctum.Catalog.with_providers/2`; what a
   handler received and answered is read back with `received/0` after
@@ -61,7 +59,7 @@ defmodule Cyfr.Test.OperationContractMirror do
 
   @doc """
   Queue `answer` as what the mirror's `tool` answers its next call of
-  `action`, `tool` being the mirror's name (`tool/1`, `Asked.tool/1`).
+  `action`, `tool` being the mirror's name (`tool/1`).
   """
   @spec queue_answer(String.t(), String.t(), term()) :: :ok
   def queue_answer(tool, action, answer) do
@@ -73,23 +71,19 @@ defmodule Cyfr.Test.OperationContractMirror do
   def service, do: "mirror"
 
   @impl true
-  def tools, do: mirrored(&tool/1, [])
-
-  @doc false
-  def mirrored(name, opts) do
+  def tools do
     for provider <- Sanctum.Catalog.configured_providers(),
         catalog <- provider.tools() do
       catalog.operations
       |> Enum.map(fn %Operation{} = operation ->
         Operation.new(
-          name.(operation.tool),
+          tool(operation.tool),
           operation.action,
           operation.description,
           operation.args,
-          Keyword.merge(
-            [kind: :write, planes: operation.planes, answers: operation.answers],
-            opts
-          )
+          kind: :write,
+          planes: operation.planes,
+          answers: operation.answers
         )
       end)
       |> Operation.tool()
@@ -126,30 +120,5 @@ defmodule Cyfr.Test.OperationContractMirror do
   defp operation(tool, action) do
     {:ok, definition} = Sanctum.Catalog.get_tool(tool)
     Enum.find(definition.operations, &(&1.action == action))
-  end
-
-  defmodule Asked do
-    @moduledoc "The mirror's actions as acts the person confirms, under `mirror_ask_t`."
-    @behaviour Prima.Provider
-
-    alias Cyfr.Test.OperationContractMirror, as: Mirror
-
-    @doc "The asked mirror's name for the catalog's tool `tool`."
-    @spec tool(String.t()) :: String.t()
-    def tool(tool), do: "mirror_ask_" <> tool
-
-    @impl true
-    def service, do: "mirror"
-
-    @impl true
-    def tools,
-      do:
-        Mirror.mirrored(&tool/1,
-          consent: :interactive,
-          words: %{title: "Do the mirrored act", sentence: "Does the mirrored act."}
-        )
-
-    @impl true
-    defdelegate handle(tool, ctx, args), to: Mirror
   end
 end

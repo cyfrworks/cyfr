@@ -14,7 +14,7 @@ import {
   PUT_REFUSALS,
   REQUEST_CANCEL_REASONS,
   REQUEST_OUTCOMES,
-  ROUTES,
+  ROUTE,
   SOCKET_PATH,
   STAGES,
   TO_FRAME_VERBS,
@@ -62,32 +62,29 @@ const references = JSON.parse(
 const tinctureUrls = references.tincture_urls
 
 describe("the wire agrees with the fixture", () => {
-  test("version, bearer header and routes", () => {
+  test("version, bearer header and route", () => {
     assert.equal(VERSION, fixture.version)
     assert.equal(BEARER_HEADER, fixture.bearer_header)
-    assert.deepEqual({...ROUTES}, fixture.routes)
+    assert.equal(ROUTE, fixture.route)
     assert.deepEqual([...VERBS].sort(), [...new Set(fixture.shell.map((vector) => vector.verb))].sort())
     assert.deepEqual([...CANVAS_VERBS], fixture.canvas.verbs)
     assert.ok(CANVAS_VERBS.every((verb) => VERBS.includes(verb)))
   })
 
   test("every request body is the one the SDK builds, under the fixture's bearer", () => {
-    for (const {kind, headers, body} of fixture.requests) {
-      const fields =
-        kind === "invoke" ? {ref: body.ref, function: body.function, args: body.args} : {operation: body.operation, args: body.args}
-
-      assert.deepEqual(request(kind, fields), body, kind)
+    for (const {headers, body} of fixture.requests) {
+      assert.deepEqual(request({ref: body.ref, function: body.function, args: body.args}), body)
       assert.equal(bearer(credentialOf(headers.authorization)), headers.authorization)
     }
   })
 
   test("a public page's invoke that hears its run is the one the SDK builds, its token as ev", () => {
-    const {kind, headers, body} = fixture.public_request
+    const {headers, body} = fixture.public_request
     const {ref, function: fn, args, ev, public: identity} = body
     assert.deepEqual(headers, {})
     assert.ok(isEventToken(ev))
-    assert.deepEqual(request(kind, {ref, function: fn, args, ev}, identity), body)
-    assert.equal("ev" in request(kind, {ref, function: fn, args}, identity), false)
+    assert.deepEqual(request({ref, function: fn, args, ev}, identity), body)
+    assert.equal("ev" in request({ref, function: fn, args}, identity), false)
     for (const bad of [ev.toUpperCase(), ev + "0", ev.slice(1), "", 7, null]) assert.equal(isEventToken(bad), false, String(bad))
   })
 
@@ -110,36 +107,36 @@ describe("the wire agrees with the fixture", () => {
   })
 
   test("every answer reads back", () => {
-    for (const {kind, body} of fixture.answers) {
-      assert.deepEqual(decodeAnswer(kind, body), {ok: true, value: body.result}, kind)
+    for (const {body} of fixture.answers) {
+      assert.deepEqual(decodeAnswer(body), {ok: true, value: body.result})
     }
   })
 
   test("every stream reads back as its events and its answer, however its text arrives", () => {
-    for (const {why, kind, body, events, answer} of fixture.streams) {
+    for (const {why, body, events, answer} of fixture.streams) {
       for (let at = 0; at <= body.length; at++) {
-        const lines = answerLines(kind)
+        const lines = answerLines()
         const items = [...lines.read(body.slice(0, at)), ...lines.read(body.slice(at)), ...lines.end()]
-        assert.deepEqual(items, [...events.map((event) => ({event})), {answer: decodeAnswer(kind, answer)}], why)
+        assert.deepEqual(items, [...events.map((event) => ({event})), {answer: decodeAnswer(answer)}], why)
       }
     }
 
     // One answer object reads as a stream of its one line.
-    for (const {kind, body} of fixture.answers) {
-      const lines = answerLines(kind)
+    for (const {body} of fixture.answers) {
+      const lines = answerLines()
       assert.deepEqual([...lines.read(JSON.stringify(body)), ...lines.end()], [{answer: {ok: true, value: body.result}}])
     }
 
     // A line that is no object, an empty one, or one after the answer is no answer of the wire's.
-    const [{kind, body}] = fixture.streams
+    const [{body}] = fixture.streams
     const invalid = {answer: {ok: false, invalid: true}}
-    for (const bad of ["[]\n", "\n", "not json\n"]) assert.deepEqual(answerLines(kind).read(bad), [invalid], bad)
-    assert.deepEqual(answerLines(kind).read(body + body).at(-1), invalid)
+    for (const bad of ["[]\n", "\n", "not json\n"]) assert.deepEqual(answerLines().read(bad), [invalid], bad)
+    assert.deepEqual(answerLines().read(body + body).at(-1), invalid)
   })
 
   test("the refusal reads back as its projection, never its reason", () => {
-    const {kind, refusal, body} = fixture.refusal
-    const decoded = decodeAnswer(kind, body)
+    const {refusal, body} = fixture.refusal
+    const decoded = decodeAnswer(body)
 
     assert.deepEqual(decoded, {
       ok: false,
@@ -193,9 +190,9 @@ describe("an entry's reference and a function's name", () => {
   })
 
   test("a subject's kinds are the manifest's", () => {
-    assert.deepEqual([...SUBJECT_KINDS], ["run", "thread", "schedule", "entry", "file"])
-    assert.equal(isSubject({kind: "entry", id: "r:local.weather:1.0.0"}), true)
-    assert.equal(isSubject({kind: "reagent", id: "r:local.weather:1.0.0"}), false)
+    assert.deepEqual([...SUBJECT_KINDS], ["file"])
+    assert.equal(isSubject({kind: "file", id: "trips/lisbon.png"}), true)
+    assert.equal(isSubject({kind: "run", id: "exec_0190f3a2"}), false)
   })
 })
 
@@ -504,12 +501,11 @@ describe("the canvas's part of the wire agrees with the fixture", () => {
 describe("what does not decode", () => {
   const frame = fixture.shell[0].message.frame
 
-  test("an answer at another version, with an extra field, or of the wrong kind", () => {
+  test("an answer at another version, with an extra field, or that is no object", () => {
     const [invoke] = fixture.answers
-    assert.equal(decodeAnswer("invoke", {...invoke.body, v: 2}).invalid, true)
-    assert.equal(decodeAnswer("invoke", {...invoke.body, extra: 1}).invalid, true)
-    assert.equal(decodeAnswer("subscribe", invoke.body).invalid, true)
-    assert.equal(decodeAnswer("invoke", "nope").invalid, true)
+    assert.equal(decodeAnswer({...invoke.body, v: 2}).invalid, true)
+    assert.equal(decodeAnswer({...invoke.body, extra: 1}).invalid, true)
+    assert.equal(decodeAnswer("nope").invalid, true)
   })
 
   test("a verb carrying data", () => {
@@ -615,12 +611,12 @@ describe("a public page's identity", () => {
     }
   })
 
-  test("travels in the body as public, beside the kind's fields", () => {
+  test("travels in the body as public, beside the call's fields", () => {
     const identity = {athanor: "@home", publisher: "local", name: "weather"}
     const [invoke] = fixture.requests
 
     assert.deepEqual(
-      request("invoke", {ref: invoke.body.ref, function: invoke.body.function, args: invoke.body.args}, identity),
+      request({ref: invoke.body.ref, function: invoke.body.function, args: invoke.body.args}, identity),
       {...invoke.body, public: identity}
     )
   })

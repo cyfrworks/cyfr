@@ -27,19 +27,18 @@ defmodule Sanctum.Streams do
   route runs, opens for a frame's context alone: any other caller is
   refused `forbidden` (`canvas_stream`).
 
-  A stream that declares a shape is what a canvas reads. A frame opens one
-  only when its release reads as a canvas: once every check above has
-  admitted the caller, the gate asks what the release the frame runs is
-  under today's frame rules, through the entry-facts port
+  A frame opens its tincture's own streams, the frame-bound ones, and any
+  other only when its release reads as a canvas: once every check above
+  has admitted the caller, the gate asks what the release the frame runs
+  is under today's frame rules, through the entry-facts port
   (`Sanctum.Consent.Entries.frame_kind/1`), since the gate names no
   domain; the Compendium reads that release from the frame's binding, a
   shared thread's copy or the registry, and the gate never knows which.
-  A desktop admits, and an app admits a frame-bound stream (`frame.state`
-  and `frame.told`) alone; any other stream for an app, a declaration
-  today's rules refuse, a release that moved and a read that fails each
-  refuse `forbidden` (`canvas_stream`). A context without a frame is no
-  frame's read: a session, an MCP key and a paired device open such a
-  stream on the checks above alone.
+  Any other stream for an app, a declaration today's rules refuse, a
+  release that moved and a read that fails each refuse `forbidden`
+  (`canvas_stream`). A context without a frame is no frame's read: a
+  session, an MCP key and a paired device open a stream on the checks
+  above alone.
 
   Every open is one decision (`Sanctum.Decisions`) named
   `stream:<name>`, whose call row names the door the opener came in by
@@ -180,7 +179,7 @@ defmodule Sanctum.Streams do
          {:ok, subject} <- admitted_subject(stream, ctx, subject),
          bound = DateTime.add(now, stream.deadline_bound, :second),
          {:ok, deadline} <- deadline(bound, ctx, now),
-         :ok <- shaped_for_canvas(stream, ctx) do
+         :ok <- readable_by_frame(stream, ctx) do
       {:ok,
        %Prima.StreamGrant{
          topic: granted_row(stream, ctx),
@@ -223,17 +222,16 @@ defmodule Sanctum.Streams do
     )
   end
 
-  # A stream that declares a shape is a canvas's read. For a frame, the
-  # release it runs is asked what it is under today's frame rules; only a
-  # desktop admits. A verdict that cannot be read is never taken for a
-  # canvas's: a refused declaration, a release that moved, an outage and
-  # any other answer refuse, so a version installed before a rules change
-  # opens nothing a canvas's frame alone may. One read per open, made
-  # after every other check admitted the caller.
-  defp shaped_for_canvas(%Prima.Provider.Stream{shape: nil}, _ctx), do: :ok
-  defp shaped_for_canvas(%Prima.Provider.Stream{}, %Context{frame: nil}), do: :ok
+  # A frame reads its tincture's own streams, and a canvas's the others.
+  # The release the frame runs is asked what it is under today's frame
+  # rules. A verdict that cannot be read is never taken for a canvas's: a
+  # refused declaration, a release that moved, an outage and any other
+  # answer refuse, so a version installed before a rules change opens
+  # nothing a canvas's frame alone may. One read per open, made after every
+  # other check admitted the caller.
+  defp readable_by_frame(%Prima.Provider.Stream{}, %Context{frame: nil}), do: :ok
 
-  defp shaped_for_canvas(
+  defp readable_by_frame(
          %Prima.Provider.Stream{name: name, bind: bind},
          %Context{frame: %{}} = ctx
        ) do
@@ -246,8 +244,8 @@ defmodule Sanctum.Streams do
 
       _not_a_canvas ->
         canvas_stream_refusal(
-          "The stream #{name} declares a shape, and a frame opens it only when " <>
-            "the frame's version reads as a canvas (canvas_stream)"
+          "The stream #{name} is not the tincture's own, and a frame opens it only " <>
+            "when the frame's version reads as a canvas (canvas_stream)"
         )
     end
   end

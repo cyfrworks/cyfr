@@ -576,7 +576,7 @@ defmodule Opus.Schedules.ProviderTest do
 
       for {action, entry, receipt} <- [
             {"create", "schedule", &Provider.described_create/3},
-            {"delete", "receipt", &Provider.described_delete/3}
+            {"delete", "receipt", &Provider.described_live/3}
           ] do
         op = Enum.find(tool.operations, &(&1.action == action))
         least = %{Prima.Operation.example_answer(op, entry, :least) | schedule_id: id}
@@ -1652,10 +1652,6 @@ defmodule Opus.Schedules.ProviderTest do
         assert said =~ "definition"
       end
 
-      # The declaration refuses it before any handler, whoever calls.
-      assert {:error, {:invalid_argument, "Missing required field: definition"}} =
-               cast(%{"action" => "update", "schedule_id" => id, "name" => "renamed"})
-
       assert {:ok, %{name: "carries", definition: ^read}} =
                Provider.handle("schedule", ctx, %{"action" => "get", "schedule_id" => id})
     end
@@ -1719,8 +1715,8 @@ defmodule Opus.Schedules.ProviderTest do
                })
     end
 
-    test "a tincture's request for a schedule that names no time, or no input it can run, " <>
-           "is refused before the person is asked",
+    test "a schedule asked for that names no time, or no input it can run, is refused before " <>
+           "the person is asked",
          %{ctx: ctx} do
       base = %{
         "name" => "requested",
@@ -1737,11 +1733,11 @@ defmodule Opus.Schedules.ProviderTest do
             Map.put(base, "missed_runs", "catch_up")
           ] do
         assert {:error, {:invalid_argument, _}} =
-                 heard(Compendium.desktop_request(ctx, "schedule.create", args)),
+                 heard(Sanctum.Catalog.describe(ctx, "schedule.create", args)),
                inspect(args)
       end
 
-      assert {:ok, {:asks, _ask}} = Compendium.desktop_request(ctx, "schedule.create", base)
+      assert {:ok, _described} = Sanctum.Catalog.describe(ctx, "schedule.create", base)
     end
 
     test "a delete and a feed's removal are described by their owner, named, and answer what went",
@@ -1908,13 +1904,8 @@ defmodule Opus.Schedules.ProviderTest do
         assert {:error, _} =
                  refused = Provider.handle("schedule", ctx, Map.put(args, "action", "create"))
 
-        assert ^refused = Compendium.desktop_request(ctx, "schedule.create", args), inspect(args)
+        assert ^refused = Sanctum.Catalog.describe(ctx, "schedule.create", args), inspect(args)
       end
-
-      # The request is held to what the gate makes of the same arguments:
-      # a whole number written 3.0 is 3 by both roads.
-      whole = Map.merge(base, %{"missed_runs" => "catch_up", "catch_up_limit" => 3.0})
-      assert {:ok, {:asks, _}} = Compendium.desktop_request(ctx, "schedule.create", whole)
     end
   end
 

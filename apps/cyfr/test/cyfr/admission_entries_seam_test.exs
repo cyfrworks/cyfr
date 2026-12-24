@@ -88,7 +88,6 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     {CyfrWeb.Ingress, :call} => :slot_lost,
     {CyfrWeb.Plugs.TinctureRateLimit, :call} => :tincture_rate_limited,
     {Emissary.Web.TinctureDataController, :invoke} => :tincture_data_invoke_no_frame,
-    {Emissary.Web.TinctureDataController, :system_action} => :tincture_data_action_no_frame,
     {Emissary.Web.TinctureDataController, :socket} => :tincture_socket_no_upgrade,
     {Emissary.Web.TinctureDataController, :canvas_socket} => :tincture_canvas_socket_no_upgrade,
     {Emissary.Web.WebhookController, :invoke} => :webhook_archived_athanor,
@@ -373,29 +372,27 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
   # Drivers: the tincture routes
   # ==========================================================================
 
-  # A data request with no frame credential: the
-  # wire's own refusal, whose class the row carries.
-  defp tincture_data_no_frame(conn, kind, fields) do
-    conn =
-      conn
-      |> put_req_header("content-type", "application/json")
-      |> put_req_header("origin", "null")
-      |> post(Prima.TinctureWire.route(kind), Prima.TinctureWire.request(kind, fields))
+  defp post_invoke(conn) do
+    conn
+    |> put_req_header("content-type", "application/json")
+    |> put_req_header("origin", "null")
+    |> post(
+      Prima.TinctureWire.route(),
+      Prima.TinctureWire.request(%{ref: "r:local.echo", function: "api#run", args: %{}})
+    )
+  end
 
+  # A call with no frame credential: the wire's own refusal, whose class
+  # the row carries.
+  def tincture_data_invoke_no_frame(conn, _ctx) do
+    conn = post_invoke(conn)
     assert conn.status == 401
 
     assert {:refused, %{class: class, stage: "admission"}} =
-             Prima.TinctureWire.decode_answer(kind, Jason.decode!(conn.resp_body))
+             Prima.TinctureWire.decode_answer(Jason.decode!(conn.resp_body))
 
     {request_id_of(conn), refused(class, :none)}
   end
-
-  def tincture_data_invoke_no_frame(conn, _ctx),
-    do:
-      tincture_data_no_frame(conn, :invoke, %{ref: "r:local.echo", function: "api#run", args: %{}})
-
-  def tincture_data_action_no_frame(conn, _ctx),
-    do: tincture_data_no_frame(conn, :action, %{operation: "system.status", args: %{}})
 
   # A stream connection's path asked with no upgrade: the route admits
   # nothing, and refuses a request that is no upgrade in the wire's shape.
@@ -404,7 +401,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     assert conn.status == 400
 
     assert {:refused, %{class: class, stage: "admission"}} =
-             Prima.TinctureWire.decode_answer(:invoke, Jason.decode!(conn.resp_body))
+             Prima.TinctureWire.decode_answer(Jason.decode!(conn.resp_body))
 
     {request_id_of(conn), refused(class, :none)}
   end
@@ -417,26 +414,17 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     socket_no_upgrade(conn, Prima.TinctureWire.socket_path("frm_seam_" <> unique("canvas")))
   end
 
-  # The data routes' per-address back-stop: a second request in the
+  # The data route's per-address back-stop: a second request in the
   # window is refused before the controller reads it, in the wire's shape.
   def tincture_rate_limited(conn, _ctx) do
     Application.put_env(:cyfr, :tincture_rate_limit_max, 1)
     Prima.Test.RateLimiter.reset!()
-    fields = %{ref: "r:local.echo", function: "api#run", args: %{}}
-
-    post_invoke = fn conn ->
-      conn
-      |> put_req_header("content-type", "application/json")
-      |> put_req_header("origin", "null")
-      |> post(Prima.TinctureWire.route(:invoke), Prima.TinctureWire.request(:invoke, fields))
-    end
-
-    _first = post_invoke.(conn)
-    second = conn |> recycle() |> post_invoke.()
+    _first = post_invoke(conn)
+    second = conn |> recycle() |> post_invoke()
     assert second.status == 429
 
     assert {:refused, %{class: "rate_limited", stage: "admission"}} =
-             Prima.TinctureWire.decode_answer(:invoke, Jason.decode!(second.resp_body))
+             Prima.TinctureWire.decode_answer(Jason.decode!(second.resp_body))
 
     {request_id_of(second), refused("rate_limited", :none)}
   end

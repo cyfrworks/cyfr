@@ -8,15 +8,14 @@ defmodule Compendium.Tincture.Rules do
   declare and what each opens in the frame's `sandbox` and `allow`
   attributes, the entry page's Content Security Policy and the origins it
   admits, the templates a tincture starts from, the lockfile a build
-  tincture ships, and the grammar of its frame, streams and system
-  actions. A canvas (a declaration with the `tincture.canvas` block,
+  tincture ships, and the grammar of its frame and streams. A canvas (a
+  declaration with the `tincture.canvas` block,
   `Prima.Manifest.Tincture.canvas?/1`) is held tighter: it is its
   version's own page on the vanilla or the react template, its
   declaration reaches nothing of its own, it reads only canvas-readable
-  streams, which no other declaration names (`check_streams/2`), it runs
-  and asks for no operation, its chrome holds to its grammar
-  (`check_chrome/2`), its frame's
-  sandbox is `allow-scripts` and `allow-forms` alone
+  streams (`check_streams/2`), it asks its person for nothing, its chrome
+  holds to its grammar (`check_chrome/2`), its frame's sandbox is
+  `allow-scripts` and `allow-forms` alone
   (`canvas_sandbox_tokens/0`), and its page's one policy, which its
   workers inherit, is `canvas_page_csp/1`. The page Aqua writes for a
   thread's playground is sealed tighter still: `playground_page_csp/1`
@@ -63,7 +62,6 @@ defmodule Compendium.Tincture.Rules do
   none is exempt from a sandbox token or a page policy.
   """
 
-  alias Prima.Manifest.Caps
   alias Prima.Manifest.Tincture
 
   # The served file types: extension to the MIME type a file is served
@@ -150,41 +148,10 @@ defmodule Compendium.Tincture.Rules do
 
   @lockfile "package-lock.json"
 
-  # The system actions no tincture declares: every tool only an agent asks
-  # for (`Prima.Manifest.Caps.agent_only_tools/0`), a feed's press, which
-  # the person makes, and a put of a frame's state, which a frame makes
-  # through its stream connection alone (`Cyfr.Providers.FrameState`).
-  @feed_press "feed.press"
-  @state_put "state.put"
-  @persons_actions Enum.uniq(Caps.agent_only_tools() ++ [@feed_press, @state_put])
-
-  # The one operation on a card a frame reaches, and only through
-  # `cyfr.card`, which the shell checks against the canvas's declared
-  # acts and the stream of its thread's cards before it runs: no request
-  # asks for it, so no prompt is drawn for it.
-  @card_act "card.act"
-
-  # The person's own acts no app's request names, though
-  # each asks for the person's confirmation: a reagent's questions and
-  # standing answers, which a frame's request would show the person on
-  # CYFR's generic card as a raw preview whose standing answer reads as a
-  # digest; closing what a schedule's run answered them; a device's
-  # removal; a vault entry's deletion; turning on Aqua's browser; and every act whose answer is a one-time value or a
-  # link the person must open (registry push tokens, the registry's sync,
-  # a publisher's claim, verification and appeal, a confirmation's
-  # request, an account's connection to the vault), which a generic
-  # request would drop. The person makes each on CYFR's own pages.
-  @frames_refused ~w(question.answer question.set question.forget schedule.close_answer
-                     browser.turn_on vault.delete pairing.remove registry.tokens_issue registry.sync
-                     registry.claim_publisher registry.verify_publisher registry.appeal
-                     registry.report confirmation.request vault.authorize)
-
-  # The person's own acts: each tool only an agent asks for, which binds
-  # or ends a feed, schedules or rearranges the screen, and, beside them,
-  # every operation that asks for the person's own confirmation (consent
-  # `interactive`). A frame never runs one; an app asks the person, who
-  # decides on CYFR's preview (`request_operation/1`).
-  @persons_acts Caps.agent_only_tools()
+  # The one of CYFR's own things an app has a hand in: the schedules it set
+  # itself (`Opus.Schedules.Provider` holds each to who set it), each asked
+  # of the person on CYFR's card.
+  @requests ~w(schedule.create schedule.update schedule.pause schedule.resume schedule.delete)
 
   @origin ~r/\Ahttps?:\/\/(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?\z/
   @nonce ~r/\A[A-Za-z0-9+\/_=-]{16,128}\z/
@@ -321,8 +288,8 @@ defmodule Compendium.Tincture.Rules do
   `F`, the page's nonce (the SDK's inline script) and
   `'wasm-unsafe-eval'`; `worker-src` `blob:` and `F`; `style-src` `F`
   and inline styles; `img-src`, `font-src` and `media-src` `F` alone of
-  the network; `connect-src` the wire's routes on the endpoint
-  (`Prima.TinctureWire.routes/0`), its stream connection on the
+  the network; `connect-src` the wire's route on the endpoint
+  (`Prima.TinctureWire.route/0`), its stream connection on the
   endpoint's WebSocket origin (`ws` or `wss` as the endpoint is `http` or
   `https`, `Prima.TinctureWire.socket_path/0`) and `F`, CYFR alone: a
   page reaches another host only through a reagent's call, which the
@@ -341,7 +308,7 @@ defmodule Compendium.Tincture.Rules do
   `endpoint` and `shell` are origins (`scheme://host[:port]`), `nonce`
   the page's own and `files` an absolute path ending in `/`; a value
   outside those grammars raises, since each comes from the server's
-  configuration, its routes or its own random bytes.
+  configuration, its route or its own random bytes.
   """
   @spec csp(map(), csp_opts()) :: String.t()
   def csp(manifest, %{endpoint: endpoint, nonce: nonce, files: files_path} = opts)
@@ -360,9 +327,7 @@ defmodule Compendium.Tincture.Rules do
 
     files = endpoint <> files_path
 
-    routes =
-      Prima.TinctureWire.routes() |> Map.values() |> Enum.sort() |> Enum.map(&(endpoint <> &1))
-
+    invoke = endpoint <> Prima.TinctureWire.route()
     socket = socket_origin(endpoint) <> Prima.TinctureWire.socket_path()
 
     [
@@ -373,7 +338,7 @@ defmodule Compendium.Tincture.Rules do
       "img-src #{files} data: blob:",
       "font-src #{files}",
       "media-src #{files} blob:",
-      Enum.join(["connect-src" | routes] ++ [socket, files], " "),
+      Enum.join(["connect-src", invoke, socket, files], " "),
       "object-src 'none'",
       "base-uri #{files}",
       "frame-ancestors #{shell}",
@@ -580,16 +545,10 @@ defmodule Compendium.Tincture.Rules do
   def lockfile_required?(_manifest), do: false
 
   @doc """
-  The manifest's frame, streams, system actions and canvas block, held
-  to their shapes (`Prima.Manifest.Tincture`, which also holds
-  `frame.size` and the canvas block to their bounds) and to these rules:
-  every capability is one of `frame_capabilities/0`. No tincture declares
-  `feed.bind`, `feed.remove` or `feed.press` among its system actions:
-  those are the person's alone. Nor does any declare `layout.edit`: the
-  layout is the person's arrangement, and no tincture writes it. Nor
-  `schedule.create` or `schedule.update`: no tincture schedules itself.
-  Each tool only an agent asks for (`Prima.Manifest.Caps.agent_only_tools/0`)
-  is refused here by its exact name.
+  The manifest's frame, streams and canvas block, held to their shapes
+  (`Prima.Manifest.Tincture`, which also holds `frame.size` and the canvas
+  block to their bounds) and to these rules: every capability is one of
+  `frame_capabilities/0`.
 
   A canvas (a declaration with the `tincture.canvas` block) is its
   version's own page, written on the vanilla or the react template
@@ -597,23 +556,20 @@ defmodule Compendium.Tincture.Rules do
   `tincture.build`, or `dist/index.html` with `tincture.build.tool`
   `vite`, whose version ships its lockfile (`lockfile_required?/1`). It
   reaches nothing of its own, and hidden it reads and acts on nothing: no
-  `caps.egress`, no dependency on an entry,
-  static or dynamic, no frame capability, no background and no system
-  action; it fills the screen, so it declares no size; and it is never
-  opened with a subject, so it declares no `tincture.subjects`. One that
-  declares `acts` names `#{Tincture.cards_stream()}` in its `data`. Each refusal
-  says which.
+  `caps.egress`, no dependency on an entry, static or dynamic, no frame
+  capability and no background; it fills the screen, so it declares no
+  size; and it is never opened with a subject, so it declares no
+  `tincture.subjects`. One that declares `acts` names
+  `#{Tincture.cards_stream()}` in its `data`. Each refusal says which.
 
   A manifest that declares none of the blocks answers the empty
-  declaration. Which streams exist, that only a desktop names one that
-  declares a shape, and what a desktop reads are `check_streams/2`'s; its
-  chrome is `check_chrome/2`'s.
+  declaration. Which streams exist and which each may read are
+  `check_streams/2`'s; a canvas's chrome is `check_chrome/2`'s.
   """
   @spec validate_declaration(term()) :: {:ok, Tincture.t()} | {:error, refusal()}
   def validate_declaration(manifest) do
     with {:ok, %Tincture{} = declaration} <- Tincture.from_manifest(manifest),
          :ok <- known(declaration.frame.capabilities),
-         :ok <- no_persons_action(declaration.actions),
          :ok <- canvas(declaration, manifest) do
       {:ok, declaration}
     end
@@ -637,15 +593,6 @@ defmodule Compendium.Tincture.Rules do
 
   def invokes?(_manifest, _ref), do: false
 
-  defp catalogued(operation) do
-    with {:ok, {tool, action}} <- Prima.OperationName.parse(operation),
-         {_provider, %{operations: operations}} <- Map.get(Sanctum.Catalog.operations(), tool) do
-      Enum.find(operations, &(&1.action == action))
-    else
-      _uncatalogued -> nil
-    end
-  end
-
   defp static_dependencies(%{"dependencies" => %{"static" => static}}) when is_list(static) do
     for entry <- static,
         ref = dependency_ref(entry),
@@ -667,19 +614,14 @@ defmodule Compendium.Tincture.Rules do
   end
 
   @doc """
-  Whether every stream the declaration opens is one a provider declares
-  (`streams`, every provider's `Prima.Provider.streams/1`), with a subject
-  that stream takes: none for a stream without a subject grammar or one
-  bound to its holder or to the frame's thread (`bind: :holder` or
-  `:thread`), whose subject the gate supplies;
-  `"*"` or a literal its grammar admits for any other.
+  Whether every stream the declaration opens is one it may read, of those
+  a provider declares (`streams`, every provider's
+  `Prima.Provider.streams/1`).
 
-  A stream whose entry carries a `shape` is what a canvas reads, and a
-  canvas alone declares one: a declaration
-  without the canvas block naming such a stream is refused, whatever its
-  subject, but a stream bound to the frame (`bind: :frame`, `frame.state`
-  and `frame.told`), which an app reads at its tincture's scope. A
-  desktop's streams are its `data` and `feeds` (`Prima.Manifest.Tincture`).
+  An app reads its own streams alone: those bound to its frame (`bind:
+  :frame`), whose subject the gate supplies. A canvas's streams are its
+  `data` and `feeds` (`Prima.Manifest.Tincture`), each one that declares a
+  shape.
   """
   @spec check_streams(Tincture.t(), [Prima.Provider.Stream.t()]) :: :ok | {:error, refusal()}
   def check_streams(%Tincture{} = declaration, streams) when is_list(streams) do
@@ -689,37 +631,23 @@ defmodule Compendium.Tincture.Rules do
   end
 
   defp check_app_streams(declared, streams) do
-    Enum.reduce_while(declared, :ok, fn %Tincture.Stream{name: name, subject: subject}, :ok ->
+    each(declared, fn %Tincture.Stream{name: name} ->
       case Prima.Provider.fetch_stream(streams, name) do
+        {:ok, %Prima.Provider.Stream{bind: :frame}} ->
+          :ok
+
+        {:ok, _anothers} ->
+          own = for %{bind: :frame, name: own} <- streams, do: own
+
+          refuse(
+            "tincture.streams names #{name}, which is not the tincture's own: " <>
+              "a tincture reads #{own |> Enum.sort() |> Enum.join(", ")}"
+          )
+
         {:error, :undeclared_stream} ->
-          {:halt, refuse("tincture.streams names #{name}, which no provider declares")}
-
-        {:ok, %Prima.Provider.Stream{shape: shape, bind: bind}}
-        when not is_nil(shape) and bind != :frame ->
-          {:halt,
-           refuse(
-             "tincture.streams names #{name}, which declares a shape: " <>
-               "a stream that declares a shape is read by a canvas alone, in tincture.canvas.data"
-           )}
-
-        {:ok, stream} ->
-          if subject_taken?(stream, subject),
-            do: {:cont, :ok},
-            else:
-              {:halt, refuse("tincture.streams #{name}: the stream does not take that subject")}
+          refuse("tincture.streams names #{name}, which no provider declares")
       end
     end)
-  end
-
-  defp subject_taken?(%Prima.Provider.Stream{bind: bind}, subject)
-       when bind in [:holder, :thread, :frame],
-       do: is_nil(subject)
-
-  defp subject_taken?(%Prima.Provider.Stream{subject: nil}, subject), do: is_nil(subject)
-  defp subject_taken?(%Prima.Provider.Stream{}, nil), do: false
-
-  defp subject_taken?(%Prima.Provider.Stream{} = stream, subject) do
-    subject == Tincture.any_subject() or Prima.Provider.Stream.admits?(stream, subject)
   end
 
   # A desktop's data are canvas-readable streams (a provider's that
@@ -750,7 +678,7 @@ defmodule Compendium.Tincture.Rules do
       )
 
   defp data_stream({:ok, %Prima.Provider.Stream{} = stream}, name) do
-    if subject_taken?(stream, nil),
+    if stream.bind in [:holder, :thread, :frame] or is_nil(stream.subject),
       do: :ok,
       else:
         refuse("tincture.canvas.data names #{name}, whose subject a canvas would have to name")
@@ -775,66 +703,18 @@ defmodule Compendium.Tincture.Rules do
 
   @doc """
   Whether an app may ask the person for `operation` through a request
-  (`Prima.TinctureWire`'s `request`): one of the person's own acts, a tool
-  only an agent asks for (`#{Enum.join(@persons_acts, "`, `")}`) or
-  an operation that asks for the person's own confirmation, which is
-  neither a read, one no frame asks for
-  (`#{Enum.join(@frames_refused, "`, `")}`), an administrator's nor
-  reachable only inside a run. Refused, naming which, otherwise, and
-  `#{@card_act}` always: a canvas sends a card's act with `cyfr.card`.
+  (`Prima.TinctureWire`'s `request`): one that sets, changes, pauses,
+  resumes or ends a schedule (`#{Enum.join(@requests, "`, `")}`).
   """
   @spec request_operation(String.t()) :: :ok | {:error, refusal()}
-  def request_operation(operation) when is_binary(operation) do
-    where = "a request for #{operation}"
+  def request_operation(operation) when operation in @requests, do: :ok
 
-    case catalogued(operation) do
-      _any when operation == @card_act ->
-        refuse("#{where}, #{card_act_sentence()}")
-
-      nil ->
-        refuse("#{where} names an operation no provider declares")
-
-      declared ->
-        with :ok <- askable(declared, operation, where) do
-          if persons?(operation, declared),
-            do: :ok,
-            else:
-              refuse(
-                "#{where} names an operation that is not the person's own act: an app asks " <>
-                  "for #{Enum.join(@persons_acts, ", ")} or an operation that " <>
-                  "asks for the person's confirmation"
-              )
-        end
-    end
-  end
-
-  # What the person may be asked for at all: an operation of their own,
-  # outside a run, that changes something and is not one of
-  # `@frames_refused`.
-  defp askable(declared, operation, where) do
-    cond do
-      operation in @frames_refused ->
-        refuse("#{where}, which no frame asks for: the person does it on CYFR's own page")
-
-      declared.scope == :platform or declared.permission == :admin ->
-        refuse("#{where}, which is an administrator's")
-
-      :external not in declared.planes ->
-        refuse("#{where}, which runs only inside a run")
-
-      declared.kind == :read ->
-        refuse("#{where}, which is a read: a request asks for one of the person's own acts")
-
-      true ->
-        :ok
-    end
-  end
-
-  defp card_act_sentence,
-    do: "which no frame reaches but a canvas: a canvas sends a card's act with cyfr.card"
-
-  defp persons?(operation, declared),
-    do: operation in @persons_acts or declared.consent == :interactive
+  def request_operation(operation) when is_binary(operation),
+    do:
+      refuse(
+        "a request for #{operation}: a tincture asks only about schedules, with " <>
+          Enum.join(@requests, ", ")
+      )
 
   @doc """
   Whether a canvas's chrome declaration holds: for a declaration whose
@@ -1060,9 +940,6 @@ defmodule Compendium.Tincture.Rules do
       declaration.frame.background ->
         desktop_refuse("a canvas declares no background: hidden, it reads and acts on nothing")
 
-      declaration.actions != [] ->
-        desktop_refuse("a canvas declares no system action")
-
       not is_nil(declaration.frame.size) ->
         desktop_refuse("a canvas declares no size: it fills the screen")
 
@@ -1109,42 +986,6 @@ defmodule Compendium.Tincture.Rules do
 
   defp present?(value) when value in [nil, false, [], ""], do: false
   defp present?(_value), do: true
-
-  # Binding, removing or pressing a feed is the person's alone: a bind or a
-  # removal they approve, a press from the command line or the API. The layout is
-  # the person's arrangement of their screen, and Prism alone places frames
-  # from it: a tincture that could write it could place, size or raise
-  # itself or any other tincture, or take a canvas off the person's screen.
-  # A schedule fires runs on its own under a profile's authority: a
-  # tincture that could create or change one could schedule itself. A
-  # tincture's frame reaches none of them, app or desktop.
-  defp no_persons_action(actions) do
-    case Enum.find(actions, &(&1 in @persons_actions)) do
-      nil ->
-        :ok
-
-      "feed." <> _ = action ->
-        refuse(
-          "tincture.actions names #{action}: a tincture never binds, removes or presses a " <>
-            "feed; the person does"
-        )
-
-      "layout." <> _ = action ->
-        refuse("tincture.actions names #{action}: a tincture never writes the person's layout")
-
-      "schedule." <> _ = action ->
-        refuse("tincture.actions names #{action}: a tincture never creates or changes a schedule")
-
-      @state_put ->
-        refuse(
-          "tincture.actions names #{@state_put}: a frame puts its state through its stream " <>
-            "connection alone"
-        )
-
-      action ->
-        refuse("tincture.actions names #{action}: only an agent asks for it")
-    end
-  end
 
   defp refuse(sentence), do: {:error, {:invalid_tincture, sentence}}
 end

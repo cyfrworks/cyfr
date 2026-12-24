@@ -122,7 +122,7 @@ defmodule Compendium do
   defdelegate tincture_lockfile_required?(manifest), to: Rules, as: :lockfile_required?
 
   @doc """
-  A manifest's frame, streams and system actions, held to the rules
+  A manifest's frame and streams, held to the rules
   (`Compendium.Tincture.Rules.validate_declaration/1`).
   """
   @spec tincture_declaration(term()) ::
@@ -137,8 +137,8 @@ defmodule Compendium do
   defdelegate tincture_invokes?(manifest, ref), to: Rules, as: :invokes?
 
   @doc """
-  Whether every stream a declaration opens is one a provider declares, with
-  a subject it takes (`Compendium.Tincture.Rules.check_streams/2`). A
+  Whether every stream a declaration opens is one a provider declares
+  (`Compendium.Tincture.Rules.check_streams/2`). A
   stream with a shape is a canvas's alone: a declaration without the
   canvas block naming one is refused.
   """
@@ -350,13 +350,15 @@ defmodule Compendium do
   defdelegate desktop_link(ctx, id, revision), to: Compendium.Desktop, as: :link
 
   @doc """
-  What an app's request asks the person for, one of their own acts with
+  What an app's request about a schedule asks the person for, with
   the preview they approve it on, or its refusal
-  (`Compendium.Desktop.request/3`). Nothing is run.
+  (`Compendium.Desktop.request/4`). Nothing is run.
   """
-  @spec desktop_request(Context.t(), String.t(), map()) ::
+  @spec desktop_request(Context.t(), String.t(), map(), Compendium.Desktop.binding()) ::
           {:ok, {:asks, Compendium.Desktop.ask()}} | {:error, term()}
-  defdelegate desktop_request(ctx, operation, args), to: Compendium.Desktop, as: :request
+  defdelegate desktop_request(ctx, operation, args, binding),
+    to: Compendium.Desktop,
+    as: :request
 
   @doc """
   The builds of the context's athanor that run now

@@ -28,20 +28,6 @@ defmodule Cyfr.DeclaredOperationsTest do
     door.mark_admin door.clear_admin question.answer question.set
   )
 
-  # The acts a tincture may request that declare no words yet: their card
-  # shows their values open under one plain line. Each slice that writes
-  # an owner's words strikes its own rows; the list only shrinks, and a
-  # new requestable act declares words before it is requested.
-  @requestable_unworded ~w(
-    aqua.create aqua.skill_create aqua.skill_file aqua.skill_update aqua.update
-    browser.turn_off confirmation.cancel confirmation.confirm
-    entry.deprecate entry.push entry.yank feed.bind layout.arrange layout.edit
-    notes.keep notes.pin pairing.renew pairing.resolve
-    registry.members_add registry.members_update schedule.update session.end session.name
-    share.set_caps shared_thread.pair thread.attach thread.discard thread.send thread.stop
-    thread.tags thread.today vault.rename vault.set_default workspace.open
-  )
-
   defp operation(tool, action) do
     {_provider, meta} = Map.fetch!(Sanctum.Catalog.operations(), tool)
 
@@ -69,7 +55,7 @@ defmodule Cyfr.DeclaredOperationsTest do
             op.describe != nil or op.destroys != nil,
             do: {name, op}
 
-      assert Enum.any?(described, fn {name, _op} -> name == "file.accept" end)
+      assert Enum.any?(described, fn {name, _op} -> name == "schedule.pause" end)
 
       for {name, op} <- described do
         assert %{title: _, sentence: _} = op.words, name
@@ -122,9 +108,6 @@ defmodule Cyfr.DeclaredOperationsTest do
       "share.revoke" => {"Stop sharing", nil},
       "share.set_audience" => {"Change who may use", "A tincture runs as you when they use it."},
       "shared_thread.remove" => {"Remove {name} from this chat", nil},
-      "thread.aloud" =>
-        {"Paste aloud into the chat",
-         "Everyone in it can read them, and they cannot be taken back."},
       "thread.archive" => {"Archive the thread", nil},
       "thread.delete" => {"Delete the thread", "It cannot be brought back."},
       "vault.authorize" =>
@@ -144,16 +127,15 @@ defmodule Cyfr.DeclaredOperationsTest do
       end
     end
 
-    test "a tincture may request an act that declares no words only from the list that shrinks" do
-      unworded =
+    test "each a tincture may ask for declares the words its card is drawn in" do
+      requested =
         for {tool, {_provider, %{operations: operations}}} <- Sanctum.Catalog.operations(),
-            %Prima.Operation{words: nil} = op <- operations,
-            name = "#{tool}.#{op.action}",
-            Compendium.Tincture.Rules.request_operation(name) == :ok,
-            do: name
+            %Prima.Operation{} = op <- operations,
+            Compendium.Tincture.Rules.request_operation("#{tool}.#{op.action}") == :ok,
+            do: op
 
-      assert Enum.sort(unworded) == Enum.sort(@requestable_unworded)
-      assert length(@requestable_unworded) == 34
+      assert length(requested) == 5
+      for op <- requested, do: assert(%{title: _, labels: [_ | _]} = op.words, op.action)
     end
 
     test "no mcp_servers operation is on the table: a program's are the programs tool's" do

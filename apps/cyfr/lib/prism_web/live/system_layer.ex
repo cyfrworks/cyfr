@@ -51,8 +51,7 @@ defmodule PrismWeb.SystemLayer do
   live keep their order. An id neither open nor waiting changes nothing.
 
   Each prompt's outcome goes to the parent LiveView as
-  `{:system_layer, id, :confirmed | :dismissed | {:refused, reason}}`,
-  or `{:cancelled, kind}` for a frame's request (below);
+  `{:system_layer, id, :confirmed | :dismissed | {:refused, reason}}`;
   the view's hook (`PrismWeb.SystemLayer.Hook`) takes it. A
   withdrawn prompt, and a credential entry it raised, report nothing: the
   view that withdrew it has let it go; nor does putting a card away. A
@@ -144,17 +143,11 @@ defmodule PrismWeb.SystemLayer do
       drew; the details the operation's owner describes of the call
       (`Sanctum.Catalog.describe/3`) are drawn open. Approving, refusing
       and the left button each first decide the request its prompt names
-      at its one authority (`Cyfr.Requests`),
+      at its one authority (`Cyfr.Requests.decide/3`),
       and only the first decision acts: one that comes after the request
       expired or was decided otherwise runs nothing. Approving reports
-      `:confirmed` once the call answers; one that needs a fresh
-      confirmation waits for its proof as any of the layer's own changes
-      does, the request approved and waiting with it, so the request's
-      own expiry ends nothing then. The request ends once its call does
-      (`Cyfr.Requests.settle/3`): run, refused, or its confirmation
-      ended unproven, which reports `{:cancelled, kind}` (`:cancelled`,
-      `:voided` or `:expired`), or cancelled by the prompt's left
-      button; its × puts the prompt away and decides nothing. Refusing
+      `:confirmed` once the call answers; the prompt's × puts it away and
+      decides nothing. Refusing
       reports `{:refused, :declined}` and ends the prompt; a
       call the gate refuses reports its refusal and stays open, saying
       it, with nothing left to approve, so a decided request is never
@@ -897,17 +890,6 @@ defmodule PrismWeb.SystemLayer do
     {:ok, socket}
   end
 
-  # A file offer of the person's moved (`Listener`): a request's card that
-  # says what its act did reads its owner's receipt again.
-  def update(%{stale: :receipts, tag: tag}, socket) do
-    {:noreply, socket} =
-      CyfrWeb.ContextGuard.deliver(socket, tag, fn socket ->
-        CyfrWeb.ContextGuard.guard(socket, &{:noreply, receipt_stale(&1)})
-      end)
-
-    {:ok, socket}
-  end
-
   # An API key or a webhook of the athanor changed (`Listener`), a
   # re-enable on another screen among them: a checklist drawn here is read
   # again, so it lists what is still to do.
@@ -969,8 +951,7 @@ defmodule PrismWeb.SystemLayer do
   end
 
   # An expiry reads no context: it runs whether or not the context stands
-  # now, since its timer is sent once. A frame's request it ends is settled
-  # in the CYFR the request was held in (`confirmation_ended/3`).
+  # now, since its timer is sent once.
   def update(%{expire: ref}, socket), do: {:ok, expire(socket, ref)}
 
   def update(%{listen: :ended}, socket) do
@@ -1454,7 +1435,7 @@ defmodule PrismWeb.SystemLayer do
           clear_forms(socket, panel)
 
         :layer ->
-          confirmation_ended(socket, ref, kind)
+          let_go(socket, ref)
       end
 
     if kind == :expired, do: unseen(socket, panel), else: socket
@@ -1847,7 +1828,7 @@ defmodule PrismWeb.SystemLayer do
       %{own: true, origin: :layer, status: status} = panel when status in [:pending, :waiting] ->
         socket
         |> set_status(ref, {:ended, :expired})
-        |> confirmation_ended(ref, :expired)
+        |> let_go(ref)
         |> unseen(panel)
 
       %{own: false, status: status} = panel when status in [:pending, :confirmed] ->
@@ -2156,15 +2137,14 @@ defmodule PrismWeb.SystemLayer do
 
   # A frame's request: approving runs its call as the layer's own change
   # and refusing ends it, each only once it has decided the request at its
-  # one authority (`Cyfr.Requests.approve/2`, `Cyfr.Requests.decide/3`),
-  # where whatever came first, an expiry or another decision, has already
-  # ended it. A late one acts on nothing: the request's actual end is what
-  # its frame is told.
+  # one authority (`Cyfr.Requests.decide/3`), where whatever came first, an
+  # expiry or another decision, has already ended it. A late one acts on
+  # nothing: the request's actual end is what its frame is told.
   def handle_event("request_approve", %{"id" => id}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       with {:ok, prompt} <- open(socket, id, [:request]),
            false <- request_ended?(prompt.subject),
-           :ok <- Cyfr.Requests.approve(socket.assigns.context.instance, prompt.subject.request) do
+           false <- decided?(socket, prompt.subject) do
         {:noreply, request_run(socket, prompt)}
       else
         _decided -> {:noreply, socket}
@@ -2178,7 +2158,7 @@ defmodule PrismWeb.SystemLayer do
            false <- request_ended?(prompt.subject),
            false <- decided?(socket, prompt.subject) do
         report(id, {:refused, :declined})
-        {:noreply, socket |> drop_prompt_asks(id, cancel: true) |> advance()}
+        {:noreply, advance(socket)}
       else
         _decided -> {:noreply, socket}
       end
@@ -2513,13 +2493,12 @@ defmodule PrismWeb.SystemLayer do
   # holds for that change when it holds one: `{:asked, socket}` while the
   # change waits for a proof, `{:done, result, socket}` with any other
   # answer. `repeat` says how the change is made again once confirmed:
-  # `:resubmit`, by the browser; anything else, by the layer. It runs
-  # under the view's context, or `ctx` where the change names one.
-  defp layer_call(socket, prompt, repeat, tool, args, ctx \\ nil) do
+  # `:resubmit`, by the browser; anything else, by the layer.
+  defp layer_call(socket, prompt, repeat, tool, args) do
     held = held_of(socket, prompt.id, repeat)
     opts = if held, do: [confirmation_id: held.id], else: []
 
-    case Ops.call_tool(ctx || socket, tool, args, opts) do
+    case Ops.call_tool(socket, tool, args, opts) do
       {:error, {:confirmation_required, %{id: id}}} when is_map(held) and id == held.id ->
         {:asked, set_status(socket, held.ref, :waiting)}
 
@@ -2536,16 +2515,7 @@ defmodule PrismWeb.SystemLayer do
             _unread -> nil
           end
 
-        # The view's CYFR, kept with the change it holds: its end may
-        # settle a frame's request where no context is read
-        # (`confirmation_ended/3`, from an expiry).
-        held = %{
-          id: id,
-          ref: ref,
-          prompt_id: prompt.id,
-          repeat: repeat,
-          instance: socket.assigns.context.instance
-        }
+        held = %{id: id, ref: ref, prompt_id: prompt.id, repeat: repeat}
 
         {:asked, socket |> hold(held, prompt, entry) |> assign(:error, nil)}
 
@@ -2581,7 +2551,7 @@ defmodule PrismWeb.SystemLayer do
   end
 
   # A share and a re-enable are whole here. A typed value is gone with the
-  # form that held it, and a frame's request ends with its frame.
+  # form that held it.
   defp comes_back?({kind, _of}), do: kind == :share_create
   defp comes_back?({:restore_reenable, _operation, _id}), do: true
   defp comes_back?(_repeat), do: false
@@ -2666,10 +2636,6 @@ defmodule PrismWeb.SystemLayer do
             {:share_create, args} = repeat
             share_create(socket, prompt, args)
 
-          %{id: ^prompt_id, kind: :request} = prompt ->
-            :request = repeat
-            request_run(socket, prompt)
-
           %{id: ^prompt_id, kind: :confirmation} = prompt ->
             {:restore_reenable, operation, id} = repeat
             reenable_again(socket, prompt, operation, id)
@@ -2730,13 +2696,10 @@ defmodule PrismWeb.SystemLayer do
     do: match?(%{status: status} when status in [:waiting, :pending], socket.assigns.panels[ref])
 
   # The card ended by its left button, or by × when nothing waits: a
-  # frame's request still waiting ends here, dismissed, as does one
-  # approved and waiting for its fresh confirmation, which this cancels;
-  # one decided already keeps that decision. A question is not allowed,
-  # once.
+  # frame's request still waiting ends here, dismissed; one decided
+  # already keeps that decision. A question is not allowed, once.
   defp dismiss(socket, %{id: id} = prompt) do
     _decided = decided?(socket, prompt.subject)
-    _settled = settle_request(socket.assigns.context.instance, prompt.subject, :resolved)
     socket = end_record(socket, prompt)
     if reports?(socket, prompt), do: report(id, :dismissed)
 
@@ -2976,20 +2939,11 @@ defmodule PrismWeb.SystemLayer do
 
   defp decided?(_socket, _subject), do: false
 
-  # A frame's request the person approved ends once its call has: it ran,
-  # was refused, or the fresh confirmation it waited for ended.
-  # `instance` is the view's CYFR, which never changes over its life.
-  defp settle_request(instance, %{request: request}, outcome),
-    do: Cyfr.Requests.settle(instance, request, outcome)
-
-  defp settle_request(_instance, _subject, _outcome), do: :decided
-
-  # The call the request names, as the person approved it, which ends the
-  # request once it answers. It runs under the person's context carrying
-  # the frame's thread and tincture read from the frame's credential row
-  # as it asked (`PrismWeb.ShellLive`), so what it starts is the frame's.
-  # A refusal is reported and said, and marks the prompt decided: it
-  # offers nothing to approve again.
+  # The call the request names, as the person approved it. It runs under
+  # the person's context carrying the frame's thread and tincture read from
+  # the frame's credential row as it asked (`PrismWeb.ShellLive`), so what
+  # it starts is the frame's. A refusal is reported and said, and marks the
+  # prompt decided: it offers nothing to approve again.
   defp request_run(socket, %{subject: subject} = prompt) do
     ctx = %{
       socket.assigns.context
@@ -2997,14 +2951,7 @@ defmodule PrismWeb.SystemLayer do
         frame_ref: subject.frame_ref
     }
 
-    case layer_call(socket, prompt, :request, subject.operation, subject.args, ctx) do
-      {:asked, socket} ->
-        socket
-
-      {:done, result, socket} ->
-        _settled = settle_request(socket.assigns.context.instance, subject, :resolved)
-        request_ran(socket, prompt, result)
-    end
+    request_ran(socket, prompt, Ops.call_tool(ctx, subject.operation, subject.args))
   end
 
   # A success the operation's owner describes (`Sanctum.Catalog.receipt/4`)
@@ -3013,7 +2960,7 @@ defmodule PrismWeb.SystemLayer do
   # but whose receipt cannot be read says so, never an empty Done. The
   # card keeps what its owner keeps to identify the act (`kept`), never the
   # act's answer or a receipt of its own: it draws the owner's latest
-  # reading, read again when the owner says something moved and whenever
+  # reading, read again whenever
   # its listener is made or renewed (`receipt_stale/1`).
   defp request_ran(socket, %{subject: subject} = prompt, {:ok, result}) do
     case Sanctum.Catalog.receipt(
@@ -3065,27 +3012,11 @@ defmodule PrismWeb.SystemLayer do
   defp receipt_stale(socket), do: socket
 
   # The layer's own change that waited for a fresh confirmation lets go of
-  # its secret once the confirmation ended unproven (`kind`: cancelled,
-  # voided or expired). A frame's request waiting on it ends with it,
-  # cancelled: settled at its registry, where the approval left it
-  # waiting, and reported once, since the secret is let go here once.
-  defp confirmation_ended(socket, ref, kind) do
-    {held, kept} = Map.pop(socket.assigns.held, ref)
+  # its secret once the confirmation ended unproven.
+  defp let_go(socket, ref) do
     Askers.let_go(ref)
-    socket = assign(socket, :held, kept)
-
-    with %{repeat: :request, prompt_id: prompt_id, instance: instance} <- held,
-         %{subject: subject} <- prompt_of(socket, prompt_id),
-         :ok <-
-           settle_request(instance, subject, if(kind == :expired, do: :expired, else: :resolved)) do
-      report(prompt_id, {:cancelled, kind})
-    end
-
-    socket
+    assign(socket, :held, Map.delete(socket.assigns.held, ref))
   end
-
-  defp prompt_of(%{assigns: %{current: current, queue: queue}}, id),
-    do: Enum.find([current | queue], &match?(%{id: ^id}, &1))
 
   # The prompt `id`, open or waiting, changed by `fun`; the others as they are.
   defp update_prompt(socket, id, fun) do
@@ -3145,8 +3076,7 @@ defmodule PrismWeb.SystemLayer do
   end
 
   # A refusal is said on its own card, kept by the card's id wherever it
-  # stands, shown or waiting behind another's confirmation, as an ended
-  # confirmation's words are (`confirmation_ended/3`). An answer that
+  # stands, shown or waiting behind another's confirmation. An answer that
   # lasts refused because no installed version asks for the permission in
   # these words would be refused again: from then on the card offers only
   # the answers given once, and says so as it stands (`Question.said/1`).
@@ -3895,8 +3825,7 @@ defmodule PrismWeb.SystemLayer do
   # A frame's request: CYFR's preview of the call that runs, every value
   # it binds open, the values its operation's owner bound first
   # (`Sanctum.Catalog.describe/3`), and under Details the frame that asked
-  # by its listing's name and reference; an operation that declares no
-  # words says so in one plain line over its values. Once it ran, what
+  # by its listing's name and reference. Once it ran, what
   # its owner says it did, each by its label.
   defp body(%{prompt: %{kind: :request, subject: %{done: done}}} = assigns) do
     labels = Prima.Operation.labelled(words_of(assigns.prompt), Map.keys(done))
@@ -3940,13 +3869,9 @@ defmodule PrismWeb.SystemLayer do
 
     ~H"""
     <section data-test="request" data-operation={@prompt.subject.operation}>
-      <p :if={is_nil(@words)} class="text-note" data-test="request-unworded">
-        <bdi>{@prompt.subject.asker.name}</bdi>
-        asks for {@prompt.subject.operation} with these values.
-      </p>
       <.facts
         preview={@preview}
-        words={words_of(@prompt)}
+        words={@words}
         id={"#{@id}-#{@prompt.id}"}
         test="request-preview"
         asker={@prompt.subject.asker}
@@ -4076,28 +4001,13 @@ defmodule PrismWeb.SystemLayer do
 
   attr :value, :any, required: true
 
-  # A value as it is, a line each: text in an isolated element that keeps
-  # its white space, and a file's name isolated alone, its size or its
-  # delivery written beside it in the card's own words (a `line` of
-  # `Sanctum.Catalog`'s `detail`), so no name's direction reorders them.
+  # A value as it is, a line each, in an isolated element that keeps
+  # its white space.
   defp lines(assigns) do
     ~H"""
-    <%= for line <- List.wrap(@value) do %>
-      <%= case line do %>
-        <% {:file, name, at} -> %>
-          <span class="block"><bdi class="whitespace-pre-wrap">{name}</bdi>{file_words(at)}</span>
-        <% text -> %>
-          <bdi class="block whitespace-pre-wrap">{text}</bdi>
-      <% end %>
-    <% end %>
+    <bdi :for={line <- List.wrap(@value)} class="block whitespace-pre-wrap">{line}</bdi>
     """
   end
-
-  # A file's size, or its delivery in the Files page's words.
-  defp file_words(size) when is_integer(size), do: " (#{Prima.Bytes.format(size)})"
-  defp file_words(:landed), do: ": landed"
-  defp file_words(:landing), do: ": still landing"
-  defp file_words(:failed), do: ": could not be delivered"
 
   # A preview's details, each `{name, {label, value}}`, by its labels and
   # in their order; a record stored without labels reads by the details'
@@ -4404,17 +4314,10 @@ defmodule PrismWeb.SystemLayer do
     do: confirmation_title(words_of(prompt), subject[:preview])
 
   # A frame's request names the frame, then the change in its operation's
-  # words, its resource after them; an operation that declares none by
-  # its name.
+  # words, its resource after them.
   defp title(%{kind: :request, subject: %{asker: %{name: name}} = subject} = prompt) do
-    case words_of(prompt) do
-      %{} = words ->
-        <<first::utf8, rest::binary>> = titled(words, subject.preview)
-        "#{isolated(name)} asks to #{String.downcase(<<first::utf8>>)}#{rest}"
-
-      _none ->
-        "#{isolated(name)} asks you to approve #{subject.operation}"
-    end
+    <<first::utf8, rest::binary>> = prompt |> words_of() |> titled(subject.preview)
+    "#{isolated(name)} asks to #{String.downcase(<<first::utf8>>)}#{rest}"
   end
 
   # The words a change's operation declares for a person
@@ -4483,11 +4386,6 @@ defmodule PrismWeb.SystemLayer do
       "Offer this key to everyone on this CYFR or to one of your threads. They allow it to " <>
         "what they run, and confirming it here is a fresh confirmation."
 
-  defp description(%{kind: :request}),
-    do:
-      "Nothing runs until you approve. This is what CYFR would run, as CYFR shows it: " <>
-        "the tincture that asked drew none of it."
-
   defp description(%{kind: :confirmation}), do: "Nothing changes until you confirm it."
   defp description(%{kind: :ask, subject: %{sentence: sentence}}), do: sentence
   defp description(%{kind: :schedule_answer}), do: nil
@@ -4496,9 +4394,7 @@ defmodule PrismWeb.SystemLayer do
   # says it of this very call (`Sanctum.Catalog.describe/3`), none among
   # its answers; a change's, as its operation's words say it; or what the
   # card's kind says.
-  defp sentence(%{kind: :request, subject: %{sentence: sentence}} = prompt) do
-    if words_of(prompt), do: sentence, else: description(prompt)
-  end
+  defp sentence(%{kind: :request, subject: %{sentence: sentence}}), do: sentence
 
   defp sentence(%{kind: :confirmation} = prompt) do
     case words_of(prompt) do
@@ -4612,9 +4508,7 @@ defmodule PrismWeb.SystemLayer.Listener do
   # (`Cyfr.Bus.vault_changed/1`) and any share change (`Cyfr.Bus.shares/0`),
   # each a fact with no material, and tells the layer only that what a
   # question's card offers may have changed (`stale: :questions`): the
-  # layer reads the store again under its own session. It hears the
-  # person's file offers move (`Cyfr.Bus.file_offers/1`) and tells the
-  # layer only that a request's receipt may have (`stale: :receipts`). It
+  # layer reads the store again under its own session. It
   # hears its athanor's API keys and webhooks change
   # (`Cyfr.Bus.api_keys/1`, `Cyfr.Bus.webhooks/1`), a re-enable on another
   # screen among them, and tells the layer that its restore checklist may
@@ -4679,8 +4573,7 @@ defmodule PrismWeb.SystemLayer.Listener do
          :ok <- Cyfr.Bus.subscribe(actor, Cyfr.Bus.vault_changed(actor)),
          :ok <- Cyfr.Bus.subscribe_global(actor.instance, Cyfr.Bus.shares()),
          :ok <- Cyfr.Bus.subscribe(actor, Cyfr.Bus.api_keys(actor)),
-         :ok <- Cyfr.Bus.subscribe(actor, Cyfr.Bus.webhooks(actor)),
-         :ok <- file_offers(actor) do
+         :ok <- Cyfr.Bus.subscribe(actor, Cyfr.Bus.webhooks(actor)) do
       send(starter, {ready, :subscribed})
       remaining = max(DateTime.diff(grant.deadline, DateTime.utc_now(), :millisecond), 0)
       Process.send_after(self(), {__MODULE__, :deadline}, remaining)
@@ -4732,9 +4625,6 @@ defmodule PrismWeb.SystemLayer.Listener do
       %Cyfr.Bus.ShareChanged{} ->
         stale(to, monitor, grant, tag, payload)
 
-      %Cyfr.Bus.FileOffer{} ->
-        stale(to, monitor, grant, tag, payload, :receipts)
-
       %Cyfr.Bus.ApiKeys{} ->
         stale(to, monitor, grant, tag, payload, :checklist)
 
@@ -4746,15 +4636,7 @@ defmodule PrismWeb.SystemLayer.Listener do
     end
   end
 
-  # The person's own topic of file offers; a context with no person has
-  # none.
-  defp file_offers(%Prima.Actor{user_id: user_id} = actor)
-       when is_binary(user_id) and user_id != "",
-       do: Cyfr.Bus.subscribe_global(actor.instance, Cyfr.Bus.file_offers(user_id))
-
-  defp file_offers(_actor), do: :ok
-
-  # What a question's card offers, a request's receipt or the Devices list
+  # What a question's card offers or the Devices list
   # may have changed: the layer is told so, and nothing of the change.
   defp stale({view, layer} = to, monitor, grant, tag, payload, what \\ :questions) do
     if overflowing?() do

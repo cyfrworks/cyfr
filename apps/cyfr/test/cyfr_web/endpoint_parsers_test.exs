@@ -810,7 +810,6 @@ defmodule CyfrWeb.EndpointParsersTest.UnauthenticatedBodyTest do
   # authenticated before reading, and `/mcp` beside them.
   @named [
     {:post, "/_f/v1/invoke"},
-    {:post, "/_f/v1/action"},
     {:delete, "/auth/logout"},
     {:post, "/no-route-matches-this"},
     {:post, "/mcp"}
@@ -939,7 +938,6 @@ defmodule CyfrWeb.EndpointParsersTest.UnauthenticatedBodyTest do
       # The sweep covers the routes the failure cases name and every capped family.
       for path <- [
             "/_f/v1/invoke",
-            "/_f/v1/action",
             "/auth/logout",
             "/mcp",
             "/hooks/:slug"
@@ -968,7 +966,7 @@ defmodule CyfrWeb.EndpointParsersTest.UnauthenticatedBodyTest do
       assert Prima.HostAPI.max_body_bytes() == 1_048_576
 
       assert guide =~
-               "| Request body | a host call's body (1 MiB) per invoke or action | " <>
+               "| Request body | a host call's body (1 MiB) per invoke | " <>
                  "a declared length over it is refused 413 before any of the body is read; " <>
                  "a body of undeclared length is read up to it, then refused 413; " <>
                  "either way the call rejects |"

@@ -97,9 +97,7 @@ defmodule Prism.Frames do
       path).
 
   A step that refuses leaves a frame in state `:refused` that renders its
-  refusal and holds no credential. A frame remembers the actions its
-  version declares (`actions`), which is what the shell reads before it
-  honours a verb that needs one.
+  refusal and holds no credential.
 
   ## Placements
 
@@ -208,7 +206,7 @@ defmodule Prism.Frames do
   @type state :: :live | :frozen | :refused
 
   @typedoc "Why a frame renders a refusal instead of a page."
-  @type refusal :: :unavailable | :undeclared | :unregistered | :refused
+  @type refusal :: :unavailable | :undeclared | :invalid | :unregistered | :refused
 
   @typedoc """
   A tincture as the shell lists it: its card id, which is its versionless
@@ -264,7 +262,6 @@ defmodule Prism.Frames do
           minimised: boolean(),
           visible: boolean(),
           background: boolean(),
-          actions: [String.t()],
           canvas: canvas() | nil,
           desktop: Prima.Manifest.Tincture.Desktop.t() | nil,
           chrome: map() | nil,
@@ -421,13 +418,6 @@ defmodule Prism.Frames do
   def canvas_of({kind, id}) when kind in [:canvas, :validation], do: id
   def canvas_of({:app, id, _ref}), do: id
   def canvas_of({:full, _tincture_id}), do: nil
-
-  @doc "Whether the live frame `frame` declares the action `operation` (`tool.action`)."
-  @spec declares?(frame(), String.t()) :: boolean()
-  def declares?(%{actions: actions}, operation) when is_binary(operation),
-    do: operation in actions
-
-  def declares?(_frame, _operation), do: false
 
   @doc """
   The versionless reference of a listed card, or a frame's `reference`:
@@ -788,7 +778,7 @@ defmodule Prism.Frames do
 
   def refusal({:unavailable, _what}), do: :unavailable
   def refusal({:undeclared_capability, _names}), do: :undeclared
-  def refusal({:invalid_tincture, _sentence}), do: :undeclared
+  def refusal({:invalid_tincture, _sentence}), do: :invalid
   def refusal({:canvas, _wanted}), do: :undeclared
   def refusal(:unregistered), do: :unregistered
   def refusal(_standing), do: :refused
@@ -1525,7 +1515,6 @@ defmodule Prism.Frames do
       minimised: minimised,
       visible: false,
       background: false,
-      actions: [],
       canvas: nil,
       desktop: nil,
       chrome: nil,
@@ -1565,7 +1554,6 @@ defmodule Prism.Frames do
           sandbox: attributes.sandbox,
           allow: attributes.allow,
           background: declaration.frame.background,
-          actions: declaration.actions,
           credential_id: minted.id,
           bearer: minted.credential,
           deadline: minted.deadline,

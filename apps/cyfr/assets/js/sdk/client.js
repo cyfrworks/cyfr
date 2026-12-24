@@ -13,7 +13,7 @@ import {
   NO_ANSWER_CLASSES,
   PAUSE_CLASSES,
   REFUSAL_EVENT,
-  ROUTES,
+  ROUTE,
   SOCKET_PATH,
   STATE_KEY,
   VERSION,
@@ -120,7 +120,7 @@ const noFrame = () => new CyfrError("This page is not a frame the shell opened."
 // refusal, but as `unavailable` with no stage, keeping the endpoint's
 // sentence, when it got no answer or was paused (`PAUSE_CLASSES`), so it
 // may open if asked for again later.
-// A read replays safely; an invoke or an action is not read this way, since
+// A read replays safely; an invoke is not read this way, since
 // a server error's class says what became of its run.
 const refusedOpen = (error) =>
   error === null
@@ -561,17 +561,17 @@ export function createClient({
   // the run goes to `onEvent` as its line arrives, and the answer settles
   // the call. A frame's invoke answers its run's events before its answer;
   // any other answer is the one line.
-  async function call(requestKind, fields, onEvent = null) {
+  async function call(fields, onEvent = null) {
     const who = await identity()
     const headers = {"content-type": "application/json"}
     if (who.credential) headers[BEARER_HEADER] = bearer(who.credential)
 
     let response
     try {
-      response = await fetchFn(new URL(ROUTES[requestKind], base).toString(), {
+      response = await fetchFn(new URL(ROUTE, base).toString(), {
         method: "POST",
         headers,
-        body: JSON.stringify(request(requestKind, fields, who.public || null)),
+        body: JSON.stringify(request(fields, who.public || null)),
         credentials: "omit",
         cache: "no-store",
         redirect: "error"
@@ -580,7 +580,7 @@ export function createClient({
       throw unreachable()
     }
 
-    const lines = answerLines(requestKind)
+    const lines = answerLines()
     let decoded = null
     const hear = (items) => {
       for (const item of items) {
@@ -1118,21 +1118,10 @@ export function createClient({
       if (!isPlainObject(options)) return invalid("options must be an object")
       const {onEvent = null} = options
       if (onEvent !== null && typeof onEvent !== "function") return invalid("onEvent must be a function")
-      if (onEvent === null) return call("invoke", {ref, function: fn, args})
+      if (onEvent === null) return call({ref, function: fn, args})
       const ev = eventToken()
       pushed.set(ev, onEvent)
-      return call("invoke", {ref, function: fn, args, ev}, onEvent).finally(() => pushed.delete(ev))
-    },
-
-    /**
-     * Run a system action the tincture declares.
-     * @param {string} name - the action, "tool.action"
-     * @param {object} [args] - its arguments
-     */
-    action(name, args = {}) {
-      if (typeof name !== "string" || name === "") return invalid("an action is tool.action")
-      if (!isPlainObject(args)) return invalid("args must be an object")
-      return call("action", {operation: name, args})
+      return call({ref, function: fn, args, ev}, onEvent).finally(() => pushed.delete(ev))
     },
 
     /**
@@ -1251,8 +1240,7 @@ export function createClient({
     /**
      * Ask the shell to open a tincture: a tincture reference, e.g.
      * "t:local.weather", and optionally what to open it on, `{kind, id}`,
-     * a kind that tincture declares in `tincture.subjects` (run, thread,
-     * schedule, entry or file). The tincture is handed the subject at its
+     * a kind that tincture declares in `tincture.subjects` (`file`). The tincture is handed the subject at its
      * open (`cyfr.subject`); opening it does nothing more. From a canvas
      * the shell acts on it while the canvas is shown. Answers what came of
      * it: `{outcome: "opened"}`,
@@ -1336,14 +1324,14 @@ export function createClient({
     },
 
     /**
-     * Ask the person for an act only they may do: an operation by its
-     * name, "tool.action", with its arguments. The person decides in
-     * CYFR's own prompt, never in the frame, and the frame performs
-     * nothing: CYFR runs what they approve. Which operations a frame may
-     * ask for, and what the person is shown, are CYFR's. Only from an
-     * app's frame the person can see: a canvas asks for nothing, and its
-     * request settles `{outcome: "cancelled"}` at once.
-     * @param {string} operation - "tool.action"
+     * Ask the person to set a schedule for this tincture, or to change,
+     * pause, resume or end one it set. The person decides in CYFR's own
+     * prompt, never in the frame, and the frame performs nothing: CYFR runs
+     * what they approve. Only from a tincture's frame the person can see: a
+     * canvas asks for nothing, and its request settles
+     * `{outcome: "cancelled"}` at once.
+     * @param {string} operation - `schedule.create`, `schedule.update`,
+     *   `schedule.pause`, `schedule.resume` or `schedule.delete`
      * @param {object} [args] - its arguments
      * @returns {Promise<{outcome: string, reason?: string}> & {requested: Promise<string|null>}}
      *   the decision: `{outcome: "approved"}` once it ran, `{outcome:

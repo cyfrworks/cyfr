@@ -155,7 +155,6 @@ defmodule Cyfr.BusPayloadTest do
         user_id: "usr_payload",
         thread_id: "thr_payload",
         request: "pcl_payload",
-        op: "invoke",
         body: ~s({"v":1}),
         put: %{turn_id: "trn_payload", tincture: "t:local.viewer:1.0.0"}
       ),

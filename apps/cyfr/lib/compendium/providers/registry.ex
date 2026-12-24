@@ -351,8 +351,7 @@ defmodule Compendium.Providers.Registry do
           # and refused by the handler (`session_only/1`); an API key, a
           # schedule, a webhook, a tincture, the system and an anonymous
           # call are refused by the interactive class; a chain is refused
-          # by the external plane; and no tincture may request it
-          # (`Compendium.Tincture.Rules.request_operation/1`).
+          # by the external plane.
           kind: :external,
           consent: :interactive,
           planes: [:external],

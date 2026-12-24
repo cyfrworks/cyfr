@@ -35,7 +35,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
       `share.create`. While it is shown the layer keeps the
       sheet's choice on it as `choice` (`Share.choice/2`); an arriving
       prompt carrying one is refused, so a choice ends with its prompt;
-    * `:request` — a frame's request of one of the person's own acts,
+    * `:request` — a frame's request about a schedule,
       under the action `:approval`: `operation`, its name (`tool.action`),
       and `args`, the call that runs once the person approves it,
       `preview`, the JSON map of the `Prima.Confirmation.Preview` CYFR

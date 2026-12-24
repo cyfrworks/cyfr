@@ -59,7 +59,7 @@ defmodule Compendium.FacadeTest do
     desktop_card: 4,
     desktop_link: 3,
     desktop_prefs: 3,
-    desktop_request: 3,
+    desktop_request: 4,
     discover_entries: 1,
     encode_activation_graph: 1,
     # The one refusal a frame whose release moved, or whose visit ended,

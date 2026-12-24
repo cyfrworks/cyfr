@@ -388,7 +388,7 @@ var Glossary = map[string]string{
 	"compendium": "The Compendium is the catalogue of everything you can run or open here.",
 	"entry":      "An entry is anything in the Compendium: a reagent or a tincture.",
 	"reagent":    "A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what its manifest declares, and CYFR asks you at each guarded call.",
-	"tincture":   "A tincture is a page that runs in its own sealed frame on your screen; it reaches only what its manifest declares, and CYFR asks you at each guarded call.",
+	"tincture":   "A tincture is a finished page you use and share; it runs in its own sealed frame on your screen, reaches only the reagents its manifest names, and CYFR asks you at each guarded call.",
 	"reference":  "An entry's name begins with its kind: r: for a reagent, t: for a tincture.",
 }
 
@@ -4261,8 +4261,6 @@ type FileOfferArgs struct {
 	Paths []string `json:"paths"`
 	// The person to offer them to, by person id (usr_…)
 	To string `json:"to"`
-	// What each file holds, sha256:…, one per path in order; a file that holds anything else refuses the offer
-	Digests Field[[]string] `json:"digests,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -6983,7 +6981,7 @@ type ScheduleUpdateArgs struct {
 	// How many missed times one catch-up fires, 1 to 24 (create/update; required with catch_up, refused with skip; null is no limit)
 	CatchUpLimit Field[*int] `json:"catch_up_limit,omitzero"`
 	// The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, quiet, chat, overlapping runs or missed-run policy; a fire or a pause does not move it
-	Definition string `json:"definition"`
+	Definition Field[string] `json:"definition,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.

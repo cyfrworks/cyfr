@@ -616,6 +616,33 @@ defmodule PrismWeb.CanvasLiveTest do
     assert Enum.map(rows(), & &1.name) == ["markets"]
   end
 
+  # A version installed before its manifest was refused, past the publish
+  # check as `lay!/4` writes one.
+  test "an installed tincture whose manifest names an act opens no frame, and says what to do", %{
+    conn: conn,
+    ctx: ctx,
+    user: user
+  } do
+    canvas!(ctx, "markets")
+    old = %{"entry" => "index.html", "actions" => ["execution.list"]}
+    lay!(ctx, "older", old, [{"index.html", "<html><head></head><body></body></html>"}])
+
+    layout!(ctx, user, %{
+      "version" => 4,
+      "daily" => "t:local.markets",
+      "workspace" => "t:local.markets",
+      "postures" => %{
+        "desk" => %{"tinctures" => [app("t:local.older", "tile", 0)]}
+      }
+    })
+
+    {view, _html} = mount_desktop(conn)
+
+    assert %{state: :refused, credential_id: nil} = by_key(view, {:app, "daily", "t:local.older"})
+    assert render(view) =~ "no longer holds, so it is not opened. Ask Aqua to mend it."
+    assert Enum.map(rows(), & &1.name) == ["markets"]
+  end
+
   test "the shell ending revokes the layout's frames too", %{conn: conn, ctx: ctx, user: user} do
     installed!(ctx)
     layout!(ctx, user, document())

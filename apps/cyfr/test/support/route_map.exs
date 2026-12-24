@@ -83,24 +83,6 @@
         },
         %{
           verb: "OPTIONS",
-          path: "/_f/v1/action",
-          plug: "Emissary.Web.TinctureDataController",
-          plug_opts: ":system_action",
-          auth: "frame_credential",
-          live_view: nil,
-          pipe_through: ["tincture_data"]
-        },
-        %{
-          verb: "POST",
-          path: "/_f/v1/action",
-          plug: "Emissary.Web.TinctureDataController",
-          plug_opts: ":system_action",
-          auth: "frame_credential",
-          live_view: nil,
-          pipe_through: ["tincture_data"]
-        },
-        %{
-          verb: "OPTIONS",
           path: "/_f/v1/invoke",
           plug: "Emissary.Web.TinctureDataController",
           plug_opts: ":invoke",

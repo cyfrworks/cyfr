@@ -4121,8 +4121,8 @@ async function closeFull(page, full) {
   await showCanvas(page, "start");
 }
 
-// request: an app asks the person for one of their own acts, the rename
-// of a schedule of theirs (`fixture.exs` `schedule`), from a button the
+// request: an app asks the person to rename a schedule the app set
+// (`fixture.exs` `schedule`), from a button the
 // person clicks in canvas-full, opened full over the daily thread
 // (openFull). Each ask raises the system layer's request prompt in the
 // shell's own page, naming the operation and the app that asked, and
@@ -4250,7 +4250,7 @@ async function doubleClick(page, x, y, gapMs) {
 }
 
 // card_double_click (F5): canvas-full, opened full over the daily thread
-// (openFull), asks the person to rename a schedule from a button that asks
+// (openFull), asks the person to rename its schedule from a button that asks
 // on its pointerdown, placed over the point where the request card's
 // Approve is drawn, which the full app covers and no window does. The
 // person double-clicks there, the second click `gap` after the first. At

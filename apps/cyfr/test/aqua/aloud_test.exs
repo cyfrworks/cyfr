@@ -384,56 +384,9 @@ defmodule Aqua.AloudTest do
     elsewhere = said(ctx, trip_source!(ctx), "another thread's")
 
     for ids <- [[m.id, "msg_nope"], ["msg_nope", m.id], [m.id, elsewhere.id]] do
-      assert {:error, :not_found} = Aloud.selection(ctx, private.id, ids, trip.id)
       assert {:error, :not_found} = Aloud.post(ctx, private.id, ids, trip.id, "pst_20")
     end
 
-    assert contents(ctx.user_id, trip) == []
-  end
-
-  test "the selection names each line by its author, its words and its files, and the chat",
-       %{ctx: ctx, private: private, trip: trip} do
-    message_id = Prima.UUID7.generate_id("msg")
-
-    {:ok, refs} =
-      Aqua.Attachments.store(ctx, private.id, message_id, [
-        %{"filename" => "flight.txt", "media_type" => "text/plain", "bytes" => "BA117"}
-      ])
-
-    {:ok, with_file} =
-      Threads.append(Sanctum.Context.actor(ctx), private.id, %{
-        id: message_id,
-        author: ctx.user_id,
-        sent_by: "person",
-        kind: "text",
-        content: "see attached",
-        payload: %{"attachments" => refs}
-      })
-
-    {:ok, aqua} =
-      Threads.append(Sanctum.Context.actor(ctx), private.id, %{
-        author: Prima.Author.agent(),
-        sent_by: "aqua",
-        kind: "text",
-        content: String.duplicate("long ", 100)
-      })
-
-    name = Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)
-
-    assert {:ok, %{chat: chat, lines: [first, second]}} =
-             Aloud.selection(ctx, private.id, [aqua.id, with_file.id], trip.id)
-
-    # The chat by its one name (`SharedThreads.get/3`).
-    assert chat =~ "Trip"
-
-    assert first == %{
-             author: name,
-             excerpt: "see attached",
-             files: [%{name: "flight.txt", size: 5}]
-           }
-
-    assert %{author: "Aqua", files: [], excerpt: excerpt} = second
-    assert String.length(excerpt) == 160 and String.ends_with?(excerpt, "…")
     assert contents(ctx.user_id, trip) == []
   end
 

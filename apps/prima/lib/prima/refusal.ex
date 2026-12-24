@@ -380,17 +380,14 @@ defmodule Prima.Refusal do
   def http_status(class), do: Map.fetch!(@http_statuses, class)
 
   @doc """
-  The refusal of what a tincture does not declare: a reagent, an
-  action, a stream, or, as a sentence, why it declares nothing it can
-  reach. A frame's call is held to its declaration with it, and so is a
-  page's call in Aqua's browser (`Aqua.PageCalls`).
+  The refusal of what a tincture does not declare: a reagent, a stream,
+  or, as a sentence, why it declares nothing it can reach. A frame's call
+  is held to its declaration with it, and so is a page's call in Aqua's
+  browser (`Aqua.PageCalls`).
   """
-  @spec undeclared(:reagent | :action | :stream | String.t()) :: t()
+  @spec undeclared(:reagent | :stream | String.t()) :: t()
   def undeclared(:reagent),
     do: undeclared(:undeclared_reagent, "This tincture does not declare that reagent.")
-
-  def undeclared(:action),
-    do: undeclared(:undeclared_action, "This tincture does not declare that action.")
 
   def undeclared(:stream),
     do: undeclared(:undeclared_stream, "This tincture does not declare that stream.")

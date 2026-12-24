@@ -2474,16 +2474,15 @@ defmodule PrismWeb.ShellCanvasTest do
 
   describe "a visit" do
     # Ada (the owner, another person with an athanor of her own) shares her
-    # tincture `keeper`, which declares acts that ask the person; the
-    # setup's person, signed in on `conn`, visits it, with nothing installed
-    # but `clock`.
+    # tincture `keeper`; the setup's person, signed in on `conn`, visits it,
+    # with nothing installed but `clock`.
     setup %{ctx: ctx} do
       tincture!(ctx, "clock")
       ada = test_user(%{name: "Ada"})
       ada_conn = log_in_user(Phoenix.ConnTest.build_conn(), ada)
       ada_athanor = seated_athanor()
       ada_ctx = %{Sanctum.TestContext.local() | athanor_id: ada_athanor.id}
-      tincture!(ada_ctx, "keeper", %{"actions" => ["vault.create", "vault.list"]})
+      tincture!(ada_ctx, "keeper")
       ada_person = person(ada, ada_athanor)
       everyone = tincture_share!(ada_person, "keeper", %{audience: "everyone"})
 

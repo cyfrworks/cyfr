@@ -30,28 +30,19 @@ defmodule Prima.TinctureWireTest do
 
   defp vectors, do: @vectors |> File.read!() |> Jason.decode!()
 
-  defp kind(name), do: Enum.find(TinctureWire.kinds(), &(Atom.to_string(&1) == name))
-
-  test "the version, header and routes are the fixture's" do
+  test "the version, header and route are the fixture's" do
     v = vectors()
     assert v["version"] == TinctureWire.version()
     assert v["bearer_header"] == TinctureWire.bearer_header()
-
-    assert v["routes"] ==
-             Map.new(TinctureWire.routes(), fn {kind, route} -> {Atom.to_string(kind), route} end)
-
-    routes = Map.values(TinctureWire.routes())
-    assert Enum.uniq(routes) == routes
+    assert v["route"] == TinctureWire.route()
   end
 
   test "every request decodes, encodes back to its body and carries a bearer" do
-    requests = vectors()["requests"]
-    assert Enum.sort(Enum.map(requests, &kind(&1["kind"]))) == TinctureWire.kinds()
+    assert [_ | _] = requests = vectors()["requests"]
 
-    for %{"kind" => name, "headers" => headers, "body" => body} <- requests do
-      kind = kind(name)
-      assert {:ok, decoded} = TinctureWire.decode_request(kind, body)
-      assert TinctureWire.request(kind, decoded) == body
+    for %{"headers" => headers, "body" => body} <- requests do
+      assert {:ok, decoded} = TinctureWire.decode_request(body)
+      assert TinctureWire.request(decoded) == body
 
       assert {:ok, credential} = TinctureWire.read_bearer(headers[TinctureWire.bearer_header()])
       assert TinctureWire.bearer(credential) == headers[TinctureWire.bearer_header()]
@@ -59,41 +50,43 @@ defmodule Prima.TinctureWireTest do
     end
   end
 
-  test "a body at another version, with a field its kind does not carry, or a malformed field is refused" do
-    [invoke, action] = vectors()["requests"] |> Enum.map(& &1["body"])
+  test "a body at another version, with a field an invoke does not carry, or a malformed field is refused" do
+    [%{"body" => invoke}] = vectors()["requests"]
 
-    assert {:error, _} = TinctureWire.decode_request(:invoke, Map.delete(invoke, "v"))
-    assert {:error, _} = TinctureWire.decode_request(:invoke, %{invoke | "v" => 2})
-    assert {:error, _} = TinctureWire.decode_request(:invoke, Map.put(invoke, "credential", "x"))
-    assert {:error, _} = TinctureWire.decode_request(:invoke, %{invoke | "ref" => "not a ref"})
-
-    assert {:error, _} =
-             TinctureWire.decode_request(:invoke, %{invoke | "ref" => "t:local.weather"})
+    assert {:error, _} = TinctureWire.decode_request(Map.delete(invoke, "v"))
+    assert {:error, _} = TinctureWire.decode_request(%{invoke | "v" => 2})
+    assert {:error, _} = TinctureWire.decode_request(Map.put(invoke, "credential", "x"))
+    assert {:error, _} = TinctureWire.decode_request(%{invoke | "ref" => "not a ref"})
 
     assert {:error, _} =
-             TinctureWire.decode_request(:invoke, %{invoke | "function" => "forecast!"})
+             TinctureWire.decode_request(%{invoke | "ref" => "t:local.weather"})
+
+    assert {:error, _} =
+             TinctureWire.decode_request(%{invoke | "function" => "forecast!"})
 
     assert {:error, _} =
              invoke
              |> Map.delete("function")
              |> Map.put("operation", "run")
-             |> then(&TinctureWire.decode_request(:invoke, &1))
+             |> then(&TinctureWire.decode_request(&1))
 
-    assert {:error, _} = TinctureWire.decode_request(:action, %{action | "operation" => "list"})
-    assert {:error, _} = TinctureWire.decode_request(:action, %{action | "args" => [1]})
-    assert {:error, _} = TinctureWire.decode_request(:action, "not an object")
+    assert {:error, _} = TinctureWire.decode_request(%{invoke | "args" => [1]})
+    assert {:error, _} = TinctureWire.decode_request("not an object")
+
+    # One of CYFR's operations is no request of a tincture's.
+    assert {:error, _} =
+             TinctureWire.decode_request(%{"v" => 1, "operation" => "vault.list", "args" => %{}})
   end
 
   test "a public request names its tincture and carries no bearer" do
-    %{"kind" => name, "headers" => headers, "body" => body} = vectors()["public_request"]
-    kind = kind(name)
+    %{"headers" => headers, "body" => body} = vectors()["public_request"]
     assert headers == %{}
 
     assert {:ok,
             %{public: %{athanor: "@alice", publisher: "local", name: "weather-lookup"}} = decoded} =
-             TinctureWire.decode_request(kind, body)
+             TinctureWire.decode_request(body)
 
-    assert TinctureWire.request(kind, decoded) == body
+    assert TinctureWire.request(decoded) == body
 
     # Its invoke hears its run's events under the token it carries.
     assert decoded.ev == body["ev"]
@@ -108,7 +101,7 @@ defmodule Prima.TinctureWireTest do
           %{public | "publisher" => "../x"},
           "@alice/local/weather-lookup"
         ] do
-      assert {:error, _} = TinctureWire.decode_request(kind, %{body | "public" => bad})
+      assert {:error, _} = TinctureWire.decode_request(%{body | "public" => bad})
     end
 
     assert TinctureWire.public_identity?(%{athanor: "@home", publisher: "local", name: "w"})
@@ -116,24 +109,22 @@ defmodule Prima.TinctureWireTest do
     refute TinctureWire.public_identity?(%{athanor: "@home", publisher: "local"})
   end
 
-  test "an invoke's event token is 32 lowercase hexadecimal digits; an action carries none" do
-    [invoke, action] = vectors()["requests"] |> Enum.map(& &1["body"])
+  test "an invoke's event token is 32 lowercase hexadecimal digits" do
+    [%{"body" => invoke}] = vectors()["requests"]
     token = vectors()["public_request"]["body"]["ev"]
 
     assert {:ok, %{ev: ^token} = decoded} =
-             TinctureWire.decode_request(:invoke, Map.put(invoke, "ev", token))
+             TinctureWire.decode_request(Map.put(invoke, "ev", token))
 
-    assert TinctureWire.request(:invoke, decoded) == Map.put(invoke, "ev", token)
-    assert {:ok, decoded} = TinctureWire.decode_request(:invoke, invoke)
+    assert TinctureWire.request(decoded) == Map.put(invoke, "ev", token)
+    assert {:ok, decoded} = TinctureWire.decode_request(invoke)
     refute Map.has_key?(decoded, :ev)
 
     for bad <- [String.upcase(token), token <> "0", binary_part(token, 0, 31), "", 7, nil] do
       assert {:error, "ev must be an event token" <> _} =
-               TinctureWire.decode_request(:invoke, Map.put(invoke, "ev", bad)),
+               TinctureWire.decode_request(Map.put(invoke, "ev", bad)),
              inspect(bad)
     end
-
-    assert {:error, _} = TinctureWire.decode_request(:action, Map.put(action, "ev", token))
   end
 
   describe "the stream connection" do
@@ -338,27 +329,24 @@ defmodule Prima.TinctureWireTest do
   end
 
   test "every answer reads back" do
-    for %{"kind" => name, "body" => body} <- vectors()["answers"] do
-      assert {:ok, _value} = TinctureWire.decode_answer(kind(name), body)
-    end
-
-    assert TinctureWire.result(%{"temperature" => 21}) ==
-             Enum.find(vectors()["answers"], &(&1["kind"] == "invoke"))["body"]
+    [%{"body" => body}] = vectors()["answers"]
+    assert TinctureWire.decode_answer(body) == {:ok, %{"temperature" => 21}}
+    assert TinctureWire.result(%{"temperature" => 21}) == body
   end
 
   test "every stream reads back as its events and its answer, each line as line/1 writes it" do
-    for %{"kind" => name, "body" => body, "events" => events, "answer" => answer} = stream <-
+    for %{"body" => body, "events" => events, "answer" => answer} = stream <-
           vectors()["streams"] do
-      assert {:ok, ^events, decoded} = TinctureWire.decode_stream(kind(name), body), stream["why"]
-      assert decoded == TinctureWire.decode_answer(kind(name), answer)
+      assert {:ok, ^events, decoded} = TinctureWire.decode_stream(body), stream["why"]
+      assert decoded == TinctureWire.decode_answer(answer)
       refute Enum.any?(events, &Map.has_key?(&1, "ok"))
       assert Enum.map_join(events ++ [answer], &TinctureWire.line/1) == body
     end
 
     # One answer object reads as a stream of its one line.
-    for %{"kind" => name, "body" => answer} <- vectors()["answers"] do
+    for %{"body" => answer} <- vectors()["answers"] do
       assert {:ok, [], {:ok, _value}} =
-               TinctureWire.decode_stream(kind(name), Jason.encode!(answer))
+               TinctureWire.decode_stream(Jason.encode!(answer))
     end
 
     # Nothing, a line that is no object, an empty line, an event that
@@ -373,17 +361,17 @@ defmodule Prima.TinctureWireTest do
           TinctureWire.line(Map.put(event, "ok", true)) <> body,
           cut
         ] do
-      assert TinctureWire.decode_stream(:invoke, bad) == {:error, :invalid_answer}, inspect(bad)
+      assert TinctureWire.decode_stream(bad) == {:error, :invalid_answer}, inspect(bad)
     end
   end
 
   test "the refusal is the projection of a Prima.Refusal: its class, message and stage, never its reason" do
-    %{"kind" => name, "refusal" => r, "body" => body} = vectors()["refusal"]
+    %{"refusal" => r, "body" => body} = vectors()["refusal"]
     assert {r["class"], r["stage"]} == {"forbidden", "admission"}
 
     refusal = %Prima.Refusal{
       class: :forbidden,
-      reason: :undeclared_action,
+      reason: :undeclared_reagent,
       message: r["message"],
       stage: :admission
     }
@@ -392,13 +380,13 @@ defmodule Prima.TinctureWireTest do
     refute inspect(body) =~ r["reason"]
 
     assert {:refused, %{class: "forbidden", stage: "admission"}} =
-             TinctureWire.decode_answer(kind(name), body)
+             TinctureWire.decode_answer(body)
 
     assert {:error, :invalid_answer} =
-             TinctureWire.decode_answer(kind(name), put_in(body, ["error", "class"], "nope"))
+             TinctureWire.decode_answer(put_in(body, ["error", "class"], "nope"))
 
     assert {:error, :invalid_answer} =
-             TinctureWire.decode_answer(kind(name), put_in(body, ["error", "reason"], "x"))
+             TinctureWire.decode_answer(put_in(body, ["error", "reason"], "x"))
   end
 
   test "each subscription rejection is an `ended` before `subscribed` whose error reads back as itself" do
@@ -561,8 +549,8 @@ defmodule Prima.TinctureWireTest do
       end
 
       refute TinctureWire.subject?(%{"kind" => "url", "id" => "id_1"})
-      refute TinctureWire.subject?(%{"kind" => "run", "id" => "../x"})
-      refute TinctureWire.subject?(%{"kind" => "run", "id" => "a", "label" => "b"})
+      refute TinctureWire.subject?(%{"kind" => "file", "id" => ""})
+      refute TinctureWire.subject?(%{"kind" => "file", "id" => "a", "label" => "b"})
     end
 
     test "an app's handshake is its credential and the subject it was opened on, each as the fixture spells it" do

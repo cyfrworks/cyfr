@@ -16,14 +16,10 @@ defmodule Cyfr.Requests do
 
   This registry is the one authority on whether a request still waits.
   Whatever decides it first acts, and nothing after it: the person's
-  refusal or dismissal in the system layer, its expiry, or its frame's
-  leaving ends it here with `decide/3`, and the person's approval marks
-  it approved with `approve/2`; each answers `:ok` to the first decision
-  alone and `:decided` to every later one, and the prompt follows. An
-  approved request waits on for its call, which may need a fresh
-  confirmation, so no expiry, refusal or withdrawal ends it then; the
-  system layer ends it with `settle/3` once its call ran or was refused,
-  or the confirmation it waited for ended unproven. Only the holding
+  approval, refusal or dismissal in the system layer, its expiry, or its
+  frame's leaving ends it here with `decide/3`, which answers `:ok` to the
+  first decision alone and `:decided` to every later one, and the prompt
+  follows. Only the holding
   process can decide a request, and the system layer that presents it
   runs in that process, so the check and the end are one step that
   nothing else interleaves with: an approval queued behind the expiry
@@ -70,7 +66,7 @@ defmodule Cyfr.Requests do
   def open(%Context{athanor_id: athanor_id, user_id: user_id} = ctx, id, label)
       when is_binary(athanor_id) and is_binary(user_id) and is_binary(id) and is_binary(label) do
     item = item(id, label, DateTime.utc_now())
-    held = %{actor: Context.actor(ctx), user_id: user_id, item: item, approved: false}
+    held = %{actor: Context.actor(ctx), user_id: user_id, item: item}
     {:ok, _owner} = Registry.register(@registry, id, held)
     tell(held, :grant_request, Map.delete(item, :kind))
   end
@@ -80,47 +76,13 @@ defmodule Cyfr.Requests do
   decided by the person (`resolved`), left until it expired (`expired`),
   or taken away with its frame (`withdrawn`). `:ok` when the calling
   process held it waiting, which it no longer does; `:decided` when it
-  waits no longer, approved, ended already or never held here, and
+  waits no longer, ended already or never held here, and
   nothing changes. The first decision of a request is the one that acts.
   """
   @spec decide(Prima.Instance.t(), String.t(), Attention.outcome()) :: :ok | :decided
   def decide(%Prima.Instance{} = instance, id, outcome) when is_binary(id) do
     case Registry.lookup(@registry, id) do
-      [{owner, %{approved: false, actor: %{instance: ^instance}} = held}] when owner == self() ->
-        end_held(id, held, outcome)
-
-      _decided ->
-        :decided
-    end
-  end
-
-  @doc """
-  Request `id` is approved by the person: still listed, it waits for its
-  call, which ends it (`settle/3`). `:ok` when the calling process held it
-  waiting; `:decided` otherwise, and nothing changes.
-  """
-  @spec approve(Prima.Instance.t(), String.t()) :: :ok | :decided
-  def approve(%Prima.Instance{} = instance, id) when is_binary(id) do
-    case Registry.lookup(@registry, id) do
-      [{owner, %{approved: false, actor: %{instance: ^instance}}}] when owner == self() ->
-        {_approved, _waiting} = Registry.update_value(@registry, id, &%{&1 | approved: true})
-        :ok
-
-      _decided ->
-        :decided
-    end
-  end
-
-  @doc """
-  Ends approved request `id` once its call has: it ran or was refused
-  (`resolved`), or the fresh confirmation it waited for was cancelled
-  (`resolved`) or expired (`expired`). `:ok` when the calling process held
-  it approved; `:decided` otherwise, and nothing changes.
-  """
-  @spec settle(Prima.Instance.t(), String.t(), Attention.outcome()) :: :ok | :decided
-  def settle(%Prima.Instance{} = instance, id, outcome) when is_binary(id) do
-    case Registry.lookup(@registry, id) do
-      [{owner, %{approved: true, actor: %{instance: ^instance}} = held}] when owner == self() ->
+      [{owner, %{actor: %{instance: ^instance}} = held}] when owner == self() ->
         end_held(id, held, outcome)
 
       _decided ->

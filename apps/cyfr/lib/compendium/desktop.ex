@@ -34,11 +34,13 @@ defmodule Compendium.Desktop do
 
   ## Requests
 
-  `request/3` reads an app's request (`Prima.TinctureWire`'s `request`):
-  one of the person's own acts the request rule admits
+  `request/4` reads an app's request about a schedule
+  (`Prima.TinctureWire`'s `request`): one the request rule admits
   (`Compendium.Tincture.Rules.request_operation/1`) with arguments its
-  declaration takes, described by the operation's owner when it declares
-  `describe` (`Sanctum.Catalog.describe/3`): the owner's refusal refuses
+  declaration takes, running no reagent the version's manifest does not
+  name, and described by the operation's owner
+  (`Sanctum.Catalog.describe/3`) under the frame's context: the owner's
+  refusal, of a schedule the app did not set among them, refuses
   the request before the person is asked, and the values it takes
   replace the app's. An act the person approves comes with the preview
   the system layer shows them
@@ -275,26 +277,44 @@ defmodule Compendium.Desktop do
 
   @doc """
   What an app's request of `operation` with `args` asks the person for:
-  `{:asks, ask}`, one of the person's own acts, run once they approve it
-  on `ask`'s preview. Refused `{:invalid_argument, sentence}` first for
+  `{:asks, ask}`, an act run once they approve it on `ask`'s preview.
+  Refused `{:invalid_argument, sentence}` first for
   what `Prima.OperationName.call/2` refuses (an `action` among the
   arguments: the operation names its action), then for an operation the
-  request rule does not admit, arguments its declaration does not take
+  request rule does not admit; refused as `Compendium.frame_version/2`
+  refuses the frame's `binding`, then as undeclared
+  (`Prima.Refusal.undeclared/1`) for a schedule of a reagent the version's
+  manifest does not name; then for arguments the declaration does not take
   or a call the preview cannot show in full; refused as its owner
   refuses a call it describes.
   """
-  @spec request(Context.t(), String.t(), map()) :: {:ok, {:asks, ask()}} | {:error, term()}
-  def request(%Context{} = ctx, operation, args)
+  @spec request(Context.t(), String.t(), map(), binding()) ::
+          {:ok, {:asks, ask()}} | {:error, term()}
+  def request(%Context{} = ctx, operation, args, binding)
       when is_binary(operation) and is_map(args) and not is_struct(args) do
-    with {:ok, {tool, args}} <- Prima.OperationName.call(operation, args) do
-      case Compendium.tincture_request_operation(operation) do
-        :ok -> asking(ctx, operation, tool, args)
-        {:error, {:invalid_tincture, sentence}} -> {:error, {:invalid_argument, sentence}}
-      end
+    with {:ok, {tool, args}} <- Prima.OperationName.call(operation, args),
+         :ok <- askable(operation),
+         {:ok, manifest} <- Compendium.frame_version(ctx, binding),
+         :ok <- names_reagent(manifest, args) do
+      asking(ctx, operation, tool, args)
     end
   end
 
-  # An act the person approves: its arguments held to its declaration
+  defp askable(operation) do
+    with {:error, {:invalid_tincture, sentence}} <-
+           Compendium.tincture_request_operation(operation),
+         do: {:error, {:invalid_argument, sentence}}
+  end
+
+  defp names_reagent(manifest, %{"reference" => reference}) do
+    if Compendium.tincture_invokes?(manifest, reference),
+      do: :ok,
+      else: {:error, Prima.Refusal.undeclared(:reagent)}
+  end
+
+  defp names_reagent(_manifest, _args), do: :ok
+
+  # The act the person approves: its arguments held to its declaration
   # and described by its owner before the person is asked, so an
   # approval never meets a refusal the request could have had; the
   # owner's values bound into the call, so the change takes what the

@@ -754,28 +754,13 @@ defmodule Arca.Providers.FilesTest do
       refute_received {:offer_event, _event, _offer_id}
     end
 
-    test "each success of an offer's actions is its declared entry, and its receipts read their least answers",
+    test "each success of an offer's actions is its declared entry",
          %{sender: sender, recipient: recipient} do
       held = &Prima.Test.Answers.assert_answer(Tool, "file", &1, &2, &3)
-      [tool] = Tool.tools()
-
-      least =
-        &Prima.Operation.example_answer(
-          Enum.find(tool.operations, fn op -> op.action == &1 end),
-          &2,
-          :least
-        )
-
       source!(sender, "a.txt", "alpha")
 
       %{offer_id: offer_id} =
         held.("offer", "offer", offer(sender, ["data/docs/a.txt"], recipient.id))
-
-      assert {:ok, %{details: %{"files" => [_]}, kept: %{offer_id: ^offer_id}}} =
-               Tool.described_offer(sender.actor, %{}, %{
-                 least.("offer", "offer")
-                 | offer_id: offer_id
-               })
 
       assert %{inbox: [_]} = held.("offers", "offers", call(recipient, %{"action" => "offers"}))
 
@@ -785,13 +770,6 @@ defmodule Arca.Providers.FilesTest do
         call(recipient, %{"action" => "accept", "offer_id" => offer_id})
       )
 
-      assert {:ok, %{details: %{"folder" => _, "files" => [_]}, kept: %{offer_id: ^offer_id}}} =
-               Tool.described_accept(
-                 recipient.actor,
-                 %{},
-                 %{least.("accept", "acceptance") | offer_id: offer_id}
-               )
-
       %{offer_id: declined} =
         held.("offer", "offer", offer(sender, ["data/docs/a.txt"], recipient.id))
 
@@ -800,13 +778,6 @@ defmodule Arca.Providers.FilesTest do
         "declined",
         call(recipient, %{"action" => "decline", "offer_id" => declined})
       )
-
-      assert {:ok, %{kept: %{offer_id: ^declined}}} =
-               Tool.described_decline(
-                 recipient.actor,
-                 %{},
-                 %{least.("decline", "declined") | offer_id: declined}
-               )
 
       %{offer_id: withdrawn} =
         held.("offer", "offer", offer(sender, ["data/docs/a.txt"], recipient.id))
@@ -1054,18 +1025,20 @@ defmodule Arca.Providers.FilesTest do
       assert content == :binary.copy("a", 40)
     end
 
-    test "an acceptance's receipt names the folder its files landed in, read from the delivery " <>
-           "when the folder first chosen was taken meanwhile",
+    test "an acceptance whose folder was taken before its files landed lands in the next one",
          %{sender: sender, recipient: recipient} do
       source!(sender, "a.txt", "alpha")
       assert {:ok, %{offer_id: offer_id}} = offer(sender, ["data/docs/a.txt"], recipient.id)
-      args = %{"offer_id" => offer_id, "folder" => "data/inbox"}
 
       # The acceptance commits; its publication waits.
       Store.arm(%{probe: :fail})
 
-      assert {:ok, %{receipts: [%{status: "received"}]} = accepted} =
-               call(recipient, Map.put(args, "action", "accept"))
+      assert {:ok, %{receipts: [%{status: "received"}]}} =
+               call(recipient, %{
+                 "action" => "accept",
+                 "offer_id" => offer_id,
+                 "folder" => "data/inbox"
+               })
 
       Store.reset()
 
@@ -1079,11 +1052,6 @@ defmodule Arca.Providers.FilesTest do
 
       assert landed == "data/inbox/#{offer_id}-2/a.txt"
       assert {:ok, "alpha"} = Arca.get(recipient.actor, String.split(landed, "/"))
-
-      chosen = "data/inbox/#{offer_id}-2/"
-
-      assert {:ok, %{details: %{"folder" => ^chosen}}} =
-               Catalog.receipt(recipient.ctx, "file.accept", args, accepted)
     end
 
     test "an acceptance into an athanor not the caller's own is refused before anything is read",

@@ -546,10 +546,11 @@ defmodule Aqua.TwoCyfrsTest do
       user_id: @page_user,
       thread_id: thread,
       request: request,
-      op: "action",
       put: %{turn_id: "turn_two_cyfrs_pages", tincture: nil},
       body:
-        Jason.encode!(Prima.TinctureWire.request(:action, %{operation: "entry.list", args: %{}}))
+        Jason.encode!(
+          Prima.TinctureWire.request(%{ref: "r:local.echo", function: "api#run", args: %{}})
+        )
     }
 
   defp subscribed(pid), do: Registry.keys(Cyfr.PubSub, pid)

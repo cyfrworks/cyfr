@@ -472,7 +472,7 @@ defmodule PrismWeb.ShellLive do
   ## Prompts
 
   A frame never asks for a secret. Its `credential` verb, honoured only
-  from a live, visible frame whose version declares `vault.create`, sends
+  from a live, visible frame, sends
   the system layer a credential-entry prompt naming the tincture that
   asked; when the prompt closes the
   frame is told, through `frame_credential` and its bridge, whether an
@@ -480,9 +480,10 @@ defmodule PrismWeb.ShellLive do
 
   ## Requests
 
-  An app asks the person for one of their own acts with `request`, only
-  from a frame they see; a canvas asks for none. The Compendium
-  reads it (`Compendium.desktop_request/3`) as a call with the preview
+  An app asks the person to set a schedule, or to change, pause, resume or
+  end one it set, with `request`, only from a frame they see; a canvas asks
+  for none. The Compendium
+  reads it (`Compendium.desktop_request/4`) as a call with the preview
   CYFR built of exactly it, which the system
   layer's request prompt shows above every frame naming the frame that
   asked and runs once they approve it, as the person framed with the
@@ -1552,15 +1553,13 @@ defmodule PrismWeb.ShellLive do
   defp tincture_verb(socket, _frame, %{verb: :ready}), do: socket
 
   # A secret is typed into the shell's own prompt, never into a frame, and
-  # only for a frame the person can see whose version declares the vault
-  # write the prompt makes (`app_ask/3`).
+  # only for a frame the person can see (`app_ask/3`).
   # The prompt names the frame that asked. One prompt per frame at a time.
   defp tincture_verb(socket, %{id: id, visible: true} = frame, %{
          verb: :credential,
          args: %{"name" => name}
        }) do
-    if Frames.declares?(frame, "vault.create") and
-         not Enum.any?(socket.assigns.credential_prompts, &match?({_, ^id}, &1)) do
+    if not Enum.any?(socket.assigns.credential_prompts, &match?({_, ^id}, &1)) do
       {prompt_id, socket} = next_prompt_id(socket, "credential")
 
       show_prompt(%{
@@ -2371,7 +2370,7 @@ defmodule PrismWeb.ShellLive do
   # never a fact the frame learns about their data.
   @refused_unasked "invalid_argument"
 
-  # A frame asked the person for one of their own acts: the Compendium
+  # A frame asked the person about a schedule: the Compendium
   # reads it as a call with CYFR's preview of it, and the system layer
   # asks the person above every frame, naming the frame. Nothing runs here
   # until they decide. One request of a frame waits at a time; another
@@ -2384,9 +2383,9 @@ defmodule PrismWeb.ShellLive do
     if waiting?(socket, frame) do
       unasked(socket, frame, call, "cancelled", "busy")
     else
-      with {:ok, {:asks, ask}} <-
-             Compendium.desktop_request(socket.assigns.context, operation, args),
-           {:ok, ctx} <- framed(socket.assigns.context, frame) do
+      with {:ok, binding} <- binding(socket.assigns.context, frame),
+           ctx = bound(socket.assigns.context, binding, frame),
+           {:ok, {:asks, ask}} <- Compendium.desktop_request(ctx, operation, args, binding) do
         ask_person(socket, frame, call, ask, ctx)
       else
         {:error, _reason} -> unasked(socket, frame, call, "refused", @refused_unasked)
@@ -2397,10 +2396,10 @@ defmodule PrismWeb.ShellLive do
   defp waiting?(socket, %{id: frame_id}),
     do: Enum.any?(socket.assigns.requests, fn {_id, request} -> request.frame == frame_id end)
 
-  # One of the person's own acts, on the preview CYFR built of exactly the
-  # call that runs once they approve it, which the system layer runs. An
-  # app's request carries the frame's thread and
-  # tincture read from its credential's row as it asked (`framed/2`), which
+  # The act, on the preview CYFR built of exactly the
+  # call that runs once the person approves it, which the system layer runs.
+  # It carries the frame's thread and
+  # tincture read from its credential's row as it asked (`binding/2`), which
   # the layer sets on the context it runs the call under, so what the call
   # starts is the frame's (`Opus.Record`).
   defp ask_person(socket, frame, call, ask, %Sanctum.Context{} = ctx) do
@@ -2469,8 +2468,6 @@ defmodule PrismWeb.ShellLive do
         :dismissed -> {"cancelled", "dismissed"}
         {:refused, :declined} -> {"refused", Prima.TinctureWire.declined()}
         {:refused, reason} -> {"refused", refusal_class(reason)}
-        {:cancelled, :expired} -> {"cancelled", "expired"}
-        {:cancelled, _kind} -> {"cancelled", nil}
       end
 
     socket
@@ -2481,8 +2478,7 @@ defmodule PrismWeb.ShellLive do
   # A request that waited past its bound: ended `expired` at the registry
   # first, and only when nothing decided it before, its prompt withdrawn
   # after and the frame told it expired. One the person decided already
-  # is that decision's to answer, as is one they approved whose call waits
-  # for its fresh confirmation: it is decided when that confirmation ends.
+  # is that decision's to answer.
   defp request_expired(socket, id) do
     with {:ok, request} <- Map.fetch(socket.assigns.requests, id),
          :ok <- Cyfr.Requests.decide(socket.assigns.context.instance, id, :expired) do

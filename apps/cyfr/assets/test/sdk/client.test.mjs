@@ -74,13 +74,16 @@ async function frameClient({
   return {api, onWindowMessage, onPageError, onKeydown, onPageEvent, handshake, server, win, sockets: endpoint.sockets, sent: endpoint.sent}
 }
 
-const route = (url) => Object.entries(fixture.routes).find(([, path]) => path === url)?.[0]
-
 // A private version's page, which names no public tincture.
 const PRIVATE_PATH = "/_s/SFMyNTY.c2lnbmVkLWFzc2V0/local/weather/1.0.0/index.html"
 
+// The fixture's call of a reagent, and its answer.
+const [{headers: HEADERS, body: INVOKE}] = fixture.requests
+const [{body: ANSWER}] = fixture.answers
+const call = (api) => api.invoke(INVOKE.ref, INVOKE.function, INVOKE.args)
+
 function fixtureAnswer(request) {
-  return {body: fixture.answers.find((vector) => vector.kind === route(request.url)).body}
+  return request.url === fixture.route ? {body: ANSWER} : {status: 404, body: ""}
 }
 
 // The fixture's stream connection: what the frame sends, what the endpoint
@@ -113,48 +116,42 @@ const canvasEventsOf = (stream) => eventsOf(stream).map((event) => ({...event, r
 const subscribes = (sent) => sent().filter((message) => message.type === "subscribe")
 
 describe("data goes to the endpoint under the handshake's credential", () => {
-  test("invoke and action post the fixture's bodies with the bearer", async () => {
+  test("an invoke posts the fixture's body with the bearer", async () => {
     const {api, handshake, server} = await frameClient()
     handshake()
 
-    const [invoke, action] = fixture.requests.map((vector) => vector.body)
+    assert.deepEqual(await call(api), ANSWER.result)
 
-    assert.deepEqual(await api.invoke(invoke.ref, invoke.function, invoke.args), {temperature: 21})
-    assert.deepEqual(await api.action(action.operation, action.args), {executions: []})
-
-    assert.equal(server.requests.length, 2)
-
-    for (const [i, request] of server.requests.entries()) {
-      const vector = fixture.requests[i]
-      assert.equal(request.method, "POST")
-      assert.equal(request.url, fixture.routes[vector.kind])
-      assert.equal(request.headers.authorization, vector.headers.authorization)
-      assert.deepEqual(request.body, vector.body)
-      // The credential is a header, never in the URL or the body.
-      assert.ok(!request.url.includes(CREDENTIAL_VALUE))
-      assert.ok(!JSON.stringify(request.body).includes(CREDENTIAL_VALUE))
-    }
+    const [request] = server.requests
+    assert.equal(server.requests.length, 1)
+    assert.equal(request.method, "POST")
+    assert.equal(request.url, fixture.route)
+    assert.equal(request.headers.authorization, HEADERS.authorization)
+    assert.deepEqual(request.body, INVOKE)
+    // The credential is a header, never in the URL or the body.
+    assert.ok(!request.url.includes(CREDENTIAL_VALUE))
+    assert.ok(!JSON.stringify(request.body).includes(CREDENTIAL_VALUE))
   })
 
   test("a call made before the handshake waits for it", async () => {
     const {api, handshake, server} = await frameClient()
-    const pending = api.action("execution.list", {limit: 5})
+    const pending = call(api)
 
     await new Promise((resolve) => setTimeout(resolve, 20))
     assert.equal(server.requests.length, 0)
 
     handshake()
-    assert.deepEqual(await pending, {executions: []})
+    assert.deepEqual(await pending, ANSWER.result)
   })
 
   test("a refusal rejects with its class, sentence and stage", async () => {
     const {api, handshake} = await frameClient({answer: () => ({status: 403, body: fixture.refusal.body})})
     handshake()
 
-    await assert.rejects(api.action("execution.list", {}), (error) => {
+    await assert.rejects(call(api), (error) => {
       assert.ok(error instanceof CyfrError)
       assert.equal(error.code, "forbidden")
-      assert.equal(error.message, "This tincture does not declare that action.")
+      assert.equal(error.message, "This tincture does not declare that reagent.")
       assert.equal(error.stage, "admission")
       return true
     })
@@ -430,17 +427,17 @@ describe("only the shell that created the frame hands it a port and a credential
       ports: []
     })
 
-    await assert.rejects(api.action("execution.list", {}), {code: "no_frame"})
+    await assert.rejects(call(api), {code: "no_frame"})
     assert.equal(server.requests.length, 0)
   })
 
   test("a second handshake changes nothing", async () => {
     const {api, handshake, server} = await frameClient()
     handshake()
-    await api.action("execution.list", {})
+    await call(api)
 
     handshake({frame: "frm_someone_else", credential: "frm.v1.another"})
-    await api.action("execution.list", {})
+    await call(api)
 
     assert.equal(api.frame, FRAME)
     assert.deepEqual(
@@ -456,7 +453,7 @@ describe("only the shell that created the frame hands it a port and a credential
     onWindowMessage({source: win.parent, data: {v: 1, type: HANDSHAKE, frame: FRAME}, ports: [channel.port2]})
     channel.port1.postMessage({v: 1, type: CREDENTIAL, frame: "frm_someone_else", credential: "x"})
 
-    await assert.rejects(api.action("execution.list", {}), {code: "no_frame"})
+    await assert.rejects(call(api), {code: "no_frame"})
   })
 })
 
@@ -1085,7 +1082,7 @@ describe("a public tincture's top-level page names itself", () => {
   test("a framed page waits for its shell even at a /t/ path", async () => {
     const {api, server} = await frameClient({handshakeTimeoutMs: 50})
     assert.equal(api.public, null)
-    await assert.rejects(api.action("execution.list", {}), {code: "no_frame"})
+    await assert.rejects(call(api), {code: "no_frame"})
     assert.equal(server.requests.length, 0)
   })
 })
@@ -2181,11 +2178,11 @@ describe("a canvas's verbs and data", () => {
     const {api, heard} = client
 
     const opened = api.open("t:local.weather-lookup")
-    const cancelled = api.open("t:local.vault", {kind: "run", id: "exec_1"})
+    const cancelled = api.open("t:local.pictures", {kind: "file", id: "trips/lisbon.png"})
     const refused = api.open("t:local.nobody")
     await eventually(() => sent(heard, "open").length === 3)
     const [first, second, third] = sent(heard, "open").map(({args}) => args)
-    assert.deepEqual(second, {ref: "t:local.vault", subject: {kind: "run", id: "exec_1"}, call: first.call + 1})
+    assert.deepEqual(second, {ref: "t:local.pictures", subject: {kind: "file", id: "trips/lisbon.png"}, call: first.call + 1})
 
     answerOn(port, "opened", {call: second.call, outcome: "cancelled"})
     answerOn(port, "opened", {call: first.call, outcome: "opened"})
@@ -2285,14 +2282,14 @@ describe("a canvas's verbs and data", () => {
     const client = await canvasClient()
     client.open(SHOWN)
     const {api, heard} = client
-    const subject = {kind: "run", id: "exec_0190f3a2"}
+    const subject = {kind: "file", id: "trips/lisbon.png"}
 
     const atRecord = fixture.shell.find(({verb, message}) => verb === "settings" && "ref" in message.args).message.args
 
     api.settings("schedules")
     api.settings(atRecord.page, atRecord.ref)
-    await assert.rejects(api.open("t:local.runs", {kind: "url", id: "x"}), {code: "invalid_argument"})
-    api.open("t:local.runs", subject)
+    await assert.rejects(api.open("t:local.pictures", {kind: "url", id: "x"}), {code: "invalid_argument"})
+    api.open("t:local.pictures", subject)
     await settled(client)
 
     const asked = heard.filter(({verb}) => ["settings", "open"].includes(verb))
@@ -2301,7 +2298,7 @@ describe("a canvas's verbs and data", () => {
       [
         ["settings", {page: "schedules"}],
         ["settings", atRecord],
-        ["open", {ref: "t:local.runs", subject, call: asked[2].args.call}]
+        ["open", {ref: "t:local.pictures", subject, call: asked[2].args.call}]
       ]
     )
   })
@@ -2312,7 +2309,7 @@ describe("a canvas's verbs and data", () => {
     cleanups.push(() => channel.port1.close())
     const heard = []
     channel.port1.onmessage = (event) => heard.push(event.data)
-    const subject = {kind: "thread", id: "thr_0190f3a2"}
+    const subject = {kind: "file", id: "trips/lisbon.png"}
 
     onWindowMessage({source: win.parent, data: {v: 1, type: HANDSHAKE, frame: FRAME}, ports: [channel.port2]})
     channel.port1.postMessage(toFrameMessage("subject", FRAME, subject))

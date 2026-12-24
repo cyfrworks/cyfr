@@ -134,7 +134,7 @@ defmodule Cyfr.Providers.FrameStateTest do
       end
     end
 
-    test "a canvas reading both publishes, and a tincture naming state.put in its actions does not" do
+    test "a canvas reading both publishes" do
       canvas = %{
         "tincture" => %{
           "entry" => "index.html",
@@ -144,17 +144,6 @@ defmodule Cyfr.Providers.FrameStateTest do
 
       assert {:ok, declaration} = Rules.validate_declaration(canvas)
       assert Rules.check_streams(declaration, Sanctum.Catalog.streams()) == :ok
-
-      for tincture <- [
-            %{"entry" => "index.html", "actions" => ["state.put"]},
-            %{"entry" => "index.html", "actions" => ["state.put"], "canvas" => %{}}
-          ] do
-        assert Rules.validate_declaration(%{"tincture" => tincture}) ==
-                 {:error,
-                  {:invalid_tincture,
-                   "tincture.actions names state.put: a frame puts its state through its " <>
-                     "stream connection alone"}}
-      end
     end
   end
 
@@ -222,33 +211,6 @@ defmodule Cyfr.Providers.FrameStateTest do
 
         assert message =~ "(frame_socket)"
       end
-
-      assert stored() == []
-    end
-
-    test "is refused forbidden through a frame's system action, even one its version declares",
-         %{source: source} do
-      # Written past publication, which refuses it.
-      digest =
-        version!(source, "state-app", %{"entry" => "index.html", "actions" => ["state.put"]})
-
-      frame = framed!(source, "state-app", digest, nil)
-
-      body =
-        TinctureWire.request(:action, %{
-          operation: "state.put",
-          args: %{"key" => "draft", "value" => ~s("x"), "base" => 0, "send" => false}
-        })
-
-      conn =
-        build_conn()
-        |> put_req_header("content-type", "application/json")
-        |> put_req_header("origin", "null")
-        |> put_req_header("authorization", TinctureWire.bearer(frame.bearer))
-        |> post(TinctureWire.route(:action), Jason.encode!(body))
-
-      assert {:refused, %{class: "forbidden"}} =
-               TinctureWire.decode_answer(:action, Jason.decode!(conn.resp_body))
 
       assert stored() == []
     end

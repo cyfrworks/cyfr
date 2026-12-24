@@ -3,19 +3,19 @@
 
 defmodule Cyfr.Bus.PageCall do
   @moduledoc """
-  A page in Aqua's browser called CYFR, or a call it made ended
+  A page in Aqua's browser called a reagent, or a call it made ended
   unanswered, on the global `Cyfr.Bus.page_calls/0`, published by the
   person's browser (`Opus.Browser`) and heard by `Aqua.PageCalls`.
 
   `call` is one call the browser holds paused: the window it came from
-  (`thread_id`), the request the browser named it by, its `op`
-  (`invoke` or `action`), its body's bytes and the put the calling
-  document belongs to, the putting turn and the tincture reference it
-  put, nil for a page that is no tincture. `ended` names a request the browser no longer holds
-  while it runs on: the driver gave it up or the process that held it
-  died. A browser that stops announces nothing, since whoever holds its
-  calls monitors it (`Opus.Browser.held/4`). A request is answered once,
-  through `Opus.Browser.answer/5`.
+  (`thread_id`), the request the browser named it by, its body's bytes
+  and the put the calling document belongs to, the putting turn and the
+  tincture reference it put, nil for a page that is no tincture. `ended`
+  names a request the browser no longer holds while it runs on: the
+  driver gave it up or the process that held it died. A browser that
+  stops announces nothing, since whoever holds its calls monitors it
+  (`Opus.Browser.held/4`). A request is answered once, through
+  `Opus.Browser.answer/5`.
 
   The body is the page's own bytes: no inspect of this struct shows it.
 
@@ -27,11 +27,11 @@ defmodule Cyfr.Bus.PageCall do
 
   @kinds [:call, :ended]
   @ended [:user_id, :thread_id, :request]
-  @call @ended ++ [:op, :body, :put]
+  @call @ended ++ [:body, :put]
 
   @derive {Inspect, except: [:body]}
   @enforce_keys [:kind, :athanor_id, :user_id, :thread_id, :request]
-  defstruct [:instance, :kind, :athanor_id, :user_id, :thread_id, :request, :op, :body, :put]
+  defstruct [:instance, :kind, :athanor_id, :user_id, :thread_id, :request, :body, :put]
 
   @type kind :: :call | :ended
 
@@ -42,7 +42,6 @@ defmodule Cyfr.Bus.PageCall do
           user_id: String.t(),
           thread_id: String.t(),
           request: String.t(),
-          op: String.t() | nil,
           body: binary() | nil,
           put: %{turn_id: String.t(), tincture: String.t() | nil} | nil
         }

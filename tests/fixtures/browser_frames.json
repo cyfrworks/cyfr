@@ -479,7 +479,6 @@
         "id",
         "win",
         "put",
-        "op",
         "body"
       ],
       "example": {
@@ -487,7 +486,6 @@
         "id": 3,
         "win": "thr_01",
         "put": 14,
-        "op": "invoke",
         "body": "eyJyZWYiOiJsb2NhbC5jb3VudGVyOjAuMS4wIn0="
       }
     },

@@ -52,8 +52,8 @@ const (
 
 var fetchPatterns = map[string]any{"patterns": []map[string]string{{"urlPattern": reservedOrigin + "/*"}}}
 
-// callOps are the paths a page's call is posted to, and the op each names.
-var callOps = map[string]string{"/_f/v1/invoke": "invoke", "/_f/v1/action": "action"}
+// invokePath is the path a page's call of a reagent is posted to.
+const invokePath = "/_f/v1/invoke"
 
 // put is the files of one page, laid out under root: the entry at root and
 // root/, each file at root/path; id is its `page` request's, which every
@@ -407,13 +407,10 @@ func requestReport(params json.RawMessage) (sentRequest, bool) {
 		return r, true
 	case "POST":
 		u, err := url.Parse(r.Request.URL)
-		return r, err == nil && callOf(u) != ""
+		return r, err == nil && u.Path == invokePath
 	}
 	return r, false
 }
-
-// callOf is the op a POST to u calls, or "" for a path that is no call's.
-func callOf(u *url.URL) string { return callOps[u.Path] }
 
 // interceptOn turns on what a session of a window's frames needs before
 // it loads anything: its frame events, its network's request ids, which
@@ -656,19 +653,19 @@ func (b *browser) paused(w *window, session, kind string, params json.RawMessage
 		return
 	}
 	navigation := kind == sessionPage && p.ResourceType == "Document" && p.Request.Method == "GET" && p.FrameID == w.frame
-	switch op := callOf(u); {
+	switch {
 	case navigation:
 		go b.answerFile(waiter{session: session, request: p.RequestID, path: u.Path, window: true}, w.serving(p.NetworkID, u.Path))
 	case p.Request.Method == "GET" || p.Request.Method == "HEAD":
 		b.hold(w, waiter{session: session, request: p.RequestID, path: u.Path, head: p.Request.Method == "HEAD",
 			navigation: p.ResourceType == "Document", network: p.NetworkID, frame: p.FrameID})
-	case p.Request.Method == "POST" && op != "" && callTypes[p.ResourceType]:
+	case p.Request.Method == "POST" && u.Path == invokePath && callTypes[p.ResourceType]:
 		if length, err := strconv.ParseInt(header(p.Request.Headers, "Content-Length"), 10, 64); err == nil && length > maxCallBody {
 			go b.answerPaused(session, p.RequestID, 413, nil, nil)
 			return
 		}
 		b.hold(w, waiter{session: session, request: p.RequestID, path: u.Path, network: p.NetworkID, frame: p.FrameID,
-			call: &callArgs{op: op, paused: p}})
+			call: &p})
 	default:
 		if pt, _ := w.current(); pt == nil {
 			go b.failPaused(session, p.RequestID)
@@ -764,7 +761,6 @@ type heldCall struct {
 	gen, put                int64
 	session, request, frame string
 	loader                  string
-	op                      string
 	body                    []byte
 	handed                  chan struct{}
 }
@@ -774,7 +770,6 @@ type callMessage struct {
 	ID   int64  `json:"id"`
 	Win  string `json:"win"`
 	Put  int64  `json:"put"`
-	Op   string `json:"op"`
 	Body string `json:"body"`
 }
 
@@ -810,7 +805,7 @@ func (cl *calls) take(e pageEvent) error {
 		cl.held[cl.next] = c
 		body := base64.StdEncoding.EncodeToString(c.body)
 		c.body = nil
-		return cl.s.write(callMessage{T: "call", ID: cl.next, Win: c.win.name, Put: c.put, Op: c.op, Body: body})
+		return cl.s.write(callMessage{T: "call", ID: cl.next, Win: c.win.name, Put: c.put, Body: body})
 	}
 	for id, c := range cl.held {
 		if (e.win != nil && c.win == e.win) || (e.session != "" && c.session == e.session && (e.frame == "" || c.frame == e.frame)) {

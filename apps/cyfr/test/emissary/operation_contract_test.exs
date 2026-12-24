@@ -28,9 +28,6 @@ defmodule Emissary.OperationContractTest do
   use Emissary.Web.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]
-  import Phoenix.LiveViewTest
-
-  require PrismWeb.ConnCase
 
   alias Cyfr.Test.FrameSocket, as: Socket
   alias Cyfr.Test.OperationContractMirror, as: Mirror
@@ -44,14 +41,17 @@ defmodule Emissary.OperationContractTest do
   @second_action "An operation's arguments name no action: its name does."
 
   # Each caller of the gate, by module, with the drivers that send an
-  # example through it: `{door, plane, driver}`.
+  # example through it: `{door, plane, driver}`. The frames' invoke builds
+  # its operation's arguments itself, from the frame's tincture and a
+  # reagent that tincture declares, so no example can be sent through it:
+  # its own test holds what it sends (`Emissary.Web.TinctureDataControllerTest`).
   @drivers %{
-    PrismWeb.Ops => [{:screen, :external, :screen}, {:screen, :external, :request}],
+    PrismWeb.Ops => [{:screen, :external, :screen}],
     Aqua.Ops => [{:assistant, :external, :assistant}, {:turn, :in_chain, :turn}],
     Opus.Host.Children => [{:run, :in_chain, :chain}],
     Emissary.MCP.Router => [{:mcp, :external, :wire}],
     Emissary.Web.DeviceChannel => [{:device, :external, :device}],
-    Emissary.Web.TinctureDataController => [{:frame, :external, :frame_action}],
+    Emissary.Web.TinctureDataController => [],
     Emissary.Web.FrameSocket => [{:frame, :external, :frame_state}]
   }
 
@@ -59,7 +59,6 @@ defmodule Emissary.OperationContractTest do
   # real owner: its driver reaches that operation and no other.
   @frame_state {"state", "put"}
   @tincture_version "1.0.0"
-  @desk_app "operation-contract-app"
 
   @gate [
     {Sanctum.Gate, :call_external},
@@ -89,7 +88,7 @@ defmodule Emissary.OperationContractTest do
     :ok
   end
 
-  test "every caller of the gate has a driver, and every driver a caller" do
+  test "every caller of the gate is named with its drivers, and every one named is a caller" do
     assert callers() == @drivers |> Map.keys() |> Enum.sort()
   end
 
@@ -163,7 +162,7 @@ defmodule Emissary.OperationContractTest do
     vector = vector!()
     :ok = Mirror.start()
 
-    Sanctum.Catalog.with_providers([Mirror, Mirror.Asked], fn ->
+    Sanctum.Catalog.with_providers([Mirror], fn ->
       fixture = fixture!()
 
       operation =
@@ -185,7 +184,7 @@ defmodule Emissary.OperationContractTest do
     vector = vector!()
     :ok = Mirror.start()
 
-    Sanctum.Catalog.with_providers([Mirror, Mirror.Asked], fn ->
+    Sanctum.Catalog.with_providers([Mirror], fn ->
       fixture = fixture!()
 
       failures =
@@ -210,7 +209,7 @@ defmodule Emissary.OperationContractTest do
     vector = vector!()
     :ok = Mirror.start()
 
-    Sanctum.Catalog.with_providers([Mirror, Mirror.Asked], fn ->
+    Sanctum.Catalog.with_providers([Mirror], fn ->
       fixture = fixture!()
 
       operation =
@@ -243,13 +242,12 @@ defmodule Emissary.OperationContractTest do
   # ---------------------------------------------------------------------------
 
   # Every declared answer through each driver its operation's planes
-  # reach, but two: a request's frame is told nothing of an answer, and a
-  # frame's put reaches the real owner, `state.put`, so no answer can be
-  # queued for it: each put the arguments' check makes holds what that
-  # owner answered to its declaration (`check`).
+  # reach, but one: a frame's put reaches the real owner, `state.put`, so
+  # no answer can be queued for it: each put the arguments' check makes
+  # holds what that owner answered to its declaration (`check`).
   for {module, drivers} <- @drivers,
       {door, plane, driver} <- drivers,
-      driver not in [:request, :frame_state] do
+      driver != :frame_state do
     @tag driver: driver
     test "every declared answer reaches the caller through #{inspect(module)} (#{driver}) as the owner gave it" do
       check_answers!({unquote(door), unquote(plane), unquote(driver)})
@@ -270,7 +268,7 @@ defmodule Emissary.OperationContractTest do
     vector = vector!()
     :ok = Mirror.start()
 
-    Sanctum.Catalog.with_providers([Mirror, Mirror.Asked], fn ->
+    Sanctum.Catalog.with_providers([Mirror], fn ->
       fixture = fixture!()
 
       sent =
@@ -309,7 +307,7 @@ defmodule Emissary.OperationContractTest do
     vector = vector!()
     :ok = Mirror.start()
 
-    Sanctum.Catalog.with_providers([Mirror, Mirror.Asked], fn ->
+    Sanctum.Catalog.with_providers([Mirror], fn ->
       fixture = fixture!()
 
       operation =
@@ -347,7 +345,7 @@ defmodule Emissary.OperationContractTest do
     vector = vector!()
     :ok = Mirror.start()
 
-    Sanctum.Catalog.with_providers([Mirror, Mirror.Asked], fn ->
+    Sanctum.Catalog.with_providers([Mirror], fn ->
       fixture = fixture!()
 
       operation =
@@ -379,7 +377,7 @@ defmodule Emissary.OperationContractTest do
     vector = vector!()
     :ok = Mirror.start()
 
-    Sanctum.Catalog.with_providers([Mirror, Mirror.Asked], fn ->
+    Sanctum.Catalog.with_providers([Mirror], fn ->
       fixture = fixture!()
 
       declared =
@@ -417,7 +415,7 @@ defmodule Emissary.OperationContractTest do
     vector = vector!()
     :ok = Mirror.start()
 
-    Sanctum.Catalog.with_providers([Mirror, Mirror.Asked], fn ->
+    Sanctum.Catalog.with_providers([Mirror], fn ->
       fixture = fixture!()
       outside = Enum.reject(vector["operations"], &(Atom.to_string(plane) in &1["planes"]))
 
@@ -462,7 +460,7 @@ defmodule Emissary.OperationContractTest do
     vector = vector!()
     :ok = Mirror.start()
 
-    Sanctum.Catalog.with_providers([Mirror, Mirror.Asked], fn ->
+    Sanctum.Catalog.with_providers([Mirror], fn ->
       fixture = fixture!()
       listed = fixture |> list_tools() |> Map.new(&{&1["name"], &1})
 
@@ -557,7 +555,6 @@ defmodule Emissary.OperationContractTest do
     tool =
       case driver do
         :frame_state -> operation["tool"]
-        :request -> Mirror.Asked.tool(operation["tool"])
         _driver -> Mirror.tool(operation["tool"])
       end
 
@@ -640,18 +637,11 @@ defmodule Emissary.OperationContractTest do
   defp expected(fixture, {door, plane, driver}, action, example) do
     outcome = (plane == :in_chain && example["in_chain"]) || example["outcome"]
 
-    preview =
-      (driver == :request and outcome["passed"]) && unpreviewable(fixture, action, example)
-
     cond do
       # A door that takes the name apart from the arguments refuses a
       # second action before anything else (`Prima.OperationName.call/2`):
-      # a request's frame learns the class alone, and a device and the
-      # screen record it as each records a refusal it makes before the
-      # gate.
-      example["named"] == true and driver == :request ->
-        {:refused, :before_gate, {:unasked, "invalid_argument"}, nil, door, plane}
-
+      # a device and the screen record it as each records a refusal it
+      # makes before the gate.
       example["named"] == true ->
         recorded =
           if driver in [:device, :screen],
@@ -666,12 +656,6 @@ defmodule Emissary.OperationContractTest do
 
         {:before_gate, class,
          Mirror.tool(example["tool"]) <> "." <> action <> String.trim_leading(message, named), []}
-
-      # A request refused before the person is asked answers its frame
-      # one class whatever the cause, and no sentence (`PrismWeb.ShellLive`):
-      # why is the person's, never a fact the frame learns.
-      driver == :request and (outcome["refused"] || preview) ->
-        {:refused, :before_gate, {:unasked, "invalid_argument"}, nil, door, plane}
 
       refused = outcome["refused"] ->
         {:refused, :gate, refused["class"], refused["message"], door, plane}
@@ -769,11 +753,10 @@ defmodule Emissary.OperationContractTest do
 
   # The owner's answer as the driver's caller receives it: the result
   # itself, the wire's as its text content and its structuredContent
-  # (absent for an answer that is no object), a frame's put as the
-  # revision saved or the word it was refused with, and a request only as
-  # approved: its frame is told nothing more.
+  # (absent for an answer that is no object), and a frame's put as the
+  # revision saved or the word it was refused with.
   defp delivered(driver, {:ok, result})
-       when driver in [:screen, :assistant, :frame_action, :chain, :turn, :device],
+       when driver in [:screen, :assistant, :chain, :turn, :device],
        do: result
 
   defp delivered(
@@ -786,9 +769,6 @@ defmodule Emissary.OperationContractTest do
        ),
        do: {Jason.decode!(text), Map.get(result, "structuredContent", :absent)}
 
-  defp delivered(:request, {:answer, {"decided", %{"outcome" => "approved"} = decided}}),
-    do: {:approved, Map.keys(decided)}
-
   defp delivered(:frame_state, {:ok, %{"type" => "saved", "revision" => revision}}),
     do: {:saved, revision}
 
@@ -796,7 +776,6 @@ defmodule Emissary.OperationContractTest do
   defp delivered(_driver, answer), do: {:undelivered, answer}
 
   # The owner's answer in the driver's form.
-  defp owned(:request, _answer), do: {:approved, ["call", "outcome"]}
   defp owned(:wire, answer) when is_map(answer), do: {answer, answer}
   defp owned(:wire, answer), do: {answer, :absent}
   defp owned(:frame_state, {:ok, %{revision: revision}}), do: {:saved, revision}
@@ -807,30 +786,7 @@ defmodule Emissary.OperationContractTest do
 
   defp owned(_driver, answer), do: answer
 
-  # A request's preview is the confirmation's owner's
-  # (`Sanctum.Consent.request_preview/4`): what it cannot show the person
-  # is refused before the person is asked, whatever the cast passed.
-  defp unpreviewable(fixture, action, example) do
-    operation = Mirror.Asked.tool(example["tool"]) <> "." <> action
-
-    case Sanctum.Consent.request_preview(
-           fixture.ctx,
-           operation,
-           example["outcome"]["passed"],
-           nil
-         ) do
-      {:ok, _preview} -> nil
-      {:error, reason} -> refusal({:error, reason})
-    end
-  end
-
   # The class and sentence of a refusal, nil for an answer.
-  defp refusal({:answer, {"decided", %{"outcome" => "approved"}}}), do: nil
-
-  defp refusal({:answer, {"decided", %{"outcome" => "refused", "reason" => word}}}),
-    do: {{:unasked, word}, nil}
-
-  defp refusal({:answer, other}), do: {:answer, other}
   defp refusal({:ok, _}), do: nil
   defp refusal({:closed, code, reason}), do: {{:close, code}, reason}
   defp refusal({:refused, {:code, code}, message}), do: {{:code, code}, message}
@@ -844,8 +800,6 @@ defmodule Emissary.OperationContractTest do
   end
 
   # The JSON-RPC code the wire answers a refusal of `class` with.
-  defp code({:unasked, _word}), do: nil
-
   defp code(class),
     do:
       class
@@ -892,44 +846,6 @@ defmodule Emissary.OperationContractTest do
   # The console's call (`PrismWeb.Ops.call_tool/4`).
   defp drive(fixture, :screen, tool, action, args),
     do: PrismWeb.Ops.call_tool(fixture.ctx, Prima.OperationName.name(tool, action), args)
-
-  # A tincture's request as the person meets it: the canvas frame's
-  # `request` verb on the person's desktop (`PrismWeb.ShellLive`), which
-  # CYFR reads (`Compendium.desktop_request/3`) and shows as a card, then
-  # the card's approve, which calls the act the request named as the
-  # person approved it (`PrismWeb.SystemLayer`). The asked act is the asked
-  # mirror's, declared confirmed: confirmation is the mirror's to simplify.
-  defp drive(fixture, :request, "mirror_ask_" <> catalog_tool, action, args) do
-    %{view: view, frame: frame} = fixture.desk
-    call = System.unique_integer([:positive, :monotonic])
-
-    render_hook(view, "frame_verb", %{
-      "frame" => frame,
-      "message" =>
-        TinctureWire.shell_message(:request, frame, %{
-          "operation" => Mirror.Asked.tool(catalog_tool) <> "." <> action,
-          "args" => args,
-          "call" => call
-        })
-    })
-
-    case desk_answer(view, frame) do
-      {"requested", %{"request" => _request}} ->
-        view
-        |> element(~s(#system-layer-desktop-dialog button[data-test="request-approve"]))
-        |> render_click()
-
-        answer = desk_answer(view, frame)
-
-        # A refusal stays on the card, said, until the person closes it.
-        close = ~s(#system-layer-desktop-dialog button[data-test="prompt-close"])
-        if has_element?(view, close), do: view |> element(close) |> render_click()
-        {:answer, answer}
-
-      other ->
-        {:answer, other}
-    end
-  end
 
   # Aqua's own call (`Aqua.Ops.call_tool/3`).
   defp drive(fixture, :assistant, tool, action, args),
@@ -1020,33 +936,6 @@ defmodule Emissary.OperationContractTest do
 
       {:stop, _reason, {code, reason}, _state} ->
         {:closed, code, reason}
-    end
-  end
-
-  # A frame's action (`POST /_f/v1/action`) under the credential of the
-  # tincture that declares it.
-  defp drive(fixture, :frame_action, tool, action, args) do
-    operation = tool <> "." <> action
-    # A frame's calls are charged to it: the check's thousands are counted
-    # one at a time.
-    Prima.Test.RateLimiter.reset!()
-
-    conn =
-      build_conn()
-      |> put_req_header("content-type", "application/json")
-      |> put_req_header("origin", "null")
-      |> put_req_header(
-        "authorization",
-        TinctureWire.bearer(Map.fetch!(fixture.frames, operation))
-      )
-      |> post(
-        TinctureWire.route(:action),
-        Jason.encode!(TinctureWire.request(:action, %{operation: operation, args: args}))
-      )
-
-    case TinctureWire.decode_answer(:action, Jason.decode!(conn.resp_body)) do
-      {:ok, result} -> {:ok, result}
-      {:refused, %{class: class, message: message}} -> {:refused, class, message}
     end
   end
 
@@ -1171,9 +1060,7 @@ defmodule Emissary.OperationContractTest do
     turn = turn!(ctx)
 
     %{
-      desk: desk!(),
       device: device!(person),
-      frames: frames!(ctx),
       state_frame: state_frame!(ctx),
       ctx: ctx,
       guest: guest,
@@ -1195,126 +1082,6 @@ defmodule Emissary.OperationContractTest do
         }
       }
     }
-  end
-
-  # A person signed in on the console, their desktop mounted and its
-  # daily canvas, a tincture of their athanor, the frame that asks.
-  defp desk! do
-    user = PrismWeb.ConnCase.test_user()
-    conn = PrismWeb.ConnCase.log_in_user(build_conn(), user)
-    athanor = PrismWeb.ConnCase.seated_athanor()
-    ctx = %{Sanctum.TestContext.local() | athanor_id: athanor.id}
-    name = "operation-contract-desk"
-    block = %{"canvas" => %{"data" => []}}
-
-    # The canvas's files, laid where the suite's storage reads them; the
-    # restore is registered before the change.
-    base =
-      Path.join(System.tmp_dir!(), "operation_contract_#{System.unique_integer([:positive])}")
-
-    on_exit(fn -> File.rm_rf(base) end)
-    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
-
-    laid!(ctx, name, block)
-    laid!(ctx, @desk_app, %{})
-    actor = Context.actor(ctx)
-    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "entries")
-
-    {:ok, :acknowledged} =
-      Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
-
-    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), athanor.id)
-    key = Prima.EntryRef.canvas_key("local", name)
-
-    {:ok, _} =
-      Arca.CanvasVersions.publish(
-        actor,
-        key,
-        Map.merge(Arca.CanvasVersions.empty(), %{working: @tincture_version}),
-        0
-      )
-
-    person = %{
-      Context.build(
-        instance: Arca.Test.SuiteBoot.instance(),
-        user_id: user.user_id,
-        athanor_id: athanor.id,
-        permissions: Context.person_permissions(),
-        scope: :athanor,
-        auth_method: :session,
-        authenticated: true,
-        via: :screen
-      )
-      | origin: :interactive
-    }
-
-    {:ok, %{revision: revision}} = Compendium.Providers.Layout.read(person)
-    daily = "t:local." <> name
-
-    {:ok, _} =
-      Compendium.Providers.Layout.handle("layout", person, %{
-        "action" => "edit",
-        "document" => %{"version" => 4, "daily" => daily, "workspace" => daily, "postures" => %{}},
-        "revision" => revision
-      })
-
-    {view, _html} = PrismWeb.ConnCase.mount_desktop(conn)
-
-    Prima.Test.Wait.wait_until(
-      fn ->
-        render(view)
-        desk_assigns(view).frames |> Prism.Frames.get({:canvas, "daily"}) != nil
-      end,
-      2_000,
-      "the daily canvas: " <> inspect(Map.take(desk_assigns(view), [:showing, :fallbacks]))
-    )
-
-    # An app opened from the canvas, over it: a frame the person sees,
-    # which may ask.
-    canvas = view |> desk_assigns() |> Map.fetch!(:frames) |> Prism.Frames.get({:canvas, "daily"})
-
-    render_hook(view, "frame_verb", %{
-      "frame" => canvas.id,
-      "message" =>
-        TinctureWire.shell_message(:open, canvas.id, %{
-          "ref" => "t:local." <> @desk_app,
-          "call" => 1
-        })
-    })
-
-    %{id: app, visible: true} =
-      view
-      |> desk_assigns()
-      |> Map.fetch!(:frames)
-      |> Prism.Frames.get({:app, "daily", "t:local." <> @desk_app})
-
-    %{view: view, frame: app}
-  end
-
-  # A tincture version of the person's athanor declaring `block`, its
-  # files where the suite's storage reads them and its entry row.
-  defp laid!(ctx, name, block) do
-    tincture = Map.merge(%{"entry" => "index.html"}, block)
-
-    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, @tincture_version,
-      manifest: %{
-        "name" => name,
-        "version" => @tincture_version,
-        "publisher" => "local",
-        "tincture" => tincture
-      },
-      files: [{"index.html", "<html><head></head><body>#{name}</body></html>"}]
-    )
-
-    tincture!(ctx, name, block)
-  end
-
-  defp desk_assigns(%Phoenix.LiveViewTest.View{pid: pid}), do: :sys.get_state(pid).socket.assigns
-
-  # The next answer the desktop sends `frame`, as `{verb, args}`.
-  defp desk_answer(view, frame) do
-    assert_push_event(view, "canvas_answer", %{frame: ^frame, verb: verb, args: args}, 5_000)
-    {verb, args}
   end
 
   # A running turn of the person's Aqua in a thread of their own.
@@ -1381,26 +1148,6 @@ defmodule Emissary.OperationContractTest do
     state
   end
 
-  # The frames of tinctures in the person's athanor that between them
-  # declare every mirrored action a frame reaches, as many to a tincture as
-  # a declaration names (`Prima.Manifest.Tincture`): each action's frame
-  # credential, by operation.
-  defp frames!(ctx) do
-    for tool <- Mirror.tools(),
-        op <- tool.operations,
-        :external in op.planes do
-      "#{op.tool}.#{op.action}"
-    end
-    |> Enum.chunk_every(64)
-    |> Enum.with_index()
-    |> Enum.flat_map(fn {actions, n} ->
-      name = "operation-contract-#{n}"
-      bearer = frame_credential!(ctx, name, %{"actions" => actions})
-      Enum.map(actions, &{&1, bearer})
-    end)
-    |> Map.new()
-  end
-
   # A canvas reading `frame.state`, its frame bound to the person's day.
   defp state_frame!(ctx) do
     name = "operation-contract-state"
@@ -1412,21 +1159,6 @@ defmodule Emissary.OperationContractTest do
       Sanctum.TinctureAuth.mint_frame_credential(ctx, reference, digest, frame_id, "daily")
 
     %{bearer: bearer, frame_id: frame_id}
-  end
-
-  defp frame_credential!(ctx, name, block) do
-    digest = tincture!(ctx, name, block)
-    reference = %{publisher: "local", name: name, version: @tincture_version}
-
-    {:ok, %{credential: bearer}} =
-      Sanctum.TinctureAuth.mint_frame_credential(
-        ctx,
-        reference,
-        digest,
-        "frm_contract_#{System.unique_integer([:positive])}"
-      )
-
-    bearer
   end
 
   # A tincture version in the person's athanor declaring `block`, as an
