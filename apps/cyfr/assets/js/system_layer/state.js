@@ -28,7 +28,7 @@
  *   {type: "sync", open, promptId, acts}         what the server renders now
  *   {type: "ready", attempt}                     the fullscreen exit settled
  *   {type: "cancel"}                             Escape, or the dialog's cancel:
- *                                                the card is put away
+ *                                                the server says what it does
  *   {type: "closed"}                             the dialog closed on its own
  *   {type: "escalated"}                          fullscreen or pointer lock was
  *                                                entered while shown
@@ -38,7 +38,7 @@
  *
  * Effects (strings the hook performs; `close` closes whatever shows):
  *   remember-focus, exit-pointer-lock, exit-fullscreen, show, focus-first,
- *   close, restore-focus, push-put-away, hold (the buttons drawn held, and
+ *   close, restore-focus, push-escape, hold (the buttons drawn held, and
  *   the hold's end timed from `heldAt`), release (the buttons take presses)
  *
  * A press answered with `hold` was made while the buttons held: the hook
@@ -84,8 +84,8 @@ export function transition(state, event) {
       return {state: {...state, heldAt: null}, effects: ["release"]}
 
     case "cancel":
-      // The server closes every prompt itself, once it hears it put away.
-      return {state, effects: state.phase === "shown" ? ["push-put-away"] : []}
+      // Only the server closes a prompt, and only one nothing waits on.
+      return {state, effects: state.phase === "shown" ? ["push-escape"] : []}
 
     case "closed":
       // Only the server closes a prompt: one the browser closed while it is

@@ -590,6 +590,33 @@ defmodule PrismWeb.AquaLive.ToolsComponentTest do
       fresh |> element(row <> " button", "Remove") |> render_click()
       refute has_element?(fresh, row)
       assert {:ok, %{answers: []}} = Sanctum.Questions.answers(ctx)
+
+      # One that ends says when.
+      {:pending, ref} =
+        Sanctum.Questions.ask_step(
+          %{ctx | origin: :interactive},
+          %{step | step_id: "stp_2"},
+          request
+        )
+
+      until = DateTime.add(DateTime.utc_now(), 45, :minute)
+
+      {:ok, ending} =
+        Prima.Question.Answer.decode(%{
+          "effect" => "allow",
+          "lasts" => %{"until" => DateTime.to_iso8601(until)},
+          "covers" => "this_caller"
+        })
+
+      {:ok, _} = Sanctum.Questions.answer(ctx, ref, ending)
+      {ends, _html} = mount_permissions(conn)
+      assert has_element?(ends, row, "Allowed until")
+
+      assert has_element?(
+               ends,
+               row <> ~s( time[data-test="aqua-answer-until"]),
+               Calendar.strftime(until, "%Y-%m-%d %H:%M UTC")
+             )
     end
 
     # A switch writes only a key this page lists for the athanor, and

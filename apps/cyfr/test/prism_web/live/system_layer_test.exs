@@ -972,29 +972,6 @@ defmodule PrismWeb.SystemLayerTest do
       end_views()
     end
 
-    test "its × cancels a credential entry whose record waits, as its left button does: the " <>
-           "value lives only in the form, which a card put away no longer draws",
-         %{view: view, ctx: ctx} do
-      prompt(view, credential("c5", "system-layer-close-#{System.unique_integer([:positive])}"))
-
-      view
-      |> typed_form("#system-layer-credential", %{
-        "secret" => "sk-close",
-        "destination_hosts" => "api.example.com"
-      })
-      |> render_submit()
-
-      ref = Prima.Confirmation.ref(held_secret(view))
-      assert has_element?(view, ~s([data-test="prompt-close"][aria-label="Cancel"]))
-
-      view |> element(~s([data-test="prompt-close"])) |> render_click()
-
-      assert open_prompt(view) == nil
-      assert outcome("c5") == :dismissed
-      assert {:ok, %{state: "cancelled"}} = Arca.PendingConfirmations.get(Context.actor(ctx), ref)
-      end_views()
-    end
-
     test "a request cancelled where this layer never heard of it is refused as cancelled on " <>
            "the next submit, and nothing new waits",
          %{view: view, ctx: ctx} do
@@ -1169,9 +1146,12 @@ defmodule PrismWeb.SystemLayerTest do
       assert_push_event(view, "system_layer:hop", %{layer: "system-layer", url: url, ref: ^ref})
       assert url =~ "/account/sign#"
       refute card_shown?(view)
+      # The page's other layers read here that this record needs no card.
+      assert has_element?(view, ~s(#system-layer[data-elsewhere="#{ref}"]))
 
       view |> layer() |> render_hook("not_opened", %{"ref" => ref})
       assert card_shown?(view)
+      assert has_element?(view, ~s(#system-layer[data-elsewhere=""]))
       assert has_element?(view, ~s([data-test="confirm-passkey"][phx-value-ref="#{ref}"]))
 
       # A change CYFR does not ship is shown first, its one button the proof.
@@ -1374,9 +1354,9 @@ defmodule PrismWeb.SystemLayerTest do
 
     # A person on a page that asks for changes through its layer and
     # repeats each once confirmed (`Asker`), in their own athanor.
-    defp asking_person(%{conn: conn}) do
+    defp asking_person(%{conn: conn} = tags) do
       user = test_user()
-      conn = log_in_user(conn, user)
+      conn = log_in_user(conn, user, Map.get(tags, :signed_in, []))
       athanor = seated_athanor()
 
       {:ok, view, _html} =
@@ -1904,38 +1884,34 @@ defmodule PrismWeb.SystemLayerTest do
       {{:audience, made.share.id}, "share.set_audience", args}
     end
 
-    defp put_away!(view) do
-      view |> element(~s([data-test="prompt-close"])) |> render_click()
-      assert open_prompt(view) == nil
-    end
-
     defp pressed_again!(view, {tag, tool, args}) do
       send(view.pid, {:ask, tag, tool, args})
       assert_receive {:asker, ^tag, :asked}, 2_000
       render(view)
     end
 
-    test "put away, it is drawn again when the press that asked for it is pressed again, " <>
-           "with no second record",
+    # On the CYFR app the device's own window asks for the proof, and the
+    # page draws no card of it.
+    @tag signed_in: [provider: "unlock"]
+    test "asked for in the device's own window, that window opens again when the press that " <>
+           "asked for it is pressed again, with no second record",
          %{view: view, ctx: ctx} do
       {tag, tool, args} = change = widening!(ctx)
       ref = asked!(view, ctx, tag, tool, args)
-      assert open_prompt(view) == Prompt.confirmation_id(ref)
+      assert_push_event(view, "system_layer:confirm_here", %{ref: ^ref})
 
-      put_away!(view)
       pressed_again!(view, change)
 
-      assert open_prompt(view) == Prompt.confirmation_id(ref)
-      assert render(view) =~ ~s(data-status="waiting")
+      assert_push_event(view, "system_layer:confirm_here", %{ref: ^ref})
+      assert open_prompt(view) == nil
       assert [%{ref: ^ref}] = open_records(ctx)
     end
 
-    test "put away and run out, it goes unread, and the press asks afresh",
+    @tag signed_in: [provider: "unlock"]
+    test "run out in the device's own window, it goes unread, and the press asks afresh",
          %{view: view, ctx: ctx} do
       {tag, tool, args} = change = widening!(ctx)
       ref = asked!(view, ctx, tag, tool, args)
-      prompt_id = Prompt.confirmation_id(ref)
-      put_away!(view)
 
       # Its record's time runs out, and the layer's own timer says so.
       past = DateTime.add(DateTime.utc_now(), -1)
@@ -1950,17 +1926,16 @@ defmodule PrismWeb.SystemLayerTest do
         expire: ref
       )
 
-      # Nothing of it is held to be brought back or read: neither the
-      # page's ask, which its expiry let go, nor the layer's card.
-      wait_until(fn -> not (page_state(view) =~ prompt_id) end, 2_000, "the card gone")
-      view |> layer() |> render_click("bring_back", %{})
+      # Nothing of it is held: neither the page's ask, which its expiry let
+      # go, nor the layer's record.
+      gone = Prompt.confirmation_id(ref)
+      wait_until(fn -> not (page_state(view) =~ gone) end, 2_000, "the ask gone")
       assert open_prompt(view) == nil
       refute render(view) =~ "expired"
 
-      # The press asks for a fresh record, and its card is drawn.
+      # The press asks for a fresh record.
       pressed_again!(view, change)
-      assert [fresh] = Enum.reject(open_records(ctx), &(&1.ref == ref))
-      assert open_prompt(view) == Prompt.confirmation_id(fresh.ref)
+      assert [_fresh] = Enum.reject(open_records(ctx), &(&1.ref == ref))
     end
 
     test "run out while it is on the screen, it says so", %{view: view, ctx: ctx} do
@@ -2225,30 +2200,24 @@ defmodule PrismWeb.SystemLayerTest do
       end_views()
     end
 
-    test "× puts it away deciding nothing: the record still waits, the layer's next read of " <>
-           "what waits passes over it, and the dock's press draws it again",
+    test "shown in the card of the layer beside it that asked, it leaves this one, which " <>
+           "still follows its record",
          %{view: view, ctx: ctx} do
-      ref = asked_elsewhere!(view, ctx, "put-away")
+      ref = asked_elsewhere!(view, ctx, "beside")
       prompt_id = Prompt.confirmation_id(ref)
 
-      view |> element(~s([data-test="prompt-close"])) |> render_click()
+      view |> layer() |> render_click("drawn_beside", %{"id" => prompt_id})
       assert open_prompt(view) == nil
       assert {:ok, %{state: "pending"}} = Arca.PendingConfirmations.get(Context.actor(ctx), ref)
 
-      # The layer reads what waits again, as at its grant's deadline: the
-      # card put away is passed over.
+      # The layer reads what waits again, as at its grant's deadline: no
+      # second card of it.
       Phoenix.LiveView.send_update(view.pid, PrismWeb.SystemLayer,
         id: "system-layer",
         listen: :ended
       )
 
       assert open_prompt(view) == nil
-
-      # The dock's press, which every layer's hook on the page hands on.
-      view |> layer() |> render_click("bring_back", %{})
-      assert open_prompt(view) == prompt_id
-      assert render(view) =~ ~s(data-status="pending")
-      assert has_element?(view, ~s([data-test="confirm-passkey"]))
       no_outcome(prompt_id)
       end_views()
     end
@@ -2416,58 +2385,6 @@ defmodule PrismWeb.SystemLayerTest do
       assert render(view) =~ "was closed or lost its connection. Ask for it again."
       {:ok, row} = Arca.PendingConfirmations.get(Context.actor(other), ref)
       assert row.state == "cancelled"
-      end_views()
-    end
-
-    test "put away in this tab, it is put away again when the hook hands its ref to a new layer; " <>
-           "the dock's press draws it",
-         %{conn: conn} do
-      user = test_user()
-      conn = log_in_user(conn, user)
-      athanor = seated_athanor()
-      other = other_session!(person_context(user, athanor))
-
-      refs =
-        for name <- ["away-one", "away-two"] do
-          assert {:error, {:confirmation_required, %{id: id}}} =
-                   PrismWeb.Ops.call_tool(other, "vault.create", %{
-                     "name" => "#{name}-#{System.unique_integer([:positive])}",
-                     "kind" => "api_key",
-                     "fields" => %{"KEY" => "x"},
-                     "destination" => %{"hosts" => ["api.example.com"]}
-                   })
-
-          Prima.Confirmation.ref(id)
-        end
-
-      # The new page's layer draws again what waits.
-      {:ok, view, _html} =
-        live_isolated(conn, Host,
-          session: view_session(%{"athanor_id" => athanor.id, "test" => self()})
-        )
-
-      assert open_prompt(view) in Enum.map(refs, &Prompt.confirmation_id/1)
-
-      # The tab's set, as the hook keeps it: both records, and one that
-      # has ended since.
-      view |> layer() |> render_click("hold_away", %{"refs" => ["ended-ref" | refs]})
-
-      held_away = fn ->
-        [_, away] = Regex.run(~r/data-away="([^"]*)"/, render(view))
-        Enum.sort(String.split(away))
-      end
-
-      assert open_prompt(view) == nil
-      assert held_away.() == Enum.sort(refs)
-
-      for ref <- refs do
-        assert {:ok, %{state: "pending"}} =
-                 Arca.PendingConfirmations.get(Context.actor(other), ref)
-      end
-
-      view |> layer() |> render_click("bring_back", %{})
-      assert open_prompt(view) in Enum.map(refs, &Prompt.confirmation_id/1)
-      assert held_away.() == []
       end_views()
     end
   end
@@ -3698,8 +3615,8 @@ defmodule PrismWeb.SystemLayerTest do
     end
 
     # A press to another page is no lost connection. The sentence is the one
-    # word the person gets, so it is drawn though they had put the card away.
-    test "left for another page, it is told of there, in front, though its card was put away",
+    # word the person gets.
+    test "left for another page, it is told of there, in the card that waited",
          %{conn: conn, ctx: ctx} do
       asking = page!(conn, "page-a", "/api-keys")
       _name = key_asked_on!(asking)
@@ -3708,8 +3625,6 @@ defmodule PrismWeb.SystemLayerTest do
 
       now = page!(conn, "page-a", "/webhooks")
       wait_until(fn -> has_element?(now, ~s([data-ref="#{ref}"])) end, 2_000, "its card")
-      now |> element(~s([data-test="prompt-close"])) |> render_click()
-      refute has_element?(now, ~s([data-ref="#{ref}"]))
 
       Sanctum.TestContext.prove!(ctx, ref)
       wait_until(fn -> render(now) =~ @nothing_changed end, 2_000, "the page saying so")
@@ -3981,7 +3896,12 @@ defmodule PrismWeb.SystemLayerTest do
         prompt(view, prompt)
         assert open_prompt(view) == id
         said = lines_of(view, ~s{#system-layer dd:has([data-test="said-by"])})
-        view |> element(~s(#system-layer [data-test="prompt-close"])) |> render_click()
+
+        Phoenix.LiveView.send_update(view.pid, PrismWeb.SystemLayer,
+          id: "system-layer",
+          withdraw: id
+        )
+
         said
       end
 
@@ -4008,26 +3928,24 @@ defmodule PrismWeb.SystemLayerTest do
           refute render(view) =~ "aria-describedby=\"system-layer-description\"", inspect(kind)
         end
 
-        # Every card draws the × in its header, named for what it does, and
-        # its no on its footer's left; here each is closed by its ×, which
-        # puts away what still waits.
-        away =
-          case kind do
-            :schedule_answer -> "Put away, and read it later"
-            kind when kind in [:confirmation, :question, :request] -> "Put away, and decide later"
-            _kind -> "Close"
-          end
-
-        assert has_element?(
-                 view,
-                 ~s([data-test="prompt-close"][aria-label="#{away}"][title="#{away}"])
-               ),
-               inspect(kind)
-
+        # A card ends by its buttons: its footer's left one is its no, and
+        # none draws an ×. Escape leaves one something waits on.
         assert has_element?(view, ~s([data-test="prompt-dismiss"], [data-test="request-refuse"])),
                inspect(kind)
 
-        view |> element(~s([data-test="prompt-close"])) |> render_click()
+        refute has_element?(view, ~s([data-test="prompt-close"])), inspect(kind)
+
+        waits = kind not in [:share, :ask]
+        by_browser = if waits, do: "none", else: "closerequest"
+        assert has_element?(view, ~s(dialog[closedby="#{by_browser}"])), inspect(kind)
+        view |> layer() |> render_click("escape", %{"id" => prompt.id})
+        assert open_prompt(view) == if(waits, do: prompt.id), inspect(kind)
+
+        Phoenix.LiveView.send_update(view.pid, PrismWeb.SystemLayer,
+          id: "system-layer",
+          withdraw: prompt.id
+        )
+
         assert open_prompt(view) == nil, inspect(kind)
       end
     end
@@ -4067,11 +3985,11 @@ defmodule PrismWeb.SystemLayerTest do
       assert open_prompt(view) == nil
     end
 
-    test "Cancel and × close it, and send the page nothing", %{view: view} do
-      for close <- ["prompt-dismiss", "prompt-close"] do
+    test "Cancel and Escape close it, and send the page nothing", %{view: view} do
+      for close <- ["dismiss", "escape"] do
         prompt = page_ask(view.pid)
         prompt(view, prompt)
-        view |> element(~s([data-test="#{close}"])) |> render_click()
+        view |> layer() |> render_click(close, %{"id" => prompt.id})
         assert open_prompt(view) == nil, close
         refute_received {:host, {:system_layer_ask, _event, _params}}, close
       end

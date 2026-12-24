@@ -79,6 +79,9 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
   @answered [:cyfr, :sanctum, :question, :answered]
 
+  # What a card offers while somebody waits, for a caller CYFR knows.
+  @known ~w(allow_once allow_minutes_this_caller allow_always_this_caller)
+
   setup %{conn: conn} do
     Q.isolate!()
     Sanctum.Test.Newcomers.directory!()
@@ -167,6 +170,14 @@ defmodule PrismWeb.SystemLayerQuestionTest do
   end
 
   defp view_context(view), do: :sys.get_state(view.pid).socket.assigns.context
+
+  defp deny(view), do: view |> element(~s([data-test="prompt-dismiss"])) |> render_click()
+
+  defp allow_for(view, minutes) do
+    view
+    |> form("#system-layer form:has([data-test=question-minutes])", %{"minutes" => minutes})
+    |> render_submit()
+  end
 
   defp choose(view, choice) do
     view |> element(~s([data-test="question-choice"][data-choice="#{choice}"])) |> render_click()
@@ -277,7 +288,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
                )
 
         assert has_element?(view, ~s([data-test="question-operation"]), "DROP TABLE users;")
-        assert length(find(render(view), ~s([data-test="question-choice"]))) == 2
+        assert length(find(render(view), ~s([data-test="question-choice"]))) == 3
       end
 
       # A screen opened while it waits reads it at its first open.
@@ -301,8 +312,8 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end_views()
     end
 
-    test "asks Allow this? in one group named for the caller, this time only or always, " <>
-           "draws every answer alike, side by side, and wraps its line at a word",
+    test "asks Allow this? in one group named for the caller, this time only, for minutes or " <>
+           "always, draws every answer alike, side by side, and wraps its line at a word",
          setup do
       view = screen!(setup)
       {_run, ref} = Q.open!(setup.ctx, setup.reagent)
@@ -316,16 +327,24 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
       [fieldset] = find(html, ~s(fieldset[data-test="question-caller-row"]))
       assert fieldset |> find("legend") |> hd() |> label.() == "For you"
-      assert fieldset |> find("button") |> Enum.map(label) == ["This time only", "Always"]
+
+      assert fieldset |> find("button") |> Enum.map(label) ==
+               ["This time only", "For the next", "Always"]
+
+      # The middle one's number is the person's to change, beside its button.
+      assert has_element?(view, ~s{form:has([data-test="question-minutes"])}, "minutes")
 
       # No card offers an answer for every caller.
       refute has_element?(view, ~s([data-test="question-any-caller"]))
       refute render(view) =~ "allow_always_any_caller"
 
-      # No answer is the filled one: the lasting one is no default.
+      # No answer is the filled one: the lasting one is no default. They
+      # differ in their place in the row alone.
       buttons = find(html, ~s([data-test="question-choice"]))
+      placing = [" rounded-r-none", " only:col-span-2"]
       classes = Enum.map(buttons, &hd(LazyHTML.attribute(&1, "class")))
-      assert length(classes) == 2
+      classes = Enum.map(classes, &String.replace(&1, placing, ""))
+      assert length(classes) == 3
       refute Enum.any?(classes, &(&1 =~ "bg-accent-primary"))
       assert classes |> Enum.uniq() |> length() == 1
       assert hd(classes) =~ "min-h-11"
@@ -417,7 +436,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end_views()
     end
 
-    test "takes focus on its sentence, then Tab to the cross, Details, its operation and the groups",
+    test "takes focus on its sentence, then Tab to Details, its operation and the groups",
          setup do
       view = screen!(setup)
       {_run, ref} = Q.open!(setup.ctx, setup.reagent)
@@ -427,14 +446,20 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       # browser half focuses first, then each stop.
       stops =
         render(view)
-        |> find("#system-layer-dialog :is(button, summary, [tabindex])")
+        |> find("#system-layer-dialog :is(button, summary, input[type=number], [tabindex])")
         |> Enum.map(&(List.first(LazyHTML.attribute(&1, "data-test")) || hd(LazyHTML.tag(&1))))
 
-      assert ["h2", "prompt-close", "summary", "question-block", "question-choice" | rest] =
-               stops
+      assert stops == [
+               "h2",
+               "summary",
+               "question-block",
+               "question-choice",
+               "question-choice",
+               "question-minutes",
+               "question-choice",
+               "prompt-dismiss"
+             ]
 
-      assert {choices, ["prompt-dismiss"]} = Enum.split_while(rest, &(&1 == "question-choice"))
-      assert Enum.uniq(choices) == ["question-choice"]
       end_views()
     end
 
@@ -498,22 +523,20 @@ defmodule PrismWeb.SystemLayerQuestionTest do
          setup do
       view = screen!(setup)
 
-      known = ~w(allow_once allow_always_this_caller)
-
       # Each caller: its full words (Details), its name in the sentence and
       # in its group (italic), the sentence, and its row.
       for {caller, words, name, group_word, headline, row} <- [
-            {"person", "you", nil, nil, "You are trying to use tables to delete a table", known},
+            {"person", "you", nil, nil, "You are trying to use tables to delete a table", @known},
             {"agent:aqua", "the assistant aqua", "aqua", "aqua",
-             "aqua is trying to use tables to delete a table", known},
+             "aqua is trying to use tables to delete a table", @known},
             {"tincture:local.board", "the tincture local.board", "board", "board",
-             "board is trying to use tables to delete a table", known},
+             "board is trying to use tables to delete a table", @known},
             # A publisher may hold dots; the app's own name never does.
             {"tincture:stripe.com.q-asker", "the tincture stripe.com.q-asker", "q-asker",
-             "q-asker", "q-asker is trying to use tables to delete a table", known},
+             "q-asker", "q-asker is trying to use tables to delete a table", @known},
             {"device:pcl_0123456789abcdef", "a paired device (…abcdef)",
              "A paired device (…abcdef)", "a paired device (…abcdef)",
-             "A paired device (…abcdef) is trying to use tables to delete a table", known},
+             "A paired device (…abcdef) is trying to use tables to delete a table", @known},
             {"unknown", "someone CYFR does not know", "Someone CYFR does not know",
              "someone CYFR does not know",
              "Someone CYFR does not know is trying to use tables to delete a table",
@@ -636,7 +659,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       refute render(view) =~ "Nobody was watching"
       assert offered(view) == ["allow_always_this_caller"]
 
-      # A left question outlives its run: no, once, puts it away.
+      # A left question outlives its run: no, once, ends it.
       {:ok, no} = Prima.Question.Answer.decode(%{"effect" => "deny", "lasts" => "once"})
       assert {:ok, _denied} = Sanctum.Questions.answer(setup.ctx, ref, no)
       wait_until(fn -> open_prompt(view) == nil end, 2_000, "the card gone")
@@ -1059,7 +1082,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       shows!(view, Prompt.question_id(ref))
       html = render(view)
       assert html =~ "&lt;button data-test=&quot;question-choice&quot;"
-      assert length(find(html, ~s([data-test="question-choice"]))) == 2
+      assert length(find(html, ~s([data-test="question-choice"]))) == 3
       assert length(find(html, ~s([data-test="question-choices"]))) == 1
       [block] = find(html, ~s([data-test="question-block"]))
       assert LazyHTML.text(block) =~ ~s(<button data-test="question-choice")
@@ -1207,7 +1230,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       shows!(view, id)
 
       for choice <-
-            ~w(allow_hour_this_caller allow_always_this_caller deny_always_this_caller deny_once
+            ~w(allow_minutes_this_caller allow_always_this_caller deny_always_this_caller deny_once
                allow_always_any_caller) do
         view
         |> with_target("#system-layer")
@@ -1364,36 +1387,84 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end_views()
     end
 
-    # The × in the card's header puts it away as Escape does: what the
-    # reagent asks still waits, answered nowhere, and the dock's press
-    # draws the card again. Its footer's "Don't allow" is that answer, once.
-    test "× puts the card away answering nothing; Don't allow answers once", setup do
+    test "Escape leaves a question on its card; Don't allow on one page ends it on every other",
+         setup do
+      [here, _there] = views = [screen!(setup), screen!(setup)]
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
+      id = Prompt.question_id(ref)
+      for view <- views, do: shows!(view, id)
+
+      here |> with_target("#system-layer") |> render_click("escape", %{"id" => id})
+      refute_receive {:answered, ^ref}, 200
+      assert Q.row(setup.ctx, ref).state == "open"
+      for view <- views, do: assert(open_prompt(view) == id)
+
+      deny(here)
+      assert_receive {:answered, ^ref}
+      assert Q.row(setup.ctx, ref).state == "denied"
+      for view <- views, do: shows!(view, nil, "no card")
+
+      # Gone for good: a page opened now has no card either.
+      assert open_prompt(screen!(setup)) == nil
+      end_views()
+    end
+
+    test "a yes for some minutes lets the same call through with no card, and it asks again " <>
+           "once they are over",
+         setup do
       view = screen!(setup)
       {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       id = Prompt.question_id(ref)
       shows!(view, id)
+      assert has_element?(view, ~s([data-test="question-minutes"][value="10"]))
 
-      assert has_element?(
-               view,
-               ~s([data-test="prompt-close"][aria-label="Put away, and decide later"])
-             )
+      # No whole number of minutes within a day: said, and nothing answered.
+      for minutes <- ["", "0", "1441", "2.5", "-3"] do
+        allow_for(view, minutes)
 
-      view |> element(~s([data-test="prompt-close"])) |> render_click()
-      refute_receive {:answered, ^ref}, 200
-      assert Q.row(setup.ctx, ref).state == "open"
-      assert open_prompt(view) == nil
-      refute_received {:host, {:system_layer, ^id, _outcome}}
+        assert has_element?(
+                 view,
+                 ~s([data-test="question-said"]),
+                 "Enter a whole number of minutes, from 1 to 1440."
+               ),
+               minutes
 
-      view |> with_target("#system-layer") |> render_click("bring_back", %{})
-      assert open_prompt(view) == id
+        assert Q.row(setup.ctx, ref).state == "open"
+      end
 
-      assert has_element?(view, ~s([data-test="prompt-dismiss"]), "Don't allow")
-      view |> element(~s([data-test="prompt-dismiss"])) |> render_click()
+      before = DateTime.utc_now()
+      allow_for(view, "45")
       assert_receive {:answered, ^ref}
-      assert Q.row(setup.ctx, ref).state == "denied"
-      assert Q.standing(setup.ctx) == []
-      assert_receive {:host, {:system_layer, ^id, :dismissed}}
       assert open_prompt(view) == nil
+
+      assert [%{effect: "allow", caller: "person", until: until} = standing] =
+               Q.standing(setup.ctx)
+
+      assert_in_delta DateTime.diff(until, before), 45 * 60, 5
+
+      ask = fn ->
+        Sanctum.Questions.ask(
+          %{setup.ctx | origin: :interactive},
+          Q.run!(setup.ctx, setup.reagent),
+          1,
+          Q.request()
+        )
+      end
+
+      assert {:answer, :allowed} = ask.()
+      render(view)
+      assert open_prompt(view) == nil
+
+      import Ecto.Query
+
+      {1, _} =
+        Arca.Repo.update_all(
+          from(a in Arca.Schemas.QuestionAnswer, where: a.id == ^standing.id),
+          set: [until: DateTime.add(DateTime.utc_now(), -1, :second)]
+        )
+
+      assert {:pending, _asked} = ask.()
+      wait_until(fn -> open_prompt(view) not in [nil, id] end, 2_000, "a new card")
       end_views()
     end
   end
@@ -1404,7 +1475,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
   describe "read again in place" do
     # The store alone holds a question's state: the layer reads it again
-    # whenever it may have changed, and a card put away keeps its mark.
+    # whenever it may have changed.
     for {how, set_down} <- [
           {"paused on a call whose outcome is unknown", :pause},
           {"set down paused after its runner died", :recovered}
@@ -1470,60 +1541,6 @@ defmodule PrismWeb.SystemLayerQuestionTest do
           :recovered ->
             Aqua.Tape.pause_recovered(ctx, turn, "Paused.")
         end
-    end
-
-    test "a card put away stays away when its run ends past its deadline, read again as left",
-         setup do
-      import Ecto.Query
-
-      view = screen!(setup)
-      {run, ref} = Q.open!(setup.ctx, setup.reagent)
-      id = Prompt.question_id(ref)
-      shows!(view, id)
-
-      view |> element(~s([data-test="prompt-close"])) |> render_click()
-      assert open_prompt(view) == nil
-
-      # The run's deadline passes and the run ends: its question is left,
-      # waiting for always or no, announced expired and then opened.
-      past = DateTime.add(DateTime.utc_now(), -1, :second)
-
-      {1, _} =
-        Arca.Repo.update_all(from(q in Arca.Schemas.Question, where: q.ref == ^ref),
-          set: [deadline: past]
-        )
-
-      {:ok, %{closed_questions: [%{state: "left"}] = closed}} =
-        Arca.Execution.record_end(
-          Prima.Actor.in_athanor(setup.ctx.instance, setup.ctx.athanor_id),
-          run.execution_id,
-          "failed",
-          %{completed_at: DateTime.utc_now(), duration_ms: 1},
-          run.attempt_id,
-          grant: :stored,
-          verify: fn _grant -> :ok end
-        )
-
-      :ok = Opus.Record.questions_ended(setup.ctx.instance, setup.ctx.athanor_id, closed)
-
-      wait_until(
-        fn ->
-          match?(
-            %{current: nil, queue: [%{id: ^id, away: true, subject: %{state: "left"}}]},
-            layer_assigns(view)
-          )
-        end,
-        2_000,
-        "the card read again as left, still away"
-      )
-
-      assert open_prompt(view) == nil
-
-      # The dock's press draws it again, as the store holds it now.
-      view |> with_target("#system-layer") |> render_click("bring_back", %{})
-      shows!(view, id)
-      assert has_element?(view, ~s([data-test="question"][data-state="left"]))
-      end_views()
     end
 
     test "a held card whose selected entry is deleted drops it, says so and offers it no more; " <>
@@ -1671,7 +1688,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
           }
         })
 
-      assert Question.offered(prompt) == ["allow_once", "allow_always_this_caller"]
+      assert Question.offered(prompt) == @known
       unread = Map.put(prompt, :unread, true)
       assert Question.offered(unread) == []
 
@@ -1679,8 +1696,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
                "CYFR could not read this question again, so it offers no answer until it can."
 
       # A read that answers replaces the card, and it offers again.
-      assert Question.offered(Question.reconcile(unread, prompt)) ==
-               ["allow_once", "allow_always_this_caller"]
+      assert Question.offered(Question.reconcile(unread, prompt)) == @known
     end
   end
 
@@ -1692,6 +1708,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     # the person selected and the read still offers.
     @key_line "credential key api.example.com"
     @once "allow_once"
+    @minutes "allow_minutes_this_caller"
     @always "allow_always_this_caller"
 
     defp ask_for_key!(setup, connection) do
@@ -1720,11 +1737,15 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       |> render_click("question_answer", %{"id" => Prompt.question_id(ref), "choice" => choice})
     end
 
-    defp click_top(view),
-      do: view |> with_target("#system-layer") |> render_click("bring_back", %{})
+    # The layer reads what waits again, as at its grant's deadline.
+    defp read_again(view) do
+      Phoenix.LiveView.send_update(view.pid, PrismWeb.SystemLayer,
+        id: "system-layer",
+        listen: :ended
+      )
 
-    defp hand_back(view, refs),
-      do: view |> with_target("#system-layer") |> render_click("hold_away", %{"refs" => refs})
+      render(view)
+    end
 
     defp radio(value), do: ~s([data-test="question-entry"][data-entry="#{value}"])
     defp chosen(value), do: radio(value) <> ~s([aria-checked="true"])
@@ -1733,17 +1754,6 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       do: not has_element?(view, ~s([data-test="question-entry"][aria-checked="true"]))
 
     defp select_entry(view, value), do: view |> element(radio(value)) |> render_click()
-    defp put_away(view), do: view |> element(~s([data-test="prompt-close"])) |> render_click()
-    defp deny(view), do: view |> element(~s([data-test="prompt-dismiss"])) |> render_click()
-
-    defp away_refs(view),
-      do:
-        view
-        |> render()
-        |> find("#system-layer")
-        |> hd()
-        |> LazyHTML.attribute("data-away")
-        |> hd()
 
     defp standing_entries(ctx),
       do: Enum.map(Q.standing(ctx, "mailer"), &{&1.vault_entry_id, &1.share_id})
@@ -1776,11 +1786,10 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
     # A new layer whose first read fails, handed the tab's set; reads
     # answer again once it is made.
-    defp failed_mount!(setup, refs) do
+    defp failed_mount!(setup) do
       restore = failing_reads!()
       assert {:error, _unread} = Sanctum.Questions.pending(setup.ctx)
       view = screen!(setup)
-      hand_back(view, refs)
       assert open_prompt(view) == nil
       restore.()
       view
@@ -1807,7 +1816,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       refute_received :answer_dispatched
 
       select_entry(view, entry_value(b))
-      assert offered(view) == [@once, @always]
+      assert offered(view) == [@once, @minutes, @always]
       choose(view, @always)
       assert_receive {:answered, ^ref}
       assert {b.id, nil} in standing_entries(setup.ctx)
@@ -1828,7 +1837,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       assert Q.row(setup.ctx, ref).state == "open"
 
       select_entry(view, entry_value(left))
-      assert offered(view) == [@once, @always]
+      assert offered(view) == [@once, @minutes, @always]
       choose(view, @always)
       assert_receive {:answered, ^ref}
       assert standing_entries(setup.ctx) == [{left.id, nil}]
@@ -2002,31 +2011,6 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end_views()
     end
 
-    test "a card put away and brought back by the dock's press still selects nothing; a new selection works",
-         setup do
-      gone = key_entry!(setup.ctx, "gone")
-      kept = key_entry!(setup.ctx, "kept")
-      _other = key_entry!(setup.ctx, "other")
-      {view, _run, ref} = ask_for_key!(setup, "gone")
-      put_away(view)
-      assert {:ok, _took} = Sanctum.Vault.delete(setup.ctx, gone.id)
-
-      wait_until(
-        fn -> match?(%{queue: [%{away: true, choice: %{entry: nil}}]}, layer_assigns(view)) end,
-        2_000,
-        "away and dropped"
-      )
-
-      click_top(view)
-      assert none_chosen?(view)
-      assert offered(view) == []
-      select_entry(view, entry_value(kept))
-      choose(view, @always)
-      assert_receive {:answered, ^ref}
-      assert standing_entries(setup.ctx) == [{kept.id, nil}]
-      end_views()
-    end
-
     test "a selection survives a refusal just after the deadline, and Always on the left card stores it",
          setup do
       _a = key_entry!(setup.ctx, "a")
@@ -2057,7 +2041,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         _b = key_entry!(setup.ctx, "b")
         {view, _run, ref} = ask_for_key!(setup, "a")
         c = key_entry!(setup.ctx, "c")
-        click_top(view)
+        read_again(view)
         select_entry(view, entry_value(c))
         past_deadline(ref)
 
@@ -2215,8 +2199,8 @@ defmodule PrismWeb.SystemLayerQuestionTest do
              )
 
       _reagent = Q.reagent!(setup.ctx, "tables", "1.0.1")
-      click_top(view)
-      assert offered(view) == [@once, @always]
+      read_again(view)
+      assert offered(view) == [@once, @minutes, @always]
 
       past_deadline(ref)
       Q.end!(setup.ctx, run, :expired, "failed")
@@ -2234,7 +2218,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       {view, _run, ref} = ask_for_key!(setup, "original")
       restore = failing_reads!()
       assert {:error, _unread} = Sanctum.Questions.pending(setup.ctx, ref)
-      click_top(view)
+      read_again(view)
       assert has_element?(view, ~s([data-test="question-unread"]))
       assert offered(view) == []
       refute has_element?(view, ~s([data-test="prompt-dismiss"]))
@@ -2251,49 +2235,16 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       restore.()
       view |> element(~s([data-test="question-read-again"])) |> render_click()
       refute has_element?(view, ~s([data-test="question-unread"]))
-      assert offered(view) == [@once, @always]
+      assert offered(view) == [@once, @minutes, @always]
       assert has_element?(view, ~s([data-test="prompt-dismiss"]), "Don't allow")
       end_views()
     end
 
-    test "a card the tab put away stays away through a new layer whose first read fails, and " <>
-           "through the layer after it",
-         setup do
+    test "a page whose first read failed draws the card at its next", setup do
       _entry = key_entry!(setup.ctx, "mine")
-      {old_view, _run, ref} = ask_for_key!(setup, "mine")
-      put_away(old_view)
-      assert away_refs(old_view) == ref
-
-      # The middle layer draws nothing yet still carries the tab's set.
-      middle = failed_mount!(setup, [ref])
-      assert away_refs(middle) == ref
-
-      next = screen!(setup)
-      hand_back(next, String.split(away_refs(middle)))
-      assert open_prompt(next) == nil
-      assert away_refs(next) == ref
-
-      # The middle layer's stream reopens and reads what waits: drawn away.
-      listener = layer_assigns(middle).listening.pid
-      send(listener, {PrismWeb.SystemLayer.Listener, :deadline})
-
-      wait_until(
-        fn -> match?(%{queue: [%{away: true}]}, layer_assigns(middle)) end,
-        2_000,
-        "drawn away"
-      )
-
-      assert open_prompt(middle) == nil
-      end_views()
-    end
-
-    test "after a first read that failed, the dock's first press draws the card put away",
-         setup do
-      _entry = key_entry!(setup.ctx, "mine")
-      {old_view, _run, ref} = ask_for_key!(setup, "mine")
-      put_away(old_view)
-      view = failed_mount!(setup, [ref])
-      click_top(view)
+      {_view, _run, ref} = ask_for_key!(setup, "mine")
+      view = failed_mount!(setup)
+      read_again(view)
       assert open_prompt(view) == Prompt.question_id(ref)
       end_views()
     end
@@ -2310,7 +2261,6 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
       reloaded = screen!(setup)
       shows!(reloaded, Prompt.question_id(ref))
-      hand_back(reloaded, [])
       assert none_chosen?(reloaded)
       assert offered(reloaded) == []
       send_choice(reloaded, ref, @always)
@@ -2365,7 +2315,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     test "each answer is reported once, wherever it was given; expired or withdrawn nothing",
          setup do
       view = screen!(setup)
-      once = PrismWeb.SystemLayer.Question.answer("allow_once")
+      {:ok, once} = PrismWeb.SystemLayer.Question.answer("allow_once")
 
       answer_elsewhere = fn ref ->
         assert {:ok, _answered} =
@@ -2565,7 +2515,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
                "api.example.com"
              )
 
-      assert offered(view) == ["allow_once", "allow_always_this_caller"]
+      assert offered(view) == @known
       refute has_element?(view, ~s([data-test="question-entries"]))
       end_views()
     end
@@ -3059,7 +3009,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       prompt
     end
 
-    # Under Always, one line: for whom, what it covers, how wide, and where
+    # Under the answers that last, one line: for whom, what it covers, how wide, and where
     # it is taken back; with more than one key allowed, no promise that a
     # later call goes through.
     test "a card that offers Always says in one line what it covers and where to take it back" do
@@ -3071,7 +3021,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         "Take it back in the Compendium, in Settings: #{name}, then Run #{name}, under Permissions."
       end
 
-      you = "Always: when you start it yourself, "
+      you = "when you start it yourself, "
 
       for {line, name, entries, covers, back} <- [
             {"storage read data/", "files", [],
@@ -3095,12 +3045,12 @@ defmodule PrismWeb.SystemLayerQuestionTest do
              you <> "tables may do this action, on anything, without asking.",
              on_page.("tables")},
             {"tool notes.pin", "aqua", [],
-             "Always: Aqua and its crew may use notes.pin, whatever the details, without asking.",
+             "Aqua and its crew may use notes.pin, whatever the details, without asking.",
              "Take it back under Tool Permissions on Aqua's page, in Settings."}
           ],
-          state <- ["open", "left"] do
+          {state, lasting} <- [{"open", "For those minutes, or always: "}, {"left", "Always: "}] do
         assert choices_line(lined(line, name, state: state, entries: entries)) ==
-                 covers <> " " <> back
+                 lasting <> covers <> " " <> back
       end
     end
 
@@ -3150,7 +3100,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         assert choices_line(
                  lined("http wttr.in", "http", caller: caller, caller_name: caller_name)
                ) =~
-                 "Always: #{whose}, http may read from and send to wttr.in without asking."
+                 "always: #{whose}, http may read from and send to wttr.in without asking."
       end
     end
 
@@ -3230,8 +3180,8 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       assert has_element?(
                view,
                ~s([data-test="question-at-zero"]),
-               "If the time runs out, the work stops and this card no longer offers " <>
-                 ~s("This time only".)
+               "If the time runs out, the work stops and this card then offers no more than " <>
+                 ~s("Always".)
              )
 
       end_views()

@@ -29,7 +29,7 @@ defmodule PrismWeb.SystemLayer.Hook do
   view named as it asked, and runs as that event (`handle_event/3`).
 
   A page a card opens (`{:system_layer_page, path}`) is moved to from
-  here, once the card is put away.
+  here, once the card has ended.
 
   A page that lost its connection and came back takes up the changes it
   still waits on (`PrismWeb.SystemLayer.returned/1`) as it mounts.

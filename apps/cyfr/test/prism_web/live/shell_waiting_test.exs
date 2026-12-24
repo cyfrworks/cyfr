@@ -5,10 +5,7 @@ defmodule PrismWeb.ShellWaitingTest do
   @moduledoc """
   What waits for the person, as the shell counts it
   (`PrismWeb.ShellLive.Waiting`) and the dock tells it
-  (`PrismWeb.CanvasLive`): the confirmations, questions and frames'
-  requests that wait for their answer, read again at the count's press,
-  whenever the attention stream says one moved and under a new grant at
-  the old one's deadline; the files offered to them; a passkey that waits
+  (`PrismWeb.CanvasLive`): the files offered to them; a passkey that waits
   to be added; a newer version of the canvas their threads are drawn on;
   and the fallen canvas's notice. While any of them stands
   the dock stands and does not hide, whatever is open and whatever the
@@ -244,55 +241,6 @@ defmodule PrismWeb.ShellWaitingTest do
 
   # ---- what waits -----------------------------------------------------------
 
-  # A frame's request of the person, held by this process as a shell holds
-  # it: one more that waits for their answer.
-  defp asked!(ctx) do
-    request = "req-#{System.unique_integer([:positive])}"
-    :ok = Cyfr.Requests.open(ctx, request, "vault.list")
-    request
-  end
-
-  defp counted!(view, count) do
-    wait_until(
-      fn -> render(view) =~ ~r/#{count} waiting\s*</ end,
-      5_000,
-      "#{count} counted as waiting"
-    )
-  end
-
-  defp none!(view) do
-    wait_until(
-      fn -> render(view) && not has_element?(view, "#answers-waiting") end,
-      5_000,
-      "the count hidden at none"
-    )
-  end
-
-  # A credential another browser of the person's asks for: a confirmation
-  # that waits for them. Answers that browser's caller and the
-  # confirmation's id.
-  defp confirmation!(ctx, name) do
-    {:ok, session} = Sanctum.TestContext.create_session(%{ctx | provider: "github"})
-
-    {:ok, other} =
-      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
-        focus: ctx.athanor_id,
-        refresh: false,
-        entry: :loopback,
-        via: :screen
-      )
-
-    assert {:error, {:confirmation_required, %{id: id}}} =
-             PrismWeb.Ops.call_tool(other, "vault.create", %{
-               "name" => "#{name}-#{System.unique_integer([:positive])}",
-               "kind" => "api_key",
-               "fields" => %{"KEY" => "x"},
-               "destination" => %{"hosts" => ["api.example.com"]}
-             })
-
-    {other, id}
-  end
-
   # Sam, who shares a thread with the person and holds `names` under
   # `data/`: an offer between them may be made. Answers Sam's context.
   defp sam!(user, names) do
@@ -319,6 +267,24 @@ defmodule PrismWeb.ShellWaitingTest do
       })
 
     offer_id
+  end
+
+  # One offer from Sam, which waits until the person declines it
+  # (`declined!/3`).
+  defp offered!(user) do
+    sam = sam!(user, ["a.txt"])
+    offer!(sam, user, ["data/a.txt"])
+  end
+
+  defp waits!(view) do
+    settle!(view, fn -> has_element?(view, "#file-offers") end)
+  end
+
+  defp declined!(view, ctx, offer) do
+    {:ok, %{status: "declined"}} =
+      Sanctum.Gate.call_external("file", ctx, %{"action" => "decline", "offer_id" => offer})
+
+    settle!(view, fn -> not has_element?(view, "#file-offers") end)
   end
 
   # A passkey the account pages made in a browser for the account
@@ -361,20 +327,19 @@ defmodule PrismWeb.ShellWaitingTest do
       view = shell!(conn)
       refute has_element?(view, "#canvas-dock")
 
-      request = asked!(ctx)
-      counted!(view, 1)
+      offer = offered!(user)
+      waits!(view)
 
       assert has_element?(view, @stands)
       refute has_element?(view, @hides)
 
       assert has_element?(
                view,
-               ~s(#canvas-dock #canvas-dock-waits[role="group"][aria-label="Waiting for you"] #answers-waiting),
-               "1 waiting"
+               ~s(#canvas-dock #canvas-dock-waits[role="group"][aria-label="Waiting for you"] #file-offers),
+               "1 file offer"
              )
 
-      :ok = Cyfr.Requests.decide(ctx.instance, request, :resolved)
-      none!(view)
+      declined!(view, ctx, offer)
       refute has_element?(view, "#canvas-dock")
     end
 
@@ -394,13 +359,12 @@ defmodule PrismWeb.ShellWaitingTest do
       refute has_element?(view, "#canvas-dock[data-canvas-waits]")
 
       mine = person(user, athanor)
-      request = asked!(mine)
-      counted!(view, 1)
+      offer = offered!(user)
+      waits!(view)
       assert has_element?(view, @stands)
       refute has_element?(view, @hides)
 
-      :ok = Cyfr.Requests.decide(mine.instance, request, :resolved)
-      none!(view)
+      declined!(view, mine, offer)
       assert has_element?(view, ~s(#canvas-dock[data-canvas-autohide="true"]))
       refute has_element?(view, "#canvas-dock[data-canvas-waits]")
     end
@@ -419,120 +383,15 @@ defmodule PrismWeb.ShellWaitingTest do
       refute has_element?(view, "#canvas-dock[data-canvas-waits]")
 
       mine = person(user, athanor)
-      request = asked!(mine)
-      counted!(view, 1)
+      offer = offered!(user)
+      waits!(view)
       assert has_element?(view, @stands)
       refute has_element?(view, @hides)
       # What waits is told after the open tinctures, in the one dock.
       assert has_element?(view, ~s(#canvas-dock [data-canvas-dock-app]))
 
-      :ok = Cyfr.Requests.decide(mine.instance, request, :resolved)
-      none!(view)
+      declined!(view, mine, offer)
       assert has_element?(view, ~s(#canvas-dock[data-canvas-autohide="true"]))
-    end
-  end
-
-  describe "the count of what waits for an answer" do
-    test "shows while a confirmation, a reagent's question or a frame's request waits for " <>
-           "the person, hides at none, and its press brings back what the page's layers put away",
-         %{conn: conn, user: user, athanor: athanor} do
-      Cyfr.Test.QuestionFixtures.isolate!()
-      ctx = person(user, athanor)
-      view = shell!(conn)
-      refute has_element?(view, "#answers-waiting")
-
-      {other, id} = confirmation!(ctx, "counted")
-      counted!(view, 1)
-
-      # A reagent's question to the person.
-      reagent = Cyfr.Test.QuestionFixtures.reagent!(ctx)
-      {run, _ref} = Cyfr.Test.QuestionFixtures.open!(ctx, reagent)
-      counted!(view, 2)
-
-      request = asked!(ctx)
-      counted!(view, 3)
-
-      # Its press is the page's own: every system layer on it hears it,
-      # and the shell reads the count again.
-      press = view |> element("#answers-waiting") |> render()
-      assert press =~ "cyfr:bring-back"
-      assert press =~ "count_answers"
-
-      :ok = Cyfr.Requests.decide(ctx.instance, request, :resolved)
-      counted!(view, 2)
-
-      _closed = Cyfr.Test.QuestionFixtures.end!(ctx, run, :withdrawn)
-      counted!(view, 1)
-
-      {:ok, _cancelled} =
-        PrismWeb.Ops.call_tool(other, "confirmation.cancel", %{
-          "ref" => Prima.Confirmation.ref(id)
-        })
-
-      none!(view)
-    end
-
-    test "its press reads it again: a confirmation that expired untold leaves it",
-         %{conn: conn, user: user, athanor: athanor} do
-      ctx = person(user, athanor)
-      view = shell!(conn)
-      {_other, id} = confirmation!(ctx, "expiring")
-      counted!(view, 1)
-
-      # It expires, and nothing tells the shell: its asker never repeats.
-      ref = Prima.Confirmation.ref(id)
-
-      {1, _} =
-        Arca.Repo.update_all(
-          from(c in Arca.Schemas.PendingConfirmation, where: c.ref == ^ref),
-          set: [expires_at: DateTime.add(DateTime.utc_now(), -60, :second)]
-        )
-
-      :sys.get_state(view.pid)
-      assert has_element?(view, "#answers-waiting", "1 waiting")
-
-      view |> element("#answers-waiting") |> render_click()
-      refute has_element?(view, "#answers-waiting")
-      refute has_element?(view, "#canvas-dock")
-    end
-
-    # A confirmation the person proved waits for its asker alone: a command
-    # line that exited never repeats it. Nothing of it waits for the
-    # person, so the count drops it, and its press has nothing to open.
-    test "a confirmation the person confirmed leaves it, though its asker never repeats",
-         %{conn: conn, user: user, athanor: athanor} do
-      ctx = person(user, athanor)
-      view = shell!(conn)
-      {_other, id} = confirmation!(ctx, "proven")
-      counted!(view, 1)
-
-      Sanctum.TestContext.prove!(ctx, id)
-      none!(view)
-
-      # Read again, as the press reads it: still none.
-      render_hook(view, "count_answers", %{})
-      refute has_element?(view, "#answers-waiting")
-    end
-
-    test "is heard under a new grant at the old one's deadline; a grant already left changes nothing",
-         %{conn: conn, user: user, athanor: athanor} do
-      ctx = person(user, athanor)
-      view = shell!(conn)
-      %{grant: first} = assigns(view).hearing
-
-      send(view.pid, {:hear_answers, "grant-left-before"})
-      assert assigns(view).hearing.grant.grant_id == first.grant_id
-
-      # What the timer set at the grant's opening sends at its deadline.
-      send(view.pid, {:hear_answers, first.grant_id})
-      %{grant: second} = assigns(view).hearing
-      refute second.grant_id == first.grant_id
-
-      # What moves after it is heard under the new grant.
-      request = asked!(ctx)
-      counted!(view, 1)
-      :ok = Cyfr.Requests.decide(ctx.instance, request, :resolved)
-      none!(view)
     end
   end
 
@@ -980,7 +839,6 @@ defmodule PrismWeb.ShellWaitingTest do
 
       assert noticed?(view, "Canvas did not start")
       refute has_element?(view, @hides)
-      refute has_element?(view, "#answers-waiting")
     end
 
     test "says a canvas whose frame died stopped",

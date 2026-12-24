@@ -801,7 +801,7 @@ async function shareCardAt390(page, vault, entryId, threadId) {
       right: named.getBoundingClientRect().right, name: named.innerText.trim(),
     };
   }, [layer, threadId]);
-  await page.locator(`${layer} [data-test="prompt-close"]:not([aria-disabled])`).click();
+  await page.locator(`${layer} [data-test="prompt-dismiss"]:not([aria-disabled])`).click();
   await page.waitForSelector(`${layer}:not([open])`, { state: "attached" });
   await page.setViewportSize(wide);
   return { ...read, held: read.card[0] <= read.card[1] && read.page <= 390 && read.right <= 390 };
@@ -1120,7 +1120,7 @@ async function main() {
     const cardAShown = {
       drawn: true, line: "credential", state: "open", caller: null, need: NEED, host: HOST,
       entries: [{ entry: `share_id:${ai.share}`, checked: "true", allowed: false, suggested: false }],
-      no_entries: false, choices: ["allow_once", "allow_always_this_caller"], caller_row: "For you",
+      no_entries: false, choices: ["allow_once", "allow_minutes_this_caller", "allow_always_this_caller"], caller_row: "For you",
       dont_allow: "Don't allow", material: false,
     };
     const always = cardA.drawn ? await answerCard(anaPage, rootA.asked.ref, CARD.always) : false;
