@@ -134,7 +134,7 @@ defmodule Enterprise.Hosting.IdleTest do
     id = killed.id
     {:ok, owner, _footprint} = Cyfr.Instances.Registry.lookup({:owner, id})
     ref = Process.monitor(owner)
-    Process.exit(owner, :kill)
+    :ok = Hosting.stop_opening!(owner, fn -> Process.exit(owner, :kill) end)
     assert_receive {:DOWN, ^ref, :process, ^owner, :killed}, 5_000
 
     Prima.Test.Wait.wait_until(
