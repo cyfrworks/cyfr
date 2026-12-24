@@ -2273,35 +2273,14 @@ defmodule Arca.OverlayTest do
       node = original.node
       ctx = Sanctum.TestContext.local()
 
-      claims_actor = %Prima.Actor{
-        instance: Arca.Test.Actor.instance(),
-        athanor_id: actor.athanor_id
-      }
-
-      # The install parks once it holds the athanor's claim, before it reads
-      # or writes anything: its lease keeper cannot start while the
-      # provisioning supervisor is suspended.
-      supervisor = Process.whereis(Sanctum.ProvisioningSupervisor)
-      on_exit(fn -> if Process.alive?(supervisor), do: :sys.resume(supervisor) end)
-      :ok = :sys.suspend(supervisor)
-
-      install =
-        Task.async(fn ->
-          Compendium.Provisioning.install_shipped(ctx, "r:local.bundled")
-        end)
-
-      Prima.Test.Wait.wait_until(
-        fn ->
-          match?(
-            {:ok, %{entry_kind: "install_shipped", outcome: nil}},
-            Arca.ProvisioningClaims.current(claims_actor)
-          )
-        end,
-        10_000,
-        "the install to hold the athanor's claim"
-      )
-
-      {:ok, held} = Arca.ProvisioningClaims.current(claims_actor)
+      # The install holds the athanor's claim, and has read and written
+      # nothing yet.
+      {:ok, held} =
+        Sanctum.Provisioning.take_claim(
+          Arca.Test.SuiteBoot.instance(),
+          actor.athanor_id,
+          "install_shipped"
+        )
 
       # A successor boot takes the slot and the athanor, and commits its own
       # bytes at the unit: its writes are made in this BEAM, so it takes the
@@ -2341,17 +2320,18 @@ defmodule Arca.OverlayTest do
       :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.instance())
       assert regained.generation > successor.generation
 
-      :ok = :sys.resume(supervisor)
-
       # The install asks, under the unit's draft, whether the athanor holds
       # the unit before the commit verifies its claim: the successor's unit
       # is there, so it is refused for that first.
-      assert {:error, :exists} = Task.await(install, 30_000)
+      fence = %{owner: held.owner, fence: held.fence, slot: held.slot}
+
+      assert {:error, :exists} =
+               Compendium.Pull.pull_shipped(ctx, "r:local.bundled", claim: fence)
 
       assert {:ok, %{current_revision: revision}} = Arca.StorageUnits.current(actor, root, key)
       assert revision == theirs.current_revision
       assert {:ok, "SUCCESSOR-BYTES"} = Arca.get(actor, @version_dir ++ ["reagent.wasm"])
-      assert {:ok, %{owner: owner, outcome: nil}} = Arca.ProvisioningClaims.current(claims_actor)
+      assert {:ok, %{owner: owner, outcome: nil}} = Arca.ProvisioningClaims.current(actor)
       assert owner == next.owner
     end
 

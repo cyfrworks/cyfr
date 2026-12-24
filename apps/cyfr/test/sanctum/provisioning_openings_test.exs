@@ -49,13 +49,17 @@ defmodule Sanctum.ProvisioningOpeningsTest do
         end)
       end)
 
-    # Held between two rounds, asleep, while the CYFR closes and opens
-    # again under a new activation; the peer's claim then runs out.
+    # The wait is its keeper's, held between two rounds, asking nothing,
+    # while the CYFR closes and opens again under a new activation; the
+    # peer's claim then runs out.
     wait_until(fn ->
-      Process.info(waiter.pid, :current_function) == {:current_function, {Process, :sleep, 1}}
+      match?([_], Sanctum.Outstanding.outstanding(first)) and
+        Process.info(keeper(first), :current_function) ==
+          {:current_function, {Sanctum.Provisioning, :take, 4}}
     end)
 
-    true = :erlang.suspend_process(waiter.pid)
+    keeper = keeper(first)
+    true = :erlang.suspend_process(keeper)
 
     close!(description.id)
     {:ok, second} = Cyfr.Instances.open(description)
@@ -68,10 +72,15 @@ defmodule Sanctum.ProvisioningOpeningsTest do
         )
       end)
 
-    true = :erlang.resume_process(waiter.pid)
+    true = :erlang.resume_process(keeper)
 
     assert {:error, :not_owner} = Task.await(waiter, 10_000)
     refute_received {:won, _owner}
+  end
+
+  defp keeper(instance) do
+    [{:provisioning_keeper, keeper}] = Sanctum.Outstanding.outstanding(instance)
+    keeper
   end
 
   defp close!(id) do

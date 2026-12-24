@@ -89,16 +89,20 @@ defmodule Sanctum.Provisioning do
 
   ## Giving the athanor back
 
-  A claim is given back by the attempt that holds it, or — for an attempt
-  killed where it stands, which runs no `after` — by its keeper, which
-  monitors it. With the keeper gone too nothing releases it and the lease
-  is the bound: one minute from the write that last stood for it. A claim
-  whose keeper cannot be started at all (its supervisor not yet started,
-  or gone in a shutdown or a restart) is given back at once, nothing runs
-  under it, and its taker is answered `{:error, {:keeper_not_started,
-  reason}}` rather than exited.
+  An attempt's claim is its keeper's, a process beside it that monitors
+  it: the keeper takes the claim, renews it, and gives it back when the
+  attempt ends, whether it finished or was killed where it stands, at
+  whatever point. A close of the opening waits for the keeper
+  (`Sanctum.Outstanding`), which the attempt reports before the claim is
+  taken, so a CYFR closed over a fill leaves its athanor free for the next
+  opening's. With the keeper itself killed the attempt releases what
+  stands, and with both gone nothing does and the lease is the bound: one
+  minute from the write that last stood for the claim. Where no keeper can
+  be started at all (its supervisor not yet started, or gone in a shutdown
+  or a restart) no claim is taken, nothing runs, and the attempt is
+  answered `{:error, {:keeper_not_started, reason}}` rather than exited.
 
-  Either releaser stops what the attempt started beside itself first, and
+  The keeper stops what the attempt started beside itself first, and
   waits for it to have stopped (`bounded_work/3`). A release is never what
   discovers that a pull is still running: an athanor handed to a successor
   while its predecessor still writes to it is the race the claim exists to
@@ -405,17 +409,14 @@ defmodule Sanctum.Provisioning do
   @spec under_claim(Prima.Instance.t(), String.t(), String.t(), (claim() -> result)) ::
           result | {:error, :provisioning_busy} | {:error, term()}
         when result: term()
-  def under_claim(instance, athanor_id, entry_kind, fun) when is_function(fun, 1) do
-    case take_claim(instance, athanor_id, entry_kind) do
-      {:ok, claim} -> held(actor(instance, athanor_id), claim, fun)
-      {:error, _} = error -> error
-    end
-  end
+  def under_claim(instance, athanor_id, entry_kind, fun) when is_function(fun, 1),
+    do: held(actor(instance, athanor_id), {entry_kind, now_ms(), 0}, fun)
 
   @doc """
   Take the athanor's claim once, under this member's own slot, without
-  holding it: no keeper renews or releases what this takes, so its lease
-  is the bound. `under_claim/4` takes the claim here and holds it.
+  holding it: what this takes nothing renews or releases, so its lease is
+  the bound. The keeper of `under_claim/4` takes the claim here and holds
+  it.
   """
   @spec take_claim(Prima.Instance.t(), String.t(), String.t()) ::
           {:ok, claim()} | {:error, :provisioning_busy | :not_owner} | {:error, term()}
@@ -447,39 +448,8 @@ defmodule Sanctum.Provisioning do
           result | {:error, :provisioning_busy} | {:error, term()}
         when result: term()
   def await_claim(instance, athanor_id, entry_kind, wait_ms, poll_ms, fun)
-      when is_function(fun, 1) do
-    actor = actor(instance, athanor_id)
-
-    with {:ok, claim} <- wait_for_claim(actor, entry_kind, now_ms() + wait_ms, poll_ms) do
-      held(actor, claim, fun)
-    end
-  end
-
-  # The slot and the owner are asked again on every round: a member that
-  # loses its slot while waiting, or whose opening ended, stops waiting
-  # (`{:error, :not_owner}`, the claim's refusal of an owner its slot is
-  # not), and a round never names an earlier opening's owner. The round
-  # that wins keeps the slot and the owner it won under.
-  defp wait_for_claim(actor, entry_kind, deadline, poll_ms) do
-    with {:ok, slot} <- Arca.ControlPlane.member_slot(actor.instance),
-         {:ok, owner} <- owner(actor.instance) do
-      case Claims.claim(actor, owner, entry_kind, @lease_ms, slot) do
-        {:ok, claim} ->
-          {:ok, Map.put(claim, :slot, slot)}
-
-        {:busy, _claim} ->
-          if now_ms() < deadline do
-            Process.sleep(poll_ms)
-            wait_for_claim(actor, entry_kind, deadline, poll_ms)
-          else
-            {:error, :provisioning_busy}
-          end
-
-        {:error, _} = error ->
-          error
-      end
-    end
-  end
+      when is_function(fun, 1),
+      do: held(actor(instance, athanor_id), {entry_kind, now_ms() + wait_ms, poll_ms}, fun)
 
   defp now_ms, do: System.monotonic_time(:millisecond)
 
@@ -576,17 +546,41 @@ defmodule Sanctum.Provisioning do
     end
   end
 
-  # Run `fun` under a claim this process now answers for: a keeper renews
-  # the lease while it runs, and whatever `fun` did not settle is released
-  # when it ends — when the attempt ends, not when the process does.
+  # Run `fun` under the athanor's claim, `wanted` naming its entry kind,
+  # the moment to stop waiting for one another attempt holds, and how often
+  # to ask. The claim is its keeper's from before it is taken until it is
+  # given back, so there is no instant at which this process can end and
+  # leave a claim nobody answers for: it only asks, and is told. Whatever
+  # `fun` did not settle is released when it ends — when the attempt ends,
+  # not when the process does.
   #
-  # The keeper is stopped before the release, and stopping it is what
-  # quiesces whatever the attempt started beside itself, so the release
-  # never discovers work still running: by then there is none.
-  defp held(actor, claim, fun) do
-    case keep(actor, claim) do
-      {:ok, keeper} -> held_by(keeper, actor, claim, fun)
-      {:error, reason} -> unkept(actor, claim, reason)
+  # The keeper is reported to its opening's close (`Sanctum.Outstanding`)
+  # before it is told to take the claim: an attempt killed at any point
+  # leaves either a keeper with no claim or one the close waits for.
+  defp held(actor, wanted, fun) do
+    attempt = self()
+
+    case start_keeper(actor, wanted, attempt) do
+      {:ok, keeper} ->
+        :ok = Sanctum.Outstanding.report(actor.instance, :provisioning_keeper, keeper)
+        ref = Process.monitor(keeper)
+        send(keeper, {:take, attempt})
+
+        receive do
+          {:taken, ^keeper, claim} ->
+            Process.demonitor(ref, [:flush])
+            held_by(keeper, actor, claim, fun)
+
+          {:refused, ^keeper, refusal} ->
+            Process.demonitor(ref, [:flush])
+            refusal
+
+          {:DOWN, ^ref, :process, ^keeper, reason} ->
+            unkept(actor, reason)
+        end
+
+      {:error, reason} ->
+        unkept(actor, reason)
     end
   end
 
@@ -597,17 +591,7 @@ defmodule Sanctum.Provisioning do
       fun.(claim)
     after
       restore_keeper(previous)
-
-      case stop_keeper(keeper) do
-        :ok ->
-          Claims.release(actor, claim.owner, claim.fence)
-
-        :timeout ->
-          Logger.error(
-            "[Provisioning] #{claim.athanor_id}: work this attempt started has not stopped; " <>
-              "the claim is left to its lease rather than given back"
-          )
-      end
+      stop_keeper(keeper, actor, claim)
     end
   end
 
@@ -621,53 +605,68 @@ defmodule Sanctum.Provisioning do
     :ok
   end
 
-  # The keeper renews the lease on a tick, holds what the attempt started
-  # beside itself, and watches the attempt: an attempt killed where it
-  # stands runs no `after`, so the keeper is what stops that work and
-  # releases the claim — in that order, and only in that order. A renewal
-  # refused as stale means a successor holds the athanor, and one refused
-  # as `:not_owner` that this member lost the slot the claim was taken
-  # under: either way what this attempt started must stop writing to it,
-  # and there is nothing left to keep.
-  #
-  # The keeper is reported to its opening's close (`Sanctum.Outstanding`)
-  # by the attempt, before the attempt goes on: an attempt killed later
-  # leaves the keeper's give-back where the close sees it.
-  defp keep(actor, claim) do
-    attempt = self()
+  defp start_keeper(actor, wanted, attempt) do
+    Task.Supervisor.start_child(Sanctum.ProvisioningSupervisor, fn ->
+      ref = Process.monitor(attempt)
 
-    with {:ok, keeper} <-
-           Task.Supervisor.start_child(Sanctum.ProvisioningSupervisor, fn ->
-             # A timer, not a receive timeout: the renewal is due when the
-             # lease says, and a message the attempt sends must not put it
-             # off.
-             Process.send_after(self(), :renew, @renew_ms)
-             keep_loop(actor, claim, Process.monitor(attempt), [])
-           end) do
-      :ok = Sanctum.Outstanding.report(actor.instance, :provisioning_keeper, keeper)
-      {:ok, keeper}
-    end
+      receive do
+        {:take, ^attempt} -> take(actor, wanted, attempt, ref)
+        {:DOWN, ^ref, :process, ^attempt, _reason} -> :ok
+      end
+    end)
   catch
     # A supervisor not yet started or already gone exits its caller
     # instead of answering.
     :exit, reason -> {:error, {:supervisor_down, reason}}
   end
 
-  # A claim no keeper stands for is given back before anything runs under
-  # it: nothing would renew its lease, release it if the attempt died, or
-  # stop what the attempt started beside itself. The taker is answered, so
-  # a request that took it on its way (a sign-in) goes on, and the next
-  # attempt fills the athanor.
-  defp unkept(actor, claim, reason) do
+  # An attempt no keeper stands for has no claim, and nothing runs. It is
+  # answered, so a request that asked on its way (a sign-in) goes on, and
+  # the next attempt fills the athanor.
+  defp unkept(actor, reason) do
     Logger.warning(
-      "[Provisioning] #{claim.athanor_id}: lease keeper not started (#{inspect(reason)}); " <>
-        "the claim is given back and nothing runs under it"
+      "[Provisioning] #{actor.athanor_id}: lease keeper not started (#{inspect(reason)}); " <>
+        "the athanor is not claimed and nothing runs under it"
     )
 
-    _ = Claims.release(actor, claim.owner, claim.fence)
     {:error, {:keeper_not_started, reason}}
   end
 
+  # The slot and the owner are asked again on every round: a member that
+  # loses its slot while waiting, or whose opening ended, stops waiting
+  # (`{:error, :not_owner}`, the claim's refusal of an owner its slot is
+  # not), and a round never names an earlier opening's owner. The round
+  # that wins keeps the slot and the owner it won under. The renewal is a
+  # timer, not a receive timeout: it is due when the lease says, and a
+  # message the attempt sends must not put it off.
+  defp take(actor, {entry_kind, deadline, poll_ms} = wanted, attempt, ref) do
+    case take_claim(actor.instance, actor.athanor_id, entry_kind) do
+      {:ok, claim} ->
+        send(attempt, {:taken, self(), claim})
+        Process.send_after(self(), :renew, @renew_ms)
+        keep_loop(actor, claim, ref, [])
+
+      {:error, reason} = refusal ->
+        if reason == :provisioning_busy and now_ms() < deadline do
+          receive do
+            {:DOWN, ^ref, :process, ^attempt, _reason} -> :ok
+          after
+            poll_ms -> take(actor, wanted, attempt, ref)
+          end
+        else
+          send(attempt, {:refused, self(), refusal})
+        end
+    end
+  end
+
+  # The keeper renews the lease on a tick, holds what the attempt started
+  # beside itself, and watches the attempt: at the attempt's end, its own
+  # or a kill's, which runs no `after`, the keeper stops that work and
+  # releases the claim — in that order, and only in that order. A renewal
+  # refused as stale means a successor holds the athanor, and one refused
+  # as `:not_owner` that this member lost the slot the claim was taken
+  # under: either way what this attempt started must stop writing to it,
+  # and there is nothing left to keep.
   defp keep_loop(actor, claim, ref, started) do
     receive do
       :renew ->
@@ -681,26 +680,31 @@ defmodule Sanctum.Provisioning do
         end
 
       {:stop, attempt} ->
-        # The attempt finished on its own feet and is waiting to release:
-        # it is answered once what it started has stopped, and not before.
-        answer = stop_started(started)
-        send(attempt, {:stopped, self(), answer})
-        :ok
+        # The attempt finished on its own feet and waits for this: it is
+        # answered once the athanor is given back, and not before.
+        give_back(actor, claim, started)
+        send(attempt, {:stopped, self()})
 
       {:start_work, attempt, tag, supervisor, fun} ->
         keep_loop(actor, claim, ref, start_work(attempt, tag, supervisor, fun, started))
 
       {:DOWN, ^ref, :process, _attempt, _reason} ->
-        case stop_started(started) do
-          :ok ->
-            Claims.release(actor, claim.owner, claim.fence)
+        give_back(actor, claim, started)
+    end
+  end
 
-          :timeout ->
-            Logger.error(
-              "[Provisioning] #{claim.athanor_id}: work the dead attempt started has not " <>
-                "stopped; the claim is left to its lease rather than given back"
-            )
-        end
+  # Never while something the attempt started still runs: the lease is
+  # left to bound such a claim.
+  defp give_back(actor, claim, started) do
+    case stop_started(started) do
+      :ok ->
+        Claims.release(actor, claim.owner, claim.fence)
+
+      :timeout ->
+        Logger.error(
+          "[Provisioning] #{claim.athanor_id}: work the attempt started has not stopped; " <>
+            "the claim is left to its lease rather than given back"
+        )
     end
   end
 
@@ -743,24 +747,17 @@ defmodule Sanctum.Provisioning do
     end
   end
 
-  # The attempt's side of the same handshake. A keeper that has already
-  # stopped stopped its attempt's work with it, so its absence is an
-  # answer.
-  defp stop_keeper(keeper) do
+  # The attempt's side of the same handshake, bounded as the keeper's steps
+  # are (`@quiesce_ms`, then one write). A keeper that ended before it was
+  # asked to gave nothing back: what still stands of the claim is released
+  # here.
+  defp stop_keeper(keeper, actor, claim) do
     ref = Process.monitor(keeper)
     send(keeper, {:stop, self()})
 
     receive do
-      {:stopped, ^keeper, answer} ->
-        Process.demonitor(ref, [:flush])
-        answer
-
-      {:DOWN, ^ref, :process, ^keeper, _reason} ->
-        :ok
-    after
-      @quiesce_ms ->
-        Process.demonitor(ref, [:flush])
-        :timeout
+      {:stopped, ^keeper} -> Process.demonitor(ref, [:flush])
+      {:DOWN, ^ref, :process, ^keeper, _reason} -> Claims.release(actor, claim.owner, claim.fence)
     end
   end
 
