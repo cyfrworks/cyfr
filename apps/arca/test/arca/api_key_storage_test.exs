@@ -206,7 +206,7 @@ defmodule Arca.ApiKeyStorageTest do
     end
   end
 
-  describe "rotate_key/5" do
+  describe "rotate_key/6" do
     test "updates hash and prefix", %{athanor_id: athanor_id} do
       :ok =
         ApiKeyStorage.create_key(

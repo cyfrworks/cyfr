@@ -878,14 +878,24 @@ defmodule Sanctum.ApiKeyTest do
     test "a rotation confirmed of one key never replaces another that took its name",
          %{ctx: ctx} do
       {:ok, _} = create_key(ctx, %{name: "twin", scope: []})
-      confirmed = Sanctum.TestContext.confirmed_rotation(ctx, "twin")
-
       {:ok, %{id: first}} = ApiKey.get(ctx, "twin")
-      :ok = ApiKey.revoke(ctx, "twin", first)
-      {:ok, second} = create_key(ctx, %{name: "twin", scope: []})
+      me = self()
 
-      assert {:error, _asked_again} = ApiKey.rotate(confirmed, "twin")
-      assert {:ok, %{name: "twin"}} = ApiKey.validate(instance(), second.api_key)
+      # The person answers; before the change is repeated the name is another key's.
+      answer =
+        Sanctum.TestContext.confirming(ctx, fn asking ->
+          if asking.confirmation_id do
+            :ok = ApiKey.revoke(ctx, "twin", first)
+            {:ok, second} = create_key(ctx, %{name: "twin", scope: []})
+            send(me, {:second, second.api_key})
+          end
+
+          ApiKey.rotate(asking, "twin")
+        end)
+
+      assert_received {:second, second}
+      assert {:error, _} = answer
+      assert {:ok, %{name: "twin"}} = ApiKey.validate(instance(), second)
     end
 
     test "the confirmation asked shows what the key may do and the tools it may run",
