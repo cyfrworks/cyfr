@@ -227,6 +227,10 @@ defmodule Sanctum.Invitations do
            |> local(links)
            |> unheld(ctx.instance, name)}
 
+        # The seat went since it was read, as its person left or the thread closed.
+        {:error, :not_found} ->
+          {:error, {:not_found, "Thread", thread_id}}
+
         {:error, reason} ->
           {:error, unavailable(reason)}
       end

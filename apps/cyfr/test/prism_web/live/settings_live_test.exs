@@ -3589,7 +3589,7 @@ defmodule PrismWeb.SettingsLiveTest do
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
       render(view)
       refute done.(view, "setup-let-in")
-      assert state.(view, "setup-let-in") == ["Nobody can reach this CYFR yet"]
+      assert state.(view, "setup-let-in") == ["No other computer can reach this CYFR yet"]
 
       Cyfr.Test.SanctumValues.browser!({:tailnet, "https://cyfr.tail1234.ts.net"})
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)

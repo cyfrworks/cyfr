@@ -596,7 +596,8 @@ defmodule Sanctum.SharedThreads do
 
   @doc """
   `user_id` leaves the thread: their seat and their open windows bound to
-  it, nothing else. The last leave closes the thread for everyone. `last`
+  it, nothing else. The last leave closes the thread for everyone and
+  cancels its open links. `last`
   is what they were shown of that (`leave_effect/3`): a leave where it
   moved since is refused, nothing written. A pair has no leave (`:pair`):
   one of its two archives it. Answers whether the thread ended and how
@@ -610,6 +611,8 @@ defmodule Sanctum.SharedThreads do
       {:ok, %{ended: ended, revoked: revoked}} ->
         frames_revoked(instance, revoked)
         announce(instance, :changed, thread_id, [user_id])
+        # The close cancelled the thread's open links, which People lists.
+        if ended, do: :ok = Sanctum.Notify.people_changed(instance)
         {:ok, %{ended: ended, visits_revoked: Enum.count(revoked, &(elem(&1, 0) == user_id))}}
 
       {:error, :not_found} ->

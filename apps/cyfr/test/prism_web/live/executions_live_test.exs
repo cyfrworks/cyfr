@@ -196,6 +196,75 @@ defmodule PrismWeb.ExecutionsLiveTest do
     refute html =~ "Cancellation requested"
   end
 
+  test "a run a schedule made names it, read with the list or arriving, and still once the " <>
+         "schedule is removed; a run of another start names none",
+       %{conn: conn, user: user, athanor: athanor, actor: actor} do
+    ctx = owner_ctx(user, athanor)
+    n = System.unique_integer([:positive])
+
+    {:ok, schedule} =
+      Arca.CronSchedule.create(Sanctum.Context.actor(ctx), %{
+        user_id: ctx.user_id,
+        set_by: "person",
+        athanor_id: ctx.athanor_id,
+        name: "Morning look",
+        cron_expression: "0 9 * * *",
+        reference: "r:local.looked-#{n}:1.0.0",
+        resolved_reference: "r:local.looked-#{n}:1.0.0",
+        cap: 10
+      })
+
+    made! = fn ->
+      id = root!(ctx, "r:local.looked-#{n}:1.0.0", nil)
+
+      {1, _} =
+        Arca.Repo.update_all(from(e in Arca.Schemas.Execution, where: e.id == ^id),
+          set: [schedule_id: schedule.id]
+        )
+
+      id
+    end
+
+    named = fn view, count ->
+      Prima.Test.Wait.wait_until(
+        fn ->
+          view
+          |> render()
+          |> LazyHTML.from_fragment()
+          |> LazyHTML.query(~s([data-test="execution-schedule"]))
+          |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim())) ==
+            List.duplicate("by schedule Morning look", count)
+        end,
+        2_000,
+        "#{count} runs of the schedule"
+      )
+    end
+
+    made!.()
+    root!(ctx, "r:local.own-#{n}:1.0.0", nil)
+    {view, _html} = mount_athanor(conn, "/executions")
+    named.(view, 1)
+
+    # The page's own subscription delivers the start as the bridge builds it.
+    arriving = made!.()
+
+    send(
+      view.pid,
+      Cyfr.Bus.Execution.new(actor, :started,
+        execution_id: arriving,
+        reference: "r:local.looked-#{n}:1.0.0",
+        function: "api#run",
+        origin: :schedule
+      )
+    )
+
+    named.(view, 2)
+
+    {:ok, _removed} = Arca.CronSchedule.soft_delete(Sanctum.Context.actor(ctx), schedule.id)
+    {later, _html} = mount_athanor(conn, "/executions")
+    named.(later, 2)
+  end
+
   # A visit's run is its owner's, in the owner's athanor (`Opus.Tincture`):
   # the owner's page names who visited; the visitor's own page, of their
   # own athanor, holds no row of it.

@@ -995,7 +995,10 @@ defmodule Prism.Frames do
   Of the subject's apps (`placements/3`), one the arrangement no longer
   places, or places for another tincture, is discarded; one it places is
   stood at its placement, stack and minimised as the arrangement says,
-  keeping its frame; one it places anew is opened, unless it is
+  keeping its frame. One not minimised whose version is no longer listed at
+  the release it was opened at is opened anew, since its address serves its
+  files no more; a version added beside it leaves it as it is until it is
+  launched or brought up again. One it places anew is opened, unless it is
   minimised, which opens only when it is restored. Visibility is
   settled. Showing a subject twice for one arrangement changes nothing
   the second time.
@@ -1047,12 +1050,7 @@ defmodule Prism.Frames do
     t = Enum.reduce(stale, t, &drop(ctx, &2, &1))
 
     Enum.reduce(placed, t, fn {key, placement, stack, minimised, card}, t ->
-      # One brought up again is opened anew when its release moved meanwhile,
-      # as a launch is (`launch/3`).
-      t =
-        if not minimised and match?(%{minimised: true}, get(t, key)),
-          do: let_go_stale(ctx, t, key, version_digest(ctx, card)),
-          else: t
+      t = if minimised, do: t, else: let_go_moved(ctx, t, key, card)
 
       cond do
         get(t, key) -> stand(t, key, placement, stack, minimised)
@@ -1060,6 +1058,26 @@ defmodule Prism.Frames do
         true -> open(t, ctx, key, card, placement, stack, minimised)
       end
     end)
+  end
+
+  # The app held under `key` let go to be opened anew. One brought up again
+  # goes when its card's release moved meanwhile, as a launch does
+  # (`launch/3`). One that stood open goes only when its address serves its
+  # files no more: its own version is gone, or made again as another release.
+  defp let_go_moved(ctx, t, key, card) do
+    case get(t, key) do
+      nil ->
+        t
+
+      %{minimised: true} ->
+        let_go_stale(ctx, t, key, version_digest(ctx, card))
+
+      %{reference: opened} ->
+        case version_digest(ctx, opened) do
+          {:error, :unregistered} -> drop(ctx, vacate(t, key), key)
+          standing -> let_go_stale(ctx, t, key, standing)
+        end
+    end
   end
 
   # The held app under `key` stood where its arrangement places it: its frame,
@@ -1327,13 +1345,17 @@ defmodule Prism.Frames do
   defp reaches?(_thread, _card_thread), do: false
 
   @doc """
-  The release digest of the exact version the card lists: what the frame
-  and asset credentials bind as the version's digest.
+  The release digest of the exact version a card, or a frame's `reference`,
+  names: what the frame and asset credentials bind as the version's digest.
   """
-  @spec version_digest(Context.t(), card()) ::
-          {:ok, String.t()} | {:error, :unregistered | :unavailable}
-  def version_digest(%Context{} = ctx, card) do
-    case Compendium.inspect_entry(ctx, version_ref(card)) do
+  @spec version_digest(Context.t(), %{
+          required(:publisher) => String.t(),
+          required(:name) => String.t(),
+          required(:version) => String.t(),
+          optional(atom()) => term()
+        }) :: {:ok, String.t()} | {:error, :unregistered | :unavailable}
+  def version_digest(%Context{} = ctx, version) do
+    case Compendium.inspect_entry(ctx, version_ref(version)) do
       {:ok, %{"release_digest" => "sha256:" <> _ = digest}} -> {:ok, digest}
       {:ok, _unreleased} -> {:error, :unregistered}
       {:error, {:not_found, _}} -> {:error, :unregistered}

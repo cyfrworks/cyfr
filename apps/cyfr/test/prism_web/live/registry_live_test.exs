@@ -1079,7 +1079,7 @@ defmodule PrismWeb.RegistryLiveTest do
       # The owner's words (registry.tokens_revoke's declaration), naming
       # the token: the page writes none of its own.
       assert ask_card(view) == %{
-               title: "Revoke the push token #{@token["id"]}?",
+               title: "Revoke the push token #{@token["label"]}?",
                sentence: "Whatever publishes with it stops working.",
                label: "Revoke"
              }
@@ -1096,7 +1096,7 @@ defmodule PrismWeb.RegistryLiveTest do
 
       # What the owner answered it revoked, and under which namespace.
       Prima.Test.Wait.wait_until(
-        fn -> render(view) =~ "Revoked push token #{@token["id"]} of acme.dev." end,
+        fn -> render(view) =~ "Revoked push token #{@token["label"]} of acme.dev." end,
         5_000,
         "the revoke's answer"
       )

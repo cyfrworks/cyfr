@@ -450,6 +450,22 @@ defmodule Arca.CronSchedule do
   end
 
   @doc """
+  The names of the athanor's schedules among `ids`, by id, those deleted
+  since included: a run names the schedule that made it after it is gone.
+  """
+  @spec names(Prima.Actor.t(), [String.t()]) ::
+          {:ok, %{String.t() => String.t()}} | {:error, :database_error | :instance_closed}
+  def names(%Prima.Actor{} = actor, ids) when is_list(ids) do
+    Errors.on_file(actor, "CronSchedule.names", fn ->
+      from(s in Row, where: s.id in ^ids, select: {s.id, s.name})
+      |> where_tenant_unless_platform(actor)
+      |> of_kind("schedule")
+      |> Arca.Repo.all()
+      |> then(&{:ok, Map.new(&1)})
+    end)
+  end
+
+  @doc """
   Returns all active rows on `instance`'s file, schedules and feeds alike
   (unscoped).
 

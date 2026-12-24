@@ -784,7 +784,7 @@ defmodule Arca.ScheduleOccurrences do
   `uncertain`, or an end of it reached nobody and none was handed over
   since (`refused/3`). A failed end that is handed to the person themself
   (a reagent's schedule they set, not quiet) is their card's to say
-  (`waiting_for_person/3`) and is not among them. Each is the schedule's `id`
+  (`waiting_for_person/3`, or its question's) and is not among them. Each is the schedule's `id`
   and `name` and that occurrence's `scheduled_for`, oldest first. An
   occurrence still claimed or started has not ended, so a failing
   schedule running again still reads failing until its run ends.
@@ -860,7 +860,10 @@ defmodule Arca.ScheduleOccurrences do
   another whose end was here for them first. Nor of a repeat, by a digest
   of the call and what it came to: the end that already waits stays as it
   is while its answer is kept, and one that is what was last handed over
-  leaves nothing waiting. Any other takes the place of the end that waited.
+  leaves nothing waiting. Nor, for the person, of a run that stopped at a
+  question left on their screens, whose own card says so: only a schedule of
+  one time, which that run ends, keeps such an end. Any other takes the place
+  of the end that waited.
   An app's schedule keeps its end as `handed` from the start, for the app to
   read, by the same rules.
   """
@@ -880,6 +883,7 @@ defmodule Arca.ScheduleOccurrences do
       Arca.Repo.get_by(CronSchedule, athanor_id: athanor_id, id: occurrence.schedule_id)
 
     with true <- hands_over?(schedule),
+         false <- asked_the_person?(schedule, occurrence.execution_id),
          {:ok, made_with, answer} <- came_to(athanor_id, occurrence.execution_id, came_to),
          runs = CronSchedule.runs(schedule),
          true <- (made_with || tried) in [nil, runs],
@@ -974,6 +978,23 @@ defmodule Arca.ScheduleOccurrences do
        do: schedule.reference != @aqua_line and not match?("key:" <> _id, schedule.set_by)
 
   defp hands_over?(_none), do: false
+
+  # Whether the run stopped at a question its person has, or had, the card of.
+  # arca:db-raise-ok inside the end's transaction
+  defp asked_the_person?(%CronSchedule{set_by: @person, once: false} = schedule, run)
+       when is_binary(run) do
+    Arca.Repo.exists?(
+      from(q in Arca.Schemas.Question,
+        join: e in Arca.Schemas.Execution,
+        on: e.id == q.root_execution_id and e.athanor_id == q.athanor_id,
+        where: q.athanor_id == ^schedule.athanor_id and q.root_execution_id == ^run,
+        where: q.user_id == ^schedule.user_id and q.state in ["left", "allowed", "denied"],
+        where: e.status == "failed" and e.error_class == "confirmation_required"
+      )
+    )
+  end
+
+  defp asked_the_person?(_schedule, _run), do: false
 
   # The call a run was made with, none for a run that never started or
   # whose row is gone, and what it came to: the digest its kept answer is

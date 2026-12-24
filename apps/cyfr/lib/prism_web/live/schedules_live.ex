@@ -1870,7 +1870,7 @@ defmodule PrismWeb.SchedulesLive do
                   </dd>
                   <dt class="text-text-muted">Missed runs</dt>
                   <dd data-test="schedule-missed">{missed_words(sched)}</dd>
-                  <dt class="text-text-muted">Last success</dt>
+                  <dt class="text-text-muted">Last completed run</dt>
                   <dd data-test="schedule-last-success">
                     <.ago at={f(sched, :last_run_at)} exact />
                   </dd>

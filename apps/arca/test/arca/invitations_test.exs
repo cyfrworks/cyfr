@@ -95,17 +95,20 @@ defmodule Arca.InvitationsTest do
       assert lifetime == 7 * @day_ms
       assert DateTime.compare(row.inserted_at, before) != :lt
 
-      thread = "sth_" <> Prima.UUID7.generate()
+      {:ok, %{id: thread}} =
+        Arca.SharedThreads.create(server(), %{title: "Plans", created_by: issuer})
 
-      {:ok, named} =
-        Invitations.insert(actor, %{
-          code_hash: code_hash(),
-          issued_by: issuer,
-          lifetime_ms: @day_ms,
-          thread_id: thread
-        })
+      into = %{
+        code_hash: code_hash(),
+        issued_by: issuer,
+        lifetime_ms: @day_ms,
+        thread_id: thread
+      }
 
-      assert named.thread_id == thread
+      assert {:ok, %{thread_id: ^thread}} = Invitations.insert(actor, into)
+
+      assert {:error, :not_found} =
+               Invitations.insert(actor, %{into | code_hash: code_hash(), issued_by: issuer!()})
     end
 
     test "writes as the platform alone, and refuses a thread that is no shared thread's id",

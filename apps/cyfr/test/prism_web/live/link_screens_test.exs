@@ -194,7 +194,7 @@ defmodule PrismWeb.LinkScreensTest do
       view |> form("#invitation-form", %{"name" => "nobody-yet"}) |> render_submit()
 
       assert view |> element(~s([data-test="invitation-unheld"])) |> render() |> words() ==
-               "Nobody has @nobody-yet yet. Ask them to get that @name first, then use the link."
+               "Nobody has @nobody-yet yet. The link lets them get that @name first."
     end
 
     test "a shared thread's invite form makes one naming the thread, shown as the link with " <>

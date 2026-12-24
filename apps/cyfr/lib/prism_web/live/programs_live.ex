@@ -1864,8 +1864,14 @@ defmodule PrismWeb.ProgramsLive do
       <.live_component module={SystemLayer} id={SystemLayer.layer_id()} context={@context} />
 
       <%!-- Show's address ends in this id, so the browser moves to the
-           terminal it shows. Set up's own terminal is drawn in its window. --%>
-      <div :if={@terminal && @terminal[:panel] != "set-up"} id="terminal" class="scroll-mt-4">
+           terminal it shows, once it is drawn when it was not there yet. Set
+           up's own terminal is drawn in its window. --%>
+      <div
+        :if={@terminal && @terminal[:panel] != "set-up"}
+        id="terminal"
+        class="scroll-mt-4"
+        phx-mounted={Phoenix.LiveView.JS.dispatch("phx:to-section")}
+      >
         <TerminalComponent.frame terminal={@terminal} />
       </div>
 
@@ -2052,16 +2058,16 @@ defmodule PrismWeb.ProgramsLive do
                     <.badge
                       :if={
                         !brain_program(server) and server[:enabled] != false and
-                          status_word(server, @memory)
+                          status_word(server, @memory, @running)
                       }
-                      color={status_color(status_word(server, @memory))}
+                      color={status_color(status_word(server, @memory, @running))}
                     >
-                      {status_word(server, @memory)}
+                      {status_word(server, @memory, @running)}
                     </.badge>
                     <span
                       :if={
                         !brain_program(server) and server[:enabled] != false and
-                          !status_word(server, @memory)
+                          !status_word(server, @memory, @running)
                       }
                       class="text-note text-text-secondary"
                     >
@@ -2222,11 +2228,12 @@ defmodule PrismWeb.ProgramsLive do
   attr :disabled, :boolean, required: true
 
   # A row's own terminal. A program whose install failed, or found missing, is
-  # not there: its row offers its install alone.
+  # not there: its row offers its install alone. Aqua's browser runs for Aqua
+  # alone and has none.
   defp open_terminal(assigns) do
     ~H"""
     <.button
-      :if={@server[:enabled] != false and !not_there?(@server)}
+      :if={@server[:enabled] != false and @server[:talk] != "browser" and !not_there?(@server)}
       variant={@variant}
       size="sm"
       phx-click="open"
@@ -2415,10 +2422,10 @@ defmodule PrismWeb.ProgramsLive do
                  the row's details said of it when they were
                  read may no longer hold. --%>
           <.badge
-            :if={@server[:enabled] != false and status_word(@server, @memory)}
-            color={status_color(status_word(@server, @memory))}
+            :if={@server[:enabled] != false and status_word(@server, @memory, @running)}
+            color={status_color(status_word(@server, @memory, @running))}
           >
-            {status_word(@server, @memory)}
+            {status_word(@server, @memory, @running)}
           </.badge>
           <span class="text-text-muted text-note">
             {crashes(program["restarts"] || 0)}
@@ -2650,6 +2657,13 @@ defmodule PrismWeb.ProgramsLive do
             Aqua's browser
           </option>
         </select>
+        <p
+          :if={@prefill["talk"] != "brain"}
+          class="mt-1 max-w-prose-line text-note text-text-muted"
+          data-test="own-network"
+        >
+          It has a local network of its own: Aqua and your other programs cannot reach what it serves on localhost.
+        </p>
       </.form_field>
       <.program_fields
         prefill={@prefill}
@@ -3161,23 +3175,30 @@ defmodule PrismWeb.ProgramsLive do
   defp kind(%{talk: "mcp"}), do: "MCP server"
   defp kind(%{talk: talk}), do: talk
 
-  # A program CYFR is ready to call starts at its next call. The list says
-  # it runs only while the panel's own read names it as holding memory, so
-  # the two never disagree; a read not in, failed or silent of it names
-  # nothing. A program whose talk is not mcp has no other status: it says
-  # that it runs by the same rule, and nothing (nil) otherwise.
-  defp status_word(%{talk: talk, name: name}, memory) when talk != "mcp" do
-    if holds_memory?(memory, name), do: "running"
+  # A program CYFR is ready to call starts at its next call. One whose talk is
+  # not mcp has no other status: it says that it runs, and nothing (nil)
+  # otherwise.
+  defp status_word(%{talk: talk, name: name}, memory, running) when talk != "mcp" do
+    if runs?(name, memory, running), do: "running"
   end
 
-  defp status_word(%{status: "ready", name: name}, memory) do
-    if holds_memory?(memory, name), do: "running", else: "starts when used"
+  defp status_word(%{status: "ready", name: name}, memory, running) do
+    if runs?(name, memory, running), do: "running", else: "starts when used"
   end
 
-  defp status_word(server, _memory), do: server[:status] || "unknown"
+  defp status_word(server, _memory, _running), do: server[:status] || "unknown"
+
+  # Whether a program runs: a terminal of it by the person's sessions, which
+  # are told at once, and what it runs by itself by the memory read, which
+  # names a terminal some seconds after its end.
+  defp runs?(name, memory, running),
+    do: sessions(running, name) != [] or holds_memory?(memory, name)
 
   defp holds_memory?(%{machines: machines}, name),
-    do: Enum.any?(machines, fn machine -> Enum.any?(machine.holders, &(&1.name == name)) end)
+    do:
+      Enum.any?(machines, fn machine ->
+        Enum.any?(machine.holders, &(&1.name == name and &1.kind != :terminal))
+      end)
 
   defp holds_memory?(_unread_or_unreadable, _name), do: false
 

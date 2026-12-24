@@ -877,7 +877,8 @@ defmodule PrismWeb.ProgramsLiveTest do
     session = open!(view, "claude")
     assert_received {:trace, ^page, :send, %{event: "live_patch", payload: %{to: to}}, _browser}
     assert %{fragment: "terminal", query: "terminal=" <> ^session} = URI.parse(to)
-    assert has_element?(view, "#terminal")
+    # The browser may look before the frame is there, so the frame asks too.
+    assert has_element?(view, ~s(#terminal[phx-mounted*="phx:to-section"]))
   end
 
   test "a reload or a second tab attaches to the running screen, and leaving ends nothing",
@@ -1106,6 +1107,9 @@ defmodule PrismWeb.ProgramsLiveTest do
       })
 
     {view, _} = mount_athanor(conn, "/programs", athanor)
+
+    # It runs for Aqua alone, so its row offers no terminal.
+    refute has_element?(view, ~s(tr[data-name="aqua-browser"] [data-test="row-terminal"]))
     settings!(view, "aqua-browser")
     view |> element(~s([data-test="reset-folder"])) |> render_click()
     card = ask_card(view)
@@ -1246,6 +1250,14 @@ defmodule PrismWeb.ProgramsLiveTest do
     defp known!(athanor, row, what, value) do
       key = Arca.Cache.Keys.brain_known(ctx(athanor), row.id, row.epoch, what)
       Arca.Cache.put(key, value, 60_000)
+    end
+
+    # The sign-in a row's press opened, closed: its window goes with it, so the
+    # next press is the page's. The person opens the program's Set up after it.
+    defp sign_in_left!(view, name) do
+      view |> element(~s([data-test="set-up-sign-in-close"]), "Close") |> render_click()
+      refute has_element?(view, "#set-up-window")
+      render_click(view, "set_up", %{"program" => name})
     end
 
     defp cell(view, name, test) do
@@ -2252,7 +2264,7 @@ defmodule PrismWeb.ProgramsLiveTest do
               assert_receive {:session, "input", %{"bytes" => typed}, _fields}, 5_000
               during = {render(view), all.()}
 
-              view |> element(~s([data-test="set-up-sign-in-close"]), "Close") |> render_click()
+              sign_in_left!(view, name)
               assert has_element?(view, "#set-up-sign-in", "Checking…")
               {account, words} = Scripted.signed_in_as(name)
               done? = fn -> has_element?(view, "#set-up-sign-in", words) end
@@ -2723,7 +2735,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       for part <- ~w(terminal-name terminal-keep terminal-close),
           do: refute(has_element?(view, ~s(#set-up-window [data-test="#{part}"])), part)
 
-      view |> element(~s([data-test="set-up-sign-in-close"]), "Close") |> render_click()
+      sign_in_left!(view, "openai-codex")
       assert has_element?(view, "#set-up-sign-in", "Checking…")
       assert has_element?(view, ~s(#set-up-install[data-done="true"]))
 
@@ -2817,8 +2829,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       view |> element(sign_in) |> render_click()
       assert_receive {:held, "open", service}, 5_000
       view |> element(close) |> render_click()
-      assert has_element?(view, "#set-up-sign-in", "Checking…")
-      send(view.pid, {:set_up, :close})
+      refute has_element?(view, "#set-up-window")
       send(service, :go)
       assert_receive {:session, "close", _message, _fields}, 5_000
 
@@ -2831,10 +2842,14 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert :sys.get_state(view.pid).socket.assigns.terminal == nil
 
       Scripted.hold(fake, "open")
-      view |> element(sign_in) |> render_click()
+      # From the steps, whose sign-in its Close goes back to.
+      render_click(view, "set_up", %{"program" => "openai-codex"})
+      step = ~s(#set-up-window [data-test="set-up-sign-in"])
+      view |> element(step) |> render_click()
       assert_receive {:held, "open", service}, 5_000
       view |> element(close) |> render_click()
-      view |> element(~s(#set-up-window [data-test="set-up-sign-in"])) |> render_click()
+      assert has_element?(view, "#set-up-sign-in", "Checking…")
+      view |> element(step) |> render_click()
       send(service, :go)
 
       one? = fn ->
@@ -2863,7 +2878,7 @@ defmodule PrismWeb.ProgramsLiveTest do
                has_element?(view, ~s(#set-up-window [id$="-screen"][data-session]))
              end)
 
-      view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
+      sign_in_left!(view, "openai-codex")
 
       # It is there and did not say its account: No answer, never signed out.
       drives!(fake, row, fn -> has_element?(view, "#set-up-sign-in", "No answer") end, %{
@@ -2933,7 +2948,7 @@ defmodule PrismWeb.ProgramsLiveTest do
              end)
 
       Scripted.refuse_once(fake, "open", "capacity")
-      view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
+      sign_in_left!(view, "openai-codex")
       assert eventually(fn -> has_element?(view, "#set-up-sign-in", "No answer") end)
       assert cell(view, "openai-codex", "state") == "No answer"
       assert has_element?(view, ~s([data-test="set-up-refresh"]), "Refresh")
@@ -4473,7 +4488,8 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert list_status(view) == "starts when used"
     end
 
-    test "a program a person drives says it runs while the panel names it, and nothing otherwise",
+    test "a program a person drives says it runs while a terminal of it does, whatever the panel " <>
+           "still names",
          %{conn: conn, athanor: athanor, user: user} do
       _fake = controller!()
       row = driven_row!(athanor)
@@ -4488,8 +4504,8 @@ defmodule PrismWeb.ProgramsLiveTest do
         |> String.trim()
       end
 
-      {:ok, _session} =
-        Opus.Programs.start(person(user, athanor), row.id, %{rows: 24, cols: 80, args: []})
+      me = person(user, athanor)
+      {:ok, session} = Opus.Programs.start(me, row.id, %{rows: 24, cols: 80, args: []})
 
       recorded!([held(1, athanor, "terminal", row.id, 211)], names)
 
@@ -4502,11 +4518,14 @@ defmodule PrismWeb.ProgramsLiveTest do
       settings!(view, "claude")
       assert has_element?(view, ~s([data-test="program-status"]), "running")
 
-      recorded!([held(2, athanor, "terminal", row.id, 0)], names)
-      send(view.pid, :memory)
+      # Its terminal ends: the word goes with it, though the last read of
+      # the memory still names it.
+      view
+      |> element(~s([data-test="memory-close"][phx-value-session="#{session}"]))
+      |> render_click()
 
-      refute view |> element(~s([data-test="memory"])) |> render() =~ "claude uses"
-      assert status.(view) == "—"
+      assert eventually(fn -> status.(view) == "—" end)
+      assert "claude 211.0 MB" in memory_rows(view)
       refute has_element?(view, ~s([data-test="program-status"]), "running")
     end
 

@@ -1029,7 +1029,7 @@ defmodule Opus.Record do
         with :ok <- read_authorized(ctx, result),
              :ok <- in_chain(result, Keyword.get(opts, :chain)),
              {:ok, record} <- from_row(result, ctx.instance) do
-          {:ok, hydrate_output(ctx, record)}
+          {:ok, ctx |> hydrate_output(record) |> hydrate_input(ctx)}
         end
     end
   end
@@ -1395,6 +1395,17 @@ defmodule Opus.Record do
   end
 
   defp hydrate_output(_ctx, record), do: record
+
+  # The retained input the same way, a credential in it masked as the call
+  # log masks one. The run and its retry read it whole (`input/2`).
+  defp hydrate_input(%__MODULE__{input: %{"envelope" => "v1", "input_hash" => _}} = record, ctx) do
+    case input(ctx, record) do
+      {:ok, input} -> %{record | input: Prima.Sanitizer.sanitize(input)}
+      {:error, _not_retained} -> record
+    end
+  end
+
+  defp hydrate_input(record, _ctx), do: record
 
   @doc """
   The input `record` was admitted with, as the payload store keeps it for

@@ -339,16 +339,20 @@ const Walkthrough = {
   // what stands over the page's top (Settings' close), which the ring is
   // kept clear of. One too tall to be seen whole stays where it begins in the
   // upper half of what is seen: moved further, it would cut what stands
-  // over it and show no more of itself worth that.
+  // over it and show no more of itself worth that. One that stands so at its
+  // page's top is seen there, under the page's title.
   reveal(el, within, seen) {
     if (!within) return
     const at = el.getBoundingClientRect()
     const kept = parseFloat(getComputedStyle(within).paddingTop) || 0
     const room = Math.max(24, kept)
     const tall = at.height > seen.height - room - RING
-    const begins = at.top >= seen.top + Math.max(RING, kept)
-    if (begins && (tall ? at.top < seen.top + seen.height / 2 : at.bottom <= seen.bottom - RING)) return
-    within.scrollTop += at.top - seen.top - room
+    const stands = (top) =>
+      top >= seen.top + Math.max(RING, kept) &&
+      (tall ? top < seen.top + seen.height / 2 : top + at.height <= seen.bottom - RING)
+    const fromTop = at.top + within.scrollTop
+    if (stands(fromTop)) within.scrollTop = 0
+    else if (!stands(at.top)) within.scrollTop = fromTop - seen.top - room
   },
 
   focus(card) {

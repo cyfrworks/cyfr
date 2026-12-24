@@ -172,7 +172,12 @@ defmodule PrismWeb.ExecutionsLive do
   # PubSub fan-in
   # ============================================================================
 
+  # A schedule's run is read with the list, which names its schedule; its
+  # event does not.
   @impl true
+  def handle_info(%Execution{kind: :started, origin: :schedule}, socket),
+    do: {:noreply, fetch_executions(socket)}
+
   def handle_info(%Execution{kind: :started} = started, socket) do
     eid = started.execution_id
 
@@ -583,6 +588,13 @@ defmodule PrismWeb.ExecutionsLive do
                         data-test="execution-visitor"
                       >
                         visited by {f(exec, :visitor)}
+                      </span>
+                      <span
+                        :if={f(exec, :schedule)}
+                        class="ml-2 text-label text-text-secondary"
+                        data-test="execution-schedule"
+                      >
+                        by schedule {f(exec, :schedule)}
                       </span>
                     </td>
                     <td

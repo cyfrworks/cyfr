@@ -1629,8 +1629,9 @@ defmodule PrismWeb.SchedulesLiveTest do
       {:ok, _} = Arca.CronSchedule.record_error(actor, id, failed, occurrence!(ctx, schedule))
       {page, _html} = mount_athanor(conn, "/schedules")
       assert has_element?(page, "p", failed)
-      # The counts are named for what they count: a failure is no run that succeeded.
-      assert has_element?(page, "dt", "Last success")
+      # A run that answered with an error completed too, so the time is of
+      # the last that completed.
+      assert has_element?(page, "dt", "Last completed run")
       assert results(page) == "0 runs, 1 error"
       assert has_element?(page, ~s(a[href="#{run}"]), "Open the run")
 

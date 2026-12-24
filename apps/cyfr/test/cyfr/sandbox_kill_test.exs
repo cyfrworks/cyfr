@@ -7,7 +7,9 @@ defmodule Cyfr.Test.SandboxKillTest do
   a process killed while it holds the test's shared connection, inside a
   transaction, is killed only once the transaction has ended, so the
   owner's connection still answers the test after it, and so with a worker
-  linked to it, which goes with it.
+  linked to it, which goes with it. A process killed inside its transaction
+  by other means takes the connection with it, and the sweep that waited
+  for it still ends what it was to end.
   """
   use ExUnit.Case, async: false
 
@@ -83,6 +85,38 @@ defmodule Cyfr.Test.SandboxKillTest do
     refute Process.alive?(victim)
     refute Process.alive?(worker)
     assert {:ok, %{rows: [[1]]}} = Arca.Repo.query("SELECT 1")
+  end
+
+  test "a sweep waiting for the connection of a process killed inside its transaction runs" do
+    test = self()
+    instance = Arca.Test.SuiteBoot.instance()
+
+    holder =
+      spawn(fn ->
+        Arca.Instance.bind(instance, fn ->
+          Arca.Repo.transaction(fn ->
+            send(test, :inside)
+            receive do: (:never -> :ok)
+          end)
+        end)
+      end)
+
+    assert_receive :inside, 5_000
+
+    {:ok, work} =
+      Task.Supervisor.start_child(Opus.TaskSupervisor, fn -> receive do: (:never -> :ok) end)
+
+    {sweep, watch} = spawn_monitor(fn -> Sandbox.sweep!(spawn(fn -> :ok end), [test]) end)
+
+    Prima.Test.Wait.wait_until(
+      fn -> waiting_for_connection?(sweep) end,
+      5_000,
+      "the sweep to wait for the connection"
+    )
+
+    Process.exit(holder, :kill)
+    assert_receive {:DOWN, ^watch, :process, ^sweep, :normal}, 30_000
+    refute Process.alive?(work)
   end
 
   # Holds the connection all but the moment between two uses, without end.

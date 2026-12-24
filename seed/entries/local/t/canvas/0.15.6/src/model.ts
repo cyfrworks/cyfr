@@ -1207,23 +1207,25 @@ function threadTitle(state: State): string {
 }
 
 // What the day says: the date, and one sentence about the held runs, none
-// while there is no run to speak of.
+// while there is no run to speak of. Beside the runs that failed it counts
+// those that did not and still came to nothing, as their rows say.
 export function today(state: State): { date: string; sentence: string } {
   const date = dayHeading(state);
   const settled = state.runs.filter((run) => run.kind !== "started");
   const failed = settled.filter(runFailed).length;
   if (settled.length === 0) return { date, sentence: "" };
-  const last = settled.length === 1 ? "your last run" : `your last ${settled.length} runs`;
-  if (failed === 0) {
-    return { date, sentence: settled.length === 1 ? ended(settled[0]) : `None of ${last} failed.` };
+  if (settled.length === 1) {
+    return { date, sentence: failed === 0 ? ended(settled[0]) : "Your last run failed." };
   }
-  const sentence =
-    settled.length === 1
-      ? "Your last run failed."
-      : failed === settled.length
-        ? `All of ${last} failed.`
-        : `${failed} of ${last} failed.`;
-  return { date, sentence };
+  const many = failed === 0 ? "None" : failed === settled.length ? "All" : `${failed}`;
+  const errors = settled.filter(answeredWithError).length;
+  const stopped = settled.filter((run) => causeOf(run) === "stopped_at_question").length;
+  const others = [
+    errors > 0 && `${errors} ended with an error`,
+    stopped > 0 && `${stopped} stopped at a question`,
+  ].filter(Boolean);
+  const besides = others.length > 0 ? `; ${others.join(", ")}` : "";
+  return { date, sentence: `${many} of your last ${settled.length} runs failed${besides}.` };
 }
 
 // How a run is drawn: finished, failed, ended short of either (stopped at a

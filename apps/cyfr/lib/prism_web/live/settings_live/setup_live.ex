@@ -200,7 +200,8 @@ defmodule PrismWeb.SettingsLive.SetupLive do
 
   # What is true of inviting now. Nobody is said to be let in while no one
   # on another computer can reach this CYFR.
-  defp invite_state(false, _people, _invited), do: {false, "Nobody can reach this CYFR yet"}
+  defp invite_state(false, _people, _invited),
+    do: {false, "No other computer can reach this CYFR yet"}
 
   defp invite_state(true, people, invited) when people > 1 and invited > 0,
     do:

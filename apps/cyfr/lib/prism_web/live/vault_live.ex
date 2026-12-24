@@ -1045,9 +1045,15 @@ defmodule PrismWeb.VaultLive do
   end
 
   # A refusal as it stands under the field it is about, which its place
-  # names: the admission's `Field '<argument>'` there is "this".
+  # names: the admission's `Field '<argument>'` there is "this", and the
+  # vault's word for a destination it refuses is left out.
   defp under(nil, words), do: words
-  defp under(_field, words), do: String.replace(words, ~r/Field '[^']+'/, "this", global: false)
+
+  defp under(_field, words) do
+    words
+    |> String.replace(~r/Field '[^']+'/, "this", global: false)
+    |> String.replace("invalid_destination: ", "", global: false)
+  end
 
   # Each refusal that lands in a fold is counted for it, so each draws the
   # fold anew (`fold_id/2`).
@@ -2936,7 +2942,7 @@ defmodule PrismWeb.VaultLive do
     <.form_field
       label="Where it may be sent"
       for={@id}
-      hint="A host, such as api.example.com or *.example.com. CYFR sends the key nowhere else."
+      hint="One or more hosts, separated by spaces, such as api.example.com or *.example.com. CYFR sends the key nowhere else."
       refusal={@refusal}
     >
       <.typed id={@id <> "-typed"}>

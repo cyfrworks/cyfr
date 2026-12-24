@@ -261,6 +261,14 @@ defmodule Opus.Provider do
     end
   end
 
+  # The names of the schedules that made any of `records`, by id.
+  defp schedule_names(ctx, records) do
+    case for(%{schedule_id: id} when is_binary(id) <- records, uniq: true, do: id) do
+      [] -> {:ok, %{}}
+      ids -> Arca.CronSchedule.names(Context.actor(ctx), ids)
+    end
+  end
+
   # A turn's empty listing says what emptied it, the turn read again with
   # no filter: a model reading a bare empty list reports that no run
   # exists anywhere, and one told "no runs" while a filter hid them
@@ -632,7 +640,13 @@ defmodule Opus.Provider do
              description:
                "err when the reagent gave its result's error case; null until it completed"
            ),
-           Arg.new("visitor_id", :string, required: true, nullable: true)
+           Arg.new("visitor_id", :string, required: true, nullable: true),
+           Arg.new("schedule", :string,
+             required: true,
+             nullable: true,
+             description:
+               "The name of the schedule it was started by; null when no schedule started it"
+           )
          ]}
       )
 
@@ -930,6 +944,7 @@ defmodule Opus.Provider do
     with {:ok, chain} <- list_chain(ctx, args),
          {:ok, records} <-
            Record.list(ctx, limit: limit, status: status_filter, chain: chain),
+         {:ok, schedules} <- schedule_names(ctx, records),
          {:ok, note} <- turn_note(ctx, chain, records) do
       executions =
         Enum.map(records, fn record ->
@@ -946,7 +961,8 @@ defmodule Opus.Provider do
             error: record.error,
             error_class: record.error_class && Atom.to_string(record.error_class),
             answered: record |> Record.answered() |> answered(),
-            visitor_id: record.visitor_id
+            visitor_id: record.visitor_id,
+            schedule: schedules[record.schedule_id]
           }
         end)
 

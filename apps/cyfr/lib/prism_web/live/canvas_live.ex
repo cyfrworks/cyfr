@@ -725,7 +725,7 @@ defmodule PrismWeb.CanvasLive do
             title="Files offered to you"
             class="canvas-dock-wait"
           >
-            {@waiting.offers} {if @waiting.offers == 1, do: "offer", else: "offers"}
+            {@waiting.offers} {if @waiting.offers == 1, do: "file offer", else: "file offers"}
           </.link>
           <span :if={@waiting.canvas} class="canvas-dock-wait canvas-dock-wait-closes">
             <button
@@ -900,9 +900,10 @@ defmodule PrismWeb.CanvasLive do
       <span
         :if={@owner}
         data-canvas-owner
-        class="max-w-[12rem] truncate pl-3 pr-1 text-label text-text-secondary"
+        title={"#{@frame.reference.name}, #{@owner}'s"}
+        class="flex max-w-[16rem] pl-3 pr-1 text-label text-text-secondary"
       >
-        {@frame.reference.name}, {@owner}'s
+        <span class="min-w-[3rem] truncate">{@frame.reference.name}</span><span class="max-w-[12rem] shrink-0 truncate whitespace-pre">, {@owner}'s</span>
       </span>
       <button
         type="button"
