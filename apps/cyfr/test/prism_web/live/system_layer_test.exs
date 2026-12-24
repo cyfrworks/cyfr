@@ -429,7 +429,7 @@ defmodule PrismWeb.SystemLayerTest do
       assert has_element?(
                view,
                ~s(label[for="system-layer-secret"]),
-               "API_KEY for presented-entry"
+               "API_KEY for “presented-entry”"
              )
 
       # A person's session can confirm: it is told nothing about standing,
@@ -800,7 +800,7 @@ defmodule PrismWeb.SystemLayerTest do
                ~s(input#system-layer-secret[type="password"][autocomplete="off"][name="typed_secret[secret]"])
              )
 
-      assert has_element?(view, ~s(label[for="system-layer-secret"]), "API_KEY for #{name}")
+      assert has_element?(view, ~s(label[for="system-layer-secret"]), "API_KEY for “#{name}”")
       assert has_element?(view, ~s(button[type="submit"][form="system-layer-credential"]))
       refute html =~ secret
 
