@@ -43,10 +43,13 @@ defmodule Prima.Refusal do
   ending answers is `:execution`, the default. A surface that answers the
   two differently (a JSON-RPC error for an admission refusal, a failed
   tool result for an execution one) reads the stage, never the reason.
+
+  A run that was admitted and broke is refused under its id
+  (`execution_id`, nil on every other refusal), which finds its record.
   """
 
   @enforce_keys [:class, :reason, :message]
-  defstruct [:class, :reason, :message, stage: :execution]
+  defstruct [:class, :reason, :message, :execution_id, stage: :execution]
 
   @type class ::
           :unauthenticated
@@ -72,6 +75,7 @@ defmodule Prima.Refusal do
           class: class(),
           reason: term(),
           message: String.t(),
+          execution_id: String.t() | nil,
           stage: stage()
         }
 

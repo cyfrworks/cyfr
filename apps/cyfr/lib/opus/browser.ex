@@ -129,6 +129,8 @@ defmodule Opus.Browser do
   An address can carry a secret. The tabs are in this process, whose
   status and debug log show none of their bytes (`Opus.Programs.Output`),
   and in the thread's row, and are handed to nobody but the driver.
+  Aqua hears that another tab than its own is in front, and that one's
+  address only as it opens it (`front`).
 
   ## A window whose thread is archived or deleted
 
@@ -293,7 +295,7 @@ defmodule Opus.Browser do
   # The person's Chrome, and the second, for workspace threads kept apart.
   @chromes [:person, :apart]
   # What `act/4` runs; a page is put (`put/3`).
-  @ops ~w(open read click type key screenshot close)
+  @ops ~w(open front read click type key screenshot close)
   @call_ops ~w(invoke action)
   @request_ms 90_000
   # How long a start and the driver's hello may take, together.

@@ -50,9 +50,10 @@ type wireVectors struct {
 		Response     json.RawMessage `json:"response"`
 	} `json:"consent_errors"`
 	ToolErrors []struct {
-		Why      string          `json:"why"`
-		Class    string          `json:"class"`
-		Response json.RawMessage `json:"response"`
+		Why         string          `json:"why"`
+		Class       string          `json:"class"`
+		ExecutionID string          `json:"execution_id"`
+		Response    json.RawMessage `json:"response"`
 	} `json:"tool_errors"`
 	ProtocolErrors []struct {
 		Why      string          `json:"why"`
@@ -125,6 +126,9 @@ func TestWireVectors_RevisionAndMeta(t *testing.T) {
 	}
 	if RefusalClassKey != vectors.Meta["refusal_class"] {
 		t.Errorf("refusal class key: Go %q, the vectors say %q", RefusalClassKey, vectors.Meta["refusal_class"])
+	}
+	if ExecutionIDKey != vectors.Meta["execution_id"] {
+		t.Errorf("execution id key: Go %q, the vectors say %q", ExecutionIDKey, vectors.Meta["execution_id"])
 	}
 	if codeConflict != vectors.ErrorCodes.CYFR["conflict"] || codeInvalidParams != vectors.ErrorCodes.JSONRPC["invalid_params"] {
 		t.Errorf("a withdrawal's codes: Go %d and %d, the vectors say %d and %d", codeConflict, codeInvalidParams,
@@ -262,6 +266,9 @@ func TestWireVectors_ToolErrors(t *testing.T) {
 		}
 		if refused.Class != c.Class {
 			t.Errorf("%s: class %q, the vector says %q", c.Why, refused.Class, c.Class)
+		}
+		if refused.ExecutionID != c.ExecutionID {
+			t.Errorf("%s: execution id %q, the vector says %q", c.Why, refused.ExecutionID, c.ExecutionID)
 		}
 		if refused.Message != want.Result.Content[0].Text {
 			t.Errorf("%s: sentence %q, the vector says %q", c.Why, refused.Message, want.Result.Content[0].Text)

@@ -1040,7 +1040,12 @@ defmodule Compendium.OCI.ClientTest do
     defp run(ctx, verify \\ nil) do
       args = %{"action" => "run", "reference" => @run_ref, "function" => "api#run", "args" => %{}}
       args = if verify, do: Map.put(args, "verify", verify), else: args
-      Sanctum.Gate.call_external("execution", Sanctum.TestContext.via(ctx.a, :mcp), args)
+
+      # A run that broke answers its refusal under its own id; its sentence is
+      # what a person reads.
+      with {:error, %Prima.Refusal{message: sentence}} <-
+             Sanctum.Gate.call_external("execution", Sanctum.TestContext.via(ctx.a, :mcp), args),
+           do: {:error, sentence}
     end
 
     defp require_signed_pulls!, do: Prima.Test.Env.put_app_env(:cyfr, :require_signed_pulls, true)

@@ -9,7 +9,8 @@ defmodule Aqua.Providers.Browser do
 
   ## Aqua's actions
 
-  `open` (an http or https address), `read` (the page as text, each
+  `open` (an http or https address, or with `front` that of the tab in
+  front, in Aqua's own), `read` (the page as text, each
   element Aqua can act on marked with its ref), `click` and `type` (an
   element by its ref), `key` (one named key), `page` (below),
   `screenshot` and `close`. They run in a
@@ -100,9 +101,11 @@ defmodule Aqua.Providers.Browser do
   @page_name "page"
   @default_entry "index.html"
   @keys ~w(Enter Tab Escape Backspace Delete ArrowUp ArrowDown ArrowLeft ArrowRight Home End PageUp PageDown Space)
-  # What each action hands the driver of its arguments.
+  # What each action hands the driver of its arguments. `open` with `front` is
+  # the driver's own `front`, which opens nothing where Aqua has no window.
   @driver_args %{
     "open" => ["url"],
+    "front" => [],
     "read" => [],
     "click" => ["ref"],
     "type" => ["ref", "text"],
@@ -135,10 +138,12 @@ defmodule Aqua.Providers.Browser do
         description: "click, type: the element's ref, as read marks it"
       )
 
-    # What an answer says of a window made again, until Aqua has seen it.
+    # What an answer says of a window made again, until Aqua has seen it, and
+    # a read of another tab in front.
     note =
       Arg.new("note", :string,
-        description: "That the window had closed and has opened again, until it has been read"
+        description:
+          "That the window had closed and has opened again, until it has been read; from read, that another tab is in front"
       )
 
     # What open, click and a shown page answer: where the window stands.
@@ -169,9 +174,12 @@ defmodule Aqua.Providers.Browser do
           "Open an address",
           [
             Arg.new("url", :string,
-              required: true,
               max: @max_url,
               description: "open: the http or https address to open in this thread's window"
+            ),
+            Arg.new("front", :boolean,
+              description:
+                "open: true in place of url, to go on from the tab a read said is in front: its address opens in your own tab, without what was typed there"
             )
           ],
           [answers: [where]] ++ family
@@ -435,7 +443,7 @@ defmodule Aqua.Providers.Browser do
         )
       ],
       description:
-        "Aqua's browser, a real Chrome that is the person's alone, with a window for each thread. open, read, click, type, key, page, screenshot and close act in this thread's window while the person's browser setting is on; page shows a page there, of one html file, of several files, or a tincture version of yours as it is served; thread.post shows a screenshot by the message_id it answered; watch shows the person the whole browser, a workspace thread's window in front, on their own page, where they use it as they would any browser; when a page needs its person (a sign-in, a code, a payment), say so in the thread, ask them to press Show Aqua's browser on its canvas, or to open it from the dock, and go on once they have; a box a page shows refuses every action until key answers it, Enter to accept and Escape to dismiss; status reads the setting, turn_on is the person's own switch under Tool Permissions on Aqua's page, in Settings, turn_off stops Aqua using it.",
+        "Aqua's browser, a real Chrome that is the person's alone, with a window for each thread. open, read, click, type, key, page, screenshot and close act in this thread's window while the person's browser setting is on; page shows a page there, of one html file, of several files, or a tincture version of yours as it is served; thread.post shows a screenshot by the message_id it answered; watch shows the person the whole browser, a workspace thread's window in front, on their own page, where they use it as they would any browser; when a page needs its person (a sign-in, a code, a payment), or they want to watch, do it in a workspace thread, opened first from the daily thread, since the browser shows there alone: say so there, ask them to press Show Aqua's browser on its canvas, or to open it from the dock, and go on once they have; a box a page shows refuses every action until key answers it, Enter to accept and Escape to dismiss; status reads the setting, turn_on is the person's own switch under Tool Permissions on Aqua's page, in Settings, turn_off stops Aqua using it.",
       title: "Browser"
     )
   end
@@ -529,7 +537,27 @@ defmodule Aqua.Providers.Browser do
     end
   end
 
-  defp action(action, ctx, args) when is_map_key(@driver_args, action) do
+  defp action("open", ctx, args) do
+    case {args["url"], args["front"] == true} do
+      {nil, true} ->
+        act("open", "front", ctx, args)
+
+      {url, false} when url != nil ->
+        act("open", "open", ctx, args)
+
+      _none_or_both ->
+        {:error, {:invalid_argument, "browser.open takes exactly one of url and front: true"}}
+    end
+  end
+
+  defp action(action, ctx, args) when is_map_key(@driver_args, action),
+    do: act(action, action, ctx, args)
+
+  defp action(action, _ctx, _args),
+    do: {:error, {:invalid_argument, "browser.#{action}: the arguments are incomplete"}}
+
+  # Run `op` of the driver's for Aqua's `action`.
+  defp act(action, op, ctx, args) do
     caller = Opus.Browser.caller(ctx, args)
 
     with {:ok, true} <- Aqua.BrowserSetting.allowed?(ctx) |> unavailable() |> on(),
@@ -537,8 +565,8 @@ defmodule Aqua.Providers.Browser do
          {:ok, answer} <-
            Opus.Browser.act(
              caller,
-             action,
-             Map.take(args, @driver_args[action]),
+             op,
+             Map.take(args, @driver_args[op]),
              fn -> Aqua.BrowserSetting.start(ctx) end,
              &tincture(ctx, &1)
            )
@@ -546,9 +574,6 @@ defmodule Aqua.Providers.Browser do
       answered(action, ctx, caller, args, answer)
     end
   end
-
-  defp action(action, _ctx, _args),
-    do: {:error, {:invalid_argument, "browser.#{action}: the arguments are incomplete"}}
 
   # Whether the row of Aqua's browser `chrome` is added, in the words
   # `status` answers: a turn reads them as words, and the Aqua page by
@@ -636,7 +661,7 @@ defmodule Aqua.Providers.Browser do
 
   defp answered(_action, _ctx, _caller, _args, answer), do: {:ok, noted(%{done: true}, answer)}
 
-  # What the driver says of a window made again.
+  # What the driver says of its window (`note`).
   defp noted(answered, %{"note" => note}), do: Map.put(answered, :note, note)
   defp noted(answered, _answer), do: answered
 

@@ -431,9 +431,9 @@ func (s *Service) readBehind() {
 	if home == "" {
 		return
 	}
-	s.work(func(context.Context) {
+	s.work(func(ctx context.Context) {
 		project := s.project(home)
-		behind := project != "" && s.Behind(project)
+		behind := project != "" && s.Behind(ctx, project)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if behind && s.update.generation == generation {

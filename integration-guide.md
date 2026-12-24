@@ -44,7 +44,7 @@ CYFR supports two authentication methods. Choose the one that fits your use case
 
 An API key is how a script, a backend or CI/CD acts as you in your athanor. There is one kind, `cyfr_sk_`: what it may do is fixed when you make it, its permissions ticked from a preset and, if you like, the only tools it may run. Left without tools, it runs any tool. Keep it out of browser code and out of source: anyone holding it acts as you within what it may do, until you revoke it.
 
-A key carries out what you approved and never approves anything itself. A person's interactive acts — vault writes, answering a reagent's questions, defining or changing an MCP server, pushing an entry, registering a name, minting push tokens, changing a registry namespace, its tokens or members, filing a report or an appeal — take a signed-in session instead. Of the registry's, claiming a name or a publisher namespace, verifying a publisher namespace, minting push tokens and filing an appeal are requests a key of the person's account signs; the registry's other requests, for a namespace's tokens, members and entries and for reports, go under the person's stored push token, and its public reads, a search and an entry listing among them, under none. `registry.whoami` (`cyfr registry whoami`) lists the push tokens this CYFR holds for the person, by namespace, and names by its id a stored one that no longer opens; it asks the registry nothing, so a token revoked there is still listed, and the next request made under it answers the registry's refusal.
+A key carries out what you approved and never approves anything itself. A person's interactive acts — talking to Aqua, vault writes, answering a reagent's questions, defining or changing an MCP server, pushing an entry, registering a name, minting push tokens, changing a registry namespace, its tokens or members, filing a report or an appeal — take a signed-in session instead. Of the registry's, claiming a name or a publisher namespace, verifying a publisher namespace, minting push tokens and filing an appeal are requests a key of the person's account signs; the registry's other requests, for a namespace's tokens, members and entries and for reports, go under the person's stored push token, and its public reads, a search and an entry listing among them, under none. `registry.whoami` (`cyfr registry whoami`) lists the push tokens this CYFR holds for the person, by namespace, and names by its id a stored one that no longer opens; it asks the registry nothing, so a token revoked there is still listed, and the next request made under it answers the registry's refusal.
 
 API keys are generated as cryptographically random tokens. CYFR only stores a SHA-256 hash — the raw key is shown once at creation time and cannot be retrieved later.
 
@@ -86,7 +86,7 @@ cyfr key create --name "ci-builder" --scope "execute,entry_read,storage_read,ent
 cyfr key create --name "key-admin" --scope "admin"
 ```
 
-The API Keys page offers the same presets, in both modes.
+The API Keys page offers the same presets.
 
 Or via MCP:
 
@@ -133,7 +133,7 @@ A key's permissions control what operations it can perform. Each is shown on the
 | `storage_read` | Read files, runs and logs | View execution records, a run's events and logs, call logs, enforcement logs, retention config; a key's own runs need it |
 | `entry_manage` | Add, reset and delete reagents and tinctures | Pull, create, fork, reset and delete entries. Publishing, deprecating or yanking one, and changing a registry name, its tokens or its members, take a person signed in. |
 | `storage_write` | Write files itself, while a reagent it runs asks you first | Set retention policies; write, move and delete files, and withdraw a file you offered. Aqua's own files are among them, its instructions, its crew and its scrolls, so a key that may write files can change how Aqua works. A scroll is a set of written instructions Aqua follows. A run the key starts is not held to this: the reagent asks you before it writes, and what you answer decides |
-| `admin` | Manage keys, webhooks, programs and MCP servers | API keys (make, replace, revoke, list); webhooks (make, change, revoke, replace the secret); saved programs and MCP servers (get, test, refresh, enable, disable, delete, and restart for a program; adding or changing one takes a person signed in); `system.notify`; retention cleanup. With `storage_read` too, `resource.read` reaches every stored root. |
+| `admin` | Manage keys, webhooks, programs and MCP servers | API keys (make, replace, revoke, list); webhooks (make, change, revoke, replace the secret, list, get); saved programs and MCP servers (get, test, refresh, enable, disable, delete, and restart for a program; adding or changing one takes a person signed in); `system.notify`; retention cleanup. With `storage_read` too, `resource.read` reaches every stored root. |
 | `vault_read` | List OAuth clients | `oauth.list`: the names of the OAuth providers the athanor has client credentials for, who stored them and when; never the secret |
 
 A name outside this table is refused when the key is made.
@@ -407,7 +407,9 @@ does not resolve and a registry that is unreachable. Branch on
 `result.isError` and that class for those, not on a code. Under `--json` the
 command line prints either kind of refusal on standard error as one object,
 `{"class": "unavailable", "message": "..."}`, and exits 1 as it does without;
-a refusal `cyfr shell` meets on its device channel prints the same way.
+a refusal `cyfr shell` meets on its device channel prints the same way. A run
+that was started and broke also names its id: in
+`result._meta["cyfr/executionId"]`, and as the object's `execution_id`.
 
 **Standard codes.** JSON-RPC's own, and the ones MCP reserves:
 
@@ -785,7 +787,7 @@ The card stays for the person. An always they give there for your key covers its
 
 ### Scheduling Recurring Executions
 
-CYFR supports cron-based scheduling for recurring runs of a reagent's function. A person makes a schedule on the Schedules page, or with the MCP `schedule` tool's `create`; Aqua's `create` of a reagent's schedule makes nothing itself but offers that page's form, filled in, as a link under the person's chat, which opens by itself on their screen when their own message to Aqua asked for it, and the person's **Create** makes it; the page's **Edit** changes its name, time, input and what it runs, and the `cyfr schedule` CLI commands list, update, pause, resume and delete them. A schedule's runs are its creator's: each fire's questions go to them, and a run a schedule starts is one nobody watches, so a line no answer covers stops it there and leaves its card for its creator. A key may make, re-point (`schedule.update`'s `reference`) and remove a reagent's schedule, one made with named `tools` only of a reagent they name; only a line for Aqua and a schedule Aqua set need the person, signed in or through their turn. `cyfr schedule update` changes the name, the time, the input and the missed-run policy.
+CYFR supports cron-based scheduling for recurring runs of a reagent's function. A person makes a schedule on the Schedules page, or with the MCP `schedule` tool's `create`; Aqua's `create` of a reagent's schedule makes nothing itself but offers that page's form, filled in, as a link under the person's chat, and the person's **Create** makes it; the page's **Edit** changes its name, time, input and what it runs, and the `cyfr schedule` CLI commands list, update, pause, resume and delete them. A schedule's runs are its creator's: each fire's questions go to them, and a run a schedule starts is one nobody watches, so a line no answer covers stops it there and leaves its card for its creator. A key may make, re-point (`schedule.update`'s `reference`) and remove a reagent's schedule, one made with named `tools` only of a reagent they name; only a line for Aqua and a schedule Aqua set need the person, signed in or through their turn. `cyfr schedule update` changes the name, the time, the input and the missed-run policy.
 
 **Creating a schedule via MCP:**
 

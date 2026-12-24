@@ -383,10 +383,7 @@ defmodule Sanctum.Providers.Key do
          {:conflict, "The API key #{name} you were shown is no longer there: nothing was revoked"}}
 
       {:error, :replaced} ->
-        {:error,
-         {:conflict,
-          "The API key #{name} you were shown is no longer the key under that name: it was " <>
-            "revoked or replaced, and nothing was revoked"}}
+        {:error, replaced(name, "nothing was revoked")}
 
       {:error, reason} ->
         Logger.error("[Sanctum.Providers.Key] Failed to revoke key: #{inspect(reason)}")
@@ -409,6 +406,9 @@ defmodule Sanctum.Providers.Key do
 
       {:error, :suspended} ->
         {:error, suspended_refusal()}
+
+      {:error, :replaced} ->
+        {:error, replaced(name, "the key there now keeps its secret")}
 
       {:error, reason} when Sanctum.Issuance.standing_refusal?(reason) ->
         {:error, Sanctum.Issuance.standing_refusal(reason)}
@@ -493,6 +493,12 @@ defmodule Sanctum.Providers.Key do
     do: Sanctum.Issuance.standing_refusal(reason)
 
   defp reenable_refusal(reason), do: reason
+
+  defp replaced(name, stands),
+    do:
+      {:conflict,
+       "The API key #{name} you were shown is no longer the key under that name: it was " <>
+         "revoked or replaced, and #{stands}"}
 
   defp suspended_refusal,
     do: %Prima.Refusal{

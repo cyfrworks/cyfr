@@ -237,11 +237,12 @@
 {"args":{"action":"key","key":"Enter"},"logged":{"action":"key","key":"[REDACTED]"},"name":"second action","named":true,"outcome":{"passed":{"key":"Enter"}}}
 ]},
 {"action":"open","answer_schemas":{"where":{"additionalProperties":false,"properties":{"note":{"type":"string"},"title":{"type":"string"},"url":{"type":"string"}},"required":["url","title"],"type":"object"}},"answers":{"where":{"full":{"note":"x","title":"x","url":"x"},"least":{"title":"x","url":"x"},"whole":{"note":"x","title":"x","url":"x"}}},"planes":["in_chain"],"tool":"browser","examples":[
-{"args":{"url":"x"},"name":"base","outcome":{"passed":{"url":"x"}}},
-{"args":{},"name":"url absent","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: url"}}},
+{"args":{},"name":"base","outcome":{"passed":{}}},
 {"args":{"url":null},"canonical":{"class":"invalid_argument","message":"browser.open: the argument url is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"url null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'url' must be a string"}}},
 {"args":{"url":""},"name":"url \"\"","outcome":{"passed":{"url":""}}},
-{"args":{"action":"open","url":"x"},"name":"second action","named":true,"outcome":{"passed":{"url":"x"}}}
+{"args":{"front":null},"canonical":{"class":"invalid_argument","message":"browser.open: the argument front is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"front null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'front' must be a boolean"}}},
+{"args":{"front":false},"name":"front false","outcome":{"passed":{"front":false}}},
+{"args":{"action":"open"},"name":"second action","named":true,"outcome":{"passed":{}}}
 ]},
 {"action":"page","answer_schemas":{"where":{"additionalProperties":false,"properties":{"note":{"type":"string"},"title":{"type":"string"},"url":{"type":"string"}},"required":["url","title"],"type":"object"}},"answers":{"where":{"full":{"note":"x","title":"x","url":"x"},"least":{"title":"x","url":"x"},"whole":{"note":"x","title":"x","url":"x"}}},"planes":["in_chain"],"tool":"browser","examples":[
 {"args":{},"name":"base","outcome":{"passed":{}}},

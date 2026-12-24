@@ -38,7 +38,9 @@ defmodule Opus.Provider do
   watches it: at its first line no standing answer covers it stops, its
   card waiting on the person's screens, and it answers as any failed run
   does, with its row's error, the one sentence `Opus.Close.stopped_at_line/2`
-  writes, in its class, `confirmation_required`.
+  writes, in its class, `confirmation_required`. A run that was admitted
+  and broke is refused under its id (`Prima.Refusal`'s `execution_id`),
+  by which `logs` reads its record.
   """
 
   @behaviour Prima.Provider
@@ -1076,24 +1078,43 @@ defmodule Opus.Provider do
          }}
 
       refused ->
-        format_root_result(refused)
+        {:error, reason} = format_root_result(refused)
+        {:error, refused_under(ctx, execution_id, reason)}
     end
   end
 
-  # Run the reagent's function to completion as a root.
-  defp start_root("run", ctx, call, args) do
-    reference = args["reference"]
+  # Run the reagent's function to completion as a root, under an id minted
+  # here so that a run that breaks is refused under it. A turn's launch
+  # named its run's id itself, on the context (`Aqua.Launch`), and reads
+  # that run's row.
+  defp start_root("run", %Context{launch: nil} = ctx, call, args) do
+    execution_id = Record.generate_id()
 
-    # Build options for the root run
-    opts = build_run_opts(args)
+    with {:error, reason} <- run_root(ctx, call, args, execution_id: execution_id),
+         do: {:error, refused_under(ctx, execution_id, reason)}
+  end
 
-    case ctx |> Opus.run_root(reference, call, opts) |> format_root_result() do
+  defp start_root("run", ctx, call, args), do: run_root(ctx, call, args, [])
+
+  defp run_root(ctx, call, args, opts) do
+    case ctx
+         |> Opus.run_root(args["reference"], call, opts ++ build_run_opts(args))
+         |> format_root_result() do
       {:ok, result} ->
         # Format response for MCP (convert atoms to strings for JSON)
         {:ok, format_run_result(result)}
 
       {:error, reason} ->
         {:error, reason}
+    end
+  end
+
+  # `reason` as the refusal of the run `execution_id`, where admission wrote
+  # its row; a call no run came of is refused as it is.
+  defp refused_under(ctx, execution_id, reason) do
+    case Arca.Execution.get_tenant(Context.actor(ctx), execution_id) do
+      %{} -> %{Sanctum.Refusals.classify(reason) | execution_id: execution_id}
+      _no_row -> reason
     end
   end
 

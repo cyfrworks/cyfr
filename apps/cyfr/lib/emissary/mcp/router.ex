@@ -335,12 +335,17 @@ defmodule Emissary.MCP.Router do
            %{
              "content" => [%{"type" => "text", "text" => refusal.message}],
              "isError" => true,
-             "_meta" => %{
-               Protocol.meta_refusal_class_key() => Atom.to_string(refusal.class)
-             }
+             "_meta" => refusal_meta(refusal)
            }}
         end
     end
+  end
+
+  # What a client reads of a tool's refusal beside its sentence: its class,
+  # and the id of the run that broke, where one did.
+  defp refusal_meta(%Prima.Refusal{class: class, execution_id: id}) do
+    meta = %{Protocol.meta_refusal_class_key() => Atom.to_string(class)}
+    if id, do: Map.put(meta, Protocol.meta_execution_id_key(), id), else: meta
   end
 
   # A catalogued tool's answer that encodes to a JSON object also answers

@@ -84,6 +84,8 @@ func upHere(t *testing.T) error {
 const otherSchemaBuilt = "This CYFR's database was built from schema a0a0a0a0a0a0…, and release 0.9.0 runs only on a database built from schema 5e5e5e5e5e5e…: there is no upgrade path between them, so nothing was stopped or changed.\n" +
 	"This CYFR works as it did. To keep it, put its own cyfr back: run 'cyfr update --version 0.8.0'"
 
+const filesFirst = "The files in it are on its Files page: download the ones you want before you start over.\n"
+
 // upForced is cyfr up --force in CYFR's folder.
 func upForced(t *testing.T) error {
 	t.Helper()
@@ -98,9 +100,9 @@ func upForced(t *testing.T) error {
 // --force, which the refusal says, and that works.
 func TestUpForceRefusesARunningCYFRAnotherSchemaBuilt(t *testing.T) {
 	for name, c := range map[string]struct{ compose, says string }{
-		"its own file":                       {composeOf("0.8.0", digestOld, shippedCompose(t)), otherSchemaBuilt + ".\nTo start over on release 0.9.0"},
-		"this release's file":                {composeOf(testVersion, digestCyfr, shippedCompose(t)), otherSchemaBuilt + ", then 'cyfr up --force'.\nTo start over on release 0.9.0"},
-		"this release's tag, another digest": {composeOf(testVersion, digestOld, shippedCompose(t)), otherSchemaBuilt + ", then 'cyfr up --force'.\nTo start over on release 0.9.0"},
+		"its own file":                       {composeOf("0.8.0", digestOld, shippedCompose(t)), otherSchemaBuilt + ".\n" + filesFirst + "To start over on release 0.9.0"},
+		"this release's file":                {composeOf(testVersion, digestCyfr, shippedCompose(t)), otherSchemaBuilt + ", then 'cyfr up --force'.\n" + filesFirst + "To start over on release 0.9.0"},
+		"this release's tag, another digest": {composeOf(testVersion, digestOld, shippedCompose(t)), otherSchemaBuilt + ", then 'cyfr up --force'.\n" + filesFirst + "To start over on release 0.9.0"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := olderFolder(t)
@@ -179,7 +181,7 @@ func TestUpForceReadsAStoppedCYFRsOwnImage(t *testing.T) {
 			s.lose("data/cyfr.db")
 			lay(s)
 			before := treeOf(t, s.project)
-			s.refusedUnchanged(upForced(t), otherSchemaBuilt+".\nTo start over on release 0.9.0", before)
+			s.refusedUnchanged(upForced(t), otherSchemaBuilt+".\n"+filesFirst+"To start over on release 0.9.0", before)
 		})
 	}
 }

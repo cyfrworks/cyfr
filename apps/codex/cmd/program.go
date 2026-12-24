@@ -77,6 +77,13 @@ type updateOptions struct {
 	// shown; neither takes the program step.
 	offer     bool
 	confirmed string
+	// goesOn is the CYFR app's question too (--goes-on): whether this CYFR
+	// can go on to the release version names, answered with the refusal
+	// where it cannot, and nothing changed.
+	goesOn bool
+	// emptied is whether this update has emptied a device setting already
+	// (emptyStrayDevices), which its refusals say.
+	emptied bool
 	// again is the command as the person typed it (continued), which a
 	// root step's sentence says to run again.
 	again string
@@ -110,7 +117,8 @@ func (h handedOver) Error() string {
 // types is never left at the old release in front of the new app. Both
 // downloads are verified before anything changes; a Homebrew cask install
 // is Homebrew's to change, the app with it. Nothing is replaced where the
-// CYFR here is to be updated too and nobody can be asked about it (unasked).
+// CYFR here is to be updated too and nobody can be asked about it (unasked),
+// nor where the CYFR here cannot go on to the target (goesOn).
 func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, error) {
 	current := version.Version
 	if o.version != "" && !release.IsVersion(o.version) {
@@ -158,6 +166,9 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 		return false, err
 	}
 	if err := unasked(ctx, o, target); err != nil {
+		return false, err
+	}
+	if err := goesOn(ctx, out, target, o.emptied); err != nil {
 		return false, err
 	}
 	if current != target && !inApp {

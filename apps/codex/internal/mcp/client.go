@@ -68,6 +68,11 @@ const ConfirmationWithdrawKey = "cyfr/confirmationWithdraw"
 // its refusal's class under (Prima.MCP.Protocol's meta_refusal_class_key).
 const RefusalClassKey = "cyfr/refusalClass"
 
+// ExecutionIDKey is the result metadata key a CYFR's tool error carries the
+// id of the run that broke under (Prima.MCP.Protocol's
+// meta_execution_id_key).
+const ExecutionIDKey = "cyfr/executionId"
+
 // The JSON-RPC codes a withdrawal is answered with: the cancelled refusal
 // when the request was withdrawn now, and the confirmation not found when
 // nothing of this caller's was waiting under its secret.
@@ -497,10 +502,12 @@ func (c *Client) callTool(ctx context.Context, name string, encoded json.RawMess
 
 // toolRefusal is a failed tool result as the tool's refusal: the class
 // its _meta names under RefusalClassKey, "" when it names none as a
-// string, and its first content block's text as the sentence.
+// string, its first content block's text as the sentence, and the id of the
+// run that broke where _meta names one under ExecutionIDKey.
 func toolRefusal(result map[string]any) *refusal.Error {
 	meta, _ := result["_meta"].(map[string]any)
 	class, _ := meta[RefusalClassKey].(string)
+	executionID, _ := meta[ExecutionIDKey].(string)
 	message := "tool returned error"
 	if blocks, _ := result["content"].([]any); len(blocks) > 0 {
 		block, _ := blocks[0].(map[string]any)
@@ -508,7 +515,7 @@ func toolRefusal(result map[string]any) *refusal.Error {
 			message = text
 		}
 	}
-	return &refusal.Error{Class: class, Message: message}
+	return &refusal.Error{Class: class, Message: message, ExecutionID: executionID}
 }
 
 // ConfirmationError is the typed refusal by the code consentTagByCode
