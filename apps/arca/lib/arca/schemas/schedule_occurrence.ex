@@ -10,9 +10,10 @@ defmodule Arca.Schemas.ScheduleOccurrence do
   yet started), `started` (its run was admitted), then `completed`,
   `failed` or `uncertain`. `once` says it was claimed as a one-time
   schedule's one fire. `handover` is where its end stands with whoever
-  set the schedule: `waiting`, `handed`, `refused`, or none for an end
-  that is nobody's; `answer_digest` a digest of the call and what it came
-  to, held by each end that had something to say, by which a repeat is known; and `said` why the run failed, or, once
+  set the schedule: `waiting`, `handed` (an app's from the start, for it
+  to read), `refused`, or none for an end that is nobody's; `answer_digest`
+  a digest of the call and what it came to, held by each end that had
+  something to say, by which a repeat is known; and `said` why the run failed, or, once
   refused, why its end reached nobody. The answer itself is the run's
   (`Arca.ExecutionPayloads`). Owned by the athanor through its schedule.
   """

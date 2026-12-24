@@ -30,7 +30,7 @@ defmodule Opus.Schedules.Provider do
   Every action reads rows of kind `schedule` only: a feed shares the
   table (`Opus.Feeds`), but its id or name is `not_found` here, `list`
   omits it, and the schedules' cap counts schedules alone. Every write
-  that commits announces the row (`Opus.Schedules.Changes`): `changed`
+  that commits announces the row (`Cyfr.ScheduleChanges`): `changed`
   after a create, an update, a pause, a resume or a re-resolve, and
   `removed` after a delete.
 
@@ -49,6 +49,15 @@ defmodule Opus.Schedules.Provider do
       no `occurrence_id`, a change that names no item.
 
   Neither carries a schedule's input, pinned reference, maker or feed columns.
+
+  A third is an app's and no canvas's, so it declares no shape:
+
+    * `schedule_answers.changes` rides the topic of the app the frame is
+      bound to (`bind: :frame`), which the gate supplies and refuses to a
+      visit and a shared thread's frame. Its refresh is the last answer of
+      each schedule the app asked for (`app_answers/2`), as `answered`. A
+      newer one follows as its run ends (`Cyfr.ScheduleChanges.answered/4`),
+      and `removed` once an edit or a delete let go of it.
 
   ## A reagent's call
 
@@ -79,8 +88,9 @@ defmodule Opus.Schedules.Provider do
   (`Opus.Schedules.Scheduler`), unless it is
   `quiet`. An end for Aqua starts a turn as a line for Aqua
   does, so what such a schedule runs, its time and `quiet` are its person's
-  alone to change, as a line's are. An end for the person, an app's
-  included, is a card of the system layer's: `answers` reads what waits for
+  alone to change, as a line's are. An end for an app is the app's to read, on
+  `schedule_answers.changes`, and nothing waits for it. An end for the
+  person is a card of the system layer's: `answers` reads what waits for
   them and `close_answer` takes one, both the person's own
   (`consent: :interactive`), so no key, frame or running chain reads or
   closes what a person is shown.
@@ -202,8 +212,8 @@ defmodule Opus.Schedules.Provider do
   @impl true
   def service, do: "opus"
 
-  alias Cyfr.Bus.ScheduleRun
-  alias Opus.Schedules.Changes
+  alias Cyfr.Bus.{ScheduleAnswer, ScheduleRun}
+  alias Cyfr.ScheduleChanges
   alias Opus.Schedules.Answer
   alias Prima.Canvas.Shape
   alias Prima.Question.Caller
@@ -765,7 +775,7 @@ defmodule Opus.Schedules.Provider do
                }) do
             {:ok, updated} ->
               Opus.Schedules.Scheduler.pause(ctx.instance, updated.id)
-              Changes.changed(Sanctum.Context.actor(ctx), updated.id)
+              ScheduleChanges.changed(Sanctum.Context.actor(ctx), updated.id)
               read_back(ctx, updated)
 
             {:error, reason} ->
@@ -799,7 +809,7 @@ defmodule Opus.Schedules.Provider do
           case Arca.CronSchedule.soft_delete(Sanctum.Context.actor(ctx), schedule.id) do
             {:ok, deleted} ->
               Opus.Schedules.Scheduler.remove(ctx.instance, schedule.id)
-              Changes.removed(Sanctum.Context.actor(ctx), deleted)
+              ScheduleChanges.removed(Sanctum.Context.actor(ctx), deleted)
               # The row as the deleting write found it under its lock.
               {:ok, %{deleted: true, schedule_id: deleted.id, name: deleted.name}}
 
@@ -851,30 +861,18 @@ defmodule Opus.Schedules.Provider do
     end
   end
 
-  # One that cannot be read just now says so, and hides none of the others.
+  # The card says it in words alone, by when it was due where no run answered.
   defp answer(actor, row) do
-    ended = with({:ok, ended} <- Answer.of(actor, row), do: ended, else: (_ -> :unread))
-
-    %{
-      answer_id: row.id,
-      schedule_id: row.schedule_id,
-      name: row.name,
-      due_at: DateTime.to_iso8601(row.scheduled_for),
-      ran_at: DateTime.to_iso8601(row.ended_at),
-      ended: how(ended),
-      text: Answer.text(ended)
-    }
+    actor
+    |> Answer.item(row)
+    |> Map.delete(:value)
+    |> Map.merge(%{answer_id: row.id, due_at: DateTime.to_iso8601(row.scheduled_for)})
   end
 
-  defp how({:answer, _value}), do: "answer"
-  defp how({:error_answer, _error}), do: "error"
-  defp how({:failed, _said}), do: "failed"
-  defp how(kept) when kept in [:gone, :unread], do: Atom.to_string(kept)
-
   @doc """
-  The streams a canvas reads: `schedules.changes` and
-  `schedule_runs.changes`, each with its shape and refresh (the
-  moduledoc's).
+  The streams a canvas reads, `schedules.changes` and
+  `schedule_runs.changes`, each with its shape and refresh, and the one an
+  app reads, `schedule_answers.changes` (the moduledoc's).
   """
   @impl true
   def streams do
@@ -923,8 +921,34 @@ defmodule Opus.Schedules.Provider do
         refresh: {__MODULE__, :recent_runs},
         key: "occurrence_id",
         stale_after: @stale_after
+      },
+      %Prima.Provider.Stream{
+        name: "schedule_answers.changes",
+        topic: :schedule_answers,
+        projection: ["kind", "schedule_id", "name", "ran_at", "ended", "value", "text"],
+        subject: ~S"\A[A-Za-z0-9_:-]{1,160}\z",
+        bind: :frame,
+        deadline_bound: @deadline_bound,
+        reads: "reads what the schedules this app asked you for answered",
+        refresh: {__MODULE__, :app_answers}
       }
     ]
+  end
+
+  @doc """
+  The refresh of `schedule_answers.changes`: the last answer of each
+  schedule the app of the caller's frame asked for, oldest first
+  (`Arca.ScheduleOccurrences.of_app/3`). The app is the frame's own, read
+  from its credential as the scope the gate supplies is.
+  """
+  @spec app_answers(Context.t(), String.t()) ::
+          {:ok, [ScheduleAnswer.t()]} | {:error, term()}
+  def app_answers(%Context{frame: %{}} = ctx, _scope) do
+    actor = Sanctum.Context.actor(ctx)
+    app = ctx |> Opus.Record.starter([]) |> Caller.encode()
+
+    with {:ok, rows} <- Arca.ScheduleOccurrences.of_app(actor, app),
+         do: {:ok, Enum.map(rows, &ScheduleAnswer.new(actor, :answered, Answer.item(actor, &1)))}
   end
 
   @doc """
@@ -939,7 +963,7 @@ defmodule Opus.Schedules.Provider do
     actor = Sanctum.Context.actor(ctx)
 
     with {:ok, rows} <- Arca.CronSchedule.list(actor, kind: @kind, limit: :infinity) do
-      {:ok, Enum.map(rows, &Changes.payload(actor, :changed, &1))}
+      {:ok, Enum.map(rows, &ScheduleChanges.payload(actor, :changed, &1))}
     end
   end
 
@@ -1266,7 +1290,7 @@ defmodule Opus.Schedules.Provider do
            ) do
         {:ok, schedule} ->
           Opus.Schedules.Scheduler.add(ctx.instance, schedule.id)
-          Changes.changed(Sanctum.Context.actor(ctx), schedule.id)
+          ScheduleChanges.changed(Sanctum.Context.actor(ctx), schedule.id)
           read_back(ctx, schedule)
 
         {:error, :schedule_cap} ->
@@ -1441,15 +1465,15 @@ defmodule Opus.Schedules.Provider do
   # nothing more to do, which its write removed (`Arca.CronSchedule.update/4`).
   defp edited(ctx, %{status: "deleted"} = over) do
     Opus.Schedules.Scheduler.remove(ctx.instance, over.id)
-    Changes.removed(Sanctum.Context.actor(ctx), over)
+    ScheduleChanges.removed(Sanctum.Context.actor(ctx), over)
     {:ok, %{deleted: true, schedule_id: over.id, name: over.name}}
   end
 
   defp edited(ctx, updated) do
     actor = Sanctum.Context.actor(ctx)
     Opus.Schedules.Scheduler.update(ctx.instance, updated.id)
-    Changes.changed(actor, updated.id)
-    Changes.waits(actor, updated)
+    ScheduleChanges.changed(actor, updated.id)
+    ScheduleChanges.waits(actor, updated)
     read_back(ctx, updated)
   end
 
@@ -1740,7 +1764,7 @@ defmodule Opus.Schedules.Provider do
          ) do
       {:ok, updated} ->
         Opus.Schedules.Scheduler.resume(ctx.instance, updated.id)
-        Changes.changed(Sanctum.Context.actor(ctx), updated.id)
+        ScheduleChanges.changed(Sanctum.Context.actor(ctx), updated.id)
         read_back(ctx, updated)
 
       {:error, reason} ->

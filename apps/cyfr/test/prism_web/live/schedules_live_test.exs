@@ -1045,6 +1045,29 @@ defmodule PrismWeb.SchedulesLiveTest do
     end
   end
 
+  test "a schedule an app asked for says that app gets its answers", %{conn: conn, ctx: ctx} do
+    {:ok, %{id: id}} =
+      Arca.CronSchedule.create(Sanctum.Context.actor(ctx), %{
+        user_id: ctx.user_id,
+        set_by: "tincture:local.weather",
+        name: "morning-rain",
+        cron_expression: "0 6 * * *",
+        reference: "r:local.watch:1.0.0",
+        resolved_reference: "r:local.watch:1.0.0",
+        input: ~s({"function":"api#run","args":{}}),
+        next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second),
+        cap: 0
+      })
+
+    {view, _html} = mount_athanor(conn, "/schedules")
+    assert has_element?(view, "#schedule-#{id}", "Answers go to the app local.weather")
+    refute has_element?(view, "#schedule-#{id}", "Shows you each new answer")
+    render_click(view, "edit", %{"id" => id})
+    ticked = "Give each new answer to the app local.weather"
+    assert has_element?(view, "label[for=schedule-answers]", ticked)
+    assert has_element?(view, "#schedule-answers[checked]")
+  end
+
   # The shipped watcher of GitHub's checks, asked for as its own example asks.
   test "a watch of a public repository's checks opens filled in, and is made once allowed",
        %{conn: conn, ctx: ctx} do

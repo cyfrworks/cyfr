@@ -97,6 +97,7 @@ defmodule Cyfr.Bus do
     Progress,
     Prompt,
     Request,
+    ScheduleAnswer,
     ScheduleTurnDue,
     ScheduleRun,
     Schedules,
@@ -290,7 +291,7 @@ defmodule Cyfr.Bus do
       struct: Schedules,
       match: {:exact, "bus:schedules"},
       template: "tenant:<athanor_id>:bus:schedules",
-      producers: ["Opus.Schedules.Changes", "Compendium.Cascade"],
+      producers: ["Cyfr.ScheduleChanges"],
       consumers: ["PrismWeb.SchedulesLive", "stream:schedules.changes"],
       reason: "a schedule row of the athanor changed or was removed, after the write committed"
     },
@@ -537,6 +538,18 @@ defmodule Cyfr.Bus do
       reason:
         "a frame told the other open frames of its scope, on that scope's own topic, never " <>
           "stored: a frame bound to one scope hears no other's tells"
+    },
+    %{
+      key: :schedule_answers,
+      scope: :tenant,
+      struct: ScheduleAnswer,
+      match: {:prefix, "bus:schedule_answers:"},
+      template: "tenant:<athanor_id>:bus:schedule_answers:<scope>",
+      producers: ["Cyfr.ScheduleChanges"],
+      consumers: ["stream:schedule_answers.changes"],
+      reason:
+        "the last answer a schedule an app asked for stands at, on that app's own topic in its " <>
+          "person's athanor (the scope its own state is kept under), so no other app hears it"
     },
     %{
       key: :threads,
@@ -1125,6 +1138,15 @@ defmodule Cyfr.Bus do
   @spec frame_state(Actor.t(), String.t()) :: String.t()
   def frame_state(actor, scope) when is_binary(scope) and scope != "",
     do: prefix(actor) <> "bus:frame_state:" <> scope
+
+  @doc """
+  What the schedules an app asked for answer (`Cyfr.Bus.ScheduleAnswer`):
+  `scope` is the app's in the athanor (`Arca.FrameState.tincture_scope/3`),
+  and only a frame bound to it hears it.
+  """
+  @spec schedule_answers(Actor.t(), String.t()) :: String.t()
+  def schedule_answers(actor, scope) when is_binary(scope) and scope != "",
+    do: prefix(actor) <> "bus:schedule_answers:" <> scope
 
   @doc """
   One scope's tells (`Cyfr.Bus.FrameTold`): `scope` as `frame_state/2`

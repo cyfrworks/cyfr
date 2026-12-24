@@ -245,20 +245,20 @@ defmodule PrismWeb.SystemLayerScheduleAnswerTest do
     end
   end
 
-  test "is shown to nobody else of the same CYFR, and an agent's or a quiet schedule's to nobody",
+  test "is shown to nobody else of the same CYFR, and an agent's, an app's or a quiet schedule's to nobody",
        setup do
     %{ctx: ctx} = setup
     view = screen!(setup)
     theirs = schedule!(ctx, "Theirs", %{user_id: "usr_somebody_else"})
     agents = schedule!(ctx, "Agent's", %{set_by: "agent:aqua", by_person: true})
+    app = schedule!(ctx, "App's", %{set_by: "tincture:local.x"})
     quiet = schedule!(ctx, "Quiet", %{quiet: true})
-    for row <- [theirs, agents, quiet], do: answered!(ctx, row, "red on main")
+    for row <- [theirs, agents, app, quiet], do: answered!(ctx, row, "red on main")
     assert [%{text: "red on main"}] = waiting(%{ctx | user_id: "usr_somebody_else"})
     assert waiting(ctx) == []
 
-    # The person's own, one they approved for an app, is the only one
-    # either screen draws.
-    mine = schedule!(ctx, "Mine", %{set_by: "tincture:local.x"})
+    # The person's own is the only one either screen draws.
+    mine = schedule!(ctx, "Mine")
     answered!(ctx, mine, "green on main")
 
     for view <- [view, screen!(setup)] do
@@ -283,22 +283,35 @@ defmodule PrismWeb.SystemLayerScheduleAnswerTest do
     for args <- [
           %{"action" => "update", "quiet" => true},
           %{"action" => "update", "input" => %{"function" => "api#run", "args" => %{"n" => 1}}},
-          %{"action" => "delete"}
+          %{"action" => "delete"},
+          :uninstall
         ] do
       row = schedule!(ctx, "Checks #{System.unique_integer([:positive])}")
       answered!(ctx, row, "red on main")
       shows!(view, row, "red on main")
-      {:ok, now} = CronSchedule.get(Context.actor(ctx), row.id)
-
-      args =
-        if args["action"] == "update",
-          do: Map.put(args, "definition", CronSchedule.definition(now)),
-          else: args
-
-      args = Map.put(args, "schedule_id", row.id)
-      assert {:ok, _} = Opus.Schedules.Provider.handle("schedule", ctx, args)
+      let_go!(ctx, row, args)
       gone!(view)
     end
+  end
+
+  # An uninstall of what the schedule runs, or an act on the schedule.
+  defp let_go!(ctx, row, :uninstall) do
+    entry = %{name: "test", kind: "r", publisher: "local", version: "1.0.0"}
+
+    assert {:ok, %{taken: [_]}} =
+             Compendium.Cascade.take(ctx, entry, %{registrations: [row.id]})
+  end
+
+  defp let_go!(ctx, row, args) do
+    {:ok, now} = CronSchedule.get(Context.actor(ctx), row.id)
+
+    args =
+      if args["action"] == "update",
+        do: Map.put(args, "definition", CronSchedule.definition(now)),
+        else: args
+
+    args = Map.put(args, "schedule_id", row.id)
+    assert {:ok, _} = Opus.Schedules.Provider.handle("schedule", ctx, args)
   end
 
   test "opens its schedule on its page, put away and still waiting", setup do

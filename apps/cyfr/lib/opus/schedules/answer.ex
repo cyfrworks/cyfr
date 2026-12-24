@@ -50,6 +50,42 @@ defmodule Opus.Schedules.Answer do
     end
   end
 
+  @doc """
+  The end `row` as the person, or the app that asked for its schedule, is
+  handed it: which schedule's (`schedule_id`, `name`), when it `ran_at`, how
+  it `ended` (`answer`, `error`, `failed`, `gone` or `unread`), the answer or
+  the error's `value`, and its words, `text` (`text/1`). One that cannot be
+  read just now says so, and hides none of the others.
+  """
+  @spec item(Prima.Actor.t(), %{
+          required(:execution_id) => String.t() | nil,
+          required(:said) => String.t() | nil,
+          required(:schedule_id) => String.t(),
+          required(:name) => String.t(),
+          required(:ended_at) => DateTime.t(),
+          optional(atom()) => term()
+        }) :: map()
+  def item(%Prima.Actor{} = actor, row) do
+    came_to = with({:ok, ended} <- of(actor, row), do: ended, else: (_ -> :unread))
+
+    {ended, value} =
+      case came_to do
+        {:answer, value} -> {"answer", value}
+        {:error_answer, error} -> {"error", error}
+        {:failed, _said} -> {"failed", nil}
+        none when none in [:gone, :unread] -> {Atom.to_string(none), nil}
+      end
+
+    %{
+      schedule_id: row.schedule_id,
+      name: row.name,
+      ran_at: DateTime.to_iso8601(row.ended_at),
+      ended: ended,
+      value: value,
+      text: text(came_to)
+    }
+  end
+
   defp read(answer) do
     case {Prima.JsonForm.answer_case(answer), answer} do
       {:err, %{"err" => error}} -> {:error_answer, error}

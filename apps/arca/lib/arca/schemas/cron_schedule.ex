@@ -272,6 +272,11 @@ defmodule Arca.Schemas.CronSchedule do
   def agents?(%{set_by: "agent:" <> _name}), do: true
   def agents?(%{}), do: false
 
+  @doc "Whether an app asked for the schedule `row`, whose ends are then the app's to read."
+  @spec apps?(map()) :: boolean()
+  def apps?(%{set_by: "tincture:" <> _app}), do: true
+  def apps?(%{}), do: false
+
   @doc """
   What a schedule runs, as a run's own row keeps it: the version its
   reference is resolved to and the hash of its input. Another name for the

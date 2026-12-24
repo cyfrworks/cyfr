@@ -758,8 +758,7 @@ defmodule Arca.ScheduleOccurrencesTest do
       for {attrs, person?, agent?} <- [
             {%{set_by: "person"}, true, false},
             {%{set_by: "agent:aqua", by_person: true}, false, true},
-            # Until an app takes its own, the person who approved it does.
-            {%{set_by: "tincture:local.x"}, true, false},
+            {%{set_by: "tincture:local.x"}, false, false},
             {%{set_by: "key:key_1"}, false, false},
             {%{set_by: "person", quiet: true}, false, false},
             {%{set_by: "agent:aqua", by_person: true, quiet: true}, false, false},
@@ -801,6 +800,64 @@ defmodule Arca.ScheduleOccurrencesTest do
       assert {:ok, _} = ScheduleOccurrences.take(actor, actor.user_id, down)
       ended!(actor, schedule, {:failed, "It timed out."})
       assert person_waits(actor, schedule) == []
+    end
+
+    test "stays known once handed over when its schedule is made quiet and back", %{actor: actor} do
+      for {attrs, waits} <- [
+            {%{set_by: "person"}, &person_waits(actor, &1)},
+            {%{set_by: "agent:aqua", by_person: true}, &agent_waits/1}
+          ] do
+        schedule = due!(actor, Map.put(attrs, :input, @input))
+        green = ended!(actor, schedule, ~s("green"))
+        assert waits.(schedule) == [green]
+        assert {:ok, _} = handed(actor, green)
+
+        for quiet <- [true, false] do
+          {:ok, _} = CronSchedule.update(actor, schedule.id, %{quiet: quiet}, by_person: true)
+        end
+
+        ended!(actor, schedule, ~s("green"))
+        assert {attrs, waits.(schedule)} == {attrs, []}
+        red = ended!(actor, schedule, ~s("red"))
+        assert waits.(schedule) == [red]
+      end
+    end
+
+    test "is an app's to read from then on: the last new one of each schedule it asked for, " <>
+           "until what it runs, its answers or itself go",
+         %{actor: actor} do
+      app = "tincture:local.app-#{System.unique_integer([:positive])}"
+
+      read = fn app ->
+        {:ok, rows} = ScheduleOccurrences.of_app(actor, app)
+        Enum.map(rows, &{&1.id, &1.said})
+      end
+
+      schedule = due!(actor, %{input: @input, set_by: app})
+      green = ended!(actor, schedule, ~s("green"))
+      ended!(actor, schedule, ~s("green"))
+      assert read.(app) == [{green, nil}]
+
+      # A run that gave no answer is one too, of each schedule its own.
+      down = ended!(actor, schedule, {:failed, "It timed out."})
+      other = due!(actor, %{input: @input, set_by: app})
+      red = ended!(actor, other, ~s("red"))
+      assert read.(app) == [{down, "It timed out."}, {red, nil}]
+
+      # Another app's, of the same name from another publisher among them,
+      # and the same app's in another athanor are none of it.
+      "tincture:local." <> name = app
+      assert read.("tincture:acme." <> name) == []
+      assert read.(app <> "-b") == []
+
+      assert {:ok, []} =
+               ScheduleOccurrences.of_app(%{actor | athanor_id: "ath_other"}, app)
+
+      {:ok, _} = CronSchedule.update(actor, other.id, %{quiet: true})
+      ended!(actor, other, ~s("amber"))
+      assert read.(app) == [{down, "It timed out."}]
+      {:ok, _} = CronSchedule.soft_delete(actor, schedule.id)
+      assert read.(app) == []
     end
 
     test "is taken once, by whom it is for alone", %{actor: actor} do
@@ -900,7 +957,7 @@ defmodule Arca.ScheduleOccurrencesTest do
     test "that failed is failing only where no card says it", %{actor: actor} do
       for {attrs, failing?} <- [
             {%{set_by: "person"}, false},
-            {%{set_by: "tincture:local.x"}, false},
+            {%{set_by: "tincture:local.x"}, true},
             {%{set_by: "person", quiet: true}, true},
             {%{set_by: "agent:aqua", by_person: true}, true},
             {%{set_by: "key:key_1"}, true},

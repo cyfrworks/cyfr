@@ -27,7 +27,8 @@ defmodule Emissary.Web.FrameSocketTest do
   while an admitted subscription is held to the row up to its own bound;
   a stream's refresh comes first, marked, and one that cannot be read
   ends it; a filtering stream delivers only its subject's payloads; an
-  app's stream is kept when its frame is established again; a validation
+  app's stream is kept when its frame is established again; an app reads
+  what the schedules it asked for answered, and nobody else does; a validation
   trial is answered from fixtures, a feed's from the
   binding the athanor holds, and holds nothing; and over a real listener
   eight streams share one connection, and a message over the wire's bound
@@ -2414,6 +2415,358 @@ defmodule Emissary.Web.FrameSocketTest do
   # ---------------------------------------------------------------------------
   # A tincture's state, and a visit's
   # ---------------------------------------------------------------------------
+
+  describe "what the schedules an app asked for answered" do
+    @answers "schedule_answers.changes"
+
+    # The app's page as its person opens it, and what it is handed first.
+    defp reading!(ctx, name, digest) do
+      frame = frame!(ctx, name, digest)
+      socket = Socket.connect(:shared)
+      Socket.subscribe(socket, 1, frame.bearer, @answers)
+      assert answer(socket, 1) == TinctureWire.subscribed(1)
+      # The picture was handed once its read is over.
+      wait_until(fn -> Socket.state(socket).subs[1].read == nil end, @answer_ms)
+      {socket, handed(socket)}
+    end
+
+    defp handed(socket) do
+      receive do
+        {:socket, ^socket, %{"type" => "event", "stream" => @answers, "data" => data}} ->
+          assert {true, data} = Map.pop(data, "refresh")
+          [data | handed(socket)]
+      after
+        0 -> []
+      end
+    end
+
+    # The next answer the page hears, as its run ended.
+    defp told(socket) do
+      assert %{"type" => "event", "stream" => @answers, "data" => data} = answer(socket, 1)
+      refute Map.has_key?(data, "refresh")
+      data
+    end
+
+    defp asked!(ctx, set_by, attrs \\ %{}) do
+      {:ok, row} =
+        Arca.CronSchedule.create(
+          Sanctum.Context.actor(ctx),
+          Map.merge(
+            %{
+              user_id: ctx.user_id,
+              set_by: set_by,
+              name: "asked-#{System.unique_integer([:positive])}",
+              cron_expression: Cyfr.Test.Cron.hourly_away(),
+              reference: "r:local.test:1.0.0",
+              resolved_reference: "r:local.test:1.0.0",
+              input: ~s({"function":"api#run","args":{}}),
+              next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second),
+              cap: 1_000
+            },
+            attrs
+          )
+        )
+
+      row
+    end
+
+    # A run of `row` that answered `answer`, ended as the scheduler ends one.
+    defp answered!(ctx, row, answer) do
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, activation} = Arca.ControlPlane.owner(ctx.instance)
+      run = Prima.UUID7.generate_id("exec")
+      now = DateTime.utc_now()
+
+      Arca.Repo.insert!(%Arca.Schemas.Execution{
+        id: run,
+        root_execution_id: run,
+        reference: row.resolved_reference,
+        function: "api#run",
+        input_hash: row.input |> Jason.decode!() |> Arca.Execution.hash_input(),
+        user_id: ctx.user_id,
+        athanor_id: ctx.athanor_id,
+        started_at: now,
+        completed_at: now,
+        status: "completed"
+      })
+
+      occurrence =
+        Arca.Repo.insert!(%Arca.Schemas.ScheduleOccurrence{
+          id: Prima.UUID7.generate_id("occ"),
+          athanor_id: ctx.athanor_id,
+          schedule_id: row.id,
+          scheduled_for: now,
+          once: row.once,
+          state: "started",
+          claimed_by: activation,
+          claimed_at: now,
+          execution_id: run
+        })
+
+      {:ok, _} =
+        Arca.ExecutionPayloads.put(actor, run, "result", Jason.encode!(answer), "schedule")
+
+      answer? = not Opus.Schedules.Answer.none?(answer)
+
+      assert {:ok, 1} =
+               Opus.Schedules.Scheduler.complete(ctx.instance, occurrence, run, answer?)
+    end
+
+    test "reach its page as each run ends, and the last of each as it opens", %{source: source} do
+      name = "sock-asks-#{System.unique_integer([:positive])}"
+      digest = app!(source, name, [%{"name" => @answers}])
+      {page, []} = reading!(source, name, digest)
+
+      row = asked!(source, "tincture:local." <> name)
+      answered!(source, row, %{"ok" => %{"rain" => true}})
+
+      data = told(page)
+      {:ok, _, _} = DateTime.from_iso8601(data["ran_at"])
+
+      assert Map.delete(data, "ran_at") == %{
+               "kind" => "answered",
+               "schedule_id" => row.id,
+               "name" => row.name,
+               "ended" => "answer",
+               "value" => %{"rain" => true},
+               "text" => ~s({\n  "rain": true\n})
+             }
+
+      # Nothing to say, the same again and a quiet schedule's say nothing:
+      # what the page hears next is what comes after them.
+      answered!(source, row, nil)
+      answered!(source, row, %{"ok" => %{"rain" => true}})
+      quiet = asked!(source, "tincture:local." <> name, %{quiet: true})
+      answered!(source, quiet, "red")
+      answered!(source, row, %{"err" => "No such place"})
+      assert %{"ended" => "error", "text" => "No such place"} = last = told(page)
+
+      # A schedule of one time is gone once it ran, and its answer is not.
+      once = asked!(source, "tincture:local." <> name, %{once: true, next_run_at: nil})
+      answered!(source, once, "done")
+      assert %{"value" => "done"} = done = told(page)
+      actor = Sanctum.Context.actor(source)
+      assert {:ok, %{status: "deleted"}} = Arca.CronSchedule.get(actor, once.id)
+
+      assert {_page, [^last, ^done]} = reading!(source, name, digest)
+
+      # One no longer kept says so, and gives way to a run that says the same.
+      {:ok, [%{execution_id: run} | _]} = Arca.ScheduleOccurrences.list(actor, row.id)
+      {:ok, []} = Arca.ExecutionPayloads.release(actor, [run])
+      assert {_page, [%{"ended" => "gone"}, ^done]} = reading!(source, name, digest)
+      answered!(source, row, %{"err" => "No such place"})
+      assert %{"ended" => "error", "text" => "No such place"} = told(page)
+
+      # What a person deletes takes its answer with it.
+      {:ok, _} = Arca.CronSchedule.soft_delete(actor, row.id)
+      assert {_page, [%{"value" => "done"}]} = reading!(source, name, digest)
+    end
+
+    # The acts of a person after which nothing of the schedule stands.
+    defp let_go!(ctx, row, :deleted),
+      do: schedule!(ctx, %{"action" => "delete", "schedule_id" => row.id})
+
+    defp let_go!(ctx, row, :quieted), do: edit!(ctx, row, %{"quiet" => true})
+
+    defp let_go!(ctx, row, :changed),
+      do: edit!(ctx, row, %{"input" => %{"function" => "api#run", "args" => %{"n" => 1}}})
+
+    defp let_go!(ctx, row, :uninstalled) do
+      {:ok, entry} = Prima.EntryRef.parse(row.reference)
+      entry = %{name: entry.name, kind: "r", publisher: "local", version: "1.0.0"}
+
+      assert {:ok, %{taken: [_]}} =
+               Compendium.Cascade.take(ctx, entry, %{registrations: [row.id]})
+    end
+
+    defp edit!(ctx, row, change) do
+      {:ok, now} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), row.id)
+
+      schedule!(
+        ctx,
+        Map.merge(change, %{
+          "action" => "update",
+          "schedule_id" => row.id,
+          "definition" => Arca.CronSchedule.definition(now)
+        })
+      )
+    end
+
+    defp schedule!(ctx, args),
+      do: assert({:ok, _} = Opus.Schedules.Provider.handle("schedule", ctx, args))
+
+    # A schedule of a reagent that is there, so its call can be changed.
+    defp of_reagent!(ctx, app) do
+      name = "watch-#{System.unique_integer([:positive])}"
+
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{name: name, version: "1.0.0"},
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
+
+      reference = "r:local.#{name}:1.0.0"
+      asked!(ctx, app, %{reference: reference, resolved_reference: reference})
+    end
+
+    @let_go [:deleted, :quieted, :changed, :uninstalled]
+
+    test "leave its open page once the person lets go of them", %{source: source} do
+      name = "sock-asks-#{System.unique_integer([:positive])}"
+      app = "tincture:local." <> name
+      digest = app!(source, name, [%{"name" => @answers}])
+      {page, []} = reading!(source, name, digest)
+
+      for act <- @let_go do
+        row = of_reagent!(source, app)
+        answered!(source, row, "red")
+        assert %{"kind" => "answered", "value" => "red"} = told(page)
+        let_go!(source, row, act)
+
+        assert told(page) == %{
+                 "kind" => "removed",
+                 "schedule_id" => row.id,
+                 "name" => nil,
+                 "ran_at" => nil,
+                 "ended" => nil,
+                 "value" => nil,
+                 "text" => nil
+               }
+      end
+
+      # An edit that lets go of nothing, and a schedule of one time going by
+      # itself, remove no answer.
+      row = asked!(source, app)
+      answered!(source, row, "red")
+      assert %{"value" => "red"} = told(page)
+      edit!(source, row, %{"name" => "renamed"})
+      once = asked!(source, app, %{once: true, next_run_at: nil})
+      answered!(source, once, "done")
+      assert %{"value" => "done"} = told(page)
+      answered!(source, row, "green")
+      assert %{"value" => "green"} = told(page)
+    end
+
+    # The bytes of `red` read only once the test says so.
+    defmodule HeldAnswers do
+      @behaviour Arca.ExecutionPayloads.Store
+      alias Arca.ExecutionPayloads.Store.Overlay
+
+      @impl true
+      defdelegate put(actor, segments, bytes), to: Overlay
+      @impl true
+      defdelegate delete(actor, segments), to: Overlay
+
+      @impl true
+      def get(actor, segments) do
+        if test = Process.get(:holds_answer) do
+          send(test, {:reading_answer, self()})
+          receive do: (:read_on -> :ok)
+        end
+
+        Overlay.get(actor, segments)
+      end
+    end
+
+    # A run of `row` that ended, its answer still being read to be told.
+    defp held_answer!(ctx, row, answer) do
+      Prima.Test.Env.put_app_env(:arca, :execution_payload_store, __MODULE__.HeldAnswers)
+      test = self()
+
+      ending =
+        Task.async(fn ->
+          Process.put(:holds_answer, test)
+          Arca.Instance.bind(ctx.instance, fn -> answered!(ctx, row, answer) end)
+        end)
+
+      assert_receive {:reading_answer, reader}, @answer_ms
+
+      fn ->
+        send(reader, :read_on)
+        Task.await(ending, @answer_ms)
+      end
+    end
+
+    test "are told by what stands then, never after a newer one or their removal",
+         %{source: source} do
+      name = "sock-asks-#{System.unique_integer([:positive])}"
+      app = "tincture:local." <> name
+      digest = app!(source, name, [%{"name" => @answers}])
+      {page, []} = reading!(source, name, digest)
+
+      row = asked!(source, app, %{concurrency: "allow"})
+      read_on = held_answer!(source, row, "red")
+      answered!(source, row, "green")
+      assert %{"value" => "green"} = told(page)
+      read_on.()
+
+      for act <- @let_go do
+        row = of_reagent!(source, app)
+        read_on = held_answer!(source, row, "red")
+        let_go!(source, row, act)
+        id = row.id
+        assert {^act, %{"kind" => "removed", "schedule_id" => ^id}} = {act, told(page)}
+        read_on.()
+      end
+
+      # What the page hears next is what comes after them.
+      answered!(source, row, "last")
+      assert %{"value" => "last"} = told(page)
+    end
+
+    test "reach no other app, no other person's of the same name and no visit", %{source: source} do
+      name = "sock-asks-#{System.unique_integer([:positive])}"
+      streams = [%{"name" => @answers}]
+      digest = app!(source, name, streams)
+      visitor = person!("visitor-#{System.unique_integer([:positive])}")
+
+      {:ok, share} =
+        Sanctum.TestContext.confirming(
+          source,
+          &Sanctum.Shares.create(&1, %{audience: "everyone", tincture: "t:local.#{name}"})
+        )
+
+      others = [
+        {source, name <> "-b", app!(source, name <> "-b", streams)},
+        {visitor, name, app!(visitor, name, streams)}
+      ]
+
+      row = asked!(source, "tincture:local." <> name)
+      # The same name from another publisher is another app.
+      acme = asked!(source, "tincture:acme." <> name)
+      answered!(source, row, "before")
+      answered!(source, acme, "acme's")
+
+      pages =
+        for {ctx, name, digest} <- others do
+          assert {page, []} = reading!(ctx, name, digest)
+          page
+        end
+
+      {own, [%{"value" => "before"}]} = reading!(source, name, digest)
+      answered!(source, acme, "acme's again")
+      answered!(source, row, "after")
+      assert %{"value" => "after"} = told(own)
+
+      # What each other page hears first is its own.
+      for {page, {ctx, name, _digest}} <- Enum.zip(pages, others) do
+        answered!(ctx, asked!(ctx, "tincture:local." <> name), "mine")
+        assert %{"value" => "mine"} = told(page)
+      end
+
+      # A visit of a share, and a canvas, which can declare no such stream.
+      visit = visit_frame!(visitor, share)
+      canvas = canvas_frame!(source, %{"data" => ["runs.changes"]})
+
+      for {frame, path} <- [{visit, :shared}, {canvas, {:canvas, canvas.frame_id}}] do
+        socket = Socket.connect(path)
+        Socket.subscribe(socket, 1, frame.bearer, @answers)
+        assert %{"type" => "ended", "error" => %{"class" => "forbidden"}} = answer(socket, 1)
+      end
+    end
+  end
 
   describe "a tincture's state and its visits" do
     # An app keeping its state, owned by the case's person (`source`), and
