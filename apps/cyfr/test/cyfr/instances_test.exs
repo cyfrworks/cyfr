@@ -309,6 +309,7 @@ defmodule Cyfr.InstancesOpeningTest do
   import Cyfr.Test.Instances, only: [close!: 1, keyring: 1, sql!: 2, sql!: 3]
 
   alias Arca.ControlPlane
+  alias Cyfr.Bus.InstanceEvent
   alias Cyfr.Instances
   alias Cyfr.Instances.{Description, Gate}
   alias Cyfr.Instances.Registry, as: Openings
@@ -459,6 +460,12 @@ defmodule Cyfr.InstancesOpeningTest do
   defp starts_waiting(owners) do
     {:messages, messages} = Process.info(owners, :messages)
     Enum.count(messages, &match?({:"$gen_call", _from, {:start_child, _child}}, &1))
+  end
+
+  # A caller waits on `owner`'s answer.
+  defp asked?(owner) do
+    {:messages, messages} = Process.info(owner, :messages)
+    Enum.any?(messages, &match?({:"$gen_call", {_pid, _ref}, :instance}, &1))
   end
 
   @doc false
@@ -732,10 +739,7 @@ defmodule Cyfr.InstancesOpeningTest do
       second = Task.async(fn -> Instances.open(description) end)
 
       Prima.Test.Wait.wait_until(
-        fn ->
-          {:messages, messages} = Process.info(owner, :messages)
-          Enum.any?(messages, &match?({:"$gen_call", {_pid, _ref}, :instance}, &1))
-        end,
+        fn -> asked?(owner) end,
         5_000,
         "the second caller waiting on the opening"
       )
@@ -778,6 +782,93 @@ defmodule Cyfr.InstancesOpeningTest do
       refusal = {:error, {:declared_restore, {:restore_refused, :database_error}}}
       assert answers == [refusal, refusal]
       assert length(String.split(log, "declared restore refused")) == 2
+      serves_nothing!(description)
+    end
+
+    test "and meet an owner that closes before it answers get the next opening's instance",
+         %{dir: dir, suite: suite} do
+      Process.flag(:trap_exit, true)
+      description = description(suite, dir)
+      owners = Process.whereis(Instances.Supervisor)
+
+      # The caller's decision waits to start an owner while another owner
+      # of the id opens, so its start finds that one, which is held at its
+      # answer and closes.
+      :ok = :sys.suspend(owners)
+
+      {caller, owner, ended} =
+        try do
+          caller = Task.async(fn -> Instances.open(description) end)
+
+          Prima.Test.Wait.wait_until(
+            fn -> starts_waiting(owners) == 1 end,
+            5_000,
+            "the caller's owner start waiting"
+          )
+
+          {:ok, owner} = Instances.Owner.start_link(description)
+          assert {:ok, ended} = Instances.fetch(description.id)
+          :ok = :sys.suspend(owner)
+          {caller, owner, ended}
+        after
+          :sys.resume(owners)
+        end
+
+      Prima.Test.Wait.wait_until(
+        fn -> asked?(owner) end,
+        5_000,
+        "the caller's decision waiting on the owner it found"
+      )
+
+      :ok = GenServer.stop(owner, {:shutdown, :closed})
+
+      assert {:ok, %Instance{} = next} = Task.await(caller, 20_000)
+      assert next.id == description.id
+      assert next.activation != ended.activation
+      assert Instances.open_instances() == [next]
+    end
+
+    test "and whose own opening ends before it answers are refused, with nothing opened again",
+         %{dir: dir, suite: suite} do
+      description = description(suite, dir)
+      owners = Process.whereis(Instances.Supervisor)
+      :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+      :ok = :sys.suspend(owners)
+
+      # The caller's decision stands still from its ask for an owner until
+      # the opening that owner made has ended.
+      {caller, decision} =
+        try do
+          caller = Task.async(fn -> Instances.open(description, restart: :temporary) end)
+
+          Prima.Test.Wait.wait_until(
+            fn -> starts_waiting(owners) == 1 end,
+            5_000,
+            "the caller's owner start waiting"
+          )
+
+          {:messages, messages} = Process.info(owners, :messages)
+
+          [decision] =
+            for {:"$gen_call", {pid, _tag}, {:start_child, _child}} <- messages, do: pid
+
+          true = :erlang.suspend_process(decision)
+          {caller, decision}
+        after
+          :sys.resume(owners)
+        end
+
+      id = description.id
+      assert_receive %InstanceEvent{kind: :opened, instance: %{id: ^id}}, 10_000
+      {:ok, owner, _footprint} = Openings.lookup({:owner, id})
+      monitor = Process.monitor(owner)
+      %{opening: opening} = :sys.get_state(owner)
+      Process.exit(opening, :kill)
+      assert_receive {:DOWN, ^monitor, :process, ^owner, {:ended, :killed}}, 10_000
+      true = :erlang.resume_process(decision)
+
+      assert Task.await(caller, 20_000) == {:error, :ended}
+      refute_received %InstanceEvent{kind: :opened}
       serves_nothing!(description)
     end
 

@@ -119,14 +119,14 @@ defmodule Compendium.Provisioning do
     do: background(instance, fn -> attempt(instance, athanor, ctx, entry_kind) end)
 
   # A sign-in's fill. The local half runs in this request, under the
-  # athanor's claim, which the hold gives back when the half ends, or its
-  # keeper when this request dies mid-way; the whole fill then runs in the
-  # background under a claim of its own, where the local half repeats over
-  # what is already there. A local half that failed was recorded on the
-  # row and starts nothing more, as a failed fill does, and so does a claim
-  # whose keeper could not be started, given back with nothing run under it
-  # (`Sanctum.Provisioning`'s "Giving the athanor back"). A member that does
-  # not hold its slot starts nothing. A claim another attempt holds means
+  # athanor's claim, which its keeper gives back when the half ends or this
+  # request dies mid-way; the whole fill then runs in the background under
+  # a claim of its own, where the local half repeats over what is already
+  # there. A local half that failed was recorded on the row and starts
+  # nothing more, as a failed fill does, and neither does one no keeper
+  # could be started for, which ran nothing (`Sanctum.Provisioning`'s
+  # "Giving the athanor back"). A member that does not hold its slot starts
+  # nothing. A claim another attempt holds means
   # the athanor is being filled already and the sign-in goes on, even when
   # that attempt is a second sign-in answered at the same moment whose
   # local half has not yet landed.

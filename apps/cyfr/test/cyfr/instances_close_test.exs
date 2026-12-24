@@ -2077,6 +2077,36 @@ defmodule Cyfr.InstancesCloseTest do
       b_serves!(ctx)
     end
 
+    test "ended by an operator's close before its keeper has started leaves the athanor free: " <>
+           "the next opening's first need fills it",
+         %{a: a, a_person: person} = ctx do
+      fill_seed!()
+      supervisor = Process.whereis(Sanctum.ProvisioningSupervisor)
+      on_exit(fn -> :sys.resume(supervisor) end)
+      :ok = :sys.suspend(supervisor)
+      :ok = Sanctum.Provisioning.start_provisioning(person)
+
+      # The fill waits for its keeper, which the supervisor starts only
+      # once the close is over.
+      Wait.wait_until(
+        fn -> Process.info(supervisor, :message_queue_len) != {:message_queue_len, 0} end,
+        5_000,
+        "the fill to ask for its keeper"
+      )
+
+      assert Gate.tickets(a) == 1
+      assert {:ok, %DateTime{}} = Instances.close(a.id, :operator, persist())
+      :ok = :sys.resume(supervisor)
+
+      # At once, not when a claim nobody gave back has run out.
+      next = %{person | instance: request!(:a)}
+      assert Sanctum.Provisioning.status(next) == :unfilled
+      :ok = Sanctum.Provisioning.start_provisioning(next)
+      :ok = Cyfr.Test.Fill.ended!(self())
+      assert Sanctum.Provisioning.status(next) == :ready
+      b_serves!(ctx)
+    end
+
     test "is not ended by an idle close, which answers :busy; the fill then ends ready",
          %{a: a, a_person: person} = ctx do
       fill_seed!()

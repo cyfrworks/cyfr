@@ -303,7 +303,8 @@ defmodule Cyfr.Instances.Owner do
 
   @doc """
   The instance `owner`'s opening serves, once it has opened: a caller that
-  joined while it opened waits here for the same answer.
+  joined while it opened waits here for the same answer. `:ended` when the
+  owner ended before it answered, or had ended before it was asked.
   """
   @spec instance(pid()) :: {:ok, Instance.t()} | {:error, term()} | :ended
   def instance(owner) do
@@ -313,11 +314,12 @@ defmodule Cyfr.Instances.Owner do
   end
 
   # An owner that served and then ended: closed, failed in its close's
-  # second phase, or its opening ended. A caller that joined it asks
-  # again, and meets the next opening.
+  # second phase, or its opening ended. One already gone when it is asked
+  # says no more than that.
   defp ended?({:shutdown, :closed}), do: true
   defp ended?({:shutdown, {:close_failed, _step, _reason}}), do: true
   defp ended?({:ended, _reason}), do: true
+  defp ended?(:noproc), do: true
   defp ended?(_reason), do: false
 
   @typedoc "What a close stores before it commits: `Cyfr.Instances.close/3`'s `persist`."
