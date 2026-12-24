@@ -34,6 +34,21 @@ defmodule Arca.Repo.ConnectionTest do
 
   alias Arca.Instance.{Offline, Target}
 
+  defmodule Standstill do
+    # A pragma's value the test runs code from: the driver writes each
+    # pragma out as it opens the file, in the process that opens it, and a
+    # date is written out by its calendar, which is this module.
+    def value(test, pause), do: %Date{calendar: __MODULE__, year: test, month: pause, day: 0}
+
+    def date_to_string(test, pause, _day) do
+      [supervisor | _] = Process.get(:"$ancestors")
+      send(test, {:opening, supervisor, self()})
+      # sleep-ok: none, or for good: the opening stands still until it is killed
+      Process.sleep(pause)
+      "0"
+    end
+  end
+
   setup do
     dir = Path.join(System.tmp_dir!(), "repo-connection-#{System.unique_integer([:positive])}")
     on_exit(fn -> File.rm_rf!(dir) end)
@@ -99,6 +114,28 @@ defmodule Arca.Repo.ConnectionTest do
       max_concurrency: count
     )
     |> Enum.map(fn {:ok, key} -> key end)
+  end
+
+  # A repo started on the file from a process of its own, once the start's
+  # opening has begun: its supervisor and the opening. Each attempt of the
+  # opening stands still for `pause` before it touches the file, so under
+  # `:infinity` the opening cannot end by itself, whatever the machine is
+  # busy with.
+  defp starting!(database, pause) do
+    test = self()
+
+    spawn(fn ->
+      Arca.Repo.start_link(
+        name: nil,
+        database: database,
+        pool: DBConnection.ConnectionPool,
+        pool_size: 1,
+        custom_pragmas: [opening: Standstill.value(test, pause)]
+      )
+    end)
+
+    assert_receive {:opening, supervisor, opening}, 5_000
+    {supervisor, opening}
   end
 
   # What stands beside a stopped file, then the keys a fresh handle reads
@@ -212,7 +249,17 @@ defmodule Arca.Repo.ConnectionTest do
       end
     end
 
-    test "whose supervisor ends while its start waits on the file takes the start's opening with it",
+    test "whose supervisor ends while its start opens the file takes the start's opening with it",
+         %{target: target} do
+      {supervisor, opening} = starting!(target.database, :infinity)
+      watched = Process.monitor(opening)
+
+      Process.exit(supervisor, :kill)
+
+      assert_receive {:DOWN, ^watched, :process, ^opening, :killed}, 5_000
+    end
+
+    test "whose supervisor ends while its start waits on the file leaves the file as it was once it comes free",
          %{target: target} do
       # A file another connection holds exclusively: the start's opening of
       # it waits, attempting it again and again.
@@ -220,44 +267,14 @@ defmodule Arca.Repo.ConnectionTest do
       on_exit(fn -> Exqlite.Sqlite3.close(holder) end)
       :ok = Exqlite.Sqlite3.execute(holder, "BEGIN EXCLUSIVE")
 
-      test = self()
+      {supervisor, opening} = starting!(target.database, 0)
+      # sleep-ok: gives the start time to be waiting, inside the driver were
+      # it to wait there; one that is not yet, or no more, is as true a case
+      Process.sleep(100)
 
-      starter =
-        spawn(fn ->
-          send(
-            test,
-            {:started,
-             Arca.Repo.start_link(
-               name: nil,
-               database: target.database,
-               pool: DBConnection.ConnectionPool,
-               pool_size: 1
-             )}
-          )
-        end)
-
-      wait_until(
-        fn -> match?({:links, [_]}, Process.info(starter, :links)) end,
-        5_000,
-        "the repo's supervisor started"
-      )
-
-      {:links, [supervisor]} = Process.info(starter, :links)
-
-      wait_until(
-        fn -> match?({:monitors, [{:process, _}]}, Process.info(supervisor, :monitors)) end,
-        5_000,
-        "the start opening the file"
-      )
-
-      {:monitors, [{:process, opening}]} = Process.info(supervisor, :monitors)
       watched = Process.monitor(opening)
-
       Process.exit(supervisor, :kill)
-
-      # Killed with its supervisor, not ended on its own once its wait on
-      # the file has passed.
-      assert_receive {:DOWN, ^watched, :process, ^opening, :killed}, 5_000
+      assert_receive {:DOWN, ^watched, :process, ^opening, _reason}, 5_000
 
       # The holder lets go at once: a start that waited inside the driver
       # would take the file when its sleep there ended, at most 50 ms on;
