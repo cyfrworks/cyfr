@@ -90,10 +90,16 @@ export function linkKind(href, own) {
   return own.some((origin) => named(new URL(origin).hostname) === named(host)) ? null : "web"
 }
 
-// Whether a link's words, drawn as html, may lead to href: words that hold a
-// web address must be that very one, and any others may.
-function leadTo(html, href) {
-  const words = meant(html.replace(/<[^>]*>/g, ""))
+// The words of a run of marked's tokens as a page draws them, without their
+// formatting.
+function wordsOf(tokens) {
+  return tokens.map((token) => (token.tokens ? wordsOf(token.tokens) : meant(token.text ?? ""))).join("")
+}
+
+// Whether a link of these tokens may lead to href: words that hold a web
+// address must be that very one, and any others may.
+function leadTo(tokens, href) {
+  const words = wordsOf(tokens)
   return !/https?:\/\//i.test(words) || (URL.canParse(words) && new URL(words).href === new URL(href).href)
 }
 
@@ -101,8 +107,8 @@ function leadTo(html, href) {
 // of the origins own. Raw HTML is no markup but its words, a picture is its
 // description, and a link is drawn as a line of plain words draws its own: a
 // visit moves the page to it, a web address opens apart, and any other is
-// its words alone, as is one whose words are another address. In the result a web link's address is the writer's, and no
-// class or other address is.
+// its words alone, as is one whose words are another address. In the result
+// a web link's address is the writer's, and no class or other address is.
 export function parseShared(raw, own) {
   return new Marked({
     breaks: true,
@@ -114,7 +120,7 @@ export function parseShared(raw, own) {
         const text = this.parser.parseInline(tokens)
         const href = meant(written)
         const kind = linkKind(href, own)
-        if (kind === null || !leadTo(text, href)) return text
+        if (kind === null || !leadTo(tokens, href)) return text
         if (kind !== "web")
           return `<a href="${kind}" data-phx-link="redirect" data-phx-link-state="push" data-link="visit">${text}</a>`
         const to = escapeHTML(href)

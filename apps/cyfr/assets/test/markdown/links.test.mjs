@@ -122,6 +122,8 @@ describe("a chat line's links", () => {
     ["words that are the address, spelled another way, lead to it", "[HTTPS://Example.com:443](https://example.com/)", `<p>${web("https://example.com/", "HTTPS://Example.com:443")}</p>\n`],
     ["words that are another address lead nowhere", "[https://example.org/old](https://example.org/new)", "<p>https://example.org/old</p>\n"],
     ["words that hold another address lead nowhere", "[see **HTTP**://example.org/old](https://example.org/new)", "<p>see <strong>HTTP</strong>://example.org/old</p>\n"],
+    ["words formatted within words are read as drawn", "[**http*s*://example.org/old**](https://example.org/new)", "<p><strong>http<em>s</em>://example.org/old</strong></p>\n"],
+    ["a picture's description is a link's words too", "[![https://example.org/old](x.png)](https://example.org/new)", "<p>https://example.org/old</p>\n"],
     ["a visit's words are held to it too", `[https://example.org/](https://cyfr.example${visit}) https://cyfr.example${visit}`, `<p>https://example.org/ <a href="${visit}" data-phx-link="redirect" data-phx-link-state="push" data-link="visit">https://cyfr.example${visit}</a></p>\n`],
     ["any other link is its words", "[vault](https://cyfr.example/vault) [here](/vault)", "<p>vault here</p>\n"],
     ["a fence's language is no class of the page's", "```js hidden\"><img src=x>\n1\n```", '<pre><code class="hljs">1</code></pre>']
