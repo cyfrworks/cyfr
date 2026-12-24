@@ -28,11 +28,12 @@
 #       Answers the reference.
 #
 #   schedule TOKEN NAME
-#       A schedule NAME the app `canvas-full` set, paused so no fire of it
-#       ever runs, written as `Arca.CronSchedule` keeps one: the `request`
-#       step's app asks the person to rename it. Answers its id and its
-#       definition (`Arca.CronSchedule.definition/1`), which the app's
-#       request carries as the update's read.
+#       A schedule NAME the app `canvas-full` set, of the reagent its
+#       manifest names, paused so no fire of it ever runs, written as
+#       `Arca.CronSchedule` keeps one: the `request` step's app asks the
+#       person to rename it. Answers its id and its definition
+#       (`Arca.CronSchedule.definition/1`), which the app's request
+#       carries as the update's read.
 #
 #   schedule_name TOKEN ID
 #       The schedule ID's name as its row reads now.
@@ -453,8 +454,9 @@ fn args ->
             athanor_id: ctx.athanor_id,
             name: name,
             cron_expression: "0 3 * * *",
-            reference: "r:local.#{name}",
-            resolved_reference: "r:local.#{name}:1.0.0",
+            reference: "r:local.nightly",
+            resolved_reference: "r:local.nightly:1.0.0",
+            input: ~s({"function":"api#run","args":{}}),
             next_run_at: DateTime.add(DateTime.utc_now(), 86_400, :second),
             cap: 0
           })

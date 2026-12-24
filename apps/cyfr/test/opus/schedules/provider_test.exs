@@ -2012,6 +2012,7 @@ defmodule Opus.Schedules.ProviderTest do
             %{"cron_expression" => "weekdays"},
             %{"at" => "tomorrow"},
             %{"name" => "sched_mine"},
+            %{"name" => " "},
             %{"input" => %{"function" => "api#run"}},
             %{"input" => %{"function" => "api#nothing", "args" => %{}}},
             %{"missed_runs" => "catch_up"},
@@ -2062,6 +2063,7 @@ defmodule Opus.Schedules.ProviderTest do
 
       for args <- [
             Map.put(base, "name", "sched_reserved"),
+            Map.put(base, "name", " "),
             Map.put(base, "reference", "r:local.missing:1.0.0")
           ] do
         assert {:error, _} =

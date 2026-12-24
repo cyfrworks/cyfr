@@ -4127,12 +4127,13 @@ async function closeFull(page, full) {
 // (openFull). Each ask raises the system layer's request prompt in the
 // shell's own page, naming the operation and the app that asked, and
 // nothing of it in the app's document; the page performs nothing. Asked
-// three times: approved, the schedule is renamed and the app hears
-// `approved`; refused, it keeps its name and the app hears `refused`
-// `declined`; left undecided, its expiry fires (`fixture.exs` `expire`, the
-// shell's own timer's message sent early), the prompt is withdrawn, the
-// name stays and the app hears `cancelled` `expired`. Each decision
-// follows the request's id, which the app heard first.
+// three times: refused, the schedule keeps its name and the app hears
+// `refused` `declined`; left undecided, its expiry fires (`fixture.exs`
+// `expire`, the shell's own timer's message sent early), the prompt is
+// withdrawn, the name stays and the app hears `cancelled` `expired`;
+// approved, the schedule is renamed, the app hears `approved` and the card
+// says what it did, with nothing left to approve, until the person closes
+// it. Each decision follows the request's id, which the app heard first.
 async function stepRequest(page, name) {
   const full = await openFull(page);
   const made = await ask({ op: "schedule", name: `proof-request-${name}` });
@@ -4189,6 +4190,10 @@ async function stepRequest(page, name) {
   const approvedAsk = await askOnce(3);
   if (approvedAsk.raised) await page.click('#system-layer-desktop-dialog button[data-test="request-approve"]');
   const approved = await decided(3);
+  const done = await lib.waitFor(() => page.$eval('#system-layer-desktop-dialog [data-test="request-done"]', (d) => d.textContent).catch(() => null),
+    { timeoutMs: 15_000, what: "the approved request's card saying what it did" }).catch(() => null);
+  const offersApprove = (await page.$('#system-layer-desktop-dialog button[data-test="request-approve"]')) !== null;
+  if (done !== null) await page.click('#system-layer-desktop-dialog button[data-test="prompt-dismiss"]');
   const approvedGone = await gone();
   const afterApproved = await nameNow();
 
@@ -4197,11 +4202,12 @@ async function stepRequest(page, name) {
     asked(refusedAsk) && refused && refused.outcome === "refused" && refused.reason === "declined" && refusedGone && afterRefused === `proof-request-${name}` &&
       asked(expiredAsk) && fired && Array.isArray(fired.expired) && fired.expired.includes(expiredAsk.requested) &&
       expired && expired.outcome === "cancelled" && expired.reason === "expired" && expiredGone && afterExpired === `proof-request-${name}` &&
-      asked(approvedAsk) && approved && approved.outcome === "approved" && approvedGone && afterApproved === renamed,
+      asked(approvedAsk) && approved && approved.outcome === "approved" && done !== null && done.includes(renamed) && !offersApprove &&
+      approvedGone && afterApproved === renamed,
     {
       refused: { ...refusedAsk, decision: refused, prompt_gone: refusedGone, name_after: afterRefused },
       expired: { ...expiredAsk, fired: fired && fired.expired, decision: expired, prompt_gone: expiredGone, name_after: afterExpired },
-      approved: { ...approvedAsk, decision: approved, prompt_gone: approvedGone, name_after: afterApproved },
+      approved: { ...approvedAsk, decision: approved, says_done: done, offers_approve: offersApprove, prompt_gone: approvedGone, name_after: afterApproved },
     });
   await closeFull(page, full);
 }
