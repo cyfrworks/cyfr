@@ -1572,7 +1572,7 @@ For the tincture development loop, see the [Tincture Reference](tincture-guide.m
 | `reference` | The reagent that ran, as the call named it: with no version when the call gave none |
 | `policy_applied` | Effective policy used for this run |
 
-A run that broke answers no such object: `cyfr run` says why on standard error, with the `cyfr run --logs` command that reads its record, and exits 1. Under `--json` that is `{"class": "...", "message": "...", "execution_id": "exec_abc123"}`; over MCP, a failed tool result with the id in `_meta["cyfr/executionId"]`.
+A run that broke answers no such object: `cyfr run` says why on standard error, with the `cyfr run --logs` command that reads its record, which a key needs `storage_read` for, and exits 1. Under `--json` that is `{"class": "...", "message": "...", "execution_id": "exec_abc123"}`; over MCP, a failed tool result with the id in `_meta["cyfr/executionId"]`.
 
 > **`cyfr build compile` registers** — a version built by hand with `cargo build` registers as its files land under `entries/`. The registry stores a SHA-256 digest and you'll get a `corrupt` refusal if the binary on disk doesn't match.
 
