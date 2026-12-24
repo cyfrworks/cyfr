@@ -104,7 +104,7 @@ defmodule Aqua.HarnessTest do
       assert loader?.(pin.("cyfr-codex"))
       refute loader?.(pin.("cyfr-opencode"))
       refute loader?.(pin.("cyfr-antigravity"))
-      refute loader?.(pin.("cyfr-cursor"))
+      refute loader?.(pin.("cyfr-grok"))
       refute loader?.(nil)
     end
 

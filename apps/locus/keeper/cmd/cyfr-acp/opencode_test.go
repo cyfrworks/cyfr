@@ -240,10 +240,10 @@ func TestOpenCodeSpentAllowanceSaysWhenItLifts(t *testing.T) {
 }
 
 // OpenCode's marks are OpenCode's alone: a frame marked as a sub-agent's
-// is dropped, and its error's data types an error, for OpenCode; for Cursor
-// and Antigravity neither means anything.
+// is dropped, and its error's data types an error, for OpenCode; for
+// Antigravity neither means anything.
 func TestOnlyOpenCodeReadsItsOwnMarks(t *testing.T) {
-	for _, p := range []*profile{cursor, antigravity, opencode} {
+	for _, p := range []*profile{antigravity, opencode} {
 		t.Run(p.name, func(t *testing.T) {
 			var wire bytes.Buffer
 			d := testDriver(t, p, &wire)

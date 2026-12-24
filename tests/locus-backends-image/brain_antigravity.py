@@ -26,7 +26,7 @@ exactly its members.
   offers nothing.
 - A start makes a session with CYFR's server, its model and effort set as
   the session's config options, its first prompt led by the start's
-  instructions as embedded context, and `started` names the new session once the stub has
+  instructions, and `started` names the new session once the stub has
   listed the start's tools; a work writes nothing; a post is a prompt,
   streamed as `text` and said whole, the program's own tool shown by name
   only, its usage the prompt's under the session's model, `partial`, and

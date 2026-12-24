@@ -31,7 +31,7 @@ func TestMain(m *testing.M) {
 	markSpace()
 	if os.Getenv(terminalEnv) != "" {
 		p := Program{Title: "Stand-in", Word: os.Getenv("STANDIN_WORD"), Install: os.Getenv("STANDIN_INSTALL"),
-			SignIn: SignIn{Words: []string{"auth", "login"}, Env: []string{"NO_OPEN_BROWSER=1"}}}
+			SignIn: []string{"auth", "login"}}
 		os.Exit(Main("cyfr-standin", p, os.Args[1:], nil))
 	}
 	os.Exit(m.Run())
@@ -98,6 +98,9 @@ func TestTheVersionIsTheWholeLineTheProgramWrites(t *testing.T) {
 		{"codex-cli %s", "Update available! 0.180.0\ncodex-cli 0.179.0\n", ""},
 		{"codex-cli %s", "0.179.0\n", ""},
 		{"%s (Claude Code)", "2.1.353 (Claude Code) is out of date\n", ""},
+		{"grok %s (*", "grok 2.0.25 (d45bc0d81417, public 1.0.116) [unified]\n", "2.0.25"},
+		{"grok %s (*", "grok 2.0.25\n", ""},
+		{"grok %s (*", "grok 2.0.25 (d45bc0d81417)\nUpdate available: 2.0.26\n", ""},
 		{"%s", "1.5 is not three numbers", ""},
 		{"%s", "", ""},
 		// A word holding a terminal's sequence is no version.

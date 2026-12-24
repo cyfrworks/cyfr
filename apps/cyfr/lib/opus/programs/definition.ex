@@ -235,8 +235,7 @@ defmodule Opus.Programs.Definition do
   (`:optional`); either way the person signs in on a terminal of the program
   (`sign_in_word/0`). The one source of a brain's install: Set up
   (`PrismWeb.SetUpComponent`, on the Aqua and Programs pages) makes its row
-  from it once the person confirms it, and it runs nothing itself. One whose
-  `works?` is false is offered on the Programs page alone.
+  from it once the person confirms it, and it runs nothing itself.
   """
   @spec brains() :: [Prima.Drivers.t()]
   def brains, do: Prima.Drivers.all()

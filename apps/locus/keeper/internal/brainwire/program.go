@@ -48,7 +48,8 @@ type Program struct {
 	Update []string
 	// VersionWords follow the row's command to make the program name its
 	// version, and VersionLine is the one line it then writes, the version
-	// standing at its %s.
+	// standing at its %s, and whatever more it says there at a `*` that ends
+	// it.
 	VersionWords []string
 	VersionLine  string
 	Floor        [3]int
@@ -58,8 +59,10 @@ type Program struct {
 	// Account reads what the program says of its account by its documented
 	// way (status.go), nil for one that has none.
 	Account func(*Probe) (Account, error)
-	// SignIn is the vendor's own login, run on a terminal (signin.go).
-	SignIn SignIn
+	// SignIn are the words of the vendor's own login, as its documentation
+	// has it, which follow the row's command on the terminal the person signs
+	// in on, in SignInWord's place (signin.go).
+	SignIn []string
 }
 
 const (
@@ -85,12 +88,19 @@ const maxVersionBytes = 64
 
 // readVersionLine reads a program's version from what its version command
 // wrote: the whole of it is `line` with the version at its %s (versionWord,
-// at most maxVersionBytes bytes), or it is "". Nothing is looked for in
-// other words.
+// at most maxVersionBytes bytes) and any one line's end at its last `*`, or it
+// is "". Nothing is looked for in other words.
 func readVersionLine(line string, output []byte) string {
 	before, after, _ := strings.Cut(line, "%s")
 	word, begins := strings.CutPrefix(strings.TrimSuffix(string(output), "\n"), before)
-	word, ends := strings.CutSuffix(word, after)
+	ends := false
+	if after, open := strings.CutSuffix(after, "*"); open {
+		var more string
+		word, more, ends = strings.Cut(word, after)
+		ends = ends && !strings.Contains(more, "\n")
+	} else {
+		word, ends = strings.CutSuffix(word, after)
+	}
 	if !begins || !ends || len(word) > maxVersionBytes || !versionWord.MatchString(word) {
 		return ""
 	}

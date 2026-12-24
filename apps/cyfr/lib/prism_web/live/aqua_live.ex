@@ -1106,21 +1106,19 @@ defmodule PrismWeb.AquaLive do
     |> ask_standing()
   end
 
-  # The program brains CYFR ships that Aqua and crew may run on
-  # (`Opus.Programs.Definition.brains/0`), each with how the row of its name
-  # stands, as a crew member on it reads it (`Aqua.model_status/2`): a row of
-  # that name on another driver is not this program.
+  # The program brains CYFR ships (`Opus.Programs.Definition.brains/0`), each
+  # with how the row of its name stands, as a crew member on it reads it
+  # (`Aqua.model_status/2`): a row of that name on another driver is not this
+  # program.
   defp program_brains(ctx) do
-    brains = Enum.filter(Opus.Programs.Definition.brains(), & &1.works?)
+    brains = Opus.Programs.Definition.brains()
     status = Aqua.model_status(ctx, Enum.map(brains, &%{"name" => &1.name, "program" => &1.name}))
 
     for brain <- brains do
       {state, _name} = Map.get(status, brain.name, {:model_unavailable, brain.name})
 
-      # One that runs only in its own terminal is another program here too.
       other? =
-        state in [:ready, :program_left_out] and
-          Aqua.known_program(ctx, %{"program" => brain.name}).shipped != brain
+        state == :ready and Aqua.known_program(ctx, %{"program" => brain.name}).shipped != brain
 
       Map.put(brain, :state, if(other?, do: :another_program, else: state))
     end
@@ -1710,8 +1708,6 @@ defmodule PrismWeb.AquaLive do
           </div>
           <.row_said said={row_said(program.name, @said, @known)} />
         </div>
-
-        <SetUpComponent.not_offered />
 
         <div id="aqua-keys" class={["divide-y divide-border-default", @row]}>
           <p

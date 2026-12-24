@@ -81,6 +81,6 @@ var program = brainwire.Program{
 	Beside:       &sdk,
 	// Seen in Claude Code 2.1.353: a claude.ai page, opened on any machine,
 	// and the code it shows pasted into the terminal.
-	SignIn:  brainwire.SignIn{Words: []string{"auth", "login"}},
+	SignIn:  []string{"auth", "login"},
 	Account: account,
 }
