@@ -576,18 +576,12 @@ defmodule Compendium.Tincture.Rules do
   end
 
   @doc """
-  Whether the tincture `manifest` may invoke the reagent `ref`: one it
-  names (`named/2`). The one rule a frame's invoke is admitted by.
-  """
-  @spec invokes?(term(), term()) :: boolean()
-  def invokes?(manifest, ref), do: named(manifest, ref) != :error
-
-  @doc """
   The reagent `ref` as the tincture `manifest` names it: one among its
   `dependencies.static`, by kind, publisher and name, and by version where
   both name one. A `ref` with no version, of a reagent the manifest names
   at a version alone, is that version (the first it lists); any other is
-  answered as given. `:error` for one the manifest does not name.
+  answered as given. `:error` for one the manifest does not name, which a
+  frame may neither invoke nor ask to schedule.
   """
   @spec named(term(), term()) :: {:ok, String.t()} | :error
   def named(manifest, ref) when is_binary(ref) do

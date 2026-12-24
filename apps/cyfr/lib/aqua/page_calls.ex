@@ -153,9 +153,10 @@ defmodule Aqua.PageCalls do
     with {:ok, %{"manifest" => manifest}} <- Compendium.inspect_entry(ctx, reference),
          manifest = manifest(manifest),
          {:ok, _declaration} <- Compendium.tincture_declaration(manifest) do
-      if Compendium.tincture_invokes?(manifest, ref),
-        do: :ok,
-        else: {:error, Prima.Refusal.undeclared(:reagent)}
+      case Compendium.tincture_named(manifest, ref) do
+        {:ok, _named} -> :ok
+        :error -> {:error, Prima.Refusal.undeclared(:reagent)}
+      end
     else
       _unread -> {:error, Prima.Refusal.undeclared("its declaration does not read")}
     end

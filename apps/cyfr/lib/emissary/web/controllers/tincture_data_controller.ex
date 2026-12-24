@@ -24,7 +24,7 @@ defmodule Emissary.Web.TinctureDataController do
   ## What it may reach
 
   An invoke names a reagent among the tincture's `dependencies.static`
-  (`Compendium.tincture_invokes?/2`); anything else is refused before
+  (`Compendium.tincture_named/2`); anything else is refused before
   dispatch. An admitted one runs through the gate's `tincture` operation
   (`invoke_protected`) with the reagent's reference, the function's
   canonical name and its arguments, which the run takes as its call
@@ -247,9 +247,10 @@ defmodule Emissary.Web.TinctureDataController do
   # ---------------------------------------------------------------------------
 
   defp declared(%{ref: ref}, %{manifest: manifest}) do
-    if Compendium.tincture_invokes?(manifest, ref),
-      do: :ok,
-      else: {:error, Prima.Refusal.undeclared(:reagent)}
+    case Compendium.tincture_named(manifest, ref) do
+      {:ok, _named} -> :ok
+      :error -> {:error, Prima.Refusal.undeclared(:reagent)}
+    end
   end
 
   # ---------------------------------------------------------------------------

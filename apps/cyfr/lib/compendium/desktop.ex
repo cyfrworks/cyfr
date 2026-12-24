@@ -66,7 +66,6 @@ defmodule Compendium.Desktop do
   written: the person is the context's, never an argument.
   """
 
-  alias Compendium.Tincture.Rules
   alias Prima.Manifest.Tincture
   alias Sanctum.Context
 
@@ -314,7 +313,7 @@ defmodule Compendium.Desktop do
 
   # The reagent a request names, as the version's manifest names it.
   defp as_named(manifest, %{"reference" => reference} = args) do
-    case Rules.named(manifest, reference) do
+    case Compendium.tincture_named(manifest, reference) do
       {:ok, named} -> {:ok, %{args | "reference" => named}}
       :error -> {:error, Prima.Refusal.undeclared(:reagent)}
     end

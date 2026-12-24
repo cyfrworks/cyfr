@@ -423,20 +423,21 @@ defmodule Compendium.Tincture.RulesTest do
 
     test "a frame may invoke a reagent its dependencies.static names, and no other" do
       declared = manifest(@declared)
+      named? = &match?({:ok, _}, Rules.named(&1, &2))
 
-      refute Rules.invokes?(declared, "r:local.stripe")
-      assert Rules.invokes?(declared, "r:local.runs:1.0.0")
-      assert Rules.invokes?(declared, "r:local.runs")
-      refute Rules.invokes?(declared, "r:local.runs-two")
-      refute Rules.invokes?(declared, nil)
-      assert Compendium.tincture_invokes?(declared, @runs)
+      refute named?.(declared, "r:local.stripe")
+      assert named?.(declared, "r:local.runs:1.0.0")
+      assert named?.(declared, "r:local.runs")
+      refute named?.(declared, "r:local.runs-two")
+      refute named?.(declared, nil)
+      assert Compendium.tincture_named(declared, @runs) == {:ok, @runs}
 
       pinned = %{
         "dependencies" => %{"static" => ["r:local.runs:1.0.0"]}
       }
 
-      refute Rules.invokes?(pinned, "r:local.runs:2.0.0")
-      assert Rules.invokes?(pinned, "r:local.runs")
+      refute named?.(pinned, "r:local.runs:2.0.0")
+      assert named?.(pinned, "r:local.runs")
     end
 
     test "a reagent asked for with no version is the one the manifest pins, and any where it pins none" do

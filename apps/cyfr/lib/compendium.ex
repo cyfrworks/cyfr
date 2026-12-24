@@ -130,11 +130,11 @@ defmodule Compendium do
   defdelegate tincture_declaration(manifest), to: Rules, as: :validate_declaration
 
   @doc """
-  Whether a tincture's manifest may invoke a reagent, the rule a frame's
-  invoke is admitted by (`Compendium.Tincture.Rules.invokes?/2`).
+  A reagent as a tincture's manifest names it, the rule a frame's invoke
+  and its request are admitted by (`Compendium.Tincture.Rules.named/2`).
   """
-  @spec tincture_invokes?(term(), term()) :: boolean()
-  defdelegate tincture_invokes?(manifest, ref), to: Rules, as: :invokes?
+  @spec tincture_named(term(), term()) :: {:ok, String.t()} | :error
+  defdelegate tincture_named(manifest, ref), to: Rules, as: :named
 
   @doc """
   Whether every stream a declaration opens is one a provider declares
