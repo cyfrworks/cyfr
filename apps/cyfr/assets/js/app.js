@@ -137,9 +137,9 @@ window.addEventListener("phx:reveal", (e) => {
   e.target.scrollIntoView({block: "nearest", inline: "nearest"})
 })
 
-// A page whose content comes after it opened (Settings' pages) is brought
-// to the section its address names as that content is drawn: the browser
-// looked for it before it was there.
+// A page whose content comes after it opened (Settings' pages), and a
+// program's terminal as it opens, are brought to the section the address
+// names as it is drawn: the browser looked for it before it was there.
 window.addEventListener("phx:to-section", (e) => {
   const id = location.hash.slice(1)
   const section = id && document.getElementById(id)

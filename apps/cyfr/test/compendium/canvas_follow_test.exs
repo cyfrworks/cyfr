@@ -29,8 +29,8 @@ defmodule Compendium.CanvasFollowTest do
   alias Compendium.Canvas
 
   @repo_tinctures Path.expand("../../../../seed/entries/local/t", __DIR__)
-  @shipped "0.15.5"
-  @next "0.15.6"
+  @shipped "0.15.6"
+  @next "0.15.7"
   @key Prima.EntryRef.canvas_key("local", "canvas")
 
   setup tags do
@@ -117,7 +117,7 @@ defmodule Compendium.CanvasFollowTest do
     test "a version written of it", %{seed: seed, ctx: ctx, actor: actor} do
       ship!(seed, "canvas", @shipped)
       fill!(ctx)
-      versions!(ctx, %{working: @shipped, allocated: "0.15.50"})
+      versions!(ctx, %{working: @shipped, allocated: "0.15.60"})
       next_release!(seed, "canvas", @shipped, @next)
 
       assert :ok = Compendium.Provisioning.sync_seeds(Arca.Test.SuiteBoot.instance())
@@ -132,7 +132,7 @@ defmodule Compendium.CanvasFollowTest do
       ship!(seed, "canvas", "0.15.3")
       ship!(seed, "canvas", @shipped)
       fill!(ctx)
-      # The person went back from 0.15.5 to 0.15.3 on purpose.
+      # The person went back from 0.15.6 to 0.15.3 on purpose.
       versions!(ctx, %{working: "0.15.3", kept: @shipped})
       File.rm_rf!(Path.join([seed, "entries/local/t/canvas/0.15.3"]))
       next_release!(seed, "canvas", @shipped, @next)

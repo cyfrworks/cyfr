@@ -252,7 +252,7 @@ defmodule PrismWeb.RegistryLive do
     {:noreply,
      ask_destroy(
        socket,
-       PrismWeb.Ops.asked("registry.tokens_revoke", id),
+       PrismWeb.Ops.asked("registry.tokens_revoke", token_name(socket, id)),
        "Revoke",
        "revoke-token",
        %{"id" => id}
@@ -428,7 +428,7 @@ defmodule PrismWeb.RegistryLive do
 
   defp acted(socket, :revoke, _id, {:ok, %{revoked: id, namespace: slug}}) do
     socket
-    |> put_flash(:info, "Revoked push token #{id} of #{slug}.")
+    |> put_flash(:info, "Revoked push token #{token_name(socket, id)} of #{slug}.")
     |> load_managed()
   end
 
@@ -1371,6 +1371,16 @@ defmodule PrismWeb.RegistryLive do
   defp status(c), do: c[:status] || "active"
 
   defp token_rows({:ok, rows}), do: rows
+
+  # A push token by the label its row shows, else by its id.
+  defp token_name(%{assigns: %{tokens: {:ok, rows}}}, id) do
+    case Enum.find(rows, &(&1["id"] == id)) do
+      %{"label" => label} when is_binary(label) and label != "" -> label
+      _unlabelled -> id
+    end
+  end
+
+  defp token_name(_socket, id), do: id
 
   defp member_rows({:ok, rows}), do: Enum.filter(rows, &is_binary(&1["handle"]))
 

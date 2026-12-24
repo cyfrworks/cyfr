@@ -69,6 +69,9 @@ defmodule PrismWeb.SetUpComponent do
     # `:steps`, `:sign_in`, the terminal of its sign-in, or `:own`, the
     # program's own terminal.
     |> assign(:shown, :steps)
+    # Whether the sign-in shown was opened by a press on the page's own row,
+    # so its Close closes the window and not to steps nobody opened.
+    |> assign(:from_row?, false)
     |> assign(:install, nil)
     # When this window's own install was refused, to say the newer of its
     # refusal and the owner's word of a later install's failure.
@@ -199,7 +202,7 @@ defmodule PrismWeb.SetUpComponent do
 
   def handle_event("sign_in", params, socket) do
     CyfrWeb.ContextGuard.guard(
-      socket,
+      assign(socket, :from_row?, false),
       &{:noreply, terminal(&1, :sign_in, drawn_row(params))}
     )
   end
@@ -247,8 +250,11 @@ defmodule PrismWeb.SetUpComponent do
 
   # The step the pressed row started the window on (`start/1`), or the
   # sign-in that runs and is shown already (`shown_again/2`).
-  defp started(socket, :signing_in), do: assign(socket, :shown, :sign_in)
-  defp started(socket, {:sign_in, row}), do: terminal(socket, :sign_in, row)
+  defp started(socket, :signing_in), do: assign(socket, shown: :sign_in, from_row?: true)
+
+  defp started(socket, {:sign_in, row}),
+    do: socket |> assign(:from_row?, true) |> terminal(:sign_in, row)
+
   defp started(socket, {step, row}) when step in [:install, :update], do: install(socket, row)
 
   defp terminal(socket, what, row) do
@@ -1121,7 +1127,7 @@ defmodule PrismWeb.SetUpComponent do
               <button
                 :if={@shown == :sign_in}
                 type="button"
-                phx-click="steps"
+                phx-click={if @from_row?, do: "close", else: "steps"}
                 phx-target={@myself}
                 data-test="set-up-sign-in-close"
                 class={button_class("secondary", "sm")}

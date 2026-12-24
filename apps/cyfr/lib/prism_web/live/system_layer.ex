@@ -3443,7 +3443,7 @@ defmodule PrismWeb.SystemLayer do
               # A question leaves Aqua room over its edge, above and, the card
               # being centred, below.
               if(@shown.kind == :question,
-                do: "max-h-[calc(100dvh-11rem)]",
+                do: "max-h-[calc(100dvh-9.75rem)]",
                 else: "max-h-[calc(100dvh-8rem)]"
               )
             ]
@@ -4423,7 +4423,7 @@ defmodule PrismWeb.SystemLayer do
   defp status(%{status: status, unopened: :tab}) when status in [:pending, :waiting],
     do: "The browser did not open the passkey's page. Confirm with a passkey opens it again."
 
-  defp status(%{status: :pending}), do: "Waiting for a proof."
+  defp status(%{status: :pending}), do: "Waiting for your confirmation."
   defp status(%{status: :confirmed}), do: "Confirmed. The client that asked completes the change."
 
   defp status(%{status: :waiting}),

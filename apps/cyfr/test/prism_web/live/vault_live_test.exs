@@ -965,6 +965,19 @@ defmodule PrismWeb.VaultLiveTest do
       change.("destination_port")
       assert refusals.() == []
 
+      # An address for a host: what to leave out, in no word of the vault's own.
+      view
+      |> typed_form(
+        "#vault-create-form",
+        Map.merge(typed, %{"value" => "v", "destination_hosts" => "https://api.example.com/v1"})
+      )
+      |> render_submit()
+
+      assert [address] = texts(view, "#vault-create-hosts-refusal")
+      assert address =~ ~r/^Not added: a host .*Leave out https:\/\/ and the path\.$/
+      change.("destination_hosts")
+      assert refusals.() == []
+
       # Paths too long for the confirmation to show whole: nothing is asked,
       # and the owner's sentence stands under Paths.
       paths = Enum.map_join(10..41, " ", &"/#{&1}#{String.duplicate("p", 1_000)}")

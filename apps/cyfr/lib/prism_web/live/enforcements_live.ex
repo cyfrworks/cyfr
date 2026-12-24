@@ -206,10 +206,6 @@ defmodule PrismWeb.EnforcementsLive do
     end
   end
 
-  defp decision_status("allowed"), do: "ok"
-  defp decision_status("denied"), do: "failed"
-  defp decision_status(_), do: "pending"
-
   # ============================================================================
   # Render
   # ============================================================================
@@ -220,7 +216,10 @@ defmodule PrismWeb.EnforcementsLive do
 
     ~H"""
     <div id="enforcements-page" class="space-y-6" phx-hook="LocalTimes">
-      <.page_header title="Enforcements">
+      <.page_header
+        title="Enforcements"
+        explain="What CYFR allowed or denied: a run, a web address, a tincture asking too often. Press a row to see its request in Activities."
+      >
         <:actions>
           <span class="flex items-center gap-1.5 text-label text-status-success">
             <span class="h-2 w-2 rounded-full bg-status-success animate-pulse" /> Live
@@ -228,12 +227,6 @@ defmodule PrismWeb.EnforcementsLive do
           <.button size="sm" variant="secondary" phx-click="refresh">Refresh</.button>
         </:actions>
       </.page_header>
-
-      <p class="text-label text-text-muted max-w-2xl">
-        Every allow / deny decision from CYFR's enforcement chokepoints —
-        pre-execution gate, HTTP egress, tincture rate limit — lands here.
-        Click a row to jump to the request's full causal chain in Activities.
-      </p>
 
       <form id="enforcements-filter" phx-change="filter" class="flex items-center gap-3 flex-wrap">
         <select
@@ -339,7 +332,7 @@ defmodule PrismWeb.EnforcementsLive do
                   </span>
                 </td>
                 <td class="text-note whitespace-nowrap @min-[52rem]:table-cell @min-[52rem]:px-4 @min-[52rem]:py-2">
-                  <.status_indicator status={decision_status(f(log, :decision))} />
+                  <.status_indicator status={f(log, :decision) || "—"} />
                 </td>
                 <td class="min-w-0 basis-full break-words font-mono text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:px-4 @min-[52rem]:py-2">
                   <.machine_name text={f(log, :entry_ref) || "—"} />

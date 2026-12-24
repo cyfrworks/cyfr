@@ -380,8 +380,10 @@ defmodule Arca.SecurityTransitions do
           own = void_confirmations(from(c in PendingConfirmation, where: c.user_id == ^user_id))
           ended_offers = Arca.FileOffers.end_for_person!(user_id, retire)
           {left, ended} = leave_shared_threads(user_id, threads, now)
-          thread_frames = Enum.flat_map(ended, &Arca.SharedThreads.closed!/1)
+          # Before the closes, which cancel their threads' own: these are the
+          # ones the denial names as the person's.
           invitation_ids = revoke_invitations(user, now)
+          thread_frames = Enum.flat_map(ended, &Arca.SharedThreads.closed!/1)
 
           with {:ok, share_ids, visits} <- revoke_shares(actor.instance, retire),
                :ok <- deny_holds(user_id, retire) do

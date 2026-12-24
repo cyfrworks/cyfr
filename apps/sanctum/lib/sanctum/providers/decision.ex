@@ -247,12 +247,13 @@ defmodule Sanctum.Providers.Decision do
   @doc false
   # A decision as the wire carries it: every `Prima.Decision` field under
   # its own name, vocabulary atoms as their names and times as ISO8601.
+  # `via` stays out: only a read of the log's list fills it.
   # The call log's correlation renders its decisions leg through it.
   @spec decision_to_map(Prima.Decision.t()) :: %{String.t() => term()}
   def decision_to_map(%Prima.Decision{} = decision) do
-    Map.new(Map.from_struct(decision), fn {field, value} ->
+    for {field, value} <- Map.from_struct(decision), field != :via, into: %{} do
       {Atom.to_string(field), decision_value(value)}
-    end)
+    end
   end
 
   defp decision_value(%DateTime{} = value), do: format_datetime(value)

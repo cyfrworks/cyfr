@@ -406,6 +406,40 @@ defmodule Arca.DecisionLogTest do
       assert {:ok, [^only]} = DecisionLog.list(actor, refusal_class: :forbidden)
     end
 
+    test "keep the calls that came in by one of the doors named, each saying its own", %{
+      actor: actor
+    } do
+      for via <- ["screen", "frame", "schedule"] do
+        decision = admitted(call_id: "call_by_#{via}")
+
+        call = %{
+          id: decision.call_id,
+          user_id: actor.user_id,
+          timestamp: decision.inserted_at,
+          status: "pending",
+          tool: "storage",
+          action: "read",
+          via: via,
+          request_id: decision.request_id
+        }
+
+        assert :ok = DecisionLog.append(actor, decision, call_log: call)
+      end
+
+      assert :ok = DecisionLog.append(actor, admitted(call_id: "call_unrecorded"))
+
+      kept = fn opts ->
+        {:ok, rows} = DecisionLog.list(actor, opts)
+        rows |> Enum.map(&{&1.call_id, &1.via}) |> Enum.sort()
+      end
+
+      assert kept.(doors: ["frame", "schedule"]) ==
+               [{"call_by_frame", "frame"}, {"call_by_schedule", "schedule"}]
+
+      assert {:ok, 2} = DecisionLog.count(actor, doors: ["frame", "schedule"])
+      assert {"call_unrecorded", nil} in kept.([])
+    end
+
     test "page past the newest rows by the last one read, ties in call id order", %{actor: actor} do
       at = ~U[2026-09-03 00:00:00.000000Z]
 

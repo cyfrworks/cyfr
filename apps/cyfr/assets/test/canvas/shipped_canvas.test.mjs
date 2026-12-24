@@ -87,10 +87,10 @@ import {
   today,
   told,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.15.5/src/model.ts"
-import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.15.5/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.15.6/src/model.ts"
+import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.15.6/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.15.5/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.15.6/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const manifest = () => JSON.parse(readFileSync(new URL("cyfr-manifest.json", VERSION), "utf8"))
@@ -939,7 +939,7 @@ describe("what needs attention", () => {
     )
     assert.deepEqual(causes(state), [])
     assert.deepEqual(recentRows(state, 8).rows.map((row) => [row.status, row.reason]), [["warn", "Stopped at a question"], ["warn", "Stopped at a question"]])
-    assert.equal(today(state).sentence, "None of your last 2 runs failed.")
+    assert.equal(today(state).sentence, "None of your last 2 runs failed; 2 stopped at a question.")
     const causesOfPayload = ["failed", "cancelled", "timed_out", "refused", "needs_setup", "stopped_at_question",
       "rate_limited", "unavailable", "bad_input", "not_found", "uncertain"]
     assert.deepEqual(causesOfPayload.map(shortReason).filter((said) => /wait/i.test(said)), [])
@@ -999,6 +999,9 @@ describe("what needs attention", () => {
       run("c", "completed")
     )
     assert.equal(today(one).sentence, "2 of your last 3 runs failed.")
+    const stopped = (id) => failed(id, {error: {class: "confirmation_required", cause: "stopped_at_question"}})
+    const mixed = [{...run("a", "completed"), answered: "err"}, stopped("b"), stopped("c"), run("d", "completed")]
+    assert.equal(today(folded(...mixed)).sentence, "None of your last 4 runs failed; 1 ended with an error, 2 stopped at a question.")
     assert.equal(today(folded(run("a", "completed"), run("b", "completed"))).sentence, "None of your last 2 runs failed.")
     assert.equal(today(snapshotted(folded(run("a", "started")), "runs.changes")).sentence, "")
     assert.equal(today(snapshotted(EMPTY, "runs.changes")).sentence, "")
@@ -1044,7 +1047,7 @@ describe("a run that answered with an error", () => {
     assert.deepEqual([answeredWithError(answered("a", "err")), answeredWithError(answered("b", "ok")), answeredWithError(run("c", "completed"))], [true, false, false])
     // A run still under way has not answered, whatever it carries.
     assert.equal(answeredWithError({...run("d", "started"), answered: "err"}), false)
-    assert.equal(today(state).sentence, "None of your last 3 runs failed.")
+    assert.equal(today(state).sentence, "None of your last 3 runs failed; 1 ended with an error.")
     assert.deepEqual(causes(state), [])
   })
 
@@ -2351,10 +2354,10 @@ describe("the page's look", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.15.5, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.15.6, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.15.5")
+    assert.equal(declared.version, "0.15.6")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")

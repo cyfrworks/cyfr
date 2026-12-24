@@ -878,11 +878,15 @@ defmodule Cyfr.Test.Sandbox do
   # `fun`, which queries nothing, with the shared connection held by the
   # sweep, so whatever it ends is between two of its queries. Where the
   # connection does not come — a process parked inside a transaction keeps
-  # it, or a test took no sandbox of its own — `fun` runs all the same.
+  # it, one killed there takes it along while the sweep waits, or a test
+  # took no sandbox of its own — `fun` runs all the same.
   defp between_queries(fun) do
     Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fn -> Arca.Repo.checkout(fun) end)
   rescue
     _no_connection in [DBConnection.ConnectionError, DBConnection.OwnershipError] -> fun.()
+  catch
+    :exit, {{:shutdown, %DBConnection.ConnectionError{}}, {DBConnection.Holder, :checkout, _}} ->
+      fun.()
   end
 
   # `fun` with the other normal schedulers blocked and the caller at the

@@ -3230,8 +3230,8 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       assert has_element?(
                view,
                ~s([data-test="question-at-zero"]),
-               "If you do not answer before the time runs out, the work stops here. The card " <>
-                 ~s(stays, but no longer offers "This time only".)
+               "If the time runs out, the work stops and this card no longer offers " <>
+                 ~s("This time only".)
              )
 
       end_views()

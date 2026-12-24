@@ -663,13 +663,30 @@ defmodule Opus.RecordTest do
   end
 
   describe "a row's stored JSON" do
-    test "a NULL host policy and output read as absent, beside the input's envelope",
+    test "a NULL host policy and output read as absent, beside the input the run was given",
          %{ctx: ctx} do
       record = reagent_run(ctx, args: %{"a" => 1})
       {:ok, _} = Record.write_started(ctx, record)
 
-      assert {:ok, %{input: %{"envelope" => "v1"}, host_policy: nil, output: nil}} =
+      assert {:ok, %{input: %{"args" => %{"a" => 1}}, host_policy: nil, output: nil}} =
                Record.get(ctx, record.id)
+    end
+
+    test "the input a run was given is read back with its credentials masked, and as its " <>
+           "envelope once it is no longer kept",
+         %{ctx: ctx} do
+      record = reagent_run(ctx, args: %{"password" => "s3cret-canary", "city" => "Lisbon"})
+      {:ok, _} = Record.write_started(ctx, record)
+
+      assert {:ok, %{input: input} = read} = Record.get(ctx, record.id)
+      assert %{"function" => _, "args" => %{"city" => "Lisbon", "password" => masked}} = input
+      refute masked =~ "canary"
+
+      # The run and its retry read it whole.
+      assert {:ok, %{"args" => %{"password" => "s3cret-canary"}}} = Record.input(ctx, read)
+
+      Arca.Repo.delete_all(from(p in "execution_payloads", where: p.execution_id == ^record.id))
+      assert {:ok, %{input: %{"envelope" => "v1"}}} = Record.get(ctx, record.id)
     end
 
     for column <- [:input, :host_policy, :output] do

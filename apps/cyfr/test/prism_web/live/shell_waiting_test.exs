@@ -557,7 +557,7 @@ defmodule PrismWeb.ShellWaitingTest do
         assert has_element?(
                  view,
                  ~s(#canvas-dock-waits #file-offers[href="/a/#{route(athanor)}/files"]),
-                 "1 offer"
+                 "1 file offer"
                )
       end
 
@@ -565,7 +565,7 @@ defmodule PrismWeb.ShellWaitingTest do
 
       for view <- views do
         :sys.get_state(view.pid)
-        assert has_element?(view, "#file-offers", "2 offers")
+        assert has_element?(view, "#file-offers", "2 file offers")
       end
 
       # Declined, it waits no longer; the other still does.
@@ -577,8 +577,8 @@ defmodule PrismWeb.ShellWaitingTest do
 
       for view <- views do
         :sys.get_state(view.pid)
-        assert has_element?(view, "#file-offers", "1 offer")
-        refute has_element?(view, "#file-offers", "2 offers")
+        assert has_element?(view, "#file-offers", "1 file offer")
+        refute has_element?(view, "#file-offers", "2 file offers")
       end
     end
 
@@ -603,8 +603,8 @@ defmodule PrismWeb.ShellWaitingTest do
       # A live offer beside it is counted alone.
       _live = offer!(sam, user, ["data/b.txt"])
       :sys.get_state(view.pid)
-      assert has_element?(view, "#file-offers", "1 offer")
-      refute has_element?(view, "#file-offers", "2 offers")
+      assert has_element?(view, "#file-offers", "1 file offer")
+      refute has_element?(view, "#file-offers", "2 file offers")
     end
   end
 

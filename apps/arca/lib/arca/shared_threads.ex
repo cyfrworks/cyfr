@@ -843,8 +843,8 @@ defmodule Arca.SharedThreads do
   # The close of the thread `thread_id` for everyone in it, inside the
   # caller's transaction under the thread's lock: its `archived_at` set,
   # unless a close set it first; every seat's marks gone, so a closed
-  # thread is no pending work for the crew; and every frame bound to it,
-  # and every visit through a share to it, revoked. Answers the frames'
+  # thread is no pending work for the crew; its open invitations revoked, as
+  # is every frame bound to it, and every visit through a share to it, revoked. Answers the frames'
   # owners. The last leave and a denial close a thread; a person's archive
   # never does.
   @spec closed!(String.t()) :: [{String.t(), String.t()}]
@@ -857,7 +857,9 @@ defmodule Arca.SharedThreads do
     )
 
     :ok = SharedThreadMembers.unmark!(thread_id)
-    revoke_frames!(thread_id, [])
+    owners = revoke_frames!(thread_id, [])
+    :ok = Arca.Invitations.closed!(thread_id)
+    owners
   end
 
   @doc false

@@ -317,6 +317,31 @@ defmodule PrismWeb.AnswersRunsTest do
       assert has_element?(view, "#run-result", "run x")
       refute has_element?(view, "#run-error")
     end
+
+    test "a run whose answer is its error case is said to have ended with an error, and one " <>
+           "that answers a text that reads as one is not",
+         %{view: view} do
+      for {result, words} <- [
+            {%{"err" => "no such city"}, "Ended with an error"},
+            {~s({"err": "no such city"}), "Completed"}
+          ] do
+        answer = %{execution_id: "exec_said", status: "completed", result: result}
+
+        LeastAnswers.serve(
+          Opus.Provider,
+          %{"execution.run" => fn _args -> {:ok, answer} end},
+          fn ->
+            view
+            |> form("#run-form", %{"function" => "api#run", "args" => ""})
+            |> render_submit()
+
+            render_async(view, @answered_ms)
+          end
+        )
+
+        assert has_element?(view, "#run-result", words)
+      end
+    end
   end
 
   describe "a program's set-up" do

@@ -76,7 +76,7 @@ defmodule PrismWeb.ShellCanvasTest do
       files: files
     )
 
-    digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, name <> version), case: :lower)
+    digest = Prima.Digest.sha256(:erlang.term_to_binary({name, version, files}))
     {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
@@ -3117,6 +3117,54 @@ defmodule PrismWeb.ShellCanvasTest do
       open!(view, ref)
       assert %{visible: true, reference: %{version: "1.1.0"}} = Frames.get(frames(view), key)
       assert row(first).state == "revoked"
+    end
+
+    # The browser asks for a window's page by an address that serves one
+    # release alone, and says in its own words that it was refused.
+    test "an open app keeps its window while its own version stands, a newer one beside it, and " <>
+           "opens anew once that version is made again or gone",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      two_canvases!(ctx, user, athanor)
+      view = shell!(conn)
+      key = {:app, "daily", "t:local.clock"}
+      open!(view, "t:local.clock")
+      held = fn -> Frames.get(frames(view), key) end
+      page = &has_element?(view, ~s(iframe[data-frame-id="#{&1}"]))
+
+      told = fn check ->
+        actor = Sanctum.Context.actor(ctx)
+        changed = Cyfr.Bus.Tinctures.new(actor, :changed)
+        :ok = Cyfr.Bus.broadcast(actor, Cyfr.Bus.tinctures(actor), changed)
+        settle!(view, check)
+      end
+
+      lay = fn version, body ->
+        lay!(ctx, "clock", version, %{"entry" => "index.html"}, [
+          {"index.html", "<html><head></head><body>#{body}</body></html>"}
+        ])
+      end
+
+      %{id: typed_into} = held.()
+      lay.("1.1.0", "newer")
+      told.(fn -> Enum.any?(assigns(view).tinctures, &(&1.version == "1.1.0")) end)
+      assert %{id: ^typed_into, state: :live, reference: %{version: "1.0.0"}} = held.()
+      assert page.(typed_into)
+
+      lay.("1.0.0", "made again")
+      told.(fn -> match?(%{state: :live}, held.()) and held.().id != typed_into end)
+      %{id: again, reference: %{version: opened}} = held.()
+      refute page.(typed_into)
+      assert page.(again)
+
+      {:ok, _} =
+        Compendium.Registry.delete(ctx, "clock", opened, "local", "t", %{
+          registrations: [],
+          answers: false
+        })
+
+      told.(fn -> match?(%{state: :live}, held.()) and held.().id != again end)
+      refute page.(again)
+      assert page.(held.().id)
     end
 
     # Review 1207, 7: the notice said the tincture was shared no more.

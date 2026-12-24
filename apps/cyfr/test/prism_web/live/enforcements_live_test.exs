@@ -34,7 +34,7 @@ defmodule PrismWeb.EnforcementsLiveTest do
 
   # The page names Activities as the list does.
   test "a row leads to Activities, by the list's own name", %{view: view} do
-    assert render(view) =~ "full causal chain in Activities."
+    assert render(view) =~ "see its request in Activities."
   end
 
   test "a filtered path is a real query string", %{view: view} do
@@ -107,7 +107,7 @@ defmodule PrismWeb.EnforcementsLiveTest do
     refute view |> element("table") |> render() =~ ~r/[ ":]order-/
 
     assert page_text(view) =~
-             ~r/just now.*domain_blocked\s*failed\s*r:local\.weather-report:0\.1\.0\s*The request/s
+             ~r/just now.*domain_blocked\s*denied\s*r:local\.weather-report:0\.1\.0\s*The request/s
 
     # It leads to no request, so nothing offers to open one.
     refute has_element?(view, "tbody button")
@@ -151,6 +151,7 @@ defmodule PrismWeb.EnforcementsLiveTest do
       })
 
     {view, _html} = mount_athanor(conn, "/enforcements")
+    assert has_element?(view, "tbody td", "allowed")
 
     assert {:error, {:live_redirect, %{to: path}}} =
              view

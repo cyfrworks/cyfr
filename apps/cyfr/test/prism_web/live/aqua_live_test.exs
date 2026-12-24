@@ -378,11 +378,19 @@ defmodule PrismWeb.AquaLiveTest do
   defp words(view, selector),
     do: Enum.map(texts(view, selector), &String.replace(&1, ~r/\s+/, " "))
 
-  # The window's sign-in, which a row's Sign in opens, closed by the person
-  # and the program asked after it: they turn to the program's own terminal.
+  # The sign-in a row's press opened, closed: its window goes with it, so the
+  # next press is the page's. The person opens the program's Set up after it.
+  defp sign_in_left!(view, name) do
+    view |> element(~s([data-test="set-up-sign-in-close"]), "Close") |> render_click()
+    refute has_element?(view, "#set-up-window")
+    render_click(view, "set_up", %{"program" => name})
+  end
+
+  # The sign-in a row's Sign in opens, closed by the person and the program
+  # asked after it: they turn to the program's own terminal, in its Set up.
   defp sign_in_closed!(view, fake, row) do
     sign_in_terminal!(view)
-    view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
+    sign_in_left!(view, row.name)
 
     settled? = fn ->
       has_element?(view, "#set-up-sign-in", "Not signed in yet") and idle?(view)
@@ -2413,7 +2421,7 @@ defmodule PrismWeb.AquaLiveTest do
         assert Base.decode64!(data) == writes <> "\r\n", name
         assert sign_in_terminal!(view) == session, name
 
-        view |> element(~s([data-test="set-up-sign-in-close"]), "Close") |> render_click()
+        sign_in_left!(view, name)
         {account, says} = signed_in_as(name)
 
         answers = %{
@@ -2450,7 +2458,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert logins(ctx) == [session]
       assert words(view, pane <> " h3") == ["Sign in to Claude Code"]
 
-      view |> element(~s([data-test="set-up-sign-in-close"]), "Close") |> render_click()
+      sign_in_left!(view, "claude-code")
       said? = fn -> has_element?(view, "#set-up-sign-in", "Not signed in yet") and idle?(view) end
 
       drives!(fake, row, said?, %{
@@ -2491,7 +2499,7 @@ defmodule PrismWeb.AquaLiveTest do
     # A login that ended of itself, of a program with no way to say whether
     # it signed in: its last screen stays to be read, said ended and no more,
     # until the person closes it.
-    test "a sign-in that ended of a program that cannot tell stays to be read, then closes to its steps",
+    test "a sign-in that ended of a program that cannot tell stays to be read until it is closed",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
       row = brain_row!(ctx, "antigravity")
@@ -2513,7 +2521,7 @@ defmodule PrismWeb.AquaLiveTest do
       drives!(fake, row, fn -> has_element?(view, ended) and idle?(view) end, says)
       assert words(view, ended) == ["The sign-in ended."]
       assert words(view, ~s([data-test="set-up-terminal-state"])) == ["Cannot tell"]
-      view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
+      sign_in_left!(view, "antigravity")
       assert has_element?(view, "#set-up-sign-in", "Cannot tell")
       Cyfr.Test.Sandbox.end_views()
     end
@@ -2680,7 +2688,7 @@ defmodule PrismWeb.AquaLiveTest do
       )
 
       assert words(view, ~s([data-test="set-up-terminal-state"])) == ["No answer"]
-      view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
+      sign_in_left!(view, "opencode")
       assert has_element?(view, "#set-up-sign-in", "No answer")
 
       assert words(view, "#set-up-sign-in button") == ["Refresh"]
@@ -2872,7 +2880,7 @@ defmodule PrismWeb.AquaLiveTest do
       first = sign_in_terminal!(view)
       refute first == own
       before = asks(fake, row)
-      view |> element(~s([data-test="set-up-sign-in-close"]), "Close") |> render_click()
+      sign_in_left!(view, "openai-codex")
       assert has_element?(view, "#set-up-sign-in", "Checking…")
 
       # While it is asked, the step keeps its Sign in.
@@ -2901,8 +2909,8 @@ defmodule PrismWeb.AquaLiveTest do
     end
 
     # Close ends the login whenever it is pressed: one still opening is
-    # ended as it comes, whether the window went back to its steps or was
-    # closed, and never becomes the page's terminal, so the page asks on.
+    # ended as it comes, whether its own Close or the window's was pressed,
+    # and never becomes the page's terminal, so the page asks on.
     test "Codex's sign-in closed while its terminal opens leaves no login, and the program is asked",
          %{conn: conn, ctx: ctx} do
       {fake, row, view, program} = codex!(conn, ctx)
@@ -2917,10 +2925,7 @@ defmodule PrismWeb.AquaLiveTest do
         assert has_element?(view, "#set-up-window", "Opening its terminal…")
         close.()
         render(view)
-
-        if has_element?(view, "#set-up-window"),
-          do: assert(has_element?(view, "#set-up-sign-in", "Checking…"))
-
+        refute has_element?(view, "#set-up-window")
         send(service, :go)
         assert_receive {:session, "close", _message, _fields}, 5_000
 
@@ -2949,7 +2954,7 @@ defmodule PrismWeb.AquaLiveTest do
       view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
       assert_receive {:held, "open", service}, 5_000
       before = asks(fake, row)
-      view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
+      sign_in_left!(view, "openai-codex")
       view |> element(~s(#set-up-window [data-test="set-up-sign-in"])) |> render_click()
       send(service, :go)
 
@@ -3094,7 +3099,7 @@ defmodule PrismWeb.AquaLiveTest do
       state = program <> ~s( [data-test="program-state"])
       view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
       sign_in_terminal!(view)
-      view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
+      sign_in_left!(view, "openai-codex")
 
       lists!(
         fake,
@@ -3155,7 +3160,7 @@ defmodule PrismWeb.AquaLiveTest do
       view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
       sign_in_terminal!(view)
       ScriptedBackends.refuse_once(fake, "open", "capacity")
-      view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
+      sign_in_left!(view, "openai-codex")
 
       settled(
         fn -> idle?(view) and has_element?(view, "#set-up-sign-in", "No answer") end,
@@ -7731,7 +7736,7 @@ defmodule PrismWeb.AquaLiveTest do
       view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
 
       sign_in_terminal!(view)
-      view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
+      sign_in_left!(view, "claude-code")
       assert has_element?(view, "#set-up-sign-in", "Checking…")
       assert has_element?(view, ~s(#set-up-install[data-done="true"]))
 
@@ -7807,7 +7812,7 @@ defmodule PrismWeb.AquaLiveTest do
           assert_receive {:session, "input", %{"bytes" => typed}, _fields}, 5_000
           drawn = render(view)
           during = held({:sys.get_state(view.pid).socket.assigns, set_up_assigns(view)})
-          view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
+          sign_in_left!(view, "claude-code")
 
           lists!(
             fake,
