@@ -190,7 +190,8 @@ defmodule Opus.Schedules.Provider do
   @quiet_description "true keeps what its runs answer with the runs. By default each answer, " <>
                        "error or failed run reaches whoever set the schedule, one message each: " <>
                        "Aqua as a turn in the thread it was set from or your daily thread, you as " <>
-                       "a card; an empty answer, or the same as the last one, sends nothing " <>
+                       "a card; one an API key set reaches nobody, so read its runs; an empty " <>
+                       "answer, or the same as the last one, sends nothing " <>
                        "(create/update)"
 
   # What a person reads of a schedule's arguments on a card.
