@@ -150,13 +150,31 @@ defmodule Cyfr.Test.SandboxTest do
 
     test "is stopped under every dynamic supervisor while the owner still holds the connection",
          %{collector: collector} do
-      for name <- swept_by_stopping() do
-        assert {:ok, _child} =
-                 DynamicSupervisor.start_child(
-                   Sandbox.whereis(name),
-                   last_query_child(name, collector)
-                 )
-      end
+      last_query_children!(collector)
+    end
+
+    test "finishes its database work though a process the test left was in the middle of its own",
+         %{collector: collector} do
+      last_query_children!(collector)
+      test = self()
+      spawn(fn -> using_the_connection(test) end)
+      assert_receive :using, 5_000
+    end
+
+    # As a request from outside the test's processes starts one: it leads
+    # back to its supervisor alone, whose turn comes before the attempts'.
+    test "finishes its database work though a task nobody asks to finish was in the middle of its own",
+         %{collector: collector} do
+      last_query_children!(collector)
+      test = self()
+
+      {:ok, _task} =
+        Task.Supervisor.start_child(Prism.TaskSupervisor, fn ->
+          Process.delete(:"$callers")
+          using_the_connection(test)
+        end)
+
+      assert_receive :using, 5_000
     end
   end
 
@@ -1205,6 +1223,31 @@ defmodule Cyfr.Test.SandboxTest do
       {:trace, _pid, _event, _to} -> count_starts(supervisor, started)
       {:trace, _pid, _event, _to, _more} -> count_starts(supervisor, started)
       {:starts, from} -> send(from, {:starts, Enum.reverse(started)})
+    end
+  end
+
+  # Uses the test's one connection without end, holding it all but the
+  # moment between two uses, and tells `test` once it holds it.
+  defp using_the_connection(test) do
+    on_suite(fn ->
+      Arca.Repo.checkout(fn ->
+        send(test, :using)
+        # sleep-ok: a query in flight for 20 ms, over and over
+        Process.sleep(20)
+      end)
+    end)
+
+    using_the_connection(test)
+  end
+
+  # A last query left to make under every supervisor swept by stopping.
+  defp last_query_children!(collector) do
+    for name <- swept_by_stopping() do
+      assert {:ok, _child} =
+               DynamicSupervisor.start_child(
+                 Sandbox.whereis(name),
+                 last_query_child(name, collector)
+               )
     end
   end
 

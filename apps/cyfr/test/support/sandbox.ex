@@ -47,10 +47,18 @@ defmodule Cyfr.Test.Sandbox do
   sandbox, which makes it scaffolding the test means to outlive it. The
   kills are sent with every other scheduler blocked and the sweep at the
   highest priority, so no process below that priority runs between the
-  first kill and the last, and none answers another's end with a write
-  after a kill cut the shared connection mid-query. A sync test's sweep
-  does this first and again on every pass; an async test's does only this,
-  since the supervisors are its neighbours' too.
+  first kill and the last. A sync test's sweep does this first and again on
+  every pass; an async test's does only this, since the supervisors are its
+  neighbours' too.
+
+  A process killed while it holds the test's one connection, in a query or
+  a transaction, takes the connection and the owner's checkout with it, and
+  what is still to be stopped then finds no owner for the last thing it
+  writes. So a sync test's sweep holds the connection itself while it ends
+  a process that is not asked to finish: such a process is at most waiting
+  for the connection then, and its end leaves it whole. One that never
+  gives the connection back, parked inside a transaction, is killed where
+  it stands once the pool has dropped the sweep's place in its queue.
 
   A sync test's kills take with them the work that answers another
   process's end with a query (`killed_supervisors/0`), whoever started
@@ -59,8 +67,8 @@ defmodule Cyfr.Test.Sandbox do
   thread runners with their loops and the loops' workers. A request from
   outside the test's processes starts a fill that leads back to no
   descendant, and a runner leads back to its supervisor alone; left to
-  its supervisor's turn, either would still be running after a kill had
-  cut the shared connection under a query, and its next query — a keeper
+  its supervisor's turn, either would still be running after the kill of
+  one that never gave the connection back, and its next query — a keeper
   answering its attempt's end, a loop announcing the turn it committed,
   a runner settling the turn of a loop that died — would find no owner.
   A runner is a transient child, which its supervisor starts again when
@@ -410,7 +418,11 @@ defmodule Cyfr.Test.Sandbox do
 
   defp stop_work(test, spared, passes) do
     sweeping(test)
-    ended = holding_runners(fn -> stop_descendants(test, spared, killed_roots()) end)
+
+    ended =
+      holding_runners(fn ->
+        between_queries(fn -> stop_descendants(test, spared, killed_roots()) end)
+      end)
 
     stopped =
       Enum.flat_map(@supervisors, fn name ->
@@ -423,7 +435,7 @@ defmodule Cyfr.Test.Sandbox do
         if name == @runners_after, do: stopped ++ retire_runners(), else: stopped
       end)
 
-    close_connections()
+    between_queries(&close_connections/0)
 
     if stopped == [] and ended == [], do: :ok, else: stop_work(test, spared, passes - 1)
   end
@@ -808,7 +820,9 @@ defmodule Cyfr.Test.Sandbox do
 
   @doc """
   Kill `pid` between two of its queries, and await its end, from a test
-  process bound to the suite's CYFR.
+  process bound to the suite's CYFR. What is linked to it and does not
+  trap its end goes with it, and is awaited too: a worker it linked itself
+  to queries as it does.
 
   The test's processes share its owner's one connection, and a process
   killed while it holds that connection, mid-query or inside a
@@ -824,15 +838,28 @@ defmodule Cyfr.Test.Sandbox do
   """
   @spec kill_between_queries(pid()) :: :ok
   def kill_between_queries(pid) when is_pid(pid) do
-    ref = Process.monitor(pid)
-
     Arca.Repo.checkout(fn ->
-      Process.exit(pid, :kill)
+      linked =
+        for {:links, links} <- [Process.info(pid, :links)],
+            link <- links,
+            is_pid(link) and link != self(),
+            Process.info(link, :trap_exit) == {:trap_exit, false},
+            do: link
 
-      receive do
-        {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
-      end
+      Process.exit(pid, :kill)
+      await([pid | linked])
+      :ok
     end)
+  end
+
+  # `fun`, which queries nothing, with the shared connection held by the
+  # sweep, so whatever it ends is between two of its queries. Where the
+  # connection does not come — a process parked inside a transaction keeps
+  # it, or a test took no sandbox of its own — `fun` runs all the same.
+  defp between_queries(fun) do
+    Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fn -> Arca.Repo.checkout(fun) end)
+  rescue
+    _no_connection in [DBConnection.ConnectionError, DBConnection.OwnershipError] -> fun.()
   end
 
   # `fun` with the other normal schedulers blocked and the caller at the
@@ -1036,12 +1063,23 @@ defmodule Cyfr.Test.Sandbox do
     :ok
   end
 
+  # A child that traps exits finishes what it is at and shuts down, with
+  # the connection there for it; any other ends where it stands.
   defp stop_children(supervisor) do
     if supervisor == Process.whereis(Sanctum.TaskSupervisor), do: await_given_back()
 
-    for {_, child, _, _} <- DynamicSupervisor.which_children(supervisor),
-        is_pid(child),
-        do: DynamicSupervisor.terminate_child(supervisor, child)
+    children =
+      for {_, child, _, _} <- DynamicSupervisor.which_children(supervisor),
+          is_pid(child),
+          do: child
+
+    {finishing, ending} =
+      Enum.split_with(children, &(Process.info(&1, :trap_exit) == {:trap_exit, true}))
+
+    stop = fn child -> DynamicSupervisor.terminate_child(supervisor, child) end
+    if ending != [], do: between_queries(fn -> Enum.each(ending, stop) end)
+    Enum.each(finishing, stop)
+    children
   end
 
   # A waiting call's slot whose holder the sweep's kills ended is given
