@@ -1067,6 +1067,25 @@ func deafWork(dir string) int {
 	}
 }
 
+// deafPids are the processes of the deaf work that writes to dir, once it
+// runs; none if it does not within ten seconds.
+func deafPids(dir string) []int {
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
+		raw, _ := os.ReadFile(filepath.Join(dir, "pids"))
+		var pids []int
+		for _, f := range strings.Fields(string(raw)) {
+			if pid, err := strconv.Atoi(f); err == nil {
+				pids = append(pids, pid)
+			}
+		}
+		if len(pids) == 2 {
+			return pids
+		}
+		time.Sleep(20 * time.Millisecond) // sleep-ok: polls an observable condition
+	}
+	return nil
+}
+
 // gone is whether pid is no running process: none, or one only its
 // parent has yet to reap.
 func gone(pid int) bool {
@@ -1085,8 +1104,8 @@ func gone(pid int) bool {
 func TestAReadingsWorkDeafToItsEndIsGoneWithinTheBound(t *testing.T) {
 	for name, c := range map[string]struct {
 		end func(cancel func(), l desktop.Local)
-		// late is whether the end comes as the work begins, under the
-		// Work's lock.
+		// late is whether the end comes before the reading has heard that
+		// its work began, under the Work's lock.
 		late bool
 	}{
 		"its caller went":             {end: func(cancel func(), _ desktop.Local) { cancel() }},
@@ -1100,6 +1119,7 @@ func TestAReadingsWorkDeafToItsEndIsGoneWithinTheBound(t *testing.T) {
 			t.Cleanup(func() { startWork = saved })
 			startWork = nil
 			entered := make(chan struct{}, 1)
+			var pids []int
 			if c.late {
 				prepare := preparer()
 				startWork = func(ctx context.Context, args []string) (workBegin, error) {
@@ -1109,7 +1129,11 @@ func TestAReadingsWorkDeafToItsEndIsGoneWithinTheBound(t *testing.T) {
 					}
 					return func() (*workProcess, error) {
 						w, err := begin()
+						if err == nil {
+							pids = deafPids(deaf)
+						}
 						entered <- struct{}{}
+						<-ctx.Done()
 						return w, err
 					}, nil
 				}
@@ -1122,34 +1146,21 @@ func TestAReadingsWorkDeafToItsEndIsGoneWithinTheBound(t *testing.T) {
 			defer cancel()
 			read := make(chan error, 1)
 			go func() { read <- l.Answers(ctx) }()
-			// ended is when the end was given: the backstop is armed no
-			// earlier, so the work outlives it by the bound. In the late
-			// case the work writes its pids after the end, however long
-			// its start takes.
-			var ended time.Time
+			// The end is given once the work runs, however long its start
+			// takes: the bound counts from the end, and would kill a work
+			// still starting before it said which processes it is.
 			if c.late {
 				<-entered
-				ended = time.Now()
-				c.end(cancel, l)
+			} else {
+				pids = deafPids(deaf)
 			}
-			var pids []int
-			for deadline := time.Now().Add(10 * time.Second); len(pids) < 2; {
-				if time.Now().After(deadline) {
-					t.Fatal("the deaf work never started")
-				}
-				raw, _ := os.ReadFile(filepath.Join(deaf, "pids"))
-				pids = nil
-				for _, f := range strings.Fields(string(raw)) {
-					if pid, err := strconv.Atoi(f); err == nil {
-						pids = append(pids, pid)
-					}
-				}
-				time.Sleep(20 * time.Millisecond) // sleep-ok: polls an observable condition
+			if len(pids) < 2 {
+				t.Fatal("the deaf work never started")
 			}
-			if !c.late {
-				ended = time.Now()
-				c.end(cancel, l)
-			}
+			// The backstop is armed no earlier than this, so the work
+			// outlives it by the bound.
+			ended := time.Now()
+			c.end(cancel, l)
 			select {
 			case <-read:
 			case <-time.After(workEndsWithin):
