@@ -815,7 +815,7 @@ defmodule PrismWeb.FilesLive do
     do: "Aqua's instructions, crew and scrolls, managed on the Aqua page."
 
   defp folder_line("entries"),
-    do: "What Aqua built: reagents and tinctures, managed in the Compendium."
+    do: "Your reagents and tinctures, managed in the Compendium."
 
   defp folder_line("threads"), do: "Files of your threads. You can read and delete them."
   defp folder_line("notes"), do: "Aqua's notes. Read or forget them on the Aqua page."

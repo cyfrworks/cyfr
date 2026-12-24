@@ -239,7 +239,7 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
         </div>
       </div>
       <p :if={@made.unheld} class="text-label text-status-warning" data-test="invitation-unheld">
-        Nobody has @{@made.name} yet. Ask them to get that @name first, then use the link.
+        Nobody has @{@made.name} yet. The link lets them get that @name first.
       </p>
       <p :if={@made.local} class="text-label text-status-warning" data-test="invitation-local">
         This address opens only on the computer that runs CYFR. To invite someone on another

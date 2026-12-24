@@ -606,7 +606,9 @@ defmodule PrismWeb.EntryLive do
           <p :if={@run_error} id="run-error" class="mt-3 text-note text-status-error">{@run_error}</p>
           <div :if={@run} id="run-result" class="mt-4 space-y-2">
             <p class="text-note text-text-secondary">
-              {String.capitalize(to_string(@run[:status]))}
+              {if PrismWeb.Answer.err_words(@run[:result]),
+                do: "Ended with an error",
+                else: String.capitalize(to_string(@run[:status]))}
               <span :if={@run[:duration_ms]} class="text-text-muted">in {@run[:duration_ms]} ms</span>
               ·
               <.link

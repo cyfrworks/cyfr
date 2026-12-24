@@ -991,7 +991,7 @@ async function main() {
     const acceptedSaid = await landedIn(recipient, alphaOffer, "the recipient's acceptance");
     const afterAccept = await waitFor(async () => {
       const seen = await shown(recipient);
-      return !seen.inbox.some((o) => o.id === alphaOffer) && seen.badge?.text === "1 offer" ? seen : null;
+      return !seen.inbox.some((o) => o.id === alphaOffer) && seen.badge?.text === "1 file offer" ? seen : null;
     }, { what: "the accepted offer gone from the recipient's Inbox" }).catch(() => null);
     const senderSaw = await waitFor(async () => {
       const entry = (await shown(sender)).sent.find((s) => s.id === alphaOffer);
