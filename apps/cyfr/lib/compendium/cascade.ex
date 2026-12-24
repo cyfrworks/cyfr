@@ -4,9 +4,10 @@
 defmodule Compendium.Cascade do
   @moduledoc """
   What a person's uninstall of an entry's last version takes with it: the
-  schedules and feeds of its kind, publisher and name are removed, its
-  webhooks revoked and a tincture's shares revoked, so removing
-  `t:alice.weather` leaves `r:alice.weather`'s registrations alone. A
+  schedules and feeds of its kind, publisher and name are removed, those a
+  tincture set whatever they run, its webhooks revoked and a tincture's
+  shares revoked, so removing `t:alice.weather` leaves
+  `r:alice.weather`'s registrations alone. A
   webhook targets a reagent (`r:`), so a tincture's removal disables none;
   a share offers a tincture, so a reagent's removal revokes none. Vault
   entries remain.
@@ -254,7 +255,8 @@ defmodule Compendium.Cascade do
   defp shares_of(_ctx, _kind, _publisher, _name), do: {:ok, %{shares: [], digest: nil}}
 
   # Every schedule and feed of the athanor whose reference or pinned
-  # release names the entry's name, its kind included.
+  # release names the entry's name, its kind included, or that the
+  # tincture of that name set (`set_by`): its answers reach only that app.
   defp schedules_of(ctx, name_ref) do
     with {:ok, schedules} <-
            Arca.CronSchedule.list(Sanctum.Context.actor(ctx), limit: :infinity) do
@@ -267,8 +269,12 @@ defmodule Compendium.Cascade do
 
   defp points_at?(schedule, name_ref) do
     targets?(schedule.resolved_reference, name_ref) or
-      targets?(Map.get(schedule, :reference), name_ref)
+      targets?(Map.get(schedule, :reference), name_ref) or
+      set_by?(schedule, name_ref)
   end
+
+  defp set_by?(%{set_by: "tincture:" <> app}, name_ref), do: targets?("t:" <> app, name_ref)
+  defp set_by?(_schedule, _name_ref), do: false
 
   defp said(schedule), do: %{kind: schedule.kind, name: schedule.name}
   defp with_id(row, kind \\ nil), do: %{id: row.id, kind: kind || row.kind, name: row.name}

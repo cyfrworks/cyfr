@@ -425,6 +425,36 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     assert Arca.Test.UnitFixtures.unit_exists?(ctx, tincture, "index.html")
   end
 
+  # What an app asked for runs a reagent, so its reference never names the
+  # app, but its answers reach nobody else.
+  test "removing an app names the schedules it set and removes them, and no other's", %{ctx: ctx} do
+    publish!(ctx, "looked", "1.0.0")
+
+    for name <- ["lookout", "lookout-two"] do
+      app =
+        Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, "1.0.0",
+          manifest: %{"name" => name, "version" => "1.0.0", "tincture" => %{}},
+          files: [{"index.html", "<p>#{name}</p>"}]
+        )
+
+      {:ok, _} = Compendium.Registry.register_from_arca(ctx, app)
+    end
+
+    schedule!(ctx, "look", "r:local.looked", "tincture:local.lookout")
+    schedule!(ctx, "look-two", "r:local.looked", "tincture:local.lookout-two")
+    schedule!(ctx, "by-hand", "r:local.looked")
+
+    ref = "t:local.lookout:1.0.0"
+    assert {:ok, preview} = Compendium.removal_preview(ctx, ref)
+    assert preview.sentences == ["Its schedule look goes with it."]
+
+    assert {:ok, %{removed_with: [%{kind: "schedule", name: "look"}]}} =
+             delete(ctx, ref, shown(ctx, ref))
+
+    {:ok, left} = Arca.CronSchedule.list(Sanctum.Context.actor(ctx), [])
+    assert left |> Enum.map(& &1.name) |> Enum.sort() == ["by-hand", "look-two"]
+  end
+
   @shelf "t:local.shared-shelf:1.0.0"
 
   # A tincture shared and then uninstalled takes its shares with it: the
@@ -1170,11 +1200,11 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     {task, worker}
   end
 
-  defp schedule!(ctx, name, reference) do
+  defp schedule!(ctx, name, reference, set_by \\ "person") do
     {:ok, row} =
       Arca.CronSchedule.create(Sanctum.Context.actor(ctx), %{
         user_id: ctx.user_id,
-        set_by: "person",
+        set_by: set_by,
         athanor_id: ctx.athanor_id,
         name: name,
         cron_expression: "0 3 * * *",
