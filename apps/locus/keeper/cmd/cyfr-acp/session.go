@@ -303,11 +303,11 @@ const (
 // gone: by the profile's own removal, once the program that made it has
 // ended, or by its delete and its listing of that folder.
 func (d *driver) discard(o *oneOff, session, cwd string) bool {
-	if d.p.forget != nil {
+	if d.p.removal != nil {
 		o.close()
 		bound, over := context.WithTimeout(context.Background(), removalWait)
 		defer over()
-		return d.p.forget(d, bound.Done(), session) == left{}
+		return byCommand(d, bound.Done(), session) == left{}
 	}
 	o.stop, o.wait = nil, cleanupWait
 	if m, err := o.call("session/delete", map[string]any{"sessionId": session}); err != nil || !deletes(m) {
@@ -324,7 +324,7 @@ func deletes(m rpc) bool { return m.Error == nil || m.Error.Code == codeNotFound
 // removes says the program has a documented way to remove a session, so that
 // one of the driver's own can be made.
 func (d *driver) removes(caps agentCapabilities) bool {
-	if d.p.forget != nil {
+	if d.p.removal != nil {
 		return !d.before(d.p.forgets)
 	}
 	return caps.disposable()
@@ -449,9 +449,9 @@ func (d *driver) forget(id, session string) error {
 	if d.h != nil && (d.session == session || d.starting != nil && d.starting.session == session) {
 		return d.c.Refuse(id, "That session runs now; it is closed before it is forgotten.")
 	}
-	remove := d.p.forget
-	if remove == nil {
-		remove = deleted
+	remove := deleted
+	if d.p.removal != nil {
+		remove = byCommand
 	}
 	return d.apart(func(stop <-chan struct{}) func() error {
 		ended := remove(d, stop, session)
@@ -496,15 +496,15 @@ func deleted(d *driver, stop <-chan struct{}, session string) left {
 	return unproven(d.p.title + " did not show the session as removed, so it may still be there.")
 }
 
-// agyForget removes a session with its sub-agents by the program's own
-// command (agyRemoval), and proves it by a new server that has none: one
-// that had it open goes on answering for it. The command is run only on a
-// session the server says it has, so one already absent is not asked for.
-func agyForget(d *driver, stop <-chan struct{}, session string) left {
+// byCommand removes a session with its sub-agents by the program's own
+// command (the profile's removal), and proves it by a new server that has
+// none: one that had it open goes on answering for it. The command is run only
+// on a session the server says it has, so one already absent is not asked for.
+func byCommand(d *driver, stop <-chan struct{}, session string) left {
 	if d.before(d.p.forgets) {
 		return d.unremovable()
 	}
-	// The command also takes a prefix of an id, and flags: a full id alone
+	// A command may also take a prefix of an id, and flags: a full id alone
 	// reaches it.
 	if !brainwire.IsUUID(session) {
 		return plainly("That names no session of " + d.p.title + "'s.")
@@ -514,7 +514,7 @@ func agyForget(d *driver, stop <-chan struct{}, session string) left {
 	if ended != (left{}) || !here {
 		return ended
 	}
-	status, err := d.ran(stop, slices.Concat(agyRemoval, []string{session})...)
+	status, err := d.ran(stop, slices.Concat(d.p.removal, []string{session})...)
 	switch {
 	case errors.Is(err, brainwire.ErrNotStarted):
 		return plainly(d.p.title + " did not start to remove the session.")
@@ -533,7 +533,8 @@ func agyForget(d *driver, stop <-chan struct{}, session string) left {
 // has says whether a new process of the program has the session: one it
 // lists or loads, since it lists none before its first prompt; and it has
 // not one its whole listing lacks and that it will not load either, by its
-// code for a resource it lacks, of the one asked for. An answer that names
+// code for a resource it lacks (or the profile's absent), of the one asked
+// for. An answer that names
 // another session, or one that is neither, settles nothing.
 func (d *driver) has(stop <-chan struct{}, session string) (bool, left) {
 	o, err := d.open(stop)
@@ -555,6 +556,8 @@ func (d *driver) has(stop <-chan struct{}, session string) (bool, left) {
 		return true, left{}
 	case m.Error.Code == codeSignIn:
 		return false, left{signedOut: true}
+	case unlisted && d.p.absent != nil && d.p.absent(m.Error):
+		return false, left{}
 	case unlisted:
 		if missing, named := m.Error.notFound(); missing && (named == "" || named == session) {
 			return false, left{}

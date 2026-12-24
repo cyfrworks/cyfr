@@ -7,7 +7,7 @@
 // (ACP, version 1) as a brain of CYFR's. It is built once and installed
 // under one name for each program, the name it runs under picking the
 // program's profile (profile.go): `cyfr-antigravity` for Antigravity's CLI,
-// `cyfr-opencode` for OpenCode's, `cyfr-cursor` for Cursor's agent.
+// `cyfr-opencode` for OpenCode's, `cyfr-grok` for Grok Build's.
 // It is the start of a `driven` program row's command, before the
 // program's own:
 //

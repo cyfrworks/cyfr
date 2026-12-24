@@ -200,6 +200,7 @@ type driver struct {
 }
 
 func newDriver(p *profile, command []string, c *brainwire.Conn) *driver {
+	c.Env = p.env
 	return &driver{p: p, harnessCommand: command, c: c, socketName: toolsock.Name, stub: defaultStub,
 		answerWait: answerWait, listWait: listWait, offerWait: offerWait, leaveWait: leaveWait, doneWait: doneWait,
 		inbox: make(chan func() error), prompts: map[string]*prompt{}, own: map[string]*ownCall{}}
@@ -362,8 +363,6 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 	switch {
 	case len(d.tools) == 0:
 		return d.begin(s, "")
-	case d.p.binds == [3]int{}:
-		return brainwire.Fail(1, brainwire.WhyUnsupported, d.p.title+" has no documented way to keep CYFR's tools apart from the person's own servers")
 	case d.before(d.p.binds):
 		return brainwire.Fail(1, brainwire.WhyOutdated, fmt.Sprintf("%s %s may hide one MCP server behind another of its name; CYFR's tools need %d.%d.%d or later", d.p.title, d.c.Version(), d.p.binds[0], d.p.binds[1], d.p.binds[2]))
 	}
@@ -434,9 +433,10 @@ func (d *driver) askSession(s *starting, stage string) error {
 }
 
 // instruct hands the session its instructions by the strongest documented
-// way the program has: ACP's `systemPrompt` where it advertises it; else at
-// the head of the first prompt, as the text OpenCode documents for its
-// model alone, or as an embedded resource. It says whether it has one.
+// way the program has: ACP's `systemPrompt` where it advertises it; else as a
+// new session's rules, where it documents them; else at the head of the first
+// prompt, as the text OpenCode documents for its model alone, or as an
+// embedded resource. It says whether it has one.
 func (d *driver) instruct(s *starting) bool {
 	const uri = "cyfr://instructions"
 	handed := "Your current instructions, in place of any given earlier in this session:\n" + s.system
@@ -444,6 +444,8 @@ func (d *driver) instruct(s *starting) bool {
 	case s.system == "":
 	case offered(d.caps.Session.SystemPrompt):
 		s.params["systemPrompt"] = map[string]any{"mode": "append", "content": []any{textBlock(s.system)}}
+	case d.p.rules && !s.resume:
+		s.params["_meta"] = map[string]any{"rules": s.system}
 	case d.p.audience:
 		d.handing = textBlock(handed)
 		d.handing["annotations"] = map[string]any{"audience": []string{"assistant"}}
@@ -810,25 +812,28 @@ type update struct {
 	Meta    map[string]json.RawMessage `json:"_meta"`
 }
 
-// updated is a session/update of the session's own, as written.
-func (d *driver) updated(params json.RawMessage) json.RawMessage {
+// updated is a session/update of the session's own, as written, and the
+// notification's own `_meta`.
+func (d *driver) updated(params json.RawMessage) (update json.RawMessage, meta map[string]json.RawMessage) {
 	var n struct {
-		SessionID string          `json:"sessionId"`
-		Update    json.RawMessage `json:"update"`
+		SessionID string                     `json:"sessionId"`
+		Update    json.RawMessage            `json:"update"`
+		Meta      map[string]json.RawMessage `json:"_meta"`
 	}
 	if json.Unmarshal(params, &n) != nil || d.session == "" || n.SessionID != d.session {
-		return nil
+		return nil, nil
 	}
-	return n.Update
+	return n.Update, n.Meta
 }
 
 // read reads an update of the running session's own. A sub-agent's frames are
-// none (a program that passes them on marks each one, profile's childMeta): the
-// tool call that started it is the turn's one row of it, and its result reaches
-// the person in the member's own words.
+// none (a program that passes them on marks each one, profile's childMeta, or
+// each of its turn's, turnMeta): the tool call that started it is the turn's one
+// row of it, and its result reaches the person in the member's own words.
 func (d *driver) read(params json.RawMessage) (u update, ok bool) {
-	raw := d.updated(params)
-	ok = raw != nil && d.running() && json.Unmarshal(raw, &u) == nil && (d.p.childMeta == "" || u.Meta[d.p.childMeta] == nil)
+	raw, meta := d.updated(params)
+	ok = raw != nil && d.running() && json.Unmarshal(raw, &u) == nil && (d.p.childMeta == "" || u.Meta[d.p.childMeta] == nil) &&
+		(d.p.turnMeta == "" || meta[d.p.turnMeta] != nil)
 	return u, ok
 }
 
@@ -837,7 +842,8 @@ func (d *driver) read(params json.RawMessage) (u update, ok bool) {
 // does not use, but for the session's options, which are read whenever they
 // change.
 func (d *driver) update(params json.RawMessage) error {
-	if options := changedOptions(d.updated(params)); options != nil {
+	changed, _ := d.updated(params)
+	if options := changedOptions(changed); options != nil {
 		d.taken(sessionAnswer{Options: options})
 		if s := d.starting; s != nil && s.stage == stageOffer {
 			return d.configure(s)
@@ -1063,8 +1069,9 @@ func (d *driver) answered(p *prompt, m rpc) error {
 }
 
 type promptResult struct {
-	StopReason string          `json:"stopReason"`
-	Usage      json.RawMessage `json:"usage"`
+	StopReason string                     `json:"stopReason"`
+	Usage      json.RawMessage            `json:"usage"`
+	Meta       map[string]json.RawMessage `json:"_meta"`
 }
 
 // ended passes a prompt's answer on: its usage, where it carries any, and,
@@ -1074,6 +1081,9 @@ func (d *driver) ended(t *nativeTurn, p *prompt, m rpc) error {
 	var result promptResult
 	if m.Error == nil {
 		_ = json.Unmarshal(m.Result, &result)
+		if d.p.usage != nil {
+			result.Usage = d.p.usage(result.Meta)
+		}
 	}
 	last := len(t.open) == 0
 	if len(result.Usage) > 0 || (last && m.Error == nil) {

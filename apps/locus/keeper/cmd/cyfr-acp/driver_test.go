@@ -619,6 +619,18 @@ func TestInstructionsGoInACPsOwnPlaceWhereOffered(t *testing.T) {
 	check(sessionGiven(r, "stp_2"))
 }
 
+// A program that offers no place for a turn's instructions is given no work
+// without them: the start ends unsupported, with no session made.
+func TestAStartWithNoPlaceForItsInstructionsEnds(t *testing.T) {
+	t.Setenv("FAKE_NO_EMBED", "1")
+	s := startDriver(t)
+	s.expect("hello")
+	s.send(startCommand("", map[string]any{}, filesTool))
+	if s.exit() != 1 || s.why() != "unsupported" || len(fakeSessions(s.home)) != 0 {
+		t.Fatalf("the start ends unsupported, before any session: %s", s.output())
+	}
+}
+
 // CYFR's tools are given only from the version whose own rule keeps them
 // apart from a server of the person's: before it, a start with tools ends
 // outdated and nothing runs, and one with none runs.
@@ -1481,18 +1493,24 @@ func TestAntigravitysModelsAreItsSessionsChoices(t *testing.T) {
 	if e := o.expect("refused"); e["why"] != "unsupported" || len(fakeSessions(o.home)) != 0 {
 		t.Fatalf("a version that removes no session is given none to list by: %v", e)
 	}
+	o.send(startCommand("", map[string]any{}))
+	o.expect("started")
+	o.send(map[string]any{"t": "models", "id": "mdl_5"})
+	if e := o.expect("models"); !reflect.DeepEqual(e["models"].([]any)[0], want[0]) || len(fakeSessions(o.home)) != 1 {
+		t.Fatalf("while one runs, its own choices are listed: %v", e)
+	}
 }
 
 // A post is taken of the work bound last and no other, on every program: one
 // of another work, or before any is bound, is refused and written nowhere.
 func TestAPostIsOfTheWorkBound(t *testing.T) {
-	for _, p := range []*profile{antigravity, opencode, cursor} {
+	for _, p := range []*profile{antigravity, opencode, grok} {
 		t.Run(p.title, func(t *testing.T) {
 			if p == opencode {
 				t.Setenv("FAKE_OPENCODE", "1")
 			}
-			if p == cursor {
-				t.Setenv("FAKE_CURSOR", "1")
+			if p == grok {
+				t.Setenv("FAKE_GROK", "1")
 			}
 			s := startDriver(t)
 			s.end()

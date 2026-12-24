@@ -418,7 +418,7 @@ COPY apps/locus/keeper/cmd/cyfr-claude-code/sdk/ /opt/cyfr/lib/claude-code/
 COPY --from=keeper /out/cyfr-codex /opt/cyfr/bin/cyfr-codex
 # The one driver of programs that speak the Agent Client Protocol, linked
 # under one name a program, the name it runs under picking its program
-# (cyfr-antigravity, cyfr-opencode, cyfr-cursor), the links the drivers'
+# (cyfr-antigravity, cyfr-opencode, cyfr-grok), the links the drivers'
 # one declaration names (apps/locus/keeper/internal/drivers). Its harness
 # reaches CYFR's tools through the stub in socket mode, on a socket inside
 # the session's own space.

@@ -114,7 +114,8 @@ import (
 // rest after, as OpenCode 2.6.6 does on a slow start;
 // FAKE_NO_RESUME and FAKE_NO_LOAD change
 // initialize's answer, and FAKE_SYSTEM_PROMPT advertises ACP's own place for
-// instructions; FAKE_VERSION is the version it names to `--version`;
+// instructions; FAKE_NO_EMBED takes no embedded context, Antigravity's only
+// place for them otherwise; FAKE_VERSION is the version it names to `--version`;
 // FAKE_MODE is the session's mode, and FAKE_NO_MODE offers none; FAKE_NO_LIST never lists the tools;
 // FAKE_STEER_FAIL answers a second prompt with that code at once, and
 // FAKE_CONFIRM_LATE confirms a steer only after the turn's call reached the
@@ -129,9 +130,7 @@ import (
 // ends well, `fail` leaves it and ends with 1, `hang` never ends. Each
 // session's request, cancel and TERM is logged in `$HOME/fake-acp.log`.
 //
-// FAKE_CURSOR makes it Cursor's `cursor-agent acp`, as 2026.12.15-99da7c2
-// answered: its initialize, which offers to load and to list and no other
-// optional part, and -32602 for a session it lacks.
+// FAKE_GROK makes it Grok Build instead (grok_test.go's fakeGrok).
 //
 // FAKE_OPENCODE makes it OpenCode's ACP server instead, as `opencode acp`
 // 2.4.1 and 2.6.6 answered: its initialize, `ses_` session ids, a resume
@@ -165,8 +164,8 @@ var fakeBigText = strings.Repeat("€", 1000)
 func fakeVersion() int {
 	version := os.Getenv("FAKE_VERSION")
 	switch {
-	case os.Getenv("FAKE_CURSOR") != "":
-		fmt.Println(cmp.Or(version, "2026.12.15-99da7c2"))
+	case os.Getenv("FAKE_GROK") != "":
+		fmt.Println(fakeGrokVersion())
 	case os.Getenv("FAKE_OPENCODE") != "":
 		fmt.Println("opencode v" + cmp.Or(version, "2.4.1"))
 	default:
@@ -178,6 +177,9 @@ func fakeVersion() int {
 func fakeACP() int {
 	if args := os.Args[1:]; len(args) > 0 && args[len(args)-1] == "--version" {
 		return fakeVersion()
+	}
+	if os.Getenv("FAKE_GROK") != "" {
+		return fakeGrok()
 	}
 	home := os.Getenv("HOME")
 	args := os.Args[1:]
@@ -191,7 +193,7 @@ func fakeACP() int {
 		return 2
 	}
 	fmt.Fprintln(os.Stderr, stderrCanary)
-	oc, cur := os.Getenv("FAKE_OPENCODE") != "", os.Getenv("FAKE_CURSOR") != ""
+	oc := os.Getenv("FAKE_OPENCODE") != ""
 	logLine := func(what string) {
 		f, err := os.OpenFile(filepath.Join(home, "fake-acp.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err == nil {
@@ -263,9 +265,6 @@ func fakeACP() int {
 	if oc {
 		state.current = map[string]string{"model": "opencode/big-pickle", "effort": "default", "mode": "build"}
 	}
-	if cur {
-		state.current = map[string]string{"model": "auto", "mode": "agent"}
-	}
 	if mode := os.Getenv("FAKE_MODE"); mode != "" {
 		state.current["mode"] = mode
 	}
@@ -280,9 +279,6 @@ func fakeACP() int {
 	if oc {
 		usage["totalTokens"] = 155
 		delete(usage, "cachedWriteTokens")
-	}
-	if cur {
-		usage = nil
 	}
 	// finish answers the prompt open now: a steer has moved it to the later.
 	finish := func(result map[string]any) {
@@ -321,9 +317,6 @@ func fakeACP() int {
 			effort["category"] = "thought_level"
 			return []any{model, effort, mode}
 		}
-		if cur {
-			return []any{option("mode", "Mode", "agent", "plan", "ask"), option("model", "Model", "auto", "composer")}
-		}
 		levels := []string{"low", "medium", "high", "xhigh"}
 		if state.current["model"] == "fake-flash" {
 			levels = levels[:2]
@@ -333,9 +326,6 @@ func fakeACP() int {
 	}
 	sessionResult := func() map[string]any {
 		if oc {
-			return map[string]any{"sessionId": state.session, "configOptions": options()}
-		}
-		if cur {
 			return map[string]any{"sessionId": state.session, "configOptions": options()}
 		}
 		available := []any{}
@@ -387,9 +377,6 @@ func fakeACP() int {
 		case oc:
 			write(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32602, "message": "Invalid params: session not found: " + session,
 				"data": map[string]any{"sessionId": session}}})
-		case cur:
-			write(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32602, "message": "Invalid params",
-				"data": map[string]any{"message": `Session "` + session + `" not found`}}})
 		default:
 			e := map[string]any{"code": -32002, "message": "Session not found: " + session}
 			if data := os.Getenv("FAKE_LOAD_DATA"); data != "" {
@@ -1011,16 +998,6 @@ func fakeACP() int {
 					"authMethods": []any{map[string]any{"id": "opencode-login", "name": "Login with opencode"}},
 					"_meta":       map[string]any{"steering": map[string]any{"supported": true}},
 					"agentInfo":   map[string]any{"name": "OpenCode", "version": "2.4.1"}})
-			case m.Method == "initialize" && cur:
-				auth := map[string]any{}
-				if os.Getenv("FAKE_AUTH_STATUS") != "" {
-					auth["status"] = map[string]any{}
-				}
-				answer(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": os.Getenv("FAKE_NO_LOAD") == "", "auth": auth,
-					"mcpCapabilities":     map[string]any{"http": true, "sse": true},
-					"promptCapabilities":  map[string]any{"audio": false, "embeddedContext": false, "image": true},
-					"sessionCapabilities": map[string]any{"list": map[string]any{}}},
-					"authMethods": []any{map[string]any{"id": "cursor_login", "name": "Cursor Login"}}})
 			case m.Method == "initialize":
 				auth := map[string]any{"logout": map[string]any{}}
 				if os.Getenv("FAKE_AUTH_STATUS") != "" {
@@ -1033,7 +1010,7 @@ func fakeACP() int {
 				if os.Getenv("FAKE_NO_RESUME") == "" {
 					sessionCaps["resume"] = map[string]any{}
 				}
-				caps := map[string]any{"loadSession": os.Getenv("FAKE_NO_LOAD") == "", "promptCapabilities": map[string]any{"image": true, "audio": false, "embeddedContext": true},
+				caps := map[string]any{"loadSession": os.Getenv("FAKE_NO_LOAD") == "", "promptCapabilities": map[string]any{"image": true, "audio": false, "embeddedContext": os.Getenv("FAKE_NO_EMBED") == ""},
 					"sessionCapabilities": sessionCaps, "auth": auth,
 					"_meta": map[string]any{"antigravity": map[string]any{"tier": true, "systemPrompt": map[string]any{"append": true}}}}
 				answer(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": caps,
@@ -1066,7 +1043,7 @@ func fakeACP() int {
 					write(map[string]any{"jsonrpc": "2.0", "id": "q9", "method": "session/request_permission", "params": map[string]any{"sessionId": state.session,
 						"toolCall": map[string]any{"toolCallId": "call_x", "title": "Set up"}, "options": fakeOptions("")}})
 				}
-				if !oc && !cur {
+				if !oc {
 					// Antigravity lists no session before its first prompt,
 					// though it loads and removes one.
 					_ = os.WriteFile(filepath.Join(home, "fake-empty-"+state.session), nil, 0o600)
@@ -1278,7 +1255,7 @@ func fakeIn(home, id, cwd string) bool {
 }
 
 // fakeList answers a page of one session, as a long listing's: OpenCode ends
-// its with an empty page, Antigravity and Cursor with the last session's.
+// its with an empty page, Antigravity and Grok with the last session's.
 func fakeList(home string, params map[string]any, oc bool, answer func(any), refuse func()) {
 	cwd, _ := params["cwd"].(string)
 	sessions := slices.DeleteFunc(fakeSessions(home), func(s [2]string) bool {
