@@ -1899,18 +1899,17 @@ jobs:
       - name: OpenCode's brain driver
         run: python3 tests/locus-backends-image/brain_opencode.py cyfr-locus:backends
 
-      # Cursor's brain driver, cyfr-acp as cyfr-cursor, beside a fake
-      # `agent acp` in a kept folder: a listing whose session folder is
-      # removed, a start answered before its tools are listed at the first
-      # prompt, CYFR's server named beside the person's `cyfr` once when the
-      # session is made, a failed turn read as an error in CYFR's words, a
-      # post mid-turn later, CYFR's call as Cursor makes it an ask, a second
-      # session of the same home, a load in a new process with the kept
-      # name and no listing, gone, a forget by the session's folder
-      # confirmed by the program's load, nothing of stderr, the folder or
-      # the sign-in on the wire, and the program unchanged on a terminal.
-      - name: Cursor's brain driver
-        run: python3 tests/locus-backends-image/brain_cursor.py cyfr-locus:backends
+      # Grok Build's brain driver, cyfr-acp as cyfr-grok, beside a fake
+      # `grok agent stdio` in a kept folder: its account and its models by its
+      # own commands, a start whose instructions are the session's rules and
+      # a resume whose instructions lead its first prompt, CYFR's call as an
+      # ask in two sessions at once, a command of its own allowed and
+      # refused by the person, a sub-agent whose words are not the member's,
+      # a command left running and the turn it begins after, gone, a forget
+      # by its own command, nothing of stderr, the folder or the sign-in on
+      # the wire, and the program unchanged on a terminal.
+      - name: Grok Build's brain driver
+        run: python3 tests/locus-backends-image/brain_grok.py cyfr-locus:backends
 
       # The one Locus with all three keys (tests/locus-backends-image/roles.py):
       # healthy by the image's probe, a run, a build and a program answered;

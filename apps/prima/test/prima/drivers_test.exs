@@ -18,7 +18,7 @@ defmodule Prima.DriversTest do
       assert [word, _program] = String.split(driver.command, " ")
       assert word == driver.driver
       assert driver.sign_in in [:required, :optional]
-      assert Enum.all?([driver.works?, driver.packs?], &is_boolean/1)
+      assert is_boolean(driver.packs?)
       assert Drivers.named(word) == driver
     end
 

@@ -291,7 +291,7 @@ func openCodeName(name string) string { return openCodeUnnamed.ReplaceAllString(
 // grok is Grok Build's `grok agent stdio`, which xAI's installer puts in
 // `~/.grok/bin`, linked from `~/.local/bin/grok`, driven by the guide it
 // ships with itself and its docs' pages: a process of its own for each
-// conversation, never the shared leader the person's own settings may name
+// session, never the shared leader the person's own settings may name
 // (`--no-leader`). Its session keeps the instructions it began with, in its
 // system prompt, whatever a later start names; those lead that start's first
 // prompt instead. A second prompt waits its turn, so a message mid-turn is
@@ -308,7 +308,7 @@ var grok = &profile{
 	tools: drivers.Named("cyfr-grok").Tools,
 	args:  []string{"agent", "--no-leader", "stdio"},
 	env:   []string{"GROK_ASK_USER_QUESTION=0"},
-	program: brainwire.Program{Word: drivers.Named("cyfr-grok").Program, Install: "curl -fsSL https://x.ai/cli/install.sh | bash",
+	program: brainwire.Program{Word: drivers.Named("cyfr-grok").Program, Install: "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
 		// It names its build and its channel after the version.
 		Update: []string{"update"}, VersionWords: []string{"--version"}, VersionLine: "grok %s (*", Floor: [3]int{2, 0, 25},
 		// Seen in Grok Build 2.0.25: a menu of two accounts, Cursor's and

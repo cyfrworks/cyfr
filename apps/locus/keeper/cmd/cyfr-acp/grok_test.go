@@ -174,7 +174,7 @@ func fakeGrok() int {
 		case words == "theirs":
 			says(true, mcp(true, "call_1", "github", "search"))
 		case words == "touch":
-			if !calls(true, "call_1", "Execute `touch x`", "execute", "Yes, and don't ask again for bash commands", map[string]any{"variant": "Bash", "command": "touch x"}) {
+			if !calls(true, "call_1", "Execute `rm x`", "execute", "Yes, and don't ask again for bash commands", map[string]any{"variant": "Bash", "command": "rm x"}) {
 				ends(true, "call_1", "failed", nil)
 				over("cancelled")
 				return
@@ -375,7 +375,7 @@ func TestGroksRefusedCommandEndsItsTurn(t *testing.T) {
 		s := startGrok(t, "")
 		startFresh(s, map[string]any{})
 		q, _ := asked(t, s, "touch")
-		if about := q["about"].(map[string]any); q["text"] != "Execute `touch x`" || about["kind"] != "run" || about["detail"] != "touch x" {
+		if about := q["about"].(map[string]any); q["text"] != "Execute `rm x`" || about["kind"] != "run" || about["detail"] != "rm x" {
 			t.Fatalf("the person reads what it runs: %v", q)
 		}
 		if e := reply(s, "rpl_1", q["question"].(string), map[string]any{"outcome": "chosen", "choice": option}); e["t"] != "accepted" {
@@ -385,7 +385,7 @@ func TestGroksRefusedCommandEndsItsTurn(t *testing.T) {
 		if idle := got[len(got)-1]; idle["stop"] != stop {
 			t.Fatalf("%s ends the turn %s: %v", option, stop, idle)
 		}
-		if own := ofType(got, "own"); len(own) != 2 || own[0]["detail"] != "touch x" {
+		if own := ofType(got, "own"); len(own) != 2 || own[0]["detail"] != "rm x" {
 			t.Fatalf("the command is one row: %v", own)
 		}
 		s.end()

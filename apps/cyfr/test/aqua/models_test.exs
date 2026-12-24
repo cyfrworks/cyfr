@@ -242,20 +242,18 @@ defmodule Aqua.ModelsTest do
            }
   end
 
-  # A program CYFR drives in Programs alone is no brain of Aqua's or a crew
-  # member's, by its driver and not its name, and is known all the same.
-  test "a program with no documented way to be given instructions is left out, and known" do
+  test "a program is known by the driver its row runs, never by the row's name" do
     ctx = Sanctum.TestContext.local()
     actor = Context.actor(ctx)
 
-    for {name, command, status} <- [
-          {"my-editor", "cyfr-cursor cursor-agent", {:program_left_out, "my-editor"}},
-          {"cursor", "cyfr-codex codex", {:ready, "cursor"}}
+    for {name, command} <- [
+          {"my-editor", "cyfr-grok grok"},
+          {"grok", "cyfr-codex codex"}
         ] do
       row = %{cap: 0, name: name, talk: "brain", home: "kept", command: command, env: %{}}
       {:ok, _row} = Arca.ProgramStorage.insert(actor, row)
       agent = %{"name" => name, "program" => name}
-      assert Aqua.model_status(ctx, [agent]) == %{name => status}
+      assert Aqua.model_status(ctx, [agent]) == %{name => {:ready, name}}
       [driver | _program] = String.split(command)
       assert Aqua.known_program(ctx, agent).shipped == Prima.Drivers.named(driver)
     end
