@@ -620,13 +620,15 @@ defmodule Sanctum.Provisioning do
     :exit, reason -> {:error, {:supervisor_down, reason}}
   end
 
-  # An attempt no keeper stands for has no claim, and nothing runs. It is
-  # answered, so a request that asked on its way (a sign-in) goes on, and
-  # the next attempt fills the athanor.
+  # An attempt no keeper stands for runs nothing: its keeper could not be
+  # started, and no claim was taken, or it ended before it answered, and a
+  # claim it took stands until its lease ends. The attempt is answered, so a
+  # request that asked on its way (a sign-in) goes on, and a later attempt
+  # fills the athanor.
   defp unkept(actor, reason) do
     Logger.warning(
-      "[Provisioning] #{actor.athanor_id}: lease keeper not started (#{inspect(reason)}); " <>
-        "the athanor is not claimed and nothing runs under it"
+      "[Provisioning] #{actor.athanor_id}: no lease keeper " <>
+        "(#{Prima.LogFilter.inspect_reason(reason)}); nothing runs for the athanor"
     )
 
     {:error, {:keeper_not_started, reason}}

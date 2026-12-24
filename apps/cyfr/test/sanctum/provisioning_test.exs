@@ -1414,7 +1414,7 @@ defmodule Sanctum.ProvisioningTest do
       assert %{sign_in: :ok, hook: :ok, sync: :ok} = answers
       assert {:error, {:keeper_not_started, {:supervisor_down, {:noproc, _}}}} = answers.verb
       assert {:error, {:keeper_not_started, {:supervisor_down, {:noproc, _}}}} = answers.install
-      assert log =~ "lease keeper not started"
+      assert log =~ "#{athanor.id}: no lease keeper"
       assert log =~ "#{synced_athanor.id}: seed sync skipped"
 
       # No claim was taken, the filled athanor's the one its fill settled,
