@@ -956,9 +956,7 @@ defmodule Prima.Refusal do
   # A schedule's update made against a definition the schedule no longer
   # has (`Arca.CronSchedule.update/4`'s `definition:`).
   defp row(:schedule_changed),
-    do:
-      {:conflict,
-       "This schedule changed since it was read; read it again and make the change there"}
+    do: {:conflict, "This schedule changed since it was read; read it again and decide anew"}
 
   # Aqua runs on the crew member its file names (`Aqua.Files.Agent`),
   # which supplies its brain: a turn of Aqua whose member does not stand is
