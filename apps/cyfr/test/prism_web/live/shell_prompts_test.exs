@@ -359,8 +359,11 @@ defmodule PrismWeb.ShellPromptsTest do
       assert dropped(view) == 1
       assert [{_prompt_id, ^keeper}] = Map.to_list(assigns(view).credential_prompts)
       html = render(view)
-      assert html =~ "keeper-dash asks you to enter a credential for api"
-      assert html =~ "No tincture sees it, keeper-dash included"
+
+      assert html =~
+               "\u2068keeper-dash\u2069 asks you to enter a credential for “\u2068api\u2069”"
+
+      assert html =~ "No tincture sees it, \u2068keeper-dash\u2069 included"
 
       view
       |> element(~s(#system-layer-desktop-dialog button[phx-click="dismiss"]))
@@ -369,10 +372,16 @@ defmodule PrismWeb.ShellPromptsTest do
       assert_push_event(view, "frame_credential", %{frame: ^keeper, saved: false})
       assert assigns(view).credential_prompts == %{}
 
-      # Closed, the next asks again.
-      render_hook(view, "frame_verb", %{"frame" => keeper, "message" => message})
+      # Closed, the next asks again. Its name stands in quotation marks,
+      # so nothing in it reads as CYFR's own word on the field.
+      verb!(view, keeper, :credential, %{"name" => "weather (optional)"})
       assert [{_prompt_id, ^keeper}] = Map.to_list(assigns(view).credential_prompts)
       assert dropped(view) == 1
+
+      assert render(view) =~ "enter a credential for “\u2068weather (optional)\u2069”"
+
+      assert view |> element(~s(label[for="system-layer-desktop-secret"])) |> render() =~
+               "API_KEY for “<bdi>weather (optional)</bdi>”"
     end
 
     test "a hidden frame with a background grant is not asked for either", %{conn: conn, ctx: ctx} do

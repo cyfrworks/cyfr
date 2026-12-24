@@ -1783,10 +1783,13 @@ defmodule Opus.Schedules.Provider do
   defp timing(_args, _current), do: {:ok, %{}}
 
   # An update's timing as it changes the schedule: one that names the
-  # time the schedule already has, recurring or once, moves no cursor, so
-  # a run already due, a catch-up among them, still runs.
-  defp moved_timing(%{cron_expression: cron, once: once}, %{cron_expression: cron, once: once}),
+  # time the schedule already has moves no cursor, so a run already due, a
+  # catch-up among them, still runs. A recurring time is its cron
+  # expression; one time is its minute, since its expression names no year.
+  defp moved_timing(%{once: false, cron_expression: cron}, %{once: false, cron_expression: cron}),
     do: %{}
+
+  defp moved_timing(%{once: true, next_run_at: at}, %{once: true, next_run_at: at}), do: %{}
 
   defp moved_timing(timing, _schedule), do: timing
 

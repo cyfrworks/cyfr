@@ -3693,7 +3693,7 @@ defmodule PrismWeb.SystemLayer do
       <div id={"#{@id}-credential-#{@prompt.id}"} phx-update="ignore" class="space-y-2">
         <input type="hidden" name="prompt_id" value={@prompt.id} />
         <label for={"#{@id}-secret"} class="block text-note font-semibold">
-          {@prompt.subject.field} for {@prompt.subject.name}
+          {@prompt.subject.field} for “<bdi>{@prompt.subject.name}</bdi>”
         </label>
         <.secret_field
           id={"#{@id}-secret"}
@@ -4336,10 +4336,10 @@ defmodule PrismWeb.SystemLayer do
     do: if(waits?(panels, prompt), do: "Put away, and decide later", else: "Close")
 
   defp title(%{kind: :credential_entry, subject: %{asker: %{name: asker}, name: name}}),
-    do: "#{asker} asks you to enter a credential for #{name}"
+    do: "#{isolated(asker)} asks you to enter a credential for “#{isolated(name)}”"
 
   defp title(%{kind: :credential_entry, subject: %{name: name}}),
-    do: "Enter a credential for #{name}"
+    do: "Enter a credential for “#{isolated(name)}”"
 
   # The sheet is headed in the words its share's confirmation is, which
   # another screen shows (`confirmation_title/2`): one declaration.
@@ -4413,8 +4413,8 @@ defmodule PrismWeb.SystemLayer do
 
   defp description(%{kind: :credential_entry, subject: %{asker: %{name: asker}}}),
     do:
-      "The value goes straight to your vault, sealed at rest. No tincture sees it, #{asker} " <>
-        "included, and it is never shown again."
+      "The value goes straight to your vault, sealed at rest. No tincture sees it, " <>
+        "#{isolated(asker)} included, and it is never shown again."
 
   defp description(%{kind: :credential_entry}),
     do:

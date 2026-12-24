@@ -2004,6 +2004,41 @@ defmodule Opus.Schedules.ProviderTest do
                Sanctum.Catalog.describe(ctx, "schedule.resume", %{"schedule_id" => id})
     end
 
+    # The two minutes are a year apart, and their cron expression is one.
+    test "one time a year after the minute a paused schedule missed is another time: the row " <>
+           "keeps the one the card shows",
+         %{ctx: ctx} do
+      actor = Context.actor(ctx)
+      missed = %{DateTime.add(DateTime.utc_now(), -1, :day) | second: 0, microsecond: {0, 6}}
+      next = DateTime.shift(missed, year: 1)
+
+      {:ok, %{schedule_id: id}} =
+        Provider.handle("schedule", ctx, schedule_args("yearly"))
+
+      {:ok, _} =
+        Arca.CronSchedule.update(actor, id, %{
+          status: "paused",
+          once: true,
+          cron_expression: "#{missed.minute} #{missed.hour} #{missed.day} #{missed.month} *",
+          next_run_at: missed
+        })
+
+      asked = %{"schedule_id" => id, "at" => DateTime.to_iso8601(next)}
+
+      assert {:ok, %{details: %{"time" => shown}, takes: takes}} =
+               Sanctum.Catalog.describe(ctx, "schedule.update", asked)
+
+      assert shown == Calendar.strftime(next, "once, %Y-%m-%d %H:%M UTC")
+      assert {:ok, _} = update!(ctx, id, Map.merge(asked, takes))
+
+      assert {:ok, %{next_run_at: ^next, status: "paused"}} = Arca.CronSchedule.get(actor, id)
+
+      assert {:ok, _} =
+               Provider.handle("schedule", ctx, %{"action" => "resume", "schedule_id" => id})
+
+      assert {:ok, %{next_run_at: ^next, status: "active"}} = Arca.CronSchedule.get(actor, id)
+    end
+
     test "a change's request is refused before the card by the change's own checks", %{ctx: ctx} do
       {:ok, %{schedule_id: id, definition: read}} =
         Provider.handle("schedule", ctx, schedule_args("checked"))
