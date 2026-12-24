@@ -4044,14 +4044,15 @@ defmodule PrismWeb.SystemLayer do
             data-test="said"
           >{words}</bdi>
         <% {:file, name, size} -> %>
-          <span class="block"><bdi class="whitespace-pre-wrap">{name}</bdi>
-          ({Prima.Bytes.format(size)})</span>
+          <span class="block"><bdi class="whitespace-pre-wrap">{name}</bdi>{file_size(size)}</span>
         <% text -> %>
           <bdi class="block whitespace-pre-wrap">{text}</bdi>
       <% end %>
     <% end %>
     """
   end
+
+  defp file_size(size), do: " (#{Prima.Bytes.format(size)})"
 
   # A preview's details, each `{name, {label, value}}`, by its labels and
   # in their order; a record stored without labels reads by the details'
