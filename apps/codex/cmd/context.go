@@ -31,6 +31,13 @@ var contextCmd = &cobra.Command{
 	Long:    "Add, list, and switch between CYFR server connections. Use contexts to manage multiple instances (e.g. local, staging, production) from a single CLI installation.",
 }
 
+// savedContext is what adding or choosing a context prints under --json.
+type savedContext struct {
+	Name    string `json:"name"`
+	URL     string `json:"url"`
+	Current bool   `json:"current"`
+}
+
 var contextListCmd = &cobra.Command{
 	Use:     "list",
 	Short:   "Show all contexts",
@@ -81,6 +88,10 @@ var contextSetCmd = &cobra.Command{
 			return fmt.Errorf("Failed to save config: %w", err)
 		}
 
+		if flagJSON {
+			output.JSON(savedContext{Name: name, URL: cfg.Contexts[name].URL, Current: true})
+			return nil
+		}
 		fmt.Printf("Switched to context '%s' (%s)\n", name, cfg.Contexts[name].URL)
 		return nil
 	},
@@ -124,6 +135,10 @@ var contextAddCmd = &cobra.Command{
 			return fmt.Errorf("Failed to save config: %w", err)
 		}
 
+		if flagJSON {
+			output.JSON(savedContext{Name: name, URL: url, Current: cfg.CurrentContext == name})
+			return nil
+		}
 		if cfg.CurrentContext == name {
 			fmt.Printf("Added context '%s' (%s), the one commands now use\n", name, url)
 		} else {

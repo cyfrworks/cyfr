@@ -125,6 +125,35 @@ func TestJSONLeavesOtherFailuresAndSuccessAlone(t *testing.T) {
 		t.Errorf("a protocol error: --json wrote %q (exit %d), without %q (exit %d)", withJSON, status, plain, plainStatus)
 	}
 
+// A change that waits for a person's fresh confirmation, with no terminal to
+// wait on, is a refusal as any other: its class and the sentence that says
+// where to confirm it, one object under --json and those words without it.
+func TestJSONPrintsAPendingConfirmationAsARefusal(t *testing.T) {
+	signal, err := loadSignal(t).answer("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := answering(t, http.StatusBadRequest, signal)
+
+	_, plain, plainStatus := run(t, address, "key", "rotate", "ci", "--no-interactive")
+	out, errOut, status := run(t, address, "key", "rotate", "ci", "--no-interactive", "--json")
+
+	sentence, ok := strings.CutPrefix(plain, "Error: ")
+	if !ok || !strings.HasPrefix(sentence, "Confirmation required: ") {
+		t.Fatalf("without --json wrote %q", plain)
+	}
+	var printed struct{ Class, Message string }
+	if err := json.Unmarshal([]byte(errOut), &printed); err != nil {
+		t.Fatalf("--json wrote %q: %v", errOut, err)
+	}
+	if printed.Class != "confirmation_required" || printed.Message+"\n" != sentence {
+		t.Errorf("--json wrote %+v, want confirmation_required and %q", printed, sentence)
+	}
+	if out != "" || status != plainStatus || status != exitFailure {
+		t.Errorf("standard output %q, exit %d under --json and %d without", out, status, plainStatus)
+	}
+}
+
 	listed := answering(t, http.StatusOK,
 		`{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"programs\":[],\"count\":0}"}]}}`)
 	out, errOut, status := run(t, listed, "programs", "list", "--json")

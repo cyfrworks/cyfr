@@ -312,8 +312,8 @@ func serverURL(cfg *config.Config) string {
 	return cfg.CurrentURL()
 }
 
-// handleToolError maps a change waiting on a fresh confirmation to its
-// sentence, otherwise falls back to a contextual or generic error that
+// handleToolError maps a change waiting on a fresh confirmation to the
+// refusal it is, in its sentence, otherwise falls back to a contextual or generic error that
 // keeps the chain, so Execute still words an unreachable CYFR or a missing
 // key (forAPerson). Commands return the result so Execute prints it and
 // main exits non-zero. Pass an optional prefix string (e.g. "Compile
@@ -329,7 +329,7 @@ func handleToolError(err error, prefix ...string) error {
 		return prompt.ErrAborted
 	}
 	if pending := (*mcp.ConfirmationError)(nil); errors.As(err, &pending) && pending.Tag == "confirmation_required" {
-		return errors.New(confirmationSentence(pending))
+		return &refusal.Error{Class: pending.Tag, Message: confirmationSentence(pending)}
 	}
 	if len(prefix) > 0 && prefix[0] != "" {
 		return fmt.Errorf("%s: %w", prefix[0], err)
