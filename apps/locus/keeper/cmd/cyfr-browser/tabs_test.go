@@ -298,6 +298,56 @@ func TestAquaGoesOnFromAPageOfTheWebAlone(t *testing.T) {
 	r.h.tabsOf("thr_01", "person https://example.net/mine *")
 }
 
+// Aqua goes on from the tab that is in front once its window's earlier action
+// is over, and in the window that stands: one closed meanwhile is not made
+// again.
+func TestAquaGoesOnFromWhatIsInFrontAsItsTurnComes(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	r.h.opens(1, "thr_01", "https://example.com/")
+	r.shown("thr_01")
+	r.f.tabIn("T1", "Xm", "", "https://example.net/old")
+	waits := func(id int) {
+		t.Helper()
+		r.h.quiet(func(m map[string]any) bool { return m["t"] == "res" && m["id"] == float64(id) }, "going on did not wait")
+	}
+
+	comes := make(chan struct{})
+	r.f.fail("https://example.com/next", navFail{until: comes})
+	r.h.send(map[string]any{"t": "req", "id": 2, "win": "thr_01", "op": "open", "args": map[string]any{"url": "https://example.com/next"}})
+	r.b.mu.Lock()
+	own := r.b.windows["thr_01"]
+	r.b.mu.Unlock()
+	within(t, func() bool {
+		free := own.op.TryLock()
+		if free {
+			own.op.Unlock()
+		}
+		return !free
+	}, "the open to run")
+	r.h.send(map[string]any{"t": "req", "id": 3, "win": "thr_01", "op": "front"})
+	waits(3)
+	r.f.visits("Xm", "https://example.net/new")
+	close(comes)
+	r.h.response(2)
+	if got := fmt.Sprint(r.h.response(3)["ok"]); got != "map[title:Put url:https://example.net/new]" {
+		t.Fatalf("going on after an open answered %s", got)
+	}
+
+	stalls := make(chan struct{})
+	r.f.mu.Lock()
+	r.f.stalls = stalls
+	r.f.mu.Unlock()
+	r.h.send(map[string]any{"t": "req", "id": 4, "win": "thr_01", "op": "front"})
+	waits(4)
+	r.h.ask(5, "thr_01", "close", nil)
+	close(stalls)
+	if got := r.h.response(4); got["ok"] != nil {
+		t.Fatalf("going on in a window closed meanwhile answered %s", got)
+	}
+	r.h.tabsOf("thr_01", "person https://example.net/new *")
+}
+
 // Aqua goes on from a tab of a window made again before that tab's page has
 // come, and hears that the window opened again whichever it does first.
 func TestAquaGoesOnFromAWindowMadeAgain(t *testing.T) {
@@ -313,6 +363,17 @@ func TestAquaGoesOnFromAWindowMadeAgain(t *testing.T) {
 	got = fmt.Sprint(r.h.ask(4, "thr_02", "read", nil))
 	if !strings.Contains(got, openedAgain+" "+anotherInFront) {
 		t.Fatalf("the first read of a window made again answered %s", got)
+	}
+
+	// Aqua's own in front, its page not come yet.
+	comes := make(chan struct{})
+	r.f.fail("https://example.com/", navFail{until: comes})
+	r.h.ask(5, "thr_03", "restore", restoring(0))
+	r.h.send(map[string]any{"t": "req", "id": 6, "win": "thr_03", "op": "front"})
+	r.h.quiet(func(m map[string]any) bool { return m["t"] == "res" && m["id"] == float64(6) }, "going on did not wait for the page")
+	close(comes)
+	if got := fmt.Sprint(r.h.response(6)); !strings.Contains(got, "url:https://example.com/") || !strings.Contains(got, openedAgain) {
+		t.Fatalf("going on before its page had come answered %s", got)
 	}
 }
 

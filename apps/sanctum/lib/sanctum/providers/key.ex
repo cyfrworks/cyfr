@@ -408,7 +408,7 @@ defmodule Sanctum.Providers.Key do
         {:error, suspended_refusal()}
 
       {:error, :replaced} ->
-        {:error, replaced(name, "its secret stays")}
+        {:error, replaced(name, "the key there now keeps its secret")}
 
       {:error, reason} when Sanctum.Issuance.standing_refusal?(reason) ->
         {:error, Sanctum.Issuance.standing_refusal(reason)}

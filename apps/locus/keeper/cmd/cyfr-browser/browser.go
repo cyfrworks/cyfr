@@ -370,13 +370,9 @@ func (b *browser) run(ctx context.Context, r request) (any, error) {
 		if u, err := url.Parse(address); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return nil, errBadURL
 		}
-		return b.open(ctx, r.Win, address)
+		return b.in(ctx, r.Win, toOpen, func(ctx context.Context, w *window) (map[string]any, error) { return b.open(ctx, w, address) })
 	case "front":
-		address, err := b.frontAddress(ctx, r.Win)
-		if err != nil {
-			return nil, err
-		}
-		return b.open(ctx, r.Win, address)
+		return b.in(ctx, r.Win, toSee, b.openFront)
 	case "read":
 		return b.in(ctx, r.Win, toSee, b.read)
 	case "click":
@@ -425,19 +421,17 @@ func (b *browser) run(ctx context.Context, r request) (any, error) {
 	}
 }
 
-// open opens address in Aqua's tab of window name.
-func (b *browser) open(ctx context.Context, name, address string) (any, error) {
-	return b.in(ctx, name, toOpen, func(ctx context.Context, w *window) (map[string]any, error) {
-		if err := b.navigate(ctx, w, address); err != nil {
-			return nil, err
-		}
-		return b.where(ctx, w)
-	})
+// open opens address in w, Aqua's tab.
+func (b *browser) open(ctx context.Context, w *window, address string) (map[string]any, error) {
+	if err := b.navigate(ctx, w, address); err != nil {
+		return nil, err
+	}
+	return b.where(ctx, w)
 }
 
 // deed is what an action of Aqua's does with a window: it opens a page there,
-// making the window when none stands, sees what the page shows, or presses
-// something on it.
+// making the window when none stands, sees what one that stands shows, or
+// presses something on its page.
 type deed int
 
 const (

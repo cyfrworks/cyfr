@@ -199,9 +199,9 @@ func (b *browser) strips(ctx context.Context) (map[string][]placed, error) {
 	return strips, nil
 }
 
-// anotherInFront is what a read says while another tab than Aqua's is in
-// front of its window. Whose it is and its address reach Aqua only as it opens
-// that address.
+// anotherInFront is what a read says while a tab at another address than
+// Aqua's is in front of its window. Whose it is and its address reach Aqua
+// only as it opens that address.
 const anotherInFront = "Another tab of this thread's window is in front. " +
 	"If your person wants you to go on from there, open with front: true."
 
@@ -214,7 +214,10 @@ func (b *browser) front(ctx context.Context, w *window) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	own := spots[w.target]
+	own, stands := spots[w.target]
+	if !stands {
+		return "", false, errDetached
+	}
 	for _, s := range spots {
 		if s.front && s.window == own.window {
 			return s.url, s.url != own.url, nil
@@ -223,18 +226,17 @@ func (b *browser) front(ctx context.Context, w *window) (string, bool, error) {
 	return "", false, nil
 }
 
-// frontAddress is the address of the tab in front of window name, for Aqua to
-// open in its own, which leaves that tab as it stands.
-func (b *browser) frontAddress(ctx context.Context, name string) (string, error) {
-	w, _, err := b.window(ctx, name, nil)
-	if err != nil {
-		return "", err
-	}
+// openFront opens in w, Aqua's tab, the address of the tab in front of its
+// window, which leaves that tab as it stands.
+func (b *browser) openFront(ctx context.Context, w *window) (map[string]any, error) {
 	address, _, err := b.front(ctx, w)
-	if err == nil && !kindled(address, byAqua) {
-		err = errNoFront
+	if err != nil {
+		return nil, err
 	}
-	return address, err
+	if !kindled(address, byAqua) {
+		return nil, errNoFront
+	}
+	return b.open(ctx, w, address)
 }
 
 // kept is what the host is told of a thread's tabs.
