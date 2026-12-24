@@ -4809,7 +4809,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, offered)
 
       declined = {:declined, %{"kind" => "authentication", "message" => "User not found."}}
-      :ok = Aqua.Models.heard(ctx, ref, :chat, DateTime.utc_now(), declined)
+      :ok = Aqua.Models.heard(ctx, ref, :chat, Aqua.Models.asked_with(ctx, ref), declined)
 
       refused = fn view ->
         settled(fn -> words(view, state) == ["Refused"] end, "the refusal")
@@ -4822,6 +4822,17 @@ defmodule PrismWeb.AquaLiveTest do
 
       refused.(view)
       {again, _html} = mount_athanor(conn, "/aqua")
+      refused.(again)
+
+      # Asked again by a press: its row says so, and Aqua stays not ready, as
+      # it does once the models are listed, which is no proof of the key.
+      pressed =
+        again |> element(~s(#aqua-key-openai [data-test="list-models"])) |> render_click()
+
+      shown = &(pressed |> LazyHTML.from_fragment() |> LazyHTML.query(&1) |> LazyHTML.text())
+      assert shown.(state) =~ "Asking…"
+      assert shown.(@pill) =~ "Not ready"
+      refute pressed =~ ~s(value="reagent:openai")
       refused.(again)
 
       {:ok, _rev} =

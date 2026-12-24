@@ -894,7 +894,8 @@ defmodule PrismWeb.AquaLive do
   # its loss ends Asking on its row. It is one of the page's asks,
   # numbered as a listing is (`asked/1`), so only the latest ask speaks.
   # The kept catalogue is dropped as it starts, so no catalogue read
-  # before an answer given on its card outlives the press.
+  # before an answer given on its card outlives the press. What the key's
+  # provider last refused stands until the press's answer.
   defp list_models(socket, provider, ref) do
     socket = asked(socket)
     ask = socket.assigns.asks
@@ -906,26 +907,11 @@ defmodule PrismWeb.AquaLive do
     case watched(socket, listing) do
       {:ok, run} ->
         look_at(run)
-        socket |> unanswered(provider) |> put_key_ask(provider, {:asking, run, ask})
+        put_key_ask(socket, provider, {:asking, run, ask})
 
       {:error, _refused} ->
         put_key_ask(socket, provider, {:failed, @no_answer})
     end
-  end
-
-  # What is held of the key's answers goes as it is asked again: its row reads
-  # Asking… until the press's, or a refusal heard meanwhile.
-  defp unanswered(socket, provider) do
-    socket
-    |> update(:providers, fn
-      {:ok, keys} ->
-        {:ok, Enum.map(keys, &if(&1.provider == provider, do: %{&1 | refused: nil}, else: &1))}
-
-      unread ->
-        unread
-    end)
-    |> update(:models_by_provider, &Map.delete(&1, provider))
-    |> update(:model_refused, &Map.delete(&1, provider))
   end
 
   # `work` off the page's process, given the page's context and its focus
@@ -1013,7 +999,10 @@ defmodule PrismWeb.AquaLive do
   # A press that listed nothing: its row reads the answer's own sentence,
   # the provider's or the host's, the person's no among them.
   defp key_listed(socket, provider, _ref, _ask, {_failed, sentence}),
-    do: put_key_ask(socket, provider, {:failed, sentence})
+    do:
+      socket
+      |> update(:model_refused, &Map.delete(&1, provider))
+      |> put_key_ask(provider, {:failed, sentence})
 
   # A listing on the page: the catalogue's whole (`models_loaded/3`), or a
   # key's press over the rest (`key_listed/5`).
@@ -1643,6 +1632,7 @@ defmodule PrismWeb.AquaLive do
   attr :models_unread, :boolean, required: true
   attr :models_by_provider, :map, required: true
   attr :key_asks, :map, default: %{}
+  attr :asks, :integer, default: 0
   attr :shipped_keys, :map, default: %{}
   attr :key_open, :any, default: nil
   attr :key_said, :map, default: %{}
@@ -1650,7 +1640,7 @@ defmodule PrismWeb.AquaLive do
   def programs_panel(assigns) do
     keys =
       case assigns.providers do
-        {:ok, providers} -> Enum.map(providers, &Map.put(&1, :answer, answer(&1, assigns)))
+        {:ok, providers} -> Enum.map(providers, &Map.put(&1, :answer, row_answer(&1, assigns)))
         _unread -> []
       end
 
@@ -2053,6 +2043,15 @@ defmodule PrismWeb.AquaLive do
   end
 
   defp answer(_brain, _assigns), do: nil
+
+  # What a key's row reads: Asking… while its press is out, whatever its
+  # provider said before, unless a later listing answers for it.
+  defp row_answer(key, %{asks: asks} = assigns) do
+    case assigns.key_asks[key.provider] do
+      {:asking, _run, ^asks} -> :asking
+      _none -> answer(key, assigns)
+    end
+  end
 
   # A key's press as its row reads it.
   defp pressed({:asking, _run, _ask}), do: :asking

@@ -615,41 +615,61 @@ defmodule Aqua.Models do
   defp key_refused?({:error, _reason}), do: false
 
   defp ask_models(ctx, resolved) do
-    began = DateTime.utc_now()
+    asked = asked_with(ctx, resolved)
     answer = run_as_aqua(ctx, resolved, Aqua.ModelChat.models())
 
     with {:ok, result} <- answer,
-         do: heard(ctx, resolved, :models, began, Aqua.ModelChat.listing(result))
+         do: heard(ctx, resolved, :models, asked, Aqua.ModelChat.listing(result))
 
     answer
   end
 
+  @typedoc "When a call of a brain began, and the keys that fit it then (nil when unread)."
+  @type asked :: %{at: DateTime.t(), keys: [{String.t(), integer() | nil}] | nil}
+
+  @doc "What a call of the brain `ref` that begins now is asked with, for `heard/5`."
+  @spec asked_with(Context.t(), String.t()) :: asked()
+  def asked_with(%Context{} = ctx, ref) do
+    with {:ok, resolved} <- release(ctx, ref),
+         {:ok, need} <- declared_need(ctx, resolved),
+         {:ok, fitting} <- fitting(ctx, need),
+         {:ok, keys} <- keys(ctx, fitting) do
+      %{at: DateTime.utc_now(), keys: keys}
+    else
+      _unread -> %{at: DateTime.utc_now(), keys: nil}
+    end
+  end
+
   @doc """
-  What a call of the brain `ref` that `began` then answered
+  What a call of the brain `ref`, asked with `asked` (`asked_with/2`), answered
   (`Aqua.ModelChat`), heard for its key: a provider that refused the key
   has its words kept, which `providers/1` then says of the key, until
   another is put in its place or a call with it is taken. A `:chat` that was
   answered took the key; `:models` that were listed took it only where the
   listing is what had refused it, since a provider may list its models to
-  any key. A call that began before the key was refused takes nothing back.
+  any key, and a listing refused while a chat's refusal of the same key
+  stands leaves it the chat's. A call that began before the refused one takes
+  nothing back, and a refusal of a key replaced since it was asked says
+  nothing of the one in its place.
   Kept in memory, for this run of CYFR. A change is told as the crew's
   (`Cyfr.Bus.AgentsChanged`), since who can answer moved with it.
   """
-  @spec heard(Context.t(), String.t(), :chat | :models, DateTime.t(), term()) :: :ok
-  def heard(%Context{} = ctx, ref, call, %DateTime{} = began, answer) do
+  @spec heard(Context.t(), String.t(), :chat | :models, asked(), term()) :: :ok
+  def heard(%Context{} = ctx, ref, call, %{at: began, keys: keys}, answer) do
     at = refusal_at(ctx, ref)
 
     case {answer, Arca.Cache.get(at)} do
-      {{:declined, %{"kind" => @refused_key, "message" => said}}, held} ->
-        with {:ok, resolved} <- release(ctx, ref),
-             {:ok, need} <- declared_need(ctx, resolved),
-             {:ok, fitting} <- fitting(ctx, need),
-             {:ok, keys} <- keys(ctx, fitting) do
-          refusal = %{said: said, call: call, keys: keys, at: DateTime.utc_now()}
+      {{:declined, %{"kind" => @refused_key}}, {:ok, %{call: :chat, keys: ^keys}}}
+      when call == :models ->
+        :ok
+
+      {{:declined, %{"kind" => @refused_key, "message" => said}}, held} when is_list(keys) ->
+        if asked_with(ctx, ref).keys == keys do
+          refusal = %{said: said, call: call, keys: keys, at: began}
           Arca.Cache.put(at, refusal, @refusal_ttl_ms)
-          if held == :miss or elem(held, 1).said != said, do: tell(ctx), else: :ok
+          if match?({:ok, %{said: ^said, keys: ^keys}}, held), do: :ok, else: tell(ctx)
         else
-          _unread -> :ok
+          :ok
         end
 
       {{:ok, _taken}, {:ok, held}} when call == :chat or held.call == call ->
