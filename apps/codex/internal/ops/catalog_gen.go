@@ -232,6 +232,8 @@ const (
 	RetentionCleanup        = "cleanup"
 	RetentionGet            = "get"
 	RetentionSet            = "set"
+	ScheduleAnswers         = "answers"
+	ScheduleCloseAnswer     = "close_answer"
 	ScheduleCreate          = "create"
 	ScheduleDelete          = "delete"
 	ScheduleGet             = "get"
@@ -347,7 +349,7 @@ var Actions = map[string][]string{
 	"registry":      {"appeal", "claim_publisher", "get_namespace", "legal_page", "legal_version", "list_my_reports", "members_add", "members_list", "members_remove", "members_update", "report", "sync", "tokens_issue", "tokens_list", "tokens_revoke", "verify_publisher", "whoami"},
 	"resource":      {"read"},
 	"retention":     {"cleanup", "get", "set"},
-	"schedule":      {"create", "delete", "get", "list", "pause", "re_resolve", "resume", "update"},
+	"schedule":      {"answers", "close_answer", "create", "delete", "get", "list", "pause", "re_resolve", "resume", "update"},
 	"session":       {"end", "list", "lock", "logout", "name", "read_resource", "unlock", "whoami"},
 	"settings":      {"list", "reset", "set"},
 	"share":         {"create", "list", "offered", "revoke", "set_audience", "set_caps", "usage"},
@@ -789,6 +791,10 @@ func ArgsFor(tool, action string) any {
 		return &RetentionGetArgs{}
 	case "retention.set":
 		return &RetentionSetArgs{}
+	case "schedule.answers":
+		return &ScheduleAnswersArgs{}
+	case "schedule.close_answer":
+		return &ScheduleCloseAnswerArgs{}
 	case "schedule.create":
 		return &ScheduleCreateArgs{}
 	case "schedule.delete":
@@ -1313,6 +1319,10 @@ func AnswerFor(tool, action string) any {
 		return &RetentionGetAnswer{}
 	case "retention.set":
 		return &RetentionSetAnswer{}
+	case "schedule.answers":
+		return &ScheduleAnswersAnswer{}
+	case "schedule.close_answer":
+		return &ScheduleCloseAnswerAnswer{}
 	case "schedule.create":
 		return &ScheduleCreateAnswer{}
 	case "schedule.delete":
@@ -6694,6 +6704,58 @@ func (args *RetentionSetArgsSettings) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ScheduleAnswersArgs carries arguments for schedule.answers.
+type ScheduleAnswersArgs struct {
+	// answers: one schedule's id, to read what waits of it alone
+	ScheduleId Field[string] `json:"schedule_id,omitzero"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ScheduleAnswersArgs) MarshalJSON() ([]byte, error) {
+	type fields ScheduleAnswersArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ScheduleAnswers, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ScheduleAnswersArgs) UnmarshalJSON(data []byte) error {
+	type fields ScheduleAnswersArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ScheduleAnswersArgs(value)
+	return nil
+}
+
+// ScheduleCloseAnswerArgs carries arguments for schedule.close_answer.
+type ScheduleCloseAnswerArgs struct {
+	// close_answer: the answer's id, as answers lists it
+	AnswerId string `json:"answer_id"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ScheduleCloseAnswerArgs) MarshalJSON() ([]byte, error) {
+	type fields ScheduleCloseAnswerArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ScheduleCloseAnswer, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ScheduleCloseAnswerArgs) UnmarshalJSON(data []byte) error {
+	type fields ScheduleCloseAnswerArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ScheduleCloseAnswerArgs(value)
+	return nil
+}
+
 // ScheduleCreateArgs carries arguments for schedule.create.
 type ScheduleCreateArgs struct {
 	// Human-readable schedule name, unique within the athanor (create/update)
@@ -6706,8 +6768,8 @@ type ScheduleCreateArgs struct {
 	Reference string `json:"reference"`
 	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text} (create/update)
 	Input map[string]any `json:"input"`
-	// true wakes the thread the schedule was set from, or your daily thread, when its reagent finds news: the function answers a record with a field news, option<string>, and a text other than the last it told starts a turn there. Default false (create/update)
-	Wake Field[bool] `json:"wake,omitzero"`
+	// true keeps what its runs answer with the runs. By default each answer, error or failed run reaches whoever set the schedule, one message each: Aqua as a turn in the thread it was set from or your daily thread, you as a card; an empty answer, or the same as the last one, sends nothing (create/update)
+	Quiet Field[bool] `json:"quiet,omitzero"`
 	// create, signed in: the turn of yours that asked for this schedule, whose thread and agent it is set for
 	AskedByTurn Field[string] `json:"asked_by_turn,omitzero"`
 	// Whether a due occurrence runs while another of this schedule is still open (default forbid)
@@ -6912,15 +6974,15 @@ type ScheduleUpdateArgs struct {
 	Reference Field[string] `json:"reference,omitzero"`
 	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text} (create/update)
 	Input Field[map[string]any] `json:"input,omitzero"`
-	// true wakes the thread the schedule was set from, or your daily thread, when its reagent finds news: the function answers a record with a field news, option<string>, and a text other than the last it told starts a turn there. Default false (create/update)
-	Wake Field[bool] `json:"wake,omitzero"`
+	// true keeps what its runs answer with the runs. By default each answer, error or failed run reaches whoever set the schedule, one message each: Aqua as a turn in the thread it was set from or your daily thread, you as a card; an empty answer, or the same as the last one, sends nothing (create/update)
+	Quiet Field[bool] `json:"quiet,omitzero"`
 	// Whether a due occurrence runs while another of this schedule is still open (default forbid)
 	Concurrency Field[string] `json:"concurrency,omitzero"`
 	// What becomes of due times the server missed (create/update): skip them (default), or catch_up on up to catch_up_limit of them, oldest first
 	MissedRuns Field[string] `json:"missed_runs,omitzero"`
 	// How many missed times one catch-up fires, 1 to 24 (create/update; required with catch_up, refused with skip; null is no limit)
 	CatchUpLimit Field[*int] `json:"catch_up_limit,omitzero"`
-	// The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, wake, chat, overlapping runs or missed-run policy; a fire or a pause does not move it
+	// The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, quiet, chat, overlapping runs or missed-run policy; a fire or a pause does not move it
 	Definition string `json:"definition"`
 }
 
@@ -16652,13 +16714,78 @@ func (answer *RetentionSetAnswerSettings) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ScheduleAnswersAnswer is what schedule.answers answers.
+type ScheduleAnswersAnswer struct {
+	Answers []ScheduleAnswersAnswerAnswersItem `json:"answers"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ScheduleAnswersAnswer) UnmarshalJSON(data []byte) error {
+	type fields ScheduleAnswersAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ScheduleAnswersAnswer(value)
+	return nil
+}
+
+type ScheduleAnswersAnswerAnswersItem struct {
+	AnswerId   string `json:"answer_id"`
+	ScheduleId string `json:"schedule_id"`
+	Name       string `json:"name"`
+	// ISO 8601
+	RanAt string                                `json:"ran_at"`
+	Ended ScheduleAnswersAnswerAnswersItemEnded `json:"ended"`
+	Value json.RawMessage                       `json:"value"`
+	Text  string                                `json:"text"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ScheduleAnswersAnswerAnswersItem) UnmarshalJSON(data []byte) error {
+	type fields ScheduleAnswersAnswerAnswersItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ScheduleAnswersAnswerAnswersItem(value)
+	return nil
+}
+
+// ScheduleAnswersAnswerAnswersItemEnded is one of "answer", "error", "failed", "gone".
+type ScheduleAnswersAnswerAnswersItemEnded string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ScheduleAnswersAnswerAnswersItemEnded) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "answer", "error", "failed", "gone")
+}
+
+// ScheduleCloseAnswerAnswer is what schedule.close_answer answers.
+type ScheduleCloseAnswerAnswer struct {
+	AnswerId string `json:"answer_id"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ScheduleCloseAnswerAnswer) UnmarshalJSON(data []byte) error {
+	type fields ScheduleCloseAnswerAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ScheduleCloseAnswerAnswer(value)
+	return nil
+}
+
 // ScheduleCreateAnswer is what schedule.create answers.
 type ScheduleCreateAnswer struct {
-	ScheduleId        string  `json:"schedule_id"`
-	Name              string  `json:"name"`
-	CronExpression    string  `json:"cron_expression"`
-	Once              bool    `json:"once"`
-	Wake              bool    `json:"wake"`
+	ScheduleId     string `json:"schedule_id"`
+	Name           string `json:"name"`
+	CronExpression string `json:"cron_expression"`
+	Once           bool   `json:"once"`
+	Quiet          bool   `json:"quiet"`
+	// Who set it: agent:<name>, person, tincture:<publisher>.<name> or key:<id>. What its runs answer is theirs
+	SetBy string `json:"set_by"`
+	// The agent whose turn made it or asked for it
 	Maker             *string `json:"maker"`
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
@@ -16679,8 +16806,8 @@ type ScheduleCreateAnswer struct {
 	ErrorCount      Int     `json:"error_count"`
 	// What the last run that failed said
 	LastError *string `json:"last_error"`
-	// Why its reagent's news was told nobody, until it tells again or its person deals with it
-	Untold *string `json:"untold"`
+	// Why what its last run came to reached nobody, until a later one does or its person deals with it
+	Refused *string `json:"refused"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
 	// ISO 8601
@@ -16742,11 +16869,14 @@ func (answer *ScheduleDeleteAnswer) UnmarshalJSON(data []byte) error {
 
 // ScheduleGetAnswer is what schedule.get answers.
 type ScheduleGetAnswer struct {
-	ScheduleId        string  `json:"schedule_id"`
-	Name              string  `json:"name"`
-	CronExpression    string  `json:"cron_expression"`
-	Once              bool    `json:"once"`
-	Wake              bool    `json:"wake"`
+	ScheduleId     string `json:"schedule_id"`
+	Name           string `json:"name"`
+	CronExpression string `json:"cron_expression"`
+	Once           bool   `json:"once"`
+	Quiet          bool   `json:"quiet"`
+	// Who set it: agent:<name>, person, tincture:<publisher>.<name> or key:<id>. What its runs answer is theirs
+	SetBy string `json:"set_by"`
+	// The agent whose turn made it or asked for it
 	Maker             *string `json:"maker"`
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
@@ -16767,8 +16897,8 @@ type ScheduleGetAnswer struct {
 	ErrorCount      Int     `json:"error_count"`
 	// What the last run that failed said
 	LastError *string `json:"last_error"`
-	// Why its reagent's news was told nobody, until it tells again or its person deals with it
-	Untold *string `json:"untold"`
+	// Why what its last run came to reached nobody, until a later one does or its person deals with it
+	Refused *string `json:"refused"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
 	// ISO 8601
@@ -16830,11 +16960,14 @@ func (answer *ScheduleListAnswer) UnmarshalJSON(data []byte) error {
 }
 
 type ScheduleListAnswerSchedulesItem struct {
-	ScheduleId        string  `json:"schedule_id"`
-	Name              string  `json:"name"`
-	CronExpression    string  `json:"cron_expression"`
-	Once              bool    `json:"once"`
-	Wake              bool    `json:"wake"`
+	ScheduleId     string `json:"schedule_id"`
+	Name           string `json:"name"`
+	CronExpression string `json:"cron_expression"`
+	Once           bool   `json:"once"`
+	Quiet          bool   `json:"quiet"`
+	// Who set it: agent:<name>, person, tincture:<publisher>.<name> or key:<id>. What its runs answer is theirs
+	SetBy string `json:"set_by"`
+	// The agent whose turn made it or asked for it
 	Maker             *string `json:"maker"`
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
@@ -16855,8 +16988,8 @@ type ScheduleListAnswerSchedulesItem struct {
 	ErrorCount      Int     `json:"error_count"`
 	// What the last run that failed said
 	LastError *string `json:"last_error"`
-	// Why its reagent's news was told nobody, until it tells again or its person deals with it
-	Untold *string `json:"untold"`
+	// Why what its last run came to reached nobody, until a later one does or its person deals with it
+	Refused *string `json:"refused"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
 	// ISO 8601
@@ -16900,11 +17033,14 @@ func (value *ScheduleListAnswerSchedulesItemMissedRuns) UnmarshalJSON(data []byt
 
 // SchedulePauseAnswer is what schedule.pause answers.
 type SchedulePauseAnswer struct {
-	ScheduleId        string  `json:"schedule_id"`
-	Name              string  `json:"name"`
-	CronExpression    string  `json:"cron_expression"`
-	Once              bool    `json:"once"`
-	Wake              bool    `json:"wake"`
+	ScheduleId     string `json:"schedule_id"`
+	Name           string `json:"name"`
+	CronExpression string `json:"cron_expression"`
+	Once           bool   `json:"once"`
+	Quiet          bool   `json:"quiet"`
+	// Who set it: agent:<name>, person, tincture:<publisher>.<name> or key:<id>. What its runs answer is theirs
+	SetBy string `json:"set_by"`
+	// The agent whose turn made it or asked for it
 	Maker             *string `json:"maker"`
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
@@ -16925,8 +17061,8 @@ type SchedulePauseAnswer struct {
 	ErrorCount      Int     `json:"error_count"`
 	// What the last run that failed said
 	LastError *string `json:"last_error"`
-	// Why its reagent's news was told nobody, until it tells again or its person deals with it
-	Untold *string `json:"untold"`
+	// Why what its last run came to reached nobody, until a later one does or its person deals with it
+	Refused *string `json:"refused"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
 	// ISO 8601
@@ -16970,11 +17106,14 @@ func (value *SchedulePauseAnswerMissedRuns) UnmarshalJSON(data []byte) error {
 
 // ScheduleReResolveAnswer is what schedule.re_resolve answers.
 type ScheduleReResolveAnswer struct {
-	ScheduleId        string         `json:"schedule_id"`
-	Name              string         `json:"name"`
-	CronExpression    Field[string]  `json:"cron_expression,omitzero"`
-	Once              Field[bool]    `json:"once,omitzero"`
-	Wake              Field[bool]    `json:"wake,omitzero"`
+	ScheduleId     string        `json:"schedule_id"`
+	Name           string        `json:"name"`
+	CronExpression Field[string] `json:"cron_expression,omitzero"`
+	Once           Field[bool]   `json:"once,omitzero"`
+	Quiet          Field[bool]   `json:"quiet,omitzero"`
+	// Who set it: agent:<name>, person, tincture:<publisher>.<name> or key:<id>. What its runs answer is theirs
+	SetBy Field[string] `json:"set_by,omitzero"`
+	// The agent whose turn made it or asked for it
 	Maker             Field[*string] `json:"maker,omitzero"`
 	ThreadId          Field[*string] `json:"thread_id,omitzero"`
 	Reference         Field[string]  `json:"reference,omitzero"`
@@ -16995,8 +17134,8 @@ type ScheduleReResolveAnswer struct {
 	ErrorCount      Field[Int]     `json:"error_count,omitzero"`
 	// What the last run that failed said
 	LastError Field[*string] `json:"last_error,omitzero"`
-	// Why its reagent's news was told nobody, until it tells again or its person deals with it
-	Untold Field[*string] `json:"untold,omitzero"`
+	// Why what its last run came to reached nobody, until a later one does or its person deals with it
+	Refused Field[*string] `json:"refused,omitzero"`
 	// ISO 8601
 	CreatedAt Field[string] `json:"created_at,omitzero"`
 	// ISO 8601
@@ -17041,11 +17180,14 @@ func (value *ScheduleReResolveAnswerMissedRuns) UnmarshalJSON(data []byte) error
 
 // ScheduleResumeAnswer is what schedule.resume answers.
 type ScheduleResumeAnswer struct {
-	ScheduleId        string  `json:"schedule_id"`
-	Name              string  `json:"name"`
-	CronExpression    string  `json:"cron_expression"`
-	Once              bool    `json:"once"`
-	Wake              bool    `json:"wake"`
+	ScheduleId     string `json:"schedule_id"`
+	Name           string `json:"name"`
+	CronExpression string `json:"cron_expression"`
+	Once           bool   `json:"once"`
+	Quiet          bool   `json:"quiet"`
+	// Who set it: agent:<name>, person, tincture:<publisher>.<name> or key:<id>. What its runs answer is theirs
+	SetBy string `json:"set_by"`
+	// The agent whose turn made it or asked for it
 	Maker             *string `json:"maker"`
 	ThreadId          *string `json:"thread_id"`
 	Reference         string  `json:"reference"`
@@ -17066,8 +17208,8 @@ type ScheduleResumeAnswer struct {
 	ErrorCount      Int     `json:"error_count"`
 	// What the last run that failed said
 	LastError *string `json:"last_error"`
-	// Why its reagent's news was told nobody, until it tells again or its person deals with it
-	Untold *string `json:"untold"`
+	// Why what its last run came to reached nobody, until a later one does or its person deals with it
+	Refused *string `json:"refused"`
 	// ISO 8601
 	CreatedAt string `json:"created_at"`
 	// ISO 8601
@@ -17111,11 +17253,14 @@ func (value *ScheduleResumeAnswerMissedRuns) UnmarshalJSON(data []byte) error {
 
 // ScheduleUpdateAnswer is what schedule.update answers.
 type ScheduleUpdateAnswer struct {
-	ScheduleId        string         `json:"schedule_id"`
-	Name              string         `json:"name"`
-	CronExpression    Field[string]  `json:"cron_expression,omitzero"`
-	Once              Field[bool]    `json:"once,omitzero"`
-	Wake              Field[bool]    `json:"wake,omitzero"`
+	ScheduleId     string        `json:"schedule_id"`
+	Name           string        `json:"name"`
+	CronExpression Field[string] `json:"cron_expression,omitzero"`
+	Once           Field[bool]   `json:"once,omitzero"`
+	Quiet          Field[bool]   `json:"quiet,omitzero"`
+	// Who set it: agent:<name>, person, tincture:<publisher>.<name> or key:<id>. What its runs answer is theirs
+	SetBy Field[string] `json:"set_by,omitzero"`
+	// The agent whose turn made it or asked for it
 	Maker             Field[*string] `json:"maker,omitzero"`
 	ThreadId          Field[*string] `json:"thread_id,omitzero"`
 	Reference         Field[string]  `json:"reference,omitzero"`
@@ -17136,8 +17281,8 @@ type ScheduleUpdateAnswer struct {
 	ErrorCount      Field[Int]     `json:"error_count,omitzero"`
 	// What the last run that failed said
 	LastError Field[*string] `json:"last_error,omitzero"`
-	// Why its reagent's news was told nobody, until it tells again or its person deals with it
-	Untold Field[*string] `json:"untold,omitzero"`
+	// Why what its last run came to reached nobody, until a later one does or its person deals with it
+	Refused Field[*string] `json:"refused,omitzero"`
 	// ISO 8601
 	CreatedAt Field[string] `json:"created_at,omitzero"`
 	// ISO 8601

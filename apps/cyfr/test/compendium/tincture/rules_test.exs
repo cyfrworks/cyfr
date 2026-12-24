@@ -1146,7 +1146,8 @@ defmodule Compendium.Tincture.RulesTest do
 
     test "no app's request asks for an act the person makes on CYFR's own page, one whose answer a request would drop among them" do
       refused =
-        ~w(question.answer question.set question.forget browser.turn_on vault.delete pairing.remove
+        ~w(question.answer question.set question.forget schedule.close_answer browser.turn_on
+           vault.delete pairing.remove
            registry.tokens_issue registry.sync registry.claim_publisher registry.verify_publisher
            registry.appeal registry.report confirmation.request vault.authorize)
 

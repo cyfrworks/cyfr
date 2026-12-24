@@ -283,6 +283,7 @@ defmodule Arca.TenantIsolationTest do
       {:ok, _} =
         Arca.CronSchedule.create(Sanctum.Context.actor(ctx_a), %{
           user_id: ctx_a.user_id,
+          set_by: "person",
           name: "sched-a",
           cron_expression: "*/5 * * * *",
           reference: "r:local.test:0.1.0",
@@ -294,6 +295,7 @@ defmodule Arca.TenantIsolationTest do
       {:ok, _} =
         Arca.CronSchedule.create(Sanctum.Context.actor(ctx_b), %{
           user_id: ctx_b.user_id,
+          set_by: "person",
           name: "sched-b",
           cron_expression: "*/10 * * * *",
           reference: "r:local.test:0.1.0",
@@ -317,6 +319,7 @@ defmodule Arca.TenantIsolationTest do
       {:ok, _} =
         Arca.CronSchedule.create(Sanctum.Context.actor(ctx_a), %{
           user_id: ctx_a.user_id,
+          set_by: "person",
           name: "count-sched-a",
           cron_expression: "*/5 * * * *",
           reference: "r:local.test:0.1.0",
@@ -335,6 +338,7 @@ defmodule Arca.TenantIsolationTest do
       {:ok, sched} =
         Arca.CronSchedule.create(Sanctum.Context.actor(ctx_a), %{
           user_id: ctx_a.user_id,
+          set_by: "person",
           name: "get-sched-a",
           cron_expression: "*/5 * * * *",
           reference: "r:local.test:0.1.0",

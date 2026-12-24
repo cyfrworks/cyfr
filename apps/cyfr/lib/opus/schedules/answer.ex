@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule Opus.Schedules.Answer do
+  @moduledoc """
+  What a schedule's run came to, as whoever set its schedule reads it. The
+  runner reads one thing of an answer, whether there is one (`none?/1`);
+  what it says, and in which words it is handed over, is the reader's
+  (`Aqua.ScheduleTurns`, `PrismWeb.SystemLayer`).
+  """
+
+  @typedoc """
+  A run's end: its answer, its function's own error, why it gave neither,
+  or an answer retention has let go.
+  """
+  @type t :: {:answer, term()} | {:error_answer, term()} | {:failed, String.t()} | :gone
+
+  @doc """
+  Whether a run answered nothing: null, no result at all or a blank text, a
+  result's `ok` read as its value. Asked of the answer in its JSON form, or
+  of an end already read (`of/2`).
+  """
+  @spec none?(term() | t()) :: boolean()
+  def none?({:answer, nil}), do: true
+  def none?({:answer, text}) when is_binary(text), do: String.trim(text) == ""
+  def none?(ended) when is_tuple(ended) or ended == :gone, do: false
+  def none?(answer), do: answer |> read() |> none?()
+
+  @doc """
+  What the waiting end `ended` came to (its `execution_id` and `said`,
+  `Arca.ScheduleOccurrences`), its answer read from the run that gave it.
+  An error is a read that may answer later.
+  """
+  @spec of(Prima.Actor.t(), %{
+          required(:execution_id) => String.t() | nil,
+          required(:said) => String.t() | nil,
+          optional(atom()) => term()
+        }) :: {:ok, t()} | {:error, term()}
+  def of(%Prima.Actor{}, %{said: said}) when is_binary(said), do: {:ok, {:failed, said}}
+
+  def of(%Prima.Actor{} = actor, %{execution_id: run}) when is_binary(run) do
+    with {:ok, _row, bytes} <- Arca.ExecutionPayloads.get(actor, run, "result"),
+         {:ok, answer} <- Prima.Json.decode(bytes) do
+      {:ok, read(answer)}
+    else
+      {:error, gone} when gone in [:not_found, :payload_corrupt, :invalid_json] -> {:ok, :gone}
+      {:error, _unread} = unread -> unread
+    end
+  end
+
+  defp read(answer) do
+    case {Prima.JsonForm.answer_case(answer), answer} do
+      {:err, %{"err" => error}} -> {:error_answer, error}
+      {:ok, %{"ok" => value}} when map_size(answer) == 1 -> {:answer, value}
+      {:ok, value} -> {:answer, value}
+    end
+  end
+
+  @doc """
+  A value as text: a text as it is, anything else as its JSON. An error's
+  own sentence where its type holds one: the text itself, a record's
+  `message`, or the one case of a variant.
+  """
+  @spec text(t()) :: String.t()
+  def text({:answer, value}) when is_binary(value), do: value
+  def text({:answer, value}), do: Prima.Json.safe_encode(value)
+  def text({:error_answer, error}), do: words(error)
+  def text({:failed, said}), do: said
+  def text(:gone), do: "The answer is no longer kept."
+
+  defp words(text) when is_binary(text) and text != "", do: text
+  defp words(%{"message" => text}) when is_binary(text) and text != "", do: text
+
+  defp words(%{} = error) when map_size(error) == 1,
+    do: error |> Map.values() |> hd() |> words()
+
+  defp words(none) when none in [nil, ""], do: "It gave no reason."
+  defp words(error), do: Prima.Json.safe_encode(error)
+end

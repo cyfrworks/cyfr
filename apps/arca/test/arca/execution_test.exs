@@ -1588,6 +1588,7 @@ defmodule Arca.ExecutionTest do
       {:ok, schedule} =
         Arca.CronSchedule.create(actor, %{
           user_id: actor.user_id,
+          set_by: "person",
           athanor_id: @athanor,
           name: "start-claimant-#{System.unique_integer([:positive])}",
           cron_expression: "0 * * * *",

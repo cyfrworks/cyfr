@@ -30,6 +30,7 @@ defmodule Arca.ScheduleOccurrencesTest do
         Map.merge(
           %{
             user_id: actor.user_id,
+            set_by: "person",
             athanor_id: actor.athanor_id,
             name: "occ-#{System.unique_integer([:positive])}",
             cron_expression: "0 * * * *",
@@ -684,6 +685,234 @@ defmodule Arca.ScheduleOccurrencesTest do
                "boot-a",
                "boot-c"
              )
+  end
+
+  describe "an end for whoever set the schedule" do
+    @input ~s({"function":"api#run","args":{"n":1}})
+
+    # A run of the schedule as it stands, or of `made`, whose end came to
+    # `answer` (its bytes) or to `{:failed, sentence}`; the occurrence's id.
+    defp ended!(actor, schedule, answer, made \\ nil) do
+      {:ok, now} = CronSchedule.get(actor, schedule.id)
+      ran = made || now
+      run = Prima.UUID7.generate_id("exec")
+
+      Arca.Repo.insert!(%Arca.Schemas.Execution{
+        id: run,
+        root_execution_id: run,
+        reference: ran.resolved_reference,
+        function: "api#run",
+        input_hash: ran.input |> Jason.decode!() |> Arca.Execution.hash_input(),
+        user_id: actor.user_id,
+        athanor_id: actor.athanor_id,
+        started_at: DateTime.utc_now(),
+        status: "completed"
+      })
+
+      came_to =
+        if is_binary(answer) do
+          {:ok, _held} = Arca.ExecutionPayloads.put(actor, run, "result", answer, "schedule")
+          :answer
+        else
+          answer
+        end
+
+      n = System.unique_integer([:positive, :monotonic])
+
+      occurrence =
+        Arca.Repo.insert!(%Arca.Schemas.ScheduleOccurrence{
+          id: "occ_#{n}",
+          athanor_id: actor.athanor_id,
+          schedule_id: schedule.id,
+          scheduled_for: DateTime.add(~U[2026-01-01 00:00:00.000000Z], n, :second),
+          state: if(is_binary(answer), do: "completed", else: "failed"),
+          execution_id: run,
+          claimed_at: DateTime.utc_now(),
+          ended_at: DateTime.utc_now()
+        })
+
+      {:ok, :ok} =
+        Arca.Repo.transaction(fn ->
+          ScheduleOccurrences.awaits!(actor, occurrence, came_to)
+        end)
+
+      occurrence.id
+    end
+
+    defp person_waits(actor, schedule) do
+      {:ok, rows} =
+        ScheduleOccurrences.waiting_for_person(actor, actor.user_id, schedule_id: schedule.id)
+
+      Enum.map(rows, & &1.id)
+    end
+
+    defp agent_waits(schedule) do
+      {:ok, rows} = ScheduleOccurrences.waiting_for_agents(inst())
+      for %{schedule_id: id} = row <- rows, id == schedule.id, do: row.id
+    end
+
+    defp handed(actor, id),
+      do: Arca.Repo.transaction(fn -> ScheduleOccurrences.handed!(actor, id) end)
+
+    test "waits for them and no other", %{actor: actor} do
+      for {attrs, person?, agent?} <- [
+            {%{set_by: "person"}, true, false},
+            {%{set_by: "agent:aqua", by_person: true}, false, true},
+            # Until an app takes its own, the person who approved it does.
+            {%{set_by: "tincture:local.x"}, true, false},
+            {%{set_by: "key:key_1"}, false, false},
+            {%{set_by: "person", quiet: true}, false, false},
+            {%{set_by: "agent:aqua", by_person: true, quiet: true}, false, false},
+            {%{set_by: "person", by_person: true, reference: CronSchedule.aqua_line()}, false,
+             false}
+          ] do
+        schedule = due!(actor, Map.put(attrs, :input, @input))
+        ended!(actor, schedule, ~s("red"))
+        assert {attrs, person_waits(actor, schedule) != []} == {attrs, person?}
+        assert {attrs, agent_waits(schedule) != []} == {attrs, agent?}
+      end
+    end
+
+    test "is the newest, and never what was last handed over of the same call",
+         %{actor: actor} do
+      schedule = due!(actor, %{input: @input})
+      green = ended!(actor, schedule, ~s("green"))
+      assert person_waits(actor, schedule) == [green]
+      assert {:ok, schedule.id} == ScheduleOccurrences.take(actor, actor.user_id, green)
+      ended!(actor, schedule, ~s("green"))
+      assert person_waits(actor, schedule) == []
+
+      # One that waits stays while the same is found again, and goes when
+      # what was last handed is.
+      red = ended!(actor, schedule, ~s("red"))
+      ended!(actor, schedule, ~s("red"))
+      assert person_waits(actor, schedule) == [red]
+      amber = ended!(actor, schedule, ~s("amber"))
+      assert person_waits(actor, schedule) == [amber]
+      ended!(actor, schedule, ~s("green"))
+      assert person_waits(actor, schedule) == []
+
+      # A run that gave no answer is told alike, once while it says the same.
+      down = ended!(actor, schedule, {:failed, "It timed out."})
+
+      assert {:ok, [%{id: ^down, said: "It timed out."}]} =
+               ScheduleOccurrences.waiting_for_person(actor, actor.user_id)
+
+      assert {:ok, _} = ScheduleOccurrences.take(actor, actor.user_id, down)
+      ended!(actor, schedule, {:failed, "It timed out."})
+      assert person_waits(actor, schedule) == []
+    end
+
+    test "is taken once, by whom it is for alone", %{actor: actor} do
+      schedule = due!(actor, %{input: @input})
+      id = ended!(actor, schedule, ~s("red"))
+
+      assert {:error, :not_found} = ScheduleOccurrences.take(actor, "somebody_else", id)
+      assert {:ok, []} = ScheduleOccurrences.waiting_for_person(actor, "somebody_else")
+      elsewhere = %{actor | athanor_id: "ath_other"}
+      assert {:error, :not_found} = ScheduleOccurrences.take(elsewhere, actor.user_id, id)
+      assert {:error, :end_moved} = handed(elsewhere, id)
+
+      assert {:ok, _} = ScheduleOccurrences.take(actor, actor.user_id, id)
+      assert {:error, :not_found} = ScheduleOccurrences.take(actor, actor.user_id, id)
+      assert {:error, :end_moved} = handed(actor, id)
+
+      # An agent's is never the person's to close.
+      agents = due!(actor, %{input: @input, set_by: "agent:aqua", by_person: true})
+      id = ended!(actor, agents, ~s("red"))
+      assert {:error, :not_found} = ScheduleOccurrences.take(actor, actor.user_id, id)
+      assert {:ok, :ok} = handed(actor, id)
+    end
+
+    test "is dropped with what the schedule runs, its answers or itself, and comes anew after",
+         %{actor: actor} do
+      for {change, again?} <- [
+            {&CronSchedule.update(actor, &1, %{quiet: true}), false},
+            {&CronSchedule.update(actor, &1, %{input: ~s({"function":"api#run","args":{}})}),
+             true},
+            # The same name, resolved to another version.
+            {&CronSchedule.update(actor, &1, %{resolved_reference: "r:local.test:2.0.0"}), true},
+            {&CronSchedule.soft_delete(actor, &1), false}
+          ] do
+        schedule = due!(actor, %{input: @input})
+        {:ok, made} = CronSchedule.get(actor, schedule.id)
+        green = ended!(actor, schedule, ~s("green"))
+        {:ok, _} = ScheduleOccurrences.take(actor, actor.user_id, green)
+        red = ended!(actor, schedule, ~s("red"))
+
+        # Another name or time, or another way to write what it runs, says
+        # nothing of what was answered.
+        for same <- [
+              %{name: schedule.name <> "-b"},
+              %{cron_expression: "*/10 * * * *"},
+              %{reference: "r:local.test"},
+              %{input: ~s({ "function": "api#run", "args": {"n": 1}})}
+            ],
+            do: {:ok, _} = CronSchedule.update(actor, schedule.id, same)
+
+        assert person_waits(actor, schedule) == [red]
+        {:ok, _} = change.(schedule.id)
+        assert person_waits(actor, schedule) == []
+        assert {:error, :end_moved} = handed(actor, red)
+
+        if again? do
+          # A run of the call it no longer makes leaves nothing; the same
+          # answer to its new call is another one.
+          ended!(actor, schedule, ~s("red"), made)
+          assert person_waits(actor, schedule) == []
+          green = ended!(actor, schedule, ~s("green"))
+          assert person_waits(actor, schedule) == [green]
+        end
+      end
+    end
+
+    test "refused for good says so on its schedule until another is handed or it is dropped",
+         %{actor: actor} do
+      agents = %{input: @input, set_by: "agent:aqua", by_person: true}
+      schedule = due!(actor, agents)
+      said = %{schedule.id => "Archived."}
+      refusals = fn -> ScheduleOccurrences.refusals(actor, [schedule.id]) end
+
+      failing = fn ->
+        {:ok, rows} = ScheduleOccurrences.failing(actor, actor.user_id, schedule_id: schedule.id)
+        Enum.map(rows, & &1.id)
+      end
+
+      red = ended!(actor, schedule, ~s("red"))
+      assert :ok = ScheduleOccurrences.refused(actor, red, "Archived.")
+      assert {:error, :end_moved} = ScheduleOccurrences.refused(actor, red, "Archived.")
+      assert agent_waits(schedule) == []
+      assert {refusals.(), failing.()} == {{:ok, said}, [schedule.id]}
+
+      # The next run that ends alike has it to hand over again.
+      red = ended!(actor, schedule, ~s("red"))
+      assert agent_waits(schedule) == [red]
+      assert {refusals.(), failing.()} == {{:ok, said}, [schedule.id]}
+      assert {:ok, :ok} = handed(actor, red)
+      assert {refusals.(), failing.()} == {{:ok, %{}}, []}
+
+      amber = ended!(actor, schedule, ~s("amber"))
+      :ok = ScheduleOccurrences.refused(actor, amber, "Archived.")
+      {:ok, _} = CronSchedule.update(actor, schedule.id, %{quiet: true}, by_person: true)
+      assert {refusals.(), failing.()} == {{:ok, %{}}, []}
+    end
+
+    test "that failed is failing only where no card says it", %{actor: actor} do
+      for {attrs, failing?} <- [
+            {%{set_by: "person"}, false},
+            {%{set_by: "tincture:local.x"}, false},
+            {%{set_by: "person", quiet: true}, true},
+            {%{set_by: "agent:aqua", by_person: true}, true},
+            {%{set_by: "key:key_1"}, true},
+            {%{set_by: "person", by_person: true, reference: CronSchedule.aqua_line()}, true}
+          ] do
+        schedule = due!(actor, Map.put(attrs, :input, @input))
+        ended!(actor, schedule, {:failed, "It timed out."})
+
+        {:ok, rows} = ScheduleOccurrences.failing(actor, actor.user_id, schedule_id: schedule.id)
+        assert {attrs, rows != []} == {attrs, failing?}
+      end
+    end
   end
 
   describe "recent/2" do
@@ -1386,6 +1615,7 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
     {:ok, schedule} =
       CronSchedule.create(actor, %{
         user_id: actor.user_id,
+        set_by: "person",
         athanor_id: actor.athanor_id,
         name: "occ-fence-#{System.unique_integer([:positive])}",
         cron_expression: "0 * * * *",

@@ -297,10 +297,10 @@ defmodule Arca.TurnStorage do
     thread must not be archived (`{:error, :thread_archived}`, with nothing
     written), and neither takes it out of the archive as other new work
     does.
-  - `:news` — `%{schedule_id, text}`: the row tells the news waiting on
-    that schedule, which is held as told with it
-    (`Arca.CronSchedule.told!/2`): no longer what waits, it is
-    `{:error, :news_moved}`, with nothing written.
+  - `:schedule_end` — the id of a schedule's occurrence whose end the row
+    hands to the agent that set the schedule, held as handed with it
+    (`Arca.ScheduleOccurrences.handed!/2`): no longer what waits, it is
+    `{:error, :end_moved}`, with nothing written.
   - `:claim` — `%{claim, slot}`: the sending job's claim and this
     server's slot, judged last in the transaction as a receipt's are, so
     a claim or slot lost lands nothing (`{:error, :taken}`, `{:error,
@@ -443,7 +443,10 @@ defmodule Arca.TurnStorage do
             answered!(athanor_id, thread, row, Map.get(attrs, :answers, []))
             requested!(actor, thread, row, Map.get(attrs, :request))
             receipted!(actor, Map.get(attrs, :receipt))
-            if news = Map.get(attrs, :news), do: Arca.CronSchedule.told!(actor, news)
+
+            if ended = Map.get(attrs, :schedule_end),
+              do: Arca.ScheduleOccurrences.handed!(actor, ended)
+
             if claim = Map.get(attrs, :claim), do: claimed!(actor.instance, claim)
 
             # Its room's state asked again: the thread's own, or the room a

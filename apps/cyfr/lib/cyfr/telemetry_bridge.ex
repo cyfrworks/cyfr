@@ -287,12 +287,16 @@ defmodule Cyfr.TelemetryBridge do
     ] ++ schedule_attention(meta)
   end
 
-  # A schedule's run that completed settles its failing, unless its person
-  # has more to look at; a feed's has no item.
+  # A schedule's run that completed settles its failing, or leaves its
+  # answer waiting for its person; a feed's has no item.
   defp messages([:cyfr, :schedules, :completed], _measurements, %{kind: "schedule"} = meta),
     do: schedule_attention(meta)
 
   defp messages([:cyfr, :schedules, :completed], _measurements, %{kind: "feed"}), do: []
+
+  # What waits of a schedule for its person was dealt with, or went with it.
+  defp messages([:cyfr, :schedules, :waits], _measurements, %{fact: fact} = meta),
+    do: schedule_attention(meta, if(fact == :withdrawn, do: :withdrawn, else: :resolved))
 
   defp messages([:cyfr, :compendium, :entry, action], _measurements, meta)
        when action in [:install, :remove, :push] do
@@ -737,25 +741,33 @@ defmodule Cyfr.TelemetryBridge do
         {:ok, [{athanor_id, user_id, :removed, %{id: reference, outcome: :resolved}}]}
       end)
 
-  # A schedule's end is its item as it stands once read, and the item
-  # leaves when none stands.
-  defp schedule_attention(meta) do
+  # What waits of a schedule for its person, told as it stands once read:
+  # its item, which leaves (`outcome`) when none stands, and to the surface
+  # that draws an answer that it may have moved.
+  defp schedule_attention(meta, outcome \\ :resolved) do
     case meta do
       %{kind: "schedule", athanor_id: athanor_id, user_id: user_id, schedule_id: id}
       when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) and
              user_id != "" and is_binary(id) ->
-        [attention(&scheduled(&1, athanor_id, user_id, id))]
+        [
+          attention(&scheduled(&1, athanor_id, user_id, id, outcome)),
+          tenant(
+            meta,
+            &Bus.prompts(&1, user_id),
+            &Prompt.new(&1, :schedule_answer, :changed, ref: id)
+          )
+        ]
 
       _feed_or_unattributed ->
         []
     end
   end
 
-  defp scheduled(instance, athanor_id, user_id, id) do
+  defp scheduled(instance, athanor_id, user_id, id, outcome) do
     actor = Prima.Actor.in_athanor(instance, athanor_id)
 
-    case Cyfr.Providers.Attention.failed_schedule(actor, user_id, id) do
-      {:ok, []} -> {:ok, [{athanor_id, user_id, :removed, %{id: id, outcome: :resolved}}]}
+    case Cyfr.Providers.Attention.schedule(actor, user_id, id) do
+      {:ok, []} -> {:ok, [{athanor_id, user_id, :removed, %{id: id, outcome: outcome}}]}
       read -> waiting(read, athanor_id, user_id)
     end
   end

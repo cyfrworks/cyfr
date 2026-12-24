@@ -256,11 +256,15 @@ defmodule Opus.Record do
     end
   end
 
-  # Every starter that applies, the nearest of them the caller, which
-  # `admitted/4` keeps for a root alone. The agent's name comes from a
-  # turn's run, which is Aqua's, or a launch's stamp, never from
-  # `:caller`, which names a tincture or a webhook alone.
-  defp starter(%Context{} = ctx, opts) do
+  @doc """
+  Who starts what `ctx` calls for, with `opts` as `new/4` takes them: every
+  starter that applies, the nearest of them the caller, which a run keeps
+  as its root's and a schedule as who set it (`Opus.Schedules.Provider`).
+  """
+  # The agent's name comes from a turn's run, which is Aqua's, or a launch's
+  # stamp, never from `:caller`, which names a tincture or a webhook alone.
+  @spec starter(Context.t(), keyword()) :: Prima.Question.Caller.t()
+  def starter(%Context{} = ctx, opts) do
     Prima.Question.Caller.nearest([
       frame(ctx),
       handed_caller(Keyword.get(opts, :caller)),

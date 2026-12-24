@@ -71,7 +71,7 @@ defmodule Aqua.Runner.Admission do
   sender is told: `:empty`, `:message_too_long`, `:archived`,
   `:not_member`, `:not_addressable`. `opts`:
   `:attachments`, `:schedule` (a
-  schedule's line) and `:news` (what a schedule's reagent found), each
+  schedule's line) and `:schedule_end` (what a schedule's run came to), each
   admitted only under the `schedule` origin, `:opening`
   (the opening row a workspace thread's delivery starts), `:sent_by`
   (`"person"` when absent), `:request` (the request row a delivery
@@ -150,7 +150,7 @@ defmodule Aqua.Runner.Admission do
 
     decided =
       cond do
-        Enum.any?([:schedule, :news], &Keyword.has_key?(opts, &1)) ->
+        Enum.any?([:schedule, :schedule_end], &Keyword.has_key?(opts, &1)) ->
           scheduled(thread, sent_by, ctx.origin)
 
         true ->
@@ -173,7 +173,7 @@ defmodule Aqua.Runner.Admission do
     end
   end
 
-  # A schedule's line or its news, sent as its person, on a daily thread or on the
+  # A schedule's line or its run's end, sent as its person, on a daily thread or on the
   # workspace thread a turn there set it from: the soul's turn, whatever
   # names its text holds.
   defp scheduled(%{kind: kind}, @person, :schedule) when kind in ["daily", "workspace"],

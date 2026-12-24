@@ -172,28 +172,8 @@ defmodule Opus.Schedules.ProviderTest do
     end
   end
 
-  describe "a schedule that wakes on its reagent's news" do
-    setup %{ctx: ctx} do
-      for version <- ["1.0.0", "2.0.0"] do
-        guest = if version == "1.0.0", do: :watch, else: :reagent
-
-        {:ok, _} =
-          Compendium.Registry.publish_bytes(
-            ctx,
-            Cyfr.Test.Guests.wasm(guest),
-            %{name: "watch", version: version},
-            unit_files: Cyfr.Test.Guests.unit_files(guest)
-          )
-      end
-
-      watch = %{
-        "reference" => "r:local.watch:1.0.0",
-        "input" => %{"function" => "api#look", "args" => %{}},
-        "wake" => true
-      }
-
-      {:ok, watch: watch}
-    end
+  describe "whose schedule it is, and its answers" do
+    @plain %{"reference" => "r:local.test:1.0.0", "input" => @call}
 
     defp create_as(ctx, args) do
       Provider.handle(
@@ -202,7 +182,7 @@ defmodule Opus.Schedules.ProviderTest do
         Map.merge(
           %{
             "action" => "create",
-            "name" => "wakes-#{System.unique_integer([:positive])}",
+            "name" => "watch-#{System.unique_integer([:positive])}",
             "cron_expression" => "*/5 * * * *"
           },
           args
@@ -221,66 +201,188 @@ defmodule Opus.Schedules.ProviderTest do
       )
     end
 
-    test "says so in its answer, and wakes nobody unless asked to", %{ctx: ctx, watch: watch} do
-      assert {:ok, %{wake: true, schedule_id: id}} = create_as(ctx, watch)
+    # A run of the schedule `id` that ended with `answer`, or failed with a
+    # sentence, left waiting; the occurrence's id.
+    defp ended!(ctx, id, answer) do
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, row} = Arca.CronSchedule.get(actor, id)
+      now = DateTime.utc_now()
+      run = Prima.UUID7.generate_id("exec")
 
-      assert {:ok, %{wake: true}} =
-               Provider.handle("schedule", ctx, %{"action" => "get", "schedule_id" => id})
+      Arca.Repo.insert!(%Arca.Schemas.Execution{
+        id: run,
+        root_execution_id: run,
+        reference: row.resolved_reference,
+        function: "api#run",
+        input_hash: row.input |> Jason.decode!() |> Arca.Execution.hash_input(),
+        user_id: ctx.user_id,
+        athanor_id: ctx.athanor_id,
+        started_at: now,
+        status: "completed"
+      })
 
-      assert {:ok, %{wake: false}} = create_as(ctx, Map.delete(watch, "wake"))
-      assert {:ok, %{wake: false}} = update_as(ctx, ctx, id, %{"wake" => false})
-      assert {:ok, %{wake: true}} = update_as(ctx, ctx, id, %{"wake" => true})
+      occurrence =
+        Arca.Repo.insert!(%Arca.Schemas.ScheduleOccurrence{
+          id: Prima.UUID7.generate_id("occ"),
+          athanor_id: ctx.athanor_id,
+          schedule_id: id,
+          scheduled_for: now,
+          claimed_at: now,
+          ended_at: now,
+          execution_id: run,
+          state: "completed"
+        })
+
+      came_to =
+        case answer do
+          {:failed, _said} ->
+            answer
+
+          answer ->
+            bytes = Jason.encode!(answer)
+            {:ok, _} = Arca.ExecutionPayloads.put(actor, run, "result", bytes, "schedule")
+            :answer
+        end
+
+      {:ok, :ok} =
+        Arca.Repo.transaction(fn ->
+          Arca.ScheduleOccurrences.awaits!(actor, occurrence, came_to)
+        end)
+
+      occurrence.id
     end
 
-    test "is refused of a function that tells no news and of a line for Aqua, naming wake",
-         %{ctx: ctx, watch: watch} do
-      plain = %{"reference" => "r:local.test:1.0.0", "input" => @call}
+    defp answers(ctx, args \\ %{}) do
+      {:ok, %{answers: answers}} =
+        Provider.handle("schedule", ctx, Map.put(args, "action", "answers"))
 
-      assert {:error, %Prima.Refusal{class: :invalid_argument, reason: {_, "wake", _}} = refused} =
-               create_as(ctx, Map.put(plain, "wake", true))
-
-      assert refused.message =~ "api#run of r:local.test:1.0.0 tells no news"
-
-      assert {:error, %Prima.Refusal{reason: {_, "wake", _}}} =
-               create_as(ctx, %{
-                 "reference" => "agent:local.aqua",
-                 "input" => %{"line" => "look"},
-                 "wake" => true
-               })
-
-      # Nor may one that wakes come to run such a function, or be bound to a
-      # version without it.
-      {:ok, %{schedule_id: id}} = create_as(ctx, watch)
-      assert {:error, %Prima.Refusal{reason: {_, "wake", _}}} = update_as(ctx, ctx, id, plain)
-      assert {:ok, %{wake: false}} = update_as(ctx, ctx, id, Map.put(plain, "wake", false))
+      answers
     end
 
-    test "is its person's alone to set, to change what it runs and when, and to unset",
-         %{ctx: ctx, watch: watch} do
+    test "is whoever's call made it, never an argument's, and no later writer's", %{ctx: ctx} do
+      key = key(ctx)
+      app = %{publisher: "local", name: "x", version: "1.0.0"}
+      forged = Map.merge(@plain, %{"set_by" => "agent:aqua", "maker" => "planner"})
+
+      for {writer, set_by} <- [
+            {ctx, "person"},
+            {Sanctum.TestContext.via(ctx, :mcp), "person"},
+            {%{ctx | auth_method: :device, client_id: "dev_1"}, "person"},
+            # A request of an app's frame, which the person approved.
+            {%{ctx | frame_ref: app}, "tincture:local.x"},
+            {key, "key:" <> key.api_key_id}
+          ] do
+        assert {:ok, %{set_by: ^set_by, maker: nil, quiet: false, schedule_id: id}} =
+                 create_as(writer, forged)
+
+        assert {:ok, %{set_by: ^set_by}} = update_as(ctx, ctx, id, %{"name" => "again-" <> id})
+      end
+    end
+
+    test "keeps its answers to itself once quiet, which a line for Aqua cannot be", %{ctx: ctx} do
+      assert {:ok, %{quiet: true}} = create_as(ctx, Map.put(@plain, "quiet", true))
+      {:ok, %{schedule_id: id}} = create_as(ctx, @plain)
+      ended!(ctx, id, "red")
+      assert [_waiting] = answers(ctx)
+      assert {:ok, %{quiet: true}} = update_as(ctx, ctx, id, %{"quiet" => true})
+      assert answers(ctx) == []
+      assert {:ok, %{quiet: false}} = update_as(ctx, ctx, id, %{"quiet" => false})
+
+      line = %{"reference" => "agent:local.aqua", "input" => %{"line" => "look"}}
+
+      assert {:error, %Prima.Refusal{class: :invalid_argument, reason: {_, "quiet", _}}} =
+               create_as(ctx, Map.put(line, "quiet", true))
+
+      {:ok, %{schedule_id: id}} = create_as(ctx, line)
+
+      assert {:error, %Prima.Refusal{reason: {_, "quiet", _}}} =
+               update_as(ctx, ctx, id, %{"quiet" => true})
+    end
+
+    test "that an agent set is its person's alone to change in what it runs, when and whether it is quiet",
+         %{ctx: ctx} do
       key = key(ctx)
       page = %{ctx | auth_method: :tincture, frame: %{ref: "tincture:local.x"}}
       mcp = Sanctum.TestContext.via(ctx, :mcp)
       refused = {:error, :schedule_turns_by_person}
 
-      {:ok, %{schedule_id: id}} = create_as(ctx, watch)
-      {:ok, %{schedule_id: plain}} = create_as(ctx, Map.delete(watch, "wake"))
+      {:ok, %{schedule_id: mine}} = create_as(ctx, @plain)
+      {:ok, %{schedule_id: id}} = create_as(ctx, @plain)
 
-      for caller <- [key, page, mcp] do
-        assert create_as(caller, watch) == refused
-        assert update_as(caller, ctx, plain, %{"wake" => true}) == refused
+      {1, _} =
+        Arca.Repo.update_all(
+          Ecto.Query.where(Arca.Schemas.CronSchedule, id: ^id),
+          set: [set_by: "agent:aqua"]
+        )
 
-        for change <- [
-              %{"wake" => false},
-              %{"input" => %{"function" => "api#look", "args" => %{"news" => "x"}}},
-              %{"cron_expression" => "* * * * *"}
-            ],
-            do: assert(update_as(caller, ctx, id, change) == refused, inspect(change))
+      changes = [
+        %{"quiet" => true},
+        %{"input" => %{"function" => "api#run", "args" => %{"n" => 1}}},
+        %{"cron_expression" => "* * * * *"}
+      ]
+
+      for caller <- [key, page, mcp], change <- changes do
+        assert update_as(caller, ctx, id, change) == refused, inspect(change)
+        assert {:ok, _} = update_as(caller, ctx, mine, change)
       end
 
       assert {:ok, _} = update_as(key, ctx, id, %{"name" => "renamed-by-key"})
+      for change <- changes, do: assert({:ok, _} = update_as(ctx, ctx, id, change))
+    end
 
-      assert {:ok, %{wake: true}} =
-               Provider.handle("schedule", ctx, %{"action" => "get", "schedule_id" => id})
+    test "lists its person what their schedules answered, whole, and closes one for them alone",
+         %{ctx: ctx} do
+      {:ok, %{schedule_id: a}} = create_as(ctx, Map.put(@plain, "name", "a"))
+      {:ok, %{schedule_id: b}} = create_as(ctx, Map.put(@plain, "name", "b"))
+      long = String.duplicate("é", 5_000)
+
+      for {answer, ended, value, text} <- [
+            {long, "answer", long, long},
+            {%{"ok" => %{"n" => 1}}, "answer", %{"n" => 1}, ~s({"n":1})},
+            {%{"err" => %{"message" => "No such repository"}}, "error",
+             %{"message" => "No such repository"}, "No such repository"},
+            {{:failed, "It timed out."}, "failed", nil, "It timed out."}
+          ] do
+        id = ended!(ctx, a, answer)
+
+        assert [
+                 %{
+                   answer_id: ^id,
+                   schedule_id: ^a,
+                   name: "a",
+                   ended: ^ended,
+                   value: ^value,
+                   text: ^text
+                 }
+               ] = answers(ctx)
+      end
+
+      other = ended!(ctx, b, "red")
+      assert [%{answer_id: ^other}] = answers(ctx, %{"schedule_id" => b})
+      assert [%{answer_id: id}, _b] = answers(ctx)
+
+      close = fn ctx, id ->
+        Provider.handle("schedule", ctx, %{"action" => "close_answer", "answer_id" => id})
+      end
+
+      somebody = %{ctx | user_id: "usr_somebody"}
+      assert answers(somebody) == []
+      assert {:error, {:not_found, "Answer", ^id}} = close.(somebody, id)
+      assert {:ok, %{answer_id: ^id}} = close.(ctx, id)
+      assert {:error, {:not_found, "Answer", ^id}} = close.(ctx, id)
+      assert [%{answer_id: ^other}] = answers(ctx)
+
+      # Neither is a key's to call, for its person or itself.
+      key = key(ctx)
+
+      for {operation, args} <- [
+            {"schedule.answers", %{}},
+            {"schedule.close_answer", %{"answer_id" => other}}
+          ] do
+        assert {:error, _refused} = PrismWeb.Ops.call_tool(key, operation, args)
+      end
+
+      assert [%{answer_id: ^other}] = answers(ctx)
     end
   end
 
@@ -1076,7 +1178,9 @@ defmodule Opus.Schedules.ProviderTest do
 
       assert {:ok, next, _} = DateTime.from_iso8601(created.next_run_at)
       assert DateTime.compare(next, minute) == :eq
-      assert %{once: true, maker: nil, thread_id: nil} = row!(created.schedule_id)
+
+      assert %{once: true, set_by: "person", maker: nil, thread_id: nil} =
+               row!(created.schedule_id)
     end
 
     test "one sooner than a minute, later than a year, unreadable, beside a cron or with neither is refused",
@@ -1172,14 +1276,15 @@ defmodule Opus.Schedules.ProviderTest do
       assert row!(ahead.schedule_id).next_run_at == at
     end
 
-    test "a maker or a thread in the arguments is never read", %{ctx: ctx} do
+    test "who set it or a thread in the arguments is never read", %{ctx: ctx} do
       {:ok, created} =
         once!(ctx, DateTime.to_iso8601(ahead(7200)), %{
+          "set_by" => "agent:aqua",
           "maker" => "planner",
           "thread_id" => "thread_forged"
         })
 
-      assert %{maker: nil, thread_id: nil} = row!(created.schedule_id)
+      assert %{set_by: "person", maker: nil, thread_id: nil} = row!(created.schedule_id)
     end
   end
 

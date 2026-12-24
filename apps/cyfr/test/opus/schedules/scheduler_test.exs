@@ -91,6 +91,7 @@ defmodule Opus.Schedules.SchedulerTest do
         Map.merge(
           %{
             user_id: ctx.user_id,
+            set_by: "person",
             athanor_id: ctx.athanor_id,
             name: "sched-#{System.unique_integer([:positive])}",
             cron_expression: hourly_away(),
@@ -421,7 +422,7 @@ defmodule Opus.Schedules.SchedulerTest do
       if unquote(event) == :completion do
         Arca.ControlPlane.record(instance(), :unclaimed)
         send(scheduler, :recover_occurrences)
-        wait_until(fn -> match?([%{state: "uncertain"}], occurrences(ctx, schedule)) end)
+        wait_until(fn -> match?([%{state: "completed"}], occurrences(ctx, schedule)) end)
         assert [%{execution_id: ^execution_id}] = ScriptedWorker.calls()
       end
     end
@@ -1911,6 +1912,7 @@ defmodule Opus.Schedules.SchedulerTest do
       assert {:error, {:validation, %{catch_up_limit: [_ | _]}}} =
                CronSchedule.create(Sanctum.Context.actor(ctx), %{
                  user_id: ctx.user_id,
+                 set_by: "person",
                  athanor_id: ctx.athanor_id,
                  name: "over-#{System.unique_integer([:positive])}",
                  cron_expression: "0 * * * *",

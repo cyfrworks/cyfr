@@ -142,6 +142,7 @@ defmodule Compendium.RegistryRemoveTest do
     {:ok, schedule} =
       Arca.CronSchedule.create(actor, %{
         user_id: ctx.user_id,
+        set_by: "person",
         athanor_id: ctx.athanor_id,
         name: "#{name}-nightly",
         cron_expression: "0 3 * * *",

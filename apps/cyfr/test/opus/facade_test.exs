@@ -63,25 +63,24 @@ defmodule Opus.FacadeTest do
     # The configured ids of the services for runs: the Settings page names
     # one that has not answered by its id only where there are several.
     run_services: 0,
+    # What a schedule's run came to, and its words, which Aqua's sender asks.
+    schedule_answer: 2,
+    schedule_answer_text: 1,
     # The thread a schedule a turn asked for will be made for, which the
     # Schedules form names before its save makes it.
     schedule_asked_in: 2,
     # What a schedule's call would ask its person, which the Schedules form
     # shows for an answer before it runs unattended.
     schedule_asks: 4,
+    # How handing a run's end to Aqua went, which her sender says.
+    schedule_end_handed: 2,
+    schedule_end_refused: 4,
     # What a schedule's fire says, which Aqua sends and the schedule tool
     # bounds at every write: one wording for both.
     schedule_fire_text: 2,
-    # News waiting on a schedule, told in its thread or told nobody, which
-    # Aqua's sender says.
-    schedule_news_refused: 4,
-    schedule_news_told: 2,
     service: 0,
     start_root: 4,
     subscribe_events: 2,
-    # Whether a reagent's function answers news, which the Schedules form
-    # offers to wake a thread on.
-    tells_news?: 2,
     unsubscribe_events: 2
   ]
 

@@ -94,19 +94,19 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
                occurrences(actor, schedule.id)
     end
 
-    test "the scheduler's completion leaves no news and leaves the occurrence open", %{
+    test "the scheduler's completion leaves no answer waiting and leaves the occurrence open", %{
       actor: actor,
       schedule: schedule,
       occurrence: occurrence,
       boot: boot
     } do
       assert {:error, :not_owner} =
-               Scheduler.complete(instance(), occurrence, "exec_done", "red on main")
+               Scheduler.complete(instance(), occurrence, "exec_done", true)
 
-      assert [%{state: "claimed", claimed_by: ^boot, ended_at: nil}] =
+      assert [%{state: "claimed", claimed_by: ^boot, ended_at: nil, handover: nil}] =
                occurrences(actor, schedule.id)
 
-      assert {:ok, %{news: nil, run_count: 0}} = CronSchedule.get(actor, schedule.id)
+      assert {:ok, %{run_count: 0}} = CronSchedule.get(actor, schedule.id)
     end
 
     test "a stale member's recovery takes nothing and ends nothing, and the successor's end stands",
@@ -168,6 +168,7 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
     {:ok, schedule} =
       CronSchedule.create(Sanctum.Context.actor(ctx), %{
         user_id: ctx.user_id,
+        set_by: "person",
         athanor_id: ctx.athanor_id,
         name: "end-fence-#{System.unique_integer([:positive])}",
         cron_expression: "30 * * * *",

@@ -963,6 +963,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     {:ok, schedule} =
       Arca.CronSchedule.create(actor, %{
         user_id: ctx.user_id,
+        set_by: "person",
         athanor_id: ctx.athanor_id,
         name: "barrier-#{n}",
         cron_expression: "* * * * *",

@@ -66,10 +66,10 @@ References: `r:publisher.name:version`, the kind's letter first; `t:` names a ti
 
 ## On a Schedule
 
-A schedule runs one function with fixed arguments, and nobody watches the run. To follow something and speak only when there is something to say, write one function that looks once and answers a record with `news: option<string>` (alone, or as a result's `ok`), and set the schedule with `wake: true`: CYFR keeps the last text and wakes the thread only with another one. `r:local.github-actions`, which CYFR ships, is one: it follows the checks of a pull request, a branch, a commit or a run on GitHub, so use it for those.
+A schedule runs one function with fixed arguments, and nobody watches the run. What a run answers goes to whoever set the schedule, once: to this thread as a turn when you set it, to the person as a card when they did. To follow something and speak only when there is something to say, write one function that looks once and answers `option<string>` (alone, or as a result's `ok`). `r:local.github-actions`, which CYFR ships, is one: its `api#watch` follows the checks of a pull request, a branch, a commit or a run on GitHub, so use it for those.
 
-- `news` says how things stand now, whole, or null while there is nothing to act on. No time and no moving count in it: the same standing gives the same text.
-- What went wrong is an `err`, never news.
+- Answer how things stand now, whole, or null while there is nothing to act on: a null, and the same answer again, goes to nobody. No time and no moving count in it: the same standing gives the same text.
+- What went wrong is an `err`, in one fixed sentence: it goes out too, once while it stays the same.
 - Keep no file for what was already told. For anything else that must outlast a run, use a file under `data/` per thing followed: runs may overlap.
 - The Schedules form asks the person, before the first run, for each host, key and path the manifest names. Name hosts exactly: one named by a pattern is asked in the run, which stops there.
 - Put the outside world behind a trait and test the rest with recorded answers.

@@ -239,6 +239,7 @@ defmodule Enterprise.Hosting.WakerTest do
         Arca.CronSchedule.create(Sanctum.Context.actor(person), %{
           id: id,
           user_id: person.user_id,
+          set_by: "person",
           athanor_id: person.athanor_id,
           name: "waker-" <> id,
           cron_expression: Cyfr.Test.Cron.hourly_away(),

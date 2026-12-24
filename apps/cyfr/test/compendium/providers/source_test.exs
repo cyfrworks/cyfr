@@ -713,6 +713,7 @@ defmodule Compendium.Providers.SourceTest do
     {:ok, schedule} =
       Arca.CronSchedule.create(m.actor, %{
         user_id: m.ctx.user_id,
+        set_by: "person",
         athanor_id: m.ctx.athanor_id,
         name: "manifest-nightly",
         cron_expression: "0 3 * * *",

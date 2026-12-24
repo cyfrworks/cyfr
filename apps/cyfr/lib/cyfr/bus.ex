@@ -493,7 +493,7 @@ defmodule Cyfr.Bus do
       struct: Attention,
       match: {:prefix, "bus:attention:"},
       template: "tenant:<athanor_id>:bus:attention:<user_id>",
-      producers: ["Cyfr.TelemetryBridge", "Opus.Schedules.Changes"],
+      producers: ["Cyfr.TelemetryBridge"],
       consumers: ["stream:attention.changes"],
       reason:
         "what waits for one person, on that person's own topic, so no other person learns " <>
@@ -769,7 +769,7 @@ defmodule Cyfr.Bus do
       producers: ["Aqua.Runner", "Opus.Schedules.Scheduler"],
       consumers: ["Aqua.ScheduleTurns"],
       reason:
-        "a committed claim of an Aqua line or news of a reagent's, of any athanor, or a " <>
+        "a committed claim of an Aqua line or end of an agent's run, of any athanor, or a " <>
           "thread at rest that was too busy for one; it only wakes the consumer, which reads " <>
           "what there is to send"
     },

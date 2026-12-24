@@ -41,7 +41,7 @@ case "$("$wasm_tools" --version 2>/dev/null)" in
 esac
 
 # Each guest is named for the world it is a component of.
-guests="reagent echo watch"
+guests="reagent echo"
 
 # Every source and binary here is a guest's, so none goes unbuilt.
 for file in "$here"/*.wat "$here"/*.wasm; do

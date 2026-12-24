@@ -436,7 +436,7 @@ defmodule Aqua.LoopTest do
     "cron_expression" => "* * * * *",
     "reference" => "r:local.http",
     "input" => %{"function" => "api#head", "args" => %{"url" => "https://x.invalid/"}},
-    "wake" => true,
+    "quiet" => true,
     "missed_runs" => "catch_up",
     "catch_up_limit" => 3
   }
@@ -497,7 +497,7 @@ defmodule Aqua.LoopTest do
              "reference" => "r:local.http",
              "function" => "api#head",
              "args" => ~s({"url":"https://x.invalid/"}),
-             "wake" => "true",
+             "quiet" => "true",
              "missed_runs" => "catch_up",
              "catch_up_limit" => "3"
            }
@@ -578,7 +578,7 @@ defmodule Aqua.LoopTest do
        [holds, "missed_runs is skip or catch_up"]},
       {%{@schedule_ask | "name" => "supplier\ncheck"},
        [holds, "name is one line, with no line break or other control character"]},
-      {%{@schedule_ask | "wake" => "yes"}, [holds, "wake is true or false"]},
+      {%{@schedule_ask | "quiet" => "yes"}, [holds, "quiet is true or false"]},
       {Map.put(@schedule_ask, "at", "2027-01-01T09:00:00Z"),
        ["recurs by cron_expression", "a run at one time (at) is not on the form"]},
       {long.(10_000), [too_long, "on the Schedules page"]},

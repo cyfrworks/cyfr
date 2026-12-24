@@ -4,6 +4,8 @@
 defmodule PrismWeb.SchedulesLiveTest do
   use PrismWeb.ConnCase, async: false
 
+  import Ecto.Query, only: [from: 2]
+
   # The test guest's WIT folder, as a publish carries it beside the binary.
   @wit Cyfr.Test.Guests.unit_files(:reagent)
 
@@ -114,7 +116,7 @@ defmodule PrismWeb.SchedulesLiveTest do
     end
 
     # A reagent reads as its name, its reference under Details.
-    assert part.("name") == params["name"] <> " schedule-target"
+    assert part.("name") == params["name"] <> " schedule-target Shows you each new answer"
     assert part.("when") == "0 0 1 1 *"
     assert part.("next") =~ ~r/\ANext .+ 0 runs, 0 errors\z/
     refute part.("next") =~ "active"
@@ -213,7 +215,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       render_change(view, "change", %{"target" => "reagent", "missed_runs" => "catch_up"})
 
       assert names.(view) ==
-               ~w(name target reference function args cron_preset missed_runs catch_up_limit)
+               ~w(name target reference function args quiet quiet cron_preset missed_runs catch_up_limit)
 
       # How many is asked only for Catch up.
       render_change(view, "change", %{"missed_runs" => "skip"})
@@ -532,12 +534,12 @@ defmodule PrismWeb.SchedulesLiveTest do
     assert {assigns.cron_preset, assigns.cron_custom} == {"custom", "0 0 1 1 *"}
   end
 
-  describe "a reagent that tells news" do
+  describe "a reagent's answers and permissions" do
     @watch "r:local.watch:1.0.0"
     @hosts ["example.net", "api.example.com", "*.example.org"]
     @credential "credential api_key api.example.com"
 
-    # A reagent whose `api#look` tells news and that reaches a host, a host
+    # A reagent that reaches a host, a host
     # by a pattern and a key, and declares an action it asks before.
     setup %{ctx: ctx, params: params} do
       manifest = %{
@@ -560,13 +562,13 @@ defmodule PrismWeb.SchedulesLiveTest do
       {:ok, _} =
         Compendium.Registry.publish_bytes(
           ctx,
-          Cyfr.Test.Guests.wasm(:watch),
+          Cyfr.Test.Guests.wasm(:reagent),
           %{name: "watch", version: "1.0.0", manifest: Jason.encode!(manifest)},
-          unit_files: Cyfr.Test.Guests.unit_files(:watch)
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
 
       watch =
-        Map.merge(params, %{"reference" => @watch, "function" => "api#look", "args" => "{}"})
+        Map.merge(params, %{"reference" => @watch, "function" => "api#run", "args" => "{}"})
 
       {:ok, watch: watch}
     end
@@ -658,75 +660,54 @@ defmodule PrismWeb.SchedulesLiveTest do
            "operation" => "DROP TABLE users"
          }}
 
-    test "asks whether news wakes Aqua, ticked, for a function that tells news and no other",
-         %{view: view, ctx: ctx, params: params, watch: watch} do
-      render_change(view, "change", params)
-      refute has_element?(view, "#schedule-wake")
+    test "are each new one the person's to see, ticked, or stay with the runs once cleared",
+         %{view: view, ctx: ctx, watch: watch} do
+      render_change(view, "change", %{"target" => "aqua"})
+      refute has_element?(view, "#schedule-answers")
 
       render_change(view, "change", watch)
-      assert has_element?(view, "#schedule-wake[checked]")
-      assert has_element?(view, "#schedule-wake-hint", "told in that day's daily thread")
+      assert has_element?(view, "label[for=schedule-answers]", "Show me each new answer")
+      assert has_element?(view, "#schedule-answers[checked]")
 
-      render_submit(view, "create", watch)
-      assert {:ok, %{wake: true, thread_id: nil} = made} = schedule(ctx, watch)
+      view |> form("#schedule-form") |> render_submit()
+      assert {:ok, %{quiet: false, set_by: "person", id: id}} = schedule(ctx, watch)
+      assert has_element?(view, "#schedule-#{id}", "Shows you each new answer")
 
-      assert has_element?(
-               view,
-               "#schedule-#{made.id}",
-               ~r/Wakes Aqua when it finds news\.\s+Daily thread/
-             )
+      render_click(view, "edit", %{"id" => id})
+      assert has_element?(view, "#schedule-answers[checked]")
+      view |> element("#schedule-form") |> render_submit(%{"quiet" => "true"})
+      assert {:ok, %{quiet: true}} = schedule(ctx, watch)
+      assert has_element?(view, "#schedule-#{id}", "Answers stay with its runs")
 
-      # The same tick, cleared, wakes nobody; no other function's schedule does.
-      off = %{watch | "name" => "quiet"} |> Map.put("wake", "false")
+      render_click(view, "edit", %{"id" => id})
+      assert has_element?(view, "#schedule-answers")
+      refute has_element?(view, "#schedule-answers[checked]")
+      render_submit(view, "save", Map.put(watch, "quiet", "false"))
+      assert {:ok, %{quiet: false}} = schedule(ctx, watch)
+
+      off = Map.merge(watch, %{"name" => "quiet", "quiet" => "true"})
       render_click(view, "toggle_create")
       render_change(view, "change", %{"cron_preset" => "custom"})
       render_submit(view, "create", off)
-      assert {:ok, %{wake: false}} = schedule(ctx, off)
-
-      render_click(view, "toggle_create")
-      render_change(view, "change", %{"cron_preset" => "custom"})
-      other = Map.merge(params, %{"name" => "tells-none", "wake" => "true"})
-      render_submit(view, "create", other)
-      assert {:ok, %{wake: false}} = schedule(ctx, other)
+      assert {:ok, %{quiet: true}} = schedule(ctx, off)
     end
 
-    test "Edit shows the tick as the schedule has it, and Save changes it",
-         %{view: view, ctx: ctx, watch: watch} do
-      render_change(view, "change", watch)
-      render_submit(view, "create", watch)
-      {:ok, %{id: id}} = schedule(ctx, watch)
+    test "of a key's schedule are nobody's to be shown, and its form asks nothing",
+         %{conn: conn, ctx: ctx} do
+      key =
+        line!(ctx, "By key", %{
+          set_by: "key:key_1",
+          reference: @watch,
+          input: ~s({"function":"api#run","args":{}})
+        })
 
-      render_click(view, "edit", %{"id" => id})
-      assert has_element?(view, "#schedule-wake[checked]")
-      render_submit(view, "save", Map.put(watch, "wake", "false"))
-      assert {:ok, %{wake: false}} = schedule(ctx, watch)
-
-      render_click(view, "edit", %{"id" => id})
-      assert has_element?(view, "#schedule-wake")
-      refute has_element?(view, "#schedule-wake[checked]")
-    end
-
-    # A later version whose function tells no news: the schedule runs the one
-    # it is pinned to, which does.
-    test "Edit's new name leaves a schedule of an older version waking",
-         %{view: view, ctx: ctx, watch: watch} do
-      %{id: id, wake: true} = watched!(view, ctx, %{watch | "reference" => "r:local.watch"})
-
-      {:ok, _} =
-        Compendium.Registry.publish_bytes(
-          ctx,
-          Cyfr.Test.Guests.wasm(:reagent),
-          %{name: "watch", version: "2.0.0"},
-          unit_files: @wit
-        )
-
-      render_click(view, "edit", %{"id" => id})
-      assert has_element?(view, "#schedule-wake[checked]")
-      assert has_element?(view, ~s([data-line="http example.net"]))
-      view |> form("#schedule-form", %{"name" => "renamed"}) |> render_submit()
-
-      assert {:ok, %{name: "renamed", wake: true, resolved_reference: @watch}} =
-               Arca.CronSchedule.get(Sanctum.Context.actor(ctx), id)
+      {view, _html} = mount_athanor(conn, "/schedules")
+      row = view |> element("#schedule-#{key.id}") |> render()
+      assert row =~ "Set by an API key"
+      refute row =~ "each new answer"
+      render_click(view, "edit", %{"id" => key.id})
+      assert has_element?(view, "#schedule-form")
+      refute has_element?(view, "#schedule-answers")
     end
 
     test "a choice made for one reagent is none for another, whatever both reach",
@@ -741,9 +722,9 @@ defmodule PrismWeb.SchedulesLiveTest do
       {:ok, _} =
         Compendium.Registry.publish_bytes(
           ctx,
-          Cyfr.Test.Guests.wasm(:watch),
+          Cyfr.Test.Guests.wasm(:reagent),
           %{name: "another", version: "1.0.0", manifest: Jason.encode!(manifest)},
-          unit_files: Cyfr.Test.Guests.unit_files(:watch)
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
 
       {view, _html} = mount_athanor(conn, "/schedules")
@@ -830,7 +811,7 @@ defmodule PrismWeb.SchedulesLiveTest do
 
     test "one time chosen while a run goes on is for the run after it, and for no other",
          %{view: view, ctx: ctx, watch: watch} do
-      quiet = {:output, %{"ok" => %{"news" => nil}}}
+      quiet = {:output, %{"ok" => nil}}
 
       worker!("r:local.watch", [
         {:probe, self()},
@@ -872,7 +853,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       answer!(ctx, :allow, {:schedule, id})
       render_click(view, "edit", %{"id" => id})
       assert stands.() =~ "Allowed, always"
-      worker!("r:local.watch", [asks_to(), {:output, %{"ok" => %{"news" => nil}}}])
+      worker!("r:local.watch", [asks_to(), {:output, %{"ok" => nil}}])
       assert run!(ctx, id) == :ran
 
       # An hour's refusal is an hour's, whatever the schedule's time becomes.
@@ -897,7 +878,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       render_click(view, "edit", %{"id" => id})
       assert stands(view, "ask delete_table") =~ "Allowed in its next run"
 
-      worker!("r:local.watch", [{:output, %{"ok" => %{"news" => nil}}}])
+      worker!("r:local.watch", [{:output, %{"ok" => nil}}])
       assert run!(ctx, id) == :ran
       assert answers(ctx) == []
 
@@ -918,27 +899,35 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert has_element?(view, ~s([data-line="ask delete_table"] option[value=always][selected]))
     end
 
-    test "why news was told nobody and what its last run said are two lines",
+    test "why an answer reached nobody and what its last run said are two lines",
          %{conn: conn, view: view, ctx: ctx, watch: watch} do
       %{id: id} = watched!(view, ctx, watch)
       actor = Sanctum.Context.actor(ctx)
-      worker!("r:local.watch", [{:output, %{"ok" => %{"news" => "red"}}}])
+
+      {1, _} =
+        Arca.Repo.update_all(from(s in Arca.Schemas.CronSchedule, where: s.id == ^id),
+          set: [set_by: "agent:aqua"]
+        )
+
+      worker!("r:local.watch", [{:output, "red"}])
       assert run!(ctx, id) == :ran
-      {:ok, _} = Arca.CronSchedule.news_refused(actor, id, "red", "Its thread is archived.")
+      {:ok, waiting} = Arca.ScheduleOccurrences.waiting_for_agents(ctx.instance)
+      [%{id: ended}] = Enum.filter(waiting, &(&1.schedule_id == id))
+      :ok = Arca.ScheduleOccurrences.refused(actor, ended, "Its thread is archived.")
       {:ok, _} = Arca.CronSchedule.record_error(actor, id, "The watch is offline.", nil)
 
       {page, _html} = mount_athanor(conn, "/schedules")
       row = "#schedule-#{id} "
-      assert has_element?(page, row <> "[data-test=schedule-untold]", "Its thread is archived.")
+      assert has_element?(page, row <> "[data-test=schedule-refused]", "Its thread is archived.")
       assert has_element?(page, row <> "[data-test=schedule-last-error]", "The watch is offline.")
 
       get = %{"action" => "get", "schedule_id" => id}
 
-      assert {:ok, %{untold: "Its thread is archived.", last_error: "The watch is offline."}} =
+      assert {:ok, %{refused: "Its thread is archived.", last_error: "The watch is offline."}} =
                Opus.Schedules.Provider.handle("schedule", ctx, get)
     end
 
-    test "one of one time that ran goes with the edit that leaves it nothing to tell",
+    test "one of one time that ran goes with the edit that leaves nothing waiting",
          %{conn: conn, view: view, ctx: ctx, watch: watch} do
       at = DateTime.utc_now() |> DateTime.add(3600) |> DateTime.to_iso8601()
 
@@ -947,12 +936,11 @@ defmodule PrismWeb.SchedulesLiveTest do
           "action" => "create",
           "name" => watch["name"],
           "reference" => @watch,
-          "input" => %{"function" => "api#look", "args" => %{}},
-          "wake" => true,
+          "input" => %{"function" => "api#run", "args" => %{}},
           "at" => at
         })
 
-      worker!("r:local.watch", [{:output, %{"ok" => %{"news" => "green"}}}])
+      worker!("r:local.watch", [{:output, "green"}])
       assert run!(ctx, id) == :ran
       {other, _html} = mount_athanor(conn, "/schedules")
       assert has_element?(other, "#schedule-#{id}")
@@ -961,7 +949,7 @@ defmodule PrismWeb.SchedulesLiveTest do
 
       render_click(view, "refresh")
       render_click(view, "edit", %{"id" => id})
-      view |> form("#schedule-form", %{"wake" => "false"}) |> render_submit()
+      view |> element("#schedule-form") |> render_submit(%{"quiet" => "true"})
 
       assert render(view) =~ "The schedule #{watch["name"]} had nothing left to do and is gone"
       refute has_element?(view, "#schedule-form")
@@ -990,7 +978,7 @@ defmodule PrismWeb.SchedulesLiveTest do
 
     test "a first run allowed always goes through with nothing asked",
          %{view: view, ctx: ctx, watch: watch} do
-      worker!("r:local.watch", [asks_to(), {:output, %{"ok" => %{"news" => nil}}}])
+      worker!("r:local.watch", [asks_to(), {:output, %{"ok" => nil}}])
       %{id: id} = watched!(view, ctx, watch, %{"ask delete_table" => "always"})
       assert run!(ctx, id) == :ran
       assert {:ok, []} = Arca.Questions.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
@@ -1007,9 +995,9 @@ defmodule PrismWeb.SchedulesLiveTest do
     {:ok, _} =
       Compendium.Registry.publish_bytes(
         ctx,
-        Cyfr.Test.Guests.wasm(:watch),
+        Cyfr.Test.Guests.wasm(:reagent),
         %{name: "watch", version: "1.0.0"},
-        unit_files: Cyfr.Test.Guests.unit_files(:watch)
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
     workspace = Prima.UUID7.generate_id("thread")
@@ -1026,8 +1014,8 @@ defmodule PrismWeb.SchedulesLiveTest do
     {:ok, %{id: today}} = Aqua.Day.current(ctx)
 
     for {name, thread, made_for, hint} <- [
-          {"deploy", workspace, workspace, "told in the thread that asked for this"},
-          {"daily", today, nil, "told in that day's daily thread"}
+          {"deploy", workspace, workspace, "In the thread that asked for this"},
+          {"daily", today, nil, "In that day's daily thread"}
         ] do
       {:ok, %{turn: turn}} =
         Arca.TurnStorage.accept_message(Sanctum.Context.actor(ctx), thread, %{
@@ -1038,26 +1026,27 @@ defmodule PrismWeb.SchedulesLiveTest do
       watch = %{
         "name" => name,
         "reference" => "r:local.watch:1.0.0",
-        "function" => "api#look",
+        "function" => "api#run",
         "args" => "{}"
       }
 
-      asked = %{"wake" => "true", "asked_by_turn" => turn.id}
-      offer = watch |> offer() |> Map.merge(asked)
+      offer = watch |> offer() |> Map.put("asked_by_turn", turn.id)
       {view, _html} = mount_athanor(conn, "/schedules?" <> URI.encode_query(offer))
-      assert has_element?(view, "#schedule-wake-hint", hint)
+      assert has_element?(view, "label[for=schedule-answers]", "Send each new answer to Aqua")
+      assert has_element?(view, "#schedule-answers-hint", hint)
       view |> form("#schedule-form") |> render_submit()
 
-      assert {:ok, %{maker: "aqua", wake: true, thread_id: ^made_for, id: id}} =
+      assert {:ok, %{set_by: "agent:aqua", quiet: false, thread_id: ^made_for, id: id}} =
                schedule(ctx, watch)
 
       render_click(view, "edit", %{"id" => id})
-      assert has_element?(view, "#schedule-wake-hint", hint)
+      assert has_element?(view, "label[for=schedule-answers]", "Send each new answer to Aqua")
+      assert has_element?(view, "#schedule-answers-hint", hint)
     end
   end
 
   # The shipped watcher of GitHub's checks, asked for as its own example asks.
-  test "a watch of a public repository's checks opens filled in, and is made to wake once allowed",
+  test "a watch of a public repository's checks opens filled in, and is made once allowed",
        %{conn: conn, ctx: ctx} do
     Cyfr.Test.SeedBundle.lay!(["github-actions"])
     %{manifest: manifest} = unit = Cyfr.Test.SeedBundle.local_unit!("r", "github-actions")
@@ -1066,18 +1055,17 @@ defmodule PrismWeb.SchedulesLiveTest do
     {:ok, _} = Compendium.Registry.register_from_arca(ctx, segments)
 
     [%{"args" => args}] =
-      Enum.filter(manifest["examples"]["api#look"], &is_map_key(&1["args"], "workflow"))
+      Enum.filter(manifest["examples"]["api#watch"], &is_map_key(&1["args"], "workflow"))
 
     watch = %{
       "name" => "checks",
       "reference" => "#{unit.ref}:#{unit.version}",
-      "function" => "api#look",
+      "function" => "api#watch",
       "args" => Jason.encode!(args)
     }
 
-    offer = watch |> offer() |> Map.put("wake", "true")
-    {view, _html} = mount_athanor(conn, "/schedules?" <> URI.encode_query(offer))
-    assert has_element?(view, "#schedule-wake[checked]")
+    {view, _html} = mount_athanor(conn, "/schedules?" <> URI.encode_query(offer(watch)))
+    assert has_element?(view, "#schedule-answers[checked]")
     line = ~s([data-line="http api.github.com"] select)
     assert has_element?(view, line <> " option[value=always]")
 
@@ -1091,8 +1079,8 @@ defmodule PrismWeb.SchedulesLiveTest do
 
     view |> form("#schedule-form", %{name => "always"}) |> render_submit()
 
-    assert {:ok, %{wake: true, input: input} = made} = schedule(ctx, watch)
-    assert Jason.decode!(input) == %{"function" => "api#look", "args" => args}
+    assert {:ok, %{quiet: false, input: input} = made} = schedule(ctx, watch)
+    assert Jason.decode!(input) == %{"function" => "api#watch", "args" => args}
     caller = "schedule:" <> made.id
 
     assert {:ok, [%{line: "http api.github.com", caller: ^caller, effect: "allow", until: nil}]} =
@@ -1177,6 +1165,7 @@ defmodule PrismWeb.SchedulesLiveTest do
           Map.merge(
             %{
               user_id: ctx.user_id,
+              set_by: "person",
               name: name,
               cron_expression: "0 9 * * *",
               reference: "agent:local.aqua",
@@ -1214,16 +1203,16 @@ defmodule PrismWeb.SchedulesLiveTest do
 
     test "with one more than a page, the page offers the rest, and the oldest can be reached and paused",
          %{conn: conn, ctx: ctx} do
-      oldest = line!(ctx, "Reminder 0", %{maker: "planner"})
-      for n <- 1..25, do: line!(ctx, "Reminder #{n}", %{maker: "planner"})
+      oldest = line!(ctx, "Reminder 0", %{set_by: "agent:aqua", maker: "planner"})
+      for n <- 1..25, do: line!(ctx, "Reminder #{n}", %{set_by: "agent:aqua", maker: "planner"})
       {view, _html} = mount_athanor(conn, "/schedules")
 
-      makers = fn -> length(Regex.scan(~r/data-test="schedule-maker"/, render(view))) end
-      assert makers.() == 25
+      setters = fn -> length(Regex.scan(~r/data-test="schedule-maker"/, render(view))) end
+      assert setters.() == 25
       refute render(view) =~ ~s(phx-value-id="#{oldest.id}")
 
       view |> element(~s([data-test="schedules-more"])) |> render_click()
-      assert makers.() == 26
+      assert setters.() == 26
       refute has_element?(view, ~s([data-test="schedules-more"]))
 
       view
@@ -1519,30 +1508,31 @@ defmodule PrismWeb.SchedulesLiveTest do
     end
 
     # N25: a "Set by" line cut short in its cell is whole on hover.
-    test "a long schedule maker can be read whole", %{conn: conn, ctx: ctx} do
-      maker = "family-travel-reminder-planner-for-the-school-holidays-2026"
-      line!(ctx, "Packing", %{maker: maker})
+    test "who set a schedule can be read whole, however long", %{conn: conn, ctx: ctx} do
+      agent = "family-travel-reminder-planner-for-the-school-holidays-2026"
+      line!(ctx, "Packing", %{set_by: "agent:aqua", maker: agent})
       {view, _} = mount_athanor(conn, "/schedules")
 
       row =
         view
-        |> element("[data-test=schedule-maker]", maker)
+        |> element("[data-test=schedule-maker]", agent)
         |> render()
         |> LazyHTML.from_fragment()
         |> LazyHTML.query("[data-test=schedule-maker]")
 
       assert not (LazyHTML.attribute(row, "class") |> hd() |> String.contains?("truncate")) or
-               LazyHTML.attribute(row, "title") == ["Set by " <> maker]
+               LazyHTML.attribute(row, "title") == ["Set by " <> agent]
     end
 
-    test "each row names its maker and, for a line for Aqua, its room; one set for one time reads Once and stays once when edited",
+    test "each row names who set it and, for a line for Aqua, its room; one set for one time reads Once and stays once when edited",
          %{conn: conn, ctx: ctx} do
       mine = line!(ctx, "Mine", %{})
-      planner = line!(ctx, "Planner's", %{maker: "planner"})
+      planner = line!(ctx, "Planner's", %{set_by: "agent:aqua", maker: "planner"})
       workspace = workspace!(ctx, "Deploy")
 
       soul =
         line!(ctx, "Deploy check", %{
+          set_by: "agent:aqua",
           maker: "aqua",
           thread_id: workspace,
           once: true,
@@ -1923,6 +1913,7 @@ defmodule PrismWeb.SchedulesLiveTest do
         {:ok, _} =
           Arca.CronSchedule.create(actor, %{
             user_id: actor.user_id,
+            set_by: "person",
             athanor_id: actor.athanor_id,
             name: name,
             cron_expression: "0 * * * *",
@@ -2113,7 +2104,7 @@ defmodule PrismWeb.SchedulesLiveTest do
                  "reference" => "r:local.schedule-target",
                  "function" => "api#run",
                  "args" => ~s({"trap":false}),
-                 "wake" => "true",
+                 "quiet" => "false",
                  "permit" => %{},
                  "entry" => %{},
                  "missed_runs" => "skip",

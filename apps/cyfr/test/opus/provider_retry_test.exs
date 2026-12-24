@@ -405,6 +405,7 @@ defmodule Opus.ProviderRetryTest do
     {:ok, schedule} =
       CronSchedule.create(actor, %{
         user_id: ctx.user_id,
+        set_by: "person",
         athanor_id: ctx.athanor_id,
         name: "retried-#{System.unique_integer([:positive])}",
         cron_expression: hourly_away(),

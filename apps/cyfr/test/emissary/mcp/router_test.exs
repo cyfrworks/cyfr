@@ -501,10 +501,10 @@ defmodule Emissary.MCP.RouterTest do
                Enum.sort([
                  ~w(deleted name schedule_id),
                  ~w(more next_offset schedules),
-                 ~w(catch_up_limit concurrency created_at cron_expression definition error_count
-                    input last_error last_execution_id last_run_at maker missed_runs name
-                    next_run_at once reference resolved_reference run_count schedule_id status
-                    thread_id untold updated_at wake)
+                 ~w(catch_up_limit concurrency created_at cron_expression definition
+                    error_count input last_error last_execution_id last_run_at maker missed_runs name
+                    next_run_at once quiet reference refused resolved_reference run_count
+                    schedule_id set_by status thread_id updated_at)
                ])
 
       refute Map.has_key?(listed_tools(may_not), "schedule")

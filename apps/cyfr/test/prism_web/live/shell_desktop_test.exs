@@ -220,6 +220,7 @@ defmodule PrismWeb.ShellDesktopTest do
     {:ok, schedule} =
       Arca.CronSchedule.create(Sanctum.Context.actor(ctx), %{
         user_id: user.user_id,
+        set_by: "person",
         athanor_id: ctx.athanor_id,
         name: name,
         cron_expression: "0 3 * * *",

@@ -270,12 +270,12 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     assert log =~ "stale"
   end
 
-  test "a completion whose finish is refused :not_owner records no news and no run, and leaves the occurrence to recovery",
+  test "a completion whose finish is refused :not_owner leaves nothing waiting and records no run, and leaves the occurrence to recovery",
        %{ctx: ctx, actor: actor} do
     slot = claimant!()
-    script!([{:probe, self()}, %{"news" => "red on main"}])
+    script!([{:probe, self()}, %{"found" => "red on main"}])
     watch_outcomes()
-    schedule = due!(create_schedule(ctx, %{wake: true, by_person: true}))
+    schedule = due!(create_schedule(ctx))
     scheduler = scheduler!()
     assert_receive {:scripted_probe, worker, _execution_id}, 10_000
     _ = :sys.get_state(scheduler)
@@ -297,10 +297,10 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       end)
 
     # Not ended: the occurrence is still this
-    # member's started claim, for recovery to reach.
+    # member's started claim, for recovery to reach, and nothing waits.
     boot = activation()
 
-    assert [%{state: "started", claimed_by: ^boot, ended_at: nil}] =
+    assert [%{state: "started", claimed_by: ^boot, ended_at: nil, handover: nil}] =
              occurrences(actor, schedule.id)
 
     # No run is recorded on the schedule's row and nothing is published or
@@ -1110,7 +1110,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       # whatever the execution's end time says.
       seen_long_ago!(scheduler)
       standing_fires!(scheduler)
-      assert [%{state: "uncertain"}] = occurrences(actor, schedule.id)
+      assert [%{state: "completed"}] = occurrences(actor, schedule.id)
     end
 
     test "gives a live member's occurrence whose execution row is gone the same two ticks",
@@ -1146,7 +1146,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       # Seen two ticks and a second ago: ended.
       seen_ago!(scheduler, 2 * @tick_ms + 1_000)
       standing_fires!(scheduler)
-      assert [%{state: "uncertain"}] = occurrences(actor, schedule.id)
+      assert [%{state: "completed"}] = occurrences(actor, schedule.id)
     end
 
     test "stamps a lapsed occurrence first seen no earlier than the read that saw it",
@@ -1233,7 +1233,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       end)
 
       standing_fires!(scheduler)
-      assert [%{state: "uncertain"}] = occurrences(actor, schedule.id)
+      assert [%{state: "completed"}] = occurrences(actor, schedule.id)
     end
 
     test "graces a live member's lapsed occurrence until two ticks of its own clock have passed",
@@ -1257,7 +1257,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       # Two ticks, read on the pass's own clock at or after them: ended.
       seen_ago!(scheduler, 2 * @tick_ms)
       standing_fires!(scheduler)
-      assert [%{state: "uncertain"}] = occurrences(actor, schedule.id)
+      assert [%{state: "completed"}] = occurrences(actor, schedule.id)
     end
 
     test "forgets an occurrence it saw lapsed once it is no longer lapsed", %{ctx: ctx} do
@@ -1349,6 +1349,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       %{
         user_id: ctx.user_id,
         athanor_id: ctx.athanor_id,
+        set_by: "person",
         name: "fence-#{System.unique_integer([:positive])}",
         cron_expression: Cyfr.Test.Cron.hourly_away(),
         reference: "r:local.test:1.0.0",

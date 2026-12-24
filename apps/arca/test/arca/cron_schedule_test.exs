@@ -53,6 +53,7 @@ defmodule Arca.CronScheduleTest do
     Map.merge(
       %{
         user_id: "test_user",
+        set_by: "person",
         athanor_id: @athanor,
         name: "test-schedule-#{:rand.uniform(100_000)}",
         cron_expression: "*/5 * * * *",
@@ -74,7 +75,7 @@ defmodule Arca.CronScheduleTest do
       assert String.starts_with?(schedule.id, "sched_")
     end
 
-    test "a schedule holding a line for Aqua made by its person names no maker and no thread",
+    test "a schedule holding a line for Aqua made by its person names them and no thread",
          %{actor: actor} do
       aqua = CronSchedule.aqua_line()
 
@@ -92,7 +93,7 @@ defmodule Arca.CronScheduleTest do
       assert {:ok, read} = CronSchedule.get(actor, created.id)
 
       for row <- [created, read] do
-        assert %{reference: ^aqua, maker: nil, thread_id: nil, once: false} = row
+        assert %{reference: ^aqua, set_by: "person", thread_id: nil, once: false} = row
       end
     end
 
@@ -243,190 +244,41 @@ defmodule Arca.CronScheduleTest do
     end
   end
 
-  describe "a schedule whose reagent's news wakes its thread" do
-    defp wakes(overrides \\ %{}),
-      do: valid_attrs(Map.merge(%{wake: true, by_person: true, input: ~s({"n":1})}, overrides))
+  test "what a schedule an agent set runs, its time and its quiet are its person's alone to change",
+       %{actor: actor} do
+    agents = valid_attrs(%{set_by: "agent:aqua", maker: "reviewer", input: ~s({"n":1})})
+    assert {:error, :schedule_turns_by_person} = CronSchedule.create(actor, agents)
+    {:ok, row} = CronSchedule.create(actor, Map.put(agents, :by_person, true))
 
-    # A run of the schedule as it now stands, or of `made`, that found `news`.
-    defp found(actor, id, news, made \\ nil) do
-      {:ok, now} = CronSchedule.get(actor, id)
-      {:ok, call} = Jason.decode((made || now).input)
-      run = Prima.UUID7.generate_id("exec")
-
-      Arca.Repo.insert!(%Arca.Schemas.Execution{
-        id: run,
-        root_execution_id: run,
-        reference: (made || now).resolved_reference,
-        function: "api#run",
-        input_hash: Arca.Execution.hash_input(call),
-        user_id: actor.user_id,
-        athanor_id: @athanor,
-        started_at: DateTime.utc_now(),
-        status: "completed"
-      })
-
-      {:ok, row} = CronSchedule.record_run(actor, id, run, news)
-      {row.news, row.last_news}
+    for change <- [
+          %{quiet: true},
+          %{input: ~s({"n":2})},
+          %{reference: "r:local.other:1.0.0"},
+          %{cron_expression: "*/10 * * * *"},
+          %{once: true}
+        ] do
+      assert {:error, :schedule_turns_by_person} == CronSchedule.update(actor, row.id, change),
+             inspect(change)
     end
 
-    # `text` told by a message whose acceptance `told!/2` is part of.
-    defp tell(actor, id, text) do
-      with {:ok, :ok} <-
-             Arca.Repo.transaction(fn ->
-               CronSchedule.told!(actor, %{schedule_id: id, text: text})
-             end),
-           do: :told
-    end
+    # Its name and its pause start no turn.
+    assert {:ok, _} = CronSchedule.update(actor, row.id, %{name: row.name <> "-b"})
+    assert {:ok, _} = CronSchedule.update(actor, row.id, %{status: "paused"})
 
-    defp waiting(actor, id) do
-      {:ok, rows} = CronSchedule.waiting_news(actor.instance)
-      for %{id: ^id, news: news} <- rows, do: news
-    end
+    # Quiet, it starts none either, yet a key still changes nothing of it.
+    assert {:ok, %{quiet: true}} =
+             CronSchedule.update(actor, row.id, %{quiet: true}, by_person: true)
 
-    test "is made, and what wakes it changed, by its person alone", %{actor: actor} do
-      assert {:error, :schedule_turns_by_person} =
-               CronSchedule.create(actor, Map.delete(wakes(), :by_person))
+    assert {:error, :schedule_turns_by_person} =
+             CronSchedule.update(actor, row.id, %{quiet: false})
 
-      {:ok, plain} = CronSchedule.create(actor, valid_attrs())
-      assert plain.wake == false
+    # Who set one is written once, in the one spelling of who asks.
+    assert {:ok, %{set_by: "agent:aqua", maker: "reviewer"}} =
+             CronSchedule.update(actor, row.id, %{set_by: "person"}, by_person: true)
 
-      assert {:error, :schedule_turns_by_person} =
-               CronSchedule.update(actor, plain.id, %{wake: true})
-
-      {:ok, row} = CronSchedule.create(actor, wakes())
-
-      for change <- [
-            %{wake: false},
-            %{input: ~s({"n":2})},
-            %{reference: "r:local.other:1.0.0"},
-            %{cron_expression: "*/10 * * * *"},
-            %{once: true}
-          ] do
-        assert {:error, :schedule_turns_by_person} ==
-                 CronSchedule.update(actor, row.id, change),
-               inspect(change)
-      end
-
-      # Its name and its pause start no turn.
-      assert {:ok, _} = CronSchedule.update(actor, row.id, %{name: row.name <> "-b"})
-      assert {:ok, _} = CronSchedule.update(actor, row.id, %{status: "paused"})
-
-      assert {:ok, %{wake: false}} =
-               CronSchedule.update(actor, row.id, %{wake: false}, by_person: true)
-    end
-
-    test "has the newest news waiting until it is told, and never the text last told",
-         %{actor: actor} do
-      {:ok, %{id: id}} = CronSchedule.create(actor, wakes())
-      assert waiting(actor, id) == []
-
-      assert found(actor, id, "green") == {"green", nil}
-      assert tell(actor, id, "green") == :told
-      assert found(actor, id, "green") == {nil, "green"}
-
-      # Red was told nobody, and green is what its person was last told.
-      assert found(actor, id, "red") == {"red", "green"}
-      assert found(actor, id, nil) == {"red", "green"}
-      assert waiting(actor, id) == ["red"]
-      assert found(actor, id, "green") == {nil, "green"}
-      assert waiting(actor, id) == []
-
-      # A text replaced, or told already, is told by nobody.
-      assert found(actor, id, "red") == {"red", "green"}
-      assert found(actor, id, "amber") == {"amber", "green"}
-      assert tell(actor, id, "red") == {:error, :news_moved}
-      assert tell(%{actor | athanor_id: "ath_other"}, id, "amber") == {:error, :news_moved}
-      assert tell(actor, id, "amber") == :told
-      assert tell(actor, id, "amber") == {:error, :news_moved}
-    end
-
-    test "drops what waits with its wake, its call or itself, and finds it anew after",
-         %{actor: actor} do
-      by = [by_person: true]
-      other = %{reference: "r:local.other:1.0.0", resolved_reference: "r:local.other:1.0.0"}
-
-      for {change, last} <- [
-            {&CronSchedule.update(actor, &1, %{wake: false}, by), "green"},
-            {&CronSchedule.update(actor, &1, %{input: ~s({"n":2})}, by), nil},
-            {&CronSchedule.update(actor, &1, other, by), nil},
-            # The same name, resolved to another version.
-            {&CronSchedule.update(actor, &1, %{resolved_reference: "r:local.test:2.0.0"}, by),
-             nil},
-            {&CronSchedule.soft_delete(actor, &1), "green"}
-          ] do
-        {:ok, %{id: id} = made} = CronSchedule.create(actor, wakes())
-        found(actor, id, "green")
-        tell(actor, id, "green")
-        found(actor, id, "red")
-
-        # Another name or time says nothing of what was found, nor does
-        # another way to write the version and the input it runs.
-        {:ok, _} = CronSchedule.update(actor, id, %{name: made.name <> "-b"})
-        {:ok, _} = CronSchedule.update(actor, id, %{cron_expression: "*/10 * * * *"}, by)
-        {:ok, _} = CronSchedule.update(actor, id, %{reference: "r:local.test"}, by)
-        {:ok, _} = CronSchedule.update(actor, id, %{input: ~s({ "n": 1 })}, by)
-        assert waiting(actor, id) == ["red"]
-        assert {:ok, %{last_news: "green"}} = CronSchedule.get(actor, id)
-
-        {:ok, _} = change.(id)
-
-        assert {:ok, %{news: nil, last_news: ^last, status: status}} =
-                 CronSchedule.get(actor, id)
-
-        assert tell(actor, id, "red") == {:error, :news_moved}
-
-        if status != "deleted" do
-          {:ok, _} = CronSchedule.update(actor, id, %{wake: true}, by)
-          assert {"red", ^last} = found(actor, id, "red")
-        end
-      end
-    end
-
-    test "is left nothing by a run of a call it no longer makes", %{actor: actor} do
-      {:ok, made} = CronSchedule.create(actor, wakes())
-      {:ok, _} = CronSchedule.update(actor, made.id, %{input: ~s({"n":2})}, by_person: true)
-      assert found(actor, made.id, "red", made) == {nil, nil}
-      assert found(actor, made.id, "red") == {"red", nil}
-    end
-
-    test "whose news was refused says so in one write, until it tells or stops waking",
-         %{actor: actor} do
-      {:ok, %{id: id}} = CronSchedule.create(actor, wakes())
-      found(actor, id, "green")
-      tell(actor, id, "green")
-      found(actor, id, "red")
-      assert {:error, :news_moved} = CronSchedule.news_refused(actor, id, "amber", "Archived.")
-
-      assert {:ok, %{news: nil, last_news: "green", error_count: 1} = refused} =
-               CronSchedule.news_refused(actor, id, "red", "Archived.")
-
-      # No run failed, so none said anything.
-      assert %{untold: "Archived.", last_error: nil} = refused
-
-      # Refused by another sender too, it counts once.
-      assert {:error, :news_moved} = CronSchedule.news_refused(actor, id, "red", "Archived.")
-
-      # A run that finds nothing new leaves the reason said; one that finds
-      # it again has it to tell, which ends the reason.
-      found(actor, id, nil)
-
-      assert {:ok, %{error_count: 1, untold: "Archived.", last_error: nil}} =
-               CronSchedule.get(actor, id)
-
-      # What a later run said stands beside it.
-      {:ok, _} = CronSchedule.record_error(actor, id, "Offline.", nil)
-
-      assert {:ok, %{untold: "Archived.", last_error: "Offline."}} =
-               CronSchedule.get(actor, id)
-
-      assert found(actor, id, "red") == {"red", "green"}
-      assert tell(actor, id, "red") == :told
-      assert {:ok, %{untold: nil}} = CronSchedule.get(actor, id)
-
-      found(actor, id, "amber")
-      {:ok, _} = CronSchedule.news_refused(actor, id, "amber", "Archived.")
-      {:ok, off} = CronSchedule.update(actor, id, %{wake: false}, by_person: true)
-      assert %{untold: nil, status: "active"} = off
+    for set_by <- [nil, "aqua", "agent:"] do
+      assert {:error, {:validation, %{set_by: _said}}} =
+               CronSchedule.create(actor, valid_attrs(%{set_by: set_by, by_person: true}))
     end
   end
 
@@ -481,7 +333,7 @@ defmodule Arca.CronScheduleTest do
             %{reference: "r:local.other:1.0.0"},
             %{input: ~s({"n":2})},
             %{missed_runs: "catch_up", catch_up_limit: 2},
-            %{wake: true}
+            %{quiet: true}
           ] do
         {:ok, before} = CronSchedule.get(actor, row.id)
         {:ok, _} = CronSchedule.update(actor, row.id, change, by_person: true)
@@ -582,7 +434,7 @@ defmodule Arca.CronScheduleTest do
     end
   end
 
-  describe "record_run/5" do
+  describe "record_run/3" do
     test "increments run_count and sets last_run_at", %{actor: actor} do
       {:ok, schedule} = CronSchedule.create(actor, valid_attrs())
 
@@ -1196,6 +1048,7 @@ defmodule Arca.CronScheduleTakeoverTest do
     {:ok, schedule} =
       CronSchedule.create(actor, %{
         user_id: actor.user_id,
+        set_by: "person",
         athanor_id: actor.athanor_id,
         name: "cron-fence-#{System.unique_integer([:positive])}",
         cron_expression: "*/5 * * * *",
@@ -1336,6 +1189,7 @@ defmodule Arca.CronScheduleRaceTest do
   defp create(actor, name, cap) do
     CronSchedule.create(actor, %{
       user_id: actor.user_id,
+      set_by: "person",
       name: name,
       cron_expression: "*/5 * * * *",
       reference: "r:local.test:1.0.0",

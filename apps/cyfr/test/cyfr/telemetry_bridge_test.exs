@@ -107,6 +107,14 @@ defmodule Cyfr.TelemetryBridgeTest do
          Map.merge(tenant, %{schedule_id: "s1", kind: "schedule", user_id: @user}),
          Bus.attention(actor(), @user),
          {Attention, %{kind: :removed, id: "s1", label: nil, outcome: :resolved}}},
+        {[:cyfr, :schedules, :waits],
+         Map.merge(tenant, %{
+           schedule_id: "s1",
+           kind: "schedule",
+           user_id: @user,
+           fact: :withdrawn
+         }), Bus.attention(actor(), @user),
+         {Attention, %{kind: :removed, id: "s1", label: nil, outcome: :withdrawn}}},
         {[:cyfr, :compendium, :entry, :install], Map.put(tenant, :name, "c"),
          Bus.entries(actor()), {Entries, %{kind: :installed, name: "c"}}},
         {[:cyfr, :compendium, :entry, :remove], Map.put(tenant, :name, "c"), Bus.entries(actor()),

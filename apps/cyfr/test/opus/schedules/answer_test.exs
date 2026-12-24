@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Opus.Schedules.NewsTest do
+defmodule Opus.Schedules.AnswerTest do
   @moduledoc """
-  What a schedule that wakes its thread does with its reagent's answer:
-  news waits on the schedule from the end of the run that found it, whoever
-  writes that end, and no news, the news last told, another schedule's
-  answer and a failed run leave none.
+  What the end of a schedule's run leaves waiting for whoever set the
+  schedule: its answer, an error or why it gave none, whoever writes that
+  end, and nothing for an empty answer, a repeat, or a schedule changed or
+  deleted meanwhile.
   """
   use ExUnit.Case, async: false
 
@@ -15,51 +15,22 @@ defmodule Opus.Schedules.NewsTest do
 
   alias Arca.{CronSchedule, ScheduleOccurrences}
   alias Cyfr.Test.ScriptedWorker
-  alias Opus.Schedules.{News, Scheduler}
+  alias Opus.Schedules.{Answer, Scheduler}
 
   @watch "r:local.watch"
   @pinned "r:local.watch:1.0.0"
 
-  describe "which function tells news" do
-    test "one whose answer is a record with news as an optional text, plain or as a result's ok" do
-      news = %{"name" => "news", "type" => %{"option" => "string"}}
-      record = &%{"record" => %{"fields" => &1}}
-      other = %{"name" => "count", "type" => "u32"}
+  test "no answer is null, a blank text or a result's ok of either; anything else is one" do
+    for nothing <- [nil, "", " \n", %{"ok" => nil}, %{"ok" => " "}],
+        do: assert(Answer.none?(nothing), inspect(nothing))
 
-      told = fn result ->
-        News.told_by?([%{"name" => "api#look", "result" => result}], "api#look")
-      end
-
-      assert told.(record.([other, news]))
-      assert told.(%{"result" => %{"ok" => record.([news]), "err" => "string"}})
-
-      refute told.(record.([other]))
-      refute told.(record.([%{news | "type" => "string"}]))
-      refute told.(%{"result" => %{"ok" => "string", "err" => record.([news])}})
-      refute told.(%{"option" => "string"})
-      refute told.(nil)
-
-      functions = [%{"name" => "api#look", "result" => record.([news])}]
-      refute News.told_by?(functions, "api#other")
-      refute News.told_by?(nil, "api#look")
-    end
-
-    test "the registry's own description of a reagent is read so", tags do
-      %{ctx: ctx} = stage!(tags)
-      {:ok, entry} = Compendium.inspect_entry(ctx, @pinned)
-      assert News.told_by?(entry["functions"], "api#look")
-    end
+    for answer <- ["red", 0, false, [], %{}, %{"ok" => []}, %{"err" => nil}, %{"news" => nil}],
+        do: refute(Answer.none?(answer), inspect(answer))
   end
 
-  test "an answer says its news, nothing for null or a blank text, or its error's own sentence" do
-    assert News.read(%{"news" => "red"}) == {:ok, "red"}
-    assert News.read(%{"ok" => %{"news" => "red", "runs" => []}}) == {:ok, "red"}
-
-    for nothing <- [%{"news" => nil}, %{"ok" => %{"news" => nil}}, %{"news" => " \n"}],
-        do: assert(News.read(nothing) == {:ok, nil})
-
-    assert {:ok, cut} = News.read(%{"news" => String.duplicate("é", 4_001)})
-    assert cut == String.duplicate("é", 4_000)
+  test "an answer reads as its text, anything else as its JSON, an error as its own sentence" do
+    assert Answer.text({:answer, "red\non main"}) == "red\non main"
+    assert Answer.text({:answer, %{"count" => 2}}) == ~s({"count":2})
 
     for error <- [
           "GitHub said no",
@@ -67,71 +38,85 @@ defmodule Opus.Schedules.NewsTest do
           %{"refused" => "GitHub said no"},
           %{"refused" => %{"message" => "GitHub said no"}}
         ],
-        do: assert(News.read(%{"err" => error}) == {:error, "GitHub said no"})
+        do: assert(Answer.text({:error_answer, error}) == "GitHub said no")
 
-    assert News.read(%{"err" => nil}) == {:error, "the reagent answered an error"}
+    assert Answer.text({:error_answer, nil}) == "It gave no reason."
   end
 
-  describe "a run of a schedule that wakes" do
+  describe "a run's end" do
     setup tags do
       stage!(tags)
     end
 
-    test "leaves what differs from the last text told waiting, and wakes its sender for that alone",
-         %{ctx: ctx} do
-      row = schedule!(ctx)
-      :ok = Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.schedule_turns())
-
-      looks = [
-        {nil, {nil, nil}},
-        {"red on main", {"red on main", nil}},
-        {"red on main", {nil, "red on main"}},
-        {nil, {nil, "red on main"}},
-        {"green on main", {"green on main", "red on main"}}
+    test "leaves what was not last handed over, for whoever set the schedule alone", %{ctx: ctx} do
+      runs = [
+        {nil, nil},
+        {"red", {:answer, "red"}},
+        {"red", nil},
+        {%{"ok" => nil}, nil},
+        {%{"ok" => %{"branch" => "main"}}, {:answer, %{"branch" => "main"}}},
+        {%{"err" => "GitHub said no"}, {:error_answer, "GitHub said no"}},
+        {%{"err" => "GitHub said no"}, nil},
+        {"red", {:answer, "red"}}
       ]
 
-      script!(for {news, _left} <- looks, do: {:output, %{"ok" => %{"news" => news}}})
+      for for_whom <- [:person, :agent] do
+        row = schedule!(ctx, for_whom, %{name: "#{for_whom}"})
+        script!(for {answer, _left} <- runs, do: {:output, answer})
 
-      # Each run under a scheduler of its own, as after a restart.
-      for {_news, {waiting, _told} = left} <- looks do
-        %{state: "completed"} = fire!(ctx, row)
-        assert news(ctx, row) == left
-
-        if waiting do
-          assert_received %Cyfr.Bus.ScheduleTurnDue{}
-          tell!(ctx, row, waiting)
+        # Each run under a scheduler of its own, as after a restart.
+        for {answer, left} <- runs do
+          # An error is an answer: the run completed.
+          assert %{state: "completed"} = fire!(ctx, row)
+          assert {answer, waits(ctx, row)} == {answer, left && {for_whom, left}}
+          if left, do: hand!(ctx, row)
         end
 
-        refute_received %Cyfr.Bus.ScheduleTurnDue{}
+        assert %{run_count: 8, error_count: 0, last_error: nil} = summary(ctx, row)
+        stop_supervised!(ScriptedWorker)
       end
     end
 
-    test "whose reagent answers an error failed, said in its words, and tells nothing", %{
-      ctx: ctx
-    } do
-      row = schedule!(ctx)
-      script!([{:output, %{"err" => "GitHub said no"}}])
-
-      assert %{state: "failed"} = fire!(ctx, row)
-      assert news(ctx, row) == {nil, nil}
-
-      assert {:ok, %{run_count: 0, error_count: 1, last_error: said}} =
-               CronSchedule.get(actor(ctx), row.id)
-
-      assert said =~ "GitHub said no"
+    test "wakes Aqua's sender for an agent's alone", %{ctx: ctx} do
+      :ok = Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.schedule_turns())
+      script!([{:output, "red"}, {:output, "red"}])
+      fire!(ctx, schedule!(ctx, :person, %{name: "mine"}))
+      refute_received %Cyfr.Bus.ScheduleTurnDue{}
+      fire!(ctx, schedule!(ctx, :agent, %{name: "its"}))
+      assert_received %Cyfr.Bus.ScheduleTurnDue{}
     end
 
-    test "deleted, or given another call, while the run went on tells nothing", %{ctx: ctx} do
+    test "that gave no answer leaves the sentence its schedule keeps", %{ctx: ctx} do
+      for for_whom <- [:person, :agent] do
+        ran = schedule!(ctx, for_whom, %{name: "ran-#{for_whom}"})
+        script!([{:error, "the upstream closed the connection"}])
+        assert %{state: "failed", execution_id: run} = fire!(ctx, ran)
+        assert is_binary(run)
+        %{last_error: said} = summary(ctx, ran)
+        assert said =~ "Last run failed: "
+        assert waits(ctx, ran) == {for_whom, {:failed, said}}
+        stop_supervised!(ScriptedWorker)
+
+        absent = %{reference: "r:local.absent:1.0.0", resolved_reference: "r:local.absent:1.0.0"}
+        never = schedule!(ctx, for_whom, Map.put(absent, :name, "never-#{for_whom}"))
+        assert %{state: "failed", execution_id: nil} = fire!(ctx, never)
+        %{last_error: said} = summary(ctx, never)
+        assert said =~ "Last run did not start: "
+        assert waits(ctx, never) == {for_whom, {:failed, said}}
+      end
+    end
+
+    test "leaves nothing of a schedule deleted, quieted or given another call while it ran",
+         %{ctx: ctx} do
       actor = actor(ctx)
 
       for {name, change} <- [
             {"deleted", &CronSchedule.soft_delete(actor, &1)},
-            {"moved",
-             &CronSchedule.update(actor, &1, %{input: call(%{"news" => "x"})}, by_person: true)},
-            {"unwoken", &CronSchedule.update(actor, &1, %{wake: false}, by_person: true)}
+            {"moved", &CronSchedule.update(actor, &1, %{input: call(%{"n" => 1})})},
+            {"quieted", &CronSchedule.update(actor, &1, %{quiet: true})}
           ] do
-        row = schedule!(ctx, %{name: name})
-        script!([{:probe, self()}, {:output, %{"ok" => %{"news" => "red"}}}])
+        row = schedule!(ctx, :person, %{name: name})
+        script!([{:probe, self()}, {:output, "red"}])
 
         fire!(ctx, row, fn ->
           assert_receive {:scripted_probe, player, _execution}, 10_000
@@ -139,43 +124,40 @@ defmodule Opus.Schedules.NewsTest do
           send(player, :continue)
         end)
 
-        assert news(ctx, row) == {nil, nil}, name
+        assert waits(ctx, row) == nil, name
         stop_supervised!(ScriptedWorker)
       end
     end
 
     # The run ended and its answer was kept; the server died before the
     # occurrence was ended, and the next one ends it.
-    test "ends alike, and is said to have, when its server died before writing the end",
+    test "is alike, and is said to have come, when its server died before writing it",
          %{ctx: ctx} do
       hear_ends!()
 
-      for {name, answer, state, change} <- [
-            {"news", %{"ok" => %{"news" => "red on main"}}, "completed", nil},
-            {"quiet", %{"ok" => %{"news" => nil}}, "completed", nil},
-            {"error", %{"err" => "GitHub said no"}, "failed", nil},
-            {"moved", %{"ok" => %{"news" => "red on main"}}, "completed", call(%{"n" => 1})}
+      for {name, answer, left, change} <- [
+            {"answer", "red", {:answer, "red"}, nil},
+            {"nothing", %{"ok" => nil}, nil, nil},
+            {"error", %{"err" => "GitHub said no"}, {:error_answer, "GitHub said no"}, nil},
+            {"moved", "red", nil, call(%{"n" => 1})}
           ] do
-        row = schedule!(ctx, %{name: name})
+        row = schedule!(ctx, :person, %{name: name})
         script!([{:probe, self()}, {:output, answer}])
 
         occurrence =
           fire!(ctx, row, fn ->
             assert_receive {:scripted_probe, player, _execution}, 10_000
-
-            if change,
-              do:
-                {:ok, _} =
-                  CronSchedule.update(actor(ctx), row.id, %{input: change}, by_person: true)
-
+            if change, do: {:ok, _} = CronSchedule.update(actor(ctx), row.id, %{input: change})
             send(player, :continue)
           end)
 
-        assert occurrence.state == state
-        said = {String.to_existing_atom(state), occurrence.id, occurrence.execution_id}
+        said = {:completed, occurrence.id, occurrence.execution_id}
+        left = left && {:person, left}
+        assert {name, occurrence.state, waits(ctx, row)} == {name, "completed", left}
         assert ends_said() == [said]
         ended = summary(ctx, row)
         crashed!(row, occurrence)
+        assert waits(ctx, row) == nil
 
         for _restart <- 1..2 do
           start_supervised!(Scheduler)
@@ -183,18 +165,18 @@ defmodule Opus.Schedules.NewsTest do
           stop_supervised!(Scheduler)
         end
 
-        assert {name, occurrence(ctx, occurrence.id).state} == {name, state}
-        assert {name, summary(ctx, row)} == {name, ended}
+        assert {name, occurrence(ctx, occurrence.id).state} == {name, "completed"}
+        assert {name, waits(ctx, row), summary(ctx, row)} == {name, left, ended}
         # Said as the end it stands in for was, and by one restart alone.
         assert {name, ends_said()} == {name, [said]}
         stop_supervised!(ScriptedWorker)
       end
     end
 
-    test "waits for the next recovery while its answer cannot be read, and is unknown once it is gone",
+    test "waits for the next recovery while its answer cannot be read, and leaves none once it is gone",
          %{ctx: ctx} do
-      row = schedule!(ctx)
-      script!([{:output, %{"ok" => %{"news" => "red on main"}}}])
+      row = schedule!(ctx, :person)
+      script!([{:output, "red"}])
       occurrence = fire!(ctx, row)
       crashed!(row, occurrence)
       Process.register(self(), __MODULE__.Offline)
@@ -212,30 +194,15 @@ defmodule Opus.Schedules.NewsTest do
       start_supervised!(Scheduler)
       wait_until(fn -> occurrence(ctx, occurrence.id).state == "completed" end, 15_000)
       stop_supervised!(Scheduler)
-      assert news(ctx, row) == {"red on main", nil}
+      assert waits(ctx, row) == {:person, {:answer, "red"}}
 
       crashed!(row, occurrence)
       {:ok, _held} = Arca.ExecutionPayloads.release(actor(ctx), [occurrence.execution_id])
       start_supervised!(Scheduler)
-      wait_until(fn -> occurrence(ctx, occurrence.id).state == "uncertain" end, 15_000)
+      wait_until(fn -> occurrence(ctx, occurrence.id).state == "completed" end, 15_000)
       stop_supervised!(Scheduler)
-      assert news(ctx, row) == {nil, nil}
+      assert waits(ctx, row) == nil
     end
-  end
-
-  test "any other schedule's error is still its answer, and its news wakes nobody", tags do
-    %{ctx: ctx} = stage!(tags)
-    row = schedule!(ctx, %{wake: false})
-
-    script!([
-      {:output, %{"err" => "GitHub said no"}},
-      {:output, %{"ok" => %{"news" => "red on main"}}}
-    ])
-
-    assert %{state: "completed"} = fire!(ctx, row)
-    assert %{state: "completed"} = fire!(ctx, row)
-    assert news(ctx, row) == {nil, nil}
-    assert {:ok, %{run_count: 2, error_count: 0}} = CronSchedule.get(actor(ctx), row.id)
   end
 
   # ---------------------------------------------------------------------------
@@ -254,19 +221,35 @@ defmodule Opus.Schedules.NewsTest do
     {:ok, _entry} =
       Compendium.Registry.publish_bytes(
         ctx,
-        Cyfr.Test.Guests.wasm(:watch),
+        Cyfr.Test.Guests.wasm(:reagent),
         %{name: "watch", version: "1.0.0"},
-        unit_files: Cyfr.Test.Guests.unit_files(:watch)
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
     %{ctx: ctx}
   end
 
   defp actor(ctx), do: Sanctum.Context.actor(ctx)
-  defp call(args), do: Jason.encode!(%{"function" => "api#look", "args" => args})
+  defp call(args), do: Jason.encode!(%{"function" => "api#run", "args" => args})
   defp script!(items), do: start_supervised!({ScriptedWorker, ref: @watch, script: items})
 
-  defp schedule!(ctx, attrs \\ %{}) do
+  # A schedule the person set, or one an agent's turn did.
+  defp schedule!(ctx, for_whom, attrs \\ %{}) do
+    set_by =
+      case for_whom do
+        :person ->
+          %{set_by: "person"}
+
+        :agent ->
+          %{
+            set_by: "agent:aqua",
+            maker: "reviewer",
+            by_person: true,
+            thread_id: "thread_work",
+            beside: CronSchedule.beside(nil)
+          }
+      end
+
     {:ok, row} =
       CronSchedule.create(
         actor(ctx),
@@ -278,15 +261,10 @@ defmodule Opus.Schedules.NewsTest do
             reference: @pinned,
             resolved_reference: @pinned,
             input: call(%{}),
-            wake: true,
-            by_person: true,
-            maker: "reviewer",
-            thread_id: "thread_work",
-            beside: CronSchedule.beside(nil),
             next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second),
             cap: 1_000
           },
-          attrs
+          Map.merge(set_by, attrs)
         )
       )
 
@@ -343,23 +321,43 @@ defmodule Opus.Schedules.NewsTest do
   def heard([_, _, said], _measured, meta, test),
     do: send(test, {:end_said, {said, meta.occurrence_id, meta.execution_id}})
 
-  # What waits to be told, and what was told last.
-  defp news(ctx, row) do
-    {:ok, now} = CronSchedule.get(actor(ctx), row.id)
-    {now.news, now.last_news}
+  # Whom the schedule's end waits for, and what it came to.
+  defp waits(ctx, row) do
+    case waiting(ctx, row) do
+      [] ->
+        nil
+
+      [{for_whom, ended}] ->
+        {:ok, came_to} = Answer.of(actor(ctx), ended)
+        {for_whom, came_to}
+    end
   end
 
-  # As the acceptance of the message that tells `text` holds it.
-  defp tell!(ctx, row, text) do
+  defp waiting(ctx, row) do
+    {:ok, persons} =
+      ScheduleOccurrences.waiting_for_person(actor(ctx), ctx.user_id, schedule_id: row.id)
+
+    {:ok, agents} = ScheduleOccurrences.waiting_for_agents(ctx.instance)
+
+    for(
+      {for_whom, rows} <- [person: persons, agent: agents],
+      ended <- rows,
+      do: {for_whom, ended}
+    )
+    |> Enum.filter(fn {_for_whom, ended} -> ended.schedule_id == row.id end)
+  end
+
+  # As whoever it waits for takes it.
+  defp hand!(ctx, row) do
+    [{_for_whom, ended}] = waiting(ctx, row)
+
     {:ok, :ok} =
-      Arca.Repo.transaction(fn ->
-        CronSchedule.told!(actor(ctx), %{schedule_id: row.id, text: text})
-      end)
+      Arca.Repo.transaction(fn -> ScheduleOccurrences.handed!(actor(ctx), ended.id) end)
   end
 
   defp summary(ctx, row) do
     {:ok, now} = CronSchedule.get(actor(ctx), row.id)
-    Map.take(now, [:run_count, :error_count, :last_error, :last_execution_id, :news])
+    Map.take(now, [:run_count, :error_count, :last_error, :last_execution_id])
   end
 
   # As a crash before the end's transaction left both rows: the run's row
@@ -368,8 +366,6 @@ defmodule Opus.Schedules.NewsTest do
     {1, _} =
       Arca.Repo.update_all(from(s in Arca.Schemas.CronSchedule, where: s.id == ^row.id),
         set: [
-          news: nil,
-          last_news: nil,
           run_count: 0,
           error_count: 0,
           last_error: nil,
@@ -380,7 +376,14 @@ defmodule Opus.Schedules.NewsTest do
     {1, _} =
       Arca.Repo.update_all(
         from(o in Arca.Schemas.ScheduleOccurrence, where: o.id == ^occurrence.id),
-        set: [state: "started", claimed_by: "gone", ended_at: nil]
+        set: [
+          state: "started",
+          claimed_by: "gone",
+          ended_at: nil,
+          handover: nil,
+          answer_digest: nil,
+          said: nil
+        ]
       )
   end
 

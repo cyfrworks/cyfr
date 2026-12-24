@@ -294,6 +294,7 @@ defmodule Cyfr.InstancesCloseTest do
             %{
               id: schedule,
               user_id: ctx.user_id,
+              set_by: "person",
               athanor_id: ctx.athanor_id,
               name: "close-" <> schedule,
               cron_expression: Cyfr.Test.Cron.hourly_away(),

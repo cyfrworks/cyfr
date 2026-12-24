@@ -20,6 +20,7 @@ defmodule Cyfr.Providers.Prompts do
   |---|---|---|
   | `confirmation` | `confirmation.pending`, `request`, `confirm` and `cancel` (`Sanctum.Providers.Confirmation`) | `opened`, `confirmed`, `consumed`, `cancelled`, `voided`, `expired` |
   | `question` | `question.pending` and `answer` (`Sanctum.Providers.Question`) | `opened`, `answered`, `expired`, `withdrawn` |
+  | `schedule_answer` | `schedule.answers` and `close_answer` (`Opus.Schedules.Provider`), by the schedule's id, its `ref` here | `changed`: what waits of that schedule may have moved |
 
   The bus grants nothing: only Host's bridge (`Cyfr.TelemetryBridge`)
   publishes on the topic, from each kind's owner's telemetry.

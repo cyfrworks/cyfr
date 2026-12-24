@@ -18,10 +18,13 @@ defmodule Cyfr.Bus.Prompt do
   alias Cyfr.Bus.Payload
 
   # Each kind's facts, in the order its record lives them. A confirmation
-  # reads `confirmed` before its asker's repeat `consumed` it.
+  # reads `confirmed` before its asker's repeat `consumed` it. What a
+  # schedule's run answered has one fact, that what waits of the schedule
+  # may have moved, and its ref is the schedule's id.
   @facts [
     confirmation: [:opened, :confirmed, :consumed, :cancelled, :voided, :expired],
-    question: [:opened, :answered, :expired, :withdrawn]
+    question: [:opened, :answered, :expired, :withdrawn],
+    schedule_answer: [:changed]
   ]
   @kinds Keyword.keys(@facts)
   @fields [:ref, :expires_at]
@@ -29,7 +32,7 @@ defmodule Cyfr.Bus.Prompt do
   @enforce_keys [:athanor_id, :kind, :fact]
   defstruct [:instance, :athanor_id, :kind, :fact | @fields]
 
-  @type kind :: :confirmation | :question
+  @type kind :: :confirmation | :question | :schedule_answer
 
   @type fact ::
           :opened
@@ -40,6 +43,7 @@ defmodule Cyfr.Bus.Prompt do
           | :expired
           | :answered
           | :withdrawn
+          | :changed
 
   @type t :: %__MODULE__{
           instance: Prima.Instance.t() | nil,

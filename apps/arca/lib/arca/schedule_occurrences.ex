@@ -39,6 +39,18 @@ defmodule Arca.ScheduleOccurrences do
   successor recovered and started ends nothing of the successor's
   (`:stale`).
 
+  ## Its end, and who set the schedule
+
+  An end that is for whoever set the schedule waits on its occurrence
+  (`handover`), written with the end (`awaits!/3`), and this row is the
+  outbox record of `ARCHITECTURE.md` §4.3: the module of who set it reads
+  what waits (`waiting_for_agents/1`, `waiting_for_person/3`), hands it over
+  in its own way, and takes it once (`handed!/2`, `take/3`), or says for
+  good why it could not (`refused/3`). An app's goes to the person who
+  approved its schedule. What the run answered is the run's
+  (`Arca.ExecutionPayloads`); nothing here copies it. Of one schedule at
+  most one end waits, the newest, one was handed last and one was refused.
+
   `claimed_by` names the OPENING that took the occurrence, its activation
   (`Arca.ControlPlane.owner/1`): an occurrence is held while its claimant
   holds the lease (`Arca.ControlPlane.live_member?/2`), and the next
@@ -57,7 +69,7 @@ defmodule Arca.ScheduleOccurrences do
   function here answers is a plain map (`Arca.Data`).
   """
 
-  import Ecto.Query, only: [from: 2]
+  import Ecto.Query, only: [from: 2, select: 3, where: 3]
 
   alias Arca.Repo.Errors
   alias Arca.Schemas.{CronSchedule, ScheduleOccurrence}
@@ -66,6 +78,13 @@ defmodule Arca.ScheduleOccurrences do
   @terminal ["completed", "failed", "uncertain"]
 
   @open_turns Prima.TurnState.open_statuses()
+
+  @aqua_line CronSchedule.aqua_line()
+  # Who set a schedule whose ends are its person's: the person, or an app
+  # they approved it for.
+  @person Prima.Question.Caller.encode(:person)
+  defmacrop persons?(set_by),
+    do: quote(do: unquote(set_by) == @person or like(unquote(set_by), "tincture:%"))
 
   @typedoc "An occurrence's run: a reagent's execution id, or the turn a line's fire started."
   @type run :: String.t() | {:turn, String.t()}
@@ -105,7 +124,7 @@ defmodule Arca.ScheduleOccurrences do
   A `once` schedule's due time fires however late it is, under either
   policy, and the cursor clears: nothing of it is due again, and the
   write that records that occurrence's end removes the row
-  (`Arca.CronSchedule.record_run/4`): the occurrence records that it was
+  (`Arca.CronSchedule.record_run/3`): the occurrence records that it was
   claimed as a once fire (`once`).
 
   A due time older than the bound at claim was missed. Under `skip` it
@@ -418,7 +437,7 @@ defmodule Arca.ScheduleOccurrences do
   `also:` (optional) is the higher owner's closure (`ARCHITECTURE.md`
   §4.4), run in the same transaction once the statement moved the row,
   and handed the occurrence as it now stands. It writes what follows from
-  the end (`Arca.CronSchedule.record_run/4`), so both land together or
+  the end (`Arca.CronSchedule.record_run/3`), so both land together or
   not at all. It answers `:ok`, or `{:error, reason}`, which
   rolls the finish back and is answered as it is; any other answer
   raises `ArgumentError`, which rolls it back too.
@@ -762,8 +781,10 @@ defmodule Arca.ScheduleOccurrences do
   The live schedules (kind `schedule`, not deleted) `user_id` made in the
   actor's athanor that a person has to look at: the latest ended
   occurrence, by due time (the id breaks a tie), is `failed` or
-  `uncertain`, or its news was told nobody and it has told none since
-  (`Arca.CronSchedule.news_refused/4`). Each is the schedule's `id`
+  `uncertain`, or an end of it reached nobody and none was handed over
+  since (`refused/3`). A failed end that is handed to the person themself
+  (a reagent's schedule they set, not quiet) is their card's to say
+  (`waiting_for_person/3`) and is not among them. Each is the schedule's `id`
   and `name` and that occurrence's `scheduled_for`, oldest first. An
   occurrence still claimed or started has not ended, so a failing
   schedule running again still reads failing until its run ends.
@@ -786,6 +807,14 @@ defmodule Arca.ScheduleOccurrences do
         select: 1
       )
 
+    refused =
+      from(r in ScheduleOccurrence,
+        where:
+          r.athanor_id == parent_as(:latest).athanor_id and
+            r.schedule_id == parent_as(:latest).schedule_id and r.handover == "refused",
+        select: 1
+      )
+
     query =
       from(o in ScheduleOccurrence,
         as: :latest,
@@ -794,7 +823,10 @@ defmodule Arca.ScheduleOccurrences do
         where: o.athanor_id == ^athanor_id and s.athanor_id == ^athanor_id,
         where: s.kind == "schedule" and s.status != "deleted" and s.user_id == ^user_id,
         where: o.state in ^@terminal and not exists(later),
-        where: o.state in ["failed", "uncertain"] or not is_nil(s.untold),
+        where:
+          exists(refused) or
+            (o.state in ["failed", "uncertain"] and
+               (s.quiet or not persons?(s.set_by) or s.reference == @aqua_line)),
         order_by: [asc: o.scheduled_for, asc: o.id],
         select: %{id: s.id, name: s.name, scheduled_for: o.scheduled_for}
       )
@@ -811,6 +843,341 @@ defmodule Arca.ScheduleOccurrences do
   end
 
   def failing(%Prima.Actor{}, _user_id, _opts), do: {:error, :no_athanor}
+
+  # ---- handing an end over ----------------------------------------------------
+
+  @typedoc "What an end came to: the run's kept answer, or why it gave none."
+  @type came_to :: :answer | {:failed, String.t()}
+
+  @doc """
+  Leave the end of `occurrence` waiting for whoever set its schedule, inside
+  the end's own transaction and before the schedule's summary is written.
+  Nothing waits of a feed, a line for Aqua (its turn is its answer), a
+  quiet or deleted schedule, one an API key set, which nobody hands an
+  end to, or a run of another call than the schedule now holds
+  (`Arca.Schemas.CronSchedule.runs/1`). Nor of a repeat, by a digest of the
+  call and what it came to: the end that already waits stays as it is, and
+  one that is what was last handed over leaves nothing waiting. Any
+  other takes the place of the end that waited.
+  """
+  @spec awaits!(Prima.Actor.t(), map(), came_to()) :: :ok
+  # arca:db-raise-ok inside the end's transaction
+  def awaits!(%Prima.Actor{athanor_id: athanor_id} = actor, %{} = occurrence, came_to)
+      when is_binary(athanor_id) and athanor_id != "" do
+    Errors.bound!(actor)
+
+    schedule =
+      Arca.Repo.get_by(CronSchedule, athanor_id: athanor_id, id: occurrence.schedule_id)
+
+    with true <- hands_over?(schedule),
+         {:ok, made_with, answer} <- came_to(athanor_id, occurrence.execution_id, came_to),
+         runs = CronSchedule.runs(schedule),
+         true <- made_with in [nil, runs] do
+      digest = Prima.Digest.sha256(:erlang.term_to_binary({runs, answer}, [:deterministic]))
+      of = from(o in ScheduleOccurrence, where: o.athanor_id == ^athanor_id)
+      of = from(o in of, where: o.schedule_id == ^schedule.id)
+
+      stands =
+        from(o in of, where: o.handover in ["waiting", "handed"])
+        |> Arca.Repo.all()
+        |> Map.new(&{&1.handover, &1.answer_digest})
+
+      unless stands["waiting"] == digest do
+        from(o in of, where: o.handover == "waiting")
+        |> Arca.Repo.update_all(set: [handover: nil])
+
+        unless stands["handed"] == digest do
+          said = with {:failed, sentence} <- came_to, do: sentence, else: (_ -> nil)
+
+          from(o in of, where: o.id == ^occurrence.id)
+          |> Arca.Repo.update_all(set: [handover: "waiting", answer_digest: digest, said: said])
+        end
+      end
+    end
+
+    :ok
+  end
+
+  defp hands_over?(%CronSchedule{kind: "schedule", quiet: false, status: status} = schedule)
+       when status != "deleted",
+       do: schedule.reference != @aqua_line and not match?("key:" <> _id, schedule.set_by)
+
+  defp hands_over?(_none), do: false
+
+  # The call a run was made with, none for a run that never started or
+  # whose row is gone, and what it came to: the digest its kept answer is
+  # stored under, or the sentence that says why there is none.
+  # arca:db-raise-ok inside the end's transaction
+  defp came_to(athanor_id, execution_id, came_to) do
+    made_with =
+      if execution_id,
+        do:
+          Arca.Repo.one(
+            from(e in Arca.Schemas.Execution,
+              where: e.id == ^execution_id and e.athanor_id == ^athanor_id,
+              select: {e.reference, e.input_hash}
+            )
+          )
+
+    case came_to do
+      {:failed, sentence} ->
+        {:ok, made_with, {:failed, sentence}}
+
+      :answer ->
+        from(p in Arca.Schemas.ExecutionPayload,
+          where: p.athanor_id == ^athanor_id and p.execution_id == ^execution_id,
+          where: p.kind == "result",
+          order_by: [desc: p.inserted_at],
+          limit: 1,
+          select: p.digest
+        )
+        |> Arca.Repo.one()
+        |> then(&if(&1, do: {:ok, made_with, {:answer, &1}}, else: :none))
+    end
+  end
+
+  @doc """
+  The ends waiting on `instance`'s file for the agent that set their
+  schedule, oldest first, paused schedules' included: the occurrence's
+  `id`, `execution_id` and `said` (why the run gave no answer, none when it
+  gave one), with its schedule's `schedule_id`, `athanor_id`, `user_id`,
+  `name`, `maker`, `thread_id` and `beside`.
+  """
+  @spec waiting_for_agents(Prima.Instance.t()) ::
+          {:ok, [map()]} | {:error, :database_error | :instance_closed}
+  # arca:unscoped-ok an opening's consumer reads what waits across every
+  # athanor, and acts on each under the actor its own row names.
+  def waiting_for_agents(%Prima.Instance{} = instance) do
+    Errors.on_file(instance, "ScheduleOccurrences.waiting_for_agents", fn ->
+      {:ok,
+       waiting()
+       |> where([_o, s], like(s.set_by, "agent:%"))
+       |> select([o, s], %{
+         id: o.id,
+         execution_id: o.execution_id,
+         said: o.said,
+         schedule_id: s.id,
+         athanor_id: s.athanor_id,
+         user_id: s.user_id,
+         name: s.name,
+         maker: s.maker,
+         thread_id: s.thread_id,
+         beside: s.beside
+       })
+       |> Arca.Repo.all()}
+    end)
+  end
+
+  @doc """
+  The ends waiting in the actor's athanor for the person `user_id`, of the
+  schedules they set themself, oldest first: the occurrence's `id`,
+  `execution_id`, `said` (as `waiting_for_agents/1` answers it),
+  `scheduled_for` and `ended_at`, with its schedule's `schedule_id` and
+  `name`. `schedule_id:` narrows it to one schedule. Read only while this
+  server holds its slot, as `recent/2` is.
+  """
+  @spec waiting_for_person(Prima.Actor.t(), String.t(), keyword()) ::
+          {:ok, [map()]}
+          | {:error, :no_athanor | :not_owner | :database_error | :instance_closed}
+  def waiting_for_person(actor, user_id, opts \\ [])
+
+  def waiting_for_person(%Prima.Actor{athanor_id: athanor_id} = actor, user_id, opts)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) do
+    query = persons(waiting(), athanor_id, user_id)
+
+    query =
+      case Keyword.fetch(opts, :schedule_id) do
+        {:ok, id} when is_binary(id) -> where(query, [o], o.schedule_id == ^id)
+        :error -> query
+      end
+
+    Arca.Repo.owned(actor.instance, "ScheduleOccurrences.waiting_for_person", fn ->
+      {:ok,
+       query
+       |> select([o, s], %{
+         id: o.id,
+         execution_id: o.execution_id,
+         said: o.said,
+         scheduled_for: o.scheduled_for,
+         ended_at: o.ended_at,
+         schedule_id: s.id,
+         name: s.name
+       })
+       |> Arca.Repo.all()}
+    end)
+  end
+
+  def waiting_for_person(%Prima.Actor{}, _user_id, _opts), do: {:error, :no_athanor}
+
+  defp waiting do
+    from(o in ScheduleOccurrence,
+      join: s in CronSchedule,
+      on: s.id == o.schedule_id and s.athanor_id == o.athanor_id,
+      where: o.handover == "waiting" and s.status != "deleted",
+      order_by: [asc: o.ended_at, asc: o.id]
+    )
+  end
+
+  defp persons(query, athanor_id, user_id),
+    do:
+      where(
+        query,
+        [o, s],
+        o.athanor_id == ^athanor_id and persons?(s.set_by) and s.user_id == ^user_id
+      )
+
+  @doc """
+  Hold the end `occurrence_id` as handed over, inside the
+  transaction that hands it: the one refused before it is dealt with, and a
+  schedule of one time that stayed only for this end is removed
+  (`Arca.CronSchedule.remove_spent!/2`). Rolls that transaction back, so
+  nothing is handed, as `:end_moved` unless the end still waits, and as
+  `:not_owner` on a server that lost its slot.
+  """
+  @spec handed!(Prima.Actor.t(), String.t()) :: :ok
+  # arca:db-raise-ok a step inside the caller's transaction; a raise rolls it back.
+  def handed!(%Prima.Actor{athanor_id: athanor_id} = actor, occurrence_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(occurrence_id) do
+    Errors.bound!(actor)
+
+    with {:error, reason} <- Arca.CronSchedule.slot_fence(actor.instance),
+         do: Arca.Repo.rollback(reason)
+
+    schedule_id = settle!(athanor_id, occurrence_id, handover: "handed")
+    Arca.CronSchedule.remove_spent!(actor, schedule_id)
+  end
+
+  @doc """
+  The person `user_id` takes the end `occurrence_id` of a schedule they set
+  themself: held as handed (`handed!/2`). Answers its schedule's id, or
+  `:not_found` when no such end waits for them.
+  """
+  @spec take(Prima.Actor.t(), String.t(), String.t()) ::
+          {:ok, String.t()}
+          | {:error, :no_athanor | :not_found | :not_owner | :database_error | :instance_closed}
+  def take(%Prima.Actor{athanor_id: athanor_id} = actor, user_id, occurrence_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) and
+             is_binary(occurrence_id) do
+    Arca.Repo.owned(actor.instance, "ScheduleOccurrences.take", fn ->
+      waiting()
+      |> persons(athanor_id, user_id)
+      |> where([o], o.id == ^occurrence_id)
+      |> select([o], o.schedule_id)
+      |> Arca.Repo.one()
+      |> case do
+        nil ->
+          {:error, :not_found}
+
+        schedule_id ->
+          :ok = handed!(actor, occurrence_id)
+          {:ok, schedule_id}
+      end
+    end)
+  end
+
+  def take(%Prima.Actor{}, _user_id, _occurrence_id), do: {:error, :no_athanor}
+
+  @doc """
+  Record that the end `occurrence_id` reached nobody, for good, and `said`,
+  why: it waits no more, and its schedule reads as failing (`failing/3`)
+  until another end is handed over or its person deals with it. The next
+  run that ends alike has it to hand over again. `:end_moved` when the end
+  no longer waits.
+  """
+  @spec refused(Prima.Actor.t(), String.t(), String.t()) ::
+          :ok
+          | {:error, :no_athanor | :end_moved | :not_owner | :database_error | :instance_closed}
+  def refused(%Prima.Actor{athanor_id: athanor_id} = actor, occurrence_id, said)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(occurrence_id) and
+             is_binary(said) do
+    Arca.Repo.owned(actor.instance, "ScheduleOccurrences.refused", fn ->
+      _schedule_id = settle!(athanor_id, occurrence_id, handover: "refused", said: said)
+      {:ok, :refused}
+    end)
+    |> case do
+      {:ok, :refused} -> :ok
+      {:error, _reason} = unsaid -> unsaid
+    end
+  end
+
+  def refused(%Prima.Actor{}, _occurrence_id, _said), do: {:error, :no_athanor}
+
+  # The end that waits, settled as `set` says, and the one that stood so
+  # before it, and any refused, let go. Answers the schedule's id.
+  # arca:db-raise-ok inside the caller's transaction
+  defp settle!(athanor_id, occurrence_id, [{:handover, handover} | _] = set) do
+    of = from(o in ScheduleOccurrence, where: o.athanor_id == ^athanor_id)
+    waits = from(o in of, where: o.id == ^occurrence_id and o.handover == "waiting")
+
+    case Arca.Repo.one(from(o in waits, select: o.schedule_id)) do
+      nil ->
+        Arca.Repo.rollback(:end_moved)
+
+      schedule_id ->
+        from(o in of,
+          where: o.schedule_id == ^schedule_id and o.handover in ^["refused", handover]
+        )
+        |> Arca.Repo.update_all(set: [handover: nil])
+
+        {1, _rows} = Arca.Repo.update_all(waits, set: set)
+        schedule_id
+    end
+  end
+
+  @doc """
+  Why the end of each schedule in `schedule_ids` that reached nobody did not
+  (`refused/3`), by the schedule's id, within the actor's athanor.
+  """
+  @spec refusals(Prima.Actor.t(), [String.t()]) ::
+          {:ok, %{String.t() => String.t()}}
+          | {:error, :no_athanor | :database_error | :instance_closed}
+  def refusals(%Prima.Actor{athanor_id: athanor_id} = actor, schedule_ids)
+      when is_binary(athanor_id) and athanor_id != "" and is_list(schedule_ids) do
+    Errors.on_file(actor, "ScheduleOccurrences.refusals", fn ->
+      {:ok,
+       from(o in ScheduleOccurrence,
+         where: o.athanor_id == ^athanor_id and o.schedule_id in ^schedule_ids,
+         where: o.handover == "refused",
+         select: {o.schedule_id, o.said}
+       )
+       |> Arca.Repo.all()
+       |> Map.new()}
+    end)
+  end
+
+  def refusals(%Prima.Actor{}, _schedule_ids), do: {:error, :no_athanor}
+
+  @doc false
+  # Let go of the end of `schedule_id` that waits and of one refused: a
+  # delete, or an edit that makes them stale, does this in its write's
+  # transaction.
+  @spec drop!(Prima.Actor.t(), String.t()) :: :ok
+  # arca:db-raise-ok inside the caller's transaction
+  def drop!(%Prima.Actor{athanor_id: athanor_id} = actor, schedule_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(schedule_id) do
+    Errors.bound!(actor)
+
+    from(o in ScheduleOccurrence,
+      where: o.athanor_id == ^athanor_id and o.schedule_id == ^schedule_id,
+      where: o.handover in ["waiting", "refused"]
+    )
+    |> Arca.Repo.update_all(set: [handover: nil])
+
+    :ok
+  end
+
+  @doc false
+  # Whether an end of `schedule` still waits to be handed over or was refused.
+  @spec kept?(CronSchedule.t()) :: boolean()
+  # arca:db-raise-ok inside the caller's transaction
+  def kept?(%CronSchedule{id: id, athanor_id: athanor_id}) do
+    Arca.Repo.exists?(
+      from(o in ScheduleOccurrence,
+        where: o.athanor_id == ^athanor_id and o.schedule_id == ^id,
+        where: o.handover in ["waiting", "refused"]
+      )
+    )
+  end
 
   @doc """
   What a server may take over on `instance`'s file: the occurrences

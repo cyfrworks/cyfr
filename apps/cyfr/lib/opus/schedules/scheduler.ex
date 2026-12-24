@@ -34,8 +34,8 @@ defmodule Opus.Schedules.Scheduler do
   The occurrence row is then the run's record — `started` by the
   execution's own admission (`Arca.Execution.admit/2` moves it inside
   the transaction that admits the row), `completed` or `failed` when the
-  run answers, `uncertain` when the runner died with a started
-  execution. A schedule's `concurrency` decides overlap: `forbid` leaves
+  run answers, `uncertain` when the runner died and the execution it
+  started does not say it completed. A schedule's `concurrency` decides overlap: `forbid` leaves
   a due occurrence unclaimed while another is open and checks again
   shortly; `allow` claims it regardless.
 
@@ -45,8 +45,9 @@ defmodule Opus.Schedules.Scheduler do
   (`Arca.ControlPlane.live_member?/1`) or that were claimed more than two ticks ago, and the
   re-run is admitted by a compare-and-set on the occurrence, so two
   recoverers produce one re-run. An occurrence claimed and never invoked
-  runs once, a started one whose execution ended or was swept while the
-  occurrence stayed open is `uncertain`.
+  runs once, and a started one whose execution ended or was swept while
+  the occurrence stayed open ends as that execution's row and kept answer
+  say (`kept_end/4`), else `uncertain`.
 
   A due time the CYFR missed is handled by the schedule's declared
   `missed_runs`. A due time is missed when, at claim, it is older than the
@@ -93,8 +94,8 @@ defmodule Opus.Schedules.Scheduler do
       decision this scheduler opened is still closed with the run's answer,
       and nothing else is written, recorded, published or announced.
     * An end refused `:not_owner` found this opening's lease taken over,
-      in the end's own transaction: it moved nothing and recorded no
-      news, the decision this scheduler opened is still closed with the
+      in the end's own transaction: it moved nothing and left nothing
+      waiting, the decision this scheduler opened is still closed with the
       run's answer, nothing else is written, recorded, published or
       announced, and the occurrence is left to recovery.
 
@@ -137,8 +138,8 @@ defmodule Opus.Schedules.Scheduler do
   seen it so for two ticks on its monotonic clock: a run's own task has at
   least those two ticks after its execution closes to end its occurrence,
   on this scheduler's pass or another opening's, and no wall clock enters
-  the decision; a task slower than that loses its end to recovery as
-  `uncertain`. One whose claimant is no live opening is ended as soon as
+  the decision; a task slower than that loses its end to recovery, which
+  writes it from the run's own row and kept answer (`kept_end/4`). One whose claimant is no live opening is ended as soon as
   its execution has. That includes a task whose lease lapsed with no
   successor before it ended its occurrence: a recovery pass may end it first,
   and the task's own end then answers `:stale`, the stale owner's window,
@@ -173,6 +174,21 @@ defmodule Opus.Schedules.Scheduler do
   (`Aqua.ScheduleTurns`), whose start moves the occurrence to `started`
   under the turn (`turn_id`). A recovered claim of such a row is woken
   again, never run here.
+
+  ## Whose end it is
+
+  A run's end is for whoever set the schedule. The end's
+  transaction leaves it waiting on the occurrence
+  (`Arca.ScheduleOccurrences.awaits!/3`): the answer, when there is one
+  (`Opus.Schedules.Answer.none?/1`), or the sentence the schedule keeps of
+  a run that gave none. This module hands it to nobody and words nothing of
+  it: once it committed it says that something waits, on
+  `Cyfr.Bus.schedule_turns/0` for an agent's and by the end's own event for
+  a person's, and that one's module takes it from there
+  (`Aqua.ScheduleTurns`, `PrismWeb.SystemLayer`), telling this one how that
+  went (`handed/2`, `refused/4`).
+
+  ## A line's end
 
   Its end is `end_turn/4`, this module's one public end of an occurrence
   besides `complete/5`, which Aqua reaches through the execution domain's
@@ -219,7 +235,7 @@ defmodule Opus.Schedules.Scheduler do
   alias Cyfr.Bus.{FeedPublished, ScheduleTurnDue}
   alias Opus.Schedules.Changes
   alias Opus.Schedules.Cron
-  alias Opus.Schedules.News
+  alias Opus.Schedules.Answer
 
   @db_errors Arca.Repo.Errors.db_errors()
 
@@ -1078,8 +1094,8 @@ defmodule Opus.Schedules.Scheduler do
     do: recheck_later(instance, schedule_id, recover_later(state, instance))
 
   # What an opening that is no longer live left open: a claimed occurrence
-  # was never invoked and runs once; a started one whose execution is gone
-  # is uncertain. A live opening's fresh claim is not here to be taken — the cutoff
+  # was never invoked and runs once; a started one whose execution
+  # ended is ended (`recovered_end/2`). A live opening's fresh claim is not here to be taken — the cutoff
   # is the store's clock less two of this scheduler's own ticks, so only a
   # claimant whose lease is no longer live or that stopped making progress
   # is recovered.
@@ -1156,23 +1172,25 @@ defmodule Opus.Schedules.Scheduler do
   defp recovered_end(instance, occurrence) do
     actor = Prima.Actor.in_athanor(instance, occurrence.athanor_id)
 
-    with {:ok, run, {state, reason, news}} <- left_end(actor, occurrence) do
+    with {:ok, run, {state, reason, answer?}} <- left_end(actor, occurrence) do
       Logger.warning(
         "[Opus.Schedules.Scheduler] occurrence #{occurrence.id} of #{occurrence.schedule_id} started " <>
           "and its run ended without it: #{state}"
       )
 
-      end_occurrence(instance, occurrence, occurrence.claimed_by, run, state, reason, news: news)
+      end_occurrence(instance, occurrence, occurrence.claimed_by, run, state, reason,
+        answer?: answer?
+      )
     end
   end
 
   defp left_end(actor, %{turn_id: turn_id}) when is_binary(turn_id) do
     with {:ok, state} <- turn_state(actor, turn_id),
-         do: {:ok, {:turn, turn_id}, {state, nil, nil}}
+         do: {:ok, {:turn, turn_id}, {state, nil, false}}
   end
 
   defp left_end(actor, %{execution_id: run, schedule_id: schedule_id}) do
-    with {:ok, ended} <- kept_end(actor, schedule_id, run, {"uncertain", nil, nil}),
+    with {:ok, ended} <- kept_end(actor, schedule_id, run, {"uncertain", nil, false}),
          do: {:ok, run, ended}
   end
 
@@ -1822,7 +1840,6 @@ defmodule Opus.Schedules.Scheduler do
         class: :background,
         retention_class: "schedule"
       )
-      |> answered(Sanctum.Context.actor(ctx), schedule)
 
     duration_ms =
       System.convert_time_unit(System.monotonic_time() - start_native, :native, :millisecond)
@@ -1839,14 +1856,14 @@ defmodule Opus.Schedules.Scheduler do
 
           feed_completed(schedule, occurrence, ctx, feed, result.output, fired)
 
-        {:ok, %{output: output, news: news}} ->
+        {:ok, %{output: output}} ->
           closed = %{
             result: {:ok, output},
             duration_ms: duration_ms,
             routed_to: Opus.service()
           }
 
-          case complete(ctx.instance, occurrence, execution_id, news, %{
+          case complete(ctx.instance, occurrence, execution_id, not Answer.none?(output), %{
                  request_id: request_id,
                  duration_ms: duration_ms
                }) do
@@ -1857,7 +1874,7 @@ defmodule Opus.Schedules.Scheduler do
 
             {:error, :not_owner} ->
               # This opening's lease was taken over: the end moved nothing
-              # and recorded no news, this fire's decision is still
+              # and left nothing waiting, this fire's decision is still
               # closed, and the occurrence is left to recovery.
               Sanctum.Decisions.close(ctx, call_id, closed)
               left_to_recovery()
@@ -2052,48 +2069,21 @@ defmodule Opus.Schedules.Scheduler do
     end
   end
 
-  # A run's answer in hand, as it ends its occurrence.
-  defp answered({:ok, %{output: output} = result}, actor, schedule) do
-    now = with {:ok, now} <- CronSchedule.get(actor, schedule.id), do: now, else: (_ -> schedule)
-
-    case answer_end(output, now) do
-      {"completed", nil, news} -> {:ok, Map.put(result, :news, news)}
-      {"failed", said, nil} -> {:error, said}
-    end
-  end
-
-  defp answered(refused, _actor, _schedule), do: refused
-
-  # How an answer ends its run's occurrence: `{state, reason, news}`. A
-  # schedule that waits for news is told so by its reagent's answer, and an
-  # error in its place (`Opus.Schedules.News.read/1`) is a fire that failed:
-  # its person waits for a word that would never come. Any other schedule's
-  # answer is the run's result, whatever its case.
-  defp answer_end(output, %{wake: true}) do
-    case News.read(output) do
-      {:ok, news} -> {"completed", nil, news}
-      {:error, said} -> {"failed", said, nil}
-    end
-  end
-
-  defp answer_end(_output, _schedule), do: {"completed", nil, nil}
-
-  # The same end from the answer kept of a waking schedule's run that
-  # completed with nothing left to end its occurrence, else `unknown`: a run
-  # that did not complete, an answer that is gone or damaged, a schedule
-  # that waits for none. One that cannot be read just now is refused
-  # `:answer_unread`. Read before the end's transaction, which waits on no
-  # storage.
+  # How a run nothing was left to end ends its occurrence, `{state, reason,
+  # answer?}`: a schedule's run whose row says it completed as its own task
+  # would have ended it, with whether the answer kept of it is one, and any
+  # other, a feed's included, whose result nothing accepted, as `unknown`.
+  # An answer that cannot be read just now is refused `:answer_unread`. Read
+  # before the end's transaction, which waits on no storage.
   defp kept_end(actor, schedule_id, run, unknown) when is_binary(run) do
-    with {:ok, %{wake: true} = schedule} <- CronSchedule.get(actor, schedule_id),
+    with {:ok, %{kind: "schedule"}} <- CronSchedule.get(actor, schedule_id),
          %{status: "completed"} <- Arca.Execution.get_tenant(actor, run),
-         {:ok, _row, bytes} <- Arca.ExecutionPayloads.get(actor, run, "result"),
-         {:ok, output} <- Prima.Json.decode(bytes) do
-      {:ok, answer_end(output, schedule)}
+         {:ok, ended} <- Answer.of(actor, %{execution_id: run, said: nil}) do
+      {:ok, {"completed", nil, ended != :gone and not Answer.none?(ended)}}
     else
-      {:error, gone} when gone in [:not_found, :payload_corrupt, :invalid_json] -> {:ok, unknown}
+      {:error, :not_found} -> {:ok, unknown}
       {:error, _unread} -> {:error, :answer_unread}
-      _no_answer_waited_for -> {:ok, unknown}
+      _not_completed -> {:ok, unknown}
     end
   end
 
@@ -2104,11 +2094,11 @@ defmodule Opus.Schedules.Scheduler do
   # started. `:stale` is logged once here, and its caller writes nothing
   # further.
   @doc false
-  # A completed run's end of its occurrence, `claimed_by` this opening, with
-  # the news it found, or nil, and `fired`, what its fire knows of it.
-  @spec complete(Prima.Instance.t(), map(), String.t(), String.t() | nil, map()) ::
+  # A completed run's end of its occurrence, `claimed_by` this opening:
+  # whether it gave an answer, and `fired`, what its fire knows of it.
+  @spec complete(Prima.Instance.t(), map(), String.t(), boolean(), map()) ::
           {:ok, 1} | {:error, :stale | :not_owner | :no_athanor | :database_error | term()}
-  def complete(%Prima.Instance{} = instance, occurrence, execution_id, news, fired \\ %{}) do
+  def complete(%Prima.Instance{} = instance, occurrence, execution_id, answer?, fired \\ %{}) do
     end_occurrence(
       instance,
       occurrence,
@@ -2116,40 +2106,47 @@ defmodule Opus.Schedules.Scheduler do
       execution_id,
       "completed",
       nil,
-      news: news,
+      answer?: answer?,
       fired: fired
     )
   end
 
   @doc """
-  Announce the schedule whose waiting news was just told
-  (`Arca.CronSchedule.told!/2`): as it now stands, or removed when it was
-  of one time, and no longer among what its person has to look at for news
-  told nobody before.
+  Announce the schedule whose waiting end was just handed over
+  (`Arca.ScheduleOccurrences.handed!/2`): as it now stands, or removed when
+  it was of one time, and what of it still waits for its person.
   """
-  @spec news_told(Prima.Actor.t(), String.t()) :: :ok
-  def news_told(%Prima.Actor{} = actor, schedule_id) do
+  @spec handed(Prima.Actor.t(), String.t()) :: :ok
+  def handed(%Prima.Actor{} = actor, schedule_id) do
     with {:ok, %{status: status} = row} when status != "deleted" <- announced(actor, schedule_id),
-         do: Changes.settled(actor, row)
+         do: Changes.waits(actor, row)
 
     :ok
   end
 
   @doc """
-  Say on its schedule that the `news` it had waiting was told nobody, for
-  the `reason` given, as a failed run is said: on the row
-  (`Arca.CronSchedule.news_refused/4`) and, only once that is written, in
-  its person's notices. The next run that finds it has it to tell again.
+  The person `user_id` takes the end that waits for them on a schedule they
+  set themself (`Arca.ScheduleOccurrences.take/3`), which is announced
+  (`handed/2`).
   """
-  @spec news_refused(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
-          :ok | {:error, term()}
-  def news_refused(%Prima.Actor{} = actor, schedule_id, news, reason) do
-    said = "Its news was told nobody: " <> reason
+  @spec take(Prima.Actor.t(), String.t(), String.t()) :: :ok | {:error, term()}
+  def take(%Prima.Actor{} = actor, user_id, occurrence_id) do
+    with {:ok, schedule_id} <- ScheduleOccurrences.take(actor, user_id, occurrence_id),
+         do: handed(actor, schedule_id)
+  end
 
-    with {:ok, schedule} <- CronSchedule.news_refused(actor, schedule_id, news, said) do
-      Changes.changed(actor, schedule_id)
-      emit_schedule_failed(schedule, context_of(actor.instance, schedule), said)
-    end
+  @doc """
+  Record that the waiting end `occurrence_id` reached nobody, for good, and
+  `said`, a sentence saying why (`Arca.ScheduleOccurrences.refused/3`), and,
+  only once that is written, say it in its schedule's person's notices as a
+  failed run is said. The next run that ends alike has it to hand over
+  again.
+  """
+  @spec refused(Prima.Actor.t(), String.t(), String.t(), String.t()) :: :ok | {:error, term()}
+  def refused(%Prima.Actor{} = actor, schedule_id, occurrence_id, said) do
+    with :ok <- ScheduleOccurrences.refused(actor, occurrence_id, said),
+         {:ok, schedule} <- announced(actor, schedule_id),
+         do: emit_schedule_failed(schedule, context_of(actor.instance, schedule), said)
   end
 
   @doc """
@@ -2287,9 +2284,9 @@ defmodule Opus.Schedules.Scheduler do
 
     instance = task.ctx.instance
     actor = Prima.Actor.in_athanor(instance, task.athanor_id)
-    dead = {:dead, Sanctum.Refusals.render(reason), nil}
+    dead = {:dead, Sanctum.Refusals.render(reason), false}
 
-    with {:ok, {state, reason, news}} <- kept_end(actor, schedule_id, task.execution_id, dead) do
+    with {:ok, {state, reason, answer?}} <- kept_end(actor, schedule_id, task.execution_id, dead) do
       end_occurrence(
         instance,
         %{
@@ -2302,7 +2299,7 @@ defmodule Opus.Schedules.Scheduler do
         task.execution_id,
         state,
         reason,
-        news: news
+        answer?: answer?
       )
     end
   end
@@ -2316,7 +2313,7 @@ defmodule Opus.Schedules.Scheduler do
   # the occurrence open for the next recovery pass. The summary is read
   # there from the outcome the run's row stores (`summary/3`); `reason` is
   # the caller's, for a run that never started or a result refused after
-  # its run; `news:` is what a completed one found and `fired:` what the
+  # its run; `answer?:` says a completed one gave an answer and `fired:` what the
   # fire that ran it knows (its `request_id` and `duration_ms`), which a
   # recovery does not. `run` is the
   # occurrence's run: an execution's id, an Aqua
@@ -2332,12 +2329,11 @@ defmodule Opus.Schedules.Scheduler do
 
   defp end_occurrence(instance, occurrence, claimed_by, run, state, reason, opts) do
     actor = Prima.Actor.in_athanor(instance, occurrence.athanor_id)
-    news = opts[:news]
 
     said =
       if is_nil(reason) or is_binary(reason), do: reason, else: Sanctum.Refusals.render(reason)
 
-    also = &summary(instance, &1, said, news)
+    also = &summary(instance, &1, said, opts[:answer?] == true)
 
     ended =
       case state do
@@ -2353,7 +2349,9 @@ defmodule Opus.Schedules.Scheduler do
          {:ok, schedule} <- announced(actor, occurrence.schedule_id) do
       said_ended(schedule, instance, occurrence, run, state, reason, opts[:fired] || %{})
 
-      if news != nil and schedule.news == news,
+      # An agent's consumer reads what waits, and finds nothing when this
+      # end left nothing; a person's screens hear the event above.
+      if Arca.CronSchedule.agents?(schedule),
         do:
           Cyfr.Bus.broadcast_global(
             instance,
@@ -2399,7 +2397,7 @@ defmodule Opus.Schedules.Scheduler do
   end
 
   # A once schedule is removed by its occurrence's end (the summary's
-  # write, `Arca.CronSchedule.record_run/4`), which is announced as its
+  # write, `Arca.CronSchedule.record_run/3`), which is announced as its
   # removal; any other end as a change. A once schedule the person deleted
   # while its turn ran is announced removed a second time, which a reader
   # takes as the removal it already has.
@@ -2417,20 +2415,23 @@ defmodule Opus.Schedules.Scheduler do
 
   # The schedule's summary of an occurrence that just ended, inside its
   # end's transaction: a completed run is the last run; anything else is
-  # what `said/3` reads from the run's row. A summary refused rolls the
-  # end back, and says so to the operator.
-  defp summary(instance, occurrence, reason, news) do
+  # what `said/3` reads from the run's row. What the end came to is first
+  # left for whoever set the schedule, which a schedule of one time then stays
+  # for. A summary refused rolls the end back, and says so to the operator.
+  defp summary(instance, occurrence, reason, answer?) do
     actor = Prima.Actor.in_athanor(instance, occurrence.athanor_id)
+    said = said(actor, occurrence, reason)
+
+    case said do
+      :completed when answer? -> ScheduleOccurrences.awaits!(actor, occurrence, :answer)
+      :completed -> :ok
+      sentence -> ScheduleOccurrences.awaits!(actor, occurrence, {:failed, sentence})
+    end
 
     written =
-      case said(actor, occurrence, reason) do
+      case said do
         :completed ->
-          CronSchedule.record_run(
-            actor,
-            occurrence.schedule_id,
-            occurrence.execution_id,
-            news
-          )
+          CronSchedule.record_run(actor, occurrence.schedule_id, occurrence.execution_id)
 
         sentence ->
           CronSchedule.record_error(actor, occurrence.schedule_id, sentence, occurrence.id)

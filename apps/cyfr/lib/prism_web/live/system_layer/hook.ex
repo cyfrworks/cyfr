@@ -28,6 +28,9 @@ defmodule PrismWeb.SystemLayer.Hook do
   back as `{:system_layer_ask, event, params}`, the event and params the
   view named as it asked, and runs as that event (`handle_event/3`).
 
+  A page a card opens (`{:system_layer_page, path}`) is moved to from
+  here, once the card is put away.
+
   A page that lost its connection and came back takes up the changes it
   still waits on (`PrismWeb.SystemLayer.returned/1`) as it mounts.
 
@@ -120,6 +123,13 @@ defmodule PrismWeb.SystemLayer.Hook do
       {:reply, _reply, socket} -> {:halt, socket}
     end
   end
+
+  defp on_info({:system_layer_page, path}, socket),
+    do:
+      {:halt,
+       LiveView.push_navigate(socket,
+         to: PrismWeb.Focus.path(socket.assigns[:athanor_route], path)
+       )}
 
   defp on_info({:system_layer_away, page}, socket),
     do: {:halt, SystemLayer.away(socket, page)}

@@ -2657,7 +2657,7 @@ defmodule Aqua.Providers.Thread do
       message: message.id,
       seq: message.seq,
       by: said_by(message),
-      outside: Aqua.Reader.news_of(message) != nil,
+      outside: Aqua.Reader.schedule_of(message) != nil,
       at: message.inserted_at,
       snippet: snippet(message.content || "", needle)
     }
@@ -3047,10 +3047,10 @@ defmodule Aqua.Providers.Thread do
   defp cursor([]), do: nil
   defp cursor(rows), do: rows |> List.last() |> Map.get(:seq)
 
-  # Whose words a post holds: a schedule's news is the schedule's, never
+  # Whose words a post holds: what a schedule's run came to is the schedule's, never
   # the person's it was sent for.
   defp said_by(msg) do
-    case Aqua.Reader.news_of(msg) do
+    case Aqua.Reader.schedule_of(msg) do
       nil -> msg.sent_by
       schedule -> "the schedule \"#{schedule}\""
     end
@@ -3065,7 +3065,7 @@ defmodule Aqua.Providers.Thread do
       content: msg.content,
       status: msg.status,
       sent_by: said_by(msg),
-      outside: Aqua.Reader.news_of(msg) != nil,
+      outside: Aqua.Reader.schedule_of(msg) != nil,
       reply_to: msg.reply_to,
       outcome: msg.outcome,
       workspace: msg.workspace_id,
