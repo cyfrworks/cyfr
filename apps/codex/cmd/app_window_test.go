@@ -118,29 +118,35 @@ func TestThePressStartsTheUpdateToTheReleaseShown(t *testing.T) {
 	}
 }
 
-// Where this computer's own CYFR cannot go on to the release, the app says
-// so and asks before it goes there alone, whichever CYFR is open in it, with
-// why as the details; where it can, a press goes on.
-func TestThePressAsksWhereThisComputersCYFRCannotGoOn(t *testing.T) {
-	newAppScenario(t, "0.9.0", "0.10.0", "0.9.0")
+// Where this computer's own CYFR cannot go on to the release, or that cannot
+// be told, the app stays too, whichever CYFR is open in it: refused with why
+// as the details, before the command that would need the person's password is
+// offered. Where it can, a press goes on.
+func TestThePressLeavesTheAppWhereThisComputersCYFRCannotGoOn(t *testing.T) {
+	a := newAppScenario(t, "0.9.0", "0.10.0", "0.9.0")
+	a.machine.administrator = []string{"sudo"}
 	own := cyfrFolderOf(t, "cyfr:0.9.0")
-	run := desktop.UpdatePlan{Step: desktop.StepApp, Target: "0.10.0", Args: []string{"update", "--version", "0.10.0"}}
-	asks := run
-	asks.Title = "Update the app to 0.10.0?"
-	asks.Says = []string{"The CYFR on this computer cannot go on to 0.10.0. It stays on its release and works as it did."}
-	asks.Details = "There is no upgrade path."
-	for name, project := range map[string]string{"its own open": own, "another open": ""} {
-		t.Setenv(folderVar, own)
-		log := standInSelf(t, "echo 'There is no upgrade path.'\n")
-		if p := windowOffer(t.Context(), desktop.StepApp, "0.10.0", project); !reflect.DeepEqual(p, asks) {
-			t.Errorf("%s: offered %+v, want %+v", name, p, asks)
-		}
-		if ran := read(t, log); ran != own+"|update --version 0.10.0 --goes-on\n" {
-			t.Errorf("%s: the app's cyfr ran %q", name, ran)
-		}
-		standInSelf(t, "")
-		if p := windowOffer(t.Context(), desktop.StepApp, "0.10.0", project); !reflect.DeepEqual(p, run) {
-			t.Errorf("%s: a CYFR that can go on is offered %+v", name, p)
+	t.Setenv(folderVar, own)
+	for script, want := range map[string]desktop.UpdatePlan{
+		"echo 'There is no upgrade path.'\n": {Refused: "The app stays: the CYFR on this computer cannot go on to 0.10.0. Details says why.", Details: "There is no upgrade path."},
+		"echo 'Error: docker does not answer' >&2\nexit 1\n": {Refused: "The app stays: whether the CYFR on this computer can go on to 0.10.0 could not be told. Details says why.",
+			Details: "docker does not answer"},
+	} {
+		for name, project := range map[string]string{"its own open": own, "another open": ""} {
+			a.log, a.road.elevateErr = nil, errors.New("refused")
+			log := standInSelf(t, script)
+			if p := windowOffer(t.Context(), desktop.StepApp, "0.10.0", project); !reflect.DeepEqual(p, want) || len(a.log) != 0 {
+				t.Errorf("%s: offered %+v, want %+v, the road asked %q", name, p, want, a.log)
+			}
+			if ran := read(t, log); ran != own+"|update --version 0.10.0 --goes-on\n" {
+				t.Errorf("%s: the app's cyfr ran %q", name, ran)
+			}
+			standInSelf(t, "")
+			a.road.elevateErr = nil
+			run := desktop.UpdatePlan{Step: desktop.StepApp, Target: "0.10.0", Args: []string{"update", "--version", "0.10.0"}}
+			if p := windowOffer(t.Context(), desktop.StepApp, "0.10.0", project); !reflect.DeepEqual(p, run) {
+				t.Errorf("%s: a CYFR that can go on is offered %+v", name, p)
+			}
 		}
 	}
 }
@@ -159,6 +165,7 @@ func TestWhereTheRunWouldRefuseThePersonGetsTheCommand(t *testing.T) {
 		{"darwin", nil, desktop.UpdatePlan{Says: []string{"This account may not change the app. Run this in a terminal:"}, Terminal: "sudo cyfr update --version 0.10.0"}},
 	} {
 		a := newAppScenario(t, "0.9.0", "0.10.0", "0.9.0")
+		t.Setenv(folderVar, t.TempDir()) // no CYFR here to ask
 		a.machine.system, a.machine.administrator = c.system, c.groups
 		a.road.elevateErr = errors.New("refused")
 		p := windowOffer(context.Background(), desktop.StepApp, "0.10.0", "")
@@ -171,6 +178,7 @@ func TestWhereTheRunWouldRefuseThePersonGetsTheCommand(t *testing.T) {
 // A Homebrew install's app is updated by brew, never by the system's road.
 func TestTheCaskInstallIsUpdatedByBrew(t *testing.T) {
 	a := newAppScenario(t, "0.9.0", "0.10.0", "0.9.0")
+	t.Setenv(folderVar, t.TempDir()) // no CYFR here to ask
 	caskInstalled = func() bool { return true }
 	if p := windowOffer(context.Background(), desktop.StepApp, "0.10.0", ""); p.Step != desktop.StepApp || len(a.log) != 0 {
 		t.Fatalf("offered %+v, the system's road asked %q", p, a.log)

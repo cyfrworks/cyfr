@@ -250,7 +250,7 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) erro
 	switch {
 	case o.goesOn:
 		var cannot noWay
-		err := goesOn(ctx, io.Discard, o.version)
+		err := goesOn(ctx, io.Discard, o.version, false)
 		if errors.As(err, &cannot) {
 			fmt.Fprintln(out, cannot)
 			return nil
@@ -276,15 +276,15 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) erro
 		if writesTheRecord(out) {
 			return updateAppAlone(ctx, out, o)
 		}
-		finished, err := updateProgram(ctx, out, o)
-		if err != nil && ctx.Err() == nil && folderHoldsCYFR() {
-			// A refusal of the program step leaves no device setting the
-			// stack refuses to start with (emptyStrayDevices), as the home
-			// step's own refusals do; an interrupt changes nothing.
-			if _, emptyErr := emptyStrayDevices(out, o, machineDevices(), nothingWasChanged.nothing); emptyErr != nil {
-				return errors.Join(err, emptyErr)
+		if folderHoldsCYFR() {
+			// Whatever the program step is then refused, it leaves no device
+			// setting the stack refuses to start with, as the home step does.
+			var err error
+			if o.emptied, err = emptyStrayDevices(out, o, machineDevices(), nothingWasChanged.nothing); err != nil {
+				return err
 			}
 		}
+		finished, err := updateProgram(ctx, out, o)
 		if finished || err != nil {
 			return err
 		}
@@ -335,7 +335,7 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 	if err != nil {
 		return err
 	}
-	u.emptied = emptied
+	u.emptied = emptied || o.emptied
 	if !release.IsVersion(v) {
 		return errors.New("This cyfr is a development build, which has no signed release to install; run 'cyfr update' with a released cyfr")
 	}
@@ -454,12 +454,13 @@ func unasked(ctx context.Context, o updateOptions, v string) error {
 // before the update replaces anything, this program and the app as much as
 // CYFR: the refusal its home step would end on (readSchema), nil where it can
 // or the folder holds none. A CYFR on a newer release is not refused here:
-// its own older cyfr is put back this way.
-func goesOn(ctx context.Context, out io.Writer, target string) error {
+// its own older cyfr is put back this way. emptied is whether the update has
+// emptied a device setting already, which the refusal says.
+func goesOn(ctx context.Context, out io.Writer, target string, emptied bool) error {
 	if !folderHoldsCYFR() {
 		return nil
 	}
-	u := &updater{ctx: ctx, command: "update", version: target, out: out, errOut: io.Discard}
+	u := &updater{ctx: ctx, command: "update", version: target, out: out, errOut: io.Discard, emptied: emptied}
 	return u.readSchema(composeCyfrImage("docker-compose.yml"))
 }
 
@@ -2765,8 +2766,8 @@ func (u *updater) revertScaffold(reason error) error {
 // --force, which brings no manifest. A cyfr that runs
 // is asked itself, whatever image, the one docker-compose.yml names, says.
 // With none running, nothing is read where there is no database yet
-// (noDatabase), or where image is this release's own or none: those are an
-// install and a repair to finish. Every other start leaves the refusal to the
+// (noDatabase), or where image is this cyfr's own release's or none: those are
+// an install and a repair to finish. Every other start leaves the refusal to the
 // release's own boot, which changes nothing in the database.
 //
 // It runs before the offer, the lock and everything the lock brings: the
@@ -2788,7 +2789,8 @@ func (u *updater) readSchema(image string) error {
 	_, named, _ := splitImageReference(image)
 	ctx, cancel := context.WithTimeout(u.ctx, composeRunTimeout)
 	defer cancel()
-	output, err := readRunningSchema(ctx, image, named == u.version)
+	// Of another release than this cyfr's (goesOn) the file alone is no word.
+	output, err := readRunningSchema(ctx, image, named == u.version && u.version == version.Version)
 	if errors.Is(err, errNothingToAsk) {
 		u.leaving = named
 		return nil
@@ -2818,18 +2820,19 @@ func (u *updater) readSchema(image string) error {
 	}
 	u.leaving, err = markedLine(output, "CYFR_RELEASE=")
 	if schema != u.manifest.SchemaFingerprint {
-		keep := " To keep it, put its own cyfr back: run 'cyfr update --version' with the release it runs."
-		if release.IsVersion(u.leaving) {
-			keep = " To keep it, put its own cyfr back: run 'cyfr update --version " + u.leaving + "'"
-			if release.IsVersion(named) && named != u.leaving {
+		keep := ""
+		// Where this cyfr is its own there is nothing to put back.
+		if u.leaving != version.Version {
+			own := u.leaving
+			if !release.IsVersion(own) {
+				own = "<its release>"
+			}
+			keep = " To keep it, put its own cyfr back: run '" + putBack(own) + "'"
+			if release.IsVersion(u.leaving) && release.IsVersion(named) && named != u.leaving {
 				// Its own cyfr update takes the file's word and refuses.
 				keep += ", then 'cyfr up --force'"
 			}
 			keep += "."
-		}
-		if u.leaving == version.Version {
-			// This cyfr is its own.
-			keep = ""
 		}
 		return noWay{fmt.Errorf("%s, so %s.\nThis CYFR works as it did.%s\nThe files in it are on its Files page: download the ones you want before you start over.\n%s", schemasDiffer(schema, "release "+u.version, u.manifest.SchemaFingerprint), u.unchanged(nothingWasStopped), keep, startOver(u.version))}
 	}
@@ -2843,6 +2846,16 @@ func (u *updater) readSchema(image string) error {
 // the one rel, a release as a sentence names it, runs on.
 func schemasDiffer(built, rel, wants string) string {
 	return fmt.Sprintf("This CYFR's database was built from schema %s, and %s runs only on a database built from schema %s: there is no upgrade path between them", shortFingerprint(built), rel, shortFingerprint(wants))
+}
+
+// putBack is the command that puts release rel's cyfr in this one's place:
+// its own update, or the install script where Homebrew installed it, which
+// installs only the release its tap names (caskRoad).
+func putBack(rel string) string {
+	if caskInstalled() {
+		return installScript + " | CYFR_VERSION=" + rel + " sh"
+	}
+	return "cyfr update --version " + rel
 }
 
 // startOver is how a person starts over on release rel.
@@ -2876,9 +2889,9 @@ var errNothingToAsk = errors.New("no cyfr is there to ask its schema")
 // readRunningSchema answers schemaExpr's output from this directory's
 // cyfr: through its running container, found by the compose project's
 // labels, or, with none running, offline from image, the image its compose
-// file names, unless it is own, this release's, there is none, or there is no
-// database (errNothingToAsk). An own cyfr that runs and does not answer has
-// nothing to say against its release either.
+// file names, unless it is own, this cyfr's release's, there is none, or there
+// is no database (errNothingToAsk). An own cyfr that runs and does not answer
+// has nothing to say against its release either.
 func readRunningSchema(ctx context.Context, image string, own bool) (string, error) {
 	project := access.ProjectName(".")
 	ids, err := schemaDocker(ctx, nil, "ps", "-q", "--filter", "label=com.docker.compose.project="+project, "--filter", "label=com.docker.compose.service=cyfr", "--filter", "status=running")

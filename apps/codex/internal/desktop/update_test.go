@@ -378,29 +378,6 @@ func TestTheAppsUpdateAndTheCYFRsAreNeverOnePress(t *testing.T) {
 	}
 }
 
-// An update of the app that has something to say first is asked: the press
-// starts nothing, and the yes to the question shown starts it once.
-func TestAnUpdateOfTheAppWithAQuestionWaitsForItsYes(t *testing.T) {
-	a := rememberLocal(t, t.TempDir(), account.DefaultDirectory, new(atomic.Bool))
-	u := newUpdating(t, a)
-	asks := appPlan
-	asks.Title, asks.Says, asks.Details = "Update the app to 0.0.2?", []string{"The CYFR on this computer stays."}, "why"
-	u.newest, u.plans[StepApp] = "0.0.2", asks
-	a.BeginUpdates()
-	a.shown(t, labelled("Update app"))
-	a.Press(StepApp)
-	q := a.shown(t, carded(cardQuestion))
-	if c := q.Card; c.Title != asks.Title || !slices.Equal(c.Says, asks.Says) || c.Details != "why" || c.Offer != 1 || q.Control.Busy || len(u.runs()) != 0 {
-		t.Fatalf("the question is %+v, the control %+v, started %+v", q.Card, q.Control, u.runs())
-	}
-	a.Yes(1)
-	a.Yes(1)
-	a.shown(t, labelled("Downloading"))
-	if got := u.runs(); !reflect.DeepEqual(got, []UpdatePlan{asks}) {
-		t.Fatalf("started %+v", got)
-	}
-}
-
 // The app looks for a newer release as it opens and again and again while it
 // stays open, after a look that failed too, so one left open across a release
 // shows it; a look installs nothing. Told not to look by itself it never

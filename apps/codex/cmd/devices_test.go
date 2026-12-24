@@ -487,7 +487,8 @@ func TestAnUpdateEmptiesNoDeviceWhileAnotherCommandHoldsTheLock(t *testing.T) {
 
 // An update refused before its question empties them too, said first: by
 // the home step's own refusal, here its release's manifest, and by the
-// program step's, here the newest release unread.
+// program step's, here the newest release unread, and one this CYFR cannot go
+// on to, which says that it changed nothing else.
 func TestAnUpdateRefusedBeforeItsQuestionStillEmptiesADeviceThisMachineDoesNotHave(t *testing.T) {
 	for name, refuse := range map[string]func(t *testing.T) error{
 		"the manifest": func(t *testing.T) error {
@@ -511,6 +512,20 @@ func TestAnUpdateRefusedBeforeItsQuestionStillEmptiesADeviceThisMachineDoesNotHa
 			err := runUpdate(context.Background(), &out, &out, updateOptions{yes: true})
 			if !strings.Contains(out.String(), devicesGone("update")+"\n") {
 				t.Errorf("the update said:\n%s\nwant it to say %q", out.String(), devicesGone("update"))
+			}
+			return err
+		},
+		"the schema": func(t *testing.T) error {
+			saved := latestRelease
+			t.Cleanup(func() { latestRelease = saved })
+			latestRelease = func(context.Context) (string, error) { return "0.10.0", nil }
+			fetchManifest = func(_ context.Context, v string) (*release.Manifest, error) {
+				return &release.Manifest{Version: v, Images: testImages, SchemaFingerprint: schemaOther}, nil
+			}
+			var out bytes.Buffer
+			err := runUpdate(context.Background(), &out, &out, updateOptions{yes: true})
+			if err == nil || !strings.Contains(err.Error(), "there is no upgrade path between them, so nothing was stopped, and nothing else was changed.\n") {
+				t.Errorf("the update answered %v, having said:\n%s", err, out.String())
 			}
 			return err
 		},

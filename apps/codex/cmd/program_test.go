@@ -185,8 +185,10 @@ func (s *programScenario) installed(target string, args ...string) {
 // A CYFR in the folder is asked before anything is replaced whether it can go
 // on to the release: one whose database another schema built, or which does
 // not answer, refuses with the program as it was, saying how to start over
-// and, its own cyfr being the one asked, nothing of putting that back. One
-// on the release's schema goes on.
+// and, its own cyfr being the one asked, nothing of putting that back; an
+// older one is put back the way this cyfr was installed. That the compose
+// file names the release already is no answer. One on the release's schema
+// goes on.
 func TestUpdateReplacesNothingWhereTheCYFRCannotGoOn(t *testing.T) {
 	savedDocker, savedFetch := schemaDocker, fetchManifest
 	t.Cleanup(func() { schemaDocker, fetchManifest = savedDocker, savedFetch })
@@ -194,22 +196,31 @@ func TestUpdateReplacesNothingWhereTheCYFRCannotGoOn(t *testing.T) {
 		return &release.Manifest{Version: v, SchemaFingerprint: schemaRelease}, nil
 	}
 	for name, c := range map[string]struct {
-		answer string
-		err    error
-		says   []string
+		compose string
+		cask    bool
+		answer  string
+		err     error
+		says    []string
 	}{
-		"another schema": {"CYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.9.0\n", nil, []string{
+		"another schema": {"0.9.0", false, "CYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.9.0\n", nil, []string{
 			"and release 0.10.0 runs only on a database built from schema", "so nothing was stopped or changed.\nThis CYFR works as it did.\nThe files in it are on its Files page",
 			"To start over on release 0.10.0"}},
-		"no answer": {"", errors.New("docker exec failed"), []string{"could not read which schema this CYFR's database was built from"}},
-		"its own":   {"CYFR_SCHEMA=" + schemaRelease + "\nCYFR_RELEASE=0.9.0\n", nil, nil},
+		"an older CYFR's": {"0.8.0", false, "CYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.8.0\n", nil, []string{
+			"To keep it, put its own cyfr back: run 'cyfr update --version 0.8.0'.\n"}},
+		"an older CYFR's, installed by Homebrew": {"0.8.0", true, "CYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.8.0\n", nil, []string{
+			"To keep it, put its own cyfr back: run '" + installScript + " | CYFR_VERSION=0.8.0 sh'.\n"}},
+		"no answer": {"0.9.0", false, "", errors.New("docker exec failed"), []string{"could not read which schema this CYFR's database was built from"}},
+		"no answer, the file on the release": {"0.10.0", false, "", errors.New("docker exec failed"), []string{
+			"could not read which schema this CYFR's database was built from"}},
+		"its own": {"0.9.0", false, "CYFR_SCHEMA=" + schemaRelease + "\nCYFR_RELEASE=0.9.0\n", nil, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newProgramScenario(t, "0.9.0", "0.10.0")
 			if err := errors.Join(os.WriteFile(".env", []byte("CYFR_BROWSER=none\n"), 0600),
-				os.WriteFile("docker-compose.yml", []byte("services:\n  cyfr:\n    image: ghcr.io/cyfrworks/cyfr:0.9.0\n"), 0600)); err != nil {
+				os.WriteFile("docker-compose.yml", []byte("services:\n  cyfr:\n    image: ghcr.io/cyfrworks/cyfr:"+c.compose+"\n"), 0600)); err != nil {
 				t.Fatal(err)
 			}
+			caskInstalled = func() bool { return c.cask }
 			schemaDocker = func(_ context.Context, _ []string, args ...string) (string, error) {
 				if args[0] == "ps" {
 					return "c0ffee\n", nil

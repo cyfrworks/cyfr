@@ -81,6 +81,9 @@ type updateOptions struct {
 	// can go on to the release version names, answered with the refusal
 	// where it cannot, and nothing changed.
 	goesOn bool
+	// emptied is whether this update has emptied a device setting already
+	// (emptyStrayDevices), which its refusals say.
+	emptied bool
 	// again is the command as the person typed it (continued), which a
 	// root step's sentence says to run again.
 	again string
@@ -165,7 +168,7 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 	if err := unasked(ctx, o, target); err != nil {
 		return false, err
 	}
-	if err := goesOn(ctx, out, target); err != nil {
+	if err := goesOn(ctx, out, target, o.emptied); err != nil {
 		return false, err
 	}
 	if current != target && !inApp {
