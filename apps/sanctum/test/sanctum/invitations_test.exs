@@ -533,6 +533,19 @@ defmodule Sanctum.InvitationsTest do
     end
   end
 
+  test "the links into a thread are cancelled as its last person leaves, and no other is" do
+    alice = person!()
+    [closing, open] = for _ <- 1..2, do: thread!(alice)
+    {:ok, %{invitation: %{id: closed}}} = Invitations.create(ctx(alice), closing.id)
+    {:ok, %{invitation: %{id: stands}}} = Invitations.create(ctx(alice), open.id)
+
+    assert {:ok, %{ended: true}} = SharedThreads.leave(instance(), alice.id, closing.id, true)
+
+    assert {:ok, [%{id: ^stands}]} = Invitations.list(ctx(alice), pending: true)
+    {:ok, all} = Invitations.list(ctx(alice))
+    assert %{state: "revoked"} = Enum.find(all, &(&1.id == closed))
+  end
+
   describe "the thread, read through its issuer's seat" do
     setup do
       handler = {__MODULE__, make_ref()}

@@ -29,8 +29,9 @@ defmodule Arca.Invitations do
   ## Ends
 
   An invitation ends once. `revoke/2` sets `revoked_at` on an open row,
-  one neither redeemed nor revoked, and a declared restore sets it on
-  every open row (`revoke_all!/0`). `redeem/3` marks a row redeemed by the
+  one neither redeemed nor revoked, the close of the shared thread it
+  names sets it with the close (`closed!/1`), and a declared restore sets
+  it on every open row (`revoke_all!/0`). `redeem/3` marks a row redeemed by the
   person only while it is unredeemed, unrevoked and unexpired on the
   database's clock. Each is one conditional write whose row count is its
   answer, so of two redemptions racing for one code one marks it and the
@@ -232,6 +233,26 @@ defmodule Arca.Invitations do
   end
 
   def revoke_named(%Prima.Actor{}, _name), do: {:error, :cross_tenant}
+
+  @doc false
+  # Revoke every open invitation into the thread `thread_id`, inside the
+  # transaction that closes it, under the thread's lock.
+  @spec closed!(String.t()) :: :ok
+  # arca:unscoped-ok a close's invitations: those of the one thread the caller locked.
+  # arca:db-raise-ok a step inside the caller's transaction.
+  def closed!(thread_id) when is_binary(thread_id) do
+    Arca.Repo.Errors.bound!()
+    now = Arca.ServerMetaStorage.now!()
+
+    Arca.Repo.update_all(
+      from(i in Invitation,
+        where: i.thread_id == ^thread_id and is_nil(i.redeemed_at) and is_nil(i.revoked_at)
+      ),
+      set: [revoked_at: now, updated_at: now]
+    )
+
+    :ok
+  end
 
   @doc """
   Every invitation, newest first, or with `issued_by:` the ones that
