@@ -704,7 +704,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       {view, _html} = mount_athanor(conn, "/schedules")
       row = view |> element("#schedule-#{key.id}") |> render()
       assert row =~ "Set by an API key"
-      refute row =~ "each new answer"
+      assert row =~ "Answers stay with its runs"
       render_click(view, "edit", %{"id" => key.id})
       assert has_element?(view, "#schedule-form")
       refute has_element?(view, "#schedule-answers")
@@ -1573,14 +1573,21 @@ defmodule PrismWeb.SchedulesLiveTest do
     render_submit(view, "create", params)
     assert {:ok, %{id: id}} = schedule(ctx, params)
 
+    # More newer ones than the page first shows.
+    for n <- 1..25, do: line!(ctx, "Newer #{n}", %{})
+
     marked = ~s(#schedule-rows li[data-focused][data-schedule="#{id}"])
 
     # The row a link names is marked and stands open on its acts.
     {focused, _html} = mount_athanor(conn, "/schedules?id=#{id}")
-    assert has_element?(focused, marked)
+    assert has_element?(focused, marked <> ":first-child")
+    render_click(focused, "show_more")
+    assert has_element?(focused, marked <> ":first-child")
+    refute has_element?(focused, marked <> " ~ " <> marked)
     refute has_element?(focused, "#schedule-manage-#{id}[hidden]")
 
     {unfocused, _html} = mount_athanor(conn, "/schedules")
+    render_click(unfocused, "show_more")
     assert has_element?(unfocused, ~s(#schedule-rows li[data-schedule="#{id}"]))
     refute has_element?(unfocused, marked)
     assert has_element?(unfocused, "#schedule-manage-#{id}[hidden]")

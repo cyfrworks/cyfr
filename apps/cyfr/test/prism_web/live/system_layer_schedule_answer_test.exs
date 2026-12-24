@@ -20,6 +20,27 @@ defmodule PrismWeb.SystemLayerScheduleAnswerTest.Host do
   end
 end
 
+defmodule PrismWeb.SystemLayerScheduleAnswerTest.Unreadable do
+  @moduledoc false
+  # The payload store, which cannot read the one run a case names just now.
+  @behaviour Arca.ExecutionPayloads.Store
+
+  alias Arca.ExecutionPayloads.Store.Overlay
+
+  @impl true
+  defdelegate put(actor, segments, bytes), to: Overlay
+
+  @impl true
+  def get(actor, [_, run, _] = segments) do
+    if :persistent_term.get(__MODULE__, nil) == run,
+      do: {:error, :eio},
+      else: Overlay.get(actor, segments)
+  end
+
+  @impl true
+  defdelegate delete(actor, segments), to: Overlay
+end
+
 defmodule PrismWeb.SystemLayerScheduleAnswerTest do
   @moduledoc """
   What a run of a schedule a person set answered, as the system layer draws
@@ -39,6 +60,7 @@ defmodule PrismWeb.SystemLayerScheduleAnswerTest do
   alias Sanctum.Context
 
   @answer ~s([data-test="schedule-answer-text"])
+  @said ~s([data-test="schedule-answer"] p)
   @close ~s([data-test="prompt-dismiss"])
   @away ~s([data-test="prompt-close"])
   @open ~s([data-test="answer-schedule"])
@@ -75,8 +97,8 @@ defmodule PrismWeb.SystemLayerScheduleAnswerTest do
 
     for view <- screens do
       shows!(view, row, "red on main")
-      assert has_element?(view, "#system-layer-title", ~r/Checks.* has an answer/)
-      assert has_element?(view, ~s([data-test="schedule-answer"] time), ~r/\d{4}-\d\d-\d\d/)
+      assert has_element?(view, "#system-layer-title", ~r/^\s*Checks\s*$/)
+      assert has_element?(view, @said, ~r/Answered\s+\d{4}-\d\d-\d\d/)
     end
 
     first |> element(@close) |> render_click()
@@ -129,6 +151,60 @@ defmodule PrismWeb.SystemLayerScheduleAnswerTest do
     view |> element(@close) |> render_click()
     shows!(view, row, "It timed out.")
     assert [%{text: "It timed out."}] = waiting(ctx)
+
+    # Or the card holds it already, and the press was made on the older one.
+    pressed = view |> element(@close) |> render() |> LazyHTML.from_fragment()
+    [old] = LazyHTML.attribute(pressed, "phx-value-ref")
+    answered!(ctx, row, "green on main")
+    shows!(view, row, "green on main")
+    press = %{"id" => Prompt.schedule_answer_id(row.id), "ref" => old}
+    view |> with_target("#system-layer") |> render_click("dismiss", press)
+    shows!(view, row, "green on main")
+    assert [%{text: "green on main"}] = waiting(ctx)
+  end
+
+  test "is drawn anew in place as its schedule's name moves, and stays put away", setup do
+    %{ctx: ctx} = setup
+    view = screen!(setup)
+    row = schedule!(ctx, "Checks")
+    answered!(ctx, row, "red on main")
+    shows!(view, row, "red on main")
+    view |> element(@away) |> render_click()
+
+    {:ok, now} = CronSchedule.get(Context.actor(ctx), row.id)
+    rename = %{"definition" => CronSchedule.definition(now), "name" => "Main's checks"}
+    args = Map.merge(rename, %{"action" => "update", "schedule_id" => row.id})
+    assert {:ok, _} = Opus.Schedules.Provider.handle("schedule", ctx, args)
+    :sys.get_state(view.pid)
+    assert open(view) == nil
+    view |> with_target("#system-layer") |> render_click("bring_back", %{})
+    shows!(view, row, "red on main")
+    assert has_element?(view, "#system-layer-title", "Main's checks")
+  end
+
+  test "that cannot be read just now says so beside the others, is not closed, and reads once it can",
+       setup do
+    %{ctx: ctx} = setup
+    [lost, read] = for name <- ["Lost", "Read"], do: schedule!(ctx, name)
+    answered!(ctx, lost, "red on main")
+    answered!(ctx, read, "green on release")
+    {:ok, [%{execution_id: run}]} = ScheduleOccurrences.list(Context.actor(ctx), lost.id)
+    Prima.Test.Env.put_app_env(:arca, :execution_payload_store, __MODULE__.Unreadable)
+    Prima.Test.Env.put_persistent_term(__MODULE__.Unreadable, run)
+
+    unread = "The answer cannot be read just now."
+    assert [%{ended: "unread", text: ^unread}, %{text: "green on release"}] = waiting(ctx)
+    view = screen!(setup)
+    shows!(view, lost, unread)
+    refute has_element?(view, @close, "Close")
+    view |> element(@close, "Put away") |> render_click()
+    shows!(view, read, "green on release")
+    view |> element(@close, "Close") |> render_click()
+    assert [%{ended: "unread"}] = waiting(ctx)
+
+    Prima.Test.Env.erase_persistent_term(__MODULE__.Unreadable)
+    view |> with_target("#system-layer") |> render_click("bring_back", %{})
+    shows!(view, lost, "red on main")
   end
 
   test "is drawn as plain text, whole, any other value as its JSON, and says an error or none",
@@ -137,15 +213,17 @@ defmodule PrismWeb.SystemLayerScheduleAnswerTest do
     view = screen!(setup)
     long = String.duplicate("line of the log\n", 1_000) <> "the last line"
 
-    for {answer, title, text} <- [
-          {"<script>alert(1)</script> **bold**", "has an answer",
+    for {answer, how, text} <- [
+          {"<script>alert(1)</script> **bold**", "Answered\\s+\\d",
            "<script>alert(1)</script> **bold**"},
-          {long, "has an answer", long},
-          {%{"ok" => %{"branch" => "main", "failed" => 2}}, "has an answer",
-           ~s({\n  "branch": "main",\n  "failed": 2\n})},
-          {%{"err" => %{"message" => "No such repository"}}, "answered with an error",
+          {long, "Answered\\s+\\d", long},
+          {%{"ok" => %{"branch" => "main", "failed" => 2}}, "Answered\\s+\\d",
+           ~s({"branch":"main","failed":2})},
+          {%{"err" => %{"message" => "No such repository"}}, "Answered with an error\\s+\\d",
            "No such repository"},
-          {{:failed, "Last run did not start: it was removed."}, "gave no answer",
+          # Told by when it was due: it may never have started.
+          {{:failed, "Last run did not start: it was removed."},
+           "Gave no answer, due\\s+2026-03-03 10:00 UTC",
            "Last run did not start: it was removed."}
         ] do
       row = schedule!(ctx, "Checks #{System.unique_integer([:positive])}")
@@ -160,10 +238,7 @@ defmodule PrismWeb.SystemLayerScheduleAnswerTest do
       end
 
       shows!(view, row, text)
-      assert has_element?(view, "#system-layer-title", title)
-      # A run that gave none may never have started.
-      moment = if match?({:failed, _said}, answer), do: "It was due", else: "It ran"
-      assert has_element?(view, ~s([data-test="schedule-answer"] p), moment)
+      assert has_element?(view, @said, ~r/^\s*#{how}/)
       refute has_element?(view, @answer <> " *")
       view |> element(@close) |> render_click()
       gone!(view)
@@ -320,7 +395,10 @@ defmodule PrismWeb.SystemLayerScheduleAnswerTest do
 
   # A run that gave none, as its end leaves it, told to nobody yet.
   defp ended!(ctx, row, {:failed, _said} = came_to) do
-    {_run, occurrence} = ran!(ctx, row, %{state: "failed", ended_at: DateTime.utc_now()})
+    due = ~U[2026-03-03 10:00:00.000000Z]
+
+    {_run, occurrence} =
+      ran!(ctx, row, %{state: "failed", scheduled_for: due, ended_at: DateTime.utc_now()})
 
     {:ok, :ok} =
       Arca.Repo.transaction(fn ->

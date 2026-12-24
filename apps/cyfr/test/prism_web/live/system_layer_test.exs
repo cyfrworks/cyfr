@@ -3947,9 +3947,9 @@ defmodule PrismWeb.SystemLayerTest do
           answer_id: "occ_kinds",
           schedule_id: "sch_kinds",
           name: "Checks",
+          due_at: DateTime.to_iso8601(DateTime.utc_now()),
           ran_at: DateTime.to_iso8601(DateTime.utc_now()),
           ended: "answer",
-          value: "red on main",
           text: "red on main"
         })
 

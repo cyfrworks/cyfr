@@ -543,10 +543,18 @@ defmodule Opus.Schedules.Provider do
                  text.("answer_id", []),
                  text.("schedule_id", []),
                  text.("name", []),
-                 text.("ran_at", description: "ISO 8601"),
-                 text.("ended", enum: ["answer", "error", "failed", "gone"]),
-                 Prima.Arg.new("value", :json, required: true, nullable: true),
-                 text.("text", [])
+                 text.("due_at", description: "ISO 8601: when the run was due"),
+                 text.("ran_at", description: "ISO 8601: when it ended"),
+                 text.("ended",
+                   enum: ["answer", "error", "failed", "gone", "unread"],
+                   description:
+                     "answer and error: what it answered; failed: it gave no answer; gone: " <>
+                       "the answer is no longer kept; unread: it cannot be read just now"
+                 ),
+                 text.("text",
+                   description:
+                     "What it came to in words: a text answer as it is, any other as its JSON"
+                 )
                ]}
             )},
            required: true
@@ -823,10 +831,8 @@ defmodule Opus.Schedules.Provider do
     actor = Sanctum.Context.actor(ctx)
     opts = Enum.map(Map.take(args, ["schedule_id"]), fn {_key, id} -> {:schedule_id, id} end)
 
-    with {:ok, rows} <- Arca.ScheduleOccurrences.waiting_for_person(actor, ctx.user_id, opts),
-         {:ok, answers} <- each(rows, &answer(actor, &1)) do
-      {:ok, %{answers: answers}}
-    else
+    case Arca.ScheduleOccurrences.waiting_for_person(actor, ctx.user_id, opts) do
+      {:ok, rows} -> {:ok, %{answers: Enum.map(rows, &answer(actor, &1))}}
       {:error, reason} when reason in [:not_owner, :no_athanor] -> {:error, reason}
       {:error, _unread} -> {:error, format_store_error(:database_error)}
     end
@@ -840,38 +846,25 @@ defmodule Opus.Schedules.Provider do
     end
   end
 
+  # One that cannot be read just now says so, and hides none of the others.
   defp answer(actor, row) do
-    with {:ok, ended} <- Answer.of(actor, row) do
-      {kind, value} =
-        case ended do
-          {:answer, value} -> {"answer", value}
-          {:error_answer, error} -> {"error", error}
-          {:failed, _said} -> {"failed", nil}
-          :gone -> {"gone", nil}
-        end
+    ended = with({:ok, ended} <- Answer.of(actor, row), do: ended, else: (_ -> :unread))
 
-      {:ok,
-       %{
-         answer_id: row.id,
-         schedule_id: row.schedule_id,
-         name: row.name,
-         ran_at: DateTime.to_iso8601(row.ended_at),
-         ended: kind,
-         value: value,
-         text: Answer.text(ended)
-       }}
-    end
+    %{
+      answer_id: row.id,
+      schedule_id: row.schedule_id,
+      name: row.name,
+      due_at: DateTime.to_iso8601(row.scheduled_for),
+      ran_at: DateTime.to_iso8601(row.ended_at),
+      ended: how(ended),
+      text: Answer.text(ended)
+    }
   end
 
-  # Each of `rows` as `read` answers it, or the first refusal.
-  defp each(rows, read) do
-    Enum.reduce_while(rows, {:ok, []}, fn row, {:ok, done} ->
-      case read.(row) do
-        {:ok, one} -> {:cont, {:ok, done ++ [one]}}
-        {:error, _reason} = refused -> {:halt, refused}
-      end
-    end)
-  end
+  defp how({:answer, _value}), do: "answer"
+  defp how({:error_answer, _error}), do: "error"
+  defp how({:failed, _said}), do: "failed"
+  defp how(kept) when kept in [:gone, :unread], do: Atom.to_string(kept)
 
   @doc """
   The streams a canvas reads: `schedules.changes` and

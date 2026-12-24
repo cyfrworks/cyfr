@@ -40,7 +40,10 @@ defmodule Opus.Schedules.AnswerTest do
         ],
         do: assert(Answer.text({:error_answer, error}) == "GitHub said no")
 
-    assert Answer.text({:error_answer, nil}) == "It gave no reason."
+    for none <- [nil, "  \n", %{"refused" => " "}],
+        do: assert(Answer.text({:error_answer, none}) == "It gave no reason.")
+
+    assert Answer.text({:error_answer, %{"message" => "", "code" => 403}}) =~ "403"
   end
 
   describe "a run's end" do
@@ -127,6 +130,90 @@ defmodule Opus.Schedules.AnswerTest do
         assert waits(ctx, row) == nil, name
         stop_supervised!(ScriptedWorker)
       end
+    end
+
+    test "of a fire that never started is not told of the call the schedule was given meanwhile",
+         %{ctx: ctx} do
+      absent = %{reference: "r:local.absent:1.0.0", resolved_reference: "r:local.absent:1.0.0"}
+      row = schedule!(ctx, :person, absent)
+      test = self()
+      id = {__MODULE__, make_ref()}
+
+      hold = fn _event, _measured, %{schedule_id: fired}, _config ->
+        if fired == row.id do
+          send(test, {:fired, self()})
+          receive do: (:go_on -> :ok)
+        end
+      end
+
+      :ok = :telemetry.attach(id, [:cyfr, :schedules, :fired], hold, nil)
+      on_exit(fn -> :telemetry.detach(id) end)
+
+      assert %{state: "failed", execution_id: nil} =
+               fire!(ctx, row, fn ->
+                 assert_receive {:fired, run}, 10_000
+                 now = %{reference: @pinned, resolved_reference: @pinned}
+                 {:ok, _} = CronSchedule.update(actor(ctx), row.id, now)
+                 send(run, :go_on)
+               end)
+
+      assert waits(ctx, row) == nil
+      assert %{error_count: 1, last_error: "Last run did not start: " <> _} = summary(ctx, row)
+    end
+
+    # Two runs overlap, and the first to finish is the last to be written.
+    test "written after that of a run that finished later takes no place of its, and is counted",
+         %{ctx: ctx} do
+      red = {:person, {:answer, "red"}}
+      green = {:person, {:answer, "green"}}
+
+      for {later, handed?, left} <- [
+            {{:output, "green"}, false, green},
+            {{:output, "green"}, true, nil},
+            # One that said nothing has no place to lose.
+            {{:output, nil}, false, red}
+          ] do
+        row = schedule!(ctx, :person, %{name: "allow-#{handed?}-#{inspect(left)}"})
+        script!([{:output, "red"}, later])
+        first = fire!(ctx, row)
+        last = fire!(ctx, row)
+        if handed?, do: hand!(ctx, row)
+        left_open!(first)
+
+        {1, _} =
+          Arca.Repo.update_all(from(s in Arca.Schemas.CronSchedule, where: s.id == ^row.id),
+            set: [run_count: 1]
+          )
+
+        start_supervised!(Scheduler)
+        wait_until(fn -> occurrence(ctx, first.id).state == "completed" end, 15_000)
+        stop_supervised!(Scheduler)
+        assert waits(ctx, row) == left
+        assert %{run_count: 2, last_execution_id: run} = summary(ctx, row)
+        assert run == last.execution_id
+        stop_supervised!(ScriptedWorker)
+      end
+    end
+
+    test "gives way to a run that says the same once its own answer is no longer kept",
+         %{ctx: ctx} do
+      row = schedule!(ctx, :person)
+      script!(List.duplicate({:output, "red"}, 4))
+      first = fire!(ctx, row)
+      fire!(ctx, row)
+      assert [{:person, %{id: id}}] = waiting(ctx, row)
+      assert id == first.id
+
+      {:ok, []} = Arca.ExecutionPayloads.release(actor(ctx), [first.execution_id])
+      assert waits(ctx, row) == {:person, :gone}
+      again = fire!(ctx, row)
+      assert waits(ctx, row) == {:person, {:answer, "red"}}
+
+      # Handed over, it is told no more, kept or not.
+      hand!(ctx, row)
+      {:ok, []} = Arca.ExecutionPayloads.release(actor(ctx), [again.execution_id])
+      fire!(ctx, row)
+      assert waits(ctx, row) == nil
     end
 
     # The run ended and its answer was kept; the server died before the
@@ -373,6 +460,10 @@ defmodule Opus.Schedules.AnswerTest do
         ]
       )
 
+    left_open!(occurrence)
+  end
+
+  defp left_open!(occurrence) do
     {1, _} =
       Arca.Repo.update_all(
         from(o in Arca.Schemas.ScheduleOccurrence, where: o.id == ^occurrence.id),

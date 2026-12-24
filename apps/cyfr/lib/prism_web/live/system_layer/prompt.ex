@@ -85,9 +85,9 @@ defmodule PrismWeb.SystemLayer.Prompt do
       `unread` while its last read failed;
     * `:schedule_answer` — how a run ended of a schedule the person set
       (`schedule.answers`), under no action: its `ref`, the answer's id,
-      its `schedule_id`, the schedule's `name`, when it `ran_at`, how it
-      `ended` (`answer`, `error`, `failed` or `gone`) and its `text`, what
-      it answered as the card draws it;
+      its `schedule_id`, the schedule's `name`, how it `ended` (`answer`,
+      `error`, `failed`, `gone` or `unread`), the moment the card says with
+      that (`at`), and its `text`;
     * `:ask` — a page's own yes or no, with no record and no passkey
       (`ask/2`): the `title`, `sentence` (nil when the title says it all)
       and `label` the card says, the
@@ -243,17 +243,11 @@ defmodule PrismWeb.SystemLayer.Prompt do
 
   @doc """
   The `:schedule_answer` prompt for `entry`, one `schedule.answers` entry.
-  An answer that is no text is drawn as its JSON, a member to a line.
-  `{:error, :invalid_prompt}` for anything else.
+  Its moment is when the run ended, or, for one that gave no answer, when
+  it was due. `{:error, :invalid_prompt}` for anything else.
   """
   @spec schedule_answer(map()) :: {:ok, t()} | {:error, :invalid_prompt}
-  def schedule_answer(%{answer_id: ref, schedule_id: id, ran_at: ran_at} = entry)
-      when is_binary(id) do
-    text =
-      if entry.ended == "answer" and not is_binary(entry.value),
-        do: Jason.encode!(entry.value, pretty: true),
-        else: entry.text
-
+  def schedule_answer(%{answer_id: ref, schedule_id: id} = entry) when is_binary(id) do
     validate(%{
       id: schedule_answer_id(id),
       kind: :schedule_answer,
@@ -262,9 +256,9 @@ defmodule PrismWeb.SystemLayer.Prompt do
         ref: ref,
         schedule_id: id,
         name: entry.name,
-        ran_at: instant(ran_at),
+        at: instant(if(entry.ended == "failed", do: entry.due_at, else: entry.ran_at)),
         ended: entry.ended,
-        text: text
+        text: entry.text
       }
     })
   end
@@ -430,8 +424,8 @@ defmodule PrismWeb.SystemLayer.Prompt do
        else: {:error, :invalid_prompt}
   end
 
-  defp subject(:schedule_answer, %{ran_at: %DateTime{}, ended: ended} = subject)
-       when map_size(subject) == 6 and ended in ["answer", "error", "failed", "gone"] do
+  defp subject(:schedule_answer, %{at: %DateTime{}, ended: ended} = subject)
+       when map_size(subject) == 6 and ended in ["answer", "error", "failed", "gone", "unread"] do
     if ref?(subject.ref) and ref?(subject.schedule_id) and ref?(subject.name) and
          text?(subject.text),
        do: {:ok, subject},

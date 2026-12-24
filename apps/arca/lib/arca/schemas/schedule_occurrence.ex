@@ -12,7 +12,7 @@ defmodule Arca.Schemas.ScheduleOccurrence do
   schedule's one fire. `handover` is where its end stands with whoever
   set the schedule: `waiting`, `handed`, `refused`, or none for an end
   that is nobody's; `answer_digest` a digest of the call and what it came
-  to, by which a repeat is known; and `said` why the run failed, or, once
+  to, held by each end that had something to say, by which a repeat is known; and `said` why the run failed, or, once
   refused, why its end reached nobody. The answer itself is the run's
   (`Arca.ExecutionPayloads`). Owned by the athanor through its schedule.
   """

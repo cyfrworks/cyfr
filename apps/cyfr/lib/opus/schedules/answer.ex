@@ -11,9 +11,11 @@ defmodule Opus.Schedules.Answer do
 
   @typedoc """
   A run's end: its answer, its function's own error, why it gave neither,
-  or an answer retention has let go.
+  an answer retention has let go, or, to a reader that says so rather than
+  wait, one that cannot be read just now.
   """
-  @type t :: {:answer, term()} | {:error_answer, term()} | {:failed, String.t()} | :gone
+  @type t ::
+          {:answer, term()} | {:error_answer, term()} | {:failed, String.t()} | :gone | :unread
 
   @doc """
   Whether a run answered nothing: null, no result at all or a blank text, a
@@ -22,8 +24,8 @@ defmodule Opus.Schedules.Answer do
   """
   @spec none?(term() | t()) :: boolean()
   def none?({:answer, nil}), do: true
-  def none?({:answer, text}) when is_binary(text), do: String.trim(text) == ""
-  def none?(ended) when is_tuple(ended) or ended == :gone, do: false
+  def none?({:answer, text}) when is_binary(text), do: blank?(text)
+  def none?(ended) when is_tuple(ended) or ended in [:gone, :unread], do: false
   def none?(answer), do: answer |> read() |> none?()
 
   @doc """
@@ -59,7 +61,7 @@ defmodule Opus.Schedules.Answer do
   @doc """
   A value as text: a text as it is, anything else as its JSON. An error's
   own sentence where its type holds one: the text itself, a record's
-  `message`, or the one case of a variant.
+  `message`, or the one case of a variant; a blank one gave no reason.
   """
   @spec text(t()) :: String.t()
   def text({:answer, value}) when is_binary(value), do: value
@@ -67,13 +69,18 @@ defmodule Opus.Schedules.Answer do
   def text({:error_answer, error}), do: words(error)
   def text({:failed, said}), do: said
   def text(:gone), do: "The answer is no longer kept."
+  def text(:unread), do: "The answer cannot be read just now."
 
-  defp words(text) when is_binary(text) and text != "", do: text
-  defp words(%{"message" => text}) when is_binary(text) and text != "", do: text
+  defp words(text) when is_binary(text) or is_nil(text),
+    do: if(blank?(text || ""), do: "It gave no reason.", else: text)
 
   defp words(%{} = error) when map_size(error) == 1,
     do: error |> Map.values() |> hd() |> words()
 
-  defp words(none) when none in [nil, ""], do: "It gave no reason."
+  defp words(%{"message" => text} = error) when is_binary(text),
+    do: if(blank?(text), do: Prima.Json.safe_encode(error), else: text)
+
   defp words(error), do: Prima.Json.safe_encode(error)
+
+  defp blank?(text), do: String.trim(text) == ""
 end
