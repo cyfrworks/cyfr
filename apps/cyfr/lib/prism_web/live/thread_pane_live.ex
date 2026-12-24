@@ -471,6 +471,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:cards, %{})
       |> assign(:works, %{})
       |> assign(:titles, %{})
+      |> assign(:shares, nil)
       |> assign(:stop_ends, false)
       |> assign(:reach, %{days: @days, rows: @timeline})
       |> assign(:earlier_read, 0)
@@ -549,6 +550,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> hold_cards(every)
       |> wear_faces(every)
       |> assign(:titles, Enum.reduce(every, socket.assigns.titles, &card_titles(&2, ctx, &1)))
+      |> assign(:shares, standing_shares(every, ctx))
       |> stream(:messages, drawn, reset: true)
       |> assign(:requests, requests)
       |> assign(:afresh, rows |> List.last() |> afresh_of(thread))
@@ -1497,8 +1499,13 @@ defmodule PrismWeb.ThreadPaneLive do
   def handle_info(%Cyfr.Bus.Entries{}, socket), do: readiness_moved(socket)
   def handle_info(%Cyfr.Bus.ProgramRows{}, socket), do: readiness_moved(socket)
 
-  # A share made or taken back: an offer's card says which (`share_offer/1`).
-  def handle_info(%Cyfr.Bus.ShareChanged{}, socket), do: {:noreply, redraw_rows(socket)}
+  # A share made, taken back or moved to others: an offer's card says whether
+  # one stands (`share_offer/1`), so where no offer is drawn nothing is read.
+  def handle_info(%Cyfr.Bus.ShareChanged{kind: kind}, %{assigns: %{shares: shares}} = socket)
+      when kind in [:created, :audience, :revoked] and is_list(shares),
+      do: {:noreply, redraw_rows(socket)}
+
+  def handle_info(%Cyfr.Bus.ShareChanged{}, socket), do: {:noreply, socket}
 
   # The athanor's row changed. When it was the fill completing, the reads
   # skipped at mount are made now and the pane stops saying "preparing".
@@ -1842,6 +1849,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
     if(first?, do: stream_insert(socket, :messages, divider(socket.assigns.thread)), else: socket)
     |> update(:titles, &card_titles(&1, socket.assigns.context, row))
+    |> update(:shares, &(standing_shares([row], socket.assigns.context) || &1))
     |> stream_insert(:messages, row)
     |> assign(:any_messages, true)
     |> assign(:day_drawn, true)
@@ -3086,6 +3094,7 @@ defmodule PrismWeb.ThreadPaneLive do
               children={@children}
               works={@works}
               titles={@titles}
+              shares={@shares}
               paste_to={@paste_to}
               own?={@own?}
               answering={@answering}
@@ -3702,6 +3711,7 @@ defmodule PrismWeb.ThreadPaneLive do
   attr :paste_to, :list, default: []
   attr :own?, :boolean, default: false
   attr :titles, :map, default: %{}
+  attr :shares, :any, default: nil
   attr :answering, :any, default: nil
 
   @doc """
@@ -3764,7 +3774,7 @@ defmodule PrismWeb.ThreadPaneLive do
           id={@dom <> "-proposal-" <> @msg.id}
           msg={@msg}
           chats={@paste_to}
-          context={@context}
+          shares={@shares || []}
         />
       <% pack_offer?(@msg) -> %>
         <.pack_offer
@@ -4102,14 +4112,14 @@ defmodule PrismWeb.ThreadPaneLive do
   attr :id, :string, required: true
   attr :msg, :map, required: true
   attr :chats, :list, required: true
-  attr :context, :any, required: true
+  attr :shares, :list, required: true
 
   # A share of the person's tincture a turn offered for a chat, or for
   # everyone on this CYFR when it names none: the tincture by its name,
   # the chat by the name the person reads it under (`chats`, the person's
   # External threads), and one act, Open the sheet. The offer shares
   # nothing; the person's confirm on the sheet does. While such a share
-  # stands the card says so and offers nothing.
+  # stands (`shares`) the card says so and offers nothing.
   defp share_offer(assigns) do
     %{"share" => %{"tincture" => tincture} = offer} = proposal(assigns.msg)
 
@@ -4117,7 +4127,7 @@ defmodule PrismWeb.ThreadPaneLive do
       assigns
       |> assign(:tincture, tincture_name(tincture))
       |> assign(:chat, chat_name(assigns.chats, offer["thread"]))
-      |> assign(:shared, shared?(assigns.context, offer))
+      |> assign(:shared, {tincture, offer["thread"]} in assigns.shares)
 
     ~H"""
     <div
@@ -4144,15 +4154,21 @@ defmodule PrismWeb.ThreadPaneLive do
     """
   end
 
-  # Whether a share of the offer's tincture with whom it names stands now.
-  defp shared?(ctx, %{"tincture" => tincture} = offer) do
-    with {:ok, %{shares: shares}} <- PrismWeb.Ops.call_tool(ctx, "share.list", %{}) do
-      Enum.any?(
-        shares,
-        &(&1.status == "active" and &1.tincture == tincture and &1.thread_id == offer["thread"])
-      )
-    else
-      {:error, _unread} -> false
+  @doc """
+  The person's shares that stand, each its tincture and the chat it is with
+  (nil for everyone), read once for all the offers of a share among `rows`;
+  nil, with nothing read, where there is none.
+  """
+  @spec standing_shares([map()], Sanctum.Context.t()) :: [{String.t(), String.t() | nil}] | nil
+  def standing_shares(rows, ctx) do
+    if Enum.any?(rows, &share_offer?/1) do
+      case PrismWeb.Ops.call_tool(ctx, "share.list", %{}) do
+        {:ok, %{shares: shares}} ->
+          for %{status: "active"} = share <- shares, do: {share.tincture, share.thread_id}
+
+        {:error, _unread} ->
+          []
+      end
     end
   end
 

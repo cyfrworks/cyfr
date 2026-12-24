@@ -5656,6 +5656,37 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # Every offer drawn is told by one read of the person's shares, each read
+    # being a call their activity keeps; a thread with none reads nothing.
+    test "five offers read the shares once, and again only as a share is made or ended",
+         %{conn: conn, athanor: athanor, here: here, thread: thread, plans: plans} do
+      reads = fn ->
+        {:ok, decisions} = Sanctum.Decisions.list(here, limit: 200)
+        Enum.count(decisions, &(&1.tool == "share" and &1.action == "list"))
+      end
+
+      changed = fn pane, kind ->
+        send(pane.pid, Cyfr.Bus.ShareChanged.new(kind, "shr_another"))
+        render(pane)
+      end
+
+      bare = open_pane(conn, athanor, thread)
+      changed.(bare, :created)
+      assert reads.() == 0
+
+      rows = for _ <- 1..5, do: offered!(here, thread, "t:local.atlas", plans)
+      pane = open_pane(conn, athanor, thread)
+      for row <- rows, do: assert(has_element?(pane, card(row, "sheet")))
+      assert reads.() == 1
+
+      for kind <- [:rotated, :rebound, :caps], do: changed.(pane, kind)
+      assert reads.() == 1
+
+      changed.(pane, :created)
+      assert reads.() == 2
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # A proposal whose share sits beside a file's or a scroll's fields, its
     # thread outside the share, is no offer: the tool makes none of that
     # shape, so the pane draws no offer for it and no sheet opens from it.
