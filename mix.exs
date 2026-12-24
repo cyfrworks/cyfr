@@ -50,14 +50,18 @@ defmodule Cyfr.MixProject do
       "cyfr.bench.step": [&create_database/1, "cyfr.bench.step"],
       "assets.deploy": [
         "tailwind prism --minify",
-        "esbuild prism --minify",
-        "esbuild novnc --minify",
+        &bundle/1,
         "phx.digest"
       ],
       esbuild: [&install_esbuild/1, "esbuild"],
       "phx.server": [&install_esbuild/1, "phx.server"]
     ]
   end
+
+  # The page's bundles, one after the other. Mix runs an alias once, so of two
+  # `esbuild` steps it would skip the second without a word.
+  defp bundle(_args),
+    do: Enum.each(~w(prism novnc), &Mix.Task.rerun("esbuild", [&1, "--minify"]))
 
   # esbuild's own install unpacks through one directory of the user's cache,
   # which it empties first, so two worktrees installing at once can leave
