@@ -1133,6 +1133,7 @@ func TestAReadingsWorkDeafToItsEndIsGoneWithinTheBound(t *testing.T) {
 							pids = deafPids(deaf)
 						}
 						entered <- struct{}{}
+						<-ctx.Done()
 						return w, err
 					}, nil
 				}
