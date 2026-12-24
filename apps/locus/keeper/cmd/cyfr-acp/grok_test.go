@@ -586,8 +586,10 @@ func TestGroksForgetIsItsOwnCommandProvedByItsServer(t *testing.T) {
 	}
 }
 
-// A session another process of Grok's holds is left out of its listing, and is
-// never gone: a start ends uncertain, and a removal runs nothing.
+// A session another process of Grok's holds is never gone. One with no prompt
+// yet, as here, is left out of its listing: a start ends uncertain, and a
+// removal runs nothing. One with a prompt is listed, and Grok itself refuses to
+// remove it.
 func TestGroksSessionHeldElsewhereIsNeverGone(t *testing.T) {
 	s := startGrok(t, "")
 	held := startFresh(s, map[string]any{})
