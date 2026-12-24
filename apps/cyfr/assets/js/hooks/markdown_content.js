@@ -63,7 +63,7 @@ export function parseMarkdown(raw, {flow = false} = {}) {
 
 // An address whose host reads one way: no sign-in before it, and no
 // backslash, space or control character anywhere.
-const ONE_READING = /^https?:\/\/(\[[^\]/]*\]|[^:[\]/?#@\\]+)(?::\d*)?(?:[/?#][^\\\s\x00-\x1f\x7f]*)?$/i
+const ONE_READING = /^https?:\/\/(\[[^\]/]*\]|[^:[\]/?#@\\]+)(?::\d*)?(?:[/?#][^\\\s\p{Cc}]*)?$/iu
 const VISIT = /^\/visit\/shr_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 // What a link is to a CYFR of the origins own: a visit's path, where it is

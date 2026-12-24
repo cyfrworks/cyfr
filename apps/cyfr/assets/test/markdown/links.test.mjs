@@ -89,6 +89,7 @@ describe("a chat line's links", () => {
     // What Prima.Links.kind/2 calls no address of the web, here too.
     ["a backslash is none", "https://cyfr.example\\@evil.example/", null],
     ["a space is none", "https://example.com/a b", null],
+    ["a control character is none", "https://example.com/a\u0001b", null],
     ["a host spelled in escapes is none", "https://cyfr%2Eexample/vault", null],
     ["a host in other letters is none", "https://ｃｙｆｒ.example/", null],
     ["a number a browser reads as another is none", "https://127.1/", null],
