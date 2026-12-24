@@ -6,7 +6,8 @@ defmodule Cyfr.Test.SandboxKillTest do
   A kill between queries (`Cyfr.Test.Sandbox.kill_between_queries/1`):
   a process killed while it holds the test's shared connection, inside a
   transaction, is killed only once the transaction has ended, so the
-  owner's connection still answers the test after it.
+  owner's connection still answers the test after it, and so with a worker
+  linked to it, which goes with it.
   """
   use ExUnit.Case, async: false
 
@@ -62,6 +63,37 @@ defmodule Cyfr.Test.SandboxKillTest do
 
     # The owner's connection answers the test after the kill.
     assert {:ok, %{rows: [[1]]}} = Arca.Repo.query("SELECT 1")
+  end
+
+  test "a worker linked to the process killed is killed between two of its queries too" do
+    test = self()
+    instance = Arca.Test.SuiteBoot.instance()
+
+    victim =
+      spawn(fn ->
+        worker = spawn_link(fn -> Arca.Instance.bind(instance, fn -> querying(test) end) end)
+        send(test, {:worker, worker})
+        receive do: (:never -> :ok)
+      end)
+
+    assert_receive {:worker, worker}, 5_000
+    assert_receive :querying, 5_000
+
+    assert :ok = Sandbox.kill_between_queries(victim)
+    refute Process.alive?(victim)
+    refute Process.alive?(worker)
+    assert {:ok, %{rows: [[1]]}} = Arca.Repo.query("SELECT 1")
+  end
+
+  # Holds the connection all but the moment between two uses, without end.
+  defp querying(test) do
+    Arca.Repo.checkout(fn ->
+      send(test, :querying)
+      # sleep-ok: a query in flight for 20 ms, over and over
+      Process.sleep(20)
+    end)
+
+    querying(test)
   end
 
   defp waiting_for_connection?(pid) do

@@ -36,6 +36,20 @@ defmodule Cyfr.Instances.OwnerTest do
     assert Cyfr.Instances.fetch(suite.id) == {:ok, suite}
   end
 
+  test "a caller that found an owner before it closed is told that it ended", %{tmp_dir: dir} do
+    description = addressed(description(dir))
+    on_exit(fn -> close(description.id) end)
+    assert {:ok, instance} = Cyfr.Instances.open(description)
+    {:ok, owner, _footprint} = Openings.lookup({:owner, description.id})
+    assert Cyfr.Instances.Owner.instance(owner) == {:ok, instance}
+
+    monitor = Process.monitor(owner)
+    assert {:ok, _wake_at} = Cyfr.Instances.close(description.id, :operator, fn _state -> :ok end)
+    assert_receive {:DOWN, ^monitor, :process, ^owner, {:shutdown, :closed}}, 5_000
+
+    assert Cyfr.Instances.Owner.instance(owner) == :ended
+  end
+
   describe "an opening beside an open CYFR's places" do
     # Each case holds an open CYFR's footprint in the registry under an id
     # of its own, as that CYFR's owner holds it, and opens another CYFR:

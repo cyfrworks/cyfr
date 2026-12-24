@@ -1376,7 +1376,7 @@ defmodule Sanctum.ProvisioningTest do
 
     # The keeper's supervisor away stands for every way it can be missing:
     # not yet started at boot, gone in a shutdown or in its own restart.
-    test "a claim whose keeper cannot be started is given back and nothing runs under it: " <>
+    test "an athanor whose keeper cannot be started is not claimed and nothing runs under it: " <>
            "the sign-in goes on, and the verb, a hook, an install and a boot's sync are answered",
          %{bundle_dir: bundle_dir} do
       write_bundle!(bundle_dir)
@@ -1414,17 +1414,17 @@ defmodule Sanctum.ProvisioningTest do
       assert %{sign_in: :ok, hook: :ok, sync: :ok} = answers
       assert {:error, {:keeper_not_started, {:supervisor_down, {:noproc, _}}}} = answers.verb
       assert {:error, {:keeper_not_started, {:supervisor_down, {:noproc, _}}}} = answers.install
-      assert log =~ "lease keeper not started"
+      assert log =~ "#{athanor.id}: no lease keeper"
       assert log =~ "#{synced_athanor.id}: seed sync skipped"
 
-      # Each claim was given back as it was taken, and nothing ran under
-      # one: no row registered, no failure recorded, nothing filled.
-      for id <- [athanor.id, synced_athanor.id] do
-        assert {:ok, %{outcome: "released"} = claim} =
-                 Claims.current(%Prima.Actor{instance: instance(), athanor_id: id})
+      # No claim was taken, the filled athanor's the one its fill settled,
+      # and nothing ran: no row registered, no failure recorded, nothing
+      # filled.
+      assert Claims.current(%Prima.Actor{instance: instance(), athanor_id: athanor.id}) ==
+               {:error, :not_found}
 
-        refute Claims.live?(instance(), claim)
-      end
+      assert {:ok, %{entry_kind: "provision", outcome: "ready"}} =
+               Claims.current(%Prima.Actor{instance: instance(), athanor_id: synced_athanor.id})
 
       assert {:ok, []} = Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx))
       {:ok, unfilled} = Athanors.get(instance(), athanor.id)

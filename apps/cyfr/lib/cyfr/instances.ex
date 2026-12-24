@@ -56,17 +56,18 @@ defmodule Cyfr.Instances do
     # that finds one waits for that opening's own answer, refusal included.
     # One that finds none asks the opener, which answers it with the
     # decision of that id under way, if one is.
-    case Openings.lookup({:owner, id}) do
-      {:ok, owner, _footprint} -> joined(owner, description, restart)
-      :error -> Opener.open(description, restart)
-    end
-  end
+    answer =
+      case Openings.lookup({:owner, id}) do
+        {:ok, owner, _footprint} -> Owner.instance(owner)
+        :error -> Opener.open(description, restart)
+      end
 
-  # An owner that ends while its caller waits (it closed, or its opening
-  # ended) answers that caller nothing: the caller asks again and meets
-  # the next opening, which a close's second phase never lets it join.
-  defp joined(owner, description, restart) do
-    case Owner.instance(owner) do
+    # An owner somebody else started that ends before it answers (it
+    # closed, or its opening ended) has no answer for this caller, who asks
+    # again and meets the next opening, which a close's second phase never
+    # lets it join. An opening this ask started is its answer however it
+    # ends, so each time round takes another party's start.
+    case answer do
       :ended -> open(description, restart: restart)
       answer -> answer
     end

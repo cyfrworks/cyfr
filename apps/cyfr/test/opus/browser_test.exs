@@ -1135,16 +1135,11 @@ defmodule Opus.BrowserTest do
 
     # Finding 4: the browser's session lives as long as its holder.
     test "a holder killed takes the browser's session with it",
-         %{ctx: ctx, driver: driver, lineage: lineage} do
+         %{ctx: ctx, lineage: lineage} do
       assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
       assert [%{session: session}] = browser_sessions(ctx)
 
-      # Killed idle, its writer with it: one killed inside a read takes the
-      # sandbox's one connection with it, and the box then has no database
-      # to give the owner's claim back in.
-      holder = holder(ctx)
-      written!(ctx, driver)
-      Process.exit(holder, :kill)
+      :ok = Cyfr.Test.Sandbox.kill_between_queries(holder(ctx))
 
       assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^session, reason: :closed}, 5_000
       assert browser_sessions(ctx) == []
@@ -1189,7 +1184,7 @@ defmodule Opus.BrowserTest do
       Task.start(fn -> call(ctx, lineage, "open", %{"url" => "https://example.com/"}) end)
       assert_receive {:held, "opened", held}, 5_000
 
-      Process.exit(holder(ctx), :kill)
+      :ok = Cyfr.Test.Sandbox.kill_between_queries(holder(ctx))
       send(held, :go)
 
       # The session ends with its holder: the box closes the late session,
@@ -3722,18 +3717,14 @@ defmodule Opus.BrowserTest do
       end
     end
 
-    test "a holder that dies with a watch open takes the session with it", %{
-      ctx: ctx,
-      driver: driver,
-      lineage: lineage
-    } do
+    test "a holder that dies with a watch open takes the session with it",
+         %{ctx: ctx, lineage: lineage} do
       {_watch, _screen} = watched!(ctx, lineage)
-      holder = holder(ctx)
       [%{session: session}] = browser_sessions(ctx)
+      holder = holder(ctx)
       monitor = Process.monitor(holder)
 
-      written!(ctx, driver)
-      Process.exit(holder, :kill)
+      :ok = Cyfr.Test.Sandbox.kill_between_queries(holder)
       assert_receive {:DOWN, ^monitor, :process, ^holder, :killed}, 5_000
       assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^session, reason: :closed}, 5_000
     end

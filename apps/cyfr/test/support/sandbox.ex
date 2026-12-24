@@ -47,10 +47,18 @@ defmodule Cyfr.Test.Sandbox do
   sandbox, which makes it scaffolding the test means to outlive it. The
   kills are sent with every other scheduler blocked and the sweep at the
   highest priority, so no process below that priority runs between the
-  first kill and the last, and none answers another's end with a write
-  after a kill cut the shared connection mid-query. A sync test's sweep
-  does this first and again on every pass; an async test's does only this,
-  since the supervisors are its neighbours' too.
+  first kill and the last. A sync test's sweep does this first and again on
+  every pass; an async test's does only this, since the supervisors are its
+  neighbours' too.
+
+  A process killed while it holds the test's one connection, in a query or
+  a transaction, takes the connection and the owner's checkout with it, and
+  what is still to be stopped then finds no owner for the last thing it
+  writes. So a sync test's sweep holds the connection itself while it ends
+  a process that is not asked to finish: such a process is at most waiting
+  for the connection then, and its end leaves it whole. One that never
+  gives the connection back, parked inside a transaction, is killed where
+  it stands once the pool has dropped the sweep's place in its queue.
 
   A sync test's kills take with them the work that answers another
   process's end with a query (`killed_supervisors/0`), whoever started
@@ -59,8 +67,8 @@ defmodule Cyfr.Test.Sandbox do
   thread runners with their loops and the loops' workers. A request from
   outside the test's processes starts a fill that leads back to no
   descendant, and a runner leads back to its supervisor alone; left to
-  its supervisor's turn, either would still be running after a kill had
-  cut the shared connection under a query, and its next query — a keeper
+  its supervisor's turn, either would still be running after the kill of
+  one that never gave the connection back, and its next query — a keeper
   answering its attempt's end, a loop announcing the turn it committed,
   a runner settling the turn of a loop that died — would find no owner.
   A runner is a transient child, which its supervisor starts again when
@@ -403,14 +411,20 @@ defmodule Cyfr.Test.Sandbox do
   # A child stopped can take work it started that the pass already walked
   # past (a runner's loop is killed as the runner ends): passes repeat, at
   # most three, until one finds nothing left. The test's own processes go
-  # first on every pass, so none of them starts work behind the sweep.
-  defp stop_work(test, spared, passes \\ 3)
+  # first on every pass, so none of them starts work behind the sweep. What
+  # a process ended by one pass leaves behind leads back to nothing alive,
+  # so the pids of a pass are roots of the next beside the test.
+  defp stop_work(test, spared, gone \\ [], passes \\ 3)
 
-  defp stop_work(_test, _spared, 0), do: :ok
+  defp stop_work(_test, _spared, _gone, 0), do: :ok
 
-  defp stop_work(test, spared, passes) do
+  defp stop_work(test, spared, gone, passes) do
     sweeping(test)
-    ended = holding_runners(fn -> stop_descendants(test, spared, killed_roots()) end)
+
+    ended =
+      holding_runners(fn ->
+        between_queries(fn -> end_descendants([test | gone], spared, killed_roots(), swept()) end)
+      end)
 
     stopped =
       Enum.flat_map(@supervisors, fn name ->
@@ -423,9 +437,12 @@ defmodule Cyfr.Test.Sandbox do
         if name == @runners_after, do: stopped ++ retire_runners(), else: stopped
       end)
 
-    close_connections()
+    between_queries(&close_connections/0)
 
-    if stopped == [] and ended == [], do: :ok, else: stop_work(test, spared, passes - 1)
+    case ended ++ stopped do
+      [] -> :ok
+      gone -> stop_work(test, spared, Enum.filter(gone, &is_pid/1), passes - 1)
+    end
   end
 
   @doc """
@@ -545,22 +562,29 @@ defmodule Cyfr.Test.Sandbox do
   # something may then be left. The suspension this replaces had the same
   # limit and said nothing.
   @doc """
-  End every process that leads back to `test` (`descendants/2`), or to
-  one of the `beside` (never ended itself), the `spared` apart: the sweep
-  of an async test, and the first step of each pass of a sync test's,
-  which ends beside the descendants the work of `killed_supervisors/0`.
-  Answers the pids it killed, or fails the test when, once those were
-  gone, it found more that it had not known.
+  End every process that leads back to `test` (`descendants/2`), the
+  `spared` apart: the sweep of an async test. Answers the pids it killed,
+  or fails the test when, once those were gone, it found more that it had
+  not known.
   """
-  @spec stop_descendants(pid(), [pid()], [pid()]) :: [pid()]
-  def stop_descendants(test, spared, beside \\ []) do
+  @spec stop_descendants(pid(), [pid()]) :: [pid()]
+  def stop_descendants(test, spared) do
     sweeping(test)
+    end_descendants([test], spared, [], [])
+  end
+
+  # The first step of each pass of a sync test's sweep too, which ends with
+  # the descendants what leads back to one of the `beside`, the supervisors
+  # of `killed_supervisors/0`, never ended themselves. They are roots of the
+  # kill alone. What one of the `swept`, the supervisors whose turn is still
+  # to come, starts after the kills is its turn's to stop, not a process the
+  # test left unknown, whoever asked for it: a request a killed process had
+  # sent its supervisor is answered all the same, and the child names the
+  # process that asked.
+  defp end_descendants(roots, spared, beside, swept) do
     listed = Process.list()
 
-    # The `beside` are roots of the kill alone: work a supervisor starts
-    # after it, for whoever asks, is its turn's in the sweep, not a process
-    # the test left unknown.
-    case listed |> origins(spared) |> trace({MapSet.new([test | beside]), []}) do
+    case listed |> origins(spared) |> trace({MapSet.new(roots ++ beside), []}) do
       {_reached, []} ->
         []
 
@@ -576,7 +600,7 @@ defmodule Cyfr.Test.Sandbox do
 
         await(killed)
 
-        case unknown(test, spared, killed, {0, []}, @reads) do
+        case unknown(roots ++ killed, spared, swept, {0, []}, @reads) do
           {0, [], _left} ->
             killed
 
@@ -613,6 +637,8 @@ defmodule Cyfr.Test.Sandbox do
       Sanctum.ProvisioningSupervisor
     ]
   end
+
+  defp swept, do: for(name <- @supervisors, pid = whereis(name), is_pid(pid), do: pid)
 
   # Each child leads back to its supervisor through `$ancestors`.
   defp killed_roots, do: for(name <- killed_supervisors(), pid = Process.whereis(name), do: pid)
@@ -750,14 +776,15 @@ defmodule Cyfr.Test.Sandbox do
     )
   end
 
-  # Kills and awaits what leads back to the test or to anything `killed`,
-  # and reads again with those among the killed, until a read finds none
-  # (`:none`) or the reads run out (`:unread`). Answers how many it found
-  # and the first five as they were before it killed them.
-  defp unknown(_test, _spared, _killed, {count, first}, 0), do: {count, first, :unread}
+  # Kills and awaits what leads back to one of the `roots`, the children of
+  # the `swept` supervisors apart, and reads again with those among the
+  # roots, until a read finds none (`:none`) or the reads run out
+  # (`:unread`). Answers how many it found and the first five as they were
+  # before it killed them.
+  defp unknown(_roots, _spared, _swept, {count, first}, 0), do: {count, first, :unread}
 
-  defp unknown(test, spared, killed, {count, first}, reads) do
-    case found([test | killed], spared) do
+  defp unknown(roots, spared, swept, {count, first}, reads) do
+    case Enum.reject(found(roots, spared), &child_of?(&1, swept)) do
       [] ->
         {count, first, :none}
 
@@ -765,7 +792,15 @@ defmodule Cyfr.Test.Sandbox do
         named = left |> Enum.take(5 - length(first)) |> Enum.map(&still_running/1)
         kill(left)
         await(left)
-        unknown(test, spared, left ++ killed, {count + length(left), first ++ named}, reads - 1)
+        found = {count + length(left), first ++ named}
+        unknown(left ++ roots, spared, swept, found, reads - 1)
+    end
+  end
+
+  defp child_of?(pid, supervisors) do
+    case Process.info(pid, :parent) do
+      {:parent, parent} -> parent in supervisors
+      nil -> false
     end
   end
 
@@ -808,7 +843,9 @@ defmodule Cyfr.Test.Sandbox do
 
   @doc """
   Kill `pid` between two of its queries, and await its end, from a test
-  process bound to the suite's CYFR.
+  process bound to the suite's CYFR. What is linked to it and does not
+  trap its end goes with it, and is awaited too: a worker it linked itself
+  to queries as it does.
 
   The test's processes share its owner's one connection, and a process
   killed while it holds that connection, mid-query or inside a
@@ -824,15 +861,28 @@ defmodule Cyfr.Test.Sandbox do
   """
   @spec kill_between_queries(pid()) :: :ok
   def kill_between_queries(pid) when is_pid(pid) do
-    ref = Process.monitor(pid)
-
     Arca.Repo.checkout(fn ->
-      Process.exit(pid, :kill)
+      linked =
+        for {:links, links} <- [Process.info(pid, :links)],
+            link <- links,
+            is_pid(link) and link != self(),
+            Process.info(link, :trap_exit) == {:trap_exit, false},
+            do: link
 
-      receive do
-        {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
-      end
+      Process.exit(pid, :kill)
+      await([pid | linked])
+      :ok
     end)
+  end
+
+  # `fun`, which queries nothing, with the shared connection held by the
+  # sweep, so whatever it ends is between two of its queries. Where the
+  # connection does not come — a process parked inside a transaction keeps
+  # it, or a test took no sandbox of its own — `fun` runs all the same.
+  defp between_queries(fun) do
+    Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fn -> Arca.Repo.checkout(fun) end)
+  rescue
+    _no_connection in [DBConnection.ConnectionError, DBConnection.OwnershipError] -> fun.()
   end
 
   # `fun` with the other normal schedulers blocked and the caller at the
@@ -1036,12 +1086,23 @@ defmodule Cyfr.Test.Sandbox do
     :ok
   end
 
+  # A child that traps exits finishes what it is at and shuts down, with
+  # the connection there for it; any other ends where it stands.
   defp stop_children(supervisor) do
     if supervisor == Process.whereis(Sanctum.TaskSupervisor), do: await_given_back()
 
-    for {_, child, _, _} <- DynamicSupervisor.which_children(supervisor),
-        is_pid(child),
-        do: DynamicSupervisor.terminate_child(supervisor, child)
+    children =
+      for {_, child, _, _} <- DynamicSupervisor.which_children(supervisor),
+          is_pid(child),
+          do: child
+
+    {finishing, ending} =
+      Enum.split_with(children, &(Process.info(&1, :trap_exit) == {:trap_exit, true}))
+
+    stop = fn child -> DynamicSupervisor.terminate_child(supervisor, child) end
+    if ending != [], do: between_queries(fn -> Enum.each(ending, stop) end)
+    Enum.each(finishing, stop)
+    children
   end
 
   # A waiting call's slot whose holder the sweep's kills ended is given

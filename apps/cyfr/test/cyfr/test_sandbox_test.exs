@@ -150,13 +150,31 @@ defmodule Cyfr.Test.SandboxTest do
 
     test "is stopped under every dynamic supervisor while the owner still holds the connection",
          %{collector: collector} do
-      for name <- swept_by_stopping() do
-        assert {:ok, _child} =
-                 DynamicSupervisor.start_child(
-                   Sandbox.whereis(name),
-                   last_query_child(name, collector)
-                 )
-      end
+      last_query_children!(collector)
+    end
+
+    test "finishes its database work though a process the test left was in the middle of its own",
+         %{collector: collector} do
+      last_query_children!(collector)
+      test = self()
+      spawn(fn -> using_the_connection(test) end)
+      assert_receive :using, 5_000
+    end
+
+    # As a request from outside the test's processes starts one: it leads
+    # back to its supervisor alone, whose turn comes before the attempts'.
+    test "finishes its database work though a task nobody asks to finish was in the middle of its own",
+         %{collector: collector} do
+      last_query_children!(collector)
+      test = self()
+
+      {:ok, _task} =
+        Task.Supervisor.start_child(Prism.TaskSupervisor, fn ->
+          Process.delete(:"$callers")
+          using_the_connection(test)
+        end)
+
+      assert_receive :using, 5_000
     end
   end
 
@@ -842,6 +860,82 @@ defmodule Cyfr.Test.SandboxTest do
     assert left == [], "#{length(left)} processes outlived a sweep that failed"
   end
 
+  describe "a start a killed process had asked a supervisor for" do
+    setup do
+      # Started before the sandbox, so the sweep spares it: it lets the
+      # supervisor go on once the process that asked has been killed.
+      release =
+        spawn(fn ->
+          Process.flag(:priority, :high)
+
+          receive do
+            {:release, supervisor, once} ->
+              ref = Process.monitor(once)
+              receive do: ({:DOWN, ^ref, :process, ^once, _reason} -> :sys.resume(supervisor))
+          end
+        end)
+
+      collector = spawn(fn -> collect(%{}) end)
+
+      # Registered before the sandbox, so it runs after the sweep.
+      on_exit(fn ->
+        send(collector, {:reports, self()})
+        assert_receive {:reports, reports}, 5_000
+        assert %{started: started, left: left} = reports
+        refute Process.alive?(started), "what the supervisor started outlived the sweep"
+        outlived? = Process.alive?(left)
+        Process.exit(left, :kill)
+        refute outlived?, "what the supervisor's child left behind outlived the sweep"
+      end)
+
+      Sandbox.setup!()
+      {:ok, collector: collector, release: release}
+    end
+
+    # As a fill killed while it asks for its keeper: the supervisor answers
+    # the request it finds, and the child names the process that asked. The
+    # sweep waits for the end of everything it killed before it reads again,
+    # and a process with a large table is long in ending, so the child runs
+    # by then. It waits for the connection, which the sweep holds, and once
+    # it has it leaves a process that nothing but the child leads back to.
+    test "is stopped in its supervisor's turn with what it leaves, and is nothing the test left unknown",
+         %{collector: collector, release: release} do
+      supervisor = Process.whereis(Sanctum.ProvisioningSupervisor)
+      :ok = :sys.suspend(supervisor)
+
+      asking =
+        spawn(fn ->
+          Task.Supervisor.start_child(supervisor, fn ->
+            Process.flag(:trap_exit, true)
+            send(collector, {:report, :started, self()})
+            {:ok, _answer} = last_query()
+            left = spawn(fn -> Process.sleep(:infinity) end)
+            send(collector, {:report, :left, left})
+            receive do: ({:EXIT, _supervisor, _reason} -> :ok)
+          end)
+        end)
+
+      send(release, {:release, supervisor, asking})
+
+      Prima.Test.Wait.wait_until(
+        fn -> Process.info(supervisor, :message_queue_len) == {:message_queue_len, 1} end,
+        5_000,
+        "the start to be asked for"
+      )
+
+      test = self()
+
+      spawn(fn ->
+        table = :ets.new(:large, [])
+        :ets.insert(table, for(n <- 1..500_000, do: {n}))
+        send(test, :filled)
+        Process.sleep(:infinity)
+      end)
+
+      assert_receive :filled, 10_000
+    end
+  end
+
   test "a kill pass gives the caller back the priority it had" do
     for priority <- [:low, :normal, :high, :max] do
       was = Process.flag(:priority, priority)
@@ -1205,6 +1299,31 @@ defmodule Cyfr.Test.SandboxTest do
       {:trace, _pid, _event, _to} -> count_starts(supervisor, started)
       {:trace, _pid, _event, _to, _more} -> count_starts(supervisor, started)
       {:starts, from} -> send(from, {:starts, Enum.reverse(started)})
+    end
+  end
+
+  # Uses the test's one connection without end, holding it all but the
+  # moment between two uses, and tells `test` once it holds it.
+  defp using_the_connection(test) do
+    on_suite(fn ->
+      Arca.Repo.checkout(fn ->
+        send(test, :using)
+        # sleep-ok: a query in flight for 20 ms, over and over
+        Process.sleep(20)
+      end)
+    end)
+
+    using_the_connection(test)
+  end
+
+  # A last query left to make under every supervisor swept by stopping.
+  defp last_query_children!(collector) do
+    for name <- swept_by_stopping() do
+      assert {:ok, _child} =
+               DynamicSupervisor.start_child(
+                 Sandbox.whereis(name),
+                 last_query_child(name, collector)
+               )
     end
   end
 
