@@ -86,7 +86,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
     * `:schedule_answer` — how a run ended of a schedule the person set
       (`schedule.answers`), under no action: its `ref`, the answer's id,
       its `schedule_id`, the schedule's `name`, how it `ended` (`answer`,
-      `error`, `failed`, `gone` or `unread`), the moment the card says with
+      `error`, `failed` or `gone`), the moment the card says with
       that (`at`), and its `text`;
     * `:ask` — a page's own yes or no, with no record and no passkey
       (`ask/2`): the `title`, `sentence` (nil when the title says it all)
@@ -94,9 +94,6 @@ defmodule PrismWeb.SystemLayer.Prompt do
       last on its one act, and what that act sends back, held here and
       never drawn: the page's `event` with its `params`, to `to`, the
       view (its pid) or the component (`{pid, cid}`) that asked.
-
-  A prompt the layer put away carries `away`, which the layer alone
-  sets, while it waits to be brought back (`PrismWeb.SystemLayer`).
 
   Anything else is refused as `:invalid_prompt`: nothing is drawn.
   """
@@ -427,7 +424,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
   end
 
   defp subject(:schedule_answer, %{at: %DateTime{}, ended: ended} = subject)
-       when map_size(subject) == 6 and ended in ["answer", "error", "failed", "gone", "unread"] do
+       when map_size(subject) == 6 and ended in ["answer", "error", "failed", "gone"] do
     if ref?(subject.ref) and ref?(subject.schedule_id) and ref?(subject.name) and
          text?(subject.text),
        do: {:ok, subject},

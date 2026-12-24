@@ -114,6 +114,7 @@ const CARD = {
   scroller: '[data-kind="question"]',
   details: 'details[data-test="question-details"]',
   once: "allow_once",
+  minutes: "allow_minutes_this_caller",
   always: "allow_always_this_caller",
 };
 const DONT = "Don't allow";
@@ -788,7 +789,7 @@ async function hiddenAnswers(page) {
         };
       }, CARD);
       const where = `${size.width}x${size.height}, Details ${open ? "open" : "closed"}`;
-      if (seen.opened !== open || seen.answers.length !== 3) hidden.push(`${where}: not the card expected`);
+      if (seen.opened !== open || seen.answers.length !== 4) hidden.push(`${where}: not the card expected`);
       hidden.push(...seen.answers.filter((a) => !a.whole).map((a) => `${where}: ${a.answer}`));
     }
   }
@@ -799,7 +800,7 @@ async function hiddenAnswers(page) {
 
 // The card a step expects: the question `ref`'s credential line of the
 // reagent `kind`, open, asked by the tincture or by her (`caller` null),
-// offering `entries` in their order, and both choices in the caller's
+// offering `entries` in their order, and every choice in the caller's
 // group once one of them is checked. A card never checks an entry for her
 // but the one its run named or the one it offers alone, and with none
 // checked it offers no allow: no choices and no group, "Don't allow"
@@ -819,7 +820,7 @@ const cardExpected = (ref, kind, caller, entries) => {
     host,
     entries,
     no_entries: false,
-    choices: chosen ? [CARD.once, CARD.always] : [],
+    choices: chosen ? [CARD.once, CARD.minutes, CARD.always] : [],
     group: chosen ? `For ${caller || "you"}` : null,
     dismiss: DONT,
   };

@@ -677,9 +677,14 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
       >
         Your answers for these tools cannot be read right now.
       </p>
-      <div :if={is_list(@answers) and @answers != []} data-test="aqua-answers">
+      <div
+        :if={is_list(@answers) and @answers != []}
+        id="aqua-answers"
+        phx-hook="LocalTimes"
+        data-test="aqua-answers"
+      >
         <p class="text-label text-text-secondary">
-          You answered these on a card, for every later turn of Aqua and its crew:
+          You answered these on a card, for later turns of Aqua and its crew:
         </p>
         <ul class="divide-y divide-border-default">
           <li
@@ -690,6 +695,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
           >
             <span class="min-w-0 break-words text-text-secondary">
               <span class="font-mono">{tool_of(answer.line)}</span>: {standing_words(answer)}
+              <.local_time :if={answer.until} at={answer.until} data-test="aqua-answer-until" />
             </span>
             <button
               type="button"
@@ -715,7 +721,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
 
   defp standing_words(%{effect: effect, until: until}) do
     said = if effect == "allow", do: "allowed", else: "not allowed"
-    if until, do: "#{String.capitalize(said)} for a while", else: "Always #{said}"
+    if until, do: "#{String.capitalize(said)} until", else: "Always #{said}"
   end
 
   @doc """

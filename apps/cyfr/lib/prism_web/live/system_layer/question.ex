@@ -71,10 +71,12 @@ defmodule PrismWeb.SystemLayer.Question do
   The choices (`offered/1`, each named for the answer it sends,
   `answer/1`), under "Allow this?", in a group named for the caller that
   started the run ("For you", "For *q-asker*"): "This time only", which
-  lets this one call through and keeps nothing, and "Always", which
+  lets this one call through and keeps nothing; "For the next … minutes",
+  the number picked from five (`@lengths`), which covers what "Always"
+  does until they are over, counted from the answer; and "Always", which
   covers this caller alone. No card offers an answer for every caller.
   Under them, where "Always" is offered, one line says what it covers and
-  where it is taken back (`always_words/1`); on a line for which another
+  where it is taken back (`lasting_words/2`); on a line for which another
   entry is allowed already it promises no later call, since a run that
   names no entry then asks (`Sanctum.Questions`). A
   question its run left (`left`, nobody watching it) takes "Always"
@@ -86,10 +88,9 @@ defmodule PrismWeb.SystemLayer.Question do
   (`once_only`, kept on the shown prompt by the layer, so it ends with
   the prompt) and says so in words read from the card as it stands
   (`said/1`), so a card read again as left says what is left. The card's "Don't
-  allow" is no, once (`dismissal/0`); its × or Escape puts it away,
-  deciding nothing (`PrismWeb.SystemLayer`). A card whose last read
+  allow" is no, once (`dismissal/0`). A card whose last read
   failed decides nothing: it offers no answer, "Don't allow" included,
-  and its footer offers to read it again.
+  and its footer closes it or reads it again.
 
   No button is drawn filled, so no answer, the one that lasts least of
   all, looks like the card's default.
@@ -97,7 +98,7 @@ defmodule PrismWeb.SystemLayer.Question do
 
   use Phoenix.Component
 
-  import PrismWeb.CoreComponents, only: [button_class: 1, local_time: 1]
+  import PrismWeb.CoreComponents, only: [button_class: 1, field_class: 0, local_time: 1]
   import PrismWeb.DisplayHelpers, only: [truncate: 2]
   import PrismWeb.Drawings, only: [icon: 1]
 
@@ -105,7 +106,13 @@ defmodule PrismWeb.SystemLayer.Question do
   alias Prima.Question.{Caller, Line}
 
   @once "allow_once"
+  @minutes "allow_minutes_this_caller"
   @always "allow_always_this_caller"
+
+  # The minutes an allow that ends after them may last, and the one picked
+  # as the card is drawn.
+  @lengths [2, 5, 10, 30, 60]
+  @length 10
 
   # A left card's words for its Don't allow (`left_words/1`).
   @left_no "Don't allow keeps nothing."
@@ -157,8 +164,8 @@ defmodule PrismWeb.SystemLayer.Question do
   @doc """
   The card `held` as a fresh read of the same question (`read`, a prompt
   of `PrismWeb.SystemLayer.Prompt.question/1`) draws it: the read's
-  contents, with what only the layer holds kept (its put-away mark, the
-  words said on it, its selected entry). The entry selected stays
+  contents, with what only the layer holds kept (the words said on it,
+  its selected entry). The entry selected stays
   selected while the read still offers it; one the read no longer offers
   is dropped, said, and nothing is selected in its place, the one entry
   left included, for the card's life until the person selects one
@@ -174,7 +181,7 @@ defmodule PrismWeb.SystemLayer.Question do
   def reconcile(held, read, refused? \\ false) do
     %{entry: entry, once_only: once_only} = choice = choice(held)
     shown = selected(held)
-    read = Map.merge(read, Map.take(held, [:away, :said]))
+    read = Map.merge(read, Map.take(held, [:said]))
     once_only = refused? and once_only
 
     if is_nil(shown) or offers?(read, shown),
@@ -247,20 +254,35 @@ defmodule PrismWeb.SystemLayer.Question do
       left?(subject) and (choice(prompt).once_only or not known_caller?(subject)) -> []
       left?(subject) -> [@always]
       choice(prompt).once_only -> [@once]
-      known_caller?(subject) -> [@once, @always]
+      known_caller?(subject) -> [@once, @minutes, @always]
       true -> [@once]
     end
   end
 
   @doc """
   The `question.answer` JSON a choice `offered/1` names
-  (`Prima.Question.Answer`): this time only, or always for this caller.
+  (`Prima.Question.Answer`): this time only, for the next `minutes`, as
+  the card's list sent them, counted from now, or always for this
+  caller. `:error` for minutes the card does not offer.
   """
-  @spec answer(String.t()) :: map()
-  def answer(@once), do: %{"effect" => "allow", "lasts" => "once"}
+  @spec answer(String.t(), term()) :: {:ok, map()} | :error
+  def answer(choice, minutes \\ nil)
 
-  def answer(@always),
-    do: %{"effect" => "allow", "lasts" => "always", "covers" => "this_caller"}
+  def answer(@once, _minutes), do: {:ok, %{"effect" => "allow", "lasts" => "once"}}
+  def answer(@always, _minutes), do: {:ok, lasting("always")}
+
+  def answer(@minutes, minutes) do
+    case Enum.find(@lengths, &(Integer.to_string(&1) == minutes)) do
+      nil ->
+        :error
+
+      length ->
+        until = DateTime.utc_now() |> DateTime.add(length, :minute) |> DateTime.to_iso8601()
+        {:ok, lasting(%{"until" => until})}
+    end
+  end
+
+  defp lasting(lasts), do: %{"effect" => "allow", "lasts" => lasts, "covers" => "this_caller"}
 
   @doc """
   The `entry` argument an allow of the card sends: the chosen entry's
@@ -598,7 +620,8 @@ defmodule PrismWeb.SystemLayer.Question do
       <%!-- The card's last read of the question failed: it offers
         nothing the store may no longer take, until a read answers. --%>
       <p :if={@unread} class="mb-3 text-note text-status-warning" data-test="question-unread">
-        CYFR could not read this question again, so it offers no answer until it can.
+        CYFR could not read this question again, so it offers no answer until it can. Close decides
+        nothing: the question still waits.
       </p>
       <p :if={left?(@subject)} class="mb-3 text-note text-text-secondary" data-test="question-left">
         {left_words(visitor(@subject))}
@@ -608,7 +631,7 @@ defmodule PrismWeb.SystemLayer.Question do
         class="mb-3 text-note text-text-secondary"
         data-test="question-at-zero"
       >
-        If the time runs out, the work stops and this card no longer offers "This time only".
+        If the time runs out, the work stops and this card then offers no more than "Always".
       </p>
       <%!-- An answer that lasts on a shared tincture's line serves
         everyone it is shared with, so the card says so. --%>
@@ -812,27 +835,34 @@ defmodule PrismWeb.SystemLayer.Question do
           />
         </legend>
         <div class={[
-          "grid grid-cols-2 gap-2 sm:flex sm:flex-nowrap",
+          "flex flex-col gap-2",
           "sticky bottom-(--card-foot) z-10 bg-surface-raised pb-2 last:mb-2",
           "before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-2",
           "before:bg-linear-to-t before:from-surface-raised before:to-transparent"
         ]}>
-          <.option
-            :for={name <- @offered}
-            prompt={@prompt}
-            myself={@myself}
-            name={name}
-            class={[button_class("secondary"), "only:col-span-2"]}
-          >
-            {label(name)}
-          </.option>
+          <%= for name <- @offered do %>
+            <.minutes :if={name == minutes()} id={@id} prompt={@prompt} myself={@myself} />
+            <button
+              :if={name != minutes()}
+              type="button"
+              phx-click="question_answer"
+              phx-target={@myself}
+              phx-value-id={@prompt.id}
+              phx-value-choice={name}
+              data-test="question-choice"
+              data-choice={name}
+              class={button_class("secondary")}
+            >
+              {label(name)}
+            </button>
+          <% end %>
         </div>
         <p
           :if={always_offered?(@offered)}
           class="mb-4 text-label text-text-secondary [overflow-wrap:anywhere]"
           data-test="question-always-covers"
         >
-          {always_words(@prompt)}
+          {lasting_words(@prompt, minutes() in @offered)}
         </p>
       </fieldset>
     </div>
@@ -870,14 +900,14 @@ defmodule PrismWeb.SystemLayer.Question do
 
   defp always_offered?(offered), do: @always in offered
 
-  # What Always covers on this card's line: for whom, what, how wide, and
-  # where the person takes it back. It stands for its caller alone
-  # (`Sanctum.Questions`), so it names the starter, as the buttons' group
+  # What an allow that lasts covers on this card's line, "Always" or for
+  # the minutes: for whom, what, how wide, and where the person takes it
+  # back. It stands for its caller alone (`Sanctum.Questions`), so it names the starter, as the buttons' group
   # does, and promises nothing of another's runs.
-  defp always_words(%{subject: subject} = prompt) do
+  defp lasting_words(%{subject: subject} = prompt, minutes?) do
     line = line(subject)
 
-    "Always: " <>
+    if(minutes?, do: "For those minutes, or always: ", else: "Always: ") <>
       covers(line, subject, another_allowed?(prompt)) <> " " <> take_back(line, subject.name)
   end
 
@@ -939,26 +969,55 @@ defmodule PrismWeb.SystemLayer.Question do
   defp label(@once), do: "This time only"
   defp label(@always), do: "Always"
 
+  defp minutes, do: @minutes
+
+  attr :id, :string, required: true
   attr :prompt, :map, required: true
   attr :myself, :any, required: true
-  attr :name, :string, required: true
-  attr :class, :any, required: true
-  slot :inner_block, required: true
 
-  defp option(assigns) do
+  # An allow for the next minutes: the button that gives it and, joined to
+  # it, the list that says how many. What the person picked there is the
+  # browser's, kept through every patch of the card, and answers nothing.
+  defp minutes(assigns) do
+    assigns = assign(assigns, choice: @minutes, lengths: @lengths, length: @length)
+
     ~H"""
-    <button
-      type="button"
-      phx-click="question_answer"
+    <form
+      id={"#{@id}-minutes"}
+      phx-submit="question_answer"
       phx-target={@myself}
       phx-value-id={@prompt.id}
-      phx-value-choice={@name}
-      data-test="question-choice"
-      data-choice={@name}
-      class={@class}
+      phx-value-choice={@choice}
+      class="flex"
     >
-      {render_slot(@inner_block)}
-    </button>
+      <button
+        type="submit"
+        aria-labelledby={"#{@id}-minutes-for #{@id}-minutes-field #{@id}-minutes-unit"}
+        data-test="question-choice"
+        data-choice={@choice}
+        class={[button_class("secondary"), "shrink-0 rounded-r-none"]}
+      >
+        <span id={"#{@id}-minutes-for"}>For the next</span>
+      </button>
+      <span
+        id={"#{@id}-minutes-#{@prompt.id}"}
+        phx-update="ignore"
+        class="flex min-w-0 flex-1 items-center gap-2 rounded-r-full border border-l-0 border-border-control pr-5 pl-2 text-read"
+      >
+        <select
+          id={"#{@id}-minutes-field"}
+          name="minutes"
+          aria-labelledby={"#{@id}-minutes-unit"}
+          data-test="question-minutes"
+          class={["min-w-0 flex-1 py-1.5!", field_class()]}
+        >
+          <option :for={length <- @lengths} value={length} selected={length == @length}>
+            {length}
+          </option>
+        </select>
+        <span id={"#{@id}-minutes-unit"}>minutes</span>
+      </span>
+    </form>
     """
   end
 end

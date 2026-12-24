@@ -785,6 +785,29 @@ defmodule Sanctum.QuestionsTest do
       assert {:pending, _ref} = Questions.ask(asking(person.ctx), run, 1, request())
     end
 
+    test "one whose deadline passed is gone from the reagent's list and from Aqua's tools'",
+         person do
+      for {line, asker} <- [
+            {"ask delete_table", %{}},
+            {"tool notes.pin", %{publisher: "local", kind: "agent", name: "aqua"}}
+          ] do
+        lasts = fn caller, seconds ->
+          until = DateTime.add(DateTime.utc_now(), seconds, :second)
+          put!(person.ctx, Map.merge(asker, %{line: line, caller: caller, until: until}))
+        end
+
+        lasts.("device:over", -1)
+        lasts.("device:stands", 60)
+      end
+
+      stands = fn {:ok, %{answers: answers}} -> Enum.map(answers, &{&1.line, &1.caller}) end
+
+      assert stands.(Questions.answers(person.ctx, "local", "tables")) ==
+               [{"ask delete_table", "device:stands"}]
+
+      assert stands.(Questions.answers(person.ctx)) == [{"tool notes.pin", "device:stands"}]
+    end
+
     test "another action's, reagent's or person's covers nothing", person do
       put!(person.ctx, %{line: "ask delete_rows"})
       put!(person.ctx, %{name: "other"})

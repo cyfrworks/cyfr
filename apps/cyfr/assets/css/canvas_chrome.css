@@ -257,7 +257,7 @@
 .settings-overlay { position: fixed; inset: 0; z-index: 72; }
 
 /* While something waits for the person the dock stands over Settings'
- * window too (72), so a card put away is never out of sight, and in the
+ * window too (72), so an offer or a passkey is never out of sight, and in the
  * hand over the strip, which is there the whole screen. Over nothing else:
  * the panel, which in the hand takes the screen, covers it. */
 :root:has(#settings-overlay) .canvas-dock[data-canvas-waits] { z-index: 73; }

@@ -103,10 +103,7 @@ defmodule PrismWeb.CanvasLive do
   while anything is open or waits. After the open tinctures it tells what
   waits for the person (`waiting`, `PrismWeb.ShellLive.Waiting`): the
   fallen canvas's notice in a few words (`notice`, its press opening what
-  the system layer says of it), how many confirmations, questions and
-  requests wait, whose press dispatches `cyfr:bring-back` in the page,
-  which every system layer's hook on it hears, so each layer draws again
-  what it put away and still waits; a passkey that waits to be added, the
+  the system layer says of it); a passkey that waits to be added, the
   way to Devices; the files offered, the way to Files; and a newer
   version of a canvas their threads are drawn on, named, whose press
   (`canvas_newer`) opens Preferences at Canvases and whose second control
@@ -685,9 +682,7 @@ defmodule PrismWeb.CanvasLive do
             </button>
           </div>
         </div>
-        <%!-- What waits for the person, after the open tinctures. The
-             count's press is one event every system layer's hook on the
-             page hears, so each draws again what it put away. --%>
+        <%!-- What waits for the person, after the open tinctures. --%>
         <div :if={@waits} id="canvas-dock-waits" role="group" aria-label="Waiting for you">
           <button
             :if={@notice}
@@ -698,16 +693,6 @@ defmodule PrismWeb.CanvasLive do
             class="canvas-dock-wait"
           >
             {notice_words(@notice)}
-          </button>
-          <button
-            :if={@waiting.answers > 0}
-            type="button"
-            id="answers-waiting"
-            phx-click={JS.dispatch("cyfr:bring-back") |> JS.push("count_answers")}
-            title="Waiting for your answer: open it again"
-            class="canvas-dock-wait"
-          >
-            {@waiting.answers} waiting
           </button>
           <.link
             :if={@waiting.passkeys > 0}

@@ -298,16 +298,12 @@ defmodule PrismWeb.SettingsDevicesTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "a removal put away while its proof waits is completed by a proof given elsewhere, " <>
-           "and its card drawn again",
+    test "a removal whose proof waits is completed by a proof given elsewhere",
          %{view: view, user: user, client_id: client_id} do
       view |> element(control(client_id), "Remove from this CYFR") |> render_click()
       assert [%{ref: ref}] = pending(user.user_id, "pairing.remove")
 
-      view |> element(~s([data-test="prompt-close"])) |> render_click()
-      refute render(view) =~ ~s(data-open="true")
       assert standing(client_id) == "active"
-      assert [%{ref: ^ref}] = pending(user.user_id, "pairing.remove")
 
       ctx = :sys.get_state(view.pid).socket.assigns.context
       Sanctum.TestContext.prove!(ctx, ref)
@@ -315,7 +311,7 @@ defmodule PrismWeb.SettingsDevicesTest do
       wait_until(
         fn -> has_element?(view, control(client_id), "Allow again") end,
         2_000,
-        "the removal completed and its card drawn again"
+        "the removal completed"
       )
 
       assert standing(client_id) == "removed"

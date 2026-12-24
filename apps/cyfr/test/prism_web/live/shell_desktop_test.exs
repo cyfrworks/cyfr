@@ -911,8 +911,7 @@ defmodule PrismWeb.ShellDesktopTest do
       )
     end
 
-    test "refused by the person, it runs nothing and says how it ended; put away, it decides " <>
-           "nothing and still waits",
+    test "refused by the person, it runs nothing and says how it ended; Escape decides nothing",
          %{conn: conn, ctx: ctx, user: user, digest: digest} do
       view = shell!(conn)
       app = planner!(view)
@@ -924,12 +923,12 @@ defmodule PrismWeb.ShellDesktopTest do
       assert answer!(view, app, "decided") ==
                %{"call" => 12, "outcome" => "refused", "reason" => "declined"}
 
-      verb!(view, app, :request, rename(digest, "put-away", 13))
+      verb!(view, app, :request, rename(digest, "escaped", 13))
       assert %{"call" => 13, "request" => id} = answer!(view, app, "requested")
-      click!(view, "prompt-close")
+      view |> with_target("#system-layer") |> render_click("escape", %{"id" => id})
 
       _ = render(view)
-      refute has_element?(view, prompt())
+      assert has_element?(view, prompt())
       refute_push_event(view, "canvas_answer", %{verb: "decided"})
       assert [%{id: ^id}] = waiting(ctx, user)
       assert name_of(ctx, digest.id) == "digest"

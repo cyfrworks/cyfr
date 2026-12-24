@@ -450,11 +450,9 @@ defmodule PrismWeb.ShellLive do
   ## What waits
 
   The view counts what waits for the person
-  (`PrismWeb.ShellLive.Waiting`): their confirmations, questions and
-  frames' requests, the files offered to them, the passkeys that wait
-  to be added, and a newer version of the canvas their threads are drawn
-  on. The dock tells each (`PrismWeb.CanvasLive`), and its
-  count's press reads the count again (`count_answers`). The newer
+  (`PrismWeb.ShellLive.Waiting`): the files offered to them, the passkeys
+  that wait to be added, and a newer version of the canvas their threads
+  are drawn on. The dock tells each (`PrismWeb.CanvasLive`). The newer
   canvas's press opens Preferences at Canvases (`canvas_newer`), and its
   second control puts it away for that version (`canvas_newer_close`).
 
@@ -1007,10 +1005,6 @@ defmodule PrismWeb.ShellLive do
       _refused -> {:noreply, assign(socket, :link_admitted, nil)}
     end
   end
-
-  # The dock's count of what waits, pressed.
-  def handle_event("count_answers", _params, socket),
-    do: {:noreply, PrismWeb.ShellLive.Waiting.count(socket)}
 
   # The dock's line of a newer version of the person's canvas, pressed:
   # Preferences at Canvases, where its Update stands.

@@ -2511,8 +2511,8 @@ jobs:
           MARKDOWN_OUT: ${{ runner.temp }}/proofs/markdown
         run: tests/markdown-proof/run.sh
       # A shown prompt that the page's patch moves stays modal, in view and
-      # dismissed by Escape (tests/system-layer-proof/README.md). It starts
-      # no release.
+      # hears Escape (tests/system-layer-proof/README.md). It starts no
+      # release.
       - name: The system layer proof (Chromium)
         if: contains(matrix.proofs, 'system-layer')
         env:

@@ -113,8 +113,8 @@ describe("dismissal", () => {
     return run([{type: "ready", attempt: opening.attempt}], opening).state
   }
 
-  test("Escape puts every prompt away", () => {
-    assert.deepEqual(run([{type: "cancel"}], shown()).effects, ["push-put-away"])
+  test("Escape is told to the server, which alone closes a prompt", () => {
+    assert.deepEqual(run([{type: "cancel"}], shown()).effects, ["push-escape"])
   })
 
   test("a dialog the browser closed while it is open is shown again, after leaving fullscreen", () => {

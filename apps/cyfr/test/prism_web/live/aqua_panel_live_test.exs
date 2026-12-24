@@ -722,7 +722,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       render(panel)
       lines = lines_of(panel, "#system-layer-panel-lines")
-      panel |> element(~s(#system-layer-panel [data-test="prompt-close"])) |> render_click()
+      panel |> element(~s(#system-layer-panel [data-test="prompt-dismiss"])) |> render_click()
       lines
     end
 

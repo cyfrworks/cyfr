@@ -46,7 +46,7 @@ defmodule PrismWeb.SystemLayerScheduleAnswerTest do
   What a run of a schedule a person set answered, as the system layer draws
   it: on each of their screens and nobody else's, one card a schedule with
   the newest answer, whole and as plain text; taken by its Close, on every
-  screen at once, and only put away by its ×.
+  screen at once, as opening its schedule does.
   """
 
   use PrismWeb.ConnCase, async: false
@@ -62,7 +62,6 @@ defmodule PrismWeb.SystemLayerScheduleAnswerTest do
   @answer ~s([data-test="schedule-answer-text"])
   @said ~s([data-test="schedule-answer"] p)
   @close ~s([data-test="prompt-dismiss"])
-  @away ~s([data-test="prompt-close"])
   @open ~s([data-test="answer-schedule"])
 
   setup %{conn: conn} do
@@ -111,32 +110,64 @@ defmodule PrismWeb.SystemLayerScheduleAnswerTest do
     assert open(screen!(setup)) == nil
   end
 
-  test "gives its place to a newer one, shown again where the older was put away", setup do
+  test "gives its place to a newer one, and is not told again once taken", setup do
     %{ctx: ctx} = setup
-    [open, away] = for _ <- 1..2, do: screen!(setup)
+    screens = for _ <- 1..2, do: screen!(setup)
     row = schedule!(ctx, "Checks")
     answered!(ctx, row, "red on main")
-    for view <- [open, away], do: shows!(view, row, "red on main")
-
-    assert has_element?(away, @away <> ~s([aria-label="Put away, and read it later"]))
-    away |> element(@away) |> render_click()
-    assert open(away) == nil
-    assert [%{text: "red on main"}] = waiting(ctx)
-
+    for view <- screens, do: shows!(view, row, "red on main")
     answered!(ctx, row, "green on main")
 
-    for view <- [open, away] do
+    for view <- screens do
       shows!(view, row, "green on main")
       refute render(view) =~ "red on main"
     end
 
     # An answer that is what was last taken leaves none.
-    open |> element(@close) |> render_click()
-    for view <- [open, away], do: gone!(view)
+    screens |> hd() |> element(@close) |> render_click()
+    for view <- screens, do: gone!(view)
     answered!(ctx, row, "red on main")
-    for view <- [open, away], do: shows!(view, row, "red on main")
+    for view <- screens, do: shows!(view, row, "red on main")
     answered!(ctx, row, "green on main")
-    for view <- [open, away], do: gone!(view)
+    for view <- screens, do: gone!(view)
+  end
+
+  test "is ended by its two buttons alone: Escape leaves it", setup do
+    %{ctx: ctx} = setup
+    view = screen!(setup)
+    row = schedule!(ctx, "Checks")
+    answered!(ctx, row, "red on main")
+    shows!(view, row, "red on main")
+    press = %{"id" => Prompt.schedule_answer_id(row.id)}
+    view |> with_target("#system-layer") |> render_click("escape", press)
+    shows!(view, row, "red on main")
+    assert [%{text: "red on main"}] = waiting(ctx)
+
+    # The same press on a page's own yes or no, which nothing waits on, ends it.
+    view |> element(@close) |> render_click()
+    words = %{title: "Delete it?", sentence: nil, label: "Delete", event: "delete"}
+    {:ok, ask} = Prompt.ask(words, view.pid)
+    Phoenix.LiveView.send_update(view.pid, PrismWeb.SystemLayer, id: "system-layer", prompt: ask)
+    assert open(view) == ask.id
+    view |> with_target("#system-layer") |> render_click("escape", %{"id" => ask.id})
+    assert open(view) == nil
+  end
+
+  test "a Close the store cannot keep takes the card off this page, says so, and the next page " <>
+         "draws it",
+       setup do
+    %{ctx: ctx, conn: conn} = setup
+    row = schedule!(ctx, "Checks")
+    answered!(ctx, row, "red on main")
+    {view, _html} = mount_athanor(conn, "/executions")
+    shows!(view, row, "red on main")
+    :ok = Cyfr.Test.StoreRefusal.refuse_update!("schedule_occurrences", [{"handover", "handed"}])
+
+    ExUnit.CaptureLog.capture_log(fn -> view |> element(@close) |> render_click() end)
+    assert open(view) == nil
+    assert has_element?(view, "#flash-error", "Not done:")
+    assert [%{text: "red on main"}] = waiting(ctx)
+    shows!(screen!(setup), row, "red on main")
   end
 
   test "Close on an answer a newer one just replaced takes neither unread", setup do
@@ -163,26 +194,28 @@ defmodule PrismWeb.SystemLayerScheduleAnswerTest do
     assert [%{text: "green on main"}] = waiting(ctx)
   end
 
-  test "is drawn anew in place as its schedule's name moves, and stays put away", setup do
+  test "is drawn anew in place as its schedule's name moves", setup do
     %{ctx: ctx} = setup
     view = screen!(setup)
     row = schedule!(ctx, "Checks")
     answered!(ctx, row, "red on main")
     shows!(view, row, "red on main")
-    view |> element(@away) |> render_click()
 
     {:ok, now} = CronSchedule.get(Context.actor(ctx), row.id)
     rename = %{"definition" => CronSchedule.definition(now), "name" => "Main's checks"}
     args = Map.merge(rename, %{"action" => "update", "schedule_id" => row.id})
     assert {:ok, _} = Opus.Schedules.Provider.handle("schedule", ctx, args)
-    :sys.get_state(view.pid)
-    assert open(view) == nil
-    view |> with_target("#system-layer") |> render_click("bring_back", %{})
+
+    wait_until(
+      fn -> has_element?(view, "#system-layer-title", "Main's checks") end,
+      5_000,
+      "the card under the schedule's new name"
+    )
+
     shows!(view, row, "red on main")
-    assert has_element?(view, "#system-layer-title", "Main's checks")
   end
 
-  test "that cannot be read just now says so beside the others, is not closed, and reads once it can",
+  test "that cannot be read just now holds none of the others up, and is drawn once it can",
        setup do
     %{ctx: ctx} = setup
     [lost, read] = for name <- ["Lost", "Read"], do: schedule!(ctx, name)
@@ -195,16 +228,13 @@ defmodule PrismWeb.SystemLayerScheduleAnswerTest do
     unread = "The answer cannot be read just now."
     assert [%{ended: "unread", text: ^unread}, %{text: "green on release"}] = waiting(ctx)
     view = screen!(setup)
-    shows!(view, lost, unread)
-    refute has_element?(view, @close, "Close")
-    view |> element(@close, "Put away") |> render_click()
     shows!(view, read, "green on release")
     view |> element(@close, "Close") |> render_click()
+    gone!(view)
     assert [%{ended: "unread"}] = waiting(ctx)
 
     Prima.Test.Env.erase_persistent_term(__MODULE__.Unreadable)
-    view |> with_target("#system-layer") |> render_click("bring_back", %{})
-    shows!(view, lost, "red on main")
+    shows!(screen!(setup), lost, "red on main")
   end
 
   test "is drawn as plain text, whole, any other value as its JSON, and says an error or none",
@@ -263,8 +293,7 @@ defmodule PrismWeb.SystemLayerScheduleAnswerTest do
 
     for view <- [view, screen!(setup)] do
       shows!(view, mine, "green on main")
-      view |> element(@away) |> render_click()
-      assert open(view) == nil
+      refute render(view) =~ "more prompt"
     end
   end
 
@@ -314,16 +343,18 @@ defmodule PrismWeb.SystemLayerScheduleAnswerTest do
     assert {:ok, _} = Opus.Schedules.Provider.handle("schedule", ctx, args)
   end
 
-  test "opens its schedule on its page, put away and still waiting", setup do
+  test "opens its schedule on its page, and is gone from every screen", setup do
     %{ctx: ctx, conn: conn} = setup
+    other = screen!(setup)
     row = schedule!(ctx, "Checks")
     answered!(ctx, row, "red on main")
     {view, _html} = mount_athanor(conn, "/executions")
-    shows!(view, row, "red on main")
+    for view <- [view, other], do: shows!(view, row, "red on main")
     view |> element(@open, "Open the schedule") |> render_click()
     {path, _flash} = assert_redirect(view)
     assert String.ends_with?(path, "/schedules?id=" <> row.id)
-    assert [%{text: "red on main"}] = waiting(ctx)
+    gone!(other)
+    assert waiting(ctx) == []
   end
 
   # ---------------------------------------------------------------------------

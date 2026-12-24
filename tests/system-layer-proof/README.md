@@ -23,7 +23,9 @@ line removed), and checks:
 
 - the prompt opens modal and wholly in view;
 - after the move it is modal and wholly in view again, and holds focus;
-- Escape then puts it away (the hook pushes `put_away` for its prompt);
+- Escape then reaches the hook, which pushes `escape` for its prompt;
+- a waiting question, whose dialog the server draws `closedby="none"`,
+  stays modal through two presses of Escape, and nothing is pushed;
 - no console error.
 
 Usage: `tests/system-layer-proof/run.sh`. It writes `system-layer.json`,

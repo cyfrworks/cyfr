@@ -8,7 +8,8 @@
 // be modal and in view; then the page's patch that drops the working line
 // moves the layer as LiveView's morphdom does (`fromEl.insertBefore` of the
 // keyed layer before the unkeyed line it removes), and the prompt must
-// still be modal, in view, hold focus, and hear Escape. Writes
+// still be modal, in view, hold focus, and hear Escape. A waiting question
+// drawn in the same dialog must stay at Escape. Writes
 // system-layer.json to /out and exits non-zero on a failed check.
 
 import { readFileSync, writeFileSync } from "node:fs";
@@ -25,7 +26,7 @@ const PAGE = `<!doctype html>
   <h1>Programs</h1>
   <p id="working">Adding test…</p>
   <div id="system-layer" data-open="false" style="display: contents">
-    <dialog id="system-layer-dialog">
+    <dialog id="system-layer-dialog" closedby="closerequest">
       <h2>Add a program</h2>
       <p>Change programs.create</p>
       <button type="button" id="confirm">Confirm on this device</button>
@@ -45,9 +46,11 @@ const PAGE = `<!doctype html>
   });
   hook.mounted();
   window.hook = hook;
-  window.openPrompt = (id) => {
+  // The server draws a card something waits on \`closedby="none"\`.
+  window.openPrompt = (id, closedby = "closerequest") => {
     el.dataset.open = "true";
     el.dataset.promptId = id;
+    document.getElementById("system-layer-dialog").setAttribute("closedby", closedby);
     hook.updated();
   };
   // LiveView's patch removing the line drawn before the layer: morphdom
@@ -113,8 +116,18 @@ try {
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => window.pushed.length > 0, null, { timeout: 5_000 }).catch(() => {});
   const pushed = await page.evaluate(() => window.pushed);
-  check("Escape puts the moved prompt away",
-    pushed.length === 1 && pushed[0].event === "put_away" && pushed[0].payload.id === "p1", { pushed });
+  check("Escape on the moved prompt reaches the hook, which hands it to the server",
+    pushed.length === 1 && pushed[0].event === "escape" && pushed[0].payload.id === "p1", { pushed });
+
+  // A waiting question in the same dialog: two real presses of the same key.
+  await page.evaluate(() => { window.pushed = []; window.openPrompt("question", "none"); });
+  await page.waitForFunction(() => window.facts().phase === "shown", null, { timeout: 10_000 });
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(500);
+  facts = await page.evaluate(() => ({ ...window.facts(), pushed: window.pushed }));
+  check("Escape, pressed twice on a waiting question, leaves it modal and tells the server nothing",
+    facts.open && facts.modal && facts.phase === "shown" && facts.focusInside && facts.pushed.length === 0, facts);
 
   check("no console error", errors.length === 0, { errors });
 } finally {

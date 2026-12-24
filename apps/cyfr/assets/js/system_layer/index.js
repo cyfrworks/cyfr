@@ -17,24 +17,18 @@ import {shownTime} from "../local_time.js"
  * it shows, a frame that takes fullscreen or pointer lock again is made to
  * leave them and the prompt is shown above it again. Focus moves into the
  * prompt and returns to where it was when the prompt closes; Tab and
- * Shift+Tab wrap inside it. Escape puts every prompt away, as its × does;
- * only the server closes a prompt. The dock's count of what waits
- * brings back what was put away: its press dispatches `cyfr:bring-back`,
- * which every layer's hook on the page hears on the window and hands to
- * its layer (`bring_back`). No frame hears it. What a layer put away is
- * kept for the tab: its root lists the records those cards ask about while
- * they wait (`data-away`), which the hook keeps in session storage
- * (`readAway`, `writeAway`) and hands to the layer each mount or reconnect
- * starts (`hold_away`), which puts them away again before anything shows;
- * a reply that comes after the connection was lost, or that the layer
- * refused, hands nothing over and changes nothing. A lost connection
- * first closes what shows. The tab keeps no entry a card selected.
+ * Shift+Tab wrap inside it. Escape on a prompt something waits on does
+ * nothing: the server draws its dialog `closedby="none"`, and where a
+ * browser does not know that, the server lets the press pass. On any other
+ * it is told to the server (`escape`), as the prompt's left button is.
+ * Only the server closes a prompt.
  *
  * A change one layer asks for on a page that has another, listening one
  * (`data-listens`) is announced to that layer too, which draws the same
  * record (`data-record`). One card shows: while another layer of the page
- * shows the record, or keeps it put away, the listening one puts its own
- * away, whichever drew it first.
+ * shows the record, or has its proof given elsewhere (`data-elsewhere`),
+ * the listening one's is never opened and is let go (`drawn_beside`),
+ * whichever drew it first.
  *
  * A prompt that comes while the person types in a field of the page waits
  * until they pause (`TYPING_MS`), send the form or leave the field: opened
@@ -288,8 +282,6 @@ export default {
       // A key typed into a prompt is the prompt's alone.
       if (event.stopPropagation) event.stopPropagation()
     }
-    // The dock's count pressed: what this layer put away comes back.
-    this.onBringBack = () => this.pushEventTo(this.el, "bring_back", {})
     this.onEscalated = () => {
       const doc = globalThis.document
       if (doc.fullscreenElement || doc.pointerLockElement) this.dispatch({type: "escalated"})
@@ -321,25 +313,12 @@ export default {
     for (const type of PRESSES) this.dialog.addEventListener(type, this.onPress, true)
     globalThis.document.addEventListener("fullscreenchange", this.onEscalated)
     globalThis.document.addEventListener("pointerlockchange", this.onEscalated)
-    globalThis.addEventListener("cyfr:bring-back", this.onBringBack)
 
     localTimes(this.dialog)
     this.ticker = null
     this.holdTimer = null
     this.countdown()
-    this.handAway()
-  },
-
-  // A lost connection ends the layer's process, and the new one draws
-  // again what waits: what shows closes at once, and nothing is shown, nor
-  // the tab's set rewritten, until the new layer has been handed what this
-  // tab put away. A card drawn into a dialog left open would take presses
-  // unheld, and the one shown after the hand-over opens afresh, held.
-  disconnected() {
-    if (this.el.dataset.account) return
-    this.handing = true
-    this.handover = null
-    this.dispatch({type: "sync", open: false, promptId: null, acts: null})
+    this.sync()
   },
 
   updated() {
@@ -377,7 +356,6 @@ export default {
     globalThis.document.removeEventListener("submit", this.onSubmit, true)
     globalThis.document.removeEventListener("fullscreenchange", this.onEscalated)
     globalThis.document.removeEventListener("pointerlockchange", this.onEscalated)
-    globalThis.removeEventListener("cyfr:bring-back", this.onBringBack)
   },
 
   // A question's time left moves each second, in the browser, from the
@@ -480,14 +458,14 @@ export default {
     })
 
     // A confirmation's key ceremony, at the account pages in a new tab; a
-    // tab the browser refused brings the card back, its button the proof.
+    // tab the browser refused has the card drawn again, its button the proof.
     on("system_layer:hop", ({url, ref}) => {
       if (!openTab(globalThis, url)) this.notOpened(ref)
     })
 
     // A confirmation given on this device: its own window, which reads the
-    // change from the CYFR's record; one the device refused brings the
-    // card back.
+    // change from the CYFR's record; one the device refused has
+    // the card drawn again.
     on("system_layer:confirm_here", ({url, ref}) => {
       if (!openDevice(globalThis, url)) this.notOpened(ref)
     })
@@ -510,7 +488,7 @@ export default {
 
   // A reconnect is a new page process: every request this page was waiting
   // on ended with the old one, so every form it typed for is emptied of its
-  // secrets, and the new layer is handed what this tab put away.
+  // secrets.
   reconnected() {
     // A setup or invitation page's new process holds no token: hand it
     // over again. A return's answer was taken once and is not.
@@ -519,33 +497,9 @@ export default {
       return
     }
     clearAllMarked(globalThis.document, this.marks)
-    this.handAway()
-  },
-
-  // What this tab put away, handed to a layer that has just started
-  // (`hold_away`): the layer draws nothing until it has answered, so a
-  // card put away is never shown first.
-  handAway() {
-    const refs = readAway(globalThis, this.el.id)
-    if (refs.length === 0) {
-      this.handing = false
-      return this.sync()
-    }
-    this.handing = true
-    const handover = (this.handover = {})
-    // Only the layer's own answer to this hand-over ends it: a reply after
-    // the connection was lost (the next connection hands the set again) or
-    // one the layer refused leaves the tab's set and the dialog as they are.
-    Promise.resolve(this.pushEventTo(this.el, "hold_away", {refs})).then((reply) => {
-      if (this.gone || this.handover !== handover || refused(reply)) return
-      this.handing = false
-      this.sync()
-    }, () => {})
   },
 
   sync() {
-    if (this.handing) return
-    writeAway(globalThis, this.el.id, awayRefs(this.el))
     const twice = this.drawnTwice()
     const open = this.el.dataset.open === "true" && !twice
     if (open && this.layer.phase === "hidden" && this.awaitsTyping()) return
@@ -555,7 +509,7 @@ export default {
       promptId: this.el.dataset.promptId || null,
       acts: this.el.dataset.acts || null
     })
-    if (twice) this.pushEventTo(this.el, "put_away", {id: this.el.dataset.promptId})
+    if (twice) this.pushEventTo(this.el, "drawn_beside", {id: this.el.dataset.promptId})
     for (const layer of layers) if (layer !== this && layer.drawnTwice()) layer.sync()
   },
 
@@ -572,13 +526,13 @@ export default {
   },
 
   // Whether this listening layer draws a record another layer of the page
-  // asked about and draws or keeps put away.
+  // asked about and draws, or has proven elsewhere.
   drawnTwice() {
     const {listens, record, open} = this.el.dataset
-    if (this.handing || listens !== "true" || open !== "true" || !record) return false
+    if (listens !== "true" || open !== "true" || !record) return false
     return [...layers].some(({el}) =>
       el !== this.el && el.dataset.listens !== "true" &&
-        (el.dataset.record === record || awayRefs(el).includes(record)))
+        (el.dataset.record === record || (el.dataset.elsewhere || "").split(" ").includes(record)))
   },
 
   // A modal prompt hides the page's frames before it shows, and gives them
@@ -661,8 +615,8 @@ export default {
         break
       }
 
-      case "push-put-away":
-        this.pushEventTo(this.el, "put_away", {id: this.layer.promptId})
+      case "push-escape":
+        this.pushEventTo(this.el, "escape", {id: this.layer.promptId})
         break
 
       case "hold":
@@ -694,41 +648,6 @@ export default {
     if (next >= 0) stops[next].focus()
   }
 }
-
-// The tab's set of what each layer put away, by the refs of the records
-// its cards ask about (the root's `data-away`), kept in session storage
-// under the layer's id. Storage may be absent or refuse, as in a private
-// window or with site data blocked: every read and write is guarded, and
-// without it a card put away comes back with its page.
-export const awayKey = (layer) => `cyfr:system-layer:away:${layer}`
-
-/** The refs `layer` put away in this tab; none when storage cannot say. */
-export function readAway(win, layer) {
-  try {
-    const refs = JSON.parse(win.sessionStorage.getItem(awayKey(layer)) || "[]")
-    return Array.isArray(refs) ? refs.filter((ref) => typeof ref === "string" && ref !== "") : []
-  } catch {
-    return []
-  }
-}
-
-/** Keeps `refs` as what `layer` put away in this tab; an empty set leaves no key. */
-export function writeAway(win, layer, refs) {
-  try {
-    if (refs.length > 0) win.sessionStorage.setItem(awayKey(layer), JSON.stringify(refs))
-    else win.sessionStorage.removeItem(awayKey(layer))
-  } catch {
-    // Storage refused: the tab keeps nothing.
-  }
-}
-
-// The records a layer's root keeps put away.
-const awayRefs = (el) => (el.dataset.away || "").split(" ").filter(Boolean)
-
-// A push's reply the layer refused: LiveView settles a push to a target
-// with one result per target, each rejected or fulfilled.
-const refused = (reply) =>
-  Array.isArray(reply) && reply.some((result) => result && result.status === "rejected")
 
 /**
  * Where a prompt's focus starts: the element it marks `data-focus-first`,
