@@ -112,6 +112,7 @@ func (s *server) tendMemory(m *machine) {
 		settled, holds, plug := m.settled, guestMiB(m.entry.Room()), m.plug(s.shows(m))
 		s.mu.Unlock()
 		if settled != answered {
+			s.heldChanged()
 			_ = conn.SetWriteDeadline(time.Now().Add(memoryWait))
 			if _, err := conn.Write(vm.MemoryLine(holds)); err != nil {
 				s.memoryLost(m, err)

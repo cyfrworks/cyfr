@@ -557,6 +557,9 @@ func TestTheTreeIsMadeWholeBeforeAnyMemoryBound(t *testing.T) {
 	if err := tree.Bound(0, 0); err != nil {
 		t.Fatal(err)
 	}
+	if err := tree.Slow(5 << 20); err != nil {
+		t.Fatal(err)
+	}
 
 	lastMkdir, firstBound := -1, -1
 	for i, act := range *acts {
@@ -574,6 +577,7 @@ func TestTheTreeIsMadeWholeBeforeAnyMemoryBound(t *testing.T) {
 		"service/memory.swap.max": "0", "service/cgroup.subtree_control": "+memory +cpu",
 		"work/memory.swap.max": "0", "work/cgroup.subtree_control": "+memory +cpu", "work/memory.max": "0",
 		"work/rest/memory.swap.max": "0", "work/rest/cgroup.subtree_control": "+memory +cpu", "work/rest/memory.max": "0",
+		"work/rest/memory.high":   "5242880",
 		"service/runtime/cpu.max": "100000 100000", "work/runtime/cpu.max": "300000 100000",
 		"service/builds/cpu.max": "50000 100000", "work/rest/builds/cpu.max": "150000 100000",
 		"service/backends/memory.swap.max": "0", "work/rest/backends/memory.swap.max": "0",

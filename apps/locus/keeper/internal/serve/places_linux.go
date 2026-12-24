@@ -61,7 +61,7 @@ type place struct {
 	// spawn's retirement does, in the step its group is removed, whether
 	// the spawn started or was refused.
 	spawn *spawn
-	// reading is the last reading of its spawn's group, taken at readAt; a
+	// reading is the last reading of its spawn's group, begun at readAt; a
 	// zero readAt is no reading yet. A session's in a person's VM is the
 	// guest's reading of it.
 	reading protocol.Reading
@@ -472,7 +472,9 @@ func (s *server) reader(stop <-chan struct{}) {
 // retirement could not remove, each on a goroutine of its own, outside mu:
 // no read however slow holds back a request or another group's read. A
 // group whose read is still out is not read again until it returns, its
-// place keeping the last reading meanwhile. A reading is stored only while
+// place keeping the last reading meanwhile. A reading is dated by when it
+// was begun, so nothing that came while it was under way is taken for older
+// than it (Ledger.SlowAt). It is stored only while
 // the place still names that spawn: a pooled spawn's group is named by its
 // uid, which another spawn may take once this one's group is gone, and the
 // place goes in the step the group does. A read that fails leaves the last
@@ -519,15 +521,16 @@ func (s *server) read() (wait func()) {
 		go func() {
 			defer reads.Done()
 			defer m.reading.Store(false)
+			at := clock()
 			got, err := m.vm.Used()
 			if err != nil {
 				return
 			}
-			at := clock()
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if !m.ending {
 				s.ledger.Read(m.entry, got.Bytes, got.Lesser, got.CPUUsec, at)
+				s.heldChanged()
 			}
 		}()
 	}
@@ -547,6 +550,7 @@ func (s *server) read() (wait func()) {
 		go func() {
 			defer reads.Done()
 			defer sp.reading.Store(false)
+			at := clock()
 			got, err := use(sp.group)
 			if err != nil {
 				return
@@ -556,16 +560,58 @@ func (s *server) read() (wait func()) {
 					got.Bytes += held.Bytes
 				}
 			}
-			at := clock()
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if p := sp.client.places[sp.place]; p != nil && p.spawn == sp {
 				p.reading, p.readAt = protocol.Reading{Bytes: got.Bytes, Lesser: got.Lesser, CPUUs: got.CPUUsec}, at
 				s.ledger.Read(p.entry, got.Bytes, got.Lesser, got.CPUUsec, at)
+				s.heldChanged()
 			}
 		}()
 	}
 	return reads.Wait
+}
+
+// slowPool writes what the pool's work is slowed beyond (Ledger.SlowAt)
+// where it changed, at each signal (heldChanged) until stop closes. It alone
+// writes it and no one waits for it, since the write itself may take as long
+// as the kernel needs to take memory back (cgroup.Tree's Slow). One that
+// fails is said once until one works again, and tried again at the next.
+func (s *server) slowPool(stop <-chan struct{}) {
+	if s.slow == nil {
+		return
+	}
+	var at uint64
+	failing := false
+	for {
+		select {
+		case <-stop:
+			return
+		case <-s.held:
+		}
+		s.mu.Lock()
+		next := s.ledger.SlowAt()
+		s.mu.Unlock()
+		if next == at {
+			continue
+		}
+		err := s.slow(next)
+		if err == nil {
+			at = next
+		} else if !failing {
+			s.log.Warn("what the pool's work is slowed beyond is not followed: %v", err)
+		}
+		failing = err != nil
+	}
+}
+
+// heldChanged tells slowPool that a place was read or let hold more. It
+// never waits: signals not yet taken are one.
+func (s *server) heldChanged() {
+	select {
+	case s.held <- struct{}{}:
+	default:
+	}
 }
 
 // retryRemovals retries the removal of every group a retirement could not

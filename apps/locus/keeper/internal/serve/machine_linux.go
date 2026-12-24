@@ -1572,6 +1572,7 @@ func (s *server) readGuest(sp *spawn, clock func() time.Time) {
 	if l == nil || place == "" {
 		return
 	}
+	at := clock()
 	answer, err := l.ask(protocol.Request{V: protocol.Version, Type: protocol.TypeMeasure, ID: randomHex(16), Place: place, Rests: &rests}, readEvery*3)
 	if err != nil || answer.Type != "measured" {
 		return
@@ -1582,7 +1583,6 @@ func (s *server) readGuest(sp *spawn, clock func() time.Time) {
 	// to its VMM's by the ledger (Ledger.Read).
 	bytes := min(answer.Bytes, uint64(sp.machine.ceiling)<<20)
 	cpu := min(answer.CPUUs, wirejson.MaxSafeInteger)
-	at := clock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if p := sp.client.places[sp.place]; p != nil && p.spawn == sp {

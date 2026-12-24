@@ -192,6 +192,7 @@ Usage: tests/locus-backends-image/browser.py [--first-start] IMAGE
 
 import base64
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -2044,35 +2045,40 @@ FULL_CHROME_PAGE = "cyfr-restore-fixture"
 # language as navigator.language and navigator.languages,
 # Intl's zone and locale, a Date's offset and how it formats a date, each surface sending a public request marked
 # kind-<surface>-<token> whose headers Chrome's network log shows, when it is shown as the put named kind, the one a
-# session that may reach the public network shows; and whether an ordinary font and a colour emoji
-# render, each against a face no font has. A service worker is not among them: a put page's registration is refused,
-# and a session reaches no other origin of the suite's own.
+# session that may reach the public network shows, and telling what it read once that request is answered or after five
+# seconds, since a request not yet sent goes with its page; and whether an ordinary font and a colour emoji render,
+# each against a face no font has. A service worker is not among them: a put page's registration is refused, and a
+# session reaches no other origin of the suite's own.
 KIND_PAGE = r"""<title>reading</title><body><script>(async () => {
 const token = Math.random().toString(36).slice(2);
 const READ = `({agent: navigator.userAgent,
   brandNames: navigator.userAgentData ? navigator.userAgentData.brands.map(b => b.brand) : null, language: navigator.language, languages: [...navigator.languages],
   timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, locale: Intl.DateTimeFormat().resolvedOptions().locale,
   date: new Date(Date.UTC(2026, 0, 15, 12)).toLocaleString(), offset: new Date(Date.UTC(2026, 0, 15, 12)).getTimezoneOffset()})`;
-const send = surface => location.pathname.endsWith('/local/kind') ?
-  `fetch('https://example.com/?kind-${surface}-${token}', {mode: 'no-cors'}).catch(() => {});` : '';
+const sent = surface => location.pathname.endsWith('/local/kind') ? `Promise.race([new Promise(r => setTimeout(r, 5000)),
+  fetch('https://example.com/?kind-${surface}-${token}', {mode: 'no-cors'}).catch(() => {})])` : 'Promise.resolve()';
 const blob = source => URL.createObjectURL(new Blob([source], {type: 'text/javascript'}));
 const bounded = p => Promise.race([p, new Promise(r => setTimeout(() => r('timeout'), 8000))]);
-const nested = send('nested') + `postMessage(${READ})`;
-const dedicated = send('dedicated') + `const n = new Worker(${JSON.stringify(blob(nested))});
-  n.onmessage = e => postMessage({own: ${READ}, nested: e.data}); n.onerror = () => postMessage({own: ${READ}, nested: 'error'})`;
-const sharedSource = `onconnect = e => { ${send('shared')} navigator.userAgentData.getHighEntropyValues(['architecture',
-  'bitness', 'formFactors', 'fullVersionList', 'uaFullVersion']).then(hints => e.ports[0].postMessage(Object.assign(${READ}, {hints}))) }`;
+const nested = `const s = ${sent('nested')}, read = ${READ}; s.then(() => postMessage(read))`;
+const dedicated = `const s = ${sent('dedicated')}, own = ${READ}, n = new Worker(${JSON.stringify(blob(nested))});
+  const tell = nested => s.then(() => postMessage({own, nested}));
+  n.onmessage = e => tell(e.data); n.onerror = () => tell('error')`;
+const sharedSource = `onconnect = e => { const s = ${sent('shared')}; navigator.userAgentData.getHighEntropyValues(['architecture',
+  'bitness', 'formFactors', 'fullVersionList', 'uaFullVersion']).then(hints => { const read = Object.assign(${READ}, {hints});
+  s.then(() => e.ports[0].postMessage(read)) }) }`;
 const worker = await bounded(new Promise(r => { const w = new Worker(blob(dedicated)); w.onmessage = e => r(e.data); w.onerror = () => r('error') }));
 const shared = await bounded(new Promise(r => { const w = new SharedWorker(blob(sharedSource)); w.port.onmessage = e => r(e.data); w.onerror = () => r('error') }));
 const frame = await bounded(new Promise(r => {
   addEventListener('message', function on(e) { if (e.data && e.data.frame) { removeEventListener('message', on); r(e.data.frame) } });
-  const f = document.createElement('iframe'); f.srcdoc = `<script>${send('frame')} parent.postMessage({frame: ${READ}}, '*')<\/script>`;
+  const f = document.createElement('iframe');
+  f.srcdoc = `<script>const s = ${sent('frame')}, frame = ${READ}; s.then(() => parent.postMessage({frame}, '*'))<\/script>`;
   document.body.append(f) }));
 const xframe = await bounded(new Promise(r => {
   addEventListener('message', function on(e) { if (e.data && e.data.xframe) { removeEventListener('message', on); r(e.data.xframe) } });
   const f = document.createElement('iframe'); f.sandbox = 'allow-scripts';
-  f.srcdoc = `<script>${send('xframe')} parent.postMessage({xframe: ${READ}}, '*')<\/script>`; document.body.append(f) }));
-eval(send('page'));
+  f.srcdoc = `<script>const s = ${sent('xframe')}, xframe = ${READ}; s.then(() => parent.postMessage({xframe}, '*'))<\/script>`;
+  document.body.append(f) }));
+const s = eval(sent('page'));
 const width = font => { const x = document.createElement('canvas').getContext('2d'); x.font = '32px ' + font;
   return x.measureText('Hamburgefonstiv 0123').width };
 const coloured = () => { const c = document.createElement('canvas'); c.width = c.height = 48; const x = c.getContext('2d');
@@ -2082,10 +2088,11 @@ const coloured = () => { const c = document.createElement('canvas'); c.width = c
   return false };
 const d = navigator.userAgentData; const high = d ? await d.getHighEntropyValues(['architecture', 'bitness',
   'formFactors', 'fullVersionList', 'uaFullVersion']) : null;
-document.title = 'kind ' + JSON.stringify(Object.assign(eval(READ), {ua: navigator.userAgent, webdriver: navigator.webdriver,
+const title = 'kind ' + JSON.stringify(Object.assign(eval(READ), {ua: navigator.userAgent, webdriver: navigator.webdriver,
   brands: d ? d.brands : null, fullVersionList: high ? high.fullVersionList : null, hints: high, token,
   frame, xframe, worker: worker && worker.own, nested: worker && worker.nested, shared,
   dejavu: width('"DejaVu Sans", monospace') !== width('"No Such Face", monospace'), emoji: coloured()}));
+await s; document.title = title;
 })();</script>"""
 
 
@@ -2100,9 +2107,10 @@ def own_agent(image):
 
 
 # A page whose first click opens a window it writes into, which reads navigator.userAgent, userAgentData's brand names
-# and its high-entropy client hints, sends a public request marked kind-popup-<token> and tells its opener, which titles
-# itself with it; and whose second click opens a window on a public address marked kind-popupnav-<token>, and titles
-# itself "opened" once that window holds a document of another origin, or after eight seconds.
+# and its high-entropy client hints, sends a public request marked kind-popup-<token> and, once that is answered or
+# after five seconds, tells its opener, which titles itself with it; and whose second click opens a window on a public
+# address marked kind-popupnav-<token>, and titles itself "opened" once that window holds a document of another origin,
+# or after eight seconds.
 POPUP_KIND_PAGE = r"""<title>popup</title><body style='margin:0;background:#0b6e4f'><div style='width:100vw;height:100vh' onclick='popup()'></div>
 <script>const token = Math.random().toString(36).slice(2); let clicks = 0;
 addEventListener('message', e => { document.title = 'popup ' + JSON.stringify(Object.assign(e.data, {token})) });
@@ -2112,10 +2120,12 @@ function navigated(w, since) { let away = false; try { w.location.href } catch (
 function popup() { if (++clicks === 2) { navigated(window.open('https://example.com/?kind-popupnav-' + token, '_blank'),
     Date.now()); return }
   const w = window.open('', '_blank'); if (!w) { document.title = 'popup {"blocked": true}'; return }
-  w.document.write(`<script>fetch('https://example.com/?kind-popup-${token}', {mode: 'no-cors'}).catch(() => {});
+  w.document.write(`<script>const s = Promise.race([new Promise(r => setTimeout(r, 5000)),
+    fetch('https://example.com/?kind-popup-${token}', {mode: 'no-cors'}).catch(() => {})]);
     navigator.userAgentData.getHighEntropyValues(['architecture', 'bitness', 'formFactors', 'fullVersionList',
-      'uaFullVersion']).then(hints => opener.postMessage({agent: navigator.userAgent,
-      brandNames: navigator.userAgentData.brands.map(b => b.brand), hints}, '*'))<\/script>`); w.document.close() }</script>"""
+      'uaFullVersion']).then(hints => { const read = {agent: navigator.userAgent,
+      brandNames: navigator.userAgentData.brands.map(b => b.brand), hints}; s.then(() => opener.postMessage(read, '*')) })<\/script>`);
+  w.document.close() }</script>"""
 
 
 HINTS = ("architecture", "bitness", "formFactors", "fullVersionList", "uaFullVersion")
@@ -2166,7 +2176,7 @@ def browser_kind(stack, c, uid):
     k = Host(stack, c, BROWSER_HOME, ["--net-log", log] + PERSON["argv"])
     expect("error" not in k.hello(), "a session that logs Chrome's network, started with its person, says hello")
     offline = os.environ.get("CYFR_TEST_OFFLINE") == "1"
-    ids, seen, read = iter(range(9000, 9100)), [], {}
+    ids, seen, read = itertools.count(9000), [], {}
     for win in ("thr_kind_first", "thr_kind_later"):
         ok(k.put_html(next(ids), win, KIND_PAGE, "kind"), f"a page that reads the browser's kind is shown in {win}")
         read[win] = json.loads(titled(k, win, "kind ", ids, seen))

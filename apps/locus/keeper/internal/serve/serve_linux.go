@@ -310,7 +310,7 @@ func Main(args []string) int {
 	for _, r := range s.roles {
 		floor = floor || r.spec.Floor
 	}
-	s.begin(sizes, floor)
+	s.begin(sizes, floor, tree.Slow)
 	if err := makeRunDirs(s.runRoot, s.roles); err != nil {
 		log.Error("refusing to start: %v", err)
 		return ExitConfig
@@ -320,12 +320,16 @@ func Main(args []string) int {
 
 // begin gives this start of the keeper its boot id, minted here, and its
 // admission of a pool of the sizes, F kept where floor: it counts nothing
-// yet, so its revs begin at 1.
-func (s *server) begin(sizes admission.Sizes, floor bool) {
+// yet, so its revs begin at 1. slow bounds the pool (slowPool), but for a
+// person's VM's keeper: its guest's first process bounds the whole of it.
+func (s *server) begin(sizes admission.Sizes, floor bool, slow func(bytes uint64) error) {
 	s.boot = randomHex(16)
 	s.budget = sizes.Budget
 	s.rest = sizes.Rest
 	s.ledger = admission.New(sizes.Work, floor)
+	if s.cfg.Memory == 0 {
+		s.slow, s.held = slow, make(chan struct{}, 1)
+	}
 }
 
 // heldGID says whether a gid is held by a process the keeper starts: a
@@ -874,6 +878,10 @@ type server struct {
 	// ledger is the one admission of every role's places (package
 	// admission), and what it counts of who used what.
 	ledger *admission.Ledger
+	// slow is slowPool's write of the pool's bound (cgroup.Tree's Slow) and
+	// held its signal, both nil for a keeper that bounds no pool.
+	slow func(bytes uint64) error
+	held chan struct{}
 	// runner is each runner's processors (RunnerProcessors), its spawn's
 	// group's cpu.max in admission.LimitsOf.
 	runner uint64
@@ -1064,6 +1072,7 @@ func (s *server) serve(stop <-chan os.Signal) int {
 	reading := make(chan struct{})
 	defer close(reading)
 	go s.reader(reading)
+	go s.slowPool(reading)
 	done := make(chan struct{}, len(s.roles))
 	for _, r := range s.roles {
 		go func() {
