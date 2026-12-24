@@ -21,11 +21,13 @@ import (
 // command line prints for a refusal under --json, {"class", "message"},
 // on standard error in place of the Error: line. Err, when set, is the
 // error the refusal arrived as (a JSON-RPC error), which errors.Is and
-// errors.As reach and whose words the refusal says.
+// errors.As reach and whose words the refusal says. A run that broke is
+// refused under its id, ExecutionID, in the JSON too.
 type Error struct {
-	Class   string `json:"class"`
-	Message string `json:"message"`
-	Err     error  `json:"-"`
+	Class       string `json:"class"`
+	Message     string `json:"message"`
+	ExecutionID string `json:"execution_id,omitempty"`
+	Err         error  `json:"-"`
 }
 
 func (e *Error) Error() string {

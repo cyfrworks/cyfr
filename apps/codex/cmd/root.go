@@ -210,7 +210,8 @@ func Execute(ctx context.Context) error {
 	if i := (interruption{}); errors.As(err, &i) {
 		fmt.Fprintln(os.Stderr, i)
 	}
-	if refused := (*refusal.Error)(nil); flagJSON && errors.As(err, &refused) {
+	refused := (*refusal.Error)(nil)
+	if errors.As(err, &refused) && flagJSON {
 		// A script reads a refusal's class beside its sentence, the
 		// refusal's own and never the words wrapped around it.
 		encoded, _ := json.Marshal(refused)
@@ -222,6 +223,9 @@ func Execute(ctx context.Context) error {
 		// cobra's help pointer after an unrecognized command.
 		if strings.HasPrefix(err.Error(), "unknown command ") {
 			fmt.Fprintf(os.Stderr, "Run '%s --help' for usage.\n", rootCmd.CommandPath())
+		}
+		if refused != nil && refused.ExecutionID != "" {
+			fmt.Fprintf(os.Stderr, "Its record: %s\n", commandSaid([]string{"run", "--logs", refused.ExecutionID}))
 		}
 	}
 	return err

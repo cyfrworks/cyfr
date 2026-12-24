@@ -407,7 +407,9 @@ does not resolve and a registry that is unreachable. Branch on
 `result.isError` and that class for those, not on a code. Under `--json` the
 command line prints either kind of refusal on standard error as one object,
 `{"class": "unavailable", "message": "..."}`, and exits 1 as it does without;
-a refusal `cyfr shell` meets on its device channel prints the same way.
+a refusal `cyfr shell` meets on its device channel prints the same way. A run
+that was started and broke also names its id: in
+`result._meta["cyfr/executionId"]`, and as the object's `execution_id`.
 
 **Standard codes.** JSON-RPC's own, and the ones MCP reserves:
 

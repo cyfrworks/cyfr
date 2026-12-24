@@ -43,6 +43,10 @@ defmodule Prima.MCP.Protocol do
   # a refusal (`Prima.MCP.Message.refusal_data/1`).
   @meta_refusal_class "cyfr/refusalClass"
 
+  # CYFR's own key for the id of the run a failed `execution.run` started,
+  # in the `_meta` of its result beside the class.
+  @meta_execution_id "cyfr/executionId"
+
   # Every result declares its type so a client can tell a finished answer from
   # one that is asking for more input. `:input_required` is the multi-round-trip
   # half and has no producer yet; it is named here so the vocabulary is complete
@@ -81,6 +85,10 @@ defmodule Prima.MCP.Protocol do
   """
   @spec meta_refusal_class_key() :: String.t()
   def meta_refusal_class_key, do: @meta_refusal_class
+
+  @doc "The key carrying the id of the run that broke, in a failed tool result's `_meta`."
+  @spec meta_execution_id_key() :: String.t()
+  def meta_execution_id_key, do: @meta_execution_id
 
   # Headers a conforming client sends on every request, lower-cased because
   # `Plug.Conn` down-cases and RFC 9110 makes field names case-insensitive.

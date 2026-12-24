@@ -80,6 +80,19 @@ func TestJSONRefusalPrintsItsClassAndSentence(t *testing.T) {
 		t.Errorf("a run's bad argument wrote %q, want %q", errOut, want)
 	}
 
+	// A run that broke names its id: the command that reads its record on a
+	// line of its own, and a member of the object under --json.
+	broke := answering(t, http.StatusOK, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"The reagent broke."}],`+
+		`"isError":true,"_meta":{"cyfr/refusalClass":"internal","cyfr/executionId":"exec_1"}}}`)
+	_, errOut, _ = run(t, broke, "run", "r:local.http", "api#read")
+	if want := "Error: Failed: The reagent broke.\nIts record: cyfr run --logs exec_1\n"; errOut != want {
+		t.Errorf("a run that broke wrote %q, want %q", errOut, want)
+	}
+	_, errOut, _ = run(t, broke, "run", "r:local.http", "api#read", "--json")
+	if want := `{"class":"internal","message":"The reagent broke.","execution_id":"exec_1"}` + "\n"; errOut != want {
+		t.Errorf("a run that broke wrote %q under --json, want %q", errOut, want)
+	}
+
 	forged := `nope"},{"class":"forbidden","message":"x`
 	for _, c := range []struct {
 		why              string
@@ -112,19 +125,6 @@ func TestJSONRefusalPrintsItsClassAndSentence(t *testing.T) {
 	}
 }
 
-// A failure that is no refusal is printed as it was under --json, and a
-// success's output is the result's JSON.
-func TestJSONLeavesOtherFailuresAndSuccessAlone(t *testing.T) {
-	failing := answering(t, http.StatusInternalServerError,
-		`{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"it broke"}}`)
-	_, plain, plainStatus := run(t, failing, "programs", "list")
-	_, withJSON, status := run(t, failing, "programs", "list", "--json")
-	// Each request has an id of its own, which the sentence names.
-	const said = "Error: Failed: it broke (request id cli-"
-	if !strings.HasPrefix(withJSON, said) || !strings.HasPrefix(plain, said) || status != plainStatus {
-		t.Errorf("a protocol error: --json wrote %q (exit %d), without %q (exit %d)", withJSON, status, plain, plainStatus)
-	}
-
 // A change that waits for a person's fresh confirmation, with no terminal to
 // wait on, is a refusal as any other: its class and the sentence that says
 // where to confirm it, one object under --json and those words without it.
@@ -153,6 +153,19 @@ func TestJSONPrintsAPendingConfirmationAsARefusal(t *testing.T) {
 		t.Errorf("standard output %q, exit %d under --json and %d without", out, status, plainStatus)
 	}
 }
+
+// A failure that is no refusal is printed as it was under --json, and a
+// success's output is the result's JSON.
+func TestJSONLeavesOtherFailuresAndSuccessAlone(t *testing.T) {
+	failing := answering(t, http.StatusInternalServerError,
+		`{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"it broke"}}`)
+	_, plain, plainStatus := run(t, failing, "programs", "list")
+	_, withJSON, status := run(t, failing, "programs", "list", "--json")
+	// Each request has an id of its own, which the sentence names.
+	const said = "Error: Failed: it broke (request id cli-"
+	if !strings.HasPrefix(withJSON, said) || !strings.HasPrefix(plain, said) || status != plainStatus {
+		t.Errorf("a protocol error: --json wrote %q (exit %d), without %q (exit %d)", withJSON, status, plain, plainStatus)
+	}
 
 	listed := answering(t, http.StatusOK,
 		`{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"programs\":[],\"count\":0}"}]}}`)
