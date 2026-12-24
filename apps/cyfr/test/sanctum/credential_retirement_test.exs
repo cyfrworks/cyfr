@@ -362,7 +362,7 @@ defmodule Sanctum.CredentialRetirementTest do
 
   defp rotate(ctx, name) do
     ctx
-    |> Sanctum.TestContext.confirmed_change("key.rotate", %{name: name}, name)
+    |> Sanctum.TestContext.confirmed_rotation(name)
     |> ApiKey.rotate(name)
   end
 end

@@ -493,7 +493,9 @@ defmodule Sanctum.ApiKey do
   @doc """
   Rotate a key - issues a new secret for the same name and settings.
   Issuing a secret that outlives the session is a sensitive change
-  (`credential_issuance`), decided here, as it is at `create/3`.
+  (`credential_issuance`), decided here, as it is at `create/3`, of the key
+  the name names as it is asked: one that took the name since is not
+  replaced by that answer (`{:error, :replaced}` where it did so last).
 
   A name no key has is refused before anything is confirmed
   (`{:error, :not_found}`), and so is a key a declared restore suspended
@@ -508,24 +510,25 @@ defmodule Sanctum.ApiKey do
          :ok <-
            Sanctum.Consent.Authz.confirm(ctx, :credential_issuance, %{
              operation: "key.rotate",
-             arguments: %{name: name},
+             arguments: %{name: name, key_id: row.id},
              resource: name
            }),
          {:ok, expectation} <- Sanctum.Issuance.expectation(ctx, issuance) do
-      rotate_row(expectation, actor, name, scope_list, tools)
+      rotate_row(expectation, actor, row, scope_list, tools)
     end
   end
 
   defp unsuspended({:ok, %{suspended: true}}), do: {:error, :suspended}
   defp unsuspended(read), do: read
 
-  defp rotate_row(expectation, actor, name, scope_list, tools) do
+  defp rotate_row(expectation, actor, %{id: id, name: name}, scope_list, tools) do
     new_key = generate_key()
     now = DateTime.utc_now() |> DateTime.to_iso8601()
 
     case Arca.ApiKeyStorage.rotate_key(
            actor,
            name,
+           id,
            hash_key(new_key),
            String.slice(new_key, 0, 12),
            lock: Sanctum.Issuance.lock(expectation),

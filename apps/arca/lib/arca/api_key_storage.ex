@@ -299,33 +299,36 @@ defmodule Arca.ApiKeyStorage do
   end
 
   @doc """
-  Rotate a key, in the issuance transaction
-  (`Arca.SecurityTransitions.Issuance`) under the rotating caller's
-  `lock:` and `verify:`: the key's row is read last and retired —
+  Rotate the live key `key_id` while `name` names it, in the issuance
+  transaction (`Arca.SecurityTransitions.Issuance`) under the rotating
+  caller's `lock:` and `verify:`: the key's row is read last and retired —
   revoked, its hash replaced so the old secret matches no row — and a new
   row with the same name and settings carries the new secret. A rotation
   is a new credential: anything bound to the old row's id (a tincture
   token derived from it) is retired with it, and no row that follows can
-  take that id back. A server that does not own its slot rotates
-  nothing (`{:error, :not_owner}`), and a suspended key is not rotated
+  take that id back. A name that now names another key rotates nothing
+  (`{:error, :replaced}`), as it revokes nothing (`revoke_key/3`), and
+  neither does a server that does not own its slot
+  (`{:error, :not_owner}`); a suspended key is not rotated
   (`{:error, :suspended}`).
   """
-  @spec rotate_key(Prima.Actor.t(), String.t(), binary(), String.t(), keyword()) ::
+  @spec rotate_key(Prima.Actor.t(), String.t(), String.t(), binary(), String.t(), keyword()) ::
           :ok | {:error, term()}
   def rotate_key(
         %Prima.Actor{athanor_id: athanor_id} = actor,
         name,
+        key_id,
         new_key_hash,
         new_key_prefix,
         opts
       )
-      when is_binary(athanor_id) and athanor_id != "" and is_list(opts) do
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(key_id) and is_list(opts) do
     lock = Keyword.fetch!(opts, :lock)
     verify = Keyword.fetch!(opts, :verify)
 
     Arca.Repo.Errors.on_file(actor, "ApiKeyStorage.rotate_key", fn ->
       Arca.SecurityTransitions.Issuance.run(actor.instance, lock, verify, fn _locked ->
-        rotate_row(athanor_id, name, new_key_hash, new_key_prefix)
+        rotate_row(athanor_id, name, key_id, new_key_hash, new_key_prefix)
       end)
       |> case do
         {:ok, :rotated} -> :ok
@@ -334,10 +337,10 @@ defmodule Arca.ApiKeyStorage do
     end)
   end
 
-  def rotate_key(%Prima.Actor{}, _name, _new_key_hash, _new_key_prefix, _opts),
+  def rotate_key(%Prima.Actor{}, _name, _key_id, _new_key_hash, _new_key_prefix, _opts),
     do: {:error, :no_athanor}
 
-  defp rotate_row(athanor_id, name, new_key_hash, new_key_prefix) do
+  defp rotate_row(athanor_id, name, key_id, new_key_hash, new_key_prefix) do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     current =
@@ -348,6 +351,9 @@ defmodule Arca.ApiKeyStorage do
     case current do
       nil ->
         {:error, :not_found}
+
+      %ApiKey{id: other} when other != key_id ->
+        {:error, :replaced}
 
       # A rotation's successor would stand unsuspended: a suspended key is
       # re-enabled first (`reenable/4`), under the proof that asks.

@@ -873,6 +873,21 @@ defmodule Sanctum.ApiKeyTest do
       assert {:ok, [%{name: "proven"}]} = ApiKey.list(ctx)
     end
 
+    # Revoked and made again under its name while the question stood, the key
+    # is another one, and the answer was not of it.
+    test "a rotation confirmed of one key never replaces another that took its name",
+         %{ctx: ctx} do
+      {:ok, _} = create_key(ctx, %{name: "twin", scope: []})
+      confirmed = Sanctum.TestContext.confirmed_rotation(ctx, "twin")
+
+      {:ok, %{id: first}} = ApiKey.get(ctx, "twin")
+      :ok = ApiKey.revoke(ctx, "twin", first)
+      {:ok, second} = create_key(ctx, %{name: "twin", scope: []})
+
+      assert {:error, _asked_again} = ApiKey.rotate(confirmed, "twin")
+      assert {:ok, %{name: "twin"}} = ApiKey.validate(instance(), second.api_key)
+    end
+
     test "the confirmation asked shows what the key may do and the tools it may run",
          %{ctx: ctx} do
       assert {:error, {:confirmation_required, %{id: secret}}} =
@@ -1117,13 +1132,6 @@ defmodule Sanctum.ApiKeyTest do
   end
 
   defp rotate_key(ctx, name, issuance \\ []) do
-    confirmed =
-      Sanctum.TestContext.confirmed(ctx, :credential_issuance, %{
-        operation: "key.rotate",
-        arguments: %{name: name},
-        resource: name
-      })
-
-    ApiKey.rotate(confirmed, name, issuance)
+    ctx |> Sanctum.TestContext.confirmed_rotation(name) |> ApiKey.rotate(name, issuance)
   end
 end
