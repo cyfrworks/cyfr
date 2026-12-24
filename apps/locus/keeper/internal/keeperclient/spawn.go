@@ -796,14 +796,16 @@ func (s *Spawn) readLoop(conn net.Conn) {
 // whatever the owner owes: what the connection delivered before is
 // handed already, and what its socket held unread is lost with it. Only a
 // connection still the spawn's live one is so cut (Cut): one its reader
-// has ended, its end read, lost nothing.
+// has ended, its end read, lost nothing. The lock is held until the close
+// is done: it wakes the reader before then, which would tell the owner of
+// a connection not closed yet (connGone).
 func (s *Spawn) breakConn(conn net.Conn) {
 	s.mu.Lock()
 	if s.conn == conn {
 		s.broken = true
 	}
-	s.mu.Unlock()
 	_ = conn.Close()
+	s.mu.Unlock()
 	s.kickReader()
 }
 
