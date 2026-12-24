@@ -13123,6 +13123,8 @@ type ExecutionListAnswerExecutionsItem struct {
 	// err when the reagent gave its result's error case; null until it completed
 	Answered  *ExecutionListAnswerExecutionsItemAnswered `json:"answered"`
 	VisitorId *string                                    `json:"visitor_id"`
+	// The name of the schedule it was started by; null once that schedule is gone
+	Schedule *string `json:"schedule"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.

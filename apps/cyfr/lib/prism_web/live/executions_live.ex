@@ -584,6 +584,13 @@ defmodule PrismWeb.ExecutionsLive do
                       >
                         visited by {f(exec, :visitor)}
                       </span>
+                      <span
+                        :if={f(exec, :schedule)}
+                        class="ml-2 text-label text-text-secondary"
+                        data-test="execution-schedule"
+                      >
+                        by schedule {f(exec, :schedule)}
+                      </span>
                     </td>
                     <td
                       class="min-w-0 break-words font-mono text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:px-4 @min-[52rem]:py-2"

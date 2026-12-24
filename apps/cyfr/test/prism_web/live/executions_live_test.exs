@@ -196,6 +196,49 @@ defmodule PrismWeb.ExecutionsLiveTest do
     refute html =~ "Cancellation requested"
   end
 
+  test "a run a schedule made names the schedule, and a run of another start names none",
+       %{conn: conn, user: user, athanor: athanor} do
+    ctx = owner_ctx(user, athanor)
+    n = System.unique_integer([:positive])
+    made = root!(ctx, "r:local.looked-#{n}:1.0.0", nil)
+    root!(ctx, "r:local.own-#{n}:1.0.0", nil)
+
+    {:ok, schedule} =
+      Arca.CronSchedule.create(Sanctum.Context.actor(ctx), %{
+        user_id: ctx.user_id,
+        set_by: "person",
+        athanor_id: ctx.athanor_id,
+        name: "Morning look",
+        cron_expression: "0 9 * * *",
+        reference: "r:local.looked-#{n}:1.0.0",
+        resolved_reference: "r:local.looked-#{n}:1.0.0",
+        cap: 10
+      })
+
+    import Ecto.Query, only: [from: 2]
+
+    {1, _} =
+      Arca.Repo.update_all(from(e in Arca.Schemas.Execution, where: e.id == ^made),
+        set: [schedule_id: schedule.id]
+      )
+
+    {view, _html} = mount_athanor(conn, "/executions")
+    named = ~s([data-test="execution-schedule"])
+
+    Prima.Test.Wait.wait_until(
+      fn -> has_element?(view, named, "by schedule Morning look") end,
+      2_000,
+      "the schedule's run"
+    )
+
+    assert [_one] =
+             view
+             |> render()
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.query(named)
+             |> Enum.to_list()
+  end
+
   # A visit's run is its owner's, in the owner's athanor (`Opus.Tincture`):
   # the owner's page names who visited; the visitor's own page, of their
   # own athanor, holds no row of it.
