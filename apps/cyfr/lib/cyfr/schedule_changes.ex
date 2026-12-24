@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Opus.Schedules.Changes do
+defmodule Cyfr.ScheduleChanges do
   @moduledoc """
   The schedules' publisher: a schedule row as a committed write left it, on
   the athanor's schedules topic (`Cyfr.Bus.Schedules`), and the last answer
@@ -12,15 +12,19 @@ defmodule Opus.Schedules.Changes do
   error recorded, an occurrence's start and its run's end) and reads the
   row again rather than trusting what the write answered, which was read
   before its commit. A row of kind `feed`, a deleted row and a row that
-  no longer reads announce nothing. `removed/2` follows the one delete
-  whose write removed the live row (`Arca.CronSchedule.soft_delete/2`
-  answers any other `:not_found`), with the row as it was, and says
-  that nothing of it waits for its person any more, so a failing schedule
-  or an answer of a deleted one leaves their screens. An app is told as its
-  run ends (`answered/3`), and that nothing stands after an edit (`waits/2`)
-  or a delete let go of it. All run under
-  the schedule's lock (`Cyfr.Bus.Schedules.serialized/3`), so once
-  `removed` has left, a later `changed` reads the deleted row and
+  no longer reads announce nothing.
+
+  `removed/2` follows the one delete whose write removed the live row
+  (`Arca.CronSchedule.soft_delete/2` answers any other `:not_found`), a
+  person's of the schedule or an uninstall's of what it runs, with the row
+  as it was. It says too that nothing of it waits for its person any more,
+  so a failing schedule or an answer of a deleted one leaves their screens.
+
+  An app is told as its run ends (`answered/4`), and that nothing stands
+  after an edit (`waits/2`) or a delete let go of it.
+
+  All run under the schedule's lock (`Cyfr.Bus.Schedules.serialized/3`), so
+  once `removed` has left, a later `changed` reads the deleted row and
   announces nothing. Under the lock the row is read only while this
   member holds its slot (`Arca.CronSchedule.get_held/2`): a member that
   lost it announces nothing, whatever it wrote before.
@@ -46,7 +50,7 @@ defmodule Opus.Schedules.Changes do
 
         {:error, reason} ->
           Logger.warning(
-            "[Opus.Schedules.Changes] schedule #{schedule_id} not announced: " <>
+            "[Cyfr.ScheduleChanges] schedule #{schedule_id} not announced: " <>
               "its row did not read (#{inspect(reason)})"
           )
       end
@@ -64,12 +68,12 @@ defmodule Opus.Schedules.Changes do
       case Arca.CronSchedule.get_held(actor, id) do
         {:ok, _held} ->
           broadcast(actor, payload(actor, :removed, row))
-          if Arca.CronSchedule.apps?(row), do: let_go(actor, row)
+          let_go(actor, row)
           moved(actor, row, :withdrawn)
 
         {:error, reason} ->
           Logger.warning(
-            "[Opus.Schedules.Changes] removal of #{id} not announced: #{inspect(reason)}"
+            "[Cyfr.ScheduleChanges] removal of #{id} not announced: #{inspect(reason)}"
           )
       end
     end)
@@ -85,27 +89,26 @@ defmodule Opus.Schedules.Changes do
   """
   @spec waits(Prima.Actor.t(), map()) :: :ok
   def waits(%Prima.Actor{} = actor, %{kind: "schedule"} = row) do
-    if Arca.CronSchedule.apps?(row),
-      do: Schedules.serialized(actor.instance, row.id, fn -> let_go(actor, row) end)
-
+    Schedules.serialized(actor.instance, row.id, fn -> let_go(actor, row) end)
     moved(actor, row, :changed)
   end
 
   @doc """
   Hand the app that asked for the schedule `row` what its run of the
   occurrence `occurrence_id` came to, once its end committed: nothing when
-  that end left nothing for it, or a later one has taken its place. The
-  answer is read before the lock is taken, for it may be long, and told
-  under it only if that end still stands.
+  that end left nothing for it, or a later one has taken its place. `read`
+  gives the fields of the end's answer (`Cyfr.Bus.ScheduleAnswer`) before
+  the lock is taken, for it may be long, and they are told under it only if
+  that end still stands.
   """
-  @spec answered(Prima.Actor.t(), map(), String.t()) :: :ok
-  def answered(%Prima.Actor{} = actor, row, occurrence_id) do
+  @spec answered(Prima.Actor.t(), map(), String.t(), (map() -> map())) :: :ok
+  def answered(%Prima.Actor{} = actor, row, occurrence_id, read) do
     with {:ok, [%{id: ^occurrence_id} = ended]} <- stands(actor, row) do
-      answer = ScheduleAnswer.new(actor, :answered, Opus.Schedules.Answer.item(actor, ended))
+      answer = ScheduleAnswer.new(actor, :answered, read.(ended))
 
       Schedules.serialized(actor.instance, row.id, fn ->
         with {:ok, [%{id: ^occurrence_id}]} <- stands(actor, row),
-             do: ScheduleAnswer.tell(actor, row, answer)
+             do: tell(actor, row, answer)
       end)
     end
     |> logged(row)
@@ -114,15 +117,22 @@ defmodule Opus.Schedules.Changes do
   # Under the schedule's lock: tell the app that asked for `row` that nothing
   # of it stands any more, when nothing does. What a schedule of one time
   # answered stands after the schedule is gone.
-  defp let_go(actor, row) do
+  defp let_go(actor, %{set_by: "tincture:" <> _app} = row) do
     with {:ok, []} <- stands(actor, row) do
-      ScheduleAnswer.tell(
-        actor,
-        row,
-        ScheduleAnswer.new(actor, :removed, schedule_id: row.id)
-      )
+      tell(actor, row, ScheduleAnswer.new(actor, :removed, schedule_id: row.id))
     end
     |> logged(row)
+  end
+
+  defp let_go(_actor, _no_apps), do: :ok
+
+  # On the topic of the app's publisher and name in the row's athanor.
+  defp tell(actor, %{set_by: "tincture:" <> app}, answer) do
+    with {:ok, %{namespace: publisher, name: name}} <-
+           Prima.EntryRef.normalize_flexible("t:" <> app) do
+      scope = Arca.FrameState.tincture_scope(actor, publisher, name)
+      Cyfr.Bus.broadcast(actor, Cyfr.Bus.schedule_answers(actor, scope), answer)
+    end
   end
 
   defp stands(actor, row),
@@ -130,7 +140,7 @@ defmodule Opus.Schedules.Changes do
 
   defp logged({:error, reason}, row) do
     Logger.warning(
-      "[Opus.Schedules.Changes] an answer of schedule #{row.id} not told to its app: " <>
+      "[Cyfr.ScheduleChanges] an answer of schedule #{row.id} not told to its app: " <>
         inspect(reason)
     )
   end
@@ -160,7 +170,7 @@ defmodule Opus.Schedules.Changes do
 
       {:error, reason} ->
         Logger.warning(
-          "[Opus.Schedules.Changes] schedule #{payload.schedule_id} not announced: " <>
+          "[Cyfr.ScheduleChanges] schedule #{payload.schedule_id} not announced: " <>
             inspect(reason)
         )
     end

@@ -19,7 +19,8 @@ defmodule Opus.Schedules.StreamsTest do
   import Prima.Test.Wait
 
   alias Cyfr.Bus.{FeedRun, ScheduleRun, Schedules}
-  alias Opus.Schedules.{Changes, Provider}
+  alias Cyfr.ScheduleChanges
+  alias Opus.Schedules.Provider
   alias Prima.Canvas.Shape
   alias Sanctum.Context
 
@@ -156,7 +157,7 @@ defmodule Opus.Schedules.StreamsTest do
 
       # A later announcement of the row, a run's end for one, reads it
       # deleted and says nothing.
-      assert :ok = Changes.changed(actor, id)
+      assert :ok = ScheduleChanges.changed(actor, id)
       refute_received %Schedules{}
     end
 
@@ -180,7 +181,7 @@ defmodule Opus.Schedules.StreamsTest do
 
     test "a feed's row is never announced", %{ctx: ctx, actor: actor} do
       {:ok, feed} = feed!(ctx, "btc")
-      assert :ok = Changes.changed(actor, feed.id)
+      assert :ok = ScheduleChanges.changed(actor, feed.id)
       refute_received %Schedules{}
     end
 

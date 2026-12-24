@@ -291,7 +291,7 @@ defmodule Cyfr.Bus do
       struct: Schedules,
       match: {:exact, "bus:schedules"},
       template: "tenant:<athanor_id>:bus:schedules",
-      producers: ["Opus.Schedules.Changes", "Compendium.Cascade"],
+      producers: ["Cyfr.ScheduleChanges"],
       consumers: ["PrismWeb.SchedulesLive", "stream:schedules.changes"],
       reason: "a schedule row of the athanor changed or was removed, after the write committed"
     },
@@ -545,7 +545,7 @@ defmodule Cyfr.Bus do
       struct: ScheduleAnswer,
       match: {:prefix, "bus:schedule_answers:"},
       template: "tenant:<athanor_id>:bus:schedule_answers:<scope>",
-      producers: ["Opus.Schedules.Changes", "Compendium.Cascade"],
+      producers: ["Cyfr.ScheduleChanges"],
       consumers: ["stream:schedule_answers.changes"],
       reason:
         "the last answer a schedule an app asked for stands at, on that app's own topic in its " <>

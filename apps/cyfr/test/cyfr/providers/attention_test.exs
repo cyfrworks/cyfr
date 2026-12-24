@@ -541,7 +541,7 @@ defmodule Cyfr.Providers.AttentionTest do
       assert removed?(left, schedule.id, "resolved")
 
       {:ok, row} = Arca.CronSchedule.soft_delete(actor, schedule.id)
-      :ok = Opus.Schedules.Changes.removed(actor, row)
+      :ok = Cyfr.ScheduleChanges.removed(actor, row)
       assert_receive %Attention{kind: :removed} = deleted
       assert removed?(deleted, schedule.id, "withdrawn")
     end

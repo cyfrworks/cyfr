@@ -716,8 +716,7 @@ defmodule Cyfr.BusPayloadTest do
       row = Enum.find(Bus.topics(), &(&1.key == :schedules))
 
       assert {row.scope, row.template, row.struct, row.producers, row.consumers} ==
-               {:tenant, "tenant:<athanor_id>:bus:schedules", Schedules,
-                ["Opus.Schedules.Changes", "Compendium.Cascade"],
+               {:tenant, "tenant:<athanor_id>:bus:schedules", Schedules, ["Cyfr.ScheduleChanges"],
                 ["PrismWeb.SchedulesLive", "stream:schedules.changes"]}
     end
 

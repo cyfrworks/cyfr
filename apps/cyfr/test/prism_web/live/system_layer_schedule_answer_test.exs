@@ -283,22 +283,35 @@ defmodule PrismWeb.SystemLayerScheduleAnswerTest do
     for args <- [
           %{"action" => "update", "quiet" => true},
           %{"action" => "update", "input" => %{"function" => "api#run", "args" => %{"n" => 1}}},
-          %{"action" => "delete"}
+          %{"action" => "delete"},
+          :uninstall
         ] do
       row = schedule!(ctx, "Checks #{System.unique_integer([:positive])}")
       answered!(ctx, row, "red on main")
       shows!(view, row, "red on main")
-      {:ok, now} = CronSchedule.get(Context.actor(ctx), row.id)
-
-      args =
-        if args["action"] == "update",
-          do: Map.put(args, "definition", CronSchedule.definition(now)),
-          else: args
-
-      args = Map.put(args, "schedule_id", row.id)
-      assert {:ok, _} = Opus.Schedules.Provider.handle("schedule", ctx, args)
+      let_go!(ctx, row, args)
       gone!(view)
     end
+  end
+
+  # An uninstall of what the schedule runs, or an act on the schedule.
+  defp let_go!(ctx, row, :uninstall) do
+    entry = %{name: "test", kind: "r", publisher: "local", version: "1.0.0"}
+
+    assert {:ok, %{taken: [_]}} =
+             Compendium.Cascade.take(ctx, entry, %{registrations: [row.id]})
+  end
+
+  defp let_go!(ctx, row, args) do
+    {:ok, now} = CronSchedule.get(Context.actor(ctx), row.id)
+
+    args =
+      if args["action"] == "update",
+        do: Map.put(args, "definition", CronSchedule.definition(now)),
+        else: args
+
+    args = Map.put(args, "schedule_id", row.id)
+    assert {:ok, _} = Opus.Schedules.Provider.handle("schedule", ctx, args)
   end
 
   test "opens its schedule on its page, put away and still waiting", setup do

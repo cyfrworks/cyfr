@@ -88,6 +88,7 @@ defmodule Cyfr do
       Requests,
       RetentionScheduler,
       RuntimeConfig,
+      ScheduleChanges,
       SeedOffer,
       StandingWatch,
       StorageReserve,

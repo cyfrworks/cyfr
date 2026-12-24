@@ -52,20 +52,4 @@ defmodule Cyfr.Bus.ScheduleAnswer do
       kind: Payload.kind!(__MODULE__, kind, @kinds)
     })
   end
-
-  @doc """
-  Publish `payload` to the app that asked for the schedule `row`, on the
-  topic of its publisher and name in the row's athanor: nothing when no app
-  did.
-  """
-  @spec tell(Prima.Actor.t(), map(), t()) :: :ok | {:error, term()}
-  def tell(%Prima.Actor{} = actor, %{set_by: "tincture:" <> app}, %__MODULE__{} = payload) do
-    with {:ok, %{namespace: publisher, name: name}} <-
-           Prima.EntryRef.normalize_flexible("t:" <> app) do
-      scope = Arca.FrameState.tincture_scope(actor, publisher, name)
-      Cyfr.Bus.broadcast(actor, Cyfr.Bus.schedule_answers(actor, scope), payload)
-    end
-  end
-
-  def tell(%Prima.Actor{}, %{set_by: _no_app}, %__MODULE__{}), do: :ok
 end

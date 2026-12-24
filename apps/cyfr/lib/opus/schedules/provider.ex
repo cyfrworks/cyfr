@@ -30,7 +30,7 @@ defmodule Opus.Schedules.Provider do
   Every action reads rows of kind `schedule` only: a feed shares the
   table (`Opus.Feeds`), but its id or name is `not_found` here, `list`
   omits it, and the schedules' cap counts schedules alone. Every write
-  that commits announces the row (`Opus.Schedules.Changes`): `changed`
+  that commits announces the row (`Cyfr.ScheduleChanges`): `changed`
   after a create, an update, a pause, a resume or a re-resolve, and
   `removed` after a delete.
 
@@ -56,7 +56,7 @@ defmodule Opus.Schedules.Provider do
       bound to (`bind: :frame`), which the gate supplies and refuses to a
       visit and a shared thread's frame. Its refresh is the last answer of
       each schedule the app asked for (`app_answers/2`), as `answered`. A
-      newer one follows as its run ends (`Opus.Schedules.Changes.answered/3`),
+      newer one follows as its run ends (`Cyfr.ScheduleChanges.answered/4`),
       and `removed` once an edit or a delete let go of it.
 
   ## A reagent's call
@@ -213,7 +213,7 @@ defmodule Opus.Schedules.Provider do
   def service, do: "opus"
 
   alias Cyfr.Bus.{ScheduleAnswer, ScheduleRun}
-  alias Opus.Schedules.Changes
+  alias Cyfr.ScheduleChanges
   alias Opus.Schedules.Answer
   alias Prima.Canvas.Shape
   alias Prima.Question.Caller
@@ -775,7 +775,7 @@ defmodule Opus.Schedules.Provider do
                }) do
             {:ok, updated} ->
               Opus.Schedules.Scheduler.pause(ctx.instance, updated.id)
-              Changes.changed(Sanctum.Context.actor(ctx), updated.id)
+              ScheduleChanges.changed(Sanctum.Context.actor(ctx), updated.id)
               read_back(ctx, updated)
 
             {:error, reason} ->
@@ -809,7 +809,7 @@ defmodule Opus.Schedules.Provider do
           case Arca.CronSchedule.soft_delete(Sanctum.Context.actor(ctx), schedule.id) do
             {:ok, deleted} ->
               Opus.Schedules.Scheduler.remove(ctx.instance, schedule.id)
-              Changes.removed(Sanctum.Context.actor(ctx), deleted)
+              ScheduleChanges.removed(Sanctum.Context.actor(ctx), deleted)
               # The row as the deleting write found it under its lock.
               {:ok, %{deleted: true, schedule_id: deleted.id, name: deleted.name}}
 
@@ -963,7 +963,7 @@ defmodule Opus.Schedules.Provider do
     actor = Sanctum.Context.actor(ctx)
 
     with {:ok, rows} <- Arca.CronSchedule.list(actor, kind: @kind, limit: :infinity) do
-      {:ok, Enum.map(rows, &Changes.payload(actor, :changed, &1))}
+      {:ok, Enum.map(rows, &ScheduleChanges.payload(actor, :changed, &1))}
     end
   end
 
@@ -1290,7 +1290,7 @@ defmodule Opus.Schedules.Provider do
            ) do
         {:ok, schedule} ->
           Opus.Schedules.Scheduler.add(ctx.instance, schedule.id)
-          Changes.changed(Sanctum.Context.actor(ctx), schedule.id)
+          ScheduleChanges.changed(Sanctum.Context.actor(ctx), schedule.id)
           read_back(ctx, schedule)
 
         {:error, :schedule_cap} ->
@@ -1465,15 +1465,15 @@ defmodule Opus.Schedules.Provider do
   # nothing more to do, which its write removed (`Arca.CronSchedule.update/4`).
   defp edited(ctx, %{status: "deleted"} = over) do
     Opus.Schedules.Scheduler.remove(ctx.instance, over.id)
-    Changes.removed(Sanctum.Context.actor(ctx), over)
+    ScheduleChanges.removed(Sanctum.Context.actor(ctx), over)
     {:ok, %{deleted: true, schedule_id: over.id, name: over.name}}
   end
 
   defp edited(ctx, updated) do
     actor = Sanctum.Context.actor(ctx)
     Opus.Schedules.Scheduler.update(ctx.instance, updated.id)
-    Changes.changed(actor, updated.id)
-    Changes.waits(actor, updated)
+    ScheduleChanges.changed(actor, updated.id)
+    ScheduleChanges.waits(actor, updated)
     read_back(ctx, updated)
   end
 
@@ -1764,7 +1764,7 @@ defmodule Opus.Schedules.Provider do
          ) do
       {:ok, updated} ->
         Opus.Schedules.Scheduler.resume(ctx.instance, updated.id)
-        Changes.changed(Sanctum.Context.actor(ctx), updated.id)
+        ScheduleChanges.changed(Sanctum.Context.actor(ctx), updated.id)
         read_back(ctx, updated)
 
       {:error, reason} ->

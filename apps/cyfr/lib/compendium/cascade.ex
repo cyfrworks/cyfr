@@ -32,7 +32,6 @@ defmodule Compendium.Cascade do
   require Logger
 
   alias Compendium.EntryPath
-  alias Cyfr.Bus.{ScheduleAnswer, Schedules}
   alias Sanctum.Context
 
   @root hd(Prima.EntryPath.base_prefix())
@@ -305,7 +304,7 @@ defmodule Compendium.Cascade do
 
     case Arca.CronSchedule.soft_delete(actor, schedule.id, verify: &still_points(&1, name_ref)) do
       {:ok, removed} ->
-        announce_removed(actor, removed)
+        Cyfr.ScheduleChanges.removed(actor, removed)
         {:removed, removed}
 
       # Removed by another delete since the sweep listed it (that delete
@@ -330,34 +329,6 @@ defmodule Compendium.Cascade do
 
       {:kept, schedule, "it could not be written"}
   end
-
-  # A schedule's removal is announced as the schedule tool's delete
-  # announces one (`Opus.Schedules.Changes`, which this layer cannot
-  # reach): by the delete whose write removed the live row, after its
-  # commit, with the row as that delete's locked read found it, under the
-  # schedule's lock and only while this member holds its slot, and to the
-  # app that asked for it, whose answer went with it. A feed's row is not a
-  # schedule's.
-  defp announce_removed(actor, %{kind: "schedule"} = removed) do
-    Schedules.serialized(actor.instance, removed.id, fn ->
-      payload =
-        Schedules.new(actor, :removed, Schedules.row_fields(removed))
-
-      with {:ok, _held} <- Arca.CronSchedule.get_held(actor, removed.id),
-           :ok <- Cyfr.Bus.broadcast(actor, Cyfr.Bus.schedules(actor), payload),
-           gone = ScheduleAnswer.new(actor, :removed, schedule_id: removed.id),
-           :ok <- ScheduleAnswer.tell(actor, removed, gone) do
-        :ok
-      else
-        {:error, reason} ->
-          Logger.warning(
-            "[Compendium.Cascade] removal of #{removed.id} not announced: #{inspect(reason)}"
-          )
-      end
-    end)
-  end
-
-  defp announce_removed(_actor, _feed), do: :ok
 
   # The reason's name alone: a validation's map would carry its messages.
   defp refusal_word({:validation, _errors}), do: "validation"

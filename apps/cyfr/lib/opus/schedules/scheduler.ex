@@ -185,7 +185,7 @@ defmodule Opus.Schedules.Scheduler do
   it: once it committed it says that something waits, on
   `Cyfr.Bus.schedule_turns/0` for an agent's and by the end's own event for
   a person's; an app's, which waits for nothing, is told on the app's own
-  topic (`Opus.Schedules.Changes.answered/3`). The agent's or person's module takes it from there
+  topic (`Cyfr.ScheduleChanges.answered/4`). The agent's or person's module takes it from there
   (`Aqua.ScheduleTurns`, `PrismWeb.SystemLayer`), telling this one how that
   went (`handed/2`, `refused/4`).
 
@@ -234,7 +234,7 @@ defmodule Opus.Schedules.Scheduler do
 
   alias Arca.{CronSchedule, ScheduleOccurrences}
   alias Cyfr.Bus.{FeedPublished, ScheduleTurnDue}
-  alias Opus.Schedules.Changes
+  alias Cyfr.ScheduleChanges
   alias Opus.Schedules.Cron
   alias Opus.Schedules.Answer
 
@@ -665,7 +665,7 @@ defmodule Opus.Schedules.Scheduler do
           do: left_open_unless_ended(state, instance, runner_died(schedule_id, task, reason)),
           else: state
 
-      unless task.feed?, do: Changes.changed(Sanctum.Context.actor(task.ctx), schedule_id)
+      unless task.feed?, do: ScheduleChanges.changed(Sanctum.Context.actor(task.ctx), schedule_id)
 
       # A run left to recovery asks for the pass that reaches it.
       state = if left_to_recovery?(reason), do: left_open(state, instance), else: state
@@ -2124,7 +2124,7 @@ defmodule Opus.Schedules.Scheduler do
   @spec handed(Prima.Actor.t(), String.t()) :: :ok
   def handed(%Prima.Actor{} = actor, schedule_id) do
     with {:ok, %{status: status} = row} when status != "deleted" <- announced(actor, schedule_id),
-         do: Changes.waits(actor, row)
+         do: ScheduleChanges.waits(actor, row)
 
     :ok
   end
@@ -2373,7 +2373,7 @@ defmodule Opus.Schedules.Scheduler do
           )
 
         CronSchedule.apps?(schedule) ->
-          Changes.answered(actor, schedule, occurrence.id)
+          ScheduleChanges.answered(actor, schedule, occurrence.id, &Answer.item(actor, &1))
 
         true ->
           :ok
@@ -2426,8 +2426,8 @@ defmodule Opus.Schedules.Scheduler do
     row = CronSchedule.get(actor, schedule_id)
 
     case row do
-      {:ok, %{once: true, status: "deleted"} = row} -> Changes.removed(actor, row)
-      _otherwise -> Changes.changed(actor, schedule_id)
+      {:ok, %{once: true, status: "deleted"} = row} -> ScheduleChanges.removed(actor, row)
+      _otherwise -> ScheduleChanges.changed(actor, schedule_id)
     end
 
     row
@@ -2564,7 +2564,7 @@ defmodule Opus.Schedules.Scheduler do
 
     case CronSchedule.record_error(actor, schedule_id, said, nil) do
       {:ok, _row} ->
-        Changes.changed(actor, schedule_id)
+        ScheduleChanges.changed(actor, schedule_id)
 
       {:error, err} ->
         Logger.warning(
@@ -2857,7 +2857,7 @@ defmodule Opus.Schedules.Scheduler do
   defp feed?(_schedule), do: false
 
   # A write moved what a schedule's row shows: the row is announced as it
-  # reads now (`Opus.Schedules.Changes`). A feed's row announces nothing.
+  # reads now (`Cyfr.ScheduleChanges`). A feed's row announces nothing.
   defp announce(%{kind: "feed"}, _ctx), do: :ok
-  defp announce(%{id: id}, ctx), do: Changes.changed(Sanctum.Context.actor(ctx), id)
+  defp announce(%{id: id}, ctx), do: ScheduleChanges.changed(Sanctum.Context.actor(ctx), id)
 end
