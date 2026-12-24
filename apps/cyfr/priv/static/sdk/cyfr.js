@@ -25,10 +25,7 @@
   // js/sdk/wire.js
   var VERSION = 1;
   var BEARER_HEADER = "authorization";
-  var ROUTES = Object.freeze({
-    invoke: "/_f/v1/invoke",
-    action: "/_f/v1/action"
-  });
+  var ROUTE = "/_f/v1/invoke";
   var VERBS = Object.freeze([
     "open",
     "close",
@@ -46,7 +43,7 @@
   ]);
   var CANVAS_VERBS = Object.freeze(["failed", "prefs", "settings", "show", "card", "denied"]);
   var KEY_DIRECTIONS = Object.freeze(["previous", "next"]);
-  var SUBJECT_KINDS = Object.freeze(["run", "thread", "schedule", "entry", "file"]);
+  var SUBJECT_KINDS = Object.freeze(["file"]);
   var OPEN_OUTCOMES = Object.freeze(["opened", "refused", "cancelled"]);
   var PREFS_OUTCOMES = Object.freeze(["saved", "stale", "refused", "cancelled"]);
   var CARD_OUTCOMES = Object.freeze(["accepted", "refused", "cancelled"]);
@@ -144,19 +141,9 @@
     }
     return "Bearer " + credential;
   }
-  function request(kind, fields, publicIdentity2 = null) {
-    let body;
-    switch (kind) {
-      case "invoke":
-        body = { v: VERSION, ref: fields.ref, function: fields.function, args: fields.args };
-        if (fields.ev !== void 0) body.ev = fields.ev;
-        break;
-      case "action":
-        body = { v: VERSION, operation: fields.operation, args: fields.args };
-        break;
-      default:
-        throw new TypeError("unknown request kind: " + kind);
-    }
+  function request(fields, publicIdentity2 = null) {
+    const body = { v: VERSION, ref: fields.ref, function: fields.function, args: fields.args };
+    if (fields.ev !== void 0) body.ev = fields.ev;
     if (publicIdentity2) body.public = publicIdentity2;
     return body;
   }
@@ -177,9 +164,9 @@
     return ATHANOR_SEGMENT.test(athanor) && PUBLISHER_SEGMENT.test(publisher) && NAME_SEGMENT.test(name) ? { athanor, publisher, name } : null;
   }
   var isRefusal = (error) => isObject(error) && sameKeys(error, ["class", "message", "stage"]) && typeof error.class === "string" && error.class !== "" && typeof error.message === "string" && (error.stage === "admission" || error.stage === "execution");
-  function decodeAnswer(kind, body) {
+  function decodeAnswer(body) {
     const invalid = { ok: false, invalid: true };
-    if (!isObject(body) || body.v !== VERSION || !(kind in ROUTES)) return invalid;
+    if (!isObject(body) || body.v !== VERSION) return invalid;
     if (sameKeys(body, ["v", "ok", "result"]) && body.ok === true) return { ok: true, value: body.result };
     if (sameKeys(body, ["v", "ok", "error"]) && body.ok === false && isRefusal(body.error)) {
       const { class: cls, message, stage } = body.error;
@@ -187,7 +174,7 @@
     }
     return invalid;
   }
-  function answerLines(kind) {
+  function answerLines() {
     let rest = "";
     let answered = false;
     const invalid = { answer: { ok: false, invalid: true } };
@@ -202,7 +189,7 @@
       if (!isObject(object)) return invalid;
       if (!Object.prototype.hasOwnProperty.call(object, "ok")) return { event: object };
       answered = true;
-      return { answer: decodeAnswer(kind, object) };
+      return { answer: decodeAnswer(object) };
     };
     return {
       read(text) {
@@ -788,16 +775,16 @@
         });
       });
     }
-    async function call(requestKind, fields, onEvent = null) {
+    async function call(fields, onEvent = null) {
       const who = await identity();
       const headers = { "content-type": "application/json" };
       if (who.credential) headers[BEARER_HEADER] = bearer(who.credential);
       let response;
       try {
-        response = await fetchFn(new URL(ROUTES[requestKind], base).toString(), {
+        response = await fetchFn(new URL(ROUTE, base).toString(), {
           method: "POST",
           headers,
-          body: JSON.stringify(request(requestKind, fields, who.public || null)),
+          body: JSON.stringify(request(fields, who.public || null)),
           credentials: "omit",
           cache: "no-store",
           redirect: "error"
@@ -805,7 +792,7 @@
       } catch (_error) {
         throw unreachable();
       }
-      const lines = answerLines(requestKind);
+      const lines = answerLines();
       let decoded = null;
       const hear2 = (items) => {
         for (const item of items) {
@@ -1211,20 +1198,10 @@
         if (!isPlainObject(options)) return invalid("options must be an object");
         const { onEvent = null } = options;
         if (onEvent !== null && typeof onEvent !== "function") return invalid("onEvent must be a function");
-        if (onEvent === null) return call("invoke", { ref, function: fn, args });
+        if (onEvent === null) return call({ ref, function: fn, args });
         const ev = eventToken();
         pushed.set(ev, onEvent);
-        return call("invoke", { ref, function: fn, args, ev }, onEvent).finally(() => pushed.delete(ev));
-      },
-      /**
-       * Run a system action the tincture declares.
-       * @param {string} name - the action, "tool.action"
-       * @param {object} [args] - its arguments
-       */
-      action(name, args = {}) {
-        if (typeof name !== "string" || name === "") return invalid("an action is tool.action");
-        if (!isPlainObject(args)) return invalid("args must be an object");
-        return call("action", { operation: name, args });
+        return call({ ref, function: fn, args, ev }, onEvent).finally(() => pushed.delete(ev));
       },
       /**
        * Open a stream the tincture declares and deliver its events, over the
@@ -1337,8 +1314,7 @@
       /**
        * Ask the shell to open a tincture: a tincture reference, e.g.
        * "t:local.weather", and optionally what to open it on, `{kind, id}`,
-       * a kind that tincture declares in `tincture.subjects` (run, thread,
-       * schedule, entry or file). The tincture is handed the subject at its
+       * a kind that tincture declares in `tincture.subjects` (`file`). The tincture is handed the subject at its
        * open (`cyfr.subject`); opening it does nothing more. From a canvas
        * the shell acts on it while the canvas is shown. Answers what came of
        * it: `{outcome: "opened"}`,
@@ -1417,14 +1393,14 @@
         verb("settings", ref === null ? { page } : { page, ref });
       },
       /**
-       * Ask the person for an act only they may do: an operation by its
-       * name, "tool.action", with its arguments. The person decides in
-       * CYFR's own prompt, never in the frame, and the frame performs
-       * nothing: CYFR runs what they approve. Which operations a frame may
-       * ask for, and what the person is shown, are CYFR's. Only from an
-       * app's frame the person can see: a canvas asks for nothing, and its
-       * request settles `{outcome: "cancelled"}` at once.
-       * @param {string} operation - "tool.action"
+       * Ask the person to set a schedule for this tincture, or to change,
+       * pause, resume or end one it set. The person decides in CYFR's own
+       * prompt, never in the frame, and the frame performs nothing: CYFR runs
+       * what they approve. Only from a tincture's frame the person can see: a
+       * canvas asks for nothing, and its request settles
+       * `{outcome: "cancelled"}` at once.
+       * @param {string} operation - `schedule.create`, `schedule.update`,
+       *   `schedule.pause`, `schedule.resume` or `schedule.delete`
        * @param {object} [args] - its arguments
        * @returns {Promise<{outcome: string, reason?: string}> & {requested: Promise<string|null>}}
        *   the decision: `{outcome: "approved"}` once it ran, `{outcome:

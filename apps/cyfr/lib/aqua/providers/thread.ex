@@ -1863,9 +1863,7 @@ defmodule Aqua.Providers.Thread do
   its author and its words as they are posted, then its files' names and sizes,
   and the chat it goes into (`Aqua.Aloud.selection/4`), refused as the
   paste refuses. What it did, after: how many lines it pasted, and how
-  many a paste sent again found already there. Neither
-  reaches the tincture that asked, which is told only that it was
-  approved.
+  many a paste sent again found already there.
   """
   @spec described_aloud(Context.t(), map()) :: {:ok, map()} | {:error, term()}
   def described_aloud(%Context{} = ctx, %{

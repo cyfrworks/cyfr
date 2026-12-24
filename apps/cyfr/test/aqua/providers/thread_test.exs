@@ -529,7 +529,7 @@ defmodule Aqua.Providers.ThreadTest do
 
       assert {:ok, []} = Sanctum.SharedThreads.messages(Instances.a(), ctx.user_id, shared.id)
 
-      # What a tincture learns of the paste: the answer and the receipt.
+      # What the paste says it did: its answer and its receipt.
       paste = Map.merge(args, %{"action" => "aloud", "client_id" => "pst_private"})
       assert {:ok, answer} = call(ctx, paste)
       assert {:ok, receipt} = Sanctum.Catalog.receipt(ctx, "thread.aloud", args, answer)
@@ -750,7 +750,7 @@ defmodule Aqua.Providers.ThreadTest do
       args = own_paste(alice, chat, String.duplicate("x", 32_769), "one")
 
       assert {:error, _refused} =
-               Compendium.desktop_request(alice, "thread.aloud", Map.delete(args, "action"))
+               Sanctum.Catalog.describe(alice, "thread.aloud", Map.delete(args, "action"))
     end
   end
 

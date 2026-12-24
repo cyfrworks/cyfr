@@ -717,23 +717,16 @@ defmodule Sanctum.Catalog do
 
   @typedoc """
   A fact an operation's owner describes of a call or of what it took:
-  text, `{:person, id}`, a person of this CYFR, answered by the name
-  people are shown each other by (`Sanctum.Tenancy.Users.public_name/2`,
-  the one name every page gives a person, never their email), so no owner names a person and no caller's
-  string is drawn as one; or a list of lines. A line is text, what
-  someone said (`{:said, author, words}`), or a file,
-  its name and its size in bytes (`{:file, name, size}`) or its name and
-  its delivery (`{:file, name, delivery}`, as
-  `Arca.FileOffers.delivery/1` reads it): each value apart, so the
-  surface isolates the name alone and says the size or the delivery in
-  its own words.
+  text, or a list of lines. A line is text, what someone said
+  (`{:said, author, words}`), or a file, its name and its size in bytes
+  (`{:file, name, size}`): each value apart, so the surface sets an author
+  or a name alone and says the size in its own words.
   """
-  @type detail :: String.t() | {:person, String.t()} | [line()]
+  @type detail :: String.t() | [line()]
   @type line ::
           String.t()
           | {:said, String.t(), String.t()}
           | {:file, String.t(), non_neg_integer()}
-          | {:file, String.t(), :landed | :landing | :failed}
 
   @doc """
   What a call of the action `name` (`tool.action`) with `args` takes,
@@ -773,7 +766,7 @@ defmodule Sanctum.Catalog do
                do:
                  {:ok,
                   %{
-                    details: named(ctx, details),
+                    details: details,
                     takes: takes,
                     sentence:
                       Map.get_lazy(answered, :sentence, fn ->
@@ -816,7 +809,7 @@ defmodule Sanctum.Catalog do
         case owned(owner, function, [handler_subject(module, ctx), args, ran]) do
           {:ok, %{details: details, kept: kept}} ->
             if details?(details, []),
-              do: {:ok, %{details: named(ctx, details), kept: kept}},
+              do: {:ok, %{details: details, kept: kept}},
               else: undescribed(name)
 
           _malformed ->
@@ -913,7 +906,6 @@ defmodule Sanctum.Catalog do
 
   defp details?(_details, _names), do: false
 
-  defp detail_text?({:person, id}) when is_binary(id), do: true
   defp detail_text?(value) when is_binary(value), do: true
   defp detail_text?([_ | _] = lines), do: Enum.all?(lines, &line?/1)
   defp detail_text?(_value), do: false
@@ -924,18 +916,7 @@ defmodule Sanctum.Catalog do
   defp line?({:file, name, size}) when is_binary(name) and is_integer(size) and size >= 0,
     do: true
 
-  defp line?({:file, name, delivery})
-       when is_binary(name) and delivery in [:landed, :landing, :failed],
-       do: true
-
   defp line?(_line), do: false
-
-  defp named(%Context{instance: instance}, details),
-    do:
-      Map.new(details, fn
-        {key, {:person, id}} -> {key, Sanctum.Tenancy.Users.public_name(instance, id)}
-        detail -> detail
-      end)
 
   defp undescribed(name),
     do: {:error, {:unavailable, "What #{name} takes"}}

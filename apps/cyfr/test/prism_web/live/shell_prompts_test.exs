@@ -65,13 +65,15 @@ defmodule PrismWeb.ShellPromptsTest do
   end
 
   # A tincture version in the athanor's tree and its entry row, with
-  # `tincture` merged into its `tincture` block.
-  defp lay!(ctx, name, tincture, files) do
+  # `tincture` merged into its `tincture` block, naming the `reagents` it
+  # calls.
+  defp lay!(ctx, name, tincture, files, reagents \\ []) do
     manifest = %{
       "name" => name,
       "version" => "1.0.0",
       "publisher" => "local",
-      "tincture" => tincture
+      "tincture" => tincture,
+      "dependencies" => %{"static" => reagents}
     }
 
     Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, "1.0.0",
@@ -123,10 +125,9 @@ defmodule PrismWeb.ShellPromptsTest do
     :ok
   end
 
-  defp tincture!(ctx, name, tincture) do
-    lay!(ctx, name, Map.merge(%{"entry" => "index.html"}, tincture), [
-      {"index.html", "<html><head></head><body>#{name}</body></html>"}
-    ])
+  defp tincture!(ctx, name, tincture \\ %{}, reagents \\ []) do
+    page = {"index.html", "<html><head></head><body>#{name}</body></html>"}
+    lay!(ctx, name, Map.merge(%{"entry" => "index.html"}, tincture), [page], reagents)
   end
 
   defp canvas!(ctx, name) do
@@ -320,28 +321,23 @@ defmodule PrismWeb.ShellPromptsTest do
 
   describe "the credential verb" do
     setup %{ctx: ctx} do
-      tincture!(ctx, "keeper-dash", %{"actions" => ["vault.create", "vault.list"]})
-      tincture!(ctx, "plain-dash", %{"actions" => ["vault.list"]})
+      tincture!(ctx, "keeper-dash")
+      tincture!(ctx, "plain-dash")
       :ok
     end
 
-    test "from a frame that does not declare vault.create, a hidden frame or a frame this shell did not create, is dropped",
+    test "from a hidden frame or a frame this shell did not create, is dropped",
          %{conn: conn} do
       view = shell!(conn)
-      open!(view, "plain-dash")
-      plain = full(view, "plain-dash").id
-      verb!(view, plain, :credential, %{"name" => "api"})
-      assert dropped(view) == 1
-
       open!(view, "keeper-dash")
       keeper = full(view, "keeper-dash").id
       open!(view, "plain-dash")
       # keeper-dash is hidden now: a frozen frame attributes nothing.
       verb!(view, keeper, :credential, %{"name" => "api"})
-      assert dropped(view) == 2
+      assert dropped(view) == 1
 
       verb!(view, "frm_not_this_shells", :credential, %{"name" => "api"})
-      assert dropped(view) == 3
+      assert dropped(view) == 2
 
       assert assigns(view).credential_prompts == %{}
       refute render(view) =~ ~s(data-kind="credential_entry")
@@ -363,8 +359,11 @@ defmodule PrismWeb.ShellPromptsTest do
       assert dropped(view) == 1
       assert [{_prompt_id, ^keeper}] = Map.to_list(assigns(view).credential_prompts)
       html = render(view)
-      assert html =~ "keeper-dash asks you to enter a credential for api"
-      assert html =~ "No tincture sees it, keeper-dash included"
+
+      assert html =~
+               "\u2068keeper-dash\u2069 asks you to enter a credential for “\u2068api\u2069”"
+
+      assert html =~ "No tincture sees it, \u2068keeper-dash\u2069 included"
 
       view
       |> element(~s(#system-layer-desktop-dialog button[phx-click="dismiss"]))
@@ -373,17 +372,20 @@ defmodule PrismWeb.ShellPromptsTest do
       assert_push_event(view, "frame_credential", %{frame: ^keeper, saved: false})
       assert assigns(view).credential_prompts == %{}
 
-      # Closed, the next asks again.
-      render_hook(view, "frame_verb", %{"frame" => keeper, "message" => message})
+      # Closed, the next asks again. Its name stands in quotation marks,
+      # so nothing in it reads as CYFR's own word on the field.
+      verb!(view, keeper, :credential, %{"name" => "weather (optional)"})
       assert [{_prompt_id, ^keeper}] = Map.to_list(assigns(view).credential_prompts)
       assert dropped(view) == 1
+
+      assert render(view) =~ "enter a credential for “\u2068weather (optional)\u2069”"
+
+      assert view |> element(~s(label[for="system-layer-desktop-secret"])) |> render() =~
+               "API_KEY for “<bdi>weather (optional)</bdi>”"
     end
 
     test "a hidden frame with a background grant is not asked for either", %{conn: conn, ctx: ctx} do
-      tincture!(ctx, "radio-dash", %{
-        "actions" => ["vault.create"],
-        "frame" => %{"background" => true}
-      })
+      tincture!(ctx, "radio-dash", %{"frame" => %{"background" => true}})
 
       view = shell!(conn)
       open!(view, "radio-dash")
@@ -398,17 +400,18 @@ defmodule PrismWeb.ShellPromptsTest do
 
     test "a hidden frame with a background grant is not asked for a request: it is told cancelled, naming no reason; shown, it is asked",
          %{conn: conn, ctx: ctx, user: user} do
-      tincture!(ctx, "radio-dash", %{"frame" => %{"background" => true}})
+      tincture!(ctx, "radio-dash", %{"frame" => %{"background" => true}}, ["r:local.digest"])
 
       {:ok, schedule} =
         Arca.CronSchedule.create(Sanctum.Context.actor(ctx), %{
           user_id: user.user_id,
-          set_by: "person",
+          set_by: "tincture:local.radio-dash",
           athanor_id: ctx.athanor_id,
           name: "digest",
           cron_expression: "0 3 * * *",
           reference: "r:local.digest",
           resolved_reference: "r:local.digest:1.0.0",
+          input: ~s({"function":"api#run","args":{}}),
           next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
           cap: 0
         })
@@ -582,7 +585,7 @@ defmodule PrismWeb.ShellPromptsTest do
   # Both follow the one record, so a decision in either clears both.
   describe "a record the desktop waits on, beside the page's layer" do
     setup %{ctx: ctx} do
-      tincture!(ctx, "keeper-dash", %{"actions" => ["vault.create", "vault.list"]})
+      tincture!(ctx, "keeper-dash")
       :ok
     end
 
@@ -644,7 +647,7 @@ defmodule PrismWeb.ShellPromptsTest do
   # bridge forwards a verb without the person's input.
   describe "a page over the desktop" do
     setup %{ctx: ctx} do
-      tincture!(ctx, "keeper-dash", %{"actions" => ["vault.create", "vault.list"]})
+      tincture!(ctx, "keeper-dash")
       :ok
     end
 
@@ -684,7 +687,7 @@ defmodule PrismWeb.ShellPromptsTest do
 
     test "a desktop that joins under a page draws none of its own prompts until it is shown",
          %{conn: conn, ctx: ctx} do
-      tincture!(ctx, "asking-dash", %{"actions" => ["vault.create"]})
+      tincture!(ctx, "asking-dash")
 
       conn =
         Phoenix.LiveViewTest.put_connect_params(conn, %{"_path" => athanor_path("/settings")})
@@ -707,7 +710,7 @@ defmodule PrismWeb.ShellPromptsTest do
     # rejoin as at the first join.
     test "a desktop that joins on a workspace thread's address draws its own prompts",
          %{conn: conn, ctx: ctx} do
-      tincture!(ctx, "asking-dash", %{"actions" => ["vault.create"]})
+      tincture!(ctx, "asking-dash")
 
       thread = athanor_path("/workspace/" <> Prima.UUID7.generate_id("thread"))
       view = shell!(Phoenix.LiveViewTest.put_connect_params(conn, %{"_path" => thread}))

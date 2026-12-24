@@ -49,9 +49,9 @@ defmodule Compendium.Canvas do
       no trial before they show.
 
   A canvas never writes its own source, so nothing it reads reaches a
-  version: it declares no system action and its credential reaches no
-  route but its own open's streams, so it cannot call `write/2`, and the
-  catalog a writer reads answers shapes, never values.
+  version: its credential reaches no route but its own open's streams,
+  so it cannot call `write/2`, and the catalog a writer reads answers
+  shapes, never values.
 
   The refusals are `Prima.Refusal`'s classes: a `forbidden` one carries
   its code at the end of its sentence (`not_validated`, `not_primary`);

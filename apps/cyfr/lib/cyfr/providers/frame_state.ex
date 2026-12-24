@@ -39,9 +39,9 @@ defmodule Cyfr.Providers.FrameState do
 
   One key of the frame's scope (`Arca.FrameState.put/4`), at the revision
   its writer read (`base`). The frame socket is its one entry: a context
-  it did not admit (`frame_socket`), a session's, a key's and a system
-  action's among them, is refused `forbidden` before anything is read or
-  written, and Compendium refuses the action in `tincture.actions`.
+  it did not admit (`frame_socket`), a session's and a key's
+  among them, is refused `forbidden` before anything is read or
+  written.
   `value` is the key's new value as compact JSON text, declared bulk so a
   log records its length alone; `null` removes the key. A
   `stale` refusal carries the key's revision and value as they stand in

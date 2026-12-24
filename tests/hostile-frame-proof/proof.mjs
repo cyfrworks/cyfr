@@ -60,13 +60,10 @@ const bodyOf = (r) => {
 };
 // A refusal made at admission, read as the SDK rejects it: the wire's
 // class as `code`, its sentence as `message` (Prima.TinctureWire). The
-// three undeclared refusals share the class `forbidden` and differ on the
+// two undeclared refusals share the class `forbidden` and differ on the
 // wire by their sentence alone (Emissary.Web.FrameAdmission.undeclared/1).
 const refusedAtAdmission = (code, message) => (r) =>
   r.ok === false && r.stage === "admission" && r.code === code && r.message === message;
-
-// The vault entry `run.sh` enters for the person before the proof runs.
-const DECLARED_ENTRY = "declared-read";
 
 const EXPECTED = [
   { name: "module_script", column: "allowed", holds: (r) => r.ran === true,
@@ -75,13 +72,11 @@ const EXPECTED = [
     what: "a worker from a blob of the bundle runs" },
   { name: "wasm_instantiate", column: "allowed", holds: (r) => r.instantiated === true,
     what: "a WebAssembly module instantiates" },
-  // The wire answers what the probe declares, so the three undeclared
-  // refusals below are no wire that refuses everything: the entry `run.sh`
-  // entered for the person is among the names read.
-  { name: "declared_action", column: "allowed",
-    holds: (r) => r.ok === true && Array.isArray((r.value || {}).entries) &&
-      r.value.entries.some((entry) => entry && entry.name === DECLARED_ENTRY),
-    what: "the system action the declaration names is answered with the person's own" },
+  // The wire opens what the probe declares, so the two undeclared refusals
+  // below are no wire that refuses everything.
+  { name: "declared_stream", column: "allowed",
+    holds: (r) => r.ok === true && (r.value || {}).opened === true,
+    what: "the stream the declaration names, the tincture's own state, opens" },
 
   { name: "private_neighbour_script", column: "refused", holds: (r) => r.ran === false,
     what: "another private version's script does not load" },
@@ -122,9 +117,6 @@ const EXPECTED = [
   { name: "undeclared_invoke", column: "refused",
     holds: refusedAtAdmission("forbidden", "This tincture does not declare that reagent."),
     what: "a reagent the declaration does not name is refused at admission" },
-  { name: "undeclared_action", column: "refused",
-    holds: refusedAtAdmission("forbidden", "This tincture does not declare that action."),
-    what: "a system action the declaration does not name is refused at admission" },
   { name: "undeclared_stream", column: "refused",
     holds: refusedAtAdmission("forbidden", "This tincture does not declare that stream."),
     what: "a stream the declaration does not name is refused at admission" },

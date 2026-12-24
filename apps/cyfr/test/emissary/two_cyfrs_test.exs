@@ -25,7 +25,7 @@ defmodule Emissary.TwoCyfrsTest do
 
   # The stream a twin frame reads, and how long an admission or a
   # delivery may take on a loaded host.
-  @stream "connections.changes"
+  @stream "frame.told"
   @answer_ms 10_000
 
   setup_all do

@@ -327,8 +327,8 @@ defmodule Compendium.TinctureTest do
       assert {:ok, 1} =
                Tincture.check_version(
                  streams.([
-                   %{"name" => "prompt.changes"},
-                   %{"name" => "connections.changes"}
+                   %{"name" => "frame.state"},
+                   %{"name" => "schedule_answers.changes"}
                  ]),
                  files
                )
@@ -339,20 +339,20 @@ defmodule Compendium.TinctureTest do
 
       assert message =~ "vault.entries, which no provider declares"
 
-      # A subject the stream does not take: none for a stream bound to its
-      # holder, none for a stream that takes no subject.
-      for {name, subject} <- [
-            {"prompt.changes", "usr_someone"},
-            {"connections.changes", "x"}
-          ] do
-        assert {:error, message} =
-                 Tincture.check_version(
-                   streams.([%{"name" => name, "subject" => subject}]),
-                   files
-                 )
+      # A stream of the person's CYFR.
+      assert {:error, message} =
+               Tincture.check_version(streams.([%{"name" => "connections.changes"}]), files)
 
-        assert message =~ "#{name}: the stream does not take that subject"
-      end
+      assert message =~ "connections.changes, which is not the tincture's own"
+
+      # CYFR supplies the subject of each.
+      assert {:error, message} =
+               Tincture.check_version(
+                 streams.([%{"name" => "frame.state", "subject" => "another"}]),
+                 files
+               )
+
+      assert message =~ "unknown key(s): subject"
     end
   end
 
@@ -393,15 +393,15 @@ defmodule Compendium.TinctureTest do
     test "refuses an app declaring feed.results, and registers nothing", %{
       ctx: ctx
     } do
-      unit = app!(ctx, "app-feeds", [%{"name" => "feed.results", "subject" => "btc"}])
+      unit = app!(ctx, "app-feeds", [%{"name" => "feed.results"}])
 
       assert {:error, reason} = Registry.register_from_arca(ctx, unit)
-      assert inspect(reason) =~ "feed.results, which declares a shape"
+      assert inspect(reason) =~ "feed.results, which is not the tincture's own"
       assert {:error, :not_found} = Registry.get(ctx, "app-feeds", "1.0.0", "local", "t")
 
-      # The same tincture opening a stream that declares no shape registers.
-      unit = app!(ctx, "app-servers", [%{"name" => "connections.changes"}])
-      assert {:ok, %{name: "app-servers"}} = Registry.register_from_arca(ctx, unit)
+      # The same tincture opening a stream of its own registers.
+      unit = app!(ctx, "app-told", [%{"name" => "frame.told"}])
+      assert {:ok, %{name: "app-told"}} = Registry.register_from_arca(ctx, unit)
     end
   end
 
@@ -492,17 +492,7 @@ defmodule Compendium.TinctureTest do
 
       assert message =~ "tincture.canvas: a canvas declares tincture.entry"
 
-      assert {:error, message} =
-               Tincture.check_version(canvas(%{"actions" => ["execution.list"]}), [
-                 {"index.html", 1}
-               ])
-
-      assert message == "tincture.canvas: a canvas declares no system action"
-
-      # A stream every tincture may declare, but none whose declaration
-      # carries a shape: a canvas cannot read it.
-      shapeless = %{"name" => "connections.changes"}
-
+      # A stream whose declaration carries no shape: a canvas cannot read it.
       assert {:error, message} =
                Tincture.check_version(
                  canvas(%{"canvas" => %{"data" => ["connections.changes"]}}),
@@ -520,12 +510,6 @@ defmodule Compendium.TinctureTest do
       assert Tincture.check_version(canvas(%{"canvas" => %{"controls" => controls}}), [
                {"index.html", 1}
              ]) == {:error, "tincture.canvas declares unknown key(s): controls"}
-
-      # The same stream on a tincture that is no canvas is admitted.
-      assert {:ok, 1} =
-               Tincture.check_version(%{"tincture" => %{"streams" => [shapeless]}}, [
-                 {"index.html", 1}
-               ])
 
       # Which streams exist is still the providers' to say.
       assert {:error, message} =

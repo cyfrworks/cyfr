@@ -199,31 +199,15 @@ defmodule Arca.FileOffers do
   (`{:error, :database_error}`) leaves the snapshot to the offers sweep,
   since its rows may have landed. Answers the offer id, its files and
   its expiry.
-
-  `digests`, when given, are what the files held when the person was
-  asked (`offering/3`), one per file in order: a file whose bytes no
-  longer have its digest refuses the offer `{:error, {:changed, path}}`
-  before anything is written, and the snapshot holds the very bytes that
-  were checked.
   """
-  @spec offer(Prima.Actor.t(), String.t(), [Arca.Storage.path() | String.t()], [String.t()] | nil) ::
+  @spec offer(Prima.Actor.t(), String.t(), [Arca.Storage.path() | String.t()]) ::
           {:ok, %{offer_id: String.t(), expires_at: DateTime.t(), files: [offer_row()]}}
           | {:error, term()}
-  def offer(actor, recipient, files, digests \\ nil)
-
-  def offer(
-        %Prima.Actor{athanor_id: athanor_id, user_id: sender} = actor,
-        recipient,
-        files,
-        digests
-      )
+  def offer(%Prima.Actor{athanor_id: athanor_id, user_id: sender} = actor, recipient, files)
       when resolved(athanor_id) and is_binary(sender) and sender != "" and
-             is_binary(recipient) and recipient != "" and is_list(files) and
-             (is_nil(digests) or is_list(digests)) do
+             is_binary(recipient) and recipient != "" and is_list(files) do
     Arca.Instance.bind(actor.instance, fn ->
-      with {:ok, offered} <- offered(actor, recipient, files),
-           :ok <- unchanged(offered, digests),
-           contents = Enum.map(offered, &{&1.filename, &1.bytes}),
+      with {:ok, contents} <- offered(actor, recipient, files),
            {:ok, expires_at} <- expiry(actor) do
         offer_id = Prima.UUID7.generate_id("ofr")
 
@@ -263,40 +247,7 @@ defmodule Arca.FileOffers do
     end)
   end
 
-  def offer(%Prima.Actor{}, recipient, files, _digests)
-      when is_binary(recipient) and is_list(files),
-      do: {:error, :no_athanor}
-
-  @doc """
-  What an offer of `files` to `recipient_user_id` takes, read as
-  `offer/4` reads it as its first step and refused as it refuses it
-  before anything is written (paths, the sender's, the recipient's and the
-  athanor's standing, the shared thread, each file's read, its size, the
-  sender's storage cap): each file's path, name, size and
-  digest, the store's identity of its bytes, in the order given. Writes
-  nothing.
-  """
-  @spec offering(Prima.Actor.t(), String.t(), [Arca.Storage.path() | String.t()]) ::
-          {:ok,
-           [
-             %{
-               path: String.t(),
-               filename: String.t(),
-               size: non_neg_integer(),
-               digest: String.t()
-             }
-           ]}
-          | {:error, term()}
-  def offering(%Prima.Actor{athanor_id: athanor_id, user_id: sender} = actor, recipient, files)
-      when resolved(athanor_id) and is_binary(sender) and sender != "" and
-             is_binary(recipient) and recipient != "" and is_list(files) do
-    Arca.Instance.bind(actor.instance, fn ->
-      with {:ok, offered} <- offered(actor, recipient, files),
-           do: {:ok, Enum.map(offered, &Map.delete(&1, :bytes))}
-    end)
-  end
-
-  def offering(%Prima.Actor{}, recipient, files) when is_binary(recipient) and is_list(files),
+  def offer(%Prima.Actor{}, recipient, files) when is_binary(recipient) and is_list(files),
     do: {:error, :no_athanor}
 
   @doc "The offers addressed to the actor's person, newest first, from any sender."
@@ -443,52 +394,9 @@ defmodule Arca.FileOffers do
     do: {:error, :no_athanor}
 
   @doc """
-  What an acceptance of `offer_id` into `folder` takes, read as
-  `accept/3` reads it as its first step and refused as it refuses it
-  before anything is copied (the folder, an offer not addressed to the
-  actor's person, one no longer `offered` or past its expiry though no
-  sweep has ended it, the recipient's cap, this server's slot): the folder's segments and the
-  offer's rows, one per file in name order, each with its name, size and
-  digest. Copies nothing.
-  """
-  @spec acceptance(Prima.Actor.t(), String.t(), Arca.Storage.path() | String.t()) ::
-          {:ok, %{folder: Arca.Storage.path(), rows: [offer_row()]}} | {:error, term()}
-  def acceptance(%Prima.Actor{athanor_id: athanor_id, user_id: user_id} = actor, offer_id, folder)
-      when resolved(athanor_id) and is_binary(user_id) and user_id != "" and is_binary(offer_id) do
-    Arca.Instance.bind(actor.instance, fn ->
-      with {:ok, %{folder: folder, rows: rows}} <- accepting(actor, offer_id, folder),
-           do: {:ok, %{folder: folder, rows: Enum.map(rows, &offer_view/1)}}
-    end)
-  end
-
-  def acceptance(%Prima.Actor{}, offer_id, _folder) when is_binary(offer_id),
-    do: {:error, :no_athanor}
-
-  @doc """
-  What a decline of `offer_id` takes, read as `decline/2` answers a
-  decline it could not write: the offer's rows addressed to the actor's
-  person, one per file in name order, while it is `offered`;
-  `{:error, :not_found}` or `{:error, {:not_offered, status}}` otherwise.
-  """
-  @spec declinable(Prima.Actor.t(), String.t()) :: {:ok, [offer_row()]} | {:error, term()}
-  def declinable(%Prima.Actor{user_id: user_id} = actor, offer_id)
-      when is_binary(user_id) and user_id != "" and is_binary(offer_id) do
-    Arca.Repo.Errors.on_file(actor, "Arca.FileOffers.declinable", fn ->
-      case addressed(actor, offer_id) do
-        [] -> {:error, :not_found}
-        [%FileOffer{status: "offered"} | _] = rows -> {:ok, Enum.map(rows, &offer_view/1)}
-        [%FileOffer{status: status} | _] -> not_ended(status)
-      end
-    end)
-  end
-
-  def declinable(%Prima.Actor{}, offer_id) when is_binary(offer_id), do: {:error, :no_person}
-
-  @doc """
   How a receipt's delivery stands, by its `status`: `:landed` once its
   file is published (`published`, `completed`), `:failed`, or `:landing`
-  while it is `received`. The one reading the Files page and a request's
-  card both say.
+  while it is `received`.
   """
   @spec delivery(String.t()) :: :landed | :landing | :failed
   def delivery(status) when status in ~w(published completed), do: :landed
@@ -500,8 +408,7 @@ defmodule Arca.FileOffers do
   (`receipts/2`, `offer_id:`): the folder the first receipt to record a
   path chose, which carries a `-<n>` suffix when the offer's folder was
   already taken, or the offer's own folder under the destination while
-  none has. The one reading an acceptance's answer and a request's card
-  both say.
+  none has.
   """
   @spec landed_in([receipt(), ...]) :: String.t()
   def landed_in([%{folder: folder, offer_id: offer_id} | _] = receipts) do
@@ -896,39 +803,15 @@ defmodule Arca.FileOffers do
   # Offer internals
   # ---------------------------------------------------------------------------
 
-  # The one reading an offer takes, for `offering/3` and `offer/4` alike:
-  # each file's bytes read once, with its path, name, size and digest.
+  # The reading an offer takes: each file's name and bytes, read once.
   defp offered(%Prima.Actor{athanor_id: athanor_id, user_id: sender} = actor, recipient, files) do
     with {:ok, sources} <- sources(files),
          :ok <- standing(sender, recipient, athanor_id),
          :ok <- shared(actor.instance, sender, recipient),
          {:ok, contents} <- read_sources(actor, sources),
-         :ok <- Prima.Caps.check_storage(actor, total(contents)) do
-      {:ok,
-       Enum.zip_with(sources, contents, fn {segments, filename}, {filename, bytes} ->
-         %{
-           path: Enum.join(segments, "/"),
-           filename: filename,
-           size: byte_size(bytes),
-           digest: Prima.Digest.sha256(bytes),
-           bytes: bytes
-         }
-       end)}
-    end
+         :ok <- Prima.Caps.check_storage(actor, total(contents)),
+         do: {:ok, contents}
   end
-
-  # The bytes the offer is about to copy are those the person was asked
-  # about: each file's digest, in order, as `offering/3` bound it.
-  defp unchanged(_offered, nil), do: :ok
-
-  defp unchanged(offered, digests) when length(offered) == length(digests) do
-    case Enum.find(Enum.zip(offered, digests), fn {file, digest} -> file.digest != digest end) do
-      nil -> :ok
-      {file, _digest} -> {:error, {:changed, file.path}}
-    end
-  end
-
-  defp unchanged(offered, _digests), do: {:error, {:changed, hd(offered).path}}
 
   defp sources([]), do: {:error, :no_files}
 
@@ -1067,8 +950,8 @@ defmodule Arca.FileOffers do
   end
 
   # The two people's and the sender's athanor's standing: read first,
-  # unlocked, by the offer's one reading (`offered/3`, so describe refuses
-  # what the offer will), then again inside the offer's transaction as
+  # unlocked, by the offer's one reading (`offered/3`),
+  # then again inside the offer's transaction as
   # the head of the one order every transition takes its locks in
   # (`Arca.SecurityTransitions`): the two people, sorted by id, then the
   # sender's athanor, each held against a writer, so a denial holding a

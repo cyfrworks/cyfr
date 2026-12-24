@@ -1912,6 +1912,25 @@ defmodule PrismWeb.SchedulesLiveTest do
                "The schedule this card was drawn for is gone, so nothing was deleted."
     end
 
+    test "a schedule changed while its card was open is left as it is, and its row says so",
+         %{view: view, ctx: ctx, params: params} do
+      render_submit(view, "create", params)
+      assert {:ok, %{id: id}} = schedule(ctx, params)
+
+      view
+      |> element(~s(button[phx-click="ask_delete"][phx-value-id="#{id}"]))
+      |> render_click()
+
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, _} = Arca.CronSchedule.update(actor, id, %{name: "retimed"})
+      answer_ask(view)
+
+      assert {:ok, %{status: "active", name: "retimed"}} = Arca.CronSchedule.get(actor, id)
+
+      assert render(view) =~
+               "This schedule changed since you were asked, so nothing was deleted."
+    end
+
     test "a delete answered says what went, by name", %{view: view, ctx: ctx, params: params} do
       render_submit(view, "create", params)
       assert {:ok, %{id: id}} = schedule(ctx, params)

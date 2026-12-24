@@ -1424,6 +1424,9 @@ defmodule PrismWeb.CanvasLive do
   defp refusal_sentence(:undeclared),
     do: "This tincture is not declared to open here, so it is not opened."
 
+  defp refusal_sentence(:invalid),
+    do: "This tincture's manifest no longer holds, so it is not opened. Ask Aqua to mend it."
+
   defp refusal_sentence(:unregistered),
     do: "This tincture's version is not registered. Refresh the tinctures and try again."
 

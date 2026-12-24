@@ -89,7 +89,6 @@ defmodule Cyfr.AdmissionOriginTest do
     {Emissary.MCP.Router, :dispatch} => :mcp_router,
     {CyfrWeb.Plugs.Authenticate, :call} => :http_api,
     {Emissary.Web.TinctureDataController, :invoke} => :frame_invoke,
-    {Emissary.Web.TinctureDataController, :system_action} => :frame_action,
     {Emissary.Web.WebhookController, :invoke} => :webhook_delivery,
     {Opus.Schedules.Scheduler, :handle_info} => :schedule_fire,
     {Opus.Host.Children, :call} => :host_tool_call,
@@ -317,12 +316,23 @@ defmodule Cyfr.AdmissionOriginTest do
     end
   end
 
+  # The context the tincture data route builds: a frame's, under its
+  # credential. It asks for a reagent its tincture does not declare, so it
+  # is refused after the caller is established, before anything is
+  # dispatched.
   def frame_invoke(_conn) do
-    frame_calls(:invoke, %{ref: "r:local.undeclared", function: "api#run", args: %{}})
-  end
+    source = frame_source!()
+    name = "origin-invoke-#{System.unique_integer([:positive])}"
+    frame = frame!(source, name, declared!(source, name))
+    framed = invoke(frame.bearer, "r:local.undeclared")
 
-  def frame_action(_conn) do
-    frame_calls(:action, %{operation: "execution.list", args: %{}})
+    # A body naming an origin is refused unread: no context is built.
+    unread = invoke(frame.bearer, "r:local.undeclared", %{"origin" => "programmatic"})
+    assert unread.status == 400
+    refute Map.has_key?(unread.assigns, :context)
+
+    assert framed.status == 403
+    [framed.assigns.context.origin]
   end
 
   def webhook_delivery(conn) do
@@ -402,12 +412,12 @@ defmodule Cyfr.AdmissionOriginTest do
     name = "origin-socket-#{System.unique_integer([:positive])}"
     frame = frame!(source, name, declared!(source, name))
     socket = Cyfr.Test.FrameSocket.connect(:shared)
-    named = TinctureWire.subscribe(1, frame.bearer, "connections.changes", nil)
+    named = TinctureWire.subscribe(1, frame.bearer, "frame.told", nil)
     Cyfr.Test.FrameSocket.send_text(socket, Map.put(named, "origin", "programmatic"))
     assert_receive {:socket, ^socket, %{"sub" => 1, "type" => "ended"}}, 10_000
     assert Cyfr.Test.FrameSocket.state(socket).caller == nil
 
-    Cyfr.Test.FrameSocket.subscribe(socket, 2, frame.bearer, "connections.changes")
+    Cyfr.Test.FrameSocket.subscribe(socket, 2, frame.bearer, "frame.told")
     assert_receive {:socket, ^socket, %{"sub" => 2, "type" => "subscribed"}}, 10_000
     [Cyfr.Test.FrameSocket.state(socket).caller.ctx.origin]
   end
@@ -507,8 +517,7 @@ defmodule Cyfr.AdmissionOriginTest do
       start_worker_once!()
       frame = frame!(source, "origin-run", digest_of("origin-run"))
 
-      body = TinctureWire.request(:invoke, %{ref: @dep_ref, function: "api#run", args: %{}})
-      assert data(:invoke, body, bearer: frame.bearer).status == 200
+      assert invoke(frame.bearer, @dep_ref).status == 200
 
       rows =
         Arca.Repo.all(
@@ -574,40 +583,6 @@ defmodule Cyfr.AdmissionOriginTest do
                run(page, %{"caller" => "agent:aqua"})
 
       assert Arca.Repo.aggregate(Arca.Schemas.Execution, :count) == before
-    end
-
-    test "a frame's declared execution.run names its tincture, the same for each of its " <>
-           "versions" do
-      %{source: source} = seated!()
-      echo!(source)
-      runnable!(source, [%{"ran" => true}, %{"ran" => true}])
-      name = "caller-act-#{System.unique_integer([:positive])}"
-      block = %{"actions" => ["execution.run"]}
-      deps = [%{"ref" => "r:local.echo", "reason" => "echo"}]
-      tincture!(source, name, block, deps)
-      tincture!(source, name, block, deps, "2.0.0")
-
-      for version <- ["1.0.0", "2.0.0"] do
-        frame = frame!(source, name, digest_of(name, version), version)
-
-        request =
-          TinctureWire.request(:action, %{
-            operation: "execution.run",
-            args: %{"reference" => @dep_ref, "function" => "api#run", "args" => %{}}
-          })
-
-        assert data(:action, request, bearer: frame.bearer).status == 200, version
-      end
-
-      callers =
-        Arca.Repo.all(
-          from(e in Arca.Schemas.Execution,
-            where: e.reference == ^@dep_ref and e.athanor_id == ^source.athanor_id,
-            select: e.caller
-          )
-        )
-
-      assert callers == ["tincture:local.#{name}", "tincture:local.#{name}"]
     end
 
     test "a webhook whose body names a caller records its own webhook" do
@@ -762,16 +737,19 @@ defmodule Cyfr.AdmissionOriginTest do
 
     test "one its background declaration keeps live is admitted as interactive; a suspended one is refused" do
       source = frame_source!()
-      frame = frame!(source, "hidden-dash", declared!(source, "hidden-dash"))
+      runnable_dep!(source)
+      tincture!(source, "hidden-dash", %{}, [%{"ref" => @dep, "reason" => "dep"}])
+      start_worker_once!()
+      frame = frame!(source, "hidden-dash", digest_of("hidden-dash"))
 
       # Hidden but standing, as its background declaration leaves it: admitted on
       # the frame path, and the origin says how, not that anyone watches.
-      conn = action(frame.bearer, "system.status")
+      conn = invoke(frame.bearer, @dep_ref)
       assert conn.status == 200
       assert conn.assigns.context.origin == :interactive
 
       {:ok, _} = TinctureAuth.suspend_frame(source, frame.id)
-      assert action(frame.bearer, "system.status").status == 403
+      assert invoke(frame.bearer, @dep_ref).status == 403
     end
   end
 
@@ -935,29 +913,6 @@ defmodule Cyfr.AdmissionOriginTest do
     on_exit(fn -> :telemetry.detach(id) end)
   end
 
-  # The context the tincture data routes build for `kind`: a frame's,
-  # under its credential. It asks for what its
-  # tincture does not declare, so it is refused after the caller is
-  # established, before anything is dispatched.
-  defp frame_calls(kind, request) do
-    source = frame_source!()
-
-    name = "origin-#{kind}-#{System.unique_integer([:positive])}"
-
-    frame = frame!(source, name, declared!(source, name))
-
-    framed = data(kind, TinctureWire.request(kind, request), bearer: frame.bearer)
-
-    # A body naming an origin is refused unread: no context is built.
-    named = Map.put(TinctureWire.request(kind, request), "origin", "programmatic")
-    unread = data(kind, named, bearer: frame.bearer)
-    assert unread.status == 400
-    refute Map.has_key?(unread.assigns, :context)
-
-    assert framed.status == 403
-    [framed.assigns.context.origin]
-  end
-
   # A person signed in and working in their own athanor, holding the
   # frames' dependency.
   defp frame_source! do
@@ -1076,10 +1031,10 @@ defmodule Cyfr.AdmissionOriginTest do
 
   # A tincture version in the source's athanor declaring `block` and the
   # static dependencies `deps`. Answers its reference.
-  defp tincture!(ctx, name, block, deps, version \\ "1.0.0") do
+  defp tincture!(ctx, name, block, deps) do
     put_version!(ctx, name, %{
       "name" => name,
-      "version" => version,
+      "version" => "1.0.0",
       "publisher" => "local",
       "tincture" => Map.merge(%{"entry" => "index.html"}, block),
       "dependencies" => %{"static" => deps}
@@ -1118,12 +1073,12 @@ defmodule Cyfr.AdmissionOriginTest do
     "t:local.#{name}"
   end
 
-  # A tincture declaring one action and one stream. Answers its release digest.
+  # A tincture declaring one stream. Answers its release digest.
   defp declared!(ctx, name) do
     tincture!(
       ctx,
       name,
-      %{"actions" => ["system.status"], "streams" => [%{"name" => "connections.changes"}]},
+      %{"streams" => [%{"name" => "frame.told"}]},
       [%{"ref" => "r:local.echo", "reason" => "echo"}]
     )
 
@@ -1150,19 +1105,10 @@ defmodule Cyfr.AdmissionOriginTest do
     )
   end
 
-  defp digest_of(name, version) do
-    Arca.Repo.one!(
-      from(c in Arca.Schemas.Entry,
-        where: c.name == ^name and c.version == ^version,
-        select: c.release_digest
-      )
-    )
-  end
-
   # A frame the shell would open for `name`: its credential, row id and
   # frame id.
-  defp frame!(source, name, digest, version \\ "1.0.0") do
-    reference = %{publisher: "local", name: name, version: version}
+  defp frame!(source, name, digest) do
+    reference = %{publisher: "local", name: name, version: "1.0.0"}
     frame_id = "frm_origin_#{System.unique_integer([:positive])}"
 
     {:ok, %{credential: bearer, id: id}} =
@@ -1171,26 +1117,15 @@ defmodule Cyfr.AdmissionOriginTest do
     %{bearer: bearer, id: id, frame_id: frame_id}
   end
 
-  # A data request at the kind's route.
-  defp data(kind, body, opts) do
-    conn =
-      build_conn()
-      |> put_req_header("content-type", "application/json")
-      |> put_req_header("origin", "null")
+  # A frame's call of `ref`, with `named` beside what its wire sends.
+  defp invoke(bearer, ref, named \\ %{}) do
+    request = TinctureWire.request(%{ref: ref, function: "api#run", args: %{}})
 
-    conn =
-      case Keyword.get(opts, :bearer) do
-        nil -> conn
-        bearer -> put_req_header(conn, "authorization", TinctureWire.bearer(bearer))
-      end
-
-    post(conn, TinctureWire.route(kind), Jason.encode!(body))
-  end
-
-  defp action(bearer, operation) do
-    data(:action, TinctureWire.request(:action, %{operation: operation, args: %{}}),
-      bearer: bearer
-    )
+    build_conn()
+    |> put_req_header("content-type", "application/json")
+    |> put_req_header("origin", "null")
+    |> put_req_header("authorization", TinctureWire.bearer(bearer))
+    |> post(TinctureWire.route(), Jason.encode!(Map.merge(request, named)))
   end
 
   # A frame as the shell holds one: shown or hidden by the canvas it sits

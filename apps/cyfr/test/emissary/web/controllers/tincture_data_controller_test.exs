@@ -3,7 +3,7 @@
 
 defmodule Emissary.Web.TinctureDataControllerTest do
   @moduledoc """
-  The tincture data routes (`/_f/v1/invoke`, `/_f/v1/action`): a frame's
+  The tincture data route (`/_f/v1/invoke`), a frame's one: its
   per-open credential as a bearer and nothing else, held at every request
   to its row, its source and the release of the version it opened; the
   tincture's declaration bounding what it reaches, enforced before
@@ -11,55 +11,19 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   names; and the per-frame invocation rate.
 
   A canvas's credential, a validation trial's among them, is refused on
-  these routes (`canvas_path_required`) before any charge, and a canvas's
-  own data path routes no invoke or action.
+  this route (`canvas_path_required`) before any charge, and a canvas's
+  own data path routes no invoke. No route runs one of CYFR's operations.
   """
 
   # Mints and suspends frame credentials, writes platform settings and
   # meters rates, all of them process-wide.
   use CyfrWeb.ConnCase, async: false
 
-  @second_action "An operation's arguments name no action: its name does."
-
   import Ecto.Query, only: [from: 2]
 
   alias Cyfr.Test.FrameSocket, as: Socket
   alias Prima.TinctureWire
   alias Sanctum.TinctureAuth
-
-  # A provider of one read. Each read tells the process registered as
-  # `:tincture_read_probe`, so a case sees whether the read was made at
-  # all.
-  defmodule ReadProbe do
-    @moduledoc false
-    @behaviour Prima.Provider
-
-    alias Prima.Operation
-
-    @impl true
-    def service, do: "read-probe"
-
-    @impl true
-    def tools do
-      [
-        Operation.tool([
-          Operation.new("read_probe", "read", "Read the probe", [],
-            kind: :read,
-            planes: [:external],
-            answers: [
-              Prima.Arg.new("read", {:record, [Prima.Arg.new("read", :boolean, required: true)]})
-            ]
-          )
-        ])
-      ]
-    end
-
-    @impl true
-    def handle("read_probe", _ctx, %{"action" => "read"}) do
-      if observer = Process.whereis(:tincture_read_probe), do: send(observer, :read_probe_read)
-      {:ok, %{"read" => true}}
-    end
-  end
 
   @version "1.0.0"
 
@@ -94,7 +58,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   # ---------------------------------------------------------------------------
 
   # A tincture version in the source's athanor declaring `block` (its
-  # actions and streams) and `deps` (its static dependencies). Answers
+  # streams) and `deps` (its static dependencies). Answers
   # its release digest.
   defp tincture!(ctx, name, block, deps) do
     put_version!(ctx, name, %{
@@ -167,7 +131,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
     tincture!(
       ctx,
       name,
-      %{"actions" => ["system.status"], "streams" => [%{"name" => "connections.changes"}]},
+      %{"streams" => [%{"name" => "frame.state"}]},
       [%{"ref" => "r:local.echo", "reason" => "echo"}]
     )
   end
@@ -186,7 +150,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
     %{bearer: bearer, id: id, frame_id: frame}
   end
 
-  defp data(kind, body, opts \\ []) do
+  defp data(body, opts \\ []) do
     conn =
       build_conn()
       |> put_req_header("content-type", "application/json")
@@ -199,18 +163,26 @@ defmodule Emissary.Web.TinctureDataControllerTest do
         bearer -> put_req_header(conn, "authorization", TinctureWire.bearer(bearer))
       end
 
-    post(conn, Keyword.get(opts, :path, TinctureWire.route(kind)), Jason.encode!(body))
+    post(conn, Keyword.get(opts, :path, TinctureWire.route()), Jason.encode!(body))
   end
 
-  defp action(bearer, operation, opts \\ []) do
-    body = TinctureWire.request(:action, %{operation: operation, args: %{}})
-    data(:action, body, Keyword.put(opts, :bearer, bearer))
+  defp call(ref, function \\ "api#run", args \\ %{}),
+    do: TinctureWire.request(%{ref: ref, function: function, args: args})
+
+  # A call of a reagent no fixture declares: a frame that stands is
+  # refused for its declaration alone (`declined?/1`), and nothing runs.
+  defp undeclared(bearer, opts \\ []),
+    do: data(call("r:local.stripe"), Keyword.put(opts, :bearer, bearer))
+
+  defp declined?(conn) do
+    %{class: class, message: message} = refused(conn)
+    conn.status == 403 and class == "forbidden" and message =~ "does not declare that reagent"
   end
 
-  defp answer(conn, kind), do: TinctureWire.decode_answer(kind, Jason.decode!(conn.resp_body))
+  defp answer(conn), do: TinctureWire.decode_answer(Jason.decode!(conn.resp_body))
 
-  defp refused(conn, kind) do
-    assert {:refused, projection} = answer(conn, kind)
+  defp refused(conn) do
+    assert {:refused, projection} = answer(conn)
     projection
   end
 
@@ -227,48 +199,40 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   # ---------------------------------------------------------------------------
 
   describe "the frame credential" do
-    test "a declared action runs through the gate as the frame's person, in its athanor",
-         %{source: source} do
+    test "a request is its frame's person's, in its athanor", %{source: source} do
       frame = frame!(source, "act-dash", declared!(source, "act-dash"))
-      conn = action(frame.bearer, "system.status")
+      conn = undeclared(frame.bearer)
 
-      assert conn.status == 200
-      assert {:ok, _status} = answer(conn, :action)
+      assert declined?(conn)
       assert get_resp_header(conn, "access-control-allow-origin") == ["null"]
       assert get_resp_header(conn, "access-control-allow-credentials") == []
-
-      # A refusal after the frame was established is recorded as its
-      # person's, in its athanor.
-      assert action(frame.bearer, "execution.list").status == 403
       assert [row] = decisions("tincture")
-      assert {row.action, row.admission} == {"system_action", "refused"}
+      assert {row.action, row.admission} == {"invoke", "refused"}
       assert {row.user_id, row.athanor_id} == {source.user_id, source.athanor_id}
     end
 
     test "a request with no credential is no frame", %{source: source} do
       declared!(source, "none-dash")
 
-      conn =
-        data(:action, TinctureWire.request(:action, %{operation: "system.status", args: %{}}))
-
+      conn = data(call("r:local.echo"))
       assert conn.status == 401
-      assert %{class: "unauthenticated", stage: "admission"} = refused(conn, :action)
+      assert %{class: "unauthenticated", stage: "admission"} = refused(conn)
       assert get_resp_header(conn, "www-authenticate") == ["Bearer"]
     end
 
     test "a session token, an API key or a session cookie is never a frame credential",
          %{source: source, session: session} do
       declared!(source, "cookie-dash")
-      body = TinctureWire.request(:action, %{operation: "system.status", args: %{}})
+      body = call("r:local.echo")
 
-      conn = data(:action, body, bearer: session.token)
-      assert %{class: "unauthenticated"} = refused(conn, :action)
+      conn = data(body, bearer: session.token)
+      assert %{class: "unauthenticated"} = refused(conn)
 
       cookie =
         build_conn()
         |> put_req_header("content-type", "application/json")
         |> put_req_header("cookie", "_cyfr_key=" <> session.token)
-        |> post(TinctureWire.route(:action), Jason.encode!(body))
+        |> post(TinctureWire.route(), Jason.encode!(body))
 
       assert cookie.status == 401
       assert Enum.all?(decisions("tincture"), &(&1.admission == "refused" and is_nil(&1.user_id)))
@@ -279,24 +243,25 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       frame = frame!(source, "state-dash", declared!(source, "state-dash"))
 
       {:ok, _} = TinctureAuth.suspend_frame(source, frame.id)
-      suspended = action(frame.bearer, "system.status")
+      suspended = undeclared(frame.bearer)
       assert suspended.status == 403
-      assert %{class: "forbidden", stage: "admission"} = refused(suspended, :action)
+      assert %{class: "forbidden", stage: "admission"} = refused(suspended)
+      refute declined?(suspended)
 
       {:ok, _} = TinctureAuth.resume_frame(source, frame.id)
-      assert action(frame.bearer, "system.status").status == 200
+      assert declined?(undeclared(frame.bearer))
 
       # A closed tab: the shell's terminate revokes every credential it
       # minted, and the next request is refused.
       {:ok, _} = TinctureAuth.revoke_frame(source, frame.id)
-      assert %{class: "unauthenticated"} = refused(action(frame.bearer, "system.status"), :action)
+      assert %{class: "unauthenticated"} = refused(undeclared(frame.bearer))
     end
 
     test "an unobserved frame's credential past its deadline is refused at the next request",
          %{source: source} do
       # A killed shell revokes nothing; the deadline is the backstop.
       frame = frame!(source, "late-dash", declared!(source, "late-dash"))
-      assert action(frame.bearer, "system.status").status == 200
+      assert declined?(undeclared(frame.bearer))
 
       {1, _} =
         Arca.Repo.update_all(
@@ -304,19 +269,18 @@ defmodule Emissary.Web.TinctureDataControllerTest do
           set: [deadline: DateTime.add(DateTime.utc_now(), -1, :second)]
         )
 
-      assert %{class: "unauthenticated"} = refused(action(frame.bearer, "system.status"), :action)
+      assert %{class: "unauthenticated"} = refused(undeclared(frame.bearer))
     end
 
     test "a bearer this server did not sign as a frame credential is refused", %{source: source} do
       frame = frame!(source, "forged-dash", declared!(source, "forged-dash"))
 
-      assert %{class: "unauthenticated"} =
-               refused(action(frame.bearer <> "x", "system.status"), :action)
+      assert %{class: "unauthenticated"} = refused(undeclared(frame.bearer <> "x"))
 
       {:ok, %{credential: asset}} =
         TinctureAuth.mint_asset_credential(source, declared!(source, "a2"))
 
-      assert %{class: "unauthenticated"} = refused(action(asset, "system.status"), :action)
+      assert %{class: "unauthenticated"} = refused(undeclared(asset))
     end
 
     test "a credential presented for another version is refused", %{source: source} do
@@ -328,9 +292,10 @@ defmodule Emissary.Web.TinctureDataControllerTest do
           set: [release_digest: "sha256:" <> String.duplicate("f", 64)]
         )
 
-      conn = action(frame.bearer, "system.status")
+      conn = undeclared(frame.bearer)
       assert conn.status == 403
-      assert %{class: "forbidden", stage: "admission"} = refused(conn, :action)
+      assert %{class: "forbidden", stage: "admission"} = refused(conn)
+      refute declined?(conn)
     end
 
     test "a frame is admitted on its version's release alone, with no grant to read",
@@ -339,7 +304,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       # still stands on the installed release, so its frame is admitted.
       frame = frame!(source, "bare-dash", declared!(source, "bare-dash"))
 
-      assert action(frame.bearer, "system.status").status == 200
+      assert declined?(undeclared(frame.bearer))
     end
 
     test "a credential replayed from elsewhere carries its bound authority and nothing wider",
@@ -347,15 +312,12 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       frame = frame!(source, "replay-dash", declared!(source, "replay-dash"))
       elsewhere = [ip: {203, 0, 113, 9}, origin: "https://attacker.example"]
 
-      # Proven, not refused: the same person, athanor and declaration...
-      conn = action(frame.bearer, "system.status", elsewhere)
-      assert conn.status == 200
+      # Proven, not refused: the same person, athanor and declaration,
+      # reaching nothing the declaration does not name...
+      conn = undeclared(frame.bearer, elsewhere)
+      assert declined?(conn)
       # ...and no CORS grant for an origin the deployment does not list.
       assert get_resp_header(conn, "access-control-allow-origin") == []
-
-      # ...and nothing the declaration does not name, as the same person.
-      assert %{class: "forbidden"} =
-               refused(action(frame.bearer, "execution.list", elsewhere), :action)
 
       assert [row] = decisions("tincture")
       assert {row.user_id, row.athanor_id} == {source.user_id, source.athanor_id}
@@ -367,142 +329,44 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   # ---------------------------------------------------------------------------
 
   describe "the declaration bounds what a frame reaches" do
-    test "an action outside it is refused before dispatch", %{source: source} do
+    # The route a tincture once ran CYFR's operations by is no route: it
+    # reaches no controller, decides nothing and is not in the page's CSP.
+    test "no route runs one of CYFR's operations", %{source: source} do
       frame = frame!(source, "narrow-dash", declared!(source, "narrow-dash"))
-      conn = action(frame.bearer, "execution.list")
+      body = %{"v" => TinctureWire.version(), "operation" => "system.status", "args" => %{}}
 
-      assert conn.status == 403
+      conn = data(body, bearer: frame.bearer, path: "/_f/v1/action")
+      assert conn.status == 404
+      refute Map.has_key?(conn.private, :phoenix_action)
 
-      assert %{class: "forbidden", stage: "admission", message: message} =
-               refused(conn, :action)
-
-      assert message =~ "does not declare that action"
-      # The one decision is this route's refusal: the gate never saw it.
-      assert [%{tool: "tincture", action: "system_action", refusal_class: "forbidden"}] =
-               Arca.Repo.all(Arca.Schemas.DecisionLog)
-    end
-
-    test "an action whose arguments name an action, equal, another or null, is refused before dispatch",
-         %{source: source} do
-      frame = frame!(source, "twice-dash", declared!(source, "twice-dash"))
-
-      for action <- ["status", "list", nil] do
-        body =
-          TinctureWire.request(:action, %{operation: "system.status", args: %{"action" => action}})
-
-        conn = data(:action, body, bearer: frame.bearer)
-
-        assert conn.status == 400
-
-        assert %{
-                 class: "invalid_argument",
-                 stage: "admission",
-                 message: "An operation's arguments name no action: its name does."
-               } = refused(conn, :action)
-      end
-
-      # Each decision is this route's refusal: the gate never saw one.
-      rows = Arca.Repo.all(Arca.Schemas.DecisionLog)
-      assert length(rows) == 3
-
-      assert Enum.all?(
-               rows,
-               &match?(
-                 %{tool: "tincture", action: "system_action", refusal_class: "invalid_argument"},
-                 &1
-               )
-             )
-
+      # Nor does the one route read such a body.
+      assert %{class: "invalid_argument"} = refused(data(body, bearer: frame.bearer))
       assert decisions("system") == []
     end
 
-    # The name is taken apart from the arguments before anything is
-    # charged or checked (`Prima.OperationName.call/2`).
-    test "a second action costs the frame none of its invocation allowance", %{source: source} do
-      Cyfr.Test.Settings.put("frame_invocation_max", 1)
-      Cyfr.Test.Settings.put("frame_invocation_window_ms", 60_000)
-      frame = frame!(source, "allowance-dash", declared!(source, "allowance-dash"))
+    # A stored version whose manifest names acts of CYFR's, as one
+    # published before it was refused does: its declaration does not read,
+    # and it reaches nothing, the reagent it names among them.
+    test "a stored version that names acts of CYFR's reaches nothing", %{source: source} do
+      digest =
+        tincture!(source, "acts-dash", %{"actions" => ["system.status"]}, [
+          %{"ref" => "r:local.echo", "reason" => "echo"}
+        ])
 
-      body =
-        TinctureWire.request(:action, %{operation: "system.status", args: %{"action" => "status"}})
+      frame = frame!(source, "acts-dash", digest)
+      conn = data(call("r:local.echo"), bearer: frame.bearer)
 
-      assert %{class: "invalid_argument", message: @second_action} =
-               refused(data(:action, body, bearer: frame.bearer), :action)
-
-      assert action(frame.bearer, "system.status").status == 200
-    end
-
-    test "a second action is refused whether or not the frame declares the operation",
-         %{source: source} do
-      frame = frame!(source, "undeclared-dash", declared!(source, "undeclared-dash"))
-
-      for action <- ["list", "status", nil] do
-        body =
-          TinctureWire.request(:action, %{
-            operation: "execution.list",
-            args: %{"action" => action}
-          })
-
-        assert %{class: "invalid_argument", stage: "admission", message: @second_action} =
-                 refused(data(:action, body, bearer: frame.bearer), :action)
-      end
-
-      assert decisions("execution") == []
-    end
-
-    # A stored version whose declaration names a tool only an agent asks
-    # for never reached its row through publish; read at the request, its
-    # declaration does not read, and nothing of it is dispatched.
-    for tool <- ["layout.edit", "schedule.create", "schedule.update"] do
-      test "a declared #{tool} is refused before dispatch, and so is the rest of its declaration",
-           %{source: source} do
-        tool = unquote(tool)
-        name = "agent-only-#{String.replace(tool, ".", "-")}"
-
-        digest =
-          tincture!(source, name, %{"actions" => ["system.status", tool]}, [])
-
-        frame = frame!(source, name, digest)
-
-        for operation <- [tool, "system.status"] do
-          conn = action(frame.bearer, operation)
-
-          assert conn.status == 403, operation
-
-          assert %{class: "forbidden", stage: "admission", message: message} =
-                   refused(conn, :action)
-
-          assert message =~ "declares nothing it can reach: its declaration does not read",
-                 operation
-        end
-
-        # Each decision is this route's refusal: the gate never saw either.
-        assert [_, _] = rows = Arca.Repo.all(Arca.Schemas.DecisionLog)
-
-        assert Enum.all?(
-                 rows,
-                 &match?(
-                   %{tool: "tincture", action: "system_action", refusal_class: "forbidden"},
-                   &1
-                 )
-               )
-
-        assert Arca.Repo.all(Arca.Schemas.CronSchedule) == []
-      end
+      assert conn.status == 403
+      assert %{class: "forbidden", stage: "admission", message: message} = refused(conn)
+      assert message =~ "declares nothing it can reach: its declaration does not read"
+      assert mcp_rows("tincture") == []
     end
 
     test "a declared reagent's function is invoked through the tincture operation with its function and args",
          %{source: source} do
       frame = frame!(source, "inv-dash", declared!(source, "inv-dash"))
 
-      body =
-        TinctureWire.request(:invoke, %{
-          ref: "r:local.echo:1.0.0",
-          function: "api#run",
-          args: %{"x" => 1}
-        })
-
-      conn = data(:invoke, body, bearer: frame.bearer)
+      conn = data(call("r:local.echo:1.0.0", "api#run", %{"x" => 1}), bearer: frame.bearer)
       refute conn.resp_body =~ "does not declare"
 
       # The tincture's run is filed with its decision, through the frame's
@@ -525,26 +389,19 @@ defmodule Emissary.Web.TinctureDataControllerTest do
     test "a reagent outside it is refused before dispatch", %{source: source} do
       frame = frame!(source, "inv-narrow", declared!(source, "inv-narrow"))
 
-      body =
-        TinctureWire.request(:invoke, %{ref: "r:local.stripe", function: "api#run", args: %{}})
-
-      conn = data(:invoke, body, bearer: frame.bearer)
-
-      assert conn.status == 403
-      assert %{class: "forbidden", message: message} = refused(conn, :invoke)
-      assert message =~ "does not declare that reagent"
+      assert declined?(undeclared(frame.bearer))
       refute Enum.any?(decisions("tincture"), &(&1.action == "invoke_protected"))
     end
 
-    test "a body at another version or with a field its kind does not carry is refused unread",
+    test "a body at another version or with a field an invoke does not carry is refused unread",
          %{source: source} do
       frame = frame!(source, "body-dash", declared!(source, "body-dash"))
-      body = TinctureWire.request(:action, %{operation: "system.status", args: %{}})
+      body = call("r:local.echo")
 
       for bad <- [%{body | "v" => 2}, Map.put(body, "credential", frame.bearer)] do
-        conn = data(:action, bad, bearer: frame.bearer)
+        conn = data(bad, bearer: frame.bearer)
         assert conn.status == 400
-        assert %{class: "invalid_argument"} = refused(conn, :action)
+        assert %{class: "invalid_argument"} = refused(conn)
       end
     end
   end
@@ -611,79 +468,10 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       frame = frame!(source, "qualified-dash", digest)
 
       args = %{"request" => "hello"}
-      body = TinctureWire.request(:invoke, %{ref: reference, function: @qualified, args: args})
 
-      assert data(:invoke, body, bearer: frame.bearer).status == 200
+      assert data(call(reference, @qualified, args), bearer: frame.bearer).status == 200
       assert [%{input: input}] = Cyfr.Test.ScriptedWorker.calls()
       assert input == %{"function" => @qualified, "args" => args}
-    end
-  end
-
-  # ---------------------------------------------------------------------------
-  # Whose dependency a frame's call runs
-  # ---------------------------------------------------------------------------
-
-  describe "a frame's call through the tincture action" do
-    # The frame's action `tincture.invoke_protected`, naming the tincture
-    # `name` and the dependency `reference` in its arguments.
-    defp invoke_action(frame, name, reference) do
-      body =
-        TinctureWire.request(:action, %{
-          operation: "tincture.invoke_protected",
-          args: %{
-            "publisher" => "local",
-            "tincture_name" => name,
-            "reference" => reference,
-            "function" => @qualified,
-            "args" => %{"request" => "hello"}
-          }
-        })
-
-      data(:action, body, bearer: frame.bearer)
-    end
-
-    defp root_callers(source),
-      do:
-        Arca.Repo.all(
-          from(e in Arca.Schemas.Execution,
-            where: e.athanor_id == ^source.athanor_id and is_nil(e.parent_execution_id),
-            select: e.caller
-          )
-        )
-
-    test "naming another tincture is refused as one it cannot reach, and nothing runs",
-         %{source: source} do
-      reference = chat_dep!(source)
-      dep = "r:local.qualified-dep"
-
-      # B declares the reagent; A declares no reagent, only the action.
-      tincture!(source, "other-b", %{}, [%{"ref" => dep, "reason" => "chat"}])
-      a = tincture!(source, "frame-a", %{"actions" => ["tincture.invoke_protected"]}, [])
-      frame = frame!(source, "frame-a", a)
-
-      conn = invoke_action(frame, "other-b", reference)
-
-      assert conn.status == 404
-      assert %{class: "not_found"} = refused(conn, :action)
-      assert Cyfr.Test.ScriptedWorker.calls() == []
-      assert root_callers(source) == []
-    end
-
-    test "naming its own tincture runs its own dependency, with itself the run's caller",
-         %{source: source} do
-      reference = chat_dep!(source)
-      dep = "r:local.qualified-dep"
-
-      a =
-        tincture!(source, "frame-own", %{"actions" => ["tincture.invoke_protected"]}, [
-          %{"ref" => dep, "reason" => "chat"}
-        ])
-
-      frame = frame!(source, "frame-own", a)
-
-      assert invoke_action(frame, "frame-own", reference).status == 200
-      assert [%{input: _}] = Cyfr.Test.ScriptedWorker.calls()
-      assert root_callers(source) == ["tincture:local.frame-own"]
     end
   end
 
@@ -703,13 +491,12 @@ defmodule Emissary.Web.TinctureDataControllerTest do
     end
 
     defp invoke!(frame, reference, args \\ %{"request" => "hello"}) do
-      body = TinctureWire.request(:invoke, %{ref: reference, function: @qualified, args: args})
-      data(:invoke, body, bearer: frame.bearer)
+      data(call(reference, @qualified, args), bearer: frame.bearer)
     end
 
     defp streamed(conn) do
       assert conn.status == 200
-      assert {:ok, events, answer} = TinctureWire.decode_stream(:invoke, conn.resp_body)
+      assert {:ok, events, answer} = TinctureWire.decode_stream(conn.resp_body)
       {events, answer}
     end
 
@@ -900,11 +687,8 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       # installed: the gate refuses it before any run is admitted.
       frame = frame!(source, "unrun-dash", declared!(source, "unrun-dash"))
 
-      body =
-        TinctureWire.request(:invoke, %{ref: "r:local.echo:2.0.0", function: "api#run", args: %{}})
-
-      conn = data(:invoke, body, bearer: frame.bearer)
-      assert {:refused, %{class: class}} = answer(conn, :invoke)
+      conn = data(call("r:local.echo:2.0.0"), bearer: frame.bearer)
+      assert {:refused, %{class: class}} = answer(conn)
       assert conn.status == Prima.Refusal.http_status(String.to_existing_atom(class))
       assert conn.status >= 400
       assert Enum.any?(decisions("tincture"), &(&1.action == "invoke_protected"))
@@ -926,16 +710,14 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   # reads which standing news is about it by the one definition, and keeps
   # no rule of its own.
   describe "a visit's frame" do
-    # The source owns a tincture declaring the scripted reagent and one
-    # action, and shares it; a visitor in an athanor of their own visits it
+    # The source owns a tincture declaring the scripted reagent, and shares
+    # it; a visitor in an athanor of their own visits it
     # from a frame whose credential's row names the share.
     setup %{source: source} do
       reference = chat_dep!(source)
       dep = "r:local.qualified-dep"
 
-      tincture!(source, "visit-dash", %{"actions" => ["system.status"]}, [
-        %{"ref" => dep, "reason" => "chat"}
-      ])
+      tincture!(source, "visit-dash", %{}, [%{"ref" => dep, "reason" => "chat"}])
 
       {person, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
       own = Sanctum.Test.People.athanor!(user)
@@ -983,7 +765,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
     defp executions, do: Arca.Repo.all(Arca.Schemas.Execution)
 
     test "invokes its tincture's declared reagent as its owner, each invoke one request of the " <>
-           "visitor's frame rate, and is refused a system action",
+           "visitor's frame rate, and reaches no other",
          %{source: source, visitor: visitor, reference: reference} do
       Cyfr.Test.Settings.put("frame_invocation_max", 2)
       Cyfr.Test.Settings.put("frame_invocation_window_ms", 60_000)
@@ -999,18 +781,12 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       assert [%{"type" => "execution.started", "execution_id" => ^id} | _] = events
       assert %{"type" => "execution.completed"} = List.last(events)
 
-      # The action it declares runs under its person's own permissions: a
-      # visit reaches none, and nothing is dispatched.
-      refused = action(frame.bearer, "system.status")
-      assert refused.status == 403
-      assert %{class: "forbidden"} = refused(refused, :action)
-      assert decisions("system") == []
-
-      # The invoke and the refused action were each one request of the
-      # frame's rate.
+      # A reagent it does not name is refused, and the two were each one
+      # request of the frame's rate.
+      assert declined?(undeclared(frame.bearer))
       over = invoke!(frame, reference)
       assert over.status == 429
-      assert %{class: "rate_limited"} = refused(over, :invoke)
+      assert %{class: "rate_limited"} = refused(over)
       assert length(executions()) == 1
     end
 
@@ -1143,7 +919,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
 
       ended? = fn frame ->
         conn = invoke!(frame, reference)
-        conn.status in 400..499 and match?({:refused, _}, answer(conn, :invoke))
+        conn.status in 400..499 and match?({:refused, _}, answer(conn))
       end
 
       {:ok, _took} =
@@ -1261,51 +1037,36 @@ defmodule Emissary.Web.TinctureDataControllerTest do
 
   describe "a request naming a public tincture" do
     # A tincture opens for a person signed in to this CYFR: the wire's
-    # `public` member admits nothing on these routes.
-    for kind <- [:invoke, :action] do
-      test "with no bearer is refused no_frame, and nothing is dispatched: #{kind}",
-           %{source: source} do
-        declared!(source, "pub-data")
-        {:ok, athanor} = Sanctum.Tenancy.Athanors.get(source.instance, source.athanor_id)
+    # `public` member admits nothing on this route.
+    test "with no bearer is refused no_frame, and nothing is dispatched", %{source: source} do
+      declared!(source, "pub-data")
+      {:ok, athanor} = Sanctum.Tenancy.Athanors.get(source.instance, source.athanor_id)
 
-        public = %{
-          athanor: Sanctum.Tenancy.Athanors.route_slug(athanor),
-          publisher: "local",
-          name: "pub-data"
-        }
+      conn =
+        data(
+          TinctureWire.request(%{
+            ref: "r:local.echo:1.0.0",
+            function: "api#run",
+            args: %{},
+            public: %{
+              athanor: Sanctum.Tenancy.Athanors.route_slug(athanor),
+              publisher: "local",
+              name: "pub-data"
+            }
+          })
+        )
 
-        conn = data(unquote(kind), public_request(unquote(kind), public))
+      assert conn.status == 401
+      assert %{class: "unauthenticated", stage: "admission"} = refused(conn)
+      assert get_resp_header(conn, "www-authenticate") == ["Bearer"]
+      assert mcp_rows("tincture") == []
 
-        assert conn.status == 401
-        assert %{class: "unauthenticated", stage: "admission"} = refused(conn, unquote(kind))
-        assert get_resp_header(conn, "www-authenticate") == ["Bearer"]
-        assert mcp_rows("tincture") == []
-
-        assert Enum.all?(
-                 decisions("tincture"),
-                 &(&1.admission == "refused" and is_nil(&1.user_id))
-               )
-      end
+      assert Enum.all?(
+               decisions("tincture"),
+               &(&1.admission == "refused" and is_nil(&1.user_id))
+             )
     end
   end
-
-  # A request of `kind` naming the public tincture `public`.
-  defp public_request(:invoke, public),
-    do:
-      TinctureWire.request(:invoke, %{
-        ref: "r:local.echo:1.0.0",
-        function: "api#run",
-        args: %{},
-        public: public
-      })
-
-  defp public_request(:action, public),
-    do:
-      TinctureWire.request(:action, %{
-        operation: "system.status",
-        args: %{},
-        public: public
-      })
 
   # ---------------------------------------------------------------------------
   # Limits
@@ -1325,20 +1086,19 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       other = frame!(source, "rate-dash", digest)
 
       # An undeclared attempt is charged too.
-      assert action(frame.bearer, "execution.list").status == 403
-      assert action(frame.bearer, "system.status").status == 200
+      for _ <- 1..2, do: assert(declined?(undeclared(frame.bearer)))
 
-      over = action(frame.bearer, "system.status")
+      over = undeclared(frame.bearer)
       assert over.status == 429
-      assert %{class: "rate_limited", stage: "admission"} = refused(over, :action)
+      assert %{class: "rate_limited", stage: "admission"} = refused(over)
       assert [_seconds] = get_resp_header(over, "retry-after")
 
-      assert action(other.bearer, "system.status").status == 200
+      assert declined?(undeclared(other.bearer))
     end
   end
 
   describe "the transport back-stop" do
-    # The shipped ceiling of the data routes, per address in a minute
+    # The shipped ceiling of the data route, per address in a minute
     # (`Cyfr.RuntimeConfig.tincture_default_invoke_max/0`, 120), under the
     # per-frame limits. The suite lifts it (`:tincture_rate_limit_max` in
     # config/test.exs); this test removes that.
@@ -1349,19 +1109,19 @@ defmodule Emissary.Web.TinctureDataControllerTest do
 
     test "refuses the request past the shipped 120 a minute from one address, 429 in the wire's shape" do
       ip = {198, 51, 100, 120}
-      body = TinctureWire.request(:action, %{operation: "system.status", args: %{}})
+      body = call("r:local.echo")
 
       for _ <- 1..120 do
-        assert data(:action, body, ip: ip).status == 401
+        assert data(body, ip: ip).status == 401
       end
 
-      over = data(:action, body, ip: ip)
+      over = data(body, ip: ip)
       assert over.status == 429
-      assert %{class: "rate_limited"} = refused(over, :action)
+      assert %{class: "rate_limited"} = refused(over)
       assert [_seconds] = get_resp_header(over, "retry-after")
 
       # Another address has its own budget.
-      assert data(:action, body, ip: {198, 51, 100, 121}).status == 401
+      assert data(body, ip: {198, 51, 100, 121}).status == 401
     end
   end
 
@@ -1391,7 +1151,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       {:ok, digest: digest, mine: frame!(source, "home-canvas", digest)}
     end
 
-    test "the shared routes refuse a canvas credential", %{
+    test "the shared route refuses a canvas credential", %{
       source: source,
       digest: digest,
       mine: mine
@@ -1400,28 +1160,17 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       Cyfr.Test.Settings.put("frame_invocation_window_ms", 60_000)
       trial = validation!(source, "home-canvas", digest)
 
-      requests = [
-        invoke:
-          TinctureWire.request(:invoke, %{
-            ref: "r:local.echo:1.0.0",
-            function: "api#run",
-            args: %{}
-          }),
-        action: TinctureWire.request(:action, %{operation: "system.status", args: %{}})
-      ]
-
-      for frame <- [mine, trial], {kind, body} <- requests do
-        conn = data(kind, body, bearer: frame.bearer)
+      for frame <- [mine, trial] do
+        conn = data(call("r:local.echo:1.0.0"), bearer: frame.bearer)
         assert conn.status == 403
-        assert %{class: "forbidden", stage: "admission", message: message} = refused(conn, kind)
+        assert %{class: "forbidden", stage: "admission", message: message} = refused(conn)
         assert message =~ "(canvas_path_required)"
       end
 
       # Nothing ran and nothing opened: every decision is this route's
       # refusal, recorded as the frame's person's.
-      assert [_, _, _, _] = refusals = decisions("tincture")
+      assert [_, _] = refusals = decisions("tincture")
       assert Enum.all?(refusals, &(&1.admission == "refused" and &1.user_id == source.user_id))
-      assert decisions("system") == []
       assert stream_decisions() == []
 
       # The refusals came before the charge: the open's one request in the
@@ -1440,28 +1189,15 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       end
     end
 
-    test "a canvas path has no invoke or action route", %{mine: mine} do
-      requests = [
-        {"invoke",
-         TinctureWire.request(:invoke, %{
-           ref: "r:local.echo:1.0.0",
-           function: "api#run",
-           args: %{}
-         })},
-        {"action", TinctureWire.request(:action, %{operation: "system.status", args: %{}})}
-      ]
-
-      for {route, body} <- requests do
-        path = Prima.TinctureWire.data_path(mine.frame_id) <> route
-        conn = data(:action, body, bearer: mine.bearer, path: path)
-        assert conn.status == 404, path
-        refute Map.has_key?(conn.private, :phoenix_action)
-      end
+    test "a canvas path has no invoke route", %{mine: mine} do
+      path = TinctureWire.data_path(mine.frame_id) <> "invoke"
+      conn = data(call("r:local.echo:1.0.0"), bearer: mine.bearer, path: path)
+      assert conn.status == 404
+      refute Map.has_key?(conn.private, :phoenix_action)
 
       # The router answered: no route reached a controller, and nothing was
       # decided or run.
       assert decisions("tincture") == []
-      assert decisions("system") == []
       assert mcp_rows("tincture") == []
     end
   end

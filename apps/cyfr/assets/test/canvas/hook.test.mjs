@@ -502,7 +502,7 @@ describe("what a canvas frame is told", () => {
     handlers.canvas_answer({frame: OTHER, verb: "requested", args: requested})
     handlers.canvas_answer({frame: OTHER, verb: "decided", args: decided})
     handlers.canvas_answer({frame: FRAME, verb: "decided", args: decided})
-    handlers.canvas_answer({frame: OTHER, verb: "subject", args: {kind: "run", id: "exec_1"}})
+    handlers.canvas_answer({frame: OTHER, verb: "subject", args: {kind: "file", id: "trips/lisbon.png"}})
     handlers.canvas_answer({frame: FRAME, verb: "installed", args: {tinctures: []}})
     handlers.canvas_answer(null)
 
@@ -1457,8 +1457,8 @@ describe("an app opened again on another subject", () => {
     el.contentWindow = {
       postMessage: (data, _origin, transfer) => onWindowMessage({source: win.parent, data, ports: transfer})
     }
-    const first = {kind: "run", id: "exec_first"}
-    const second = {kind: "run", id: "exec_second"}
+    const first = {kind: "file", id: "first.png"}
+    const second = {kind: "file", id: "second.png"}
     const {hook} = mountBridge(el, {credential: "frm.v1.app", subject: first})
     const {handlers} = mountCanvas(canvasElement({frames: [el]}))
     const heard = []
@@ -1470,7 +1470,7 @@ describe("an app opened again on another subject", () => {
       assert.deepEqual({...api.subject}, first)
 
       handlers.frame_subject({frame: FRAME, subject: second})
-      await eventually(() => heard.length > 0 && heard.at(-1).id === "exec_second")
+      await eventually(() => heard.length > 0 && heard.at(-1).id === "second.png")
       assert.deepEqual({...api.subject}, second)
     } finally {
       hook.destroyed()

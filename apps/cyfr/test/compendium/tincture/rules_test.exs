@@ -8,15 +8,15 @@ defmodule Compendium.Tincture.RulesTest do
   token), the entry page's policy derived against the frame facts
   `tests/browser/README.md` records, the templates and the lockfile rule,
   and the declaration grammar — a capability the rules do not list, a
-  placement, a stream no provider declares, and a feed's write or the
-  layout's among the system actions each refused. A canvas is its
+  placement, an act of CYFR's and a stream that is not the tincture's own
+  each refused. A canvas is its
   version's own page on the vanilla or the react template, and is held
   tighter: its policy is the one string the plan names, naming only its
   own files, the SDK's one path and its open's data path, its sandbox is
   scripts and forms alone, each declaration it may not make is refused with its own
   sentence, its page is among its files, and it reads only streams that
-  declare a shape, each feed by its name; a stream that declares a shape
-  is a canvas's alone. A frame connects to CYFR alone: a manifest that
+  declare a shape, each feed by its name. An app asks its person about
+  schedules alone. A frame connects to CYFR alone: a manifest that
   declares `tincture.connect` is refused, and no policy names another
   origin. The facade answers what the module answers.
   """
@@ -164,10 +164,9 @@ defmodule Compendium.Tincture.RulesTest do
       assert d["script-src"] == [own, "'nonce-#{@nonce}'", "'wasm-unsafe-eval'"]
       assert d["worker-src"] == ["blob:", own]
 
-      # The wire's routes, its stream connection over the endpoint's
+      # The wire's route, its stream connection over the endpoint's
       # WebSocket origin and the version's own files: CYFR alone.
       assert d["connect-src"] == [
-               "https://cyfr.test/_f/v1/action",
                "https://cyfr.test/_f/v1/invoke",
                "wss://cyfr.test/_f/v1/socket",
                @endpoint <> @files
@@ -177,7 +176,6 @@ defmodule Compendium.Tincture.RulesTest do
       assert Rules.csp(manifest(%{}), %{@opts | endpoint: "http://localhost:4000"})
              |> directives()
              |> Map.fetch!("connect-src") == [
-               "http://localhost:4000/_f/v1/action",
                "http://localhost:4000/_f/v1/invoke",
                "ws://localhost:4000/_f/v1/socket",
                "http://localhost:4000" <> @files
@@ -198,7 +196,7 @@ defmodule Compendium.Tincture.RulesTest do
     # (tests/hostile-frame-proof, `session_image` and `session_preload_*`),
     # so no directive names the whole endpoint or `'self'`: a script, a
     # style, an image, a font, a sound, a worker or a `<base>` reaches the
-    # version's own files, and a fetch the wire's routes beside them;
+    # version's own files, and a fetch the wire's route beside them;
     # everything else is `'none'`.
     test "an app's page loads nothing of the site but its own files and data path" do
       for endpoint <- [@endpoint, "http://localhost:4000"],
@@ -220,13 +218,8 @@ defmodule Compendium.Tincture.RulesTest do
         assert d["media-src"] == [own, "blob:"]
         assert d["base-uri"] == [own]
 
-        assert d["connect-src"] ==
-                 Enum.map(["/_f/v1/action", "/_f/v1/invoke"], &(endpoint <> &1)) ++
-                   [socket, own]
-
-        assert Enum.sort(Map.values(Prima.TinctureWire.routes())) ==
-                 ["/_f/v1/action", "/_f/v1/invoke"]
-
+        assert d["connect-src"] == [endpoint <> "/_f/v1/invoke", socket, own]
+        assert Prima.TinctureWire.route() == "/_f/v1/invoke"
         assert Prima.TinctureWire.socket_path() == "/_f/v1/socket"
 
         for {directive, sources} <- d do
@@ -289,7 +282,7 @@ defmodule Compendium.Tincture.RulesTest do
                  "worker-src blob: #{own}; style-src #{own} 'unsafe-inline'; " <>
                  "img-src #{own} data: blob:; font-src #{own}; " <>
                  "media-src #{own} blob:; " <>
-                 "connect-src https://cyfr.test/_f/v1/action https://cyfr.test/_f/v1/invoke " <>
+                 "connect-src https://cyfr.test/_f/v1/invoke " <>
                  "wss://cyfr.test/_f/v1/socket #{own}; " <>
                  "object-src 'none'; " <>
                  "base-uri #{own}; frame-ancestors https://cyfr.test; form-action 'none'"
@@ -361,16 +354,7 @@ defmodule Compendium.Tincture.RulesTest do
         "background" => true,
         "size" => %{"preferred" => %{"w" => 400, "h" => 640}, "tile" => "right"}
       },
-      "actions" => ["execution.list"],
-      "streams" => [%{"name" => "executions.deltas", "subject" => "*"}]
-    }
-
-    @deltas %Prima.Provider.Stream{
-      name: "executions.deltas",
-      topic: :execution_events,
-      projection: ["seq", "delta"],
-      subject: ~S"\Aexec_[a-z0-9-]{1,64}\z",
-      deadline_bound: 600
+      "streams" => [%{"name" => "frame.state"}]
     }
 
     test "a declaration that keeps the rules is answered as the struct" do
@@ -378,7 +362,7 @@ defmodule Compendium.Tincture.RulesTest do
       assert decl.frame.background
       assert Compendium.tincture_declaration(manifest(@declared)) == {:ok, decl}
 
-      assert {:ok, %Tincture{streams: [], actions: []}} =
+      assert {:ok, %Tincture{streams: []}} =
                Rules.validate_declaration(manifest(%{"entry" => "index.html"}))
     end
 
@@ -421,104 +405,53 @@ defmodule Compendium.Tincture.RulesTest do
       end
     end
 
-    for action <- ~w(feed.bind feed.remove feed.press) do
-      test "#{action} among the system actions is refused, for an app and a desktop" do
-        action = unquote(action)
+    test "an act of CYFR's own is refused, for an app and a canvas" do
+      sentence =
+        "tincture.actions: a tincture runs none of CYFR's own operations. Take it out; " <>
+          "a tincture calls the reagents its dependencies.static names, with cyfr.invoke"
 
-        sentence =
-          "tincture.actions names #{action}: a tincture never binds, removes or presses a feed; the person does"
-
-        for desktop? <- [false, true] do
-          tincture = app_or_desktop(%{"actions" => ["execution.list", action]}, desktop?)
-
-          assert Rules.validate_declaration(%{"tincture" => tincture}) ==
-                   {:error, {:invalid_tincture, sentence}},
-                 inspect(desktop?)
-        end
-
-        # Reading the feeds is not one of them.
-        assert {:ok, _} =
-                 Rules.validate_declaration(
-                   manifest(Map.put(@declared, "actions", ["execution.list", "feed.list"]))
-                 )
-      end
-    end
-
-    test "layout.edit among the system actions is refused, for an app and a desktop" do
-      sentence = "tincture.actions names layout.edit: a tincture never writes the person's layout"
-
-      for desktop? <- [false, true] do
-        tincture = app_or_desktop(%{"actions" => ["execution.list", "layout.edit"]}, desktop?)
-        manifest = %{"tincture" => tincture}
+      for canvas? <- [false, true], actions <- [["execution.list"], ["schedule.pause"], []] do
+        manifest = %{"tincture" => app_or_desktop(%{"actions" => actions}, canvas?)}
 
         assert Rules.validate_declaration(manifest) == {:error, {:invalid_tincture, sentence}},
-               inspect(desktop?)
+               inspect({canvas?, actions})
 
         assert Compendium.tincture_declaration(manifest) ==
                  {:error, {:invalid_tincture, sentence}}
-      end
-
-      # Reading the layout is not refused here.
-      assert {:ok, _} =
-               Rules.validate_declaration(
-                 manifest(Map.put(@declared, "actions", ["execution.list", "layout.get"]))
-               )
-    end
-
-    for action <- ["schedule.create", "schedule.update"] do
-      test "#{action} among the system actions is refused, for an app and a desktop" do
-        action = unquote(action)
-
-        sentence =
-          "tincture.actions names #{action}: a tincture never creates or changes a schedule"
-
-        for desktop? <- [false, true] do
-          tincture = app_or_desktop(%{"actions" => ["execution.list", action]}, desktop?)
-          manifest = %{"tincture" => tincture}
-
-          assert Rules.validate_declaration(manifest) == {:error, {:invalid_tincture, sentence}},
-                 inspect(desktop?)
-
-          assert Compendium.tincture_declaration(manifest) ==
-                   {:error, {:invalid_tincture, sentence}}
-        end
-      end
-    end
-
-    test "every tool only an agent asks for is refused among the system actions; a schedule's other actions are not" do
-      for tool <- Prima.Manifest.Caps.agent_only_tools() do
-        assert {:error, {:invalid_tincture, "tincture.actions names " <> _}} =
-                 Rules.validate_declaration(
-                   manifest(Map.put(@declared, "actions", ["execution.list", tool]))
-                 ),
-               tool
-      end
-
-      for action <- ["schedule.list", "schedule.get", "schedule.delete", "schedule.pause"] do
-        assert {:ok, _} =
-                 Rules.validate_declaration(
-                   manifest(Map.put(@declared, "actions", ["execution.list", action]))
-                 ),
-               action
       end
     end
 
     test "a frame may invoke a reagent its dependencies.static names, and no other" do
       declared = manifest(@declared)
+      named? = &match?({:ok, _}, Rules.named(&1, &2))
 
-      refute Rules.invokes?(declared, "r:local.stripe")
-      assert Rules.invokes?(declared, "r:local.runs:1.0.0")
-      assert Rules.invokes?(declared, "r:local.runs")
-      refute Rules.invokes?(declared, "r:local.runs-two")
-      refute Rules.invokes?(declared, nil)
-      assert Compendium.tincture_invokes?(declared, @runs)
+      refute named?.(declared, "r:local.stripe")
+      assert named?.(declared, "r:local.runs:1.0.0")
+      assert named?.(declared, "r:local.runs")
+      refute named?.(declared, "r:local.runs-two")
+      refute named?.(declared, nil)
+      assert Compendium.tincture_named(declared, @runs) == {:ok, @runs}
 
       pinned = %{
         "dependencies" => %{"static" => ["r:local.runs:1.0.0"]}
       }
 
-      refute Rules.invokes?(pinned, "r:local.runs:2.0.0")
-      assert Rules.invokes?(pinned, "r:local.runs")
+      refute named?.(pinned, "r:local.runs:2.0.0")
+      assert named?.(pinned, "r:local.runs")
+    end
+
+    test "a reagent asked for with no version is the one the manifest pins, and any where it pins none" do
+      named = &Rules.named(%{"dependencies" => %{"static" => &1}}, &2)
+
+      assert named.(["r:local.runs:1.0.0"], "r:local.runs") == {:ok, "r:local.runs:1.0.0"}
+      assert named.(["r:local.runs"], "r:local.runs") == {:ok, "r:local.runs"}
+      assert named.(["r:local.runs"], "r:local.runs:2.0.0") == {:ok, "r:local.runs:2.0.0"}
+
+      assert named.(["r:local.runs:1.0.0", "r:local.runs"], "r:local.runs") ==
+               {:ok, "r:local.runs"}
+
+      assert named.(["r:local.runs:1.0.0"], "r:local.runs:2.0.0") == :error
+      assert named.(["r:local.runs"], "r:local.other") == :error
     end
 
     test "a tincture that is no canvas keeps its dependencies and capabilities" do
@@ -531,40 +464,6 @@ defmodule Compendium.Tincture.RulesTest do
     test "a malformed block is refused as the shapes refuse it" do
       assert {:error, {:invalid_tincture, _}} =
                Rules.validate_declaration(manifest(%{"streams" => "nope"}))
-    end
-
-    test "a stream a provider does not declare is refused, and a subject the stream does not take" do
-      {:ok, decl} = Rules.validate_declaration(manifest(@declared))
-
-      assert Rules.check_streams(decl, [@deltas]) == :ok
-      assert Compendium.tincture_check_streams(decl, [@deltas]) == :ok
-
-      assert {:error, {:invalid_tincture, sentence}} = Rules.check_streams(decl, [])
-      assert sentence =~ "no provider declares"
-
-      literal = %{
-        decl
-        | streams: [%Tincture.Stream{name: "executions.deltas", subject: "exec_1"}]
-      }
-
-      assert Rules.check_streams(literal, [@deltas]) == :ok
-
-      wrong = %{decl | streams: [%Tincture.Stream{name: "executions.deltas", subject: "other"}]}
-      assert {:error, {:invalid_tincture, _}} = Rules.check_streams(wrong, [@deltas])
-
-      none = %{decl | streams: [%Tincture.Stream{name: "executions.deltas", subject: nil}]}
-      assert {:error, {:invalid_tincture, _}} = Rules.check_streams(none, [@deltas])
-
-      subjectless = %{@deltas | subject: nil}
-      assert {:error, {:invalid_tincture, _}} = Rules.check_streams(decl, [subjectless])
-      assert Rules.check_streams(none, [subjectless]) == :ok
-
-      # A holder-bound stream is declared with no subject: the gate
-      # supplies the holder's own, and a declared one is refused.
-      held = %{@deltas | bind: :holder}
-      assert Rules.check_streams(none, [held]) == :ok
-      assert {:error, {:invalid_tincture, _}} = Rules.check_streams(decl, [held])
-      assert {:error, {:invalid_tincture, _}} = Rules.check_streams(literal, [held])
     end
   end
 
@@ -834,7 +733,13 @@ defmodule Compendium.Tincture.RulesTest do
           shape: object_shape(["feed", "result"]),
           filter: "feed"
         },
-        @deltas
+        %Prima.Provider.Stream{
+          name: "executions.deltas",
+          topic: :execution_events,
+          projection: ["seq", "delta"],
+          subject: ~S"\Aexec_[a-z0-9-]{1,64}\z",
+          deadline_bound: 600
+        }
       ]
     end
 
@@ -906,10 +811,9 @@ defmodule Compendium.Tincture.RulesTest do
          "a canvas declares no dependency on an entry, static or dynamic"},
         {canvas(%{"frame" => %{"capabilities" => ["fullscreen"]}}),
          "a canvas declares no frame capability"},
-        {canvas(%{"actions" => ["execution.list"]}), "a canvas declares no system action"},
         {canvas(%{"frame" => %{"size" => %{"preferred" => %{"w" => 400, "h" => 640}}}}),
          "a canvas declares no size: it fills the screen"},
-        {canvas(%{"subjects" => ["run"]}),
+        {canvas(%{"subjects" => ["file"]}),
          "a canvas declares no tincture.subjects: it is never opened with one"}
       ]
 
@@ -924,13 +828,9 @@ defmodule Compendium.Tincture.RulesTest do
       sentences = refusals |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
       assert length(sentences) == length(refusals) - 1
 
-      # Declared as empty, each is no declaration at all.
+      # Declared as empty, it is no declaration at all.
       assert {:ok, _} =
-               Rules.validate_declaration(
-                 canvas(%{"actions" => []}, %{
-                   "dependencies" => %{"static" => []}
-                 })
-               )
+               Rules.validate_declaration(canvas(%{}, %{"dependencies" => %{"static" => []}}))
     end
 
     test "a canvas declaring background is refused" do
@@ -1024,201 +924,85 @@ defmodule Compendium.Tincture.RulesTest do
     end
   end
 
-  describe "a stream that declares a shape" do
-    defp declared(frame, entries) do
+  describe "an app's streams" do
+    defp declared(frame, names) do
       {:ok, declaration} =
         Rules.validate_declaration(%{
-          "tincture" => %{"frame" => frame, "streams" => entries}
+          "tincture" => %{"frame" => frame, "streams" => Enum.map(names, &%{"name" => &1})}
         })
 
       declaration
     end
 
-    defp shaped_refusal(name),
-      do:
-        {:error,
-         {:invalid_tincture,
-          "tincture.streams names #{name}, which declares a shape: " <>
-            "a stream that declares a shape is read by a canvas alone, in tincture.canvas.data"}}
+    @own ~w(frame.state frame.told schedule_answers.changes)
 
-    test "is refused in an app, framed or not, whatever its subject" do
-      table = canvas_table()
-
-      for frame <- [%{"capabilities" => ["pointer_lock"]}, %{}],
-          entry <- [
-            %{"name" => "feed.results", "subject" => "btc"},
-            %{"name" => "feed.results", "subject" => "*"},
-            %{"name" => "runs.changes"}
-          ] do
-        declaration = declared(frame, [entry])
-
-        assert Rules.check_streams(declaration, table) == shaped_refusal(entry["name"]),
-               inspect({frame, entry})
-
-        assert Compendium.tincture_check_streams(declaration, table) ==
-                 shaped_refusal(entry["name"])
-      end
-
-      # Beside a stream it may open, the shaped one is still named.
-      mixed =
-        declared(%{}, [
-          %{"name" => "executions.deltas", "subject" => "*"},
-          %{"name" => "runs.changes"}
-        ])
-
-      assert Rules.check_streams(mixed, table) == shaped_refusal("runs.changes")
-    end
-
-    test "the schedules' two streams, as the catalog declares them, are a canvas's alone " <>
-           "and take no subject" do
-      table = Sanctum.Catalog.streams()
-
-      for name <- ["schedules.changes", "schedule_runs.changes"] do
-        assert Rules.check_streams(desktop_of(%{"data" => [name]}), table) == :ok, name
-
-        for frame <- [%{"capabilities" => ["pointer_lock"]}, %{}] do
-          assert Rules.check_streams(declared(frame, [%{"name" => name}]), table) ==
-                   shaped_refusal(name)
-
-          for subject <- ["sch_1", "*"] do
-            assert {:error, {:invalid_tincture, _}} =
-                     Rules.check_streams(
-                       declared(frame, [%{"name" => name, "subject" => subject}]),
-                       table
-                     ),
-                   "#{name} took the subject #{subject}"
-          end
-        end
-      end
-    end
-
-    test "an app names frame.state and frame.told, with no subject, and no other that declares one" do
+    test "are its own state, its tells and what its schedules answered" do
       table = Sanctum.Catalog.streams()
 
       for frame <- [%{"capabilities" => ["pointer_lock"]}, %{}] do
-        both = declared(frame, [%{"name" => "frame.state"}, %{"name" => "frame.told"}])
-        assert Rules.check_streams(both, table) == :ok
-        assert Compendium.tincture_check_streams(both, table) == :ok
-
-        for name <- ["frame.state", "frame.told"] do
-          assert {:error, {:invalid_tincture, _}} =
-                   Rules.check_streams(
-                     declared(frame, [%{"name" => name, "subject" => "*"}]),
-                     table
-                   ),
-                 "#{name} took a subject"
-        end
-
-        for name <- ["cards.changes", "runs.changes", "files.changes"] do
-          assert Rules.check_streams(
-                   declared(frame, [%{"name" => "frame.state"}, %{"name" => name}]),
-                   table
-                 ) == shaped_refusal(name)
-        end
+        assert Rules.check_streams(declared(frame, @own), table) == :ok
+        assert Compendium.tincture_check_streams(declared(frame, @own), table) == :ok
       end
     end
 
-    test "an app names what its own schedules answered, with no subject, and a canvas never" do
+    # Every stream any provider declares but those three.
+    test "are no other of CYFR's, whatever its shape" do
       table = Sanctum.Catalog.streams()
-      name = "schedule_answers.changes"
-      assert Rules.check_streams(declared(%{}, [%{"name" => name}]), table) == :ok
+      others = Enum.map(table, & &1.name) -- @own
+      assert "connections.changes" in others and "runs.changes" in others
 
-      for declaration <- [
-            declared(%{}, [%{"name" => name, "subject" => "*"}]),
-            desktop_of(%{"data" => [name]})
-          ],
-          do: assert({:error, {:invalid_tincture, _}} = Rules.check_streams(declaration, table))
+      for name <- others do
+        sentence =
+          "tincture.streams names #{name}, which is not the tincture's own: " <>
+            "a tincture reads frame.state, frame.told, schedule_answers.changes"
+
+        assert Rules.check_streams(declared(%{}, [name]), table) ==
+                 {:error, {:invalid_tincture, sentence}}
+
+        assert Rules.check_streams(declared(%{}, ["frame.state", name]), table) ==
+                 {:error, {:invalid_tincture, sentence}}
+      end
+
+      assert Rules.check_streams(declared(%{}, ["nothing.here"]), table) ==
+               {:error,
+                {:invalid_tincture,
+                 "tincture.streams names nothing.here, which no provider declares"}}
     end
 
-    test "is a canvas's to declare, and a stream without one stays any tincture's" do
+    test "are no canvas's, which reads the streams that declare a shape" do
       table = canvas_table()
-
       canvas = desktop_of(%{"data" => ["runs.changes"], "feeds" => ["btc"]})
       assert Rules.check_streams(canvas, table) == :ok
 
-      for frame <- [%{"capabilities" => ["pointer_lock"]}, %{}] do
-        assert Rules.check_streams(
-                 declared(frame, [%{"name" => "executions.deltas", "subject" => "*"}]),
-                 table
-               ) == :ok
-      end
+      table = Sanctum.Catalog.streams()
+
+      for name <- ["schedules.changes", "schedule_runs.changes"],
+          do: assert(Rules.check_streams(desktop_of(%{"data" => [name]}), table) == :ok, name)
+
+      assert {:error, {:invalid_tincture, _}} =
+               Rules.check_streams(desktop_of(%{"data" => ["schedule_answers.changes"]}), table)
     end
   end
 
   describe "an app's requests" do
-    test "a request never names card.act, while thread.send is still asked for" do
-      assert Rules.request_operation("card.act") ==
-               {:error,
-                {:invalid_tincture,
-                 "a request for card.act, which no frame reaches but a canvas: a canvas sends " <>
-                   "a card's act with cyfr.card"}}
+    @requests ~w(schedule.create schedule.update schedule.pause schedule.resume schedule.delete)
 
-      assert Rules.request_operation("thread.send") == :ok
-    end
+    test "are about schedules, and no other of CYFR's operations is asked for" do
+      for operation <- @requests, do: assert(Rules.request_operation(operation) == :ok, operation)
 
-    test "no app's request asks for an act the person makes on CYFR's own page, one whose answer a request would drop among them" do
-      refused =
-        ~w(question.answer question.set question.forget schedule.close_answer browser.turn_on
-           vault.delete pairing.remove
-           registry.tokens_issue registry.sync registry.claim_publisher registry.verify_publisher
-           registry.appeal registry.report confirmation.request vault.authorize)
-
-      why = "which no frame asks for: the person does it on CYFR's own page"
-
-      # A positive control: each is a person's own act every other rule
-      # admits, an operation outside a run, no read, asking for the
-      # person's confirmation, no administrator's and no step of the walk.
-      operations =
+      every =
         for {tool, {_provider, %{operations: operations}}} <- Sanctum.Catalog.operations(),
-            %Prima.Operation{action: action} = op <- operations,
-            into: %{},
-            do: {"#{tool}.#{action}", op}
+            %Prima.Operation{action: action} <- operations,
+            do: "#{tool}.#{action}"
 
-      for operation <- refused do
-        assert %Prima.Operation{consent: :interactive, scope: scope, permission: permission} =
-                 op = operations[operation],
-               operation
+      assert @requests -- every == []
 
-        assert :external in op.planes and op.kind != :read, operation
-        assert scope != :platform and permission != :admin, operation
-      end
+      for operation <- ["nothing.here" | every -- @requests] do
+        sentence =
+          "a request for #{operation}: a tincture asks only about schedules, with " <>
+            Enum.join(@requests, ", ")
 
-      for operation <- refused do
-        assert Rules.request_operation(operation) ==
-                 {:error, {:invalid_tincture, "a request for #{operation}, #{why}"}},
-               operation
-
-        assert Compendium.desktop_request(Sanctum.TestContext.local(), operation, %{}) ==
-                 {:error, {:invalid_argument, "a request for #{operation}, #{why}"}},
-               operation
-      end
-
-      # The person's other confirmed acts are still asked for.
-      for operation <- ["vault.create", "vault.revoke", "pairing.approve"] do
-        assert Rules.request_operation(operation) == :ok, operation
-      end
-    end
-
-    test "a request names a person-only act: an agent-only tool or one that asks for confirmation" do
-      for operation <-
-            Prima.Manifest.Caps.agent_only_tools() ++ ["vault.create", "thread.archive"] do
-        assert Rules.request_operation(operation) == :ok, operation
-      end
-
-      for {operation, why} <- [
-            {"nothing.here", "names an operation no provider declares"},
-            {"schedule.pause", "names an operation that is not the person's own act"},
-            {"execution.run", "names an operation that is not the person's own act"},
-            {"schedule.delete", "names an operation that is not the person's own act"},
-            {"connections.create", "which is an administrator's"},
-            {"thread.list", "which is a read"},
-            {"source.write", "which runs only inside a run"}
-          ] do
-        assert {:error, {:invalid_tincture, sentence}} = Rules.request_operation(operation),
-               operation
-
-        assert sentence =~ "a request for #{operation}", operation
-        assert sentence =~ why, operation
+        assert Rules.request_operation(operation) == {:error, {:invalid_tincture, sentence}}
       end
     end
   end
@@ -1380,13 +1164,12 @@ defmodule Compendium.Tincture.RulesTest do
       assert sentence =~ "tincture.connect is not a key a tincture declares"
 
       # Even a map that carries the key, which nothing installs, opens no
-      # origin beyond the wire's routes, its stream connection and the
+      # origin beyond the wire's route, its stream connection and the
       # version's own files.
       assert declared |> Rules.csp(@opts) |> directives() |> Map.fetch!("connect-src") ==
                manifest(%{}) |> Rules.csp(@opts) |> directives() |> Map.fetch!("connect-src")
 
       assert declared |> Rules.csp(@opts) |> directives() |> Map.fetch!("connect-src") == [
-               "https://cyfr.test/_f/v1/action",
                "https://cyfr.test/_f/v1/invoke",
                "wss://cyfr.test/_f/v1/socket",
                @endpoint <> @files

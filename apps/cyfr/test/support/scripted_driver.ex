@@ -48,7 +48,7 @@ defmodule Cyfr.Test.ScriptedDriver do
   session, id, seq, bytes}`, its base64 read, and once the last is in the
   put is reported as `{:driver, :put, session, request, bytes}`, the
   files' bytes laid end to end, and answered as any request is. A page's
-  call is the test's to write (`call/6`, naming the put it belongs to by
+  call is the test's to write (`call/5`, naming the put it belongs to by
   its request's id, its body's bytes carried in base64 as the driver
   carries them), and the host's `answer` is reported
   as `{:driver, :answer, session, id, status, body}`, and each `event`
@@ -118,24 +118,22 @@ defmodule Cyfr.Test.ScriptedDriver do
 
   @doc """
   Pass up a page's call `id` from window `win` on every session: the id of
-  the `page` request whose put it belongs to, its `op` and its `body`'s
-  bytes.
+  the `page` request whose put it belongs to and its `body`'s bytes.
   """
-  def call(driver, id, win, put, op, body),
-    do: write(driver, call_frame(id, win, put, op, body))
+  def call(driver, id, win, put, body),
+    do: write(driver, call_frame(id, win, put, body))
 
-  @doc "Pass up a page's call as `call/6` does, on session `session` alone."
-  def call(driver, session, id, win, put, op, body),
-    do: write(driver, session, call_frame(id, win, put, op, body))
+  @doc "Pass up a page's call as `call/5` does, on session `session` alone."
+  def call(driver, session, id, win, put, body),
+    do: write(driver, session, call_frame(id, win, put, body))
 
-  defp call_frame(id, win, put, op, body),
+  defp call_frame(id, win, put, body),
     do:
       Frame.message(%{
         "t" => "call",
         "id" => id,
         "win" => win,
         "put" => put,
-        "op" => op,
         "body" => Base.encode64(body)
       })
 

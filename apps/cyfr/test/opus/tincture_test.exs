@@ -176,8 +176,8 @@ defmodule Opus.TinctureTest do
     test "a completed invoke answers the reagent's result itself, as the wire's vector holds it",
          %{ctx: ctx} do
       wire = @wire |> File.read!() |> Jason.decode!()
-      %{"body" => request} = Enum.find(wire["requests"], &(&1["kind"] == "invoke"))
-      %{"body" => answer} = Enum.find(wire["answers"], &(&1["kind"] == "invoke"))
+      [%{"body" => request}] = wire["requests"]
+      [%{"body" => answer}] = wire["answers"]
 
       _node = tincture!(ctx, "tinc-vector")
       worker!([answer["result"]])
@@ -223,7 +223,7 @@ defmodule Opus.TinctureTest do
 
     test "is refused when the tincture's manifest declares no edge to it, and nothing runs",
          %{ctx: ctx} do
-      _node = tincture!(ctx, "tinc-narrow", %{"actions" => ["entry.search"]}, [])
+      _node = tincture!(ctx, "tinc-narrow", %{}, [])
       worker!([%{"answer" => 2}])
       ScriptedWorker.fresh_limits!(ctx, [@dep_ref])
 

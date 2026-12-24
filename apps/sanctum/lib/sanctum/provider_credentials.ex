@@ -123,9 +123,7 @@ defmodule Sanctum.ProviderCredentials do
   secret, or `:unreadable` for a stored copy that does not unseal, which
   `delete/3` removes all the same. One set over it since is
   `{:error, :replaced}`, none `{:error, :not_found}`, as `delete/3`
-  refuses them. A tincture's request is described with it before its
-  person is asked, so it names nothing the request did not: the
-  provider, and whether its client is still the one named.
+  refuses them. The page that removes one asks its person after it.
   """
   @spec removal(Context.t(), String.t(), String.t()) ::
           {:ok, %{provider: String.t(), client_id: String.t() | :unreadable}}

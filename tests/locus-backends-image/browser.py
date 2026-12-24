@@ -868,7 +868,6 @@ addEventListener('load', async () => {
   out.frameFile = document.getElementById('same').contentWindow.kind;
   await step('wasm', WebAssembly.instantiateStreaming(fetch('add.wasm')).then(m => m.instance.exports.add(2, 3)));
   await step('post', post('/_f/v1/invoke', 'page'));
-  await step('action', post('/_f/v1/action', 'page-action'));
   await step('frame', ask('same'));
   await step('data', ask('data'));
   await step('srcdoc', ask('srcdoc'));
@@ -2308,7 +2307,7 @@ def pages(stack, c, uid):
            "it answers its entry's address under the reserved origin", shown)
     out = json.loads(titled(p, "thr_site", "done ", ids, seen))
     print(f"proof: the put page saw {json.dumps(out, sort_keys=True)}", flush=True)
-    print(f"proof: the calls passed up: {json.dumps([{k: m[k] for k in ('win', 'op', 'body', 'text')} for m in seen])}",
+    print(f"proof: the calls passed up: {json.dumps([{k: m[k] for k in ('win', 'body', 'text')} for m in seen])}",
           flush=True)
     senders = [json.loads(m["text"]).get("from") for m in seen]
     for what, held in (
@@ -2322,11 +2321,9 @@ def pages(stack, c, uid):
             ("a file is answered to a frame inside the put page", out["frameFile"] == "frame")):
         expect(held, f"proof: {what}", out)
     page_call = next((m for m in seen if json.loads(m["text"]).get("from") == "page"), None)
-    expect(page_call is not None and page_call["win"] == "thr_site" and page_call["op"] == "invoke"
+    expect(page_call is not None and page_call["win"] == "thr_site"
            and page_call["body"] == base64.b64encode(b'{"from":"page"}').decode() and out["post"] == '200 {"echo": "page"}',
            "proof: a POST to invoke arrives with its body, named by its window, and its answer is the page's", [seen, out])
-    expect(any(m["op"] == "action" and m["text"] == '{"from":"page-action"}' for m in seen)
-           and out["action"] == '200 {"echo": "page-action"}', "a POST to action is a call of op action", [seen, out])
     expect("frame" in senders and out["frame"] == 'basic 200 {"echo": "frame"}',
            "a call from a frame of the reserved origin inside the page is passed up", [seen, out])
     expect("data" not in senders and out["data"] == "rejected TypeError",
@@ -2377,7 +2374,7 @@ def pages(stack, c, uid):
         before = any(m["t"] == "call" and m["put"] == put for m in p.inbox)
         started = titled(p, "thr_startup", "started ", ids, seen, 30)
         call = next((m for m in seen if json.loads(m["text"]).get("from") == f"startup {n}"), None)
-        expect(call is not None and call["put"] == put and call["win"] == "thr_startup" and call["op"] == "invoke"
+        expect(call is not None and call["put"] == put and call["win"] == "thr_startup"
                and json.loads(call["text"]) == {"from": f"startup {n}", "state": "loading"}
                and started == json.dumps({"echo": f"startup {n}"}),
                f"a call the page of put {n} of its window makes as it starts, before its load, names that put",

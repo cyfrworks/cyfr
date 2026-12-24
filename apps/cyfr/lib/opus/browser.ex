@@ -296,7 +296,6 @@ defmodule Opus.Browser do
   @chromes [:person, :apart]
   # What `act/4` runs; a page is put (`put/3`).
   @ops ~w(open front read click type key screenshot close)
-  @call_ops ~w(invoke action)
   @request_ms 90_000
   # How long a start and the driver's hello may take, together.
   @start_ms 120_000
@@ -1488,10 +1487,10 @@ defmodule Opus.Browser do
   # with that put; any other is answered at once and announced to nobody.
   defp call(%{"id" => id} = call, state) do
     case read_call(call) do
-      {:ok, window, put_id, op, body} ->
+      {:ok, window, put_id, body} ->
         case put_of(state, window, put_id) do
           nil -> refuse_call(state, id, :unavailable)
-          put -> hold(state, id, window, op, body, put)
+          put -> hold(state, id, window, body, put)
         end
 
       {:error, reason} ->
@@ -1511,12 +1510,12 @@ defmodule Opus.Browser do
 
   defp put_fields(request), do: %{turn_id: request.turn_id, tincture: request.tincture}
 
-  defp read_call(%{"win" => window, "put" => put_id, "op" => op, "body" => body})
-       when is_binary(window) and is_integer(put_id) and op in @call_ops and is_binary(body) do
+  defp read_call(%{"win" => window, "put" => put_id, "body" => body})
+       when is_binary(window) and is_integer(put_id) and is_binary(body) do
     case Base.decode64(body) do
       {:ok, bytes} ->
         if byte_size(bytes) <= Frame.call_max_body(),
-          do: {:ok, window, put_id, op, bytes},
+          do: {:ok, window, put_id, bytes},
           else:
             {:error,
              {:invalid_argument,
@@ -1530,11 +1529,9 @@ defmodule Opus.Browser do
   defp read_call(_malformed), do: {:error, malformed_call()}
 
   defp malformed_call,
-    do:
-      {:invalid_argument,
-       "A call names its window, its put, invoke or action, and its body in base64."}
+    do: {:invalid_argument, "A call names its window, its put and its body in base64."}
 
-  defp hold(state, id, window, op, body, put) do
+  defp hold(state, id, window, body, put) do
     request = Prima.UUID7.generate_id("pgc")
     call = %{id: id, window: window, monitor: nil}
 
@@ -1544,7 +1541,7 @@ defmodule Opus.Browser do
         call_ids: Map.put(state.call_ids, id, request)
     }
 
-    announce(state, :call, window, request, op: op, body: body, put: put)
+    announce(state, :call, window, request, body: body, put: put)
   end
 
   # The driver gave a call up: it ended unanswered.

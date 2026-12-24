@@ -2266,13 +2266,10 @@ defmodule Cyfr.DocsDriftTest do
   @tincture_list_files ["tincture-guide.md", "seed/aqua/scrolls/cyfr/skills/artisan/SKILL.md"]
   @tincture_lists ~w(served-types frame-capabilities templates declaration wire-routes sdk canvas)
 
-  # The SDK's call for each request kind and for the stream connection,
+  # The SDK's call for a request and for the stream connection,
   # and the arguments of each shell verb: the JavaScript names of what the
   # wire names.
-  @sdk_requests %{
-    invoke: {"invoke", "ref, function, args"},
-    action: {"action", "name, args"}
-  }
+  @sdk_request {"invoke", "ref, function, args"}
   @sdk_stream {"stream", "name, subject, onEvent"}
   # The stream connection's own messages beside its subscriptions, each
   # the SDK's call of the same name.
@@ -2338,9 +2335,8 @@ defmodule Cyfr.DocsDriftTest do
         "`preferred` each `w` and `h`, #{pixels_from} to #{pixels_to} CSS pixels; `aspect` " <>
         "`w` and `h`, whole numbers #{parts_from} to #{parts_to}; `tile` one of " <>
         "#{list.(Prima.Manifest.Tincture.tiles())} |",
-      "| `streams[]` | #{list.(keys.(%Prima.Manifest.Tincture.Stream{name: ""}))} |",
-      "| `actions[]` | an operation name, `tool.action` |",
-      "| `subjects[]` | one of #{list.(Prima.Manifest.Tincture.subject_kinds())} |",
+      "| `streams[]` | #{list.(Prima.Manifest.Tincture.stream_keys())} |",
+      "| `subjects[]` | #{list.(Prima.Manifest.Tincture.subject_kinds())} |",
       "| `canvas` | #{list.(keys.(%Prima.Manifest.Tincture.Desktop{}))}, each optional |",
       "| `canvas.data[]`, `canvas.feeds[]` | at most #{bounds.names} each: a stream's name, " <>
         "a feed's name |",
@@ -2358,22 +2354,17 @@ defmodule Cyfr.DocsDriftTest do
   end
 
   defp tincture_list("wire-routes") do
-    rows =
-      for kind <- Prima.TinctureWire.kinds(),
-          do: "| `#{kind}` | `POST #{Prima.TinctureWire.route(kind)}` |"
-
-    connection =
+    [
+      "| Request | Route |",
+      "|---|---|",
+      "| `invoke` | `POST #{Prima.TinctureWire.route()}` |",
       "| the stream connection | `GET #{Prima.TinctureWire.socket_path()}`, a WebSocket |"
-
-    ["| Request | Route |", "|---|---|" | rows ++ [connection]]
+    ]
   end
 
   defp tincture_list("sdk") do
-    requests =
-      for kind <- Prima.TinctureWire.kinds() do
-        {name, args} = Map.fetch!(@sdk_requests, kind)
-        "| `cyfr.#{name}(#{args})` | `POST #{Prima.TinctureWire.route(kind)}` |"
-      end
+    {name, args} = @sdk_request
+    request = "| `cyfr.#{name}(#{args})` | `POST #{Prima.TinctureWire.route()}` |"
 
     {name, args} = @sdk_stream
 
@@ -2397,7 +2388,7 @@ defmodule Cyfr.DocsDriftTest do
         "| #{call} | the shell's port, `#{verb}` |"
       end
 
-    ["| Call | Carried by |", "|---|---|" | requests ++ [stream | connection] ++ verbs]
+    ["| Call | Carried by |", "|---|---|" | [request, stream | connection] ++ verbs]
   end
 
   # A canvas's own calls, and what `installed` carries of each tincture;
@@ -2548,8 +2539,7 @@ defmodule Cyfr.DocsDriftTest do
     # links for the page to draw, sending nothing; `put` and `tell` are the
     # stream connection's own messages beside its subscriptions.
     wire =
-      Enum.map(Prima.TinctureWire.kinds(), &elem(Map.fetch!(@sdk_requests, &1), 0)) ++
-        [elem(@sdk_stream, 0)] ++
+      [elem(@sdk_request, 0), elem(@sdk_stream, 0)] ++
         Enum.map(Prima.TinctureWire.verbs() -- [:failed, :key, :denied], &Atom.to_string/1) ++
         ["on", "links"] ++ Enum.map(@sdk_connection, &elem(&1, 0))
 
@@ -2586,22 +2576,14 @@ defmodule Cyfr.DocsDriftTest do
              "through the `layout` tool's `edit`"
 
     # Who reaches the tool: the CLI, the API and a glass paired with the
-    # person from outside, and the assistant from a run. No tincture
-    # declares it, a manifest of any kind but an agent's may not name it,
-    # and the shipped soul is offered it.
+    # person from outside, and the assistant from a run. A manifest of any
+    # kind but an agent's may not name it, and the shipped soul is offered
+    # it.
     %Prima.Operation{planes: planes} = Map.fetch!(operations("layout"), "edit")
 
     assert :external in planes and :in_chain in planes,
            "layout.edit declares the planes #{inspect(planes)}; the guide names callers from " <>
              "outside and from a run, so say in it who reaches the tool"
-
-    manifest = %{"tincture" => %{"frame" => %{}, "actions" => ["layout.edit"]}}
-
-    assert {:error, {:invalid_tincture, sentence}} = Compendium.tincture_declaration(manifest),
-           "a tincture may declare layout.edit; say so in tincture-guide.md's " <>
-             "layout paragraph"
-
-    assert sentence =~ "layout.edit"
 
     # A manifest's kind is its blocks' (`Prima.Manifest.kind/1`): a
     # reagent's has neither a tincture block nor an agent block.
@@ -2622,16 +2604,9 @@ defmodule Cyfr.DocsDriftTest do
                &Arca.Storage.valid_guest_path?/1
              )
 
-    # A schedule's writes are an agent's alone too, as the tincture guide's
-    # refused actions and the reagent guide's `caps.tools` row say.
+    # A schedule's writes are an agent's alone too, as the reagent guide's
+    # `caps.tools` row says.
     for tool <- ["schedule.create", "schedule.update"] do
-      manifest = %{"tincture" => %{"frame" => %{}, "actions" => [tool]}}
-
-      assert {:error, {:invalid_tincture, sentence}} = Compendium.tincture_declaration(manifest),
-             "a tincture may declare #{tool}; say so in tincture-guide.md's actions"
-
-      assert sentence =~ tool
-
       for {kind, blocks} <- not_agents do
         assert Prima.Manifest.Caps.validate(
                  Map.put(blocks, "caps", %{"tools" => [tool]}),
@@ -2647,7 +2622,7 @@ defmodule Cyfr.DocsDriftTest do
                )
     end
 
-    # Both guides state the whole agent-only set, from its one list.
+    # The guide states the whole agent-only set, from its one list.
     reagent_guide = SourceTree.read(Path.join(@repo_root, "reagent-guide.md"))
 
     [tools_row] =
@@ -2658,15 +2633,10 @@ defmodule Cyfr.DocsDriftTest do
       Regex.run(~r/^\*\*Binding a feed\.\*\*.*$/m, reagent_guide) ||
         flunk("reagent-guide.md has no paragraph beginning \"**Binding a feed.**\"")
 
-    [refused_actions] =
-      Regex.run(~r/^- An action is an operation name.*$/m, guide) ||
-        flunk("tincture-guide.md has no line beginning \"- An action is an operation name\"")
-
     for tool <- Prima.Manifest.Caps.agent_only_tools(),
         {text, where} <- [
           {tools_row, "reagent-guide.md's `tools` row"},
-          {feed_paragraph, "reagent-guide.md's feed-binding paragraph"},
-          {refused_actions, "tincture-guide.md's actions line"}
+          {feed_paragraph, "reagent-guide.md's feed-binding paragraph"}
         ] do
       assert text =~ "`#{tool}`", "#{where} does not name the agent-only tool #{tool}"
     end
@@ -2684,7 +2654,7 @@ defmodule Cyfr.DocsDriftTest do
     for writer <- [
           "The CLI, the API and a device paired with the person call it for the person",
           "the assistant: the shipped Aqua is offered it",
-          "No tincture declares `layout.edit`"
+          "only an agent that names it exactly reaches it"
         ] do
       assert paragraph =~ writer,
              "tincture-guide.md's layout paragraph does not say #{inspect(writer)}"

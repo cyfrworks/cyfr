@@ -11,12 +11,7 @@ defmodule Prima.Manifest.Tincture do
       opens, are `Compendium.Tincture.Rules`'), `background` (a boolean,
       default false) and `size`, the size hint (`Size`), every part of it
       optional.
-    * `streams` — the streams an app may open, each a provider stream
-      `name` and a `subject`: a literal, `"*"` for any subject the
-      provider's grammar admits (`Prima.Provider.Stream`), or absent for a
-      stream that takes none or binds its subject to its holder.
-    * `actions` — the system actions an app may invoke, by operation name
-      (`tool.action`).
+    * `streams` — the streams an app opens, each an object of its `name`.
     * `canvas` — present, it makes the tincture a canvas (`canvas?/1`);
       every key of it is optional (`Desktop`).
       A desktop's `data` and `feeds` are its streams: the
@@ -26,9 +21,12 @@ defmodule Prima.Manifest.Tincture do
     * `subjects` — the kinds of subject an app accepts when it is opened
       (`subject_kinds/0`), presentation that declares nothing.
 
+  No tincture runs one of CYFR's operations, so one that names `actions` is
+  refused.
+
   `from_manifest/1` reads the blocks' shapes, the part every manifest
   write holds them to (`Prima.Manifest.validate/2`). The rules over them —
-  which capability names exist and which streams a desktop reads — are
+  which capability names exist and which streams each may read — are
   the Compendium's
   (`Compendium.Tincture.Rules.validate_declaration/1`), which answers this
   struct.
@@ -68,7 +66,10 @@ defmodule Prima.Manifest.Tincture do
   end
 
   defmodule Stream do
-    @moduledoc "A stream the tincture may open: the provider stream's name and the subject it names."
+    @moduledoc """
+    A stream the tincture may open: the provider stream's name and, for a
+    canvas's feed, the feed it reads there.
+    """
     @type t :: %__MODULE__{name: String.t(), subject: String.t() | nil}
     @enforce_keys [:name]
     defstruct [:name, subject: nil]
@@ -116,31 +117,30 @@ defmodule Prima.Manifest.Tincture do
   @type t :: %__MODULE__{
           frame: Frame.t(),
           streams: [Stream.t()],
-          actions: [String.t()],
           desktop: Desktop.t() | nil,
           subjects: [String.t()]
         }
 
   # `struct/1` rather than `%Frame{}`: the nested module is defined as this
   # body runs, after the struct literal would have been expanded.
-  defstruct frame: struct(Frame), streams: [], actions: [], desktop: nil, subjects: []
+  defstruct frame: struct(Frame), streams: [], desktop: nil, subjects: []
 
   @typedoc "A refusal in `Prima.Manifest`'s block vocabulary: the tag and a sentence."
   @type error :: {:invalid_tincture, String.t()}
 
-  @blocks ~w(frame streams actions canvas)
+  @blocks ~w(frame streams canvas)
   @frame_keys ~w(capabilities background size)
   @size_keys ~w(min preferred aspect tile)
   @extent_keys ~w(w h)
   @size_pixels 100..4000
   @aspect_parts 1..100
   @tiles ~w(left right)
-  @stream_keys ~w(name subject)
+  @stream_keys ~w(name)
   @desktop_keys ~w(data feeds prefs chrome params acts playground)
   @card_acts ~w(answer.words dismiss change.words change.params)
   @prefs_keys ~w(widgets canvas)
   @widget_keys ~w(fields)
-  @subject_kinds ~w(run thread schedule entry file)
+  @subject_kinds ~w(file)
 
   # The fields every widget's preferences carry, which its schema does
   # not declare.
@@ -165,7 +165,6 @@ defmodule Prima.Manifest.Tincture do
   # Bounds on what one manifest may declare, so a declaration a shell
   # renders is bounded before any rule reads it.
   @max_streams 32
-  @max_actions 64
   @max_capabilities 16
   @max_desktop_names 32
   @max_widgets 32
@@ -244,9 +243,9 @@ defmodule Prima.Manifest.Tincture do
   def canvas?(%__MODULE__{desktop: %Desktop{}}), do: true
   def canvas?(%__MODULE__{}), do: false
 
-  @doc "The subject a declared stream names for any subject its provider's grammar admits."
-  @spec any_subject() :: String.t()
-  def any_subject, do: "*"
+  @doc "The keys of a `streams` entry."
+  @spec stream_keys() :: [String.t()]
+  def stream_keys, do: @stream_keys
 
   @doc "The keys of `frame.size`."
   @spec size_keys() :: [String.t()]
@@ -268,7 +267,7 @@ defmodule Prima.Manifest.Tincture do
   @spec stream_name?(term()) :: boolean()
   def stream_name?(name), do: is_binary(name) and Regex.match?(@stream_name, name)
 
-  @doc "Whether `subject` is a literal stream subject (never `\"*\"`)."
+  @doc "Whether `subject` is a stream's subject, as a frame's `subscribe` names one."
   @spec literal_subject?(term()) :: boolean()
   def literal_subject?(subject), do: is_binary(subject) and Regex.match?(@subject, subject)
 
@@ -281,8 +280,8 @@ defmodule Prima.Manifest.Tincture do
   """
   @spec from_manifest(term()) :: {:ok, t()} | {:error, error()}
   def from_manifest(%{"tincture" => %{} = tincture}) do
-    with {:ok, frame} <- frame(Map.get(tincture, "frame")),
-         {:ok, actions} <- actions(Map.get(tincture, "actions")),
+    with :ok <- no_actions(tincture),
+         {:ok, frame} <- frame(Map.get(tincture, "frame")),
          {:ok, streams} <- streams(Map.get(tincture, "streams")),
          {:ok, desktop} <- desktop(Map.get(tincture, "canvas")),
          {:ok, subjects} <- subjects(Map.get(tincture, "subjects")),
@@ -291,7 +290,6 @@ defmodule Prima.Manifest.Tincture do
        %__MODULE__{
          frame: frame,
          streams: streams,
-         actions: actions,
          desktop: desktop,
          subjects: subjects
        }}
@@ -386,29 +384,15 @@ defmodule Prima.Manifest.Tincture do
     end
   end
 
-  # ---- actions ---------------------------------------------------------------
+  # A tincture reaches CYFR through what it declares and no other way.
+  defp no_actions(%{"actions" => _}),
+    do:
+      refuse(
+        "tincture.actions: a tincture runs none of CYFR's own operations. Take it out; " <>
+          "a tincture calls the reagents its dependencies.static names, with cyfr.invoke"
+      )
 
-  defp actions(nil), do: {:ok, []}
-
-  defp actions(list) when is_list(list) do
-    refused = first_refused(list, &(Prima.OperationName.parse(&1) != :error))
-
-    cond do
-      length(list) > @max_actions ->
-        refuse("tincture.actions names at most #{@max_actions} operations")
-
-      match?({:refused, _}, refused) ->
-        refuse(
-          "tincture.actions entries must be operation names (tool.action), " <>
-            "got #{show(elem(refused, 1))}"
-        )
-
-      true ->
-        {:ok, list}
-    end
-  end
-
-  defp actions(_other), do: refuse("tincture.actions must be a list of operation names")
+  defp no_actions(_tincture), do: :ok
 
   # ---- streams ---------------------------------------------------------------
 
@@ -424,7 +408,6 @@ defmodule Prima.Manifest.Tincture do
 
   defp stream(%{} = stream) do
     name = Map.get(stream, "name")
-    subject = Map.get(stream, "subject")
 
     cond do
       (extra = extra_keys(stream, @stream_keys)) != [] ->
@@ -433,13 +416,8 @@ defmodule Prima.Manifest.Tincture do
       not stream_name?(name) ->
         refuse("a tincture.streams entry's name must be a dotted stream name, got #{show(name)}")
 
-      not (is_nil(subject) or subject == any_subject() or literal_subject?(subject)) ->
-        refuse(
-          "tincture.streams #{name}: the subject must be a literal or \"*\", got #{show(subject)}"
-        )
-
       true ->
-        {:ok, %Stream{name: name, subject: subject}}
+        {:ok, %Stream{name: name}}
     end
   end
 
@@ -455,7 +433,7 @@ defmodule Prima.Manifest.Tincture do
     cond do
       match?({:refused, _}, refused) ->
         refuse(
-          "tincture.subjects names kinds of #{Enum.join(@subject_kinds, ", ")}, " <>
+          "tincture.subjects names #{Enum.join(@subject_kinds, ", ")} alone, " <>
             "got #{show(elem(refused, 1))}"
         )
 

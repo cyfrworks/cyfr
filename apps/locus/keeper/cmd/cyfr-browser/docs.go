@@ -99,14 +99,7 @@ type waiter struct {
 	window                 bool
 	network, frame, loader string
 	named                  bool
-	call                   *callArgs
-}
-
-// callArgs is what a call carries: its op, and its pause, which its
-// body is read from.
-type callArgs struct {
-	op     string
-	paused pausedRequest
+	call                   *pausedRequest
 }
 
 // answered is a request whose put is known, nil answering it nothing, and
@@ -210,7 +203,7 @@ func (w *window) place(r *waiter) (*put, bool) {
 // while its report has not come.
 func (w *window) placeCall(r *waiter) (*put, bool) {
 	d := &w.docs
-	if r.network == "" || header(r.call.paused.Request.Headers, "Origin") != reservedOrigin {
+	if r.network == "" || header(r.call.Request.Headers, "Origin") != reservedOrigin {
 		return nil, true
 	}
 	if !r.named {
@@ -432,7 +425,7 @@ func (b *browser) deliver(w *window, a answered) {
 		go b.failPaused(r.session, r.request)
 		return
 	}
-	body, read := b.postBody(r.session, r.call.paused)
+	body, read := b.postBody(r.session, *r.call)
 	switch {
 	case !read:
 		go b.failPaused(r.session, r.request)
@@ -440,6 +433,6 @@ func (b *browser) deliver(w *window, a answered) {
 		go b.answerPaused(r.session, r.request, 413, nil, nil)
 	default:
 		b.pages <- pageEvent{call: &heldCall{win: w, gen: a.gen, put: a.p.id, session: r.session, request: r.request,
-			frame: r.frame, loader: r.loader, op: r.call.op, body: body}}
+			frame: r.frame, loader: r.loader, body: body}}
 	}
 }

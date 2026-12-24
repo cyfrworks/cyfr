@@ -77,7 +77,6 @@ defmodule Prism.FramesTest do
         placement: placement,
         visible: true,
         background: false,
-        actions: [],
         stack: 0,
         minimised: false,
         canvas: nil,
@@ -456,7 +455,7 @@ defmodule Prism.FramesTest do
     end
 
     test "an app opened on a subject is handed it beside its bearer, and one that runs holds the new one for the view to tell" do
-      subject = %{"kind" => "run", "id" => "exec_0190f3a2"}
+      subject = %{"kind" => "file", "id" => "data/report.pdf"}
 
       t =
         held([
@@ -473,7 +472,7 @@ defmodule Prism.FramesTest do
 
       # Once it runs, a new subject is held on the frame for the view to
       # tell its bridge.
-      other = %{"kind" => "run", "id" => "exec_other"}
+      other = %{"kind" => "file", "id" => "data/other.pdf"}
       t = Frames.put_subject(t, {:full, "t:local.a"}, other)
       assert Frames.get(t, {:full, "t:local.a"}).subject == other
       assert Frames.subject_due?(Frames.get(t, {:full, "t:local.a"}))
@@ -556,20 +555,11 @@ defmodule Prism.FramesTest do
       assert Frames.refusal({:unavailable, "Canvas versions"}) == :unavailable
       assert Frames.refusal(:not_owner) == :unavailable
       assert Frames.refusal({:undeclared_capability, ["camera"]}) == :undeclared
-      assert Frames.refusal({:invalid_tincture, "no"}) == :undeclared
+      assert Frames.refusal({:invalid_tincture, "no"}) == :invalid
       assert Frames.refusal({:canvas, true}) == :undeclared
       assert Frames.refusal(:unregistered) == :unregistered
       assert Frames.refusal(:revoked) == :refused
       assert Frames.refusal(:expired) == :refused
-    end
-  end
-
-  describe "declared actions" do
-    test "a frame declares only the actions its version listed" do
-      keeper = launch("keeper", actions: ["vault.create", "vault.status"])
-      assert Frames.declares?(keeper, "vault.create")
-      refute Frames.declares?(launch("x", actions: []), "vault.create")
-      refute Frames.declares?(%{}, "vault.create")
     end
   end
 

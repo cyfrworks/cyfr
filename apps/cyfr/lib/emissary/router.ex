@@ -180,24 +180,18 @@ defmodule Emissary.Router do
           metadata: %{auth: :public_oauth_state}
       end
 
-      # The data routes' paths are `Prima.TinctureWire.routes/0`'s, and a
-      # frame's stream connection is `Prima.TinctureWire.socket_path/0`'s
+      # The invoke's path is `Prima.TinctureWire.route/0`'s, and a frame's
+      # stream connection is `Prima.TinctureWire.socket_path/0`'s
       # for an app and `socket_path/1`'s for a canvas.
       scope "/_f/v1", Emissary.Web do
         pipe_through :tincture_data
 
         post "/invoke", TinctureDataController, :invoke, metadata: %{auth: :frame_credential}
 
-        post "/action", TinctureDataController, :system_action,
-          metadata: %{auth: :frame_credential}
-
         # OPTIONS preflight — the CORS plug answers 204 before the controller.
         # A sandboxed frame's POST with a JSON body and a bearer is always
         # preflighted.
         match :options, "/invoke", TinctureDataController, :invoke,
-          metadata: %{auth: :frame_credential}
-
-        match :options, "/action", TinctureDataController, :system_action,
           metadata: %{auth: :frame_credential}
 
         # A WebSocket upgrade, which admits nothing itself: the connection

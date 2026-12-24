@@ -779,28 +779,9 @@ defmodule Emissary.Web.FrameSocket do
   defp subscribe_frame(%Context{}), do: :ok
 
   defp granted(name, subject, %{declaration: declaration}) do
-    if Enum.any?(declaration.streams, &(&1.name == name and takes?(&1.subject, subject))) and
-         not (is_binary(subject) and bound?(name)),
-       do: :ok,
-       else: {:error, Prima.Refusal.undeclared(:stream)}
-  end
-
-  # A declared subject is a literal, `*` for any literal the provider's
-  # grammar admits (which the gate checks), or none.
-  defp takes?(nil, subject), do: is_nil(subject)
-  defp takes?(_declared, nil), do: false
-
-  defp takes?(declared, subject),
-    do: declared == Prima.Manifest.Tincture.any_subject() or declared == subject
-
-  # A stream bound to its holder or to the frame's thread takes no subject
-  # from the frame: the gate supplies the holder's own, or the thread the
-  # frame's credential row is bound to.
-  defp bound?(name) do
-    case Prima.Provider.fetch_stream(Sanctum.Catalog.streams(), name) do
-      {:ok, stream} -> Prima.Provider.Stream.bound?(stream)
-      {:error, :undeclared_stream} -> false
-    end
+    if Enum.any?(declaration.streams, &(&1.name == name and &1.subject == subject)),
+      do: :ok,
+      else: {:error, Prima.Refusal.undeclared(:stream)}
   end
 
   # A refusal made here, before the gate, is an admission's: recorded

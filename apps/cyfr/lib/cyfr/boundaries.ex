@@ -2999,12 +2999,6 @@ defmodule Cyfr.Boundaries do
     },
     %{
       module: Emissary.Web.TinctureDataController,
-      site: :system_action,
-      plane: :external,
-      origin: :interactive
-    },
-    %{
-      module: Emissary.Web.TinctureDataController,
       site: :socket,
       plane: :external,
       origin: :none

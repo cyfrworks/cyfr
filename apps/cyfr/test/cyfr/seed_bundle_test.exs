@@ -76,7 +76,6 @@ defmodule Cyfr.Test.SeedBundleTest do
     # It reads the athanor's runs, schedules and schedule runs and its
     # thread's cards, names no feed, and declares nothing else: no action
     # and no connect origin.
-    assert declaration.actions == []
 
     assert Enum.map(declaration.streams, &{&1.name, &1.subject}) == [
              {"runs.changes", nil},
@@ -188,7 +187,6 @@ defmodule Cyfr.Test.SeedBundleTest do
 
     # The cards of the thread it is bound to, and nothing else: no action,
     # no feed, no preference and no chrome of its own.
-    assert declaration.actions == []
     assert Enum.map(declaration.streams, &{&1.name, &1.subject}) == [{"cards.changes", nil}]
     assert Compendium.tincture_check_streams(declaration, Sanctum.Catalog.streams()) == :ok
     assert declaration.desktop.feeds == []
@@ -267,7 +265,6 @@ defmodule Cyfr.Test.SeedBundleTest do
     # The cards of the thread it is bound to and what waits for the person
     # elsewhere, which it says beside them: no action, feed, preference,
     # params or chrome.
-    assert declaration.actions == []
 
     assert Enum.map(declaration.streams, &{&1.name, &1.subject}) ==
              [{"cards.changes", nil}, {"attention.changes", nil}]
@@ -333,7 +330,6 @@ defmodule Cyfr.Test.SeedBundleTest do
 
     # The cards of the thread it is bound to: no action, feed, preference,
     # params or chrome.
-    assert declaration.actions == []
     assert Enum.map(declaration.streams, &{&1.name, &1.subject}) == [{"cards.changes", nil}]
     assert Compendium.tincture_check_streams(declaration, Sanctum.Catalog.streams()) == :ok
     assert declaration.desktop.feeds == []

@@ -290,7 +290,7 @@ defmodule PrismWeb.ShellFrameTest do
 
       html = open!(view, "camera-dash")
 
-      assert html =~ ~s(data-tincture-state="undeclared")
+      assert html =~ ~s(data-tincture-state="invalid")
       refute html =~ "<iframe"
       assert rows() == []
     end

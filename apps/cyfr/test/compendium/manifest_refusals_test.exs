@@ -44,6 +44,9 @@ defmodule Compendium.ManifestRefusalsTest do
        "setup is no manifest key; remove it, or use one of #{known}"},
       {"t", "bad-tincture", manifest("bad-tincture", %{"tincture" => %{"entry" => 5}}),
        "tincture.entry must be a string"},
+      {"t", "acts", manifest("acts", %{"tincture" => %{"actions" => ["execution.list"]}}),
+       "tincture.actions: a tincture runs none of CYFR's own operations. Take it out; a " <>
+         "tincture calls the reagents its dependencies.static names, with cyfr.invoke"},
       {"r", "bad-results", manifest("bad-results", %{"results" => 5}),
        "results must be an object of function names to shapes"},
       {"r", "bad-examples", manifest("bad-examples", %{"examples" => 5}),

@@ -250,12 +250,13 @@ defmodule Arca.Schemas.CronSchedule do
       :error_count,
       :updated_at
     ])
-    |> validate_required([:resolved_reference])
+    |> validate_required([:name, :resolved_reference])
     |> validate_name()
     |> validate_inclusion(:status, @statuses)
     |> validate_inclusion(:concurrency, @concurrency)
     |> validate_missed_runs()
     |> close_episode()
+    |> unique_constraint(:name, name: :cron_schedules_athanor_id_kind_name_index)
   end
 
   defp validate_set_by(changeset) do
@@ -304,14 +305,23 @@ defmodule Arca.Schemas.CronSchedule do
   end
 
   @doc """
-  Why `name` may not name a row, or nil: no name begins as an id does.
+  Why `name` may not name a row, or nil: no name is blank, and none
+  begins as an id does.
   Every insert and update holds it, and a caller asks it of a name before
   it asks anyone to make the row (`Arca.CronSchedule.name_allowed/1`).
   """
   @spec name_refusal(String.t()) :: String.t() | nil
   def name_refusal(name) when is_binary(name) do
-    if String.starts_with?(name, @id_prefixes),
-      do: "may not begin with sched_ or feed_, as only an id does"
+    cond do
+      String.trim(name) == "" ->
+        "can't be blank"
+
+      String.starts_with?(name, @id_prefixes) ->
+        "may not begin with sched_ or feed_, as only an id does"
+
+      true ->
+        nil
+    end
   end
 
   # The policy and its limit agree: `catch_up` names a limit of at least

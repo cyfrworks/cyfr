@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "publisher": "local",
   "description": "Canvas full",
+  "dependencies": {
+    "static": ["r:local.nightly"]
+  },
   "tincture": {
     "entry": "index.html"
   }

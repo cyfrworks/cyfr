@@ -49,10 +49,10 @@ defmodule Emissary.Web.FrameSocketTest do
   alias Prima.TinctureWire
   alias Sanctum.TinctureAuth
 
-  # A provider of two streams on the feeds topic, filtered by the feed's
-  # name as their subject: one whose refresh publishes a live event of the
-  # same revision before it answers, the event a refresh races, and one
-  # whose refresh cannot be read.
+  # A provider of two streams on the feeds topic, a tincture's own (`bind:
+  # :frame`): one whose refresh publishes a live event of the same revision
+  # before it answers, the event a refresh races, and one whose refresh
+  # cannot be read.
   defmodule Racing do
     @moduledoc false
     @behaviour Prima.Provider
@@ -68,34 +68,22 @@ defmodule Emissary.Web.FrameSocketTest do
 
     @impl true
     def streams do
-      for {name, refresh} <- [{"racing.results", :refresh}, {"racing.broken", :broken}] do
-        %Prima.Provider.Stream{
-          name: name,
-          topic: :feeds,
-          projection: ~w(binding feed revision at result label actions),
-          subject: ~S"\A[a-z0-9][a-z0-9-]{0,47}\z",
-          deadline_bound: 60,
-          refresh: {__MODULE__, refresh},
-          filter: "feed"
-        }
-      end
+      answers =
+        Enum.find(Opus.Schedules.Provider.streams(), &(&1.name == "schedule_answers.changes"))
+
+      for {name, refresh} <- [{"racing.results", :refresh}, {"racing.broken", :broken}],
+          do: %{answers | name: name, refresh: {__MODULE__, refresh}}
     end
 
-    def refresh(ctx, subject) do
+    def refresh(ctx, scope) do
       actor = Sanctum.Context.actor(ctx)
-      current = Emissary.Web.FrameSocketTest.envelope(subject, 1, 10)
-
-      :ok =
-        Cyfr.Bus.broadcast(
-          actor,
-          Cyfr.Bus.feeds(actor),
-          Cyfr.Bus.FeedPublished.new(actor, current)
-        )
-
+      answer = %{schedule_id: "sched_racing", name: "btc", value: 1}
+      current = Cyfr.Bus.ScheduleAnswer.new(actor, :answered, answer)
+      :ok = Cyfr.Bus.broadcast(actor, Cyfr.Bus.schedule_answers(actor, scope), current)
       {:ok, [current]}
     end
 
-    def broken(_ctx, _subject), do: {:error, :database_error}
+    def broken(_ctx, _scope), do: {:error, :database_error}
   end
 
   # A provider of three canvas-readable streams on the schedules topic,
@@ -969,13 +957,13 @@ defmodule Emissary.Web.FrameSocketTest do
     other = canvas_frame!(source)
     socket = Socket.connect(:shared)
     app = "sock-app-#{System.unique_integer([:positive])}"
-    first = frame!(source, app, app!(source, app, [%{"name" => "connections.changes"}]))
+    first = frame!(source, app, app!(source, app, [%{"name" => "frame.told"}]))
 
-    Socket.subscribe(socket, 1, first.bearer, "connections.changes")
+    Socket.subscribe(socket, 1, first.bearer, "frame.told")
     assert %{"type" => "subscribed"} = answer(socket, 1)
 
-    second = frame!(source, app, app!(source, app, [%{"name" => "connections.changes"}]))
-    Socket.subscribe(socket, 2, second.bearer, "connections.changes")
+    second = frame!(source, app, app!(source, app, [%{"name" => "frame.told"}]))
+    Socket.subscribe(socket, 2, second.bearer, "frame.told")
 
     assert %{"type" => "ended", "error" => mismatch} = answer(socket, 2)
 
@@ -1019,7 +1007,7 @@ defmodule Emissary.Web.FrameSocketTest do
     mine = canvas_frame!(source)
     other = canvas_frame!(source)
     app = "sock-app-#{System.unique_integer([:positive])}"
-    an_app = frame!(source, app, app!(source, app, [%{"name" => "connections.changes"}]))
+    an_app = frame!(source, app, app!(source, app, [%{"name" => "frame.told"}]))
 
     socket = Socket.connect({:canvas, mine.frame_id})
     Socket.subscribe(socket, 1, other.bearer, "connections.changes")
@@ -1029,7 +1017,7 @@ defmodule Emissary.Web.FrameSocketTest do
              vector_error("a canvas's connection presented another frame's credential")
 
     socket = Socket.connect({:canvas, an_app.frame_id})
-    Socket.subscribe(socket, 1, an_app.bearer, "connections.changes")
+    Socket.subscribe(socket, 1, an_app.bearer, "frame.told")
     assert %{"type" => "ended", "error" => %{"message" => message}} = answer(socket, 1)
     assert message =~ "not_a_canvas"
 
@@ -1267,22 +1255,12 @@ defmodule Emissary.Web.FrameSocketTest do
 
   test "a stream bound to its holder is each person's own, and a named subject is refused",
        %{source: source} do
-    streams = [%{"name" => "prompt.changes"}]
-    name = "sock-confirm-#{System.unique_integer([:positive])}"
-
-    # Mine also names any subject for it, which publish refuses and a
-    # stored row can still say: the frame's subject is refused all the same.
-    any = %{"name" => "prompt.changes", "subject" => "*"}
-    mine = frame!(source, name, app!(source, name, [any | streams]))
-
-    # The bystander holds the same declaration in their own athanor, under
-    # a name of its own.
+    # The bystander holds the same declaration in their own athanor.
     other = person!("sock-holder")
-    their_name = "sock-their-confirm-#{System.unique_integer([:positive])}"
-    theirs = frame!(other, their_name, app!(other, their_name, streams))
-
-    my_socket = Socket.connect(:shared)
-    their_socket = Socket.connect(:shared)
+    mine = canvas_frame!(source, %{"data" => ["prompt.changes"]})
+    theirs = canvas_frame!(other, %{"data" => ["prompt.changes"]})
+    my_socket = Socket.connect({:canvas, mine.frame_id})
+    their_socket = Socket.connect({:canvas, theirs.frame_id})
 
     # A subject from the frame is never taken, the holder's own included.
     for {sub, subject} <- [{1, other.user_id}, {2, source.user_id}] do
@@ -1374,33 +1352,28 @@ defmodule Emissary.Web.FrameSocketTest do
     Sanctum.Catalog.with_providers([Racing], fn ->
       name = "sock-racing-#{System.unique_integer([:positive])}"
 
-      streams = [
-        %{"name" => "racing.results", "subject" => "btc"},
-        %{"name" => "racing.broken", "subject" => "btc"}
-      ]
-
+      streams = [%{"name" => "racing.results"}, %{"name" => "racing.broken"}]
       frame = frame!(source, name, app!(source, name, streams))
       socket = Socket.connect(:shared)
 
-      Socket.subscribe(socket, 1, frame.bearer, "racing.results", "btc")
+      Socket.subscribe(socket, 1, frame.bearer, "racing.results")
       assert %{"type" => "subscribed"} = answer(socket, 1)
 
       # The current state first, marked; then the event published while it
-      # was read, the same revision and the same fields, unmarked.
+      # was read, with the same fields, unmarked.
       assert %{
                "type" => "event",
                "stream" => "racing.results",
-               "subject" => "btc",
-               "data" => %{"refresh" => true, "revision" => 1} = refreshed
+               "data" => %{"refresh" => true, "value" => 1} = refreshed
              } = answer(socket, 1)
 
-      assert %{"type" => "event", "data" => %{"revision" => 1, "feed" => "btc"} = raced} =
+      assert %{"type" => "event", "data" => %{"value" => 1, "name" => "btc"} = raced} =
                answer(socket, 1)
 
       refute Map.has_key?(raced, "refresh")
       assert Map.delete(refreshed, "refresh") == raced
 
-      Socket.subscribe(socket, 2, frame.bearer, "racing.broken", "btc")
+      Socket.subscribe(socket, 2, frame.bearer, "racing.broken")
       assert %{"type" => "subscribed"} = answer(socket, 2)
       assert %{"type" => "ended", "error" => %{"class" => "unavailable"}} = answer(socket, 2)
       assert Map.keys(Socket.state(socket).subs) == [1]
@@ -1503,14 +1476,14 @@ defmodule Emissary.Web.FrameSocketTest do
   test "an app's stream it declares is kept when its frame is established again",
        %{source: source} do
     name = "sock-again-#{System.unique_integer([:positive])}"
-    digest = app!(source, name, [%{"name" => "connections.changes"}])
+    digest = app!(source, name, [%{"name" => "frame.state"}])
     frame = frame!(source, name, digest)
     socket = Socket.connect(:shared)
-    Socket.subscribe(socket, 1, frame.bearer, "connections.changes")
+    Socket.subscribe(socket, 1, frame.bearer, "frame.state")
 
     assert answer(socket, 1) == TinctureWire.subscribed(1)
-    assert [%{tool: "stream:connections.changes", admission: "admitted"}] = stream_decisions()
-    wait_until(fn -> listeners(source) == 1 end, @answer_ms)
+    assert {[], %{"type" => "snapshot"}} = picture_of(socket, 1)
+    assert [%{tool: "stream:frame.state", admission: "admitted"}] = stream_decisions()
 
     # Every connection holding a subscription reads its frame again on
     # this announcement. The state is read after the connection handled
@@ -1524,16 +1497,11 @@ defmodule Emissary.Web.FrameSocketTest do
 
     assert Map.keys(Socket.state(socket).subs) == [1]
     refute_received {:socket, ^socket, %{"type" => "ended"}}
-    assert listeners(source) == 1
 
-    changed(source)
+    assert %{"type" => "saved"} = put!(socket, 1, "plan", "kept", 0)
 
-    assert %{
-             "type" => "event",
-             "sub" => 1,
-             "stream" => "connections.changes",
-             "data" => %{"kind" => "changed"}
-           } = answer(socket, 1)
+    assert %{"type" => "event", "stream" => "frame.state", "data" => %{"value" => "kept"}} =
+             answer(socket, 1)
   end
 
   # ---------------------------------------------------------------------------
@@ -2779,7 +2747,7 @@ defmodule Emissary.Web.FrameSocketTest do
         app!(source, name, [
           %{"name" => "frame.state"},
           %{"name" => "frame.told"},
-          %{"name" => "connections.changes"}
+          %{"name" => "schedule_answers.changes"}
         ])
 
       {:ok, share} =
@@ -2918,29 +2886,24 @@ defmodule Emissary.Web.FrameSocketTest do
       %{name: name, share: share} = visited_app!(source)
 
       # The visitor installed the same app: their own window keeps its own
-      # scope and opens their own athanor's stream.
+      # scope and opens its own schedules' answers.
       mine =
         app!(visitor, name, [
           %{"name" => "frame.state"},
           %{"name" => "frame.told"},
-          %{"name" => "connections.changes"}
+          %{"name" => "schedule_answers.changes"}
         ])
 
       own_frame = frame!(visitor, name, mine)
       own = window!(own_frame, ["frame.state"])
-      Socket.subscribe(own, 2, own_frame.bearer, "connections.changes")
+      Socket.subscribe(own, 2, own_frame.bearer, "schedule_answers.changes")
       assert answer(own, 2) == TinctureWire.subscribed(2)
-      wait_until(fn -> listeners(visitor) == 1 end, @answer_ms)
 
       frame = visit_frame!(visitor, share)
       visit = window!(frame, ["frame.state", "frame.told"])
-      Socket.subscribe(visit, 3, frame.bearer, "connections.changes")
+      Socket.subscribe(visit, 3, frame.bearer, "schedule_answers.changes")
 
       assert %{"type" => "ended", "error" => %{"class" => "forbidden"}} = answer(visit, 3)
-
-      changed(source)
-      changed(visitor)
-      assert %{"stream" => "connections.changes"} = answer(own, 2)
 
       assert %{"type" => "saved"} = put!(own, 1, "plan", "mine", 0)
       assert %{"data" => %{"value" => "mine"}} = answer(own, 1)

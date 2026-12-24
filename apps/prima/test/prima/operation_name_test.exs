@@ -102,19 +102,6 @@ defmodule Prima.OperationNameTest do
   describe "the readers of a name" do
     @old_only ~w(a-b.c a__b.c a_.c)
 
-    test "a tincture manifest's actions" do
-      for name <- @old_only do
-        assert {:error, {:invalid_tincture, _}} =
-                 Prima.Manifest.Tincture.from_manifest(%{"tincture" => %{"actions" => [name]}}),
-               name
-      end
-
-      assert {:ok, %{actions: ["vault.create"]}} =
-               Prima.Manifest.Tincture.from_manifest(%{
-                 "tincture" => %{"actions" => ["vault.create"]}
-               })
-    end
-
     test "a confirmation's record and its preview" do
       record = confirmation_record()
       assert {:ok, _} = Prima.Confirmation.decode(record)
@@ -144,14 +131,11 @@ defmodule Prima.OperationNameTest do
       end
     end
 
-    test "a frame's request and its action" do
-      action = &Prima.TinctureWire.request(:action, %{operation: &1, args: %{}})
+    test "a frame's request" do
       assert Prima.TinctureWire.request_operation?("vault.create")
-      assert {:ok, _} = Prima.TinctureWire.decode_request(:action, action.("vault.create"))
 
       for name <- @old_only do
         refute Prima.TinctureWire.request_operation?(name), name
-        assert {:error, _} = Prima.TinctureWire.decode_request(:action, action.(name)), name
       end
     end
   end

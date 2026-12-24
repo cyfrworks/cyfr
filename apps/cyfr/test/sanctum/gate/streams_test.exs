@@ -8,8 +8,8 @@ defmodule Sanctum.Gate.StreamsTest do
   the caller's credential; an undeclared stream, a subject its grammar
   does not admit, a credential that has ended and every caller the gate
   refuses an operation are refused, each as one decision. A filtering
-  stream opens for a frame alone, and a stream that declares a shape opens
-  for a frame only when the release it runs reads as a canvas: one read
+  stream opens for a frame alone, and a stream that is not a tincture's own
+  opens for a frame only when the release it runs reads as a canvas: one read
   of the frame's release through the entry-facts port, made after every
   check of the caller, the thread's copy for a frame of a shared thread
   whatever its person installed, and any other answer refuses. The table the providers
@@ -440,7 +440,7 @@ defmodule Sanctum.Gate.StreamsTest do
 
   describe "a stream bound to the frame's thread" do
     test "takes the thread of the caller's frame opening, and refuses another", %{ctx: ctx} do
-      bound = %{framed(ctx, "threaded") | frame_thread: "thread_x"}
+      bound = %{framed(ctx, canvas_row!(ctx, "threaded")) | frame_thread: "thread_x"}
 
       Catalog.with_providers([Threaded], fn ->
         assert {:ok, %{subject: "thread_x", topic: :thread}} =
@@ -458,7 +458,7 @@ defmodule Sanctum.Gate.StreamsTest do
 
     test "refuses a frame bound to no thread, and a caller from no frame, whatever it names",
          %{ctx: ctx} do
-      unbound = %{framed(ctx, "threaded") | frame_thread: :unbound}
+      unbound = %{framed(ctx, canvas_row!(ctx, "threaded")) | frame_thread: :unbound}
 
       Catalog.with_providers([Threaded], fn ->
         for caller <- [unbound, ctx], subject <- [nil, "thread_x"] do
@@ -883,7 +883,7 @@ defmodule Sanctum.Gate.StreamsTest do
     end
   end
 
-  describe "a stream that declares a shape" do
+  describe "a stream that is not the tincture's own" do
     test "opens for a canvas's frame, both streams, with one read of its release each", %{
       ctx: ctx
     } do
@@ -915,27 +915,27 @@ defmodule Sanctum.Gate.StreamsTest do
           "frame" => %{"capabilities" => ["pointer_lock"]},
           "entry" => "index.html",
           "streams" => [
-            %{"name" => "feed.results", "subject" => "btc"},
-            %{"name" => "runs.changes"}
+            %{"name" => "runs.changes"},
+            %{"name" => "connections.changes"}
           ]
         })
 
       # Its release reads, and is not a canvas.
       assert Entries.frame_kind(framed(ctx, app)) == {:ok, :app}
 
-      for {name, subject} <- [{"feed.results", "btc"}, {"runs.changes", nil}] do
+      for name <- ["runs.changes", "connections.changes"] do
         assert {:error,
                 %Prima.Refusal{
                   class: :forbidden,
                   reason: :canvas_stream,
                   stage: :admission,
                   message: message
-                }} = Sanctum.Gate.open_stream(framed(ctx, app), name, subject),
+                }} = Sanctum.Gate.open_stream(framed(ctx, app), name),
                "an app's frame opened #{name}"
 
         assert message ==
-                 "The stream #{name} declares a shape, and a frame opens it only when " <>
-                   "the frame's version reads as a canvas (canvas_stream)"
+                 "The stream #{name} is not the tincture's own, and a frame opens it only " <>
+                   "when the frame's version reads as a canvas (canvas_stream)"
       end
 
       assert [refused, refused_too] = decisions(ctx)
@@ -947,7 +947,7 @@ defmodule Sanctum.Gate.StreamsTest do
       end
 
       assert Enum.sort([refused.tool, refused_too.tool]) ==
-               ["stream:feed.results", "stream:runs.changes"]
+               ["stream:connections.changes", "stream:runs.changes"]
     end
 
     test "is refused for a frame whose reference names no row, or a declaration the rules refuse",

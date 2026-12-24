@@ -314,13 +314,13 @@ defmodule Emissary.Web.TinctureAssetsTest do
                ~w(default-src script-src worker-src style-src img-src font-src media-src
                   connect-src object-src base-uri frame-ancestors form-action sandbox)
 
-      # The wire's routes, the stream connection over the endpoint's
+      # The wire's route, the stream connection over the endpoint's
       # WebSocket origin (`ws` for `http`, `wss` for `https`) and the
       # version's files: CYFR alone.
       "http" <> rest = endpoint_origin()
 
       assert csp(conn) =~
-               "connect-src #{endpoint_origin()}/_f/v1/action #{endpoint_origin()}/_f/v1/invoke " <>
+               "connect-src #{endpoint_origin()}/_f/v1/invoke " <>
                  "ws#{rest}/_f/v1/socket #{endpoint_origin()}#{@files};"
 
       assert csp(conn) =~ "; sandbox allow-scripts allow-forms allow-pointer-lock"

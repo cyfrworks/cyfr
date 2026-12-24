@@ -10,9 +10,20 @@ readers, tools and data displays, and games and 3D scenes (Canvas 2D, or
 an npm engine such as Three.js, Pixi.js or Phaser, with a game loop,
 physics and input). A reagent is the `cyfr:builder` scroll's.
 
+## What a Tincture Is
+
+A tincture is an artifact: a page that is done, made to be used and
+shared. It works with nothing of CYFR's own, so it never lists the
+person's schedules, threads, runs or vault. It has the reagents its
+manifest names, files through `r:local.files` among them; its own state
+and tells; the schedules it sets itself, which the person approves; and a
+secret for its reagents, typed into CYFR's own prompt. A page that shows
+or changes what happens on the person's CYFR is a canvas, the
+`cyfr:canvas` scroll's.
+
 ## Working Style
 
-- To the person it is a tincture. The first time you name one to them, say what it is in this sentence: "A tincture is a page that runs in its own sealed frame on your screen; it reaches only what its manifest declares, and CYFR asks you at each guarded call." Never name a tool or an operation to them.
+- To the person it is a tincture. The first time you name one to them, say what it is in this sentence: "A tincture is a finished page you use and share; it runs in its own sealed frame on your screen, reaches only the reagents its manifest names, and CYFR asks you at each guarded call." Never name a tool or an operation to them.
 - Read before editing. Line numbers change between reads.
 - Re-read edited lines to confirm the change landed.
 - Compile after every change to a built tincture. On failure: read the error, fix one thing, recompile.
@@ -57,7 +68,7 @@ A reagent or tincture exists only when CYFR's `entry(action: "create")` made it 
 3. Write the tincture in files — `src/main.js` (vite), `src/App.tsx` (react) or `app.js` (vanilla); an inline `<script>` in `index.html` is blocked without an error
 4. Call `cyfr.ready()` first, then reach the server only through `window.cyfr` (below)
 5. Built templates: `build(action: "compile", reference: "t:local.my-viewer:0.1.0")`
-6. Add to `cyfr-manifest.json` with `source` what the tincture uses — the reagents in `dependencies.static`, and the `frame` capabilities, `actions` and `streams` of its declaration
+6. Add to `cyfr-manifest.json` with `source` what the tincture uses — the reagents in `dependencies.static`, and the `frame` capabilities and `streams` of its declaration
 7. Verify (below)
 
 ## Fixing / Improving
@@ -71,7 +82,7 @@ A reagent or tincture exists only when CYFR's `entry(action: "create")` made it 
 **Verify.** A tincture is not done until `entry(action: "inspect")` names it, it loads and its requests succeed:
 - `entry(action: "inspect", reference: "t:local.my-viewer:0.1.0")` — CYFR holds the version; without it nothing was built
 - `execution(action: "run", reference: "r:local.my-api", function: "api#list", args: {...})` — the reagent behind it answers what the tincture will ask
-- `browser(action: "page", tincture: "t:local.my-viewer:0.1.0")`, then `browser(action: "read")` or `browser(action: "screenshot")` — it loads in this thread's window as a plain site with no frame, a built template's from its last compile; its `cyfr.invoke` and `cyfr.action` are your own calls in this thread, held to its declaration, and its streams do not open there (the `cyfr:browser` scroll)
+- `browser(action: "page", tincture: "t:local.my-viewer:0.1.0")`, then `browser(action: "read")` or `browser(action: "screenshot")` — it loads in this thread's window as a plain site with no frame, a built template's from its last compile; its `cyfr.invoke` calls are your own in this thread, held to its declaration, and its streams do not open there (the `cyfr:browser` scroll)
 - Call `ui` with `ui.tincture.focus` for it, which puts an Open button under the chat, and ask the person to press it and say what they see; fix from there
 
 **If scaffold fails**, tell the person why in plain words, such as a version that already exists or a name already taken, never as a tool's or an operation's name, and stop: the manifest that makes a directory a tincture comes from `entry(action: "create")`, never from `source`.
@@ -83,7 +94,6 @@ A reagent or tincture exists only when CYFR's `entry(action: "create")` made it 
 <!-- tincture:sdk -->
 | Call | Carried by |
 |---|---|
-| `cyfr.action(name, args)` | `POST /_f/v1/action` |
 | `cyfr.invoke(ref, function, args)` | `POST /_f/v1/invoke` |
 | `cyfr.stream(name, subject, onEvent)` | the stream connection, `GET /_f/v1/socket` |
 | `cyfr.put(key, value, {base, send})` | the stream connection, `put` |
@@ -111,11 +121,11 @@ A canvas's own calls, and what `installed` tells it of each tincture:
 <!-- /tincture:canvas -->
 
 - `cyfr.invoke(ref, function, args)` calls a function of a reagent declared in `dependencies.static`, by its canonical name (`api#list`), with `args` its arguments by name, and resolves with the function's result itself, in its JSON form: an `err` case is a result too, so the page reads it as the function's answer, never as a failure. When CYFR refuses or the run breaks, it rejects with a `CyfrError` carrying `message`, `code` and, for a refusal by the server, `stage`.
-- `cyfr.action(name, args)` runs a system action the declaration's `actions` lists.
 - `cyfr.stream(name, subject, onEvent)` opens a declared stream over the frame's one stream connection and resolves with a handle (`close()`, `closed`); the returned promise's own `close()` cancels an open still waiting; `onEvent` gets `{id, event, data}`.
-- A frame never asks for a secret: `cyfr.credential(name)` has the shell prompt the person and store the value in the vault as `name`, for a tincture that declares `vault.create`, and resolves with `{saved}` alone.
+- A frame never asks for a secret: `cyfr.credential(name)` has the shell prompt the person and store the value in the vault as `name`, and resolves with `{saved}` alone.
 - A frame never places, sizes or raises itself or another: the SDK's `key`, sent on the person's own `Ctrl+Alt` arrow inside the frame, asks the shell for that chord, which tiles the active tincture or moves threads.
-- A frame never performs the person's own acts (a schedule, a feed binding, the layout, an operation that asks for their confirmation): `cyfr.request(operation, args)` asks the person in CYFR's own prompt, which shows what would run, and resolves with their decision (`approved`, `refused` or `cancelled`); the tincture guide's Requests section says what it answers. A canvas asks the person for nothing.
+- `cyfr.request(operation, args)` asks the person for a schedule of the tincture's: `schedule.create`, running a reagent the manifest names, then `schedule.update`, `schedule.pause`, `schedule.resume` or `schedule.delete` of one it set, by its name. CYFR's own prompt shows what would run, and the call resolves with their decision (`approved`, `refused` or `cancelled`); any other operation is refused. A canvas asks the person for nothing.
+- What its schedules answer comes on the stream `schedule_answers.changes`, the last answer of each first. The same answer again is not told, so to show when it last looked, have the function answer the time beside what it found.
 - A refusal rejects with a `CyfrError` whose `code` is its class (`forbidden`, `rate_limited`, `unauthenticated`, …), with its `message` and, when the server refused it, its `stage`.
 
 The SDK talks only to these routes, with the frame's credential as a bearer, and over its stream connection, the credential in each subscription:
@@ -123,7 +133,6 @@ The SDK talks only to these routes, with the frame's credential as a bearer, and
 <!-- tincture:wire-routes -->
 | Request | Route |
 |---|---|
-| `action` | `POST /_f/v1/action` |
 | `invoke` | `POST /_f/v1/invoke` |
 | the stream connection | `GET /_f/v1/socket`, a WebSocket |
 <!-- /tincture:wire-routes -->
@@ -138,9 +147,8 @@ outside it is refused.
 |---|---|
 | `frame` | `background`, `capabilities`, `size` |
 | `frame.size` | `aspect`, `min`, `preferred`, `tile`: `min` and `preferred` each `w` and `h`, 100 to 4000 CSS pixels; `aspect` `w` and `h`, whole numbers 1 to 100; `tile` one of `left`, `right` |
-| `streams[]` | `name`, `subject` |
-| `actions[]` | an operation name, `tool.action` |
-| `subjects[]` | one of `run`, `thread`, `schedule`, `entry`, `file` |
+| `streams[]` | `name` |
+| `subjects[]` | `file` |
 | `canvas` | `acts`, `chrome`, `data`, `feeds`, `params`, `playground`, `prefs`, each optional |
 | `canvas.data[]`, `canvas.feeds[]` | at most 32 each: a stream's name, a feed's name |
 | `canvas.prefs` | `canvas`, `widgets`: at most 32 widgets, each section at most 16 `fields` of `boolean`, `integer`, `string`, `enum`; `string` `max` 1 to 256; `enum` 1 to 64 `values`; never a widget field `on`, `rect` |

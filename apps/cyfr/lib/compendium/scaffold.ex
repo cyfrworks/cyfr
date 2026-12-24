@@ -534,9 +534,8 @@ defmodule Compendium.Scaffold do
     //   .then((result) => console.log(result))
     //   .catch((error) => console.error(error.code, error.message))
     //
-    // A declared system action, and a declared stream (close() ends it):
-    // cyfr.action("tool.action", {})
-    // const feed = await cyfr.stream("tool.topic", null, ({ event, data }) => console.log(event, data))
+    // A declared stream (close() ends it), here what its schedules answered:
+    // const answers = await cyfr.stream("schedule_answers.changes", null, ({ event, data }) => console.log(event, data))
     //
     // Shell verbs: cyfr.title("…"), cyfr.close(), cyfr.open("t:local.other").
     // A secret is typed into the shell, never the page: cyfr.credential("name")
@@ -1073,9 +1072,8 @@ defmodule Compendium.Scaffold do
     //   .then((result) => console.log(result))
     //   .catch((error) => console.error(error.code, error.message));
     //
-    // A declared system action, and a declared stream (close() ends it):
-    // cyfr.action("tool.action", {});
-    // const feed = await cyfr.stream("tool.topic", null, ({ event, data }) => console.log(event, data));
+    // A declared stream (close() ends it), here what its schedules answered:
+    // const answers = await cyfr.stream("schedule_answers.changes", null, ({ event, data }) => console.log(event, data));
     //
     // Shell verbs: cyfr.title("…"), cyfr.close(), cyfr.open("t:local.other").
     // A secret is typed into the shell, never the page: cyfr.credential("name")

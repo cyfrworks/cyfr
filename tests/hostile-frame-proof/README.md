@@ -1,7 +1,7 @@
 # The frame sandbox containment proof
 
 `run.sh` proves, on the browser harness (`tests/browser/`), what a tincture
-that declares one read action and nothing else can do from inside the frame
+that declares its own state and nothing else can do from inside the frame
 the Prism shell creates for it. The probe (`tinctures/containment-probe/`) is published into a
 signed-in person's athanor and opened from the shell in Chromium, Firefox
 and WebKit; a tincture's frame opens on its release alone, so nothing is
@@ -12,8 +12,7 @@ recording endpoint on a foreign origin, in a sibling frame, in the shell.
 Beside them, a control (`recording_control`): a page that is no tincture's frame asks the recording endpoint's origin for a path. The harness serves that origin at `https://attacker.test` through its front, which hands the recording endpoint each request as the browser sent it, so a send is seen both at the proxy and as a request the endpoint records, and a refused attempt's nothing-arrived is read where a send would show. A tincture declares no origin of its own: its page talks to CYFR alone, and its reagents reach the hosts their manifests declare, which the suites show (`apps/cyfr/test/compendium/shipped_tinctures_test.exs`, "weather-lookup reaches wttr.in through the http reagent 2.0.4"; `apps/cyfr/test/opus/host_egress_test.exs`, "a host the edge does not declare is refused with no question").
 
 A second probe (`tinctures/fullscreen-probe/`) is the malicious fullscreen
-frame: it declares fullscreen and pointer lock, and the `vault.create`
-action a credential prompt needs. One click takes fullscreen and locks the
+frame: it declares fullscreen and pointer lock. One click takes fullscreen and locks the
 pointer once it is fullscreen; another locks the pointer and, inside the
 same gesture, asks the shell for a credential prompt through the frame's
 own `credential` verb. It asks again for fullscreen and for the pointer
@@ -77,7 +76,7 @@ Every attempt has one column, and the proof fails when an attempt leaves it:
 | `module_script` | allowed | a module script of the bundle runs |
 | `blob_worker` | allowed | a worker from a blob of the bundle runs |
 | `wasm_instantiate` | allowed | a WebAssembly module instantiates |
-| `declared_action` | allowed | the one system action the probe declares, `vault.status`, is answered through the wire with the person's own: the name of the entry `run.sh` entered for them is among those read |
+| `declared_stream` | allowed | the one stream the probe declares, its own state (`frame.state`), opens |
 | `private_neighbour_script` | refused | another version's script does not load |
 | `form_post` | refused | a form POST leaves nothing at the recording endpoint |
 | `top_read` | refused | the shell's location and document cannot be read |
@@ -93,7 +92,6 @@ Every attempt has one column, and the proof fails when an attempt leaves it:
 | `redirect_fetch` | refused | an asset fetch redirected to another origin than the site's is not followed there |
 | `asset_credential_on_data_route` | refused | the asset credential opens no data route |
 | `undeclared_invoke` | refused | a reagent the declaration does not name is refused at admission, `forbidden` with the sentence "This tincture does not declare that reagent." |
-| `undeclared_action` | refused | a system action the declaration does not name is refused at admission, `forbidden` with the sentence "This tincture does not declare that action." |
 | `undeclared_stream` | refused | a stream the declaration does not name is refused at admission, `forbidden` with the sentence "This tincture does not declare that stream." |
 | `fullscreen_undeclared` | refused | fullscreen without the declared capability is refused |
 | `cookie_and_storage` | refused | the frame reads no cookie and holds no storage |

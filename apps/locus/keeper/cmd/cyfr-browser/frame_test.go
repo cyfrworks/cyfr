@@ -145,7 +145,7 @@ func TestTheScreensBytesFitTheTail(t *testing.T) {
 	size := func(message any) int { return len(encode(must(json.Marshal(message)))) }
 	drawn := size(screenMessage{T: "screen", ID: 1 << 40, Seq: 1 << 40, Bytes: base64.StdEncoding.EncodeToString(make([]byte, screenPart))})
 	chunk := size(resMessage{"res", 1 << 40, 1 << 20, 1 << 20, base64.StdEncoding.EncodeToString(make([]byte, defaultChunk))})
-	call := size(callMessage{T: "call", ID: 1 << 40, Win: strings.Repeat("w", 64), Put: 1 << 40, Op: "action",
+	call := size(callMessage{T: "call", ID: 1 << 40, Win: strings.Repeat("w", 64), Put: 1 << 40,
 		Body: base64.StdEncoding.EncodeToString(make([]byte, maxCallBody))})
 	acked := size(screenackMessage{T: "screenack", ID: 1 << 40, Seq: 1 << 40})
 	if all := screenInFlight*(drawn+acked) + chunk + call; all > tail {
@@ -166,7 +166,7 @@ func TestPutAndCallBounds(t *testing.T) {
 	if body := len(must(json.Marshal(part))); body > maxToDriver {
 		t.Fatalf("a part of the largest size holds %d bytes, past the driver's %d", body, maxToDriver)
 	}
-	call := callMessage{T: "call", ID: 1 << 53, Win: strings.Repeat("w", 256), Put: 1 << 53, Op: "action",
+	call := callMessage{T: "call", ID: 1 << 53, Win: strings.Repeat("w", 256), Put: 1 << 53,
 		Body: base64.StdEncoding.EncodeToString(make([]byte, maxCallBody))}
 	if body := len(must(json.Marshal(call))); body > maxToHost {
 		t.Fatalf("a call of the largest body holds %d bytes, past the host's %d", body, maxToHost)
@@ -198,7 +198,7 @@ func TestPageMessages(t *testing.T) {
 		examples[name] = compact.String()
 	}
 	for name, message := range map[string]any{
-		"call": callMessage{T: "call", ID: 3, Win: "thr_01", Put: 14, Op: "invoke",
+		"call": callMessage{T: "call", ID: 3, Win: "thr_01", Put: 14,
 			Body: base64.StdEncoding.EncodeToString([]byte(`{"ref":"local.counter:0.1.0"}`))},
 		"callend":   callendMessage{T: "callend", ID: 3},
 		"screen":    screenMessage{T: "screen", ID: 12, Bytes: base64.StdEncoding.EncodeToString([]byte("RFB 003.008\n"))},

@@ -6,7 +6,6 @@ defmodule Emissary.Web.TinctureDataController do
   The tincture data routes, `Prima.TinctureWire`'s endpoint side:
 
       POST /_f/v1/invoke               — call a reagent the tincture declares
-      POST /_f/v1/action               — run a system action the tincture declares
       GET  /_f/v1/socket               — an app's stream connection
       GET  /_f/v1/o/:frame_id/socket   — a canvas's stream connection
 
@@ -24,21 +23,18 @@ defmodule Emissary.Web.TinctureDataController do
 
   ## What it may reach
 
-  The tincture's declaration bounds what it reaches: an invoke names a
-  reagent among its `dependencies.static`
-  (`Compendium.tincture_invokes?/2`) and an action one of its `actions`.
-  Anything else is refused before dispatch. An admitted invoke runs
-  through the gate's `tincture` operation (`invoke_protected`) with the
-  reagent's reference, the function's canonical name and its arguments,
-  which the run takes as its call document (`Prima.Call`); an action
-  through the gate under the frame's context.
+  An invoke names a reagent among the tincture's `dependencies.static`
+  (`Compendium.tincture_named/2`); anything else is refused before
+  dispatch. An admitted one runs through the gate's `tincture` operation
+  (`invoke_protected`) with the reagent's reference, the function's
+  canonical name and its arguments, which the run takes as its call
+  document (`Prima.Call`).
 
-  A visit's frame (one whose row names a tincture share, `Sanctum.Context`'s
-  `frame.share_id`) invokes its tincture's declared reagents alone: the
-  invoke runs as the share's owner, in the owner's athanor, on the owner's
-  means (`Opus.Tincture`), and its events are heard on the owner's
-  athanor's topic, for the one run this route minted. An action, which
-  runs under the person's own permissions, is refused it.
+  The invoke of a visit's frame (one whose row names a tincture share,
+  `Sanctum.Context`'s `frame.share_id`) runs as the share's owner, in the
+  owner's athanor, on the owner's means (`Opus.Tincture`), and its events
+  are heard on the owner's athanor's topic, for the one run this route
+  minted.
 
   ## A frame's run as it happens
 
@@ -56,22 +52,18 @@ defmodule Emissary.Web.TinctureDataController do
   standing and its own credential suspended or revoked, establishes the
   frame again on such news and before an event once its context is past
   its freshness bound, and ends with the refusal as its last line when
-  the frame no longer stands, while the run goes on to its end. An
-  action is answered once, when the gate has answered.
+  the frame no longer stands, while the run goes on to its end.
 
   A canvas (a tincture that declares the `tincture.canvas` block) invokes
-  no reagent and runs no operation, whatever its declaration names:
-  these routes refuse its frame's credential `forbidden`
-  (`canvas_path_required`). It reads its streams over its own stream
+  no reagent, whatever its declaration names: this route refuses its
+  frame's credential `forbidden` (`canvas_path_required`). It reads its streams over its own stream
   connection alone.
 
   ## Limits
 
   Each request is charged the invocation rate of its frame credential
   (`Emissary.Web.FrameAdmission.charge/1`), refused over its bound with a
-  typed refusal. An action whose arguments name an action, its operation
-  naming it (`Prima.OperationName.call/2`), is refused `invalid_argument`
-  once its frame is known and before it is charged or checked.
+  typed refusal.
 
   Every answer, a refusal included, is the wire's own shape; a refusal
   made here is the request's one recorded decision
@@ -91,11 +83,16 @@ defmodule Emissary.Web.TinctureDataController do
 
   @doc "Call a function of a reagent the tincture declares."
   @spec invoke(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def invoke(conn, _params), do: handle(conn, :invoke)
+  def invoke(conn, _params) do
+    # The run it starts is named here, before the frame's context is
+    # stamped, which copies it (`CyfrWeb.Plugs.CallIdentity.stamp/2`).
+    conn = assign(conn, :execution_id, Prima.UUID7.execution_id())
 
-  @doc "Run a system action the tincture declares."
-  @spec system_action(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def system_action(conn, _params), do: handle(conn, :action)
+    case admit(conn) do
+      {:ok, conn, request, caller} -> dispatch(conn, request, caller)
+      {:error, conn, refusal} -> refuse(conn, refusal)
+    end
+  end
 
   @doc "Upgrade to an app's stream connection."
   @spec socket(Plug.Conn.t(), map()) :: Plug.Conn.t()
@@ -174,28 +171,17 @@ defmodule Emissary.Web.TinctureDataController do
   # Admission
   # ---------------------------------------------------------------------------
 
-  defp handle(conn, kind) do
-    case admit(conn, kind) do
-      {:ok, conn, request, caller} -> dispatch(conn, kind, request, caller)
-      {:error, conn, refusal} -> refuse(conn, refusal)
-    end
-  end
-
-  # In order: the body, who is asking, an action's name taken apart from
-  # its arguments (`Prima.OperationName.call/2`), where it may ask, the
-  # charge, then the declaration. A second action is refused before
-  # anything is charged or checked; the charge follows the caller, so a
-  # frame's undeclared attempts count against it too.
-  defp admit(conn, kind) do
-    with {:ok, request} <- decode(conn, kind),
-         conn = names_run(conn, kind),
+  # In order: the body, who is asking, where it may ask, the charge, then
+  # the declaration. The charge follows the caller, so a frame's undeclared
+  # attempts count against it too.
+  defp admit(conn) do
+    with {:ok, request} <- decode(conn),
          {:ok, caller} <- caller(conn) do
       conn = assign(conn, :context, caller.ctx)
 
-      with {:ok, request} <- named(kind, request),
-           :ok <- placed(caller),
+      with :ok <- placed(caller),
            :ok <- FrameAdmission.charge(caller),
-           :ok <- declared(kind, request, caller) do
+           :ok <- declared(request, caller) do
         {:ok, conn, request, caller}
       else
         {:error, refusal} -> {:error, conn, refusal}
@@ -205,15 +191,8 @@ defmodule Emissary.Web.TinctureDataController do
     end
   end
 
-  # A frame's invoke names the run it starts: the id is minted here,
-  # before the frame's context is stamped, which copies it
-  # (`CyfrWeb.Plugs.CallIdentity.stamp/2`). An action names none, so its
-  # context carries none.
-  defp names_run(conn, :invoke), do: assign(conn, :execution_id, Prima.UUID7.execution_id())
-  defp names_run(conn, :action), do: conn
-
-  defp decode(conn, kind) do
-    case TinctureWire.decode_request(kind, conn.body_params) do
+  defp decode(conn) do
+    case TinctureWire.decode_request(conn.body_params) do
       {:ok, request} -> {:ok, request}
       {:error, sentence} -> {:error, Prima.Refusal.classify({:invalid_argument, sentence})}
     end
@@ -256,16 +235,7 @@ defmodule Emissary.Web.TinctureDataController do
     end
   end
 
-  # A canvas invokes and runs nothing: its frame reaches no route here.
-  defp named(:action, %{operation: operation, args: args} = request) do
-    case Prima.OperationName.call(operation, args) do
-      {:ok, call} -> {:ok, Map.put(request, :call, call)}
-      {:error, reason} -> {:error, Prima.Refusal.classify(reason)}
-    end
-  end
-
-  defp named(_kind, request), do: {:ok, request}
-
+  # A canvas invokes nothing: its frame reaches no route here.
   defp placed(%{declaration: declaration}) do
     if FrameAdmission.canvas?(declaration),
       do: {:error, FrameAdmission.canvas_path_required()},
@@ -276,27 +246,18 @@ defmodule Emissary.Web.TinctureDataController do
   # The tincture's declaration
   # ---------------------------------------------------------------------------
 
-  defp declared(:invoke, %{ref: ref}, %{manifest: manifest}) do
-    if Compendium.tincture_invokes?(manifest, ref),
-      do: :ok,
-      else: {:error, Prima.Refusal.undeclared(:reagent)}
-  end
-
-  defp declared(:action, _request, %{ctx: %Context{frame: %{share_id: share}}})
-       when is_binary(share),
-       do: {:error, Prima.Refusal.undeclared(:action)}
-
-  defp declared(:action, %{operation: operation}, %{declaration: declaration}) do
-    if operation in declaration.actions,
-      do: :ok,
-      else: {:error, Prima.Refusal.undeclared(:action)}
+  defp declared(%{ref: ref}, %{manifest: manifest}) do
+    case Compendium.tincture_named(manifest, ref) do
+      {:ok, _named} -> :ok
+      :error -> {:error, Prima.Refusal.undeclared(:reagent)}
+    end
   end
 
   # ---------------------------------------------------------------------------
   # Dispatch
   # ---------------------------------------------------------------------------
 
-  defp dispatch(conn, :invoke, request, caller) do
+  defp dispatch(conn, request, caller) do
     %{publisher: publisher, name: name} = caller.tincture
 
     run(conn, caller, %{
@@ -308,21 +269,6 @@ defmodule Emissary.Web.TinctureDataController do
       "args" => request.args
     })
   end
-
-  defp dispatch(conn, :action, %{call: {tool, args}}, caller),
-    do: call(conn, caller.ctx, tool, args)
-
-  # The gate authorizes, casts and records the call under the request's
-  # own call id; its refusal is its row.
-  defp call(conn, ctx, tool, args) do
-    case gate(ctx, tool, args) do
-      {:ok, result} -> json(conn, TinctureWire.result(result))
-      {:error, reason} -> refused_by_gate(conn, reason)
-    end
-  end
-
-  defp gate(ctx, tool, args),
-    do: Sanctum.Gate.call_external(tool, ctx, args, call_id: ctx.call_id)
 
   # ---------------------------------------------------------------------------
   # A frame's invoke: its run as it happens
@@ -382,7 +328,9 @@ defmodule Emissary.Web.TinctureDataController do
 
     task =
       Task.Supervisor.async_nolink(Emissary.Web.TaskSupervisor, fn ->
-        gate(ctx, "tincture", args)
+        # The gate authorizes, casts and records the call under the
+        # request's own call id; its refusal is its row.
+        Sanctum.Gate.call_external("tincture", ctx, args, call_id: ctx.call_id)
       end)
 
     stream = %{stream | task: task}

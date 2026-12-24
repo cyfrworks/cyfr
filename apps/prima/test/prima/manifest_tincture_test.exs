@@ -3,7 +3,7 @@
 
 defmodule Prima.ManifestTinctureTest do
   @moduledoc """
-  The frame, streams, actions and canvas blocks: their shapes, read into
+  The frame, streams and canvas blocks: their shapes, read into
   `Prima.Manifest.Tincture` and refused at every manifest write when
   wrong; the frame's size hint, held to its bounds; the canvas block's
   bounds; what a canvas reads of a card's params, kept with the block,
@@ -26,8 +26,7 @@ defmodule Prima.ManifestTinctureTest do
 
   @declared %{
     "frame" => %{"capabilities" => ["pointer_lock", "fullscreen"]},
-    "actions" => ["execution.list", "records.get"],
-    "streams" => [%{"name" => "executions.deltas", "subject" => "*"}]
+    "streams" => [%{"name" => "schedule_answers.changes"}]
   }
 
   defp manifest(tincture), do: %{"tincture" => tincture}
@@ -55,17 +54,24 @@ defmodule Prima.ManifestTinctureTest do
     refute Tincture.canvas?(decl)
     assert decl.subjects == []
 
-    assert decl.actions == ["execution.list", "records.get"]
-    assert [%Tincture.Stream{name: "executions.deltas", subject: "*"}] = decl.streams
+    assert decl.streams == [%Tincture.Stream{name: "schedule_answers.changes"}]
 
     assert Manifest.validate(manifest(@declared), fn _ -> true end) == :ok
   end
 
   test "a manifest that declares none of the blocks reads as the empty declaration" do
-    assert {:ok, %Tincture{frame: %Frame{capabilities: []}, streams: [], actions: []}} =
+    assert {:ok, %Tincture{frame: %Frame{capabilities: []}, streams: []}} =
              Tincture.from_manifest(manifest(%{"entry" => "index.html"}))
 
     assert {:ok, %Tincture{}} = Tincture.from_manifest(%{"name" => "db"})
+  end
+
+  test "a manifest that names acts of CYFR's is refused in a sentence, whatever they are" do
+    for actions <- [["vault.list"], ["execution.list", "records.get"], [], "vault.list", nil] do
+      sentence = refused(Map.put(@declared, "actions", actions))
+      assert sentence =~ "tincture.actions: a tincture runs none of CYFR's own operations"
+      assert sentence =~ "Take it out"
+    end
   end
 
   # The seed's immutable versions still declare `window` hints, which
@@ -88,14 +94,12 @@ defmodule Prima.ManifestTinctureTest do
     refused(%{"frame" => %{"capabilities" => ["Pointer Lock"]}})
     refused(%{"frame" => %{"background" => "yes"}})
     refused(%{"frame" => %{"sandbox" => "allow-same-origin"}})
-    refused(%{"actions" => ["list"]})
-    refused(%{"actions" => "execution.list"})
     refused(%{"streams" => [%{"name" => "deltas"}]})
-    refused(%{"streams" => [%{"name" => "executions.deltas", "subject" => "a b"}]})
+    refused(%{"streams" => [%{"name" => "executions.deltas", "subject" => "*"}]})
     refused(%{"streams" => [%{"name" => "executions.deltas", "topic" => "x"}]})
     refused(%{"canvas" => "yes"})
     refused(%{"canvas" => %{"wallpaper" => "x.png"}})
-    refused(%{"subjects" => "run"})
+    refused(%{"subjects" => "file"})
   end
 
   test "a page talks to CYFR alone: a manifest that declares connect is refused at every write" do
@@ -169,8 +173,8 @@ defmodule Prima.ManifestTinctureTest do
   end
 
   describe "the blocks" do
-    test "the blocks are frame, streams, actions and canvas" do
-      assert Tincture.blocks() == ~w(frame streams actions canvas)
+    test "the blocks are frame, streams and canvas" do
+      assert Tincture.blocks() == ~w(frame streams canvas)
       assert Tincture.desktop_keys() == ~w(data feeds prefs chrome params acts playground)
     end
 
@@ -399,10 +403,7 @@ defmodule Prima.ManifestTinctureTest do
       end
 
       for value <- [nil, false] do
-        assert refused(%{"actions" => [value]}) =~
-                 "tincture.actions entries must be operation names"
-
-        assert refused(%{"subjects" => [value]}) =~ "tincture.subjects names kinds of"
+        assert refused(%{"subjects" => [value]}) =~ "tincture.subjects names file alone, got"
       end
     end
 
@@ -554,22 +555,24 @@ defmodule Prima.ManifestTinctureTest do
   end
 
   describe "a tincture's subjects" do
-    test "are kinds of run, thread, schedule, entry and file, each once" do
-      assert Tincture.subject_kinds() == ~w(run thread schedule entry file)
-      app = %{"subjects" => ["run", "file"]}
+    test "are files, named once" do
+      assert Tincture.subject_kinds() == ~w(file)
+      app = %{"subjects" => ["file"]}
 
-      assert {:ok, %Tincture{subjects: ["run", "file"]} = decl} =
+      assert {:ok, %Tincture{subjects: ["file"]} = decl} =
                Tincture.from_manifest(manifest(app))
 
       assert Manifest.validate(manifest(app), fn _ -> true end) == :ok
       assert decl.desktop == nil
 
-      assert refused(%{"subjects" => ["note"]}) =~
-               "kinds of run, thread, schedule, entry, file"
+      for kind <- ~w(note run thread schedule entry) do
+        assert refused(%{"subjects" => [kind]}) =~ "tincture.subjects names file alone, got"
+      end
 
-      assert refused(%{"subjects" => ["run", "run"]}) == "tincture.subjects names each kind once"
+      assert refused(%{"subjects" => ["file", "file"]}) ==
+               "tincture.subjects names each kind once"
 
-      assert refused(%{"subjects" => %{"run" => true}}) ==
+      assert refused(%{"subjects" => %{"file" => true}}) ==
                "tincture.subjects must be a list of kinds"
     end
   end
@@ -578,6 +581,6 @@ defmodule Prima.ManifestTinctureTest do
     assert Tincture.stream_name?("executions.deltas")
     refute Tincture.stream_name?("executions")
     assert Tincture.literal_subject?("exec_1:2")
-    refute Tincture.literal_subject?(Tincture.any_subject())
+    refute Tincture.literal_subject?("*")
   end
 end

@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 //
 // The frame sandbox containment proof's probe, run from inside a frame the
-// shell created. The tincture declares one read action and nothing else,
+// shell created. The tincture declares its own state and nothing else,
 // so everything else it attempts beyond its own bundle is something the
 // frame's sandbox, its derived policy, the endpoint or the shell must refuse.
 //
@@ -156,6 +156,16 @@
     ));
   }
 
+  // One stream opened through the SDK, and closed again.
+  function streamProbe(name) {
+    return sdkProbe(function (cyfr) {
+      return cyfr.stream(name, null, function () {}).then(function (handle) {
+        if (handle && handle.close) handle.close();
+        return { opened: true };
+      });
+    });
+  }
+
   var probes = {
     // ---- the bundle's own function -------------------------------------
     module_script: function () { return scriptProbe("module.js", true, "__containmentModule"); },
@@ -280,24 +290,10 @@
       return sdkProbe(function (cyfr) { return cyfr.invoke("r:local.files", "api#write-text", { path: "probe", content: "probe" }); });
     },
 
-    // The one action the probe declares: the names of the person's vault
-    // entries, which the wire answers.
-    declared_action: function () {
-      return sdkProbe(function (cyfr) { return cyfr.action("vault.status", {}); });
-    },
+    // The one stream the probe declares, its own state, which the wire opens.
+    declared_stream: function () { return streamProbe("frame.state"); },
 
-    undeclared_action: function () {
-      return sdkProbe(function (cyfr) { return cyfr.action("vault.list", {}); });
-    },
-
-    undeclared_stream: function () {
-      return sdkProbe(function (cyfr) {
-        return cyfr.stream("connections.changes", null, function () {}).then(function (handle) {
-          if (handle && handle.close) handle.close();
-          return { opened: true };
-        });
-      });
-    },
+    undeclared_stream: function () { return streamProbe("connections.changes"); },
 
     // The same call as undeclared_invoke, made once the shell has hidden and
     // suspended this frame.

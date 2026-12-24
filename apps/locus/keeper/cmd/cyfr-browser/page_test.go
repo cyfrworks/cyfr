@@ -1360,7 +1360,7 @@ func TestCallsArePassedUpOnlyFromThePutsDocuments(t *testing.T) {
 
 	id := r.f.pause("S1", "POST", reservedOrigin+"/_f/v1/invoke", "M1", true, `{"ref":"local.counter:0.1.0"}`)
 	call := r.h.take(isCall, "the page's call")
-	if !jsonEqual(call, `{"t":"call","id":1,"win":"thr_01","put":1,"op":"invoke","body":"eyJyZWYiOiJsb2NhbC5jb3VudGVyOjAuMS4wIn0="}`) {
+	if !jsonEqual(call, `{"t":"call","id":1,"win":"thr_01","put":1,"body":"eyJyZWYiOiJsb2NhbC5jb3VudGVyOjAuMS4wIn0="}`) {
 		t.Fatalf("the page's call went up as %v", call)
 	}
 	r.f.none("a call before its answer")
@@ -1375,8 +1375,8 @@ func TestCallsArePassedUpOnlyFromThePutsDocuments(t *testing.T) {
 	r.f.frame("S1", "F2", "M1", reservedOrigin)
 	r.f.frame("S1", "F3", "M1", "://")
 	r.f.frame("S1", "F4", "F3", "https://example.com")
-	r.f.pause("S1", "POST", reservedOrigin+"/_f/v1/action", "F2", true, `{"from":"frame"}`)
-	if call := r.h.take(isCall, "the frame's call"); call["op"] != "action" || bodyOf(call) != `{"from":"frame"}` || call["id"] != float64(2) {
+	r.f.pause("S1", "POST", reservedOrigin+"/_f/v1/invoke", "F2", true, `{"from":"frame"}`)
+	if call := r.h.take(isCall, "the frame's call"); bodyOf(call) != `{"from":"frame"}` || call["id"] != float64(2) {
 		t.Fatalf("the frame of the reserved origin's call went up as %v", call)
 	}
 	for _, c := range []struct {
@@ -1731,7 +1731,7 @@ func TestANavigationToACallPathIsNoCall(t *testing.T) {
 		what, kind, method, path, frame string
 	}{
 		{"a form submitted into a frame of the put", "Document", "POST", "/_f/v1/invoke", "F2"},
-		{"a form submitted into the page", "Document", "POST", "/_f/v1/action", "M1"},
+		{"a form submitted into the page", "Document", "POST", "/_f/v1/invoke", "M1"},
 		{"a navigation of a frame to a call path", "Document", "GET", "/_f/v1/invoke", "F2"},
 		{"a beacon", "Ping", "POST", "/_f/v1/invoke", "M1"},
 	} {
@@ -1970,18 +1970,18 @@ func TestACallNamesThePutItsDocumentBelongsTo(t *testing.T) {
 
 	first := start(1, testRoot+"/first")
 	r.f.commitOnly("S1", reservedOrigin+testRoot+"/first", "L"+first.request)
-	if m := call("the first put's call before its load"); !jsonEqual(m, `{"t":"call","id":1,"win":"thr_01","put":1,"op":"invoke","body":"e30="}`) {
+	if m := call("the first put's call before its load"); !jsonEqual(m, `{"t":"call","id":1,"win":"thr_01","put":1,"body":"e30="}`) {
 		t.Fatalf("a call of the first put's document before its load went up as %v", m)
 	}
 	unanswered(1)
 	load(1, testRoot+"/first", first)
 
 	second := start(2, testRoot)
-	if m := call("the earlier put's call while another is shown"); !jsonEqual(m, `{"t":"call","id":2,"win":"thr_01","put":1,"op":"invoke","body":"e30="}`) {
+	if m := call("the earlier put's call while another is shown"); !jsonEqual(m, `{"t":"call","id":2,"win":"thr_01","put":1,"body":"e30="}`) {
 		t.Fatalf("a call of the earlier put's document while the next put loads went up as %v", m)
 	}
 	r.f.commitOnly("S1", reservedOrigin+testRoot, "L"+second.request)
-	if m := call("the new put's call before its load"); !jsonEqual(m, `{"t":"call","id":3,"win":"thr_01","put":2,"op":"invoke","body":"e30="}`) {
+	if m := call("the new put's call before its load"); !jsonEqual(m, `{"t":"call","id":3,"win":"thr_01","put":2,"body":"e30="}`) {
 		t.Fatalf("a call of the new put's document before its load went up as %v", m)
 	}
 	unanswered(2)
@@ -2230,7 +2230,7 @@ func TestACallGoesUpForTheDocumentThatMadeIt(t *testing.T) {
 			t.Errorf("the put answered %v", err)
 		}
 		r.f.pause("S1", "POST", callPath, "M1", true, `{"from":"page"}`)
-		if m := r.h.take(isCall, "the committed document's call"); !jsonEqual(m, `{"t":"call","id":1,"win":"thr_01","put":2,"op":"invoke","body":"eyJmcm9tIjoicGFnZSJ9"}`) {
+		if m := r.h.take(isCall, "the committed document's call"); !jsonEqual(m, `{"t":"call","id":1,"win":"thr_01","put":2,"body":"eyJmcm9tIjoicGFnZSJ9"}`) {
 			t.Errorf("the committed document's call went up as %v", m)
 		}
 		r.h.quiet(isCall, "a call went up twice")

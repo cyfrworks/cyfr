@@ -576,7 +576,7 @@ defmodule Opus.Schedules.ProviderTest do
 
       for {action, entry, receipt} <- [
             {"create", "schedule", &Provider.described_create/3},
-            {"delete", "receipt", &Provider.described_delete/3}
+            {"delete", "receipt", &Provider.described_live/3}
           ] do
         op = Enum.find(tool.operations, &(&1.action == action))
         least = %{Prima.Operation.example_answer(op, entry, :least) | schedule_id: id}
@@ -1652,10 +1652,6 @@ defmodule Opus.Schedules.ProviderTest do
         assert said =~ "definition"
       end
 
-      # The declaration refuses it before any handler, whoever calls.
-      assert {:error, {:invalid_argument, "Missing required field: definition"}} =
-               cast(%{"action" => "update", "schedule_id" => id, "name" => "renamed"})
-
       assert {:ok, %{name: "carries", definition: ^read}} =
                Provider.handle("schedule", ctx, %{"action" => "get", "schedule_id" => id})
     end
@@ -1719,8 +1715,8 @@ defmodule Opus.Schedules.ProviderTest do
                })
     end
 
-    test "a tincture's request for a schedule that names no time, or no input it can run, " <>
-           "is refused before the person is asked",
+    test "a schedule asked for that names no time, or no input it can run, is refused before " <>
+           "the person is asked",
          %{ctx: ctx} do
       base = %{
         "name" => "requested",
@@ -1737,11 +1733,11 @@ defmodule Opus.Schedules.ProviderTest do
             Map.put(base, "missed_runs", "catch_up")
           ] do
         assert {:error, {:invalid_argument, _}} =
-                 heard(Compendium.desktop_request(ctx, "schedule.create", args)),
+                 heard(Sanctum.Catalog.describe(ctx, "schedule.create", args)),
                inspect(args)
       end
 
-      assert {:ok, {:asks, _ask}} = Compendium.desktop_request(ctx, "schedule.create", base)
+      assert {:ok, _described} = Sanctum.Catalog.describe(ctx, "schedule.create", base)
     end
 
     test "a delete and a feed's removal are described by their owner, named, and answer what went",
@@ -1885,6 +1881,205 @@ defmodule Opus.Schedules.ProviderTest do
       assert %{schedule_id: ^id, name: "evening"} = answer
     end
 
+    # The one description of the acts on a live schedule: which one, what it
+    # runs once the act is done, and the definition the act is held to.
+    test "a change, a pause, a resume and a delete show what the schedule then runs, and take it " <>
+           "as it was shown",
+         %{ctx: ctx} do
+      {:ok, _entry} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{name: "second", version: "1.0.0", description: "A second"},
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
+
+      input = %{"function" => "api#run", "args" => %{"city" => "Paris"}}
+      args = Map.put(schedule_args("weather"), "input", input)
+      {:ok, %{schedule_id: id, definition: read}} = Provider.handle("schedule", ctx, args)
+
+      described = fn action, args ->
+        args = Map.put(args, "schedule_id", "weather")
+        assert {:ok, described} = Sanctum.Catalog.describe(ctx, "schedule." <> action, args)
+        assert described.takes == %{"schedule_id" => id, "definition" => read}
+        assert %{"schedule" => "weather", "runs" => [runs, called, time]} = described.details
+        assert Jason.decode!(called) == input
+        {runs, time}
+      end
+
+      for action <- ~w(pause resume delete),
+          do: assert(described.(action, %{}) == {"r:local.test:1.0.0", "0 * * * * (cron, UTC)"})
+
+      # What a change leaves as it is is said with what it changes.
+      for {change, runs} <- [
+            {%{"reference" => "r:local.second"}, {"r:local.second", "0 * * * * (cron, UTC)"}},
+            {%{"cron_expression" => "0 9 * * *"},
+             {"r:local.test:1.0.0", "0 9 * * * (cron, UTC)"}},
+            {%{"name" => "forecast"}, {"r:local.test:1.0.0", "0 * * * * (cron, UTC)"}}
+          ],
+          do: assert(described.("update", change) == runs)
+    end
+
+    # The four acts' one comparison, in the write's own transaction.
+    test "a change, a pause, a resume and a delete of a schedule that moved since it was read are " <>
+           "refused and touch nothing, also when it moved after they found it",
+         %{ctx: ctx} do
+      acts = [
+        {"update", %{"name" => "mine"}, "active"},
+        {"pause", %{}, "active"},
+        {"resume", %{}, "paused"},
+        {"delete", %{}, "active"}
+      ]
+
+      for {action, args, status} <- acts, moved <- [:before, :between] do
+        name = "#{action}-#{moved}"
+        {:ok, %{schedule_id: id}} = Provider.handle("schedule", ctx, schedule_args(name))
+        actor = Context.actor(ctx)
+        {:ok, _} = Arca.CronSchedule.update(actor, id, %{status: status})
+        read = read!(ctx, id)
+
+        move = fn ->
+          {:ok, _} = Arca.CronSchedule.update(actor, id, %{name: name <> "-2"})
+        end
+
+        if moved == :before, do: move.(), else: race(move)
+
+        act = Map.merge(args, %{"action" => action, "schedule_id" => id, "definition" => read})
+        assert {:error, :schedule_changed} = Provider.handle("schedule", ctx, act), name
+
+        assert {:ok, %{status: ^status, name: now}} = Arca.CronSchedule.get(actor, id)
+        assert now == name <> "-2"
+      end
+    end
+
+    # A person asks for a time, the minute it is set for is what every
+    # surface says of it.
+    test "one time asked for is described, bound and kept as the minute it runs at, to set and " <>
+           "to change",
+         %{ctx: ctx} do
+      day = DateTime.utc_now() |> DateTime.add(1, :day) |> DateTime.truncate(:second)
+      asked = DateTime.to_iso8601(%{day | second: 15})
+      minute = DateTime.add(%{day | second: 0}, 60, :second)
+      words = Calendar.strftime(minute, "once, %Y-%m-%d %H:%M UTC")
+
+      create =
+        schedule_args("once") |> Map.drop(["action", "cron_expression"]) |> Map.put("at", asked)
+
+      assert {:ok, %{details: %{"time" => ^words}, takes: %{"at" => bound}}} =
+               Sanctum.Catalog.describe(ctx, "schedule.create", create)
+
+      assert bound == DateTime.to_iso8601(minute)
+
+      {:ok, %{schedule_id: id, next_run_at: kept}} =
+        Provider.handle(
+          "schedule",
+          ctx,
+          Map.merge(create, %{"action" => "create", "at" => bound})
+        )
+
+      assert {:ok, ^minute, 0} =
+               with(
+                 {:ok, at, z} <- DateTime.from_iso8601(kept),
+                 do: {:ok, DateTime.truncate(at, :second), z}
+               )
+
+      {:ok, %{schedule_id: other}} = Provider.handle("schedule", ctx, schedule_args("hourly"))
+
+      assert {:ok,
+              %{
+                details: %{"time" => ^words, "runs" => [_reagent, _input, ^words]},
+                takes: %{"at" => ^bound}
+              }} =
+               Sanctum.Catalog.describe(ctx, "schedule.update", %{
+                 "schedule_id" => other,
+                 "at" => asked
+               })
+
+      # Paused past its time, it runs as it is resumed, and says so.
+      actor = Context.actor(ctx)
+      past = DateTime.add(DateTime.utc_now(), -60, :second)
+      {:ok, _} = Arca.CronSchedule.update(actor, id, %{status: "paused", next_run_at: past})
+
+      assert {:ok, %{details: %{"runs" => [_, _, "once, as soon as it is resumed"]}}} =
+               Sanctum.Catalog.describe(ctx, "schedule.resume", %{"schedule_id" => id})
+    end
+
+    # The two minutes are a year apart, and their cron expression is one.
+    test "one time a year after the minute a paused schedule missed is another time: the row " <>
+           "keeps the one the card shows",
+         %{ctx: ctx} do
+      actor = Context.actor(ctx)
+      missed = %{DateTime.add(DateTime.utc_now(), -1, :day) | second: 0, microsecond: {0, 6}}
+      next = DateTime.shift(missed, year: 1)
+
+      {:ok, %{schedule_id: id}} =
+        Provider.handle("schedule", ctx, schedule_args("yearly"))
+
+      {:ok, _} =
+        Arca.CronSchedule.update(actor, id, %{
+          status: "paused",
+          once: true,
+          cron_expression: "#{missed.minute} #{missed.hour} #{missed.day} #{missed.month} *",
+          next_run_at: missed
+        })
+
+      asked = %{"schedule_id" => id, "at" => DateTime.to_iso8601(next)}
+
+      assert {:ok, %{details: %{"time" => shown}, takes: takes}} =
+               Sanctum.Catalog.describe(ctx, "schedule.update", asked)
+
+      assert shown == Calendar.strftime(next, "once, %Y-%m-%d %H:%M UTC")
+      assert {:ok, _} = update!(ctx, id, Map.merge(asked, takes))
+
+      assert {:ok, %{next_run_at: ^next, status: "paused"}} = Arca.CronSchedule.get(actor, id)
+
+      assert {:ok, _} =
+               Provider.handle("schedule", ctx, %{"action" => "resume", "schedule_id" => id})
+
+      assert {:ok, %{next_run_at: ^next, status: "active"}} = Arca.CronSchedule.get(actor, id)
+    end
+
+    test "a change's request is refused before the card by the change's own checks", %{ctx: ctx} do
+      {:ok, %{schedule_id: id, definition: read}} =
+        Provider.handle("schedule", ctx, schedule_args("checked"))
+
+      for change <- [
+            %{"cron_expression" => "weekdays"},
+            %{"at" => "tomorrow"},
+            %{"name" => "sched_mine"},
+            %{"name" => " "},
+            %{"input" => %{"function" => "api#run"}},
+            %{"input" => %{"function" => "api#nothing", "args" => %{}}},
+            %{"missed_runs" => "catch_up"},
+            %{"reference" => "r:local.missing:1.0.0"},
+            %{"reference" => "agent:local.nobody"}
+          ] do
+        args = Map.merge(change, %{"schedule_id" => id, "definition" => read})
+
+        assert {:error, _} =
+                 refused = Provider.handle("schedule", ctx, Map.put(args, "action", "update")),
+               inspect(change)
+
+        assert Sanctum.Catalog.describe(ctx, "schedule.update", args) == refused, inspect(change)
+      end
+    end
+
+    test "a rename to a name another schedule holds is refused as a create under it is, and " <>
+           "changes nothing",
+         %{ctx: ctx} do
+      {:ok, _} = Provider.handle("schedule", ctx, schedule_args("taken"))
+
+      {:ok, %{schedule_id: id, definition: read}} =
+        Provider.handle("schedule", ctx, schedule_args("free"))
+
+      assert {:error, %Prima.Refusal{class: :conflict, message: said}} =
+               refused = Provider.handle("schedule", ctx, schedule_args("taken"))
+
+      assert said =~ "a live schedule is named taken"
+      assert update!(ctx, id, %{"name" => "taken", "definition" => read}) == refused
+      assert read!(ctx, id) == read
+    end
+
     test "a list refuses a limit below one and an offset below zero" do
       for args <- [%{"limit" => 0}, %{"limit" => -1}, %{"limit" => -2}, %{"offset" => -1}] do
         assert {:error, {:invalid_argument, _}} = cast(Map.put(args, "action", "list")),
@@ -1903,18 +2098,14 @@ defmodule Opus.Schedules.ProviderTest do
 
       for args <- [
             Map.put(base, "name", "sched_reserved"),
+            Map.put(base, "name", " "),
             Map.put(base, "reference", "r:local.missing:1.0.0")
           ] do
         assert {:error, _} =
                  refused = Provider.handle("schedule", ctx, Map.put(args, "action", "create"))
 
-        assert ^refused = Compendium.desktop_request(ctx, "schedule.create", args), inspect(args)
+        assert ^refused = Sanctum.Catalog.describe(ctx, "schedule.create", args), inspect(args)
       end
-
-      # The request is held to what the gate makes of the same arguments:
-      # a whole number written 3.0 is 3 by both roads.
-      whole = Map.merge(base, %{"missed_runs" => "catch_up", "catch_up_limit" => 3.0})
-      assert {:ok, {:asks, _}} = Compendium.desktop_request(ctx, "schedule.create", whole)
     end
   end
 
@@ -1967,7 +2158,8 @@ defmodule Opus.Schedules.ProviderTest do
   end
 
   defp race(action) do
-    id = make_ref()
+    id = {:race, self()}
+    :telemetry.detach(id)
 
     :ok =
       :telemetry.attach(id, [:arca, :repo, :query], &__MODULE__.interleave/4, {self(), action})

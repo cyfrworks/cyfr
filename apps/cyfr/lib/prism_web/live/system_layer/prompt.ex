@@ -20,7 +20,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
       (`PrismWeb.VaultKey.default_field/0` when absent), created through `vault.create` as an `api_key`
       entry with the destination and disclosure the person enters in the
       prompt's form. A frame's own ask names `asker`, that frame
-      (`asker?/1`), which the prompt's title and sentence name;
+      (`asker?/1`), which the prompt names, by its reference too;
     * `:share` — the sharing sheet (`PrismWeb.SystemLayer.Share`), under
       the action `:credential_sharing`: exactly one source, `entry_id`,
       the person's own vault entry it shares, or `tincture`, the
@@ -35,7 +35,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
       `share.create`. While it is shown the layer keeps the
       sheet's choice on it as `choice` (`Share.choice/2`); an arriving
       prompt carrying one is refused, so a choice ends with its prompt;
-    * `:request` — a frame's request of one of the person's own acts,
+    * `:request` — a frame's request about a schedule,
       under the action `:approval`: `operation`, its name (`tool.action`),
       and `args`, the call that runs once the person approves it,
       `preview`, the JSON map of the `Prima.Confirmation.Preview` CYFR
@@ -48,7 +48,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
       and tincture its frame's credential row named as it asked, which
       the call runs under (`Sanctum.Context`), `bound`, the names of
       the arguments the operation's owner bound, each one of `args`
-      (`Sanctum.Catalog.describe/3`), which the prompt shows first,
+      (`Sanctum.Catalog.describe/3`), which the prompt shows under Details,
       `described`, the details the owner describes of the call, which
       the prompt shows beside the preview's, and `sentence`, the one the
       owner says of the call under the title, nil for none;
