@@ -227,6 +227,132 @@ func TestAWindowPutAwayIsToldBeforeItGoes(t *testing.T) {
 	r.h.tabsOf("thr_02")
 }
 
+// inFront has target be the tab in front of its window.
+func (f *pageChrome) inFront(target string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.shows[f.windowOf(target)] = target
+}
+
+// reads has Aqua read win, the tab in front of it when front is true, and
+// answers what it was told.
+func (h *pageHost) reads(id int, win string, front bool) string {
+	h.t.Helper()
+	var args map[string]any
+	if front {
+		args = map[string]any{"front": true}
+	}
+	return fmt.Sprint(h.ask(id, win, "read", args))
+}
+
+// While the person's tab is in front, a read of Aqua's own says that another
+// is, and nothing of it; a read of the one in front makes that Aqua's own,
+// where every action goes from then on, until Aqua reads another in front.
+// The tab Aqua left stands, and the page Aqua had put there goes on.
+func TestAquaTakesUpTheTabInFront(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	r.showIn(1, "thr_01")
+	r.shown("thr_01")
+	if got := r.h.reads(2, "thr_01", false); strings.Contains(got, "front") {
+		t.Fatalf("a read of the one tab answered %s", got)
+	}
+	r.f.tabIn("T1", "XC1", "", "about:blank")
+	r.f.commit("C1", "https://example.net/?secret", "Lmine")
+	got := r.h.reads(3, "thr_01", false)
+	if !strings.Contains(got, reservedOrigin) || !strings.Contains(got, anotherInFront) || strings.Contains(got, "example.net") {
+		t.Fatalf("a read behind the person's tab answered %s", got)
+	}
+	if got = r.h.reads(4, "thr_01", true); !strings.Contains(got, "https://example.net/?secret") || strings.Contains(got, "note") {
+		t.Fatalf("a read of the tab in front answered %s", got)
+	}
+	r.h.tabsOf("thr_01", "aqua https://example.net/?secret *")
+	if got = r.h.reads(5, "thr_01", false); !strings.Contains(got, "https://example.net/?secret") || strings.Contains(got, "note") {
+		t.Fatalf("the read after it answered %s", got)
+	}
+	r.h.opens(6, "thr_01", "https://example.org/on")
+	r.h.tabsOf("thr_01", "aqua https://example.org/on *")
+	if a := r.f.answer(r.f.pause("S1", "GET", reservedOrigin+testRoot+"/app.js", "M1", true, "")); a.status != 200 {
+		t.Fatalf("the page Aqua had put in the tab it left was answered %+v", a)
+	}
+
+	r.f.inFront("T1")
+	if got = r.h.reads(7, "thr_01", false); !strings.Contains(got, "https://example.org/on") || !strings.Contains(got, anotherInFront) {
+		t.Fatalf("a read behind the tab Aqua had left answered %s", got)
+	}
+	if got = r.h.reads(8, "thr_01", true); !strings.Contains(got, reservedOrigin+testRoot) {
+		t.Fatalf("a read of the tab Aqua had left answered %s", got)
+	}
+	r.h.ask(9, "thr_01", "close", nil)
+	r.h.tabsOf("thr_01")
+	r.f.mu.Lock()
+	defer r.f.mu.Unlock()
+	if len(r.f.pages) != 0 {
+		t.Fatalf("after Aqua closed its tabs stand %v", r.f.pages)
+	}
+}
+
+// Aqua takes up the person's tab where its own is gone, which an action says,
+// and what it puts there shows as in a tab of its own.
+func TestAquaTakesUpATabWhereItsOwnIsGone(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	r.h.opens(1, "thr_01", "https://example.com/")
+	r.shown("thr_01")
+	r.f.tabIn("T1", "XC1", "", "about:blank")
+	r.f.commit("C1", "https://example.net/mine", "Lmine")
+	r.h.ask(2, "thr_01", "close", nil)
+	r.h.tabsOf("thr_01", "person https://example.net/mine *")
+	if got := r.h.reads(3, "thr_01", false); !strings.Contains(got, "no_window") || !strings.Contains(got, "read with front: true") {
+		t.Fatalf("a read where Aqua has no tab answered %s", got)
+	}
+	if got := r.h.reads(4, "thr_01", true); !strings.Contains(got, "https://example.net/mine") {
+		t.Fatalf("a read of the tab in front answered %s", got)
+	}
+	r.showIn(5, "thr_01")
+	if a := r.f.answer(r.f.pause("C1", "GET", reservedOrigin+testRoot+"/app.js", "MC1", true, "")); a.status != 200 {
+		t.Fatalf("a file of the page Aqua put in the tab it took was answered %+v", a)
+	}
+}
+
+// A tab that cannot be read stays the person's, and one that shows a box as
+// it is read is Aqua's, who answers the box.
+func TestATabThatIsNotReadIsNotTaken(t *testing.T) {
+	r := newPageRig(t)
+	defer r.close()
+	r.h.opens(1, "thr_01", "https://example.com/")
+	r.shown("thr_01")
+	r.f.tabIn("T1", "XC1", "", "about:blank")
+	r.f.commit("C1", "https://example.net/mine", "Lmine")
+	r.f.mu.Lock()
+	r.f.historyError = true
+	r.f.mu.Unlock()
+	if got := r.h.reads(2, "thr_01", true); !strings.Contains(got, "failed") {
+		t.Fatalf("a read Chrome refused answered %s", got)
+	}
+	r.f.mu.Lock()
+	r.f.historyError = false
+	r.f.stuck["C1"] = true
+	r.f.mu.Unlock()
+	r.h.tabsOf("thr_01", "aqua https://example.com/", "person https://example.net/mine *")
+	if got := r.h.reads(3, "thr_01", false); !strings.Contains(got, "https://example.com/") {
+		t.Fatalf("Aqua's own tab was read as %s", got)
+	}
+	r.h.send(map[string]any{"t": "req", "id": 4, "win": "thr_01", "op": "read", "args": map[string]any{"front": true}})
+	within(t, func() bool { r.b.mu.Lock(); defer r.b.mu.Unlock(); return r.b.taken["C1"] != nil }, "the tab to be read")
+	r.f.box("C1", "confirm", "Leave?")
+	if got := fmt.Sprint(r.h.response(4)); !strings.Contains(got, "dialog") {
+		t.Fatalf("a read of a tab that shows a box answered %s", got)
+	}
+	r.h.tabsOf("thr_01", "page https://example.com/", "aqua https://example.net/mine *")
+	if got := r.h.ask(5, "thr_01", "key", map[string]any{"key": "Enter"}); got["ok"] == nil {
+		t.Fatalf("the key that answers the box answered %v", got)
+	}
+	if boxed := <-r.f.boxed; !strings.HasPrefix(boxed, "C1 ") {
+		t.Fatalf("the box answered was %s", boxed)
+	}
+}
+
 // A window whose page crashed is not told as closed on purpose, so what was
 // told of it last stands.
 func TestACrashedWindowIsNoCloseOnPurpose(t *testing.T) {

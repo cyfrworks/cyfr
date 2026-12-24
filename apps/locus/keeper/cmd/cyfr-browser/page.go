@@ -439,16 +439,19 @@ func (b *browser) interceptOn(ctx context.Context, session string) error {
 // serveSession answers what is paused on session, one of window w's, in
 // the order Chrome reports it beside its frames' navigations, until the
 // session ends; then it gives up the session's calls and ends the
-// sessions it attached. target is the page the session is of or in.
+// sessions it attached. target is the page the session is of or in. The
+// session of a tab Aqua took is served as its window's from then on (tabs.go).
 func (b *browser) serveSession(w *window, session, target, kind string, events *watch) {
 	children := map[string]bool{}
 	defer func() {
+		w, _ := b.servedAs(session, w, kind)
 		b.c.unwatch(events)
 		for child := range children {
 			b.c.detach(child)
 		}
 		w.unboxed(session)
 		b.sessionEnded(w, session)
+		b.untake(session)
 		b.pages <- pageEvent{session: session}
 	}()
 	for {
@@ -456,6 +459,7 @@ func (b *browser) serveSession(w *window, session, target, kind string, events *
 		if err != nil {
 			return
 		}
+		w, kind := b.servedAs(session, w, kind)
 		switch ev.method {
 		case "Fetch.requestPaused":
 			b.paused(w, session, kind, ev.params)

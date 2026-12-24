@@ -426,6 +426,23 @@ defmodule Opus.BrowserTest do
       assert_receive {:driver, :req, _s, %{"op" => "close", "win" => ^win, "args" => %{}}}
     end
 
+    # The driver answers it (tabs_test.go): what it says reaches Aqua, and
+    # what Aqua asks of a read reaches it.
+    test "a read says that another tab is in front, and goes on in that one when asked",
+         %{ctx: ctx, lineage: lineage} = context do
+      win = lineage["thread_id"]
+      said = "Another tab is in front."
+      page = %{"url" => "https://example.com/", "title" => "T", "text" => "Some text."}
+      answers(context, "read", {:ok, Map.put(page, "note", said)})
+
+      assert {:ok, %{note: ^said}} = call(ctx, lineage, "read")
+      assert_receive {:driver, :req, _s, %{"op" => "read", "win" => ^win, "args" => args}}
+      assert args == %{}
+
+      assert {:ok, _read} = call(ctx, lineage, "read", %{"front" => true})
+      assert_receive {:driver, :req, _s, %{"op" => "read", "args" => %{"front" => true}}}
+    end
+
     test "read answers the page as text in parts, read on from the next an answer gave",
          %{ctx: ctx, lineage: lineage} = context do
       text = String.duplicate("é", 100_000)

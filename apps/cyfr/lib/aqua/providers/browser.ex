@@ -10,7 +10,8 @@ defmodule Aqua.Providers.Browser do
   ## Aqua's actions
 
   `open` (an http or https address), `read` (the page as text, each
-  element Aqua can act on marked with its ref), `click` and `type` (an
+  element Aqua can act on marked with its ref; with `front`, that of the
+  tab in front, which is Aqua's own from then on), `click` and `type` (an
   element by its ref), `key` (one named key), `page` (below),
   `screenshot` and `close`. They run in a
   turn's chain and nowhere else (`planes: [:in_chain]`), only for a
@@ -103,7 +104,7 @@ defmodule Aqua.Providers.Browser do
   # What each action hands the driver of its arguments.
   @driver_args %{
     "open" => ["url"],
-    "read" => [],
+    "read" => ["front"],
     "click" => ["ref"],
     "type" => ["ref", "text"],
     "key" => ["key"],
@@ -135,10 +136,12 @@ defmodule Aqua.Providers.Browser do
         description: "click, type: the element's ref, as read marks it"
       )
 
-    # What an answer says of a window made again, until Aqua has seen it.
+    # What an answer says of a window made again, until Aqua has seen it, and
+    # a read of another tab in front.
     note =
       Arg.new("note", :string,
-        description: "That the window had closed and has opened again, until it has been read"
+        description:
+          "That the window had closed and has opened again, until it has been read; from read, that another tab is in front"
       )
 
     # What open, click and a shown page answer: where the window stands.
@@ -185,6 +188,10 @@ defmodule Aqua.Providers.Browser do
               min: 0,
               description:
                 "read: the character to read on from, the `next` an earlier answer gave (0 from the start)"
+            ),
+            Arg.new("front", :boolean,
+              description:
+                "read: true to go on in the tab in front of this thread's window, when a read said that another one is; it is the one you act in from then on"
             )
           ],
           Keyword.merge(family,
@@ -435,7 +442,7 @@ defmodule Aqua.Providers.Browser do
         )
       ],
       description:
-        "Aqua's browser, a real Chrome that is the person's alone, with a window for each thread. open, read, click, type, key, page, screenshot and close act in this thread's window while the person's browser setting is on; page shows a page there, of one html file, of several files, or a tincture version of yours as it is served; thread.post shows a screenshot by the message_id it answered; watch shows the person the whole browser, a workspace thread's window in front, on their own page, where they use it as they would any browser; when a page needs its person (a sign-in, a code, a payment), say so in the thread, ask them to press Show Aqua's browser on its canvas, or to open it from the dock, and go on once they have; a box a page shows refuses every action until key answers it, Enter to accept and Escape to dismiss; status reads the setting, turn_on is the person's own switch under Tool Permissions on Aqua's page, in Settings, turn_off stops Aqua using it.",
+        "Aqua's browser, a real Chrome that is the person's alone, with a window for each thread. open, read, click, type, key, page, screenshot and close act in this thread's window while the person's browser setting is on; page shows a page there, of one html file, of several files, or a tincture version of yours as it is served; thread.post shows a screenshot by the message_id it answered; watch shows the person the whole browser, a workspace thread's window in front, on their own page, where they use it as they would any browser; when a page needs its person (a sign-in, a code, a payment), or they want to watch, do it in a workspace thread, opened first from the daily thread, since the browser shows there alone: say so there, ask them to press Show Aqua's browser on its canvas, or to open it from the dock, and go on once they have; a box a page shows refuses every action until key answers it, Enter to accept and Escape to dismiss; status reads the setting, turn_on is the person's own switch under Tool Permissions on Aqua's page, in Settings, turn_off stops Aqua using it.",
       title: "Browser"
     )
   end
@@ -636,7 +643,7 @@ defmodule Aqua.Providers.Browser do
 
   defp answered(_action, _ctx, _caller, _args, answer), do: {:ok, noted(%{done: true}, answer)}
 
-  # What the driver says of a window made again.
+  # What the driver says of its window (`note`).
   defp noted(answered, %{"note" => note}), do: Map.put(answered, :note, note)
   defp noted(answered, _answer), do: answered
 

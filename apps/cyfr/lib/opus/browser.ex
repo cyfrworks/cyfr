@@ -129,6 +129,8 @@ defmodule Opus.Browser do
   An address can carry a secret. The tabs are in this process, whose
   status and debug log show none of their bytes (`Opus.Programs.Output`),
   and in the thread's row, and are handed to nobody but the driver.
+  Aqua hears that another tab than its own is in front, and that one's
+  address only as it reads it.
 
   ## A window whose thread is archived or deleted
 

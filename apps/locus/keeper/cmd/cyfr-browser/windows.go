@@ -26,12 +26,16 @@ const maxOthers = 12
 
 // other is such a window or tab: the thread's window it belongs to, nil
 // for the person's, the thread's name, its turn among them as they opened,
-// and the address the driver opened it at, "" for one it did not open.
+// the address the driver opened it at, "" for one it did not open, its
+// session, and the window it was as long as it was Aqua's own tab, nil for one
+// that never was (tabs.go).
 type other struct {
-	of   *window
-	name string
-	turn int
-	url  string
+	of      *window
+	name    string
+	turn    int
+	url     string
+	session string
+	was     *window
 }
 
 // ask is an address a page asked for in a tab or window of its own.
@@ -113,6 +117,7 @@ func (b *browser) attachedToBrowser(params json.RawMessage) {
 		// starts and ends.
 		o, opens, stands := b.openedFrom(info.OpenerID)
 		place := b.place(o)
+		o.session = session
 		if !stands || !b.takeOther(info.TargetID, o) {
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), b.attachWait)
@@ -132,7 +137,7 @@ func (b *browser) attachedToBrowser(params json.RawMessage) {
 		return
 	}
 	b.mu.Lock()
-	persons := other{name: b.shown}
+	persons := other{name: b.shown, session: session}
 	b.mu.Unlock()
 	place := b.place(persons)
 	go func() {
@@ -175,7 +180,7 @@ func (b *browser) openedFrom(opener string) (other, *opens, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if o, ok := b.others[opener]; ok {
-		return o, nil, true
+		return other{of: o.of, name: o.name}, nil, true
 	}
 	for name, w := range b.windows {
 		if made(w) && w.target == opener {

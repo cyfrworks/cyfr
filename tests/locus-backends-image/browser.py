@@ -130,7 +130,9 @@ container starts:
   and the same one in front, holds the sign-in made in it: while Chrome
   runs on, and when Chrome was told to end right after a sign-in. Made
   again without its files, a put page says it is not loaded. A link that
-  opens a new tab opens it beside the page it is on. A fifth
+  opens a new tab opens it beside the page it is on. Told that the tab
+  a person left in front is another than its own, Aqua goes on in that one
+  when it asks to, and comes back. A fifth
   thread's window stands in the place of one put away, whose memory is
   measured; and of two athanors' windows of one name, each put away tells
   its own athanor's addresses alone.
@@ -2692,7 +2694,8 @@ def put_away_and_back(stack, c):
 def a_persons_tabs(stack, c):
     """Tabs a person opened, moved and chose among at the screen come back as they were told when the window was put
     away: every one, the others in their order after Aqua's, and the one in front still in front. Aqua is told that
-    the window opened again, and presses nothing in it before it has read the page."""
+    the window opened again, and presses nothing in it before it has read the page. It is told that the person's tab is
+    in front, goes on in that one once it asks to, and comes back the same way."""
     p = Host(stack, c, AWAY_HOME)
     expect("error" not in p.hello(), "a session whose person opens tabs says hello")
     ids = iter(range(1, 400))
@@ -2745,6 +2748,24 @@ def a_persons_tabs(stack, c):
     read = ok(p.ask(next(ids), "thr_tabs", "read"), "Aqua reads the page")
     expect(read["title"] == "widgets" and "opened again" in read["note"], "and is told the window opened again", read)
     expect("note" not in ok(p.ask(next(ids), "thr_tabs", "key", {"key": "Tab"}), "then it presses"), "which it is told no more")
+
+    # ————— Aqua goes on in the tab the person left in front —————
+    read = ok(p.ask(next(ids), "thr_tabs", "read"), "Aqua reads its own tab behind the person's")
+    expect(read["title"] == "widgets" and "Another tab" in read["note"] and "example.com" not in json.dumps(read),
+           "and is told that another is in front, and nothing of it", read)
+    read = ok(p.ask(next(ids), "thr_tabs", "read", {"front": True}), "Aqua reads the tab in front")
+    expect(read["url"] == one["url"] and "Example Domain" in read["text"] and "note" not in read, "which is the person's", read)
+    ok(p.ask(next(ids), "thr_tabs", "click", {"ref": re.search(r"\[(\d+)\] link", read["text"])[1]}), "Aqua clicks a link there")
+    p.quiet(2, lambda m: False)  # the tabs are told a moment after they changed
+    now = p.told("tabs", "thr_tabs")
+    expect(len(now["tabs"]) == 2 and now["tabs"][0] == long and now["tabs"][1]["by"] == "aqua"
+           and now["tabs"][1]["url"] != one["url"], "which that tab follows, as Aqua's own", now)
+    ok(p.put_html(next(ids), "thr_tabs", ONE_PAGE), "Aqua shows a page in it")
+    s = Screen(p, next(ids), "thr_tabs")
+    s.press(CTRL, "1")
+    s.rest(1)
+    read = ok(p.ask(next(ids), "thr_tabs", "read", {"front": True}), "Aqua goes back to the tab it left")
+    expect(read["title"] == "widgets", "where its page stands", read)
     p.close()
 
 

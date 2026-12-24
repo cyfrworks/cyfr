@@ -21,12 +21,13 @@ import (
 
 // A thread's tabs are what stands in its name: Aqua's own, which is the
 // thread's window (browser.go), what that opened, and what the person opened
-// while that thread was the one shown (windows.go). The host is told their
-// addresses, in the order they stand, and which is in front, each time an
-// address or their number changes, and keeps what it was last told: it is
-// what a thread's window is made of again (restore) once it is gone. A
-// window closed on purpose is told as holding none, before `windows` says
-// it is gone. One put away, one whose page crashed and one that ends with
+// while that thread was the one shown (windows.go). Aqua's own is the one the
+// driver made for it, until Aqua takes the one in front (readFront). The host
+// is told their addresses, in the order they stand, and which is in front,
+// each time an address or their number changes, and keeps what it was last
+// told: it is what a thread's window is made of again (restore) once it is
+// gone. A window closed on purpose is told as holding none, before `windows`
+// says it is gone. One put away, one whose page crashed and one that ends with
 // Chrome are not: what was told of them last stands.
 //
 // Only an address of the web is told: a blank tab holds nothing to open
@@ -190,6 +191,139 @@ func (b *browser) strips(ctx context.Context) (map[string][]placed, error) {
 		})
 	}
 	return strips, nil
+}
+
+// front answers the tab in front of thread name's window, "" when nothing
+// says which is.
+func (b *browser) front(ctx context.Context, name string) (string, error) {
+	strips, err := b.strips(ctx)
+	if err != nil {
+		return "", err
+	}
+	strip := strips[name]
+	for _, p := range strip {
+		if p.front && p.window == strip[0].window {
+			return p.target, nil
+		}
+	}
+	return "", nil
+}
+
+// anotherInFront is what a read of Aqua's own tab says while another of the
+// thread's is in front. Whose it is and its address reach Aqua only as it
+// reads that one.
+const anotherInFront = "Another tab of this thread's window is in front. To go on in that one, read with front: true."
+
+// readOwn reads Aqua's own tab, w's.
+func (b *browser) readOwn(ctx context.Context, w *window) (map[string]any, error) {
+	out, err := b.read(ctx, w)
+	if err != nil {
+		return nil, err
+	}
+	if front, err := b.front(ctx, w.name); err == nil && front != "" && front != w.target {
+		out["note"] = anotherInFront
+	}
+	return out, nil
+}
+
+// readFront reads the tab in front of thread name's window and makes it
+// Aqua's own from then on: what Aqua does after goes there, and the tab that
+// was its own stands on as one opened from it. One that could not be read
+// stays whose it was, unless it shows a box, which Aqua then answers.
+func (b *browser) readFront(ctx context.Context, name string) (any, error) {
+	front, err := b.front(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	b.mu.Lock()
+	o, others := b.others[front]
+	stands := b.windows[name] != nil
+	b.mu.Unlock()
+	if !others {
+		return b.in(ctx, name, toSee, b.read)
+	}
+	var own *window
+	if stands {
+		if own, _, err = b.window(ctx, name, nil); err != nil {
+			return nil, err
+		}
+		// Nothing Aqua does runs in its own tab meanwhile, and no box stands
+		// there or in what it opened.
+		own.op.Lock()
+		defer own.op.Unlock()
+		if _, x := own.standing(); x != nil {
+			return nil, x.refusal()
+		}
+	}
+	w := o.was
+	if w == nil {
+		w = newWindow(name)
+		close(w.ready)
+		if err := b.serveAs(ctx, w, front, o.session); err != nil {
+			return nil, err
+		}
+		b.mu.Lock()
+		b.taken[o.session] = w
+		b.mu.Unlock()
+	}
+	return b.said(w, toSee, func() (map[string]any, error) {
+		out, err := b.act(ctx, w, b.read)
+		if (err == nil || boxFailure(err) != nil) && b.makeOwn(w, own) {
+			return out, err
+		}
+		if o.was == nil {
+			b.untake(o.session)
+		}
+		if err == nil || boxFailure(err) != nil {
+			err = errNoWindow
+		}
+		return nil, err
+	})
+}
+
+// makeOwn makes w, a tab of others, the window of its thread in place of own,
+// nil for none, which is then one w opened, as what own opened is: false when
+// either closed meanwhile.
+func (b *browser) makeOwn(w, own *window) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, stands := b.others[w.target]; !stands || b.windows[w.name] != own {
+		return false
+	}
+	delete(b.others, w.target)
+	b.own[w.target] = true
+	b.windows[w.name] = w
+	delete(b.away, w.name)
+	w.acted = true
+	if own != nil {
+		for target, o := range b.others {
+			if o.of == own {
+				o.of = w
+				b.others[target] = o
+			}
+		}
+		b.opened++
+		b.others[own.target] = other{of: w, name: w.name, turn: b.opened, session: own.session, was: own}
+	}
+	b.move()
+	return true
+}
+
+// servedAs is the window session is of and its kind there: w and kind, unless
+// Aqua took its tab.
+func (b *browser) servedAs(session string, w *window, kind string) (*window, string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if to := b.taken[session]; to != nil {
+		return to, sessionPage
+	}
+	return w, kind
+}
+
+func (b *browser) untake(session string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.taken, session)
 }
 
 // kept is what the host is told of a thread's tabs.
