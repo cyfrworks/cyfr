@@ -59,7 +59,7 @@ defmodule Aqua.ThreadList do
   A thread as a view lists it: its kind, its title, the one name every
   view shows (a daily thread's is its day in words, a shared thread's as
   `Sanctum.SharedThreads.listed/2` names it), a workspace thread's tags (none for the others) and its
-  `state` (nil for the others), whether a turn is running in it now
+  `state` (nil for the others), whether work goes on in it now
   (`working`, `Arca.ThreadStorage.running/1`), its last
   activity, whether it waits on the person, how many of its posts they
   have not seen, whether it is archived and, for a pair, the other person

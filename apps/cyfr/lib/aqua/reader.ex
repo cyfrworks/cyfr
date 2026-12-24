@@ -343,6 +343,15 @@ defmodule Aqua.Reader do
   end
 
   @doc """
+  Whether a row is the server's line of how what a program left running
+  ended (`Arca.TurnStorage.keep_behind/4`): of no turn, and by the agent whose
+  program it was.
+  """
+  @spec left_line?(Tape.row()) :: boolean()
+  def left_line?(%{kind: "system", turn_id: nil, sent_by: by}), do: by != Prima.Author.system()
+  def left_line?(_row), do: false
+
+  @doc """
   One row as `reading` reads it. Where the caller has roles and calls to
   show them, the reader's speech is its own, and its request and its post
   are none, as their calls show them, as is every row that is no model's
@@ -380,6 +389,9 @@ defmodule Aqua.Reader do
      "[The assistant's work here was interrupted before it finished; tools may have partially " <>
        "executed. " <> (row.content || "") <> "]"}
   end
+
+  defp words(%{kind: "system"} = row, _reading),
+    do: if(left_line?(row), do: {:said, server_text(row)}, else: :none)
 
   defp words(%{kind: "text"} = row, %{me: me} = reading) do
     cond do

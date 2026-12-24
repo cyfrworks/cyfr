@@ -2932,6 +2932,7 @@ defmodule PrismWeb.AquaPanelLive do
                 mine={SharedThreadLive.mine?(row.chat, @context.user_id)}
                 thread_id={row.thread_id}
                 addresses={@addresses}
+                dom="aqua-panel-afloat"
               />
             <% else %>
               <ThreadPaneLive.line
@@ -3366,8 +3367,8 @@ defmodule PrismWeb.AquaPanelLive do
   defp on_row(%{screen: screen}), do: screen
 
   # What is counted on a row, and summed over its rows on a tab. Working:
-  # one while a turn is running in the thread, or a crew member's under it,
-  # so a tab counts the threads at work. Unread: its posts the person
+  # one while work goes on in the thread or a crew member's under it, a turn
+  # or what one left running, so a tab counts the threads at work. Unread: its posts the person
   # has not seen, a run that failed among them by the post it ends with, and
   # one at least while a question of it waits on them: the one number the
   # user ruled (#8687, #8694). Its words are true of it: "N unread" while a
