@@ -100,6 +100,16 @@ const CASES = [
   ["a shared line's visit, its web address and any other link",
     `[plans](${OWN}${VISIT}) [bank](https://e.com/a) [vault](${OWN}/vault) [script](javascript:window.ran=true)`,
     `<p><a href="${VISIT}" data-phx-link="redirect" data-phx-link-state="push" data-link="visit">plans</a> <a href="https://e.com/a" title="https://e.com/a" target="_blank" rel="noopener noreferrer" data-link="web">bank</a> vault script</p>\n`, { own: OWN }],
+  // A character reference is the character it stands for, once, in what is
+  // read, in where it leads and in what is judged.
+  ["a shared line's address, its references read once", "https://e.com/s?tag=a&amp;sort=desc&amp;amp;x=&#x31;2",
+    '<p><a href="https://e.com/s?tag=a&amp;sort=desc&amp;amp;x=12" title="https://e.com/s?tag=a&amp;sort=desc&amp;amp;x=12" target="_blank" rel="noopener noreferrer" data-link="web">https://e.com/s?tag=a&amp;sort=desc&amp;amp;x=12</a></p>\n', { own: OWN }],
+  ["a shared line's address with a plain ampersand", "https://e.com/s?tag=a&sort=desc",
+    '<p><a href="https://e.com/s?tag=a&amp;sort=desc" title="https://e.com/s?tag=a&amp;sort=desc" target="_blank" rel="noopener noreferrer" data-link="web">https://e.com/s?tag=a&amp;sort=desc</a></p>\n', { own: OWN }],
+  ["a shared line's address of this CYFR, spelled in references", "[vault](https://cyfr&period;example/vault)",
+    "<p>vault</p>\n", { own: OWN }],
+  ["a shared line's words that are another address, spelled in references", "[https&colon;//e.org/old](https://e.org/new)",
+    "<p>https://e.org/old</p>\n", { own: OWN }],
 ];
 
 const browser = await chromium.launch({ channel: "chromium" });

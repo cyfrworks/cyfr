@@ -89,6 +89,7 @@ describe("a chat line's links", () => {
     ["a host that holds this CYFR's name is the web's", `https://cyfr.example.evil${visit}`, "web"],
     // What Prima.Links.kind/2 calls no address of the web, here too.
     ["a backslash is none", "https://cyfr.example\\@evil.example/", null],
+    ["a host of a dot alone is none", "https://./notes", null],
     ["a space is none", "https://example.com/a b", null],
     ["a control character is none", "https://example.com/a\u0001b", null],
     ["a host spelled in escapes is none", "https://cyfr%2Eexample/vault", null],
@@ -117,6 +118,11 @@ describe("a chat line's links", () => {
     ],
     ["a web address opens apart, and says where it goes", '[bank](https://example.com/a "bank.example")', `<p>${web("https://example.com/a", "bank")}</p>\n`],
     ["an address that would end its quotes does not", '[a](https://example.com/"onclick="b)', `<p>${web("https://example.com/&quot;onclick=&quot;b", "a")}</p>\n`],
+    ["an address on its own leads to itself", "https://example.com/a?b=1", `<p>${web("https://example.com/a?b=1", "https://example.com/a?b=1")}</p>\n`],
+    ["words that are the address, spelled another way, lead to it", "[HTTPS://Example.com:443](https://example.com/)", `<p>${web("https://example.com/", "HTTPS://Example.com:443")}</p>\n`],
+    ["words that are another address lead nowhere", "[https://example.org/old](https://example.org/new)", "<p>https://example.org/old</p>\n"],
+    ["words that hold another address lead nowhere", "[see **HTTP**://example.org/old](https://example.org/new)", "<p>see <strong>HTTP</strong>://example.org/old</p>\n"],
+    ["a visit's words are held to it too", `[https://example.org/](https://cyfr.example${visit}) https://cyfr.example${visit}`, `<p>https://example.org/ <a href="${visit}" data-phx-link="redirect" data-phx-link-state="push" data-link="visit">https://cyfr.example${visit}</a></p>\n`],
     ["any other link is its words", "[vault](https://cyfr.example/vault) [here](/vault)", "<p>vault here</p>\n"],
     ["a fence's language is no class of the page's", "```js hidden\"><img src=x>\n1\n```", '<pre><code class="hljs">1</code></pre>']
   ]

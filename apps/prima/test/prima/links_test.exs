@@ -192,6 +192,7 @@ defmodule Prima.LinksTest do
             "https://cyfr.example\\@evil.example/",
             "https://cyfr%zz.example/",
             "https://cyfr%2Fexample/",
+            "https://./notes",
             "https://cyfr%00.example/",
             "https://ｃｙｆｒ.example/",
             "https://%EF%BD%83yfr.example/",

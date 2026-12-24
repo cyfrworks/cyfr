@@ -1255,7 +1255,8 @@ defmodule PrismWeb.ThreadPaneLive do
         {:noreply,
          ask(socket, %{
            title: "Paste to #{chat}?",
-           sentence: Enum.map_join(lines, " ", &pasted_line/1),
+           sentence: nil,
+           lines: lines,
            label: "Paste",
            event: "paste",
            params: %{"args" => args, "chat" => chat},
@@ -4788,10 +4789,6 @@ defmodule PrismWeb.ThreadPaneLive do
   # A field of a tool's answer, which a call through the gate gives with
   # string keys and a direct one with atom keys.
   defp field(map, key) when is_map(map), do: Map.get(map, key, Map.get(map, Atom.to_string(key)))
-
-  # A line as the owner of a paste describes it (`t:Sanctum.Catalog.line/0`).
-  defp pasted_line({:file, name, _size}), do: name
-  defp pasted_line(words), do: words
 
   # What a paste did, by the owner's counts (`thread.aloud`): lines said
   # now, lines a paste sent again found already there.

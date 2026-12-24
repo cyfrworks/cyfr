@@ -720,7 +720,8 @@ defmodule Sanctum.Catalog do
   text, `{:person, id}`, a person of this CYFR, answered by the name
   people are shown each other by (`Sanctum.Tenancy.Users.public_name/2`,
   the one name every page gives a person, never their email), so no owner names a person and no caller's
-  string is drawn as one; or a list of lines. A line is text or a file,
+  string is drawn as one; or a list of lines. A line is text, what
+  someone said (`{:said, author, words}`), or a file,
   its name and its size in bytes (`{:file, name, size}`) or its name and
   its delivery (`{:file, name, delivery}`, as
   `Arca.FileOffers.delivery/1` reads it): each value apart, so the
@@ -730,6 +731,7 @@ defmodule Sanctum.Catalog do
   @type detail :: String.t() | {:person, String.t()} | [line()]
   @type line ::
           String.t()
+          | {:said, String.t(), String.t()}
           | {:file, String.t(), non_neg_integer()}
           | {:file, String.t(), :landed | :landing | :failed}
 
@@ -917,6 +919,7 @@ defmodule Sanctum.Catalog do
   defp detail_text?(_value), do: false
 
   defp line?(line) when is_binary(line), do: true
+  defp line?({:said, author, words}) when is_binary(author) and is_binary(words), do: true
 
   defp line?({:file, name, size}) when is_binary(name) and is_integer(size) and size >= 0,
     do: true

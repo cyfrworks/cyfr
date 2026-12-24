@@ -65,7 +65,7 @@ defmodule Aqua.Aloud do
   @typedoc """
   A selection as the person is shown it before it is said: each line in
   the order it was said, by its author's name (the person's public name,
-  or Aqua for their assistant's line), its words whole and its files'
+  or Aqua for their assistant's line), its words as they are posted and its files'
   names and sizes; and the shared thread's one name
   (`Sanctum.SharedThreads.get/3`'s `name`).
   """
@@ -178,7 +178,7 @@ defmodule Aqua.Aloud do
   defp line(%Context{} = ctx, row) do
     %{
       author: author_name(ctx, row),
-      words: String.trim(row.content || ""),
+      words: row.content || "",
       files:
         Enum.map(Attachments.refs_of(row), &%{name: &1["filename"] || "", size: &1["size"] || 0})
     }

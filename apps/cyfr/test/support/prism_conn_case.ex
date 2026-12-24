@@ -518,6 +518,18 @@ defmodule PrismWeb.ConnCase do
   end
 
   @doc """
+  What a card of the system layer lists in the element `selector` of
+  `view`: the text of each part it draws there, white space and all.
+  """
+  def lines_of(view, selector) do
+    view
+    |> Phoenix.LiveViewTest.render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(selector <> " > *")
+    |> Enum.map(&LazyHTML.text/1)
+  end
+
+  @doc """
   The page's yes: the act of the ask card the layer `layer` of `view`
   shows, pressed. The act reaches the asker as a message after the press,
   so the view is rendered once more: an act of `view` itself has run when

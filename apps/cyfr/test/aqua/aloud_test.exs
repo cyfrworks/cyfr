@@ -415,7 +415,7 @@ defmodule Aqua.AloudTest do
         author: Prima.Author.agent(),
         sent_by: "aqua",
         kind: "text",
-        content: String.duplicate("long ", 100)
+        content: "\n  " <> String.duplicate("long ", 100) <> "\n"
       })
 
     name = Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)
@@ -432,8 +432,8 @@ defmodule Aqua.AloudTest do
              files: [%{name: "flight.txt", size: 5}]
            }
 
-    # A long line is shown whole: every word of it is posted.
-    assert second == %{author: "Aqua", files: [], words: String.trim(aqua.content)}
+    # A long line is shown whole, its white space too: all of it is posted.
+    assert second == %{author: "Aqua", files: [], words: aqua.content}
     assert contents(ctx.user_id, trip) == []
   end
 

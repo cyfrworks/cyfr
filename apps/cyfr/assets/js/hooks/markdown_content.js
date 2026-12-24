@@ -32,6 +32,16 @@ function highlighted(text, lang) {
   return hljs.highlightAuto(text).value
 }
 
+// `text` with each character reference as the character it stands for, once,
+// as Markdown means it and a page draws it. marked leaves them as written.
+function meant(text) {
+  return text.replace(/&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z][a-z\d]*);/gi, (reference) => {
+    const one = document.createElement("span")
+    one.innerHTML = reference
+    return one.textContent
+  })
+}
+
 // Configure marked's renderer once, through marked.use.
 let markedConfigured = false
 function ensureMarkedConfig() {
@@ -73,18 +83,25 @@ const VISIT = /^\/visit\/shr_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]
 // is written is null here.
 export function linkKind(href, own) {
   const host = ONE_READING.exec(href)?.[1].toLowerCase()
-  if (!host || !URL.canParse(href) || new URL(href).hostname !== host) return null
+  const named = (host) => host.replace(/\.$/, "")
+  if (!host || !named(host) || !URL.canParse(href) || new URL(href).hostname !== host) return null
   const origin = own.find((origin) => href.startsWith(origin) && VISIT.test(href.slice(origin.length)))
   if (origin) return href.slice(origin.length)
-  const named = (host) => host.replace(/\.$/, "")
   return own.some((origin) => named(new URL(origin).hostname) === named(host)) ? null : "web"
+}
+
+// Whether a link's words, drawn as html, may lead to href: words that hold a
+// web address must be that very one, and any others may.
+function leadTo(html, href) {
+  const words = meant(html.replace(/<[^>]*>/g, ""))
+  return !/https?:\/\//i.test(words) || (URL.canParse(words) && new URL(words).href === new URL(href).href)
 }
 
 // The parse step for words another person's Aqua may have written, in a CYFR
 // of the origins own. Raw HTML is no markup but its words, a picture is its
 // description, and a link is drawn as a line of plain words draws its own: a
 // visit moves the page to it, a web address opens apart, and any other is
-// its words alone. In the result a web link's address is the writer's, and no
+// its words alone, as is one whose words are another address. In the result a web link's address is the writer's, and no
 // class or other address is.
 export function parseShared(raw, own) {
   return new Marked({
@@ -93,10 +110,11 @@ export function parseShared(raw, own) {
     renderer: {
       code: ({ text, lang }) => `<pre><code class="hljs">${highlighted(text, lang)}</code></pre>`,
       image({ tokens }) { return this.parser.parseInline(tokens) },
-      link({ href, tokens }) {
+      link({ href: written, tokens }) {
         const text = this.parser.parseInline(tokens)
+        const href = meant(written)
         const kind = linkKind(href, own)
-        if (kind === null) return text
+        if (kind === null || !leadTo(text, href)) return text
         if (kind !== "web")
           return `<a href="${kind}" data-phx-link="redirect" data-phx-link-state="push" data-link="visit">${text}</a>`
         const to = escapeHTML(href)

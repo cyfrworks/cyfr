@@ -652,11 +652,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     render(panel)
 
-    assert %{title: title, sentence: sentence, label: "Paste"} =
+    assert %{title: title, sentence: nil, label: "Paste"} =
              ask_card(panel, "system-layer-panel")
 
+    assert lines_of(panel, "#system-layer-panel-lines") == ["Aqua", answered]
+
     assert title =~ team.title
-    assert sentence == "Aqua: " <> answered
     assert said.() == nil
 
     answer_ask(panel, "system-layer-panel")
@@ -682,6 +683,51 @@ defmodule PrismWeb.AquaPanelLiveTest do
       5_000,
       "the pasted answer in the chat's pane"
     )
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "the paste's card names a line's file by its name and size, apart from words that name one",
+       %{conn: conn, user: user, me: me, team: team} do
+    today = today!(me)
+    name = Sanctum.Tenancy.Users.public_name(instance(), user.user_id)
+    with_file = Prima.UUID7.generate_id("msg")
+
+    {:ok, refs} =
+      Aqua.Attachments.store(me, today.id, with_file, [
+        %{"filename" => "agenda.txt", "media_type" => "text/plain", "bytes" => "hello"}
+      ])
+
+    mine = %{author: user.user_id, sent_by: "person", kind: "text"}
+    actor = Sanctum.Context.actor(me)
+
+    {:ok, worded} =
+      Threads.append(actor, today.id, Map.put(mine, :content, "see agenda.txt"))
+
+    {:ok, _} =
+      Threads.append(
+        actor,
+        today.id,
+        Map.merge(mine, %{id: with_file, content: "see", payload: %{"attachments" => refs}})
+      )
+
+    panel = beside!(desktop!(conn), team)
+    pane = child!(panel, "aqua-panel-pane")
+    on_thread!(pane, today.id)
+
+    asked = fn id ->
+      pane
+      |> element(~s(button[phx-click*="ask_paste"][phx-value-id="#{id}"]))
+      |> render_click()
+
+      render(panel)
+      lines = lines_of(panel, "#system-layer-panel-lines")
+      panel |> element(~s(#system-layer-panel [data-test="prompt-close"])) |> render_click()
+      lines
+    end
+
+    assert asked.(worded.id) == [name, "see agenda.txt"]
+    assert asked.(with_file) == [name, "see", "agenda.txt (5 B)"]
 
     Cyfr.Test.Sandbox.end_views()
   end

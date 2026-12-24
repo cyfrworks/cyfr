@@ -31,7 +31,8 @@ element's `innerHTML` with the expected markup exactly:
 - on an element that names `data-own`, as a chat's line of another person's
   Aqua does, raw HTML as its words, a picture as its description with nothing
   asked for, a visit of this CYFR moving the page, a web address opening
-  apart, and any other link as its words;
+  apart, and any other link, one whose words are another address among them,
+  as its words, each character reference read once;
 - a script element, an event handler attribute, a `javascript:` link, a
   form with its controls and an iframe, each removed, a removed element's
   text kept.
