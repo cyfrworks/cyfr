@@ -995,7 +995,8 @@ defmodule Prism.Frames do
   Of the subject's apps (`placements/3`), one the arrangement no longer
   places, or places for another tincture, is discarded; one it places is
   stood at its placement, stack and minimised as the arrangement says,
-  keeping its frame; one it places anew is opened, unless it is
+  keeping its frame while its files are the ones it opened, and opened
+  anew, unless it is minimised, once they changed; one it places anew is opened, unless it is
   minimised, which opens only when it is restored. Visibility is
   settled. Showing a subject twice for one arrangement changes nothing
   the second time.
@@ -1047,10 +1048,10 @@ defmodule Prism.Frames do
     t = Enum.reduce(stale, t, &drop(ctx, &2, &1))
 
     Enum.reduce(placed, t, fn {key, placement, stack, minimised, card}, t ->
-      # One brought up again is opened anew when its release moved meanwhile,
-      # as a launch is (`launch/3`).
+      # One held at another release than its card's is opened anew, as a launch
+      # is (`launch/3`): the address it was given serves its files no more.
       t =
-        if not minimised and match?(%{minimised: true}, get(t, key)),
+        if not minimised and get(t, key) != nil,
           do: let_go_stale(ctx, t, key, version_digest(ctx, card)),
           else: t
 
