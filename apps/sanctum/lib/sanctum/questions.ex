@@ -354,6 +354,15 @@ defmodule Sanctum.Questions do
     end
   end
 
+  @doc """
+  Whether the step `step_id` of the turn `turn_id` asked already, so that its
+  question decides it (`ask_step/3`). A store that cannot answer is `true`:
+  the ask then refuses.
+  """
+  @spec step_asked?(Context.t(), String.t(), String.t()) :: boolean()
+  def step_asked?(%Context{} = ctx, turn_id, step_id),
+    do: Store.by_step(Context.actor(ctx), turn_id, step_id) != {:error, :not_found}
+
   # The question the step asked already, if it did: its answer, or
   # `none(invalid)` for another request under the same step.
   defp step_asked(ctx, step, request) do

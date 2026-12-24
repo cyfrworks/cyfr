@@ -308,6 +308,17 @@
   cursor: pointer;
 }
 
+/* A notice of the desktop's stands over the canvas, beside the strip and the
+ * open panel, pinned or not; in the hand, where the panel is the screen,
+ * under its head, so it covers no message box in either. */
+@media (width >= theme(--breakpoint-desk)) {
+  #desk-flashes { left: calc(var(--thread-list, 0px) + 1rem); }
+  :root:has(#aqua-panel-root[data-open]) #desk-flashes { left: calc(var(--thread-list, 0px) + var(--aqua-dock) + 1rem); }
+}
+@media (width < theme(--breakpoint-desk)) {
+  :root:has(#aqua-panel-root[data-open]) #desk-flashes { top: calc(var(--head-tall, 48px) + 0.5rem); bottom: auto; }
+}
+
 /* The hand's own controls, and the desk's. */
 @media (width >= theme(--breakpoint-desk)) { .aqua-hand, .icon-button.aqua-hand, .aqua-panel[data-side="canvas"] { display: none; } }
 @media (width < theme(--breakpoint-desk)) { .icon-button.aqua-desk { display: none; } }

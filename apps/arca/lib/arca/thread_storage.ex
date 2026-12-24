@@ -242,7 +242,7 @@ defmodule Arca.ThreadStorage do
   end
 
   # The threads holding a post the person has not seen, as `unread/2`
-  # counts them, a turn running there, or work waiting on them.
+  # counts them, work going on there, or work waiting on them.
   defp counted(query, actor) do
     unseen =
       from(m in Message,
@@ -262,10 +262,11 @@ defmodule Arca.ThreadStorage do
     )
   end
 
-  # The daily and workspace threads a turn runs in now, by the claim it
-  # holds: their own, or that of a crew thread under them. Only a turn this
-  # opening of the file runs: one an ended opening left is not running,
-  # whatever its row says, until this one takes it over.
+  # The daily and workspace threads work goes on in now, their own or that
+  # of a crew thread under them: a turn runs there, by the claim it holds, or
+  # its program left something running (`Arca.TurnStorage.keep_behind/4`).
+  # Only a turn this opening of the file runs: one an ended opening left is
+  # not running, whatever its row says, until this one takes it over.
   defp running_rooms(%Prima.Actor{instance: instance, athanor_id: athanor_id}) do
     me =
       case Arca.ControlPlane.owner(instance) do
@@ -274,10 +275,12 @@ defmodule Arca.ThreadStorage do
       end
 
     from(c in Thread,
-      join: t in Arca.Schemas.Turn,
-      on: t.id == c.active_turn_id and t.athanor_id == c.athanor_id,
-      where: c.athanor_id == ^athanor_id and t.status == "running",
-      where: t.runner_id == ^me,
+      left_join: t in Arca.Schemas.Turn,
+      on:
+        t.id == c.active_turn_id and t.athanor_id == c.athanor_id and t.status == "running" and
+          t.runner_id == ^me,
+      where: c.athanor_id == ^athanor_id,
+      where: ^dynamic([_c, t], not is_nil(t.id) or ^Arca.TurnStorage.left_running()),
       select: coalesce(c.parent_id, c.id)
     )
   end
@@ -505,11 +508,11 @@ defmodule Arca.ThreadStorage do
   def unread(%Prima.Actor{}, _thread), do: {:error, :no_athanor}
 
   @doc """
-  The athanor's daily and workspace threads a turn is running in now, by
-  id: a turn of the thread's own, or of a crew member's under it. One set
-  down until its person answers, one accepted and not started, and one
-  whose opening ended under it run in none, whatever the thread's stored
-  state says.
+  The athanor's daily and workspace threads work goes on in now, by id: a
+  turn of the thread's own, or of a crew member's under it, or what a
+  program left running there after its answer. A turn set down until its
+  person answers, one accepted and not started, and one whose opening ended
+  under it run in none, whatever the thread's stored state says.
   """
   @spec running(Prima.Actor.t()) ::
           {:ok, [String.t()]} | {:error, :no_athanor | :database_error | :instance_closed}

@@ -47,8 +47,8 @@ defmodule PrismWeb.AquaLive do
   is set up and may not answer now, why (Checking…, No answer, Needs
   sign-in), its program's or provider's words standing in the default
   member's row. The one solid button of a ready Aqua, or of one being asked
-  how it stands, is Ask Aqua, which opens Aqua's panel by the panel's own
-  open and leaves Settings by its own close.
+  how it stands, is Ask Aqua, which opens Aqua's panel at Aqua as the door's
+  press of that name does and leaves Settings by its own close.
 
   Until Aqua is set up, having no default crew member that stands, the
   first two sections are its set-up's two steps: connect a program or a key
@@ -108,8 +108,11 @@ defmodule PrismWeb.AquaLive do
   row's answer here, as the page's listing would set them; a press that
   lists nothing reads its
   answer's own sentence, as the provider or the host gave it (the
-  person's no in the host's words), with the press again, never the
-  catalogue's refused row. A row the catalogue read refused or
+  person's no in the host's words), with the press again. A key its
+  provider refused, in a listing or in a chat (`Aqua.Models.heard/5`),
+  reads Refused with the provider's words, the press and where to replace
+  it, and no crew member on it reads ready, until another is put in its
+  place or a call with it is taken. A row the catalogue read refused or
   unanswered says what its provider said beside its own words.
   Refresh, on a program's row or beside a member's state, asks that one
   program how it stands and sends it no message. A program being asked says
@@ -702,7 +705,9 @@ defmodule PrismWeb.AquaLive do
     CyfrWeb.ContextGuard.deliver(socket, tag, fn socket ->
       ctx = socket.assigns.context
       PrismWeb.ModelCatalog.forget(ctx.instance, ctx.athanor_id)
-      {:noreply, key_listed(socket, provider, ref, ask, answer)}
+      # What is kept of the key is read again: a refusal the press took back
+      # or made, or a chat's that a list takes nothing from.
+      {:noreply, socket |> key_listed(provider, ref, ask, answer) |> load_section(:setup)}
     end)
   end
 
@@ -889,7 +894,8 @@ defmodule PrismWeb.AquaLive do
   # its loss ends Asking on its row. It is one of the page's asks,
   # numbered as a listing is (`asked/1`), so only the latest ask speaks.
   # The kept catalogue is dropped as it starts, so no catalogue read
-  # before an answer given on its card outlives the press.
+  # before an answer given on its card outlives the press. What the key's
+  # provider last refused stands until the press's answer.
   defp list_models(socket, provider, ref) do
     socket = asked(socket)
     ask = socket.assigns.asks
@@ -963,7 +969,9 @@ defmodule PrismWeb.AquaLive do
   end
 
   defp listable?(key),
-    do: key.state == :ready and key.need != nil and brain_state(key) in [:unasked, :failed]
+    do:
+      key.state == :ready and key.need != nil and
+        brain_state(key) in [:unasked, :failed, :refused]
 
   # An answer of an earlier ask changes nothing: its row reads what the
   # page's latest listing says of the key.
@@ -991,7 +999,10 @@ defmodule PrismWeb.AquaLive do
   # A press that listed nothing: its row reads the answer's own sentence,
   # the provider's or the host's, the person's no among them.
   defp key_listed(socket, provider, _ref, _ask, {_failed, sentence}),
-    do: put_key_ask(socket, provider, {:failed, sentence})
+    do:
+      socket
+      |> update(:model_refused, &Map.delete(&1, provider))
+      |> put_key_ask(provider, {:failed, sentence})
 
   # A listing on the page: the catalogue's whole (`models_loaded/3`), or a
   # key's press over the rest (`key_listed/5`).
@@ -1621,6 +1632,7 @@ defmodule PrismWeb.AquaLive do
   attr :models_unread, :boolean, required: true
   attr :models_by_provider, :map, required: true
   attr :key_asks, :map, default: %{}
+  attr :asks, :integer, default: 0
   attr :shipped_keys, :map, default: %{}
   attr :key_open, :any, default: nil
   attr :key_said, :map, default: %{}
@@ -1628,7 +1640,7 @@ defmodule PrismWeb.AquaLive do
   def programs_panel(assigns) do
     keys =
       case assigns.providers do
-        {:ok, providers} -> Enum.map(providers, &Map.put(&1, :answer, answer(&1, assigns)))
+        {:ok, providers} -> Enum.map(providers, &Map.put(&1, :answer, row_answer(&1, assigns)))
         _unread -> []
       end
 
@@ -1763,15 +1775,14 @@ defmodule PrismWeb.AquaLive do
               {sentence}
             </p>
             <p
-              :if={(brain_state(key) == :not_connected and key.need) && !key.shared}
+              :if={(brain_state(key) == :refused and key.need) && !key.shared}
               data-test="replace-key"
               class="mt-1 text-note text-text-secondary"
             >
-              If the key is wrong,
-              <.link
+              If the key is wrong, <.link
                 navigate={PrismWeb.Focus.path(@athanor, "/vault")}
                 class="text-text-primary underline hover:text-text-secondary"
-              >replace it in the Vault</.link> with its Rotate button.
+              >replace it in the Vault</.link>.
             </p>
           </div>
         </div>
@@ -2013,13 +2024,14 @@ defmodule PrismWeb.AquaLive do
 
   defp unready_line(:model_unavailable), do: "It cannot be read right now — try again"
 
-  # What the provider of a brain whose key is saved answered its `models`
-  # call: its models, what it said instead (refusing the key, or for any
-  # other reason), `:unread` when the last listing as a whole could not
-  # be read, `:asking` while the page's first listing is out, and nil
-  # when the listing came back with nothing for it.
-  defp answer(%{state: :ready, provider: provider}, assigns) do
+  # What the provider of a brain whose key is saved answered: what it said
+  # when it last refused the key, else its answer to its `models` call: its
+  # models, what it said instead, `:unread` when the last listing as a whole
+  # could not be read, `:asking` while the page's first listing is out, and
+  # nil when the listing came back with nothing for it.
+  defp answer(%{state: :ready, provider: provider} = key, assigns) do
     cond do
+      sentence = key[:refused] -> {:refused, sentence}
       ids = assigns.models_by_provider[provider] -> {:ok, ids}
       sentence = assigns.model_refused[provider] -> {:refused, sentence}
       sentence = assigns.model_errors[provider] -> {:error, sentence}
@@ -2032,6 +2044,15 @@ defmodule PrismWeb.AquaLive do
 
   defp answer(_brain, _assigns), do: nil
 
+  # What a key's row reads: Asking… while its press is out, whatever its
+  # provider said before, unless a later listing answers for it.
+  defp row_answer(key, %{asks: asks} = assigns) do
+    case assigns.key_asks[key.provider] do
+      {:asking, _run, ^asks} -> :asking
+      _none -> answer(key, assigns)
+    end
+  end
+
   # A key's press as its row reads it.
   defp pressed({:asking, _run, _ask}), do: :asking
   defp pressed(failed), do: failed
@@ -2041,7 +2062,7 @@ defmodule PrismWeb.AquaLive do
   # verdict on the key (OpenRouter lists its models to any key).
   defp brain_state(%{answer: {:ok, [_ | _]}}), do: :listed
   defp brain_state(%{answer: {:ok, []}}), do: :no_models
-  defp brain_state(%{answer: {:refused, _sentence}}), do: :not_connected
+  defp brain_state(%{answer: {:refused, _sentence}}), do: :refused
   defp brain_state(%{answer: {:error, _sentence}}), do: :no_answer
   defp brain_state(%{answer: :asking}), do: :asking
   defp brain_state(%{answer: :unread}), do: :unread
@@ -2049,7 +2070,7 @@ defmodule PrismWeb.AquaLive do
   defp brain_state(_unasked), do: :unasked
 
   # The states no crew member can work on.
-  defp down?(state), do: state in [:no_models, :not_connected, :no_answer, :failed]
+  defp down?(state), do: state in [:no_models, :refused, :no_answer, :failed]
 
   # What the provider of a row the catalogue read refused or unanswered
   # said, as it gave it.
@@ -2061,7 +2082,7 @@ defmodule PrismWeb.AquaLive do
   defp standing_line(brain) do
     case {brain_state(brain), brain} do
       {:no_models, _brain} -> "No models"
-      {:not_connected, _brain} -> "Not connected"
+      {:refused, _brain} -> "Refused"
       {:no_answer, _brain} -> @no_answer
       {:unasked, %{need: nil}} -> "Ready"
       {:unasked, _brain} -> "Not listed yet"
@@ -2088,7 +2109,7 @@ defmodule PrismWeb.AquaLive do
     with %{provider: provider} = key <- Enum.find(keys, &(identity(&1.ref) == identity(ref))),
          true <- key.state == :ready do
       case brain_state(key) do
-        :not_connected -> "#{provider} is not connected."
+        :refused -> "#{provider} refused its last call."
         :no_models -> "#{provider} answered with no models."
         :no_answer -> "#{provider} gave no answer."
         _up -> nil
@@ -2296,7 +2317,7 @@ defmodule PrismWeb.AquaLive do
             variant="ghost"
             size="sm"
           />
-          <%!-- The panel's own open, and Settings' own close: the two
+          <%!-- The door's own Ask Aqua, and Settings' own close: the two
                 presses a person would make, in one. Once Aqua is set up it
                 stands in every state, so no state moves the header, disabled
                 while Aqua cannot answer. --%>
@@ -2305,7 +2326,7 @@ defmodule PrismWeb.AquaLive do
             id="aqua-ask"
             disabled={not (@ready or @aqua_state == "asking")}
             phx-click={
-              Phoenix.LiveView.JS.push("open", target: "#aqua-panel-root")
+              Phoenix.LiveView.JS.push("door_ask_aqua", target: "#shell-page")
               |> Phoenix.LiveView.JS.push("show_canvas", target: "#shell-page")
             }
           >

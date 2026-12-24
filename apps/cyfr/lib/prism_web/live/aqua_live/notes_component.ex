@@ -436,7 +436,7 @@ defmodule PrismWeb.AquaLive.NotesComponent do
             The notes could not be read: {@notes_unread}
           </p>
           <p :if={@notes == [] and is_nil(@notes_unread)} class="text-label text-text-muted">
-            Nothing kept yet. Aqua proposes a note when something is worth keeping; you decide.
+            Nothing kept yet. Aqua keeps a note when something is worth remembering.
           </p>
           <ul :if={@notes != []} class="divide-y divide-border-default">
             <li :for={note <- @notes} class="flex items-center gap-2 py-1">

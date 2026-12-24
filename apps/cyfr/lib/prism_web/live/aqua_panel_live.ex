@@ -308,6 +308,7 @@ defmodule PrismWeb.AquaPanelLive do
       |> stream(:afloat, [])
       |> assign(:afloat_works, %{})
       |> assign(:afloat_titles, %{})
+      |> assign(:afloat_shares, nil)
       |> put_private(:writing, {nil, Aqua.stream_new()})
       |> stream_configure(:answers, dom_id: &ThreadPaneLive.answer_id("aqua-panel-afloat", &1))
       |> stream(:answers, [])
@@ -882,6 +883,10 @@ defmodule PrismWeb.AquaPanelLive do
     socket
     |> float_faces([row])
     |> update(:afloat_titles, &ThreadPaneLive.card_titles(&1, socket.assigns.context, row))
+    |> update(
+      :afloat_shares,
+      &(ThreadPaneLive.standing_shares([row], socket.assigns.context) || &1)
+    )
     |> stream_insert(:afloat, row)
   end
 
@@ -903,6 +908,7 @@ defmodule PrismWeb.AquaPanelLive do
     |> stream(:afloat, [], reset: true)
     |> assign(:afloat_works, %{})
     |> assign(:afloat_titles, %{})
+    |> assign(:afloat_shares, nil)
     |> write_nothing()
     |> assign(:afloat_chat, nil)
   end
@@ -2932,6 +2938,7 @@ defmodule PrismWeb.AquaPanelLive do
                 mine={SharedThreadLive.mine?(row.chat, @context.user_id)}
                 thread_id={row.thread_id}
                 addresses={@addresses}
+                dom="aqua-panel-afloat"
               />
             <% else %>
               <ThreadPaneLive.line
@@ -2942,6 +2949,7 @@ defmodule PrismWeb.AquaPanelLive do
                 athanor_route={Athanors.route_slug(@athanor)}
                 works={@afloat_works}
                 titles={@afloat_titles}
+                shares={@afloat_shares}
               />
             <% end %>
           </div>
@@ -3366,8 +3374,8 @@ defmodule PrismWeb.AquaPanelLive do
   defp on_row(%{screen: screen}), do: screen
 
   # What is counted on a row, and summed over its rows on a tab. Working:
-  # one while a turn is running in the thread, or a crew member's under it,
-  # so a tab counts the threads at work. Unread: its posts the person
+  # one while work goes on in the thread or a crew member's under it, a turn
+  # or what one left running, so a tab counts the threads at work. Unread: its posts the person
   # has not seen, a run that failed among them by the post it ends with, and
   # one at least while a question of it waits on them: the one number the
   # user ruled (#8687, #8694). Its words are true of it: "N unread" while a

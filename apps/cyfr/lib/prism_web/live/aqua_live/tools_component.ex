@@ -646,7 +646,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
           <p class="text-label text-text-secondary">
             {if @manual,
               do:
-                "Manual: Aqua asks first, unless your answer for that tool stands or the call only shows you something.",
+                "Manual: Aqua asks first, unless your answer for that tool stands or the call only opens a page for you. A program's own tools do not ask.",
               else: "Automatic: Aqua uses what is switched on below without asking."}
           </p>
         </div>

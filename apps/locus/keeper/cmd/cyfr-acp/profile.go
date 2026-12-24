@@ -327,9 +327,12 @@ var grok = &profile{
 		return data.Code != "" && data.Code != "FS_NOT_FOUND"
 	},
 	// Its settings page spells an MCP server's tool `<server>__<tool>`. A call
-	// is CYFR's by exactly that name of one of the start's tools: a server whose
-	// name begins with CYFR's, and Grok's own `mcp_auth` under CYFR's, are not.
-	// Another server's is named where its name splits one way alone.
+	// is CYFR's by exactly that name of one of the start's tools: Grok's own
+	// `mcp_auth` under CYFR's server is not, nor a tool of a server whose name
+	// begins with CYFR's, but where CYFR's tool has a `__` of its own, as an
+	// outside one does: `<server>__a` with a tool `b` is spelled as `<server>`
+	// with a tool `a__b`, and serverName keeps one from being named so ahead of
+	// time. Another server's is named where its name splits one way alone.
 	mcpCall: func(d *driver, _ string, input json.RawMessage) (string, string, bool) {
 		var call struct {
 			Name string `json:"tool_name"`

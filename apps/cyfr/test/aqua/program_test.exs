@@ -2442,7 +2442,7 @@ defmodule Aqua.ProgramTest do
           {"used up its plan",
            %{"t" => "error", "type" => "usage_limited", "message" => "It resets on Monday."},
            "used up what its plan or key allows. It answers again once that resets or is raised; " <>
-             "to use another program or key, press Edit on the crew member's row on the Aqua " <>
+             "to use another program or key, or another model, press Edit on the crew member's row on the Aqua " <>
              "page. #{@title} could not answer: It resets on Monday."},
           {"was not answered in time",
            %{"t" => "error", "type" => "timed_out", "message" => "The provider did not answer."},
@@ -9249,6 +9249,12 @@ defmodule Aqua.ProgramTest do
 
       assert :ok = Aqua.Runner.stop_turn(ctx, thread.id)
       assert thread_says(ctx, thread) == [line]
+
+      # The program is told too, with the next message.
+      assert {:ok, _} = Aqua.Runner.send_message(ctx, thread.id, "is it up?", :no_chat, [])
+      started!(fake, row)
+      assert %{"t" => "post", "context" => context} = sent()
+      assert inspect(context) =~ line
     end
 
     test "is stopped after four hours without a word, which the thread says",
@@ -9470,6 +9476,29 @@ defmodule Aqua.ProgramTest do
       pane = pane!(conn, ctx, thread)
       assert has_element?(pane, ~s([id$="-background"]), "npm run dev")
       assert has_element?(pane, ~s([id$="-stop"] button), "Stop")
+
+      # It counts as working in the person's list.
+      assert {:ok, [thread.id]} == Arca.ThreadStorage.running(Sanctum.Context.actor(ctx))
+
+      # A turn that runs meanwhile takes none of it away.
+      for {kind, data} <- [turn_starting: user.user_id, turn_started: "trn_next"] do
+        send(pane.pid, %Cyfr.Bus.ThreadEvent{
+          athanor_id: ctx.athanor_id,
+          thread_id: thread.id,
+          kind: kind,
+          data: data
+        })
+      end
+
+      assert has_element?(pane, ~s([id$="-fizz"]))
+      assert has_element?(pane, ~s([id$="-background"]), "npm run dev")
+
+      send(pane.pid, %Cyfr.Bus.ThreadEvent{
+        athanor_id: ctx.athanor_id,
+        thread_id: thread.id,
+        kind: :turn_finished,
+        data: %{status: "completed"}
+      })
 
       say(fake, row, background([]))
 

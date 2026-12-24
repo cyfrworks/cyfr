@@ -516,7 +516,7 @@ defmodule Aqua.Providers.ThreadTest do
 
       assert chat =~ "Trip"
 
-      assert line == "#{name}: #{secret}"
+      assert line == {:said, name, secret}
 
       # A selection with an id that is no line of the thread is refused
       # before anything is said, in words that hold none of the lines.

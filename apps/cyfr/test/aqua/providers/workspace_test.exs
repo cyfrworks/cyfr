@@ -1028,7 +1028,11 @@ defmodule Aqua.Providers.WorkspaceTest do
           "Runs on in this thread's menu. "
 
       assert {{:failed, error}, _, turn} = ran(ctx, given.id)
-      assert error == where <> "The model refused its key: No such key."
+
+      assert error ==
+               where <>
+                 "The model refused its key. Replace it on the Aqua page. Its provider said:\n" <>
+                 "No such key."
 
       # A limit is asked again for half a minute before it ends a turn, so
       # its words are read from the end itself.

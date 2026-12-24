@@ -14,9 +14,9 @@ defmodule Aqua.Loop do
   at once. A watched turn's call waits for the answer, as a call that
   waits does, until it is answered or the turn is stopped; an unwatched
   turn's question is left, and the turn stops at it. A step's call runs
-  once, so "this time" covers that call. A turn runs under the mode it
-  began with, as under the tools: a switch holds from the next turn. A
-  launch stands on its
+  once, so "this time" covers that call. The mode is read as each call
+  runs, so a switch holds from the next call of a running turn, both ways;
+  a question already up stays until it is answered. A launch stands on its
   reagent's own manifest: `Aqua.Launch` runs it as the turn's person
   while the turn holds its slot, so the application takes a root of its
   own, held to what the decision read, and the turn goes on when it
@@ -1388,11 +1388,6 @@ defmodule Aqua.Loop do
       end
 
     case decision do
-      # A call that asks its person first runs once allowed: the question
-      # is asked where it runs (`run_one/2`, `run_launch/2`).
-      {:ask, _key, then} ->
-        {[runnable_as(item, then) | runnable], state}
-
       {refused, message} when refused in [:deny, :refuse] ->
         close(state, step, call, {:error, {:denied, message}})
         {runnable, state}
@@ -1784,9 +1779,19 @@ defmodule Aqua.Loop do
   # window between a response landing and its calls dispatching, and the
   # window while an earlier call of the same response runs, belonged to a
   # setting that may have gone. Every call is decided again as it
-  # dispatches, on the offered set as it stands now.
-  defp still_offered(%State{spec: spec} = state, item, %Call{} = call) do
-    case Policy.decide(call, Turn.current_offered(spec), place(state, item.step)) do
+  # dispatches, on the offered set as it stands now, and under the soul's
+  # `tools_mode` as it stands now, so whether it asks first is decided here
+  # alone. A step that asked before its turn was taken over is answered by
+  # its question, whatever the mode is since.
+  defp still_offered(%State{spec: spec} = state, %{step: step}, %Call{} = call) do
+    mode =
+      if Sanctum.Questions.step_asked?(ctx(state), state.turn.id, step.id),
+        do: :manual,
+        else: Aqua.Files.Agent.tools_mode(ctx(state))
+
+    at = Keyword.put(place(state, step), :tools_mode, mode)
+
+    case Policy.decide(call, Turn.current_offered(spec), at) do
       :run -> :ok
       {:run, _decided} -> :ok
       {:ask, key, _then} -> {:ask, key}
@@ -1795,8 +1800,7 @@ defmodule Aqua.Loop do
   end
 
   # Where a call is made (`Aqua.Loop.Policy.decide/3`): the member's title
-  # a refusal names and the soul's `tools_mode`, as the turn's pinned
-  # agent holds it. The host's `program.start` of a program brain is the
+  # a refusal names. The host's `program.start` of a program brain is the
   # brain's own start, not a call of its job, so no offered set refuses it
   # and it asks nothing.
   defp place(%State{} = state, step) do
@@ -1805,11 +1809,7 @@ defmodule Aqua.Loop do
       else: place(state)
   end
 
-  defp place(%State{spec: spec}),
-    do: [
-      title: spec.agent["title"],
-      tools_mode: spec.agent["tools_mode"]
-    ]
+  defp place(%State{spec: spec}), do: [title: spec.agent["title"]]
 
   # The harness's own start (`Aqua.Harness`), a rule about the step: the
   # turn's admission, by its key.

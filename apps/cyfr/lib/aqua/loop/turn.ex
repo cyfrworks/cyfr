@@ -327,11 +327,11 @@ defmodule Aqua.Loop.Turn do
   # their capability digest checked against the pin. Every start pins
   # both, so a turn that pins neither, or only one, is refused; a revision
   # the tree no longer holds is refused too, never replaced.
-  # A crew member's bytes resolve under the soul's tools and mode as they
-  # stand, so a soul whose tools or mode moved since the turn started
-  # moves the digest and refuses the turn, as an edit of the member's own
-  # file does (`:agent_moved`, the turn moved on). The soul's own turn
-  # keeps the tools and mode its pinned bytes hold.
+  # A crew member's bytes resolve under the soul's tools as they stand, so a
+  # soul whose tools moved since the turn started moves the digest and
+  # refuses the turn, as an edit of the member's own file does
+  # (`:agent_moved`, the turn moved on). The soul's own turn keeps the tools
+  # its pinned bytes hold.
   defp agent(ctx, %{agent_revision_digest: revision, agent_capability_digest: capability} = turn)
        when is_binary(revision) and is_binary(capability) do
     case Tape.agent_revision(ctx, turn) do
@@ -375,7 +375,6 @@ defmodule Aqua.Loop.Turn do
       "avoid" => parsed.avoid,
       "prompt" => parsed.prompt,
       "tools" => parsed.tools,
-      "tools_mode" => parsed.tools_mode,
       "brain_ref" => parsed.brain_ref,
       "program" => Map.get(parsed, :program),
       "model" => parsed.model,
@@ -638,15 +637,25 @@ defmodule Aqua.Loop.Turn do
   defp asked(false, _ctx, _release, _model, _turn), do: {:ok, Aqua.Models.none()}
 
   defp asked(true, ctx, release, model, turn) do
+    asked = Aqua.Models.asked_with(ctx, release)
+
     case Aqua.Models.capabilities(ctx, release, model, nil,
            run: capability_probe(ctx, release, turn)
          ) do
-      {:ok, capabilities} -> {:ok, capabilities}
-      {:error, {:model_refused, declined}} -> {:error, {:model_refused, release, declined}}
+      {:ok, capabilities} ->
+        {:ok, capabilities}
+
+      {:error, {:model_refused, declined}} ->
+        :ok = Aqua.Models.heard(ctx, release, :chat, asked, {:declined, declined})
+        {:error, {:model_refused, release, declined}}
+
       # The athanor still being filled refuses the brain's run, as it
       # refused the turn before Aqua seeded itself: said as being prepared.
-      {:error, {:describe_failed, :not_provisioned}} -> {:error, :not_provisioned}
-      {:error, _} = error -> error
+      {:error, {:describe_failed, :not_provisioned}} ->
+        {:error, :not_provisioned}
+
+      {:error, _} = error ->
+        error
     end
   end
 

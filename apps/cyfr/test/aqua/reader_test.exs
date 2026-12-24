@@ -76,12 +76,17 @@ defmodule Aqua.ReaderTest do
       {row(kind: "turn_aborted", author: @system),
        {:said,
         "[The assistant's work here was interrupted before it finished; tools may have partially " <>
-          "executed. hi]"}}
+          "executed. hi]"}},
+      # How what a program left running ended, a line of no turn.
+      {row(kind: "system", author: @system, sent_by: "aqua"),
+       {:said, "[A line from the server, not the person]\nhi"}},
+      {row(kind: "system", author: @system, sent_by: "aqua", turn_id: "trn_over"), :none},
+      {row(kind: "system", author: @system, sent_by: "system"), :none}
     ]
 
     for {row, read} <- table, do: assert(Reader.read(row, reading()) == read)
 
-    for kind <- ~w(error system tool_call tool_result compaction page_call page_result) do
+    for kind <- ~w(error tool_call tool_result compaction page_call page_result) do
       assert Reader.read(row(kind: kind, author: @system), reading()) == :none
     end
   end

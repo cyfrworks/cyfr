@@ -4994,14 +4994,15 @@ defmodule Arca.TurnStorage do
     behind_in(from(c in Thread, where: c.athanor_id == ^athanor_id and c.id in subquery(room)))
   end
 
-  # A member of the map: a word of the program's holding the same text has its
-  # quotes escaped.
   defp behind_in(threads),
-    do:
-      from(c in threads,
-        where: like(c.brain_progress, ^~s(%"behind":["%)),
-        select: {c.athanor_id, c.id}
-      )
+    do: from(c in threads, where: ^left_running(), select: {c.athanor_id, c.id})
+
+  @doc false
+  # Whether a thread's program left something running (`behind/1`), for a
+  # query of threads. A member of the map: a word of the program's holding the
+  # same text has its quotes escaped.
+  @spec left_running() :: Ecto.Query.dynamic_expr()
+  def left_running, do: dynamic([c], like(c.brain_progress, ^~s(%"behind":["%)))
 
   @doc """
   Whether a program may have taken a post of the thread that no completed

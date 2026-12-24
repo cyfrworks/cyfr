@@ -1860,7 +1860,7 @@ defmodule Aqua.Providers.Thread do
   @doc """
   What a paste aloud says, for the person's own eyes on CYFR's card
   before they approve it (`Prima.Operation`'s `describe`): each line by
-  its author, an excerpt of its words and its files' names and sizes,
+  its author and its words as they are posted, then its files' names and sizes,
   and the chat it goes into (`Aqua.Aloud.selection/4`), refused as the
   paste refuses. What it did, after: how many lines it pasted, and how
   many a paste sent again found already there. Neither
@@ -1903,12 +1903,11 @@ defmodule Aqua.Providers.Thread do
   defp lines_said(1), do: "1 line"
   defp lines_said(count), do: "#{count} lines"
 
-  # Each line as the card lists it: its author and words, then each file
-  # it carries, by name and size (`Sanctum.Catalog`'s `line`).
+  # Each line as the card lists it: who said it and its words, then each
+  # file it carries, by name and size (`Sanctum.Catalog`'s `line`).
   defp said(lines) do
-    Enum.flat_map(lines, fn %{author: author, excerpt: excerpt, files: files} ->
-      words = if excerpt == "", do: "#{author}:", else: "#{author}: #{excerpt}"
-      [words | Enum.map(files, &{:file, &1.name, &1.size})]
+    Enum.flat_map(lines, fn %{author: author, words: words, files: files} ->
+      [{:said, author, words} | Enum.map(files, &{:file, &1.name, &1.size})]
     end)
   end
 
