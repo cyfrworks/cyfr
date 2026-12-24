@@ -3571,7 +3571,7 @@ defmodule PrismWeb.SystemLayer do
             id={"#{@id}-description"}
             class="-mt-2 text-read text-text-secondary"
           >
-            {sentence(@shown)}
+            <bdi class="whitespace-pre-wrap">{sentence(@shown)}</bdi>
           </p>
 
           <.standing prompt={@shown} may={@may} />

@@ -65,23 +65,20 @@ defmodule Aqua.Aloud do
   @typedoc """
   A selection as the person is shown it before it is said: each line in
   the order it was said, by its author's name (the person's public name,
-  or Aqua for their assistant's line), an excerpt of its words and its
-  files' names and sizes; and the shared thread's one name
+  or Aqua for their assistant's line), its words whole and its files'
+  names and sizes; and the shared thread's one name
   (`Sanctum.SharedThreads.get/3`'s `name`).
   """
   @type selection :: %{
           lines: [
             %{
               author: String.t(),
-              excerpt: String.t(),
+              words: String.t(),
               files: [%{name: String.t(), size: non_neg_integer()}]
             }
           ],
           chat: String.t()
         }
-
-  # How much of a line's words its excerpt carries, in characters.
-  @excerpt_max 160
 
   @doc """
   What saying `message_ids` from the thread `source_id` onto the shared
@@ -181,7 +178,7 @@ defmodule Aqua.Aloud do
   defp line(%Context{} = ctx, row) do
     %{
       author: author_name(ctx, row),
-      excerpt: excerpt(row.content || ""),
+      words: String.trim(row.content || ""),
       files:
         Enum.map(Attachments.refs_of(row), &%{name: &1["filename"] || "", size: &1["size"] || 0})
     }
@@ -191,14 +188,6 @@ defmodule Aqua.Aloud do
 
   defp author_name(%Context{instance: instance}, %{author: id}),
     do: Users.public_name(instance, id)
-
-  defp excerpt(text) do
-    text = String.trim(text)
-
-    if String.length(text) > @excerpt_max,
-      do: String.slice(text, 0, @excerpt_max - 1) <> "…",
-      else: text
-  end
 
   # ---------------------------------------------------------------------------
   # Internal

@@ -428,12 +428,12 @@ defmodule Aqua.AloudTest do
 
     assert first == %{
              author: name,
-             excerpt: "see attached",
+             words: "see attached",
              files: [%{name: "flight.txt", size: 5}]
            }
 
-    assert %{author: "Aqua", files: [], excerpt: excerpt} = second
-    assert String.length(excerpt) == 160 and String.ends_with?(excerpt, "…")
+    # A long line is shown whole: every word of it is posted.
+    assert second == %{author: "Aqua", files: [], words: String.trim(aqua.content)}
     assert contents(ctx.user_id, trip) == []
   end
 

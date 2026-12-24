@@ -617,12 +617,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "a press of Paste on an answer shows its words and the chat and posts nothing; the yes pastes it onto the External thread, attributed, and its chat shows it",
+  test "a press of Paste on an answer shows all its words and the chat and posts nothing; the yes pastes it onto the External thread, attributed, and its chat shows it",
        %{conn: conn, user: user, me: me, team: team} do
     view = desktop!(conn)
     panel = beside!(view, team)
     pane = child!(panel, "aqua-panel-pane")
-    Cyfr.Test.ScriptedWorker.script([model_reply("They mean Friday.")])
+    answered = String.duplicate("They mean Friday. ", 20) <> "That is the last word."
+    Cyfr.Test.ScriptedWorker.script([model_reply(answered)])
     pane |> form("form", %{"message" => "what do they mean?"}) |> render_submit()
 
     you_thread = settled_today!(me)
@@ -630,7 +631,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     answer =
       Enum.find(
         Threads.latest_messages(Sanctum.Context.actor(me), you_thread.id, 10),
-        &(&1.content == "They mean Friday.")
+        &(&1.content == answered)
       )
 
     assert answer.author == Arca.Schemas.Message.agent_author()
@@ -642,7 +643,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       {:ok, said} =
         Sanctum.SharedThreads.messages(Arca.Test.SuiteBoot.instance(), user.user_id, team.id)
 
-      Enum.find(said, &(&1.content == "They mean Friday."))
+      Enum.find(said, &(&1.content == answered))
     end
 
     pane
@@ -650,9 +651,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
     |> render_click()
 
     render(panel)
-    assert %{title: title, label: "Paste"} = ask_card(panel, "system-layer-panel")
+
+    assert %{title: title, sentence: sentence, label: "Paste"} =
+             ask_card(panel, "system-layer-panel")
+
     assert title =~ team.title
-    assert render(panel) =~ "They mean Friday."
+    assert sentence == "Aqua: " <> answered
     assert said.() == nil
 
     answer_ask(panel, "system-layer-panel")
