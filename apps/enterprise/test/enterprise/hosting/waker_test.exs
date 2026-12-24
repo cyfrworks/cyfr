@@ -136,13 +136,14 @@ defmodule Enterprise.Hosting.WakerTest do
 
     for delay <- [5_000, 10_000] do
       assert_receive {Index, :changed, %Row{id: ^id, state: :open}}, 30_000
+      killed_at = System.monotonic_time(:millisecond)
       kill_opening!(id)
 
       assert_receive {Index, :changed, %Row{id: ^id, state: :closed, wake_at: %DateTime{}}},
                      10_000
 
       assert {^delay, not_before} = :sys.get_state(Waker).retry[id]
-      assert not_before > System.monotonic_time(:millisecond) + delay - 1_000
+      assert not_before >= killed_at + delay
     end
   end
 
@@ -202,11 +203,12 @@ defmodule Enterprise.Hosting.WakerTest do
   end
 
   # The opening of the CYFR `id` ended, as a piece of it gone ends it: its
-  # owner hears it, says so and exits.
+  # owner hears it, says so and exits. Answers once everything the owner
+  # started has let go of the CYFR's files.
   defp kill_opening!(id) do
     {:ok, owner, _footprint} = Cyfr.Instances.Registry.lookup({:owner, id})
     %{opening: opening} = :sys.get_state(owner)
-    Process.exit(opening, :kill)
+    :ok = Hosting.stop_opening!(owner, fn -> Process.exit(opening, :kill) end)
   end
 
   # The suite's person in `instance`'s file.
