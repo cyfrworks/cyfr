@@ -83,7 +83,10 @@ defmodule PrismWeb.SystemLayer do
   (`confirmation.cancel`, whichever of the person's clients asked for
   it), refuses a frame's request, answers a question "Don't allow", once,
   and ends a credential entry or a share unmade; once nothing is
-  left to say no to, it closes the card. Its right button is the card's
+  left to say no to, it closes the card. That button always takes the card
+  off its page: a press CYFR could not keep decides nothing and is said on
+  the page, and the card is drawn again at the page's next read of what
+  waits. Its right button is the card's
   one act, and while a record waits for a proof this client can give,
   that proof. A card has no other way out: nothing sets one aside on one
   screen while what it asks still waits, and an answer ends it on every
@@ -1147,7 +1150,8 @@ defmodule PrismWeb.SystemLayer do
   end
 
   # The person's Close: the answer the card shows is taken. One that waits no
-  # more, closed on another screen or replaced by a newer, is read again.
+  # more, closed on another screen or replaced by a newer, is read again; one
+  # the store would not take leaves this page all the same (`not_kept/2`).
   defp close_answer(socket, %{id: id, subject: %{ref: ref, schedule_id: schedule_id}}) do
     case Ops.call_tool(socket.assigns.context, "schedule.close_answer", %{"answer_id" => ref}) do
       {:ok, _closed} ->
@@ -1157,9 +1161,17 @@ defmodule PrismWeb.SystemLayer do
         socket = read_answers(socket, %{"schedule_id" => schedule_id})
 
         if match?(%{id: ^id, subject: %{ref: ^ref}}, socket.assigns.current),
-          do: assign(socket, :error, Ops.error_message(reason)),
+          do: socket |> not_kept(reason) |> remove_prompt(id),
           else: socket
     end
+  end
+
+  # A card's no, or its Close, always takes the card off this page. One CYFR
+  # could not keep decides nothing and is said on the page, and the card is
+  # drawn again at the next read of what waits, since it still does.
+  defp not_kept(socket, reason) do
+    send(self(), {:system_layer_said, "Not done: " <> Ops.error_message(reason)})
+    socket
   end
 
   # The person's waiting questions `args` names (one by its `ref`, or
@@ -1898,15 +1910,15 @@ defmodule PrismWeb.SystemLayer do
   # ---------------------------------------------------------------------------
 
   # The footer's left button: no to what the card asks. A question card
-  # that could not be read decides nothing, no included; one whose
-  # question no longer waits closes, deciding nothing; any other
-  # question's no is its answer, sent as an allow is (`question_answer/3`).
+  # that could not be read, or whose question no longer waits, closes,
+  # deciding nothing; any other question's no is its answer, sent as an
+  # allow is (`question_answer/3`).
   @impl true
   def handle_event("dismiss", %{"id" => id} = press, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       case socket.assigns.current do
         %{id: ^id, kind: :question, unread: true} ->
-          {:noreply, socket}
+          {:noreply, end_question(socket, id)}
 
         %{id: ^id, kind: :question, gone: true} ->
           {:noreply, remove_prompt(socket, id)}
@@ -1956,8 +1968,7 @@ defmodule PrismWeb.SystemLayer do
   end
 
   # The schedule whose answer the card shows, opened on its page
-  # (`PrismWeb.SystemLayer.Hook`), which reads the answer as Close does: a
-  # card that could not be closed stays and says so.
+  # (`PrismWeb.SystemLayer.Hook`), which closes the card as Close does.
   def handle_event("answer_schedule", %{"id" => id, "ref" => ref}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       case open(socket, id, [:schedule_answer]) do
@@ -2007,14 +2018,6 @@ defmodule PrismWeb.SystemLayer do
   # A question's choice its card draws (`question_offered/1`), sent as its
   # answer (`Question.answer/1`), naming the chosen entry on a line that
   # names one, and the minutes one that ends after them carries.
-  def handle_event("question_answer", %{"prompt_id" => id} = press, socket),
-    do:
-      handle_event(
-        "question_answer",
-        press |> Map.delete("prompt_id") |> Map.put("id", id),
-        socket
-      )
-
   def handle_event("question_answer", %{"id" => id, "choice" => choice} = press, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       with {:ok, prompt} <- open(socket, id, [:question]),
@@ -2625,20 +2628,28 @@ defmodule PrismWeb.SystemLayer do
   end
 
   # Saying no to a record still waiting for its proof cancels it,
-  # whichever client of the person's asked for it.
+  # whichever client of the person's asked for it. One that ended already
+  # needs none.
   defp end_record(socket, prompt) do
     case panel_of(socket.assigns.panels, prompt) do
-      {_ref, %{origin: :layer}} ->
-        drop_prompt_asks(socket, prompt.id, cancel: true)
-
       {ref, panel} ->
-        if panel.status in [:pending, :waiting],
-          do: Ops.call_tool(socket.assigns.context, "confirmation.cancel", %{"ref" => ref})
+        socket = if panel.status in [:pending, :waiting], do: say_no(socket, ref), else: socket
 
-        socket |> clear_forms(panel) |> drop_panel(ref)
+        if panel.origin == :layer,
+          do: drop_prompt_asks(socket, prompt.id),
+          else: socket |> clear_forms(panel) |> drop_panel(ref)
 
       nil ->
         socket
+    end
+  end
+
+  defp say_no(socket, ref) do
+    case Ops.call_tool(socket.assigns.context, "confirmation.cancel", %{"ref" => ref}) do
+      {:ok, _cancelled} -> socket
+      {:error, :not_pending} -> socket
+      {:error, %Prima.Refusal{reason: :not_pending}} -> socket
+      {:error, reason} -> not_kept(socket, reason)
     end
   end
 
@@ -2850,12 +2861,13 @@ defmodule PrismWeb.SystemLayer do
   # The answer the person chose, an allow or the card's no, as the layer's
   # own change: answered, the card goes; a fresh confirmation it needs is
   # drawn in the card, which repeats the same answer once it is given
-  # (`repeat_held/2`). Any refusal, whatever its cause, is said on the
+  # (`repeat_held/2`). An allow refused, whatever the cause, is said on the
   # card, which then reads the question again from the store and offers
   # only what the store would take now (`read_questions/3`): a question
   # no longer waiting leaves its card saying so, offering nothing, until
   # the person closes it. The card keeps only what the person selected
-  # and the read still offers.
+  # and the read still offers. A no refused takes the card off this page
+  # all the same (`not_kept/2`).
   defp question_answer(socket, prompt, answer) do
     allow? = answer["effect"] == "allow"
     entry = if allow?, do: Question.entry_arg(prompt)
@@ -2880,10 +2892,13 @@ defmodule PrismWeb.SystemLayer do
 
         socket |> answered_here(prompt.id) |> remove_prompt(prompt.id)
 
-      {:done, {:error, reason}, socket} ->
+      {:done, {:error, reason}, socket} when allow? ->
         socket
         |> question_refused(prompt.id, reason)
         |> read_questions(%{"ref" => prompt.subject.ref}, refused: prompt.id)
+
+      {:done, {:error, reason}, socket} ->
+        socket |> not_kept(reason) |> remove_prompt(prompt.id)
     end
   end
 
@@ -4012,6 +4027,17 @@ defmodule PrismWeb.SystemLayer do
         {@prompt.subject.label}
       </button>
       <button
+        :if={@act == :read_again}
+        type="button"
+        phx-click="question_read"
+        phx-target={@myself}
+        phx-value-id={@prompt.id}
+        data-test="question-read-again"
+        class={button_class("secondary")}
+      >
+        Read again
+      </button>
+      <button
         :if={@act == :schedule}
         type="button"
         phx-click="answer_schedule"
@@ -4047,11 +4073,12 @@ defmodule PrismWeb.SystemLayer do
 
   # The card's no, on its footer's left: a question is not allowed, once;
   # a record waiting for its proof is cancelled; a frame's request not
-  # yet decided is refused; a credential and a share are not made. Once nothing is left to say no to, it closes the card.
-  defp no(%{kind: :question, gone: true}, _panel), do: no_button("dismiss", "Close")
-
-  defp no(%{kind: :question, unread: true}, _panel),
-    do: %{event: "question_read", label: "Read again", test: "question-read-again"}
+  # yet decided is refused; a credential and a share are not made. Once
+  # nothing is left to say no to, or a question could not be read, it closes
+  # the card.
+  defp no(%{kind: :question} = prompt, _panel)
+       when is_map_key(prompt, :gone) or is_map_key(prompt, :unread),
+       do: no_button("dismiss", "Close")
 
   defp no(%{kind: :question}, _panel), do: no_button("dismiss", "Don't allow")
 
@@ -4081,7 +4108,10 @@ defmodule PrismWeb.SystemLayer do
   # proof this client can give, that proof (on a box's own screen, its
   # device; elsewhere, a passkey where the record's methods offer one);
   # while it waits for another client, or in an app too old to show the
-  # record, none; otherwise what the card's kind does.
+  # record, none; otherwise what the card's kind does. A question that
+  # could not be read is read again.
+  defp act(%{kind: :question, unread: true}, _panel, _may, _proves, _shell), do: :read_again
+
   defp act(_prompt, %{status: status, entry: %{} = entry}, _may, true, shell)
        when status in [:pending, :waiting] do
     cond do

@@ -619,7 +619,8 @@ defmodule PrismWeb.SystemLayer.Question do
       <%!-- The card's last read of the question failed: it offers
         nothing the store may no longer take, until a read answers. --%>
       <p :if={@unread} class="mb-3 text-note text-status-warning" data-test="question-unread">
-        CYFR could not read this question again, so it offers no answer until it can.
+        CYFR could not read this question again, so it offers no answer until it can. Close decides
+        nothing: the question still waits.
       </p>
       <p :if={left?(@subject)} class="mb-3 text-note text-text-secondary" data-test="question-left">
         {left_words(visitor(@subject))}
@@ -984,10 +985,10 @@ defmodule PrismWeb.SystemLayer.Question do
       id={"#{@id}-minutes"}
       phx-submit="question_answer"
       phx-target={@myself}
+      phx-value-id={@prompt.id}
+      phx-value-choice={@choice}
       class="flex"
     >
-      <input type="hidden" name="prompt_id" value={@prompt.id} />
-      <input type="hidden" name="choice" value={@choice} />
       <button
         type="submit"
         aria-labelledby={"#{@id}-minutes-for #{@id}-minutes-field #{@id}-minutes-unit"}

@@ -31,6 +31,10 @@ defmodule PrismWeb.SystemLayer.Hook do
   A page a card opens (`{:system_layer_page, path}`) is moved to from
   here, once the card has ended.
 
+  What a card's no could not do is said on the page
+  (`{:system_layer_said, sentence}`), since the card has left it: by the
+  view that renders this one, where there is one, whose page it is.
+
   A page that lost its connection and came back takes up the changes it
   still waits on (`PrismWeb.SystemLayer.returned/1`) as it mounts.
 
@@ -130,6 +134,15 @@ defmodule PrismWeb.SystemLayer.Hook do
        LiveView.push_navigate(socket,
          to: PrismWeb.Focus.path(socket.assigns[:athanor_route], path)
        )}
+
+  defp on_info({:system_layer_said, _sentence} = said, %Socket{parent_pid: page} = socket)
+       when is_pid(page) do
+    send(page, said)
+    {:halt, socket}
+  end
+
+  defp on_info({:system_layer_said, sentence}, socket),
+    do: {:halt, LiveView.put_flash(socket, :error, sentence)}
 
   defp on_info({:system_layer_away, page}, socket),
     do: {:halt, SystemLayer.away(socket, page)}

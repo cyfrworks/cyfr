@@ -1397,6 +1397,20 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       assert Q.row(setup.ctx, ref).state == "open"
       for view <- views, do: assert(open_prompt(view) == id)
 
+      # The same press on a page's own yes or no, which nothing waits on, ends it.
+      other = screen!(setup, %{"listen" => false})
+      words = %{title: "Delete it?", sentence: nil, label: "Delete", event: "delete"}
+      {:ok, ask} = Prompt.ask(words, other.pid)
+
+      Phoenix.LiveView.send_update(other.pid, PrismWeb.SystemLayer,
+        id: "system-layer",
+        prompt: ask
+      )
+
+      assert open_prompt(other) == ask.id
+      other |> with_target("#system-layer") |> render_click("escape", %{"id" => ask.id})
+      assert open_prompt(other) == nil
+
       deny(here)
       assert_receive {:answered, ^ref}
       assert Q.row(setup.ctx, ref).state == "denied"
@@ -2033,7 +2047,11 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     end
 
     for action <- [@always, @once, "deny"] do
-      test "a refused #{action} before the run ends keeps the card and what the person selected",
+      test "a refused #{action} before the run ends " <>
+             if(action == "deny",
+               do: "takes the card off the page, undecided",
+               else: "keeps the card and what the person selected"
+             ),
            setup do
         _a = key_entry!(setup.ctx, "a")
         _b = key_entry!(setup.ctx, "b")
@@ -2046,12 +2064,19 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         if unquote(action) == "deny", do: deny(view), else: choose(view, unquote(action))
         assert Q.row(setup.ctx, ref).state == "open"
         assert Q.standing(setup.ctx, "mailer") == []
-        assert open_prompt(view) == Prompt.question_id(ref)
-        assert has_element?(view, chosen(entry_value(c)))
+
+        if unquote(action) == "deny" do
+          assert open_prompt(view) == nil
+          assert_receive {:host, {:system_layer_said, "Not done: " <> _why}}
+        else
+          assert open_prompt(view) == Prompt.question_id(ref)
+          assert has_element?(view, chosen(entry_value(c)))
+        end
+
         end_views()
       end
 
-      test "a #{action} after the question ended says it was not kept, and the card offers nothing",
+      test "a #{action} after the question ended says it was not kept, and offers nothing more",
            setup do
         view = screen!(setup)
         {run, ref} = Q.open!(setup.ctx, setup.reagent)
@@ -2072,16 +2097,23 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         if unquote(action) == "deny", do: deny(view), else: choose(view, unquote(action))
         refute_received {:answered, ^ref}
         assert Q.row(setup.ctx, ref).state == "ended"
-        assert open_prompt(view) == Prompt.question_id(ref)
 
-        assert has_element?(
-                 view,
-                 ~s([data-test="question-said"]),
-                 "This question is no longer waiting, so your answer was not kept."
-               )
+        if unquote(action) == "deny" do
+          said = "Not done: This question is no longer waiting for an answer"
+          assert_receive {:host, {:system_layer_said, ^said}}
+        else
+          assert open_prompt(view) == Prompt.question_id(ref)
 
-        assert offered(view) == []
-        view |> element(~s([data-test="prompt-dismiss"]), "Close") |> render_click()
+          assert has_element?(
+                   view,
+                   ~s([data-test="question-said"]),
+                   "This question is no longer waiting, so your answer was not kept."
+                 )
+
+          assert offered(view) == []
+          view |> element(~s([data-test="prompt-dismiss"]), "Close") |> render_click()
+        end
+
         assert open_prompt(view) == nil
         end_views()
       end
@@ -2209,8 +2241,8 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end_views()
     end
 
-    test "a card that could not be read offers no answer, Don't allow included, and reads again " <>
-           "on the person's press",
+    test "a card that could not be read offers no answer: Read again reads it, and Close takes " <>
+           "it off this page undecided, until the next",
          setup do
       _entry = key_entry!(setup.ctx, "original")
       {view, _run, ref} = ask_for_key!(setup, "original")
@@ -2219,22 +2251,41 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       read_again(view)
       assert has_element?(view, ~s([data-test="question-unread"]))
       assert offered(view) == []
-      refute has_element?(view, ~s([data-test="prompt-dismiss"]))
-
       for choice <- [@once, @always], do: send_choice(view, ref, choice)
-
-      view
-      |> with_target("#system-layer")
-      |> render_click("dismiss", %{"id" => Prompt.question_id(ref)})
-
+      view |> element(~s([data-test="prompt-dismiss"]), "Close") |> render_click()
+      assert open_prompt(view) == nil
       refute_received :answer_dispatched
       assert Q.row(setup.ctx, ref).state == "open"
+      restore.()
 
+      view = screen!(setup)
+      shows!(view, Prompt.question_id(ref))
+      restore = failing_reads!()
+      read_again(view)
+      assert has_element?(view, ~s([data-test="question-unread"]))
       restore.()
       view |> element(~s([data-test="question-read-again"])) |> render_click()
       refute has_element?(view, ~s([data-test="question-unread"]))
       assert offered(view) == [@once, @minutes, @always]
       assert has_element?(view, ~s([data-test="prompt-dismiss"]), "Don't allow")
+      end_views()
+    end
+
+    test "a Don't allow the store cannot keep takes the card off this page, says so, and " <>
+           "decides nothing: the next page draws it",
+         setup do
+      view = screen!(setup)
+      {_run, ref} = Q.open!(setup.ctx, setup.reagent)
+      id = Prompt.question_id(ref)
+      shows!(view, id)
+      :ok = Cyfr.Test.StoreRefusal.refuse_update!("questions", [{"state", "denied"}])
+
+      ExUnit.CaptureLog.capture_log(fn -> deny(view) end)
+      assert open_prompt(view) == nil
+      assert_receive {:host, {:system_layer_said, "Not done: " <> _why}}
+      refute_received {:answered, ^ref}
+      assert Q.row(setup.ctx, ref).state == "open"
+      shows!(screen!(setup), id)
       end_views()
     end
 

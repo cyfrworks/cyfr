@@ -506,11 +506,9 @@ defmodule Sanctum.Questions do
          {:ok, recipient} <- asked(recipient(ctx)),
          {:ok, rows} <- read(standing_rows(ctx, recipient, asker)),
          {:ok, sources} <- sources(ctx, recipient) do
-      now = DateTime.utc_now()
-
       {:ok,
        rows
-       |> Enum.filter(&(&1.effect == "allow" and &1.caller == caller and standing?(&1, now)))
+       |> Enum.filter(&(&1.effect == "allow" and &1.caller == caller))
        |> Enum.flat_map(fn row ->
          case live_entry(row, sources) do
            nil -> []
@@ -1368,15 +1366,11 @@ defmodule Sanctum.Questions do
 
   defp live(rows, line, digest) do
     text = Line.encode(line)
-    now = DateTime.utc_now()
 
     Enum.filter(rows, fn row ->
-      row.line == text and standing?(row, now) and
-        (row.effect == "deny" or row.declaration_digest == digest)
+      row.line == text and (row.effect == "deny" or row.declaration_digest == digest)
     end)
   end
-
-  defp standing?(row, now), do: is_nil(row.until) or DateTime.compare(row.until, now) == :gt
 
   # Which entry a `credential` or `secret` line uses: this caller's deny
   # refuses it; a named entry that is gone asks, as for a first use, so no

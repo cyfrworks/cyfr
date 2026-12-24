@@ -142,6 +142,32 @@ defmodule PrismWeb.SystemLayerScheduleAnswerTest do
     view |> with_target("#system-layer") |> render_click("escape", press)
     shows!(view, row, "red on main")
     assert [%{text: "red on main"}] = waiting(ctx)
+
+    # The same press on a page's own yes or no, which nothing waits on, ends it.
+    view |> element(@close) |> render_click()
+    words = %{title: "Delete it?", sentence: nil, label: "Delete", event: "delete"}
+    {:ok, ask} = Prompt.ask(words, view.pid)
+    Phoenix.LiveView.send_update(view.pid, PrismWeb.SystemLayer, id: "system-layer", prompt: ask)
+    assert open(view) == ask.id
+    view |> with_target("#system-layer") |> render_click("escape", %{"id" => ask.id})
+    assert open(view) == nil
+  end
+
+  test "a Close the store cannot keep takes the card off this page, says so, and the next page " <>
+         "draws it",
+       setup do
+    %{ctx: ctx, conn: conn} = setup
+    row = schedule!(ctx, "Checks")
+    answered!(ctx, row, "red on main")
+    {view, _html} = mount_athanor(conn, "/executions")
+    shows!(view, row, "red on main")
+    :ok = Cyfr.Test.StoreRefusal.refuse_update!("schedule_occurrences", [{"handover", "handed"}])
+
+    ExUnit.CaptureLog.capture_log(fn -> view |> element(@close) |> render_click() end)
+    assert open(view) == nil
+    assert has_element?(view, "#flash-error", "Not done:")
+    assert [%{text: "red on main"}] = waiting(ctx)
+    shows!(screen!(setup), row, "red on main")
   end
 
   test "Close on an answer a newer one just replaced takes neither unread", setup do

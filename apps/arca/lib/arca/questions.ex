@@ -627,12 +627,17 @@ defmodule Arca.Questions do
   # Standing answers
   # ---------------------------------------------------------------------------
 
-  @doc "The person's standing answers for the entry `publisher`, `kind` and `name`."
+  @doc """
+  The person's standing answers for the entry `publisher`, `kind` and
+  `name`: those that stand now, with no `until` or one to come.
+  """
   @spec standing(Prima.Actor.t(), String.t(), String.t(), String.t(), String.t()) ::
           {:ok, [row()]} | {:error, term()}
   def standing(actor, user_id, publisher, kind, name)
       when person(actor) and is_binary(user_id) and is_binary(publisher) and is_binary(kind) and
              is_binary(name) do
+    now = DateTime.utc_now()
+
     Arca.Repo.Errors.on_file(actor, "Arca.Questions.standing", fn ->
       {:ok,
        QuestionAnswer
@@ -642,6 +647,7 @@ defmodule Arca.Questions do
          a.user_id == ^user_id and a.publisher == ^publisher and a.kind == ^kind and
            a.name == ^name
        )
+       |> where([a], is_nil(a.until) or a.until > ^now)
        |> order_by([a], asc: a.line, asc: a.caller, asc: a.id)
        |> Arca.Repo.all()}
     end)

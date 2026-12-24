@@ -2235,6 +2235,25 @@ defmodule PrismWeb.SystemLayerTest do
       end_views()
     end
 
+    test "a cancel the store cannot keep takes the card off this page and says so", %{
+      view: view,
+      ctx: ctx
+    } do
+      ref = asked_elsewhere!(view, ctx, "not-kept")
+
+      :ok =
+        Cyfr.Test.StoreRefusal.refuse_update!("pending_confirmations", [{"state", "cancelled"}])
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        view |> element(~s([data-test="prompt-dismiss"])) |> render_click()
+      end)
+
+      assert open_prompt(view) == nil
+      assert_receive {:host, {:system_layer_said, "Not done: " <> _why}}
+      assert {:ok, %{state: "pending"}} = Arca.PendingConfirmations.get(Context.actor(ctx), ref)
+      end_views()
+    end
+
     test "is followed by its own kind's facts alone: another kind's under its ref ends nothing",
          %{view: view, ctx: ctx} do
       other = other_session!(ctx)
