@@ -556,6 +556,8 @@ defmodule PrismWeb.ShellDesktopTest do
       assert %{"call" => 10, "request" => _} = answer!(view, app, "requested")
       assert has_element?(view, prompt(), "asks to delete the schedule")
       assert has_element?(view, ~s([data-test="confirmation-facts"] bdi), "digest")
+      refute has_element?(view, ~s([data-test="confirmation-facts"]), digest.id)
+      assert has_element?(view, ~s([data-test="prompt-details"]), digest.id)
       click!(view, "request-refuse")
 
       assert answer!(view, app, "decided") ==

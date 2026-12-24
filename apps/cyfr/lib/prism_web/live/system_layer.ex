@@ -3822,11 +3822,12 @@ defmodule PrismWeb.SystemLayer do
                        &[&1, &1 <> "_before"]
                      )
 
-  # A frame's request: CYFR's preview of the call that runs, every value
-  # it binds open, the values its operation's owner bound first
-  # (`Sanctum.Catalog.describe/3`), and under Details the frame that asked
-  # by its listing's name and reference. Once it ran, what
-  # its owner says it did, each by its label.
+  # A frame's request: CYFR's preview of the call that runs, every value the
+  # frame asked for and every detail its operation's owner describes open,
+  # and under Details what the owner bound (`Sanctum.Catalog.describe/3`),
+  # an id or a digest its details say in words, and the frame that asked by
+  # its listing's name and reference. Once it ran, what its owner says it
+  # did, each by its label.
   defp body(%{prompt: %{kind: :request, subject: %{done: done}}} = assigns) do
     labels = Prima.Operation.labelled(words_of(assigns.prompt), Map.keys(done))
     assigns = assign(assigns, receipt: for({name, label} <- labels, do: {label, done[name]}))
@@ -3846,26 +3847,21 @@ defmodule PrismWeb.SystemLayer do
 
   # The owner's details are drawn beside the preview's, never carried in
   # it: a preview holds text alone (`Prima.Confirmation.Preview`). Their
-  # labels are the operation's own, as a stored preview's are, what the
-  # owner bound read first.
+  # labels are the operation's own, as a stored preview's are.
   defp body(%{prompt: %{kind: :request, subject: subject}} = assigns) do
-    bound = Map.get(subject, :bound, [])
     described = Map.get(subject, :described, %{})
     details = Map.merge(subject.preview["details"] || %{}, described)
+    open = Map.keys(details) -- Map.get(subject, :bound, [])
     words = words_of(assigns.prompt)
-
-    {first, others} =
-      words
-      |> Prima.Operation.labelled(Map.keys(details))
-      |> Enum.split_with(fn {name, _label} -> name in bound end)
+    labels = Prima.Operation.labelled(words, Map.keys(details))
 
     preview =
       Map.merge(subject.preview, %{
         "details" => details,
-        "labels" => for({name, label} <- first ++ others, do: [name, label])
+        "labels" => for({name, label} <- labels, do: [name, label])
       })
 
-    assigns = assign(assigns, open: Map.keys(details), words: words, preview: preview)
+    assigns = assign(assigns, open: open, words: words, preview: preview)
 
     ~H"""
     <section data-test="request" data-operation={@prompt.subject.operation}>

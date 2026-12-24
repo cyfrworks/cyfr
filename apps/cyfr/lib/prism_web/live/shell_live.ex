@@ -1391,16 +1391,19 @@ defmodule PrismWeb.ShellLive do
   end
 
   # The tincture is new no more once it has opened: the frame under `key`
-  # stands and was not refused.
+  # stands and was not refused. One refused says why where its page would
+  # be, on the canvas.
   defp opened_once(socket, key, id) do
     case Frames.get(socket.assigns.frames, key) do
-      %{state: state} when state != :refused -> socket |> mark_door(%{id => nil}) |> canvas_side()
-      _not_opened -> socket
+      nil -> socket
+      %{state: :refused} -> canvas_side(socket)
+      _opened -> socket |> mark_door(%{id => nil}) |> canvas_side()
     end
   end
 
-  # A tincture opened: the panel, which in the hand shows a thread's
-  # messages or its canvas, turns to the canvas it stands on.
+  # A tincture opened, or was refused in its place: the panel, which in the
+  # hand shows a thread's messages or its canvas, turns to the canvas it
+  # stands on.
   defp canvas_side(socket) do
     if pid = socket.assigns.aqua_panel, do: send(pid, :canvas)
     socket

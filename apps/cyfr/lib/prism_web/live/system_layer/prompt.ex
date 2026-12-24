@@ -48,7 +48,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
       and tincture its frame's credential row named as it asked, which
       the call runs under (`Sanctum.Context`), `bound`, the names of
       the arguments the operation's owner bound, each one of `args`
-      (`Sanctum.Catalog.describe/3`), which the prompt shows first,
+      (`Sanctum.Catalog.describe/3`), which the prompt shows under Details,
       `described`, the details the owner describes of the call, which
       the prompt shows beside the preview's, and `sentence`, the one the
       owner says of the call under the title, nil for none;

@@ -641,6 +641,12 @@ defmodule PrismWeb.CanvasLiveTest do
     assert %{state: :refused, credential_id: nil} = by_key(view, {:app, "daily", "t:local.older"})
     assert render(view) =~ "no longer holds, so it is not opened. Ask Aqua to mend it."
     assert Enum.map(rows(), & &1.name) == ["markets"]
+
+    # In the hand the list stood before it: the panel turns to the canvas,
+    # where the sentence is, as it does for one that opens.
+    send(view.pid, {:aqua_panel, self()})
+    render_click(view, "select_tincture", %{"tincture" => "t:local.older"})
+    assert_receive :canvas
   end
 
   test "the shell ending revokes the layout's frames too", %{conn: conn, ctx: ctx, user: user} do

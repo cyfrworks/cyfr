@@ -404,9 +404,9 @@ defmodule Opus.Schedules.Provider do
             words: %{
               title: "Change the schedule",
               sentence: "What is not listed stays as it is.",
-              labels: [
-                {"schedule", "Schedule"} | @schedule_labels ++ [{"definition", "As it stands"}]
-              ]
+              labels:
+                [{"schedule", "Schedule"} | @schedule_labels] ++
+                  [{"schedule_id", "Id"}, {"definition", "Definition"}]
             }
           ),
           Operation.new(
