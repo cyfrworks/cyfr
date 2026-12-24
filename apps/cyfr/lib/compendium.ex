@@ -137,13 +137,6 @@ defmodule Compendium do
   defdelegate tincture_invokes?(manifest, ref), to: Rules, as: :invokes?
 
   @doc """
-  A reagent as a tincture's manifest names it, at the version it pins
-  (`Compendium.Tincture.Rules.named/2`).
-  """
-  @spec tincture_named(term(), term()) :: {:ok, String.t()} | :error
-  defdelegate tincture_named(manifest, ref), to: Rules, as: :named
-
-  @doc """
   Whether every stream a declaration opens is one a provider declares
   (`Compendium.Tincture.Rules.check_streams/2`). A
   declaration without the canvas block naming a stream that is not bound
