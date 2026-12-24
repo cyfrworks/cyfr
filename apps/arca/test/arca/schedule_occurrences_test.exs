@@ -692,7 +692,8 @@ defmodule Arca.ScheduleOccurrencesTest do
 
     # A run of the schedule as it stands, or of `made`, whose end came to
     # `answer` (its bytes) or to `{:failed, sentence}`; the occurrence's id.
-    defp ended!(actor, schedule, answer, made \\ nil) do
+    # One that stopped at a question has it in the state `asked`.
+    defp ended!(actor, schedule, answer, made \\ nil, asked \\ nil) do
       {:ok, now} = CronSchedule.get(actor, schedule.id)
       ran = made || now
       run = Prima.UUID7.generate_id("exec")
@@ -706,8 +707,11 @@ defmodule Arca.ScheduleOccurrencesTest do
         user_id: actor.user_id,
         athanor_id: actor.athanor_id,
         started_at: DateTime.utc_now(),
-        status: "completed"
+        status: if(asked, do: "failed", else: "completed"),
+        error_class: if(asked, do: "confirmation_required")
       })
+
+      if asked, do: asked!(actor, run, asked)
 
       came_to =
         if is_binary(answer) do
@@ -737,6 +741,32 @@ defmodule Arca.ScheduleOccurrencesTest do
         end)
 
       occurrence.id
+    end
+
+    defp asked!(actor, run, state) do
+      Arca.Repo.insert!(%Arca.Schemas.Question{
+        ref: "q_#{System.unique_integer([:positive])}",
+        athanor_id: actor.athanor_id,
+        user_id: actor.user_id,
+        execution_id: run,
+        attempt_id: "att_#{run}",
+        root_execution_id: run,
+        ask_no: 1,
+        request_digest: String.duplicate("a", 64),
+        reagent_ref: "r:local.test:1.0.0",
+        release_digest: Prima.Digest.sha256("release"),
+        line: "ask delete_table",
+        title: "delete a table",
+        summary: "Drop the table users",
+        operation: "DROP TABLE users;",
+        masked: false,
+        caller: "person",
+        opened_at: DateTime.utc_now(),
+        deadline: DateTime.utc_now(),
+        state: state,
+        decided_by: if(state == "allowed", do: actor.user_id),
+        decided_at: if(state != "left", do: DateTime.utc_now())
+      })
     end
 
     defp person_waits(actor, schedule) do
@@ -769,6 +799,24 @@ defmodule Arca.ScheduleOccurrencesTest do
         ended!(actor, schedule, ~s("red"))
         assert {attrs, person_waits(actor, schedule) != []} == {attrs, person?}
         assert {attrs, agent_waits(schedule) != []} == {attrs, agent?}
+      end
+    end
+
+    test "of a run that stopped at a question left on the person's screens waits for them only " <>
+           "where its schedule was for one time",
+         %{actor: actor} do
+      for {attrs, state, person?, agent?} <- [
+            {%{set_by: "person"}, "left", false, false},
+            {%{set_by: "person"}, "allowed", false, false},
+            # Its question is gone with the run, so nothing else says it.
+            {%{set_by: "person"}, "ended", true, false},
+            {%{set_by: "person", once: true}, "left", true, false},
+            {%{set_by: "agent:aqua", by_person: true}, "left", false, true}
+          ] do
+        schedule = due!(actor, Map.put(attrs, :input, @input))
+        ended!(actor, schedule, {:failed, "It stopped at a question."}, nil, state)
+        assert {attrs, state, person_waits(actor, schedule) != []} == {attrs, state, person?}
+        assert {attrs, state, agent_waits(schedule) != []} == {attrs, state, agent?}
       end
     end
 
