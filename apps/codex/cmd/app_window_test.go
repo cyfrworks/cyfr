@@ -62,20 +62,41 @@ func TestTheAppsLookingByItselfHasTheProgramsOffSwitch(t *testing.T) {
 	}
 }
 
-// A CYFR is behind the app where its compose file runs an earlier release,
-// by that file alone.
-func TestACYFRIsBehindTheAppByItsComposeFile(t *testing.T) {
+// cyfrFolderOf is a folder that holds a CYFR set up, its cyfr of image.
+func cyfrFolderOf(t *testing.T, image string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := errors.Join(
+		os.WriteFile(filepath.Join(dir, "docker-compose.yml"), []byte("services:\n  cyfr:\n    image: ghcr.io/cyfrworks/"+image+"\n"), 0o600),
+		os.WriteFile(filepath.Join(dir, ".env"), []byte("CYFR_BROWSER=none\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// The app offers a CYFR's update where its compose file runs an earlier
+// release and it can go on to the app's, as the app's own cyfr answers in
+// that CYFR's folder: never where the update could only refuse. Where that
+// could not be told it is offered, and the press says why.
+func TestACYFRIsBehindTheAppWhereItCanGoOn(t *testing.T) {
 	newAppScenario(t, "0.10.0", "0.10.0", "0.10.0")
-	for image, behind := range map[string]bool{"cyfr:0.9.0": true, "cyfr:0.10.0": false, "cyfr:0.11.0": false, "cyfr:latest": false} {
-		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "docker-compose.yml"), []byte("services:\n  cyfr:\n    image: ghcr.io/cyfrworks/"+image+"\n"), 0o600); err != nil {
-			t.Fatal(err)
+	older := cyfrFolderOf(t, "cyfr:0.9.0")
+	for script, behind := range map[string]bool{"": true, "echo 'There is no upgrade path.'\n": false, "echo 'Error: docker does not answer' >&2\nexit 1\n": true} {
+		log := standInSelf(t, script)
+		if got := windowBehind(t.Context(), "0.10.0", older); got != behind {
+			t.Errorf("a CYFR whose way is answered %q is behind: %v", script, got)
 		}
-		if got := windowBehind("0.10.0", dir); got != behind {
+		if ran := read(t, log); ran != older+"|update --version 0.10.0 --goes-on\n" {
+			t.Errorf("the app's cyfr ran %q", ran)
+		}
+	}
+	standInSelf(t, "")
+	for image, behind := range map[string]bool{"cyfr:0.9.0": true, "cyfr:0.10.0": false, "cyfr:0.11.0": false, "cyfr:latest": false} {
+		if got := windowBehind(t.Context(), "0.10.0", cyfrFolderOf(t, image)); got != behind {
 			t.Errorf("a CYFR of %s is behind release 0.10.0: %v", image, got)
 		}
 	}
-	if windowBehind("0.10.0", t.TempDir()) {
+	if windowBehind(t.Context(), "0.10.0", t.TempDir()) {
 		t.Error("a folder with no CYFR is behind")
 	}
 }
@@ -94,6 +115,33 @@ func TestThePressStartsTheUpdateToTheReleaseShown(t *testing.T) {
 	}
 	if ran, _ := os.ReadFile(a.ran); len(ran) != 0 {
 		t.Fatalf("the offer ran %s", ran)
+	}
+}
+
+// Where this computer's own CYFR cannot go on to the release, the app says
+// so and asks before it goes there alone, whichever CYFR is open in it, with
+// why as the details; where it can, a press goes on.
+func TestThePressAsksWhereThisComputersCYFRCannotGoOn(t *testing.T) {
+	newAppScenario(t, "0.9.0", "0.10.0", "0.9.0")
+	own := cyfrFolderOf(t, "cyfr:0.9.0")
+	run := desktop.UpdatePlan{Step: desktop.StepApp, Target: "0.10.0", Args: []string{"update", "--version", "0.10.0"}}
+	asks := run
+	asks.Title = "Update the app to 0.10.0?"
+	asks.Says = []string{"The CYFR on this computer cannot go on to 0.10.0. It stays on its release and works as it did."}
+	asks.Details = "There is no upgrade path."
+	for name, project := range map[string]string{"its own open": own, "another open": ""} {
+		t.Setenv(folderVar, own)
+		log := standInSelf(t, "echo 'There is no upgrade path.'\n")
+		if p := windowOffer(t.Context(), desktop.StepApp, "0.10.0", project); !reflect.DeepEqual(p, asks) {
+			t.Errorf("%s: offered %+v, want %+v", name, p, asks)
+		}
+		if ran := read(t, log); ran != own+"|update --version 0.10.0 --goes-on\n" {
+			t.Errorf("%s: the app's cyfr ran %q", name, ran)
+		}
+		standInSelf(t, "")
+		if p := windowOffer(t.Context(), desktop.StepApp, "0.10.0", project); !reflect.DeepEqual(p, run) {
+			t.Errorf("%s: a CYFR that can go on is offered %+v", name, p)
+		}
 	}
 }
 

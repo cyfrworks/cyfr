@@ -73,10 +73,28 @@ func windowLook(ctx context.Context, ours string) (string, error) {
 	return target, err
 }
 
-// windowBehind is whether the CYFR in project runs an earlier release than
-// ours, by its compose file alone.
-func windowBehind(ours, project string) bool {
-	return release.IsNewer(ours, folderRelease(project))
+// windowBehind is whether the CYFR in project has an update to ours: its
+// compose file names an earlier release, and it can go on to ours.
+func windowBehind(ctx context.Context, ours, project string) bool {
+	return release.IsNewer(ours, folderRelease(project)) && stays(ctx, project, ours) == ""
+}
+
+// stays is why the CYFR in project cannot go on to release target, as this
+// app's own cyfr says it (--goes-on), "" where it can, or where that could
+// not be told: the update then says why itself.
+func stays(ctx context.Context, project, target string) string {
+	self, err := selfExecutable()
+	if err != nil {
+		return ""
+	}
+	c := exec.CommandContext(ctx, self, "update", "--version", target, "--goes-on")
+	c.Env = append(os.Environ(), folderVar+"="+project)
+	var out bytes.Buffer
+	c.Stdout = &out
+	if err := runWithin(offerWithin, c); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out.String())
 }
 
 // windowOffer works out a press on the app's control.
@@ -84,7 +102,7 @@ func windowOffer(ctx context.Context, step, target, project string) desktop.Upda
 	if step == desktop.StepStack {
 		return stackOffer(ctx, project)
 	}
-	return appOffer(target)
+	return appOffer(ctx, target, project)
 }
 
 // appOffer is the app's own update to target. What the transaction would
@@ -93,8 +111,9 @@ func windowOffer(ctx context.Context, step, target, project string) desktop.Upda
 // the person is given the command to run in a terminal, or, where their
 // account may not run it either, told so. Where the app's files are target
 // already the run only closes the app and opens it again (installedRoad), as
-// any account may.
-func appOffer(target string) desktop.UpdatePlan {
+// any account may. Where this computer's own CYFR, in project or, with none
+// open, in CYFR's folder, cannot go on to target, the app asks first.
+func appOffer(ctx context.Context, target, project string) desktop.UpdatePlan {
 	run := desktop.UpdatePlan{Step: desktop.StepApp, Target: target, Args: []string{"update", "--version", target}}
 	if machine.appRelease() == target {
 		return run
@@ -113,6 +132,17 @@ func appOffer(target string) desktop.UpdatePlan {
 		return byHand(target, said.String(), err)
 	}
 	let()
+	if project == "" {
+		project, _ = cyfrFolder()
+	}
+	if state, err := folderHolds(project); err != nil || state != folderSetUp {
+		return run
+	}
+	if why := stays(ctx, project, target); why != "" {
+		run.Title = "Update the app to " + target + "?"
+		run.Says = []string{"The CYFR on this computer cannot go on to " + target + ". It stays on its release and works as it did."}
+		run.Details = why
+	}
 	return run
 }
 

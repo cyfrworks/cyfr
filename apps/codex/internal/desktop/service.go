@@ -177,12 +177,12 @@ type Service struct {
 	Release string
 	// Look asks for the newest release and answers the one newer than this
 	// app, "" for none, and LooksItself is whether the app looks by itself
-	// (update.go looks) and not only as the person asks. Behind says, from
-	// the folder alone, whether the CYFR set up in project runs an earlier
-	// release than this app.
+	// (update.go looks) and not only as the person asks. Behind says
+	// whether the CYFR set up in project runs an earlier release than this
+	// app and can be updated to it.
 	Look        func(ctx context.Context) (newest string, err error)
 	LooksItself bool
-	Behind      func(project string) bool
+	Behind      func(ctx context.Context, project string) bool
 	// Offer works out a press: StepApp's to release target, or StepStack's
 	// for the CYFR in project. BeginUpdate starts a plan's run, the app's
 	// own cyfr, detached from this one, with record as its output, and

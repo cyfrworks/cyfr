@@ -94,7 +94,7 @@ func AppIs(release string) string { return "The CYFR app is release " + release 
 const RunningOn = "CYFR is running on release "
 
 // UpdatePlan answers a press (Service.Offer) with one of: a run to start at
-// once (StepApp), a question whose yes starts the run (StepStack), a command
+// once (StepApp), a question whose yes starts the run (Title), a command
 // to run in a terminal instead (Terminal), or a refusal (Refused). With none
 // of them there is nothing to update, and Says says so.
 type UpdatePlan struct {
@@ -431,9 +431,9 @@ func (s *Service) readBehind() {
 	if home == "" {
 		return
 	}
-	s.work(func(context.Context) {
+	s.work(func(ctx context.Context) {
 		project := s.project(home)
-		behind := project != "" && s.Behind(project)
+		behind := project != "" && s.Behind(ctx, project)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if behind && s.update.generation == generation {
@@ -535,12 +535,12 @@ func (s *Service) answerPress(ctx context.Context, step, home string) (*UpdateCa
 		return &UpdateCard{Kind: cardFailed, Says: []string{plan.Refused}, Details: plan.Details, Step: step}, nil
 	case plan.Terminal != "":
 		return &UpdateCard{Kind: cardTerminal, Says: plan.Says, Command: plan.Terminal}, nil
-	case plan.Step == StepApp:
+	case plan.Step == StepApp && plan.Title == "":
 		return nil, &plan
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if plan.Step == StepStack {
+	if plan.Title != "" {
 		s.update.questions++
 		return &UpdateCard{Kind: cardQuestion, Title: plan.Title, Says: plan.Says, Details: plan.Details, Offer: s.update.questions}, &plan
 	}

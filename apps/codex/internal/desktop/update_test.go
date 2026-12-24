@@ -65,7 +65,7 @@ func newUpdating(t *testing.T, a *app) *updatingApp {
 		return u.newest, u.lookErr
 	}
 	a.Release, a.LooksItself = "0.0.1", true
-	a.Behind = func(project string) bool { return project == localFolder && u.behind.Load() }
+	a.Behind = func(_ context.Context, project string) bool { return project == localFolder && u.behind.Load() }
 	a.Offer = func(_ context.Context, step, target, project string) UpdatePlan {
 		u.mu.Lock()
 		defer u.mu.Unlock()
@@ -375,6 +375,29 @@ func TestTheAppsUpdateAndTheCYFRsAreNeverOnePress(t *testing.T) {
 	a.shown(t, labelled(""))
 	if !slices.Equal(u.asked, []string{"stack  " + localFolder, "stack  " + localFolder}) {
 		t.Fatalf("worked out %q", u.asked)
+	}
+}
+
+// An update of the app that has something to say first is asked: the press
+// starts nothing, and the yes to the question shown starts it once.
+func TestAnUpdateOfTheAppWithAQuestionWaitsForItsYes(t *testing.T) {
+	a := rememberLocal(t, t.TempDir(), account.DefaultDirectory, new(atomic.Bool))
+	u := newUpdating(t, a)
+	asks := appPlan
+	asks.Title, asks.Says, asks.Details = "Update the app to 0.0.2?", []string{"The CYFR on this computer stays."}, "why"
+	u.newest, u.plans[StepApp] = "0.0.2", asks
+	a.BeginUpdates()
+	a.shown(t, labelled("Update app"))
+	a.Press(StepApp)
+	q := a.shown(t, carded(cardQuestion))
+	if c := q.Card; c.Title != asks.Title || !slices.Equal(c.Says, asks.Says) || c.Details != "why" || c.Offer != 1 || q.Control.Busy || len(u.runs()) != 0 {
+		t.Fatalf("the question is %+v, the control %+v, started %+v", q.Card, q.Control, u.runs())
+	}
+	a.Yes(1)
+	a.Yes(1)
+	a.shown(t, labelled("Downloading"))
+	if got := u.runs(); !reflect.DeepEqual(got, []UpdatePlan{asks}) {
+		t.Fatalf("started %+v", got)
 	}
 }
 
@@ -774,7 +797,7 @@ func TestTheServicesEndWaitsForWhatTheUpdatesBegan(t *testing.T) {
 		stopped.Store(true)
 		return "", ctx.Err()
 	}
-	a.Behind = func(string) bool {
+	a.Behind = func(context.Context, string) bool {
 		close(reading)
 		<-let
 		read.Store(true)
