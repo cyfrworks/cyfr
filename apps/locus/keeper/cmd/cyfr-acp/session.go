@@ -292,10 +292,12 @@ func readPage(result json.RawMessage, session string) (here bool, next string, e
 
 // cleanupWait bounds each request of a removal of a session a command made
 // for itself, and removalWait the whole of one by the program's own command:
-// it is removed though the command's time is over or it was stopped.
+// it is removed though the command's time is over or it was stopped. That
+// whole is inside the time a session's close is given (CloseWaitMs); a
+// signed-in Grok Build takes about 6 s of it.
 const (
 	cleanupWait = 3 * time.Second
-	removalWait = 9 * time.Second
+	removalWait = 12 * time.Second
 )
 
 // discard removes a session a command made for itself in the folder `cwd`,
@@ -307,7 +309,7 @@ func (d *driver) discard(o *oneOff, session, cwd string) bool {
 		o.close()
 		bound, over := context.WithTimeout(context.Background(), removalWait)
 		defer over()
-		return byCommand(d, bound.Done(), session) == left{}
+		return byItsCommand(d, bound.Done(), session) == left{}
 	}
 	o.stop, o.wait = nil, cleanupWait
 	if m, err := o.call("session/delete", map[string]any{"sessionId": session}); err != nil || !deletes(m) {
@@ -509,11 +511,16 @@ func byCommand(d *driver, stop <-chan struct{}, session string) left {
 	if !brainwire.IsUUID(session) {
 		return plainly("That names no session of " + d.p.title + "'s.")
 	}
-	const still = " did not show the session as removed, so it may still be there"
-	here, ended := d.has(stop, session)
-	if ended != (left{}) || !here {
+	if here, ended := d.has(stop, session); ended != (left{}) || !here {
 		return ended
 	}
+	return byItsCommand(d, stop, session)
+}
+
+// byItsCommand is byCommand of a session known to be there, as one the
+// driver just made is.
+func byItsCommand(d *driver, stop <-chan struct{}, session string) left {
+	const still = " did not show the session as removed, so it may still be there"
 	status, err := d.ran(stop, slices.Concat(d.p.removal, []string{session})...)
 	switch {
 	case errors.Is(err, brainwire.ErrNotStarted):
@@ -521,7 +528,8 @@ func byCommand(d *driver, stop <-chan struct{}, session string) left {
 	case err != nil:
 		return unproven(fmt.Sprintf("%s%s: %v.", d.p.title, still, err))
 	}
-	if here, ended = d.has(stop, session); ended != (left{}) {
+	here, ended := d.has(stop, session)
+	if ended != (left{}) {
 		return unproven(d.p.title + still + ".")
 	}
 	if here {
