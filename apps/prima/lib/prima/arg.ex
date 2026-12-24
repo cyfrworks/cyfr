@@ -33,6 +33,11 @@ defmodule Prima.Arg do
   without whitespace, is logged as written, since it cannot be told from
   a name.
 
+  An answer's field declared `outside: true` holds words from outside CYFR
+  (why a run failed, what one answered), or, a boolean, says that what
+  stands beside it does: while it is neither null nor false, a model reads
+  the whole answer as from outside (`outside?/2`).
+
   An answer's field the example generator cannot make a value for (a
   string a pattern constrains) carries its own `example`, which the
   examples use in its place and its declaration must accept
@@ -52,6 +57,7 @@ defmodule Prima.Arg do
     required: false,
     nullable: false,
     bulk: false,
+    outside: false,
     default: :unset
   ]
 
@@ -76,6 +82,7 @@ defmodule Prima.Arg do
           pattern: String.t() | nil,
           example: term(),
           bulk: boolean() | :literal,
+          outside: boolean(),
           default: term()
         }
 
@@ -184,6 +191,37 @@ defmodule Prima.Arg do
     do: {:ok, bytes, Map.delete(logged, @unkept)}
 
   def unkept(_kept), do: :error
+
+  @doc """
+  Whether `answer`, one of `entries` as the wire carries it, holds words
+  from outside: anything but null or false at a position declared
+  `outside: true`, at any depth. One that no entry accepts may hold
+  anything, so it does.
+  """
+  @spec outside?([t()], term()) :: boolean()
+  def outside?(entries, answer) when is_list(entries) do
+    with {:ok, json} <- Prima.Json.encode(answer),
+         answer = Jason.decode!(json),
+         [_ | _] = accepting <- Enum.filter(entries, &is_nil(check(&1, answer))) do
+      Enum.any?(accepting, &holds_outside?(&1, answer))
+    else
+      _of_no_entry -> true
+    end
+  end
+
+  defp holds_outside?(_arg, none) when none in [nil, false], do: false
+  defp holds_outside?(%{outside: true}, _held), do: true
+
+  defp holds_outside?(%{type: {:record, fields}}, record),
+    do: Enum.any?(fields, &holds_outside?(&1, record[&1.name]))
+
+  defp holds_outside?(%{type: {:array, item}}, list),
+    do: Enum.any?(list, &holds_outside?(item, &1))
+
+  defp holds_outside?(%{type: {:map, item}}, map),
+    do: Enum.any?(map, fn {_key, value} -> holds_outside?(item, value) end)
+
+  defp holds_outside?(_arg, _value), do: false
 
   @doc "Validate a closed object and normalize declared integers, or return a safe error."
   @spec cast([t()], term()) :: {:ok, map()} | {:error, String.t()}
@@ -435,7 +473,7 @@ defmodule Prima.Arg do
 
   defp validate_declaration!(%__MODULE__{} = arg) do
     unless (is_nil(arg.name) or (is_binary(arg.name) and arg.name != "")) and
-             is_boolean(arg.required) and is_boolean(arg.nullable) and
+             is_boolean(arg.required) and is_boolean(arg.nullable) and is_boolean(arg.outside) and
              arg.bulk in [true, false, :literal],
            do: raise(ArgumentError, "invalid argument declaration")
 
