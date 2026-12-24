@@ -95,13 +95,14 @@ defmodule Opus.Schedules.Answer do
   end
 
   @doc """
-  A value as text: a text as it is, anything else as its JSON. An error's
+  A value as text: a text as it is, anything else as its JSON, a member to
+  a line, for a person reads it as Aqua does. An error's
   own sentence where its type holds one: the text itself, a record's
   `message`, or the one case of a variant; a blank one gave no reason.
   """
   @spec text(t()) :: String.t()
   def text({:answer, value}) when is_binary(value), do: value
-  def text({:answer, value}), do: Prima.Json.safe_encode(value)
+  def text({:answer, value}), do: json(value)
   def text({:error_answer, error}), do: words(error)
   def text({:failed, said}), do: said
   def text(:gone), do: "The answer is no longer kept."
@@ -116,7 +117,9 @@ defmodule Opus.Schedules.Answer do
   defp words(%{"message" => text} = error) when is_binary(text),
     do: if(blank?(text), do: Prima.Json.safe_encode(error), else: text)
 
-  defp words(error), do: Prima.Json.safe_encode(error)
+  defp words(error), do: json(error)
+
+  defp json(value), do: Jason.encode!(value, pretty: true)
 
   defp blank?(text), do: String.trim(text) == ""
 end
