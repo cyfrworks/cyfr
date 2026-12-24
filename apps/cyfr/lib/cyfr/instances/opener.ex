@@ -27,8 +27,9 @@ defmodule Cyfr.Instances.Opener do
   @doc """
   The answer of the decision of `description`'s opening: a new one, its
   owner started with `restart` (`Cyfr.Instances.open/2`), or the one of
-  its id under way, whatever that one's `restart`. `:ended` when the owner
-  it started or found ended before it answered.
+  its id under way, whatever that one's `restart`. An owner the decision
+  started that ends before it answers is a refusal, `{:error, :ended}`;
+  `:ended` is for an owner it found started, which ended so.
   """
   @spec open(Description.t(), :transient | :temporary) ::
           {:ok, Prima.Instance.t()} | {:error, term()} | :ended
@@ -86,9 +87,16 @@ defmodule Cyfr.Instances.Opener do
     owner = Supervisor.child_spec({Owner, description}, restart: restart)
 
     case DynamicSupervisor.start_child(Cyfr.Instances.Supervisor, owner) do
-      {:ok, owner} -> Owner.instance(owner)
-      {:error, {:already_started, owner}} -> Owner.instance(owner)
-      {:error, reason} -> {:error, reason}
+      {:ok, owner} ->
+        # This decision's own opening: its end is the answer, so one ask
+        # starts one opening at most.
+        with :ended <- Owner.instance(owner), do: {:error, :ended}
+
+      {:error, {:already_started, owner}} ->
+        Owner.instance(owner)
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 end

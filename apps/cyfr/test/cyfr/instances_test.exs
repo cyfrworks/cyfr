@@ -309,6 +309,7 @@ defmodule Cyfr.InstancesOpeningTest do
   import Cyfr.Test.Instances, only: [close!: 1, keyring: 1, sql!: 2, sql!: 3]
 
   alias Arca.ControlPlane
+  alias Cyfr.Bus.InstanceEvent
   alias Cyfr.Instances
   alias Cyfr.Instances.{Description, Gate}
   alias Cyfr.Instances.Registry, as: Openings
@@ -825,6 +826,50 @@ defmodule Cyfr.InstancesOpeningTest do
       assert next.id == description.id
       assert next.activation != ended.activation
       assert Instances.open_instances() == [next]
+    end
+
+    test "and whose own opening ends before it answers are refused, with nothing opened again",
+         %{dir: dir, suite: suite} do
+      description = description(suite, dir)
+      owners = Process.whereis(Instances.Supervisor)
+      :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+      :ok = :sys.suspend(owners)
+
+      # The caller's decision stands still from its ask for an owner until
+      # the opening that owner made has ended.
+      {caller, decision} =
+        try do
+          caller = Task.async(fn -> Instances.open(description, restart: :temporary) end)
+
+          Prima.Test.Wait.wait_until(
+            fn -> starts_waiting(owners) == 1 end,
+            5_000,
+            "the caller's owner start waiting"
+          )
+
+          {:messages, messages} = Process.info(owners, :messages)
+
+          [decision] =
+            for {:"$gen_call", {pid, _tag}, {:start_child, _child}} <- messages, do: pid
+
+          true = :erlang.suspend_process(decision)
+          {caller, decision}
+        after
+          :sys.resume(owners)
+        end
+
+      id = description.id
+      assert_receive %InstanceEvent{kind: :opened, instance: %{id: ^id}}, 10_000
+      {:ok, owner, _footprint} = Openings.lookup({:owner, id})
+      monitor = Process.monitor(owner)
+      %{opening: opening} = :sys.get_state(owner)
+      Process.exit(opening, :kill)
+      assert_receive {:DOWN, ^monitor, :process, ^owner, {:ended, :killed}}, 10_000
+      true = :erlang.resume_process(decision)
+
+      assert Task.await(caller, 20_000) == {:error, :ended}
+      refute_received %InstanceEvent{kind: :opened}
+      serves_nothing!(description)
     end
 
     test "for two ids sharing a database open one, and the other is refused before it starts",

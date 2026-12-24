@@ -62,10 +62,11 @@ defmodule Cyfr.Instances do
         :error -> Opener.open(description, restart)
       end
 
-    # An owner that ends before it answers (it closed, or its opening
-    # ended) has no answer for its caller, who asks again and meets the
-    # next opening, which a close's second phase never lets it join. A
-    # refused opening is an answer.
+    # An owner somebody else started that ends before it answers (it
+    # closed, or its opening ended) has no answer for this caller, who asks
+    # again and meets the next opening, which a close's second phase never
+    # lets it join. An opening this ask started is its answer however it
+    # ends, so each time round takes another party's start.
     case answer do
       :ended -> open(description, restart: restart)
       answer -> answer
