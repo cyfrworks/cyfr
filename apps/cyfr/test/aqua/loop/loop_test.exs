@@ -2660,7 +2660,10 @@ defmodule Aqua.LoopTest do
       {:declined, %{"kind" => "authentication", "message" => "invalid x-api-key"}}
     ])
 
-    line = "The model refused its key: invalid x-api-key"
+    line =
+      "The model refused its key. Replace it on the Aqua page. Its provider said:\n" <>
+        "invalid x-api-key"
+
     assert {:failed, ^line} = Task.await(run(ctx, refused), 60_000)
     assert {:ok, %{status: "failed"}} = Tape.turn(ctx, refused.id)
 
@@ -2889,7 +2892,11 @@ defmodule Aqua.LoopTest do
     refused = accept!(ctx, thread, "@aqua and again")
     assert {:failed, {:model_refused, _, _}} = Task.await(run(ctx, refused), 30_000)
 
-    assert [%{kind: "system", content: "The model refused its key: invalid x-api-key"}] =
+    line =
+      "The model refused its key. Replace it on the Aqua page. Its provider said:\n" <>
+        "invalid x-api-key"
+
+    assert [%{kind: "system", content: ^line}] =
              for(
                %{turn_id: turn_id, kind: "system"} = row <-
                  Threads.messages(Sanctum.Context.actor(ctx), thread.id),

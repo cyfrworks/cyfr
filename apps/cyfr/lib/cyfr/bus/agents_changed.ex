@@ -5,8 +5,9 @@ defmodule Cyfr.Bus.AgentsChanged do
   @moduledoc """
   Aqua or a crew member of the athanor changed, on `Cyfr.Bus.agents/1`, once
   the agents index's rewrite committed (`Aqua.Files.Index`): one made,
-  edited, reset or dropped, Aqua's crew member chosen among them. It names
-  nothing: a reader reads the agents again.
+  edited, reset or dropped, Aqua's crew member chosen among them; or the key
+  one runs on was refused by its provider, or taken again (`Aqua.Models.heard/5`).
+  It names nothing: a reader reads the agents again.
 
   `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
   sets it as it publishes, from the actor or the instance it is given.

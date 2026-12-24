@@ -594,6 +594,7 @@ defmodule Aqua.Harness.Api do
 
     guest = guest(state)
     turn = state.turn
+    began = DateTime.utc_now()
     streamed = stream_attrs(state, step)
     stream = streamed && Aqua.Loop.Stream.open(guest, step.child_execution_id, streamed)
 
@@ -624,6 +625,7 @@ defmodule Aqua.Harness.Api do
       end
 
     if streamed && not lands_text?(result), do: Aqua.Loop.Stream.abandon(guest, streamed)
+    :ok = Aqua.Models.heard(ctx(state), turn.brain_ref, :chat, began, result)
     result
   end
 

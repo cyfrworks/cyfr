@@ -537,7 +537,7 @@ defmodule Prima.RefusalTest do
     # A plan used up is not the limit that lifts by waiting a moment.
     {{:harness, "Aqua", {:provider, "usage_limited", "It resets on Monday."}}, :unavailable,
      "Aqua used up what its plan or key allows. It answers again once that resets or is raised; " <>
-       "to use another program or key, press Edit on the crew member's row on the Aqua page. " <>
+       "to use another program or key, or another model, press Edit on the crew member's row on the Aqua page. " <>
        "Aqua could not answer: It resets on Monday."},
     {{:harness, "Aqua", {:provider, "timed_out", "The provider did not answer."}}, :unavailable,
      "Aqua could not answer: The provider did not answer."},

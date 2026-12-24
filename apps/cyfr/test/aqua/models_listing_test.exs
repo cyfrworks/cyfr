@@ -103,6 +103,71 @@ defmodule Aqua.ModelsListingTest do
     assert length(executions(ctx)) == 1
   end
 
+  # A refused key is asked again by its person's press and never by a page
+  # opening, until another is in its place or a call with it is taken.
+  test "a key its provider refused is run by no listing until its value is replaced or a call " <>
+         "with it is taken, and a list of models takes no chat's refusal back",
+       %{ctx: ctx} do
+    install!(ctx)
+    entry = key!(ctx, "openai-key", "sk-test-one")
+    always!(ctx, entry)
+    start_supervised!({ScriptedWorker, ref: "r:local.openai", script: []})
+    ref = "r:local.openai"
+    declined = {:declined, %{"kind" => "authentication", "message" => "invalid x-api-key"}}
+    said = fn -> ctx |> Aqua.providers() |> elem(1) |> Enum.find(&(&1.ref == ref)) end
+
+    listed? = fn ->
+      before = length(executions(ctx))
+      assert {:ok, %{"refs" => %{"openai" => ^ref}}} = Aqua.models(ctx)
+      length(executions(ctx)) > before
+    end
+
+    assert said.().refused == nil
+    assert listed?.()
+
+    # Refused in a chat.
+    :ok = Aqua.Models.heard(ctx, ref, :chat, DateTime.utc_now(), declined)
+    assert %{state: :ready, refused: "invalid x-api-key"} = said.()
+    refute listed?.()
+
+    # The person's press asks, and its list is no proof of the key.
+    assert {:ok, []} = Aqua.models(ctx, ref)
+    assert said.().refused == "invalid x-api-key"
+    :ok = Aqua.Models.heard(ctx, ref, :chat, DateTime.utc_now(), {:ok, %{"content" => []}})
+    assert said.().refused == nil
+
+    # Refused by the listing itself, which the press then takes back.
+    :ok = Aqua.Models.heard(ctx, ref, :models, DateTime.utc_now(), declined)
+    refute listed?.()
+    assert {:ok, []} = Aqua.models(ctx, ref)
+    assert said.().refused == nil
+
+    # Another value in its place.
+    :ok = Aqua.Models.heard(ctx, ref, :chat, DateTime.utc_now(), declined)
+
+    {:ok, _rev} =
+      Sanctum.TestContext.rotate_vault(ctx, %{
+        id: entry.id,
+        fields: %{"OPENAI_API_KEY" => "sk-test-two"},
+        expected_payload_rev: 0
+      })
+
+    assert said.().refused == nil
+    assert listed?.()
+
+    # A call that began before the key was refused takes nothing back.
+    early = DateTime.add(DateTime.utc_now(), -60)
+    :ok = Aqua.Models.heard(ctx, ref, :chat, DateTime.utc_now(), declined)
+    :ok = Aqua.Models.heard(ctx, ref, :chat, early, {:ok, %{"content" => []}})
+    assert said.().refused == "invalid x-api-key"
+    :ok = Aqua.Models.heard(ctx, ref, :chat, DateTime.utc_now(), {:ok, %{"content" => []}})
+
+    # Any other decline says nothing of the key.
+    limited = {:declined, %{"kind" => "rate-limited", "message" => "slow down"}}
+    :ok = Aqua.Models.heard(ctx, ref, :chat, DateTime.utc_now(), limited)
+    assert said.().refused == nil
+  end
+
   defp always!(ctx, entry) do
     {:ok, standing} =
       Sanctum.Questions.set(

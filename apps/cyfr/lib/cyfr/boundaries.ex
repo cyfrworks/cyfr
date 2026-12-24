@@ -405,7 +405,8 @@ defmodule Cyfr.Boundaries do
           "(`Aqua.Models`), and asks whether the host would allow each line of a brain's " <>
           "console read at once (`Aqua.Models`); `Sanctum.Vault` is the launch's read of " <>
           "the person's own " <>
-          "entries by name (`Aqua.Hands`), never a value. " <>
+          "entries by name (`Aqua.Hands`) and of whether a refused key was replaced since " <>
+          "(`Aqua.Models`), never a value. " <>
           "`Sanctum.Gate` is the gate a turn's tool calls pass. `Sanctum.Catalog` is the " <>
           "table's declarations, kinds and actions the assistant reads, and " <>
           "`Sanctum.Annotations` an action's declared kind and recovery. " <>

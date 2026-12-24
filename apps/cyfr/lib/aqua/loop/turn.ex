@@ -638,15 +638,25 @@ defmodule Aqua.Loop.Turn do
   defp asked(false, _ctx, _release, _model, _turn), do: {:ok, Aqua.Models.none()}
 
   defp asked(true, ctx, release, model, turn) do
+    began = DateTime.utc_now()
+
     case Aqua.Models.capabilities(ctx, release, model, nil,
            run: capability_probe(ctx, release, turn)
          ) do
-      {:ok, capabilities} -> {:ok, capabilities}
-      {:error, {:model_refused, declined}} -> {:error, {:model_refused, release, declined}}
+      {:ok, capabilities} ->
+        {:ok, capabilities}
+
+      {:error, {:model_refused, declined}} ->
+        :ok = Aqua.Models.heard(ctx, release, :chat, began, {:declined, declined})
+        {:error, {:model_refused, release, declined}}
+
       # The athanor still being filled refuses the brain's run, as it
       # refused the turn before Aqua seeded itself: said as being prepared.
-      {:error, {:describe_failed, :not_provisioned}} -> {:error, :not_provisioned}
-      {:error, _} = error -> error
+      {:error, {:describe_failed, :not_provisioned}} ->
+        {:error, :not_provisioned}
+
+      {:error, _} = error ->
+        error
     end
   end
 

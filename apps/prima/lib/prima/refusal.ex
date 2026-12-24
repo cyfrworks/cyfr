@@ -482,6 +482,9 @@ defmodule Prima.Refusal do
   @provider_said " could not answer: "
   @party_said " said:\n"
 
+  # A model whose provider refused its key, and where another is put.
+  @key_refused "The model refused its key. Replace it on the Aqua page."
+
   @doc """
   CYFR's line that carries another party's words (a registry's refusal):
   who said them, then the words on a line of their own, which `words/1`
@@ -1131,9 +1134,9 @@ defmodule Prima.Refusal do
   # the key it refused, or no answer at all; its own refusal is the
   # harness's (`{:harness, member, {:provider, type, text}}`).
   defp row({:model_key_refused, message}) when is_binary(message),
-    do: {:unauthenticated, "The model refused its key: #{message}"}
+    do: {:unauthenticated, said(@key_refused <> " Its provider", message)}
 
-  defp row({:model_key_refused, _none}), do: {:unauthenticated, "The model refused its key."}
+  defp row({:model_key_refused, _none}), do: {:unauthenticated, @key_refused}
 
   defp row({:model_unreached, text}) when is_binary(text),
     do: {:unavailable, "The model could not be reached: #{text}"}
@@ -2429,8 +2432,8 @@ defmodule Prima.Refusal do
 
     {class,
      "#{member} used up what its plan or key allows. It answers again once that resets or is " <>
-       "raised; to use another program or key, press Edit on the crew member's row on the Aqua " <>
-       "page. " <> said}
+       "raised; to use another program or key, or another model, press Edit on the crew member's " <>
+       "row on the Aqua page. " <> said}
   end
 
   # The provider's or the program's own words, masked of credential shapes
