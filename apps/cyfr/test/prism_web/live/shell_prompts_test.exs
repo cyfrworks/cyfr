@@ -123,7 +123,7 @@ defmodule PrismWeb.ShellPromptsTest do
     :ok
   end
 
-  defp tincture!(ctx, name, tincture) do
+  defp tincture!(ctx, name, tincture \\ %{}) do
     lay!(ctx, name, Map.merge(%{"entry" => "index.html"}, tincture), [
       {"index.html", "<html><head></head><body>#{name}</body></html>"}
     ])
@@ -395,7 +395,7 @@ defmodule PrismWeb.ShellPromptsTest do
       {:ok, schedule} =
         Arca.CronSchedule.create(Sanctum.Context.actor(ctx), %{
           user_id: user.user_id,
-          set_by: "person",
+          set_by: "tincture:local.radio-dash",
           athanor_id: ctx.athanor_id,
           name: "digest",
           cron_expression: "0 3 * * *",

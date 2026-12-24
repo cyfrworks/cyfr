@@ -114,8 +114,8 @@ defmodule Compendium.Tincture do
   @doc """
   The publish check a tincture version passes before it is installed: its
   declaration held to the frame's rules (`Compendium.tincture_declaration/1`),
-  each stream it declares one a provider declares, with a subject that
-  stream takes (`Compendium.tincture_check_streams/2` against
+  each stream it declares one a provider declares and it may read
+  (`Compendium.tincture_check_streams/2` against
   `Sanctum.Catalog.streams/0`), every file it serves of a served type
   (`Compendium.tincture_served_types/0`), and its decompressed size within
   the registry's ceiling
