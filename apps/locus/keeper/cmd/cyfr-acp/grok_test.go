@@ -37,7 +37,7 @@ import (
 //	params      replies with what the session, the prompt and its process were given
 //	files       calls CYFR's `files` through its session's server
 //	theirs      calls a tool of the person's server `github`
-//	touch       asks leave to run a command; refused, it ends the turn cancelled
+//	remove       asks leave to run a command; refused, it ends the turn cancelled
 //	sub-agent   starts one that says words, runs a command and calls CYFR's `files`
 //	background  leaves `make watch` running; stirred, it ends it and works on
 //	slow        streams, then waits for the turn's cancel
@@ -173,7 +173,7 @@ func fakeGrok() int {
 			says(true, "It said: "+mcp(true, "call_1", server, "files"))
 		case words == "theirs":
 			says(true, mcp(true, "call_1", "github", "search"))
-		case words == "touch":
+		case words == "remove":
 			if !calls(true, "call_1", "Execute `rm x`", "execute", "Yes, and don't ask again for bash commands", map[string]any{"variant": "Bash", "command": "rm x"}) {
 				ends(true, "call_1", "failed", nil)
 				over("cancelled")
@@ -374,7 +374,7 @@ func TestGroksRefusedCommandEndsItsTurn(t *testing.T) {
 	for option, stop := range map[string]string{"allow-once": "end_turn", "reject-once": "cancelled"} {
 		s := startGrok(t, "")
 		startFresh(s, map[string]any{})
-		q, _ := asked(t, s, "touch")
+		q, _ := asked(t, s, "remove")
 		if about := q["about"].(map[string]any); q["text"] != "Execute `rm x`" || about["kind"] != "run" || about["detail"] != "rm x" {
 			t.Fatalf("the person reads what it runs: %v", q)
 		}

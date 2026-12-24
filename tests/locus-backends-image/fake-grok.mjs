@@ -25,7 +25,7 @@
 //   naming the session, the request that opened it in this process, its model,
 //   effort and rules, the tools its servers offered, what led the prompt and
 //   how many prompts the session held before; `read` calls CYFR's `files`
-//   through its own `use_tool`, after a permission; `touch` asks leave to run a
+//   through its own `use_tool`, after a permission; `remove` asks leave to run a
 //   command and, refused, ends the whole turn cancelled; `helper` has a
 //   sub-agent say words and call CYFR's `files`, whose updates carry no turn's
 //   `promptId`; `watch` leaves a command running, and once that has ended
@@ -151,13 +151,13 @@ async function turn(id, blocks) {
       + `led by ${JSON.stringify(blocks.slice(0, -1).map((b) => b.resource?.text ?? b.text))}, earlier ${session.prompts - 1}.`);
   } else if (said.includes('read')) {
     says(`The file says: ${await files('call-read')}`);
-  } else if (said.includes('touch')) {
-    if (!await lets('call-touch', 'Execute `rm x`', 'execute', { variant: 'Bash', command: 'rm x' })) {
-      ends('call-touch', 'failed');
+  } else if (said.includes('remove')) {
+    if (!await lets('call-remove', 'Execute `rm x`', 'execute', { variant: 'Bash', command: 'rm x' })) {
+      ends('call-remove', 'failed');
       return over('cancelled');
     }
-    ends('call-touch', 'in_progress');
-    ends('call-touch', 'completed', { type: 'Bash', exit_code: 0 });
+    ends('call-remove', 'in_progress');
+    ends('call-remove', 'completed', { type: 'Bash', exit_code: 0 });
     says('Touched.');
   } else if (said.includes('helper')) {
     update({ sessionUpdate: 'tool_call', toolCallId: 'call-task', title: 'spawn_subagent', rawInput: { description: 'Look about' } });

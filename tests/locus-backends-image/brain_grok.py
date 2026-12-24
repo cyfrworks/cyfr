@@ -251,6 +251,8 @@ def main():
         before = d.until("woke")
         expect({e["t"] for e in before} <= {"background", "woke"}, "nothing else comes before Grok begins by itself", before)
         work(d, "trn_2")
+        # A turn nobody asked for is over when Grok has been quiet a while: the lease is renewed for it.
+        expect(c.renew([dict(OWNER)], lease_ms=60_000)[0] == 200, "the owner is renewed")
         got = d.until("idle")
         expect(said(got) == "It ended." and got[-1]["work"] == "trn_2" and got[-1]["answered"] == [], "its words are the next work's", got)
 
