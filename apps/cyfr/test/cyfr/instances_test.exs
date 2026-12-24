@@ -461,6 +461,12 @@ defmodule Cyfr.InstancesOpeningTest do
     Enum.count(messages, &match?({:"$gen_call", _from, {:start_child, _child}}, &1))
   end
 
+  # A caller waits on `owner`'s answer.
+  defp asked?(owner) do
+    {:messages, messages} = Process.info(owner, :messages)
+    Enum.any?(messages, &match?({:"$gen_call", {_pid, _ref}, :instance}, &1))
+  end
+
   @doc false
   # Holds the opening's settings step at its read of the settings, in the
   # opening's own process (the parent of its file's supervisor), once the
@@ -732,10 +738,7 @@ defmodule Cyfr.InstancesOpeningTest do
       second = Task.async(fn -> Instances.open(description) end)
 
       Prima.Test.Wait.wait_until(
-        fn ->
-          {:messages, messages} = Process.info(owner, :messages)
-          Enum.any?(messages, &match?({:"$gen_call", {_pid, _ref}, :instance}, &1))
-        end,
+        fn -> asked?(owner) end,
         5_000,
         "the second caller waiting on the opening"
       )
@@ -779,6 +782,49 @@ defmodule Cyfr.InstancesOpeningTest do
       assert answers == [refusal, refusal]
       assert length(String.split(log, "declared restore refused")) == 2
       serves_nothing!(description)
+    end
+
+    test "and meet an owner that closes before it answers get the next opening's instance",
+         %{dir: dir, suite: suite} do
+      Process.flag(:trap_exit, true)
+      description = description(suite, dir)
+      owners = Process.whereis(Instances.Supervisor)
+
+      # The caller's decision waits to start an owner while another owner
+      # of the id opens, so its start finds that one, which is held at its
+      # answer and closes.
+      :ok = :sys.suspend(owners)
+
+      {caller, owner, ended} =
+        try do
+          caller = Task.async(fn -> Instances.open(description) end)
+
+          Prima.Test.Wait.wait_until(
+            fn -> starts_waiting(owners) == 1 end,
+            5_000,
+            "the caller's owner start waiting"
+          )
+
+          {:ok, owner} = Instances.Owner.start_link(description)
+          assert {:ok, ended} = Instances.fetch(description.id)
+          :ok = :sys.suspend(owner)
+          {caller, owner, ended}
+        after
+          :sys.resume(owners)
+        end
+
+      Prima.Test.Wait.wait_until(
+        fn -> asked?(owner) end,
+        5_000,
+        "the caller's decision waiting on the owner it found"
+      )
+
+      :ok = GenServer.stop(owner, {:shutdown, :closed})
+
+      assert {:ok, %Instance{} = next} = Task.await(caller, 20_000)
+      assert next.id == description.id
+      assert next.activation != ended.activation
+      assert Instances.open_instances() == [next]
     end
 
     test "for two ids sharing a database open one, and the other is refused before it starts",

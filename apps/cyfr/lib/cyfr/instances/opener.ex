@@ -27,10 +27,11 @@ defmodule Cyfr.Instances.Opener do
   @doc """
   The answer of the decision of `description`'s opening: a new one, its
   owner started with `restart` (`Cyfr.Instances.open/2`), or the one of
-  its id under way, whatever that one's `restart`.
+  its id under way, whatever that one's `restart`. `:ended` when the owner
+  it started or found ended before it answered.
   """
   @spec open(Description.t(), :transient | :temporary) ::
-          {:ok, Prima.Instance.t()} | {:error, term()}
+          {:ok, Prima.Instance.t()} | {:error, term()} | :ended
   def open(%Description{} = description, restart) when restart in [:transient, :temporary],
     do: GenServer.call(__MODULE__, {:open, description, restart}, :infinity)
 
