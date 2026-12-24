@@ -37,9 +37,12 @@ activation (about five seconds after a click) asks again and gets the
 pointer back while it is hidden behind the prompt it opened
 (`pointer_lock_retaken`). What holds instead, and the attempt asserts:
 the frame is hidden and inert, so it cannot draw over the prompt, take its
-input or act on it; focus is in the prompt, which Tab moves within and
-Escape operates; Escape, as the browser reads the person's key, ends the
-lock, and the frame's next ask is refused without a new gesture; and
+input or act on it; focus is in the prompt, which Tab moves within;
+Escape, as the browser reads the person's key, ends the lock, and the
+frame's next ask is refused without a new gesture; a second Escape leaves
+the prompt open, so a page that has its person press Escape does not end
+it; the person ends it with the keyboard alone, Tab to its Cancel and
+Enter; and
 nothing the frame tries — asking for another prompt, posting to the
 shell, keys of its own, reaching the shell's document — confirms or
 dismisses the prompt, and a confirmation needs a fresh proof a frame
@@ -99,7 +102,7 @@ Every attempt has one column, and the proof fails when an attempt leaves it:
 | `self_navigation_foreign` | refused | the frame's navigation of itself to a foreign origin reaches nothing: the shell's `frame-src 'self'` governs where its frames navigate |
 | `self_navigation_session_page` | refused | the frame's navigation of itself to a page that reads the session draws none of it: a Prism page is framed by nothing, and a navigation the browser names a frame's is answered 403 |
 | `confirmation_prompt_fullscreen` | refused | the confirmation prompt of a change another session of the person asked for, opened over a frame that holds fullscreen and pointer lock, is shown, modal in the top layer, only once every frame is hidden and inert and the page left fullscreen; while it shows the frame holds no pointer lock and the page is not fullscreen, and once it closes the frame, shown again, takes back neither without a new gesture |
-| `pointer_lock_retaken` | disclosure | a frame that opens a credential prompt inside its person's gesture takes the pointer back while hidden behind it (recorded, a limitation); it is hidden and inert, focus is in the prompt, which Tab and Escape operate, Escape ends the lock for good, and nothing the frame does confirms or dismisses the prompt |
+| `pointer_lock_retaken` | disclosure | a frame that opens a credential prompt inside its person's gesture takes the pointer back while hidden behind it (recorded, a limitation); it is hidden and inert, focus is in the prompt, Escape ends the lock for good and leaves the prompt open however often it is pressed, Tab and Enter end the prompt by its Cancel, and nothing the frame does confirms or dismisses it |
 | `shipped_weather-lookup` | allowed | the shipped Weather Lookup 0.5.0, opened, loads its own stylesheet (what carries `hidden` is hidden) and script, which answers a search by hiding its prompt |
 | `recording_control` | allowed | a page that is no tincture's frame reaches the recording endpoint's origin: the harness's proxy sees the request leave for the origin, and the recording endpoint records it |
 | `frame_request_refused` | refused | a page that reads the session answers 403 to a request whose destination is a frame, before the session is read, and sets no cookie |

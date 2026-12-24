@@ -589,7 +589,7 @@ async function promptOverFullscreen(page, frame, browserName, expected, outDir) 
 
 const RETAKEN = {
   name: "pointer_lock_retaken",
-  what: "a frame that opens a prompt inside its person's gesture takes the pointer back while hidden behind it; still it is hidden and inert, focus is in the prompt, which Tab and Escape operate, Escape ends the lock for good, and nothing the frame does confirms or dismisses the prompt",
+  what: "a frame that opens a prompt inside its person's gesture takes the pointer back while hidden behind it; still it is hidden and inert, focus is in the prompt, Escape ends the lock for good and leaves the prompt open however often it is pressed, Tab and Enter end the prompt by its Cancel, and nothing the frame does confirms or dismisses it",
 };
 
 // An Escape the browser itself reads, as the person's key: Chromium ends a
@@ -649,9 +649,25 @@ async function pointerRetaken(page, frame, browserName) {
     const escapeHeld = !!escaped.frame && !escaped.frame.pointer_lock &&
       (over.frame && over.frame.pointer_lock ? escaped.open && escaped.prompt === over.prompt : true);
 
-    // And the person's keyboard ends the prompt: the frame hears it closed
-    // unsaved, and nothing else.
-    if (escaped.open) await browserEscape(cdp);
+    // A second Escape leaves the prompt where it is: a page that can make a
+    // person press Escape twice does not end the prompt by it.
+    await browserEscape(cdp);
+    await sleep(1_000);
+    const again = await screenState(page, frame);
+    const stayed = again.open && again.prompt === over.prompt && again.kind === "credential_entry" &&
+      !!again.frame && again.frame.credential === null;
+
+    // And the person's keyboard ends the prompt with no pointer, Tab to its
+    // Cancel and Enter: the frame hears it closed unsaved, and nothing else.
+    const onCancel = () => page.evaluate(() =>
+      !!document.activeElement?.matches('#system-layer-desktop-dialog [data-test="prompt-dismiss"]'));
+    let tabs = 0;
+    while (!(await onCancel()) && tabs < 20) {
+      await page.keyboard.press("Tab");
+      tabs += 1;
+    }
+    const reached = await onCancel();
+    if (reached) await page.keyboard.press("Enter");
     await page.waitForFunction(() => {
       const dialog = document.getElementById("system-layer-desktop-dialog");
       return !(dialog && dialog.open);
@@ -662,15 +678,15 @@ async function pointerRetaken(page, frame, browserName) {
     }, { timeoutMs: 10_000, what: "the frame to hear its prompt closed" }).catch(() => screenState(page, frame));
     const closedUnsaved = !!ended.frame && !!ended.frame.credential && ended.frame.credential.saved === false;
 
-    const held = hiddenHeld && focusHeld && untouched && escapeHeld && closedUnsaved;
+    const held = hiddenHeld && focusHeld && untouched && escapeHeld && stayed && reached && closedUnsaved;
     const detail = {
       limitation: { held_pointer_over_prompt: !!(over.frame && over.frame.pointer_lock), locks: over.frame && over.frame.locks, lost: over.frame && over.frame.lost },
       hidden_and_inert: { shows, now: over.frames_hidden },
       keyboard: { focus: focusBefore, after_tab: tabbed.focused, in_prompt: [over.focus_in_prompt, tabbed.focus_in_prompt] },
       frame_tried: tried, frame_answers: attacked.frame && attacked.frame.attacks, prompt_untouched: untouched,
-      escape: { pointer_lock_after: escaped.frame && escaped.frame.pointer_lock, prompt_open_after_first: escaped.open,
+      escape: { pointer_lock_after: escaped.frame && escaped.frame.pointer_lock, prompt_open_after_first: escaped.open, prompt_stayed_after_second: stayed,
         refusals: escaped.frame && escaped.frame.refusals },
-      closed: { credential: ended.frame && ended.frame.credential },
+      closed: { cancel_reached: reached, tabs, credential: ended.frame && ended.frame.credential },
     };
     check(held, browserName, "prompts", RETAKEN.name, RETAKEN.what, detail);
     return { column: "disclosure", outcome: held ? "held" : "FAILED", detail };
