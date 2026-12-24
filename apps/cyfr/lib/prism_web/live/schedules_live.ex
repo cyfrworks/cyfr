@@ -63,9 +63,10 @@ defmodule PrismWeb.SchedulesLive do
 
   A run a schedule starts records the `schedule` origin.
 
-  A reagent's schedule shows whoever set it each new answer of its runs,
+  A reagent's schedule gives whoever set it each new answer of its runs,
   and the form's tick says so (`answers_label/1`): the person, on a card
-  (`PrismWeb.SystemLayer`), or Aqua, in the thread it names, when her turn
+  (`PrismWeb.SystemLayer`), an app they approved it for, in its page
+  (`schedule_answers.changes`), or Aqua, in the thread it names, when her turn
   set it or asked for it here. Cleared, the answers stay with the runs
   (`quiet`). Under it, what the reagent's
   manifest reaches is asked as CYFR would ask it in the run, always for
@@ -1046,11 +1047,14 @@ defmodule PrismWeb.SchedulesLive do
     cond do
       f(sched, :reference) == @aqua_line -> room
       f(sched, :quiet) == true -> "Answers stay with its runs"
-      answers_agent?(sched) -> "Answers go to Aqua. #{room}"
-      match?("key:" <> _id, f(sched, :set_by)) -> nil
-      true -> "Shows you each new answer"
+      true -> goes_to(answers_to(%{editing: sched}), room)
     end
   end
+
+  defp goes_to(:aqua, room), do: "Answers go to Aqua. #{room}"
+  defp goes_to({:app, app}, _room), do: "Answers go to the app #{app}"
+  defp goes_to(:person, _room), do: "Shows you each new answer"
+  defp goes_to(nil, _room), do: nil
 
   # `feed.list` answers no arguments and no result's content, so the page
   # has none to show.
@@ -1346,16 +1350,23 @@ defmodule PrismWeb.SchedulesLive do
     case f(sched, :set_by) do
       "agent:" <> _agent -> :aqua
       "key:" <> _id -> nil
-      _person_or_their_app -> :person
+      "tincture:" <> app -> {:app, app}
+      _person -> :person
     end
   end
 
   defp answers_label(:aqua), do: "Send each new answer to Aqua"
   defp answers_label(:person), do: "Show me each new answer"
+  defp answers_label({:app, app}), do: "Give each new answer to the app " <> app
 
   defp answers_hint(:person, _room),
     do:
       "On a card, wherever you are in CYFR. The same answer again, or none, shows nothing. " <>
+        "Cleared, its answers stay with its runs."
+
+  defp answers_hint({:app, _app}, _room),
+    do:
+      "Its page shows them when you open it. The same answer again, or none, gives it nothing. " <>
         "Cleared, its answers stay with its runs."
 
   defp answers_hint(:aqua, room) do

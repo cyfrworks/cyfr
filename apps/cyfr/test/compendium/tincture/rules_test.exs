@@ -1118,6 +1118,18 @@ defmodule Compendium.Tincture.RulesTest do
       end
     end
 
+    test "an app names what its own schedules answered, with no subject, and a canvas never" do
+      table = Sanctum.Catalog.streams()
+      name = "schedule_answers.changes"
+      assert Rules.check_streams(declared(%{}, [%{"name" => name}]), table) == :ok
+
+      for declaration <- [
+            declared(%{}, [%{"name" => name, "subject" => "*"}]),
+            desktop_of(%{"data" => [name]})
+          ],
+          do: assert({:error, {:invalid_tincture, _}} = Rules.check_streams(declaration, table))
+    end
+
     test "is a canvas's to declare, and a stream without one stays any tincture's" do
       table = canvas_table()
 

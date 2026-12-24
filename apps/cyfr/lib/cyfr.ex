@@ -52,6 +52,7 @@ defmodule Cyfr do
       Bus.Progress,
       Bus.Request,
       Bus.ScheduleTurnDue,
+      Bus.ScheduleAnswer,
       Bus.ScheduleRun,
       Bus.Schedules,
       Bus.Session,

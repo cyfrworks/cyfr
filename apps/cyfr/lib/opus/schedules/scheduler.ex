@@ -178,13 +178,14 @@ defmodule Opus.Schedules.Scheduler do
   ## Whose end it is
 
   A run's end is for whoever set the schedule. The end's
-  transaction leaves it waiting on the occurrence
+  transaction leaves it for them on the occurrence
   (`Arca.ScheduleOccurrences.awaits!/3`): the answer, when there is one
   (`Opus.Schedules.Answer.none?/1`), or the sentence the schedule keeps of
   a run that gave none. This module hands it to nobody and words nothing of
   it: once it committed it says that something waits, on
   `Cyfr.Bus.schedule_turns/0` for an agent's and by the end's own event for
-  a person's, and that one's module takes it from there
+  a person's; an app's, which waits for nothing, is told on the app's own
+  topic (`Opus.Schedules.Changes.answered/3`). The agent's or person's module takes it from there
   (`Aqua.ScheduleTurns`, `PrismWeb.SystemLayer`), telling this one how that
   went (`handed/2`, `refused/4`).
 
@@ -2350,14 +2351,22 @@ defmodule Opus.Schedules.Scheduler do
       said_ended(schedule, instance, occurrence, run, state, reason, opts[:fired] || %{})
 
       # An agent's consumer reads what waits, and finds nothing when this
-      # end left nothing; a person's screens hear the event above.
-      if Arca.CronSchedule.agents?(schedule),
-        do:
+      # end left nothing; an app's page is handed it; a person's screens
+      # hear the event above.
+      cond do
+        CronSchedule.agents?(schedule) ->
           Cyfr.Bus.broadcast_global(
             instance,
             Cyfr.Bus.schedule_turns(),
             ScheduleTurnDue.new(actor)
           )
+
+        CronSchedule.apps?(schedule) ->
+          Changes.answered(actor, schedule, occurrence.id)
+
+        true ->
+          :ok
+      end
     end
 
     ended

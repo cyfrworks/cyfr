@@ -3,8 +3,9 @@
 
 defmodule Opus.Schedules.Changes do
   @moduledoc """
-  The schedules' publisher of `Cyfr.Bus.Schedules`: a schedule row as a
-  committed write left it, on the athanor's schedules topic.
+  The schedules' publisher: a schedule row as a committed write left it, on
+  the athanor's schedules topic (`Cyfr.Bus.Schedules`), and what a run
+  answered an app, on the app's (`answered/3`).
 
   `changed/2` follows every write that moves what the row shows (a create,
   an edit, a pause, a resume, a re-resolve, a cursor move, a run or an
@@ -25,7 +26,7 @@ defmodule Opus.Schedules.Changes do
 
   require Logger
 
-  alias Cyfr.Bus.Schedules
+  alias Cyfr.Bus.{ScheduleAnswer, Schedules}
 
   @doc "The row `schedule_id` as it reads now, announced as `changed`."
   @spec changed(Prima.Actor.t(), String.t()) :: :ok
@@ -80,6 +81,38 @@ defmodule Opus.Schedules.Changes do
   """
   @spec waits(Prima.Actor.t(), map()) :: :ok
   def waits(%Prima.Actor{} = actor, %{kind: "schedule"} = row), do: moved(actor, row, :changed)
+
+  @doc """
+  Hand the app that asked for the schedule `row` what its run of the
+  occurrence `occurrence_id` came to, once its end committed: nothing when
+  that end left nothing for it, or a later one has taken its place.
+  """
+  @spec answered(Prima.Actor.t(), map(), String.t()) :: :ok
+  def answered(%Prima.Actor{} = actor, %{set_by: "tincture:" <> app} = row, occurrence_id) do
+    with {:ok, [ended]} <-
+           Arca.ScheduleOccurrences.of_app(actor, row.set_by, occurrence_id: occurrence_id),
+         {:ok, item} <- Opus.Schedules.Answer.item(actor, ended),
+         {:ok, %{namespace: publisher, name: name}} <-
+           Prima.EntryRef.normalize_flexible("t:" <> app),
+         scope = Arca.FrameState.tincture_scope(actor, publisher, name),
+         :ok <-
+           Cyfr.Bus.broadcast(
+             actor,
+             Cyfr.Bus.schedule_answers(actor, scope),
+             ScheduleAnswer.new(actor, item)
+           ) do
+      :ok
+    else
+      {:ok, []} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "[Opus.Schedules.Changes] an answer of schedule #{row.id} not told to its app: " <>
+            inspect(reason)
+        )
+    end
+  end
 
   @doc "The payload a stored schedule row reads as (`Cyfr.Bus.Schedules.row_fields/1`)."
   @spec payload(Prima.Actor.t(), Schedules.kind(), map()) :: Schedules.t()

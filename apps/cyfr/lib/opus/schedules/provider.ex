@@ -50,6 +50,14 @@ defmodule Opus.Schedules.Provider do
 
   Neither carries a schedule's input, pinned reference, maker or feed columns.
 
+  A third is an app's and no canvas's, so it declares no shape:
+
+    * `schedule_answers.changes` rides the topic of the app the frame is
+      bound to (`bind: :frame`), which the gate supplies and refuses to a
+      visit and a shared thread's frame. Its refresh is the last answer of
+      each schedule the app asked for (`app_answers/2`), and each new one
+      follows as its run ends (`Opus.Schedules.Changes.answered/3`).
+
   ## A reagent's call
 
   A schedule of a reagent runs one function of it: its input is the
@@ -79,8 +87,9 @@ defmodule Opus.Schedules.Provider do
   (`Opus.Schedules.Scheduler`), unless it is
   `quiet`. An end for Aqua starts a turn as a line for Aqua
   does, so what such a schedule runs, its time and `quiet` are its person's
-  alone to change, as a line's are. An end for the person, an app's
-  included, is a card of the system layer's: `answers` reads what waits for
+  alone to change, as a line's are. An end for an app is the app's to read, on
+  `schedule_answers.changes`, and nothing waits for it. An end for the
+  person is a card of the system layer's: `answers` reads what waits for
   them and `close_answer` takes one, both the person's own
   (`consent: :interactive`), so no key, frame or running chain reads or
   closes what a person is shown.
@@ -841,26 +850,7 @@ defmodule Opus.Schedules.Provider do
   end
 
   defp answer(actor, row) do
-    with {:ok, ended} <- Answer.of(actor, row) do
-      {kind, value} =
-        case ended do
-          {:answer, value} -> {"answer", value}
-          {:error_answer, error} -> {"error", error}
-          {:failed, _said} -> {"failed", nil}
-          :gone -> {"gone", nil}
-        end
-
-      {:ok,
-       %{
-         answer_id: row.id,
-         schedule_id: row.schedule_id,
-         name: row.name,
-         ran_at: DateTime.to_iso8601(row.ended_at),
-         ended: kind,
-         value: value,
-         text: Answer.text(ended)
-       }}
-    end
+    with {:ok, item} <- Answer.item(actor, row), do: {:ok, Map.put(item, :answer_id, row.id)}
   end
 
   # Each of `rows` as `read` answers it, or the first refusal.
@@ -874,9 +864,9 @@ defmodule Opus.Schedules.Provider do
   end
 
   @doc """
-  The streams a canvas reads: `schedules.changes` and
-  `schedule_runs.changes`, each with its shape and refresh (the
-  moduledoc's).
+  The streams a canvas reads, `schedules.changes` and
+  `schedule_runs.changes`, each with its shape and refresh, and the one an
+  app reads, `schedule_answers.changes` (the moduledoc's).
   """
   @impl true
   def streams do
@@ -925,8 +915,33 @@ defmodule Opus.Schedules.Provider do
         refresh: {__MODULE__, :recent_runs},
         key: "occurrence_id",
         stale_after: @stale_after
+      },
+      %Prima.Provider.Stream{
+        name: "schedule_answers.changes",
+        topic: :schedule_answers,
+        projection: ["schedule_id", "name", "ran_at", "ended", "value", "text"],
+        subject: ~S"\A[A-Za-z0-9_:-]{1,160}\z",
+        bind: :frame,
+        deadline_bound: @deadline_bound,
+        reads: "reads what the schedules this app asked you for answered",
+        refresh: {__MODULE__, :app_answers}
       }
     ]
+  end
+
+  @doc """
+  The refresh of `schedule_answers.changes`: the last answer of each
+  schedule the app of the caller's frame asked for, oldest first
+  (`Arca.ScheduleOccurrences.of_app/3`). The app is the frame's own, read
+  from its credential as the scope the gate supplies is.
+  """
+  @spec app_answers(Context.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
+  def app_answers(%Context{frame: %{}} = ctx, _scope) do
+    actor = Sanctum.Context.actor(ctx)
+    app = ctx |> Opus.Record.starter([]) |> Caller.encode()
+
+    with {:ok, rows} <- Arca.ScheduleOccurrences.of_app(actor, app),
+         do: each(rows, &Answer.item(actor, &1))
   end
 
   @doc """

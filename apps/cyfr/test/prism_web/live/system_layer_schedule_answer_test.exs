@@ -170,20 +170,20 @@ defmodule PrismWeb.SystemLayerScheduleAnswerTest do
     end
   end
 
-  test "is shown to nobody else of the same CYFR, and an agent's or a quiet schedule's to nobody",
+  test "is shown to nobody else of the same CYFR, and an agent's, an app's or a quiet schedule's to nobody",
        setup do
     %{ctx: ctx} = setup
     view = screen!(setup)
     theirs = schedule!(ctx, "Theirs", %{user_id: "usr_somebody_else"})
     agents = schedule!(ctx, "Agent's", %{set_by: "agent:aqua", by_person: true})
+    app = schedule!(ctx, "App's", %{set_by: "tincture:local.x"})
     quiet = schedule!(ctx, "Quiet", %{quiet: true})
-    for row <- [theirs, agents, quiet], do: answered!(ctx, row, "red on main")
+    for row <- [theirs, agents, app, quiet], do: answered!(ctx, row, "red on main")
     assert [%{text: "red on main"}] = waiting(%{ctx | user_id: "usr_somebody_else"})
     assert waiting(ctx) == []
 
-    # The person's own, one they approved for an app, is the only one
-    # either screen draws.
-    mine = schedule!(ctx, "Mine", %{set_by: "tincture:local.x"})
+    # The person's own is the only one either screen draws.
+    mine = schedule!(ctx, "Mine")
     answered!(ctx, mine, "green on main")
 
     for view <- [view, screen!(setup)] do

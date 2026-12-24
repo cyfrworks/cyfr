@@ -98,6 +98,10 @@ defmodule Arca.CronSchedule do
   @spec agents?(map()) :: boolean()
   defdelegate agents?(row), to: Row
 
+  @doc "Whether an app asked for the schedule `row`, whose runs' ends are then the app's to read."
+  @spec apps?(map()) :: boolean()
+  defdelegate apps?(row), to: Row
+
   @doc "The status vocabulary this table's rows may hold."
   @spec statuses() :: [String.t()]
   def statuses, do: Row.statuses()
@@ -189,9 +193,9 @@ defmodule Arca.CronSchedule do
   that fire's time back as its cursor, so a resume fires it.
 
   A write that gives the row another call (`Row.runs/1`), or makes it
-  `quiet`, drops the end that waited to be handed over and one that was refused
+  `quiet`, lets go of what its runs had for whoever set it, handed over or not
   (`Arca.ScheduleOccurrences.drop!/2`). A once row that stayed only for
-  those is removed by the same write (`spent/1`), and answered as the
+  that is removed by the same write (`spent/1`), and answered as the
   deleted row it is.
   """
   @spec update(Prima.Actor.t(), String.t(), map(), keyword()) ::

@@ -64,13 +64,11 @@ defmodule Opus.Schedules.StreamsTest do
   end
 
   describe "the declarations" do
-    test "the provider declares exactly the two streams, each shaped, subjectless and refreshed" do
-      assert Enum.map(Provider.streams(), & &1.name) == [
-               "schedules.changes",
-               "schedule_runs.changes"
-             ]
+    test "the provider declares exactly two streams a canvas reads, each shaped, subjectless and refreshed" do
+      assert [schedules, runs] = Enum.filter(Provider.streams(), & &1.shape)
+      assert {schedules.name, runs.name} == {"schedules.changes", "schedule_runs.changes"}
 
-      for stream <- Provider.streams() do
+      for stream <- [schedules, runs] do
         assert Prima.Provider.Stream.valid?(stream), stream.name
         assert {stream.subject, stream.filter, stream.bind} == {nil, nil, nil}
         assert stream.deadline_bound == 86_400
@@ -82,7 +80,6 @@ defmodule Opus.Schedules.StreamsTest do
         assert {:ok, {Provider, ^stream}} = Sanctum.Catalog.lookup_stream(stream.name)
       end
 
-      [schedules, runs] = Provider.streams()
       assert {schedules.topic, runs.topic} == {:schedules, :schedule_runs}
 
       assert schedules.projection ==

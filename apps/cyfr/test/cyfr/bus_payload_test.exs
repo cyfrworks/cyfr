@@ -44,6 +44,7 @@ defmodule Cyfr.BusPayloadTest do
     Progress,
     Prompt,
     Request,
+    ScheduleAnswer,
     ScheduleTurnDue,
     CrewPending,
     ScheduleRun,
@@ -84,6 +85,14 @@ defmodule Cyfr.BusPayloadTest do
         occurrence_id: "o",
         scheduled_for: ~U[2026-10-27 09:00:00Z],
         reason: "no slot"
+      ),
+      ScheduleAnswer.new(@actor,
+        schedule_id: "s",
+        name: "morning",
+        ran_at: "2026-10-27T09:00:00Z",
+        ended: "answer",
+        value: %{"rain" => true},
+        text: ~s({"rain":true})
       ),
       FeedRun.new(@actor, :fired, binding: "feed_1", occurrence_id: "o", execution_id: "e"),
       Tinctures.new(@actor, :invoke_stopped, tincture_ref: "t:local.t", status: :ok),
@@ -584,6 +593,7 @@ defmodule Cyfr.BusPayloadTest do
             :cards -> Bus.cards(other, "thr")
             :frame_state -> Bus.frame_state(other, "thr")
             :frame_told -> Bus.frame_told(other, "thr")
+            :schedule_answers -> Bus.schedule_answers(other, "app")
             :threads -> Bus.threads(other, "usr_1")
             :programs -> Bus.programs(other, "usr_1")
             _ -> apply(Bus, key, [other])
