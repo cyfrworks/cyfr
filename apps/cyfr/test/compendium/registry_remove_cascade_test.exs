@@ -440,16 +440,20 @@ defmodule Compendium.RegistryRemoveCascadeTest do
       {:ok, _} = Compendium.Registry.register_from_arca(ctx, app)
     end
 
-    schedule!(ctx, "look", "r:local.looked", "tincture:local.lookout")
+    for name <- ["look", "late-look", "last-look"],
+        do: schedule!(ctx, name, "r:local.looked", "tincture:local.lookout")
+
     schedule!(ctx, "look-two", "r:local.looked", "tincture:local.lookout-two")
     schedule!(ctx, "by-hand", "r:local.looked")
 
     ref = "t:local.lookout:1.0.0"
     assert {:ok, preview} = Compendium.removal_preview(ctx, ref)
-    assert preview.sentences == ["Its schedule look goes with it."]
+    assert [sentence] = preview.sentences
+    assert sentence =~ ~r/\AIts schedules .+, .+ and .+ go with it\.\z/
+    for name <- ["look", "late-look", "last-look"], do: assert(sentence =~ " #{name}")
 
-    assert {:ok, %{removed_with: [%{kind: "schedule", name: "look"}]}} =
-             delete(ctx, ref, shown(ctx, ref))
+    assert {:ok, %{removed_with: removed}} = delete(ctx, ref, shown(ctx, ref))
+    assert removed |> Enum.map(& &1.name) |> Enum.sort() == ["last-look", "late-look", "look"]
 
     {:ok, left} = Arca.CronSchedule.list(Sanctum.Context.actor(ctx), [])
     assert left |> Enum.map(& &1.name) |> Enum.sort() == ["by-hand", "look-two"]
@@ -964,8 +968,8 @@ defmodule Compendium.RegistryRemoveCascadeTest do
   end
 
   # What the page and `cyfr remove` show is the removal read's own
-  # one sentence: one registration of a kind by its name, several by their
-  # count, and none at all when only the release and its files go.
+  # one sentence: each registration by its name, and none at all when only
+  # the release and its files go.
   test "the removal read says what else goes, in one sentence or none",
        %{ctx: ctx} do
     publish!(ctx, "first", "1.0.0")
@@ -982,7 +986,8 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     assert Enum.sort(Enum.map(related, & &1.id)) ==
              Enum.sort([row.id, hook_id(ctx, "on-push"), hook_id(ctx, "on-pull")])
 
-    assert sentences == ["Its schedule nightly and 2 webhooks go with it."]
+    assert [sentence] = sentences
+    assert sentence =~ ~r/\AIts schedule nightly and webhooks \S+ and \S+ go with it\.\z/
 
     said = fn reference ->
       {:ok, %{sentences: sentences}} =

@@ -131,8 +131,8 @@ defmodule Compendium.Cascade do
     going =
       case registrations do
         [] -> []
-        [_one] -> ["Its #{counted(registrations)} goes with it."]
-        _ -> ["Its #{counted(registrations)} go with it."]
+        [_one] -> ["Its #{named(registrations)} goes with it."]
+        _ -> ["Its #{named(registrations)} go with it."]
       end
 
     if shares == [],
@@ -140,21 +140,21 @@ defmodule Compendium.Cascade do
       else: going ++ ["The people you shared it with can no longer open it."]
   end
 
-  # One of a kind by its name, several by their count: "schedule nightly,
-  # 2 feeds and webhook on-push".
-  defp counted(registrations) do
+  # Each by its name: "schedules nightly and weekly, feed news and webhook
+  # on-push".
+  defp named(registrations) do
     registrations
     |> Enum.group_by(& &1.kind, & &1.name)
     |> Enum.sort()
     |> Enum.map(fn
       {kind, [name]} -> "#{kind} #{name}"
-      {kind, names} -> "#{length(names)} #{kind}s"
+      {kind, names} -> "#{kind}s #{listed(names)}"
     end)
-    |> case do
-      [one] -> one
-      many -> Enum.join(Enum.drop(many, -1), ", ") <> " and " <> List.last(many)
-    end
+    |> listed()
   end
+
+  defp listed([one]), do: one
+  defp listed(many), do: Enum.join(Enum.drop(many, -1), ", ") <> " and " <> List.last(many)
 
   @typedoc "What an uninstall could not take, and why, in a person's words."
   @type kept :: %{what: String.t(), why: String.t()}
