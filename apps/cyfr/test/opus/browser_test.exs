@@ -3721,8 +3721,11 @@ defmodule Opus.BrowserTest do
          %{ctx: ctx, lineage: lineage} do
       {_watch, _screen} = watched!(ctx, lineage)
       [%{session: session}] = browser_sessions(ctx)
+      holder = holder(ctx)
+      monitor = Process.monitor(holder)
 
-      :ok = Cyfr.Test.Sandbox.kill_between_queries(holder(ctx))
+      :ok = Cyfr.Test.Sandbox.kill_between_queries(holder)
+      assert_receive {:DOWN, ^monitor, :process, ^holder, :killed}, 5_000
       assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^session, reason: :closed}, 5_000
     end
 
