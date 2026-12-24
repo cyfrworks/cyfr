@@ -390,6 +390,17 @@ test("a target is brought below its scroller's top padding, clear of what stands
   assert.equal(within.scrollTop, 1400 - 64 + 30 - 64, "one inside the padding is brought below it")
 })
 
+// The page's title stands over its first section, and is seen with it.
+test("a target that stands in sight at its page's top is shown there, with what stands over it", () => {
+  const within = element(box(240, 0, 1200, 552), {scrolls: true, padTop: 64})
+  within.scrollTop = 86
+  const it = element(box(400, 150 - 86, 600, 546), {parentElement: within})
+  page.on.set("#it", it)
+  step()
+  frame()
+  assert.equal(within.scrollTop, 0)
+})
+
 // The privacy note between the card and the message box: a tip there would
 // point at the note.
 test("the card's tip is drawn only where the ring is what it touches", () => {

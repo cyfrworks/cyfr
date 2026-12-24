@@ -608,8 +608,7 @@ defmodule PrismWeb.SystemLayer.Question do
         class="mb-3 text-note text-text-secondary"
         data-test="question-at-zero"
       >
-        If you do not answer before the time runs out, the work stops here. The card stays, but
-        no longer offers "This time only".
+        If the time runs out, the work stops and this card no longer offers "This time only".
       </p>
       <%!-- An answer that lasts on a shared tincture's line serves
         everyone it is shared with, so the card says so. --%>
