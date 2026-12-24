@@ -496,41 +496,29 @@ defmodule Sanctum.ApiKey do
   Issuing a secret that outlives the session is a sensitive change
   (`credential_issuance`), decided here, as it is at `create/3`.
 
-  A key a declared restore suspended is refused (`{:error, :suspended}`):
-  its successor would stand unsuspended, so it is re-enabled first
-  (`reenable/2`).
+  A name no key has is refused before anything is confirmed
+  (`{:error, :not_found}`), and so is a key a declared restore suspended
+  (`{:error, :suspended}`): its successor would stand unsuspended, so it is
+  re-enabled first (`reenable/2`).
   """
   def rotate(%Context{} = ctx, name, issuance \\ []) when is_binary(name) and is_list(issuance) do
     actor = actor!(ctx)
 
-    with :ok <-
+    with {:ok, row} <- unsuspended(Arca.ApiKeyStorage.get_key(actor, name)),
+         {:ok, {scope_list, tools}} <- stored_scope(row.scope),
+         :ok <-
            Sanctum.Consent.Authz.confirm(ctx, :credential_issuance, %{
              operation: "key.rotate",
              arguments: %{name: name},
              resource: name
            }),
          {:ok, expectation} <- Sanctum.Issuance.expectation(ctx, issuance) do
-      rotate_plain(expectation, actor, name)
+      rotate_row(expectation, actor, name, scope_list, tools)
     end
   end
 
-  defp rotate_plain(expectation, actor, name) do
-    case Arca.ApiKeyStorage.get_key(actor, name) do
-      {:ok, %{suspended: true}} ->
-        {:error, :suspended}
-
-      {:ok, row} ->
-        with {:ok, {scope_list, tools}} <- stored_scope(row.scope) do
-          rotate_row(expectation, actor, name, scope_list, tools)
-        end
-
-      {:error, :not_found} ->
-        {:error, :not_found}
-
-      {:error, :database_error} ->
-        {:error, :database_error}
-    end
-  end
+  defp unsuspended({:ok, %{suspended: true}}), do: {:error, :suspended}
+  defp unsuspended(read), do: read
 
   defp rotate_row(expectation, actor, name, scope_list, tools) do
     new_key = generate_key()

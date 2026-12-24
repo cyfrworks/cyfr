@@ -856,12 +856,14 @@ defmodule Sanctum.ApiKeyTest do
       assert is_binary(id)
       assert {:ok, []} = ApiKey.list(ctx)
 
-      # A request that could make no key asks for no confirmation.
+      # A request that could make or replace no key asks for no confirmation.
       assert {:error, {:unknown_permission, nil}} =
                ApiKey.create(ctx, %{name: "unproven", scope: [nil, "*"]})
 
       assert {:error, {:invalid_tool, "ship"}} =
                ApiKey.create(ctx, %{name: "unproven", tools: ["ship"]})
+
+      assert {:error, :not_found} = ApiKey.rotate(ctx, "no-such-key")
 
       {:ok, _} = create_key(ctx, %{name: "proven", scope: []})
 
