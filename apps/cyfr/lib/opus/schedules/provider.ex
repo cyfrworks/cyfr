@@ -552,10 +552,18 @@ defmodule Opus.Schedules.Provider do
                  text.("answer_id", []),
                  text.("schedule_id", []),
                  text.("name", []),
-                 text.("ran_at", description: "ISO 8601"),
-                 text.("ended", enum: ["answer", "error", "failed", "gone"]),
-                 Prima.Arg.new("value", :json, required: true, nullable: true),
-                 text.("text", [])
+                 text.("due_at", description: "ISO 8601: when the run was due"),
+                 text.("ran_at", description: "ISO 8601: when it ended"),
+                 text.("ended",
+                   enum: ["answer", "error", "failed", "gone", "unread"],
+                   description:
+                     "answer and error: what it answered; failed: it gave no answer; gone: " <>
+                       "the answer is no longer kept; unread: it cannot be read just now"
+                 ),
+                 text.("text",
+                   description:
+                     "What it came to in words: a text answer as it is, any other as its JSON"
+                 )
                ]}
             )},
            required: true
@@ -832,10 +840,8 @@ defmodule Opus.Schedules.Provider do
     actor = Sanctum.Context.actor(ctx)
     opts = Enum.map(Map.take(args, ["schedule_id"]), fn {_key, id} -> {:schedule_id, id} end)
 
-    with {:ok, rows} <- Arca.ScheduleOccurrences.waiting_for_person(actor, ctx.user_id, opts),
-         {:ok, answers} <- each(rows, &answer(actor, &1)) do
-      {:ok, %{answers: answers}}
-    else
+    case Arca.ScheduleOccurrences.waiting_for_person(actor, ctx.user_id, opts) do
+      {:ok, rows} -> {:ok, %{answers: Enum.map(rows, &answer(actor, &1))}}
       {:error, reason} when reason in [:not_owner, :no_athanor] -> {:error, reason}
       {:error, _unread} -> {:error, format_store_error(:database_error)}
     end
@@ -849,18 +855,12 @@ defmodule Opus.Schedules.Provider do
     end
   end
 
+  # The card says it in words alone, by when it was due where no run answered.
   defp answer(actor, row) do
-    with {:ok, item} <- Answer.item(actor, row), do: {:ok, Map.put(item, :answer_id, row.id)}
-  end
-
-  # Each of `rows` as `read` answers it, or the first refusal.
-  defp each(rows, read) do
-    Enum.reduce_while(rows, {:ok, []}, fn row, {:ok, done} ->
-      case read.(row) do
-        {:ok, one} -> {:cont, {:ok, done ++ [one]}}
-        {:error, _reason} = refused -> {:halt, refused}
-      end
-    end)
+    actor
+    |> Answer.item(row)
+    |> Map.delete(:value)
+    |> Map.merge(%{answer_id: row.id, due_at: DateTime.to_iso8601(row.scheduled_for)})
   end
 
   @doc """
@@ -941,7 +941,7 @@ defmodule Opus.Schedules.Provider do
     app = ctx |> Opus.Record.starter([]) |> Caller.encode()
 
     with {:ok, rows} <- Arca.ScheduleOccurrences.of_app(actor, app),
-         do: each(rows, &Answer.item(actor, &1))
+         do: {:ok, Enum.map(rows, &Answer.item(actor, &1))}
   end
 
   @doc """

@@ -1241,7 +1241,7 @@ One more stream is an app's and no canvas's, so it declares no shape:
 
 | Stream | Subject | Payload |
 |--------|---------|---------|
-| `schedule_answers.changes` | What the frame is bound to, supplied as for `frame.state`; a visit's frame and a shared thread's are refused it | `schedule_id`, `name`, `ran_at` (when the run ended, ISO 8601 UTC), `ended` (`answer`, `error`, `failed` or `gone`), `value` (the answer, or the function's own error; else null), `text` (the same in words): what a run of a schedule the app asked for answered, as `schedule.answers` answers the person's own. The refresh is the last one of each of the app's schedules, at most the 100 newest, oldest first, a schedule of one time that is gone since among them |
+| `schedule_answers.changes` | What the frame is bound to, supplied as for `frame.state`; a visit's frame and a shared thread's are refused it | `schedule_id`, `name`, `ran_at` (when the run ended, ISO 8601 UTC), `ended` (`answer`, `error`, `failed`, `gone` or `unread`), `value` (the answer, or the function's own error; else null), `text` (the same in words): what a run of a schedule the app asked for answered, as `schedule.answers` answers the person's own. The refresh is the last one of each of the app's schedules, at most the 100 newest, oldest first, a schedule of one time that is gone since among them |
 
 ---
 

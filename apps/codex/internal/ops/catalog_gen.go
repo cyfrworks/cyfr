@@ -16734,11 +16734,14 @@ type ScheduleAnswersAnswerAnswersItem struct {
 	AnswerId   string `json:"answer_id"`
 	ScheduleId string `json:"schedule_id"`
 	Name       string `json:"name"`
-	// ISO 8601
-	RanAt string                                `json:"ran_at"`
+	// ISO 8601: when the run was due
+	DueAt string `json:"due_at"`
+	// ISO 8601: when it ended
+	RanAt string `json:"ran_at"`
+	// answer and error: what it answered; failed: it gave no answer; gone: the answer is no longer kept; unread: it cannot be read just now
 	Ended ScheduleAnswersAnswerAnswersItemEnded `json:"ended"`
-	Value json.RawMessage                       `json:"value"`
-	Text  string                                `json:"text"`
+	// What it came to in words: a text answer as it is, any other as its JSON
+	Text string `json:"text"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -16752,12 +16755,12 @@ func (answer *ScheduleAnswersAnswerAnswersItem) UnmarshalJSON(data []byte) error
 	return nil
 }
 
-// ScheduleAnswersAnswerAnswersItemEnded is one of "answer", "error", "failed", "gone".
+// ScheduleAnswersAnswerAnswersItemEnded is one of "answer", "error", "failed", "gone", "unread".
 type ScheduleAnswersAnswerAnswersItemEnded string
 
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *ScheduleAnswersAnswerAnswersItemEnded) UnmarshalJSON(data []byte) error {
-	return decodeEnum(data, (*string)(value), "answer", "error", "failed", "gone")
+	return decodeEnum(data, (*string)(value), "answer", "error", "failed", "gone", "unread")
 }
 
 // ScheduleCloseAnswerAnswer is what schedule.close_answer answers.

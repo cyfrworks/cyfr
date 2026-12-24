@@ -11,7 +11,7 @@ use crate::cyfr::host::http::Request;
 use crate::cyfr::host::types::{Error, Refusal};
 use crate::exports::api::{Failure, Standing, State, Subject};
 use crate::text::{cut, dated, stamped, time};
-use crate::{Received, World, github, sentence, words};
+use crate::{Received, World, github, sentence, watched, words};
 use futures::executor::block_on;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -96,7 +96,7 @@ fn watch(rig: &Rig, follow: Subject) -> Result<Option<String>, Failure> {
 }
 
 fn watch_as(rig: &Rig, asked: &github::Asked) -> Result<Option<String>, Failure> {
-    block_on(github::fetch(rig, asked)).map(|found| words::watch(asked, &found))
+    block_on(watched(rig, asked))
 }
 
 fn commit() -> Subject {
@@ -805,6 +805,11 @@ fn too_many_requests_say_until_when_beside_a_sentence_that_never_moves() {
     let later = pause(&rig);
     assert_eq!(later.until.as_deref(), Some("2026-12-23T11:24:20Z"));
     assert_eq!(later.message, told.message);
+    // A watch says the pause alone, so one pause is one answer.
+    let Err(Failure::TooManyRequests(watched)) = watch(&rig, commit()) else {
+        panic!()
+    };
+    assert_eq!((watched.until, watched.message), (None, told.message));
     rig.refuse(
         "head_sha=",
         403,

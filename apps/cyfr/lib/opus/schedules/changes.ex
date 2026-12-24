@@ -91,7 +91,6 @@ defmodule Opus.Schedules.Changes do
   def answered(%Prima.Actor{} = actor, %{set_by: "tincture:" <> app} = row, occurrence_id) do
     with {:ok, [ended]} <-
            Arca.ScheduleOccurrences.of_app(actor, row.set_by, occurrence_id: occurrence_id),
-         {:ok, item} <- Opus.Schedules.Answer.item(actor, ended),
          {:ok, %{namespace: publisher, name: name}} <-
            Prima.EntryRef.normalize_flexible("t:" <> app),
          scope = Arca.FrameState.tincture_scope(actor, publisher, name),
@@ -99,7 +98,7 @@ defmodule Opus.Schedules.Changes do
            Cyfr.Bus.broadcast(
              actor,
              Cyfr.Bus.schedule_answers(actor, scope),
-             ScheduleAnswer.new(actor, item)
+             ScheduleAnswer.new(actor, Opus.Schedules.Answer.item(actor, ended))
            ) do
       :ok
     else

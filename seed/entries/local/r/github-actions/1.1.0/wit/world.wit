@@ -71,7 +71,8 @@ world reagent {
 
         record pause {
             message: string,
-            /// When GitHub takes requests again, in UTC, when it says.
+            /// When GitHub takes requests again, in UTC, when it says. `watch`
+            /// leaves it out, so one pause is told once.
             until: option<string>,
         }
 

@@ -257,7 +257,11 @@ defmodule Aqua.ScheduleAnswersTest do
       send(player, :continue)
       %{content: said} = ctx |> posts!(room, 2 * n) |> Enum.at(-2)
       assert String.starts_with?(said, text)
-      assert said == text or String.ends_with?(said, "from their Schedules page.]")
+
+      assert said == text or
+               said =~
+                 "in the run #{row!(ctx, watch).last_execution_id}, on their Executions page.]"
+
       stop_supervised!(ScriptedWorker)
     end
   end
@@ -283,20 +287,26 @@ defmodule Aqua.ScheduleAnswersTest do
     assert attention(ctx, lost) == []
   end
 
-  test "read again from another thread is still the schedule's, and from outside", %{
-    ctx: ctx,
-    room: room,
-    watch: watch
-  } do
-    read = fn id, args ->
-      %{"type" => "tool_call", "id" => id, "name" => "thread", "arguments" => args}
+  test "read again from another thread is still the schedule's, and from outside, as why a run failed is",
+       %{ctx: ctx, room: room, watch: watch} do
+    call = fn tool, id, args ->
+      %{"type" => "tool_call", "id" => id, "name" => tool, "arguments" => args}
     end
+
+    read = &call.("thread", &1, &2)
+    schedule = &call.("schedule", &1, &2)
+
+    failing = watch!(ctx, %{name: "failing", thread_id: room})
+    {:ok, _} = CronSchedule.record_error(actor(ctx), failing, "Last run failed: cedar", nil)
 
     calls = %{
       "content" => [
         read.("e1", %{"action" => "events", "thread" => room}),
         read.("s1", %{"action" => "search", "q" => "cedar"}),
-        read.("s2", %{"action" => "search", "q" => "the day"})
+        read.("s2", %{"action" => "search", "q" => "the day"}),
+        schedule.("g1", %{"action" => "get", "schedule_id" => failing}),
+        schedule.("l1", %{"action" => "list"}),
+        schedule.("g2", %{"action" => "get", "schedule_id" => watch})
       ],
       "stop_reason" => "tool_call",
       "usage" => %{"input_tokens" => 4, "output_tokens" => 2}
@@ -328,9 +338,14 @@ defmodule Aqua.ScheduleAnswersTest do
       assert answers[id] =~ ~r/\A⟦\S+ outside thread⟧\n/
     end
 
-    # A search whose posts are the person's own reads as CYFR's answer.
+    for id <- ["g1", "l1"],
+        do: assert(answers[id] =~ ~r/\A⟦\S+ outside schedule⟧\n.*Last run failed: cedar/s)
+
+    # A search whose posts are the person's own, and a schedule that has not
+    # failed, read as CYFR's answer.
     assert answers["s2"] =~ "plan the day"
-    refute answers["s2"] =~ "⟧"
+    assert answers["g2"] =~ watch
+    for id <- ["s2", "g2"], do: refute(answers[id] =~ "⟧")
   end
 
   test "quoted in a workspace's opening is the schedule's there too, and from outside", %{

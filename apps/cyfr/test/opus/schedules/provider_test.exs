@@ -336,12 +336,11 @@ defmodule Opus.Schedules.ProviderTest do
       {:ok, %{schedule_id: b}} = create_as(ctx, Map.put(@plain, "name", "b"))
       long = String.duplicate("é", 5_000)
 
-      for {answer, ended, value, text} <- [
-            {long, "answer", long, long},
-            {%{"ok" => %{"n" => 1}}, "answer", %{"n" => 1}, ~s({"n":1})},
-            {%{"err" => %{"message" => "No such repository"}}, "error",
-             %{"message" => "No such repository"}, "No such repository"},
-            {{:failed, "It timed out."}, "failed", nil, "It timed out."}
+      for {answer, ended, text} <- [
+            {long, "answer", long},
+            {%{"ok" => %{"n" => 1}}, "answer", ~s({"n":1})},
+            {%{"err" => %{"message" => "No such repository"}}, "error", "No such repository"},
+            {{:failed, "It timed out."}, "failed", "It timed out."}
           ] do
         id = ended!(ctx, a, answer)
 
@@ -351,7 +350,6 @@ defmodule Opus.Schedules.ProviderTest do
                    schedule_id: ^a,
                    name: "a",
                    ended: ^ended,
-                   value: ^value,
                    text: ^text
                  }
                ] = answers(ctx)

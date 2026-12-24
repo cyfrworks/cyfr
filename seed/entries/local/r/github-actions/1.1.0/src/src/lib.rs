@@ -15,7 +15,7 @@ mod words;
 
 use cyfr::host::http;
 use cyfr::host::types::Error;
-use exports::api::{Failure, Guest, Standing, Subject};
+use exports::api::{Failure, Guest, Pause, Standing, Subject};
 use wit_bindgen::StreamResult;
 
 struct Reagent;
@@ -28,8 +28,7 @@ impl Guest for Reagent {
         use_key: Option<bool>,
     ) -> Result<Option<String>, Failure> {
         let asked = github::Asked::new(&repository, &follow, workflow.as_deref(), use_key)?;
-        let found = github::fetch(&Host, &asked).await?;
-        Ok(words::watch(&asked, &found))
+        watched(&Host, &asked).await
     }
 
     async fn look(
@@ -45,6 +44,19 @@ impl Guest for Reagent {
 }
 
 export!(Reagent);
+
+/// What `watch` answers. When a pause ends is left to `look`: it moves with
+/// each answer, and one pause would be told again and again.
+async fn watched(world: &impl World, asked: &github::Asked) -> Result<Option<String>, Failure> {
+    match github::fetch(world, asked).await {
+        Ok(found) => Ok(words::watch(asked, &found)),
+        Err(Failure::TooManyRequests(pause)) => Err(Failure::TooManyRequests(Pause {
+            until: None,
+            ..pause
+        })),
+        Err(failure) => Err(failure),
+    }
+}
 
 /// An answer of GitHub's, its body whole.
 struct Received {

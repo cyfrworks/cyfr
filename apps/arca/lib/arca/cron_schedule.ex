@@ -102,6 +102,10 @@ defmodule Arca.CronSchedule do
   @spec apps?(map()) :: boolean()
   defdelegate apps?(row), to: Row
 
+  @doc "What the schedule `row` runs, as a run's own row keeps it."
+  @spec runs(map()) :: {String.t() | nil, String.t() | nil}
+  defdelegate runs(row), to: Row
+
   @doc "The status vocabulary this table's rows may hold."
   @spec statuses() :: [String.t()]
   def statuses, do: Row.statuses()
@@ -548,14 +552,16 @@ defmodule Arca.CronSchedule do
 
   @doc """
   Records a successful run with tenant-scoped lookup: its run is the last
-  one, and the last failure's reason is cleared.
+  one, and the last failure's reason is cleared. `late: true` counts it
+  alone: a run that finished after it is already the last
+  (`Arca.ScheduleOccurrences.late?/2`).
 
   A once schedule whose last fire this ended is removed by the same write,
   unless an end of it waits to be handed over or was refused (`spent/1`). Every row, whatever
   its kind, is written only under the server's live slot (`:not_owner`
   otherwise).
   """
-  @spec record_run(Prima.Actor.t(), String.t(), String.t()) ::
+  @spec record_run(Prima.Actor.t(), String.t(), String.t(), late: boolean()) ::
           {:ok, map()}
           | {:error,
              :not_found
@@ -563,24 +569,12 @@ defmodule Arca.CronSchedule do
              | {:validation, %{atom() => [String.t()]}}
              | :database_error
              | :instance_closed}
-  # arca:unscoped-ok the row was read and locked tenant-scoped by `guarded/4`'s locked_tenant/3.
-  # Increment atomically; concurrent runs must not overwrite each other’s counts.
-  def record_run(%Prima.Actor{} = actor, id, execution_id) do
+  def record_run(%Prima.Actor{} = actor, id, execution_id, opts \\ []) do
     Errors.on_file(actor, "CronSchedule.record_run", fn ->
       guarded(actor, id, fn schedule ->
         now = DateTime.utc_now()
-
-        from(s in Row, where: s.id == ^schedule.id)
-        |> Arca.Repo.update_all(
-          set:
-            [
-              last_run_at: now,
-              last_execution_id: execution_id,
-              last_error: nil,
-              updated_at: now
-            ] ++ spent(actor, schedule),
-          inc: [run_count: 1]
-        )
+        last = [last_run_at: now, last_execution_id: execution_id, last_error: nil]
+        counted(actor, schedule, :run_count, now, if(opts[:late], do: [], else: last))
 
         get_tenant(actor, id)
       end)
@@ -594,12 +588,13 @@ defmodule Arca.CronSchedule do
   names is the one `occurrence_id`'s row records, read in the same
   transaction, or none when the fire failed before a run started or had
   no occurrence (nil). A failure so never names an earlier run, and never
-  loses its run to a read of its own. A once schedule whose last fire
-  ran and failed is removed as `record_run/3` says; a fire that never
+  loses its run to a read of its own; `late: true` counts it alone, as
+  `record_run/4`'s does. A once schedule whose last fire
+  ran and failed is removed as `record_run/4` says; a fire that never
   started, or no occurrence, leaves it. Every row, whatever its kind, is
   written only under the server's live slot (`:not_owner` otherwise).
   """
-  @spec record_error(Prima.Actor.t(), String.t(), String.t(), String.t() | nil) ::
+  @spec record_error(Prima.Actor.t(), String.t(), String.t(), String.t() | nil, late: boolean()) ::
           {:ok, map()}
           | {:error,
              :not_found
@@ -607,27 +602,29 @@ defmodule Arca.CronSchedule do
              | {:validation, %{atom() => [String.t()]}}
              | :database_error
              | :instance_closed}
-  # arca:unscoped-ok the row was read and locked tenant-scoped by `guarded/4`'s locked_tenant/3.
-  # Atomic increment, for the reason spelled out at `record_run/3`.
-  def record_error(%Prima.Actor{} = actor, id, said, occurrence_id)
+  def record_error(%Prima.Actor{} = actor, id, said, occurrence_id, opts \\ [])
       when is_binary(said) and (is_binary(occurrence_id) or is_nil(occurrence_id)) do
     Errors.on_file(actor, "CronSchedule.record_error", fn ->
       guarded(actor, id, fn schedule ->
-        from(s in Row, where: s.id == ^schedule.id)
-        |> Arca.Repo.update_all(
-          set:
-            [
-              last_error: said,
-              last_execution_id: run_of(schedule, occurrence_id),
-              updated_at: DateTime.utc_now()
-            ] ++ spent(actor, schedule),
-          inc: [error_count: 1]
-        )
+        last = [last_error: said, last_execution_id: run_of(schedule, occurrence_id)]
+        now = DateTime.utc_now()
+        counted(actor, schedule, :error_count, now, if(opts[:late], do: [], else: last))
 
         get_tenant(actor, id)
       end)
     end)
     |> Arca.Data.project()
+  end
+
+  # arca:unscoped-ok the row was read and locked tenant-scoped by `guarded/4`'s locked_tenant/3.
+  # arca:db-raise-ok inside the caller's transaction
+  # Atomic, so concurrent runs do not overwrite each other's counts.
+  defp counted(actor, schedule, count, now, last) do
+    from(s in Row, where: s.id == ^schedule.id)
+    |> Arca.Repo.update_all(
+      set: [updated_at: now] ++ last ++ spent(actor, schedule),
+      inc: [{count, 1}]
+    )
   end
 
   @doc false

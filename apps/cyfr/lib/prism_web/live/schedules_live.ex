@@ -15,7 +15,7 @@ defmodule PrismWeb.SchedulesLive do
   its acts (Edit, Pause or Resume, Delete), its last error with the run it
   names, and Details: the reference, the cron, who set it, what becomes of
   runs it missed and its last success. The row a focus link names
-  (`?id=sched_…`) is marked and stands open.
+  (`?id=sched_…`) stands first, marked and open, however old it is.
 
   A time of day is worded on the clock of the screen that shows it
   (`when_words/3`), as every other time on the page is: the
@@ -964,6 +964,7 @@ defmodule PrismWeb.SchedulesLive do
   # read.
   defp fetch_schedules(socket) do
     {rows, more?, unread} = list_schedules(socket, 0, socket.assigns.shown, [])
+    rows = focused_first(socket, rows)
 
     socket
     |> worded()
@@ -973,6 +974,17 @@ defmodule PrismWeb.SchedulesLive do
     |> assign(:next, next_schedule(socket))
     |> assign(:rooms, rooms(socket, rows))
   end
+
+  # The row the address names, read by itself, since it may stand on no page
+  # shown.
+  defp focused_first(%{assigns: %{focused_id: id}} = socket, rows) when is_binary(id) do
+    case call_tool(socket, "schedule.get", %{"schedule_id" => id}) do
+      {:ok, %{} = focused} -> [focused | Enum.reject(rows, &(f(&1, :schedule_id) == id))]
+      {:error, _gone_or_unread} -> rows
+    end
+  end
+
+  defp focused_first(_socket, rows), do: rows
 
   # The schedule that runs next of all the athanor's, as the tool orders
   # them before its limit: the list is newest first and paged, so the
@@ -1035,7 +1047,7 @@ defmodule PrismWeb.SchedulesLive do
     do: match?("agent:" <> _agent, f(sched, :set_by)) and f(sched, :quiet) != true
 
   # Where what a schedule brings goes: a line for Aqua each time it runs, a
-  # reagent's answers to whoever set it, nothing while they stay with the
+  # reagent's answers to whoever set it, or nowhere while they stay with the
   # runs, as a key's always do.
   defp room_label(sched, rooms) do
     room =
@@ -1046,7 +1058,7 @@ defmodule PrismWeb.SchedulesLive do
 
     cond do
       f(sched, :reference) == @aqua_line -> room
-      f(sched, :quiet) == true -> "Answers stay with its runs"
+      f(sched, :quiet) == true -> goes_to(nil, room)
       true -> goes_to(answers_to(%{editing: sched}), room)
     end
   end
@@ -1054,7 +1066,7 @@ defmodule PrismWeb.SchedulesLive do
   defp goes_to(:aqua, room), do: "Answers go to Aqua. #{room}"
   defp goes_to({:app, app}, _room), do: "Answers go to the app #{app}"
   defp goes_to(:person, _room), do: "Shows you each new answer"
-  defp goes_to(nil, _room), do: nil
+  defp goes_to(nil, _room), do: "Answers stay with its runs"
 
   # `feed.list` answers no arguments and no result's content, so the page
   # has none to show.
@@ -1700,11 +1712,7 @@ defmodule PrismWeb.SchedulesLive do
                     do: "Ask Aqua: " <> line_of(sched),
                     else: reagent_words(f(sched, :reference))}
                 </div>
-                <div
-                  :if={room_label(sched, @rooms)}
-                  class="text-note text-text-muted"
-                  data-test="schedule-room"
-                >
+                <div class="text-note text-text-muted" data-test="schedule-room">
                   {room_label(sched, @rooms)}
                 </div>
               </div>

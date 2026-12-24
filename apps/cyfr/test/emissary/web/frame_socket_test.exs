@@ -2549,6 +2549,13 @@ defmodule Emissary.Web.FrameSocketTest do
 
       assert {_page, [^last, ^done]} = reading!(source, name, digest)
 
+      # One no longer kept says so, and gives way to a run that says the same.
+      {:ok, [%{execution_id: run} | _]} = Arca.ScheduleOccurrences.list(actor, row.id)
+      {:ok, []} = Arca.ExecutionPayloads.release(actor, [run])
+      assert {_page, [%{"ended" => "gone"}, ^done]} = reading!(source, name, digest)
+      answered!(source, row, %{"err" => "No such place"})
+      assert %{"ended" => "error", "text" => "No such place"} = told(page)
+
       # What a person deletes takes its answer with it.
       {:ok, _} = Arca.CronSchedule.soft_delete(actor, row.id)
       assert {_page, [%{"value" => "done"}]} = reading!(source, name, digest)

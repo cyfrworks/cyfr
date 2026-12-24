@@ -2365,6 +2365,8 @@ defmodule Arca.Repo.Migrations.Baseline do
     check(:schedule_occurrences, occurrence_handover)
 
     create unique_index(:schedule_occurrences, [:schedule_id, :scheduled_for])
+    # Whether a run ended after another did (`Arca.ScheduleOccurrences.late?/2`).
+    create index(:schedule_occurrences, [:schedule_id, :ended_at])
     create index(:schedule_occurrences, [:athanor_id, :state])
     # Recovery reads the open occurrences across every athanor by state
     # (`Arca.ScheduleOccurrences.recoverable/1`); the history, which is

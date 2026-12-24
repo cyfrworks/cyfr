@@ -58,7 +58,7 @@ defmodule Aqua.ScheduleTurns do
   schedule (`Arca.ScheduleOccurrences.waiting_for_agents/1`), and each drain
   hands it over as it sends a line: the same person, origin, thread and
   chat, with no occurrence to start, since that run ended. The words are
-  this module's (`told/1`): the answer as text, cut at 4,000 characters,
+  this module's (`told/2`): the answer as text, cut at 4,000 characters,
   read from the run that gave it. The message is accepted only while that
   end still waits, and takes it (`Arca.ScheduleOccurrences.handed!/2`), so a
   delete, an edit or a newer end that came first wins and none is handed
@@ -140,8 +140,6 @@ defmodule Aqua.ScheduleTurns do
   # The longest answer handed over, in characters, before the line that
   # says it was cut.
   @max_answer 4000
-  @cut "\n\n[Cut here: the answer is longer. The person can read the whole of it in the " <>
-         "schedule's last run, from their Schedules page.]"
 
   @typedoc "What became of one claim, or of one run's end, in a drain."
   @type outcome :: :sent | :waiting | :moved | {:ended, String.t()} | {:wait, term()}
@@ -279,7 +277,7 @@ defmodule Aqua.ScheduleTurns do
     actor = Prima.Actor.in_athanor(instance, ended.athanor_id)
 
     with {:ok, came_to} <- Opus.schedule_answer(actor, ended),
-         {how, text} = told(came_to),
+         {how, text} = told(came_to, ended.execution_id),
          {:ok, ctx} <- person(instance, ended),
          {:ok, thread_id} <- thread_now(ctx, ended),
          {:ok, _accepted} <-
@@ -302,15 +300,18 @@ defmodule Aqua.ScheduleTurns do
     end
   end
 
-  defp told({:answer, _value} = answer), do: {"answer", cut(answer)}
-  defp told({:error_answer, _error} = error), do: {"error", cut(error)}
-  defp told(none), do: {"failed", cut(none)}
+  defp told({:answer, _value} = answer, run), do: {"answer", cut(answer, run)}
+  defp told({:error_answer, _error} = error, run), do: {"error", cut(error, run)}
+  defp told(none, run), do: {"failed", cut(none, run)}
 
-  defp cut(came_to) do
+  defp cut(came_to, run) do
     text = Opus.schedule_answer_text(came_to)
 
     if String.length(text) > @max_answer,
-      do: String.slice(text, 0, @max_answer) <> @cut,
+      do:
+        String.slice(text, 0, @max_answer) <>
+          "\n\n[Cut here: the answer is longer. The person can read the whole of it in the run " <>
+          "#{run}, on their Executions page.]",
       else: text
   end
 

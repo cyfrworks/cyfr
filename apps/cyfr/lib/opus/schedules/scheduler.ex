@@ -1619,6 +1619,9 @@ defmodule Opus.Schedules.Scheduler do
     execution_id = Prima.UUID7.execution_id()
     scheduler = self()
     tag = make_ref()
+    # What this fire runs, by which an end with no run of its own is told
+    # from one of what the schedule was changed to since (`summary/4`).
+    occurrence = Map.put(occurrence, :tried, CronSchedule.runs(schedule))
 
     case spawn_run(fn ->
            Prima.LoggerContext.restore(logger_metadata)
@@ -1648,6 +1651,7 @@ defmodule Opus.Schedules.Scheduler do
           ref: ref,
           schedule_id: schedule.id,
           occurrence_id: occurrence.id,
+          tried: occurrence.tried,
           scheduled_for: occurrence.scheduled_for,
           execution_id: execution_id,
           athanor_id: occurrence.athanor_id,
@@ -2292,6 +2296,7 @@ defmodule Opus.Schedules.Scheduler do
         instance,
         %{
           id: task.occurrence_id,
+          tried: task.tried,
           scheduled_for: task.scheduled_for,
           athanor_id: task.athanor_id,
           schedule_id: schedule_id
@@ -2312,7 +2317,7 @@ defmodule Opus.Schedules.Scheduler do
   # end's `also:`), so both are
   # written or neither, and an end whose summary cannot be written leaves
   # the occurrence open for the next recovery pass. The summary is read
-  # there from the outcome the run's row stores (`summary/3`); `reason` is
+  # there from the outcome the run's row stores (`summary/4`); `reason` is
   # the caller's, for a run that never started or a result refused after
   # its run; `answer?:` says a completed one gave an answer and `fired:` what the
   # fire that ran it knows (its `request_id` and `duration_ms`), which a
@@ -2334,7 +2339,13 @@ defmodule Opus.Schedules.Scheduler do
     said =
       if is_nil(reason) or is_binary(reason), do: reason, else: Sanctum.Refusals.render(reason)
 
-    also = &summary(instance, &1, said, opts[:answer?] == true)
+    also =
+      &summary(
+        instance,
+        Map.put(&1, :tried, Map.get(occurrence, :tried)),
+        said,
+        opts[:answer?] == true
+      )
 
     ended =
       case state do
@@ -2424,26 +2435,33 @@ defmodule Opus.Schedules.Scheduler do
 
   # The schedule's summary of an occurrence that just ended, inside its
   # end's transaction: a completed run is the last run; anything else is
-  # what `said/3` reads from the run's row. What the end came to is first
+  # what `said/3` reads from the run's row; and one that finished before
+  # the last run did is only counted. What the end came to is first
   # left for whoever set the schedule, which a schedule of one time then stays
   # for. A summary refused rolls the end back, and says so to the operator.
   defp summary(instance, occurrence, reason, answer?) do
     actor = Prima.Actor.in_athanor(instance, occurrence.athanor_id)
     said = said(actor, occurrence, reason)
+    late = ScheduleOccurrences.late?(actor, occurrence)
+    awaits! = &ScheduleOccurrences.awaits!(actor, occurrence, &1, occurrence.tried)
 
     case said do
-      :completed when answer? -> ScheduleOccurrences.awaits!(actor, occurrence, :answer)
+      :completed when answer? -> awaits!.(:answer)
       :completed -> :ok
-      sentence -> ScheduleOccurrences.awaits!(actor, occurrence, {:failed, sentence})
+      sentence -> awaits!.({:failed, sentence})
     end
 
     written =
       case said do
         :completed ->
-          CronSchedule.record_run(actor, occurrence.schedule_id, occurrence.execution_id)
+          CronSchedule.record_run(actor, occurrence.schedule_id, occurrence.execution_id,
+            late: late
+          )
 
         sentence ->
-          CronSchedule.record_error(actor, occurrence.schedule_id, sentence, occurrence.id)
+          CronSchedule.record_error(actor, occurrence.schedule_id, sentence, occurrence.id,
+            late: late
+          )
       end
 
     case written do

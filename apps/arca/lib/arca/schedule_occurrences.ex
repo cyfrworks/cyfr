@@ -70,7 +70,7 @@ defmodule Arca.ScheduleOccurrences do
   function here answers is a plain map (`Arca.Data`).
   """
 
-  import Ecto.Query, only: [from: 2, select: 3, where: 3]
+  import Ecto.Query, only: [dynamic: 2, from: 2, select: 3, where: 3]
 
   alias Arca.Repo.Errors
   alias Arca.Schemas.{CronSchedule, ScheduleOccurrence}
@@ -855,15 +855,24 @@ defmodule Arca.ScheduleOccurrences do
   Nothing waits of a feed, a line for Aqua (its turn is its answer), a
   quiet or deleted schedule, one an API key set, which nobody hands an
   end to, or a run of another call than the schedule now holds
-  (`Arca.Schemas.CronSchedule.runs/1`). Nor of a repeat, by a digest of the
-  call and what it came to: the end that already waits stays as it is, and
-  one that is what was last handed over leaves nothing waiting. Any
-  other takes the place of the end that waited, or, of an app's schedule, of
-  the one last handed.
+  (`Arca.Schemas.CronSchedule.runs/1`; one that never started is of the
+  call `tried`, where its fire says it). Nor of a run that finished before
+  another whose end was here for them first. Nor of a repeat, by a digest
+  of the call and what it came to: the end that already waits stays as it
+  is while its answer is kept, and one that is what was last handed over
+  leaves nothing waiting. Any other takes the place of the end that waited.
+  An app's schedule keeps its end as `handed` from the start, for the app to
+  read, by the same rules.
   """
-  @spec awaits!(Prima.Actor.t(), map(), came_to()) :: :ok
+  @spec awaits!(Prima.Actor.t(), map(), came_to(), {String.t() | nil, String.t() | nil} | nil) ::
+          :ok
   # arca:db-raise-ok inside the end's transaction
-  def awaits!(%Prima.Actor{athanor_id: athanor_id} = actor, %{} = occurrence, came_to)
+  def awaits!(
+        %Prima.Actor{athanor_id: athanor_id} = actor,
+        %{} = occurrence,
+        came_to,
+        tried \\ nil
+      )
       when is_binary(athanor_id) and athanor_id != "" do
     Errors.bound!(actor)
 
@@ -873,34 +882,91 @@ defmodule Arca.ScheduleOccurrences do
     with true <- hands_over?(schedule),
          {:ok, made_with, answer} <- came_to(athanor_id, occurrence.execution_id, came_to),
          runs = CronSchedule.runs(schedule),
-         true <- made_with in [nil, runs] do
+         true <- (made_with || tried) in [nil, runs],
+         false <- later?(athanor_id, occurrence, dynamic([o], not is_nil(o.answer_digest))) do
       digest = Prima.Digest.sha256(:erlang.term_to_binary({runs, answer}, [:deterministic]))
       of = from(o in ScheduleOccurrence, where: o.athanor_id == ^athanor_id)
+      this = from(o in of, where: o.id == ^occurrence.id)
       of = from(o in of, where: o.schedule_id == ^schedule.id)
 
       stands =
         from(o in of, where: o.handover in ["waiting", "handed"])
         |> Arca.Repo.all()
-        |> Map.new(&{&1.handover, &1.answer_digest})
+        |> Map.new(&{&1.handover, &1})
 
-      unless stands["waiting"] == digest do
-        from(o in of, where: o.handover == "waiting")
+      Arca.Repo.update_all(this, set: [answer_digest: digest])
+
+      place = if CronSchedule.apps?(schedule), do: "handed", else: "waiting"
+      {stood, others} = Map.pop(stands, place)
+
+      unless match?(%{answer_digest: ^digest}, stood) and readable?(stood) do
+        from(o in of, where: o.handover == ^place)
         |> Arca.Repo.update_all(set: [handover: nil])
 
-        unless stands["handed"] == digest do
+        unless match?(%{answer_digest: ^digest}, others["handed"]) do
           said = with {:failed, sentence} <- came_to, do: sentence, else: (_ -> nil)
-          handover = if CronSchedule.apps?(schedule), do: "handed", else: "waiting"
-
-          from(o in of, where: o.handover == ^handover)
-          |> Arca.Repo.update_all(set: [handover: nil])
-
-          from(o in of, where: o.id == ^occurrence.id)
-          |> Arca.Repo.update_all(set: [handover: handover, answer_digest: digest, said: said])
+          Arca.Repo.update_all(this, set: [handover: place, said: said])
         end
       end
     end
 
     :ok
+  end
+
+  @doc false
+  # Whether another end of `occurrence`'s schedule, written before its own,
+  # is of a run that finished after its run did.
+  @spec late?(Prima.Actor.t(), map()) :: boolean()
+  # arca:db-raise-ok inside the end's transaction
+  def late?(%Prima.Actor{athanor_id: athanor_id} = actor, %{} = occurrence)
+      when is_binary(athanor_id) and athanor_id != "" do
+    Errors.bound!(actor)
+    later?(athanor_id, occurrence, true)
+  end
+
+  # Whether an ended occurrence of `occurrence`'s schedule that is `such` is
+  # of a run that finished after its run did, as each run's or turn's own row
+  # says, or the occurrence's for one that has none.
+  # arca:db-raise-ok inside the end's transaction
+  defp later?(athanor_id, %{id: id, schedule_id: schedule_id}, such) do
+    ended =
+      from(o in ScheduleOccurrence,
+        left_join: e in Arca.Schemas.Execution,
+        on: e.id == o.execution_id and e.athanor_id == o.athanor_id,
+        left_join: t in Arca.Schemas.Turn,
+        on: t.id == o.turn_id and t.athanor_id == o.athanor_id,
+        where: o.athanor_id == ^athanor_id and o.schedule_id == ^schedule_id
+      )
+
+    finished =
+      Arca.Repo.one(
+        from([o, e, t] in ended,
+          where: o.id == ^id,
+          select: type(coalesce(e.completed_at, coalesce(t.ended_at, o.ended_at)), o.ended_at)
+        )
+      )
+
+    # An occurrence ends after its run, so its own time is asked first.
+    Arca.Repo.exists?(
+      from([o, e, t] in ended,
+        where: o.id != ^id and o.ended_at > ^finished,
+        where:
+          coalesce(e.completed_at, coalesce(t.ended_at, o.ended_at)) > type(^finished, o.ended_at),
+        where: ^such
+      )
+    )
+  end
+
+  # arca:db-raise-ok inside the end's transaction
+  defp readable?(%{said: said}) when is_binary(said), do: true
+
+  defp readable?(%{athanor_id: athanor_id, execution_id: run}),
+    do: Arca.Repo.exists?(result(athanor_id, run))
+
+  defp result(athanor_id, run) do
+    from(p in Arca.Schemas.ExecutionPayload,
+      where: p.athanor_id == ^athanor_id and p.execution_id == ^run and p.kind == "result"
+    )
   end
 
   defp hands_over?(%CronSchedule{kind: "schedule", quiet: false, status: status} = schedule)
@@ -929,9 +995,7 @@ defmodule Arca.ScheduleOccurrences do
         {:ok, made_with, {:failed, sentence}}
 
       :answer ->
-        from(p in Arca.Schemas.ExecutionPayload,
-          where: p.athanor_id == ^athanor_id and p.execution_id == ^execution_id,
-          where: p.kind == "result",
+        from(p in result(athanor_id, execution_id),
           order_by: [desc: p.inserted_at],
           limit: 1,
           select: p.digest

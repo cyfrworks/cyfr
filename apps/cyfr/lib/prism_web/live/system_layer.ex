@@ -328,13 +328,14 @@ defmodule PrismWeb.SystemLayer do
   How a run ended of a schedule the person set themselves
   (`Opus.Schedules.Provider`) waits on its occurrence until they close it,
   and the page's listening layer draws it on each of their open screens,
-  one card a schedule (`Prompt.schedule_answer_id/1`): its name, when it
-  ran, and the answer whole, plain text in a border of its own, since it is
+  one card a schedule (`Prompt.schedule_answer_id/1`): its name, how and
+  when it ended, and the answer whole, plain text in a border of its own, since it is
   from outside. The layer reads it through `schedule.answers`, under its own
   session, at each `changed` fact of the schedule and whenever it reads what
   waits; a newer answer takes the older one's place in its card, shown again
-  when that one was put away. The card's Close takes the answer
-  (`schedule.close_answer`), which ends it on every screen; its × puts it
+  when that one was put away, and the same answer read again says its card
+  anew in place. The card's Close takes the answer it was drawn with and
+  no other (`schedule.close_answer`), which ends it on every screen; its × puts it
   away; its right button puts it away and opens the schedule. It reports
   nothing.
 
@@ -1188,7 +1189,8 @@ defmodule PrismWeb.SystemLayer do
 
   # The cards `args` covers, as the read left them: one whose answer waits
   # no more goes, a newer answer takes the older one's place, put away or
-  # not, and one no card here holds is drawn. A read that failed leaves them.
+  # not, the same answer is read again in place, and one no card here holds
+  # is drawn. A read that failed leaves them.
   defp draw_answers(socket, _args, nil), do: socket
 
   defp draw_answers(socket, args, read) do
@@ -1201,8 +1203,10 @@ defmodule PrismWeb.SystemLayer do
 
     socket =
       Enum.reduce(read, socket, fn %{subject: %{ref: ref}} = prompt, socket ->
+        again = &if(&1.subject.ref == ref, do: %{&1 | subject: prompt.subject}, else: prompt)
+
         if known?(socket, prompt.id),
-          do: update_prompt(socket, prompt.id, &if(&1.subject.ref == ref, do: &1, else: prompt)),
+          do: update_prompt(socket, prompt.id, again),
           else: place(socket, prompt)
       end)
 
@@ -2021,7 +2025,7 @@ defmodule PrismWeb.SystemLayer do
   # question no longer waits closes, deciding nothing; any other
   # question's no is its answer, sent as an allow is (`question_answer/3`).
   @impl true
-  def handle_event("dismiss", %{"id" => id}, socket) do
+  def handle_event("dismiss", %{"id" => id} = press, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       case socket.assigns.current do
         %{id: ^id, kind: :question, unread: true} ->
@@ -2033,8 +2037,11 @@ defmodule PrismWeb.SystemLayer do
         %{id: ^id, kind: :question} = prompt ->
           {:noreply, question_answer(socket, prompt, Question.dismissal())}
 
-        %{id: ^id, kind: :schedule_answer} = prompt ->
-          {:noreply, close_answer(socket, prompt)}
+        # A press on an answer the card has replaced since closes nothing.
+        %{id: ^id, kind: :schedule_answer, subject: %{ref: ref}} = prompt ->
+          if press["ref"] == ref,
+            do: {:noreply, close_answer(socket, prompt)},
+            else: {:noreply, socket}
 
         %{id: ^id} = prompt ->
           {:noreply, dismiss(socket, prompt)}
@@ -3963,8 +3970,7 @@ defmodule PrismWeb.SystemLayer do
     ~H"""
     <section class="space-y-2" data-test="schedule-answer" data-ended={@prompt.subject.ended}>
       <p class="text-note text-text-secondary">
-        {if @prompt.subject.ended == "failed", do: "It was due", else: "It ran"}
-        <.local_time at={@prompt.subject.ran_at} />.
+        {how_ended(@prompt.subject.ended)} <.local_time at={@prompt.subject.at} />
       </p>
       <div
         id={"#{@id}-#{@prompt.id}-text"}
@@ -3982,6 +3988,10 @@ defmodule PrismWeb.SystemLayer do
   end
 
   defp body(assigns), do: ~H""
+
+  defp how_ended("error"), do: "Answered with an error"
+  defp how_ended("failed"), do: "Gave no answer, due"
+  defp how_ended(_answered), do: "Answered"
 
   # The details a card of `preview` draws open, where its caller names none.
   defp open_details(%{"operation" => "vault." <> _action}), do: @open_details ++ @binding_details
@@ -4199,6 +4209,7 @@ defmodule PrismWeb.SystemLayer do
         phx-click={@no.event}
         phx-target={@myself}
         phx-value-id={@prompt.id}
+        phx-value-ref={@no[:ref]}
         data-test={@no.test}
         class={["-ml-5", button_class("ghost")]}
       >
@@ -4302,6 +4313,13 @@ defmodule PrismWeb.SystemLayer do
   defp no(%{kind: kind}, _panel) when kind in [:credential_entry, :share, :ask],
     do: no_button("dismiss", "Cancel")
 
+  # An answer nobody could read is not closed unread.
+  defp no(%{kind: :schedule_answer, subject: %{ended: "unread"}}, _panel),
+    do: no_button("put_away", "Put away")
+
+  defp no(%{kind: :schedule_answer, subject: %{ref: ref}}, _panel),
+    do: Map.put(no_button("dismiss", "Close"), :ref, ref)
+
   defp no(_prompt, _panel), do: no_button("dismiss", "Close")
 
   defp no_button("request_refuse" = event, label),
@@ -4375,15 +4393,7 @@ defmodule PrismWeb.SystemLayer do
 
   defp title(%{kind: :ask, subject: %{title: title}}), do: title
 
-  # How the run ended, in one plain sentence.
-  defp title(%{kind: :schedule_answer, subject: %{name: name, ended: ended}}) do
-    case ended do
-      "answer" -> "#{isolated(name)} has an answer"
-      "error" -> "#{isolated(name)} answered with an error"
-      "failed" -> "#{isolated(name)} gave no answer"
-      "gone" -> "#{isolated(name)} answered"
-    end
-  end
+  defp title(%{kind: :schedule_answer, subject: %{name: name}}), do: name
 
   # The one answer to a reagent's question that needs a fresh
   # confirmation, from its card or from the reagent's page alike.
