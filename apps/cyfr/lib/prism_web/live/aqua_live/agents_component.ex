@@ -1091,7 +1091,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # Whether a row says its program's state in the sentence a turn on it
   # is refused with: a row that is missing, or stands but cannot run.
   defp program_said?({state, _}),
-    do: state in [:program_missing, :program_disabled, :program_unfit, :program_left_out]
+    do: state in [:program_missing, :program_disabled, :program_unfit]
 
   defp program_said?(_status), do: false
 
@@ -2176,7 +2176,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
               <.brain_choices brains={@brains} chosen={@shown} />
             </select>
           </.form_field>
-          <SetUp.not_offered />
         </form>
 
         <%!-- Each change writes the agent's model, so a reconnect replays
@@ -2866,8 +2865,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           </select>
         </.form_field>
       </div>
-      <%!-- The set-up's first step has said it. --%>
-      <SetUp.not_offered :if={not @setup} />
       <.details_fold id={@more} summary="More options">
         <div class="grid gap-3 @2xl:grid-cols-2">
           <.form_field label="Good at" for={@id <> "-description"}>

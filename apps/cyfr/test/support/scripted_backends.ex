@@ -597,14 +597,14 @@ defmodule Cyfr.Test.ScriptedBackends do
   end
 
   @doc """
-  The program `row` taken off and another made under its name, Cursor's, with
+  The program `row` taken off and another made under its name, Grok Build's, with
   the notice each open page hears of it, as the operations give it.
   """
   @spec replaced!(Prima.Actor.t(), map()) :: map()
   def replaced!(actor, row) do
     {:ok, _gone} = Arca.ProgramStorage.delete(actor, row.name, %{id: row.id, epoch: row.epoch})
     made = %{cap: 0, name: row.name, talk: "brain", home: "kept", env: %{}}
-    made = Map.put(made, :command, "cyfr-cursor cursor-agent")
+    made = Map.put(made, :command, "cyfr-grok grok")
     {:ok, new} = Arca.ProgramStorage.insert(actor, made)
     notice = Cyfr.Bus.ProgramRows.new(actor, :changed)
     :ok = Cyfr.Bus.broadcast(actor, Cyfr.Bus.program_rows(actor), notice)
@@ -625,15 +625,14 @@ defmodule Cyfr.Test.ScriptedBackends do
   @doc """
   What the driver of the program brain `name` says of an account signed in
   with that login, as a `status` answer's members, and the words the window's
-  step then says: Codex alone names a plan, and OpenCode and Cursor cannot
-  say that they are signed in.
+  step then says: Codex alone names a plan, and OpenCode cannot
+  say that it is signed in.
   """
   def signed_in_as("openai-codex"),
     do: {%{"account" => "signed_in", "plan" => "plus"}, "Signed in · plus"}
 
   def signed_in_as("opencode"), do: {%{"account" => "unknown"}, "No sign-in needed"}
-  def signed_in_as("cursor"), do: {%{"account" => "unknown"}, "Cannot tell"}
-  def signed_in_as(_claude_or_antigravity), do: {%{"account" => "signed_in"}, "Signed in"}
+  def signed_in_as(_claude_antigravity_or_grok), do: {%{"account" => "signed_in"}, "Signed in"}
 
   @doc """
   Write `line` into the running session `session` alone, as its program

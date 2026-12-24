@@ -52,7 +52,7 @@ var ErrNotStarted = errors.New("it did not start")
 // server it starts ends with it, and it ends with the driver. A start that
 // fails is said on the driver's standard error and answers ErrNotStarted.
 func (c *Conn) Spawn(argv []string) (*Process, error) {
-	p, err := spawn(argv, c.ErrOut)
+	p, err := spawn(argv, c.Env, c.ErrOut)
 	if err != nil {
 		fmt.Fprintf(c.ErrOut, "%s: the harness did not start: %v\n", c.name, err)
 		return nil, ErrNotStarted
@@ -60,13 +60,13 @@ func (c *Conn) Spawn(argv []string) (*Process, error) {
 	return p, nil
 }
 
-func spawn(argv []string, errOut io.Writer) (*Process, error) {
+func spawn(argv, env []string, errOut io.Writer) (*Process, error) {
 	path, err := exec.LookPath(argv[0])
 	if err != nil {
 		return nil, err
 	}
 	cmd := exec.Command(path, argv[1:]...)
-	cmd.Args = argv
+	cmd.Args, cmd.Env = argv, environ(env)
 	cmd.Stderr = errOut
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	stdin, err := cmd.StdinPipe()

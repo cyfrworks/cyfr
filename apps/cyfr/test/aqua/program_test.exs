@@ -2942,7 +2942,7 @@ defmodule Aqua.ProgramTest do
       say(fake, row, accepted(input))
       assert [activity!(), activity!()] == [[start_entry(:running)], [start_entry(:done)]]
 
-      # Cursor's ids hold a newline: a row is keyed by the whole id.
+      # An id may hold a newline: a row is keyed by the whole id.
       say(fake, row, own_run(turn, "call-1\nfc_1", "Shell", "start", "mix test"))
       say(fake, row, own_run(turn, "call-2\nfc_2", "Shell", "start", "mix format"))
       first = own_entry("Shell", :running, ["mix test"])

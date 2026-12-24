@@ -478,32 +478,6 @@ defmodule PrismWeb.SetUpComponent do
 
   defp own_command(_known), do: nil
 
-  @doc "Why a program Aqua and crew cannot run on is offered to neither, or nil."
-  @spec terminal_only(map() | nil) :: String.t() | nil
-  def terminal_only(%{works?: false, title: title}),
-    do: "#{title} is available only in its own terminal on the Programs page."
-
-  def terminal_only(_runs_or_unshipped), do: nil
-
-  @doc """
-  Said wherever a program is chosen for Aqua or a crew member: each one CYFR
-  ships that is not among the choices, and where it is instead.
-  """
-  def not_offered(assigns) do
-    ~H"""
-    <div
-      :for={
-        said <-
-          Opus.Programs.Definition.brains() |> Enum.map(&terminal_only/1) |> Enum.reject(&is_nil/1)
-      }
-      class="py-2 text-note text-text-secondary"
-      data-test="not-offered"
-    >
-      {said}
-    </div>
-    """
-  end
-
   @doc "What a program asks of a person before it answers, on its row."
   @spec need(map()) :: String.t()
   def need(%{sign_in: :optional}), do: "free models, no sign-in needed"

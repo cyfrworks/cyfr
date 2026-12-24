@@ -425,8 +425,8 @@ defmodule Aqua.Crew do
   @typedoc """
   Why a crew member cannot take a job, all of it its brain's: no brain
   named, its reagent not installed, no key bound, no model chosen on a
-  key, for a brain that is a program its row gone, disabled, not a
-  program a brain runs in or one left out of Aqua and crew, or the reads that would tell unavailable.
+  key, for a brain that is a program its row gone, disabled or not a
+  program a brain runs in, or the reads that would tell unavailable.
   """
   @type unready ::
           :no_brain
@@ -436,7 +436,6 @@ defmodule Aqua.Crew do
           | :program_missing
           | :program_disabled
           | :program_unfit
-          | :program_left_out
           | :unavailable
 
   @doc """
@@ -522,7 +521,6 @@ defmodule Aqua.Crew do
   def unready({:program_missing, _}), do: :program_missing
   def unready({:program_disabled, _}), do: :program_disabled
   def unready({:program_unfit, _}), do: :program_unfit
-  def unready({:program_left_out, _}), do: :program_left_out
   def unready({_unread, _}), do: :unavailable
 
   # A brain as a reader names it: its program's name, which its ready

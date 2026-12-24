@@ -350,17 +350,6 @@ func TestAServerNamedAfterThisSourceIsNotCYFRsOnOpenCode(t *testing.T) {
 	}
 }
 
-// Cursor is given no server of CYFR's, so every server's call is the
-// person's to answer.
-func TestCursorSettlesNoServersCall(t *testing.T) {
-	s := startCursor(t, "")
-	s.send(bareStart(""))
-	s.expect("started")
-	// Cursor's profile reads no server from a call's input, so the call is
-	// shown by the program's own tool.
-	theirsAsked(t, s, []string{"cyfr-tools", "cyfr", "cyfr0123456789ab"}, func(string) string { return "call_mcp_tool" })
-}
-
 // A permission that names the call by its id alone, as ACP's own example
 // does, is asked in the words the program gave that call before.
 func TestAPermissionByIDIsAskedInTheCallsWords(t *testing.T) {
