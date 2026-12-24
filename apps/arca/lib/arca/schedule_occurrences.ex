@@ -1167,13 +1167,16 @@ defmodule Arca.ScheduleOccurrences do
   end
 
   @doc false
-  # Whether an end of `schedule` still waits to be handed over or was refused.
-  @spec kept?(CronSchedule.t()) :: boolean()
+  # Whether an end of `schedule_id` still waits to be handed over or was refused.
+  @spec kept?(Prima.Actor.t(), String.t()) :: boolean()
   # arca:db-raise-ok inside the caller's transaction
-  def kept?(%CronSchedule{id: id, athanor_id: athanor_id}) do
+  def kept?(%Prima.Actor{athanor_id: athanor_id} = actor, schedule_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(schedule_id) do
+    Errors.bound!(actor)
+
     Arca.Repo.exists?(
       from(o in ScheduleOccurrence,
-        where: o.athanor_id == ^athanor_id and o.schedule_id == ^id,
+        where: o.athanor_id == ^athanor_id and o.schedule_id == ^schedule_id,
         where: o.handover in ["waiting", "refused"]
       )
     )

@@ -224,7 +224,7 @@ defmodule Arca.CronSchedule do
             do: :ok = Arca.ScheduleOccurrences.drop!(owner(actor, updated), updated.id)
 
           stopped = stopped(actor, schedule.status, updated)
-          {:ok, stopped |> Ecto.Changeset.change(spent(stopped)) |> Arca.Repo.update!()}
+          {:ok, stopped |> Ecto.Changeset.change(spent(actor, stopped)) |> Arca.Repo.update!()}
         end
       end)
     end)
@@ -574,7 +574,7 @@ defmodule Arca.CronSchedule do
               last_execution_id: execution_id,
               last_error: nil,
               updated_at: now
-            ] ++ spent(schedule),
+            ] ++ spent(actor, schedule),
           inc: [run_count: 1]
         )
 
@@ -616,7 +616,7 @@ defmodule Arca.CronSchedule do
               last_error: said,
               last_execution_id: run_of(schedule, occurrence_id),
               updated_at: DateTime.utc_now()
-            ] ++ spent(schedule),
+            ] ++ spent(actor, schedule),
           inc: [error_count: 1]
         )
 
@@ -637,7 +637,7 @@ defmodule Arca.CronSchedule do
     row = from(s in Row, where: s.id == ^id and s.athanor_id == ^athanor_id)
 
     with %Row{} = schedule <- Arca.Repo.one(row),
-         [_ | _] = removed <- spent(schedule),
+         [_ | _] = removed <- spent(actor, schedule),
          do: Arca.Repo.update_all(row, set: removed)
 
     :ok
@@ -652,7 +652,7 @@ defmodule Arca.CronSchedule do
   # given a new time or after that time's own fire was claimed, and a fire
   # that never started leave it.
   # arca:db-raise-ok inside the caller's transaction
-  defp spent(%{once: true, next_run_at: nil} = schedule) do
+  defp spent(actor, %{once: true, next_run_at: nil} = schedule) do
     last =
       from(o in Arca.Schemas.ScheduleOccurrence,
         where: o.athanor_id == ^schedule.athanor_id and o.schedule_id == ^schedule.id,
@@ -663,12 +663,12 @@ defmodule Arca.CronSchedule do
 
     if last != nil and last.once and last.ended_at != nil and
          (last.execution_id || last.turn_id) != nil and
-         not Arca.ScheduleOccurrences.kept?(schedule),
+         not Arca.ScheduleOccurrences.kept?(owner(actor, schedule), schedule.id),
        do: [status: "deleted"],
        else: []
   end
 
-  defp spent(_schedule), do: []
+  defp spent(_actor, _schedule), do: []
 
   # The run an occurrence of this schedule records, in its athanor.
   # arca:db-raise-ok inside the caller's transaction
