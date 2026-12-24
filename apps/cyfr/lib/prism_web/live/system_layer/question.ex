@@ -833,7 +833,7 @@ defmodule PrismWeb.SystemLayer.Question do
           />
         </legend>
         <div class={[
-          "grid grid-cols-2 gap-2 sm:flex sm:flex-nowrap",
+          "flex flex-col gap-2",
           "sticky bottom-(--card-foot) z-10 bg-surface-raised pb-2 last:mb-2",
           "before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-2",
           "before:bg-linear-to-t before:from-surface-raised before:to-transparent"
@@ -849,7 +849,7 @@ defmodule PrismWeb.SystemLayer.Question do
               phx-value-choice={name}
               data-test="question-choice"
               data-choice={name}
-              class={[button_class("secondary"), "only:col-span-2"]}
+              class={button_class("secondary")}
             >
               {label(name)}
             </button>
@@ -984,7 +984,7 @@ defmodule PrismWeb.SystemLayer.Question do
       id={"#{@id}-minutes"}
       phx-submit="question_answer"
       phx-target={@myself}
-      class="col-span-2 flex"
+      class="flex"
     >
       <input type="hidden" name="prompt_id" value={@prompt.id} />
       <input type="hidden" name="choice" value={@choice} />
@@ -993,14 +993,14 @@ defmodule PrismWeb.SystemLayer.Question do
         aria-labelledby={"#{@id}-minutes-for #{@id}-minutes-field #{@id}-minutes-unit"}
         data-test="question-choice"
         data-choice={@choice}
-        class={[button_class("secondary"), "rounded-r-none"]}
+        class={[button_class("secondary"), "shrink-0 rounded-r-none"]}
       >
         <span id={"#{@id}-minutes-for"}>For the next</span>
       </button>
       <span
         id={"#{@id}-minutes-#{@prompt.id}"}
         phx-update="ignore"
-        class="flex items-center gap-2 rounded-r-full border border-l-0 border-border-control pr-5 pl-2 text-read"
+        class="flex min-w-0 flex-1 items-center gap-2 rounded-r-full border border-l-0 border-border-control pr-5 pl-2 text-read"
       >
         <input
           id={"#{@id}-minutes-field"}
@@ -1014,7 +1014,7 @@ defmodule PrismWeb.SystemLayer.Question do
           required
           aria-labelledby={"#{@id}-minutes-unit"}
           data-test="question-minutes"
-          class={["w-20 py-1.5!", field_class()]}
+          class={["min-w-0 flex-1 py-1.5!", field_class()]}
         />
         <span id={"#{@id}-minutes-unit"}>minutes</span>
       </span>

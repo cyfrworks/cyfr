@@ -313,7 +313,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     end
 
     test "asks Allow this? in one group named for the caller, this time only, for minutes or " <>
-           "always, draws every answer alike, side by side, and wraps its line at a word",
+           "always, draws every answer alike, one under another, and wraps its line at a word",
          setup do
       view = screen!(setup)
       {_run, ref} = Q.open!(setup.ctx, setup.reagent)
@@ -338,12 +338,11 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       refute has_element?(view, ~s([data-test="question-any-caller"]))
       refute render(view) =~ "allow_always_any_caller"
 
-      # No answer is the filled one: the lasting one is no default. They
-      # differ in their place in the row alone.
+      # No answer is the filled one: the lasting one is no default. The
+      # minutes' one is flat where its number joins it.
       buttons = find(html, ~s([data-test="question-choice"]))
-      placing = [" rounded-r-none", " only:col-span-2"]
       classes = Enum.map(buttons, &hd(LazyHTML.attribute(&1, "class")))
-      classes = Enum.map(classes, &String.replace(&1, placing, ""))
+      classes = Enum.map(classes, &String.replace(&1, " shrink-0 rounded-r-none", ""))
       assert length(classes) == 3
       refute Enum.any?(classes, &(&1 =~ "bg-accent-primary"))
       assert classes |> Enum.uniq() |> length() == 1
@@ -351,8 +350,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
       [row] = find(html, ~s([data-test="question-caller-row"] > div))
       row = row |> LazyHTML.attribute("class") |> hd() |> String.split()
-      assert "grid-cols-2" in row
-      assert "sm:flex-nowrap" in row
+      assert "flex-col" in row
 
       [title] = find(html, "#system-layer-title")
 
