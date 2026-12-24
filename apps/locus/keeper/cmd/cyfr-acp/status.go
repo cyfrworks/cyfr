@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
@@ -21,33 +22,31 @@ var acpStates = map[string]string{
 // acpAccount asks a program its account in ACP's own way, `auth/status`,
 // which only one that advertises it may be asked; one that does not has no
 // way to say. What else it can do is a session's to need.
-func acpAccount(p *profile) func(*brainwire.Probe) (brainwire.Account, error) {
-	return func(probe *brainwire.Probe) (brainwire.Account, error) {
-		o, err := newDriver(p, probe.Command(), probe.Conn()).greet(probe.Stop)
-		if err != nil {
-			return brainwire.Account{}, err
-		}
-		defer o.close()
-		account := brainwire.Account{Standing: brainwire.Unknown}
-		if !offered(o.caps.Auth.Status) {
-			return account, nil
-		}
-		answer, err := o.call("auth/status", map[string]any{})
-		var said struct {
-			State string `json:"state"`
-		}
-		switch {
-		case err != nil:
-			return brainwire.Account{}, err
-		case answer.Error != nil:
-			return brainwire.Account{}, errors.New("it refused to say")
-		}
-		_ = json.Unmarshal(answer.Result, &said)
-		if standing := acpStates[said.State]; standing != "" {
-			account.Standing = standing
-		}
+func acpAccount(p *profile, probe *brainwire.Probe) (brainwire.Account, error) {
+	o, err := newDriver(p, probe.Command(), probe.Conn()).greet(probe.Stop)
+	if err != nil {
+		return brainwire.Account{}, err
+	}
+	defer o.close()
+	account := brainwire.Account{Standing: brainwire.Unknown}
+	if !offered(o.caps.Auth.Status) {
 		return account, nil
 	}
+	answer, err := o.call("auth/status", map[string]any{})
+	var said struct {
+		State string `json:"state"`
+	}
+	switch {
+	case err != nil:
+		return brainwire.Account{}, err
+	case answer.Error != nil:
+		return brainwire.Account{}, errors.New("it refused to say")
+	}
+	_ = json.Unmarshal(answer.Result, &said)
+	if standing := acpStates[said.State]; standing != "" {
+		account.Standing = standing
+	}
+	return account, nil
 }
 
 // agyStatusFloor is the first Antigravity with `agy login --status`.
@@ -59,7 +58,7 @@ var agyStatusFloor = [3]int{1, 5, 28}
 // (acpAccount).
 func agyAccount(p *brainwire.Probe) (brainwire.Account, error) {
 	if !p.AtLeast(agyStatusFloor) {
-		return acpAccount(antigravity)(p)
+		return acpAccount(antigravity, p)
 	}
 	ran, err := p.Run("login", "--status")
 	switch {
@@ -103,4 +102,28 @@ func openCodeAccount(p *brainwire.Probe) (brainwire.Account, error) {
 		}
 	}
 	return account, nil
+}
+
+// grokAccount is what `grok whoami --format json` answers of the account
+// signed in. It says nothing of a key, which Grok takes from XAI_API_KEY where
+// nobody is signed in, or from the person's own settings, so without an
+// account and with that key set the key is what stands.
+func grokAccount(p *brainwire.Probe) (brainwire.Account, error) {
+	ran, err := p.Run("whoami", "--format", "json")
+	if err != nil {
+		return brainwire.Account{}, err
+	}
+	var said struct {
+		SignedIn *bool `json:"isAuthenticated"`
+	}
+	if ran.Status != 0 || json.Unmarshal(ran.Out, &said) != nil || said.SignedIn == nil {
+		return brainwire.Account{}, fmt.Errorf("it gave no answer the driver reads, and status %d", ran.Status)
+	}
+	switch {
+	case *said.SignedIn:
+		return brainwire.Account{Standing: brainwire.SignedIn}, nil
+	case os.Getenv("XAI_API_KEY") != "":
+		return brainwire.Account{Standing: brainwire.KeySet, Connections: []string{"xAI"}}, nil
+	}
+	return brainwire.Account{Standing: brainwire.SignedOut}, nil
 }

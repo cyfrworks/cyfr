@@ -403,8 +403,9 @@ defmodule Opus.ProviderTest do
   describe "a run that stopped at a line no answer covers" do
     test "fails in the one sentence execution.run answers, classed confirmation_required",
          %{ctx: ctx, ref: ref} do
-      # The run path hands back a failed row's error as the row holds it.
-      assert {:error, trapped} =
+      # The run path hands back a failed row's error as the row holds it,
+      # under the run's id.
+      assert {:error, %Prima.Refusal{message: trapped, execution_id: trapped_id}} =
                Provider.handle("execution", ctx, %{
                  "action" => "run",
                  "reference" => ref,
@@ -412,7 +413,7 @@ defmodule Opus.ProviderTest do
                  "args" => %{"trap" => true}
                })
 
-      assert {:ok, %{executions: [%{execution_id: trapped_id}]}} =
+      assert {:ok, %{executions: [%{execution_id: ^trapped_id}]}} =
                Provider.handle("execution", ctx, %{"action" => "list"})
 
       assert %{status: "failed", error_message: ^trapped} =
@@ -475,6 +476,49 @@ defmodule Opus.ProviderTest do
       assert sentence ==
                "The run stopped at a question, and its card went to the person who answers it."
     end
+  end
+
+  # A run that broke is found again by what its refusal carries on the wire.
+  test "execution.run of a run that broke answers its id beside the class, and logs reads it",
+       %{ctx: ctx, ref: ref} do
+    call = fn arguments ->
+      {:ok, result} =
+        Emissary.MCP.Router.dispatch(ctx, %Prima.MCP.Message{
+          type: :request,
+          id: 1,
+          method: "tools/call",
+          params: %{"name" => "execution", "arguments" => arguments}
+        })
+
+      result
+    end
+
+    broke =
+      call.(%{
+        "action" => "run",
+        "reference" => ref,
+        "function" => "api#run",
+        "args" => %{"trap" => true}
+      })
+
+    assert %{
+             "isError" => true,
+             "_meta" => %{"cyfr/refusalClass" => "internal", "cyfr/executionId" => id}
+           } = broke
+
+    assert %{"isError" => false, "structuredContent" => %{status: "failed", execution_id: ^id}} =
+             call.(%{"action" => "logs", "execution_id" => id})
+
+    # A call no run came of names none.
+    assert %{"isError" => true, "_meta" => meta} =
+             call.(%{
+               "action" => "run",
+               "reference" => "r:local.nothing-here:1.0.0",
+               "function" => "api#run",
+               "args" => %{}
+             })
+
+    refute Map.has_key?(meta, "cyfr/executionId")
   end
 
   # What a terminal reads of a key's run that stopped: the gate's answer to
@@ -718,8 +762,10 @@ defmodule Opus.ProviderTest do
       {run, run_rows} = refused_with(ctx, Map.put(args, "action", "run"))
       {stream, stream_rows} = refused_with(ctx, Map.put(args, "action", "run_stream"))
 
-      assert {:error, _refusal} = run
-      assert stream == run
+      # Each is refused under the id of the row it left.
+      assert {:error, %Prima.Refusal{execution_id: "exec_" <> _} = refused_run} = run
+      assert {:error, %Prima.Refusal{execution_id: "exec_" <> _} = refused_stream} = stream
+      assert %{refused_stream | execution_id: nil} == %{refused_run | execution_id: nil}
       assert stream_rows == run_rows
     end
 

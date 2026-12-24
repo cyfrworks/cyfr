@@ -856,12 +856,14 @@ defmodule Sanctum.ApiKeyTest do
       assert is_binary(id)
       assert {:ok, []} = ApiKey.list(ctx)
 
-      # A request that could make no key asks for no confirmation.
+      # A request that could make or replace no key asks for no confirmation.
       assert {:error, {:unknown_permission, nil}} =
                ApiKey.create(ctx, %{name: "unproven", scope: [nil, "*"]})
 
       assert {:error, {:invalid_tool, "ship"}} =
                ApiKey.create(ctx, %{name: "unproven", tools: ["ship"]})
+
+      assert {:error, :not_found} = ApiKey.rotate(ctx, "no-such-key")
 
       {:ok, _} = create_key(ctx, %{name: "proven", scope: []})
 
@@ -869,6 +871,31 @@ defmodule Sanctum.ApiKeyTest do
                ApiKey.rotate(ctx, "proven")
 
       assert {:ok, [%{name: "proven"}]} = ApiKey.list(ctx)
+    end
+
+    # Revoked and made again under its name while the question stood, the key
+    # is another one, and the answer was not of it.
+    test "a rotation confirmed of one key never replaces another that took its name",
+         %{ctx: ctx} do
+      {:ok, _} = create_key(ctx, %{name: "twin", scope: []})
+      {:ok, %{id: first}} = ApiKey.get(ctx, "twin")
+      me = self()
+
+      # The person answers; before the change is repeated the name is another key's.
+      answer =
+        Sanctum.TestContext.confirming(ctx, fn asking ->
+          if asking.confirmation_id do
+            :ok = ApiKey.revoke(ctx, "twin", first)
+            {:ok, second} = create_key(ctx, %{name: "twin", scope: []})
+            send(me, {:second, second.api_key})
+          end
+
+          ApiKey.rotate(asking, "twin")
+        end)
+
+      assert_received {:second, second}
+      assert {:error, _} = answer
+      assert {:ok, %{name: "twin"}} = ApiKey.validate(instance(), second)
     end
 
     test "the confirmation asked shows what the key may do and the tools it may run",
@@ -1115,13 +1142,6 @@ defmodule Sanctum.ApiKeyTest do
   end
 
   defp rotate_key(ctx, name, issuance \\ []) do
-    confirmed =
-      Sanctum.TestContext.confirmed(ctx, :credential_issuance, %{
-        operation: "key.rotate",
-        arguments: %{name: name},
-        resource: name
-      })
-
-    ApiKey.rotate(confirmed, name, issuance)
+    ctx |> Sanctum.TestContext.confirmed_rotation(name) |> ApiKey.rotate(name, issuance)
   end
 end

@@ -12,8 +12,9 @@ defmodule Prima.CargoToml do
   `deps/` (CYFR's `cyfr:host`, `Prima.WIT`) from the crate's `wit/`
   folder, so the manifest names neither. wit-bindgen's `async` feature
   generates the Component Model's native async calls, and `futures` joins
-  them. wit-bindgen is pinned exactly, so a build that resolves its lock
-  resolves this release of it.
+  them; cargo is told not to warn of it, since a reagent that awaits one
+  call at a time leaves it unused. wit-bindgen is pinned exactly, so a build
+  that resolves its lock resolves this release of it.
   """
 
   @doc "The Cargo.toml template every reagent starts from."
@@ -31,6 +32,9 @@ defmodule Prima.CargoToml do
     [dependencies]
     wit-bindgen = { version = "=0.64.0", default-features = false, features = ["macros", "realloc", "async", "std"] }
     futures = "0.3.31"
+
+    [lints.cargo]
+    unused_dependencies = "allow"
 
     [profile.release]
     opt-level = "s"

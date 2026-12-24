@@ -61,7 +61,13 @@ defmodule Cyfr.Integration.Locus.CompileLockTest do
   test "create, build, add a dependency, re-resolve, rebuild", %{ctx: ctx} do
     assert Cyfr.RuntimeConfig.locus_builds_url() == LocusService.url()
 
+    # A reagent as its scaffold made it builds with nothing to warn of.
+    told = build_lines()
     assert {:ok, %{status: "compiled"}} = compile(ctx)
+    lines = told.()
+    assert Enum.any?(lines, &(&1 =~ "Compiling"))
+    assert Enum.filter(lines, &(&1 =~ "warning")) == []
+
     assert {:ok, first_lock} = Arca.get(Sanctum.Context.actor(ctx), @src ++ ["Cargo.lock"])
     assert first_lock =~ ~s(name = "wit-bindgen"\nversion = "0.64.0"\n)
     refute first_lock =~ ~s(name = "smallvec")
@@ -93,6 +99,32 @@ defmodule Cyfr.Integration.Locus.CompileLockTest do
       60_000,
       "the builds' registrations to finish"
     )
+  end
+
+  # The lines the builds tell from here on, read by calling what this answers.
+  defp build_lines do
+    test = self()
+    ref = make_ref()
+
+    :telemetry.attach(
+      {__MODULE__, ref},
+      [:cyfr, :locus, :build, :progress],
+      fn _event, _measures, %{message: message}, _config -> send(test, {ref, message}) end,
+      nil
+    )
+
+    fn ->
+      :telemetry.detach({__MODULE__, ref})
+      drain(ref, [])
+    end
+  end
+
+  defp drain(ref, lines) do
+    receive do
+      {^ref, line} -> drain(ref, [line | lines])
+    after
+      0 -> Enum.reverse(lines)
+    end
   end
 
   defp compile(ctx, extra \\ %{}) do

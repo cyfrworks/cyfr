@@ -372,7 +372,7 @@ defmodule Opus.Programs.DefinitionTest do
     assert Definition.brain("claude-code").title == "Claude Code"
     assert Definition.brain("antigravity").title == "Antigravity"
     assert Definition.brain("opencode").title == "OpenCode"
-    assert Definition.brain("cursor").title == "Cursor"
+    assert Definition.brain("grok").title == "Grok Build"
     assert Definition.brain("nope") == nil
 
     # OpenCode alone answers unsigned, on its own free models.
@@ -381,7 +381,7 @@ defmodule Opus.Programs.DefinitionTest do
              "openai-codex" => :required,
              "antigravity" => :required,
              "opencode" => :optional,
-             "cursor" => :required
+             "grok" => :required
            }
   end
 
@@ -392,7 +392,7 @@ defmodule Opus.Programs.DefinitionTest do
           {"openai-codex", "cyfr-codex", "codex"},
           {"antigravity", "cyfr-antigravity", "agy"},
           {"opencode", "cyfr-opencode", "~/.opencode/bin/opencode"},
-          {"cursor", "cyfr-cursor", "cursor-agent"}
+          {"grok", "cyfr-grok", "grok"}
         ] do
       command = Definition.brain(name).command
       assert command == driver <> " " <> program, name
@@ -410,7 +410,7 @@ defmodule Opus.Programs.DefinitionTest do
       for driver <- [
             "cyfr-antigravity",
             "cyfr-opencode",
-            "cyfr-cursor",
+            "cyfr-grok",
             "cyfr-acp",
             "claude",
             nil
@@ -429,7 +429,7 @@ defmodule Opus.Programs.DefinitionTest do
                "openai-codex" => true,
                "antigravity" => false,
                "opencode" => false,
-               "cursor" => false
+               "grok" => false
              }
     end
 

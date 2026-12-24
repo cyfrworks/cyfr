@@ -3717,11 +3717,11 @@ func TestUpdateRefusesAnotherSchemaBeforeAnythingStops(t *testing.T) {
 	for name, c := range map[string]struct{ out, exit, want string }{
 		"another schema": {"booting\nCYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.8.0\n", "0",
 			"This CYFR's database was built from schema a0a0a0a0a0a0…, and release 0.9.0 runs only on a database built from schema 5e5e5e5e5e5e…: there is no upgrade path between them, so nothing was stopped or changed.\n" +
-				"This CYFR works as it did. To keep it, put its own cyfr back: run 'cyfr update --version 0.8.0'.\n" +
+				"This CYFR works as it did. To keep it, put its own cyfr back: run 'cyfr update --version 0.8.0'.\n" + filesFirst +
 				"To start over on release 0.9.0, keeping nothing of this CYFR: run 'cyfr uninstall', then delete CYFR's folder by hand (with sudo: CYFR's container owns data/) and remove the volumes it names, then install release 0.9.0 with: curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | CYFR_VERSION=0.9.0 sh"},
 		"another schema, its release unread": {"CYFR_SCHEMA=" + schemaOther + "\n", "0",
 			"This CYFR's database was built from schema a0a0a0a0a0a0…, and release 0.9.0 runs only on a database built from schema 5e5e5e5e5e5e…: there is no upgrade path between them, so nothing was stopped or changed.\n" +
-				"This CYFR works as it did. To keep it, put its own cyfr back: run 'cyfr update --version' with the release it runs.\n" +
+				"This CYFR works as it did. To keep it, put its own cyfr back: run 'cyfr update --version <its release>'.\n" + filesFirst +
 				"To start over on release 0.9.0, keeping nothing of this CYFR: run 'cyfr uninstall', then delete CYFR's folder by hand (with sudo: CYFR's container owns data/) and remove the volumes it names, then install release 0.9.0 with: curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | CYFR_VERSION=0.9.0 sh"},
 		"no answer":         {"booting\n", "0", unreadable("0 lines starting CYFR_SCHEMA=, want one")},
 		"two answers":       {"CYFR_SCHEMA=" + schemaRelease + "\nCYFR_SCHEMA=" + schemaRelease + "\n", "0", unreadable("2 lines starting CYFR_SCHEMA=, want one")},

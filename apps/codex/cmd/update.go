@@ -51,11 +51,14 @@ func init() {
 	// the change to the CYFR in the directory as JSON and makes none;
 	// --confirmed makes the change only where what it reads is still what
 	// the offer read (confirmation), in place of --yes. Each touches this
-	// CYFR alone, at --version, this program's release.
+	// CYFR alone, at --version, this program's release. --goes-on prints
+	// why this CYFR cannot go on to release --version, nothing where it can.
 	updateCmd.Flags().Bool("offer", false, "")
 	_ = updateCmd.Flags().MarkHidden("offer")
 	updateCmd.Flags().String("confirmed", "", "")
 	_ = updateCmd.Flags().MarkHidden("confirmed")
+	updateCmd.Flags().Bool("goes-on", false, "")
+	_ = updateCmd.Flags().MarkHidden("goes-on")
 	rootCmd.AddCommand(updateCmd)
 }
 
@@ -65,7 +68,7 @@ var updateCmd = &cobra.Command{
 	Short:       "Update this cyfr to the newest release, then CYFR to it",
 	Long: `Update this program to the newest release, then CYFR, in CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names, to the program's release, in one command.
 
-The program: when the newest release is newer than this one, cyfr update installs it. The newest is the newest published release that is not a pre-release and, while none is published, the newest pre-release. A Homebrew cask install is updated through brew. Where the CYFR app is installed, whichever cyfr runs this, the app is updated by its own installer: its installer for this machine is downloaded and verified against the release's checksums.txt signed by the release workflow for that tag, then the elevation it needs is asked for, then the system's installer replaces it (apt for the DEB, which waits up to 15 minutes for another program that is installing software, the whole signed app for macOS, Windows Installer for the MSI), the running app closed as late as that installer allows, then the release its own cyfr answers is checked, and the app is opened again as it was (the box's own screen restarts on it). A cyfr installed any other way replaces its own file, once the release's archive for this platform verifies the same way; both downloads verify before anything changes. A refusal at any step leaves the app working at its release and CYFR untouched. It then goes on as the new program, which, where this machine's screen shows the CYFR in its folder ('cyfr access screen on'), writes the folder's files that show it again as this release writes them, with no sudo, and says so; the screen takes them at its next start. --version names the exact release to install instead, a pre-release or an older release included; a Homebrew install takes only its tap's release. A development build is not replaced. Where no CYFR is set up on this computer the update stops here. Where one is, with no terminal to confirm its update on and no --yes, nothing is replaced either, neither the program, the app nor the screen's files, wherever the update of that CYFR would have to ask: nothing changes, and the update says so.
+The program: when the newest release is newer than this one, cyfr update installs it. The newest is the newest published release that is not a pre-release and, while none is published, the newest pre-release. A Homebrew cask install is updated through brew. Where the CYFR app is installed, whichever cyfr runs this, the app is updated by its own installer: its installer for this machine is downloaded and verified against the release's checksums.txt signed by the release workflow for that tag, then the elevation it needs is asked for, then the system's installer replaces it (apt for the DEB, which waits up to 15 minutes for another program that is installing software, the whole signed app for macOS, Windows Installer for the MSI), the running app closed as late as that installer allows, then the release its own cyfr answers is checked, and the app is opened again as it was (the box's own screen restarts on it). A cyfr installed any other way replaces its own file, once the release's archive for this platform verifies the same way; both downloads verify before anything changes. A refusal at any step leaves the app working at its release and CYFR untouched. It then goes on as the new program, which, where this machine's screen shows the CYFR in its folder ('cyfr access screen on'), writes the folder's files that show it again as this release writes them, with no sudo, and says so; the screen takes them at its next start. --version names the exact release to install instead, a pre-release or an older release included; a Homebrew install takes only its tap's release. A development build is not replaced. Where no CYFR is set up on this computer the update stops here. Where one is, the update first asks whether that CYFR can go on to the release, as step 2 below reads it: where its database was built by another schema, or its schema cannot be read, nothing is replaced, neither the program, the app nor CYFR. And with no terminal to confirm its update on and no --yes, nothing is replaced either, neither the program, the app nor the screen's files, wherever the update of that CYFR would have to ask: nothing changes, and the update says so.
 
 CYFR: first, at a terminal or with --yes, where .env names at CYFR_LOCUS_KVM or CYFR_LOCUS_TUN a device this machine does not have, cyfr update empties both and says so, before anything else and whatever it is then answered or refused, since every start of the stack refuses such a line; taking the devices away removes nothing. Then, after steps 1 and 2 below, cyfr update shows what changes and asks to make the change (--yes makes it without asking; with no terminal and no --yes it shows the change and makes none; answered no, it changes nothing more than the program step did, which it names, and exits 0). A CYFR whose docker-compose.yml names this release already is not switched again, with no stop and no snapshot: its devices are written to .env as step 6 writes them, said first as step 2 says them, and where that first gives the Locus services both devices the update shows it and asks first, as it asks of a change; its stack is started as 'cyfr up' starts it and waited for whole, as step 6 waits, so an update run again after one whose services did not come up waits again; and a CYFR on a newer release than this cyfr, by its compose file's tags or by the release its cyfr reports (steps 3 and 4), is refused before the snapshot, since its database may not run under older code. A CYFR whose database another schema built is refused before the question and before the stack's lock, so the refusal changes nothing (step 2): a release runs only on a database its own schema built, the schema fingerprint its manifest carries, and there is no upgrade path between schemas. The change is one ceremony that changes nothing until the old stack is stopped and a snapshot of it is taken:
 
@@ -86,6 +89,7 @@ The update holds the stack's lock from before its first docker call to its end, 
 		o.continueAs, _ = cmd.Flags().GetString("continue-as")
 		o.offer, _ = cmd.Flags().GetBool("offer")
 		o.confirmed, _ = cmd.Flags().GetString("confirmed")
+		o.goesOn, _ = cmd.Flags().GetBool("goes-on")
 		o.noInteractive = flagNoInteractive
 		o.again = continued(cmd, args).typed()
 		return runUpdate(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), o)
@@ -244,6 +248,14 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) erro
 		ctx = context.Background()
 	}
 	switch {
+	case o.goesOn:
+		var cannot noWay
+		err := goesOn(ctx, io.Discard, o.version, false)
+		if errors.As(err, &cannot) {
+			fmt.Fprintln(out, cannot)
+			return nil
+		}
+		return err
 	case o.offer || o.confirmed != "":
 		// The CYFR app's question, and its yes, are the stack's alone,
 		// at this program's release: the program and the app are never
@@ -264,15 +276,15 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) erro
 		if writesTheRecord(out) {
 			return updateAppAlone(ctx, out, o)
 		}
-		finished, err := updateProgram(ctx, out, o)
-		if err != nil && ctx.Err() == nil && folderHoldsCYFR() {
-			// A refusal of the program step leaves no device setting the
-			// stack refuses to start with (emptyStrayDevices), as the home
-			// step's own refusals do; an interrupt changes nothing.
-			if _, emptyErr := emptyStrayDevices(out, o, machineDevices(), nothingWasChanged.nothing); emptyErr != nil {
-				return errors.Join(err, emptyErr)
+		if folderHoldsCYFR() {
+			// Whatever the program step is then refused, it leaves no device
+			// setting the stack refuses to start with, as the home step does.
+			var err error
+			if o.emptied, err = emptyStrayDevices(out, o, machineDevices(), nothingWasChanged.nothing); err != nil {
+				return err
 			}
 		}
+		finished, err := updateProgram(ctx, out, o)
 		if finished || err != nil {
 			return err
 		}
@@ -323,7 +335,7 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 	if err != nil {
 		return err
 	}
-	u.emptied = emptied
+	u.emptied = emptied || o.emptied
 	if !release.IsVersion(v) {
 		return errors.New("This cyfr is a development build, which has no signed release to install; run 'cyfr update' with a released cyfr")
 	}
@@ -385,6 +397,11 @@ func (u *updater) plan() error {
 	if err := u.fetchManifest(); err != nil {
 		return err
 	}
+	for _, repo := range managedRepositories {
+		if digest, _ := u.manifest.Digest(repo); !manifestDigest.MatchString(digest) {
+			return fmt.Errorf("The manifest of release %s did not verify (no sha256 digest for %s); %s", u.version, repo, u.unchanged(nothingWasChanged))
+		}
+	}
 	enterprise, err := enterpriseMachine(".env", u.unchanged(nothingWasChanged))
 	if err != nil {
 		return err
@@ -432,6 +449,23 @@ func unasked(ctx context.Context, o updateOptions, v string) error {
 	}
 	return u.refuseUnasked(o.yes, edits)
 }
+
+// goesOn is whether the CYFR in the folder can go on to release target, asked
+// before the update replaces anything, this program and the app as much as
+// CYFR: the refusal its home step would end on (readSchema), nil where it can
+// or the folder holds none. A CYFR on a newer release is not refused here:
+// its own older cyfr is put back this way. emptied is whether the update has
+// emptied a device setting already, which the refusal says.
+func goesOn(ctx context.Context, out io.Writer, target string, emptied bool) error {
+	if !folderHoldsCYFR() {
+		return nil
+	}
+	u := &updater{ctx: ctx, command: "update", version: target, out: out, errOut: io.Discard, emptied: emptied}
+	return u.readSchema(composeCyfrImage("docker-compose.yml"))
+}
+
+// noWay is the refusal of a release that does not open this CYFR's database.
+type noWay struct{ error }
 
 // refuseUnasked refuses the change where it has to be asked and nobody can
 // be: edits, a compose file the person changed (composeEdits), is asked
@@ -751,11 +785,6 @@ func (u *updater) fetchManifest() error {
 		return fmt.Errorf("cyfr %s needs network access to release %s's manifest: %v; %s", u.command, u.version, err, u.unchanged(nothingWasChanged))
 	case m == nil || m.Version != u.version:
 		return fmt.Errorf("The manifest of release %s did not verify (it names another version); %s", u.version, u.unchanged(nothingWasChanged))
-	}
-	for _, repo := range managedRepositories {
-		if digest, _ := m.Digest(repo); !manifestDigest.MatchString(digest) {
-			return fmt.Errorf("The manifest of release %s did not verify (no sha256 digest for %s); %s", u.version, repo, u.unchanged(nothingWasChanged))
-		}
 	}
 	u.manifest = m
 	return nil
@@ -2729,14 +2758,16 @@ func (u *updater) revertScaffold(reason error) error {
 // CYFR and refuses one other than the release's: the release runs only on
 // a database its own schema built, and there is no upgrade path between
 // schemas. An answer that cannot be read refuses too, never reads as a
-// match. The refusal says how to keep this CYFR before how to start over.
+// match. The refusal (noWay) says how to keep this CYFR, where this cyfr is
+// not its own, before how to start over.
 //
 // It is asked by the two commands that put this release's files over a CYFR,
-// cyfr update and cyfr up --force, which brings no manifest. A cyfr that runs
+// cyfr update, first of the release it would install (goesOn), and cyfr up
+// --force, which brings no manifest. A cyfr that runs
 // is asked itself, whatever image, the one docker-compose.yml names, says.
 // With none running, nothing is read where there is no database yet
-// (noDatabase), or where image is this release's own or none: those are an
-// install and a repair to finish. Every other start leaves the refusal to the
+// (noDatabase), or where image is this cyfr's own release's or none: those are
+// an install and a repair to finish. Every other start leaves the refusal to the
 // release's own boot, which changes nothing in the database.
 //
 // It runs before the offer, the lock and everything the lock brings: the
@@ -2758,7 +2789,8 @@ func (u *updater) readSchema(image string) error {
 	_, named, _ := splitImageReference(image)
 	ctx, cancel := context.WithTimeout(u.ctx, composeRunTimeout)
 	defer cancel()
-	output, err := readRunningSchema(ctx, image, named == u.version)
+	// Of another release than this cyfr's (goesOn) the file alone is no word.
+	output, err := readRunningSchema(ctx, image, named == u.version && u.version == version.Version)
 	if errors.Is(err, errNothingToAsk) {
 		u.leaving = named
 		return nil
@@ -2788,15 +2820,21 @@ func (u *updater) readSchema(image string) error {
 	}
 	u.leaving, err = markedLine(output, "CYFR_RELEASE=")
 	if schema != u.manifest.SchemaFingerprint {
-		own := "run 'cyfr update --version' with the release it runs"
-		if release.IsVersion(u.leaving) {
-			own = "run 'cyfr update --version " + u.leaving + "'"
-			if release.IsVersion(named) && named != u.leaving {
-				// Its own cyfr update takes the file's word and refuses.
-				own += ", then 'cyfr up --force'"
+		keep := ""
+		// Where this cyfr is its own there is nothing to put back.
+		if u.leaving != version.Version {
+			own := u.leaving
+			if !release.IsVersion(own) {
+				own = "<its release>"
 			}
+			keep = " To keep it, put its own cyfr back: run '" + putBack(own) + "'"
+			if release.IsVersion(u.leaving) && release.IsVersion(named) && named != u.leaving {
+				// Its own cyfr update takes the file's word and refuses.
+				keep += ", then 'cyfr up --force'"
+			}
+			keep += "."
 		}
-		return fmt.Errorf("%s, so %s.\nThis CYFR works as it did. To keep it, put its own cyfr back: %s.\n%s", schemasDiffer(schema, "release "+u.version, u.manifest.SchemaFingerprint), u.unchanged(nothingWasStopped), own, startOver(u.version))
+		return noWay{fmt.Errorf("%s, so %s.\nThis CYFR works as it did.%s\nThe files in it are on its Files page: download the ones you want before you start over.\n%s", schemasDiffer(schema, "release "+u.version, u.manifest.SchemaFingerprint), u.unchanged(nothingWasStopped), keep, startOver(u.version))}
 	}
 	if err != nil {
 		return fmt.Errorf("cyfr %s could not read which release runs this CYFR (%v); %s. Fix the cause and run 'cyfr %s' again", u.command, err, u.unchanged(nothingWasStopped), u.command)
@@ -2808,6 +2846,16 @@ func (u *updater) readSchema(image string) error {
 // the one rel, a release as a sentence names it, runs on.
 func schemasDiffer(built, rel, wants string) string {
 	return fmt.Sprintf("This CYFR's database was built from schema %s, and %s runs only on a database built from schema %s: there is no upgrade path between them", shortFingerprint(built), rel, shortFingerprint(wants))
+}
+
+// putBack is the command that puts release rel's cyfr in this one's place:
+// its own update, or the install script where Homebrew installed it, which
+// installs only the release its tap names (caskRoad).
+func putBack(rel string) string {
+	if caskInstalled() {
+		return installScript + " | CYFR_VERSION=" + rel + " sh"
+	}
+	return "cyfr update --version " + rel
 }
 
 // startOver is how a person starts over on release rel.
@@ -2841,9 +2889,9 @@ var errNothingToAsk = errors.New("no cyfr is there to ask its schema")
 // readRunningSchema answers schemaExpr's output from this directory's
 // cyfr: through its running container, found by the compose project's
 // labels, or, with none running, offline from image, the image its compose
-// file names, unless it is own, this release's, there is none, or there is no
-// database (errNothingToAsk). An own cyfr that runs and does not answer has
-// nothing to say against its release either.
+// file names, unless it is own, this cyfr's release's, there is none, or there
+// is no database (errNothingToAsk). An own cyfr that runs and does not answer
+// has nothing to say against its release either.
 func readRunningSchema(ctx context.Context, image string, own bool) (string, error) {
 	project := access.ProjectName(".")
 	ids, err := schemaDocker(ctx, nil, "ps", "-q", "--filter", "label=com.docker.compose.project="+project, "--filter", "label=com.docker.compose.service=cyfr", "--filter", "status=running")

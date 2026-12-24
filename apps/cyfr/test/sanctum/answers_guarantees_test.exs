@@ -51,7 +51,6 @@ defmodule Sanctum.AnswersGuaranteesTest do
 
     for {family, acts} <- [
           {"oauth", ["list"]},
-          {"webhook", ["list", "get"]},
           {"vault", ["list", "status"]}
         ] do
       view = Enum.find(tools, &(&1["name"] == family))
@@ -64,7 +63,8 @@ defmodule Sanctum.AnswersGuaranteesTest do
       refute inspect(view["outputSchema"]) =~ ~s("secret")
     end
 
-    refute Enum.find(tools, &(&1["name"] == "key"))
+    # Keys and webhooks are read by the key that manages them.
+    refute Enum.find(tools, &(&1["name"] in ["key", "webhook"]))
   end
 
   test "chain grant narrows webhook, external-only oauth is absent, wait and JSON omit schemas" do

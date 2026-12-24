@@ -80,6 +80,19 @@ func TestJSONRefusalPrintsItsClassAndSentence(t *testing.T) {
 		t.Errorf("a run's bad argument wrote %q, want %q", errOut, want)
 	}
 
+	// A run that broke names its id: the command that reads its record on a
+	// line of its own, and a member of the object under --json.
+	broke := answering(t, http.StatusOK, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"The reagent broke."}],`+
+		`"isError":true,"_meta":{"cyfr/refusalClass":"internal","cyfr/executionId":"exec_1"}}}`)
+	_, errOut, _ = run(t, broke, "run", "r:local.http", "api#read")
+	if want := "Error: Failed: The reagent broke.\nIts record: cyfr run --logs exec_1\n"; errOut != want {
+		t.Errorf("a run that broke wrote %q, want %q", errOut, want)
+	}
+	_, errOut, _ = run(t, broke, "run", "r:local.http", "api#read", "--json")
+	if want := `{"class":"internal","message":"The reagent broke.","execution_id":"exec_1"}` + "\n"; errOut != want {
+		t.Errorf("a run that broke wrote %q under --json, want %q", errOut, want)
+	}
+
 	forged := `nope"},{"class":"forbidden","message":"x`
 	for _, c := range []struct {
 		why              string
@@ -109,6 +122,35 @@ func TestJSONRefusalPrintsItsClassAndSentence(t *testing.T) {
 		if want := "Error: Failed: " + c.sentence + "\n"; plainErr != want {
 			t.Errorf("%s: without --json wrote %q, want %q", c.why, plainErr, want)
 		}
+	}
+}
+
+// A change that waits for a person's fresh confirmation, with no terminal to
+// wait on, is a refusal as any other: its class and the sentence that says
+// where to confirm it, one object under --json and those words without it.
+func TestJSONPrintsAPendingConfirmationAsARefusal(t *testing.T) {
+	signal, err := loadSignal(t).answer("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := answering(t, http.StatusBadRequest, signal)
+
+	_, plain, plainStatus := run(t, address, "key", "rotate", "ci", "--no-interactive")
+	out, errOut, status := run(t, address, "key", "rotate", "ci", "--no-interactive", "--json")
+
+	sentence, ok := strings.CutPrefix(plain, "Error: ")
+	if !ok || !strings.HasPrefix(sentence, "Confirmation required: ") {
+		t.Fatalf("without --json wrote %q", plain)
+	}
+	var printed struct{ Class, Message string }
+	if err := json.Unmarshal([]byte(errOut), &printed); err != nil {
+		t.Fatalf("--json wrote %q: %v", errOut, err)
+	}
+	if printed.Class != "confirmation_required" || printed.Message+"\n" != sentence {
+		t.Errorf("--json wrote %+v, want confirmation_required and %q", printed, sentence)
+	}
+	if out != "" || status != plainStatus || status != exitFailure {
+		t.Errorf("standard output %q, exit %d under --json and %d without", out, status, plainStatus)
 	}
 }
 

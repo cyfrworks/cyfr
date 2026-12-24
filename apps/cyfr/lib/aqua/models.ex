@@ -61,9 +61,7 @@ defmodule Aqua.Models do
   whose talk is brain, with a kept folder and a command that starts with
   a brain's driver, enabled), which is signed in when the program says so;
   `:program_unfit` when it is not a program a brain runs in (Aqua's
-  browser and a bare harness among them), `:program_left_out` when CYFR
-  drives it in Programs alone, its maker documenting no way to give it a
-  turn's instructions, `:program_disabled` when it is
+  browser and a bare harness among them), `:program_disabled` when it is
   turned off, `:program_missing` when the athanor has no row of that
   name, the one state its install is offered in, and `:model_unavailable`
   when the store could not answer; each carries the name the agent names.
@@ -76,8 +74,7 @@ defmodule Aqua.Models do
            | :model_unavailable
            | :program_missing
            | :program_disabled
-           | :program_unfit
-           | :program_left_out, String.t()}
+           | :program_unfit, String.t()}
 
   # Aqua's brains, by name: the seeded model reagents, each read at its
   # newest installed release. Choosing another reagent as a brain is a
@@ -280,9 +277,8 @@ defmodule Aqua.Models do
   What is known of the program `agent` names, at its row's epoch
   (`Opus.Brain.known/3`): how it stands, its version and its account, as its
   last status answered them, and what it last listed. It never asks the
-  program. Nothing is known of a name whose row does not stand as a brain's, one left
-  out of Aqua and crew standing all the same, or of an agent that names no
-  program. With it, `shipped`, what CYFR ships of the
+  program. Nothing is known of a name whose row does not stand as a brain's,
+  or of an agent that names no program. With it, `shipped`, what CYFR ships of the
   driver that row runs (`Prima.Drivers`), nil where nothing is known: what a
   page says of a program is that driver's, whatever the row is called.
   """
@@ -870,7 +866,7 @@ defmodule Aqua.Models do
 
   @doc """
   The program row a program brain's configuration names, by its name,
-  unique in the athanor, as it stands now (`suited/1`): what a turn
+  unique in the athanor, as it stands now (`standing/1`): what a turn
   resolves once before it pins the row's id, and what every reader of
   an agent's readiness reads. `{:error, :program_missing}` when the
   athanor has no row of that name, which is the one state that offers
@@ -878,28 +874,17 @@ defmodule Aqua.Models do
   """
   @spec program(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
   def program(%Context{} = ctx, name) when is_binary(name),
-    do: suited(Arca.ProgramStorage.get(Context.actor(ctx), name))
+    do: standing(Arca.ProgramStorage.get(Context.actor(ctx), name))
 
   @doc """
   The program row a turn pinned, by its id (`Arca.TurnStorage.pin_program/4`),
-  as it stands now (`suited/1`): a pinned turn, recovery included, reads
+  as it stands now (`standing/1`): a pinned turn, recovery included, reads
   its row by this and never resolves its agent's program name again, so
   a row replaced under the same name is the next turn's.
   """
   @spec pinned_program(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
   def pinned_program(%Context{} = ctx, row_id) when is_binary(row_id),
-    do: suited(Arca.ProgramStorage.get_by_id(Context.actor(ctx), row_id))
-
-  # A row Aqua and crew may run on: a brain's row that stands (`standing/1`),
-  # else `{:error, {:program_left_out, name}}` for one CYFR drives in Programs
-  # alone (`works?`, `Prima.Drivers`), or why it does not stand.
-  defp suited(row) do
-    with {:ok, %{driver: driver, name: name} = program} <- standing(row) do
-      if match?(%{works?: true}, Prima.Drivers.named(driver)),
-        do: {:ok, program},
-        else: {:error, {:program_left_out, name}}
-    end
-  end
+    do: standing(Arca.ProgramStorage.get_by_id(Context.actor(ctx), row_id))
 
   # A row a brain runs in: `{:ok, %{row, epoch, name, driver}}` for an
   # enabled program whose talk is brain, with a kept folder and a command

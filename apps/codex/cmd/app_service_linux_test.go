@@ -811,6 +811,7 @@ func TestTheServiceAnswersWhereItsSocketTakesThisAccount(t *testing.T) {
 func TestAPressStartsTheUpdateWhereTheServicesSocketAnswers(t *testing.T) {
 	for why, starts := range map[string]bool{"": true, "is not on this machine": false, "serves the sudo group's accounts alone": false} {
 		newAppScenario(t, "0.9.0", "0.10.0", "0.9.0")
+		t.Setenv(folderVar, t.TempDir()) // no CYFR here to ask
 		machine.passwordless = func() bool { return false }
 		saved, savedAnswers, savedDial := appRoadHere, serviceAnswers, dialAppUpdate
 		appRoadHere = func() appRoad { return &serviceRoad{} }
@@ -832,6 +833,7 @@ func TestAPressStartsTheUpdateWhereTheServicesSocketAnswers(t *testing.T) {
 // sudo would ask for a password, the record ends on the command to run.
 func TestWhereTheServiceCannotDownloadThePersonGetsTheCommand(t *testing.T) {
 	a := newAppScenario(t, "1.0.0", "1.1.0", "1.0.0")
+	t.Setenv(folderVar, t.TempDir()) // no CYFR here to ask
 	a.theAppsOwn()
 	machine.passwordless, machine.terminal = func() bool { return false }, func() bool { return false }
 	f := newServiceStandIn(t, "1.0.0")

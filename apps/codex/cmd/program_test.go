@@ -182,6 +182,72 @@ func (s *programScenario) installed(target string, args ...string) {
 	s.alone()
 }
 
+// A CYFR in the folder is asked before anything is replaced whether it can go
+// on to the release: one whose database another schema built, or which does
+// not answer, refuses with the program as it was, saying how to start over
+// and, its own cyfr being the one asked, nothing of putting that back; an
+// older one is put back the way this cyfr was installed. That the compose
+// file names the release already is no answer. One on the release's schema
+// goes on.
+func TestUpdateReplacesNothingWhereTheCYFRCannotGoOn(t *testing.T) {
+	savedDocker, savedFetch := schemaDocker, fetchManifest
+	t.Cleanup(func() { schemaDocker, fetchManifest = savedDocker, savedFetch })
+	fetchManifest = func(_ context.Context, v string) (*release.Manifest, error) {
+		return &release.Manifest{Version: v, SchemaFingerprint: schemaRelease}, nil
+	}
+	for name, c := range map[string]struct {
+		compose string
+		cask    bool
+		answer  string
+		err     error
+		says    []string
+	}{
+		"another schema": {"0.9.0", false, "CYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.9.0\n", nil, []string{
+			"and release 0.10.0 runs only on a database built from schema", "so nothing was stopped or changed.\nThis CYFR works as it did.\nThe files in it are on its Files page",
+			"To start over on release 0.10.0"}},
+		"an older CYFR's": {"0.8.0", false, "CYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.8.0\n", nil, []string{
+			"To keep it, put its own cyfr back: run 'cyfr update --version 0.8.0'.\n"}},
+		"an older CYFR's, installed by Homebrew": {"0.8.0", true, "CYFR_SCHEMA=" + schemaOther + "\nCYFR_RELEASE=0.8.0\n", nil, []string{
+			"To keep it, put its own cyfr back: run '" + installScript + " | CYFR_VERSION=0.8.0 sh'.\n"}},
+		"no answer": {"0.9.0", false, "", errors.New("docker exec failed"), []string{"could not read which schema this CYFR's database was built from"}},
+		"no answer, the file on the release": {"0.10.0", false, "", errors.New("docker exec failed"), []string{
+			"could not read which schema this CYFR's database was built from"}},
+		"its own": {"0.9.0", false, "CYFR_SCHEMA=" + schemaRelease + "\nCYFR_RELEASE=0.9.0\n", nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newProgramScenario(t, "0.9.0", "0.10.0")
+			if err := errors.Join(os.WriteFile(".env", []byte("CYFR_BROWSER=none\n"), 0600),
+				os.WriteFile("docker-compose.yml", []byte("services:\n  cyfr:\n    image: ghcr.io/cyfrworks/cyfr:"+c.compose+"\n"), 0600)); err != nil {
+				t.Fatal(err)
+			}
+			caskInstalled = func() bool { return c.cask }
+			schemaDocker = func(_ context.Context, _ []string, args ...string) (string, error) {
+				if args[0] == "ps" {
+					return "c0ffee\n", nil
+				}
+				return c.answer, c.err
+			}
+			_, err := s.run(updateOptions{})
+			if c.says == nil {
+				if err != nil {
+					t.Fatal(err)
+				}
+				s.installed("0.10.0")
+				return
+			}
+			if err == nil || len(s.fetched) != 0 {
+				t.Fatalf("cyfr update answered %v, having fetched %v", err, s.fetched)
+			}
+			for _, says := range c.says {
+				if !strings.Contains(err.Error(), says) {
+					t.Errorf("cyfr update says\n%v\nwithout %q", err, says)
+				}
+			}
+			s.unchanged()
+		})
+	}
+}
+
 // The newest release is installed only when release.IsNewer says it is
 // newer than this program: an equal one, an older line's later patch, a
 // release older than a pre-release and a development build install

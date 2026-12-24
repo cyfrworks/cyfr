@@ -2429,7 +2429,7 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   defp program_state({state, _program})
-       when state in [:program_missing, :program_disabled, :program_unfit, :program_left_out],
+       when state in [:program_missing, :program_disabled, :program_unfit],
        do: {:program, state}
 
   defp program_state(_status), do: nil

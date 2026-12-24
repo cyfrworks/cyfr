@@ -103,8 +103,7 @@ defmodule Sanctum.ApiKey do
        ~w(call_log.list call_log.get call_log.stats call_log.correlate decision.list
           decision.get decision.correlate decision.list_global decision.get_global
           policy_log.list policy_log.get policy_log.correlate)},
-      {"Read your webhooks' settings, never a secret, and how long records are kept",
-       ~w(webhook.list webhook.get retention.get)}
+      {"Read how long records are kept", ~w(retention.get)}
     ],
     "entry_manage" => [
       {"Add, reset and delete reagents and tinctures; publishing one takes you, signed in",
@@ -120,8 +119,8 @@ defmodule Sanctum.ApiKey do
     "admin" => [
       {"Make, replace and revoke API keys, and read which keys there are, never a key itself",
        ~w(key.create key.rotate key.revoke key.list key.get)},
-      {"Make, change and revoke webhooks, and replace a webhook's secret",
-       ~w(webhook.create webhook.update webhook.revoke webhook.rotate)},
+      {"Make, change and revoke webhooks, replace a webhook's secret, and read their settings, never a secret",
+       ~w(webhook.create webhook.update webhook.revoke webhook.rotate webhook.list webhook.get)},
       {"Read, check, refresh, enable, disable and remove your saved programs and MCP servers, and restart a program; adding or changing one takes you, signed in",
        ~w(programs.get programs.test programs.refresh programs.enable programs.disable
           programs.delete programs.restart connections.get connections.test
@@ -494,51 +493,42 @@ defmodule Sanctum.ApiKey do
   @doc """
   Rotate a key - issues a new secret for the same name and settings.
   Issuing a secret that outlives the session is a sensitive change
-  (`credential_issuance`), decided here, as it is at `create/3`.
+  (`credential_issuance`), decided here, as it is at `create/3`, of the key
+  the name names as it is asked: one that took the name since is not
+  replaced by that answer (`{:error, :replaced}` where it did so last).
 
-  A key a declared restore suspended is refused (`{:error, :suspended}`):
-  its successor would stand unsuspended, so it is re-enabled first
-  (`reenable/2`).
+  A name no key has is refused before anything is confirmed
+  (`{:error, :not_found}`), and so is a key a declared restore suspended
+  (`{:error, :suspended}`): its successor would stand unsuspended, so it is
+  re-enabled first (`reenable/2`).
   """
   def rotate(%Context{} = ctx, name, issuance \\ []) when is_binary(name) and is_list(issuance) do
     actor = actor!(ctx)
 
-    with :ok <-
+    with {:ok, row} <- unsuspended(Arca.ApiKeyStorage.get_key(actor, name)),
+         {:ok, {scope_list, tools}} <- stored_scope(row.scope),
+         :ok <-
            Sanctum.Consent.Authz.confirm(ctx, :credential_issuance, %{
              operation: "key.rotate",
-             arguments: %{name: name},
+             arguments: %{name: name, key_id: row.id},
              resource: name
            }),
          {:ok, expectation} <- Sanctum.Issuance.expectation(ctx, issuance) do
-      rotate_plain(expectation, actor, name)
+      rotate_row(expectation, actor, row, scope_list, tools)
     end
   end
 
-  defp rotate_plain(expectation, actor, name) do
-    case Arca.ApiKeyStorage.get_key(actor, name) do
-      {:ok, %{suspended: true}} ->
-        {:error, :suspended}
+  defp unsuspended({:ok, %{suspended: true}}), do: {:error, :suspended}
+  defp unsuspended(read), do: read
 
-      {:ok, row} ->
-        with {:ok, {scope_list, tools}} <- stored_scope(row.scope) do
-          rotate_row(expectation, actor, name, scope_list, tools)
-        end
-
-      {:error, :not_found} ->
-        {:error, :not_found}
-
-      {:error, :database_error} ->
-        {:error, :database_error}
-    end
-  end
-
-  defp rotate_row(expectation, actor, name, scope_list, tools) do
+  defp rotate_row(expectation, actor, %{id: id, name: name}, scope_list, tools) do
     new_key = generate_key()
     now = DateTime.utc_now() |> DateTime.to_iso8601()
 
     case Arca.ApiKeyStorage.rotate_key(
            actor,
            name,
+           id,
            hash_key(new_key),
            String.slice(new_key, 0, 12),
            lock: Sanctum.Issuance.lock(expectation),

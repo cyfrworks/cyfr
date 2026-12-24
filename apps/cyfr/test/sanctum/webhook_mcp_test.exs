@@ -69,6 +69,46 @@ defmodule Sanctum.WebhookMCPTest do
       refute Map.has_key?(hook, :secret)
       refute Map.has_key?(hook, :secret_encrypted)
     end
+
+    test "a key made to manage webhooks lists and reads them, and a key made to read files does not" do
+      ctx = Sanctum.TestContext.issuer!(Sanctum.TestContext.local())
+      Sanctum.TestContext.ready!(ctx.athanor_id)
+      Sanctum.Test.EntryHelpers.register_test_entry("handler", "1.0.0", "r", %{}, ctx)
+
+      {:ok, _} =
+        handle(ctx, %{
+          "action" => "create",
+          "name" => "listed",
+          "replay_protection" => "none",
+          "target_ref" => "r:local.handler",
+          "function" => "api#on-push"
+        })
+
+      manages = key!(ctx, "manages", ["admin"])
+      reads = key!(ctx, "reads", ["storage_read"])
+      list = %{"action" => "list"}
+      get = %{"action" => "get", "name" => "listed"}
+
+      assert {:ok, %{webhooks: [%{name: "listed"}]}} =
+               Sanctum.Gate.call_external("webhook", manages, list)
+
+      assert {:ok, %{name: "listed"}} = Sanctum.Gate.call_external("webhook", manages, get)
+
+      for args <- [list, get] do
+        assert {:error, refused} = Sanctum.Gate.call_external("webhook", reads, args)
+        assert Sanctum.Refusals.render(refused) =~ "admin"
+      end
+    end
+  end
+
+  # A key holding `scope`, as its bearer reaches the gate.
+  defp key!(ctx, name, scope) do
+    {:ok, %{api_key: raw}} = Sanctum.TestContext.create_key(ctx, %{name: name, scope: scope})
+
+    {:ok, key} =
+      Sanctum.Caller.establish(ctx.instance, {:api_key, raw}, client_ip: "127.0.0.1", via: :mcp)
+
+    key
   end
 
   describe "webhook.create" do

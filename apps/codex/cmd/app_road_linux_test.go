@@ -189,6 +189,7 @@ func TestTheDebRoadAsksNothingForTheAppsPage(t *testing.T) {
 // starts is not refused for the press's own check.
 func TestAPressOnUpdateAppLeavesSudosLoginAlone(t *testing.T) {
 	newAppScenario(t, "1.0.0", "1.1.0", "1.0.0")
+	t.Setenv(folderVar, t.TempDir()) // no CYFR here to ask
 	appRoadHere = func() appRoad { return debRoad{} }
 	held := true
 	machine.passwordless = func() bool { return held }

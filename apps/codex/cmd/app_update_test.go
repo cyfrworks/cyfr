@@ -195,16 +195,20 @@ func (a *appScenario) run(o updateOptions) (string, error) {
 	return a.runContext(a.ctx, o)
 }
 
-// untouched fails unless the stack's update was never reached and docker
-// never called.
+// untouched fails unless the stack's update was never reached and docker was
+// asked nothing but what runs, which says whether the CYFR can go on.
 func (a *appScenario) untouched() {
 	a.t.Helper()
 	if len(a.manifests) != 0 {
 		a.t.Errorf("the stack's update was reached, for %v", a.manifests)
 	}
 	if a.docker != "" {
-		if got := read(a.t, a.docker); got != "<absent>" {
-			a.t.Errorf("docker was called: %q", got)
+		if calls := read(a.t, a.docker); calls != "<absent>" {
+			for _, call := range strings.Split(strings.TrimSpace(calls), "\n") {
+				if !strings.HasPrefix(call, "docker ps ") {
+					a.t.Errorf("docker was called: %q", call)
+				}
+			}
 		}
 	}
 	if len(a.handed) != 0 {

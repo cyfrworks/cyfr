@@ -1346,7 +1346,7 @@ defmodule PrismWeb.ProgramsLiveTest do
              "Cannot run", nil, "—"},
             {"antigravity", %{"program" => "outdated", "account" => nil}, "Needs an update",
              {"update", "Update"}, "1.0.0"},
-            {"cursor", %{"account" => "unknown"}, "Cannot tell", {"sign-in", "Sign in"}, "1.0.0"},
+            {"grok", %{"account" => "unknown"}, "Cannot tell", {"sign-in", "Sign in"}, "1.0.0"},
             {"opencode", %{"account" => "key", "connections" => ["OpenAI"]},
              "Key configured · OpenAI", {"sign-in", "Sign in"}, "1.0.0"}
           ] do
@@ -1376,12 +1376,12 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     test "a program whose driver runs no updater says Update not offered",
          %{conn: conn, athanor: athanor} do
-      row = brain_row!(athanor, "cursor")
+      row = brain_row!(athanor, "grok")
       stands!(ctx(athanor), row, account: :unknown, offers: [])
       {view, _html} = mount_athanor(conn, "/programs", athanor)
-      settings!(view, "cursor")
-      assert cell(view, "cursor", "update-not-offered") == "Update not offered"
-      refute has_element?(view, ~s(tr[data-settings="cursor"] [data-test="update-program"]))
+      settings!(view, "grok")
+      assert cell(view, "grok", "update-not-offered") == "Update not offered"
+      refute has_element?(view, ~s(tr[data-settings="grok"] [data-test="update-program"]))
     end
 
     # Update on a too-old program's row runs in that one press, in the
@@ -1531,17 +1531,6 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       refute has_element?(view, ~s(tr[data-trouble="claude-code"]))
       Cyfr.Test.Sandbox.end_views()
-    end
-
-    test "Cursor's row and the list to add from say where it is available",
-         %{conn: conn, athanor: athanor} do
-      says = "Cursor is available only in its own terminal on the Programs page."
-      {view, _html} = mount_athanor(conn, "/programs", athanor)
-      assert render(view) =~ says
-      row = brain_row!(athanor, "cursor")
-      stands!(ctx(athanor), row, account: :unknown)
-      {view, _html} = mount_athanor(conn, "/programs", athanor)
-      assert cell(view, "cursor", "used-by") == says
     end
 
     # Only what its status offers stands: one that is missing is installed
@@ -2385,22 +2374,23 @@ defmodule PrismWeb.ProgramsLiveTest do
       end
     end
 
-    # Cursor has no way to say whether it is signed in, so its row says what
+    # The row of a program that cannot say whether it is signed in says what
     # CYFR saw: its own login ended well, and when. What it says is known in
     # memory alone, and only of the last login there was.
-    test "Cursor's sign-in that ended well is said with its time, and its next step is its terminal",
+    test "a sign-in that ended well, of a program that cannot tell, is said with its time, and " <>
+           "its next step is its terminal",
          %{conn: conn, athanor: athanor} do
       fake = controller!()
-      {row, view, said_from} = cursor_signed_in!(conn, fake, athanor)
-      at = ~s(tr[data-name="cursor"] )
-      assert ["Sign-in finished at " <> _time] = [cell(view, "cursor", "state")]
+      {row, view, said_from} = untold_sign_in!(conn, fake, athanor)
+      at = ~s(tr[data-name="grok"] )
+      assert ["Sign-in finished at " <> _time] = [cell(view, "grok", "state")]
       clock = at <> ~s([data-test="state"] time[data-local="clock"])
       [finished] = view |> element(clock) |> render() |> instants()
       assert DateTime.compare(finished, said_from) != :lt
       assert DateTime.diff(DateTime.utc_now(), finished) < 60
 
       # Its terminal first, and Sign in, the way back to Set up, beside it.
-      assert row_buttons(view, "cursor") == ["Open terminal", "Sign in", "Settings"]
+      assert row_buttons(view, "grok") == ["Open terminal", "Sign in", "Settings"]
       refute has_element?(view, ~s(#set-up-window [data-test="terminal-ended"]))
       assert has_element?(view, "#set-up-sign-in[data-done=true]", "Sign-in finished at")
       close = view |> element(~s(#set-up-window [data-test="set-up-close"])) |> render()
@@ -2408,7 +2398,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       # Another sign-in began: the last one's end says nothing any more.
       view |> element(~s(#set-up-window button[data-test="set-up-sign-in"])) |> render_click()
-      assert eventually(fn -> cell(view, "cursor", "state") == "Cannot tell" end)
+      assert eventually(fn -> cell(view, "grok", "state") == "Cannot tell" end)
       assert eventually(fn -> has_element?(view, sign_in_screen()) end)
       Scripted.end_terminals(fake, row.id, 1)
       ended = ~s(#set-up-window [data-test="terminal-ended"])
@@ -2421,7 +2411,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       )
 
       # One that ended badly stays to be read, and claims nothing.
-      assert cell(view, "cursor", "state") == "Cannot tell"
+      assert cell(view, "grok", "state") == "Cannot tell"
 
       assert view |> element(~s([data-test="set-up-terminal-state"])) |> render() =~
                "Cannot tell"
@@ -2429,15 +2419,15 @@ defmodule PrismWeb.ProgramsLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "Cursor's finished sign-in is forgotten with its folder, and with CYFR's restart",
+    test "such a finished sign-in is forgotten with its folder, and with CYFR's restart",
          %{conn: conn, athanor: athanor} do
       reset = fn _row, view ->
         send(view.pid, {:set_up, :close})
-        settings!(view, "cursor")
+        settings!(view, "grok")
         view |> element(~s([data-test="reset-folder"])) |> render_click()
         answer_ask(view)
         answered(view)
-        assert said(view, "info") == "Reset cursor's folder."
+        assert said(view, "info") == "Reset grok's folder."
       end
 
       # What a restart leaves: the memory of what is known, empty.
@@ -2449,7 +2439,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       fake = controller!()
 
       for forgotten <- [reset, restart] do
-        {row, view, _from} = cursor_signed_in!(conn, fake, athanor)
+        {row, view, _from} = untold_sign_in!(conn, fake, athanor)
         forgotten.(row, view)
         Cyfr.Test.Sandbox.end_views()
         {view, _html} = mount_athanor(conn, "/programs", athanor)
@@ -2457,11 +2447,11 @@ defmodule PrismWeb.ProgramsLiveTest do
         drives!(
           fake,
           row,
-          fn -> cell(view, "cursor", "state") == "Cannot tell" and settled?(view) end,
+          fn -> cell(view, "grok", "state") == "Cannot tell" and settled?(view) end,
           cannot_tell()
         )
 
-        assert has_element?(view, ~s(tr[data-name="cursor"] [data-test="sign-in"]), "Sign in")
+        assert has_element?(view, ~s(tr[data-name="grok"] [data-test="sign-in"]), "Sign in")
         Cyfr.Test.Sandbox.end_views()
         {:ok, _gone} = Arca.ProgramStorage.delete(ctx(athanor), row.name, row)
       end
@@ -2498,13 +2488,14 @@ defmodule PrismWeb.ProgramsLiveTest do
           do: button |> LazyHTML.text() |> String.trim()
     end
 
-    # A page on which Cursor's own login was opened and ended well.
-    defp cursor_signed_in!(conn, fake, athanor) do
-      row = brain_row!(athanor, "cursor")
+    # A page on which the own login of a program that cannot tell its account
+    # was opened and ended well.
+    defp untold_sign_in!(conn, fake, athanor) do
+      row = brain_row!(athanor, "grok")
       stands!(ctx(athanor), row, account: :unknown)
       {view, _html} = mount_athanor(conn, "/programs", athanor)
-      assert cell(view, "cursor", "state") == "Cannot tell"
-      view |> element(~s(tr[data-name="cursor"] [data-test="sign-in"])) |> render_click()
+      assert cell(view, "grok", "state") == "Cannot tell"
+      view |> element(~s(tr[data-name="grok"] [data-test="sign-in"])) |> render_click()
       assert eventually(fn -> has_element?(view, sign_in_screen()) end)
       from = DateTime.utc_now()
       Scripted.end_terminals(fake, row.id, 0)
@@ -2522,7 +2513,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     defp sign_in_screen, do: ~s(#set-up-window [id$="-screen"][data-session])
     defp settled?(view), do: :sys.get_state(view.pid).socket.assigns.asks == []
 
-    # As Cursor's driver answers: it reads no account.
+    # As a driver answers whose program did not say its account.
     defp cannot_tell do
       says = %{"account" => "unknown", "offers" => ["update"]}
       %{"status" => &status(&1["id"], says)}

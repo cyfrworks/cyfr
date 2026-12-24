@@ -73,10 +73,36 @@ func windowLook(ctx context.Context, ours string) (string, error) {
 	return target, err
 }
 
-// windowBehind is whether the CYFR in project runs an earlier release than
-// ours, by its compose file alone.
-func windowBehind(ours, project string) bool {
-	return release.IsNewer(ours, folderRelease(project))
+// windowBehind is whether the CYFR in project has an update to ours: its
+// compose file names an earlier release, and it can go on to ours.
+func windowBehind(ctx context.Context, ours, project string) bool {
+	if !release.IsNewer(ours, folderRelease(project)) {
+		return false
+	}
+	// Where that cannot be told the press says why.
+	why, _ := stays(ctx, project, ours)
+	return why == ""
+}
+
+// stays is why the CYFR in project cannot go on to release target, as this
+// app's own cyfr says it (--goes-on), "" where it can or none is set up there.
+// It fails where that cannot be told.
+func stays(ctx context.Context, project, target string) (string, error) {
+	if state, err := folderHolds(project); err != nil || state != folderSetUp {
+		return "", err
+	}
+	self, err := selfExecutable()
+	if err != nil {
+		return "", err
+	}
+	c := exec.CommandContext(ctx, self, "update", "--version", target, "--goes-on")
+	c.Env = append(os.Environ(), folderVar+"="+project)
+	var out, said bytes.Buffer
+	c.Stdout, c.Stderr = &out, &said
+	if err := runWithin(offerWithin, c); err != nil {
+		return "", errors.New(cmp.Or(lastError(said.String()), err.Error()))
+	}
+	return strings.TrimSpace(out.String()), nil
 }
 
 // windowOffer works out a press on the app's control.
@@ -84,17 +110,19 @@ func windowOffer(ctx context.Context, step, target, project string) desktop.Upda
 	if step == desktop.StepStack {
 		return stackOffer(ctx, project)
 	}
-	return appOffer(target)
+	return appOffer(ctx, target, project)
 }
 
-// appOffer is the app's own update to target. What the transaction would
-// refuse before it closes the app is asked first, as its run, which has no
-// terminal, would meet it (the road's elevation, asking nothing): refused,
-// the person is given the command to run in a terminal, or, where their
-// account may not run it either, told so. Where the app's files are target
-// already the run only closes the app and opens it again (installedRoad), as
-// any account may.
-func appOffer(target string) desktop.UpdatePlan {
+// appOffer is the app's own update to target, refused where this computer's
+// own CYFR, in project or, with none open, in CYFR's folder, cannot go on to
+// target or that cannot be told (stays), as cyfr update refuses it. What the
+// transaction would refuse before it closes the app is asked next, as its run,
+// which has no terminal, would meet it (the road's elevation, asking nothing):
+// refused, the person is given the command to run in a terminal, or, where
+// their account may not run it either, told so. Where the app's files are
+// target already the run only closes the app and opens it again
+// (installedRoad), as any account may.
+func appOffer(ctx context.Context, target, project string) desktop.UpdatePlan {
 	run := desktop.UpdatePlan{Step: desktop.StepApp, Target: target, Args: []string{"update", "--version", target}}
 	if machine.appRelease() == target {
 		return run
@@ -106,6 +134,18 @@ func appOffer(target string) desktop.UpdatePlan {
 	}
 	if road == nil {
 		return desktop.UpdatePlan{Refused: "This system has no installer to update the app with."}
+	}
+	if project == "" {
+		var err error
+		if project, err = cyfrFolder(); err != nil {
+			return desktop.UpdatePlan{Refused: err.Error()}
+		}
+	}
+	switch why, err := stays(ctx, project, target); {
+	case err != nil:
+		return desktop.UpdatePlan{Refused: "The app stays: whether the CYFR on this computer can go on to " + target + " could not be told. Details says why.", Details: err.Error()}
+	case why != "":
+		return desktop.UpdatePlan{Refused: "The app stays: the CYFR on this computer cannot go on to " + target + ". Details says why.", Details: why}
 	}
 	var said strings.Builder
 	let, err := road.elevate(&said, appUpdateCommand(target), false)

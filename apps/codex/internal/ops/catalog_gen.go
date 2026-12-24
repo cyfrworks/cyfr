@@ -6766,7 +6766,7 @@ type ScheduleCreateArgs struct {
 	Reference string `json:"reference"`
 	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text} (create/update)
 	Input map[string]any `json:"input"`
-	// true keeps what its runs answer with the runs. By default each answer, error or failed run reaches whoever set the schedule, one message each: Aqua as a turn in the thread it was set from or your daily thread, you as a card; an empty answer, or the same as the last one, sends nothing (create/update)
+	// true keeps what its runs answer with the runs. By default each answer, error or failed run reaches whoever set the schedule, one message each: Aqua as a turn in the thread it was set from or your daily thread, you as a card; one an API key set reaches nobody, so read its runs; an empty answer, or the same as the last one, sends nothing (create/update)
 	Quiet Field[bool] `json:"quiet,omitzero"`
 	// create, signed in: the turn of yours that asked for this schedule, whose thread and agent it is set for
 	AskedByTurn Field[string] `json:"asked_by_turn,omitzero"`
@@ -6972,7 +6972,7 @@ type ScheduleUpdateArgs struct {
 	Reference Field[string] `json:"reference,omitzero"`
 	// For a reagent, the call each fire runs: {"function": name, "args": {…}}, the function by its canonical name (e.g. 'api#fetch') and its arguments; for a line for Aqua (reference agent:local.aqua), {"line": text} (create/update)
 	Input Field[map[string]any] `json:"input,omitzero"`
-	// true keeps what its runs answer with the runs. By default each answer, error or failed run reaches whoever set the schedule, one message each: Aqua as a turn in the thread it was set from or your daily thread, you as a card; an empty answer, or the same as the last one, sends nothing (create/update)
+	// true keeps what its runs answer with the runs. By default each answer, error or failed run reaches whoever set the schedule, one message each: Aqua as a turn in the thread it was set from or your daily thread, you as a card; one an API key set reaches nobody, so read its runs; an empty answer, or the same as the last one, sends nothing (create/update)
 	Quiet Field[bool] `json:"quiet,omitzero"`
 	// Whether a due occurrence runs while another of this schedule is still open (default forbid)
 	Concurrency Field[string] `json:"concurrency,omitzero"`

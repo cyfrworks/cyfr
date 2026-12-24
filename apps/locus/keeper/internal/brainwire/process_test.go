@@ -7,6 +7,7 @@ package brainwire
 
 import (
 	"io"
+	"slices"
 	"testing"
 	"time"
 )
@@ -16,7 +17,7 @@ import (
 // asked to end with a TERM before it is killed at the bound, and its own
 // end is the one Stop waits for.
 func TestAHarnessThatGoesOnAfterItsInputIsAskedToEndBeforeItIsKilled(t *testing.T) {
-	p, err := spawn([]string{"/bin/sh", "-c", "trap 'exit 7' TERM; while :; do sleep 0.05; done"}, io.Discard)
+	p, err := spawn([]string{"/bin/sh", "-c", "trap 'exit 7' TERM; while :; do sleep 0.05; done"}, nil, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +34,7 @@ func TestAHarnessThatGoesOnAfterItsInputIsAskedToEndBeforeItIsKilled(t *testing.
 
 // A harness that ends when its input closes is not signalled at all.
 func TestAHarnessThatEndsWithItsInputIsNotSignalled(t *testing.T) {
-	p, err := spawn([]string{"/bin/sh", "-c", "trap 'exit 7' TERM; cat >/dev/null; exit 3"}, io.Discard)
+	p, err := spawn([]string{"/bin/sh", "-c", "trap 'exit 7' TERM; cat >/dev/null; exit 3"}, nil, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,5 +42,31 @@ func TestAHarnessThatEndsWithItsInputIsNotSignalled(t *testing.T) {
 	<-p.Done
 	if p.Status != 3 {
 		t.Fatalf("the harness ended by itself: status %d", p.Status)
+	}
+}
+
+// A variable the driver sets for its program stands there once, as the driver
+// set it, though the row names it too: some programs read the first of two and
+// some the last. The row's others are as they were.
+func TestAProgramsEnvironmentIsTheDriversOverTheRowsOwn(t *testing.T) {
+	t.Setenv("STANDIN_ASKS", "1")
+	t.Setenv("STANDIN_ASKS_TOO", "the row's")
+	c := NewConn("standin", io.Discard, io.Discard)
+	c.Env = []string{"STANDIN_ASKS=0"}
+	p, err := c.Spawn([]string{"/bin/sh", "-c", `tr '\0' '\n' < /proc/$$/environ | grep '^STANDIN_ASKS'`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var named []string
+	for ended := false; !ended; {
+		select {
+		case line := <-p.Lines:
+			named = append(named, string(line))
+		case <-p.Done:
+			ended = true
+		}
+	}
+	if !slices.Equal(named, []string{"STANDIN_ASKS_TOO=the row's", "STANDIN_ASKS=0"}) {
+		t.Fatalf("one value of the driver's, and the row's other variables as they were: %q", named)
 	}
 }

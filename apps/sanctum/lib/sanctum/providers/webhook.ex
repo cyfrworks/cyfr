@@ -93,7 +93,7 @@ defmodule Sanctum.Providers.Webhook do
         Operation.new("webhook", "list", "List webhook", [],
           kind: :read,
           planes: [:external, :in_chain],
-          permission: :storage_read,
+          permission: :admin,
           answers: [
             Arg.new(
               "webhooks",
@@ -121,7 +121,7 @@ defmodule Sanctum.Providers.Webhook do
           ],
           kind: :read,
           planes: [:external, :in_chain],
-          permission: :storage_read,
+          permission: :admin,
           answers: [hook_answer()]
         ),
         Operation.new(

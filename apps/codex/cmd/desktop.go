@@ -169,7 +169,7 @@ func newDesktopService(ctx context.Context, device, folder string, tell func(des
 		},
 		Look:        func(ctx context.Context) (string, error) { return windowLook(ctx, ours) },
 		LooksItself: os.Getenv("CYFR_NO_UPDATE_CHECK") == "",
-		Behind:      func(project string) bool { return windowBehind(ours, project) },
+		Behind:      func(ctx context.Context, project string) bool { return windowBehind(ctx, ours, project) },
 		Offer: func(ctx context.Context, step, target, project string) desktop.UpdatePlan {
 			return windowOffer(ctx, step, target, project)
 		},

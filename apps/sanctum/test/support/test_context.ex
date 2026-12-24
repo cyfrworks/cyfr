@@ -674,9 +674,18 @@ defmodule Sanctum.TestContext do
 
   @doc "`Sanctum.ApiKey.rotate/3` under the confirmation it needs (`confirmed_change/4`)."
   def rotate_key(%Context{} = ctx, name, issuance \\ []) do
-    ctx
-    |> confirmed_change("key.rotate", %{name: name}, name)
-    |> Sanctum.ApiKey.rotate(name, issuance)
+    ctx |> confirmed_rotation(name) |> Sanctum.ApiKey.rotate(name, issuance)
+  end
+
+  @doc "`ctx` under the confirmation a rotation of the key `name` names now needs."
+  def confirmed_rotation(%Context{} = ctx, name) do
+    id =
+      case Sanctum.ApiKey.get(ctx, name) do
+        {:ok, %{id: id}} -> id
+        {:error, _none} -> nil
+      end
+
+    confirmed_change(ctx, "key.rotate", %{name: name, key_id: id}, name)
   end
 
   @doc """

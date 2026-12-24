@@ -58,6 +58,7 @@ defmodule Prima.MCP.WireVectorsTest do
     assert Protocol.meta_confirmation_id_key() == meta["confirmation_id"]
     assert Protocol.meta_confirmation_withdraw_key() == meta["confirmation_withdraw"]
     assert Protocol.meta_refusal_class_key() == meta["refusal_class"]
+    assert Protocol.meta_execution_id_key() == meta["execution_id"]
 
     request = %{
       "params" => %{"_meta" => %{meta["protocol_version"] => @vectors["protocol_version"]}}
@@ -164,7 +165,7 @@ defmodule Prima.MCP.WireVectorsTest do
   test "every tool error decodes as a failed result naming its class, one of Prima.Refusal's" do
     classes = Enum.map(Refusal.classes(), &Atom.to_string/1)
 
-    for vector <- cases!("tool_errors", 3, ~w(why class response)) do
+    for vector <- cases!("tool_errors", 4, ~w(why class response), ["execution_id"]) do
       %{"why" => why, "class" => class, "response" => response} = vector
 
       assert {:ok, %Message{type: :response, result: %{"isError" => true} = result}} =
@@ -176,6 +177,10 @@ defmodule Prima.MCP.WireVectorsTest do
 
       assert get_in(result, ["_meta", Protocol.meta_refusal_class_key()]) ==
                if(class == "", do: nil, else: class),
+             why
+
+      assert get_in(result, ["_meta", Protocol.meta_execution_id_key()]) ==
+               vector["execution_id"],
              why
     end
   end

@@ -210,7 +210,8 @@ func Execute(ctx context.Context) error {
 	if i := (interruption{}); errors.As(err, &i) {
 		fmt.Fprintln(os.Stderr, i)
 	}
-	if refused := (*refusal.Error)(nil); flagJSON && errors.As(err, &refused) {
+	refused := (*refusal.Error)(nil)
+	if errors.As(err, &refused) && flagJSON {
 		// A script reads a refusal's class beside its sentence, the
 		// refusal's own and never the words wrapped around it.
 		encoded, _ := json.Marshal(refused)
@@ -222,6 +223,9 @@ func Execute(ctx context.Context) error {
 		// cobra's help pointer after an unrecognized command.
 		if strings.HasPrefix(err.Error(), "unknown command ") {
 			fmt.Fprintf(os.Stderr, "Run '%s --help' for usage.\n", rootCmd.CommandPath())
+		}
+		if refused != nil && refused.ExecutionID != "" {
+			fmt.Fprintf(os.Stderr, "Its record: %s\n", commandSaid([]string{"run", "--logs", refused.ExecutionID}))
 		}
 	}
 	return err
@@ -312,8 +316,8 @@ func serverURL(cfg *config.Config) string {
 	return cfg.CurrentURL()
 }
 
-// handleToolError maps a change waiting on a fresh confirmation to its
-// sentence, otherwise falls back to a contextual or generic error that
+// handleToolError maps a change waiting on a fresh confirmation to the
+// refusal it is, in its sentence, otherwise falls back to a contextual or generic error that
 // keeps the chain, so Execute still words an unreachable CYFR or a missing
 // key (forAPerson). Commands return the result so Execute prints it and
 // main exits non-zero. Pass an optional prefix string (e.g. "Compile
@@ -329,7 +333,7 @@ func handleToolError(err error, prefix ...string) error {
 		return prompt.ErrAborted
 	}
 	if pending := (*mcp.ConfirmationError)(nil); errors.As(err, &pending) && pending.Tag == "confirmation_required" {
-		return errors.New(confirmationSentence(pending))
+		return &refusal.Error{Class: pending.Tag, Message: confirmationSentence(pending)}
 	}
 	if len(prefix) > 0 && prefix[0] != "" {
 		return fmt.Errorf("%s: %w", prefix[0], err)

@@ -129,10 +129,12 @@ type navigation struct {
 // navFail is how a navigation fails: Chrome answers errorText, after
 // committing the error page commit when one is named; or, with hangs, the
 // navigation is paused and answered, and commits with no load after, or,
-// with late too, commits only when the test says.
+// with late too, commits only when the test says. One with until is no
+// failure: the page comes once it closes.
 type navFail struct {
 	errorText, commit string
 	hangs, late       bool
+	until             chan struct{}
 }
 
 type pageAnswer struct {
@@ -552,6 +554,14 @@ func (f *pageChrome) serve(commands io.Reader) {
 			Body string `json:"body"`
 		}
 		_ = json.Unmarshal(m.Params, &p)
+		f.mu.Lock()
+		gone := m.SessionID != "" && slices.Contains(f.closed, "T"+strings.TrimPrefix(m.SessionID, "S"))
+		f.mu.Unlock()
+		if gone {
+			f.write(map[string]any{"id": m.ID, "sessionId": m.SessionID,
+				"error": map[string]any{"code": -32001, "message": "Session with given id not found."}})
+			continue
+		}
 		switch m.Method {
 		case "Target.createTarget":
 			f.mu.Lock()
@@ -602,15 +612,6 @@ func (f *pageChrome) serve(commands io.Reader) {
 		case "Target.getTargets":
 			f.mu.Lock()
 			stalls := f.stalls
-			f.mu.Unlock()
-			if stalls != nil {
-				go func() {
-					<-stalls
-					reply(map[string]any{"targetInfos": []any{}})
-				}()
-				continue
-			}
-			f.mu.Lock()
 			infos, at := []any{}, map[int]int{}
 			for _, target := range f.pages {
 				window := f.windowOf(target)
@@ -620,6 +621,13 @@ func (f *pageChrome) serve(commands io.Reader) {
 				at[window]++
 			}
 			f.mu.Unlock()
+			if stalls != nil {
+				go func() {
+					<-stalls
+					reply(map[string]any{"targetInfos": infos})
+				}()
+				continue
+			}
 			reply(map[string]any{"targetInfos": infos})
 		case "Runtime.evaluate":
 			var q struct {
@@ -732,6 +740,14 @@ func (f *pageChrome) serve(commands io.Reader) {
 			f.mu.Lock()
 			how, failing := f.fails[p.URL]
 			f.mu.Unlock()
+			if how.until != nil {
+				go func() {
+					<-how.until
+					reply(map[string]any{"frameId": main, "loaderId": "Lheld"})
+					f.commit(m.SessionID, p.URL, "Lheld")
+				}()
+				continue
+			}
 			if failing && !how.hangs {
 				if how.commit != "" {
 					f.commit(m.SessionID, how.commit, "Lfailed-"+p.URL)

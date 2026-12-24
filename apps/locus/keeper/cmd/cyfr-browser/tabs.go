@@ -132,6 +132,15 @@ func (b *browser) spots(ctx context.Context) (map[string]spot, error) {
 			}
 		}
 	}
+	// Until its page has come a tab is at the address it was opened at.
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for target, p := range pages {
+		if p.url == "" {
+			p.url = b.others[target].url
+			pages[target] = p
+		}
+	}
 	return pages, nil
 }
 
@@ -157,11 +166,9 @@ func (b *browser) strips(ctx context.Context) (map[string][]placed, error) {
 	strips, main := map[string][]placed{}, map[string]int64{}
 	add := func(name, target, by string) {
 		if s, ok := spots[target]; ok {
-			// Until its page has come a tab is at the address it was opened at.
+			// So is Aqua's own (spots).
 			if w := b.windows[name]; s.url == "about:blank" && by == byAqua && w.again != "" {
 				s.url = w.again
-			} else if s.url == "" {
-				s.url = b.others[target].url
 			}
 			strips[name] = append(strips[name], placed{spot: s, target: target, by: by})
 		}
@@ -190,6 +197,46 @@ func (b *browser) strips(ctx context.Context) (map[string][]placed, error) {
 		})
 	}
 	return strips, nil
+}
+
+// anotherInFront is what a read says while a tab at another address than
+// Aqua's is in front of its window. Whose it is and its address reach Aqua
+// only as it opens that address.
+const anotherInFront = "Another tab of this thread's window is in front. " +
+	"If your person wants you to go on from there, open with front: true."
+
+var errNoFront = &failure{Code: "bad_url", Message: "The tab in front of this thread's window shows no page you can open."}
+
+// front answers the address of the tab in front of the window of Chrome's w's
+// tab stands in, whoever opened it, and whether that is another page than w's.
+func (b *browser) front(ctx context.Context, w *window) (string, bool, error) {
+	spots, err := b.spots(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	own, stands := spots[w.target]
+	if !stands {
+		return "", false, errDetached
+	}
+	for _, s := range spots {
+		if s.front && s.window == own.window {
+			return s.url, s.url != own.url, nil
+		}
+	}
+	return "", false, nil
+}
+
+// openFront opens in w, Aqua's tab, the address of the tab in front of its
+// window, which leaves that tab as it stands.
+func (b *browser) openFront(ctx context.Context, w *window) (map[string]any, error) {
+	address, _, err := b.front(ctx, w)
+	if err != nil {
+		return nil, err
+	}
+	if !kindled(address, byAqua) {
+		return nil, errNoFront
+	}
+	return b.open(ctx, w, address)
 }
 
 // kept is what the host is told of a thread's tabs.

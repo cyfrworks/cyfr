@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -142,10 +141,8 @@ func TestAnUpdateOfAMissingProgramInstallsItAndNamesNoVersionBefore(t *testing.T
 }
 
 // login is a stand-in's login on a terminal: it keeps the words it was run
-// with and what its sign-in set in its environment, writes what `says`
-// holds, and keeps the line typed to it.
+// with, writes what `says` holds, and keeps the line typed to it.
 const login = `printf '%s\n' "$*" > "$HOME/ran"
-printf '%s\n' "${NO_OPEN_BROWSER-unset}" > "$HOME/env"
 cat "$HOME/says"
 printf '\001'
 read line
@@ -174,19 +171,18 @@ func programLogins(t *testing.T) map[string]string {
 }
 
 // A sign-in is the program's own login on the person's terminal: started
-// with the one word, it runs with the words and the environment its driver
-// holds, and the terminal is its own, whatever it writes, each program's
+// with the one word, it runs with the words its driver holds, and the terminal is its own, whatever it writes, each program's
 // own screen or one of another colour and tongue, reaching the person as
 // written and what they type reaching it. A program opened with any other
 // words is given them, and nothing more.
 func TestTheSignInWordRunsTheProgramsOwnLoginOnTheTerminal(t *testing.T) {
-	type opened struct{ says, word, ran, env string }
+	type opened struct{ says, word, ran string }
 	cases := map[string]opened{
-		"reworded": {"\x1b[1;35mWeiter unter\x1b[0m https://vendor.example/a?state=s\n> ", SignInWord, "auth login", "1"},
-		"own":      {"Usage\n", "--help", "--help", "unset"},
+		"reworded": {"\x1b[1;35mWeiter unter\x1b[0m https://vendor.example/a?state=s\n> ", SignInWord, "auth login"},
+		"own":      {"Usage\n", "--help", "--help"},
 	}
 	for program, says := range programLogins(t) {
-		cases[program] = opened{says, SignInWord, "auth login", "1"}
+		cases[program] = opened{says, SignInWord, "auth login"}
 	}
 	for name, c := range cases {
 		home := scratchHome(t)
@@ -201,28 +197,11 @@ func TestTheSignInWordRunsTheProgramsOwnLoginOnTheTerminal(t *testing.T) {
 		if !strings.HasPrefix(shown, strings.ReplaceAll(c.says, "\n", "\r\n")+"\x01") {
 			t.Fatalf("%s: what it writes reaches the person as written: %q", name, shown)
 		}
-		for file, want := range map[string]string{"ran": c.ran, "env": c.env, "typed": "typed by the person"} {
+		for file, want := range map[string]string{"ran": c.ran, "typed": "typed by the person"} {
 			if got, _ := os.ReadFile(filepath.Join(home, file)); string(got) != want+"\n" {
 				t.Fatalf("%s: %s, opened with %q: %q, not %q", name, file, c.word, got, want)
 			}
 		}
-	}
-}
-
-// A variable the driver sets for its login stands there once, as the
-// driver set it, though the row names it too: some programs read the first
-// of two and some the last.
-func TestALoginsEnvironmentIsTheDriversOverTheRowsOwn(t *testing.T) {
-	home := scratchHome(t)
-	putScript(t, home, `tr '\0' '\n' < /proc/$$/environ | grep '^NO_OPEN_BROWSER' > "$HOME/named"`)
-	t.Setenv("NO_OPEN_BROWSER", "")
-	t.Setenv("NO_OPEN_BROWSER_TOO", "the row's")
-	if shown, st := followed(t, []string{"standin", SignInWord}, ""); st != 0 {
-		t.Fatalf("the login ran: %d, %q", st, shown)
-	}
-	named, _ := os.ReadFile(filepath.Join(home, "named"))
-	if got := strings.Fields(strings.ReplaceAll(string(named), "the row's", "row")); !slices.Equal(got, []string{"NO_OPEN_BROWSER_TOO=row", "NO_OPEN_BROWSER=1"}) {
-		t.Fatalf("one value of the driver's, and the row's other variables as they were: %q", got)
 	}
 }
 

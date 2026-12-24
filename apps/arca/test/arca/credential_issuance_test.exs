@@ -133,6 +133,9 @@ defmodule Arca.CredentialIssuanceTest do
     }
   end
 
+  defp key_id!(name),
+    do: unboxed(fn -> Arca.Repo.one!(from(k in ApiKey, where: k.name == ^name, select: k.id)) end)
+
   defp key_attrs(user_id, athanor_id) do
     n = System.unique_integer([:positive])
 
@@ -255,6 +258,7 @@ defmodule Arca.CredentialIssuanceTest do
           )
         end)
 
+      key_id = key_id!(attrs.name)
       denier = paused_denial(user_id)
       assert_receive :denial_holds, 5_000
 
@@ -264,6 +268,7 @@ defmodule Arca.CredentialIssuanceTest do
             Arca.ApiKeyStorage.rotate_key(
               Arca.Test.Actor.in_athanor(athanor_id),
               attrs.name,
+              key_id,
               :crypto.hash(:sha256, "rotated"),
               "cyfr_sk_rot",
               lock: targets(user_id, athanor_id),
@@ -371,11 +376,14 @@ defmodule Arca.CredentialIssuanceTest do
       hook: hook,
       actor: actor
     } do
+      key_id = key_id!(key.name)
+
       assert {:error, :not_owner} =
                unboxed(fn ->
                  Arca.ApiKeyStorage.rotate_key(
                    actor,
                    key.name,
+                   key_id,
                    :crypto.hash(:sha256, "rotated"),
                    "cyfr_sk_rot",
                    lock: targets(user_id, athanor_id),
@@ -505,6 +513,7 @@ defmodule Arca.CredentialIssuanceTest do
           )
         end)
 
+      key_id = key_id!(attrs.name)
       rotated = :crypto.hash(:sha256, "rotated-#{System.unique_integer([:positive])}")
 
       rotator =
@@ -513,6 +522,7 @@ defmodule Arca.CredentialIssuanceTest do
             Arca.ApiKeyStorage.rotate_key(
               Arca.Test.Actor.in_athanor(athanor_id),
               attrs.name,
+              key_id,
               rotated,
               "cyfr_sk_rot",
               lock: targets(user_id, athanor_id),

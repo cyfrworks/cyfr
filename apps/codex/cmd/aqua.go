@@ -41,7 +41,9 @@ var aquaCmd = &cobra.Command{
 
 "list" shows all of it but the rules; "get" reads the soul, a crew member or a guide;
 "skills" reads the scrolls; "status" says which files are shipped, edited or yours.
-Aqua's page in CYFR restores the shipped set.`,
+Aqua's page in CYFR restores the shipped set.
+
+You ask Aqua itself on CYFR's screen: no command speaks to it.`,
 }
 
 var aquaListCmd = &cobra.Command{

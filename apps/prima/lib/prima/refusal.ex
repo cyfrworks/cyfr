@@ -43,10 +43,13 @@ defmodule Prima.Refusal do
   ending answers is `:execution`, the default. A surface that answers the
   two differently (a JSON-RPC error for an admission refusal, a failed
   tool result for an execution one) reads the stage, never the reason.
+
+  A run that was admitted and broke is refused under its id
+  (`execution_id`, nil on every other refusal), which finds its record.
   """
 
   @enforce_keys [:class, :reason, :message]
-  defstruct [:class, :reason, :message, stage: :execution]
+  defstruct [:class, :reason, :message, :execution_id, stage: :execution]
 
   @type class ::
           :unauthenticated
@@ -72,6 +75,7 @@ defmodule Prima.Refusal do
           class: class(),
           reason: term(),
           message: String.t(),
+          execution_id: String.t() | nil,
           stage: stage()
         }
 
@@ -1038,12 +1042,6 @@ defmodule Prima.Refusal do
        "#{member}'s program is not one a crew member can run on — on the Programs page, choose " <>
          "or add a program whose talk is brain, with a kept folder and a command that starts " <>
          "with its driver"}
-
-  defp row({:crew_unready, member, :program_left_out}) when is_binary(member),
-    do:
-      {:setup_required,
-       "#{member}'s program documents no way to be given instructions, so it runs only in its " <>
-         "own terminal — choose another program or key on its card on the Aqua page"}
 
   defp row({:crew_unready, member, :signed_out}) when is_binary(member),
     do:

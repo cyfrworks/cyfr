@@ -4,6 +4,8 @@
 package cmd
 
 import (
+	"encoding/json"
+	"maps"
 	"strings"
 	"testing"
 
@@ -65,6 +67,29 @@ func TestContextAdd_TheFirstBecomesActive(t *testing.T) {
 	}
 	if got := currentContext(t); got != "oren" {
 		t.Errorf("a second context add made %q active, want oren kept", got)
+	}
+}
+
+// Under --json adding and choosing a context print the one they saved, and
+// whether commands now use it, as an object.
+func TestContextAddAndSet_PrintAnObjectUnderJSON(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, c := range []struct {
+		args []string
+		want map[string]any
+	}{
+		{[]string{"add", "first", "http://127.0.0.1:4177"}, map[string]any{"name": "first", "url": "http://127.0.0.1:4177", "current": true}},
+		{[]string{"add", "second", "http://127.0.0.1:4182"}, map[string]any{"name": "second", "url": "http://127.0.0.1:4182", "current": false}},
+		{[]string{"set", "second"}, map[string]any{"name": "second", "url": "http://127.0.0.1:4182", "current": true}},
+	} {
+		out, err := runCommand(t, t.Context(), append(append([]string{"context"}, c.args...), "--json")...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]any
+		if err := json.Unmarshal([]byte(out), &got); err != nil || !maps.Equal(got, c.want) {
+			t.Errorf("context %v --json printed %q (%v), want %v", c.args, out, err, c.want)
+		}
 	}
 }
 

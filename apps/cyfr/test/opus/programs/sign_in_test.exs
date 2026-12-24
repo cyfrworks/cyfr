@@ -162,9 +162,9 @@ defmodule Opus.Programs.SignInTest do
     assert {:error, _refused} = act(ctx, "sign_in", row, %{"terminal_args" => ["--help"]})
 
     actor = Sanctum.Context.actor(ctx)
-    {:ok, off} = insert(ctx, "cursor", "brain", "cyfr-cursor cursor-agent", false)
+    {:ok, off} = insert(ctx, "grok", "brain", "cyfr-grok grok", false)
     assert {:error, {:invalid_argument, _turned_off}} = act(ctx, "sign_in", off)
-    assert {:ok, %{enabled: false}} = Arca.ProgramStorage.get(actor, "cursor")
+    assert {:ok, %{enabled: false}} = Arca.ProgramStorage.get(actor, "grok")
     refute_received {:session, "open", _open, _fields}
   end
 

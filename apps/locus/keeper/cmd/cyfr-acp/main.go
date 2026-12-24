@@ -7,7 +7,7 @@
 // (ACP, version 1) as a brain of CYFR's. It is built once and installed
 // under one name for each program, the name it runs under picking the
 // program's profile (profile.go): `cyfr-antigravity` for Antigravity's CLI,
-// `cyfr-opencode` for OpenCode's, `cyfr-cursor` for Cursor's agent.
+// `cyfr-opencode` for OpenCode's, `cyfr-grok` for Grok Build's.
 // It is the start of a `driven` program row's command, before the
 // program's own:
 //
@@ -58,9 +58,8 @@
 // its sessions: only its own word that there is none of that name, or a
 // listing read to its end without it, is `gone`, and anything less ends the
 // driver `uncertain`. The start's model, effort and access are the session's
-// config options, and its instructions go where the program documents a
-// place for them (driver.go's instruct), handed at every start; a program
-// with none is given no work that carries some. A `post` is a prompt
+// config options, and its instructions go by the strongest way the program
+// documents (driver.go's instruct), handed at every start. A `post` is a prompt
 // carrying the post's uuid in its `_meta`, since an ACP prompt takes no id
 // of the client's; a post while a prompt runs is a second prompt where the
 // program steers with one, `accepted` once the program has answered the

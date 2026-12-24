@@ -1748,33 +1748,6 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # Cursor is met nowhere but in its own terminal, which is said wherever a
-    # program is chosen.
-    test "the set-up says once where Cursor is available, over the programs",
-         %{conn: conn, ctx: ctx} do
-      fake = backends!()
-      rows = for name <- ["claude-code", "opencode"], do: {brain_row!(ctx, name), listing()}
-      {view, _html} = mount_athanor(conn, "/aqua")
-      loaded!(view, fake, rows)
-      assert has_element?(view, ~s(#aqua-new-member select[name="brain"]))
-      says = "Cursor is available only in its own terminal on the Programs page."
-      assert has_element?(view, "#aqua-step-connect #aqua-programs", says)
-      refute has_element?(view, "#aqua-new-member", says)
-      Cyfr.Test.Sandbox.end_views()
-    end
-
-    test "each place a program is chosen says where Cursor is available", %{conn: conn, ctx: ctx} do
-      fake = backends!()
-      row = aqua_on_opencode!(ctx)
-      {view, _html} = mount_athanor(conn, "/aqua")
-      loaded!(view, fake, [{row, listing()}])
-      says = "Cursor is available only in its own terminal on the Programs page."
-      assert has_element?(view, "#aqua-programs", says)
-      view |> element("#aqua-new-member-open") |> render_click()
-      assert has_element?(view, "#aqua-new-member", says)
-      Cyfr.Test.Sandbox.end_views()
-    end
-
     test "a row of a program's name on another driver is not that program", %{
       conn: conn,
       ctx: ctx
@@ -2409,7 +2382,7 @@ defmodule PrismWeb.AquaLiveTest do
       pane = ~s(#set-up-window [data-test="set-up-own-terminal"])
 
       rows =
-        for brain <- offered(), do: {brain, brain_row!(ctx, brain.name)}
+        for brain <- Opus.Programs.Definition.brains(), do: {brain, brain_row!(ctx, brain.name)}
 
       {view, _html} = mount_athanor(conn, "/aqua")
       loaded!(view, fake, for({_brain, row} <- rows, do: {row, {:signed_out, @signed_out}}))
@@ -2730,7 +2703,7 @@ defmodule PrismWeb.AquaLiveTest do
         press = drawn_press(view, unquote(button))
         new = replaced!(Sanctum.Context.actor(ctx), row)
         assert new.id != row.id
-        # The new one is Cursor's.
+        # The new one is Grok Build's.
         another = "Its row on the Programs page runs another program"
         settled(fn -> has_element?(view, program, another) end, "the new row, drawn")
         press.()
@@ -5003,7 +4976,7 @@ defmodule PrismWeb.AquaLiveTest do
          %{conn: conn, athanor: athanor} do
       {view, _html} = mount_athanor(conn, "/aqua")
 
-      for %{name: name} <- offered(),
+      for %{name: name} <- Opus.Programs.Definition.brains(),
           do:
             assert(
               has_element?(
@@ -5549,7 +5522,7 @@ defmodule PrismWeb.AquaLiveTest do
         assert has_element?(
                  view,
                  form <> ~s( select[data-test="access"][disabled] option),
-                 "Full access, no approvals"
+                 "Build"
                )
       end
 
@@ -6138,9 +6111,7 @@ defmodule PrismWeb.AquaLiveTest do
             do: name
 
       assert Enum.sort(keys) == Enum.sort(shipped)
-      # A program Aqua and crew cannot run on is on the Programs page alone.
-      assert programs == Enum.map(offered(), & &1.name)
-      refute "cursor" in programs
+      assert programs == Enum.map(Opus.Programs.Definition.brains(), & &1.name)
       assert keys -- programs == keys, "a program brain's name is no model reagent's beside it"
       Cyfr.Test.Sandbox.end_views()
     end
@@ -6156,7 +6127,7 @@ defmodule PrismWeb.AquaLiveTest do
     # saved, a move to a key takes the program away again, and the access
     # with it in the same write, so the member answers on the key's brain
     # once a model of the key's is chosen.
-    for %{name: name, title: title, command: command, works?: true} <- Prima.Drivers.all() do
+    for %{name: name, title: title, command: command} <- Prima.Drivers.all() do
       @tag brain: {name, title, command}
       test "the page offers #{name} as a program brain, sets it up, signs it in and makes it " <>
              "a crew member's harness; a move to a key takes it back",
@@ -7954,7 +7925,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       # Each program says what it costs and whether it signs in, at every
       # width: the words are drawn once, never hidden for a narrow screen.
-      for %{name: name} = program <- offered() do
+      for %{name: name} = program <- Opus.Programs.Definition.brains() do
         assert words(view, ~s|#aqua-program-#{name} [data-test="program-need"]:not(.hidden)|) ==
                  [PrismWeb.SetUpComponent.need(program)]
       end
@@ -8320,7 +8291,7 @@ defmodule PrismWeb.AquaLiveTest do
       fake = backends!()
 
       [one, two] =
-        offered()
+        Opus.Programs.Definition.brains()
         |> Enum.reject(&(&1.sign_in == :optional))
         |> Enum.map(& &1.name)
         |> Enum.take(2)
@@ -9299,13 +9270,13 @@ defmodule PrismWeb.AquaLiveTest do
     do: [%{"id" => "full-access", "name" => "Full access, no approvals"}]
 
   defp driver_access("cyfr-antigravity" <> _rest),
-    do: [%{"id" => "full-access", "name" => "Full access, no approvals"}]
+    do: [%{"id" => "full-access", "name" => "Default"}]
 
   defp driver_access("cyfr-opencode" <> _rest),
-    do: [%{"id" => "full-access", "name" => "Full access, no approvals"}]
+    do: [%{"id" => "full-access", "name" => "Build"}]
 
-  defp driver_access("cyfr-cursor" <> _rest),
-    do: [%{"id" => "full-access", "name" => "Full access, no approvals"}]
+  defp driver_access("cyfr-grok" <> _rest),
+    do: [%{"id" => "full-access", "name" => "Agent"}]
 
   @backends_root :crypto.strong_rand_bytes(32)
 
@@ -9484,9 +9455,6 @@ defmodule PrismWeb.AquaLiveTest do
       300 -> []
     end
   end
-
-  # The program brains Aqua's page offers: those Aqua and crew may run on.
-  defp offered, do: Enum.filter(Opus.Programs.Definition.brains(), & &1.works?)
 
   @loopback_key "sk-loopback-key-7n4GjQn4WbA9"
   @list_models ~s(#aqua-key-openai [data-test="list-models"])

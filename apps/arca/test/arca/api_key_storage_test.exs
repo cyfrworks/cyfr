@@ -206,7 +206,7 @@ defmodule Arca.ApiKeyStorageTest do
     end
   end
 
-  describe "rotate_key/5" do
+  describe "rotate_key/6" do
     test "updates hash and prefix", %{athanor_id: athanor_id} do
       :ok =
         ApiKeyStorage.create_key(
@@ -217,11 +217,14 @@ defmodule Arca.ApiKeyStorageTest do
 
       new_hash = :crypto.hash(:sha256, "rotated_key")
       new_prefix = "cyfr_sk_rotated"
+      actor = Arca.Test.Actor.in_athanor(athanor_id)
+      {:ok, %{id: key_id}} = ApiKeyStorage.get_key(actor, "rotate-me")
 
       assert :ok =
                ApiKeyStorage.rotate_key(
-                 Arca.Test.Actor.in_athanor(athanor_id),
+                 actor,
                  "rotate-me",
+                 key_id,
                  new_hash,
                  new_prefix,
                  Arca.Test.Actor.issuance()
@@ -230,6 +233,23 @@ defmodule Arca.ApiKeyStorageTest do
       {:ok, key} = ApiKeyStorage.get_key_by_hash(Arca.Test.SuiteBoot.instance(), new_hash)
       assert key.name == "rotate-me"
       assert key.key_prefix == new_prefix
+
+      # The name now names the successor, so the key read before it is not
+      # rotated again.
+      again = :crypto.hash(:sha256, "again")
+
+      assert {:error, :replaced} =
+               ApiKeyStorage.rotate_key(
+                 actor,
+                 "rotate-me",
+                 key_id,
+                 again,
+                 new_prefix,
+                 Arca.Test.Actor.issuance()
+               )
+
+      assert {:ok, _stands} =
+               ApiKeyStorage.get_key_by_hash(Arca.Test.SuiteBoot.instance(), new_hash)
     end
 
     test "returns not_found for missing key", %{athanor_id: athanor_id} do
@@ -239,6 +259,7 @@ defmodule Arca.ApiKeyStorageTest do
                ApiKeyStorage.rotate_key(
                  Arca.Test.Actor.in_athanor(athanor_id),
                  "nope",
+                 "key_none",
                  new_hash,
                  "pfx",
                  Arca.Test.Actor.issuance()
@@ -338,6 +359,7 @@ defmodule Arca.ApiKeyStorageTest do
                ApiKeyStorage.rotate_key(
                  Arca.Test.Actor.in_athanor(athanor_id),
                  "held",
+                 key.id,
                  new_hash,
                  "pfx",
                  Arca.Test.Actor.issuance()

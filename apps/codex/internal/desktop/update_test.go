@@ -65,7 +65,7 @@ func newUpdating(t *testing.T, a *app) *updatingApp {
 		return u.newest, u.lookErr
 	}
 	a.Release, a.LooksItself = "0.0.1", true
-	a.Behind = func(project string) bool { return project == localFolder && u.behind.Load() }
+	a.Behind = func(_ context.Context, project string) bool { return project == localFolder && u.behind.Load() }
 	a.Offer = func(_ context.Context, step, target, project string) UpdatePlan {
 		u.mu.Lock()
 		defer u.mu.Unlock()
@@ -774,7 +774,7 @@ func TestTheServicesEndWaitsForWhatTheUpdatesBegan(t *testing.T) {
 		stopped.Store(true)
 		return "", ctx.Err()
 	}
-	a.Behind = func(string) bool {
+	a.Behind = func(context.Context, string) bool {
 		close(reading)
 		<-let
 		read.Store(true)
