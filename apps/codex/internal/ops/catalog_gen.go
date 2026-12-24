@@ -424,7 +424,7 @@ var Destroys = map[string]Destroy{
 	"programs.reset_home":     {Arg: "name", Person: true, Title: "Reset {name}'s folder", Sentence: "The program installed there, its sign-in and everything it kept are removed.", Labels: map[string]string{"emptied": "Reset"}},
 	"registry.members_remove": {Arg: "target_personal_slug", Person: true, Title: "Remove the member", Sentence: "The push tokens they made stop working.", Labels: map[string]string{"namespace": "Namespace", "removed": "Removed member"}},
 	"registry.tokens_revoke":  {Arg: "token_id", Person: true, Title: "Revoke the push token", Sentence: "Whatever publishes with it stops working.", Labels: map[string]string{"namespace": "Namespace", "revoked": "Revoked token"}},
-	"schedule.delete":         {Arg: "schedule_id", Person: false, Title: "Delete the schedule", Sentence: "", Labels: map[string]string{"name": "Schedule", "schedule": "Schedule", "schedule_id": "Id"}},
+	"schedule.delete":         {Arg: "schedule_id", Person: false, Title: "Delete the schedule", Sentence: "", Labels: map[string]string{"definition": "Definition", "name": "Schedule", "runs": "Runs", "schedule": "Schedule", "schedule_id": "Id"}},
 	"share.revoke":            {Arg: "share_id", Person: true, Title: "Stop sharing", Sentence: "", Labels: map[string]string{"offered_to": "Offered to", "shared": "Shared", "visits": "Visits ended"}},
 	"shared_thread.remove":    {Arg: "user_id", Person: false, Title: "Remove {name} from this chat", Sentence: "", Labels: map[string]string{"person": "Removed", "user_id": "Person id"}},
 	"thread.delete":           {Arg: "thread", Person: true, Title: "Delete the thread", Sentence: "It cannot be brought back.", Labels: map[string]string{"copies": "Copies", "deleted": "Deleted", "forgets": "Forgets it", "goes": "Goes", "not_stopped": "Not confirmed stopped", "readers": "Forgot it", "shown_readers": "Reader ids", "shown_threads": "Thread ids", "shown_working": "Ends work", "stopped": "Stopped", "thread": "Thread", "work": "Work"}},
@@ -6802,6 +6802,8 @@ func (args *ScheduleCreateArgs) UnmarshalJSON(data []byte) error {
 type ScheduleDeleteArgs struct {
 	// Schedule ID or name (get/update/pause/resume/delete)
 	ScheduleId string `json:"schedule_id"`
+	// The schedule's definition as read: get or list it first and send the definition it answers. An update needs one; a pause, resume or delete may name one. The act is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, quiet, chat, overlapping runs or missed-run policy; a fire or a pause does not move it
+	Definition Field[string] `json:"definition,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -6884,6 +6886,8 @@ func (args *ScheduleListArgs) UnmarshalJSON(data []byte) error {
 type SchedulePauseArgs struct {
 	// Schedule ID or name (get/update/pause/resume/delete)
 	ScheduleId string `json:"schedule_id"`
+	// The schedule's definition as read: get or list it first and send the definition it answers. An update needs one; a pause, resume or delete may name one. The act is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, quiet, chat, overlapping runs or missed-run policy; a fire or a pause does not move it
+	Definition Field[string] `json:"definition,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -6936,6 +6940,8 @@ func (args *ScheduleReResolveArgs) UnmarshalJSON(data []byte) error {
 type ScheduleResumeArgs struct {
 	// Schedule ID or name (get/update/pause/resume/delete)
 	ScheduleId string `json:"schedule_id"`
+	// The schedule's definition as read: get or list it first and send the definition it answers. An update needs one; a pause, resume or delete may name one. The act is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, quiet, chat, overlapping runs or missed-run policy; a fire or a pause does not move it
+	Definition Field[string] `json:"definition,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -6980,7 +6986,7 @@ type ScheduleUpdateArgs struct {
 	MissedRuns Field[string] `json:"missed_runs,omitzero"`
 	// How many missed times one catch-up fires, 1 to 24 (create/update; required with catch_up, refused with skip; null is no limit)
 	CatchUpLimit Field[*int] `json:"catch_up_limit,omitzero"`
-	// The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, quiet, chat, overlapping runs or missed-run policy; a fire or a pause does not move it
+	// The schedule's definition as read: get or list it first and send the definition it answers. An update needs one; a pause, resume or delete may name one. The act is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, quiet, chat, overlapping runs or missed-run policy; a fire or a pause does not move it
 	Definition Field[string] `json:"definition,omitzero"`
 }
 
