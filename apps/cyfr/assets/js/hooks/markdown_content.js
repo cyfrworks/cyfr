@@ -9,12 +9,12 @@
 // An element that names data-link-base has its rendered links that name
 // no address of their own resolved against that base (resolveLinks), and one
 // that names data-own, this CYFR's origins, holds words another person's
-// Aqua may have written: its links are told apart by them (tellLinks). A
-// message keeps each of its line breaks; an element marked data-flow holds
-// prose wrapped at its source, whose single line breaks are spaces, so its
-// paragraphs flow to the width they are read at.
+// Aqua may have written, which are read by rules of their own
+// (parseShared). A message keeps each of its line breaks; an element marked
+// data-flow holds prose wrapped at its source, whose single line breaks are
+// spaces, so its paragraphs flow to the width they are read at.
 
-import {marked} from "../../vendor/marked.esm.js"
+import {marked, Marked} from "../../vendor/marked.esm.js"
 import DOMPurify from "../../vendor/purify.es.mjs"
 import hljs from "../../vendor/highlight.min.js"
 
@@ -22,6 +22,14 @@ const HTML_ESCAPES = {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'"
 
 function escapeHTML(text) {
   return text.replace(/[&<>"']/g, (c) => HTML_ESCAPES[c])
+}
+
+// A fence that names no language is drawn plain: what it holds may be
+// prose, which a guessed language would colour as code.
+function highlighted(text, lang) {
+  if (!lang) return escapeHTML(text)
+  if (hljs.getLanguage(lang)) return hljs.highlight(text, {language: lang}).value
+  return hljs.highlightAuto(text).value
 }
 
 // Configure marked's renderer once, through marked.use.
@@ -32,18 +40,8 @@ function ensureMarkedConfig() {
   marked.use({
     breaks: true,
     renderer: {
-      // A fence that names no language is drawn plain: what it holds may be
-      // prose, which a guessed language would colour as code.
       code({ text, lang }) {
-        let highlighted
-        if (!lang) {
-          highlighted = escapeHTML(text)
-        } else if (hljs.getLanguage(lang)) {
-          highlighted = hljs.highlight(text, { language: lang }).value
-        } else {
-          highlighted = hljs.highlightAuto(text).value
-        }
-        return `<pre><code class="hljs${lang ? ` language-${lang}` : ""}">${highlighted}</code></pre>`
+        return `<pre><code class="hljs${lang ? ` language-${lang}` : ""}">${highlighted(text, lang)}</code></pre>`
       },
       link({ href, title, tokens }) {
         const text = this.parser.parseInline(tokens)
@@ -61,6 +59,51 @@ function ensureMarkedConfig() {
 export function parseMarkdown(raw, {flow = false} = {}) {
   ensureMarkedConfig()
   return marked.parse(raw, {breaks: !flow})
+}
+
+// An address whose host reads one way: no sign-in before it, and no
+// backslash, space or control character anywhere.
+const ONE_READING = /^https?:\/\/(\[[^\]/]*\]|[^:[\]/?#@\\]+)(?::\d*)?(?:[/?#][^\\\s\x00-\x1f\x7f]*)?$/i
+const VISIT = /^\/visit\/shr_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+// What a link is to a CYFR of the origins own: a visit's path, where it is
+// written as one of them and a share's visit after it; "web", for an address
+// of another host; null for any other. Never looser than Prima.Links.kind/2,
+// which reads a line's plain words: a host a browser reads otherwise than it
+// is written is null here.
+export function linkKind(href, own) {
+  const host = ONE_READING.exec(href)?.[1].toLowerCase()
+  if (!host || !URL.canParse(href) || new URL(href).hostname !== host) return null
+  const origin = own.find((origin) => href.startsWith(origin) && VISIT.test(href.slice(origin.length)))
+  if (origin) return href.slice(origin.length)
+  const named = (host) => host.replace(/\.$/, "")
+  return own.some((origin) => named(new URL(origin).hostname) === named(host)) ? null : "web"
+}
+
+// The parse step for words another person's Aqua may have written, in a CYFR
+// of the origins own. Raw HTML is no markup but its words, a picture is its
+// description, and a link is drawn as a line of plain words draws its own: a
+// visit moves the page to it, a web address opens apart, and any other is
+// its words alone. In the result a web link's address is the writer's, and no
+// class or other address is.
+export function parseShared(raw, own) {
+  return new Marked({
+    breaks: true,
+    tokenizer: { html: () => undefined, tag: () => undefined },
+    renderer: {
+      code: ({ text, lang }) => `<pre><code class="hljs">${highlighted(text, lang)}</code></pre>`,
+      image({ tokens }) { return this.parser.parseInline(tokens) },
+      link({ href, tokens }) {
+        const text = this.parser.parseInline(tokens)
+        const kind = linkKind(href, own)
+        if (kind === null) return text
+        if (kind !== "web")
+          return `<a href="${kind}" data-phx-link="redirect" data-phx-link-state="push" data-link="visit">${text}</a>`
+        const to = escapeHTML(href)
+        return `<a href="${to}" title="${to}" target="_blank" rel="noopener noreferrer" data-link="web">${text}</a>`
+      }
+    }
+  }).parse(raw)
 }
 
 // The same step in two, for an answer being written: a message's blocks,
@@ -104,41 +147,6 @@ export function resolveLinks(root, base) {
   }
 }
 
-// What a link is to a CYFR of the origins own, as Prima.Links.kind/2 reads
-// one in a line's plain words: a visit's path, "web", or null for any other
-// address of this CYFR and for what is no web address.
-export function linkKind(href, own) {
-  let url
-  try { url = new URL(href) } catch { return null }
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null
-  if (!own.some((origin) => new URL(origin).origin === url.origin)) return "web"
-  return /^\/visit\/shr_[\w-]+$/.test(url.pathname) && !url.search && !url.hash ? url.pathname : null
-}
-
-// Draws root's links as a line of a chat draws its own: a visit moves the
-// page to it as the page's own links do, a web address opens apart, and any
-// other link, and every picture, is its words alone.
-export function tellLinks(root, own) {
-  for (const img of root.querySelectorAll("img")) img.replaceWith(img.alt)
-  for (const a of root.querySelectorAll("a")) {
-    const kind = linkKind(a.getAttribute("href"), own)
-    if (kind === null) {
-      a.replaceWith(...a.childNodes)
-    } else if (kind === "web") {
-      a.target = "_blank"
-      a.rel = "noopener noreferrer"
-      a.title = a.href
-      a.dataset.link = "web"
-    } else {
-      a.removeAttribute("target")
-      a.setAttribute("href", kind)
-      a.dataset.phxLink = "redirect"
-      a.dataset.phxLinkState = "push"
-      a.dataset.link = "visit"
-    }
-  }
-}
-
 const MarkdownContent = {
   mounted() { this._render() },
   updated() { this._render() },
@@ -146,11 +154,12 @@ const MarkdownContent = {
     const raw = this.el.getAttribute("data-raw-content")
     if (!raw) return
     try {
-      this.el.innerHTML = cleanHTML(parseMarkdown(raw, {flow: this.el.hasAttribute("data-flow")}))
+      const own = this.el.getAttribute("data-own")
+      this.el.innerHTML = cleanHTML(
+        own ? parseShared(raw, own.split(" ")) : parseMarkdown(raw, {flow: this.el.hasAttribute("data-flow")})
+      )
       const base = this.el.getAttribute("data-link-base")
       if (base) resolveLinks(this.el, base)
-      const own = this.el.getAttribute("data-own")
-      if (own) tellLinks(this.el, own.split(" "))
     } catch (e) {
       console.error('[MarkdownContent] render failed:', e)
     }
