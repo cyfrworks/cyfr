@@ -3942,7 +3942,19 @@ defmodule PrismWeb.SystemLayerTest do
           }
         })
 
+      {:ok, schedule_answer} =
+        Prompt.schedule_answer(%{
+          answer_id: "occ_kinds",
+          schedule_id: "sch_kinds",
+          name: "Checks",
+          due_at: DateTime.to_iso8601(DateTime.utc_now()),
+          ran_at: DateTime.to_iso8601(DateTime.utc_now()),
+          ended: "answer",
+          text: "red on main"
+        })
+
       %{
+        schedule_answer: {schedule_answer, nil},
         credential_entry:
           {credential("k-credential", "probe"), "The value goes straight to your vault"},
         share:
@@ -4083,9 +4095,11 @@ defmodule PrismWeb.SystemLayerTest do
         # its no on its footer's left; here each is closed by its ×, which
         # puts away what still waits.
         away =
-          if kind in [:confirmation, :question, :request],
-            do: "Put away, and decide later",
-            else: "Close"
+          case kind do
+            :schedule_answer -> "Put away, and read it later"
+            kind when kind in [:confirmation, :question, :request] -> "Put away, and decide later"
+            _kind -> "Close"
+          end
 
         assert has_element?(
                  view,

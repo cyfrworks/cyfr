@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Aqua.ScheduleNewsTest do
+defmodule Aqua.ScheduleAnswersTest do
   @moduledoc """
-  What a schedule's reagent found, once its run's end left it waiting: the
-  turn it wakes, in which thread and in whose words, when it waits, and
-  what the person reads where it can be told nobody. The sender is off
+  What a run of a schedule an agent set came to, handed to Aqua: the turn
+  it starts, in which thread and in whose words, when it waits, and
+  what the person reads where it can reach nobody. The sender is off
   in the suite (`:schedule_turns_enabled`), so each case drains by hand,
   which is what its wake-up, its tick and a restart do.
   """
@@ -50,14 +50,14 @@ defmodule Aqua.ScheduleNewsTest do
     found!(ctx, watch, "red on main")
 
     # Its wake, its tick and a restart each drain; one turn is opened.
-    assert drain() == %{watch => :sent}
-    assert drain() == %{}
+    assert drain() == [:sent]
+    assert drain() == []
 
     assert_receive {:scripted_probe, player, run}, 30_000
     read = read_by(ctx, run)
-    assert read =~ ~s([The schedule \\"watch\\" \(#{watch}\) found news.)
-    assert read =~ "reviewer set this schedule:"
-    assert read =~ ~r/outside news⟧\\nred on main\\n⟦/
+    assert read =~ ~s([The schedule \\"watch\\" \(#{watch}\) answered.)
+    assert read =~ "reviewer"
+    assert read =~ ~r/outside answer⟧\\nred on main\\n⟦/
     send(player, :continue)
 
     assert [%{content: "red on main", author: "system", turn_id: id}, _reply] =
@@ -72,7 +72,7 @@ defmodule Aqua.ScheduleNewsTest do
     script!([reply("Seen.")])
     watch = watch!(ctx, %{name: "daily", thread_id: nil})
     found!(ctx, watch, "red on main")
-    assert drain() == %{watch => :sent}
+    assert drain() == [:sent]
     {:ok, today} = Aqua.Day.current(ctx)
     assert [%{content: "red on main"}, %{content: "Seen."}] = posts!(ctx, today.id, 2)
   end
@@ -88,15 +88,15 @@ defmodule Aqua.ScheduleNewsTest do
     :ok = Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.schedule_turns())
 
     found!(ctx, watch, "red on main")
-    assert drain() == %{watch => {:wait, :busy}}
+    assert drain() == [{:wait, :busy}]
     found!(ctx, watch, "green on main")
-    assert drain() == %{watch => {:wait, :busy}}
+    assert drain() == [{:wait, :busy}]
     refute_received %Cyfr.Bus.ScheduleTurnDue{}
 
     # The turn's end wakes the sender, whose drain finds the thread free.
     for _probe <- 1..@probes, do: send(player, :continue)
     assert_receive %Cyfr.Bus.ScheduleTurnDue{}, 30_000
-    assert drain() == %{watch => :sent}
+    assert drain() == [:sent]
 
     assert ["plan the day", "Planned.", "green on main", "Seen."] =
              ctx |> posts!(room, 4) |> Enum.map(& &1.content)
@@ -113,48 +113,48 @@ defmodule Aqua.ScheduleNewsTest do
     :ok = Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.schedule_turns())
 
     found!(ctx, watch, "red on main")
-    assert drain() == %{watch => {:wait, :busy}}
+    assert drain() == [{:wait, :busy}]
     refute_received %Cyfr.Bus.ScheduleTurnDue{}
     assert :ok = Runner.stop_turn(ctx, today)
     assert_receive %Cyfr.Bus.ScheduleTurnDue{}, 5_000
-    assert drain() == %{watch => :sent}
+    assert drain() == [:sent]
     posts!(ctx, today, 3)
   end
 
-  test "is what differs from the last told: red and then green again after a green tells nothing",
+  test "is what differs from the last handed: red and then green again after a green sends nothing",
        %{ctx: ctx, room: room, watch: watch} do
     script!([reply("Seen.")])
     found!(ctx, watch, "green on main")
-    assert drain() == %{watch => :sent}
+    assert drain() == [:sent]
     posts!(ctx, room, 2)
 
     found!(ctx, watch, "red on main")
     found!(ctx, watch, "green on main")
-    assert drain() == %{}
+    assert drain() == []
     assert [%{content: "green on main"}, _reply] = posts(ctx, room)
   end
 
-  test "of a schedule deleted, stopped from waking or given another call is told nobody, though it was on its way",
+  test "of a schedule deleted, quieted or given another call reaches nobody, though it was on its way",
        %{ctx: ctx, room: room} do
     by = [by_person: true]
-    other = Jason.encode!(%{"function" => "api#look", "args" => %{"branch" => "dev"}})
+    other = Jason.encode!(%{"function" => "api#run", "args" => %{"branch" => "dev"}})
 
     for {name, change} <- [
           {"deleted", &CronSchedule.soft_delete(actor(ctx), &1)},
-          {"quiet", &CronSchedule.update(actor(ctx), &1, %{wake: false}, by)},
+          {"quiet", &CronSchedule.update(actor(ctx), &1, %{quiet: true}, by)},
           {"moved", &CronSchedule.update(actor(ctx), &1, %{input: other}, by)}
         ] do
       watch = watch!(ctx, %{name: name, thread_id: room})
       found!(ctx, watch, "red on main")
-      assert during_send(ctx, room, fn -> {:ok, _} = change.(watch) end) == %{watch => :moved}
-      assert drain() == %{}
+      assert during_send(ctx, room, fn -> {:ok, _} = change.(watch) end) == [:moved]
+      assert drain() == []
       assert %{last_error: nil, error_count: 0} = row!(ctx, watch)
     end
 
     assert posts(ctx, room) == []
   end
 
-  test "gives way to newer news found while it was on its way", %{
+  test "gives way to a newer one that came while it was on its way", %{
     ctx: ctx,
     room: room,
     watch: watch
@@ -162,50 +162,50 @@ defmodule Aqua.ScheduleNewsTest do
     script!([reply("Seen.")])
     found!(ctx, watch, "red on main")
 
-    assert during_send(ctx, room, fn -> found!(ctx, watch, "green on main") end) ==
-             %{watch => :moved}
+    assert during_send(ctx, room, fn -> found!(ctx, watch, "green on main") end) == [:moved]
 
-    assert drain() == %{watch => :sent}
+    assert drain() == [:sent]
     assert [%{content: "green on main"}, _reply] = posts!(ctx, room, 2)
   end
 
-  test "a paused schedule had found is still told", %{ctx: ctx, room: room, watch: watch} do
+  test "a paused schedule had waiting is still handed over", %{ctx: ctx, room: room, watch: watch} do
     script!([reply("Seen.")])
     found!(ctx, watch, "red on main")
     {:ok, _} = CronSchedule.update(actor(ctx), watch, %{status: "paused"})
-    assert drain() == %{watch => :sent}
+    assert drain() == [:sent]
     assert [%{content: "red on main"}, _reply] = posts!(ctx, room, 2)
   end
 
-  test "for an archived thread is said on its schedule and where a failed one shows, until it is told",
+  test "that cannot reach its archived thread is said on its schedule and where a failed one shows, until one does",
        %{ctx: ctx, room: room, watch: watch} do
     said =
-      "Its news was told nobody: its workspace thread was archived since the schedule was set"
+      "Aqua was not told how its last run ended: " <>
+        "its workspace thread was archived since the schedule was set"
 
     archived!(room, DateTime.utc_now())
     found!(ctx, watch, "red on main")
-    assert %{^watch => {:ended, _reason}} = drain()
+    assert drain() == [{:ended, said}]
     assert posts(ctx, room) == []
-
-    assert %{status: "active", untold: ^said, error_count: 1} = row!(ctx, watch)
+    assert %{status: "active", error_count: 0} = row!(ctx, watch)
+    assert refused(ctx, watch) == said
     assert [%{label: "watch"}] = attention(ctx, watch)
 
-    # A run that finds nothing more deals with nothing.
+    # A run that answers nothing deals with nothing.
     found!(ctx, watch, nil)
-    assert drain() == %{}
-    assert %{untold: ^said, error_count: 1} = row!(ctx, watch)
+    assert drain() == []
+    assert refused(ctx, watch) == said
     assert [_item] = attention(ctx, watch)
 
     script!([reply("Seen.")])
     archived!(room, nil)
     found!(ctx, watch, "red on main")
-    assert drain() == %{watch => :sent}
+    assert drain() == [:sent]
     assert [%{content: "red on main"}, _reply] = posts!(ctx, room, 2)
-    assert %{untold: nil} = row!(ctx, watch)
+    assert refused(ctx, watch) == nil
     assert attention(ctx, watch) == []
   end
 
-  test "is refused only once that is written, and counts once", %{
+  test "is refused only once that is written, and is said once", %{
     ctx: ctx,
     room: room,
     watch: watch
@@ -214,58 +214,99 @@ defmodule Aqua.ScheduleNewsTest do
     found!(ctx, watch, "red on main")
 
     Arca.Repo.query!("""
-    CREATE TRIGGER refuse_summary BEFORE UPDATE ON cron_schedules
-    WHEN NEW.untold IS NOT NULL
+    CREATE TRIGGER refuse_end BEFORE UPDATE ON schedule_occurrences
+    WHEN NEW.handover = 'refused'
     BEGIN SELECT RAISE(ABORT, 'refused'); END
     """)
 
     :ok = Cyfr.Bus.subscribe(actor(ctx), Cyfr.Bus.notify(actor(ctx)))
-    assert %{^watch => {:wait, _unwritten}} = drain()
-    Arca.Repo.query!("DROP TRIGGER refuse_summary")
-    assert %{news: "red on main", error_count: 0} = row!(ctx, watch)
+    assert [{:wait, _unwritten}] = drain()
+    Arca.Repo.query!("DROP TRIGGER refuse_end")
+    assert refused(ctx, watch) == nil
     refute_received %Cyfr.Bus.Notify{kind: :schedule_failed}
 
-    assert %{^watch => {:ended, _reason}} = drain()
-    assert drain() == %{}
-    assert %{news: nil, error_count: 1} = row!(ctx, watch)
+    assert [{:ended, _reason}] = drain()
+    assert drain() == []
+    assert refused(ctx, watch) =~ "archived"
     assert_received %Cyfr.Bus.Notify{kind: :schedule_failed}
     refute_received %Cyfr.Bus.Notify{kind: :schedule_failed}
   end
 
-  test "keeps its schedule of one time until it is told, or for its person to see where it was not",
+  test "that is an error, or none at all, says so, and one too long is cut and says that", %{
+    ctx: ctx,
+    room: room,
+    watch: watch
+  } do
+    long = String.duplicate("é", 4_000)
+
+    ends = [
+      {%{"err" => %{"message" => "GitHub said no"}}, "GitHub said no", "answered an error."},
+      {{:failed, "Last run failed: it timed out."}, "Last run failed: it timed out.",
+       "ran and gave no answer."},
+      {%{"ok" => %{"branch" => "main"}}, ~s({\n  "branch": "main"\n}), "answered."},
+      {long, long, "answered."},
+      {long <> "é", long <> "\n\n[Cut here: the answer is longer.", "answered."}
+    ]
+
+    for {{ended, text, how}, n} <- Enum.with_index(ends, 1) do
+      script!([{:probe, self()}, reply("Seen.")])
+      found!(ctx, watch, ended)
+      assert drain() == [:sent]
+      assert_receive {:scripted_probe, player, run}, 30_000
+      assert read_by(ctx, run) =~ ~s[(#{watch}) #{how}]
+      send(player, :continue)
+      %{content: said} = ctx |> posts!(room, 2 * n) |> Enum.at(-2)
+      assert String.starts_with?(said, text)
+
+      assert said == text or
+               said =~
+                 "in the run #{row!(ctx, watch).last_execution_id}, on their Executions page.]"
+
+      stop_supervised!(ScriptedWorker)
+    end
+  end
+
+  test "keeps its schedule of one time until it is handed over, or for its person to see where it was not",
        %{ctx: ctx, room: room} do
     script!([reply("Seen.")])
     once = watch!(ctx, %{name: "once", thread_id: room, once: true})
     found!(ctx, once, "red on main")
     assert %{status: "active"} = row!(ctx, once)
-    assert drain() == %{once => :sent}
+    assert drain() == [:sent]
     assert %{status: "deleted"} = row!(ctx, once)
     posts!(ctx, room, 2)
 
     archived!(room, DateTime.utc_now())
     lost = watch!(ctx, %{name: "lost", thread_id: room, once: true})
     found!(ctx, lost, "red on main")
-    assert %{^lost => {:ended, _reason}} = drain()
-    assert %{status: "active", untold: "Its news was told nobody" <> _} = row!(ctx, lost)
+    assert [{:ended, said}] = drain()
+    assert %{status: "active"} = row!(ctx, lost)
+    assert refused(ctx, lost) == said
     assert [%{label: "lost"}] = attention(ctx, lost)
     {:ok, _} = CronSchedule.soft_delete(actor(ctx), lost)
     assert attention(ctx, lost) == []
   end
 
-  test "read again from another thread is still the schedule's, and from outside", %{
-    ctx: ctx,
-    room: room,
-    watch: watch
-  } do
-    read = fn id, args ->
-      %{"type" => "tool_call", "id" => id, "name" => "thread", "arguments" => args}
+  test "read again from another thread is still the schedule's, and from outside, as why a run failed is",
+       %{ctx: ctx, room: room, watch: watch} do
+    call = fn tool, id, args ->
+      %{"type" => "tool_call", "id" => id, "name" => tool, "arguments" => args}
     end
+
+    read = &call.("thread", &1, &2)
+    schedule = &call.("schedule", &1, &2)
+
+    failing = watch!(ctx, %{name: "failing", thread_id: room})
+    {:ok, _} = CronSchedule.record_error(actor(ctx), failing, "Last run failed: cedar", nil)
 
     calls = %{
       "content" => [
         read.("e1", %{"action" => "events", "thread" => room}),
         read.("s1", %{"action" => "search", "q" => "cedar"}),
-        read.("s2", %{"action" => "search", "q" => "the day"})
+        read.("s2", %{"action" => "search", "q" => "the day"}),
+        schedule.("g1", %{"action" => "get", "schedule_id" => failing}),
+        schedule.("l1", %{"action" => "list"}),
+        schedule.("g2", %{"action" => "get", "schedule_id" => watch})
       ],
       "stop_reason" => "tool_call",
       "usage" => %{"input_tokens" => 4, "output_tokens" => 2}
@@ -275,7 +316,7 @@ defmodule Aqua.ScheduleNewsTest do
     {:ok, _sent} = Runner.send_message(ctx, room, "plan the day", :no_chat, [])
     posts!(ctx, room, 2)
     found!(ctx, watch, "cedar reached the queue")
-    assert drain() == %{watch => :sent}
+    assert drain() == [:sent]
     posts!(ctx, room, 4)
 
     elsewhere = workspace!(ctx)
@@ -297,9 +338,14 @@ defmodule Aqua.ScheduleNewsTest do
       assert answers[id] =~ ~r/\A⟦\S+ outside thread⟧\n/
     end
 
-    # A search whose posts are the person's own reads as CYFR's answer.
+    for id <- ["g1", "l1"],
+        do: assert(answers[id] =~ ~r/\A⟦\S+ outside schedule⟧\n.*Last run failed: cedar/s)
+
+    # A search whose posts are the person's own, and a schedule that has not
+    # failed, read as CYFR's answer.
     assert answers["s2"] =~ "plan the day"
-    refute answers["s2"] =~ "⟧"
+    assert answers["g2"] =~ watch
+    for id <- ["s2", "g2"], do: refute(answers[id] =~ "⟧")
   end
 
   test "quoted in a workspace's opening is the schedule's there too, and from outside", %{
@@ -325,14 +371,14 @@ defmodule Aqua.ScheduleNewsTest do
 
     script!([reply("Seen.")])
     found!(ctx, watch, "oak trees in bloom")
-    assert drain() == %{watch => :sent}
-    [news, answered] = posts!(ctx, today, 2)
+    assert drain() == [:sent]
+    [answer, replied] = posts!(ctx, today, 2)
     stop_supervised!(ScriptedWorker)
 
-    # The same opening, quoting the news or Aqua's own words on it.
+    # The same opening, quoting the answer or Aqua's own words on it.
     for {quoted, text, outside?} <- [
-          {news, "oak trees in bloom", true},
-          {answered, "Seen.", false}
+          {answer, "oak trees in bloom", true},
+          {replied, "Seen.", false}
         ] do
       {:ok, %{workspace: opened}} =
         Aqua.Providers.Workspace.handle("workspace", ctx, %{
@@ -367,7 +413,7 @@ defmodule Aqua.ScheduleNewsTest do
     end
   end
 
-  test "of the version the schedule ran before is not told once it runs another", %{
+  test "of the version the schedule ran before reaches nobody once it runs another", %{
     ctx: ctx,
     room: room
   } do
@@ -375,9 +421,9 @@ defmodule Aqua.ScheduleNewsTest do
       {:ok, _} =
         Compendium.Registry.publish_bytes(
           ctx,
-          Cyfr.Test.Guests.wasm(:watch),
+          Cyfr.Test.Guests.wasm(:reagent),
           %{name: "watch", version: version},
-          unit_files: Cyfr.Test.Guests.unit_files(:watch)
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
     end
 
@@ -393,11 +439,11 @@ defmodule Aqua.ScheduleNewsTest do
                "schedule_id" => watch
              })
 
-    assert drain() == %{}
+    assert drain() == []
     assert posts(ctx, room) == []
   end
 
-  test "has what it waited for: the turn it woke deletes its schedule", %{
+  test "is what the schedule was set for: the turn it started deletes it", %{
     ctx: ctx,
     room: room,
     watch: watch
@@ -417,20 +463,21 @@ defmodule Aqua.ScheduleNewsTest do
 
     script!([delete, reply("It passed, so I ended the watch.")])
     found!(ctx, watch, "green on main")
-    assert drain() == %{watch => :sent}
+    assert drain() == [:sent]
 
-    assert [_news, %{content: "It passed, so I ended the watch."}] = posts!(ctx, room, 2)
+    assert [_answer, %{content: "It passed, so I ended the watch."}] = posts!(ctx, room, 2)
     assert %{status: "deleted"} = row!(ctx, watch)
   end
 
   # ---------------------------------------------------------------------------
 
   defp actor(ctx), do: Sanctum.Context.actor(ctx)
-  defp drain, do: ScheduleTurns.drain(Instances.a())
+  # What became of each end a drain found waiting.
+  defp drain, do: Instances.a() |> ScheduleTurns.drain() |> Map.values()
 
   # What shows of the schedule where a failed one does.
   defp attention(ctx, id) do
-    {:ok, items} = Cyfr.Providers.Attention.failed_schedule(actor(ctx), ctx.user_id, id)
+    {:ok, items} = Cyfr.Providers.Attention.schedule(actor(ctx), ctx.user_id, id)
     items
   end
 
@@ -460,6 +507,14 @@ defmodule Aqua.ScheduleNewsTest do
       "usage" => %{"input_tokens" => 4, "output_tokens" => 2}
     }
 
+  # Why the schedule says its last run's end reached nobody.
+  defp refused(ctx, id) do
+    {:ok, %{refused: said}} =
+      Opus.Schedules.Provider.handle("schedule", ctx, %{"action" => "get", "schedule_id" => id})
+
+    said
+  end
+
   defp row!(ctx, id) do
     {:ok, row} = CronSchedule.get(actor(ctx), id)
     row
@@ -478,10 +533,10 @@ defmodule Aqua.ScheduleNewsTest do
             cron_expression: Cyfr.Test.Cron.hourly_away(),
             reference: pinned,
             resolved_reference: pinned,
-            input: Jason.encode!(%{"function" => "api#look", "args" => %{}}),
-            wake: true,
-            by_person: true,
+            input: Jason.encode!(%{"function" => "api#run", "args" => %{}}),
+            set_by: "agent:aqua",
             maker: "reviewer",
+            by_person: true,
             beside: CronSchedule.beside(nil),
             next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second),
             cap: 1_000
@@ -493,9 +548,9 @@ defmodule Aqua.ScheduleNewsTest do
     row.id
   end
 
-  # A run of the schedule that found `news`, or nothing (nil), as its end
-  # leaves both.
-  defp found!(ctx, id, news) do
+  # A run of the schedule that answered `answer`, or gave none
+  # (`{:failed, sentence}`), as its end leaves both.
+  defp found!(ctx, id, answer) do
     due = DateTime.add(DateTime.utc_now(), -2, :second)
 
     cadence = %{
@@ -517,7 +572,7 @@ defmodule Aqua.ScheduleNewsTest do
       id: run,
       root_execution_id: run,
       reference: row.resolved_reference,
-      function: "api#look",
+      function: "api#run",
       input_hash: row.input |> Jason.decode!() |> Arca.Execution.hash_input(),
       user_id: ctx.user_id,
       athanor_id: ctx.athanor_id,
@@ -531,7 +586,25 @@ defmodule Aqua.ScheduleNewsTest do
       set: [state: "completed", execution_id: run, ended_at: DateTime.utc_now()]
     )
 
-    {:ok, _row} = CronSchedule.record_run(actor(ctx), id, run, news)
+    came_to =
+      case answer do
+        {:failed, _said} ->
+          answer
+
+        answer ->
+          bytes = Jason.encode!(answer)
+          {:ok, _} = Arca.ExecutionPayloads.put(actor(ctx), run, "result", bytes, "schedule")
+          :answer
+      end
+
+    {:ok, _row} =
+      Arca.Repo.transaction(fn ->
+        unless Opus.Schedules.Answer.none?(answer),
+          do: ScheduleOccurrences.awaits!(actor(ctx), %{occurrence | execution_id: run}, came_to)
+
+        {:ok, row} = CronSchedule.record_run(actor(ctx), id, run)
+        row
+      end)
   end
 
   defp workspace!(ctx) do

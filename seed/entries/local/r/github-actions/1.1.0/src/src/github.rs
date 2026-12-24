@@ -6,7 +6,7 @@
 use crate::cyfr::host::http::{Method, Request};
 use crate::exports::api::{Failure, Pause, State, Subject};
 use crate::text::{cut, dated, stamped, time};
-use crate::{Received, World, sentence};
+use crate::{NO_ANSWER, Received, World, sentence};
 use serde::Deserialize;
 
 /// The most runs GitHub lists in one answer.
@@ -351,10 +351,7 @@ fn refused(received: &Received, asked: &Asked) -> Failure {
                 "from this address without a key (60 an hour)"
             };
             Failure::TooManyRequests(Pause {
-                message: match &until {
-                    Some(until) => format!("GitHub takes no more requests {whose} until {until}"),
-                    None => format!("GitHub takes no more requests {whose} for now"),
-                },
+                message: format!("GitHub takes no more requests {whose} for now"),
                 until,
             })
         }
@@ -372,6 +369,7 @@ fn refused(received: &Received, asked: &Asked) -> Failure {
             "{repository} has another name on GitHub now; give that one"
         )),
         422 => Failure::Invalid(format!("GitHub does not take the question: {message}")),
+        500.. => Failure::Unreachable(NO_ANSWER.into()),
         status => Failure::Unreachable(format!("GitHub answered {status}")),
     }
 }

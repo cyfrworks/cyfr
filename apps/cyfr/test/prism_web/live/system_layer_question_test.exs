@@ -1597,6 +1597,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       {:ok, schedule} =
         Arca.CronSchedule.create(Context.actor(setup.ctx), %{
           user_id: setup.ctx.user_id,
+          set_by: "person",
           athanor_id: setup.ctx.athanor_id,
           name: "morning-reminder",
           cron_expression: "0 3 * * *",

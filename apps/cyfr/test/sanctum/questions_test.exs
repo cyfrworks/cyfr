@@ -1592,6 +1592,7 @@ defmodule Sanctum.QuestionsTest do
       {:ok, schedule} =
         Arca.CronSchedule.create(actor, %{
           user_id: person.ctx.user_id,
+          set_by: "person",
           athanor_id: person.ctx.athanor_id,
           name: "nightly-#{n}",
           cron_expression: "0 3 * * *",
@@ -1653,6 +1654,7 @@ defmodule Sanctum.QuestionsTest do
         Arca.CronSchedule.create(actor, %{
           user_id: person.ctx.user_id,
           athanor_id: person.ctx.athanor_id,
+          set_by: "person",
           name: "weekly-#{n}",
           cron_expression: "0 3 * * 1",
           reference: "r:local.tables",

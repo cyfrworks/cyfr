@@ -13,10 +13,9 @@ defmodule Opus.Schedules.Changes do
   before its commit. A row of kind `feed`, a deleted row and a row that
   no longer reads announce nothing. `removed/2` follows the one delete
   whose write removed the live row (`Arca.CronSchedule.soft_delete/2`
-  answers any other `:not_found`), with the row as it was, and tells the
-  schedule's person it no longer waits for them (`Cyfr.Bus.Attention`'s
-  `removed`, its id the schedule's and its outcome `withdrawn`), so a
-  failing schedule deleted leaves their attention stream. Both run under
+  answers any other `:not_found`), with the row as it was, and says
+  that nothing of it waits for its person any more, so a failing schedule
+  or an answer of a deleted one leaves their screens. Both run under
   the schedule's lock (`Cyfr.Bus.Schedules.serialized/3`), so once
   `removed` has left, a later `changed` reads the deleted row and
   announces nothing. Under the lock the row is read only while this
@@ -26,7 +25,7 @@ defmodule Opus.Schedules.Changes do
 
   require Logger
 
-  alias Cyfr.Bus.{Attention, Schedules}
+  alias Cyfr.Bus.Schedules
 
   @doc "The row `schedule_id` as it reads now, announced as `changed`."
   @spec changed(Prima.Actor.t(), String.t()) :: :ok
@@ -62,7 +61,7 @@ defmodule Opus.Schedules.Changes do
       case Arca.CronSchedule.get_held(actor, id) do
         {:ok, _held} ->
           broadcast(actor, payload(actor, :removed, row))
-          unwaited(actor, row, :withdrawn)
+          moved(actor, row, :withdrawn)
 
         {:error, reason} ->
           Logger.warning(
@@ -75,40 +74,28 @@ defmodule Opus.Schedules.Changes do
   def removed(%Prima.Actor{}, %{kind: _feed}), do: :ok
 
   @doc """
-  Tell `row`'s person it no longer waits for them, when it does not
-  (`Arca.ScheduleOccurrences.failing/3`): after a write that dealt with
-  news told nobody.
+  Say that what waits of the schedule `row` for its person may have moved,
+  its failing or an answer: after a write that dealt with either.
+  `Cyfr.TelemetryBridge` reads it afresh and tells them.
   """
-  @spec settled(Prima.Actor.t(), map()) :: :ok
-  def settled(%Prima.Actor{} = actor, %{id: id, user_id: user_id} = row) do
-    with {:ok, []} <- Arca.ScheduleOccurrences.failing(actor, user_id, schedule_id: id),
-         do: unwaited(actor, row, :resolved)
-
-    :ok
-  end
+  @spec waits(Prima.Actor.t(), map()) :: :ok
+  def waits(%Prima.Actor{} = actor, %{kind: "schedule"} = row), do: moved(actor, row, :changed)
 
   @doc "The payload a stored schedule row reads as (`Cyfr.Bus.Schedules.row_fields/1`)."
   @spec payload(Prima.Actor.t(), Schedules.kind(), map()) :: Schedules.t()
   def payload(%Prima.Actor{} = actor, kind, row),
     do: Schedules.new(actor, kind, Schedules.row_fields(row))
 
-  # The schedule's failing, if it was failing, waits for no one.
-  defp unwaited(actor, %{id: id, user_id: user_id}, outcome)
-       when is_binary(user_id) and user_id != "" do
-    case Cyfr.Bus.broadcast(
-           actor,
-           Cyfr.Bus.attention(actor, user_id),
-           Attention.new(actor, :removed, id: id, outcome: outcome)
-         ) do
-      :ok ->
-        :ok
-
-      {:error, reason} ->
-        Logger.warning("[Opus.Schedules.Changes] #{id} not told its person: #{inspect(reason)}")
-    end
+  defp moved(actor, %{id: id, kind: kind, user_id: user_id}, fact) do
+    :telemetry.execute([:cyfr, :schedules, :waits], %{count: 1}, %{
+      instance: actor.instance,
+      athanor_id: actor.athanor_id,
+      user_id: user_id,
+      schedule_id: id,
+      kind: kind,
+      fact: fact
+    })
   end
-
-  defp unwaited(_actor, _row, _outcome), do: :ok
 
   defp broadcast(actor, payload) do
     case Cyfr.Bus.broadcast(actor, Cyfr.Bus.schedules(actor), payload) do

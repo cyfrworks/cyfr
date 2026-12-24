@@ -158,7 +158,7 @@ names the canvas by its reference with no version, of any publisher:
   `attention.changes` item whose `destination` names a page (a run, a
   schedule or a file offer) opens with
   `cyfr.settings(destination.page, destination.ref)`. One that names no
-  page (a confirmation, a question or a request) CYFR already shows the
+  page (a confirmation, a question, a schedule's answer or a request) CYFR already shows the
   person in its own prompt.
 - `cyfr.ready()` tells the browser the page has drawn. Call it once,
   after the streams are open or refused: a version that has not called

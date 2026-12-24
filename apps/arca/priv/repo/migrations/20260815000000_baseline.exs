@@ -2233,6 +2233,12 @@ defmodule Arca.Repo.Migrations.Baseline do
         ~w(claimed started completed failed uncertain)
       )
 
+    # An end is for whoever set its schedule, or for nobody (none).
+    occurrence_handover = %{
+      name: "schedule_occurrences_handover_known",
+      expr: "handover IS NULL OR handover IN ('waiting', 'handed', 'refused')"
+    }
+
     # A feed (`kind = 'feed'`) is a schedule of one reagent function whose
     # row id is its binding id: `feed_spec` is the binding's JSON text,
     # `feed_fire_seq` the last seq a run claimed, and `feed_result` the
@@ -2244,8 +2250,11 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :kind, :string, null: false, default: "schedule"
       # Attribution: who created the schedule. The athanor owns it.
       add :user_id, :string, null: false
-      # The agent whose turn made it (`Opus.Schedules.Provider`), none for
-      # one the person made themselves.
+      # Who set it (`Prima.Question.Caller`'s spelling), and so who each of
+      # its runs' ends is passed on to; none for a feed.
+      add :set_by, :string
+      # The agent whose turn made it or asked for it; none is the person's
+      # or a key's own.
       add :maker, :string
       # The workspace thread its fires join; none is the person's daily
       # thread current when it fires.
@@ -2254,13 +2263,8 @@ defmodule Arca.Repo.Migrations.Baseline do
       # "none" for one made beside no chat; written by the server from the
       # making turn, never by a caller (`Opus.Schedules.Provider`).
       add :beside, :text
-      # Whether a reagent's news wakes the schedule's thread, the news that
-      # waits to be told, the last told, and why news was told nobody
-      # (`Arca.CronSchedule`).
-      add :wake, :boolean, null: false, default: false
-      add :news, :text
-      add :last_news, :text
-      add :untold, :text
+      # Its runs' ends stay with its runs and are handed to nobody.
+      add :quiet, :boolean, null: false, default: false
       add :name, :string, null: false
       add :cron_expression, :string, null: false
       # A one-time schedule: its expression names one minute, it fires once
@@ -2348,16 +2352,29 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :claimed_by, :string
       add :claimed_at, :utc_datetime_usec, null: false
       add :ended_at, :utc_datetime_usec
+      # Where its end stands with whoever set the schedule (waiting | handed |
+      # refused), a digest of the call and what it came to, and why it
+      # failed or, refused, why it reached nobody
+      # (`Arca.ScheduleOccurrences`).
+      add :handover, :string
+      add :answer_digest, :string
+      add :said, :text
     end
 
     check(:schedule_occurrences, occurrence_state)
+    check(:schedule_occurrences, occurrence_handover)
 
     create unique_index(:schedule_occurrences, [:schedule_id, :scheduled_for])
+    # Whether a run ended after another did (`Arca.ScheduleOccurrences.late?/2`).
+    create index(:schedule_occurrences, [:schedule_id, :ended_at])
     create index(:schedule_occurrences, [:athanor_id, :state])
     # Recovery reads the open occurrences across every athanor by state
     # (`Arca.ScheduleOccurrences.recoverable/1`); the history, which is
     # kept, is never scanned for them.
     create index(:schedule_occurrences, [:state, :claimed_at])
+    # What waits to be handed over, across every athanor: at most three rows a
+    # schedule.
+    create index(:schedule_occurrences, [:handover], where: "handover IS NOT NULL")
   end
 
   # ==========================================================================

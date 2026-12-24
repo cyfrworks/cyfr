@@ -425,6 +425,7 @@ defmodule Cyfr.Telemetry.Catalog do
           "schedule's run settling its failing for its person's attention stream"
     },
     [:cyfr, :schedules, :failed] => %{consumers: [:bridge]},
+    [:cyfr, :schedules, :waits] => %{consumers: [:bridge]},
     [:cyfr, :schedules, :scheduler, :load_failed] => %{
       consumers: [:operator],
       note: "scheduler self-alarm: the schedule table could not be read; retried on a timer"

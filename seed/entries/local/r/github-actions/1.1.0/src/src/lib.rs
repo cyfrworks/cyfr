@@ -15,12 +15,22 @@ mod words;
 
 use cyfr::host::http;
 use cyfr::host::types::Error;
-use exports::api::{Failure, Guest, Standing, Subject};
+use exports::api::{Failure, Guest, Pause, Standing, Subject};
 use wit_bindgen::StreamResult;
 
 struct Reagent;
 
 impl Guest for Reagent {
+    async fn watch(
+        repository: String,
+        follow: Subject,
+        workflow: Option<String>,
+        use_key: Option<bool>,
+    ) -> Result<Option<String>, Failure> {
+        let asked = github::Asked::new(&repository, &follow, workflow.as_deref(), use_key)?;
+        watched(&Host, &asked).await
+    }
+
     async fn look(
         repository: String,
         follow: Subject,
@@ -34,6 +44,19 @@ impl Guest for Reagent {
 }
 
 export!(Reagent);
+
+/// What `watch` answers. When a pause ends is left to `look`: it moves with
+/// each answer, and one pause would be told again and again.
+async fn watched(world: &impl World, asked: &github::Asked) -> Result<Option<String>, Failure> {
+    match github::fetch(world, asked).await {
+        Ok(found) => Ok(words::watch(asked, &found)),
+        Err(Failure::TooManyRequests(pause)) => Err(Failure::TooManyRequests(Pause {
+            until: None,
+            ..pause
+        })),
+        Err(failure) => Err(failure),
+    }
+}
 
 /// An answer of GitHub's, its body whole.
 struct Received {
@@ -98,12 +121,18 @@ impl World for Host {
     }
 }
 
+/// What is said of an answer GitHub did not give, whichever way that went:
+/// one trouble of its own or of the network takes several.
+const NO_ANSWER: &str = "GitHub gave no answer: it was not reached, or it has trouble of its own";
+
 /// CYFR's account of a call that did not succeed, in one sentence.
 fn sentence(error: Error) -> String {
     match error {
-        Error::Refused(refusal) | Error::Failed(refusal) => {
+        Error::Refused(refusal) | Error::Failed(refusal)
+            if !["timeout", "http_error", "dns_error"].contains(&refusal.kind.as_str()) =>
+        {
             format!("{} ({})", refusal.message, refusal.kind)
         }
-        Error::Uncertain(operation) => format!("{operation}: its answer was lost"),
+        _ => NO_ANSWER.into(),
     }
 }

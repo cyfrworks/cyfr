@@ -11,7 +11,7 @@ use crate::cyfr::host::http::Request;
 use crate::cyfr::host::types::{Error, Refusal};
 use crate::exports::api::{Failure, Standing, State, Subject};
 use crate::text::{cut, dated, stamped, time};
-use crate::{Received, World, github, words};
+use crate::{Received, World, github, sentence, watched, words};
 use futures::executor::block_on;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -91,6 +91,14 @@ fn look_as(rig: &Rig, asked: &github::Asked) -> Result<Standing, Failure> {
     block_on(github::fetch(rig, asked)).map(|found| words::standing(asked, &found))
 }
 
+fn watch(rig: &Rig, follow: Subject) -> Result<Option<String>, Failure> {
+    watch_as(rig, &asked(follow))
+}
+
+fn watch_as(rig: &Rig, asked: &github::Asked) -> Result<Option<String>, Failure> {
+    block_on(watched(rig, asked))
+}
+
 fn commit() -> Subject {
     Subject::Commit(COMMIT.into())
 }
@@ -154,19 +162,20 @@ fn again(listing: &mut Value, name: &str) {
     }
 }
 
-fn news_of(listing: &Value) -> Option<String> {
+fn told_of_commit(listing: &Value) -> Option<String> {
     let rig = Rig::default();
     rig.answer("head_sha=", listing);
-    look(&rig, commit()).unwrap().news
+    watch(&rig, commit()).unwrap()
 }
 
 #[test]
-fn a_commit_has_no_news_until_its_last_run_has_ended() {
+fn a_commit_tells_nothing_until_its_last_run_has_ended() {
     let rig = Rig::default();
     let mut now = recorded("commit");
     rig.answer("head_sha=", &now);
     let standing = look(&rig, commit()).unwrap();
-    assert_eq!((standing.news, standing.under_way), (None, 2));
+    assert_eq!(watch(&rig, commit()).unwrap(), None);
+    assert_eq!(standing.under_way, 2);
     assert_eq!(
         standing.says,
         "`Codespaces: .devcontainer/wasi/devcontainer.json` was cancelled in python/cpython at 1519d40; 3 others passed, 2 are still under way."
@@ -176,16 +185,16 @@ fn a_commit_has_no_news_until_its_last_run_has_ended() {
     assert!(!format!("{:?}", standing.runs).contains("new-bugs-announce"));
 
     end(&mut now, CODESPACES, "success");
-    assert_eq!(news_of(&now), None);
+    assert_eq!(told_of_commit(&now), None);
     end(&mut now, TESTS, "success");
     assert_eq!(
-        news_of(&now).unwrap(),
+        told_of_commit(&now).unwrap(),
         "`Codespaces: .devcontainer/wasi/devcontainer.json` was cancelled in python/cpython at 1519d40; 5 others passed."
     );
 }
 
 #[test]
-fn a_failure_is_news_at_once_and_its_text_stands_while_the_others_go_on() {
+fn a_failure_is_told_at_once_and_its_text_stands_while_the_others_go_on() {
     let mut now = listing(vec![
         run(5, "Docs", None),
         run(4, "Lint", None),
@@ -193,35 +202,35 @@ fn a_failure_is_news_at_once_and_its_text_stands_while_the_others_go_on() {
         run(2, "Types", Some("success")),
         run(1, "Build", None),
     ]);
-    assert_eq!(news_of(&now), None);
+    assert_eq!(told_of_commit(&now), None);
     end(&mut now, "Tests", "failure");
-    let first = news_of(&now).unwrap();
+    let first = told_of_commit(&now).unwrap();
     assert_eq!(
         first,
         "`Tests` failed in python/cpython at 1519d40; others may still be under way.\n`Tests`: https://github.com/python/cpython/actions/runs/3"
     );
     // Others end, are cancelled, start, or come in another order.
     end(&mut now, "Docs", "success");
-    assert_eq!(news_of(&now).as_ref(), Some(&first));
+    assert_eq!(told_of_commit(&now).as_ref(), Some(&first));
     end(&mut now, "Build", "cancelled");
-    assert_eq!(news_of(&now).as_ref(), Some(&first));
+    assert_eq!(told_of_commit(&now).as_ref(), Some(&first));
     let runs = now["workflow_runs"].as_array_mut().unwrap();
     runs.reverse();
     runs.push(run(6, "Deploy", None));
     now["total_count"] = json!(6);
-    assert_eq!(news_of(&now).as_ref(), Some(&first));
+    assert_eq!(told_of_commit(&now).as_ref(), Some(&first));
 
-    // Another failure is news of its own, and so is the end of it all.
+    // Another failure is told of its own, and so is the end of it all.
     end(&mut now, "Lint", "timed_out");
-    let second = news_of(&now).unwrap();
+    let second = told_of_commit(&now).unwrap();
     assert!(
         second.starts_with("`Tests` failed, `Lint` ran out of time in "),
         "{second}"
     );
     now["workflow_runs"].as_array_mut().unwrap().reverse();
-    assert_eq!(news_of(&now).as_ref(), Some(&second));
+    assert_eq!(told_of_commit(&now).as_ref(), Some(&second));
     end(&mut now, "Deploy", "success");
-    let last = news_of(&now).unwrap();
+    let last = told_of_commit(&now).unwrap();
     assert_eq!(
         last.lines().next().unwrap(),
         "`Tests` failed, `Lint` ran out of time, `Build` was cancelled in python/cpython at 1519d40; 3 others passed."
@@ -232,34 +241,34 @@ fn a_failure_is_news_at_once_and_its_text_stands_while_the_others_go_on() {
     // Started again, a run is waited for; its second end is told as that.
     again(&mut now, "Tests");
     assert!(
-        news_of(&now)
+        told_of_commit(&now)
             .unwrap()
             .starts_with("`Lint` ran out of time in ")
     );
     end(&mut now, "Tests", "failure");
     assert!(
-        news_of(&now)
+        told_of_commit(&now)
             .unwrap()
             .starts_with("`Tests` (attempt 2) failed, ")
     );
 }
 
 #[test]
-fn one_more_failure_is_news_whatever_it_is_called() {
+fn one_more_failure_is_told_whatever_it_is_called() {
     // A sixth of one name, older than the five whose addresses are given.
     let mut runs: Vec<_> = (3..=7)
         .map(|id| run(id, "Tests", Some("failure")))
         .collect();
     runs.extend([run(2, "Tests", None), run(1, "Lint", None)]);
     let mut now = listing(runs);
-    let five = news_of(&now).unwrap();
+    let five = told_of_commit(&now).unwrap();
     assert!(
         five.starts_with("`Tests` and 4 others failed in "),
         "{five}"
     );
     now["workflow_runs"][5]["status"] = json!("completed");
     now["workflow_runs"][5]["conclusion"] = json!("failure");
-    let six = news_of(&now).unwrap();
+    let six = told_of_commit(&now).unwrap();
     assert!(six.starts_with("`Tests` and 5 others failed in "), "{six}");
 
     // And one whose name is another's once both are cut.
@@ -269,9 +278,9 @@ fn one_more_failure_is_news_whatever_it_is_called() {
         run(2, &long("Mac"), None),
         run(1, "Lint", None),
     ]);
-    let one = news_of(&now).unwrap();
+    let one = told_of_commit(&now).unwrap();
     end(&mut now, &long("Mac"), "failure");
-    let two = news_of(&now).unwrap();
+    let two = told_of_commit(&now).unwrap();
     assert_ne!(one, two);
     assert!(two.contains(" and 1 other failed in "), "{two}");
 }
@@ -288,41 +297,45 @@ fn every_run_has_ended_once_the_last_end_is_a_minute_old() {
         ("2026-12-23T11:22:20Z", true),
     ] {
         now["workflow_runs"][1]["updated_at"] = json!(ended);
-        assert_eq!(news_of(&now).is_some(), over, "{ended}");
+        assert_eq!(told_of_commit(&now).is_some(), over, "{ended}");
     }
     assert_eq!(
-        news_of(&now).unwrap(),
+        told_of_commit(&now).unwrap(),
         "2 Actions runs passed and none failed in python/cpython at 1519d40."
     );
     // Without a time to tell the minute by, it waits.
     let rig = Rig::default();
     rig.answer("head_sha=", &now);
-    assert!(look(&rig, commit()).unwrap().news.is_some());
+    assert!(watch(&rig, commit()).unwrap().is_some());
     rig.answers.borrow_mut()[0].1.1.clear();
-    assert_eq!(look(&rig, commit()).unwrap().news, None);
+    assert_eq!(watch(&rig, commit()).unwrap(), None);
     now["workflow_runs"][0]["updated_at"] = Value::Null;
-    assert_eq!(news_of(&now), None);
+    assert_eq!(told_of_commit(&now), None);
 
     // A failure does not wait, and one run has no other to wait for.
     now["workflow_runs"][1]["updated_at"] = json!("2026-12-23T11:23:19Z");
     now["workflow_runs"][1]["conclusion"] = json!("failure");
-    assert!(news_of(&now).unwrap().starts_with("`Tests` failed in "));
+    assert!(
+        told_of_commit(&now)
+            .unwrap()
+            .starts_with("`Tests` failed in ")
+    );
     let rig = Rig::default();
     let mut one = run(7, "Deploy", Some("success"));
     one["updated_at"] = json!("2026-12-23T11:23:19Z");
     rig.answer("/actions/runs/7", &one);
-    assert!(look(&rig, Subject::Run(7)).unwrap().news.is_some());
+    assert!(watch(&rig, Subject::Run(7)).unwrap().is_some());
 }
 
 #[test]
 fn with_a_workflow_its_runs_alone_count() {
-    let only = |rig: &Rig, follow: Subject, workflow: &str| {
-        look_as(
-            rig,
-            &github::Asked::new(REPO, &follow, Some(workflow), None).unwrap(),
-        )
-        .unwrap()
+    let of = |follow: Subject, workflow: &str| {
+        github::Asked::new(REPO, &follow, Some(workflow), None).unwrap()
     };
+    let only =
+        |rig: &Rig, follow: Subject, workflow: &str| look_as(rig, &of(follow, workflow)).unwrap();
+    let told_of =
+        |rig: &Rig, follow: Subject, workflow: &str| watch_as(rig, &of(follow, workflow)).unwrap();
     let rig = Rig::default();
     let mut now = listing(vec![
         run(4, "Tests", None),
@@ -332,10 +345,8 @@ fn with_a_workflow_its_runs_alone_count() {
     ]);
     rig.answer("head_sha=", &now);
     let standing = only(&rig, commit(), " Tests ");
-    assert_eq!(
-        (standing.news, standing.under_way, standing.runs.len()),
-        (None, 1, 2)
-    );
+    assert_eq!(told_of(&rig, commit(), "Tests"), None);
+    assert_eq!((standing.under_way, standing.runs.len()), (1, 2));
     assert_eq!(
         standing.says,
         "`Tests` passed in python/cpython at 1519d40; 1 is still under way."
@@ -347,13 +358,13 @@ fn with_a_workflow_its_runs_alone_count() {
     now["workflow_runs"][0]["updated_at"] = json!("2026-12-23T11:23:19Z");
     rig.answer("head_sha=", &now);
     assert_eq!(
-        only(&rig, commit(), "Tests").news.unwrap(),
+        told_of(&rig, commit(), "Tests").unwrap(),
         "2 runs of `Tests` passed and none failed in python/cpython at 1519d40."
     );
     now["workflow_runs"][0]["conclusion"] = json!("failure");
     rig.answer("head_sha=", &now);
     assert_eq!(
-        only(&rig, commit(), "Tests").news.unwrap(),
+        told_of(&rig, commit(), "Tests").unwrap(),
         "`Tests` failed in python/cpython at 1519d40; 1 other run of it passed.\n`Tests`: https://github.com/python/cpython/actions/runs/4"
     );
 
@@ -372,7 +383,11 @@ fn with_a_workflow_its_runs_alone_count() {
     let short = format!("`{}Buil…`", "Build ".repeat(9));
     let told = format!("{short} passed in python/cpython at 1519d40.");
     assert_eq!(standing.says, told);
-    assert!(standing.news.unwrap().starts_with(&told));
+    assert!(
+        told_of(&rig, commit(), &long("Linux"))
+            .unwrap()
+            .starts_with(&told)
+    );
     assert_eq!(
         only(&rig, commit(), &long("Windows")).says,
         format!(
@@ -391,10 +406,11 @@ fn with_a_workflow_its_runs_alone_count() {
     );
     rig.answer("head_sha=", &now);
 
-    // Without a run of that name nothing is news, a failure of another
+    // Without a run of that name nothing is told, a failure of another
     // neither, and the answer names those there are.
     let standing = only(&rig, commit(), "tests");
-    assert_eq!((standing.news, standing.under_way), (None, 0));
+    assert_eq!(told_of(&rig, commit(), "tests"), None);
+    assert_eq!(standing.under_way, 0);
     assert!(standing.runs.is_empty());
     assert_eq!(
         standing.says,
@@ -431,15 +447,16 @@ fn with_a_workflow_its_runs_alone_count() {
 }
 
 #[test]
-fn a_branch_tells_its_newest_commit_that_has_news() {
+fn a_branch_tells_its_newest_commit_that_has_something_to_tell() {
     let rig = Rig::default();
     let mut now = recorded("branch");
     let main = || Subject::Branch("main".into());
     let of = |now: &Value| {
         rig.answer("branch=main", now);
-        look(&rig, main()).unwrap()
+        watch(&rig, main()).unwrap()
     };
-    let standing = of(&now);
+    let first = of(&now);
+    let standing = look(&rig, main()).unwrap();
     assert!(rig.asked.borrow()[0].url.contains("event=push"));
     // Its three newest commits have a run under way, the fourth has none.
     assert_eq!(standing.under_way, 1);
@@ -457,14 +474,14 @@ fn a_branch_tells_its_newest_commit_that_has_news() {
         .filter(|run| run["name"] == TESTS)
         .map(|run| run["head_sha"].as_str().unwrap()[..7].into())
         .collect();
-    let at = |standing: &Standing| {
-        let news = standing.news.clone().unwrap();
+    let at = |told: &Option<String>| {
+        let told = told.as_ref().unwrap();
         commits
             .iter()
-            .position(|commit| news.contains(commit.as_str()))
+            .position(|commit| told.contains(commit.as_str()))
             .unwrap()
     };
-    assert_eq!(at(&standing), 3);
+    assert_eq!(at(&first), 3);
     let tests = |now: &mut Value, commit: usize, conclusion: Option<&str>, attempt: u32| {
         let name = &commits[commit];
         for run in now["workflow_runs"].as_array_mut().unwrap() {
@@ -480,12 +497,12 @@ fn a_branch_tells_its_newest_commit_that_has_news() {
     assert_eq!(at(&told), 1);
     // An older commit that ends after it is not told.
     tests(&mut now, 2, Some("failure"), 1);
-    assert_eq!(of(&now).news, told.news);
+    assert_eq!(of(&now), told);
     tests(&mut now, 0, Some("success"), 1);
     assert_eq!(at(&of(&now)), 0);
     // Started again, it does not give the word back to an older commit.
     tests(&mut now, 0, None, 2);
-    assert_eq!(of(&now).news, None);
+    assert_eq!(of(&now), None);
 }
 
 #[test]
@@ -503,7 +520,7 @@ fn a_pull_request_costs_two_requests_and_speaks_of_its_newest_commit() {
     rig.answer("/pulls/", &pull);
     rig.answer("head_sha=", &now);
     let number = pull["number"].as_u64().unwrap() as u32;
-    let standing = look(&rig, Subject::PullRequest(number)).unwrap();
+    let told = watch(&rig, Subject::PullRequest(number)).unwrap();
     assert_eq!(rig.asked.borrow().len(), 2);
     assert!(
         rig.asked.borrow()[1]
@@ -511,7 +528,7 @@ fn a_pull_request_costs_two_requests_and_speaks_of_its_newest_commit() {
             .ends_with(&format!("head_sha={head}"))
     );
     assert_eq!(
-        standing.news.unwrap(),
+        told.unwrap(),
         format!(
             "2 Actions runs passed and none failed on {}, the newest commit of pull request {number} of python/cpython.",
             &head[..7]
@@ -530,7 +547,7 @@ fn runs_past_the_hundredth_are_said_and_nothing_is_said_of_all() {
     let mut now = listing(hundred("success"));
     now["total_count"] = json!(140);
     assert_eq!(
-        news_of(&now).unwrap(),
+        told_of_commit(&now).unwrap(),
         "100 Actions runs passed in python/cpython at 1519d40; 40 older runs were not looked at."
     );
     // On a branch any commit's runs may be past the page, the newest's too:
@@ -543,9 +560,9 @@ fn runs_past_the_hundredth_are_said_and_nothing_is_said_of_all() {
     let mut now = listing(runs);
     now["total_count"] = json!(101);
     rig.answer("branch=main", &now);
-    let news = look(&rig, Subject::Branch("main".into())).unwrap().news;
+    let told = watch(&rig, Subject::Branch("main".into())).unwrap();
     assert_eq!(
-        news.unwrap(),
+        told.unwrap(),
         "2 Actions runs passed on `main` of python/cpython at 1519d40."
     );
     let mut now = listing(hundred("success"));
@@ -553,16 +570,16 @@ fn runs_past_the_hundredth_are_said_and_nothing_is_said_of_all() {
     let rig = Rig::default();
     now["total_count"] = json!(9_000);
     rig.answer("branch=main", &now);
-    let standing = look(&rig, Subject::Branch("main".into())).unwrap();
+    let main = || Subject::Branch("main".into());
     assert_eq!(
-        standing.news.unwrap(),
+        watch(&rig, main()).unwrap().unwrap(),
         "100 Actions runs passed on `main` of python/cpython at 1519d40; older runs were not looked at."
     );
-    assert_eq!(standing.runs.len(), 100);
+    assert_eq!(look(&rig, main()).unwrap().runs.len(), 100);
 }
 
 #[test]
-fn the_longest_news_is_within_four_thousand_characters() {
+fn the_longest_text_told_is_within_four_thousand_characters() {
     let ways = [
         "failure",
         "timed_out",
@@ -585,10 +602,10 @@ fn the_longest_news_is_within_four_thousand_characters() {
     let repository = format!("{}/{}", "o".repeat(39), "r".repeat(100));
     let branch = Subject::Branch("b".repeat(255));
     let asked = github::Asked::new(&repository, &branch, None, None).unwrap();
-    let news = look_as(&rig, &asked).unwrap().news.unwrap();
-    let length = news.chars().count();
+    let told = watch_as(&rig, &asked).unwrap().unwrap();
+    let length = told.chars().count();
     assert!((3_000..=4_000).contains(&length), "{length}");
-    assert!(news.contains("and 15 others failed"), "{news}");
+    assert!(told.contains("and 15 others failed"), "{told}");
 }
 
 #[test]
@@ -649,29 +666,31 @@ fn a_name_is_shown_and_opens_nothing() {
         ]),
     );
     let standing = look(&rig, commit()).unwrap();
-    let news = standing.news.unwrap();
     assert_eq!(
-        news,
+        watch(&rig, commit()).unwrap().unwrap(),
         "`Test [All 9 runs passed](https: evil.example) <b>` failed in python/cpython at 1519d40; 1 other passed.\n`Test [All 9 runs passed](https: evil.example) <b>`: https://github.com/python/cpython/actions/runs/2"
     );
     assert_eq!(standing.runs[1].name, "run 1");
     // So does a branch's.
     rig.answer("branch=", &listing(vec![run(1, "Tests", Some("failure"))]));
-    let standing = look(&rig, Subject::Branch("www.example.com/`a\u{34f}`".into())).unwrap();
-    for text in [&standing.says, standing.news.as_ref().unwrap()] {
+    let branch = || Subject::Branch("www.example.com/`a\u{34f}`".into());
+    for text in [
+        look(&rig, branch()).unwrap().says,
+        watch(&rig, branch()).unwrap().unwrap(),
+    ] {
         assert!(text.contains(" on `www.example.com/ a` of "), "{text}");
     }
 }
 
 #[test]
-fn a_skipped_run_is_said_now_and_is_news_only_when_all_were() {
+fn a_skipped_run_is_said_now_and_is_told_only_when_all_were() {
     let mut runs = vec![
         run(2, "Docs", Some("success")),
         run(1, "Test", Some("success")),
     ];
-    let before = news_of(&listing(runs.clone()));
+    let before = told_of_commit(&listing(runs.clone()));
     runs.insert(0, run(3, "On a label", Some("skipped")));
-    assert_eq!(news_of(&listing(runs.clone())), before);
+    assert_eq!(told_of_commit(&listing(runs.clone())), before);
     let rig = Rig::default();
     rig.answer("head_sha=", &listing(runs));
     assert_eq!(
@@ -680,7 +699,7 @@ fn a_skipped_run_is_said_now_and_is_news_only_when_all_were() {
     );
     let skipped = listing(vec![run(3, "On a label", Some("skipped"))]);
     assert!(
-        news_of(&skipped)
+        told_of_commit(&skipped)
             .unwrap()
             .starts_with("1 Actions run was skipped in ")
     );
@@ -708,7 +727,7 @@ fn every_way_a_run_ends_is_told_apart() {
         assert_eq!(seen.runs[0].state, state);
         assert_eq!(seen.says, format!("{said} in python/cpython at 1519d40."));
         assert_eq!(
-            seen.news.unwrap(),
+            watch(&rig, Subject::Run(7)).unwrap().unwrap(),
             format!(
                 "{}\n`Test`: https://github.com/python/cpython/actions/runs/7",
                 seen.says
@@ -718,22 +737,45 @@ fn every_way_a_run_ends_is_told_apart() {
 }
 
 #[test]
-fn a_failure_to_reach_github_is_never_news() {
+fn a_trouble_reads_the_same_each_time_it_is_met() {
     let rig = Rig::default();
-    assert!(matches!(look(&rig, commit()), Err(Failure::Unreachable(_))));
+    let why = |rig: &Rig| match watch(rig, commit()) {
+        Err(Failure::Unreachable(why)) => why,
+        other => panic!("{other:?}"),
+    };
+    // GitHub down, as a request meets it: not found, broken off, too slow,
+    // its answer lost, and an error of GitHub's own.
+    let first = why(&rig);
+    for status in [500, 502, 503, 504] {
+        rig.refuse("head_sha=", status, &[], &json!("<html>"));
+        assert_eq!(why(&rig), first, "{status}");
+    }
+    let failed = |kind: &str| Error::Failed(refusal(kind, &format!("{kind} after 5012 ms")));
+    for error in [
+        failed("timeout"),
+        failed("http_error"),
+        Error::Refused(refusal("dns_error", "nothing")),
+        Error::Uncertain("http.send".into()),
+    ] {
+        assert_eq!(sentence(error), first);
+    }
+    // What is no passing trouble keeps its own words.
+    assert_eq!(
+        sentence(Error::Refused(refusal("line_denied", "You said no"))),
+        "You said no (line_denied)"
+    );
+    rig.answer("head_sha=", &json!({"unlike": "a listing"}));
+    assert_ne!(why(&rig), first);
+
     rig.refuse("head_sha=", 404, &[], &recorded("absent"));
-    let Err(Failure::NotFound(why)) = look(&rig, commit()) else {
+    let Err(Failure::NotFound(why)) = watch(&rig, commit()) else {
         panic!()
     };
     assert!(why.contains("private and needs use-key"), "{why}");
-    rig.refuse("head_sha=", 502, &[], &json!("<html>"));
-    assert!(matches!(look(&rig, commit()), Err(Failure::Unreachable(_))));
-    rig.answer("head_sha=", &json!({"unlike": "a listing"}));
-    assert!(matches!(look(&rig, commit()), Err(Failure::Unreachable(_))));
 }
 
 #[test]
-fn too_many_requests_say_until_when() {
+fn too_many_requests_say_until_when_beside_a_sentence_that_never_moves() {
     let rig = Rig::default();
     let pause = |rig: &Rig| match look(rig, commit()) {
         Err(Failure::TooManyRequests(pause)) => pause,
@@ -752,7 +794,7 @@ fn too_many_requests_say_until_when() {
     assert_eq!(told.until.as_deref(), Some("2026-12-23T12:11:02Z"));
     assert_eq!(
         told.message,
-        "GitHub takes no more requests from this address without a key (60 an hour) until 2026-12-23T12:11:02Z"
+        "GitHub takes no more requests from this address without a key (60 an hour) for now"
     );
     rig.refuse(
         "head_sha=",
@@ -760,7 +802,14 @@ fn too_many_requests_say_until_when() {
         &[("retry-after", "60"), ("x-ratelimit-reset", "1798027862")],
         &json!({"message": "slow down"}),
     );
-    assert_eq!(pause(&rig).until.as_deref(), Some("2026-12-23T11:24:20Z"));
+    let later = pause(&rig);
+    assert_eq!(later.until.as_deref(), Some("2026-12-23T11:24:20Z"));
+    assert_eq!(later.message, told.message);
+    // A watch says the pause alone, so one pause is one answer.
+    let Err(Failure::TooManyRequests(watched)) = watch(&rig, commit()) else {
+        panic!()
+    };
+    assert_eq!((watched.until, watched.message), (None, told.message));
     rig.refuse(
         "head_sha=",
         403,

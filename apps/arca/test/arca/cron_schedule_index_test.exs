@@ -27,6 +27,7 @@ defmodule Arca.CronScheduleIndexTest do
     Map.merge(
       %{
         user_id: "index-test-user",
+        set_by: "person",
         name: name,
         cron_expression: "0 * * * *",
         reference: "r:local.index-test:1.0.0",

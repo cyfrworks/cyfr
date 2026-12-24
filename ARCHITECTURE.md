@@ -22,7 +22,7 @@ CYFR is a home for a person's work with AI and a place to talk with other people
 
 - **Trusted:** the home's own code, with the system layer and the command line that runs its machine; the machine's operator; the platform administrator; the home's store; a person's passkey or guarded device key (§9.3); and the directory, for consistently ordered logs alone, with its account pages, trusted browser code.
 - **Not trusted:** models and their output, reagents and tinctures, untrusted processes, another person's session, another home's word, and anything a guest hands back.
-- **Stated limits.** Fresh confirmation protects against a stolen session, not a compromised administrator. A recovery code, a backup or a session is authority to whoever holds it, and malware on an unlocked device can use its key until it is removed from the account. A private server that cannot reach the directory admits its people on the keys it last read, so a removed key works until it reconnects. The gate decides CYFR's operations: a program harness's own tools run inside its box, bounded by its isolation (§5.7), not by the gate.
+- **Stated limits.** Fresh confirmation protects against a stolen session, not a compromised administrator. A recovery code, a backup or a session is authority to whoever holds it, and malware on an unlocked device can use its key until it is removed from the account. A private server that cannot reach the directory admits its people on the keys it last read, so a removed key works until it reconnects. The gate decides CYFR's operations: a program harness's own tools run inside its box, bounded by its isolation (§5.7).
 - **The trusted computing base** is the control plane, which holds the decrypted credentials; Locus is the process boundary for untrusted code.
 - **Clock trust.** Expiry, leases and freshness are read on the deciding home's clock, and a server's lease on its database's.
 
@@ -94,7 +94,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 ### Opus: execution
 
-- Admission of executions, attempts and accounting, schedules and feeds.
+- Admission of executions, attempts and accounting, schedules, which pass each answer to whoever set them, not how, and feeds.
 - The HostAPI server and the WorkerAPI client, its side of the wires to Locus.
 - Guest storage, guest egress (§5.6), the attached request (§5.5), the lines a guest's calls raise, a guest's ask and output masking.
 - Programs, what runs in a person's space, each with how CYFR talks to it (its terminal, MCP, the brain wire or the browser driver), their sessions and kept folders (`Opus.Programs`).
@@ -163,11 +163,11 @@ Host installs each at boot; the declaring module fails closed without one.
 
 ### 4.3 Events
 
-Topics are declared once in `Cyfr.Bus`, a grantable topic carries discrete facts, and a subscriber that reconnects is admitted afresh. A reaction that must survive a crash starts from an Arca outbox record committed with its source; the bus, or the caller that committed it, only wakes its consumer, which receipts each record once. *Not built yet:* a stream's declared replay.
+Topics are declared once in `Cyfr.Bus`, a grantable topic carries discrete facts, and a subscriber that reconnects is admitted afresh. A reaction that must survive a crash starts from an Arca outbox record committed with its source; the bus, or the caller that committed it, only wakes its consumer, which receipts each record once. A schedule's occurrence is one; its setter's module hands it over. *Not built yet:* a stream's declared replay.
 
 ### 4.4 Transactions across owners
 
-A write two owners must commit together is one Arca transaction. The higher owner's part enters it as a named closure (`verify:` or `also:`), declared by the Arca function that takes it, which touches only its owner's rows, calls no network and publishes nothing. Arca owns the transaction and never names the owner. Broadcast follows the commit, by the caller, and a fenced write keeps its fence inside the same transaction.
+A write two owners must commit together is one Arca transaction. The higher owner's part enters it as a named closure (`verify:` or `also:`), declared by the Arca function that takes it, which touches only its owner's rows, calls no network and publishes nothing. Arca never names the owner. Broadcast follows the commit, by the caller, and a fenced write keeps its fence inside the same transaction.
 
 ### 4.5 Errors and words
 
@@ -244,7 +244,7 @@ Each admitted guest's effects are fenced against its durable attempt generation.
 
 ### 6.6 Revocation bounds
 
-A standing or credential change reaches a new admission at once, and an open stream or page ends at its next revalidation.
+A standing or credential change reaches a new admission at once, an open stream or page at its next revalidation.
 
 ### 6.7 Schema
 
@@ -265,7 +265,7 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 
 Prism is one screen: tinctures in frames, over them CYFR's own system layer.
 
-- **The system layer** alone presents what CYFR asks of the person, drawing every line, confirmation, frame's request, reagent's question and page's yes or no (`PrismWeb.SystemLayer`). A program's own question is its person's alone to answer, in its thread, and authorises nothing of CYFR's.
+- **The system layer** alone presents what CYFR asks of the person, drawing every line, confirmation, frame's request, reagent's question, schedule's answer and page's yes or no (`PrismWeb.SystemLayer`). A program's own question is its person's alone to answer, in its thread, and authorises nothing of CYFR's.
 - **A frame performs nothing itself.** Prism opens every frame in the sandbox Compendium's tincture rules derive, reaching data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). An app's ask runs as the person once they approve its exact preview. A canvas asks for nothing; its thread is its credential row's, never the frame's, and its card acts run unasked as the person, under their session's origin, held to its declared acts and published cards, reaching Aqua in the server's voice; a shared thread's canvas is that thread's copy, reading its cards, state and tells alone. A frame's state is kept by key for what the frame is bound to, its thread or its tincture, and a write lands only at the revision its writer read; CYFR's fixed rules decide every write (`Arca.FrameState`). Aqua's playground page reaches no data or shell. A frame's page reaches CYFR alone; its tincture reaches the outside only through a reagent it names.
 - **The layout** is the person's, stored by Arca, changed only through the gate's `layout` operation.
 
@@ -282,7 +282,7 @@ Prism is one screen: tinctures in frames, over them CYFR's own system layer.
 
 ### 9.1 Identity
 
-A person has one account: an identifier and a log of public keys that only the account's own keys extend, ordered by one directory outside every home (`Prima.Identity`), cyfr.run's by default or an operator's, with its name registry and account pages. Every key lives only on the person's devices and in their recovery codes, and no home holds a key of anyone's. A home admits accounts by identifier, where a name is optional, and holds its own membership, never written at the directory. *Not built yet:* delegated work between homes, and the mail transport an emailed invitation needs.
+A person has one account: an identifier and a log of public keys that only the account's own keys extend, ordered by one directory outside every home (`Prima.Identity`), cyfr.run's by default or an operator's, with its name registry and account pages. Every key lives only on the person's devices and in their recovery codes, never at a home. A home admits accounts by identifier, where a name is optional, and holds its own membership, never written at the directory. *Not built yet:* delegated work between homes, and the mail transport an emailed invitation needs.
 
 ### 9.2 Joining a home that is not your own
 
@@ -298,14 +298,14 @@ People talk in a hub's shared threads (§8), each from their own athanor there; 
 
 ## 10. Answers
 
-Work runs unattended on what its manifest declares and what its person answered always; a person is asked about each guarded call no answer covers, and about what a reagent asks. An answer says what a caller may reach through a reagent, never who may start it: a run keeps its principal, and its card goes to the person it is answered by, whatever started it. A standing answer adds no reach beyond the manifest and never stands in for a fresh confirmation.
+Work runs unattended on what its manifest declares and what its person answered always; a person is asked about any other guarded call, and what a reagent asks. An answer says what a caller may reach through a reagent, never who may start it: a run keeps its principal, and its card goes to the person it is answered by, whatever started it. A standing answer adds no reach beyond the manifest and never stands in for a fresh confirmation.
 
 ## 11. Memory
 
-*Not built yet:* Memory, the assistant's account of what happened, what is known and what is worth repeating, captured from the outbox (§4.3), published fenced (§6.3) and stored by Arca. Its seams: capture is durable before it is fast, and an answer needs access to every athanor it draws on.
+*Not built yet:* Memory, the assistant's account of what happened, is known and is worth repeating, captured from the outbox (§4.3), published fenced (§6.3) and stored by Arca. Its seams: capture is durable before it is fast, and an answer needs access to every athanor it draws on.
 
 ## 12. How the architecture is held
 
-Edges between applications are Mix dependencies. Edges inside `arca`, `sanctum` and `cyfr` are Boundary declarations, which the compiler checks in every build but the test's. The rest is a roster of `Cyfr.Boundaries`, each row with its reason, held by scans of the source and the compiled modules. Seam tests hold actor-first arguments, the markers and the security-read seam. Drift tests hold every derived view to its owner. One set of examples generated from the operation catalog runs through every caller to its owner, comparing what arrived, where it was refused and what it returned, and each owner's tests hold its real answers to their declarations. One vector file per protocol two languages implement is read by a test on every side, and containment suites run the shipped image in each role.
+Edges between applications are Mix dependencies. Edges inside `arca`, `sanctum` and `cyfr` are Boundary declarations, which the compiler checks in every build but the test's. The rest is a roster of `Cyfr.Boundaries`, each row with its reason, held by scans of the source and the compiled modules. Seam tests hold actor-first arguments, the markers and the security-read seam. Drift tests hold every derived view to its owner. One set of examples generated from the operation catalog runs through every caller to its owner, comparing what arrived, where it was refused and what it returned, and each owner's tests hold its real answers to their declarations. One vector file per protocol two languages implement is tested on every side, and containment suites run the shipped image in each role.
 
 A change to a principle, a layer edge, a port, a channel or an invariant two or more parts keep changes this document with it.

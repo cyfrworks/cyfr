@@ -303,8 +303,9 @@ defmodule Aqua.Prompt do
                    "room as Aqua's turn, which hands the job back to whoever set it. In a daily " <>
                    "thread a wake due another day fires in that day's thread, so its line carries " <>
                    "what the job needs. To hear of something elsewhere that takes long, such as a " <>
-                   "build on a server, schedule a reagent whose answer has `news`, with `wake` " <>
-                   "true: it wakes this room only when there is some.\n" <>
+                   "build on a server, schedule a reagent that looks: what each run answers " <>
+                   "comes to this room as a turn, and an empty answer, or the same as the last " <>
+                   "one, sends nothing. `quiet` true keeps the answers with the runs.\n" <>
                    "- An app you make to be shared keeps its data in its own state, never in a " <>
                    "chat's: a visitor reads the owner's state, and a chat's state is its " <>
                    "canvas's alone.\n" <>
@@ -575,7 +576,7 @@ defmodule Aqua.Prompt do
         "you know the answer, or else give the person your recommendation in one line and " <>
         "end your turn, and when they answer, hand their words to that member with " <>
         "`crew.ask`, as they are. When the person must decide a member's question, ask them " <>
-        "yourself, and you may offer its choices as your own. A schedule's line or news that opens " <>
+        "yourself, and you may offer its choices as your own. A schedule's line or answer that opens " <>
         "with \"<member> set this schedule:\" is that member's wake: hand it to that member " <>
         "with `crew.ask`, its text as the task.\n",
       Enum.map(members, fn member ->

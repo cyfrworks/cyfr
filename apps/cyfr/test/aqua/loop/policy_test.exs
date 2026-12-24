@@ -461,4 +461,19 @@ defmodule Aqua.Loop.PolicyTest do
       assert Policy.answer_of(resolve!(name, args)) == class, name
     end
   end
+
+  test "CYFR's own answer holds words from outside where its operation declares them, or where it is none it declares" do
+    for {name, entry} <- [
+          {"schedule.get", "schedule"},
+          {"thread.search", "results"},
+          {"share.offered", "offers"}
+        ] do
+      [tool, action] = String.split(name, ".")
+      call = resolve!(name, %{})
+      answer = &Prima.Operation.example_answer(operation(tool, action), entry, &1)
+      assert Policy.outside?(call, answer.(:full)), name
+      refute Policy.outside?(call, answer.(:least)), name
+      assert Policy.outside?(call, Map.put(answer.(:least), :undeclared, "x")), name
+    end
+  end
 end

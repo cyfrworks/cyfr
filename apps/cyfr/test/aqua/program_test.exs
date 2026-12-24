@@ -409,7 +409,7 @@ defmodule Aqua.ProgramTest do
         "person's word for that one act: nothing but this instruction stops you. Read " <>
         "the `cyfr:browser` scroll before you use the browser.\n" <>
         "- A program on the Programs page, such as `gh`, is a command CYFR runs for you: `program.list` names them, `program.start` runs one with the words after its command and answers what it printed, `program.wait` waits for more and `program.read` reads it again from the `next` an answer gave, `program.send` types on it, and `program.stop` stops it once you have what you need. A run ends with your turn, so wait on it with `program.wait` as long as it takes, and answer when it has ended. To wait for a time, call `aqua.wait` with `until`. A message that arrives ends a wait early.\n" <>
-        "- To be woken later, make a schedule with `schedule.create` that says when and for what: a line for Aqua (`reference` `agent:local.aqua`, `input` `{\"line\": text}`) at one time (`at`) or by `cron_expression`. It fires in this room as Aqua's turn, which hands the job back to whoever set it. In a daily thread a wake due another day fires in that day's thread, so its line carries what the job needs. To hear of something elsewhere that takes long, such as a build on a server, schedule a reagent whose answer has `news`, with `wake` true: it wakes this room only when there is some.\n" <>
+        "- To be woken later, make a schedule with `schedule.create` that says when and for what: a line for Aqua (`reference` `agent:local.aqua`, `input` `{\"line\": text}`) at one time (`at`) or by `cron_expression`. It fires in this room as Aqua's turn, which hands the job back to whoever set it. In a daily thread a wake due another day fires in that day's thread, so its line carries what the job needs. To hear of something elsewhere that takes long, such as a build on a server, schedule a reagent that looks: what each run answers comes to this room as a turn, and an empty answer, or the same as the last one, sends nothing. `quiet` true keeps the answers with the runs.\n" <>
         "- An app you make to be shared keeps its data in its own state, never in a chat's: a visitor reads the owner's state, and a chat's state is its canvas's alone.\n" <>
         "- A call that fails: read " <>
         "why, adjust and try once more, never the same failing call twice. " <>
@@ -8443,7 +8443,7 @@ defmodule Aqua.ProgramTest do
       completed!(ctx, own.id)
     end
 
-    test "holds back no news of a schedule's while its work runs on, and is not ended by it",
+    test "holds back no answer of a schedule's while its work runs on, and is not ended by it",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       _first = left_running!(ctx, thread, row, fake)
       flush_sessions()
@@ -8451,18 +8451,26 @@ defmodule Aqua.ProgramTest do
       {:ok, %{id: watch}} =
         Arca.CronSchedule.create(Sanctum.Context.actor(ctx), %{
           user_id: ctx.user_id,
+          set_by: "agent:aqua",
           name: "watch",
           cron_expression: "0 * * * *",
           reference: "r:local.test:1.0.0",
           resolved_reference: "r:local.test:1.0.0",
-          wake: true,
           by_person: true,
           cap: 1_000
         })
 
-      Arca.Repo.update_all(from(s in Arca.Schemas.CronSchedule, where: s.id == ^watch),
-        set: [news: "red on main"]
-      )
+      ended =
+        Arca.Repo.insert!(%Arca.Schemas.ScheduleOccurrence{
+          id: "occ_watch",
+          athanor_id: ctx.athanor_id,
+          schedule_id: watch,
+          scheduled_for: DateTime.utc_now(),
+          claimed_at: DateTime.utc_now(),
+          ended_at: DateTime.utc_now(),
+          state: "completed",
+          handover: "waiting"
+        })
 
       assert {:ok, %{admitted: :turn, turn_id: woken}} =
                Aqua.Runner.send_message(
@@ -8470,8 +8478,15 @@ defmodule Aqua.ProgramTest do
                  thread.id,
                  "red on main",
                  :no_chat,
-                 news: %{schedule_id: watch, text: "red on main"},
-                 payload: %{"schedule" => %{"id" => watch, "name" => "watch", "news" => true}}
+                 schedule_end: ended.id,
+                 payload: %{
+                   "schedule" => %{
+                     "id" => watch,
+                     "name" => "watch",
+                     "maker" => "aqua",
+                     "ended" => "answer"
+                   }
+                 }
                )
 
       assert %{"t" => "work", "work" => ^woken} = accept_next!(fake, row)

@@ -56,6 +56,7 @@ defmodule Opus.Schedules.StoppedAtQuestionTest do
     {:ok, %{id: id}} =
       Arca.CronSchedule.create(actor, %{
         user_id: ctx.user_id,
+        set_by: "person",
         athanor_id: ctx.athanor_id,
         name: "stopped-at-question",
         cron_expression: Cyfr.Test.Cron.hourly_away(),

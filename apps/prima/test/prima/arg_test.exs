@@ -241,4 +241,39 @@ defmodule Prima.ArgTest do
     assert Arg.check(Arg.new("any", :json), [1, nil, "x"]) == nil
     assert Arg.check(Arg.new("text", :string, enum: ["a"]), "b") =~ "not an allowed value"
   end
+
+  test "an answer holds words from outside where a field declared so is neither null nor false, or where nothing declares it" do
+    said = Arg.new("said", :string, required: true, nullable: true, outside: true)
+    row = Arg.new(nil, {:record, [Arg.new("id", :string, required: true), said]})
+
+    entries = [
+      Arg.new("one", {:record, [Arg.new("row", row.type, required: true)]}),
+      Arg.new("page", {:record, [Arg.new("rows", {:array, row}, required: true)]}),
+      Arg.new("by_id", {:record, [Arg.new("by", {:map, row}, required: true)]}),
+      Arg.new("flagged", {:record, [Arg.new("told", :boolean, required: true, outside: true)]})
+    ]
+
+    own = %{id: "a", said: nil}
+    failed = %{id: "b", said: "the upstream said no"}
+
+    for {answer, outside?} <- [
+          {%{row: own}, false},
+          {%{row: failed}, true},
+          {%{rows: []}, false},
+          {%{rows: [own, own]}, false},
+          {%{rows: [own, failed]}, true},
+          {%{by: %{"k" => own}}, false},
+          {%{by: %{"k" => failed}}, true},
+          {%{told: false}, false},
+          {%{told: true}, true},
+          # Of no entry: a field more, one less, another shape, no JSON.
+          {%{row: Map.put(own, :more, "x")}, true},
+          {%{row: %{id: "a"}}, true},
+          {"text", true},
+          {%{row: self()}, true}
+        ],
+        do: assert(Arg.outside?(entries, answer) == outside?, inspect(answer))
+
+    assert Arg.outside?([], own)
+  end
 end

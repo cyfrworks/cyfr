@@ -3,10 +3,11 @@
 
 defmodule Aqua.ScheduleTurns do
   @moduledoc """
-  A schedule that holds a line for Aqua: each of its fires becomes a turn
-  of Aqua, as the schedule's person, in the workspace thread the schedule
-  names, or else in their daily thread current when it fires. No thread
-  is made for a schedule.
+  What a schedule says to Aqua, each a turn of Aqua as the schedule's
+  person, in the workspace thread the schedule names, or else in their
+  daily thread current then: a line for Aqua, at each fire, and, of a
+  reagent's schedule an agent set, what each run came to. No thread is made
+  for a schedule.
 
   ## Who can make, change and fire one
 
@@ -51,18 +52,19 @@ defmodule Aqua.ScheduleTurns do
   occurrence, and its start records the fire's decision and starts the
   occurrence (`Aqua.Loop`).
 
-  ## News
+  ## What a run came to
 
-  What a reagent's schedule found waits on its row
-  (`Arca.CronSchedule.waiting_news/1`), and each drain sends it as it sends
-  a line: the same person, origin, thread and chat, with no occurrence,
-  since the run that found it ended. The message is accepted only while
-  that text still waits, and holds it as told
-  (`Arca.CronSchedule.told!/2`), so a delete, an edit or newer news that
-  came first wins and no text is told twice. The run's end that left it and
-  the thread's runner, once a thread too busy for it is at rest, wake this
-  consumer. Refused for good, it is said on its schedule
-  (`Opus.schedule_news_refused/4`); refused otherwise, it waits.
+  The end of a run waits on its occurrence for the agent that set the
+  schedule (`Arca.ScheduleOccurrences.waiting_for_agents/1`), and each drain
+  hands it over as it sends a line: the same person, origin, thread and
+  chat, with no occurrence to start, since that run ended. The words are
+  this module's (`told/2`): the answer as text, cut at 4,000 characters,
+  read from the run that gave it. The message is accepted only while that
+  end still waits, and takes it (`Arca.ScheduleOccurrences.handed!/2`), so a
+  delete, an edit or a newer end that came first wins and none is handed
+  twice. The end itself and the thread's runner, once a thread too busy for
+  it is at rest, wake this consumer. Refused for good, it is said on its
+  occurrence (`Opus.schedule_end_refused/4`); refused otherwise, it waits.
 
   ## Which thread
 
@@ -135,7 +137,11 @@ defmodule Aqua.ScheduleTurns do
     :message_too_long
   ]
 
-  @typedoc "What became of one claim, or of one schedule's news, in a drain."
+  # The longest answer handed over, in characters, before the line that
+  # says it was cut.
+  @max_answer 4000
+
+  @typedoc "What became of one claim, or of one run's end, in a drain."
   @type outcome :: :sent | :waiting | :moved | {:ended, String.t()} | {:wait, term()}
 
   @doc false
@@ -198,17 +204,18 @@ defmodule Aqua.ScheduleTurns do
 
   @doc """
   Start or end every claim `instance`'s opening holds of an Aqua line,
-  oldest due first, and then send the news that waits, while it is the one
-  that acts (`Arca.ControlPlane.owner?/2`, read at each drain). Answers
-  each occurrence's outcome by its id, and each news's by its schedule's;
+  oldest due first, and then hand over the ends that wait, while it is the
+  one that acts (`Arca.ControlPlane.owner?/2`, read at each drain). Answers
+  each occurrence's outcome by its id;
   nothing for an opening that does not act. Never raises.
   """
   @spec drain(Prima.Instance.t()) :: %{String.t() => outcome()}
   def drain(%Prima.Instance{activation: activation} = instance) do
     with true <- Arca.ControlPlane.owner?(instance, activation),
          {:ok, claims} <- Arca.CronSchedule.aqua_claims(instance, activation),
-         {:ok, news} <- Arca.CronSchedule.waiting_news(instance) do
-      Map.new(claims ++ news, &{&1.id, guarded(instance, &1)})
+         {:ok, ends} <- Arca.ScheduleOccurrences.waiting_for_agents(instance) do
+      Map.new(claims, &{&1.id, guarded(&1, fn -> work(instance, &1) end)})
+      |> Map.merge(Map.new(ends, &{&1.id, guarded(&1, fn -> hand_over(instance, &1) end)}))
     else
       false ->
         %{}
@@ -232,10 +239,10 @@ defmodule Aqua.ScheduleTurns do
 
   # ---- one claim --------------------------------------------------------------
 
-  # A claim or news that raises waits for the next drain, and keeps none of
-  # the others from theirs.
-  defp guarded(instance, claim) do
-    work(instance, claim)
+  # A claim or an end that raises waits for the next drain, and keeps none
+  # of the others from theirs.
+  defp guarded(claim, work) do
+    work.()
   catch
     kind, reason ->
       Logger.warning(
@@ -244,33 +251,6 @@ defmodule Aqua.ScheduleTurns do
       )
 
       {:wait, :crashed}
-  end
-
-  # A schedule's news: the row's text is the news alone; who set the
-  # schedule and which it is stand in its payload (`Aqua.Reader`).
-  defp work(instance, %{news: text} = schedule) do
-    actor = Prima.Actor.in_athanor(instance, schedule.athanor_id)
-
-    named = %{
-      "id" => schedule.id,
-      "name" => schedule.name,
-      "maker" => schedule.maker,
-      "news" => true
-    }
-
-    with {:ok, ctx} <- person(instance, schedule),
-         {:ok, thread_id} <- thread_now(ctx, schedule),
-         {:ok, _accepted} <-
-           send_for(ctx, schedule, thread_id, text,
-             news: %{schedule_id: schedule.id, text: text},
-             payload: %{"schedule" => named}
-           ) do
-      Opus.schedule_news_told(actor, schedule.id)
-      :sent
-    else
-      {:error, :news_moved} -> :moved
-      {:error, reason} -> news_refused(actor, schedule, reason)
-    end
   end
 
   defp work(instance, claim) do
@@ -289,13 +269,60 @@ defmodule Aqua.ScheduleTurns do
     end
   end
 
-  defp news_refused(actor, schedule, reason) do
+  # ---- one run's end -----------------------------------------------------------
+
+  # The row's text is what the run came to alone; who set the schedule, which
+  # it is and how the run ended stand in its payload (`Aqua.Reader`).
+  defp hand_over(instance, ended) do
+    actor = Prima.Actor.in_athanor(instance, ended.athanor_id)
+
+    with {:ok, came_to} <- Opus.schedule_answer(actor, ended),
+         {how, text} = told(came_to, ended.execution_id),
+         {:ok, ctx} <- person(instance, ended),
+         {:ok, thread_id} <- thread_now(ctx, ended),
+         {:ok, _accepted} <-
+           send_for(ctx, ended, thread_id, text,
+             schedule_end: ended.id,
+             payload: %{
+               "schedule" => %{
+                 "id" => ended.schedule_id,
+                 "name" => ended.name,
+                 "maker" => ended.maker,
+                 "ended" => how
+               }
+             }
+           ) do
+      Opus.schedule_end_handed(actor, ended.schedule_id)
+      :sent
+    else
+      {:error, :end_moved} -> :moved
+      {:error, reason} -> end_refused(actor, ended, reason)
+    end
+  end
+
+  defp told({:answer, _value} = answer, run), do: {"answer", cut(answer, run)}
+  defp told({:error_answer, _error} = error, run), do: {"error", cut(error, run)}
+  defp told(none, run), do: {"failed", cut(none, run)}
+
+  defp cut(came_to, run) do
+    text = Opus.schedule_answer_text(came_to)
+
+    if String.length(text) > @max_answer,
+      do:
+        String.slice(text, 0, @max_answer) <>
+          "\n\n[Cut here: the answer is longer. The person can read the whole of it in the run " <>
+          "#{run}, on their Executions page.]",
+      else: text
+  end
+
+  defp end_refused(actor, ended, reason) do
     with {:ok, said} <- for_good(reason),
-         :ok <- Opus.schedule_news_refused(actor, schedule.id, schedule.news, said) do
+         said = "Aqua was not told how its last run ended: " <> said,
+         :ok <- Opus.schedule_end_refused(actor, ended.schedule_id, ended.id, said) do
       {:ended, said}
     else
       :may_pass -> {:wait, reason}
-      {:error, :news_moved} -> :moved
+      {:error, :end_moved} -> :moved
       {:error, unsaid} -> {:wait, unsaid}
     end
   end

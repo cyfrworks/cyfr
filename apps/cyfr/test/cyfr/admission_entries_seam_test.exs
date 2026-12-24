@@ -596,6 +596,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     {:ok, _schedule} =
       Arca.CronSchedule.create(Sanctum.Context.actor(ctx), %{
         user_id: ctx.user_id,
+        set_by: "person",
         athanor_id: ctx.athanor_id,
         name: unique("seam-schedule"),
         # Its next turn is far off: at the top of an hour the clock would fire it again.

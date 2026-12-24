@@ -577,13 +577,13 @@ defmodule Aqua.Runner do
   caller passes it: the console and the thread tool build their options
   by name.
 
-  `Aqua.ScheduleTurns` sends what a schedule's reagent found with `:news`
-  (`%{schedule_id, text}`), as the schedule's line is sent but for the
-  occurrence, which ended; it is held as told in the acceptance
-  (`Arca.CronSchedule.told!/2`). It opens a turn only where no turn runs or
+  `Aqua.ScheduleTurns` hands over what a schedule's run came to with
+  `:schedule_end` (its occurrence's id), as the schedule's line is sent but
+  for the occurrence to start; the acceptance takes it
+  (`Arca.ScheduleOccurrences.handed!/2`). It opens a turn only where no turn runs or
   waits and the thread's program began nothing by itself; anywhere else it
   is refused `:busy`, and its sender hears once the thread is at rest, so
-  what waits is the newest news and never a turn that holds an older one.
+  what waits is the newest end and never a turn that holds an older one.
   """
   @spec send_message(Context.t(), String.t(), String.t(), Tape.reach(), keyword()) ::
           {:ok, send_result()} | {:error, term()}
@@ -914,9 +914,9 @@ defmodule Aqua.Runner do
           idle_ref: nil,
           # A page's calls waiting to become steps, oldest first.
           pages: [],
-          # Whether news was refused here while a turn ran or waited: its
+          # Whether a schedule's end was refused here while a turn ran or waited: its
           # sender hears once none does (`touch/1`).
-          news_waits: false,
+          end_waits: false,
           # Every page's call handed here and not yet answered: its
           # request => the browser's person, whom the answer goes to, and
           # the monitor of the browser that holds its request.
@@ -1041,8 +1041,8 @@ defmodule Aqua.Runner do
       opened_before?(state, ctx, opts) ->
         accept_turn(state, ctx, name, text, opts)
 
-      Keyword.has_key?(opts, :news) and at_work?(state) ->
-        {:reply, {:error, :busy}, %{state | news_waits: true}}
+      Keyword.has_key?(opts, :schedule_end) and at_work?(state) ->
+        {:reply, {:error, :busy}, %{state | end_waits: true}}
 
       # A schedule's fire and an opening are each a turn of their own,
       # never a steer of another.
@@ -1303,7 +1303,7 @@ defmodule Aqua.Runner do
   end
 
   # A person's line is theirs; anything an agent sends is the agent's; a
-  # schedule's line or news, sent for its person, and any other the server writes
+  # schedule's line or run's end, sent for its person, and any other the server writes
   # for them (`servers?/1`) are in the server's voice.
   defp message(ctx, text, opts, addressee) do
     sent_by = Keyword.get(opts, :sent_by, Admission.person())
@@ -1324,7 +1324,7 @@ defmodule Aqua.Runner do
 
   defp author(ctx, sent_by, opts) do
     cond do
-      Enum.any?([:schedule, :news], &Keyword.has_key?(opts, &1)) or servers?(opts) ->
+      Enum.any?([:schedule, :schedule_end], &Keyword.has_key?(opts, &1)) or servers?(opts) ->
         Prima.Author.system()
 
       sent_by == Admission.person() ->
@@ -1365,7 +1365,7 @@ defmodule Aqua.Runner do
     attrs
     |> put_present(:standing, Keyword.get(opts, :standing))
     |> put_present(:receipt, Keyword.get(opts, :receipt))
-    |> put_present(:news, Keyword.get(opts, :news))
+    |> put_present(:schedule_end, Keyword.get(opts, :schedule_end))
     |> put_present(:claim, Keyword.get(opts, :claim))
     |> put_present(:answers, opts |> Keyword.get(:reply) |> answers())
     |> put_present(:reply_address, opts |> Keyword.get(:request) |> reply_address())
@@ -2688,16 +2688,16 @@ defmodule Aqua.Runner do
   defp broadcast(state, kind, data), do: Tape.announce(state.ctx, state.id, kind, data)
 
   # Every act here ends in this, so it is where the thread is seen to have
-  # come to rest, whatever brought it there: news refused meanwhile can be
-  # told, and its sender is woken to look.
-  defp touch(%{news_waits: true} = state) do
+  # come to rest, whatever brought it there: an end refused meanwhile can be
+  # handed over, and its sender is woken to look.
+  defp touch(%{end_waits: true} = state) do
     if at_work?(state) do
       idle_later(state)
     else
       due = state.ctx |> Context.actor() |> ScheduleTurnDue.new()
       _ = Cyfr.Bus.broadcast_global(state.instance, Cyfr.Bus.schedule_turns(), due)
 
-      idle_later(%{state | news_waits: false})
+      idle_later(%{state | end_waits: false})
     end
   end
 

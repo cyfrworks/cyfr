@@ -25,6 +25,7 @@ defmodule Cyfr.Bus.Attention do
     :question,
     :failed_run,
     :failed_schedule,
+    :schedule_answer,
     :file_offer,
     :removed
   ]
@@ -40,6 +41,7 @@ defmodule Cyfr.Bus.Attention do
           | :question
           | :failed_run
           | :failed_schedule
+          | :schedule_answer
           | :file_offer
           | :removed
 

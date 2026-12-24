@@ -21,7 +21,8 @@ defmodule Cyfr.Providers.Attention do
   | `confirmation` | the person's open confirmation of a sensitive change | its ref | the title its operation's words give it (`Prima.Operation`), "Add the program", or the operation's name if it declares none | opened | opened; confirmed, consumed, cancelled, voided or expired |
   | `question` | a reagent's open question to the person before an action (`Sanctum.Questions`) | its ref | the reagent's name and the action's title: "<name> wants to <title>" | opened | opened; answered, expired, or withdrawn with its run |
   | `failed_run` | the newest failed top-level run of a reference the person ran, that no later run of it ended after | the reference | the reference | its end | failed; the reference's next top-level run's end |
-  | `failed_schedule` | a schedule of the person whose latest ended occurrence failed or is uncertain, or whose news was told nobody | the schedule | its name | that occurrence's due time | failed; its next completed run, its next news told or an edit that drops it, or its deletion |
+  | `failed_schedule` | a schedule of the person whose latest ended occurrence failed or is uncertain, unless that end waits for them as a `schedule_answer`, or an end of whose Aqua could not be told | the schedule | its name | that occurrence's due time | failed; its next completed run, an edit that drops an end untold, or its deletion |
+  | `schedule_answer` | how a run ended of a schedule the person set, waiting on its occurrence for them (`Arca.ScheduleOccurrences`) | the schedule | its name | the run's end | the run's end, a newer one in its place; closed by the person, an edit that drops it, or its deletion |
   | `file_offer` | an offer to the person, offered and unexpired | the offer | its first file's name | made | offered; accepted, declined, withdrawn or expired |
 
   A failed run is one item per reference, its `id` the exact reference the
@@ -45,8 +46,9 @@ defmodule Cyfr.Providers.Attention do
   spelling: `{kind: "page", page, ref}` for where Prism shows it, each a
   Dashboard page a canvas opens with `settings` (`executions`,
   `schedules` and `files`), and the record there (a run, a schedule or
-  an offer), or `{kind: "ref", page: nil, ref}` for a confirmation and a
-  question, which the system layer presents wherever the person is, and
+  an offer), or `{kind: "ref", page: nil, ref}` for a confirmation, a
+  question and what a schedule's run answered (its occurrence), which the
+  system layer presents wherever the person is, and
   for a request, which the system layer presents above the frame that
   asked. No field carries a message, a credential, a diagnostic sentence
   or a person's identifier.
@@ -133,7 +135,7 @@ defmodule Cyfr.Providers.Attention do
          {:ok, questions} <- Sanctum.Questions.waiting(ctx),
          {:ok, offers} <- if(own?, do: offers(actor, now, []), else: {:ok, []}),
          {:ok, runs} <- runs(actor, holder, limit: @failed_runs),
-         {:ok, schedules} <- schedules(actor, holder, []) do
+         {:ok, schedules} <- schedule_waits(actor, holder) do
       items =
         Enum.map(confirmations, &confirmation/1) ++
           Enum.map(questions, &question/1) ++
@@ -179,12 +181,14 @@ defmodule Cyfr.Providers.Attention do
       when is_binary(user_id) and is_binary(reference),
       do: runs(actor, user_id, reference: reference, limit: 1)
 
-  @doc "The schedule `schedule_id` of `user_id` in the actor's athanor, while it is failing."
-  @spec failed_schedule(Prima.Actor.t(), String.t(), String.t()) ::
-          {:ok, [item()]} | {:error, term()}
-  def failed_schedule(%Prima.Actor{} = actor, user_id, schedule_id)
+  @doc """
+  What waits for `user_id` of the schedule `schedule_id` in the actor's
+  athanor: how its run ended, or that it is failing, never both.
+  """
+  @spec schedule(Prima.Actor.t(), String.t(), String.t()) :: {:ok, [item()]} | {:error, term()}
+  def schedule(%Prima.Actor{} = actor, user_id, schedule_id)
       when is_binary(user_id) and is_binary(schedule_id),
-      do: schedules(actor, user_id, schedule_id: schedule_id)
+      do: schedule_waits(actor, user_id, schedule_id: schedule_id)
 
   @doc """
   An open confirmation's item, from its `ref`, `operation` and `opened_at`
@@ -262,12 +266,23 @@ defmodule Cyfr.Providers.Attention do
     end
   end
 
-  defp schedules(actor, user_id, opts) do
-    with {:ok, rows} <- Arca.ScheduleOccurrences.failing(actor, user_id, opts) do
+  # One item a schedule, keyed by its id: an end that waits stands for it.
+  defp schedule_waits(actor, user_id, opts \\ []) do
+    with {:ok, ended} <- Arca.ScheduleOccurrences.waiting_for_person(actor, user_id, opts),
+         {:ok, failing} <- Arca.ScheduleOccurrences.failing(actor, user_id, opts) do
+      answers =
+        for row <- ended do
+          to = %{kind: "ref", page: nil, ref: row.id}
+          item(:schedule_answer, row.schedule_id, row.name, row.ended_at, to)
+        end
+
+      told = MapSet.new(ended, & &1.schedule_id)
+
       {:ok,
-       for row <- rows do
-         item(:failed_schedule, row.id, row.name, row.scheduled_for, page("schedules", row.id))
-       end}
+       answers ++
+         for row <- failing, row.id not in told do
+           item(:failed_schedule, row.id, row.name, row.scheduled_for, page("schedules", row.id))
+         end}
     end
   end
 

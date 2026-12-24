@@ -141,9 +141,9 @@ defmodule Aqua.Loop do
   # A turn's schedule of a reagent: what the Schedules form holds, and the
   # answer once it is offered (`schedule_form/2`).
   @aqua_line Arca.CronSchedule.aqua_line()
-  @schedule_form_args ~w(name cron_expression reference input wake missed_runs catch_up_limit)
+  @schedule_form_args ~w(name cron_expression reference input quiet missed_runs catch_up_limit)
   @schedule_form_holds "The person's Schedules form holds name, cron_expression, reference, " <>
-                         "input {\"function\": name, \"args\": {…}}, wake, and missed_runs " <>
+                         "input {\"function\": name, \"args\": {…}}, quiet, and missed_runs " <>
                          "(skip, or catch_up with a whole catch_up_limit)"
   @schedule_form_once "A reagent's schedule made through the person's Schedules form recurs by " <>
                         "cron_expression: a run at one time (at) is not on the form"
@@ -2010,8 +2010,8 @@ defmodule Aqua.Loop do
   defp form_value("input", _input, _args),
     do: {:error, "input must be exactly {\"function\": name, \"args\": {…}}"}
 
-  defp form_value("wake", value, _args) when is_boolean(value), do: nil
-  defp form_value("wake", _value, _args), do: {:error, "wake is true or false"}
+  defp form_value("quiet", value, _args) when is_boolean(value), do: nil
+  defp form_value("quiet", _value, _args), do: {:error, "quiet is true or false"}
 
   defp form_value("missed_runs", value, _args) when value in ["skip", "catch_up"], do: nil
   defp form_value("missed_runs", _value, _args), do: {:error, "missed_runs is skip or catch_up"}
@@ -2046,7 +2046,7 @@ defmodule Aqua.Loop do
       {"reference", args["reference"]},
       {"function", input["function"]},
       {"args", input["args"] && Jason.encode!(input["args"])},
-      {"wake", if(is_boolean(args["wake"]), do: to_string(args["wake"]))},
+      {"quiet", if(is_boolean(args["quiet"]), do: to_string(args["quiet"]))},
       {"missed_runs", args["missed_runs"]},
       {"catch_up_limit", args["catch_up_limit"] && Integer.to_string(args["catch_up_limit"])}
     ]
@@ -2274,11 +2274,8 @@ defmodule Aqua.Loop do
       {:outside, "ok", _answer} ->
         {nil, %{"kind" => "outside", "name" => call.model_name}}
 
-      # A thread's posts with a schedule's news among them.
-      {:own, "ok", {:ok, %{} = answer}} ->
-        posts = List.wrap(answer[:messages] || answer[:results])
-
-        if Enum.any?(posts, &match?(%{outside: true}, &1)),
+      {:own, "ok", {:ok, answer}} ->
+        if Policy.outside?(call, answer),
           do: {nil, %{"kind" => "outside", "name" => call.model_name}}
 
       {:outside, "error", {:error, reason}} ->

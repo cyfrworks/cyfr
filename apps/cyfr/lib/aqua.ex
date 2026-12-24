@@ -36,7 +36,7 @@ defmodule Aqua do
     brain options, whether each agent's brain is ready and what is known
     of its program.
   - `Aqua.ScheduleTurns` — what a schedule says to Aqua: a line at each
-    fire, or the news its reagent found, a turn of the workspace thread it
+    fire, or what a run of one she set came to, a turn of the workspace thread it
     was set from, else of the daily thread current then.
   - `Aqua.Day` — the person's day, and the daily thread that holds it.
   - `Aqua.Providers.Workspace` — workspace threads, opened from a daily

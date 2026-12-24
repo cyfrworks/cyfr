@@ -537,6 +537,7 @@ defmodule PrismWeb.CompendiumLiveTest do
       {:ok, schedule} =
         Arca.CronSchedule.create(actor, %{
           user_id: ctx.user_id,
+          set_by: "person",
           athanor_id: ctx.athanor_id,
           name: "nightly",
           cron_expression: "0 3 * * *",
@@ -824,6 +825,7 @@ defmodule PrismWeb.CompendiumLiveTest do
     {:ok, row} =
       Arca.CronSchedule.create(Sanctum.Context.actor(ctx), %{
         user_id: ctx.user_id,
+        set_by: "person",
         athanor_id: ctx.athanor_id,
         name: name,
         cron_expression: "0 3 * * *",

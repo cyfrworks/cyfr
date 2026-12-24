@@ -68,14 +68,22 @@ defmodule Opus.Schedules.Provider do
   (`Sanctum.ApiKey.admit_tool/2`), whatever the update changes, and so no
   line for Aqua; it lists, pauses and deletes any.
 
-  ## A reagent that tells news
+  ## Whose schedule it is
 
-  A schedule whose function tells news (`Opus.Schedules.News`) may wake a
-  thread with it (`wake`): the news a run finds waits on the schedule from
-  the end of that run (`Opus.Schedules.Scheduler`) until it is told, the
-  newest only, and starts a turn as a line for Aqua does. So its reagent, call, time and
-  `wake` are its person's alone to change, as a line's are. `wake` of any
-  other function is refused, at a create, an update and a re-resolve.
+  A schedule keeps who set it (`set_by`), written at create from the call
+  itself and never an argument, by the function that says who started a run
+  (`Opus.Record.starter/2`): Aqua, when a turn made it or asked for it, the
+  person signed in, on a page or a paired device, the app whose request the
+  person approved, or the API key. The schedule is the caller of its runs,
+  and each answer comes back to it: it passes each end on to who set it
+  (`Opus.Schedules.Scheduler`), unless it is
+  `quiet`. An end for Aqua starts a turn as a line for Aqua
+  does, so what such a schedule runs, its time and `quiet` are its person's
+  alone to change, as a line's are. An end for the person, an app's
+  included, is a card of the system layer's: `answers` reads what waits for
+  them and `close_answer` takes one, both the person's own
+  (`consent: :interactive`), so no key, frame or running chain reads or
+  closes what a person is shown.
 
   ## A line for Aqua
 
@@ -92,7 +100,7 @@ defmodule Opus.Schedules.Provider do
   tincture's and any other caller is refused `:schedule_turns_by_person`, and
   the store holds the same rule in its write's transaction
   (`Arca.CronSchedule.update/4`). Its name is a label, by which the fire's
-  line and its news read: renaming, pausing, resuming and deleting one are a schedule's
+  line and its runs' ends read: renaming, pausing, resuming and deleting one are a schedule's
   ordinary writes, as for any schedule (a key narrowed to named tools
   neither renames nor resumes one). No other agent is a schedule's
   reference, and an Aqua line has no version to re-resolve.
@@ -139,10 +147,9 @@ defmodule Opus.Schedules.Provider do
   row holds the cron expression naming that minute in UTC and `once`. It
   fires once, however late (`Arca.ScheduleOccurrences.claim/3`), and is
   removed when that occurrence's run ends, unless the schedule was given
-  another time since (`Arca.CronSchedule.record_run/4`), or has news to
-  tell or news told nobody: the telling, or the edit that drops the last of
-  these, removes it then, and such an edit answers the receipt a delete
-  does. An update naming
+  another time since (`Arca.CronSchedule.record_run/3`), or that end waits to be
+  handed over or reached nobody: the handing over, or the edit that drops it,
+  removes it then, and such an edit answers the receipt a delete does. An update naming
   neither keeps a once schedule's cursor and a `cron_expression` makes it
   recurring. A pause ends a fire claimed and not yet started and puts its
   time back (`Arca.CronSchedule.update/4`), and a resume fires a once
@@ -170,10 +177,11 @@ defmodule Opus.Schedules.Provider do
                        "name (e.g. 'api#fetch') and its arguments; for a line for Aqua " <>
                        "(reference agent:local.aqua), {\"line\": text} (create/update)"
 
-  @wake_description "true wakes the thread the schedule was set from, or your daily thread, " <>
-                      "when its reagent finds news: the function answers a record with a field " <>
-                      "news, option<string>, and a text other than the last it told starts a " <>
-                      "turn there. Default false (create/update)"
+  @quiet_description "true keeps what its runs answer with the runs. By default each answer, " <>
+                       "error or failed run reaches whoever set the schedule, one message each: " <>
+                       "Aqua as a turn in the thread it was set from or your daily thread, you as " <>
+                       "a card; an empty answer, or the same as the last one, sends nothing " <>
+                       "(create/update)"
 
   # What a person reads of a schedule's arguments on a card.
   @schedule_labels [
@@ -182,7 +190,7 @@ defmodule Opus.Schedules.Provider do
     {"at", "Once at"},
     {"reference", "Runs"},
     {"input", "Input"},
-    {"wake", "Wakes on news"},
+    {"quiet", "Keeps its answers to itself"},
     {"asked_by_turn", "Asked by turn"},
     {"concurrency", "Overlapping runs"},
     {"missed_runs", "Missed runs"},
@@ -196,8 +204,9 @@ defmodule Opus.Schedules.Provider do
 
   alias Cyfr.Bus.ScheduleRun
   alias Opus.Schedules.Changes
-  alias Opus.Schedules.News
+  alias Opus.Schedules.Answer
   alias Prima.Canvas.Shape
+  alias Prima.Question.Caller
   alias Sanctum.{Context, Refusals}
 
   # The newest occurrences a `schedule_runs.changes` subscriber is handed
@@ -248,7 +257,7 @@ defmodule Opus.Schedules.Provider do
                 required: true,
                 description: @input_description
               ),
-              Arg.new("wake", :boolean, description: @wake_description),
+              Arg.new("quiet", :boolean, description: @quiet_description),
               Arg.new("asked_by_turn", :string,
                 description:
                   "create, signed in: the turn of yours that asked for this schedule, whose thread and agent it is set for"
@@ -349,7 +358,7 @@ defmodule Opus.Schedules.Provider do
                   "The reagent's reference to run, or agent:local.aqua for a line for Aqua"
               ),
               Arg.new("input", {:map, Arg.new(nil, :json)}, description: @input_description),
-              Arg.new("wake", :boolean, description: @wake_description),
+              Arg.new("quiet", :boolean, description: @quiet_description),
               Arg.new("concurrency", :string,
                 description:
                   "Whether a due occurrence runs while another of this schedule is still open (default forbid)",
@@ -368,7 +377,7 @@ defmodule Opus.Schedules.Provider do
               Arg.new("definition", :string,
                 required: true,
                 description:
-                  "The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, wake, chat, overlapping runs or missed-run policy; a fire or a pause does not move it"
+                  "The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, quiet, chat, overlapping runs or missed-run policy; a fire or a pause does not move it"
               )
             ],
             kind: :write,
@@ -442,6 +451,41 @@ defmodule Opus.Schedules.Provider do
             planes: [:external],
             permission: :execute,
             answers: [schedule_answer(), receipt_answer()]
+          ),
+          Operation.new(
+            "schedule",
+            "answers",
+            "List what your schedules' runs answered you",
+            [
+              Arg.new("schedule_id", :string,
+                description: "answers: one schedule's id, to read what waits of it alone"
+              )
+            ],
+            kind: :read,
+            planes: [:external],
+            consent: :interactive,
+            answers: [answers_answer()]
+          ),
+          Operation.new(
+            "schedule",
+            "close_answer",
+            "Close what a schedule's run answered you",
+            [
+              Arg.new("answer_id", :string,
+                required: true,
+                description: "close_answer: the answer's id, as answers lists it"
+              )
+            ],
+            kind: :write,
+            planes: [:external],
+            consent: :interactive,
+            answers: [
+              Arg.new(
+                "closed",
+                {:record, [Arg.new("answer_id", :string, required: true)]},
+                description: "The answer closed"
+              )
+            ]
           )
         ],
         description:
@@ -480,6 +524,47 @@ defmodule Opus.Schedules.Provider do
     )
   end
 
+  # A waiting answer: how it ended, with the answer or the error's value,
+  # and its words, `text`.
+  defp answers_answer do
+    text = fn name, opts -> Prima.Arg.new(name, :string, [required: true] ++ opts) end
+
+    Prima.Arg.new(
+      "waiting",
+      {:record,
+       [
+         Prima.Arg.new(
+           "answers",
+           {:array,
+            Prima.Arg.new(
+              nil,
+              {:record,
+               [
+                 text.("answer_id", []),
+                 text.("schedule_id", []),
+                 text.("name", []),
+                 text.("due_at", description: "ISO 8601: when the run was due"),
+                 text.("ran_at", description: "ISO 8601: when it ended"),
+                 text.("ended",
+                   enum: ["answer", "error", "failed", "gone", "unread"],
+                   description:
+                     "answer and error: what it answered; failed: it gave no answer; gone: " <>
+                       "the answer is no longer kept; unread: it cannot be read just now"
+                 ),
+                 text.("text",
+                   outside: true,
+                   description:
+                     "What it came to in words: a text answer as it is, any other as its JSON"
+                 )
+               ]}
+            )},
+           required: true
+         )
+       ]},
+      description: "What waits for you"
+    )
+  end
+
   defp receipt_answer do
     Prima.Arg.new(
       "receipt",
@@ -501,8 +586,13 @@ defmodule Opus.Schedules.Provider do
       text.("name", []),
       text.("cron_expression", []),
       Prima.Arg.new("once", :boolean, required: true),
-      Prima.Arg.new("wake", :boolean, required: true),
-      text.("maker", nullable: true),
+      Prima.Arg.new("quiet", :boolean, required: true),
+      text.("set_by",
+        description:
+          "Who set it: agent:<name>, person, tincture:<publisher>.<name> or key:<id>. " <>
+            "What its runs answer is theirs"
+      ),
+      text.("maker", nullable: true, description: "The agent whose turn made it or asked for it"),
       text.("thread_id", nullable: true),
       text.("reference", []),
       text.("resolved_reference", []),
@@ -518,11 +608,15 @@ defmodule Opus.Schedules.Provider do
       text.("last_execution_id", nullable: true),
       Prima.Arg.new("run_count", :integer, required: true),
       Prima.Arg.new("error_count", :integer, required: true),
-      text.("last_error", nullable: true, description: "What the last run that failed said"),
-      text.("untold",
+      text.("last_error",
+        nullable: true,
+        outside: true,
+        description: "What the last run that failed said"
+      ),
+      text.("refused",
         nullable: true,
         description:
-          "Why its reagent's news was told nobody, until it tells again or its person deals with it"
+          "Why what its last run came to reached nobody, until a later one does or its person deals with it"
       ),
       text.("created_at", description: "ISO 8601"),
       text.("updated_at", description: "ISO 8601")
@@ -542,6 +636,7 @@ defmodule Opus.Schedules.Provider do
          :ok <- fire_fits(%{reference: @aqua_line, maker: writer.maker, input: input_json}) do
       attrs = %{
         user_id: ctx.user_id,
+        set_by: writer.set_by,
         maker: writer.maker,
         thread_id: writer.room,
         beside: writer.beside,
@@ -558,16 +653,16 @@ defmodule Opus.Schedules.Provider do
 
   def handle("schedule", %Context{} = ctx, %{"action" => "create"} = args) do
     with {:ok, writer} <- writer(ctx, args),
-         :ok <- if(args["wake"] == true, do: person(writer), else: :ok),
          {:ok, %{timing: timing, missed: missed, input: input_json}} <- preflight(args),
          {:ok, %{reference: reference, resolved_reference: resolved_reference}} <-
            reagent(ctx, args) do
       attrs = %{
         user_id: ctx.user_id,
+        set_by: writer.set_by,
         maker: writer.maker,
         thread_id: writer.room,
         beside: writer.beside,
-        wake: args["wake"] == true,
+        quiet: args["quiet"] == true,
         name: args["name"],
         reference: reference,
         resolved_reference: resolved_reference,
@@ -596,12 +691,9 @@ defmodule Opus.Schedules.Provider do
       {:ok, rows} ->
         more = length(rows) > limit
 
-        {:ok,
-         %{
-           schedules: rows |> Enum.take(limit) |> Enum.map(&format_schedule/1),
-           more: more,
-           next_offset: if(more, do: offset + limit)
-         }}
+        with {:ok, schedules} <- formatted(ctx, Enum.take(rows, limit)) do
+          {:ok, %{schedules: schedules, more: more, next_offset: if(more, do: offset + limit)}}
+        end
 
       {:error, reason} ->
         {:error, format_store_error(reason)}
@@ -611,7 +703,7 @@ defmodule Opus.Schedules.Provider do
   # Get
   def handle("schedule", %Context{} = ctx, %{"action" => "get", "schedule_id" => id}) do
     case schedule(ctx, id) do
-      {:ok, schedule} -> {:ok, format_schedule(schedule)}
+      {:ok, schedule} -> with {:ok, [read]} <- formatted(ctx, [schedule]), do: {:ok, read}
       {:error, reason} -> {:error, format_store_error(reason, id)}
     end
   end
@@ -627,7 +719,7 @@ defmodule Opus.Schedules.Provider do
          {:ok, timing} <- timing(args, schedule),
          timing = moved_timing(timing, schedule),
          {:ok, missed} <- missed_runs(args, schedule),
-         :ok <- no_line_wakes(args["reference"] || schedule.reference, args["wake"]),
+         :ok <- no_quiet_line(args["reference"] || schedule.reference, args["quiet"]),
          {:ok, line} <- aqua_update(writer, schedule, args) do
       line = repeated_line(line, schedule)
 
@@ -648,7 +740,7 @@ defmodule Opus.Schedules.Provider do
                verify: &fire_fits/1
              ) do
           {:ok, updated} ->
-            {:ok, edited(ctx, schedule, updated)}
+            edited(ctx, updated)
 
           {:error, reason} ->
             store_refusal(reason, id)
@@ -674,7 +766,7 @@ defmodule Opus.Schedules.Provider do
             {:ok, updated} ->
               Opus.Schedules.Scheduler.pause(ctx.instance, updated.id)
               Changes.changed(Sanctum.Context.actor(ctx), updated.id)
-              {:ok, format_schedule(updated)}
+              read_back(ctx, updated)
 
             {:error, reason} ->
               store_refusal(reason, id)
@@ -739,6 +831,45 @@ defmodule Opus.Schedules.Provider do
         end
     end
   end
+
+  def handle("schedule", %Context{} = ctx, %{"action" => "answers"} = args) do
+    actor = Sanctum.Context.actor(ctx)
+    opts = Enum.map(Map.take(args, ["schedule_id"]), fn {_key, id} -> {:schedule_id, id} end)
+
+    case Arca.ScheduleOccurrences.waiting_for_person(actor, ctx.user_id, opts) do
+      {:ok, rows} -> {:ok, %{answers: Enum.map(rows, &answer(actor, &1))}}
+      {:error, reason} when reason in [:not_owner, :no_athanor] -> {:error, reason}
+      {:error, _unread} -> {:error, format_store_error(:database_error)}
+    end
+  end
+
+  def handle("schedule", %Context{} = ctx, %{"action" => "close_answer", "answer_id" => id}) do
+    case Opus.Schedules.Scheduler.take(Sanctum.Context.actor(ctx), ctx.user_id, id) do
+      :ok -> {:ok, %{answer_id: id}}
+      {:error, :not_found} -> {:error, {:not_found, "Answer", id}}
+      {:error, reason} -> store_refusal(reason, id)
+    end
+  end
+
+  # One that cannot be read just now says so, and hides none of the others.
+  defp answer(actor, row) do
+    ended = with({:ok, ended} <- Answer.of(actor, row), do: ended, else: (_ -> :unread))
+
+    %{
+      answer_id: row.id,
+      schedule_id: row.schedule_id,
+      name: row.name,
+      due_at: DateTime.to_iso8601(row.scheduled_for),
+      ran_at: DateTime.to_iso8601(row.ended_at),
+      ended: how(ended),
+      text: Answer.text(ended)
+    }
+  end
+
+  defp how({:answer, _value}), do: "answer"
+  defp how({:error_answer, _error}), do: "error"
+  defp how({:failed, _said}), do: "failed"
+  defp how(kept) when kept in [:gone, :unread], do: Atom.to_string(kept)
 
   @doc """
   The streams a canvas reads: `schedules.changes` and
@@ -994,7 +1125,7 @@ defmodule Opus.Schedules.Provider do
          :ok <- name_allowed(args["name"]),
          {:ok, timing} <- timing(args, nil),
          {:ok, missed} <- missed_runs(args, %{missed_runs: "skip", catch_up_limit: nil}),
-         :ok <- no_line_wakes(args["reference"], args["wake"]),
+         :ok <- no_quiet_line(args["reference"], args["quiet"]),
          {:ok, input} <- target_input(args) do
       {:ok, %{timing: timing, missed: missed, input: input}}
     end
@@ -1014,20 +1145,21 @@ defmodule Opus.Schedules.Provider do
     with :ok <- key_admits(ctx, args["reference"]),
          {:ok, reference, resolved} <-
            resolve_for_schedule(ctx, args["reference"], "create schedule"),
-         :ok <- named(verify_call(ctx, resolved, args["input"], args["wake"] == true)),
+         :ok <- named(verify_call(ctx, resolved, args["input"])),
          do: {:ok, %{reference: reference, resolved_reference: resolved}}
   end
 
-  # A line for Aqua starts a turn each time it runs, news or none.
-  defp no_line_wakes(@aqua_line, true),
+  # A line for Aqua is a turn each time it runs, which is its answer.
+  defp no_quiet_line(@aqua_line, true),
     do:
       of(
-        "wake",
+        "quiet",
         {:error,
-         {:invalid_argument, "A line for Aqua asks Aqua each time; wake is for a reagent's news"}}
+         {:invalid_argument,
+          "A line for Aqua asks Aqua each time; quiet is for a reagent's answers"}}
       )
 
-  defp no_line_wakes(_reference, _wake), do: :ok
+  defp no_quiet_line(_reference, _quiet), do: :ok
 
   # A schedule runs its reagent with no key at all, so every write that
   # sets what one runs, or sets it going again, asks here what a run
@@ -1135,7 +1267,7 @@ defmodule Opus.Schedules.Provider do
         {:ok, schedule} ->
           Opus.Schedules.Scheduler.add(ctx.instance, schedule.id)
           Changes.changed(Sanctum.Context.actor(ctx), schedule.id)
-          {:ok, format_schedule(schedule)}
+          read_back(ctx, schedule)
 
         {:error, :schedule_cap} ->
           {:error, "Schedule limit reached (#{cap} per athanor)"}
@@ -1163,13 +1295,32 @@ defmodule Opus.Schedules.Provider do
     end
   end
 
-  defp format_schedule(schedule) do
+  # The schedules as the tool answers them, each with why the end of its
+  # last run reached nobody, which its occurrence keeps.
+  defp formatted(ctx, rows) do
+    case Arca.ScheduleOccurrences.refusals(Sanctum.Context.actor(ctx), Enum.map(rows, & &1.id)) do
+      {:ok, refusals} -> {:ok, Enum.map(rows, &format_schedule(&1, refusals[&1.id]))}
+      {:error, reason} -> {:error, format_store_error(reason)}
+    end
+  end
+
+  # A write's own answer: it committed, so a refusal's words that cannot be
+  # read just now are left out rather than answered as the write's refusal.
+  defp read_back(ctx, row) do
+    case formatted(ctx, [row]) do
+      {:ok, [read]} -> {:ok, read}
+      {:error, _unread} -> {:ok, format_schedule(row, nil)}
+    end
+  end
+
+  defp format_schedule(schedule, refused) do
     %{
       schedule_id: schedule.id,
       name: schedule.name,
       cron_expression: schedule.cron_expression,
       once: schedule.once,
-      wake: schedule.wake,
+      quiet: schedule.quiet,
+      set_by: schedule.set_by,
       maker: schedule.maker,
       thread_id: schedule.thread_id,
       reference: schedule.reference,
@@ -1187,7 +1338,7 @@ defmodule Opus.Schedules.Provider do
       run_count: schedule.run_count,
       error_count: schedule.error_count,
       last_error: schedule.last_error,
-      untold: schedule.untold,
+      refused: refused,
       created_at: DateTime.to_iso8601(schedule.created_at),
       updated_at: DateTime.to_iso8601(schedule.updated_at)
     }
@@ -1269,7 +1420,7 @@ defmodule Opus.Schedules.Provider do
   # write is rendered as a storage error.
   defp re_resolve_to(ctx, schedule, pinned, id) do
     with {:ok, call} <- stored_call(schedule),
-         :ok <- unnamed(verify_call(ctx, pinned, call, schedule.wake)) do
+         :ok <- unnamed(verify_call(ctx, pinned, call)) do
       case Arca.CronSchedule.update(
              Sanctum.Context.actor(ctx),
              schedule.id,
@@ -1277,7 +1428,7 @@ defmodule Opus.Schedules.Provider do
              by_person: by_person?(ctx)
            ) do
         {:ok, updated} ->
-          {:ok, edited(ctx, schedule, updated)}
+          edited(ctx, updated)
 
         {:error, reason} ->
           store_refusal(reason, id)
@@ -1285,46 +1436,35 @@ defmodule Opus.Schedules.Provider do
     end
   end
 
-  # What follows a committed edit of `before`, and its answer: the schedule
+  # What follows a committed edit, and its answer: the schedule
   # as it stands, or the receipt of one of one time that the edit left with
   # nothing more to do, which its write removed (`Arca.CronSchedule.update/4`).
-  defp edited(ctx, _before, %{status: "deleted"} = over) do
+  defp edited(ctx, %{status: "deleted"} = over) do
     Opus.Schedules.Scheduler.remove(ctx.instance, over.id)
     Changes.removed(Sanctum.Context.actor(ctx), over)
-    %{deleted: true, schedule_id: over.id, name: over.name}
+    {:ok, %{deleted: true, schedule_id: over.id, name: over.name}}
   end
 
-  defp edited(ctx, before, updated) do
+  defp edited(ctx, updated) do
     actor = Sanctum.Context.actor(ctx)
     Opus.Schedules.Scheduler.update(ctx.instance, updated.id)
     Changes.changed(actor, updated.id)
-    if before.untold && is_nil(updated.untold), do: Changes.settled(actor, updated)
-    format_schedule(updated)
+    Changes.waits(actor, updated)
+    read_back(ctx, updated)
   end
 
-  # That the reagent is there and has the function the call names, one that
-  # tells news for a schedule that waits for it (`Opus.Schedules.News`). A
+  # That the reagent is there and has the function the call names. A
   # reagent the registry does not hold is a sentence to act on; any other
   # refusal of its inspection (its stored manifest damaged, the store
   # unavailable) answers as itself, never as a missing reagent.
-  defp verify_call(ctx, resolved_reference, %{"function" => function}, wake?) do
+  defp verify_call(ctx, resolved_reference, %{"function" => function}) do
     case Compendium.inspect_entry(ctx, resolved_reference) do
       {:ok, entry} ->
-        cond do
-          not Enum.any?(entry["functions"] || [], &(&1["name"] == function)) ->
+        if Enum.any?(entry["functions"] || [], &(&1["name"] == function)),
+          do: :ok,
+          else:
             {:refused, "input.function",
              {:error, {:invalid_argument, "#{resolved_reference} has no function #{function}"}}}
-
-          wake? and not News.told_by?(entry["functions"], function) ->
-            {:refused, "wake",
-             {:error,
-              {:invalid_argument,
-               "#{function} of #{resolved_reference} tells no news: wake needs a function " <>
-                 "that answers a record with a field news, option<string>"}}}
-
-          true ->
-            :ok
-        end
 
       {:error, {:not_found, _}} ->
         {:refused, "reference",
@@ -1336,7 +1476,7 @@ defmodule Opus.Schedules.Provider do
     end
   end
 
-  # `verify_call/4`'s answer for a write that named the reagent and its
+  # `verify_call/3`'s answer for a write that named the reagent and its
   # call, whose refusal names the argument at fault; and for a re-resolve,
   # which names neither.
   defp named({:refused, argument, refused}), do: of(argument, refused)
@@ -1368,10 +1508,11 @@ defmodule Opus.Schedules.Provider do
 
   # Who calls a write, decided once for all five writes: `person?`,
   # whether the caller is the schedule's person, which only that person's
-  # writes to what an Aqua line's fire reads need; `maker`, the agent
-  # whose turn calls; and `room`, the workspace thread that turn works
+  # writes to what an Aqua line's fire reads need; `set_by`, who sets a
+  # schedule made by it (`set_by/2`); `maker`, the agent whose turn calls,
+  # if one does; and `room`, the workspace thread that turn works
   # under, none for a daily thread. A call outside any chain is the
-  # session's, a person's or a key's, and names no maker. A call in a
+  # session's, a person's or a key's. A call in a
   # chain is a turn's own, and that turn is the person's, or the write is
   # refused whatever it writes: a page's call through the turn
   # `:schedule_by_page`, a reagent's call `:schedule_by_reagent`, a
@@ -1382,7 +1523,7 @@ defmodule Opus.Schedules.Provider do
   defp writer(%Context{plane: :guest} = ctx, args) do
     with {:ok, turn, room} <- own_turn(ctx, args) do
       if turn_writer?(ctx, turn),
-        do: {:ok, Map.put(set_for(turn, room), :person?, true)},
+        do: {:ok, Map.put(set_for(ctx, turn, room), :person?, true)},
         else: {:error, :schedule_turn_not_yours}
     end
   end
@@ -1391,7 +1532,7 @@ defmodule Opus.Schedules.Provider do
   # person makes it, for the thread and the agent of that turn of theirs.
   defp writer(%Context{} = ctx, %{"asked_by_turn" => turn_id}) when is_binary(turn_id) do
     with {:ok, turn, room} <- asked_by(ctx, turn_id),
-         do: {:ok, Map.put(set_for(turn, room), :person?, true)}
+         do: {:ok, Map.put(set_for(ctx, turn, room), :person?, true)}
   end
 
   defp writer(%Context{} = ctx, _args),
@@ -1399,6 +1540,7 @@ defmodule Opus.Schedules.Provider do
       {:ok,
        %{
          person?: aqua_writer(ctx) == :ok,
+         set_by: set_by(ctx),
          maker: nil,
          room: nil,
          beside: Arca.CronSchedule.beside(nil)
@@ -1433,12 +1575,23 @@ defmodule Opus.Schedules.Provider do
 
   # What a schedule keeps of the turn it was made or asked for in: its
   # agent, the thread it works under and the chat it was asked beside.
-  defp set_for(turn, room),
+  defp set_for(ctx, turn, room),
     do: %{
+      set_by: set_by(ctx, turn_id: turn.id),
       maker: turn.agent,
       room: room,
       beside: Arca.CronSchedule.beside(Arca.TurnStorage.asked_beside(turn))
     }
+
+  # Who sets a schedule, as a run it started would record it. A paired
+  # device is its person's own hand, and so is any other call that names no
+  # turn, app or key.
+  defp set_by(ctx, opts \\ []) do
+    case Opus.Record.starter(ctx, opts) do
+      {kind, _id} = starter when kind in [:agent, :tincture, :key] -> Caller.encode(starter)
+      _hand -> Caller.encode(:person)
+    end
+  end
 
   defp person(%{person?: true}), do: :ok
   defp person(_writer), do: {:error, :schedule_turns_by_person}
@@ -1588,7 +1741,7 @@ defmodule Opus.Schedules.Provider do
       {:ok, updated} ->
         Opus.Schedules.Scheduler.resume(ctx.instance, updated.id)
         Changes.changed(Sanctum.Context.actor(ctx), updated.id)
-        {:ok, format_schedule(updated)}
+        read_back(ctx, updated)
 
       {:error, reason} ->
         store_refusal(reason, id)
@@ -1695,18 +1848,18 @@ defmodule Opus.Schedules.Provider do
 
   # What an update does to the schedule's target: a reagent's
   # (`:reagent`), or an Aqua line's. An update that touches what starts a
-  # turn of an Aqua line or of a reagent's news (the reference, the input,
-  # `wake` or the time), or makes a schedule start one, is the person's;
+  # turn of an Aqua line or of an agent's schedule (the reference, the input,
+  # `quiet` or the time), or makes a schedule start one, is the person's;
   # one that leaves a line names the call the reagent runs.
   defp aqua_update(writer, schedule, args) do
     aqua? = schedule.reference == @aqua_line
     to_aqua? = args["reference"] == @aqua_line
     leaving? = aqua? and Map.has_key?(args, "reference") and not to_aqua?
-    turns? = aqua? or to_aqua? or schedule.wake or args["wake"] == true
+    turns? = aqua? or to_aqua? or Arca.CronSchedule.agents?(schedule)
 
     touches? =
       Map.has_key?(args, "reference") or Map.has_key?(args, "input") or
-        Map.has_key?(args, "wake") or is_binary(args["cron_expression"]) or
+        Map.has_key?(args, "quiet") or is_binary(args["cron_expression"]) or
         is_binary(args["at"])
 
     cond do
@@ -1733,7 +1886,7 @@ defmodule Opus.Schedules.Provider do
     pinned =
       if aqua?,
         do: %{},
-        else: %{reference: @aqua_line, resolved_reference: @aqua_line, wake: false}
+        else: %{reference: @aqua_line, resolved_reference: @aqua_line, quiet: false}
 
     if Map.has_key?(args, "input") or not aqua? do
       with {:ok, input_json} <- aqua_input(args),
@@ -1768,7 +1921,7 @@ defmodule Opus.Schedules.Provider do
   end
 
   defp target_update(ctx, writer, schedule, args, update_attrs, :reagent) do
-    update_attrs = update_attrs |> woken(args) |> asked_beside(writer, schedule, args)
+    update_attrs = update_attrs |> quieted(args) |> asked_beside(writer, schedule, args)
 
     with :ok <- key_admits(ctx, args["reference"] || schedule.reference),
          {:ok, update_attrs} <- maybe_resolve_reference(ctx, args, update_attrs),
@@ -1777,30 +1930,30 @@ defmodule Opus.Schedules.Provider do
          do: {:ok, update_attrs}
   end
 
-  defp woken(update_attrs, %{"wake" => wake?}) when is_boolean(wake?),
-    do: Map.put(update_attrs, :wake, wake?)
+  defp quieted(update_attrs, %{"quiet" => quiet?}) when is_boolean(quiet?),
+    do: Map.put(update_attrs, :quiet, quiet?)
 
-  defp woken(update_attrs, _args), do: update_attrs
+  defp quieted(update_attrs, _args), do: update_attrs
 
-  # A turn that changes what a schedule runs, or whether its news wakes, is
+  # A turn that changes what a schedule runs, or whether it is quiet, is
   # the chat its turns are then asked beside, as a line's is
   # (`repeated_line/2`); a session names no chat and leaves it.
   defp asked_beside(update_attrs, %{beside: beside}, schedule, args) do
-    changes? = Enum.any?(["reference", "input", "wake"], &is_map_key(args, &1))
+    changes? = Enum.any?(["reference", "input", "quiet"], &is_map_key(args, &1))
 
     if changes? and beside not in [schedule.beside, Arca.CronSchedule.beside(nil)],
       do: Map.put(update_attrs, :beside, beside),
       else: update_attrs
   end
 
-  # The call is looked up only when the update names the reagent, the
-  # input or a wake: any other change leaves what the schedule runs.
+  # The call is looked up only when the update names the reagent or the
+  # input: any other change leaves what the schedule runs.
   defp maybe_verify_call(ctx, schedule, args, update_attrs) do
-    if is_binary(args["reference"]) or is_map_key(args, "input") or args["wake"] == true do
-      left = Map.merge(Map.take(schedule, [:resolved_reference, :input, :wake]), update_attrs)
+    if is_binary(args["reference"]) or is_map_key(args, "input") do
+      left = Map.merge(Map.take(schedule, [:resolved_reference, :input]), update_attrs)
 
       with {:ok, call} <- stored_call(left),
-           do: named(verify_call(ctx, left.resolved_reference, call, left.wake))
+           do: named(verify_call(ctx, left.resolved_reference, call))
     else
       :ok
     end

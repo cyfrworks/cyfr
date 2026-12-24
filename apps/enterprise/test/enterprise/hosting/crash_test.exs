@@ -482,6 +482,7 @@ defmodule Enterprise.Hosting.CrashTest do
         Arca.CronSchedule.create(Sanctum.Context.actor(person), %{
           id: id,
           user_id: person.user_id,
+          set_by: "person",
           athanor_id: person.athanor_id,
           name: "crash-" <> id,
           cron_expression: Cyfr.Test.Cron.hourly_away(),

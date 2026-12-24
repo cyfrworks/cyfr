@@ -16,8 +16,6 @@ defmodule Cyfr.Providers.AttentionTest do
   # node's, and the rows are written through the shared sandbox.
   use ExUnit.Case, async: false
 
-  import Ecto.Query, only: [from: 2]
-
   alias Cyfr.Bus
   alias Cyfr.Bus.Attention
   alias Cyfr.Test.QuestionFixtures, as: Q
@@ -291,21 +289,22 @@ defmodule Cyfr.Providers.AttentionTest do
       actor: actor
     } do
       t = ~U[2026-11-01 10:00:00.000000Z]
-      failing = schedule!(actor, ctx.user_id, "nightly report")
+      # A quiet schedule: any other's failed end is a card of its person's.
+      failing = schedule!(actor, ctx.user_id, "nightly report", %{quiet: true})
       occurrence!(actor, failing.id, t, "completed")
       occurrence!(actor, failing.id, DateTime.add(t, 60), "failed")
       # A run claimed since has not ended: it still reads failing.
       occurrence!(actor, failing.id, DateTime.add(t, 120), "started")
 
-      recovered = schedule!(actor, ctx.user_id, "recovered")
+      recovered = schedule!(actor, ctx.user_id, "recovered", %{quiet: true})
       occurrence!(actor, recovered.id, t, "uncertain")
       occurrence!(actor, recovered.id, DateTime.add(t, 60), "completed")
 
-      deleted = schedule!(actor, ctx.user_id, "deleted")
+      deleted = schedule!(actor, ctx.user_id, "deleted", %{quiet: true})
       occurrence!(actor, deleted.id, t, "failed")
       {:ok, _} = Arca.CronSchedule.soft_delete(actor, deleted.id)
 
-      theirs = schedule!(actor, "usr_someone_else", "theirs")
+      theirs = schedule!(actor, "usr_someone_else", "theirs", %{quiet: true})
       occurrence!(actor, theirs.id, t, "failed")
 
       assert [item] = refreshed(ctx)
@@ -345,15 +344,17 @@ defmodule Cyfr.Providers.AttentionTest do
       confirmation!(ctx)
       question!(ctx)
       run!(actor, ctx.user_id, "r:local.x:1.0.0", "failed", ~U[2026-01-01 00:00:00.000000Z])
-      schedule = schedule!(actor, ctx.user_id, "s")
+      schedule = schedule!(actor, ctx.user_id, "s", %{quiet: true})
       occurrence!(actor, schedule.id, ~U[2026-01-02 00:00:00.000000Z], "failed")
+      answered = schedule!(actor, ctx.user_id, "a")
+      waits!(actor, answered, ~U[2026-01-03 00:00:00.000000Z], "Green.", "completed")
       offer!(other_ctx, ctx.user_id, ["f.csv"])
       :ok = Cyfr.Requests.open(ctx, Prima.UUID7.request_id(), "layout.edit")
 
       items = refreshed(ctx)
 
       assert items |> Enum.map(& &1["kind"]) |> Enum.sort() ==
-               ~w(confirmation failed_run failed_schedule file_offer grant_request question)
+               ~w(confirmation failed_run failed_schedule file_offer grant_request question schedule_answer)
 
       times = Enum.map(items, &elem(DateTime.from_iso8601(&1["since"]), 1))
       assert times == Enum.sort(times, DateTime)
@@ -506,7 +507,8 @@ defmodule Cyfr.Providers.AttentionTest do
       ctx: ctx,
       actor: actor
     } do
-      schedule = schedule!(actor, ctx.user_id, "hourly")
+      # Quiet, so its failing is its own to show, no card's.
+      schedule = schedule!(actor, ctx.user_id, "hourly", %{quiet: true})
       due = ~U[2026-11-01 10:00:00.000000Z]
       occurrence = occurrence!(actor, schedule.id, due, "failed")
 
@@ -544,66 +546,97 @@ defmodule Cyfr.Providers.AttentionTest do
       assert removed?(deleted, schedule.id, "withdrawn")
     end
 
-    test "a schedule's news told nobody enters, stays through its next completed run, and leaves as it tells or no longer wakes",
+    test "an answer enters as its schedule's own item, a newer one in its place, and leaves as its person closes it or edits it away",
          %{ctx: ctx, actor: actor} do
       due = ~U[2026-11-01 10:00:00.000000Z]
 
       for {name, dealt_with} <- [
-            {"told",
-             fn row ->
-               waits!(row, "red")
-
-               {:ok, :ok} =
-                 Arca.Repo.transaction(fn ->
-                   Arca.CronSchedule.told!(actor, %{schedule_id: row.id, text: "red"})
-                 end)
-
-               :ok = Opus.schedule_news_told(actor, row.id)
+            {"closed",
+             fn _row, answer ->
+               {:ok, _} =
+                 Opus.Schedules.Provider.handle("schedule", ctx, %{
+                   "action" => "close_answer",
+                   "answer_id" => answer
+                 })
              end},
-            {"unwoken",
-             fn row ->
+            {"quieted",
+             fn row, _answer ->
                {:ok, _} =
                  Opus.Schedules.Provider.handle("schedule", ctx, %{
                    "action" => "update",
                    "schedule_id" => row.id,
-                   "wake" => false,
+                   "quiet" => true,
                    "definition" => Arca.CronSchedule.definition(row)
                  })
              end}
           ] do
         schedule = schedule!(actor, ctx.user_id, name)
-        occurrence!(actor, schedule.id, due, "completed")
-        waits!(schedule, "red")
-        :ok = Opus.schedule_news_refused(actor, schedule.id, "red", "its thread was archived")
-        assert_receive %Attention{kind: :failed_schedule} = entered, 1_000, name
-        assert [read_as(entered)] == refreshed(ctx)
 
-        occurrence!(actor, schedule.id, DateTime.add(due, 3600), "completed")
+        for {said, state, n} <- [{"It timed out.", "failed", 0}, {"Green.", "completed", 1}] do
+          occurrence = waits!(actor, schedule, DateTime.add(due, n, :hour), said, state)
+          ended(String.to_existing_atom(state), actor, ctx, schedule)
+          assert_receive %Attention{kind: :schedule_answer} = entered, 1_000, name
+          assert {entered.id, entered.destination.ref} == {schedule.id, occurrence.id}
+          assert [read_as(entered)] == refreshed(ctx)
+          refute inspect(entered) =~ said
+        end
 
-        :telemetry.execute([:cyfr, :schedules, :completed], %{duration_ms: 1}, %{
-          instance: actor.instance,
-          schedule_id: schedule.id,
-          kind: "schedule",
-          athanor_id: actor.athanor_id,
-          user_id: ctx.user_id
-        })
-
-        assert_receive %Attention{kind: :failed_schedule}
-
+        [%{"destination" => %{"ref" => answer}}] = refreshed(ctx)
         {:ok, now} = Arca.CronSchedule.get(actor, schedule.id)
-        dealt_with.(now)
+        dealt_with.(now, answer)
         assert_receive %Attention{kind: :removed} = left, 1_000, name
         assert removed?(left, schedule.id, "resolved")
-        assert refreshed(ctx) == []
       end
     end
 
-    defp waits!(schedule, news) do
-      {1, _} =
-        Arca.Repo.update_all(
-          from(s in Arca.Schemas.CronSchedule, where: s.id == ^schedule.id),
-          set: [wake: true, news: news]
-        )
+    test "an answer that could not reach Aqua enters as its schedule failing, stays through its next completed run, and leaves as one does",
+         %{ctx: ctx, actor: actor} do
+      due = ~U[2026-11-01 10:00:00.000000Z]
+      agents = %{set_by: "agent:aqua", by_person: true}
+      schedule = schedule!(actor, ctx.user_id, "archived", agents)
+      %{id: refused} = waits!(actor, schedule, due, "It timed out.", "failed")
+      :ok = Opus.schedule_end_refused(actor, schedule.id, refused, "Its thread was archived.")
+      assert_receive %Attention{kind: :failed_schedule} = entered
+      assert [read_as(entered)] == refreshed(ctx)
+
+      occurrence!(actor, schedule.id, DateTime.add(due, 1, :hour), "completed")
+      ended(:completed, actor, ctx, schedule)
+      assert_receive %Attention{kind: :failed_schedule}
+
+      %{id: answer} = waits!(actor, schedule, DateTime.add(due, 2, :hour), "Green.", "completed")
+
+      {:ok, :ok} =
+        Arca.Repo.transaction(fn -> Arca.ScheduleOccurrences.handed!(actor, answer) end)
+
+      :ok = Opus.schedule_end_handed(actor, schedule.id)
+      assert_receive %Attention{kind: :removed} = left
+      assert removed?(left, schedule.id, "resolved")
+      assert refreshed(ctx) == []
+    end
+
+    # An end of the schedule in `state`, left waiting with the
+    # words `said`.
+    defp waits!(actor, schedule, at, said, state) do
+      occurrence = occurrence!(actor, schedule.id, at, state)
+
+      {:ok, :ok} =
+        Arca.Repo.transaction(fn ->
+          Arca.ScheduleOccurrences.awaits!(actor, occurrence, {:failed, said})
+        end)
+
+      occurrence
+    end
+
+    defp ended(how, actor, ctx, schedule) do
+      :telemetry.execute([:cyfr, :schedules, how], %{count: 1, duration_ms: 1}, %{
+        instance: actor.instance,
+        schedule_id: schedule.id,
+        kind: "schedule",
+        athanor_id: actor.athanor_id,
+        user_id: ctx.user_id,
+        scheduled_for: DateTime.utc_now(),
+        reason: "ended"
+      })
     end
 
     test "a feed's failure and completion tell nothing", %{ctx: ctx, actor: actor} do
@@ -819,19 +852,26 @@ defmodule Cyfr.Providers.AttentionTest do
     :telemetry.execute([:cyfr, :opus, :execute, stage], %{duration: 1}, meta)
   end
 
-  defp schedule!(actor, user_id, name) do
+  defp schedule!(actor, user_id, name, attrs \\ %{}) do
     {:ok, row} =
-      Arca.CronSchedule.create(actor, %{
-        user_id: user_id,
-        athanor_id: actor.athanor_id,
-        name: name,
-        cron_expression: "0 * * * *",
-        reference: "r:local.test:1.0.0",
-        resolved_reference: "r:local.test:1.0.0",
-        input: Jason.encode!(%{"secret" => @private}),
-        next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
-        cap: 0
-      })
+      Arca.CronSchedule.create(
+        actor,
+        Map.merge(
+          %{
+            user_id: user_id,
+            set_by: "person",
+            athanor_id: actor.athanor_id,
+            name: name,
+            cron_expression: "0 * * * *",
+            reference: "r:local.test:1.0.0",
+            resolved_reference: "r:local.test:1.0.0",
+            input: Jason.encode!(%{"secret" => @private}),
+            next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
+            cap: 0
+          },
+          attrs
+        )
+      )
 
     row
   end
@@ -844,7 +884,8 @@ defmodule Cyfr.Providers.AttentionTest do
       schedule_id: schedule_id,
       scheduled_for: at,
       state: state,
-      claimed_at: at
+      claimed_at: at,
+      ended_at: at
     })
     |> Arca.Repo.insert!()
   end

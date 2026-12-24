@@ -874,14 +874,14 @@ defmodule Prima.Refusal do
   defp row(:thread_retired),
     do: {:forbidden, "This crew member's thread is retired — ask the member again from its room"}
 
-  # A turn a schedule starts, by its line for Aqua or by a reagent's news,
+  # A turn a schedule starts, by its line for Aqua or by what a run Aqua set answers,
   # runs as its person with nobody present, so only the person makes or
   # changes what starts one, signed in or through a turn of theirs
   # (`Opus.Schedules.Provider`).
   defp row(:schedule_turns_by_person),
     do:
       {:forbidden,
-       "Only you, signed in or through Aqua's turn, can set what asks or wakes Aqua on a schedule, or change what such a schedule runs or when"}
+       "Only you, signed in or through Aqua's turn, can set what asks Aqua on a schedule, or change what a schedule Aqua set runs or when"}
 
   # A turn's own schedule write that is not its person's: under a key or a
   # tincture's frame, or in work neither the person nor a schedule's fire

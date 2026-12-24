@@ -220,6 +220,7 @@ defmodule Cyfr.QuestionTest do
     {:ok, schedule} =
       Arca.CronSchedule.create(Sanctum.Context.actor(ctx), %{
         user_id: ctx.user_id,
+        set_by: "person",
         athanor_id: ctx.athanor_id,
         name: "question-#{System.unique_integer([:positive])}",
         cron_expression: Cyfr.Test.Cron.hourly_away(),

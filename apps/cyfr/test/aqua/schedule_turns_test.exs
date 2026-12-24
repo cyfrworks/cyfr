@@ -134,6 +134,7 @@ defmodule Aqua.ScheduleTurnsTest do
     {:ok, row} =
       CronSchedule.create(actor(ctx), %{
         user_id: ctx.user_id,
+        set_by: "person",
         name: "reagent-#{System.unique_integer([:positive])}",
         cron_expression: hourly_away(),
         reference: pinned,
@@ -491,6 +492,7 @@ defmodule Aqua.ScheduleTurnsTest do
       assert {:error, :schedule_turns_by_person} =
                CronSchedule.create(actor(ctx), %{
                  user_id: ctx.user_id,
+                 set_by: "person",
                  name: "by-hand",
                  cron_expression: hourly_away(),
                  reference: @aqua,
@@ -780,7 +782,7 @@ defmodule Aqua.ScheduleTurnsTest do
                ended!(ctx, occurrence, "completed")
 
       assert %{run_count: 1, last_error: nil} = row!(ctx, id)
-      assert {:ok, []} = Cyfr.Providers.Attention.failed_schedule(actor(ctx), ctx.user_id, id)
+      assert {:ok, []} = Cyfr.Providers.Attention.schedule(actor(ctx), ctx.user_id, id)
     end
 
     test "a fire's turn that fails once it started ends its occurrence failed, says why on the " <>
@@ -837,7 +839,7 @@ defmodule Aqua.ScheduleTurnsTest do
                reason: said
              }
 
-      assert Cyfr.Providers.Attention.failed_schedule(actor(ctx), ctx.user_id, id) ==
+      assert Cyfr.Providers.Attention.schedule(actor(ctx), ctx.user_id, id) ==
                {:ok,
                 [
                   %{

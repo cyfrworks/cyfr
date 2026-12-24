@@ -671,18 +671,27 @@ defmodule Opus do
     to: Opus.Schedules.Scheduler,
     as: :end_turn
 
-  @doc "Announce a schedule whose waiting news was told. See `Opus.Schedules.Scheduler.news_told/2`."
-  @spec schedule_news_told(Prima.Actor.t(), String.t()) :: :ok
-  defdelegate schedule_news_told(actor, schedule_id),
-    to: Opus.Schedules.Scheduler,
-    as: :news_told
+  @doc "What a schedule's waiting end came to. See `Opus.Schedules.Answer.of/2`."
+  @spec schedule_answer(Prima.Actor.t(), map()) ::
+          {:ok, Opus.Schedules.Answer.t()} | {:error, term()}
+  defdelegate schedule_answer(actor, ended), to: Opus.Schedules.Answer, as: :of
 
-  @doc "Say on its schedule why the news it had waiting was told nobody. See `Opus.Schedules.Scheduler.news_refused/4`."
-  @spec schedule_news_refused(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
-          :ok | {:error, term()}
-  defdelegate schedule_news_refused(actor, schedule_id, news, reason),
+  @doc "An end's words. See `Opus.Schedules.Answer.text/1`."
+  @spec schedule_answer_text(Opus.Schedules.Answer.t()) :: String.t()
+  defdelegate schedule_answer_text(ended), to: Opus.Schedules.Answer, as: :text
+
+  @doc "Announce a schedule whose waiting end was taken. See `Opus.Schedules.Scheduler.handed/2`."
+  @spec schedule_end_handed(Prima.Actor.t(), String.t()) :: :ok
+  defdelegate schedule_end_handed(actor, schedule_id),
     to: Opus.Schedules.Scheduler,
-    as: :news_refused
+    as: :handed
+
+  @doc "Record why a schedule's waiting end reached nobody. See `Opus.Schedules.Scheduler.refused/4`."
+  @spec schedule_end_refused(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
+          :ok | {:error, term()}
+  defdelegate schedule_end_refused(actor, schedule_id, occurrence_id, said),
+    to: Opus.Schedules.Scheduler,
+    as: :refused
 
   @doc """
   What a fire of a schedule's line for Aqua says, from the schedule's
@@ -715,10 +724,6 @@ defmodule Opus do
   @spec schedule_asked_in(Sanctum.Context.t(), String.t()) ::
           {:ok, String.t() | nil} | {:error, term()}
   defdelegate schedule_asked_in(ctx, turn_id), to: Opus.Schedules.Provider, as: :asked_in
-
-  @doc "Whether a reagent's function tells news a schedule can wait for. See `Opus.Schedules.News.told_by?/2`."
-  @spec tells_news?([map()] | nil, String.t()) :: boolean()
-  defdelegate tells_news?(functions, name), to: Opus.Schedules.News, as: :told_by?
 
   @doc """
   Cancel a running execution of the context's athanor; only a running

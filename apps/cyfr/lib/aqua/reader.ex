@@ -59,8 +59,8 @@ defmodule Aqua.Reader do
   with too: the card's key and title as the act's row kept them, then
   what was done. A card's own rows read as none: a model learns of cards
   from its own calls and from posts. A call's result row keeps its answer as it came and,
-  for a scroll, an outside answer or a thread's posts with a schedule's
-  news among them (`news_of/1`), the frame it reads in
+  for a scroll, an outside answer or a thread's posts with what a
+  schedule's run came to among them (`schedule_of/1`), the frame it reads in
   (`payload["frame"]`, `result/2`), so a shortened result keeps both of
   its frame's lines.
   """
@@ -520,38 +520,38 @@ defmodule Aqua.Reader do
   defp untaken?(_row, _reading), do: false
 
   @doc """
-  The name of the schedule whose news `row` tells
+  The name of the schedule whose run's end `row` tells
   (`Aqua.ScheduleTurns`), nil for any other row. Its words are what a
   reagent brought from outside, wherever they are read again: never its
   sender's, whom the turn it opened works for.
   """
-  @spec news_of(Tape.row()) :: String.t() | nil
-  def news_of(row) do
+  @spec schedule_of(Tape.row()) :: String.t() | nil
+  def schedule_of(row) do
     case Tape.payload(row) do
-      %{"schedule" => %{"name" => name, "news" => true}} -> name
+      %{"schedule" => %{"name" => name, "ended" => _how}} -> name
       _none -> nil
     end
   end
 
   @doc """
   Whether `row`, as `reading` reads it (`read/2`), holds words that came
-  from outside: a schedule's news, its own or in a post it quotes.
+  from outside: what a schedule's run came to, its own or in a post it quotes.
   """
   @spec outside?(Tape.row(), reading()) :: boolean()
   def outside?(row, reading),
-    do: Enum.any?([row | Enum.map(quotes(row, reading), &elem(&1, 0))], &(news_of(&1) != nil))
+    do: Enum.any?([row | Enum.map(quotes(row, reading), &elem(&1, 0))], &(schedule_of(&1) != nil))
 
   # A schedule's line, which its fire wrote for the person, names the
-  # schedule (`Aqua.ScheduleTurns`), and so does its news, which is what
-  # its reagent brought from outside (`news_of/1`); a canvas's message
+  # schedule (`Aqua.ScheduleTurns`), and so does what a run of it
+  # came to, which its reagent brought from outside (`schedule_of/1`); a canvas's message
   # names the canvas (`Aqua.Crew`); any other line of the server's is its
   # own (`Aqua.Nudge`).
   defp server_text(row, frames \\ nil) do
     case Tape.payload(row) do
-      %{"schedule" => %{"id" => id, "name" => name, "news" => true} = set} ->
-        "[The schedule \"#{name}\" (#{id}) found news. Once it has what it was set for, " <>
+      %{"schedule" => %{"id" => id, "name" => name, "ended" => how} = set} ->
+        "[The schedule \"#{name}\" (#{id}) #{came_to(how)}. Once it has what it was set for, " <>
           "delete it with `schedule.delete`]\n" <>
-          Opus.schedule_fire_text(set["maker"], outside(frames, "news", row.content || ""))
+          Opus.schedule_fire_text(set["maker"], outside(frames, "answer", row.content || ""))
 
       %{"schedule" => %{"id" => id, "name" => name}} when is_binary(id) and is_binary(name) ->
         "[The schedule \"#{name}\" (#{id}) fired with its line]\n#{row.content}"
@@ -677,6 +677,10 @@ defmodule Aqua.Reader do
       "#{reported(payload)}]\n" <> (row.content || "")
   end
 
+  defp came_to("answer"), do: "answered"
+  defp came_to("error"), do: "answered an error"
+  defp came_to("failed"), do: "ran and gave no answer"
+
   # A workspace thread's own report, its closing word: how its work ended,
   # then the summary or the server's reason.
   defp ended_text(row) do
@@ -693,7 +697,7 @@ defmodule Aqua.Reader do
 
   defp sender(row, reading) do
     cond do
-      schedule = news_of(row) -> "the schedule \"#{schedule}\""
+      schedule = schedule_of(row) -> "the schedule \"#{schedule}\""
       # A line in the server's voice, whoever's turn wrote it.
       server?(row) -> "the server"
       agent?(row) -> row.sent_by

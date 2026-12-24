@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! How runs stand, in sentences, and when that is news.
+//! How runs stand, in sentences, and when a watch has something to tell.
 
 use crate::exports::api::{Run as Row, Standing, State};
 use crate::github::{Asked, Follow, Found, Run, quoted, short, shown};
 
 /// The most workflows a sentence names of one kind, and the most addresses
-/// it is followed by: the longest news is under 4,000 characters by these
+/// it is followed by: the longest text a watch tells is under 4,000 characters by these
 /// and by the length of a name.
 const NAMED: usize = 5;
 /// The most workflows named where the one asked for has no run.
@@ -57,7 +57,6 @@ pub fn standing(asked: &Asked, found: &Found) -> Standing {
     let groups = groups(asked, found);
     let newest = groups.first();
     Standing {
-        news: news(asked, &groups, found.at),
         says: match newest {
             Some(group) => format!("{}.", sentence(asked, group, Told::Now)),
             None => none(asked, found),
@@ -118,12 +117,13 @@ fn groups<'a>(asked: &Asked, found: &'a Found) -> Vec<Group<'a>> {
     groups
 }
 
-/// The news of the newest commit that has any, from how things stand alone:
+/// What `watch` tells: of the newest commit that has something to tell, from
+/// how things stand alone:
 /// the same standing gives the same text. A commit whose run was started
 /// again had its say, and no older commit speaks in its place meanwhile.
-fn news(asked: &Asked, groups: &[Group], at: Option<u64>) -> Option<String> {
-    for group in groups {
-        let told = if group.over(asked, at) {
+pub fn watch(asked: &Asked, found: &Found) -> Option<String> {
+    for group in groups(asked, found) {
+        let told = if group.over(asked, found.at) {
             Told::Final
         } else if group.runs.iter().any(|run| urgent(run.state)) {
             Told::Early
@@ -136,7 +136,7 @@ fn news(asked: &Asked, groups: &[Group], at: Option<u64>) -> Option<String> {
         } else {
             continue;
         };
-        let mut text = format!("{}.", sentence(asked, group, told));
+        let mut text = format!("{}.", sentence(asked, &group, told));
         let alone = group.runs.len() == 1;
         let shown = group.runs.iter().filter(|run| alone || urgent(run.state));
         for run in shown.take(NAMED) {

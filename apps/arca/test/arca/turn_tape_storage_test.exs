@@ -1169,6 +1169,7 @@ defmodule Arca.TurnTapeStorageTest do
       {:ok, schedule} =
         Arca.CronSchedule.create(actor, %{
           user_id: actor.user_id,
+          set_by: "person",
           athanor_id: actor.athanor_id,
           name: "turn-line-#{System.unique_integer([:positive])}",
           cron_expression: "0 * * * *",

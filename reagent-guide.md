@@ -1301,9 +1301,9 @@ A run reaches what its version's manifest declares and nothing else: a call outs
 
 A person puts any function of a reagent on a schedule (see the [Integration Guide](integration-guide.md)); the reagent declares nothing for it and is not told that a schedule runs it, nor whose. Its runs are ones nobody watches, so a line no answer covers stops the run there. The Schedules form therefore asks each line the manifest reaches, and each action it declares, before the first run: always for that schedule, or for its next run alone. A line whose host the manifest names by a pattern, and what a child reaches, are asked in the run.
 
-**News.** A schedule can wake the thread it was set from, once for each piece of news its reagent finds. The function says so by its type alone: its answer is a record with a field `news: option<string>`, by itself or as the `ok` of a `result`.
+**Its answers.** What a run on a schedule answers goes to whoever set the schedule, once: to Aqua as a turn in the thread it was set from, to a person as a card. The function needs no type for it: any answer goes. A `null`, a blank text or no answer at all goes to nobody, and neither does an answer that is the same as the last one that went.
 
-`r:local.github-actions`, which CYFR ships, is such a reagent: it follows GitHub Actions. Its function, shortened from the `wit/world.wit` in its folder:
+`r:local.github-actions`, which CYFR ships, is made for a schedule: it follows GitHub Actions. Its function, shortened from the `wit/world.wit` in its folder:
 
 ```wit
 variant subject {
@@ -1313,27 +1313,19 @@ variant subject {
     run(u64),
 }
 
-record standing {
-    /// What to tell a person who waits, or null while there is nothing.
-    news: option<string>,
-    /// How things stand now, in one line.
-    says: string,
-    runs: list<run>,
-    under-way: u32,
-}
-
-look: async func(repository: string, follow: subject, workflow: option<string>, use-key: option<bool>) -> result<standing, failure>;
+/// What to tell a person who waits, or null while there is nothing.
+watch: async func(repository: string, follow: subject, workflow: option<string>, use-key: option<bool>) -> result<option<string>, failure>;
 ```
 
 The [Integration Guide](integration-guide.md) shows a schedule of it.
 
-- **`news` says how things stand now, whole**, not the last event. A newer text takes the place of one that still waits to be told, so whoever reads it must be able to act on it alone.
-- **The same standing gives the same text.** The schedule keeps the last text it told and tells only another one: a time, a count that moves or an order that changes in it wakes the thread at every run.
-- **Null while there is nothing to act on.** A null wakes nobody and forgets nothing: the text told before it is not told again after it.
-- **An `err` is no news.** It is why there is no answer. On a schedule that wakes, it counts as a failed run, where its person sees it.
-- At most 4,000 characters are told. Aqua reads them as text from outside, never as the person's word.
+- **Answer how things stand now, whole**, not the last event. A newer answer takes the place of one that still waits, so whoever reads it must be able to act on it alone.
+- **The same standing gives the same answer.** A time, a count that moves or an order that changes in it makes it another one, which goes out at every run.
+- **Null while there is nothing to act on.** It goes to nobody and forgets nothing: the answer that went before it does not go again after it.
+- **An `err` is an answer.** It goes out as an error, once while it stays the same, so give a failure one fixed sentence too. The run itself completed.
+- Text reads best. Aqua gets at most 4,000 characters and a person the whole; both get it as text from outside, never as the person's word.
 
-**Remembering between runs.** A run starts with nothing of the one before. To say what is new, keep nothing: answer how things stand, and the schedule compares. For anything else keep a file under `data/`: all of the athanor's runs of the reagent share it, two of them may overlap, and there is no write that depends on what was read, so give each thing followed a file of its own and write it whole.
+**Remembering between runs.** A run starts with nothing of the one before. To say what is new, keep nothing: answer how things stand, and CYFR compares. For anything else keep a file under `data/`: all of the athanor's runs of the reagent share it, two of them may overlap, and there is no write that depends on what was read, so give each thing followed a file of its own and write it whole.
 
 **Time and chance.** Rust's `std::time` reads the clock of the machine the run is on, and the usual crates get real randomness; neither is a guarded call. To judge how old something of another service is, compare its times with that service's own (its answer's `Date` header), not with this clock.
 
@@ -1435,9 +1427,9 @@ counted in its storage. The shipped reagents are `r:local.openai` 2.0.3 and
 `r:local.http` 2.0.4 (reading the web: a page as Markdown, a raw request,
 a page's links and its metadata), `r:local.files` 1.0.3 (text, bytes,
 lines, edits, globbing, searching and a tree in the athanor's storage) and
-`r:local.github-actions` 1.0.0 (how the runs of a pull request, a branch,
-a commit or one run stand on GitHub Actions, and the news in it for a
-schedule that waits).
+`r:local.github-actions` 1.1.0 (how the runs of a pull request, a branch,
+a commit or one run stand on GitHub Actions, and what in it a schedule
+that waits should tell).
 The rules:
 
 - **A release never changes an athanor's copy.** A newer shipped version

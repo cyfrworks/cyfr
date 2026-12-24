@@ -15,7 +15,7 @@ defmodule PrismWeb.SchedulesLive do
   its acts (Edit, Pause or Resume, Delete), its last error with the run it
   names, and Details: the reference, the cron, who set it, what becomes of
   runs it missed and its last success. The row a focus link names
-  (`?id=sched_…`) is marked and stands open.
+  (`?id=sched_…`) stands first, marked and open, however old it is.
 
   A time of day is worded on the clock of the screen that shows it
   (`when_words/3`), as every other time on the page is: the
@@ -63,9 +63,11 @@ defmodule PrismWeb.SchedulesLive do
 
   A run a schedule starts records the `schedule` origin.
 
-  For a function that tells news (`Opus.tells_news?/2`) the form asks
-  whether news wakes Aqua, ticked until the person clears it; for any
-  other it shows no tick and sends none. Under it, what the reagent's
+  A reagent's schedule shows whoever set it each new answer of its runs,
+  and the form's tick says so (`answers_label/1`): the person, on a card
+  (`PrismWeb.SystemLayer`), or Aqua, in the thread it names, when her turn
+  set it or asked for it here. Cleared, the answers stay with the runs
+  (`quiet`). Under it, what the reagent's
   manifest reaches is asked as CYFR would ask it in the run, always for
   this schedule or for its next run alone, nothing chosen
   (`PrismWeb.SchedulePermissions`), so a first run need not stop at a
@@ -77,7 +79,7 @@ defmodule PrismWeb.SchedulesLive do
   person's chat (`Aqua.Loop`), and the person's own Create makes it, for
   the thread and the agent of the turn that asked (`asked_by_turn`). The
   query `?new` opens the form with what it names: `name`,
-  `cron_expression`, `reference`, `function`, `args`, `wake`, `missed_runs` and
+  `cron_expression`, `reference`, `function`, `args`, `quiet`, `missed_runs` and
   `catch_up_limit`, on the reagent when it names one and on Ask Aqua
   otherwise, and the form it opened closes back to the bare page.
 
@@ -126,7 +128,7 @@ defmodule PrismWeb.SchedulesLive do
     "reference" => "",
     "function" => "",
     "args" => "",
-    "wake" => "true",
+    "quiet" => "false",
     "permit" => %{},
     "entry" => %{},
     "missed_runs" => "skip",
@@ -163,11 +165,11 @@ defmodule PrismWeb.SchedulesLive do
   # form: its own, and those of the fields it draws or hides.
   @takes %{
     "name" => [:name],
-    "target" => [:line, :reference, :function, :args, :wake],
+    "target" => [:line, :reference, :function, :args, :quiet],
     "line" => [:line],
-    "reference" => [:reference, :wake],
-    "function" => [:function, :wake],
-    "wake" => [:wake],
+    "reference" => [:reference],
+    "function" => [:function],
+    "quiet" => [:quiet],
     "args" => [:args],
     "cron_preset" => [:when, :cron],
     "cron_custom" => [:cron],
@@ -305,7 +307,7 @@ defmodule PrismWeb.SchedulesLive do
     socket = socket |> pressed() |> assign(:form_error, nil) |> keep_form(params)
 
     with refused when refused == %{} <- refusals(socket, params),
-         args = update_args(socket, sched, params, cron_of(socket, params)),
+         args = update_args(sched, params, cron_of(socket, params)),
          {:ok, saved} <- call_tool(socket, "schedule.update", args) do
       case saved do
         # One of one time that the edit left with nothing more to do.
@@ -588,15 +590,6 @@ defmodule PrismWeb.SchedulesLive do
       form: to_form(edit_params(sched))
     )
     |> fetch_facts()
-    |> offer_wake(sched)
-  end
-
-  # A function that tells no news yet had no choice to show: another one
-  # chosen in its place is asked to wake, as in a new schedule.
-  defp offer_wake(socket, sched) do
-    form = socket.assigns.form.params
-    said = f(sched, :wake) or not tells_news?(socket, form)
-    assign(socket, :form, to_form(Map.put(form, "wake", to_string(said))))
   end
 
   # The schedule changed after the form was opened: the form shows it as
@@ -651,7 +644,7 @@ defmodule PrismWeb.SchedulesLive do
     end
   end
 
-  # A new press: what the last one answered in a row is no longer news.
+  # A new press: what the last one answered in a row is taken down.
   defp pressed(socket), do: assign(socket, answer: nil, made: nil, refused: %{})
 
   # A refusal of a row's act is said in that row, where the press was
@@ -675,8 +668,12 @@ defmodule PrismWeb.SchedulesLive do
       "cron_expression" => cron_of(socket, params)
     })
     |> asked_for(socket)
-    |> then(&if(wakes?(socket, params), do: Map.put(&1, "wake", true), else: &1))
+    |> then(&if(quiet?(params), do: Map.put(&1, "quiet", true), else: &1))
   end
+
+  # Whether the form keeps a reagent's answers with its runs: a line for
+  # Aqua has no such choice.
+  defp quiet?(params), do: params["target"] == "reagent" and params["quiet"] == "true"
 
   # The turn whose offer opened the form: the schedule is made for its
   # thread and its agent.
@@ -779,7 +776,7 @@ defmodule PrismWeb.SchedulesLive do
       "reference" when reagent? -> :reference
       "input.function" when reagent? -> :function
       "input.args" when reagent? -> :args
-      "wake" when reagent? -> :wake
+      "quiet" when reagent? -> :quiet
       "input.line" when not reagent? -> :line
       _none_or_not_shown -> nil
     end
@@ -803,6 +800,7 @@ defmodule PrismWeb.SchedulesLive do
       "reference" => if(aqua?, do: "", else: f(sched, :reference)),
       "function" => if(aqua?, do: "", else: function_of(sched)),
       "args" => if(aqua?, do: "", else: args_text(sched)),
+      "quiet" => to_string(f(sched, :quiet) == true),
       "missed_runs" => f(sched, :missed_runs) || "skip",
       "catch_up_limit" => to_string(f(sched, :catch_up_limit) || "")
     })
@@ -832,7 +830,7 @@ defmodule PrismWeb.SchedulesLive do
   # naming the reference binds the schedule again (and resolves an
   # unversioned reference anew). Emptied arguments call the function
   # with none.
-  defp update_args(socket, sched, params, cron) do
+  defp update_args(sched, params, cron) do
     runs =
       %{}
       |> changed("input", input_of(params), f(sched, :input))
@@ -841,20 +839,14 @@ defmodule PrismWeb.SchedulesLive do
     sched
     |> update_base(params, cron)
     |> Map.merge(runs)
-    |> waking(socket, params, f(sched, :wake), runs != %{})
+    |> quieted(params, f(sched, :quiet))
   end
 
-  # Whether news wakes, as the tick says where it shows, which is what the
-  # schedule says until the person moves it; off for another reagent or call
-  # that tells no news. An edit of anything else leaves it as it is.
-  defp waking(args, socket, params, was, runs_another?) do
-    cond do
-      tells_news?(socket, params) -> changed(args, "wake", params["wake"] != "false", was)
-      match?(%{functions: nil}, socket.assigns.facts) -> args
-      runs_another? -> changed(args, "wake", false, was)
-      true -> args
-    end
-  end
+  # A line for Aqua takes the choice away with the reagent (the tool's own).
+  defp quieted(args, %{"target" => "reagent"} = params, was),
+    do: changed(args, "quiet", quiet?(params), was)
+
+  defp quieted(args, _line, _was), do: args
 
   defp update_base(sched, params, cron) do
     missed =
@@ -897,9 +889,8 @@ defmodule PrismWeb.SchedulesLive do
     |> fetch_facts()
   end
 
-  # What the form shows of the reagent it names: the functions its entry
-  # lists, whether each tells news, and what its manifest reaches for the
-  # schedule being made or edited; of the reagent an edited schedule runs,
+  # What the form shows of the reagent it names: what its manifest reaches
+  # for the schedule being made or edited; of the reagent an edited schedule runs,
   # at the version it is pinned to. Read again when the form names another;
   # an entry that could not be read has none, and the save is refused in
   # the tool's words.
@@ -932,30 +923,13 @@ defmodule PrismWeb.SchedulesLive do
 
       %{
         reference: ref,
-        functions: entry["functions"],
         permissions: permissions,
         permissions_unread: unread
       }
     else
-      _unread -> %{reference: ref, functions: nil, permissions: nil, permissions_unread: nil}
+      _unread -> %{reference: ref, permissions: nil, permissions_unread: nil}
     end
   end
-
-  # Whether the form's function tells news, which is when it asks whether
-  # news wakes, and whether it does.
-  defp tells_news?(%{assigns: %{facts: facts}}, form), do: tells_news?(facts, form)
-
-  defp tells_news?(%{functions: functions, reference: ref}, %{
-         "target" => "reagent",
-         "reference" => ref,
-         "function" => function
-       })
-       when is_binary(function),
-       do: Opus.tells_news?(functions, function)
-
-  defp tells_news?(_facts, _form), do: false
-
-  defp wakes?(socket, form), do: form["wake"] != "false" and tells_news?(socket, form)
 
   # What the form's reagent reaches, while the form names the one read.
   defp permissions(%{assigns: %{facts: %{reference: ref, permissions: permissions}}}, %{
@@ -989,6 +963,7 @@ defmodule PrismWeb.SchedulesLive do
   # read.
   defp fetch_schedules(socket) do
     {rows, more?, unread} = list_schedules(socket, 0, socket.assigns.shown, [])
+    rows = focused_first(socket, rows)
 
     socket
     |> worded()
@@ -998,6 +973,17 @@ defmodule PrismWeb.SchedulesLive do
     |> assign(:next, next_schedule(socket))
     |> assign(:rooms, rooms(socket, rows))
   end
+
+  # The row the address names, read by itself, since it may stand on no page
+  # shown.
+  defp focused_first(%{assigns: %{focused_id: id}} = socket, rows) when is_binary(id) do
+    case call_tool(socket, "schedule.get", %{"schedule_id" => id}) do
+      {:ok, %{} = focused} -> [focused | Enum.reject(rows, &(f(&1, :schedule_id) == id))]
+      {:error, _gone_or_unread} -> rows
+    end
+  end
+
+  defp focused_first(_socket, rows), do: rows
 
   # The schedule that runs next of all the athanor's, as the tool orders
   # them before its limit: the list is newest first and paged, so the
@@ -1026,13 +1012,13 @@ defmodule PrismWeb.SchedulesLive do
   end
 
   # The title of each workspace thread a shown schedule starts turns in,
-  # by its line for Aqua or its reagent's news, by id; one that does not
+  # by its line for Aqua or its reagent's answers, by id; one that does not
   # read is shown by its id. Any other starts none.
   defp rooms(socket, schedules) do
     actor = Sanctum.Context.actor(socket.assigns[:context])
 
     for sched <- schedules,
-        f(sched, :reference) == @aqua_line or f(sched, :wake),
+        f(sched, :reference) == @aqua_line or answers_agent?(sched),
         id = f(sched, :thread_id),
         is_binary(id),
         uniq: true,
@@ -1044,16 +1030,24 @@ defmodule PrismWeb.SchedulesLive do
     end
   end
 
-  # Who set a schedule: the person, or the agent whose turn did.
+  # Who set a schedule (`Prima.Question.Caller`'s spelling): the person, the
+  # agent whose turn did, an app they approved it for, or an API key.
   defp maker_label(sched) do
-    case f(sched, :maker) do
-      maker when is_binary(maker) -> "Set by " <> maker
+    case {f(sched, :maker), f(sched, :set_by)} do
+      {maker, _aqua} when is_binary(maker) -> "Set by " <> maker
+      {nil, "tincture:" <> app} -> "Set by the app " <> app
+      {nil, "key:" <> _id} -> "Set by an API key"
       _person -> "Set by you"
     end
   end
 
-  # Where a schedule starts turns: a line for Aqua each time it runs, a
-  # reagent's news when there is some; any other starts none.
+  # Whether each new answer of its runs starts a turn of the agent that set it.
+  defp answers_agent?(sched),
+    do: match?("agent:" <> _agent, f(sched, :set_by)) and f(sched, :quiet) != true
+
+  # Where what a schedule brings goes: a line for Aqua each time it runs, a
+  # reagent's answers to whoever set it, or nowhere while they stay with the
+  # runs, as a key's always do.
   defp room_label(sched, rooms) do
     room =
       case f(sched, :thread_id) do
@@ -1062,9 +1056,17 @@ defmodule PrismWeb.SchedulesLive do
       end
 
     cond do
-      f(sched, :reference) == @aqua_line -> room
-      f(sched, :wake) -> "Wakes Aqua when it finds news. #{room}"
-      true -> nil
+      f(sched, :reference) == @aqua_line ->
+        room
+
+      answers_agent?(sched) ->
+        "Answers go to Aqua. #{room}"
+
+      f(sched, :quiet) == true or match?("key:" <> _id, f(sched, :set_by)) ->
+        "Answers stay with its runs"
+
+      true ->
+        "Shows you each new answer"
     end
   end
 
@@ -1352,16 +1354,38 @@ defmodule PrismWeb.SchedulesLive do
   defp errors_words(count) when count == 1, do: "1 error"
   defp errors_words(count), do: "#{count} errors"
 
-  defp wake_hint(room) do
+  # The tick over a reagent's answers, by who the schedule is, or would be,
+  # set by: a turn's schedule, or one a turn asked for here, is Aqua's, and
+  # a key's shows nobody its answers, so its form has no tick.
+  defp answers_to(%{editing: nil, asked_by_turn: turn}),
+    do: if(is_binary(turn), do: :aqua, else: :person)
+
+  defp answers_to(%{editing: sched}) do
+    case f(sched, :set_by) do
+      "agent:" <> _agent -> :aqua
+      "key:" <> _id -> nil
+      _person_or_their_app -> :person
+    end
+  end
+
+  defp answers_label(:aqua), do: "Send each new answer to Aqua"
+  defp answers_label(:person), do: "Show me each new answer"
+
+  defp answers_hint(:person, _room),
+    do:
+      "On a card, wherever you are in CYFR. The same answer again, or none, shows nothing. " <>
+        "Cleared, its answers stay with its runs."
+
+  defp answers_hint(:aqua, room) do
     thread = if room, do: "the thread that asked for this", else: "that day's daily thread"
 
-    "It is told in #{thread} once nothing else runs there, the newest only, " <>
-      "and starts one turn. No news, no turn."
+    "In #{thread}, once nothing else runs there, the newest only, as one turn. The same " <>
+      "answer again, or none, starts no turn. Cleared, its answers stay with its runs."
   end
 
   @impl true
   def render(assigns) do
-    assigns = assign(assigns, aqua_line: @aqua_line)
+    assigns = assign(assigns, aqua_line: @aqua_line, answers_to: answers_to(assigns))
 
     ~H"""
     <div id="schedules-page" class="space-y-6" phx-hook="LocalTimes">
@@ -1503,21 +1527,21 @@ defmodule PrismWeb.SchedulesLive do
           </.form_field>
 
           <.tick_field
-            :if={tells_news?(@facts, @form.params)}
-            label="Wake Aqua when it finds news"
-            for="schedule-wake"
-            hint={wake_hint(@told_in)}
-            refusal={@refused[:wake]}
+            :if={@form[:target].value == "reagent" && @answers_to}
+            label={answers_label(@answers_to)}
+            for="schedule-answers"
+            hint={answers_hint(@answers_to, @told_in)}
+            refusal={@refused[:quiet]}
           >
-            <input type="hidden" name="wake" value="false" />
+            <input type="hidden" name="quiet" value="true" />
             <input
               type="checkbox"
-              id="schedule-wake"
-              name="wake"
-              value="true"
-              checked={@form[:wake].value != "false"}
+              id="schedule-answers"
+              name="quiet"
+              value="false"
+              checked={@form[:quiet].value != "true"}
               aria-describedby={
-                if @refused[:wake], do: "schedule-wake-refusal", else: "schedule-wake-hint"
+                if @refused[:quiet], do: "schedule-answers-refusal", else: "schedule-answers-hint"
               }
               class="mt-0.5 h-4 w-4 rounded border-border-default"
             />
@@ -1683,11 +1707,7 @@ defmodule PrismWeb.SchedulesLive do
                     do: "Ask Aqua: " <> line_of(sched),
                     else: reagent_words(f(sched, :reference))}
                 </div>
-                <div
-                  :if={room_label(sched, @rooms)}
-                  class="text-note text-text-muted"
-                  data-test="schedule-room"
-                >
+                <div class="text-note text-text-muted" data-test="schedule-room">
                   {room_label(sched, @rooms)}
                 </div>
               </div>
@@ -1791,11 +1811,11 @@ defmodule PrismWeb.SchedulesLive do
                 </.button>
               </div>
               <p
-                :if={f(sched, :untold)}
+                :if={f(sched, :refused)}
                 class="text-note text-status-error [overflow-wrap:anywhere]"
-                data-test="schedule-untold"
+                data-test="schedule-refused"
               >
-                <.said_line id={"untold-#{f(sched, :schedule_id)}"} line={f(sched, :untold)} />
+                <.said_line id={"refused-#{f(sched, :schedule_id)}"} line={f(sched, :refused)} />
               </p>
               <p
                 :if={f(sched, :last_error)}

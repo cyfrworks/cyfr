@@ -1,8 +1,8 @@
 {
   "name": "github-actions",
   "publisher": "local",
-  "version": "1.0.0",
-  "description": "Watch GitHub Actions: how the checks (CI workflow runs) of a pull request, a branch, a commit or one run stand, and the news in it, a failure at once and the rest when all have ended. Set it on a schedule to follow them. A public repository needs no key.",
+  "version": "1.1.0",
+  "description": "Watch GitHub Actions: how the checks (CI workflow runs) of a pull request, a branch, a commit or one run stand. Its watch, on a schedule, tells a failure at once and the rest when all have ended; its look says how they stand now. A public repository needs no key.",
   "needs": {
     "github": {
       "type": "api_key:github.com",
@@ -26,6 +26,17 @@
     }
   },
   "examples": {
+    "api#watch": [
+      {
+        "name": "A pull request",
+        "args": {"repository": "python/cpython", "follow": {"pull-request": 143000}}
+      },
+      {
+        "name": "One workflow on a branch",
+        "description": "Only that workflow's runs count.",
+        "args": {"repository": "python/cpython", "follow": {"branch": "main"}, "workflow": "Tests"}
+      }
+    ],
     "api#look": [
       {
         "name": "A branch",

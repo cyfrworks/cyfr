@@ -247,6 +247,7 @@ defmodule Cyfr.Integration.RemovedComponentTest do
   defp schedule(m, ref, cap) do
     CronSchedule.create(m.actor, %{
       user_id: m.ctx.user_id,
+      set_by: "person",
       athanor_id: m.ctx.athanor_id,
       name: "schedule-#{System.unique_integer([:positive])}",
       cron_expression: Cyfr.Test.Cron.hourly_away(),

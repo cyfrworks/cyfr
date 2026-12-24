@@ -596,13 +596,14 @@ defmodule Cyfr.BusPayloadTest do
   end
 
   describe "a prompt" do
-    test "names both kinds, each with its own facts" do
-      assert Prompt.kinds() == [:confirmation, :question]
+    test "names its kinds, each with its own facts" do
+      assert Prompt.kinds() == [:confirmation, :question, :schedule_answer]
 
       assert Prompt.facts(:confirmation) ==
                [:opened, :confirmed, :consumed, :cancelled, :voided, :expired]
 
       assert Prompt.facts(:question) == [:opened, :answered, :expired, :withdrawn]
+      assert Prompt.facts(:schedule_answer) == [:changed]
       assert_raise ArgumentError, fn -> Prompt.facts(:grant) end
     end
 

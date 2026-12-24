@@ -168,14 +168,14 @@ defmodule Compendium.Tincture.Rules do
   # each asks for the person's confirmation: a reagent's questions and
   # standing answers, which a frame's request would show the person on
   # CYFR's generic card as a raw preview whose standing answer reads as a
-  # digest; a device's removal; a vault entry's deletion; turning on
-  # Aqua's browser; and every act whose answer is a one-time value or a
+  # digest; closing what a schedule's run answered them; a device's
+  # removal; a vault entry's deletion; turning on Aqua's browser; and every act whose answer is a one-time value or a
   # link the person must open (registry push tokens, the registry's sync,
   # a publisher's claim, verification and appeal, a confirmation's
   # request, an account's connection to the vault), which a generic
   # request would drop. The person makes each on CYFR's own pages.
-  @frames_refused ~w(question.answer question.set question.forget browser.turn_on
-                     vault.delete pairing.remove registry.tokens_issue registry.sync
+  @frames_refused ~w(question.answer question.set question.forget schedule.close_answer
+                     browser.turn_on vault.delete pairing.remove registry.tokens_issue registry.sync
                      registry.claim_publisher registry.verify_publisher registry.appeal
                      registry.report confirmation.request vault.authorize)
 

@@ -29,18 +29,15 @@ defmodule Arca.Schemas.CronSchedule do
   turn of the person's daily thread current when it fires
   (`Aqua.ScheduleTurns`).
 
-  A reagent's schedule whose `wake` is true wakes its thread when the
-  reagent finds news: `news` is what waits to be told, `last_news` the
-  last its person was told, and `untold` why news was told nobody, until
-  the schedule tells again or is dealt with (`Arca.CronSchedule`). A write
-  that changes what the schedule runs (`runs/1`) clears all three, and one
-  that turns `wake` off what waits and `untold`.
-
-  `maker` is the agent whose turn made the schedule or asked for it, none
-  for one its person made themselves, and `thread_id` the workspace thread
-  its turns join, none for the person's daily thread current when one
-  starts (`Aqua.ScheduleTurns`). Both are written at create from that
-  turn (`Opus.Schedules.Provider`) and never changed.
+  `set_by` is who set the schedule, and so who each of its runs' ends is
+  passed on to, in the spelling of `Prima.Question.Caller`: Aqua, when a
+  turn made it or asked for it, the person, an app the person approved it
+  for, or an API key; none for a feed. A `quiet` schedule's ends stay with
+  its runs and are handed to nobody (`Arca.ScheduleOccurrences`). `maker`
+  is the agent whose turn that was, none for any other, and `thread_id`
+  the workspace thread the turns it starts join, none for the person's
+  daily thread current when one starts (`Aqua.ScheduleTurns`). All three
+  are written at create (`Opus.Schedules.Provider`) and never changed.
 
   `beside` is the chat the schedule's turns are asked beside
   (`Arca.CronSchedule.reach/1`): the making turn's, or "none" for one made beside no chat,
@@ -53,9 +50,10 @@ defmodule Arca.Schemas.CronSchedule do
   however late, under any missed-run policy, marks that occurrence as its
   one fire and leaves it no cursor (`Arca.ScheduleOccurrences.claim/3`),
   and the write that records the end of that occurrence's run removes it
-  while that fire is still its last (`Arca.CronSchedule.record_run/4`,
-  `record_error/4`), or, with news left to tell or told nobody, the write
-  that leaves neither (`told!/2`, `update/4`). A pause that ends the fire before it started gives
+  while that fire is still its last (`Arca.CronSchedule.record_run/3`,
+  `record_error/4`), or, while an end of it waits to be handed over or was
+  refused, the write that leaves neither
+  (`Arca.CronSchedule.remove_spent!/2`). A pause that ends the fire before it started gives
   the row that fire's time back instead (`Arca.CronSchedule.update/4`).
   """
 
@@ -77,13 +75,11 @@ defmodule Arca.Schemas.CronSchedule do
   schema "cron_schedules" do
     field :kind, :string, default: "schedule"
     field :user_id, :string
+    field :set_by, :string
     field :maker, :string
     field :thread_id, :string
     field :beside, :string
-    field :wake, :boolean, default: false
-    field :news, :string
-    field :last_news, :string
-    field :untold, :string
+    field :quiet, :boolean, default: false
     field :name, :string
     field :cron_expression, :string
     field :once, :boolean, default: false
@@ -144,10 +140,11 @@ defmodule Arca.Schemas.CronSchedule do
     |> cast(Map.new(attrs), [
       :id,
       :user_id,
+      :set_by,
       :maker,
       :thread_id,
       :beside,
-      :wake,
+      :quiet,
       :name,
       :cron_expression,
       :once,
@@ -166,6 +163,7 @@ defmodule Arca.Schemas.CronSchedule do
     |> validate_required([
       :id,
       :user_id,
+      :set_by,
       :name,
       :cron_expression,
       :reference,
@@ -174,6 +172,7 @@ defmodule Arca.Schemas.CronSchedule do
       :created_at,
       :updated_at
     ])
+    |> validate_set_by()
     |> validate_inclusion(:status, @statuses)
     |> validate_inclusion(:concurrency, @concurrency)
     |> validate_missed_runs()
@@ -239,7 +238,7 @@ defmodule Arca.Schemas.CronSchedule do
       :resolved_reference,
       :input,
       :beside,
-      :wake,
+      :quiet,
       :status,
       :concurrency,
       :missed_runs,
@@ -257,31 +256,29 @@ defmodule Arca.Schemas.CronSchedule do
     |> validate_inclusion(:concurrency, @concurrency)
     |> validate_missed_runs()
     |> close_episode()
-    |> forget_news()
   end
 
-  # The news was of what the schedule ran, and is told only while it wakes:
-  # another reagent's or another call's is not compared with it.
-  defp forget_news(changeset) do
-    cond do
-      runs(changeset.data) != runs(apply_changes(changeset)) ->
-        change(changeset, news: nil, last_news: nil, untold: nil)
-
-      not get_field(changeset, :wake) ->
-        change(changeset, news: nil, untold: nil)
-
-      true ->
-        changeset
-    end
+  defp validate_set_by(changeset) do
+    validate_change(changeset, :set_by, fn :set_by, text ->
+      case Prima.Question.Caller.decode(text) do
+        {:ok, _starter} -> []
+        {:error, _unknown} -> [set_by: "names nobody who can set one"]
+      end
+    end)
   end
+
+  @doc "Whether an agent set the schedule `row`, whose ends then each start a turn."
+  @spec agents?(map()) :: boolean()
+  def agents?(%{set_by: "agent:" <> _name}), do: true
+  def agents?(%{}), do: false
 
   @doc """
   What a schedule runs, as a run's own row keeps it: the version its
   reference is resolved to and the hash of its input. Another name for the
   same version, or the same input written another way, is the same call.
   """
-  @spec runs(t()) :: {String.t() | nil, String.t() | nil}
-  def runs(%__MODULE__{resolved_reference: resolved, input: input}) do
+  @spec runs(map()) :: {String.t() | nil, String.t() | nil}
+  def runs(%{resolved_reference: resolved, input: input}) do
     case Jason.decode(input || "") do
       {:ok, call} -> {resolved, Arca.Execution.hash_input(call)}
       {:error, _unread} -> {resolved, input}
@@ -352,5 +349,5 @@ defmodule Arca.Schemas.CronSchedule do
   @doc "The changeset a schedule is soft-deleted through."
   @spec delete_changeset(t(), DateTime.t()) :: Ecto.Changeset.t()
   def delete_changeset(%__MODULE__{} = schedule, %DateTime{} = now),
-    do: change(schedule, status: "deleted", updated_at: now, news: nil)
+    do: change(schedule, status: "deleted", updated_at: now)
 end

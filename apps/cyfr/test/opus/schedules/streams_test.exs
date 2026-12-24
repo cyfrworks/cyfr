@@ -577,6 +577,7 @@ defmodule Opus.Schedules.StreamsTest do
     {:ok, row} =
       Arca.CronSchedule.create(actor, %{
         user_id: actor.user_id,
+        set_by: "person",
         athanor_id: actor.athanor_id,
         name: name,
         cron_expression: "0 * * * *",

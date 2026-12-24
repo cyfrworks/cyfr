@@ -351,6 +351,7 @@ defmodule Cyfr.AdmissionOriginTest do
     {:ok, schedule} =
       Arca.CronSchedule.create(Sanctum.Context.actor(ctx), %{
         user_id: ctx.user_id,
+        set_by: "person",
         athanor_id: ctx.athanor_id,
         name: "origin-#{System.unique_integer([:positive])}",
         # An hourly time half an hour away whenever the case runs: no tick

@@ -381,6 +381,7 @@ defmodule Opus.TwoCyfrsTest do
             CronSchedule.create(Sanctum.Context.actor(ctx), %{
               id: schedule,
               user_id: ctx.user_id,
+              set_by: "person",
               athanor_id: ctx.athanor_id,
               name: "two-cyfrs-" <> schedule,
               cron_expression: hourly_away(),

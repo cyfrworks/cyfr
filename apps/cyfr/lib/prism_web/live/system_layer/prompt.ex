@@ -83,6 +83,11 @@ defmodule PrismWeb.SystemLayer.Prompt do
       card's choice on it as `choice` (`PrismWeb.SystemLayer.Question`),
       as `said` why its answer was refused or its choice cleared, and
       `unread` while its last read failed;
+    * `:schedule_answer` — how a run ended of a schedule the person set
+      (`schedule.answers`), under no action: its `ref`, the answer's id,
+      its `schedule_id`, the schedule's `name`, how it `ended` (`answer`,
+      `error`, `failed`, `gone` or `unread`), the moment the card says with
+      that (`at`), and its `text`;
     * `:ask` — a page's own yes or no, with no record and no passkey
       (`ask/2`): the `title`, `sentence` (nil when the title says it all)
       and `label` the card says, the
@@ -96,7 +101,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
   Anything else is refused as `:invalid_prompt`: nothing is drawn.
   """
 
-  @kinds [:credential_entry, :share, :request, :confirmation, :question, :ask]
+  @kinds [:credential_entry, :share, :request, :confirmation, :question, :schedule_answer, :ask]
   @keys [:id, :kind, :action, :subject]
   @max_id_bytes 128
 
@@ -129,6 +134,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
           | :request
           | :confirmation
           | :question
+          | :schedule_answer
           | :ask
 
   @typedoc "A prompt."
@@ -230,6 +236,35 @@ defmodule PrismWeb.SystemLayer.Prompt do
 
   def question(_entry), do: {:error, :invalid_prompt}
 
+  @doc "The id of the card for what a schedule's run answered: one per schedule."
+  @spec schedule_answer_id(String.t()) :: String.t()
+  def schedule_answer_id(schedule_id) when is_binary(schedule_id),
+    do: "schedule-answer-" <> schedule_id
+
+  @doc """
+  The `:schedule_answer` prompt for `entry`, one `schedule.answers` entry.
+  Its moment is when the run ended, or, for one that gave no answer, when
+  it was due. `{:error, :invalid_prompt}` for anything else.
+  """
+  @spec schedule_answer(map()) :: {:ok, t()} | {:error, :invalid_prompt}
+  def schedule_answer(%{answer_id: ref, schedule_id: id} = entry) when is_binary(id) do
+    validate(%{
+      id: schedule_answer_id(id),
+      kind: :schedule_answer,
+      action: nil,
+      subject: %{
+        ref: ref,
+        schedule_id: id,
+        name: entry.name,
+        at: instant(if(entry.ended == "failed", do: entry.due_at, else: entry.ran_at)),
+        ended: entry.ended,
+        text: entry.text
+      }
+    })
+  end
+
+  def schedule_answer(_entry), do: {:error, :invalid_prompt}
+
   @doc """
   The `:ask` prompt for a page's yes or no: `ask`'s `title`, `sentence`
   (nil for none), `label` and `event`, and its `params` (none when absent), sent back to
@@ -283,7 +318,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
   defp action(:share, :credential_sharing), do: :ok
   defp action(:request, :approval), do: :ok
   defp action(:question, :approval), do: :ok
-  defp action(:ask, nil), do: :ok
+  defp action(kind, nil) when kind in [:ask, :schedule_answer], do: :ok
 
   defp action(_kind, _action), do: {:error, :invalid_prompt}
 
@@ -385,6 +420,14 @@ defmodule PrismWeb.SystemLayer.Prompt do
          match?({:ok, _line}, Prima.Question.Line.decode(subject.line)) and
          match?({:ok, _caller}, Prima.Question.Caller.decode(subject.caller)) and
          Enum.all?(entries, &offered_entry?/1),
+       do: {:ok, subject},
+       else: {:error, :invalid_prompt}
+  end
+
+  defp subject(:schedule_answer, %{at: %DateTime{}, ended: ended} = subject)
+       when map_size(subject) == 6 and ended in ["answer", "error", "failed", "gone", "unread"] do
+    if ref?(subject.ref) and ref?(subject.schedule_id) and ref?(subject.name) and
+         text?(subject.text),
        do: {:ok, subject},
        else: {:error, :invalid_prompt}
   end
