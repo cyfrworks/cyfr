@@ -261,12 +261,9 @@ defmodule Opus.Provider do
 
   # The names of the schedules that made any of `records`, by id.
   defp schedule_names(ctx, records) do
-    if Enum.any?(records, & &1.schedule_id) do
-      with {:ok, rows} <-
-             Arca.CronSchedule.list(Context.actor(ctx), kind: "schedule", limit: :infinity),
-           do: {:ok, Map.new(rows, &{&1.id, &1.name})}
-    else
-      {:ok, %{}}
+    case for(%{schedule_id: id} when is_binary(id) <- records, uniq: true, do: id) do
+      [] -> {:ok, %{}}
+      ids -> Arca.CronSchedule.names(Context.actor(ctx), ids)
     end
   end
 
@@ -646,7 +643,7 @@ defmodule Opus.Provider do
              required: true,
              nullable: true,
              description:
-               "The name of the schedule it was started by; null once that schedule is gone"
+               "The name of the schedule it was started by; null when no schedule started it"
            )
          ]}
       )

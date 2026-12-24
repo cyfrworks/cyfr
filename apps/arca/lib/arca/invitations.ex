@@ -47,6 +47,7 @@ defmodule Arca.Invitations do
   import Ecto.Query
 
   alias Arca.Schemas.{Invitation, User}
+  alias Arca.SharedThreadMembers
 
   @typedoc "An invitation row, as a plain map."
   @type row :: map()
@@ -56,7 +57,10 @@ defmodule Arca.Invitations do
   `:issued_by`, its `:lifetime_ms`, from which its expiry is set on the
   database's clock, and optionally the shared thread (`:thread_id`) it
   seats its newcomer in and the `:name` of the one person it is for. The
-  issuer's generation is read from their row (the module doc).
+  issuer's generation is read from their row (the module doc). A thread
+  the issuer no longer sits in, a closed one among them, is `:not_found`:
+  the read and the write are one transaction, so a link is either refused
+  here or cancelled by the close (`closed!/1`).
 
   An invitation widens who reaches this CYFR, so it is written only by
   the server holding the control plane's slot (`Arca.Repo.owned/3`).
@@ -66,6 +70,7 @@ defmodule Arca.Invitations do
           | {:error,
              :conflict
              | {:invalid, map()}
+             | :not_found
              | :cross_tenant
              | :not_owner
              | :database_error
@@ -74,7 +79,8 @@ defmodule Arca.Invitations do
   def insert(%Prima.Actor{scope: :platform} = actor, attrs) when is_map(attrs) do
     with {:ok, fields} <- fields(Map.new(attrs)) do
       Arca.Repo.owned(actor.instance, "Arca.Invitations.insert", fn ->
-        with {:ok, generation} <- issuer_generation(fields.issued_by) do
+        with {:ok, generation} <- issuer_generation(fields.issued_by),
+             :ok <- issuer_seated(Map.get(fields, :thread_id), fields.issued_by) do
           now = Arca.ServerMetaStorage.now!()
 
           row = %{
@@ -424,6 +430,13 @@ defmodule Arca.Invitations do
       nil -> {:error, {:invalid, %{issued_by: ["names no person here"]}}}
     end
   end
+
+  # A link into a thread stands on its issuer's seat there, which goes as
+  # they leave and with every close.
+  defp issuer_seated(nil, _user_id), do: :ok
+
+  defp issuer_seated(thread_id, user_id),
+    do: if(SharedThreadMembers.seated?(thread_id, user_id), do: :ok, else: {:error, :not_found})
 
   defp fields(attrs) do
     lifetime = attrs[:lifetime_ms]

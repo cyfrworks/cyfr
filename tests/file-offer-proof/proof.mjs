@@ -848,7 +848,7 @@ async function main() {
       const arrived = await waitFor(async () => {
         const seen = await shown(recipient);
         const entry = seen.inbox.find((o) => o.id === offerId);
-        return entry && seen.badge && seen.badge.text === `${n + 1} ${n === 0 ? "offer" : "offers"}` ? { seen, entry } : null;
+        return entry && seen.badge && seen.badge.text === `${n + 1} ${n === 0 ? "file offer" : "file offers"}` ? { seen, entry } : null;
       }, { what: `the recipient's notice of ${name}` }).catch((error) => ({ error: error.message }));
       const recipientSeen = arrived.seen ?? await shown(recipient);
       notices.push({
@@ -949,7 +949,7 @@ async function main() {
     }, { what: "the withdrawn offer in Sent" }).catch(() => null);
     const left = await waitFor(async () => {
       const seen = await shown(recipient);
-      return !seen.inbox.some((o) => o.id === gamma) && seen.badge?.text === "2 offers" ? seen : null;
+      return !seen.inbox.some((o) => o.id === gamma) && seen.badge?.text === "2 file offers" ? seen : null;
     }, { what: "the withdrawn offer gone from the recipient's Inbox" }).catch(() => null);
     const withdrawFact = await facts();
     const withdrawStep = counted("withdraw gamma.txt", withdrawFact, { sender: -size(ORIGINAL["gamma.txt"]) }, previous);

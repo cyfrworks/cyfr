@@ -995,8 +995,10 @@ defmodule Prism.Frames do
   Of the subject's apps (`placements/3`), one the arrangement no longer
   places, or places for another tincture, is discarded; one it places is
   stood at its placement, stack and minimised as the arrangement says,
-  keeping its frame while its files are the ones it opened, and opened
-  anew, unless it is minimised, once they changed; one it places anew is opened, unless it is
+  keeping its frame. One not minimised whose version is no longer listed at
+  the release it was opened at is opened anew, since its address serves its
+  files no more; a version added beside it leaves it as it is until it is
+  launched or brought up again. One it places anew is opened, unless it is
   minimised, which opens only when it is restored. Visibility is
   settled. Showing a subject twice for one arrangement changes nothing
   the second time.
@@ -1048,12 +1050,7 @@ defmodule Prism.Frames do
     t = Enum.reduce(stale, t, &drop(ctx, &2, &1))
 
     Enum.reduce(placed, t, fn {key, placement, stack, minimised, card}, t ->
-      # One held at another release than its card's is opened anew, as a launch
-      # is (`launch/3`): the address it was given serves its files no more.
-      t =
-        if not minimised and get(t, key) != nil,
-          do: let_go_stale(ctx, t, key, version_digest(ctx, card)),
-          else: t
+      t = if minimised, do: t, else: let_go_moved(ctx, t, key, card)
 
       cond do
         get(t, key) -> stand(t, key, placement, stack, minimised)
@@ -1061,6 +1058,26 @@ defmodule Prism.Frames do
         true -> open(t, ctx, key, card, placement, stack, minimised)
       end
     end)
+  end
+
+  # The app held under `key` let go to be opened anew. One brought up again
+  # goes when its card's release moved meanwhile, as a launch does
+  # (`launch/3`). One that stood open goes only when its address serves its
+  # files no more: its own version is gone, or made again as another release.
+  defp let_go_moved(ctx, t, key, card) do
+    case get(t, key) do
+      nil ->
+        t
+
+      %{minimised: true} ->
+        let_go_stale(ctx, t, key, version_digest(ctx, card))
+
+      %{reference: opened} ->
+        case version_digest(ctx, opened) do
+          {:error, :unregistered} -> drop(ctx, vacate(t, key), key)
+          standing -> let_go_stale(ctx, t, key, standing)
+        end
+    end
   end
 
   # The held app under `key` stood where its arrangement places it: its frame,

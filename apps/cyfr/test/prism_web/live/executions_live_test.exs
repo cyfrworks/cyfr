@@ -196,12 +196,11 @@ defmodule PrismWeb.ExecutionsLiveTest do
     refute html =~ "Cancellation requested"
   end
 
-  test "a run a schedule made names the schedule, and a run of another start names none",
-       %{conn: conn, user: user, athanor: athanor} do
+  test "a run a schedule made names it, read with the list or arriving, and still once the " <>
+         "schedule is removed; a run of another start names none",
+       %{conn: conn, user: user, athanor: athanor, actor: actor} do
     ctx = owner_ctx(user, athanor)
     n = System.unique_integer([:positive])
-    made = root!(ctx, "r:local.looked-#{n}:1.0.0", nil)
-    root!(ctx, "r:local.own-#{n}:1.0.0", nil)
 
     {:ok, schedule} =
       Arca.CronSchedule.create(Sanctum.Context.actor(ctx), %{
@@ -215,28 +214,55 @@ defmodule PrismWeb.ExecutionsLiveTest do
         cap: 10
       })
 
-    import Ecto.Query, only: [from: 2]
+    made! = fn ->
+      id = root!(ctx, "r:local.looked-#{n}:1.0.0", nil)
 
-    {1, _} =
-      Arca.Repo.update_all(from(e in Arca.Schemas.Execution, where: e.id == ^made),
-        set: [schedule_id: schedule.id]
+      {1, _} =
+        Arca.Repo.update_all(from(e in Arca.Schemas.Execution, where: e.id == ^id),
+          set: [schedule_id: schedule.id]
+        )
+
+      id
+    end
+
+    named = fn view, count ->
+      Prima.Test.Wait.wait_until(
+        fn ->
+          view
+          |> render()
+          |> LazyHTML.from_fragment()
+          |> LazyHTML.query(~s([data-test="execution-schedule"]))
+          |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim())) ==
+            List.duplicate("by schedule Morning look", count)
+        end,
+        2_000,
+        "#{count} runs of the schedule"
       )
+    end
 
+    made!.()
+    root!(ctx, "r:local.own-#{n}:1.0.0", nil)
     {view, _html} = mount_athanor(conn, "/executions")
-    named = ~s([data-test="execution-schedule"])
+    named.(view, 1)
 
-    Prima.Test.Wait.wait_until(
-      fn -> has_element?(view, named, "by schedule Morning look") end,
-      2_000,
-      "the schedule's run"
+    # The page's own subscription delivers the start as the bridge builds it.
+    arriving = made!.()
+
+    send(
+      view.pid,
+      Cyfr.Bus.Execution.new(actor, :started,
+        execution_id: arriving,
+        reference: "r:local.looked-#{n}:1.0.0",
+        function: "api#run",
+        origin: :schedule
+      )
     )
 
-    assert [_one] =
-             view
-             |> render()
-             |> LazyHTML.from_fragment()
-             |> LazyHTML.query(named)
-             |> Enum.to_list()
+    named.(view, 2)
+
+    {:ok, _removed} = Arca.CronSchedule.soft_delete(Sanctum.Context.actor(ctx), schedule.id)
+    {later, _html} = mount_athanor(conn, "/executions")
+    named.(later, 2)
   end
 
   # A visit's run is its owner's, in the owner's athanor (`Opus.Tincture`):

@@ -553,6 +553,28 @@ defmodule Sanctum.InvitationsTest do
       :ok = :telemetry.attach(handler, [:arca, :repo, :query], &__MODULE__.pause/4, nil)
     end
 
+    test "a link made as its thread closes is refused as one into no thread, and none is left" do
+      alice = person!()
+      %{id: id} = thread!(alice)
+      test = self()
+
+      # The making pauses once it has read the seat; meanwhile the last
+      # person leaves.
+      making =
+        Task.async(fn ->
+          Process.put(@pause, test)
+          Invitations.create(ctx(alice), id)
+        end)
+
+      assert_receive {:paused, maker}, 5_000
+      assert {:ok, %{ended: true}} = SharedThreads.leave(instance(), alice.id, id, true)
+      send(maker, :continue)
+
+      assert {:error, {:not_found, "Thread", ^id}} = refused = Task.await(making)
+      assert refused == Invitations.create(ctx(alice), id)
+      assert {:ok, []} = Invitations.list(ctx(alice))
+    end
+
     test "a title renamed after the issuer left is never shown, and their invitation admits no one" do
       alice = person!()
       bob = person!()

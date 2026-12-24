@@ -131,14 +131,17 @@ defmodule Sanctum.Providers.DecisionTest do
                MCP.handle("decision", actor(ctx), %{"action" => "list", "since" => "yesterday"})
     end
 
-    test "get renders every decision field under its own name", %{ctx: ctx, refused: refused} do
+    test "get renders every field of the decision's row under its own name", %{
+      ctx: ctx,
+      refused: refused
+    } do
       assert {:ok, %{decision: row}} =
                MCP.handle("decision", actor(ctx), %{
                  "action" => "get",
                  "call_id" => refused.call_id
                })
 
-      fields = Prima.Decision.__struct__() |> Map.from_struct() |> Map.keys()
+      fields = Prima.Decision.__struct__() |> Map.from_struct() |> Map.delete(:via) |> Map.keys()
       assert Enum.sort(Map.keys(row)) == Enum.sort(Enum.map(fields, &Atom.to_string/1))
 
       assert row["call_id"] == refused.call_id
