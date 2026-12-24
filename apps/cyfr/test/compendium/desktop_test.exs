@@ -120,8 +120,90 @@ defmodule Compendium.DesktopTest do
 
         assert {:ok, {:asks, ask}} = Compendium.desktop_request(app, operation, args, binding)
         assert ask.args["schedule_id"] == id, operation
-        assert ask.described == %{"schedule" => "mine"}, operation
+
+        assert %{"schedule" => "mine", "runs" => ["r:local.digest:1.0.0", _, time]} =
+                 ask.described
+
+        assert time =~ if(operation == "schedule.update", do: "0 9 * * *", else: "0 8 * * *")
       end
+    end
+
+    # A version that pins the reagent asks for the version it pins, whatever
+    # newer one the athanor holds.
+    test "names a reagent the manifest pins at the version it pins, to set and to change",
+         %{ctx: ctx, app: app} do
+      newer!(ctx, "digest")
+      id = scheduled!(app, "newest")
+      pinning = installed!(ctx, "2.0.0", ["r:local.digest:1.0.0"])
+
+      for {operation, args} <- [
+            {"schedule.create",
+             %{"name" => "pinned", "cron_expression" => "0 8 * * *", "input" => @call}},
+            {"schedule.update", %{"schedule_id" => id}}
+          ] do
+        args = Map.put(args, "reference", "r:local.digest")
+        assert {:ok, {:asks, ask}} = Compendium.desktop_request(app, operation, args, pinning)
+        assert ask.args["reference"] == "r:local.digest:1.0.0", operation
+        assert ask.preview.details["reference"] == "r:local.digest:1.0.0", operation
+      end
+    end
+
+    # What a schedule carries is held to the version that asks as what a
+    # request names is. Stopping one is always open.
+    test "of a schedule whose reagent the version names no more can only pause or end it",
+         %{ctx: ctx, app: app} do
+      newer!(ctx, "digest")
+      id = scheduled!(app, "carried")
+
+      for {version, static} <- [{"2.0.0", []}, {"3.0.0", ["r:local.digest:1.0.0"]}] do
+        binding = installed!(ctx, version, static)
+
+        for {operation, args} <- [
+              {"schedule.update", %{"cron_expression" => "0 9 * * *"}},
+              {"schedule.resume", %{}}
+            ] do
+          args = Map.put(args, "schedule_id", id)
+
+          assert {:error, %Prima.Refusal{reason: :undeclared_reagent}} =
+                   Compendium.desktop_request(app, operation, args, binding),
+                 inspect({version, operation})
+        end
+
+        for operation <- ~w(schedule.pause schedule.delete) do
+          assert {:ok, {:asks, _ask}} =
+                   Compendium.desktop_request(app, operation, %{"schedule_id" => id}, binding),
+                 inspect({version, operation})
+        end
+      end
+    end
+
+    # A second version of a reagent the athanor holds.
+    defp newer!(ctx, name) do
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{name: name, version: "2.0.0", description: name},
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
+    end
+
+    # The planner at `version`, whose manifest names the reagents `static`:
+    # its frame's binding.
+    defp installed!(ctx, version, static) do
+      release =
+        install!(
+          %{ctx: ctx, actor: Sanctum.Context.actor(ctx)},
+          "planner",
+          %{
+            "tincture" => %{"entry" => "index.html"},
+            "dependencies" => %{"static" => static}
+          },
+          version
+        )
+
+      reference = %{publisher: "local", name: "planner", version: version}
+      %{thread: nil, reference: reference, version_digest: release}
     end
 
     # One another set is refused in the very words of one that is not there.
@@ -361,16 +443,16 @@ defmodule Compendium.DesktopTest do
 
   # The tincture `name` installed in the person's athanor with `declared`
   # in its manifest: its release digest.
-  defp install!(%{ctx: ctx, actor: actor}, name, declared) do
+  defp install!(%{ctx: ctx, actor: actor}, name, declared, version \\ "1.0.0") do
     manifest =
-      Map.merge(declared, %{"name" => name, "version" => "1.0.0", "publisher" => "local"})
+      Map.merge(declared, %{"name" => name, "version" => version, "publisher" => "local"})
 
-    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, "1.0.0",
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, version,
       manifest: manifest,
       files: [{"index.html", "<html><head></head><body>#{name}</body></html>"}]
     )
 
-    digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, name), case: :lower)
+    digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, name <> version), case: :lower)
     {:ok, release} = Compendium.ReleaseDigest.compute(digest, manifest)
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
@@ -378,7 +460,7 @@ defmodule Compendium.DesktopTest do
       Arca.EntryStorage.put_entry(actor, %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
-        version: "1.0.0",
+        version: version,
         kind: "t",
         description: name,
         tags: "[]",

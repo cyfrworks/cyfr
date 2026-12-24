@@ -177,8 +177,10 @@ defmodule Arca.CronSchedule do
   has that definition: a change made since the caller read it is never
   overwritten by one made against what it replaced. `definition: nil` is
   refused as `as_read/2` refuses it; a write that names no `definition:`
-  at all (a pause, a resume, a re-resolve) is made against the row as its
-  lock holds it.
+  at all is made against the row as its lock holds it.
+
+  A name another live or paused row of its kind holds in the athanor is
+  refused `:conflict`, as `create/2` refuses it.
 
   With `verify:`, the higher owner's check of the row as the write leaves
   it (`ARCHITECTURE.md` §4.4), answering `:ok` or
@@ -206,6 +208,7 @@ defmodule Arca.CronSchedule do
           {:ok, map()}
           | {:error,
              :not_found
+             | :conflict
              | :not_owner
              | :schedule_turns_by_person
              | :schedule_changed
@@ -227,7 +230,7 @@ defmodule Arca.CronSchedule do
         with :ok <- read_against(schedule, read),
              :ok <- turns_target(schedule, attrs, by_person),
              :ok <- verified(changeset, verify),
-             {:ok, updated} <- changeset |> Arca.Repo.update() |> mapped_validation() do
+             {:ok, updated} <- changeset |> Arca.Repo.update() |> written() do
           if Row.runs(schedule) != Row.runs(updated) or (updated.quiet and not schedule.quiet),
             do: :ok = Arca.ScheduleOccurrences.drop!(owner(actor, updated), updated)
 
@@ -346,9 +349,8 @@ defmodule Arca.CronSchedule do
     if definition(row) == read, do: :ok, else: {:error, :schedule_changed}
   end
 
-  # A write that names a definition is held to it; one that names none
-  # (`update/4`'s pause, resume and re-resolve) is made against the
-  # locked row.
+  # A write that names a definition is held to it; one that names none is
+  # made against the locked row.
   defp read_against(_row, :error), do: :ok
   defp read_against(row, {:ok, read}), do: as_read(row, read)
 
@@ -713,13 +715,15 @@ defmodule Arca.CronSchedule do
   `verify:`, a function of the row as that locked read found it, holds
   the delete to a row it answers `:ok` for: a row it refuses is left as
   it is and its refusal answered (`:moved` for a registration re-pointed
-  at another component since its caller listed it).
+  at another component since its caller listed it, `:schedule_changed` for
+  a schedule another than its caller read, `as_read/2`).
   """
   @spec soft_delete(Prima.Actor.t(), String.t(), [{:verify, (map() -> :ok | {:error, term()})}]) ::
           {:ok, map()}
           | {:error,
              :not_found
              | :moved
+             | :schedule_changed
              | :not_owner
              | {:validation, %{atom() => [String.t()]}}
              | :database_error
@@ -1150,7 +1154,7 @@ defmodule Arca.CronSchedule do
       row
       |> Row.create_changeset()
       |> Arca.Repo.insert()
-      |> inserted()
+      |> written()
     end
   end
 
@@ -1285,7 +1289,7 @@ defmodule Arca.CronSchedule do
       |> Map.merge(%{next_run_at: now, created_at: now, updated_at: now})
       |> Row.feed_changeset()
       |> Arca.Repo.insert()
-      |> inserted()
+      |> written()
     end
   end
 
@@ -1316,9 +1320,9 @@ defmodule Arca.CronSchedule do
   defp cap_refusal("schedule"), do: :schedule_cap
 
   # A live name the kind already holds in the athanor is `:conflict`.
-  defp inserted({:ok, row}), do: {:ok, row}
+  defp written({:ok, row}), do: {:ok, row}
 
-  defp inserted({:error, %Ecto.Changeset{errors: errors} = changeset}) do
+  defp written({:error, %Ecto.Changeset{errors: errors} = changeset}) do
     if Enum.any?(errors, fn {_field, {_message, opts}} -> opts[:constraint] == :unique end),
       do: {:error, :conflict},
       else: mapped_validation({:error, changeset})

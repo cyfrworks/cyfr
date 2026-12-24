@@ -20,7 +20,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
       (`PrismWeb.VaultKey.default_field/0` when absent), created through `vault.create` as an `api_key`
       entry with the destination and disclosure the person enters in the
       prompt's form. A frame's own ask names `asker`, that frame
-      (`asker?/1`), which the prompt's title and sentence name;
+      (`asker?/1`), which the prompt names, by its reference too;
     * `:share` — the sharing sheet (`PrismWeb.SystemLayer.Share`), under
       the action `:credential_sharing`: exactly one source, `entry_id`,
       the person's own vault entry it shares, or `tincture`, the

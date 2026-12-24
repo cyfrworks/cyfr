@@ -439,6 +439,20 @@ defmodule Compendium.Tincture.RulesTest do
       assert Rules.invokes?(pinned, "r:local.runs")
     end
 
+    test "a reagent asked for with no version is the one the manifest pins, and any where it pins none" do
+      named = &Rules.named(%{"dependencies" => %{"static" => &1}}, &2)
+
+      assert named.(["r:local.runs:1.0.0"], "r:local.runs") == {:ok, "r:local.runs:1.0.0"}
+      assert named.(["r:local.runs"], "r:local.runs") == {:ok, "r:local.runs"}
+      assert named.(["r:local.runs"], "r:local.runs:2.0.0") == {:ok, "r:local.runs:2.0.0"}
+
+      assert named.(["r:local.runs:1.0.0", "r:local.runs"], "r:local.runs") ==
+               {:ok, "r:local.runs"}
+
+      assert named.(["r:local.runs:1.0.0"], "r:local.runs:2.0.0") == :error
+      assert named.(["r:local.runs"], "r:local.other") == :error
+    end
+
     test "a tincture that is no canvas keeps its dependencies and capabilities" do
       assert {:ok, _} =
                Rules.validate_declaration(

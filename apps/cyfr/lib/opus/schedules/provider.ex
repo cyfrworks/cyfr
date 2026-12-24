@@ -13,20 +13,21 @@ defmodule Opus.Schedules.Provider do
   `Opus.Schedules.Scheduler.max_catch_up/0` — says what becomes of the due
   times the CYFR missed (`Opus.Schedules.Scheduler`).
 
-  One contract for every caller (`ARCHITECTURE.md` §1.2). An `update`
-  names the `definition` it read (`get` and `list` answer it), and is
-  refused when that moved since (`Arca.CronSchedule.update/4`, under the
-  row's lock) or when it names none; what it does not name it does not
-  write. A `create` is described by its own preflight
-  (`described_create/2`), so a request that names no time, or a function
-  its reagent does not have, is refused before anyone is asked. A `list`
-  answers whether `more` remain and the `next_offset` to ask for, and
-  `order: next_run` lists the active schedules that will run, soonest of
-  all first. An `update`, a `pause`, a `resume` and a `delete` are
-  described by the live schedule they name (`described_live/2`,
-  `described_update/2`): its name, and its id bound into the call, so a
-  card drawn for a name takes that schedule and never one made under the
-  name since. A `delete` answers the id and the name it took.
+  One contract for every caller (`ARCHITECTURE.md` §1.2). An `update` names
+  the `definition` it read (`get` and `list` answer it), and is refused when
+  that moved since (`Arca.CronSchedule.update/4`, under the row's lock) or
+  when it names none; what it does not name it does not write. A `pause`, a
+  `resume` and a `delete` are held to a definition the same way where they
+  name one. A `create` is described by its own preflight
+  (`described_create/2`), so a request that names no time, or a function its
+  reagent does not have, is refused before anyone is asked. A `list` answers
+  whether `more` remain and the `next_offset` to ask for, and `order:
+  next_run` lists the active schedules that will run, soonest of all first. An
+  `update`, a `pause`, a `resume` and a `delete` have one description
+  (`described_live/2`): the live schedule they name, what it runs once they
+  are done, and its id and definition bound into the call, so a card takes the
+  schedule it shows, as it shows it, or nothing. A `delete` answers the id and
+  the name it took.
 
   Every action reads rows of kind `schedule` only: a feed shares the
   table (`Opus.Feeds`), but its id or name is `not_found` here, `list`
@@ -197,10 +198,18 @@ defmodule Opus.Schedules.Provider do
                        "answer, or the same as the last one, sends nothing " <>
                        "(create/update)"
 
+  @definition_description "The schedule's definition as read: get or list it first and send the " <>
+                            "definition it answers. An update needs one; a pause, resume or delete " <>
+                            "may name one. The act is refused as changed when the schedule it names " <>
+                            "is another, or anything an update writes moved since: its name, time, " <>
+                            "reference, input, quiet, chat, overlapping runs or missed-run policy; " <>
+                            "a fire or a pause does not move it"
+
   # What a person reads of a schedule's arguments on a card.
   @schedule_labels [
     {"name", "Name"},
     {"cron_expression", "Time (cron, UTC)"},
+    {"time", "Time"},
     {"at", "Once at"},
     {"reference", "Runs"},
     {"input", "Input"},
@@ -211,8 +220,10 @@ defmodule Opus.Schedules.Provider do
     {"catch_up_limit", "Catch up at most"}
   ]
 
-  # What a person reads of a live schedule a card names.
-  @live_labels [{"schedule", "Schedule"}, {"name", "Schedule"}, {"schedule_id", "Id"}]
+  # What a person reads of the live schedule a card names: which one, what
+  # it runs, and what the call names it by.
+  @live_labels [{"schedule", "Schedule"}, {"name", "Schedule"}, {"runs", "Runs"}]
+  @live_codes [{"schedule_id", "Id"}, {"definition", "Definition"}]
 
   @behaviour Prima.Provider
 
@@ -391,22 +402,19 @@ defmodule Opus.Schedules.Provider do
                 description:
                   "How many missed times one catch-up fires, 1 to #{Opus.Schedules.Scheduler.max_catch_up()} (create/update; required with catch_up, refused with skip; null is no limit)"
               ),
-              Arg.new("definition", :string,
-                description:
-                  "The schedule's definition as read: get or list it first and send the definition it answers. The update is refused as changed when the schedule it names is another, or anything an update writes moved since: its name, time, reference, input, quiet, chat, overlapping runs or missed-run policy; a fire or a pause does not move it"
-              )
+              Arg.new("definition", :string, description: @definition_description)
             ],
             kind: :write,
             planes: [:external, :in_chain],
             permission: :execute,
             answers: [schedule_answer(), receipt_answer()],
-            describe: {__MODULE__, :described_update},
+            describe: {__MODULE__, :described_live},
             words: %{
               title: "Change the schedule",
               sentence: "What is not listed stays as it is.",
               labels:
                 [{"schedule", "Schedule"} | @schedule_labels] ++
-                  [{"schedule_id", "Id"}, {"definition", "Definition"}]
+                  [{"runs", "Will run"} | @live_codes]
             }
           ),
           Operation.new(
@@ -417,7 +425,8 @@ defmodule Opus.Schedules.Provider do
               Arg.new("schedule_id", :string,
                 required: true,
                 description: "Schedule ID or name (get/update/pause/resume/delete)"
-              )
+              ),
+              Arg.new("definition", :string, description: @definition_description)
             ],
             kind: :write,
             planes: [:external, :in_chain],
@@ -427,7 +436,7 @@ defmodule Opus.Schedules.Provider do
             words: %{
               title: "Pause the schedule",
               sentence: "It does not run until it is resumed.",
-              labels: @live_labels
+              labels: @live_labels ++ @live_codes
             }
           ),
           Operation.new(
@@ -438,7 +447,8 @@ defmodule Opus.Schedules.Provider do
               Arg.new("schedule_id", :string,
                 required: true,
                 description: "Schedule ID or name (get/update/pause/resume/delete)"
-              )
+              ),
+              Arg.new("definition", :string, description: @definition_description)
             ],
             kind: :write,
             planes: [:external, :in_chain],
@@ -448,7 +458,7 @@ defmodule Opus.Schedules.Provider do
             words: %{
               title: "Resume the schedule",
               sentence: "It runs at its time again.",
-              labels: @live_labels
+              labels: @live_labels ++ @live_codes
             }
           ),
           Operation.new(
@@ -459,7 +469,8 @@ defmodule Opus.Schedules.Provider do
               Arg.new("schedule_id", :string,
                 required: true,
                 description: "Schedule ID or name (get/update/pause/resume/delete)"
-              )
+              ),
+              Arg.new("definition", :string, description: @definition_description)
             ],
             kind: :destructive,
             planes: [:external, :in_chain],
@@ -470,7 +481,7 @@ defmodule Opus.Schedules.Provider do
             words: %{
               title: "Delete the schedule",
               sentence: nil,
-              labels: @live_labels
+              labels: @live_labels ++ @live_codes
             }
           ),
           Operation.new(
@@ -745,103 +756,72 @@ defmodule Opus.Schedules.Provider do
   end
 
   # Update
+  # A definition given is compared first, so a caller who read an older
+  # schedule hears that, never a refusal about what the schedule has
+  # become; the store's comparison in its write's transaction decides.
   def handle("schedule", %Context{} = ctx, %{"action" => "update", "schedule_id" => id} = args) do
-    # A definition given is compared first, so a caller who read an
-    # older schedule hears that, never a refusal about what the schedule
-    # has become; the store's comparison in its write's transaction decides.
     with {:ok, writer} <- writer(ctx, args),
-         {:schedule, {:ok, schedule}} <- {:schedule, schedule(ctx, id)},
+         {:ok, schedule} <- found(ctx, id),
          :ok <- Arca.CronSchedule.as_read(schedule, args["definition"]),
-         {:ok, timing} <- timing(args, schedule),
-         timing = moved_timing(timing, schedule),
-         {:ok, missed} <- missed_runs(args, schedule),
-         :ok <- no_quiet_line(args["reference"] || schedule.reference, args["quiet"]),
-         {:ok, line} <- aqua_update(writer, schedule, args) do
-      line = repeated_line(line, schedule)
-
-      update_attrs = Map.merge(missed, timing)
-
-      update_attrs =
-        if args["concurrency"],
-          do: Map.put(update_attrs, :concurrency, args["concurrency"]),
-          else: update_attrs
-
-      update_attrs =
-        if args["name"], do: Map.put(update_attrs, :name, args["name"]), else: update_attrs
-
-      with {:ok, update_attrs} <- target_update(ctx, writer, schedule, args, update_attrs, line) do
-        case Arca.CronSchedule.update(Sanctum.Context.actor(ctx), schedule.id, update_attrs,
-               by_person: writer.person?,
-               definition: args["definition"],
-               verify: &fire_fits/1
-             ) do
-          {:ok, updated} ->
-            edited(ctx, updated)
-
-          {:error, reason} ->
-            store_refusal(reason, id)
-        end
+         {:ok, change} <- change(ctx, writer, schedule, args) do
+      case Arca.CronSchedule.update(Sanctum.Context.actor(ctx), schedule.id, change,
+             by_person: writer.person?,
+             definition: args["definition"],
+             verify: &fire_fits/1
+           ) do
+        {:ok, updated} -> edited(ctx, updated)
+        {:error, :conflict} -> name_taken(change.name)
+        {:error, reason} -> store_refusal(reason, id)
       end
-    else
-      {:schedule, {:error, reason}} -> {:error, format_store_error(reason, id)}
-      {:error, _} = err -> err
     end
   end
 
   # Pause
   def handle("schedule", %Context{} = ctx, %{"action" => "pause", "schedule_id" => id} = args) do
-    with {:ok, _writer} <- writer(ctx, args) do
-      case schedule(ctx, id) do
+    with {:ok, _writer} <- writer(ctx, args),
+         {:ok, schedule} <- found(ctx, id) do
+      case Arca.CronSchedule.update(
+             Sanctum.Context.actor(ctx),
+             schedule.id,
+             %{status: "paused"},
+             read(args)
+           ) do
+        {:ok, updated} ->
+          Opus.Schedules.Scheduler.pause(ctx.instance, updated.id)
+          ScheduleChanges.changed(Sanctum.Context.actor(ctx), updated.id)
+          read_back(ctx, updated)
+
         {:error, reason} ->
-          {:error, format_store_error(reason, id)}
-
-        {:ok, schedule} ->
-          case Arca.CronSchedule.update(Sanctum.Context.actor(ctx), schedule.id, %{
-                 status: "paused"
-               }) do
-            {:ok, updated} ->
-              Opus.Schedules.Scheduler.pause(ctx.instance, updated.id)
-              ScheduleChanges.changed(Sanctum.Context.actor(ctx), updated.id)
-              read_back(ctx, updated)
-
-            {:error, reason} ->
-              store_refusal(reason, id)
-          end
+          store_refusal(reason, id)
       end
     end
   end
 
   # Resume
   def handle("schedule", %Context{} = ctx, %{"action" => "resume", "schedule_id" => id} = args) do
-    with {:ok, _writer} <- writer(ctx, args) do
-      case schedule(ctx, id) do
-        {:error, reason} ->
-          {:error, format_store_error(reason, id)}
-
-        {:ok, schedule} ->
-          with :ok <- key_admits(ctx, schedule.reference), do: resumed(ctx, schedule, id)
-      end
-    end
+    with {:ok, _writer} <- writer(ctx, args),
+         {:ok, schedule} <- found(ctx, id),
+         :ok <- key_admits(ctx, schedule.reference),
+         do: resumed(ctx, schedule, args)
   end
 
   # Delete
   def handle("schedule", %Context{} = ctx, %{"action" => "delete", "schedule_id" => id} = args) do
-    with {:ok, _writer} <- writer(ctx, args) do
-      case schedule(ctx, id) do
+    with {:ok, _writer} <- writer(ctx, args),
+         {:ok, schedule} <- found(ctx, id) do
+      as_read = fn row ->
+        if read = args["definition"], do: Arca.CronSchedule.as_read(row, read), else: :ok
+      end
+
+      case Arca.CronSchedule.soft_delete(Sanctum.Context.actor(ctx), schedule.id, verify: as_read) do
+        {:ok, deleted} ->
+          Opus.Schedules.Scheduler.remove(ctx.instance, schedule.id)
+          ScheduleChanges.removed(Sanctum.Context.actor(ctx), deleted)
+          # The row as the deleting write found it under its lock.
+          {:ok, %{deleted: true, schedule_id: deleted.id, name: deleted.name}}
+
         {:error, reason} ->
-          {:error, format_store_error(reason, id)}
-
-        {:ok, schedule} ->
-          case Arca.CronSchedule.soft_delete(Sanctum.Context.actor(ctx), schedule.id) do
-            {:ok, deleted} ->
-              Opus.Schedules.Scheduler.remove(ctx.instance, schedule.id)
-              ScheduleChanges.removed(Sanctum.Context.actor(ctx), deleted)
-              # The row as the deleting write found it under its lock.
-              {:ok, %{deleted: true, schedule_id: deleted.id, name: deleted.name}}
-
-            {:error, reason} ->
-              store_refusal(reason, id)
-          end
+          store_refusal(reason, id)
       end
     end
   end
@@ -1115,54 +1095,83 @@ defmodule Opus.Schedules.Provider do
   anyone is asked. What only the act decides stays the act's: who calls
   (the writer, and a line's person), and what the store holds when the
   row is inserted (the schedules' cap and a live schedule's name, counted
-  in the insert's transaction). It shows nothing beside the call's own
-  arguments and binds none.
+  in the insert's transaction). The call's own arguments say what it runs;
+  one time is shown, and bound, as the minute it runs at (`timed/2`).
   """
   @spec described_create(Context.t(), map()) :: {:ok, map()} | {:error, term()}
   def described_create(%Context{} = ctx, args) do
     with {:ok, _checked} <- preflight(args),
          {:ok, _target} <- reagent(ctx, args),
-         do: {:ok, %{details: %{}, takes: %{}}}
+         do: {:ok, timed(%{details: %{}, takes: %{}}, args)}
   end
 
   @spec described_create(Context.t(), map(), map()) :: {:ok, map()} | {:error, term()}
   def described_create(%Context{} = ctx, _args, %{schedule_id: id}), do: made(ctx, id)
 
   @doc """
-  What a `pause`, a `resume` or a `delete` takes, read from the live
-  schedule its `schedule_id` names, by id or name: the schedule's name, and
-  its id bound into the call, so the act takes the schedule the person was
-  shown, never one made under its name since. What the act took is read
-  again by the schedule's id each time, deleted or not: its name.
+  What an `update`, a `pause`, a `resume` or a `delete` takes, read from
+  the live schedule its `schedule_id` names, by id or name: the schedule's
+  name; what it runs once the call is done, what the call leaves as it is
+  included (`runs/2`); and its id and `definition` bound into the call, so
+  the act takes the schedule the person was shown, as they were shown it,
+  or nothing. A change is held to every check its write makes that needs
+  no transaction (`change/4`); the other three change nothing of what it
+  runs. What the act took is read again by the schedule's id each time,
+  deleted or not: its name.
   """
   @spec described_live(Context.t(), map()) :: {:ok, map()} | {:error, term()}
-  def described_live(%Context{} = ctx, %{"schedule_id" => id}) when is_binary(id) do
-    with {:ok, row} <- found(ctx, id), do: {:ok, live(row)}
+  def described_live(%Context{} = ctx, %{"schedule_id" => id} = args) when is_binary(id) do
+    with {:ok, row} <- found(ctx, id),
+         read = args["definition"] || Arca.CronSchedule.definition(row),
+         :ok <- Arca.CronSchedule.as_read(row, read),
+         {:ok, writer} <- writer(ctx, args),
+         {:ok, change} <- change(ctx, writer, row, args) do
+      {:ok,
+       timed(
+         %{
+           details: %{"schedule" => row.name, "runs" => runs(row, change)},
+           takes: %{"schedule_id" => row.id, "definition" => read}
+         },
+         args
+       )}
+    end
   end
 
   @spec described_live(Context.t(), map(), map()) :: {:ok, map()} | {:error, term()}
   def described_live(%Context{} = ctx, _args, %{schedule_id: id}), do: made(ctx, id)
 
-  @doc """
-  What an `update` takes, as `described_live/2`, with the schedule's
-  `definition` bound into the call where it names none, so the change is
-  made to the schedule as the person was shown it or not at all.
-  """
-  @spec described_update(Context.t(), map()) :: {:ok, map()} | {:error, term()}
-  def described_update(%Context{} = ctx, %{"schedule_id" => id} = args) when is_binary(id) do
-    with {:ok, row} <- found(ctx, id) do
-      read = args["definition"] || Arca.CronSchedule.definition(row)
-
-      with :ok <- Arca.CronSchedule.as_read(row, read),
-           do: {:ok, put_in(live(row), [:takes, "definition"], read)}
-    end
+  # What `row` runs once `change` is made to it, a line each: the reagent,
+  # at the version it stays at unless the change names one again; its
+  # input, a reagent's function and arguments or a line for Aqua, as
+  # stored; and when.
+  defp runs(row, change) do
+    left = Map.merge(row, change)
+    [change[:reference] || row.resolved_reference, left.input, runs_at(left)]
   end
 
-  @spec described_update(Context.t(), map(), map()) :: {:ok, map()} | {:error, term()}
-  def described_update(%Context{} = ctx, _args, %{schedule_id: id}), do: made(ctx, id)
+  # A once schedule whose time passed while it was paused runs as it is
+  # resumed (`resumed_cursor/1`); one with no time ahead has started.
+  defp runs_at(%{once: false, cron_expression: cron}), do: "#{cron} (cron, UTC)"
+  defp runs_at(%{next_run_at: nil}), do: "once, already started"
 
-  defp live(row),
-    do: %{details: %{"schedule" => row.name}, takes: %{"schedule_id" => row.id}}
+  defp runs_at(%{next_run_at: at} = left) do
+    if left[:status] == "paused" and DateTime.compare(at, DateTime.utc_now()) != :gt,
+      do: "once, as soon as it is resumed",
+      else: Calendar.strftime(at, "once, %Y-%m-%d %H:%M UTC")
+  end
+
+  # One time asked for, as the minute it runs at: on the card in words, and
+  # in the call in the caller's place, so both say the row's time.
+  defp timed(described, %{"at" => at}) when is_binary(at) do
+    {:ok, asked} = parse_at(at)
+    minute = round_up_to_minute(asked)
+
+    described
+    |> put_in([:details, "time"], runs_at(%{once: true, next_run_at: minute}))
+    |> put_in([:takes, "at"], minute |> DateTime.truncate(:second) |> DateTime.to_iso8601())
+  end
+
+  defp timed(described, _args), do: described
 
   defp found(ctx, id) do
     with {:error, reason} <- schedule(ctx, id), do: {:error, format_store_error(reason, id)}
@@ -1198,6 +1207,8 @@ defmodule Opus.Schedules.Provider do
       {:ok, %{timing: timing, missed: missed, input: input}}
     end
   end
+
+  defp name_allowed(nil), do: :ok
 
   defp name_allowed(name) do
     with {:error, {:validation, %{name: said}} = reason} <- Arca.CronSchedule.name_allowed(name),
@@ -1302,6 +1313,10 @@ defmodule Opus.Schedules.Provider do
   # a limit of 1 to the scheduler's ceiling, and NULL or 0 is refused; a
   # `skip` names none, and switching to it drops the stored limit. The
   # policy is one the declaration's enum admits or the row's CHECK holds.
+  defp missed_runs(args, current)
+       when not is_map_key(args, "missed_runs") and not is_map_key(args, "catch_up_limit"),
+       do: {:ok, Map.take(current, [:missed_runs, :catch_up_limit])}
+
   defp missed_runs(args, current) do
     policy = Map.get(args, "missed_runs") || current.missed_runs
 
@@ -1355,13 +1370,16 @@ defmodule Opus.Schedules.Provider do
           {:error, "Schedule limit reached (#{cap} per athanor)"}
 
         {:error, :conflict} ->
-          of("name", {:error, {:conflict, "a live schedule is named #{attrs.name}"}})
+          name_taken(attrs.name)
 
         {:error, reason} ->
           store_refusal(reason, nil)
       end
     end
   end
+
+  defp name_taken(name),
+    do: of("name", {:error, {:conflict, "a live schedule is named #{name}"}})
 
   defp schedule_cap(instance) do
     case Arca.PlatformSettings.effective(instance, "max_schedules_per_athanor") do
@@ -1814,11 +1832,12 @@ defmodule Opus.Schedules.Provider do
 
   # No cap check here: the cap counts every non-deleted schedule, so a
   # paused schedule still occupies its slot and resume never mints one.
-  defp resumed(ctx, schedule, id) do
+  defp resumed(ctx, schedule, args) do
     case Arca.CronSchedule.update(
            Sanctum.Context.actor(ctx),
            schedule.id,
-           Map.put(resumed_cursor(schedule), :status, "active")
+           Map.put(resumed_cursor(schedule), :status, "active"),
+           read(args)
          ) do
       {:ok, updated} ->
         Opus.Schedules.Scheduler.resume(ctx.instance, updated.id)
@@ -1826,9 +1845,14 @@ defmodule Opus.Schedules.Provider do
         read_back(ctx, updated)
 
       {:error, reason} ->
-        store_refusal(reason, id)
+        store_refusal(reason, args["schedule_id"])
     end
   end
+
+  # The definition a caller read, which the store compares under the row's
+  # lock; a pause or a resume that names none is made as the row stands.
+  defp read(%{"definition" => read}) when is_binary(read), do: [definition: read]
+  defp read(_args), do: []
 
   # Where a resumed schedule's cursor goes: a recurring one's to its next
   # time; a once one's stays where it was while that is ahead, and one
@@ -1926,6 +1950,21 @@ defmodule Opus.Schedules.Provider do
           {:error, {:invalid_argument, "A schedule holds a line only for Aqua (#{@aqua_line})"}}
         ),
       else: :ok
+  end
+
+  # What an update writes of the schedule it names, held to every check
+  # that needs no transaction, the same for its describe and its handler:
+  # what it does not name is not there.
+  defp change(ctx, writer, schedule, args) do
+    with :ok <- name_allowed(args["name"]),
+         {:ok, timing} <- timing(args, schedule),
+         {:ok, missed} <- missed_runs(args, schedule),
+         :ok <- no_quiet_line(args["reference"] || schedule.reference, args["quiet"]),
+         {:ok, line} <- aqua_update(writer, schedule, args) do
+      named = for key <- [:name, :concurrency], said = args["#{key}"], into: %{}, do: {key, said}
+      change = missed |> Map.merge(moved_timing(timing, schedule)) |> Map.merge(named)
+      target_update(ctx, writer, schedule, args, change, repeated_line(line, schedule))
+    end
   end
 
   # What an update does to the schedule's target: a reagent's

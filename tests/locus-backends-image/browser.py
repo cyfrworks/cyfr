@@ -2307,7 +2307,7 @@ def pages(stack, c, uid):
            "it answers its entry's address under the reserved origin", shown)
     out = json.loads(titled(p, "thr_site", "done ", ids, seen))
     print(f"proof: the put page saw {json.dumps(out, sort_keys=True)}", flush=True)
-    print(f"proof: the calls passed up: {json.dumps([{k: m[k] for k in ('win', 'op', 'body', 'text')} for m in seen])}",
+    print(f"proof: the calls passed up: {json.dumps([{k: m[k] for k in ('win', 'body', 'text')} for m in seen])}",
           flush=True)
     senders = [json.loads(m["text"]).get("from") for m in seen]
     for what, held in (

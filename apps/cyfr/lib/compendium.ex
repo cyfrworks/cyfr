@@ -137,10 +137,17 @@ defmodule Compendium do
   defdelegate tincture_invokes?(manifest, ref), to: Rules, as: :invokes?
 
   @doc """
+  A reagent as a tincture's manifest names it, at the version it pins
+  (`Compendium.Tincture.Rules.named/2`).
+  """
+  @spec tincture_named(term(), term()) :: {:ok, String.t()} | :error
+  defdelegate tincture_named(manifest, ref), to: Rules, as: :named
+
+  @doc """
   Whether every stream a declaration opens is one a provider declares
   (`Compendium.Tincture.Rules.check_streams/2`). A
-  stream with a shape is a canvas's alone: a declaration without the
-  canvas block naming one is refused.
+  declaration without the canvas block naming a stream that is not bound
+  to its frame is refused: every other stream is a canvas's alone.
   """
   @spec tincture_check_streams(Prima.Manifest.Tincture.t(), [Prima.Provider.Stream.t()]) ::
           :ok | {:error, Rules.refusal()}

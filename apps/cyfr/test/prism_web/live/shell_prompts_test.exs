@@ -65,13 +65,15 @@ defmodule PrismWeb.ShellPromptsTest do
   end
 
   # A tincture version in the athanor's tree and its entry row, with
-  # `tincture` merged into its `tincture` block.
-  defp lay!(ctx, name, tincture, files) do
+  # `tincture` merged into its `tincture` block, naming the `reagents` it
+  # calls.
+  defp lay!(ctx, name, tincture, files, reagents \\ []) do
     manifest = %{
       "name" => name,
       "version" => "1.0.0",
       "publisher" => "local",
-      "tincture" => tincture
+      "tincture" => tincture,
+      "dependencies" => %{"static" => reagents}
     }
 
     Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, "1.0.0",
@@ -123,10 +125,9 @@ defmodule PrismWeb.ShellPromptsTest do
     :ok
   end
 
-  defp tincture!(ctx, name, tincture \\ %{}) do
-    lay!(ctx, name, Map.merge(%{"entry" => "index.html"}, tincture), [
-      {"index.html", "<html><head></head><body>#{name}</body></html>"}
-    ])
+  defp tincture!(ctx, name, tincture \\ %{}, reagents \\ []) do
+    page = {"index.html", "<html><head></head><body>#{name}</body></html>"}
+    lay!(ctx, name, Map.merge(%{"entry" => "index.html"}, tincture), [page], reagents)
   end
 
   defp canvas!(ctx, name) do
@@ -390,7 +391,7 @@ defmodule PrismWeb.ShellPromptsTest do
 
     test "a hidden frame with a background grant is not asked for a request: it is told cancelled, naming no reason; shown, it is asked",
          %{conn: conn, ctx: ctx, user: user} do
-      tincture!(ctx, "radio-dash", %{"frame" => %{"background" => true}})
+      tincture!(ctx, "radio-dash", %{"frame" => %{"background" => true}}, ["r:local.digest"])
 
       {:ok, schedule} =
         Arca.CronSchedule.create(Sanctum.Context.actor(ctx), %{
@@ -401,6 +402,7 @@ defmodule PrismWeb.ShellPromptsTest do
           cron_expression: "0 3 * * *",
           reference: "r:local.digest",
           resolved_reference: "r:local.digest:1.0.0",
+          input: ~s({"function":"api#run","args":{}}),
           next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
           cap: 0
         })

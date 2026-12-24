@@ -576,22 +576,33 @@ defmodule Compendium.Tincture.Rules do
   end
 
   @doc """
-  Whether the tincture `manifest` may invoke the reagent `ref`: one among
-  its `dependencies.static`, by kind, publisher and name, and by version
-  where both name one. The one rule a frame's invoke is admitted by.
+  Whether the tincture `manifest` may invoke the reagent `ref`: one it
+  names (`named/2`). The one rule a frame's invoke is admitted by.
   """
   @spec invokes?(term(), term()) :: boolean()
-  def invokes?(manifest, ref) when is_binary(ref) do
-    case Prima.EntryRef.normalize_flexible(ref) do
-      {:ok, wanted} ->
-        manifest |> static_dependencies() |> Enum.any?(&same_entry?(&1, wanted))
+  def invokes?(manifest, ref), do: named(manifest, ref) != :error
 
-      {:error, _} ->
-        false
+  @doc """
+  The reagent `ref` as the tincture `manifest` names it: one among its
+  `dependencies.static`, by kind, publisher and name, and by version where
+  both name one. A `ref` with no version, of a reagent the manifest names
+  at a version alone, is that version (the first it lists); any other is
+  answered as given. `:error` for one the manifest does not name.
+  """
+  @spec named(term(), term()) :: {:ok, String.t()} | :error
+  def named(manifest, ref) when is_binary(ref) do
+    with {:ok, wanted} <- Prima.EntryRef.normalize_flexible(ref),
+         [first | _] = declared <-
+           manifest |> static_dependencies() |> Enum.filter(&same_entry?(&1, wanted)) do
+      if wanted.version || Enum.any?(declared, &is_nil(&1.version)),
+        do: {:ok, ref},
+        else: {:ok, Prima.EntryRef.to_string(first)}
+    else
+      _unnamed -> :error
     end
   end
 
-  def invokes?(_manifest, _ref), do: false
+  def named(_manifest, _ref), do: :error
 
   defp static_dependencies(%{"dependencies" => %{"static" => static}}) when is_list(static) do
     for entry <- static,

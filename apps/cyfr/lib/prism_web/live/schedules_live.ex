@@ -84,21 +84,20 @@ defmodule PrismWeb.SchedulesLive do
   `catch_up_limit`, on the reagent when it names one and on Ask Aqua
   otherwise, and the form it opened closes back to the bare page.
 
-  A schedule may instead hold a line for Aqua: each time it runs, Aqua is
-  sent the line in the person's daily thread, under the schedule's name,
-  and uses the tools it is offered (`Aqua.ScheduleTurns`). The person
-  makes one here, signed in, and Aqua or a crew member may make one from
-  a turn of theirs, which fires in that turn's workspace thread when it
-  worked under one. A schedule set for one time reads as Once; editing it
-  keeps it once unless its time is changed. The newest 25 show first, and
-  Show more adds 25 older ones at a time, so every live schedule can be
-  reached and stopped: the tool says whether more remain. Delete and a
-  feed's Remove ask in their operation's words (`Sanctum.Catalog.words/1`)
-  with the name the owner reads for the live row
-  (`Sanctum.Catalog.describe/3`), and the press acts on the row the owner
-  bound, by its id; what went is said by the name the owner answers. A
-  list that could not be read says so, in the tool's words, never that
-  there is none.
+  A schedule may instead hold a line for Aqua: each time it runs, Aqua is sent
+  the line in the person's daily thread, under the schedule's name, and uses
+  the tools it is offered (`Aqua.ScheduleTurns`). The person makes one here,
+  signed in, and Aqua or a crew member may make one from a turn of theirs,
+  which fires in that turn's workspace thread when it worked under one. A
+  schedule set for one time reads as Once; editing it keeps it once unless its
+  time is changed. The newest 25 show first, and Show more adds 25 older ones
+  at a time, so every live schedule can be reached and stopped: the tool says
+  whether more remain. Delete and a feed's Remove ask in their operation's
+  words (`Sanctum.Catalog.words/1`) with the name the owner reads for the live
+  row (`Sanctum.Catalog.describe/3`), and the press acts on the row the owner
+  bound, a schedule as it was then; what went is said by the name the owner
+  answers. A list that could not be read says so, in the tool's words, never
+  that there is none.
 
   Below the schedules, while there are any, the athanor's feeds
   (`feed.list`): each feed's name, binding id, reagent, function,
@@ -352,10 +351,11 @@ defmodule PrismWeb.SchedulesLive do
   end
 
   # The press carries the arguments the owner bound when it described the
-  # row the card names, so it acts on that row, by its id; that row gone
-  # since, even with another made under its name, it acts on nothing.
-  def handle_event("delete", %{"schedule_id" => id}, socket) do
-    case call_tool(socket, "schedule.delete", %{"schedule_id" => id}) do
+  # row the card names, so it acts on that row as it was then; that row
+  # changed or gone since, even with another made under its name, it acts
+  # on nothing.
+  def handle_event("delete", %{"schedule_id" => id} = params, socket) do
+    case call_tool(socket, "schedule.delete", Map.take(params, ["schedule_id", "definition"])) do
       {:ok, %{name: name}} ->
         {:noreply, fetch_schedules(socket) |> put_flash(:info, "Deleted the schedule #{name}")}
 
@@ -366,6 +366,12 @@ defmodule PrismWeb.SchedulesLive do
            :error,
            "The schedule this card was drawn for is gone, so nothing was deleted."
          )}
+
+      {:error, :schedule_changed} ->
+        {:noreply,
+         socket
+         |> fetch_schedules()
+         |> row_refused(id, "This schedule changed since you were asked, so nothing was deleted.")}
 
       {:error, reason} ->
         {:noreply,

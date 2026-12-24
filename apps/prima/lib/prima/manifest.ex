@@ -13,7 +13,7 @@ defmodule Prima.Manifest do
   `Prima.Manifest.Needs` and `Prima.Manifest.Caps`, a reagent's declared actions
   `Prima.Manifest.Asks`, the libraries built into it
   `Prima.Manifest.Embeds`, the tincture's frame, streams and
-  actions `Prima.Manifest.Tincture`, and the operations'
+  canvas `Prima.Manifest.Tincture`, and the operations'
   result shapes `Prima.Manifest.Results`. Which storage paths a
   guest may name is the storage boundary's fact, so the validator takes
   that predicate as an argument (`Arca.Storage.valid_guest_path?/1` at

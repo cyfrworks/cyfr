@@ -3672,12 +3672,20 @@ defmodule PrismWeb.SystemLayer do
   attr :sharing, :boolean, default: false
   attr :not_arrived, :string, default: nil
 
-  # What the form holds is the browser's: kept as typed across every
-  # update, so the value can be submitted again once its record is
-  # confirmed, and gone with the prompt. The form draws one thing itself,
-  # under the secret: that it did not arrive.
+  # A tincture that asks is named by its reference beside its name. What
+  # the form holds is the browser's: kept as typed across every update, so
+  # the value can be submitted again once its record is confirmed, and gone
+  # with the prompt. The form draws one thing itself, under the secret:
+  # that it did not arrive.
   defp body(%{prompt: %{kind: :credential_entry}} = assigns) do
     ~H"""
+    <p
+      :if={@prompt.subject[:asker]}
+      class="text-note text-text-secondary [overflow-wrap:anywhere]"
+      data-test="credential-asker"
+    >
+      Asked by <.asked_as asker={@prompt.subject.asker} />
+    </p>
     <form
       id={"#{@id}-credential"}
       phx-submit="enter_credential"
@@ -3987,11 +3995,21 @@ defmodule PrismWeb.SystemLayer do
           <% end %>
           <dt :if={@asker} class="text-text-secondary">Asked by</dt>
           <dd :if={@asker} class="[overflow-wrap:anywhere]" data-test="request-asker">
-            <bdi>{@asker.name}</bdi> (<bdi>{@asker.ref}</bdi>)
+            <.asked_as asker={@asker} />
           </dd>
         </dl>
       </details>
     </div>
+    """
+  end
+
+  attr :asker, :map, required: true
+
+  # The tincture that asked: its name, which another may have too, and its
+  # reference, which none has.
+  defp asked_as(assigns) do
+    ~H"""
+    <bdi>{@asker.name}</bdi> (<bdi>{@asker.ref}</bdi>)
     """
   end
 

@@ -256,6 +256,7 @@ defmodule Arca.Schemas.CronSchedule do
     |> validate_inclusion(:concurrency, @concurrency)
     |> validate_missed_runs()
     |> close_episode()
+    |> unique_constraint(:name, name: :cron_schedules_athanor_id_kind_name_index)
   end
 
   defp validate_set_by(changeset) do

@@ -731,6 +731,15 @@ defmodule Arca.CronScheduleTest do
     end
   end
 
+  test "a name another live row holds is refused an update as it is an insert", %{actor: actor} do
+    {:ok, _taken} = CronSchedule.create(actor, valid_attrs(%{name: "taken"}))
+    {:ok, %{id: id}} = CronSchedule.create(actor, valid_attrs(%{name: "free"}))
+
+    assert CronSchedule.create(actor, valid_attrs(%{name: "taken"})) == {:error, :conflict}
+    assert CronSchedule.update(actor, id, %{name: "taken"}) == {:error, :conflict}
+    assert {:ok, %{name: "free"}} = CronSchedule.get(actor, id)
+  end
+
   describe "a deleted row" do
     test "is not updated or deleted again: each answers :not_found and writes nothing",
          %{actor: actor} do

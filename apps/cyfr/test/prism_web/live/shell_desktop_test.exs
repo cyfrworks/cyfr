@@ -43,21 +43,24 @@ defmodule PrismWeb.ShellDesktopTest do
 
   # A tincture version laid in the athanor with its entry row. Answers its
   # release digest.
-  defp lay!(ctx, name, version, tincture, files, reagents \\ []) do
+  defp lay!(ctx, name, version, tincture, files, reagents \\ [], publisher \\ "local") do
     manifest = %{
       "name" => name,
       "version" => version,
-      "publisher" => "local",
+      "publisher" => publisher,
       "tincture" => tincture,
       "dependencies" => %{"static" => reagents}
     }
 
-    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, version,
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", publisher, name, version,
       manifest: manifest,
       files: files
     )
 
-    digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, name <> version), case: :lower)
+    digest =
+      "sha256:" <>
+        Base.encode16(:crypto.hash(:sha256, publisher <> name <> version), case: :lower)
+
     {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
@@ -74,8 +77,8 @@ defmodule PrismWeb.ShellDesktopTest do
         size: 100,
         exports: "[]",
         manifest: Jason.encode!(manifest),
-        publisher: "local",
-        publisher_id: "local|local|#{ctx.namespace}",
+        publisher: publisher,
+        publisher_id: "#{publisher}|local|#{ctx.namespace}",
         source: Compendium.Source.filesystem(),
         signature_verified: false,
         inserted_at: now,
@@ -226,8 +229,9 @@ defmodule PrismWeb.ShellDesktopTest do
         athanor_id: ctx.athanor_id,
         name: name,
         cron_expression: "0 3 * * *",
-        reference: "r:local.#{name}",
-        resolved_reference: "r:local.#{name}:1.0.0",
+        reference: "r:local.digest",
+        resolved_reference: "r:local.digest:1.0.0",
+        input: ~s({"function":"api#run","args":{"city":"Paris"}}),
         by_person: true,
         next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
         cap: 0
@@ -498,20 +502,43 @@ defmodule PrismWeb.ShellDesktopTest do
   describe "a request" do
     setup %{ctx: ctx, user: user, athanor: athanor} do
       desktop!(ctx, "markets", %{"data" => ["schedules.changes"]})
-      app!(ctx, "planner", %{}, ["r:local.digest"])
+      app!(ctx, "planner", %{}, ["r:local.digest", "r:local.second"])
       layout!(user, athanor, "t:local.markets")
       {:ok, digest: schedule!(ctx, user, "digest", "tincture:local.planner")}
     end
 
     # The app the person opens from the canvas, over it: a frame they see.
     # Answers its frame's id.
-    defp planner!(view) do
-      verb!(view, canvas(view).id, :open, %{"ref" => "t:local.planner"})
-
-      assert %{id: id, visible: true} =
-               Frames.get(frames(view), {:app, "daily", "t:local.planner"})
-
+    defp planner!(view, ref \\ "t:local.planner") do
+      verb!(view, canvas(view).id, :open, %{"ref" => ref})
+      assert %{id: id, visible: true} = Frames.get(frames(view), {:app, "daily", ref})
       id
+    end
+
+    # The reagent `name` in the athanor, whose schedules an app asks about.
+    defp reagent!(user, athanor, name) do
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          person(user, athanor),
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{name: name, version: "1.0.0", description: name},
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
+    end
+
+    # What the card shows open, none of it under Details.
+    defp facts(view), do: view |> element(~s([data-test="confirmation-facts"])) |> render()
+
+    # Asks for `operation` with `args` and answers how it was decided once the
+    # person said yes.
+    defp approved!(view, app, operation, args) do
+      call = next_call()
+      verb!(view, app, :request, %{"operation" => operation, "args" => args, "call" => call})
+      assert %{"call" => ^call} = answer!(view, app, "requested")
+      click!(view, "request-approve")
+      decided = answer!(view, app, "decided")
+      click!(view, "prompt-dismiss")
+      Map.delete(decided, "call")
     end
 
     defp rename(schedule, name, call),
@@ -571,6 +598,143 @@ defmodule PrismWeb.ShellDesktopTest do
       assert answer!(view, app, "decided") == %{"call" => 11, "outcome" => "approved"}
       refute there?(ctx, digest.id)
       assert has_element?(view, ~s([data-test="request-receipt"]), "digest")
+    end
+
+    # The card shows one schedule, and the yes takes that one as it was shown
+    # or nothing.
+    test "to change, pause, resume or end a schedule that was renamed or retimed while the card " <>
+           "was open touches nothing at the yes",
+         %{conn: conn, ctx: ctx, user: user} do
+      actor = Sanctum.Context.actor(ctx)
+      view = shell!(conn)
+      app = planner!(view)
+
+      acts = [
+        {"schedule.update", %{"quiet" => true}, "active"},
+        {"schedule.pause", %{}, "active"},
+        {"schedule.resume", %{}, "paused"},
+        {"schedule.delete", %{}, "active"}
+      ]
+
+      for {{operation, args, status}, n} <- Enum.with_index(acts),
+          moved <- [%{name: "moved-#{n}"}, %{cron_expression: "0 10 * * *"}] do
+        name = "shown-#{n}-#{map_size(moved)}-#{next_call()}"
+        %{id: id} = schedule!(ctx, user, name, "tincture:local.planner")
+        {:ok, _} = Arca.CronSchedule.update(actor, id, %{status: status})
+        call = next_call()
+
+        verb!(view, app, :request, %{
+          "operation" => operation,
+          "args" => Map.put(args, "schedule_id", name),
+          "call" => call
+        })
+
+        assert %{"call" => ^call} = answer!(view, app, "requested")
+        assert facts(view) =~ name
+        {:ok, moved} = Arca.CronSchedule.update(actor, id, moved)
+        click!(view, "request-approve")
+
+        assert answer!(view, app, "decided") ==
+                 %{"call" => call, "outcome" => "refused", "reason" => "conflict"},
+               inspect({operation, moved.name})
+
+        assert {:ok, ^moved} = Arca.CronSchedule.get(actor, id)
+        click!(view, "prompt-dismiss")
+      end
+    end
+
+    # The person agrees to what will run, so what a change leaves as it is is
+    # on the card with what it changes.
+    test "to run another reagent shows the input and the time it carries over, and so does a resume",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor, digest: digest} do
+      reagent!(user, athanor, "second")
+      view = shell!(conn)
+      app = planner!(view)
+      change = %{"schedule_id" => "digest", "reference" => "r:local.second"}
+
+      verb!(view, app, :request, %{
+        "operation" => "schedule.update",
+        "args" => change,
+        "call" => 71
+      })
+
+      assert %{"call" => 71} = answer!(view, app, "requested")
+
+      for shown <- ["r:local.second", "api#run", "Paris", "0 3 * * * (cron, UTC)"],
+          do: assert(facts(view) =~ shown, shown)
+
+      click!(view, "request-approve")
+      assert answer!(view, app, "decided") == %{"call" => 71, "outcome" => "approved"}
+      click!(view, "prompt-dismiss")
+
+      named = %{"schedule_id" => "digest"}
+      assert approved!(view, app, "schedule.pause", named) == %{"outcome" => "approved"}
+
+      verb!(view, app, :request, %{
+        "operation" => "schedule.resume",
+        "args" => named,
+        "call" => 72
+      })
+
+      assert %{"call" => 72} = answer!(view, app, "requested")
+
+      for shown <- ["r:local.second:1.0.0", "api#run", "Paris", "0 3 * * * (cron, UTC)"],
+          do: assert(facts(view) =~ shown, shown)
+
+      click!(view, "request-approve")
+      assert answer!(view, app, "decided") == %{"call" => 72, "outcome" => "approved"}
+
+      assert {:ok, %{status: "active", resolved_reference: "r:local.second:1.0.0"}} =
+               Arca.CronSchedule.get(Sanctum.Context.actor(ctx), digest.id)
+    end
+
+    test "for one time shows the minute it runs at, which the schedule then holds",
+         %{conn: conn, ctx: ctx, digest: digest} do
+      view = shell!(conn)
+      app = planner!(view)
+      day = DateTime.utc_now() |> DateTime.add(1, :day) |> DateTime.truncate(:second)
+      minute = DateTime.add(%{day | second: 0}, 60, :second)
+      asked = DateTime.to_iso8601(%{day | second: 15})
+
+      verb!(view, app, :request, %{
+        "operation" => "schedule.update",
+        "args" => %{"schedule_id" => "digest", "at" => asked},
+        "call" => 73
+      })
+
+      assert %{"call" => 73} = answer!(view, app, "requested")
+      assert facts(view) =~ Calendar.strftime(minute, "once, %Y-%m-%d %H:%M UTC")
+      refute view |> element("#system-layer-desktop") |> render() =~ asked
+      click!(view, "request-approve")
+      assert answer!(view, app, "decided") == %{"call" => 73, "outcome" => "approved"}
+
+      assert {:ok, %{once: true, next_run_at: at}} =
+               Arca.CronSchedule.get(Sanctum.Context.actor(ctx), digest.id)
+
+      assert DateTime.compare(at, minute) == :eq
+    end
+
+    test "for a change that cannot be made is refused, the person never asked",
+         %{conn: conn, ctx: ctx, user: user} do
+      view = shell!(conn)
+      app = planner!(view)
+
+      for change <- [%{"cron_expression" => "weekdays"}, %{"input" => %{"city" => "Paris"}}] do
+        call = next_call()
+        args = Map.put(change, "schedule_id", "digest")
+
+        verb!(view, app, :request, %{
+          "operation" => "schedule.update",
+          "args" => args,
+          "call" => call
+        })
+
+        assert answer!(view, app, "decided") ==
+                 %{"call" => call, "outcome" => "refused", "reason" => "invalid_argument"}
+      end
+
+      refute has_element?(view, prompt())
+      assert waiting(ctx, user) == []
     end
 
     test "about a schedule the app did not set is refused as one about none is, the person never asked",
@@ -636,7 +800,8 @@ defmodule PrismWeb.ShellDesktopTest do
     # as it is, its white space kept, and isolated, so it never reorders
     # CYFR's words.
     test "a card draws an app's value as it is, isolated from CYFR's words",
-         %{conn: conn, digest: digest} do
+         %{conn: conn, user: user, athanor: athanor, digest: digest} do
+      reagent!(user, athanor, "digest")
       value = "two  spaces \u202Etxt.exe"
       view = shell!(conn)
       app = planner!(view)
@@ -652,7 +817,9 @@ defmodule PrismWeb.ShellDesktopTest do
 
       assert %{"call" => 56} = answer!(view, app, "requested")
 
-      assert [drawn] =
+      # As what the change says, and in what the schedule will run.
+      assert [_, _] =
+               drawn =
                view
                |> element(~s([data-test="confirmation-facts"]))
                |> render()
@@ -661,7 +828,8 @@ defmodule PrismWeb.ShellDesktopTest do
                |> Enum.map(&LazyHTML.text/1)
                |> Enum.filter(&(&1 =~ "txt.exe"))
 
-      assert %{"args" => %{"note" => ^value}} = Jason.decode!(drawn)
+      for input <- drawn,
+          do: assert(%{"args" => %{"note" => ^value}} = Jason.decode!(input))
     end
 
     # The person approves one name and that name runs (`PrismWeb.Ops`):
@@ -843,10 +1011,10 @@ defmodule PrismWeb.ShellDesktopTest do
 
       click!(view, "request-approve")
 
-      assert %{"call" => 19, "outcome" => "refused", "reason" => reason} =
+      assert %{"call" => 19, "outcome" => "refused", "reason" => "conflict"} =
                answer!(view, app, "decided")
 
-      assert reason in Enum.map(Prima.Refusal.classes(), &Atom.to_string/1)
+      assert has_element?(view, prompt(), "a live schedule is named taken")
       assert name_of(ctx, digest.id) == "digest"
 
       # The prompt says why and offers nothing more to run. The name is
@@ -1026,14 +1194,7 @@ defmodule PrismWeb.ShellDesktopTest do
 
     test "approved, runs as the asking app's: the schedule it makes is the app's own to end",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
-      {:ok, _} =
-        Compendium.Registry.publish_bytes(
-          person(user, athanor),
-          Cyfr.Test.Guests.wasm(:reagent),
-          %{name: "digest", version: "1.0.0", description: "Digest"},
-          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
-        )
-
+      reagent!(user, athanor, "digest")
       view = shell!(conn)
       app = planner!(view)
 
@@ -1080,6 +1241,33 @@ defmodule PrismWeb.ShellDesktopTest do
       assert assigns(view).requests == %{}
       assert waiting(ctx, user) == []
       refute_push_event(view, "canvas_answer", %{verb: "decided"})
+    end
+  end
+
+  # ---- an app's credential ----------------------------------------------------------
+
+  describe "a credential" do
+    # Two apps of one name are told apart by their references alone.
+    test "names the app that asks by its whole reference", %{
+      conn: conn,
+      ctx: ctx,
+      user: user,
+      athanor: athanor
+    } do
+      desktop!(ctx, "markets", %{"data" => []})
+      layout!(user, athanor, "t:local.markets")
+      page = [{"index.html", "<html><head></head><body>planner</body></html>"}]
+
+      for publisher <- ~w(local rain),
+          do: lay!(ctx, "planner", "1.0.0", %{"entry" => "index.html"}, page, [], publisher)
+
+      for publisher <- ~w(local rain) do
+        view = shell!(conn)
+        app = planner!(view, "t:#{publisher}.planner")
+        verb!(view, app, :credential, %{"name" => "weather"})
+        card = ~s(#system-layer-desktop-dialog [data-kind="credential_entry"])
+        assert has_element?(view, card, "planner (t:#{publisher}.planner)")
+      end
     end
   end
 

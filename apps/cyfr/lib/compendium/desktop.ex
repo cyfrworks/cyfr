@@ -34,21 +34,23 @@ defmodule Compendium.Desktop do
 
   ## Requests
 
-  `request/4` reads an app's request about a schedule
-  (`Prima.TinctureWire`'s `request`): one the request rule admits
+  `request/4` reads an app's request about a schedule (`Prima.TinctureWire`'s
+  `request`): one the request rule admits
   (`Compendium.Tincture.Rules.request_operation/1`) with arguments its
-  declaration takes, running no reagent the version's manifest does not
-  name, and described by the operation's owner
+  declaration takes, and described by the operation's owner
   (`Sanctum.Catalog.describe/3`) under the frame's context: the owner's
-  refusal, of a schedule the app did not set among them, refuses
-  the request before the person is asked, and the values it takes
-  replace the app's. An act the person approves comes with the preview
-  the system layer shows them
+  refusal, of a schedule the app did not set among them, refuses the request
+  before the person is asked, and the values it takes replace the app's. What
+  a schedule made, changed or resumed would run is a reagent the version's
+  manifest names, as it names it (`Compendium.Tincture.Rules.named/2`),
+  whether the request or the schedule carries it; a pause and an end run
+  nothing, so they are open for every schedule the app set. An act the person
+  approves comes with the preview the system layer shows them
   (`Sanctum.Consent.request_preview/4`), built from exactly the call that
-  runs, and with the owner's details of it beside the preview, as the
-  owner answers them (`Sanctum.Catalog.describe/3`). Nothing is run here either: the shell runs the call as the person
-  once they approve it, through the gate, which holds it to the
-  operation's own rules.
+  runs, and with the owner's details of it beside the preview, as the owner
+  answers them (`Sanctum.Catalog.describe/3`). Nothing is run here either: the
+  shell runs the call as the person once they approve it, through the gate,
+  which holds it to the operation's own rules.
 
   ## Preferences
 
@@ -283,10 +285,11 @@ defmodule Compendium.Desktop do
   arguments: the operation names its action), then for an operation the
   request rule does not admit; refused as `Compendium.frame_version/2`
   refuses the frame's `binding`, then as undeclared
-  (`Prima.Refusal.undeclared/1`) for a schedule of a reagent the version's
+  (`Prima.Refusal.undeclared/1`) for a reagent the version's
   manifest does not name; then for arguments the declaration does not take
   or a call the preview cannot show in full; refused as its owner
-  refuses a call it describes.
+  refuses a call it describes; then as undeclared for a change or a resume
+  of a schedule whose own reagent the manifest does not name.
   """
   @spec request(Context.t(), String.t(), map(), binding()) ::
           {:ok, {:asks, ask()}} | {:error, term()}
@@ -295,8 +298,10 @@ defmodule Compendium.Desktop do
     with {:ok, {tool, args}} <- Prima.OperationName.call(operation, args),
          :ok <- askable(operation),
          {:ok, manifest} <- Compendium.frame_version(ctx, binding),
-         :ok <- names_reagent(manifest, args) do
-      asking(ctx, operation, tool, args)
+         {:ok, args} <- as_named(manifest, args),
+         {:ok, {:asks, ask}} = asks <- asking(ctx, operation, tool, args),
+         :ok <- runs_named(ctx, manifest, operation, ask.args) do
+      asks
     end
   end
 
@@ -306,13 +311,27 @@ defmodule Compendium.Desktop do
          do: {:error, {:invalid_argument, sentence}}
   end
 
-  defp names_reagent(manifest, %{"reference" => reference}) do
-    if Compendium.tincture_invokes?(manifest, reference),
-      do: :ok,
-      else: {:error, Prima.Refusal.undeclared(:reagent)}
+  # The reagent a request names, as the version's manifest names it.
+  defp as_named(manifest, %{"reference" => reference} = args) do
+    case Compendium.tincture_named(manifest, reference) do
+      {:ok, named} -> {:ok, %{args | "reference" => named}}
+      :error -> {:error, Prima.Refusal.undeclared(:reagent)}
+    end
   end
 
-  defp names_reagent(_manifest, _args), do: :ok
+  defp as_named(_manifest, args), do: {:ok, args}
+
+  # A change or a resume that names no reagent sets going the one the
+  # schedule carries, at the version it runs.
+  defp runs_named(ctx, manifest, operation, %{"schedule_id" => id} = args)
+       when operation in ["schedule.update", "schedule.resume"] and
+              not is_map_key(args, "reference") do
+    with {:ok, %{resolved_reference: runs}} <- Arca.CronSchedule.get(Context.actor(ctx), id),
+         {:ok, _args} <- as_named(manifest, %{"reference" => runs}),
+         do: :ok
+  end
+
+  defp runs_named(_ctx, _manifest, _operation, _args), do: :ok
 
   # The act the person approves: its arguments held to its declaration
   # and described by its owner before the person is asked, so an

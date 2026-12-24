@@ -565,8 +565,8 @@ defmodule Sanctum.Providers.Share do
 
   @doc false
   # What moving the share would take now, as its owner reads it
-  # (`Sanctum.Shares.audience_change/4`), for a tincture's request card to
-  # show; and, from what the move answered, what it took.
+  # (`Sanctum.Shares.audience_change/4`); and, from what the move answered,
+  # what it took.
   def described_audience(%Context{} = ctx, %{"share_id" => id} = args) when is_binary(id) do
     with {:ok, expected} <- expected("set_audience", args) do
       audience = %{audience: args["audience"], thread_id: args["thread_id"]}

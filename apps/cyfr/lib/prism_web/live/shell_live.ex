@@ -2368,7 +2368,7 @@ defmodule PrismWeb.ShellLive do
   defp app_ask(socket, frame, decoded), do: socket |> drop_message() |> not_run(frame, decoded)
 
   # The one class every request refused before the person is asked
-  # answers its frame: why it was refused (an offer missing, declined,
+  # answers its frame: why it was refused (a schedule missing or another's,
   # an argument the declaration does not take) is the person's to read,
   # never a fact the frame learns about their data.
   @refused_unasked "invalid_argument"
