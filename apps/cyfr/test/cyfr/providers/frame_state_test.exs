@@ -21,7 +21,6 @@ defmodule Cyfr.Providers.FrameStateTest do
   import Ecto.Query, only: [from: 2]
 
   alias Compendium.Tincture.Rules
-  alias Prima.TinctureWire
   alias Sanctum.TinctureAuth
 
   @version "1.0.0"
