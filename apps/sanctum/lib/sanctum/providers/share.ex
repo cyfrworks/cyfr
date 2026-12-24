@@ -323,7 +323,7 @@ defmodule Sanctum.Providers.Share do
                              Arg.new("user_id", :string, required: true),
                              day(),
                              Arg.new("count", :integer, required: true, min: 1),
-                             Arg.new("display_name", :string, required: true)
+                             Arg.new("display_name", :string, required: true, outside: true)
                            ]}
                         )},
                        required: true,
@@ -418,12 +418,13 @@ defmodule Sanctum.Providers.Share do
 
     [
       text.("id", []),
-      text.("owner", description: "The owner's name"),
+      # What the owner typed, another person's words.
+      text.("owner", outside: true, description: "The owner's name"),
       text.("audience", enum: Arca.Shares.audiences()),
       text.("thread_id", nullable: true),
       text.("kind", enum: Prima.CredentialKinds.shareable()),
-      text.("provider_hint", description: "Empty when none"),
-      Arg.new("field_names", {:array, Arg.new(nil, :string)}, required: true),
+      text.("provider_hint", outside: true, description: "Empty when none"),
+      Arg.new("field_names", {:array, Arg.new(nil, :string)}, required: true, outside: true),
       Arg.new("destination", {:map, Arg.new(nil, :json)},
         required: true,
         nullable: true,

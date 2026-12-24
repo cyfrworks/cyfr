@@ -1194,6 +1194,7 @@ defmodule Aqua.Providers.Thread do
 
   defp outside do
     flag("outside",
+      outside: true,
       description:
         "Whether it holds words from outside: what a schedule's reagent found, its own or quoted"
     )

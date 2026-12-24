@@ -238,8 +238,8 @@ defmodule Aqua.Loop.Policy do
   titles, the names in them, their lines and their state are what other
   people, or their pages, wrote, whatever it says. So is every answer of
   `card`: a card's title and fields, on a shared board, are its members'.
-  An own answer whose posts tell what a schedule's run came to still reads as from
-  outside (`Aqua.Loop`).
+  An own answer that holds words from outside still reads as from outside
+  (`outside?/2`).
   """
   @spec answer_of(Call.t()) :: :scroll | :own | :outside
   def answer_of(%Call{kind: kind}) when kind in [:external, :launch], do: :outside
@@ -248,6 +248,19 @@ defmodule Aqua.Loop.Policy do
 
   def answer_of(%Call{tool: tool}) when tool in @own_families, do: :own
   def answer_of(%Call{}), do: :outside
+
+  @doc """
+  Whether `answer`, one of `call`'s own family's (`answer_of/1`), holds
+  words from outside, as its operation declares its answers
+  (`Prima.Arg.outside?/2`).
+  """
+  @spec outside?(Call.t(), term()) :: boolean()
+  def outside?(%Call{kind: :catalog, tool: tool, action: action}, answer) do
+    operation = operation(tool, action)
+    Prima.Arg.outside?(if(operation, do: Prima.Operation.entries(operation), else: []), answer)
+  end
+
+  def outside?(%Call{}, _answer), do: false
 
   @doc """
   The threads whose posts `call`'s `result` carries into its turn, read

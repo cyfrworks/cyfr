@@ -561,6 +561,7 @@ defmodule Opus.Schedules.Provider do
                        "the answer is no longer kept; unread: it cannot be read just now"
                  ),
                  text.("text",
+                   outside: true,
                    description:
                      "What it came to in words: a text answer as it is, any other as its JSON"
                  )
@@ -616,7 +617,11 @@ defmodule Opus.Schedules.Provider do
       text.("last_execution_id", nullable: true),
       Prima.Arg.new("run_count", :integer, required: true),
       Prima.Arg.new("error_count", :integer, required: true),
-      text.("last_error", nullable: true, description: "What the last run that failed said"),
+      text.("last_error",
+        nullable: true,
+        outside: true,
+        description: "What the last run that failed said"
+      ),
       text.("refused",
         nullable: true,
         description:

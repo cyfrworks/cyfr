@@ -2274,11 +2274,8 @@ defmodule Aqua.Loop do
       {:outside, "ok", _answer} ->
         {nil, %{"kind" => "outside", "name" => call.model_name}}
 
-      # A thread's posts with what a schedule's run came to among them.
-      {:own, "ok", {:ok, %{} = answer}} ->
-        posts = List.wrap(answer[:messages] || answer[:results])
-
-        if Enum.any?(posts, &match?(%{outside: true}, &1)),
+      {:own, "ok", {:ok, answer}} ->
+        if Policy.outside?(call, answer),
           do: {nil, %{"kind" => "outside", "name" => call.model_name}}
 
       {:outside, "error", {:error, reason}} ->
