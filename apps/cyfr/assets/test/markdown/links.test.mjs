@@ -68,7 +68,8 @@ describe("a legal page's links", () => {
 // A line of a chat that a person's Aqua wrote, read by whoever is in it.
 describe("a chat line's links", () => {
   const own = ["https://cyfr.example", "http://localhost:4000"]
-  const visit = "/visit/shr_01936f43-8c2a-7b3e-9d4f-0a1b2c3d4e5f"
+  const share = "shr_01936f43-8c2a-7b3e-9d4f-0a1b2c3d4e5f"
+  const visit = `/visit/${share}`
   const cases = [
     ["a visit of this CYFR is its path", `https://cyfr.example${visit}`, visit],
     ["a visit at its other address too", `http://localhost:4000${visit}`, visit],
@@ -81,7 +82,7 @@ describe("a chat line's links", () => {
     ["no address is none", null, null],
     ["a web address is the web's", "https://example.com/a", "web"],
     ["a visit of what is no share's id is none", "https://cyfr.example/visit/shr_plans", null],
-    ["a visit spelled another way is none", `https://cyfr.example${visit.replace("v", "%76")}`, null],
+    ["a visit spelled another way is none", `https://cyfr.example/%76isit/${share}`, null],
     ["a visit with an empty fragment after it is none", `https://cyfr.example${visit}#`, null],
     ["this CYFR's host with a dot at its end is this CYFR's", "https://cyfr.example./vault", null],
     ["this CYFR's host at another port is this CYFR's", "https://cyfr.example:8443/vault", null],
