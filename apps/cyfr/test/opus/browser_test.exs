@@ -426,21 +426,36 @@ defmodule Opus.BrowserTest do
       assert_receive {:driver, :req, _s, %{"op" => "close", "win" => ^win, "args" => %{}}}
     end
 
-    # The driver answers it (tabs_test.go): what it says reaches Aqua, and
-    # what Aqua asks of a read reaches it.
-    test "a read says that another tab is in front, and goes on in that one when asked",
+    # The driver answers both (tabs_test.go): what a read says of the tab in
+    # front reaches Aqua, and what Aqua asks for then reaches the driver.
+    test "open goes on from the tab in front a read told of, or takes an address, never both",
          %{ctx: ctx, lineage: lineage} = context do
       win = lineage["thread_id"]
       said = "Another tab is in front."
       page = %{"url" => "https://example.com/", "title" => "T", "text" => "Some text."}
       answers(context, "read", {:ok, Map.put(page, "note", said)})
-
       assert {:ok, %{note: ^said}} = call(ctx, lineage, "read")
-      assert_receive {:driver, :req, _s, %{"op" => "read", "win" => ^win, "args" => args}}
+
+      there = %{"url" => "https://example.net/mine", "title" => "Mine"}
+      answers(context, "front", {:ok, there})
+
+      assert {:ok, %{url: "https://example.net/mine", title: "Mine"}} =
+               call(ctx, lineage, "open", %{"front" => true})
+
+      assert_receive {:driver, :req, _s, %{"op" => "front", "win" => ^win, "args" => args}}
       assert args == %{}
 
-      assert {:ok, _read} = call(ctx, lineage, "read", %{"front" => true})
-      assert_receive {:driver, :req, _s, %{"op" => "read", "args" => %{"front" => true}}}
+      address = %{"url" => "https://example.org/"}
+      assert {:ok, _at} = call(ctx, lineage, "open", Map.put(address, "front", false))
+      assert_receive {:driver, :req, _s, %{"op" => "open", "args" => ^address}}
+
+      for args <- [%{}, %{"front" => false}, Map.put(address, "front", true)] do
+        assert refusal(call(ctx, lineage, "open", args)) ==
+                 "browser.open takes exactly one of url and front: true"
+      end
+
+      refute_received {:driver, :req, _s, %{"op" => "open"}}
+      refute_received {:driver, :req, _s, %{"op" => "front"}}
     end
 
     test "read answers the page as text in parts, read on from the next an answer gave",

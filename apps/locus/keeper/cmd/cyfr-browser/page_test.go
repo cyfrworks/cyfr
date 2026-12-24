@@ -910,11 +910,7 @@ func (f *pageChrome) commitOnly(session, address, loader string) {
 	f.mu.Unlock()
 	f.event(session, "Page.frameNavigated", map[string]any{"frame": map[string]any{
 		"id": main, "loaderId": loader, "url": address, "securityOrigin": origin}, "type": "Navigation"})
-	target := "X" + session
-	if own, isOwn := strings.CutPrefix(session, "S"); isOwn {
-		target = "T" + own
-	}
-	f.visits(target, address)
+	f.visits("T"+strings.TrimPrefix(session, "S"), address)
 }
 
 func (f *pageChrome) tree(session string) map[string]any {

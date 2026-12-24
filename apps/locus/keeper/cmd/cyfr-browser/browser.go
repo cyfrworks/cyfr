@@ -60,7 +60,6 @@ func (f *failure) Error() string { return f.Message }
 
 var (
 	errNoWindow = &failure{Code: "no_window", Message: "There is no browser window for this thread; open a page first."}
-	errNotHers  = &failure{Code: "no_window", Message: "Your own tab in this thread's window is closed, and another is open there. To go on in that one, read with front: true."}
 	errBadRef   = &failure{Code: "bad_ref", Message: "That element is no longer on the page; read the page again."}
 	errBadURL   = &failure{Code: "bad_url", Message: "Only http and https addresses open in the browser."}
 )
@@ -80,13 +79,10 @@ type browser struct {
 	// log is the driver's log.
 	log io.Writer
 	// making is held while Chrome makes a window of the driver's; own holds
-	// those windows' targets and those Aqua took, others every other window and tab, and asks what
+	// those windows' targets, others every other window and tab, and asks what
 	// pages asked for that has not come (windows.go). shown is the thread whose
-	// window was last brought to the person. taken holds, by session, the
-	// window a tab of others is served as once Aqua took it as its own
-	// (tabs.go).
+	// window was last brought to the person.
 	making sync.Mutex
-	taken  map[string]*window
 	own    map[string]bool
 	others map[string]other
 	asks   map[*ask]bool
@@ -159,7 +155,7 @@ func newWindow(name string) *window { return &window{name: name, ready: make(cha
 
 func newBrowser() *browser {
 	return &browser{windows: map[string]*window{}, pages: make(chan pageEvent, 64), log: os.Stderr,
-		own: map[string]bool{}, taken: map[string]*window{}, asks: map[*ask]bool{}, others: map[string]other{}, moved: make(chan struct{}, 1), look: make(chan struct{}, 1),
+		own: map[string]bool{}, asks: map[*ask]bool{}, others: map[string]other{}, moved: make(chan struct{}, 1), look: make(chan struct{}, 1),
 		tabs: make(chan []tabsMessage), telling: make(chan struct{}, 1), addresses: map[string]string{}, away: map[string]bool{}, restoring: map[string]bool{},
 		attachWait: opWait}
 }
@@ -355,9 +351,6 @@ func (b *browser) run(ctx context.Context, r request) (any, error) {
 		Ref  *string `json:"ref"`
 		Text *string `json:"text"`
 		Key  *string `json:"key"`
-		// Front is true for a read of the tab in front (tabs.go); a restore's
-		// is a number.
-		Front any `json:"front"`
 	}
 	if len(r.Args) > 0 && json.Unmarshal(r.Args, &args) != nil {
 		return nil, badRequest("The request's arguments are not an object of its operation's.")
@@ -377,17 +370,15 @@ func (b *browser) run(ctx context.Context, r request) (any, error) {
 		if u, err := url.Parse(address); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return nil, errBadURL
 		}
-		return b.in(ctx, r.Win, toOpen, func(ctx context.Context, w *window) (map[string]any, error) {
-			if err := b.navigate(ctx, w, address); err != nil {
-				return nil, err
-			}
-			return b.where(ctx, w)
-		})
-	case "read":
-		if args.Front == true {
-			return b.readFront(ctx, r.Win)
+		return b.open(ctx, r.Win, address)
+	case "front":
+		address, err := b.frontAddress(ctx, r.Win)
+		if err != nil {
+			return nil, err
 		}
-		return b.in(ctx, r.Win, toSee, b.readOwn)
+		return b.open(ctx, r.Win, address)
+	case "read":
+		return b.in(ctx, r.Win, toSee, b.read)
 	case "click":
 		ref, err := need(args.Ref, "ref")
 		if err != nil {
@@ -432,6 +423,16 @@ func (b *browser) run(ctx context.Context, r request) (any, error) {
 	default:
 		return nil, badRequest("The browser does not do " + strconv.Quote(r.Op) + ".")
 	}
+}
+
+// open opens address in Aqua's tab of window name.
+func (b *browser) open(ctx context.Context, name, address string) (any, error) {
+	return b.in(ctx, name, toOpen, func(ctx context.Context, w *window) (map[string]any, error) {
+		if err := b.navigate(ctx, w, address); err != nil {
+			return nil, err
+		}
+		return b.where(ctx, w)
+	})
 }
 
 // deed is what an action of Aqua's does with a window: it opens a page there,
@@ -484,7 +485,7 @@ func (b *browser) in(ctx context.Context, name string, does deed, fn func(contex
 }
 
 // said is what do, which does what does says in w, answered, with openedAgain
-// first while that is to be said.
+// while that is to be said.
 func (b *browser) said(w *window, does deed, do func() (map[string]any, error)) (any, error) {
 	again := b.unseen(w)
 	out, err := do()
@@ -496,11 +497,8 @@ func (b *browser) said(w *window, does deed, do func() (map[string]any, error)) 
 		f.Message += " " + openedAgain
 		return nil, &f
 	}
-	if note, noted := out["note"]; noted {
-		out["note"] = fmt.Sprint(openedAgain, " ", note)
-	} else {
-		out["note"] = openedAgain
-	}
+	note, _ := out["note"].(string)
+	out["note"] = strings.TrimSpace(openedAgain + " " + note)
 	if does != toPress {
 		b.mu.Lock()
 		w.again = ""
@@ -593,10 +591,7 @@ func (b *browser) window(ctx context.Context, name string, fresh *window) (*wind
 	w := b.windows[name]
 	if w == nil {
 		if fresh == nil {
-			defer b.mu.Unlock()
-			if b.holds(name) {
-				return nil, false, errNotHers
-			}
+			b.mu.Unlock()
 			return nil, false, errNoWindow
 		}
 		w = fresh
@@ -675,12 +670,6 @@ func (b *browser) attach(ctx context.Context, w *window, target string) error {
 	if err := b.person.placeIn(ctx, b.c, session); err != nil {
 		return err
 	}
-	return b.serveAs(ctx, w, target, session)
-}
-
-// serveAs readies session, of target, for Aqua's actions and makes the two
-// w's.
-func (b *browser) serveAs(ctx context.Context, w *window, target, session string) error {
 	if err := b.interceptOn(ctx, session); err != nil {
 		return err
 	}
@@ -803,6 +792,9 @@ func (b *browser) read(ctx context.Context, w *window) (map[string]any, error) {
 		return nil, err
 	}
 	at["text"] = axText(tree.Nodes)
+	if _, another, err := b.front(ctx, w); err == nil && another {
+		at["note"] = anotherInFront
+	}
 	return at, nil
 }
 

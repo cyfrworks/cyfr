@@ -62,8 +62,10 @@ front, and use it as their own. Once they say it is done, `read` the page
 and go on. Never ask for a password or a code.
 
 They may have gone on in another tab. `read` then says that another one is
-in front, and `read` with `front: true` goes on in it: that tab is yours to
-act in from then on.
+in front, and `open` with `front: true` opens its address in your own tab.
+What was typed there does not come along, and a page that answers only once,
+after a form or by a one-time link, may not open again: then ask them to go
+on in your tab.
 
 A box a page shows, an alert or a yes or no, refuses every action until
 `key` answers it: `Enter` accepts and `Escape` dismisses. What the box

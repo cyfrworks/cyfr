@@ -227,129 +227,92 @@ func TestAWindowPutAwayIsToldBeforeItGoes(t *testing.T) {
 	r.h.tabsOf("thr_02")
 }
 
-// inFront has target be the tab in front of its window.
-func (f *pageChrome) inFront(target string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.shows[f.windowOf(target)] = target
-}
-
-// reads has Aqua read win, the tab in front of it when front is true, and
-// answers what it was told.
-func (h *pageHost) reads(id int, win string, front bool) string {
-	h.t.Helper()
-	var args map[string]any
-	if front {
-		args = map[string]any{"front": true}
-	}
-	return fmt.Sprint(h.ask(id, win, "read", args))
-}
-
-// While the person's tab is in front, a read of Aqua's own says that another
-// is, and nothing of it; a read of the one in front makes that Aqua's own,
-// where every action goes from then on, until Aqua reads another in front.
-// The tab Aqua left stands, and the page Aqua had put there goes on.
-func TestAquaTakesUpTheTabInFront(t *testing.T) {
+// While another tab is in front of its window a read says so, and nothing of
+// that tab. Aqua goes on from it in a tab of its own: at its address, with the
+// answer, the boxes and the notices of any open, while that tab stands on.
+func TestAquaOpensTheAddressInFront(t *testing.T) {
 	r := newPageRig(t)
 	defer r.close()
-	r.showIn(1, "thr_01")
+	r.h.opens(1, "thr_01", "https://example.com/")
+	r.h.opens(2, "thr_02", "https://example.com/other")
 	r.shown("thr_01")
-	if got := r.h.reads(2, "thr_01", false); strings.Contains(got, "front") {
+	reads := func(id int, win string) string {
+		t.Helper()
+		return fmt.Sprint(r.h.ask(id, win, "read", nil))
+	}
+	if got := reads(3, "thr_01"); strings.Contains(got, "note") {
 		t.Fatalf("a read of the one tab answered %s", got)
 	}
-	r.f.tabIn("T1", "XC1", "", "about:blank")
-	r.f.commit("C1", "https://example.net/?secret", "Lmine")
-	got := r.h.reads(3, "thr_01", false)
-	if !strings.Contains(got, reservedOrigin) || !strings.Contains(got, anotherInFront) || strings.Contains(got, "example.net") {
-		t.Fatalf("a read behind the person's tab answered %s", got)
+	r.f.tabIn("T1", "Xm", "", "https://example.net/?secret")
+	if got := reads(4, "thr_01"); !strings.Contains(got, "url:https://example.com/]") || !strings.Contains(got, anotherInFront) || strings.Contains(got, "example.net") {
+		t.Fatalf("a read behind another tab answered %s", got)
 	}
-	if got = r.h.reads(4, "thr_01", true); !strings.Contains(got, "https://example.net/?secret") || strings.Contains(got, "note") {
-		t.Fatalf("a read of the tab in front answered %s", got)
+	r.f.box("S1", "confirm", "Leave?")
+	r.b.mu.Lock()
+	own := r.b.windows["thr_01"]
+	r.b.mu.Unlock()
+	within(t, func() bool { _, x := own.standing(); return x != nil }, "the box to stand")
+	if got := fmt.Sprint(r.h.ask(5, "thr_01", "front", nil)); !strings.Contains(got, "dialog") {
+		t.Fatalf("going on behind a box answered %s", got)
 	}
-	r.h.tabsOf("thr_01", "aqua https://example.net/?secret *")
-	if got = r.h.reads(5, "thr_01", false); !strings.Contains(got, "https://example.net/?secret") || strings.Contains(got, "note") {
-		t.Fatalf("the read after it answered %s", got)
+	r.h.ask(6, "thr_01", "key", map[string]any{"key": "Escape"})
+	<-r.f.boxed
+	if got := fmt.Sprint(r.h.ask(7, "thr_01", "front", nil)["ok"]); got != "map[title:Put url:https://example.net/?secret]" {
+		t.Fatalf("going on from the tab in front answered %s", got)
 	}
-	r.h.opens(6, "thr_01", "https://example.org/on")
-	r.h.tabsOf("thr_01", "aqua https://example.org/on *")
-	if a := r.f.answer(r.f.pause("S1", "GET", reservedOrigin+testRoot+"/app.js", "M1", true, "")); a.status != 200 {
-		t.Fatalf("the page Aqua had put in the tab it left was answered %+v", a)
-	}
+	r.h.opens(8, "thr_01", "https://example.net/on")
+	r.h.tabsOf("thr_01", "aqua https://example.net/on", "person https://example.net/?secret *")
 
-	r.f.inFront("T1")
-	if got = r.h.reads(7, "thr_01", false); !strings.Contains(got, "https://example.org/on") || !strings.Contains(got, anotherInFront) {
-		t.Fatalf("a read behind the tab Aqua had left answered %s", got)
-	}
-	if got = r.h.reads(8, "thr_01", true); !strings.Contains(got, reservedOrigin+testRoot) {
-		t.Fatalf("a read of the tab Aqua had left answered %s", got)
-	}
-	r.h.ask(9, "thr_01", "close", nil)
-	r.h.tabsOf("thr_01")
+	// The tab moved into another thread's window: it is in front of that one's.
 	r.f.mu.Lock()
-	defer r.f.mu.Unlock()
-	if len(r.f.pages) != 0 {
-		t.Fatalf("after Aqua closed its tabs stand %v", r.f.pages)
+	r.f.tabs["Xm"] = r.f.windowOf("T2")
+	r.f.shows[r.f.windowOf("T1")], r.f.shows[r.f.windowOf("T2")] = "T1", "Xm"
+	r.f.mu.Unlock()
+	if got := reads(9, "thr_01"); strings.Contains(got, "note") {
+		t.Fatalf("a read of the window the tab left answered %s", got)
+	}
+	if got := fmt.Sprint(r.h.ask(10, "thr_02", "front", nil)); !strings.Contains(got, "url:https://example.net/?secret") {
+		t.Fatalf("going on in the window the tab came to answered %s", got)
 	}
 }
 
-// Aqua takes up the person's tab where its own is gone, which an action says,
-// and what it puts there shows as in a tab of its own.
-func TestAquaTakesUpATabWhereItsOwnIsGone(t *testing.T) {
+// Where Aqua has no tab there is none in front, and a tab that shows no page
+// of the web is not gone on from.
+func TestAquaGoesOnFromAPageOfTheWebAlone(t *testing.T) {
 	r := newPageRig(t)
 	defer r.close()
 	r.h.opens(1, "thr_01", "https://example.com/")
 	r.shown("thr_01")
-	r.f.tabIn("T1", "XC1", "", "about:blank")
-	r.f.commit("C1", "https://example.net/mine", "Lmine")
-	r.h.ask(2, "thr_01", "close", nil)
+	r.f.tabIn("T1", "Xm", "", "chrome://newtab/")
+	for id, address := range map[int]string{2: "chrome://newtab/", 3: "about:blank", 4: "file:///etc/passwd", 5: "https://example.net/" + strings.Repeat("x", maxAddress)} {
+		r.f.visits("Xm", address)
+		if got := fmt.Sprint(r.h.ask(id, "thr_01", "front", nil)); !strings.Contains(got, errNoFront.Message) {
+			t.Fatalf("going on from %.40s answered %s", address, got)
+		}
+	}
+	r.f.visits("Xm", "https://example.net/mine")
+	r.h.ask(6, "thr_01", "close", nil)
+	if got := fmt.Sprint(r.h.ask(7, "thr_01", "front", nil)); !strings.Contains(got, errNoWindow.Message) {
+		t.Fatalf("going on where Aqua has no tab answered %s", got)
+	}
 	r.h.tabsOf("thr_01", "person https://example.net/mine *")
-	if got := r.h.reads(3, "thr_01", false); !strings.Contains(got, "no_window") || !strings.Contains(got, "read with front: true") {
-		t.Fatalf("a read where Aqua has no tab answered %s", got)
-	}
-	if got := r.h.reads(4, "thr_01", true); !strings.Contains(got, "https://example.net/mine") {
-		t.Fatalf("a read of the tab in front answered %s", got)
-	}
-	r.showIn(5, "thr_01")
-	if a := r.f.answer(r.f.pause("C1", "GET", reservedOrigin+testRoot+"/app.js", "MC1", true, "")); a.status != 200 {
-		t.Fatalf("a file of the page Aqua put in the tab it took was answered %+v", a)
-	}
 }
 
-// A tab that cannot be read stays the person's, and one that shows a box as
-// it is read is Aqua's, who answers the box.
-func TestATabThatIsNotReadIsNotTaken(t *testing.T) {
+// Aqua goes on from a tab of a window made again before that tab's page has
+// come, and hears that the window opened again whichever it does first.
+func TestAquaGoesOnFromAWindowMadeAgain(t *testing.T) {
 	r := newPageRig(t)
 	defer r.close()
-	r.h.opens(1, "thr_01", "https://example.com/")
-	r.shown("thr_01")
-	r.f.tabIn("T1", "XC1", "", "about:blank")
-	r.f.commit("C1", "https://example.net/mine", "Lmine")
-	r.f.mu.Lock()
-	r.f.historyError = true
-	r.f.mu.Unlock()
-	if got := r.h.reads(2, "thr_01", true); !strings.Contains(got, "failed") {
-		t.Fatalf("a read Chrome refused answered %s", got)
+	r.h.ask(1, "thr_01", "restore", restoring(2))
+	r.f.visits("O2", "")
+	got := fmt.Sprint(r.h.ask(2, "thr_01", "front", nil))
+	if !strings.Contains(got, "url:https://example.net/mine") || !strings.Contains(got, openedAgain) {
+		t.Fatalf("going on in a window made again answered %s", got)
 	}
-	r.f.mu.Lock()
-	r.f.historyError = false
-	r.f.stuck["C1"] = true
-	r.f.mu.Unlock()
-	r.h.tabsOf("thr_01", "aqua https://example.com/", "person https://example.net/mine *")
-	if got := r.h.reads(3, "thr_01", false); !strings.Contains(got, "https://example.com/") {
-		t.Fatalf("Aqua's own tab was read as %s", got)
-	}
-	r.h.send(map[string]any{"t": "req", "id": 4, "win": "thr_01", "op": "read", "args": map[string]any{"front": true}})
-	within(t, func() bool { r.b.mu.Lock(); defer r.b.mu.Unlock(); return r.b.taken["C1"] != nil }, "the tab to be read")
-	r.f.box("C1", "confirm", "Leave?")
-	if got := fmt.Sprint(r.h.response(4)); !strings.Contains(got, "dialog") {
-		t.Fatalf("a read of a tab that shows a box answered %s", got)
-	}
-	r.h.tabsOf("thr_01", "page https://example.com/", "aqua https://example.net/mine *")
-	if got := r.h.ask(5, "thr_01", "key", map[string]any{"key": "Enter"}); got["ok"] == nil {
-		t.Fatalf("the key that answers the box answered %v", got)
-	}
-	if boxed := <-r.f.boxed; !strings.HasPrefix(boxed, "C1 ") {
-		t.Fatalf("the box answered was %s", boxed)
+	r.h.ask(3, "thr_02", "restore", restoring(1))
+	got = fmt.Sprint(r.h.ask(4, "thr_02", "read", nil))
+	if !strings.Contains(got, openedAgain+" "+anotherInFront) {
+		t.Fatalf("the first read of a window made again answered %s", got)
 	}
 }
 

@@ -9,9 +9,9 @@ defmodule Aqua.Providers.Browser do
 
   ## Aqua's actions
 
-  `open` (an http or https address), `read` (the page as text, each
-  element Aqua can act on marked with its ref; with `front`, that of the
-  tab in front, which is Aqua's own from then on), `click` and `type` (an
+  `open` (an http or https address, or with `front` that of the tab in
+  front, in Aqua's own), `read` (the page as text, each
+  element Aqua can act on marked with its ref), `click` and `type` (an
   element by its ref), `key` (one named key), `page` (below),
   `screenshot` and `close`. They run in a
   turn's chain and nowhere else (`planes: [:in_chain]`), only for a
@@ -101,10 +101,12 @@ defmodule Aqua.Providers.Browser do
   @page_name "page"
   @default_entry "index.html"
   @keys ~w(Enter Tab Escape Backspace Delete ArrowUp ArrowDown ArrowLeft ArrowRight Home End PageUp PageDown Space)
-  # What each action hands the driver of its arguments.
+  # What each action hands the driver of its arguments. `open` with `front` is
+  # the driver's own `front`, which opens nothing where Aqua has no window.
   @driver_args %{
     "open" => ["url"],
-    "read" => ["front"],
+    "front" => [],
+    "read" => [],
     "click" => ["ref"],
     "type" => ["ref", "text"],
     "key" => ["key"],
@@ -172,9 +174,12 @@ defmodule Aqua.Providers.Browser do
           "Open an address",
           [
             Arg.new("url", :string,
-              required: true,
               max: @max_url,
               description: "open: the http or https address to open in this thread's window"
+            ),
+            Arg.new("front", :boolean,
+              description:
+                "open: true in place of url, to go on from the tab a read said is in front: its address opens in your own tab, without what was typed there"
             )
           ],
           [answers: [where]] ++ family
@@ -188,10 +193,6 @@ defmodule Aqua.Providers.Browser do
               min: 0,
               description:
                 "read: the character to read on from, the `next` an earlier answer gave (0 from the start)"
-            ),
-            Arg.new("front", :boolean,
-              description:
-                "read: true to go on in the tab in front of this thread's window, when a read said that another one is; it is the one you act in from then on"
             )
           ],
           Keyword.merge(family,
@@ -536,7 +537,27 @@ defmodule Aqua.Providers.Browser do
     end
   end
 
-  defp action(action, ctx, args) when is_map_key(@driver_args, action) do
+  defp action("open", ctx, args) do
+    case {args["url"], args["front"] == true} do
+      {nil, true} ->
+        act("open", "front", ctx, args)
+
+      {url, false} when url != nil ->
+        act("open", "open", ctx, args)
+
+      _none_or_both ->
+        {:error, {:invalid_argument, "browser.open takes exactly one of url and front: true"}}
+    end
+  end
+
+  defp action(action, ctx, args) when is_map_key(@driver_args, action),
+    do: act(action, action, ctx, args)
+
+  defp action(action, _ctx, _args),
+    do: {:error, {:invalid_argument, "browser.#{action}: the arguments are incomplete"}}
+
+  # Run `op` of the driver's for Aqua's `action`.
+  defp act(action, op, ctx, args) do
     caller = Opus.Browser.caller(ctx, args)
 
     with {:ok, true} <- Aqua.BrowserSetting.allowed?(ctx) |> unavailable() |> on(),
@@ -544,8 +565,8 @@ defmodule Aqua.Providers.Browser do
          {:ok, answer} <-
            Opus.Browser.act(
              caller,
-             action,
-             Map.take(args, @driver_args[action]),
+             op,
+             Map.take(args, @driver_args[op]),
              fn -> Aqua.BrowserSetting.start(ctx) end,
              &tincture(ctx, &1)
            )
@@ -553,9 +574,6 @@ defmodule Aqua.Providers.Browser do
       answered(action, ctx, caller, args, answer)
     end
   end
-
-  defp action(action, _ctx, _args),
-    do: {:error, {:invalid_argument, "browser.#{action}: the arguments are incomplete"}}
 
   # Whether the row of Aqua's browser `chrome` is added, in the words
   # `status` answers: a turn reads them as words, and the Aqua page by
