@@ -1345,13 +1345,17 @@ defmodule Prism.Frames do
   defp reaches?(_thread, _card_thread), do: false
 
   @doc """
-  The release digest of the exact version the card lists: what the frame
-  and asset credentials bind as the version's digest.
+  The release digest of the exact version a card, or a frame's `reference`,
+  names: what the frame and asset credentials bind as the version's digest.
   """
-  @spec version_digest(Context.t(), card()) ::
-          {:ok, String.t()} | {:error, :unregistered | :unavailable}
-  def version_digest(%Context{} = ctx, card) do
-    case Compendium.inspect_entry(ctx, version_ref(card)) do
+  @spec version_digest(Context.t(), %{
+          required(:publisher) => String.t(),
+          required(:name) => String.t(),
+          required(:version) => String.t(),
+          optional(atom()) => term()
+        }) :: {:ok, String.t()} | {:error, :unregistered | :unavailable}
+  def version_digest(%Context{} = ctx, version) do
+    case Compendium.inspect_entry(ctx, version_ref(version)) do
       {:ok, %{"release_digest" => "sha256:" <> _ = digest}} -> {:ok, digest}
       {:ok, _unreleased} -> {:error, :unregistered}
       {:error, {:not_found, _}} -> {:error, :unregistered}
