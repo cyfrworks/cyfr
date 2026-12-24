@@ -2528,7 +2528,7 @@ defmodule Emissary.Web.FrameSocketTest do
                "name" => row.name,
                "ended" => "answer",
                "value" => %{"rain" => true},
-               "text" => ~s({"rain":true})
+               "text" => ~s({\n  "rain": true\n})
              }
 
       # Nothing to say, the same again and a quiet schedule's say nothing:
