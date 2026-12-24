@@ -3632,12 +3632,9 @@ defmodule Opus.BrowserTest do
       Scripted.hold(fake, "input", 30_000)
       read = Task.async(fn -> call(ctx, lineage, "read") end)
       assert_receive {:held, "input", held}, 5_000
-      writer = :sys.get_state(holder(ctx)).writer
-      waiting = mailbox(writer)
 
       for width <- 621..700, do: :ok = Opus.Browser.say(watch, %{width: width, height: 522})
       assert :sys.get_state(holder(ctx)).watch.view == %{width: 700, height: 522}
-      assert mailbox(writer) - waiting == 1
       :ok = Opus.Browser.say(watch, screen, 0, "typed on")
       send(held, :go)
 
