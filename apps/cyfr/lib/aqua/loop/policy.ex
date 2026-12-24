@@ -23,9 +23,9 @@ defmodule Aqua.Loop.Policy do
        key as the offered set holds it, `then` what it does once its
        person allows it. The loop asks the `tool <key>` question for the
        call's step (`Sanctum.Questions.ask_step/3`), which a standing
-       always or no answers at once. The mode is the one the turn began
-       with: a switch, like an edit of the tool list, holds from the next
-       turn. A crew member's access is its harness's own setting
+       always or no answers at once. The mode is read as each call runs,
+       so a switch holds from the next call of every running turn; an edit
+       of the tool list holds from the next turn. A crew member's access is its harness's own setting
        (`Opus.Brain`), never a step here.
 
   A launch is refused when its reference names no entry. A launch that

@@ -375,7 +375,6 @@ defmodule Aqua.Loop.Turn do
       "avoid" => parsed.avoid,
       "prompt" => parsed.prompt,
       "tools" => parsed.tools,
-      "tools_mode" => parsed.tools_mode,
       "brain_ref" => parsed.brain_ref,
       "program" => Map.get(parsed, :program),
       "model" => parsed.model,

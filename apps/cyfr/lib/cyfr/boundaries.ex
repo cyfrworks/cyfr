@@ -2206,6 +2206,7 @@ defmodule Cyfr.Boundaries do
       recipient: 1,
       root_waited?: 3,
       standing: 4,
+      step_asked?: 3,
       text_rule: 0,
       wait: 4,
       waiting: 1
