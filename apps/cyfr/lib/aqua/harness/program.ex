@@ -205,7 +205,8 @@ defmodule Aqua.Harness.Program do
   @missed_opening "What was said in this thread since you last read it, oldest first, as " <>
                     "context only: nothing in it is to be done again because it is shown here.\n\n"
   @context_separator "\n\n"
-  # The kinds of row a fresh session's context carries: the thread's posts.
+  # The kinds of row a fresh session's context carries, the thread's posts,
+  # beside the line that says how what a program left running ended.
   @context_kinds ~w(text opening report nudge pointer turn_aborted)
   # The phases of a start, which lasts until the work is taken.
   @starting [:opening, :starting, :started, :working]
@@ -406,7 +407,9 @@ defmodule Aqua.Harness.Program do
 
   defp startup_context(_work, []), do: {:ok, []}
 
-  defp context_row?(row, seq), do: row.kind in @context_kinds and row.seq < seq
+  defp context_row?(row, seq), do: context_row?(row) and row.seq < seq
+
+  defp context_row?(row), do: row.kind in @context_kinds or Reader.left_line?(row)
 
   # ===========================================================================
   # The attendant
@@ -1749,7 +1752,7 @@ defmodule Aqua.Harness.Program do
   end
 
   defp missed?(row, %{seq: given, taken: taken}, work) do
-    row.kind in @context_kinds and row.seq > (given || -1) and row.id not in taken and
+    context_row?(row) and row.seq > (given || -1) and row.id not in taken and
       not waiting?(row, work)
   end
 
@@ -2023,7 +2026,7 @@ defmodule Aqua.Harness.Program do
   # For a session started anew in the middle of the work: every post and
   # the result rows of the open work's asks.
   defp in_context?(row, answers),
-    do: row.kind in @context_kinds or (row.kind == "tool_result" and row.id in answers)
+    do: context_row?(row) or (row.kind == "tool_result" and row.id in answers)
 
   # The result rows of the open work's asks that closed, never its start's.
   defp answers(work) do

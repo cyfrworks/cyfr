@@ -85,6 +85,11 @@ defmodule Aqua.Models do
   @listing_concurrency 5
   @listing_timeout_ms 30_000
   @capabilities_ttl_ms :timer.hours(24)
+  # The kind a brain declines a call with when its provider refused the key.
+  @refused_key "authentication"
+  # A key's last refusal is kept until another is in its place or a call with it is
+  # taken (`heard/5`); this only bounds one nobody asks about again.
+  @refusal_ttl_ms :timer.hours(24 * 30)
 
   @doc """
   The capabilities of `model` on `resolved_ref`: the brain's
@@ -526,13 +531,15 @@ defmodule Aqua.Models do
   waits on nobody. A brain no answer covers yet is not run, and no run is
   recorded for it: it is listed in `refs` alone, with no models, until
   the person asks it and answers: their first turn on it, or its List
-  its models (`models/2`). A brain
+  its models (`models/2`). Nor is one whose key its provider refused
+  (`heard/5`), whose row `providers/1` says. A brain
   whose release or need could not be read is listed under `errors` with
   its sentence; a run's own refusal is the brain's row.
 
   Returns `{:ok, %{"models" => %{provider => [id]}, "refs" => %{provider
   => brain}, "errors" => %{provider => message}, "refused" => %{provider
-  => message}}}`: `refused` holds a provider that declined (`models/2`),
+  => message}}}`: `refused` holds a provider that declined for another
+  reason than its key (`models/2`),
   `errors` every other one that listed nothing, one whose listing did
   not answer among them. A provider is the brain's name (`openai`), and
   its ref the brain by name (`r:local.openai`). A caller that may not
@@ -589,11 +596,131 @@ defmodule Aqua.Models do
   # person did not ask for, and wait on it.
   defp list_models(ctx, ref) do
     with {:ok, resolved} <- release(ctx, ref),
-         :ok <- answered(ctx, resolved) do
-      listed(run_as_aqua(ctx, resolved, Aqua.ModelChat.models()))
+         :ok <- answered(ctx, resolved),
+         %{refused: nil} <- provider(ctx, provider_key(ref), ref),
+         answer = ask_models(ctx, resolved),
+         false <- key_refused?(answer) do
+      listed(answer)
     else
+      %{refused: _sentence} -> :unasked
+      true -> :unasked
       {:error, :unasked} -> :unasked
       {:error, reason} -> {:error, refusal_text(reason)}
+    end
+  end
+
+  defp key_refused?({:ok, result}),
+    do: match?({:declined, %{"kind" => @refused_key}}, Aqua.ModelChat.listing(result))
+
+  defp key_refused?({:error, _reason}), do: false
+
+  defp ask_models(ctx, resolved) do
+    asked = asked_with(ctx, resolved)
+    answer = run_as_aqua(ctx, resolved, Aqua.ModelChat.models())
+
+    with {:ok, result} <- answer,
+         do: heard(ctx, resolved, :models, asked, Aqua.ModelChat.listing(result))
+
+    answer
+  end
+
+  @typedoc "When a call of a brain began, and the keys that fit it then (nil when unread)."
+  @type asked :: %{at: DateTime.t(), keys: [{String.t(), integer() | nil}] | nil}
+
+  @doc "What a call of the brain `ref` that begins now is asked with, for `heard/5`."
+  @spec asked_with(Context.t(), String.t()) :: asked()
+  def asked_with(%Context{} = ctx, ref) do
+    with {:ok, resolved} <- release(ctx, ref),
+         {:ok, need} <- declared_need(ctx, resolved),
+         {:ok, fitting} <- fitting(ctx, need),
+         {:ok, keys} <- keys(ctx, fitting) do
+      %{at: DateTime.utc_now(), keys: keys}
+    else
+      _unread -> %{at: DateTime.utc_now(), keys: nil}
+    end
+  end
+
+  @doc """
+  What a call of the brain `ref`, asked with `asked` (`asked_with/2`), answered
+  (`Aqua.ModelChat`), heard for its key: a provider that refused the key
+  has its words kept, which `providers/1` then says of the key, until
+  another is put in its place or a call with it is taken. A `:chat` that was
+  answered took the key; `:models` that were listed took it only where the
+  listing is what had refused it, since a provider may list its models to
+  any key, and a listing refused while a chat's refusal of the same key
+  stands leaves it the chat's. A call that began before the refused one takes
+  nothing back, and a refusal of a key replaced since it was asked says
+  nothing of the one in its place.
+  Kept in memory, for this run of CYFR. A change is told as the crew's
+  (`Cyfr.Bus.AgentsChanged`), since who can answer moved with it.
+  """
+  @spec heard(Context.t(), String.t(), :chat | :models, asked(), term()) :: :ok
+  def heard(%Context{} = ctx, ref, call, %{at: began, keys: keys}, answer) do
+    at = refusal_at(ctx, ref)
+
+    case {answer, Arca.Cache.get(at)} do
+      {{:declined, %{"kind" => @refused_key}}, {:ok, %{call: :chat, keys: ^keys}}}
+      when call == :models ->
+        :ok
+
+      {{:declined, %{"kind" => @refused_key, "message" => said}}, held} when is_list(keys) ->
+        if asked_with(ctx, ref).keys == keys do
+          refusal = %{said: said, call: call, keys: keys, at: began}
+          Arca.Cache.put(at, refusal, @refusal_ttl_ms)
+          if match?({:ok, %{said: ^said, keys: ^keys}}, held), do: :ok, else: tell(ctx)
+        else
+          :ok
+        end
+
+      {{:ok, _taken}, {:ok, held}} when call == :chat or held.call == call ->
+        if DateTime.after?(began, held.at) do
+          Arca.Cache.invalidate(at)
+          tell(ctx)
+        else
+          :ok
+        end
+
+      _nothing_of_the_key ->
+        :ok
+    end
+  end
+
+  defp tell(ctx) do
+    actor = Context.actor(ctx)
+    _ = Cyfr.Bus.broadcast(actor, Cyfr.Bus.agents(actor), Cyfr.Bus.AgentsChanged.new(actor))
+    :ok
+  end
+
+  defp refusal_at(ctx, ref) do
+    {:ok, brain} = Prima.EntryRef.to_name_ref(ref)
+    {ctx.instance.id, {:model_key_refused, Context.athanor!(ctx), brain}}
+  end
+
+  # What the provider of `ref` last said of the key, nil where it refused
+  # none or the keys that fit are no longer the ones it refused.
+  defp refused_key(ctx, ref, fitting) do
+    with {:ok, %{said: said, keys: keys}} <- Arca.Cache.get(refusal_at(ctx, ref)),
+         {:ok, ^keys} <- keys(ctx, fitting) do
+      said
+    else
+      _none -> nil
+    end
+  end
+
+  # The keys that fit, each own entry with the number of the value it holds.
+  defp keys(_ctx, :no_need), do: {:ok, []}
+
+  defp keys(ctx, fitting) do
+    with {:ok, own} <- Sanctum.Vault.list(ctx) do
+      held = Map.new(own, &{&1.id, &1.payload_rev})
+
+      {:ok,
+       fitting
+       |> Enum.map(fn
+         %{source: "share", share_id: id} -> {id, nil}
+         %{entry_id: id} -> {id, held[id]}
+       end)
+       |> Enum.sort()}
     end
   end
 
@@ -637,7 +764,7 @@ defmodule Aqua.Models do
   def models(%Context{} = ctx, ref) when is_binary(ref) do
     with :ok <- reader(ctx),
          {:ok, resolved} <- release(ctx, ref) do
-      listed(run_as_aqua(ctx, resolved, Aqua.ModelChat.models()))
+      listed(ask_models(ctx, resolved))
     else
       {:error, reason} -> {:error, refusal_text(reason)}
     end
@@ -651,7 +778,8 @@ defmodule Aqua.Models do
   credential kind (`qualifier` the provider its key is for), or nil for a
   brain that needs nothing — its `state`, `:ready` when an own or shared
   entry fits that need (or it has none) and `:needs_key` when none does,
-  and `shared`, `%{owner, person_daily}` when the first entry that fits is
+  `refused`, what its provider said when it last refused that key
+  (`heard/5`), nil while it has not, and `shared`, `%{owner, person_daily}` when the first entry that fits is
   a key someone shared with the person.
   """
   @type provider :: %{
@@ -659,6 +787,7 @@ defmodule Aqua.Models do
           ref: String.t(),
           need: map() | nil,
           state: :ready | :needs_key | :model_unavailable,
+          refused: String.t() | nil,
           shared: %{owner: String.t(), person_daily: non_neg_integer() | nil} | nil
         }
 
@@ -732,7 +861,14 @@ defmodule Aqua.Models do
   def shipped_key(%Context{}, _provider), do: :not_shipped
 
   defp provider(ctx, provider, ref) do
-    unread = %{provider: provider, ref: ref, need: nil, state: :model_unavailable, shared: nil}
+    unread = %{
+      provider: provider,
+      ref: ref,
+      need: nil,
+      state: :model_unavailable,
+      refused: nil,
+      shared: nil
+    }
 
     with {:ok, resolved} <- release(ctx, ref),
          {:ok, need} <- declared_need(ctx, resolved),
@@ -741,6 +877,7 @@ defmodule Aqua.Models do
         unread
         | need: need && Map.take(need, [:name, :kind, :qualifier, :reason]),
           state: fit_state(fitting),
+          refused: refused_key(ctx, ref, fitting),
           shared: shared(fitting)
       }
     else

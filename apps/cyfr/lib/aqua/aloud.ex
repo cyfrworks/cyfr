@@ -62,6 +62,41 @@ defmodule Aqua.Aloud do
           | {:partly_posted, [map()], term()}
           | term()
 
+  @typedoc """
+  A selection as the person is shown it before it is said: each line in
+  the order it was said, by its author's name (the person's public name,
+  or Aqua for their assistant's line), its words as they are posted and its files'
+  names and sizes; and the shared thread's one name
+  (`Sanctum.SharedThreads.get/3`'s `name`).
+  """
+  @type selection :: %{
+          lines: [
+            %{
+              author: String.t(),
+              words: String.t(),
+              files: [%{name: String.t(), size: non_neg_integer()}]
+            }
+          ],
+          chat: String.t()
+        }
+
+  @doc """
+  What saying `message_ids` from the thread `source_id` onto the shared
+  thread `target_id` says, read by the one resolve `post/5` makes and
+  refused as it refuses, every line's files and its size included: the lines, their authors and files, and the
+  chat (`t:selection/0`). Every id must be a line of the source: one that
+  is not refuses the whole selection (`:not_found`), never a smaller one.
+  For the person's eyes alone, on CYFR's card: it carries their private
+  words.
+  """
+  @spec selection(Context.t(), String.t(), [String.t()], String.t()) ::
+          {:ok, selection()} | {:error, error()}
+  def selection(%Context{} = ctx, source_id, message_ids, target_id)
+      when is_binary(source_id) and is_list(message_ids) and is_binary(target_id) do
+    with {:ok, %{name: chat}, lines} <- resolved(ctx, source_id, message_ids, target_id),
+         do: {:ok, %{lines: Enum.map(lines, fn {row, _files} -> line(ctx, row) end), chat: chat}}
+  end
+
   @doc """
   Copy `message_ids` from the thread the caller is in onto the shared
   thread `target_id`, attributed to the caller.
@@ -94,7 +129,8 @@ defmodule Aqua.Aloud do
          do: copy(ctx, source_id, target_id, lines, client_id)
   end
 
-  # The resolve of a paste, refusing in this order: the source is not the
+  # The one resolve of a paste, which its card (`selection/4`) and its act
+  # (`post/5`) both make, refusing in this order: the source is not the
   # chat, the paste names a line, the source is the caller's own athanor,
   # the caller sits in the chat and it is open, every id is a line of the
   # source and the caller's to say, every file is still there, and every
@@ -122,6 +158,7 @@ defmodule Aqua.Aloud do
     end
   end
 
+  # The checks a selection and its post share, in the order they refuse.
   defp checked(ctx, source_id, message_ids, target_id) do
     cond do
       source_id == target_id ->
@@ -137,6 +174,20 @@ defmodule Aqua.Aloud do
              do: {:ok, thread, rows}
     end
   end
+
+  defp line(%Context{} = ctx, row) do
+    %{
+      author: author_name(ctx, row),
+      words: row.content || "",
+      files:
+        Enum.map(Attachments.refs_of(row), &%{name: &1["filename"] || "", size: &1["size"] || 0})
+    }
+  end
+
+  defp author_name(_ctx, %{author: @agent_author}), do: "Aqua"
+
+  defp author_name(%Context{instance: instance}, %{author: id}),
+    do: Users.public_name(instance, id)
 
   # ---------------------------------------------------------------------------
   # Internal

@@ -631,7 +631,21 @@ defmodule Aqua.Providers.Thread do
           answers: [pasted_answer()],
           kind: :write,
           planes: [:external],
-          consent: :interactive
+          consent: :interactive,
+          describe: {__MODULE__, :described_aloud},
+          words: %{
+            title: "Paste aloud into the chat",
+            sentence: "Everyone in it can read them, and they cannot be taken back.",
+            labels: [
+              {"thread", "From thread"},
+              {"message_ids", "Lines"},
+              {"target_thread", "Chat id"},
+              {"client_id", "Paste id"},
+              {"lines", "Says"},
+              {"chat", "Into"},
+              {"pasted", "Pasted"}
+            ]
+          }
         ),
         Operation.new(
           "thread",
@@ -1841,6 +1855,58 @@ defmodule Aqua.Providers.Thread do
       reason ->
         refusal(reason, id)
     end
+  end
+
+  @doc """
+  What a paste aloud says, for the person's own eyes on CYFR's card
+  before they approve it (`Prima.Operation`'s `describe`): each line by
+  its author and its words as they are posted, then its files' names and sizes,
+  and the chat it goes into (`Aqua.Aloud.selection/4`), refused as the
+  paste refuses. What it did, after: how many lines it pasted, and how
+  many a paste sent again found already there.
+  """
+  @spec described_aloud(Context.t(), map()) :: {:ok, map()} | {:error, term()}
+  def described_aloud(%Context{} = ctx, %{
+        "thread" => id,
+        "message_ids" => ids,
+        "target_thread" => target
+      })
+      when is_binary(id) and is_list(ids) and is_binary(target) do
+    cond do
+      length(ids) > @aloud_max ->
+        {:error, {:invalid_argument, "aloud takes at most #{@aloud_max} messages at a time"}}
+
+      true ->
+        case Aqua.Aloud.selection(ctx, id, ids, target) do
+          {:ok, %{lines: lines, chat: chat}} ->
+            {:ok, %{details: %{"lines" => said(lines), "chat" => chat}, takes: %{}}}
+
+          {:error, reason} ->
+            {:error, aloud_refusal(reason, id)}
+        end
+    end
+  end
+
+  @spec described_aloud(Context.t(), map(), map()) :: {:ok, map()}
+  def described_aloud(_ctx, _args, %{said_aloud: count} = answer) do
+    details =
+      case Map.get(answer, :already_there, 0) do
+        0 -> %{"pasted" => lines_said(count)}
+        there -> %{"pasted" => lines_said(count), "already there" => lines_said(there)}
+      end
+
+    {:ok, %{details: details, kept: %{said_aloud: count}}}
+  end
+
+  defp lines_said(1), do: "1 line"
+  defp lines_said(count), do: "#{count} lines"
+
+  # Each line as the card lists it: who said it and its words, then each
+  # file it carries, by name and size (`Sanctum.Catalog`'s `line`).
+  defp said(lines) do
+    Enum.flat_map(lines, fn %{author: author, words: words, files: files} ->
+      [{:said, author, words} | Enum.map(files, &{:file, &1.name, &1.size})]
+    end)
   end
 
   @doc """

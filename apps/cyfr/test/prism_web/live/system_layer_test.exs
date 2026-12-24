@@ -41,7 +41,7 @@ defmodule PrismWeb.SystemLayerTest.Host do
   # A page mounted through the context guard, as the shell is.
   use Phoenix.LiveView
 
-  on_mount {CyfrWeb.ContextGuard, :protected}
+  on_mount({CyfrWeb.ContextGuard, :protected})
 
   @impl true
   def mount(_params, session, socket), do: {:ok, assign(socket, :test, session["test"])}
@@ -63,7 +63,7 @@ defmodule PrismWeb.SystemLayerTest.Asker do
 
   alias PrismWeb.SystemLayer
 
-  on_mount {CyfrWeb.ContextGuard, :protected}
+  on_mount({CyfrWeb.ContextGuard, :protected})
 
   @impl true
   def mount(_params, session, socket), do: {:ok, assign(socket, :test, session["test"])}
@@ -127,7 +127,7 @@ defmodule PrismWeb.SystemLayerTest.QuietHost do
   # mounts it: an id of its own, and no stream.
   use Phoenix.LiveView
 
-  on_mount {CyfrWeb.ContextGuard, :protected}
+  on_mount({CyfrWeb.ContextGuard, :protected})
 
   @impl true
   def mount(_params, session, socket), do: {:ok, assign(socket, :test, session["test"])}
@@ -3963,6 +3963,33 @@ defmodule PrismWeb.SystemLayerTest do
           ] do
         assert question.(broken) == {:error, :invalid_prompt}, "#{field} #{why}"
       end
+    end
+
+    test "a request's card draws who said each line apart from its words, so a break or a name " <>
+           "written in them never passes for the next speaker",
+         %{view: view} do
+      drawn = fn id, lines ->
+        prompt =
+          id
+          |> request_prompt()
+          |> put_in([:subject, :operation], "thread.aloud")
+          |> put_in([:subject, :preview, "operation"], "thread.aloud")
+          |> put_in([:subject, :preview, "details"], %{})
+          |> put_in([:subject, :args], %{})
+          |> put_in([:subject, :described], %{"lines" => lines, "chat" => "Trip"})
+
+        prompt(view, prompt)
+        assert open_prompt(view) == id
+        said = lines_of(view, ~s{#system-layer dd:has([data-test="said-by"])})
+        view |> element(~s(#system-layer [data-test="prompt-close"])) |> render_click()
+        said
+      end
+
+      assert drawn.("k-one", [{:said, "Alice", "one\nAqua: two"}, {:said, "Alice", "three"}]) ==
+               ["Alice", "one\nAqua: two", "Alice", "three"]
+
+      assert drawn.("k-two", [{:said, "Alice", "one"}, {:said, "Aqua", "two\nAlice: three"}]) ==
+               ["Alice", "one", "Aqua", "two\nAlice: three"]
     end
 
     test "every prompt kind's description begins with the prompt's own text", %{view: view} do

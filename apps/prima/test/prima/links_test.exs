@@ -121,7 +121,8 @@ defmodule Prima.LinksTest do
             "HTTPS://CYFR.Example/visit/" <> id,
             "https://cyfr.example:443/visit/" <> id,
             "https://cyfr.example/a/../visit/" <> id,
-            "https://cyfr.example/./visit/%73hr_" <> rest
+            "https://cyfr.example/./visit/%73hr_" <> rest,
+            "https://cyfr.example/%76isit/" <> id
           ] do
         assert Links.kind(link, @origins) == {:visit, id}, link
       end
@@ -134,11 +135,14 @@ defmodule Prima.LinksTest do
       for link <- [
             visit <> "?",
             visit <> "?a=1",
+            visit <> "#",
             visit <> "#top",
             visit <> "/",
             "https://cyfr.example/visit/" <> id <> "/.",
             "https://cyfr.example/visit/shr_x",
+            "https://cyfr.example/visit/shr_plans",
             "https://cyfr.example/vault",
+            "https://cyfr.example./vault",
             "https://cyfr.example"
           ] do
         assert Links.kind(link, @origins) == :none, link
@@ -188,6 +192,7 @@ defmodule Prima.LinksTest do
             "https://cyfr.example\\@evil.example/",
             "https://cyfr%zz.example/",
             "https://cyfr%2Fexample/",
+            "https://./notes",
             "https://cyfr%00.example/",
             "https://ｃｙｆｒ.example/",
             "https://%EF%BD%83yfr.example/",

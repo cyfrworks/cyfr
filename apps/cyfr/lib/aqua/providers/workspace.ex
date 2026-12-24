@@ -1031,7 +1031,7 @@ defmodule Aqua.Providers.Workspace do
   The person's workspace threads not archived, the latest activity first,
   whatever their state and whatever the person has read: one stays
   listed until it is archived, and one archived is found in their list
-  of threads (`Aqua.threads/2`). `working` is whether a turn is running
+  of threads (`Aqua.threads/2`). `working` is whether work goes on
   there now (`Arca.ThreadStorage.running/1`). `waits_on_you` is whether it needs the
   person, as its state says (`needs_you`).
   """

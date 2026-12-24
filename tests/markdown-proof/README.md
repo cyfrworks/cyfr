@@ -28,6 +28,11 @@ element's `innerHTML` with the expected markup exactly:
   address of its own and code that shows a link left as they are, and a
   base the content names itself never read; with no base named, a link on
   a path left as it was;
+- on an element that names `data-own`, as a chat's line of another person's
+  Aqua does, raw HTML as its words, a picture as its description with nothing
+  asked for, a visit of this CYFR moving the page, a web address opening
+  apart, and any other link, one whose words are another address among them,
+  as its words, each character reference read once;
 - a script element, an event handler attribute, a `javascript:` link, a
   form with its controls and an iframe, each removed, a removed element's
   text kept.

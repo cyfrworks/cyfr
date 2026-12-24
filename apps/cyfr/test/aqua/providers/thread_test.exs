@@ -494,7 +494,8 @@ defmodule Aqua.Providers.ThreadTest do
       assert msg =~ "your own lines"
     end
 
-    test "a paste's private words are in neither its answer nor a refusal",
+    test "a paste's private words reach the person's card alone: the owner describes the " <>
+           "lines to them, and the answer, a refusal and the receipt carry none of the words",
          %{ctx: ctx, thread: thread, shared: shared} do
       secret = "the surprise party is at Pell's on Friday"
 
@@ -507,23 +508,42 @@ defmodule Aqua.Providers.ThreadTest do
         })
 
       args = %{"thread" => thread.id, "message_ids" => [mine.id], "target_thread" => shared.id}
+      name = Sanctum.Tenancy.Users.public_name(Instances.a(), ctx.user_id)
+
+      # The person's card: the line, by its author, and the chat.
+      assert {:ok, %{details: %{"lines" => [line], "chat" => chat}, takes: %{}}} =
+               Sanctum.Catalog.describe(ctx, "thread.aloud", args)
+
+      assert chat =~ "Trip"
+
+      assert line == {:said, name, secret}
 
       # A selection with an id that is no line of the thread is refused
       # before anything is said, in words that hold none of the lines.
       mixed = Map.put(args, "message_ids", [mine.id, "msg_gone"])
+      assert {:error, described} = Sanctum.Catalog.describe(ctx, "thread.aloud", mixed)
       assert {:error, refused} = call(ctx, Map.put(mixed, "action", "aloud"))
-      refute inspect(refused) =~ "surprise"
+
+      for refusal <- [described, refused],
+          do: refute(inspect(refusal) =~ "surprise")
 
       assert {:ok, []} = Sanctum.SharedThreads.messages(Instances.a(), ctx.user_id, shared.id)
 
+      # What the paste says it did: its answer and its receipt.
       paste = Map.merge(args, %{"action" => "aloud", "client_id" => "pst_private"})
       assert {:ok, answer} = call(ctx, paste)
+      assert {:ok, receipt} = Sanctum.Catalog.receipt(ctx, "thread.aloud", args, answer)
+      assert receipt.details == %{"pasted" => "1 line"}
 
-      # The same paste again lands nothing: the answer says the line was
-      # already there, and still none of its words.
+      # The same paste again lands nothing: the answer and the receipt say
+      # the line was already there, and still none of its words.
       assert {:ok, again} = call(ctx, paste)
       assert %{said_aloud: 0, already_there: 1} = again
-      for said <- [answer, again], do: refute(inspect(said) =~ "surprise")
+      assert {:ok, receipt_again} = Sanctum.Catalog.receipt(ctx, "thread.aloud", args, again)
+      assert receipt_again.details == %{"pasted" => "0 lines", "already there" => "1 line"}
+
+      for said <- [answer, receipt, again, receipt_again],
+          do: refute(inspect(said) =~ "surprise")
     end
 
     test "everything a paste can refuse is refused before its first line: a line over the " <>
@@ -720,6 +740,17 @@ defmodule Aqua.Providers.ThreadTest do
 
       {:ok, rows} = Sanctum.SharedThreads.messages(alice.instance, alice.user_id, chat.id)
       assert Enum.map(rows, & &1.content) == ["first"]
+    end
+
+    # What describe shows for approval is what the act would post: a line
+    # the act refuses is refused before the question, not after it.
+    test "a line too long to post is refused before the approval question" do
+      alice = Cyfr.Test.ShareFixtures.person!("Alice").ctx
+      {:ok, chat} = Sanctum.SharedThreads.create(alice.instance, alice.user_id, "Study")
+      args = own_paste(alice, chat, String.duplicate("x", 32_769), "one")
+
+      assert {:error, _refused} =
+               Sanctum.Catalog.describe(alice, "thread.aloud", Map.delete(args, "action"))
     end
   end
 
@@ -2796,10 +2827,18 @@ defmodule Aqua.Providers.ThreadTest do
 
     # A receipt reads only what its entry requires: handed the least
     # answer, the card says what was done.
-    # The card shows the counts its least answer gives, and keeps them.
-    test "a delete's receipt reads its least answer", %{ctx: ctx} do
+    # Each card shows the counts its least answer gives, and keeps them.
+    test "the receipts of a paste and a delete read their least answers", %{ctx: ctx} do
+      paste = Prima.Operation.example_answer(operation("aloud"), "pasted", :least)
       delete = Prima.Operation.example_answer(operation("delete"), "deleted", :least)
+      assert %{said_aloud: 1, already_there: 1} = paste
       assert %{deleted: [_], readers: [], stopped: [], not_stopped: []} = delete
+
+      assert {:ok,
+              %{
+                details: %{"pasted" => "1 line", "already there" => "1 line"},
+                kept: %{said_aloud: 1}
+              }} = Tool.described_aloud(ctx, %{}, paste)
 
       assert {:ok,
               %{

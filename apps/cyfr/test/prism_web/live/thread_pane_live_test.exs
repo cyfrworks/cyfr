@@ -109,7 +109,25 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
   # A line's Paste that names a chat, beside the way to choose another.
   defp named_paste(msg_id),
-    do: ~s([id$="-m-#{msg_id}"] div.justify-end > button[phx-click="paste"])
+    do: ~s([id$="-m-#{msg_id}"] div.justify-end > button[phx-click="ask_paste"])
+
+  # A chat's Paste on the way to choose one, whose press closes the list and
+  # then asks.
+  defp listed_paste(msg_id), do: ~s([id$="-m-#{msg_id}"] details button[phx-value-to])
+
+  # The yes to the card a press of Paste asks with, as the pane's host sends
+  # it back.
+  defp yes_paste(pane, thread_id, msg_id, chat) do
+    args = %{
+      "thread" => thread_id,
+      "message_ids" => [msg_id],
+      "target_thread" => chat["shared_thread_id"],
+      "client_id" => "pst:" <> msg_id
+    }
+
+    send(pane.pid, {:system_layer_ask, "paste", %{"args" => args, "chat" => chat["title"]}})
+    render(pane)
+  end
 
   # A post's files stored where its refs name them, so the pane draws them
   # as kept: a file whose bytes are gone is drawn as removed.
@@ -340,10 +358,10 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     assert has_element?(pane, "#{shown} .items-start")
     refute has_element?(pane, "#{shown} .items-end")
     refute has_element?(pane, ~s(#{shown} [data-role="user"]))
-    refute has_element?(pane, ~s(#{shown} button[phx-click="paste"]))
+    refute has_element?(pane, ~s(#{shown} button), "Paste")
 
     # The person's own line beside it is theirs, and theirs to paste.
-    assert has_element?(pane, ~s(button[phx-click="paste"]), "Paste to Plans")
+    assert has_element?(pane, "button", "Paste to Plans")
   end
 
   test "a line asked beside no chat names none: every chat the panel offers is a press away behind Paste to…, whichever room it shows, and Paste goes once no chat is offered",
@@ -358,7 +376,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         &(&1.content == "hello")
       )
 
-    offered = ~s([id$="-m-#{hello.id}"] details button[phx-click="paste"])
+    offered = listed_paste(hello.id)
 
     refute has_element?(pane, named_paste(hello.id))
     assert has_element?(pane, ~s([id$="-m-#{hello.id}"] details summary), "Paste to…")
@@ -374,10 +392,10 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute has_element?(pane, offered, "Paste to Plans")
 
     send(pane.pid, {:room, nil, []})
-    refute has_element?(pane, ~s(button[phx-click="paste"]))
+    refute has_element?(pane, "button", "Paste")
   end
 
-  test "with no room and two chats offered, a line asked beside none names neither and offers both, where a press posts it with its credit",
+  test "with no room and two chats offered, a line asked beside none names neither and offers both, where a press posts nothing until its yes, which posts it with its credit",
        %{conn: conn, user: user, athanor: athanor, here: here, thread: thread} do
     instance = Arca.Test.SuiteBoot.instance()
     {:ok, first} = Sanctum.SharedThreads.create(instance, user.user_id, "First")
@@ -397,15 +415,19 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
     # The line was asked beside no chat: it names none, and both are
     # offered behind the way to choose one.
-    line = ~s([id$="-m-#{answer.id}"])
-    offered = ~s(#{line} details button[phx-click="paste"])
+    offered = listed_paste(answer.id)
 
     refute has_element?(pane, named_paste(answer.id))
     assert has_element?(pane, ~s(#{offered}[phx-value-to="#{first.id}"]), "Paste to First")
     assert has_element?(pane, ~s(#{offered}[phx-value-to="#{second.id}"]), "Paste to Second")
 
     html = pane |> element(offered, "Paste to Second") |> render_click()
-    assert html =~ "Pasted onto Second — attributed to you."
+    refute html =~ "Pasted onto"
+    {:ok, none} = Sanctum.SharedThreads.messages(instance, user.user_id, second.id)
+    refute Enum.any?(none, &(&1.content == "They mean Friday."))
+
+    assert yes_paste(pane, thread.id, answer.id, room(second.id, "Second")) =~
+             "Pasted onto Second — attributed to you."
 
     # Posted on the chat chosen, as the person's, marked as their Aqua's
     # words; nothing on the first.
@@ -421,9 +443,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   end
 
   # One paste has one identity, made from the line and the chat chosen:
-  # a second press of the same Paste replays the first and lands nothing
+  # a second yes to the same Paste replays the first and lands nothing
   # more.
-  test "a Paste pressed twice lands the line once on the chat, and the second press says it is already there",
+  test "a Paste said yes to twice lands the line once on the chat, and the second yes says it is already there",
        %{conn: conn, user: user, athanor: athanor, here: here, thread: thread} do
     instance = Arca.Test.SuiteBoot.instance()
     {:ok, chat} = Sanctum.SharedThreads.create(instance, user.user_id, "Plans")
@@ -435,13 +457,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         content: "They mean Friday."
       })
 
-    pane = open_pane(conn, athanor, thread, %{"paste_to" => [room(chat.id, "Plans")]})
-    paste = ~s([id$="-m-#{answer.id}"] details button[phx-click="paste"])
+    plans = room(chat.id, "Plans")
+    pane = open_pane(conn, athanor, thread, %{"paste_to" => [plans]})
 
-    assert pane |> element(paste, "Paste to Plans") |> render_click() =~
+    assert yes_paste(pane, thread.id, answer.id, plans) =~
              "Pasted onto Plans — attributed to you."
 
-    again = pane |> element(paste, "Paste to Plans") |> render_click()
+    again = yes_paste(pane, thread.id, answer.id, plans)
     assert again =~ "That line is already on Plans; nothing new was posted."
     refute again =~ "Pasted onto"
 
@@ -725,13 +747,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     notice = ~s([id$="-flash-error"])
 
     # A paste onto a shared thread the person does not sit in is refused.
-    pane |> element(~s(button[phx-click="paste"]), "Paste to Plans") |> render_click()
+    pane |> element("button", "Paste to Plans") |> render_click()
     assert has_element?(pane, ~s(#{notice}[phx-hook="FlashAutoHide"]), "Could not paste")
 
     send(pane.pid, {:room, other, [other]})
     refute has_element?(pane, notice)
 
-    pane |> element(~s(button[phx-click="paste"]), "Paste to Other") |> render_click()
+    pane |> element("button", "Paste to Other") |> render_click()
     assert has_element?(pane, notice, "Could not paste")
 
     {:ok, other} = Arca.Test.Days.thread(Sanctum.Context.actor(here))
@@ -5601,11 +5623,67 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         "the thread the sheet was opened from said the share was made"
       )
 
+      # The offer was taken up: its card says so, and offers it again once
+      # the share is taken back.
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(pane, card(row, "offer"), "atlas is shared with Plans") end,
+        2_000,
+        "the card to say it is shared"
+      )
+
+      refute has_element?(pane, card(row, "sheet"))
+
       # Made once: no layer made it again, so none was refused as shared.
       render(desktop)
       assert [_share] = tincture_shares(here)
       refute render(panel) =~ "already shared"
       refute render(desktop) =~ "already shared"
+
+      [%{id: share}] = tincture_shares(here)
+
+      {:ok, _} =
+        Sanctum.TestContext.confirming(
+          here,
+          &Sanctum.Shares.revoke(&1, share, %{audience: "thread", thread_id: plans.id})
+        )
+
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(pane, card(row, "sheet")) end,
+        2_000,
+        "the offer again"
+      )
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Every offer drawn is told by one read of the person's shares, each read
+    # being a call their activity keeps; a thread with none reads nothing.
+    test "five offers read the shares once, and again only as a share is made or ended",
+         %{conn: conn, athanor: athanor, here: here, thread: thread, plans: plans} do
+      reads = fn ->
+        {:ok, decisions} = Sanctum.Decisions.list(here, limit: 200)
+        Enum.count(decisions, &(&1.tool == "share" and &1.action == "list"))
+      end
+
+      changed = fn pane, kind ->
+        send(pane.pid, Cyfr.Bus.ShareChanged.new(kind, "shr_another"))
+        render(pane)
+      end
+
+      bare = open_pane(conn, athanor, thread)
+      changed.(bare, :created)
+      assert reads.() == 0
+
+      rows = for _ <- 1..5, do: offered!(here, thread, "t:local.atlas", plans)
+      pane = open_pane(conn, athanor, thread)
+      for row <- rows, do: assert(has_element?(pane, card(row, "sheet")))
+      assert reads.() == 1
+
+      for kind <- [:rotated, :rebound, :caps], do: changed.(pane, kind)
+      assert reads.() == 1
+
+      changed.(pane, :created)
+      assert reads.() == 2
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -5957,6 +6035,57 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       do: %{tool: "tool_name", sentence: sentence, status: status, details: details}
 
     @rows ~s([data-test="tool-activity"])
+
+    # A message sent while Aqua answers joins the turn, and the answer being
+    # written stands beneath it: the pane says it is read next, until the turn
+    # writes a row, after which the next round reads it.
+    test "a message sent while Aqua answers is said to be read next until that answer is written",
+         %{conn: conn, athanor: athanor, here: here, thread: thread, user: user} do
+      actor = Sanctum.Context.actor(here)
+
+      pane = open_pane(conn, athanor, thread)
+      told = told(pane, thread)
+      # Posted once the page has the thread, whose runner would else take it up.
+      waits = ~s([id$="-unread-post"])
+
+      {:ok, %{turn: turn}} =
+        Aqua.Tape.accept(%{here | origin: :interactive}, thread.id, %{
+          message: %{author: user.user_id, sent_by: "person", content: "Name five paper sizes"},
+          turn: %{agent: "aqua", requested_by: user.user_id, origin: :interactive, options: %{}}
+        })
+
+      runs(told, user, turn.id)
+      refute has_element?(pane, waits)
+
+      ask = fn words ->
+        {:ok, %{message: row}} =
+          Aqua.Tape.accept(%{here | origin: :interactive}, thread.id, %{
+            message: %{author: user.user_id, sent_by: "person", content: words},
+            steer_turn_id: turn.id
+          })
+
+        told.(:message, row)
+      end
+
+      ask.("which one fits a menu?")
+      assert has_element?(pane, waits, "Your last message is read next.")
+
+      {:ok, answer} =
+        Threads.append(
+          actor,
+          thread.id,
+          Map.put(said("A3, A4, A5, Letter, Legal."), :turn_id, turn.id)
+        )
+
+      told.(:message, answer)
+      refute has_element?(pane, waits)
+
+      ask.("thanks")
+      assert has_element?(pane, waits)
+      told.(:turn_finished, %{status: "completed"})
+      refute has_element?(pane, waits)
+      Cyfr.Test.Sandbox.end_views()
+    end
 
     # The fizz says a reply is on its way and the flask that a step is
     # under way: never both, and neither once the turn has ended.

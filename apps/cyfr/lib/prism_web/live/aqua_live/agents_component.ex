@@ -1503,8 +1503,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   The programs and keys a crew member can be put on here: each program in
   `programs` (a row that stands and is not known signed out, whatever an
   ask answered), by its title, then each key the setup's read
-  (`Aqua.providers/1`) says is ready and whose provider listed models, by
-  its provider. The model catalogue is kept a while, so a key it still
+  (`Aqua.providers/1`) says is ready and not refused, and whose provider
+  listed models, by its provider. The model catalogue is kept a while, so a key it still
   lists is no proof the key is connected. Each is `%{value, title, kind,
   models}`: the value the forms name it with, `:program` or `:key`, and a
   key's models as `{id, name}`, none for a program, whose list only a
@@ -1514,8 +1514,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   def brains(models_by_provider, brain_refs, programs, providers) do
     ready =
       case providers do
-        {:ok, read} -> for %{state: :ready, provider: provider} <- read, do: provider
-        _unread -> []
+        {:ok, read} ->
+          for %{state: :ready, provider: provider} = key <- read, !key[:refused], do: provider
+
+        _unread ->
+          []
       end
 
     runs =

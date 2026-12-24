@@ -108,6 +108,9 @@ defmodule Cyfr.DeclaredOperationsTest do
       "share.revoke" => {"Stop sharing", nil},
       "share.set_audience" => {"Change who may use", "A tincture runs as you when they use it."},
       "shared_thread.remove" => {"Remove {name} from this chat", nil},
+      "thread.aloud" =>
+        {"Paste aloud into the chat",
+         "Everyone in it can read them, and they cannot be taken back."},
       "thread.archive" => {"Archive the thread", nil},
       "thread.delete" => {"Delete the thread", "It cannot be brought back."},
       "vault.authorize" =>

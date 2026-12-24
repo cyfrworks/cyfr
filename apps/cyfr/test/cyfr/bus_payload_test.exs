@@ -653,7 +653,8 @@ defmodule Cyfr.BusPayloadTest do
                   "PrismWeb.VaultLive",
                   "PrismWeb.SystemLayer.Listener",
                   "PrismWeb.ShellLive",
-                  "PrismWeb.AquaLive"
+                  "PrismWeb.AquaLive",
+                  "PrismWeb.ThreadPaneLive"
                 ]}
 
       assert Bus.shares() == "sanctum:shares"

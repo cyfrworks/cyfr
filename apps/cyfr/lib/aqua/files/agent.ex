@@ -55,8 +55,8 @@ defmodule Aqua.Files.Agent do
   there is no wildcard, every action of a tool is listed by name; an
   absent list offers nothing), `tools_mode` (`automatic`, the default
   when absent, or `manual`, where every tool call asks its person first,
-  `Aqua.Loop.Policy`; a switch, like an edit of `tools`, holds from the
-  next turn), `disabled`, and `member`, the name of the
+  `Aqua.Loop.Policy`; read as each call runs, `tools_mode/1`, where an edit
+  of `tools` holds from the next turn), `disabled`, and `member`, the name of the
   crew member that holds it, whose brain, model and options the soul
   runs with (`resolve/4`, `seated/2`), but in a thread given a
   member of its own, which holds it there. A soul file that names a brain, a
@@ -236,8 +236,7 @@ defmodule Aqua.Files.Agent do
 
         with {:ok, holder} <- holder_read(ctx, agent.member), do: {:ok, seated(agent, holder)}
       else
-        with {:ok, {tools, mode}} <- soul_tools(ctx),
-             do: {:ok, %{under_soul(agent, tools) | tools_mode: mode}}
+        with {:ok, tools} <- soul_tools(ctx), do: {:ok, under_soul(agent, tools)}
       end
     end
   end
@@ -332,19 +331,35 @@ defmodule Aqua.Files.Agent do
     if AquaPath.soul?(name), do: agent, else: %{agent | tools: soul_tools}
   end
 
-  # The soul's tools and their mode as the tree holds them now; an athanor
+  @doc """
+  The soul's `tools_mode` as the tree holds it now, for every turn, Aqua's
+  or a crew member's: the read a call's decision makes as it runs
+  (`Aqua.Loop`). A soul that is not there, does not parse or cannot be read
+  is `:manual`, so a call then asks and never runs unasked.
+  """
+  @spec tools_mode(Context.t()) :: :automatic | :manual
+  def tools_mode(%Context{} = ctx) do
+    with {:ok, bytes} <- Arca.get(Sanctum.Context.actor(ctx), AquaPath.soul_file()),
+         {:ok, soul} <- parse(AquaPath.soul_name(), bytes) do
+      soul.tools_mode
+    else
+      _unread -> :manual
+    end
+  end
+
+  # The soul's tools as the tree holds them now; an athanor
   # with no soul, a soul set aside or one that does not parse offers its
   # crew none, as `list/1` does. A store that cannot answer is its refusal.
   defp soul_tools(ctx) do
     case Arca.get(Sanctum.Context.actor(ctx), AquaPath.soul_file()) do
       {:ok, bytes} ->
         case parse(AquaPath.soul_name(), bytes) do
-          {:ok, %{disabled: false} = soul} -> {:ok, {soul.tools, soul.tools_mode}}
-          _set_aside_or_unparsed -> {:ok, {[], :automatic}}
+          {:ok, %{disabled: false} = soul} -> {:ok, soul.tools}
+          _set_aside_or_unparsed -> {:ok, []}
         end
 
       {:error, :not_found} ->
-        {:ok, {[], :automatic}}
+        {:ok, []}
 
       {:error, _} = error ->
         error
@@ -488,10 +503,10 @@ defmodule Aqua.Files.Agent do
             {:error, reason} -> {[], [{AquaPath.soul_name(), reason}]}
           end
 
-        {tools, mode} =
+        tools =
           case soul do
-            [%{disabled: false, tools: tools, tools_mode: mode}] -> {tools, mode}
-            _none_or_disabled -> {[], :automatic}
+            [%{disabled: false, tools: tools}] -> tools
+            _none_or_disabled -> []
           end
 
         {crew, errors} =
@@ -504,7 +519,7 @@ defmodule Aqua.Files.Agent do
           |> Enum.reject(&AquaPath.soul?/1)
           |> Enum.reduce({[], errors}, fn name, {ok, errs} ->
             case read(ctx, name) do
-              {:ok, member} -> {[%{under_soul(member, tools) | tools_mode: mode} | ok], errs}
+              {:ok, member} -> {[under_soul(member, tools) | ok], errs}
               {:error, reason} -> {ok, [{name, reason} | errs]}
             end
           end)
@@ -544,8 +559,7 @@ defmodule Aqua.Files.Agent do
   The security-relevant subset of an agent, as a manifest: what it is
   (soul or crew), which brain (a reagent or a program row) and model run
   it with which options, its access among them, whether it is disabled
-  and the tools it is offered and whether each call asks first (a crew
-  member's are the soul's; the
+  and the tools it is offered (a crew member's are the soul's; the
   soul's brain and options are those of the crew member it runs on,
   `seated/2`,
   so they move its capability as the member's own move). The program is the
@@ -554,7 +568,8 @@ defmodule Aqua.Files.Agent do
   the name
   of the member the soul runs on, which change what the agent says or
   whose file it reads,
-  and never what it may do. Pure: the same agent projects to the same map, so
+  and never what it may do, and not whether a call asks first, which is
+  read as each call runs (`tools_mode/1`). Pure: the same agent projects to the same map, so
   a digest of it is the agent's capability revision.
   """
   @spec to_manifest(t()) :: map()
@@ -574,10 +589,6 @@ defmodule Aqua.Files.Agent do
     |> Prima.MapUtil.put_present("program", Map.get(agent, :program))
     |> Prima.MapUtil.put_present("model", agent.model)
     |> Prima.MapUtil.put_present("options", if(options == %{}, do: nil, else: options))
-    |> Prima.MapUtil.put_present(
-      "tools_mode",
-      if(Map.get(agent, :tools_mode) == :manual, do: "manual")
-    )
   end
 
   @doc "The digest of `to_manifest/1`: the agent's capability revision."

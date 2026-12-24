@@ -389,6 +389,7 @@ defmodule PrismWeb.ThreadPaneLive do
     Cyfr.Bus.subscribe(actor, Cyfr.Bus.vault_changed(actor))
     Cyfr.Bus.subscribe(actor, Cyfr.Bus.entries(actor))
     Cyfr.Bus.subscribe(actor, Cyfr.Bus.program_rows(actor))
+    Cyfr.Bus.subscribe_global(actor.instance, Cyfr.Bus.shares())
 
     if is_binary(ctx.user_id),
       do: Cyfr.Bus.subscribe(actor, Cyfr.Bus.threads(actor, ctx.user_id))
@@ -470,6 +471,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:cards, %{})
       |> assign(:works, %{})
       |> assign(:titles, %{})
+      |> assign(:shares, nil)
       |> assign(:stop_ends, false)
       |> assign(:reach, %{days: @days, rows: @timeline})
       |> assign(:earlier_read, 0)
@@ -548,6 +550,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> hold_cards(every)
       |> wear_faces(every)
       |> assign(:titles, Enum.reduce(every, socket.assigns.titles, &card_titles(&2, ctx, &1)))
+      |> assign(:shares, standing_shares(every, ctx))
       |> stream(:messages, drawn, reset: true)
       |> assign(:requests, requests)
       |> assign(:afresh, rows |> List.last() |> afresh_of(thread))
@@ -623,8 +626,8 @@ defmodule PrismWeb.ThreadPaneLive do
     end
   end
 
-  # The rows drawn again: each line's paste names the chats it may go to,
-  # and the stream draws a row only when it is put.
+  # The rows drawn again: each line's paste names the chats it may go to, an
+  # offer's card whether its share stands, and the stream draws a row only when it is put.
   defp redraw_rows(%{assigns: %{thread: %{} = thread}} = socket) do
     if connected?(socket), do: socket |> draw_rows(thread) |> elem(0), else: socket
   end
@@ -898,9 +901,11 @@ defmodule PrismWeb.ThreadPaneLive do
     |> assign(:running, false)
     |> assign(:paused, false)
     |> assign(:queued, 0)
-    # What the thread's program goes on with between two turns, by name.
+    # What the thread's program left running after an answer, by name.
     |> assign(:background, [])
     |> assign(:turn_user, nil)
+    # Whether a post joined the running turn that its agent has yet to read.
+    |> assign(:unread_post, false)
     |> assign(:live_turn_id, nil)
     |> hold(Aqua.stream_new())
     |> draw_answers(Aqua.stream_new())
@@ -1231,34 +1236,46 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   # A line from this thread onto the chat the person chose among those the
-  # panel offers (`paste_to`), through `thread.aloud`. `Aqua.Aloud`
-  # decides what may be said, checks the seat and attributes the copy.
-  # The paste's id is made from the line chosen, so every press of it is
-  # one paste: a second press replays the first, lands nothing more, and
+  # panel offers (`paste_to`). The press asks, with the line and the chat as
+  # their owner reads them (`thread.aloud`'s describe), and the yes pastes.
+  # `Aqua.Aloud` decides what may be said, checks the seat and attributes
+  # the copy. The paste's id is made from the line chosen, so every yes to
+  # it is one paste: a second replays the first, lands nothing more, and
   # the owner's answer says the line was already there.
-  def handle_event("paste", %{"id" => msg_id, "to" => to} = params, socket) do
-    case {Enum.find(socket.assigns.paste_to, &(shared_id(&1) == to)), socket.assigns.thread} do
-      {%{} = chat, %{} = thread} ->
-        # A line of an earlier day of the timeline is its own thread's.
-        result =
-          call_tool(socket.assigns.context, "thread.aloud", %{
-            "thread" => params["thread"] || thread.id,
-            "message_ids" => [msg_id],
-            "target_thread" => to,
-            "client_id" => "pst:" <> msg_id
-          })
+  def handle_event("ask_paste", %{"id" => msg_id, "thread" => thread, "to" => to}, socket) do
+    args = %{
+      "thread" => thread,
+      "message_ids" => [msg_id],
+      "target_thread" => to,
+      "client_id" => "pst:" <> msg_id
+    }
 
-        case result do
-          {:ok, answer} ->
-            said = pasted(field(answer, :said_aloud), field(answer, :already_there), label(chat))
-            {:noreply, put_flash(socket, :info, said)}
+    case Sanctum.Catalog.describe(socket.assigns.context, "thread.aloud", args) do
+      {:ok, %{details: %{"lines" => lines, "chat" => chat}}} ->
+        {:noreply,
+         ask(socket, %{
+           title: "Paste to #{chat}?",
+           sentence: nil,
+           lines: lines,
+           label: "Paste",
+           event: "paste",
+           params: %{"args" => args, "chat" => chat},
+           safe: true
+         })}
 
-          {:error, reason} ->
-            {:noreply, put_flash(socket, :error, "Could not paste: #{error_message(reason)}")}
-        end
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, "Could not paste: #{error_message(reason)}")}
+    end
+  end
 
-      _ ->
-        {:noreply, socket}
+  def handle_event("paste", %{"args" => args, "chat" => chat}, socket) do
+    case call_tool(socket.assigns.context, "thread.aloud", args) do
+      {:ok, answer} ->
+        said = pasted(field(answer, :said_aloud), field(answer, :already_there), chat)
+        {:noreply, put_flash(socket, :info, said)}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, "Could not paste: #{error_message(reason)}")}
     end
   end
 
@@ -1483,6 +1500,14 @@ defmodule PrismWeb.ThreadPaneLive do
   def handle_info(%Cyfr.Bus.Entries{}, socket), do: readiness_moved(socket)
   def handle_info(%Cyfr.Bus.ProgramRows{}, socket), do: readiness_moved(socket)
 
+  # A share made, taken back or moved to others: an offer's card says whether
+  # one stands (`share_offer/1`), so where no offer is drawn nothing is read.
+  def handle_info(%Cyfr.Bus.ShareChanged{kind: kind}, %{assigns: %{shares: shares}} = socket)
+      when kind in [:created, :audience, :revoked] and is_list(shares),
+      do: {:noreply, redraw_rows(socket)}
+
+  def handle_info(%Cyfr.Bus.ShareChanged{}, socket), do: {:noreply, socket}
+
   # The athanor's row changed. When it was the fill completing, the reads
   # skipped at mount are made now and the pane stops saying "preparing".
   def handle_info(%Cyfr.Bus.Notify{kind: :athanor_changed}, socket) do
@@ -1554,6 +1579,7 @@ defmodule PrismWeb.ThreadPaneLive do
     |> wear_faces([row])
     |> then(&if(drawn?(row), do: upsert_message(&1, row), else: &1))
     |> assign(:afresh, afresh_of(row, nil))
+    |> assign(:unread_post, unread_post?(row, socket.assigns))
     |> assign(:turn_replied, socket.assigns.turn_replied or replied?(row, socket))
   end
 
@@ -1628,6 +1654,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
     socket
     |> assign(:turn_replied, false)
+    |> assign(:unread_post, false)
     |> assign(:running, false)
     |> assign(:paused, false)
     |> assign(:turn_user, nil)
@@ -1777,6 +1804,13 @@ defmodule PrismWeb.ThreadPaneLive do
   defp replied?(%{kind: "text", author: @agent_author}, %{assigns: %{running: true}}), do: true
   defp replied?(_row, _socket), do: false
 
+  # A post that joins the running turn is read once the answer being written
+  # is done, so it waits until the turn writes its next row.
+  defp unread_post?(%{turn_id: turn} = row, %{live_turn_id: turn}) when is_binary(turn),
+    do: role_of(row) == "user"
+
+  defp unread_post?(_row, %{unread_post: waits}), do: waits
+
   # What the thread's last line offers its person of a session its program
   # did not answer for (`Aqua.Tape.end_line/2`), or nil: any later line takes the offer with
   # it, and so does a thread read since at another generation.
@@ -1816,6 +1850,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
     if(first?, do: stream_insert(socket, :messages, divider(socket.assigns.thread)), else: socket)
     |> update(:titles, &card_titles(&1, socket.assigns.context, row))
+    |> update(:shares, &(standing_shares([row], socket.assigns.context) || &1))
     |> stream_insert(:messages, row)
     |> assign(:any_messages, true)
     |> assign(:day_drawn, true)
@@ -2726,212 +2761,217 @@ defmodule PrismWeb.ThreadPaneLive do
       class="flex min-h-0 flex-1 min-w-0 flex-col focus:outline-none"
     >
       <.faces id={@dom <> "-faces"} faces={@faces} />
-      <header
-        :if={status?(assigns)}
-        class="flex items-center justify-between gap-2 border-b border-border-default px-3 py-1"
-      >
-        <div class="flex items-center gap-2 min-w-0">
-          <span :if={@preparing?} class="text-label text-status-warning">
-            Still being prepared
-          </span>
-          <span :if={@roster == [] and not @preparing?} class="text-label text-status-warning">
-            No assistant here
-          </span>
-          <span
-            :if={@queued > 0}
-            class="shrink-0 inline-flex items-center rounded-md bg-surface-overlay px-1.5 py-0.5 text-label text-text-secondary"
-            title="Messages waiting for Aqua"
-          >
-            {@queued} queued
-          </span>
-        </div>
-        <div class="flex items-center gap-1">
-          <span
-            :if={@running and asker?(@turn_user, @context)}
-            class="text-label text-text-muted truncate max-w-[12rem]"
-          >
-            {label_for(@members, @turn_user, @context)} is asking…
-          </span>
-        </div>
-      </header>
+      <%!-- What stands above the thread comes and goes inside this one box:
+            beside the thread it would have the browser take the thread out
+            and put it back, which loses the person's place in it. --%>
+      <div class="contents">
+        <header
+          :if={status?(assigns)}
+          class="flex items-center justify-between gap-2 border-b border-border-default px-3 py-1"
+        >
+          <div class="flex items-center gap-2 min-w-0">
+            <span :if={@preparing?} class="text-label text-status-warning">
+              Still being prepared
+            </span>
+            <span :if={@roster == [] and not @preparing?} class="text-label text-status-warning">
+              No assistant here
+            </span>
+            <span
+              :if={@queued > 0}
+              class="shrink-0 inline-flex items-center rounded-md bg-surface-overlay px-1.5 py-0.5 text-label text-text-secondary"
+              title="Messages waiting for Aqua"
+            >
+              {@queued} queued
+            </span>
+          </div>
+          <div class="flex items-center gap-1">
+            <span
+              :if={@running and asker?(@turn_user, @context)}
+              class="text-label text-text-muted truncate max-w-[12rem]"
+            >
+              {label_for(@members, @turn_user, @context)} is asking…
+            </span>
+          </div>
+        </header>
 
-      <%!-- The thread's menu: the model override, whose it is in a crew
+        <%!-- The thread's menu: the model override, whose it is in a crew
             member's own, else what Aqua runs on, and the thread's usage. Its host's toggle shows it, so its `hidden`
             is the browser's to keep; the panel's hook closes it, as each
             act of it is pressed (`data-menu-act`) or chosen
             (`data-menu-choice`) too, and an act names the thread it was
             drawn for. --%>
-      <div
-        id={@dom <> "-menu"}
-        hidden
-        phx-mounted={JS.ignore_attributes(["hidden"]) |> JS.dispatch("aqua:menu")}
-        role="group"
-        aria-label="This thread"
-        tabindex="-1"
-        class="aqua-panel-menu"
-      >
-        <div class="aqua-panel-menu-row">
-          <span>Model</span>
-          <%= cond do %>
-            <% @models_loaded and @models_by_provider != %{} and not crew?(@thread) -> %>
-              <.model_override
-                id={@dom <> "-model"}
-                thread={@thread && @thread.id}
-                label={model_label(@assistant, @token_usage, @running)}
-                models_by_provider={@models_by_provider}
-                model_override={@model_override}
-                class="min-w-0 max-w-[10rem] cursor-pointer truncate rounded-[7px] border border-border-default bg-surface-base px-1.5 py-0.5 font-mono text-label text-text-primary"
-              />
-            <% @models_loaded -> %>
-              <span class="truncate font-mono">
-                {model_label(@assistant, @token_usage, @running)}
-              </span>
-            <% true -> %>
-              <span class="waits">Reading the models…</span>
-          <% end %>
-        </div>
-        <%!-- Not a menu row: a row's first child keeps its width, and the
+        <div
+          id={@dom <> "-menu"}
+          hidden
+          phx-mounted={JS.ignore_attributes(["hidden"]) |> JS.dispatch("aqua:menu")}
+          role="group"
+          aria-label="This thread"
+          tabindex="-1"
+          class="aqua-panel-menu"
+        >
+          <div class="aqua-panel-menu-row">
+            <span>Model</span>
+            <%= cond do %>
+              <% @models_loaded and @models_by_provider != %{} and not crew?(@thread) -> %>
+                <.model_override
+                  id={@dom <> "-model"}
+                  thread={@thread && @thread.id}
+                  label={model_label(@assistant, @token_usage, @running)}
+                  models_by_provider={@models_by_provider}
+                  model_override={@model_override}
+                  class="min-w-0 max-w-[10rem] cursor-pointer truncate rounded-[7px] border border-border-default bg-surface-base px-1.5 py-0.5 font-mono text-label text-text-primary"
+                />
+              <% @models_loaded -> %>
+                <span class="truncate font-mono">
+                  {model_label(@assistant, @token_usage, @running)}
+                </span>
+              <% true -> %>
+                <span class="waits">Reading the models…</span>
+            <% end %>
+          </div>
+          <%!-- Not a menu row: a row's first child keeps its width, and the
               sentence must wrap so its button stays inside the menu. --%>
-        <p :if={@models_unread} data-test="models-unread" class="px-1.5 py-1">
-          The list of models cannot be read right now.
-          <button type="button" phx-click="read_models" data-menu-act class="underline">
-            Try again
-          </button>
-        </p>
-        <div
-          :if={crew?(@thread)}
-          class="aqua-panel-menu-row"
-          title="Aqua or the crew member this thread is on"
-        >
-          <span>Aqua or crew member</span>
-          <span class="truncate">
-            {if @roster == [],
-              do: "No assistant here",
-              else: assistant_label(current_assistant(@assistant, @roster))}
-          </span>
-        </div>
-        <div
-          :if={
-            @thread != nil and not crew?(@thread) and @member != :unread and
-              (runs_on(@agents, @member) || @choice != [])
-          }
-          id={@dom <> "-runs-on"}
-          class="aqua-panel-menu-row"
-          title="The crew member Aqua runs on in this thread"
-        >
-          <span>Runs on</span>
-          <.member_choice
-            :if={others(@choice, @agents, @member) != []}
-            id={@dom <> "-member"}
-            thread={@thread.id}
-            choice={@choice}
-            agents={@agents}
-            member={@member}
-          />
-          <span :if={others(@choice, @agents, @member) == []} class="truncate">
-            {runs_on(@agents, @member)}
-          </span>
-        </div>
-        <div :if={@thread} class="aqua-panel-menu-row">
-          <span
-            :if={room?(@thread) and @thread.archived_at}
-            title="New work here takes it out of the archive"
+          <p :if={@models_unread} data-test="models-unread" class="px-1.5 py-1">
+            The list of models cannot be read right now.
+            <button type="button" phx-click="read_models" data-menu-act class="underline">
+              Try again
+            </button>
+          </p>
+          <div
+            :if={crew?(@thread)}
+            class="aqua-panel-menu-row"
+            title="Aqua or the crew member this thread is on"
           >
-            Archived
-          </span>
+            <span>Aqua or crew member</span>
+            <span class="truncate">
+              {if @roster == [],
+                do: "No assistant here",
+                else: assistant_label(current_assistant(@assistant, @roster))}
+            </span>
+          </div>
+          <div
+            :if={
+              @thread != nil and not crew?(@thread) and @member != :unread and
+                (runs_on(@agents, @member) || @choice != [])
+            }
+            id={@dom <> "-runs-on"}
+            class="aqua-panel-menu-row"
+            title="The crew member Aqua runs on in this thread"
+          >
+            <span>Runs on</span>
+            <.member_choice
+              :if={others(@choice, @agents, @member) != []}
+              id={@dom <> "-member"}
+              thread={@thread.id}
+              choice={@choice}
+              agents={@agents}
+              member={@member}
+            />
+            <span :if={others(@choice, @agents, @member) == []} class="truncate">
+              {runs_on(@agents, @member)}
+            </span>
+          </div>
+          <div :if={@thread} class="aqua-panel-menu-row">
+            <span
+              :if={room?(@thread) and @thread.archived_at}
+              title="New work here takes it out of the archive"
+            >
+              Archived
+            </span>
+            <button
+              :if={room?(@thread) and is_nil(@thread.archived_at)}
+              id={@dom <> "-archive"}
+              type="button"
+              phx-click="archive"
+              phx-value-thread={@thread.id}
+              data-menu-act
+              title="Your list shows it under Archived; nothing else about it changes"
+              class="rounded-md px-1.5 py-0.5 text-text-secondary hover:bg-surface-base hover:text-text-primary"
+            >
+              Archive
+            </button>
+            <button
+              id={@dom <> "-delete"}
+              type="button"
+              phx-click="ask_delete"
+              phx-value-thread={@thread.id}
+              data-menu-act
+              title="Its posts, attached files and turns are removed"
+              class="rounded-md px-1.5 py-0.5 text-text-secondary hover:bg-surface-base hover:text-text-primary"
+            >
+              Delete
+            </button>
+          </div>
+          <div class="aqua-panel-menu-row">
+            <span>Tokens</span>
+            <span class="font-mono">
+              {tokens(@token_usage, @running)}
+            </span>
+          </div>
+        </div>
+
+        <%!-- The pane's own flash: a nested view's shows nowhere else. --%>
+        <.flash
+          :for={kind <- [:info, :error]}
+          :if={Phoenix.Flash.get(@flash, kind)}
+          id={"#{@dom}-flash-#{kind}"}
+          kind={kind}
+          message={Phoenix.Flash.get(@flash, kind)}
+        />
+
+        <%!-- What a screen reader hears: a coherent update — Aqua started, Aqua
+            replied — never the stream, which would announce every word. --%>
+        <div id={@dom <> "-announcer"} class="sr-only" aria-live="polite" aria-atomic="true">
+          {@announcement}
+        </div>
+
+        <nav
+          :if={(listed = standing(@children, @roster)) != []}
+          id={@dom <> "-crew"}
+          aria-label="Crew threads"
+          class="flex flex-wrap items-center gap-1.5 border-b border-border-default px-4 py-1.5 text-label text-text-muted"
+        >
+          <span>Crew</span>
           <button
-            :if={room?(@thread) and is_nil(@thread.archived_at)}
-            id={@dom <> "-archive"}
+            :for={child <- listed}
+            id={@dom <> "-crew-" <> child.id}
             type="button"
-            phx-click="archive"
-            phx-value-thread={@thread.id}
-            data-menu-act
-            title="Your list shows it under Archived; nothing else about it changes"
-            class="rounded-md px-1.5 py-0.5 text-text-secondary hover:bg-surface-base hover:text-text-primary"
+            phx-click="open_thread"
+            phx-value-id={child.id}
+            class={button_class("secondary", "sm")}
+          >
+            <.worn_face name={child.agent} class="-ml-1 h-6 w-6" />{child.agent}<span
+              :if={child.retired_at}
+              class="text-text-muted"
+            > · archived</span>
+          </button>
+        </nav>
+
+        <div
+          :if={match?(%{kind: "crew"}, @thread)}
+          id={@dom <> "-crew-thread"}
+          class="flex items-center gap-2 border-b border-border-default px-4 py-1.5 text-label text-text-muted"
+        >
+          <.worn_face name={@thread.agent} class="-my-1 h-7 w-7" />
+          <span class="shrink-0">{@thread.agent}'s thread</span>
+          <button
+            type="button"
+            phx-click="open_thread"
+            phx-value-id={@thread.parent_id}
+            class="min-h-6 min-w-0 truncate text-text-primary underline hover:text-text-secondary"
+          >
+            Back to {room_name(@parent)}
+          </button>
+          <span :if={@thread.retired_at} class="ml-auto shrink-0">Archived</span>
+          <button
+            :if={is_nil(@thread.retired_at)}
+            type="button"
+            phx-click="ask_archive"
+            class={["ml-auto shrink-0", button_class("ghost", "sm")]}
           >
             Archive
           </button>
-          <button
-            id={@dom <> "-delete"}
-            type="button"
-            phx-click="ask_delete"
-            phx-value-thread={@thread.id}
-            data-menu-act
-            title="Its posts, attached files and turns are removed"
-            class="rounded-md px-1.5 py-0.5 text-text-secondary hover:bg-surface-base hover:text-text-primary"
-          >
-            Delete
-          </button>
         </div>
-        <div class="aqua-panel-menu-row">
-          <span>Tokens</span>
-          <span class="font-mono">
-            {tokens(@token_usage, @running)}
-          </span>
-        </div>
-      </div>
-
-      <%!-- The pane's own flash: a nested view's shows nowhere else. --%>
-      <.flash
-        :for={kind <- [:info, :error]}
-        :if={Phoenix.Flash.get(@flash, kind)}
-        id={"#{@dom}-flash-#{kind}"}
-        kind={kind}
-        message={Phoenix.Flash.get(@flash, kind)}
-      />
-
-      <%!-- What a screen reader hears: a coherent update — Aqua started, Aqua
-            replied — never the stream, which would announce every word. --%>
-      <div id={@dom <> "-announcer"} class="sr-only" aria-live="polite" aria-atomic="true">
-        {@announcement}
-      </div>
-
-      <nav
-        :if={(listed = standing(@children, @roster)) != []}
-        id={@dom <> "-crew"}
-        aria-label="Crew threads"
-        class="flex flex-wrap items-center gap-1.5 border-b border-border-default px-4 py-1.5 text-label text-text-muted"
-      >
-        <span>Crew</span>
-        <button
-          :for={child <- listed}
-          id={@dom <> "-crew-" <> child.id}
-          type="button"
-          phx-click="open_thread"
-          phx-value-id={child.id}
-          class={button_class("secondary", "sm")}
-        >
-          <.worn_face name={child.agent} class="-ml-1 h-6 w-6" />{child.agent}<span
-            :if={child.retired_at}
-            class="text-text-muted"
-          > · archived</span>
-        </button>
-      </nav>
-
-      <div
-        :if={match?(%{kind: "crew"}, @thread)}
-        id={@dom <> "-crew-thread"}
-        class="flex items-center gap-2 border-b border-border-default px-4 py-1.5 text-label text-text-muted"
-      >
-        <.worn_face name={@thread.agent} class="-my-1 h-7 w-7" />
-        <span class="shrink-0">{@thread.agent}'s thread</span>
-        <button
-          type="button"
-          phx-click="open_thread"
-          phx-value-id={@thread.parent_id}
-          class="min-h-6 min-w-0 truncate text-text-primary underline hover:text-text-secondary"
-        >
-          Back to {room_name(@parent)}
-        </button>
-        <span :if={@thread.retired_at} class="ml-auto shrink-0">Archived</span>
-        <button
-          :if={is_nil(@thread.retired_at)}
-          type="button"
-          phx-click="ask_archive"
-          class={["ml-auto shrink-0", button_class("ghost", "sm")]}
-        >
-          Archive
-        </button>
       </div>
 
       <div
@@ -3055,6 +3095,7 @@ defmodule PrismWeb.ThreadPaneLive do
               children={@children}
               works={@works}
               titles={@titles}
+              shares={@shares}
               paste_to={@paste_to}
               own?={@own?}
               answering={@answering}
@@ -3099,7 +3140,15 @@ defmodule PrismWeb.ThreadPaneLive do
         </div>
 
         <p
-          :if={@background != [] and not @running}
+          :if={@unread_post}
+          id={@dom <> "-unread-post"}
+          class="text-label text-text-secondary"
+        >
+          Your last message is read next.
+        </p>
+
+        <p
+          :if={@background != []}
           id={@dom <> "-background"}
           class="text-label text-text-secondary line-clamp-3 break-words"
         >
@@ -3663,6 +3712,7 @@ defmodule PrismWeb.ThreadPaneLive do
   attr :paste_to, :list, default: []
   attr :own?, :boolean, default: false
   attr :titles, :map, default: %{}
+  attr :shares, :any, default: nil
   attr :answering, :any, default: nil
 
   @doc """
@@ -3725,6 +3775,7 @@ defmodule PrismWeb.ThreadPaneLive do
           id={@dom <> "-proposal-" <> @msg.id}
           msg={@msg}
           chats={@paste_to}
+          shares={@shares || []}
         />
       <% pack_offer?(@msg) -> %>
         <.pack_offer
@@ -3801,7 +3852,7 @@ defmodule PrismWeb.ThreadPaneLive do
             <button
               :if={chat = beside_chat(@msg, @paste_to)}
               type="button"
-              phx-click="paste"
+              phx-click="ask_paste"
               phx-value-id={@msg.id}
               phx-value-thread={@msg.thread_id}
               phx-value-to={shared_id(chat)}
@@ -3809,7 +3860,10 @@ defmodule PrismWeb.ThreadPaneLive do
             >
               Paste to {label(chat)}
             </button>
-            <details :if={other_chats(@msg, @paste_to) != []}>
+            <details
+              :if={other_chats(@msg, @paste_to) != []}
+              phx-click-away={JS.remove_attribute("open")}
+            >
               <summary
                 aria-label={
                   if beside_chat(@msg, @paste_to),
@@ -3824,7 +3878,9 @@ defmodule PrismWeb.ThreadPaneLive do
                 <button
                   :for={chat <- other_chats(@msg, @paste_to)}
                   type="button"
-                  phx-click="paste"
+                  phx-click={
+                    JS.remove_attribute("open", to: {:closest, "details"}) |> JS.push("ask_paste")
+                  }
                   phx-value-id={@msg.id}
                   phx-value-thread={@msg.thread_id}
                   phx-value-to={shared_id(chat)}
@@ -4057,12 +4113,14 @@ defmodule PrismWeb.ThreadPaneLive do
   attr :id, :string, required: true
   attr :msg, :map, required: true
   attr :chats, :list, required: true
+  attr :shares, :list, required: true
 
   # A share of the person's tincture a turn offered for a chat, or for
   # everyone on this CYFR when it names none: the tincture by its name,
   # the chat by the name the person reads it under (`chats`, the person's
   # External threads), and one act, Open the sheet. The offer shares
-  # nothing; the person's confirm on the sheet does.
+  # nothing; the person's confirm on the sheet does. While such a share
+  # stands (`shares`) the card says so and offers nothing.
   defp share_offer(assigns) do
     %{"share" => %{"tincture" => tincture} = offer} = proposal(assigns.msg)
 
@@ -4070,6 +4128,7 @@ defmodule PrismWeb.ThreadPaneLive do
       assigns
       |> assign(:tincture, tincture_name(tincture))
       |> assign(:chat, chat_name(assigns.chats, offer["thread"]))
+      |> assign(:shared, {tincture, offer["thread"]} in assigns.shares)
 
     ~H"""
     <div
@@ -4077,9 +4136,11 @@ defmodule PrismWeb.ThreadPaneLive do
       class="rounded-md border border-border-default bg-surface-base p-3 space-y-1 text-label"
     >
       <p id={@id <> "-offer"} class="text-text-secondary">
-        Aqua offers to share {@tincture} with {@chat}
+        {if @shared,
+          do: "#{@tincture} is shared with #{@chat}",
+          else: "Aqua offers to share #{@tincture} with #{@chat}"}
       </p>
-      <div class="flex flex-wrap items-center justify-end gap-2">
+      <div :if={not @shared} class="flex flex-wrap items-center justify-end gap-2">
         <button
           id={@id <> "-sheet"}
           type="button"
@@ -4092,6 +4153,24 @@ defmodule PrismWeb.ThreadPaneLive do
       </div>
     </div>
     """
+  end
+
+  @doc """
+  The person's shares that stand, each its tincture and the chat it is with
+  (nil for everyone), read once for all the offers of a share among `rows`;
+  nil, with nothing read, where there is none.
+  """
+  @spec standing_shares([map()], Sanctum.Context.t()) :: [{String.t(), String.t() | nil}] | nil
+  def standing_shares(rows, ctx) do
+    if Enum.any?(rows, &share_offer?/1) do
+      case PrismWeb.Ops.call_tool(ctx, "share.list", %{}) do
+        {:ok, %{shares: shares}} ->
+          for %{status: "active"} = share <- shares, do: {share.tincture, share.thread_id}
+
+        {:error, _unread} ->
+          []
+      end
+    end
   end
 
   defp tincture_name(reference) do
@@ -4783,11 +4862,13 @@ defmodule PrismWeb.ThreadPaneLive do
   defp sayable?(%{kind: "text", author: @agent_author}, _ctx, own?), do: own?
   defp sayable?(_msg, _ctx, _own?), do: false
 
-  # Hidden until the line is hovered or reached by keyboard; there is no
-  # hover to reach it by on a narrow screen, so there it always shows.
+  # Hidden, and taking no press, until the line is hovered or reached by
+  # keyboard or its list of chats is open; there is no hover to reach it by
+  # on a narrow screen, so there it always shows.
   defp aloud_button_class do
-    "opacity-0 group-hover/aloud:opacity-100 group-focus-within/aloud:opacity-100 " <>
-      "focus-visible:opacity-100 max-md:opacity-100 min-h-6 text-label text-text-muted hover:text-text-secondary px-1"
+    "md:not-group-hover/aloud:not-group-focus-within/aloud:not-group-has-[details[open]]/aloud:opacity-0 " <>
+      "md:not-group-hover/aloud:not-group-focus-within/aloud:not-group-has-[details[open]]/aloud:pointer-events-none " <>
+      "min-h-6 text-label text-text-muted hover:text-text-secondary px-1"
   end
 
   @doc """

@@ -101,7 +101,15 @@ defmodule PrismWeb.AnswersThreadsTest do
     %{said_aloud: said, already_there: there} = least("aloud", "pasted")
 
     Cyfr.Test.LeastAnswers.serve(Aqua.Providers.Thread, fn ->
-      render_click(pane, "paste", %{"id" => hello.id, "to" => "sthr_least"})
+      render_click(pane, "paste", %{
+        "args" => %{
+          "thread" => thread.id,
+          "message_ids" => [hello.id],
+          "target_thread" => "sthr_least",
+          "client_id" => "pst:" <> hello.id
+        },
+        "chat" => "Plans"
+      })
     end)
 
     assert assigns(pane).flash["info"] ==

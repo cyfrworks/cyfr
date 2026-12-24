@@ -3424,9 +3424,7 @@ defmodule PrismWeb.SystemLayer do
         role="dialog"
         aria-modal="true"
         aria-labelledby={"#{@id}-title"}
-        aria-describedby={
-          @shown && @shown.kind != :question && sentence(@shown) && "#{@id}-description"
-        }
+        aria-describedby={@shown && described_by(@shown, @id)}
         class="system-card m-auto w-full bg-transparent text-text-primary backdrop:bg-scrim/35"
       >
         <%!-- Aqua looks on while somebody's work asks for leave, and never
@@ -3916,6 +3914,19 @@ defmodule PrismWeb.SystemLayer do
     """
   end
 
+  # What a page's ask lists beside its title, as a request's facts are drawn.
+  defp body(%{prompt: %{kind: :ask, subject: %{lines: _lines}}} = assigns) do
+    ~H"""
+    <section
+      id={"#{@id}-lines"}
+      class="text-read [overflow-wrap:anywhere]"
+      data-test="ask-lines"
+    >
+      <.lines value={@prompt.subject.lines} />
+    </section>
+    """
+  end
+
   defp body(assigns), do: ~H""
 
   defp how_ended("error"), do: "Answered with an error"
@@ -4015,11 +4026,30 @@ defmodule PrismWeb.SystemLayer do
 
   attr :value, :any, required: true
 
-  # A value as it is, a line each, in an isolated element that keeps
-  # its white space.
+  # A value as it is, a line each: text in an isolated element that keeps
+  # its white space; what someone said, under its author's name and set apart
+  # by an edge along it, so nothing written in it passes for another's line;
+  # and a file's name isolated alone, its size written beside it in the
+  # card's own words (a `line` of `Sanctum.Catalog`'s `detail`), so no name's
+  # direction reorders them.
   defp lines(assigns) do
     ~H"""
-    <bdi :for={line <- List.wrap(@value)} class="block whitespace-pre-wrap">{line}</bdi>
+    <%= for line <- List.wrap(@value) do %>
+      <%= case line do %>
+        <% {:said, author, words} -> %>
+          <bdi class="mt-3 block font-semibold first:mt-0" data-test="said-by">{author}</bdi>
+          <bdi
+            :if={words != ""}
+            class="my-1 block border-l-2 border-border-control pl-3 whitespace-pre-wrap"
+            data-test="said"
+          >{words}</bdi>
+        <% {:file, name, size} -> %>
+          <span class="block"><bdi class="whitespace-pre-wrap">{name}</bdi>
+          ({Prima.Bytes.format(size)})</span>
+        <% text -> %>
+          <bdi class="block whitespace-pre-wrap">{text}</bdi>
+      <% end %>
+    <% end %>
     """
   end
 
@@ -4418,6 +4448,12 @@ defmodule PrismWeb.SystemLayer do
   end
 
   defp sentence(prompt), do: description(prompt)
+
+  # What the card's dialog is described by: its sentence, or the lines an
+  # ask lists. A question's card says what it asks in its heading alone.
+  defp described_by(%{kind: :question}, _id), do: nil
+  defp described_by(%{kind: :ask, subject: %{lines: _lines}}, id), do: "#{id}-lines"
+  defp described_by(prompt, id), do: if(sentence(prompt), do: "#{id}-description")
 
   defp offer_label(%{offer: :retry}), do: "Try again"
   defp offer_label(%{offer: :kept}), do: "Restore the last working one"

@@ -717,9 +717,16 @@ defmodule Sanctum.Catalog do
 
   @typedoc """
   A fact an operation's owner describes of a call or of what it took:
-  text, or a list of lines of text.
+  text, or a list of lines. A line is text, what someone said
+  (`{:said, author, words}`), or a file, its name and its size in bytes
+  (`{:file, name, size}`): each value apart, so the surface sets an author
+  or a name alone and says the size in its own words.
   """
-  @type detail :: String.t() | [String.t()]
+  @type detail :: String.t() | [line()]
+  @type line ::
+          String.t()
+          | {:said, String.t(), String.t()}
+          | {:file, String.t(), non_neg_integer()}
 
   @doc """
   What a call of the action `name` (`tool.action`) with `args` takes,
@@ -900,8 +907,16 @@ defmodule Sanctum.Catalog do
   defp details?(_details, _names), do: false
 
   defp detail_text?(value) when is_binary(value), do: true
-  defp detail_text?([_ | _] = lines), do: Enum.all?(lines, &is_binary/1)
+  defp detail_text?([_ | _] = lines), do: Enum.all?(lines, &line?/1)
   defp detail_text?(_value), do: false
+
+  defp line?(line) when is_binary(line), do: true
+  defp line?({:said, author, words}) when is_binary(author) and is_binary(words), do: true
+
+  defp line?({:file, name, size}) when is_binary(name) and is_integer(size) and size >= 0,
+    do: true
+
+  defp line?(_line), do: false
 
   defp undescribed(name),
     do: {:error, {:unavailable, "What #{name} takes"}}

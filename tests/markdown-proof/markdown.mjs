@@ -8,7 +8,8 @@
 // data-raw-content and runs the hook's mounted or updated callback, as
 // LiveView does, and compares the element's innerHTML with the expected
 // markup exactly; a case with a base names it on the element as
-// data-link-base, as Legal does, and one without removes it. A render the hook catches and logs fails the run, as does
+// data-link-base, as Legal does, and one with own names this CYFR's origins as
+// data-own, as a chat's line of another person's Aqua does. A render the hook catches and logs fails the run, as does
 // any console error. Writes markdown.json to /out and exits non-zero on a
 // mismatch.
 
@@ -18,6 +19,9 @@ import { chromium } from "../browser/lib.mjs";
 const ORIGIN = "http://markdown.test";
 // The account service's address, as a legal page's element names it.
 const BASE = "https://cyfr.run";
+// A CYFR's origin, as a chat names it, and a visit there.
+const OWN = "https://cyfr.example";
+const VISIT = "/visit/shr_01936f43-8c2a-7b3e-9d4f-0a1b2c3d4e5f";
 const ASSETS = "/assets";
 // The hook and the vendored modules it imports; nothing else is served.
 const SERVED = /^\/(js\/hooks|vendor)\/[\w.-]+\.(m?js)$/;
@@ -30,7 +34,8 @@ const PAGE = `<!doctype html>
   const el = document.getElementById("message");
   const hook = Object.assign(Object.create(MarkdownContent), {el});
   let mounted = false;
-  window.render = (raw, base) => {
+  window.render = (raw, base, own) => {
+    if (own) el.setAttribute("data-own", own); else el.removeAttribute("data-own");
     if (base) el.setAttribute("data-link-base", base); else el.removeAttribute("data-link-base");
     el.setAttribute("data-raw-content", raw);
     if (mounted) hook.updated(); else { mounted = true; hook.mounted(); }
@@ -86,6 +91,25 @@ const CASES = [
     `<div data-link-base="https://e.com"><a href="${BASE}/legal/x">it</a></div>`, { base: BASE }],
   ["a link on a path with no base named, as it was", "[it](/legal/ncii/report)",
     '<p><a href="/legal/ncii/report" target="_blank" rel="noopener noreferrer">it</a></p>\n'],
+  // A line another person's Aqua may have written: the class would hide the
+  // words and the picture would be asked for, were either in the page.
+  ["a shared line's raw HTML, its words", 'First **day** <span class="hidden">second day</span> third day.',
+    '<p>First <strong>day</strong> &lt;span class="hidden"&gt;second day&lt;/span&gt; third day.</p>\n', { own: OWN }],
+  ["a shared line's picture, its description, asked for by nothing", `![paper](${ORIGIN}/paper.png)`,
+    "<p>paper</p>\n", { own: OWN }],
+  ["a shared line's visit, its web address and any other link",
+    `[plans](${OWN}${VISIT}) [bank](https://e.com/a) [vault](${OWN}/vault) [script](javascript:window.ran=true)`,
+    `<p><a href="${VISIT}" data-phx-link="redirect" data-phx-link-state="push" data-link="visit">plans</a> <a href="https://e.com/a" title="https://e.com/a" target="_blank" rel="noopener noreferrer" data-link="web">bank</a> vault script</p>\n`, { own: OWN }],
+  // A character reference is the character it stands for, once, in what is
+  // read, in where it leads and in what is judged.
+  ["a shared line's address, its references read once", "https://e.com/s?tag=a&amp;sort=desc&amp;amp;x=&#x31;2",
+    '<p><a href="https://e.com/s?tag=a&amp;sort=desc&amp;amp;x=12" title="https://e.com/s?tag=a&amp;sort=desc&amp;amp;x=12" target="_blank" rel="noopener noreferrer" data-link="web">https://e.com/s?tag=a&amp;sort=desc&amp;amp;x=12</a></p>\n', { own: OWN }],
+  ["a shared line's address with a plain ampersand", "https://e.com/s?tag=a&sort=desc",
+    '<p><a href="https://e.com/s?tag=a&amp;sort=desc" title="https://e.com/s?tag=a&amp;sort=desc" target="_blank" rel="noopener noreferrer" data-link="web">https://e.com/s?tag=a&amp;sort=desc</a></p>\n', { own: OWN }],
+  ["a shared line's address of this CYFR, spelled in references", "[vault](https://cyfr&period;example/vault)",
+    "<p>vault</p>\n", { own: OWN }],
+  ["a shared line's words that are another address, spelled in references", "[https&colon;//e.org/old](https://e.org/new)",
+    "<p>https://e.org/old</p>\n", { own: OWN }],
 ];
 
 const browser = await chromium.launch({ channel: "chromium" });
@@ -94,6 +118,8 @@ let failed = 0;
 try {
   const page = await browser.newPage();
   const errors = [];
+  const pictures = [];
+  page.on("request", (request) => { if (request.url().endsWith("/paper.png")) pictures.push(request.url()); });
   // The one failure the page is meant to have: the 404 for x.png.
   page.on("console", (message) => {
     if (message.type() === "error" && message.location().url !== `${ORIGIN}/x.png`) errors.push(message.text());
@@ -108,8 +134,8 @@ try {
   await page.goto(`${ORIGIN}/`);
   await page.waitForFunction(() => window.ready === true, null, { timeout: 30_000 });
 
-  for (const [name, raw, expected, { imageError = false, base } = {}] of CASES) {
-    const actual = await page.evaluate(([text, b]) => window.render(text, b), [raw, base]);
+  for (const [name, raw, expected, { imageError = false, base, own } = {}] of CASES) {
+    const actual = await page.evaluate(([text, b, o]) => window.render(text, b, o), [raw, base, own]);
     // Wait for the image to fail only when it is in the page to fail.
     if (imageError && actual.includes("<img")) {
       await page.waitForFunction(() => window.imageErrors >= 1, null, { timeout: 30_000 });
@@ -125,8 +151,9 @@ try {
   // shows its href gone.
   const ran = await page.evaluate(() => window.ran === true);
   if (ran) { failed++; console.log("FAIL: markup the sanitizer should have removed ran"); }
+  if (pictures.length) { failed++; console.log(`FAIL: a shared line's picture was asked for: ${pictures}`); }
   if (errors.length) { failed++; console.log(`FAIL: console errors: ${JSON.stringify(errors)}`); }
-  results.push({ name: "nothing ran", ok: !ran }, { name: "no console error", ok: !errors.length, errors });
+  results.push({ name: "nothing ran", ok: !ran }, { name: "no shared picture asked for", ok: !pictures.length }, { name: "no console error", ok: !errors.length, errors });
 } finally {
   await browser.close();
 }

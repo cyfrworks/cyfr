@@ -527,7 +527,7 @@ defmodule PrismWeb.AquaLive.ToolsComponentTest do
                view,
                "#aqua-tools-mode p",
                "Manual: Aqua asks first, unless your answer for that " <>
-                 "tool stands or the call only shows you something."
+                 "tool stands or the call only opens a page for you. A program's own tools do not ask."
              )
     end
 
