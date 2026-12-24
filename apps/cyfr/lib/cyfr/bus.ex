@@ -545,10 +545,10 @@ defmodule Cyfr.Bus do
       struct: ScheduleAnswer,
       match: {:prefix, "bus:schedule_answers:"},
       template: "tenant:<athanor_id>:bus:schedule_answers:<scope>",
-      producers: ["Opus.Schedules.Changes"],
+      producers: ["Opus.Schedules.Changes", "Compendium.Cascade"],
       consumers: ["stream:schedule_answers.changes"],
       reason:
-        "what a run of a schedule an app asked for answered, on that app's own topic in its " <>
+        "the last answer a schedule an app asked for stands at, on that app's own topic in its " <>
           "person's athanor (the scope its own state is kept under), so no other app hears it"
     },
     %{

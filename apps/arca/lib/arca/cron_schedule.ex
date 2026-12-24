@@ -197,7 +197,7 @@ defmodule Arca.CronSchedule do
   that fire's time back as its cursor, so a resume fires it.
 
   A write that gives the row another call (`Row.runs/1`), or makes it
-  `quiet`, lets go of what its runs had for whoever set it, handed over or not
+  `quiet`, lets go of what its runs still had for whoever set it
   (`Arca.ScheduleOccurrences.drop!/2`). A once row that stayed only for
   that is removed by the same write (`spent/1`), and answered as the
   deleted row it is.
@@ -229,7 +229,7 @@ defmodule Arca.CronSchedule do
              :ok <- verified(changeset, verify),
              {:ok, updated} <- changeset |> Arca.Repo.update() |> mapped_validation() do
           if Row.runs(schedule) != Row.runs(updated) or (updated.quiet and not schedule.quiet),
-            do: :ok = Arca.ScheduleOccurrences.drop!(owner(actor, updated), updated.id)
+            do: :ok = Arca.ScheduleOccurrences.drop!(owner(actor, updated), updated)
 
           stopped = stopped(actor, schedule.status, updated)
           {:ok, stopped |> Ecto.Changeset.change(spent(actor, stopped)) |> Arca.Repo.update!()}
@@ -727,7 +727,7 @@ defmodule Arca.CronSchedule do
     |> mapped_validation()
     |> case do
       {:ok, deleted} ->
-        :ok = Arca.ScheduleOccurrences.drop!(owner(actor, deleted), deleted.id)
+        :ok = Arca.ScheduleOccurrences.drop!(owner(actor, deleted), deleted)
         _ = stopped(actor, schedule.status, deleted)
         {:ok, schedule}
 

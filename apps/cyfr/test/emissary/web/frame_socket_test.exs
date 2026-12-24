@@ -2524,6 +2524,7 @@ defmodule Emissary.Web.FrameSocketTest do
       {:ok, _, _} = DateTime.from_iso8601(data["ran_at"])
 
       assert Map.delete(data, "ran_at") == %{
+               "kind" => "answered",
                "schedule_id" => row.id,
                "name" => row.name,
                "ended" => "answer",
@@ -2559,6 +2560,160 @@ defmodule Emissary.Web.FrameSocketTest do
       # What a person deletes takes its answer with it.
       {:ok, _} = Arca.CronSchedule.soft_delete(actor, row.id)
       assert {_page, [%{"value" => "done"}]} = reading!(source, name, digest)
+    end
+
+    # The acts of a person after which nothing of the schedule stands.
+    defp let_go!(ctx, row, :deleted),
+      do: schedule!(ctx, %{"action" => "delete", "schedule_id" => row.id})
+
+    defp let_go!(ctx, row, :quieted), do: edit!(ctx, row, %{"quiet" => true})
+
+    defp let_go!(ctx, row, :changed),
+      do: edit!(ctx, row, %{"input" => %{"function" => "api#run", "args" => %{"n" => 1}}})
+
+    defp let_go!(ctx, row, :uninstalled) do
+      {:ok, entry} = Prima.EntryRef.parse(row.reference)
+      entry = %{name: entry.name, kind: "r", publisher: "local", version: "1.0.0"}
+
+      assert {:ok, %{taken: [_]}} =
+               Compendium.Cascade.take(ctx, entry, %{registrations: [row.id]})
+    end
+
+    defp edit!(ctx, row, change) do
+      {:ok, now} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), row.id)
+
+      schedule!(
+        ctx,
+        Map.merge(change, %{
+          "action" => "update",
+          "schedule_id" => row.id,
+          "definition" => Arca.CronSchedule.definition(now)
+        })
+      )
+    end
+
+    defp schedule!(ctx, args),
+      do: assert({:ok, _} = Opus.Schedules.Provider.handle("schedule", ctx, args))
+
+    # A schedule of a reagent that is there, so its call can be changed.
+    defp of_reagent!(ctx, app) do
+      name = "watch-#{System.unique_integer([:positive])}"
+
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{name: name, version: "1.0.0"},
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
+
+      reference = "r:local.#{name}:1.0.0"
+      asked!(ctx, app, %{reference: reference, resolved_reference: reference})
+    end
+
+    @let_go [:deleted, :quieted, :changed, :uninstalled]
+
+    test "leave its open page once the person lets go of them", %{source: source} do
+      name = "sock-asks-#{System.unique_integer([:positive])}"
+      app = "tincture:local." <> name
+      digest = app!(source, name, [%{"name" => @answers}])
+      {page, []} = reading!(source, name, digest)
+
+      for act <- @let_go do
+        row = of_reagent!(source, app)
+        answered!(source, row, "red")
+        assert %{"kind" => "answered", "value" => "red"} = told(page)
+        let_go!(source, row, act)
+
+        assert told(page) == %{
+                 "kind" => "removed",
+                 "schedule_id" => row.id,
+                 "name" => nil,
+                 "ran_at" => nil,
+                 "ended" => nil,
+                 "value" => nil,
+                 "text" => nil
+               }
+      end
+
+      # An edit that lets go of nothing, and a schedule of one time going by
+      # itself, remove no answer.
+      row = asked!(source, app)
+      answered!(source, row, "red")
+      assert %{"value" => "red"} = told(page)
+      edit!(source, row, %{"name" => "renamed"})
+      once = asked!(source, app, %{once: true, next_run_at: nil})
+      answered!(source, once, "done")
+      assert %{"value" => "done"} = told(page)
+      answered!(source, row, "green")
+      assert %{"value" => "green"} = told(page)
+    end
+
+    # The bytes of `red` read only once the test says so.
+    defmodule HeldAnswers do
+      @behaviour Arca.ExecutionPayloads.Store
+      alias Arca.ExecutionPayloads.Store.Overlay
+
+      @impl true
+      defdelegate put(actor, segments, bytes), to: Overlay
+      @impl true
+      defdelegate delete(actor, segments), to: Overlay
+
+      @impl true
+      def get(actor, segments) do
+        if test = Process.get(:holds_answer) do
+          send(test, {:reading_answer, self()})
+          receive do: (:read_on -> :ok)
+        end
+
+        Overlay.get(actor, segments)
+      end
+    end
+
+    # A run of `row` that ended, its answer still being read to be told.
+    defp held_answer!(ctx, row, answer) do
+      Prima.Test.Env.put_app_env(:arca, :execution_payload_store, __MODULE__.HeldAnswers)
+      test = self()
+
+      ending =
+        Task.async(fn ->
+          Process.put(:holds_answer, test)
+          Arca.Instance.bind(ctx.instance, fn -> answered!(ctx, row, answer) end)
+        end)
+
+      assert_receive {:reading_answer, reader}, @answer_ms
+
+      fn ->
+        send(reader, :read_on)
+        Task.await(ending, @answer_ms)
+      end
+    end
+
+    test "are told by what stands then, never after a newer one or their removal",
+         %{source: source} do
+      name = "sock-asks-#{System.unique_integer([:positive])}"
+      app = "tincture:local." <> name
+      digest = app!(source, name, [%{"name" => @answers}])
+      {page, []} = reading!(source, name, digest)
+
+      row = asked!(source, app, %{concurrency: "allow"})
+      read_on = held_answer!(source, row, "red")
+      answered!(source, row, "green")
+      assert %{"value" => "green"} = told(page)
+      read_on.()
+
+      for act <- @let_go do
+        row = of_reagent!(source, app)
+        read_on = held_answer!(source, row, "red")
+        let_go!(source, row, act)
+        id = row.id
+        assert {^act, %{"kind" => "removed", "schedule_id" => ^id}} = {act, told(page)}
+        read_on.()
+      end
+
+      # What the page hears next is what comes after them.
+      answered!(source, row, "last")
+      assert %{"value" => "last"} = told(page)
     end
 
     test "reach no other app, no other person's of the same name and no visit", %{source: source} do

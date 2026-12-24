@@ -86,7 +86,7 @@ defmodule Cyfr.BusPayloadTest do
         scheduled_for: ~U[2026-10-27 09:00:00Z],
         reason: "no slot"
       ),
-      ScheduleAnswer.new(@actor,
+      ScheduleAnswer.new(@actor, :answered,
         schedule_id: "s",
         name: "morning",
         ran_at: "2026-10-27T09:00:00Z",

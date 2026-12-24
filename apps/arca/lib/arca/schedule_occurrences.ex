@@ -1071,7 +1071,7 @@ defmodule Arca.ScheduleOccurrences do
   The last end of each schedule in the actor's athanor that the app `set_by`
   (`Prima.Question.Caller`'s text) asked for, as `waiting_for_person/3`
   answers one: the newest #{@app_ends}, oldest first, a schedule of one time
-  that is removed since among them. `occurrence_id:` narrows it to that one.
+  that is removed since among them. `schedule_id:` narrows it to one schedule.
   """
   @spec of_app(Prima.Actor.t(), String.t(), keyword()) ::
           {:ok, [map()]}
@@ -1090,8 +1090,8 @@ defmodule Arca.ScheduleOccurrences do
       )
 
     query =
-      case Keyword.fetch(opts, :occurrence_id) do
-        {:ok, id} when is_binary(id) -> where(query, [o], o.id == ^id)
+      case Keyword.fetch(opts, :schedule_id) do
+        {:ok, id} when is_binary(id) -> where(query, [o], o.schedule_id == ^id)
         :error -> query
       end
 
@@ -1253,18 +1253,20 @@ defmodule Arca.ScheduleOccurrences do
   def refusals(%Prima.Actor{}, _schedule_ids), do: {:error, :no_athanor}
 
   @doc false
-  # Let go of every end of `schedule_id` kept for who set it, waiting, handed
-  # or refused: a delete, or an edit that makes them stale, does this in its
-  # write's transaction.
-  @spec drop!(Prima.Actor.t(), String.t()) :: :ok
+  # Let go of what the runs of `schedule` left for who set it: a delete, or
+  # an edit that makes it stale, does this in its write's transaction. What an
+  # app still reads goes too; what was handed to anyone else stays known, so
+  # the same answer is not handed to them again.
+  @spec drop!(Prima.Actor.t(), CronSchedule.t()) :: :ok
   # arca:db-raise-ok inside the caller's transaction
-  def drop!(%Prima.Actor{athanor_id: athanor_id} = actor, schedule_id)
+  def drop!(%Prima.Actor{athanor_id: athanor_id} = actor, %{id: schedule_id} = schedule)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(schedule_id) do
     Errors.bound!(actor)
+    read = if CronSchedule.apps?(schedule), do: ["handed"], else: []
 
     from(o in ScheduleOccurrence,
       where: o.athanor_id == ^athanor_id and o.schedule_id == ^schedule_id,
-      where: not is_nil(o.handover)
+      where: o.handover in ^["waiting", "refused" | read]
     )
     |> Arca.Repo.update_all(set: [handover: nil])
 

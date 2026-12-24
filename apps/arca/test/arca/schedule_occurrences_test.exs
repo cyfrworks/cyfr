@@ -802,6 +802,27 @@ defmodule Arca.ScheduleOccurrencesTest do
       assert person_waits(actor, schedule) == []
     end
 
+    test "stays known once handed over when its schedule is made quiet and back", %{actor: actor} do
+      for {attrs, waits} <- [
+            {%{set_by: "person"}, &person_waits(actor, &1)},
+            {%{set_by: "agent:aqua", by_person: true}, &agent_waits/1}
+          ] do
+        schedule = due!(actor, Map.put(attrs, :input, @input))
+        green = ended!(actor, schedule, ~s("green"))
+        assert waits.(schedule) == [green]
+        assert {:ok, _} = handed(actor, green)
+
+        for quiet <- [true, false] do
+          {:ok, _} = CronSchedule.update(actor, schedule.id, %{quiet: quiet}, by_person: true)
+        end
+
+        ended!(actor, schedule, ~s("green"))
+        assert {attrs, waits.(schedule)} == {attrs, []}
+        red = ended!(actor, schedule, ~s("red"))
+        assert waits.(schedule) == [red]
+      end
+    end
+
     test "is an app's to read from then on: the last new one of each schedule it asked for, " <>
            "until what it runs, its answers or itself go",
          %{actor: actor} do

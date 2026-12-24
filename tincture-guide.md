@@ -243,17 +243,20 @@ The handle resolves with the decision: `approved` once the call ran; `refused` w
 
 Use a request for what the page composes at the moment it asks (a schedule's name and time from a form, a feed to bind).
 
-**What a schedule it asked for answers** comes to the tincture's own page. Declare the stream `schedule_answers.changes`, with no subject: CYFR supplies which tincture the frame is. It hands the last answer of each schedule the tincture asked for (at most the 100 newest), oldest first and each marked `refresh: true`, then each new one as its run ends:
+**What a schedule it asked for answers** comes to the tincture's own page. Declare the stream `schedule_answers.changes`, with no subject: CYFR supplies which tincture the frame is. It hands the last answer of each schedule the tincture asked for (at most the 100 newest), oldest first and each marked `refresh: true`, then follows each schedule: `kind` is `answered` with a newer answer as its run ends, or `removed` with only the `schedule_id` once nothing of it stands:
 
 ```javascript
 // "streams": [{"name": "schedule_answers.changes"}]
+const answers = new Map()   // a new one each time the stream is opened
 await cyfr.stream("schedule_answers.changes", null, ({ event, data }) => {
   if (event !== "schedule_answers.changes") return   // a refusal ended the stream
-  show(data.schedule_id, data.name, data.ran_at, data.value ?? data.text)
+  if (data.kind === "removed") answers.delete(data.schedule_id)
+  else answers.set(data.schedule_id, data)
+  draw([...answers.values()])   // each has name, ran_at, value and text
 })
 ```
 
-`ended` says how the run ended: `answer`, with the function's answer as `value`; `error`, with the function's own error as `value`; `failed`, when the run gave no answer; `gone`, once its answer is no longer kept; or `unread`, while it cannot be read (the stream opened again reads it). `text` is the same in words, and `ran_at` when it ended, ISO 8601. The person sees no card for them. A null, the same answer again and a `quiet` schedule bring nothing; what a schedule for one time answered stays after the schedule is gone; and an answer goes when the person deletes its schedule, changes what it runs or makes it `quiet`. A frame may hear one twice, first live and then as it opens again: `schedule_id` with `ran_at` names it. Only the tincture that asked reads them, in its person's own window: never another tincture, one of the same name from another publisher, or a visit.
+`ended` says how the run ended: `answer`, with the function's answer as `value`; `error`, with the function's own error as `value`; `failed`, when the run gave no answer; `gone`, once its answer is no longer kept; or `unread`, while it cannot be read (the stream opened again reads it). `text` is the same in words, and `ran_at` when it ended, ISO 8601. The person sees no card for them. A null, the same answer again and a `quiet` schedule bring nothing. The stream carries the answer each schedule stands at, not every run: one overtaken before it was told is not told. What a schedule for one time answered stays after the schedule is gone; an answer is `removed` when the person deletes its schedule, changes what it runs, makes it `quiet`, or uninstalls what it runs. A frame may hear one answer twice, and a `removed` for a schedule it holds nothing of, so keep them by `schedule_id`, as above. Only the tincture that asked reads them, in its person's own window: never another tincture, one of the same name from another publisher, or a visit.
 
 What a frame starts runs as the person and is the frame's: a run an approved request starts names the tincture as its caller, never the person, so a reagent's question it raises reads "*‹tincture›* is trying to use…", and an answer the person gave for themselves does not cover it.
 

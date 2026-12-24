@@ -4,8 +4,8 @@
 defmodule Opus.Schedules.Changes do
   @moduledoc """
   The schedules' publisher: a schedule row as a committed write left it, on
-  the athanor's schedules topic (`Cyfr.Bus.Schedules`), and what a run
-  answered an app, on the app's (`answered/3`).
+  the athanor's schedules topic (`Cyfr.Bus.Schedules`), and the last answer
+  an app's schedule stands at, on the app's (`Cyfr.Bus.ScheduleAnswer`).
 
   `changed/2` follows every write that moves what the row shows (a create,
   an edit, a pause, a resume, a re-resolve, a cursor move, a run or an
@@ -16,7 +16,9 @@ defmodule Opus.Schedules.Changes do
   whose write removed the live row (`Arca.CronSchedule.soft_delete/2`
   answers any other `:not_found`), with the row as it was, and says
   that nothing of it waits for its person any more, so a failing schedule
-  or an answer of a deleted one leaves their screens. Both run under
+  or an answer of a deleted one leaves their screens. An app is told as its
+  run ends (`answered/3`), and that nothing stands after an edit (`waits/2`)
+  or a delete let go of it. All run under
   the schedule's lock (`Cyfr.Bus.Schedules.serialized/3`), so once
   `removed` has left, a later `changed` reads the deleted row and
   announces nothing. Under the lock the row is read only while this
@@ -62,6 +64,7 @@ defmodule Opus.Schedules.Changes do
       case Arca.CronSchedule.get_held(actor, id) do
         {:ok, _held} ->
           broadcast(actor, payload(actor, :removed, row))
+          if Arca.CronSchedule.apps?(row), do: let_go(actor, row)
           moved(actor, row, :withdrawn)
 
         {:error, reason} ->
@@ -75,43 +78,64 @@ defmodule Opus.Schedules.Changes do
   def removed(%Prima.Actor{}, %{kind: _feed}), do: :ok
 
   @doc """
-  Say that what waits of the schedule `row` for its person may have moved,
-  its failing or an answer: after a write that dealt with either.
-  `Cyfr.TelemetryBridge` reads it afresh and tells them.
+  Say that what the schedule `row` has for whoever set it may have moved,
+  after a write that dealt with it: for its person its failing or an answer,
+  which `Cyfr.TelemetryBridge` reads afresh and tells them, and for an app
+  the answer it reads.
   """
   @spec waits(Prima.Actor.t(), map()) :: :ok
-  def waits(%Prima.Actor{} = actor, %{kind: "schedule"} = row), do: moved(actor, row, :changed)
+  def waits(%Prima.Actor{} = actor, %{kind: "schedule"} = row) do
+    if Arca.CronSchedule.apps?(row),
+      do: Schedules.serialized(actor.instance, row.id, fn -> let_go(actor, row) end)
+
+    moved(actor, row, :changed)
+  end
 
   @doc """
   Hand the app that asked for the schedule `row` what its run of the
   occurrence `occurrence_id` came to, once its end committed: nothing when
-  that end left nothing for it, or a later one has taken its place.
+  that end left nothing for it, or a later one has taken its place. The
+  answer is read before the lock is taken, for it may be long, and told
+  under it only if that end still stands.
   """
   @spec answered(Prima.Actor.t(), map(), String.t()) :: :ok
-  def answered(%Prima.Actor{} = actor, %{set_by: "tincture:" <> app} = row, occurrence_id) do
-    with {:ok, [ended]} <-
-           Arca.ScheduleOccurrences.of_app(actor, row.set_by, occurrence_id: occurrence_id),
-         {:ok, %{namespace: publisher, name: name}} <-
-           Prima.EntryRef.normalize_flexible("t:" <> app),
-         scope = Arca.FrameState.tincture_scope(actor, publisher, name),
-         :ok <-
-           Cyfr.Bus.broadcast(
-             actor,
-             Cyfr.Bus.schedule_answers(actor, scope),
-             ScheduleAnswer.new(actor, Opus.Schedules.Answer.item(actor, ended))
-           ) do
-      :ok
-    else
-      {:ok, []} ->
-        :ok
+  def answered(%Prima.Actor{} = actor, row, occurrence_id) do
+    with {:ok, [%{id: ^occurrence_id} = ended]} <- stands(actor, row) do
+      answer = ScheduleAnswer.new(actor, :answered, Opus.Schedules.Answer.item(actor, ended))
 
-      {:error, reason} ->
-        Logger.warning(
-          "[Opus.Schedules.Changes] an answer of schedule #{row.id} not told to its app: " <>
-            inspect(reason)
-        )
+      Schedules.serialized(actor.instance, row.id, fn ->
+        with {:ok, [%{id: ^occurrence_id}]} <- stands(actor, row),
+             do: ScheduleAnswer.tell(actor, row, answer)
+      end)
     end
+    |> logged(row)
   end
+
+  # Under the schedule's lock: tell the app that asked for `row` that nothing
+  # of it stands any more, when nothing does. What a schedule of one time
+  # answered stands after the schedule is gone.
+  defp let_go(actor, row) do
+    with {:ok, []} <- stands(actor, row) do
+      ScheduleAnswer.tell(
+        actor,
+        row,
+        ScheduleAnswer.new(actor, :removed, schedule_id: row.id)
+      )
+    end
+    |> logged(row)
+  end
+
+  defp stands(actor, row),
+    do: Arca.ScheduleOccurrences.of_app(actor, row.set_by, schedule_id: row.id)
+
+  defp logged({:error, reason}, row) do
+    Logger.warning(
+      "[Opus.Schedules.Changes] an answer of schedule #{row.id} not told to its app: " <>
+        inspect(reason)
+    )
+  end
+
+  defp logged(_told_or_another_stands, _row), do: :ok
 
   @doc "The payload a stored schedule row reads as (`Cyfr.Bus.Schedules.row_fields/1`)."
   @spec payload(Prima.Actor.t(), Schedules.kind(), map()) :: Schedules.t()

@@ -32,7 +32,7 @@ defmodule Compendium.Cascade do
   require Logger
 
   alias Compendium.EntryPath
-  alias Cyfr.Bus.Schedules
+  alias Cyfr.Bus.{ScheduleAnswer, Schedules}
   alias Sanctum.Context
 
   @root hd(Prima.EntryPath.base_prefix())
@@ -335,15 +335,18 @@ defmodule Compendium.Cascade do
   # announces one (`Opus.Schedules.Changes`, which this layer cannot
   # reach): by the delete whose write removed the live row, after its
   # commit, with the row as that delete's locked read found it, under the
-  # schedule's lock and only while this member holds its slot. A feed's
-  # row is not a schedule's.
+  # schedule's lock and only while this member holds its slot, and to the
+  # app that asked for it, whose answer went with it. A feed's row is not a
+  # schedule's.
   defp announce_removed(actor, %{kind: "schedule"} = removed) do
     Schedules.serialized(actor.instance, removed.id, fn ->
       payload =
         Schedules.new(actor, :removed, Schedules.row_fields(removed))
 
       with {:ok, _held} <- Arca.CronSchedule.get_held(actor, removed.id),
-           :ok <- Cyfr.Bus.broadcast(actor, Cyfr.Bus.schedules(actor), payload) do
+           :ok <- Cyfr.Bus.broadcast(actor, Cyfr.Bus.schedules(actor), payload),
+           gone = ScheduleAnswer.new(actor, :removed, schedule_id: removed.id),
+           :ok <- ScheduleAnswer.tell(actor, removed, gone) do
         :ok
       else
         {:error, reason} ->

@@ -55,8 +55,9 @@ defmodule Opus.Schedules.Provider do
     * `schedule_answers.changes` rides the topic of the app the frame is
       bound to (`bind: :frame`), which the gate supplies and refuses to a
       visit and a shared thread's frame. Its refresh is the last answer of
-      each schedule the app asked for (`app_answers/2`), and each new one
-      follows as its run ends (`Opus.Schedules.Changes.answered/3`).
+      each schedule the app asked for (`app_answers/2`), as `answered`. A
+      newer one follows as its run ends (`Opus.Schedules.Changes.answered/3`),
+      and `removed` once an edit or a delete let go of it.
 
   ## A reagent's call
 
@@ -211,7 +212,7 @@ defmodule Opus.Schedules.Provider do
   @impl true
   def service, do: "opus"
 
-  alias Cyfr.Bus.ScheduleRun
+  alias Cyfr.Bus.{ScheduleAnswer, ScheduleRun}
   alias Opus.Schedules.Changes
   alias Opus.Schedules.Answer
   alias Prima.Canvas.Shape
@@ -924,7 +925,7 @@ defmodule Opus.Schedules.Provider do
       %Prima.Provider.Stream{
         name: "schedule_answers.changes",
         topic: :schedule_answers,
-        projection: ["schedule_id", "name", "ran_at", "ended", "value", "text"],
+        projection: ["kind", "schedule_id", "name", "ran_at", "ended", "value", "text"],
         subject: ~S"\A[A-Za-z0-9_:-]{1,160}\z",
         bind: :frame,
         deadline_bound: @deadline_bound,
@@ -940,13 +941,14 @@ defmodule Opus.Schedules.Provider do
   (`Arca.ScheduleOccurrences.of_app/3`). The app is the frame's own, read
   from its credential as the scope the gate supplies is.
   """
-  @spec app_answers(Context.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
+  @spec app_answers(Context.t(), String.t()) ::
+          {:ok, [ScheduleAnswer.t()]} | {:error, term()}
   def app_answers(%Context{frame: %{}} = ctx, _scope) do
     actor = Sanctum.Context.actor(ctx)
     app = ctx |> Opus.Record.starter([]) |> Caller.encode()
 
     with {:ok, rows} <- Arca.ScheduleOccurrences.of_app(actor, app),
-         do: {:ok, Enum.map(rows, &Answer.item(actor, &1))}
+         do: {:ok, Enum.map(rows, &ScheduleAnswer.new(actor, :answered, Answer.item(actor, &1)))}
   end
 
   @doc """
