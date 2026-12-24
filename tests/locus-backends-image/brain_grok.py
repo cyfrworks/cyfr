@@ -21,7 +21,7 @@ exactly its members.
   resumed in a new process is handed the start's instructions at the head of
   its first prompt.
 - CYFR's tool, which Grok calls through a tool of its own after asking leave,
-  is an ask and no question, answered to the program; two conversations at
+  is an ask and no question, answered to the program; two sessions at
   once are each answered their own.
 - A command of Grok's own is a question to the person; refused, the turn ends
   cancelled.
@@ -211,7 +211,7 @@ def main():
             {"model": "grok-4.7", "counts": {"input_tokens": 800, "output_tokens": 100, "cache_read_tokens": 1200, "cache_write_tokens": 0}}],
             "its usage counts the cached input once", usage)
 
-        # ————— CYFR's tool, in two conversations at once —————
+        # ————— CYFR's tool, in two sessions at once —————
         b = Driver(c, "brain-beside")
         second = started(b)["session"]
         work(b, "trn_b")
@@ -223,7 +223,7 @@ def main():
         for driver, got in reversed(asks):
             mine = "the first's" if driver is d else "the second's"
             driver.send({"t": "answer", "id": "stp_answer", "ask": got[-1]["ask"], "content": mine, "is_error": False})
-            expect(said(driver.until("idle")) == f"The file says: {mine}", "each conversation is answered its own")
+            expect(said(driver.until("idle")) == f"The file says: {mine}", "each session is answered its own")
         seen += b.lines
         b.close()
 
@@ -248,13 +248,18 @@ def main():
         got = post(d, "trn_1", "watch")
         expect(said(got) == "It runs." and [e["on"] for e in got if e["t"] == "background"] == [["sleep 2"]],
                "the command runs on past the answer", got)
+        # The command's end is told by its process and the turn by its words, in either order.
         before = d.until("woke")
         expect({e["t"] for e in before} <= {"background", "woke"}, "nothing else comes before Grok begins by itself", before)
-        work(d, "trn_2")
+        d.send({"t": "work", "id": "stp_work_trn_2", "work": "trn_2"})
+        taken = d.until("accepted")
+        expect({e["t"] for e in taken[:-1]} <= {"background"}, "its work is accepted", taken)
         # A turn nobody asked for is over when Grok has been quiet a while: the lease is renewed for it.
         expect(c.renew([dict(OWNER)], lease_ms=60_000)[0] == 200, "the owner is renewed")
         got = d.until("idle")
         expect(said(got) == "It ended." and got[-1]["work"] == "trn_2" and got[-1]["answered"] == [], "its words are the next work's", got)
+        got = before + taken + got
+        expect([e["on"] for e in got if e["t"] == "background"] == [[]], "the command's end is told once", got)
 
         # ————— a post mid-turn, and a close —————
         post(d, "trn_2", "slow one", until="text")
